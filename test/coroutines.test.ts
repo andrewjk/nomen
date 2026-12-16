@@ -266,7 +266,8 @@ describe("errno_park", () => {
 	// glibc's __errno_location is const, so a release build could reuse errno's
 	// address across a park and read another thread's errno after the coroutine
 	// moves workers. The C runtime routes errno through a non-const helper on
-	// Linux, ahead of the library code (which includes main.h first).
+	// Linux, ahead of the library code (which includes main.h first). Tcp's
+	// waits read errno through `ProcessOs.errno`.
 	test("C on Linux reads errno through a non-const helper", () => {
 		const source = `
 		import System
@@ -286,7 +287,7 @@ describe("errno_park", () => {
 		expect(built.headers).toContain("#define errno (*__nomen_errno_location())");
 		expect(built.code).toContain('#include "main.h"');
 		expect(built.code.indexOf('#include "main.h"')).toBeLessThan(
-			built.code.indexOf("errno == EAGAIN"),
+			built.code.indexOf("return errno;"),
 		);
 	});
 });

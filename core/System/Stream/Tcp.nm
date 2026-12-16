@@ -19,9 +19,9 @@
 //		conn.close()
 //	}
 //
-// The method bodies are C (compiled directly on the C backend, and via the
-// linked companion on aarch64) — OS socket/DNS interop, where hand-written
-// per-target assembly is not practical.
+// The helpers are Nomen over libc socket calls (`TcpOs`). The C structs they
+// fill (`sockaddr_in`, `addrinfo`) and the socket constants differ between
+// macOS and Linux, so those spots pick a layout with `#if META.platform`.
 
 // Tcp is an OWNING STRUCT (STRUCT_PLAN_3 Phase R, tranche 3 — the shape
 // menu): the fields are the fd and an error code — the fd is the handle, so
@@ -49,7 +49,7 @@ pub mv struct Tcp {
 	/**
 	 * The socket's file descriptor, or -1 when it is closed or failed to open.
 	 **/
-	pub var int fd = -1
+	pub var fd = -1
 	/**
 	 * Why the last operation failed: 0 ok, 1 DNS lookup, 2 socket creation, 3 connect, 4
 	 * listen, 5 closed, 8 timed out, 9 cancelled (the task waiting in `send`, `recv` or
@@ -77,21 +77,8 @@ pub mv struct Tcp {
 	 * scope.
 	 **/
 	pub func #destroy = (self) {
-		#if META.arch == "c" {
-			#raw {
-				if (self->fd >= 0) {
-					close(self->fd);
-					self->fd = -1;
-				}
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				if (self->fd >= 0) {
-					close(self->fd);
-					self->fd = -1;
-				}
-			}
+		if self.fd >= 0 {
+			var _ = TcpOs.close(self.fd as int32)
 		}
 	}
 
@@ -145,16 +132,7 @@ pub mv struct Tcp {
 	 * that was cut short by cancellation from one that failed).
 	 **/
 	internal func cancelled_now = (out bool) {
-		#if META.arch == "c" {
-			#raw {
-				return __nomen_task_cancelled();
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				return __nomen_task_cancelled();
-			}
-		}
+		return TcpOs.__nomen_task_cancelled() != 0
 	}
 
 	// ---- connecting ----
@@ -263,50 +241,12 @@ pub mv struct Tcp {
 	 * Low-level: create a non-blocking socket and return its descriptor (-1 on failure).
 	 **/
 	internal func socket_fd = (out int) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <sys/socket.h>
-				#include <netdb.h>
-				#include <netinet/in.h>
-				#include <arpa/inet.h>
-				#include <fcntl.h>
-				#include <unistd.h>
-				#include <string.h>
-				#include <stdlib.h>
-				#include <errno.h>
-				#include <stdbool.h>
-			}
+		const handle = TcpOs.socket(2, 1, 0) as int
+		if handle < 0 {
+			return -1
 		}
-		#if META.arch == "c" {
-			#raw {
-				int handle = socket(AF_INET, SOCK_STREAM, 0);
-				if (handle < 0) return -1;
-				fcntl(handle, F_SETFL, fcntl(handle, F_GETFL, 0) | O_NONBLOCK);
-				return handle;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw("c", "file") {
-				#include <sys/socket.h>
-				#include <netdb.h>
-				#include <netinet/in.h>
-				#include <arpa/inet.h>
-				#include <fcntl.h>
-				#include <unistd.h>
-				#include <string.h>
-				#include <stdlib.h>
-				#include <errno.h>
-				#include <stdbool.h>
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				int handle = socket(AF_INET, SOCK_STREAM, 0);
-				if (handle < 0) return -1;
-				fcntl(handle, F_SETFL, fcntl(handle, F_GETFL, 0) | O_NONBLOCK);
-				return handle;
-			}
-		}
+		ProcessOs.set_nonblocking(handle)
+		return handle
 	}
 
 	/**
@@ -314,84 +254,49 @@ pub mv struct Tcp {
 	 * failure).
 	 **/
 	internal func listen_fd = (int port, int backlog, out int) {
-		#if META.arch == "c" {
-			#raw {
-				int handle = socket(AF_INET, SOCK_STREAM, 0);
-				if (handle < 0) return -1;
-				int one = 1;
-				setsockopt(handle, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-				struct sockaddr_in addr;
-				memset(&addr, 0, sizeof(addr));
-				addr.sin_family = AF_INET;
-				addr.sin_addr.s_addr = htonl(INADDR_ANY);
-				addr.sin_port = htons((unsigned short)port);
-				if (bind(handle, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-					close(handle);
-					return -1;
-				}
-				if (listen(handle, backlog) < 0) {
-					close(handle);
-					return -1;
-				}
-				fcntl(handle, F_SETFL, fcntl(handle, F_GETFL, 0) | O_NONBLOCK);
-				return handle;
-			}
+		const handle = TcpOs.socket(2, 1, 0) as int
+		if handle < 0 {
+			return -1
 		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				int handle = socket(AF_INET, SOCK_STREAM, 0);
-				if (handle < 0) return -1;
-				int one = 1;
-				setsockopt(handle, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-				struct sockaddr_in addr;
-				memset(&addr, 0, sizeof(addr));
-				addr.sin_family = AF_INET;
-				addr.sin_addr.s_addr = htonl(INADDR_ANY);
-				addr.sin_port = htons((unsigned short)port);
-				if (bind(handle, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-					close(handle);
-					return -1;
-				}
-				if (listen(handle, backlog) < 0) {
-					close(handle);
-					return -1;
-				}
-				fcntl(handle, F_SETFL, fcntl(handle, F_GETFL, 0) | O_NONBLOCK);
-				return handle;
-			}
+		const one = calloc(1, 4)
+		unsafe {
+			var flag = one as ptr int32
+			flag[0] = 1
 		}
+		var _ = TcpOs.setsockopt(handle as int32, TcpOs.sol_socket(), TcpOs.so_reuseaddr(), one, 4)
+		free(one)
+		const addr = TcpOs.sockaddr_in(port)
+		const bound = TcpOs.bind(handle as int32, addr, 16) == 0
+		free(addr)
+		if !bound || TcpOs.listen(handle as int32, backlog as int32) != 0 {
+			var _ = TcpOs.close(handle as int32)
+			return -1
+		}
+		ProcessOs.set_nonblocking(handle)
+		return handle
 	}
 
 	/**
 	 * Low-level: accept a connection on the `listener` descriptor (-1 on failure).
 	 **/
 	internal func accept_fd = (int listener, out int) {
-		#if META.arch == "c" {
-			#raw {
-				for (;;) {
-					int handle = accept(listener, NULL, NULL);
-					if (handle >= 0) {
-						fcntl(handle, F_SETFL, fcntl(handle, F_GETFL, 0) | O_NONBLOCK);
-						return handle;
-					}
-					if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return -1;
-					if (!__nomen_io_wait(listener, 0)) return -1;
+		var result = -2
+		while result == -2 {
+			const handle = TcpOs.accept(listener as int32, 0, 0) as int
+			if handle >= 0 {
+				ProcessOs.set_nonblocking(handle)
+				result = handle
+			} else {
+				const e = TcpOs.errno()
+				if !ProcessOs.would_block(e) && e != 4 {
+					result = -1
+				}
+				if result == -2 && ProcessOs.io_wait(listener, 0) == 0 {
+					result = -1
 				}
 			}
 		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				for (;;) {
-					int handle = accept(listener, NULL, NULL);
-					if (handle >= 0) {
-						fcntl(handle, F_SETFL, fcntl(handle, F_GETFL, 0) | O_NONBLOCK);
-						return handle;
-					}
-					if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return -1;
-					if (!__nomen_io_wait(listener, 0)) return -1;
-				}
-			}
-		}
+		return result
 	}
 
 	/**
@@ -399,50 +304,64 @@ pub mv struct Tcp {
 	 * an error code (1 DNS lookup, 3 connect).
 	 **/
 	internal func connect_to = (int handle, string host, int port, int deadline, out int) {
-		#if META.arch == "c" {
-			#raw {
-				char portstr[16];
-				snprintf(portstr, sizeof(portstr), "%d", (int)port);
-				struct addrinfo hints, *res = NULL;
-				memset(&hints, 0, sizeof(hints));
-				hints.ai_family = AF_INET;
-				hints.ai_socktype = SOCK_STREAM;
-				if (getaddrinfo(host.ptr, portstr, &hints, &res) != 0) return 1;
-				int rc = connect(handle, res->ai_addr, res->ai_addrlen);
-				freeaddrinfo(res);
-				if (rc == 0) return 0;
-				if (errno != EINPROGRESS) return 3;
-				int ready = __nomen_io_wait_until(handle, 1, deadline);
-				if (ready < 0) return 8;
-				if (ready == 0) return 3;
-				int so_err = 0;
-				socklen_t so_len = sizeof(so_err);
-				if (getsockopt(handle, SOL_SOCKET, SO_ERROR, &so_err, &so_len) < 0) return 3;
-				return so_err == 0 ? 0 : 3;
+		const hints = calloc(1, 48)
+		const found = calloc(1, 8)
+		unsafe {
+			// ai_family = AF_INET, ai_socktype = SOCK_STREAM (offsets 4 and 8 on
+			// both platforms).
+			var fields = hints as ptr int32
+			fields[1] = 2
+			fields[2] = 1
+		}
+		const looked_up = TcpOs.getaddrinfo(host, port.to_string(), hints, found) == 0
+		free(hints)
+		if !looked_up {
+			free(found)
+			return 1
+		}
+		var rc = 0 as int32
+		unsafe {
+			const info = (found as ptr uint64)[0]
+			const addrlen = (info as ptr int32)[4]
+			rc = TcpOs.connect(handle as int32, TcpOs.addrinfo_addr(info), addrlen)
+			TcpOs.freeaddrinfo(info)
+		}
+		free(found)
+		if rc == 0 {
+			return 0
+		}
+		if TcpOs.errno() != TcpOs.einprogress() {
+			return 3
+		}
+		const ready = TcpOs.__nomen_io_wait_until(handle as int32, 1, deadline)
+		if ready < 0 {
+			return 8
+		}
+		if ready == 0 {
+			return 3
+		}
+		const so_err = calloc(1, 8)
+		unsafe {
+			var size = (so_err + 4) as ptr int32
+			size[0] = 4
+		}
+		var failed = TcpOs.getsockopt(
+			handle as int32,
+			TcpOs.sol_socket(),
+			TcpOs.so_error(),
+			so_err,
+			so_err + 4,
+		) < 0
+		unsafe {
+			if !failed && (so_err as ptr int32)[0] != 0 {
+				failed = true
 			}
 		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				char portstr[16];
-				snprintf(portstr, sizeof(portstr), "%d", (int)port);
-				struct addrinfo hints, *res = NULL;
-				memset(&hints, 0, sizeof(hints));
-				hints.ai_family = AF_INET;
-				hints.ai_socktype = SOCK_STREAM;
-				if (getaddrinfo(host.ptr, portstr, &hints, &res) != 0) return 1;
-				int rc = connect(handle, res->ai_addr, res->ai_addrlen);
-				freeaddrinfo(res);
-				if (rc == 0) return 0;
-				if (errno != EINPROGRESS) return 3;
-				int ready = __nomen_io_wait_until(handle, 1, deadline);
-				if (ready < 0) return 8;
-				if (ready == 0) return 3;
-				int so_err = 0;
-				socklen_t so_len = sizeof(so_err);
-				if (getsockopt(handle, SOL_SOCKET, SO_ERROR, &so_err, &so_len) < 0) return 3;
-				return so_err == 0 ? 0 : 3;
-			}
+		free(so_err)
+		if failed {
+			return 3
 		}
+		return 0
 	}
 
 	/**
@@ -463,16 +382,7 @@ pub mv struct Tcp {
 	 * Low-level: milliseconds on the monotonic clock, the clock `deadline`s are on.
 	 **/
 	internal func now_ms = (out int) {
-		#if META.arch == "c" {
-			#raw {
-				return __nomen_io_now_ms();
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				return __nomen_io_now_ms();
-			}
-		}
+		return TcpOs.__nomen_io_now_ms()
 	}
 
 	/**
@@ -480,44 +390,35 @@ pub mv struct Tcp {
 	 * `now_ms`; 0 for no deadline).
 	 **/
 	internal func send_all_until = (int handle, string data, int deadline, out bool) {
-		#if META.arch == "c" {
-			#raw {
-				long long off = 0;
-				while (off < data.len) {
-					ssize_t n = send(handle, data.ptr + off, (size_t)(data.len - off), 0);
-					if (n > 0) {
-						off += (long long)n;
-						continue;
+		var off = 0
+		var ok = true
+		while ok && off < data.length {
+			var n = 0
+			unsafe {
+				n = TcpOs.send(
+					handle as int32,
+					(data as ptr char) as uint64 + off as uint64,
+					data.length - off,
+					0,
+				)
+			}
+			if n > 0 {
+				off += n
+			} else {
+				const e = TcpOs.errno()
+				switch {
+					case ProcessOs.would_block(e) {
+						if TcpOs.__nomen_io_wait_until(handle as int32, 1, deadline) <= 0 {
+							ok = false
+						}
 					}
-					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (__nomen_io_wait_until(handle, 1, deadline) <= 0) return false;
-						continue;
+					case e != 4 {
+						ok = false
 					}
-					if (errno == EINTR) continue;
-					return false;
 				}
-				return true;
 			}
 		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				long long off = 0;
-				while (off < data.len) {
-					ssize_t n = send(handle, data.ptr + off, (size_t)(data.len - off), 0);
-					if (n > 0) {
-						off += (long long)n;
-						continue;
-					}
-					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (__nomen_io_wait_until(handle, 1, deadline) <= 0) return false;
-						continue;
-					}
-					if (errno == EINTR) continue;
-					return false;
-				}
-				return true;
-			}
-		}
+		return ok
 	}
 
 	/**
@@ -525,127 +426,202 @@ pub mv struct Tcp {
 	 * `now_ms`; 0 for no deadline).
 	 **/
 	internal func recv_some_until = (int handle, int max, int deadline, mv out string) {
-		#if META.arch == "c" {
-			#raw {
-				long long cap = max > 0 ? max : 1;
-				char *buf = (char *)malloc((size_t)cap);
-				for (;;) {
-					ssize_t n = recv(handle, buf, (size_t)cap, 0);
-					if (n > 0) return (nomen_string){ buf, (long long)n };
-					if (n == 0) {
-						free(buf);
-						return (nomen_string){ strdup(""), 0 };
-					}
-					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (__nomen_io_wait_until(handle, 0, deadline) <= 0) {
-							free(buf);
-							return (nomen_string){ strdup(""), 0 };
+		var cap = max
+		if cap <= 0 {
+			cap = 1
+		}
+		var sb = StringBuilder()
+		sb.ensure(cap + 1)
+		var n = -1
+		var done = false
+		while !done {
+			n = TcpOs.recv(handle as int32, sb.data, cap, 0)
+			done = n >= 0
+			if !done {
+				const e = TcpOs.errno()
+				switch {
+					case ProcessOs.would_block(e) {
+						if TcpOs.__nomen_io_wait_until(handle as int32, 0, deadline) <= 0 {
+							done = true
 						}
-						continue;
 					}
-					if (errno == EINTR) continue;
-					free(buf);
-					return (nomen_string){ strdup(""), 0 };
+					case e != 4 {
+						done = true
+					}
 				}
 			}
 		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				long long cap = max > 0 ? max : 1;
-				char *buf = (char *)malloc((size_t)cap);
-				for (;;) {
-					ssize_t n = recv(handle, buf, (size_t)cap, 0);
-					if (n > 0) return (nomen_string){ buf, (long long)n };
-					if (n == 0) {
-						free(buf);
-						return (nomen_string){ strdup(""), 0 };
-					}
-					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (__nomen_io_wait_until(handle, 0, deadline) <= 0) {
-							free(buf);
-							return (nomen_string){ strdup(""), 0 };
-						}
-						continue;
-					}
-					if (errno == EINTR) continue;
-					free(buf);
-					return (nomen_string){ strdup(""), 0 };
-				}
-			}
+		if n <= 0 {
+			return ""
 		}
+		sb.len = n
+		return sb.to_string()
 	}
 
 	/**
 	 * Low-level: receive from the descriptor `handle` until the peer closes.
 	 **/
 	internal func recv_until_close = (int handle, int deadline, mv out string) {
-		#if META.arch == "c" {
-			#raw {
-				long long cap = 4096, len = 0;
-				char *buf = (char *)malloc((size_t)cap);
-				for (;;) {
-					if (len + 1 >= cap) {
-						cap *= 2;
-						buf = (char *)realloc(buf, (size_t)cap);
+		var sb = StringBuilder()
+		sb.ensure(4096)
+		var done = false
+		while !done {
+			if sb.len + 1 >= sb.cap {
+				sb.ensure(sb.cap * 2)
+			}
+			var n = 0
+			unsafe {
+				n = TcpOs.recv(handle as int32, sb.data + sb.len as uint64, sb.cap - sb.len - 1, 0)
+			}
+			if n > 0 {
+				sb.len += n
+			} else {
+				done = true
+				if n < 0 {
+					const e = TcpOs.errno()
+					if e == 4 {
+						done = false
 					}
-					ssize_t n = recv(handle, buf + len, (size_t)(cap - len - 1), 0);
-					if (n > 0) {
-						len += (long long)n;
-						continue;
+					if ProcessOs.would_block(e) {
+						done = TcpOs.__nomen_io_wait_until(handle as int32, 0, deadline) <= 0
 					}
-					if (n == 0) break;
-					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (__nomen_io_wait_until(handle, 0, deadline) <= 0) break;
-						continue;
-					}
-					if (errno == EINTR) continue;
-					break;
 				}
-				buf[len] = 0;
-				return (nomen_string){ buf, len };
 			}
 		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				long long cap = 4096, len = 0;
-				char *buf = (char *)malloc((size_t)cap);
-				for (;;) {
-					if (len + 1 >= cap) {
-						cap *= 2;
-						buf = (char *)realloc(buf, (size_t)cap);
-					}
-					ssize_t n = recv(handle, buf + len, (size_t)(cap - len - 1), 0);
-					if (n > 0) {
-						len += (long long)n;
-						continue;
-					}
-					if (n == 0) break;
-					if (errno == EAGAIN || errno == EWOULDBLOCK) {
-						if (__nomen_io_wait_until(handle, 0, deadline) <= 0) break;
-						continue;
-					}
-					if (errno == EINTR) continue;
-					break;
-				}
-				buf[len] = 0;
-				return (nomen_string){ buf, len };
-			}
-		}
+		return sb.to_string()
 	}
 
 	/**
 	 * Low-level: close the descriptor `handle`.
 	 **/
 	internal func close_fd = (int handle) {
+		if handle >= 0 {
+			var _ = TcpOs.close(handle as int32)
+		}
+	}
+}
+
+/**
+ * The C library socket calls behind `Tcp`, and the runtime's netpoller hooks.
+ **/
+// Not on `Tcp`: `listen`, `accept`, `connect`, `send` and `close` would clash
+// with its own methods.
+internal struct TcpOs {
+	foreign func socket = (int32 domain, int32 kind, int32 protocol, out int32)
+	foreign func setsockopt = (
+		int32 fd,
+		int32 level,
+		int32 name,
+		uint64 value,
+		int32 size,
+		out int32
+	)
+	foreign func getsockopt = (
+		int32 fd,
+		int32 level,
+		int32 name,
+		uint64 value,
+		uint64 size,
+		out int32
+	)
+	foreign func bind = (int32 fd, uint64 address, int32 size, out int32)
+	foreign func listen = (int32 fd, int32 backlog, out int32)
+	foreign func accept = (int32 fd, uint64 address, uint64 size, out int32)
+	foreign func connect = (int32 fd, uint64 address, int32 size, out int32)
+	foreign func getaddrinfo = (string host, string port, uint64 hints, uint64 result, out int32)
+	foreign func freeaddrinfo = (uint64 info)
+	foreign func send = (int32 fd, uint64 buffer, int bytes, int32 flags, out int)
+	foreign func recv = (int32 fd, uint64 buffer, int bytes, int32 flags, out int)
+	foreign func close = (int32 fd, out int32)
+	foreign func __nomen_io_wait_until = (int32 fd, int32 want_write, int deadline, out int32)
+	foreign func __nomen_io_now_ms = (out int)
+	foreign func __nomen_task_cancelled = (out int32)
+
+	/**
+	 * The calling thread's errno.
+	 **/
+	// The C backend needs the socket headers for the calls above; every Tcp
+	// path that makes one also reaches this.
+	internal func errno = (out int) {
 		#if META.arch == "c" {
-			#raw {
-				if (handle >= 0) close(handle);
+			#raw("file") {
+				#include <sys/socket.h>
+				#include <netdb.h>
+				#include <netinet/in.h>
+				#include <unistd.h>
 			}
 		}
-		#if META.arch == "aarch64" {
-			#raw("c") {
-				if (handle >= 0) close(handle);
+		return ProcessOs.errno()
+	}
+
+	internal func sol_socket = (out int32) {
+		var level = 65535 as int32
+		#if META.platform == "linux" {
+			level = 1
+		}
+		return level
+	}
+
+	internal func so_reuseaddr = (out int32) {
+		var name = 4 as int32
+		#if META.platform == "linux" {
+			name = 2
+		}
+		return name
+	}
+
+	internal func so_error = (out int32) {
+		var name = 4103 as int32
+		#if META.platform == "linux" {
+			name = 4
+		}
+		return name
+	}
+
+	internal func einprogress = (out int) {
+		var code = 36
+		#if META.platform == "linux" {
+			code = 115
+		}
+		return code
+	}
+
+	/**
+	 * A heap `struct sockaddr_in` for any IPv4 address on `port` (16 bytes; the caller
+	 * frees it).
+	 **/
+	// macOS starts with a length byte and a one-byte family, Linux with a
+	// two-byte family; the port is big-endian and INADDR_ANY is all zeros.
+	internal func sockaddr_in = (int port, out uint64) {
+		const addr = calloc(1, 16)
+		unsafe {
+			var bytes = addr as ptr char
+			#if META.platform == "linux" {
+				bytes[0] = 2 as char
+			} else {
+				bytes[0] = 16 as char
+				bytes[1] = 2 as char
+			}
+			bytes[2] = ((port >> 8) & 255) as char
+			bytes[3] = (port & 255) as char
+		}
+		return addr
+	}
+
+	/**
+	 * The `ai_addr` of a `struct addrinfo`: after `ai_canonname` on macOS, before it on
+	 * Linux.
+	 **/
+	internal func addrinfo_addr = (uint64 info, out uint64) {
+		var address = 0 as uint64
+		unsafe {
+			const fields = info as ptr uint64
+			#if META.platform == "linux" {
+				address = fields[3]
+			} else {
+				address = fields[4]
 			}
 		}
+		return address
 	}
 }
