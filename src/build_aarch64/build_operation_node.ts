@@ -2011,8 +2011,8 @@ function build_operation_node_root(
 		if (flat_chain) {
 			const is_str = node.type?.name === "string";
 			const slot = allocate_stack_space(status, is_str ? 16 : 8);
-			const fallback_label = `.Lnull_chain_fb_${coalesce_counter++}`;
-			const done_label = `.Lnull_chain_done_${coalesce_counter++}`;
+			const fallback_label = `.Lnull_coalesce_fb_${coalesce_counter++}`;
+			const done_label = `.Lnull_coalesce_done_${coalesce_counter++}`;
 			// Per-arm ownership (mirrors `!!`): a PRODUCER arm (a call) yields
 			// its fresh buffer directly; an alias arm (a variable/field read,
 			// a literal) is strdup'd into an independently owned copy.

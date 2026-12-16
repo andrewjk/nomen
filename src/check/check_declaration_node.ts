@@ -113,6 +113,29 @@ function track_ctor_null_paths(decl: DeclarationNode, status: CheckStatus) {
 }
 
 /**
+ * A declaration-lambda (`var func (int, out int) quad = (y) => y * 4`) is
+ * named after its binding and hoisted to file scope by both backends, like a
+ * nested `func`. Inside a function body that bare name would collide with a
+ * same-named declaration-lambda in another function (the aarch64 assembler
+ * rejected the duplicate symbol; the C compiler a redefinition), so it gets a
+ * `label_name` of `<parent>_<name>`, uniquified against every function
+ * emission name, the way assign_function_label labels nested functions.
+ */
+function label_declaration_lambda(decl: DeclarationNode, status: CheckStatus): void {
+	if (decl.value?.node_type !== "func") return;
+	const lambda = decl.value as FunctionNode;
+	const parent = status.current_function;
+	const taken = status.function_emission_names;
+	if (!parent || !taken || lambda.label_name || lambda.name !== decl.name) return;
+	const base = `${parent.label_name ?? parent.name}_${lambda.name}`;
+	let label = base;
+	let suffix = 2;
+	while (taken.has(label)) label = `${base}_${suffix++}`;
+	lambda.label_name = label;
+	taken.add(label);
+}
+
+/**
  * An inferred plain binding of a `ref` scalar or value struct (`var i = pos`
  * over `ref int pos`, `var c = p` over `ref P p`) is a copy of the value,
  * exactly like the annotated `var int i = pos`: the inferred type must not
@@ -145,6 +168,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 	if (decl.name === "_") {
 		decl.name = `_disc_${status.var_name_counter.value++}`;
 	}
+	label_declaration_lambda(decl, status);
 	// Lockdown: `ptr T` locals/fields are System-library-only (the type must
 	// be explicit; an inferred binding can never name a pointer type because
 	// no legal user expression produces one). A struct FIELD's scope is its

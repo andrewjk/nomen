@@ -2,12 +2,13 @@ import { get_built_in_type } from "../built_in_types.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
+import type FunctionNode from "../nodes/FunctionNode.ts";
 import Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import { emit, expr, next_temp } from "./build_node.ts";
 import { struct_zero_object } from "./build_struct_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
-import { js_name } from "./names.ts";
+import { function_label, js_name } from "./names.ts";
 import { copy_for_owner, wrap_for_type } from "./types.ts";
 
 /** Emit a `var`/`const` declaration. Uninitialized locals get the type's
@@ -32,6 +33,13 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 	const value =
 		node.value && node.func_params === undefined ? wrap_for_type(copied, node.type) : copied;
 	emit(status, `${keyword} ${name} = ${value};`);
+	// A declaration-lambda local to a function carries the checker's scoped
+	// label (`<parent>_<name>`), which direct calls and value references
+	// resolve to: bind it to the same function.
+	if (node.value?.node_type === "func") {
+		const label = function_label(node.value as FunctionNode);
+		if (label !== name) emit(status, `const ${label} = ${name};`);
+	}
 }
 
 function zero_value(type: Type | undefined, status: BuildStatus): string {

@@ -2177,7 +2177,12 @@ function build_function_type_declaration(node: DeclarationNode, status: BuildSta
 			// the lambda's emission so it cannot collide with the slot's C
 			// name, then declare the slot and register it for scope-exit
 			// free-if-owned.
-			lambda.label_name = `${lambda.name}_closure`;
+			// The base is the checker's scoped label (`<parent>_<name>`) when
+			// the lambda is local to a function; kept on the node so a second
+			// build of the same tree does not append the suffix twice.
+			const holder = lambda as unknown as { closure_base_label?: string };
+			holder.closure_base_label ??= lambda.label_name ?? lambda.name;
+			lambda.label_name = `${holder.closure_base_label}_closure`;
 			ensure_closure_runtime(status);
 			status.code += `struct nomen_closure *${node.name} = `;
 			build_lambda_value(lambda, status, true);
