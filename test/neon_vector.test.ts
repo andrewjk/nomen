@@ -7,7 +7,6 @@ import {
 	neon_vectorization_enabled,
 	set_neon_vectorization_enabled,
 } from "../src/build_aarch64/neon_emit";
-import { resident_nest_enabled, set_resident_nest_enabled } from "../src/build_aarch64/neon_plan";
 import { cached_compile } from "./build_cache";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
@@ -34,9 +33,7 @@ function compile_aarch64(source: string): string {
 		raw: true,
 		audit: true,
 		folder: path.resolve("test", "out", "neon_vector_cache"),
-		extra:
-			(neon_vectorization_enabled() ? "neon:on" : "neon:off") +
-			(resident_nest_enabled() ? "" : ",nest:off"),
+		extra: neon_vectorization_enabled() ? "neon:on" : "neon:off",
 		parse: (s) => parse_raw(s, { arch: "aarch64" }),
 		build: (root, options) => build(root as never, options as never),
 	});
@@ -651,8 +648,9 @@ test("float reductions stay scalar without the fast_math opt-in", () => {
 test("fast_math vectorizes dot-product reductions (v2 accumulator + faddp)", () => {
 	const code = compile_aarch64_fast(DOT, true);
 	expect(code).toContain(".Lneon_0:");
-	// accumulator init splat, vector accumulate, horizontal combine
-	expect(code).toContain("dup v2.2d, v0.d[0]");
+	// accumulator seed (-0.0 lanes; the start folds in after the
+	// combine), vector accumulate, horizontal combine
+	expect(code).toContain("fneg v2.2d, v2.2d");
 	expect(code).toContain("fadd v2.2d, v2.2d, v0.2d");
 	expect(code).toMatch(/faddp d\d+, v2\.2d/);
 	// the scalar loop is still the tail
@@ -682,8 +680,8 @@ pub func main = () {}
 		true,
 	);
 	expect(code).toContain(".Lneon_0:");
-	expect(code).toContain("dup v2.2d, v0.d[0]");
-	expect(code).toContain("dup v3.2d, v0.d[0]");
+	expect(code).toContain("fneg v2.2d, v2.2d");
+	expect(code).toContain("fneg v3.2d, v3.2d");
 	expect(code).toContain("fadd v2.2d, v2.2d, v0.2d");
 	expect(code).toContain("fadd v3.2d, v3.2d, v0.2d");
 	expect(code).toMatch(/faddp d\d+, v2\.2d/);
@@ -784,7 +782,8 @@ pub func main = () {}
 
 // Dyadic values (halves/quarters) sum exactly in f64, so reassociation
 // cannot change the printed output; n=9 (vector+tail) and n=1 (tail
-// only, vector accumulator still horizontally combined) both covered.
+// only, vector accumulator still horizontally combined) both covered. s2
+// starts at 2.0: a non-zero start counts once, not once per lane.
 batch.test(
 	"behavioral: vectorized reductions print exact dyadic results",
 	`
@@ -805,7 +804,7 @@ func dot = (ref Buffer<float> a, ref Buffer<float> b, int n, out float) {
 func sums = (ref Buffer<float> a, ref Buffer<float> b, int n, out float) {
 	if n <= a.cap && n <= b.cap {
 		var float s1 = 0.0
-		var float s2 = 0.0
+		var float s2 = 2.0
 		var i = 0
 		while i < n; i += 1 {
 			s1 = s1 + a.load_float(i)
@@ -834,7 +833,7 @@ pub func main = () {
 }
 `,
 	"neon_vector_reduction",
-	"1.125 6.75 0.125 0.75",
+	"1.125 8.75 0.125 2.75",
 	{ raw: true, fast_math: true },
 );
 
@@ -1498,9 +1497,9 @@ test("a literal bound that the peel covers drops the counted loop", () => {
 	expect(body).not.toMatch(/b\.lt \.Lneon/);
 });
 
-// --- Resident kernel: read-only buffers, hoisted splats, no scalar tail ---
+// --- An 8-lane Buffer kernel inside an outer loop: exact results ---
 
-const RESIDENT_KERNEL = `
+const LANE_KERNEL = `
 import System
 
 func kern = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float ci) {
@@ -1521,7 +1520,7 @@ func kern = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, re
 }
 `;
 
-const RESIDENT_MAIN = `
+const LANE_MAIN = `
 pub func main = () {
 	var zr = Buffer<float>()
 	var zi = Buffer<float>()
@@ -1548,50 +1547,10 @@ pub func main = () {
 }
 `;
 
-/** The resident j-loop's body: from its rotated label to its back-edge. */
-function resident_loop(body: string): string {
-	const m = /\n(\S*while_\d+_rot):\n/.exec(body);
-	expect(m).not.toBeNull();
-	const start = m!.index;
-	const end = body.indexOf(`b.lt ${m![1]}`, start);
-	expect(end).toBeGreaterThan(start);
-	return body.slice(start, end);
-}
-
-test("resident kernel keeps read-only buffers and splats out of the loop", () => {
-	const body = func_body(compile_aarch64(RESIDENT_KERNEL + "pub func main = () {}\n"), "kern");
-	const loop = resident_loop(body);
-	// cr (loaded, never stored) rides v28–v31: its four groups load once
-	// in the preheader and the loop reads the registers.
-	expect(body).toMatch(/ldr q28, \[x\d+, #0\]/);
-	expect(body).toMatch(/ldr q31, \[x\d+, #48\]/);
-	expect(loop).toContain("fadd v20.2d, v24.2d, v28.2d");
-	expect(loop).not.toMatch(/ldr [qx]/);
-	// The ci splat is materialized once, before the loop.
-	expect(body.match(/dup v9\.2d, v9\.d\[0\]/g)?.length).toBe(1);
-	expect(loop).not.toContain("dup ");
-	// The literal-bound peel covers all 8 lanes: no scalar tail loop is
-	// emitted inside the j-loop (its only rotated label is its own).
-	expect(loop.match(/_rot:/g)?.length).toBe(1);
-	// Read-only cr is never written back after the loop.
-	expect(body).not.toMatch(/str q2[89]|str q3[01]/);
-});
-
-test("resident splats stay in the loop when its body does more than count", () => {
-	// A float statement in the enclosing loop could reuse the splat
-	// registers, so the splat is rebuilt per iteration (the old shape).
-	const src = RESIDENT_KERNEL.replace(
-		"\t\t\tl = 0\n",
-		"\t\t\tl = 0\n\t\t\tconst float unused = ci * 2.0\n",
-	);
-	const body = func_body(compile_aarch64(src + "pub func main = () {}\n"), "kern");
-	expect(resident_loop(body)).toContain("dup v9.2d");
-});
-
 batch.test(
-	"behavioral: resident kernel prints exact results",
-	RESIDENT_KERNEL + RESIDENT_MAIN,
-	"neon_resident_kernel",
+	"behavioral: an 8-lane loop inside an outer loop prints exact results",
+	LANE_KERNEL + LANE_MAIN,
+	"neon_lane_kernel",
 	"-1.1875,0.75 -0.62109375,0.71875 -0.25,0.5 -0.12109375,0.28125 -0.1875,0.25 -0.30859375,0.59375 -0.25,1.5 0.31640625,3.15625 ",
 	{ raw: true },
 );
@@ -1724,9 +1683,9 @@ batch.test(
 	{ raw: true },
 );
 
-// --- Resident nest: the lane state stays in v16-v31 across the block loop ---
+// --- Lane loops inside a block loop with early returns: exact results ---
 
-const RESIDENT_NEST = `
+const LANE_NEST = `
 import System
 
 func esc = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float ci, int blocks, out int) {
@@ -1775,7 +1734,7 @@ func esc = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref
 
 `;
 
-const RESIDENT_NEST_MAIN = `
+const LANE_NEST_MAIN = `
 func show = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, int r) {
 	if zr.cap == 8 && zi.cap == 8 && d.cap == 8 {
 		Console.write("\\{r}:")
@@ -1825,75 +1784,192 @@ pub func main = () {
 }
 `;
 
-/** Whether `esc` loads the lane state once, before its block loop (the
- *  nest), rather than inside it (the one-level kernel). */
-function nested(code: string): boolean {
-	const body = func_body(code, "esc");
-	const load = body.indexOf("ldr q16,");
-	const rot = body.search(/\n\S*while_\d+_rot:\n/);
-	expect(load).toBeGreaterThan(-1);
-	expect(rot).toBeGreaterThan(-1);
-	return load < rot;
+batch.test(
+	"behavioral: lane loops in a block loop with early returns print exact results",
+	LANE_NEST + LANE_NEST_MAIN,
+	"neon_lane_nest",
+	"100: 1.0,3.0,-8.0 1.390625,3.25,-8.628662109375 1.8125,3.5,-8.96484375 2.265625,3.75,-8.929443359375 2.75,4.0,-8.4375 3.265625,4.25,-7.398193359375 3.8125,4.5,-5.71484375 4.390625,4.75,-3.284912109375\n200: -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 42.0,0.0,1764.0\n3: -0.36026002044461125,0.0364742741109324,0.12845690965883227 -0.33209263256473404,0.05660116734848032,0.10708182445856478 -0.29661133619040425,0.07050220773760266,0.08300772346078093 -0.25657970814565934,0.08009885008439885,0.059417320847268716 -0.2136053037600677,0.08727271406636392,0.038010699173921476 -0.16832321831716873,0.09369922595934962,0.01955316087926799 -0.12058367055711078,0.10078772625340082,0.0043822558416953625 -0.06966627697883841,0.10969570299137185,-0.007179757106679036\n2: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n0: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n",
+	{ raw: true },
+);
+
+// --- Arrays: `at`/`set` on dynamic, parameter and local fixed arrays ---
+
+const ARRAY_LOOPS = `
+import System
+
+func scale = (ref Array<float> xs, float k) {
+	var i = 0
+	while i < xs.length; i += 1 {
+		xs.set(i, xs.at(i) * k)
+	}
 }
 
-test("resident nest keeps the lane state across the block loop", () => {
-	const code = compile_aarch64(RESIDENT_NEST + "pub func main = () {}\n");
-	expect(nested(code)).toBe(true);
-	const body = func_body(code, "esc");
-	// One load group (before the block loop) ...
-	expect(body.match(/ldr q16,/g)?.length).toBe(1);
-	// ... and the store group on each exit edge: the two returns and the
-	// fall-through after the loop. Read-only cr is never written back.
-	expect(body.match(/str q27, \[x\d+, #48\]/g)?.length).toBe(3);
-	expect(body).not.toMatch(/str q2[89]|str q3[01]/);
-	// The reductions read the registers (no memory, no counted loop) and
-	// fold the four groups pairwise.
-	expect(body).toContain("fmul v15.2d, v20.2d, v20.2d");
-	expect(body).toContain("fminnm v1.2d, v4.2d, v5.2d");
-	expect(body).toContain("fmaxnm v1.2d, v4.2d, v5.2d");
-	expect(body).not.toContain(".Lneon_");
-});
-
-test("resident nest kill switch restores the one-level kernel", () => {
-	set_resident_nest_enabled(false);
-	try {
-		const code = compile_aarch64(RESIDENT_NEST + "pub func main = () {}\n");
-		expect(nested(code)).toBe(false);
-		expect(func_body(code, "esc")).toContain(".Lneon_");
-	} finally {
-		set_resident_nest_enabled(true);
+func add = (Array<int> a, Array<int> b, ref Array<int> c, int n) {
+	if n <= a.length && n <= b.length && n <= c.length {
+		var i = 0
+		while i < n; i += 1 {
+			c.set(i, a.at(i) + b.at(i))
+		}
 	}
-});
+}
 
-test("resident nest refuses outer bodies that could touch the lane registers", () => {
-	const variants = [
-		// a float written ahead of the kernel loop is live across its splats
-		RESIDENT_NEST.replace("\t\t\tvar j = 0\n", "\t\t\tvar float t = 0.5\n\t\t\tvar j = 0\n"),
-		// a reduction operand with a scalar would take a splat register
-		RESIDENT_NEST.replace(
-			"const float s = zr.load_float(l) * zr.load_float(l)",
-			"const float s = zr.load_float(l) * ci",
-		),
-		// a reduction loop that also stores
-		RESIDENT_NEST.replace(
-			"\t\t\t\tif s2 > max_s {",
-			"\t\t\t\tzr.store_float(l, s2)\n\t\t\t\tif s2 > max_s {",
-		),
-		// an exit that does more than return
-		RESIDENT_NEST.replace("\t\t\t\treturn 200\n", "\t\t\t\tblock = 0\n\t\t\t\treturn 200\n"),
-		// a float expression after the kernel loop (tree temps are v16+)
-		RESIDENT_NEST.replace("\t\t\tvar float max_s = 0.0\n", "\t\t\tvar float max_s = ci * ci\n"),
-	];
-	for (const src of variants) {
-		expect(src).not.toBe(RESIDENT_NEST);
-		expect(nested(compile_aarch64(src + "pub func main = () {}\n"))).toBe(false);
+func bytes = (ref Array<uint8> xs, int n, uint8 k) {
+	if n <= xs.length {
+		var i = 0
+		while i < n; i += 1 {
+			xs.set(i, xs.at(i) + k)
+		}
 	}
+}
+
+func local = (float c, int n, out float) {
+	var float[16] a = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0]
+	var m = n
+	if m > 16 {
+		m = 16
+	}
+	var l = 0
+	while l < m; l += 1 {
+		a.set(l, a.at(l) * c + 1.0)
+	}
+	var s = 0.0
+	for x of a {
+		s += x
+	}
+	return s
+}
+`;
+
+const ARRAY_MAIN = `
+pub func main = () {
+	var xs = Array.with(1.5, 20)
+	scale(ref xs, 2.0)
+	Console.write_line("scaled \\{xs.at(0)} \\{xs.at(19)} \\{xs.length}")
+	const a = Array.with(3, 20)
+	const b = Array.with(4, 20)
+	var c = Array.with(0, 20)
+	add(a, b, ref c, 19)
+	Console.write_line("add \\{c.at(0)} \\{c.at(18)} \\{c.at(19)}")
+	var bs = Array<uint8>.with(10, 40)
+	bytes(ref bs, 35, 5)
+	Console.write_line("bytes \\{bs.at(0)} \\{bs.at(34)} \\{bs.at(35)}")
+	Console.write_line("local \\{local(0.5, 13)}")
+}
+`;
+
+test("array at/set loops vectorize: dynamic, parameter and local fixed arrays", () => {
+	const code = compile_aarch64(ARRAY_LOOPS + "pub func main = () {}\n");
+	for (const name of ["scale", "add", "bytes", "local"]) {
+		expect(func_body(code, name), name).toContain(".Lneon_");
+	}
+	expect(func_body(code, "scale")).toMatch(/fmul v\d+\.2d/);
+	expect(func_body(code, "add")).toMatch(/add v\d+\.2d/);
+	expect(func_body(code, "bytes")).toMatch(/add v\d+\.16b/);
+	// A local fixed array's elements are addressed in the frame.
+	expect(func_body(code, "local")).toMatch(/add x\d+, x29, #\d+/);
 });
 
 batch.test(
-	"behavioral: resident nest syncs memory on every exit",
-	RESIDENT_NEST + RESIDENT_NEST_MAIN,
-	"neon_resident_nest",
-	"100: 1.0,3.0,-8.0 1.390625,3.25,-8.628662109375 1.8125,3.5,-8.96484375 2.265625,3.75,-8.929443359375 2.75,4.0,-8.4375 3.265625,4.25,-7.398193359375 3.8125,4.5,-5.71484375 4.390625,4.75,-3.284912109375\n200: -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 -0.25,0.0,0.0625 42.0,0.0,1764.0\n3: -0.36026002044461125,0.0364742741109324,0.12845690965883227 -0.33209263256473404,0.05660116734848032,0.10708182445856478 -0.29661133619040425,0.07050220773760266,0.08300772346078093 -0.25657970814565934,0.08009885008439885,0.059417320847268716 -0.2136053037600677,0.08727271406636392,0.038010699173921476 -0.16832321831716873,0.09369922595934962,0.01955316087926799 -0.12058367055711078,0.10078772625340082,0.0043822558416953625 -0.06966627697883841,0.10969570299137185,-0.007179757106679036\n2: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n0: -0.37463704468176534,0.06186146691126268,0.1365260741594738 -0.3355319537566275,0.07245427681696501,0.1073320697626702 -0.2955928713376212,0.07834854974923977,0.08123665033781037 -0.25482502237006993,0.08291765422684358,0.058060454643424256 -0.2125467162174984,0.08776417801472056,0.03747355563224224 -0.16801636050531246,0.09356433561703517,0.019475212497993923 -0.12059824958625115,0.10070848663404233,0.004401738523148641 -0.06968095426520063,0.10971062404057454,-0.0071809856400633105\n",
+	"behavioral: vectorized array loops print exact results",
+	ARRAY_LOOPS + ARRAY_MAIN,
+	"neon_array_loops",
+	"scaled 3.0 3.0 20\nadd 7 7 0\nbytes 15 15 10\nlocal 94.0\n",
+	{ raw: true },
+);
+
+// --- Unrolled vector copies keep their state in registers ---
+
+const LANE_BLOCKS = `
+import System
+
+func lanes = (float[8] cr, float ci, out float) {
+	var float[8] zr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var float[8] zi = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var j = 0
+	while j < 4; j += 1 {
+		var l = 0
+		while l < 8; l += 1 {
+			const zi1 = (zr.at(l) + zr.at(l)) * zi.at(l) + ci
+			const zr1 = zr.at(l) * zr.at(l) - zi.at(l) * zi.at(l) + cr.at(l)
+			zi.set(l, zi1)
+			zr.set(l, zr1)
+		}
+	}
+	var s = 0.0
+	for x of zr {
+		s += x
+	}
+	for x of zi {
+		s += x
+	}
+	return s
+}
+`;
+
+test("unrolled vector copies forward their lanes instead of reloading them", () => {
+	const body = func_body(compile_aarch64(LANE_BLOCKS + "pub func main = () {}\n"), "lanes");
+	// Four copies of an 8-lane update over the local zr and zi: only the
+	// first copy loads them (4 groups each); later copies read registers.
+	// (cr comes through a pointer, which could alias the frame's stores, so
+	// its loads, and the stores they might read, stay.)
+	// Without forwarding each copy loads 12 groups (48 in all); with it the
+	// later copies load only cr's 4.
+	expect(body.match(/ldr q\d+, \[x\d+, #\d+\]/g)?.length).toBe(8 + 4 * 4);
+	expect(body).toMatch(/mov v\d+\.16b, v\d+\.16b/);
+});
+
+batch.test(
+	"behavioral: unrolled vector copies print exact results",
+	LANE_BLOCKS +
+		`
+pub func main = () {
+	var float[8] cr = [-0.5, -0.25, 0.0, 0.25, 0.5, -1.0, 0.125, 0.375]
+	Console.write_line("\\{lanes(cr, 0.25)}")
+}
+`,
+	"neon_lane_blocks",
+	"2.8589593172073364\n",
+	{ raw: true },
+);
+
+// --- Reduction seeds: a non-zero start counts once, and is read from the
+// variable (its last definition may read it, like `m = m + k`) ---
+
+batch.test(
+	"behavioral: reductions with non-zero starts print exact results",
+	`import System
+func isum = (Array<int> a, int k, out int) {
+	var m = k
+	m = m + a.length
+	for x of a {
+		m = m + x
+	}
+	return m
+}
+func i32sum = (Array<int32> a, out int32) {
+	var int32 m = 7
+	for x of a {
+		m = m + x
+	}
+	return m
+}
+func lo = (Array<float> a, out float) {
+	var m = 0.5
+	for x of a {
+		if x < m {
+			m = x
+		}
+	}
+	return m
+}
+pub func main = () {
+	const a = Array.with(3, 21)
+	var b = Array<int32>.with(2, 19)
+	const f = Array.with(1.5, 9)
+	Console.write_line("\\{isum(a, 100)} \\{i32sum(b)} \\{lo(f)}")
+}
+`,
+	"neon_reduction_seeds",
+	"184 45 0.5\n",
 	{ raw: true },
 );

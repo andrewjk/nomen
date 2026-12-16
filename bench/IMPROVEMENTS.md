@@ -871,7 +871,17 @@ lanes = zi.cap`) — a runtime trip count, which is what clang's loop
     shape is the value-level lane allocator (FOLLOWUP.md), not scalar
     cleanup.
 
-52. **Value-level lane allocator — resident kernels** (`src/build_aarch64/neon_plan.ts`,
+52. **[REMOVED] Value-level lane allocator — resident kernels.** Replaced by
+    general pieces: the NEON vectorizer plans `at`/`set` loops over Arrays,
+    parameter arrays and local fixed arrays as well as Buffers, and
+    `asm_vector_forward.ts` forwards 16-byte stores to later loads of the
+    same cell (copying into an unused v16–v31 when the source register is
+    overwritten) and drops stores a later store overwrites. mandelbrot.nm is
+    one source for both backends with no `#if` and no `cap == 8` guards; on
+    aarch64 it runs about 25% slower than with the resident kernel (n=4000:
+    0.81 vs 0.63 s on a loaded machine), C is unchanged. The history below is
+    kept for the record.
+    **Original entry** (`src/build_aarch64/neon_plan.ts`,
     `neon_emit.ts`, `emit_nir.ts`, `build_while_loop_node.ts`,
     `nir_regalloc.ts`, `check/utils/flow_bounds.ts`,
     `check/utils/evaluate_const_condition.ts`, `bench/nomen/mandelbrot.nm`):
@@ -1435,8 +1445,10 @@ pixels per group like the references (previously one pixel per call).
   state lives in v16-v27 across the whole j-loop (preheader load-group,
   epilogue store-group; zero per-iteration memory traffic). −32/−33%.
 - **Remaining gap:** Zig/Rust run 14.4/45.5 ms (8×f64 straight-line SIMD with
-  4 `.2d` registers per op) — the resident shape is Nomen's version now; the
-  residual is the escape check (~14% of the kernel, scalar min-reduction —
+  4 `.2d` registers per op) — the resident shape was Nomen's version until
+  item 52 was replaced by general array vectorization plus vector store
+  forwarding; the residual is the escape check (now a counted vector
+  reduction loop per block — a literal-width reduction peel would remove it) (~14% of the kernel, scalar min-reduction —
   an `fmin` vectorization would need the ±0-sign caveat, gated work) and
   the per-block preheader/epilogue sync.
 

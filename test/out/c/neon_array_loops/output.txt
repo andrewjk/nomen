@@ -1,0 +1,4 @@
+scaled 3.0 3.0 20
+add 7 7 0
+bytes 15 15 10
+local 94.0

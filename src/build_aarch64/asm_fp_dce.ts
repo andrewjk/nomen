@@ -737,8 +737,8 @@ function rename_unit(text: string, from: number, to: number): string {
 /**
  * F3: vector copy coalescing. `op vB, …` … `mov vA.16b, vB.16b` with A
  * untouched in between and B dead once A is next written: `op` writes A
- * directly, B's reads become A's, and the copy goes (the resident-kernel
- * loops copy every new lane value into its carried register).
+ * directly, B's reads become A's, and the copy goes (unrolled
+ * lane loops copy new lane values into the registers that carry them).
  */
 function fold_vector_copies(m: ChunkModel, deleted: boolean[]): Map<number, string> {
 	const after = live_after(m, deleted);
@@ -1395,7 +1395,7 @@ function optimize_chunk(chunk: string): string {
 	const deleted: boolean[] = m.lines.map(() => false);
 	let any = false;
 	// Each round folds at most one copy per stretch of a block, so a
-	// resident kernel's dozen lane copies take a dozen rounds.
+	// dozen lane copies in one stretch take a dozen rounds.
 	for (let round = 0; round < 64; round++) {
 		let changed = sweep(m, deleted) > 0;
 		const rewrites = fold(m, deleted);

@@ -1,11 +1,11 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
-import { emit_buffer_struct_addr } from "./build_access_node.ts";
+import { emit_array_elems_addr, emit_buffer_struct_addr } from "./build_access_node.ts";
 import build_node from "./build_node.ts";
 import { build_float_operand } from "./build_operation_node.ts";
 import type { ElemDesc, NeonLaneExpr, NeonLaneStmt, NeonPlan } from "./neon_plan.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
-import { emit_var_store } from "./utils/stack_var.ts";
+import { emit_var_load, emit_var_store } from "./utils/stack_var.ts";
 
 /**
  * NEON lowering for planned elementwise Buffer loops (ASM_PLAN phase 4).
@@ -413,16 +413,6 @@ function emit_peel_expr(
 			const key = `${e.buffer} ${e.shift} ${group}`;
 			const hit = cse.get(key);
 			if (hit) return hit;
-			// Resident kernel: a carried buffer's group value lives in its
-			// v-register (loaded once in the enclosing loop's preheader) —
-			// the load is a register read.
-			if (plan.resident && e.shift === 0) {
-				const carried = plan.resident.find((r) => r.buffer === e.buffer);
-				if (carried) {
-					cse.set(key, carried.vregs[group]);
-					return carried.vregs[group];
-				}
-			}
 			const base = shifted_regs.get(`${e.buffer} ${e.shift}`) ?? buffer_regs.get(e.buffer) ?? "x11";
 			emit_asm(status, `ldr q${target.slice(1)}, [${base}, #${group * 16}]\n`);
 			cse.set(key, target);
@@ -568,14 +558,6 @@ function emit_neon_peel(
 				defs,
 				new Map(),
 			);
-			// Resident kernel: the store moves the computed group value into
-			// the carried buffer's v-register (memory resyncs at the
-			// enclosing loop's boundary).
-			const carried = plan.resident?.find((c) => c.buffer === lane.buffer);
-			if (carried) {
-				emit_asm(status, `mov ${carried.vregs[g]}.16b, ${r}.16b\n`);
-				continue;
-			}
 			emit_asm(status, `str q${r.slice(1)}, [${reg}, #${g * 16}]\n`);
 		}
 	}
@@ -613,10 +595,6 @@ function emit_lane_stmt(
 	const reg = buffer_regs.get(lane.buffer) ?? "x11";
 	emit_asm(status, `str q0, [${reg}, ${idx}, lsl #4]\n`);
 }
-
-/** Resident plans whose splats were hoisted into the enclosing loop's
- *  preheader (emit_resident_preheader → emit_neon_vector_loop). */
-const hoisted_splats = new WeakMap<NeonPlan, Map<string, string>>();
 
 // Preheader: materialize each distinct loop-invariant scalar operand
 // once (v9, v10) so in-loop references are a single mov. Collected in
@@ -667,18 +645,45 @@ function materialize_splats(plan: NeonPlan, status: BuildStatus): Map<string, st
 	return splats;
 }
 
-/** Splat each accumulator's loop-entry value into v2/v3. */
+/**
+ * Seed each accumulator in v2/v3. The start value is read from the variable
+ * itself (its last definition may be an expression that reads it, like
+ * `m = m + k`, so re-evaluating that would count `k` twice), and a sum or
+ * product must count it once, not once per lane:
+ * - integer sums put it in lane 0: `fmov` into the d/s view zeroes the
+ *   other lanes;
+ * - float sums and products seed every lane with the identity (-0.0, which
+ *   keeps an all -0.0 sum exact, or 1.0) and fold the start value in after
+ *   the horizontal combine (`emit_reduction_combines`), still unread-from
+ *   in the variable;
+ * - min/max splat it (idempotent).
+ */
 function emit_reduction_inits(plan: NeonPlan, status: BuildStatus): Map<string, string> {
 	const acc_regs = new Map<string, string>();
 	plan.reductions.forEach((r, i) => {
 		const reg = REDUCTION_REGS[i] ?? "v2";
+		const n = reg.slice(1);
+		const spread = r.op === "min" || r.op === "max";
 		if (plan.elem.float) {
-			build_float_operand(r.init_node, "d0", status);
-			emit_asm(status, `dup ${reg}.2d, v0.d[0]\n`);
+			if (spread) {
+				emit_var_load(status, "d0", r.name, 8);
+				emit_asm(status, `dup ${reg}.2d, v0.d[0]\n`);
+			} else if (r.op === "*") {
+				emit_asm(status, `fmov d${n}, #1.0\n`);
+				emit_asm(status, `dup ${reg}.2d, ${reg}.d[0]\n`);
+			} else {
+				emit_asm(status, `eor ${reg}.16b, ${reg}.16b, ${reg}.16b\n`);
+				emit_asm(status, `fneg ${reg}.2d, ${reg}.2d\n`);
+			}
 		} else {
-			build_node(r.init_node, status);
-			ensure_newline(status);
-			emit_asm(status, `dup ${reg}.${plan.elem.arr}, ${plan.elem.arr === "2d" ? "x0" : "w0"}\n`);
+			const wide = plan.elem.arr === "2d";
+			emit_var_load(status, "x0", r.name, wide ? 8 : 4);
+			const src = wide ? "x0" : "w0";
+			if (spread) {
+				emit_asm(status, `dup ${reg}.${plan.elem.arr}, ${src}\n`);
+			} else {
+				emit_asm(status, `fmov ${wide ? "d" : "s"}${n}, ${src}\n`);
+			}
 		}
 		acc_regs.set(r.name, reg);
 	});
@@ -703,6 +708,8 @@ function emit_reduction_combines(
 		if (plan.elem.float) {
 			if (r.op === "+") {
 				emit_asm(status, `faddp d0, ${reg}.2d\n`);
+				emit_var_load(status, "d1", r.name, 8);
+				emit_asm(status, `fadd d0, d1, d0\n`);
 			} else if (r.op === "min" || r.op === "max") {
 				// Scalar minNum/maxNum across the two lanes — one rounding-free
 				// combine (no accumulation order to preserve). The scalar
@@ -713,6 +720,8 @@ function emit_reduction_combines(
 				emit_asm(status, `${mn} d0, d${reg.slice(1)}, d1\n`);
 			} else {
 				emit_asm(status, `fmul d0, ${reg}.d[0], ${reg}.d[1]\n`);
+				emit_var_load(status, "d1", r.name, 8);
+				emit_asm(status, `fmul d0, d1, d0\n`);
 			}
 			emit_var_store(status, "d0", r.name, 8);
 		} else if (plan.elem.arr === "2d") {
@@ -745,62 +754,6 @@ function reduction_mnemonic(op: NeonLaneStmt & { kind: "reduction" }, plan: Neon
 }
 
 /**
- * A resident nest's lane reduction (see plan_resident_nest): the four
- * groups straight-line, every load a read of the carried v-registers (no
- * memory, no pointer pins, no counted loop). The groups fold as a tree
- * — exact, because the planner admits only reductions that are
- * associative and commutative bit-for-bit (FMINNM/FMAXNM, and wrap-exact
- * integer `+`; float `+`/`*` need fast_math, which it refuses); the planner bounds
- * the loop at exactly the carried width, so no scalar tail remains and the
- * induction lands on the bound.
- */
-/** Per-group operand registers of a resident reduction (clear of the
- *  v2/v3 accumulators and the v11-v15 operand slots). */
-const RESIDENT_GROUP_REGS = ["v0", "v1", "v4", "v5"];
-
-function emit_resident_reduction(plan: NeonPlan, status: BuildStatus): void {
-	const acc_regs = emit_reduction_inits(plan, status);
-	const defs = new Map<string, NeonLaneExpr>();
-	for (const lane of plan.lanes) {
-		if (lane.kind === "temp_def") defs.set(lane.name, lane.value);
-	}
-	const none = new Map<string, string>();
-	const arr = plan.elem.arr;
-	for (const lane of plan.lanes) {
-		if (lane.kind !== "reduction") continue; // temps are inlined
-		// Each group's operand lands in its own register (the evaluation
-		// only writes its target and the v11-v15 operand slots), then a
-		// pairwise tree folds them into the accumulator: two independent
-		// chains instead of one serial chain of four.
-		const r = [0, 1, 2, 3].map((g) =>
-			emit_peel_expr(
-				lane.operand,
-				status,
-				plan,
-				none,
-				none,
-				g,
-				RESIDENT_GROUP_REGS[g],
-				0,
-				none,
-				new Map(),
-				defs,
-				new Map(),
-			),
-		);
-		const mn = reduction_mnemonic(lane, plan);
-		const acc = acc_regs.get(lane.name) ?? "v2";
-		emit_asm(status, `${mn} v0.${arr}, ${r[0]}.${arr}, ${r[1]}.${arr}\n`);
-		emit_asm(status, `${mn} v1.${arr}, ${r[2]}.${arr}, ${r[3]}.${arr}\n`);
-		emit_asm(status, `${mn} v0.${arr}, v0.${arr}, v1.${arr}\n`);
-		emit_asm(status, `${mn} ${acc}.${arr}, ${acc}.${arr}, v0.${arr}\n`);
-	}
-	emit_reduction_combines(plan, acc_regs, status);
-	emit_asm(status, `mov x0, #${4 * plan.elem.group_elems}\n`);
-	emit_var_store(status, "x0", plan.induction, 8);
-}
-
-/**
  * Emit the vector loop for `plan` into `status.code`. Returns true (the
  * caller then emits the scalar loop as the tail). Assumes the planner
  * returned non-null — every structural condition was verified there.
@@ -822,23 +775,21 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 	const saved_d0 = status.float_result_in_d0;
 	status.float_result_in_d0 = false;
 	const shift = plan.elem.shift;
-	status.resident_nest_seen?.add(plan);
 
 	ensure_newline(status);
 
-	if (plan.resident && plan.reductions.length > 0) {
-		emit_resident_reduction(plan, status);
-		status.float_result_in_d0 = saved_d0;
-		return "complete";
-	}
-
-	// Preheader: pin one data pointer per Buffer (emit_buffer_struct_addr
-	// targets x9, so these come before the limit lands there).
+	// Preheader: pin one data pointer per Buffer or array (both helpers
+	// target x9, so these come before the limit lands there).
 	const buffer_regs = new Map<string, string>();
 	plan.buffers.forEach((b, i) => {
-		emit_buffer_struct_addr(b.node, status);
 		const reg = BUFFER_PTR_REGS[i] ?? "x11";
-		emit_asm(status, `ldr ${reg}, [x9, #8]\n`);
+		if (b.array) {
+			emit_array_elems_addr(b.name, status);
+			emit_asm(status, `mov ${reg}, x9\n`);
+		} else {
+			emit_buffer_struct_addr(b.node, status);
+			emit_asm(status, `ldr ${reg}, [x9, #8]\n`);
+		}
 		buffer_regs.set(b.name, reg);
 	});
 
@@ -881,9 +832,7 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 	// Preheader: splat each accumulator's loop-entry value into v2/v3.
 	const acc_regs = emit_reduction_inits(plan, status);
 
-	// Resident kernels with hoisted splats had them materialized once in
-	// the enclosing loop's preheader (emit_resident_preheader).
-	const splats = hoisted_splats.get(plan) ?? materialize_splats(plan, status);
+	const splats = materialize_splats(plan, status);
 
 	// lim = floor((bound - max_shift) / group_elems) double-groups. The
 	// subtraction keeps every shifted read (last lane reads element
@@ -892,8 +841,8 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 	const label = `.Lneon_${neon_counter++}`;
 	// A literal bound the peel covers with less than a double group left
 	// over: the peel is the whole vector part. No guard, no counted loop —
-	// the induction resumes right after the peel (the mandelbrot kernel's
-	// resident 8-lane loop paid the dead loop's setup every j-iteration).
+	// the induction resumes right after the peel (an 8-lane loop would pay
+	// the dead loop's setup on every run).
 	const lit = (plan.bound_node as ValueNode | undefined)?.value;
 	if (
 		plan.peel > 0 &&
@@ -956,58 +905,4 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 
 	status.float_result_in_d0 = saved_d0;
 	return true;
-}
-
-/**
- * Resident-kernel boundary sync (see plan_resident_kernel): the enclosing
- * loop's preheader loads every carried buffer's state into its v-registers
- * (using the identical pointer-pin sequence the vector emission uses, so
- * the addresses match), and the epilogue stores the registers back once
- * the enclosing loop has finished — the buffer's scalar consumers after
- * the loop (mandelbrot's escape check) read memory.
- */
-export function emit_resident_preheader(plan: NeonPlan, status: BuildStatus): void {
-	if (!plan.resident || plan.resident.length === 0) return;
-	const buffer_regs = new Map<string, string>();
-	plan.buffers.forEach((b, i) => {
-		emit_buffer_struct_addr(b.node, status);
-		const reg = BUFFER_PTR_REGS[i] ?? "x11";
-		emit_asm(status, `ldr ${reg}, [x9, #8]\n`);
-		buffer_regs.set(b.name, reg);
-	});
-	for (const c of plan.resident) {
-		const base = buffer_regs.get(c.buffer) ?? "x11";
-		for (let g = 0; g < 4; g++) {
-			// 128-bit loads encode as the q-form (v16's q alias).
-			emit_asm(status, `ldr q${c.vregs[g].slice(1)}, [${base}, #${g * 16}]\n`);
-		}
-	}
-}
-
-/** The resident kernel's hoisted splats (plan.resident_splats), emitted by
- *  the enclosing loop's builder after its promotion loads. */
-export function emit_resident_splats(plan: NeonPlan, status: BuildStatus): void {
-	const saved_d0 = status.float_result_in_d0;
-	status.float_result_in_d0 = false;
-	ensure_newline(status);
-	hoisted_splats.set(plan, materialize_splats(plan, status));
-	status.float_result_in_d0 = saved_d0;
-}
-
-export function emit_resident_epilogue(plan: NeonPlan, status: BuildStatus): void {
-	if (!plan.resident || plan.resident.length === 0) return;
-	const buffer_regs = new Map<string, string>();
-	plan.buffers.forEach((b, i) => {
-		emit_buffer_struct_addr(b.node, status);
-		const reg = BUFFER_PTR_REGS[i] ?? "x11";
-		emit_asm(status, `ldr ${reg}, [x9, #8]\n`);
-		buffer_regs.set(b.name, reg);
-	});
-	for (const c of plan.resident) {
-		if (c.read_only) continue;
-		const base = buffer_regs.get(c.buffer) ?? "x11";
-		for (let g = 0; g < 4; g++) {
-			emit_asm(status, `str q${c.vregs[g].slice(1)}, [${base}, #${g * 16}]\n`);
-		}
-	}
 }

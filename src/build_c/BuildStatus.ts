@@ -745,41 +745,11 @@ export default interface BuildStatus {
 	 *  (RHS reads of the target need the old value until the final fused
 	 *  instruction, which reads its sources before writing). */
 	float_dest_hint?: string;
-	/** Resident-kernel handoff (value-level lane allocator): the enclosing
-	 *  loop's wrapper pre-planned the INNER lane loop and stashed its plan
-	 *  keyed by the inner loop's AST node. The inner loop's vectorization
-	 *  dispatch consumes the stash (instead of re-planning) so the carried
-	 *  buffers ride v-registers across the enclosing loop's iterations. */
-	pending_resident_plan?: {
-		node: import("../nodes/BaseNode.js").default;
-		plan: import("../build_aarch64/neon_plan.js").NeonPlan;
-	};
-	/** Two-level resident nest (neon_plan.plan_resident_nest) being emitted:
-	 *  its middle loop skips the per-iteration load/store groups, and its
-	 *  reduction loops take their register-reading plans from here. */
-	resident_nest?: import("../build_aarch64/neon_plan.js").ResidentNest;
-	/** The resident nest's plans that were emitted in vector form (an
-	 *  emission-time check that no inner loop fell back to memory). */
-	resident_nest_seen?: Set<import("../build_aarch64/neon_plan.js").NeonPlan>;
-	/** Inside a resident nest's outer loop: every `return` first stores the
-	 *  carried registers back to their (caller-visible) buffers. */
-	resident_exit_plan?: import("../build_aarch64/neon_plan.js").NeonPlan;
-	/** Resident-kernel splat hoist: the enclosing loop's builder emits the
-	 *  kernel's splats right after its promotion loads (a promoted scalar
-	 *  operand is loaded there, so a splat emitted any earlier would read
-	 *  the stale register). Keyed by the enclosing loop's AST node. */
-	pending_resident_splats?: {
-		node: import("../nodes/BaseNode.js").default;
-		plan: import("../build_aarch64/neon_plan.js").NeonPlan;
-	};
 	/** Loops whose bodies (transitively) contain a vector-plannable loop —
 	 *  their bracket promotions must keep off the NEON pin pool x11-x15
 	 *  (the pins are live across the whole body). Computed once per
 	 *  function at allocation time; see neon_plan.collect_vector_scratch_loops. */
 	vector_scratch_loops?: Set<import("../nodes/BaseNode.js").default>;
-	/** The function hosts a resident kernel — the allocator excludes the
-	 *  ext pool (the kernel's pins live across its enclosing loop). */
-	has_resident_kernel?: boolean;
 	/** Destination hint, integer side (ASM_PLAN_2 tranche F): when set to a
 	 *  promoted x-register, the ROOT integer operation of an assignment or
 	 *  declaration initializer emits directly into it instead of x0 +

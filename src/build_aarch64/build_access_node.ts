@@ -1178,12 +1178,6 @@ export function buffer_cache_key(target: BaseNode): string | null {
 	return null;
 }
 
-// Emit the address of a Buffer VALUE (the Buffer struct itself, not its
-// .data pointer) into x9. Handles local variables, params, `self`, and
-// `obj.field` targets. This is the former `emit_buf_addr_to_x9` closure,
-// lifted to module scope so the loop-invariant hoist (loop_buffer_licm) can
-// call it from the loop preheader — and so the NEON vectorizer's preheader
-// can pin data pointers the same way.
 /**
  * Whether a heap array's data pointer (its first element) can be derived
  * from the name alone: a register parameter, a spilled array parameter, or
@@ -1202,20 +1196,44 @@ export function array_data_ptr_derivable(name: string, status: BuildStatus): boo
 
 /**
  * Emit a heap array's data pointer into x9, as the inline `at`/`set` path
- * derives it: a parameter already points at the first element; a heap-array
- * variable holds the header pointer (length at +0, elements from +8).
+ * derives it (see emit_array_elems_addr). Only for names
+ * array_data_ptr_derivable accepts.
  */
 export function emit_array_data_ptr(name: string, status: BuildStatus): void {
+	emit_array_elems_addr(name, status);
+}
+
+/**
+ * Whether the address of a named one-level array's first element can be
+ * emitted with emit_array_elems_addr: any array variable or parameter except
+ * a variadic one (its length lives in a hidden slot).
+ */
+export function array_elems_addr_derivable(name: string, status: BuildStatus): boolean {
+	return !status.function_variadic_params?.has(name);
+}
+
+/**
+ * Emit the address of a named one-level array's first element into x9, as
+ * the inline `at`/`set` path derives it: a register parameter already points
+ * at it; a `ref`-bound local holds it; a heap-array variable holds the header
+ * pointer (length at +0, elements from +8); a spilled array parameter holds
+ * it in its slot; a stack array's elements sit in its own frame slot.
+ */
+export function emit_array_elems_addr(name: string, status: BuildStatus): void {
 	const param_reg = get_param_reg(name, status);
 	if (param_reg) {
 		emit_asm(status, `mov x9, ${param_reg}\n`);
+	} else if (is_local_ref_var(name, status)) {
+		emit_deref_var_address(status, "x9", name);
 	} else if (status.heap_array_vars?.has(name)) {
 		emit_var_address(status, "x9", name);
 		emit_asm(status, `ldr x9, [x9]\n`);
 		emit_asm(status, `add x9, x9, #8\n`);
-	} else {
+	} else if (status.function_array_params?.has(name)) {
 		emit_var_address(status, "x9", name);
 		emit_asm(status, `ldr x9, [x9]\n`);
+	} else {
+		emit_var_address(status, "x9", name);
 	}
 }
 
@@ -1225,6 +1243,12 @@ function pinned_array_data(target: BaseNode, status: BuildStatus): string | unde
 	return status.buffer_data_cache?.get(array_pin_key((target as ValueNode).value));
 }
 
+// Emit the address of a Buffer VALUE (the Buffer struct itself, not its
+// .data pointer) into x9. Handles local variables, params, `self`, and
+// `obj.field` targets. This is the former `emit_buf_addr_to_x9` closure,
+// lifted to module scope so the loop-invariant hoist (loop_buffer_licm) can
+// call it from the loop preheader — and so the NEON vectorizer's preheader
+// can pin data pointers the same way.
 export function emit_buffer_struct_addr(target: BaseNode, status: BuildStatus) {
 	if (target.node_type === "value") {
 		const name = (target as ValueNode).value;

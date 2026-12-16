@@ -567,8 +567,9 @@ large size, why it is slower where it is, and what would fix it. Numbers in
 - **What it measures:** a Mandelbrot bitmap, 8 pixels per group, 50
   iterations with an escape check every 5.
 - **Result (large):** A 66.0, C 93.4, Go 372, Zig 47.1, Rust 46.0. Both
-  backends beat only Go. aarch64 beats C here, thanks to the resident NEON
-  lane allocator (IMPROVEMENTS items 45 and 52).
+  backends beat only Go. (Those aarch64 numbers came from a lane allocator
+  built for this kernel's exact shape; it is gone — see IMPROVEMENTS item
+  52 — and the general path is about 25% slower here.)
 - **Why C was slow.**
   - The lane state lived in four heap `Buffer<float>`s passed by `ref`.
     clang can't prove they don't alias, so it vectorized behind runtime

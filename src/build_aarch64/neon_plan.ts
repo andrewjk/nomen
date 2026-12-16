@@ -1,6 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
-import { SCALAR_TYPES } from "../built_in_types.ts";
+import { ALL_INT_TYPES } from "../built_in_types.ts";
 import { is_identifier_like } from "../nir/from_ast.ts";
 import type { NirExpr, NirStmt } from "../nir/nir.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -18,7 +18,8 @@ import aarch64_size from "./utils/aarch64_size.ts";
  * NEON loop-vectorization planning over the NIR (ASM_PLAN phase 4) — the
  * detection half of the vectorizer. `plan_vector_loop` (while-shaped) and
  * `plan_vector_for` (range-shaped) pattern-match the canonical count-up
- * elementwise Buffer loop and return an emission plan, or null when ANY
+ * elementwise loop over Buffers or arrays (`at`/`set` on an Array, a
+ * parameter array or a local fixed array) and return an emission plan, or null when ANY
  * soundness condition fails (the caller then emits the plain scalar loop,
  * byte-identical to the pre-vectorizer output).
  *
@@ -280,7 +281,7 @@ export interface NeonPlan {
 	readonly bound_node: BaseNode;
 	readonly lanes: readonly NeonLaneStmt[];
 	/** Distinct Buffer receivers in first-appearance order (≤ MAX_BUFFERS). */
-	readonly buffers: readonly { readonly name: string; readonly node: BaseNode }[];
+	readonly buffers: readonly NeonReceiver[];
 	/** Element kind — every access in the loop agreed on this descriptor. */
 	readonly elem: ElemDesc;
 	/** Vector accumulators (≤ MAX_REDUCTIONS; fast_math opt-in only). */
@@ -304,432 +305,15 @@ export interface NeonPlan {
 	 *  (their temp_defs are skipped; their cells are freed for the temps
 	 *  that are actually shared). */
 	readonly peel_inline: readonly string[];
-	/** Resident-kernel mode (value-level lane allocator, tranche 1): set
-	 *  only when `plan_resident_kernel` wraps this plan inside a fixed-shape
-	 *  enclosing loop over a LITERAL bound equal to the peel's width. The
-	 *  carried buffers' values then live in the listed v-registers across
-	 *  every enclosing-loop iteration — the peel's loads of them read the
-	 *  registers, its stores move cells into them, and the wrapper emits
-	 *  one load-group in the preheader and one store-group after the loop
-	 *  (memory is coherent only at the enclosing loop's boundary). */
-	readonly resident?: readonly NeonResidentCarried[];
-	/** Resident mode: the plan's scalar operands are never written in the
-	 *  enclosing loop, so their splats (and the literal splats) are
-	 *  materialized once in the resident preheader, not per iteration. */
-	readonly resident_splats?: boolean;
 }
 
-/** One loop-carried buffer of a resident kernel: 4 v-registers (one per
- *  peel group) holding the buffer's whole 8-lane state. */
-export interface NeonResidentCarried {
-	readonly buffer: string;
-	readonly vregs: readonly [string, string, string, string];
-	/** Loaded but never stored by the kernel (mandelbrot's cr): the
-	 *  preheader loads it and the epilogue has nothing to write back. */
-	readonly read_only?: boolean;
-}
-
-/**
- * Resident-kernel planning (value-level lane allocator, tranche 1) — the
- * mandelbrot update kernel's shape: an enclosing loop whose body is scalar
- * statements plus exactly ONE lane loop that (a) vectorizes with the peel
- * covering its full literal width, (b) has no reductions and no shifted
- * reads, and (c) both loads and stores the same Buffers (zr/zi/d) at the
- * bare induction. Those buffers' state is then held in v-registers across
- * every enclosing-loop iteration — the peel stops reading and writing
- * memory for them entirely, and memory is resynced once at the enclosing
- * loop's boundary (for its scalar consumers: the escape check).
- *
- * The literal-width requirement is what makes this sound without a
- * fallback: the peel covers every element, so the register state IS the
- * state — there is no memory-based tail racing the registers. Sources
- * provide the literal via `#if META.arch` (the C backend keeps its
- * runtime-bound loop, which clang vectorizes only un-literal).
- */
-export function plan_resident_kernel(
-	jstmt: NirStmt & { kind: "while" },
-	index: number,
-	list: readonly NirStmt[],
-	status: BuildStatus,
-): { plan: NeonPlan; inner_node: BaseNode } | null {
-	// The enclosing loop's body: scalar statements (no Buffer method calls —
-	// their loads/stores would race the register state) plus exactly ONE
-	// while — the lane kernel.
-	let inner: (NirStmt & { kind: "while" }) | null = null;
-	let inner_index = -1;
-	for (let i = 0; i < jstmt.body.length; i++) {
-		const s = jstmt.body[i];
-		if (s.kind === "while") {
-			if (inner !== null) return null; // two nested loops: not this shape
-			inner = s;
-			inner_index = i;
-			continue;
-		}
-		if (s.kind !== "assign" && s.kind !== "declare" && s.kind !== "eval") return null;
-		if (expr_has_method_call(s)) return null;
-	}
-	if (inner === null) return null;
-
-	const inner_plan = plan_vector_loop(inner, inner_index, jstmt.body, status);
-	if (!inner_plan) return null;
-	if (inner_plan.peel <= 0) return null;
-	if (inner_plan.max_shift !== 0) return null;
-	if (inner_plan.reductions.length !== 0) return null;
-
-	// The bound must be the LITERAL equal to the peel's full width — the
-	// soundness anchor: the peel computes every element, so the registers
-	// hold the complete state and no memory tail races them.
-	const groups = inner_plan.peel;
-	const width = groups * inner_plan.elem.group_elems;
-	const v = (inner_plan.bound_node as ValueNode | undefined)?.value;
-	if (typeof v !== "string" || !INT_LIT_RE.test(v) || BigInt(v) !== BigInt(width)) {
-		return null;
-	}
-
-	// Carried buffers: stored exactly once each and loaded at the bare
-	// induction. Read-only buffers (cr) stay memory-loaded; write-only
-	// buffers would be fine but have no kernel use — require both.
-	const store_counts = new Map<string, number>();
-	for (const lane of inner_plan.lanes) {
-		if (lane.kind === "store") {
-			store_counts.set(lane.buffer, (store_counts.get(lane.buffer) ?? 0) + 1);
-		}
-	}
-	const loaded = new Set<string>();
-	const visit = (e: NeonLaneExpr): void => {
-		if (e.k === "load") loaded.add(e.buffer);
-		else if (e.k === "op") {
-			visit(e.left);
-			visit(e.right);
-		}
-	};
-	for (const lane of inner_plan.lanes) {
-		if (lane.kind === "store") visit(lane.value);
-		else if (lane.kind === "temp_def") visit(lane.value);
-	}
-	const carried: NeonResidentCarried[] = [];
-	let slot = 16;
-	for (const [buffer, count] of store_counts) {
-		if (count !== 1) return null; // multi-store: the group mapping is ambiguous
-		if (!loaded.has(buffer)) continue; // not carried (read-only or write-only)
-		if (slot + 4 > 32) return null; // v-pool exhausted
-		carried.push({
-			buffer,
-			vregs: [`v${slot}`, `v${slot + 1}`, `v${slot + 2}`, `v${slot + 3}`],
-		});
-		slot += 4;
-	}
-	if (carried.length === 0) return null;
-	// Read-only buffers ride the leftover v-registers too: the enclosing
-	// body has no method calls (checked above), so nothing stores to them
-	// across its iterations.
-	for (const buffer of loaded) {
-		if (store_counts.has(buffer)) continue;
-		if (slot + 4 > 32) break;
-		carried.push({
-			buffer,
-			vregs: [`v${slot}`, `v${slot + 1}`, `v${slot + 2}`, `v${slot + 3}`],
-			read_only: true,
-		});
-		slot += 4;
-	}
-	// Splat hoisting: the splat registers (v9/v10) must hold across the
-	// whole enclosing loop, so its other statements may only step integer
-	// counters — the kernel's induction reset and the loop's own update.
-	// Anything else (a float statement, a declare, an eval) could reuse
-	// v9/v10 or rewrite a scalar operand mid-loop.
-	let splats_ok = true;
-	const int_lit = (e: NirExpr): boolean => {
-		if (e.kind !== "leaf" || e.name !== null) return false;
-		const v = node_value(e);
-		return v !== null && INT_LIT_RE.test(v);
-	};
-	const counter = (s: NirStmt | null): string | null =>
-		s && s.kind === "assign" && s.target.kind === "leaf" && s.target.name && int_lit(s.rhs)
-			? s.target.name
-			: null;
-	const step = counter(jstmt.update);
-	for (const s of jstmt.body) {
-		if (s === inner) continue;
-		const name = counter(s);
-		if (name === null || (name !== inner_plan.induction && name !== step)) splats_ok = false;
-	}
-	if (step === null && jstmt.update !== null) splats_ok = false;
-	// The loop condition: the counter against a literal (`j < 5`).
-	const c = jstmt.cond;
-	if (c.kind !== "binary" || c.left.kind !== "leaf" || c.left.name !== step || !int_lit(c.right)) {
-		splats_ok = false;
-	}
-	const scalars = new Set<string>();
-	const scan = (e: NeonLaneExpr): void => {
-		if (e.k === "scalar") scalars.add(e.name);
-		else if (e.k === "op") {
-			scan(e.left);
-			scan(e.right);
-		}
-	};
-	for (const lane of inner_plan.lanes) {
-		if (lane.kind === "store" || lane.kind === "temp_def") scan(lane.value);
-	}
-	if (scalars.has(inner_plan.induction) || (step !== null && scalars.has(step))) splats_ok = false;
-	return {
-		plan: { ...inner_plan, resident: carried, resident_splats: splats_ok },
-		inner_node: inner.node,
-	};
-}
-
-let resident_nest_on = true;
-
-/** Kill switch for the two-level resident nest (plan_resident_nest). Off
- *  restores the one-level resident kernel (memory resync per enclosing
- *  iteration, memory-based reductions). */
-export function set_resident_nest_enabled(enabled: boolean): void {
-	resident_nest_on = enabled;
-}
-
-export function resident_nest_enabled(): boolean {
-	return resident_nest_on;
-}
-
-/** A two-level resident nest (see plan_resident_nest). */
-export interface ResidentNest {
-	/** The resident kernel planned for the nest's middle loop. */
-	readonly kernel: NeonPlan;
-	/** The middle (resident-kernel) loop's and the lane loop's AST nodes. */
-	readonly mid_node: BaseNode;
-	readonly inner_node: BaseNode;
-	/** Lane-reduction loops of the outer body, keyed by AST node; each plan
-	 *  carries `resident` so its loads read the carried registers. */
-	readonly reductions: ReadonlyMap<BaseNode, NeonPlan>;
-}
-
-/**
- * Two-level resident nest — the mandelbrot block loop: an OUTER loop whose
- * body is
- *
- *   - exactly one loop that plan_resident_kernel accepts (the j-loop around
- *     the lane kernel),
- *   - lane-reduction loops over the carried buffers (the escape check's
- *     min-reduction): every load at the bare induction of a carried buffer,
- *     no stores, a literal bound equal to the carried width,
- *   - literal-initialized scalar declares/assigns (counter resets, the
- *     reduction seed), and
- *   - `if <leaf> <cmp> <leaf> { return [literal] }` exits.
- *
- * The carried state then stays in v16-v31 across the WHOLE outer loop: the
- * preheader loads it once before the outer loop, the reductions read the
- * registers, and the store group runs on every exit edge (after the loop
- * and before each `return` — the buffers are caller-visible `ref`s).
- *
- * Register soundness: nothing in the outer body may touch v16-v31. The
- * j-loop is the resident kernel itself; the reductions use v0-v2 and the
- * v11-v15 operand slots (depth-capped, no scalar/literal splats); the
- * scalar statements are literal moves and leaf compares, which never take
- * the float tree temps (d16-d23); calls are impossible (no call-shaped
- * statement is admitted), so nothing caller-saved is clobbered.
- */
-export function plan_resident_nest(
-	outer: NirStmt & { kind: "while" },
-	status: BuildStatus,
-): ResidentNest | null {
-	if (!resident_nest_on) return null;
-	const dbg = (why: string): null => {
-		if (process.env.NOMEN_DBG_NEON) console.error(`NEST: refuse ${why}`);
-		return null;
-	};
-	const lit = (e: NirExpr | null | undefined): boolean => {
-		if (!e || e.kind !== "leaf" || e.name !== null) return false;
-		const v = node_value(e);
-		return v !== null && (INT_LIT_RE.test(v) || FLOAT_LIT_RE.test(v));
-	};
-	const int_lit = (e: NirExpr | null | undefined): boolean => {
-		if (!e || e.kind !== "leaf" || e.name !== null) return false;
-		const v = node_value(e);
-		return v !== null && INT_LIT_RE.test(v);
-	};
-	// Compared names must be plain scalars: an `==` on a string (or any
-	// other non-register type) lowers to a call, which clobbers v16-v31.
-	const outer_decls = new Map<string, string>();
-	for (const s of outer.body) {
-		if (s.kind === "declare" && s.decl.type?.name) outer_decls.set(s.decl.name, s.decl.type.name);
-	}
-	const scalar_name = (e: NirExpr & { kind: "leaf" }): boolean => {
-		const name = e.name!;
-		const t =
-			type_from_value_node(e.node)?.name ??
-			outer_decls.get(name) ??
-			status.scoped_declarations?.findLast((d) => d.name === name)?.type?.name ??
-			status.variable_types?.get(name)?.name;
-		return t !== undefined && SCALAR_TYPES.includes(t);
-	};
-	const leaf = (e: NirExpr): boolean =>
-		e.kind === "leaf" && (e.name !== null ? scalar_name(e) : lit(e));
-	const COMPARE = new Set(["<", "<=", ">", ">=", "==", "!="]);
-	const leaf_compare = (e: NirExpr): boolean =>
-		e.kind === "binary" &&
-		COMPARE.has((e.node as OperationNode).op) &&
-		leaf(e.left) &&
-		leaf(e.right);
-
-	// The outer loop's own condition and update: leaf compare, literal step.
-	if (!leaf_compare(outer.cond)) return null;
-	if (outer.update !== null) {
-		const u = outer.update;
-		if (u.kind !== "assign" || u.target.kind !== "leaf" || !u.target.name) return null;
-		if (u.swap || !int_lit(u.rhs)) return null;
-	}
-
-	let kernel: { plan: NeonPlan; inner_node: BaseNode; mid_node: BaseNode } | null = null;
-	const loops: number[] = [];
-	for (let i = 0; i < outer.body.length; i++) {
-		const s = outer.body[i];
-		switch (s.kind) {
-			case "while":
-				if (kernel === null) {
-					const k = plan_resident_kernel(s, i, outer.body, status);
-					if (!k) return null; // the kernel loop comes first
-					kernel = { ...k, mid_node: s.node };
-					continue;
-				}
-				loops.push(i);
-				continue;
-			// Ahead of the kernel loop only integer counter resets: a float
-			// written (or compared) there would be live across the kernel,
-			// whose per-iteration splats write v9/v10 — the d9/d10 a float
-			// local may be allocated to.
-			case "declare":
-				if (!s.decl.name || s.decl.swap) return null;
-				if (!(kernel === null ? int_lit(s.decl.init) : lit(s.decl.init))) return null;
-				continue;
-			case "assign":
-				if (s.target.kind !== "leaf" || !s.target.name) return null;
-				if (s.operator !== null || s.swap) return null;
-				if (!(kernel === null ? int_lit(s.rhs) : lit(s.rhs))) return null;
-				continue;
-			case "if": {
-				if (kernel === null) return null;
-				if (s.else_branch.length !== 0 || s.then_branch.length !== 1) return null;
-				if (!leaf_compare(s.cond)) return null;
-				const r = s.then_branch[0];
-				if (r.kind !== "return") return null;
-				if (r.value !== null && !int_lit(r.value)) return null;
-				continue;
-			}
-			default:
-				return null;
-		}
-	}
-	if (kernel === null || loops.length === 0) return null;
-	const carried = kernel.plan.resident ?? [];
-
-	const reductions = new Map<BaseNode, NeonPlan>();
-	for (const i of loops) {
-		const s = outer.body[i] as NirStmt & { kind: "while" };
-		// The outer body's own declares (the reduction seed) are not in
-		// scope yet at plan time — the outer loop has not been emitted.
-		const scope = new Map<string, string>();
-		for (let k = 0; k < i; k++) {
-			const d = outer.body[k];
-			if (d.kind === "declare" && d.decl.type?.name) scope.set(d.decl.name, d.decl.type.name);
-		}
-		nest_decl_types = scope;
-		let p: NeonPlan | null;
-		try {
-			p = plan_vector_loop(s, i, outer.body, status);
-		} finally {
-			nest_decl_types = null;
-		}
-		if (!p || p.reductions.length === 0 || p.max_shift !== 0 || p.fma_contract)
-			return dbg("reduction loop does not plan");
-		// Only bit-exact reassociable reductions: the emitter folds the
-		// groups as a tree.
-		for (const r of p.reductions) {
-			const exact = r.op === "min" || r.op === "max" || (r.op === "+" && !p.elem.float);
-			if (!exact) return null;
-		}
-		if (p.elem.arr !== kernel.plan.elem.arr || p.elem.float !== kernel.plan.elem.float) {
-			return null;
-		}
-		// The literal bound equals the carried width: the four carried
-		// registers ARE the elements the loop visits, and the counted loop
-		// this replaces would leave no scalar tail.
-		const v = (p.bound_node as ValueNode | undefined)?.value;
-		if (typeof v !== "string" || !INT_LIT_RE.test(v)) return null;
-		if (BigInt(v) !== BigInt(4 * p.elem.group_elems)) return null;
-		const defs = new Map<string, NeonLaneExpr>();
-		let ok = true;
-		// Leaves: carried loads only (no scalar/literal splats, which would
-		// take the v9/v10 splat registers), with every temp inlined; the
-		// inlined depth stays within the v15→v11 operand slots.
-		const inline_depth = (e: NeonLaneExpr): number => {
-			switch (e.k) {
-				case "load":
-					if (e.shift !== 0 || !carried.some((c) => c.buffer === e.buffer)) ok = false;
-					return 0;
-				case "temp": {
-					const def = defs.get(e.name);
-					if (!def) {
-						ok = false;
-						return 0;
-					}
-					return inline_depth(def);
-				}
-				case "op":
-					return 1 + Math.max(inline_depth(e.left), inline_depth(e.right));
-				default:
-					ok = false;
-					return 0;
-			}
-		};
-		for (const lane of p.lanes) {
-			if (lane.kind === "store") return null;
-			if (lane.kind === "temp_def") {
-				if (defs.has(lane.name)) return null;
-				defs.set(lane.name, lane.value);
-				continue;
-			}
-			if (inline_depth(lane.operand) > PEEL_MAX_DEPTH + 1 || !ok) return null;
-		}
-		if (!ok) return null;
-		reductions.set(s.node, {
-			...p,
-			resident: carried,
-			peel_inline: [...defs.keys()],
-		});
-	}
-	return {
-		kernel: kernel.plan,
-		mid_node: kernel.mid_node,
-		inner_node: kernel.inner_node,
-		reductions,
-	};
-}
-
-/** Whether ANY while loop in the body resident-plans (see
- *  plan_resident_kernel). The allocator consults this to exclude the ext
- *  pool: the kernel's pin registers (x12-x15) are live across the whole
- *  enclosing loop, where ext-pool share proofs are vacuous. */
-export function has_resident_kernel(body: readonly NirStmt[], status: BuildStatus): boolean {
-	let found = false;
-	const walk = (list: readonly NirStmt[]): void => {
-		for (let i = 0; i < list.length; i++) {
-			const s = list[i];
-			if (s.kind === "while" && !found) {
-				if (plan_resident_kernel(s, i, list, status) !== null) {
-					found = true;
-					return;
-				}
-				walk(s.body);
-			} else if (s.kind === "if") {
-				walk(s.then_branch);
-				walk(s.else_branch);
-			} else if (s.kind === "block" || s.kind === "nested_func" || s.kind === "async_block") {
-				walk(s.body);
-			}
-		}
-	};
-	walk(body);
-	return found;
+/** A Buffer or array receiver of a plan. `array`: a one-level array read
+ *  with `at` and written with `set` (its first element's address comes from
+ *  emit_array_elems_addr), not a Buffer (whose data pointer sits at +8). */
+export interface NeonReceiver {
+	readonly name: string;
+	readonly node: BaseNode;
+	readonly array?: boolean;
 }
 
 /**
@@ -737,9 +321,9 @@ export function has_resident_kernel(body: readonly NirStmt[], status: BuildStatu
  * NEON emission pins buffer pointers in x11-x15 and counters in x9/x10/x14
  * for the whole body, so THESE loops' bracket promotions must not claim the
  * int caller-saved pool (x12-x15) — the pins would clobber the bracketed
- * registers mid-iteration (the mandelbrot receipt: the j-loop's induction
- * bracketed into x13, the resident kernel's d-pointer pin clobbered it
- * every iteration, and the kernel exited after one iteration). Published
+ * registers mid-iteration (a mandelbrot receipt: the j-loop's induction
+ * bracketed into x13, a vector loop's pointer pin clobbered it every
+ * iteration, and the loop exited after one iteration). Published
  * for build_while_loop_node's promotion decision, which happens BEFORE the
  * body builds — decision-time-available where the per-loop plan is not.
  */
@@ -784,43 +368,6 @@ export function collect_vector_scratch_loops(
 	return out;
 }
 
-/** Any Buffer method call inside a statement's expressions (conservative:
- *  ANY method or plain call at all — the resident shape's surrounding
- *  statements are scalar initialization like `l = 0`). */
-function expr_has_method_call(s: NirStmt): boolean {
-	const hit = (e: NirExpr | null | undefined): boolean => {
-		if (!e) return false;
-		switch (e.kind) {
-			case "method_call":
-			case "call":
-			case "spawn":
-				return true;
-			case "binary":
-				return hit(e.left) || hit(e.right);
-			case "wrap":
-				return hit(e.inner);
-			case "path":
-				return hit(e.receiver);
-			case "flow":
-				return (
-					(e.scrutinee ? hit(e.scrutinee) : false) ||
-					e.arms.some((a) => a.branch.some(expr_has_method_call)) ||
-					(e.otherwise?.some(expr_has_method_call) ?? false)
-				);
-			default:
-				return false;
-		}
-	};
-	if (s.kind === "assign") {
-		return hit(s.target) || hit(s.rhs) || (s.swap ? hit(s.swap) : false);
-	}
-	if (s.kind === "eval") return hit(s.expr);
-	if (s.kind === "declare") {
-		return hit(s.decl.init) || (s.decl.swap ? hit(s.decl.swap) : false);
-	}
-	return false;
-}
-
 // Literal shapes — mirrored exactly from build_float_operand's accepted
 // forms (anything else would take a different emission path).
 const FLOAT_LIT_RE = /^(\+|-)*\d+\.\d+$/;
@@ -836,14 +383,7 @@ function node_value(e: NirExpr): string | null {
 	return n && typeof n.value === "string" ? n.value : null;
 }
 
-/** Declares of a resident nest's outer body that precede the loop being
- *  planned (plan_resident_nest plans before the outer body is emitted, so
- *  they are not in status.scoped_declarations yet). */
-let nest_decl_types: Map<string, string> | null = null;
-
 function float_type_of_name(name: string, status: BuildStatus): boolean {
-	const nested = nest_decl_types?.get(name);
-	if (nested !== undefined) return nested === "float";
 	const decl = status.scoped_declarations?.findLast((d) => d.name === name);
 	if (decl?.type?.name) return decl.type.name === "float";
 	const stamped = status.variable_types?.get(name)?.name;
@@ -957,7 +497,7 @@ export function stmt_reads(s: NirStmt, out: Set<string>): void {
 
 interface PlanWalk {
 	lanes: NeonLaneStmt[];
-	buffers: { name: string; node: BaseNode }[];
+	buffers: NeonReceiver[];
 	buffer_index: Map<string, number>;
 	/** Distinct (buffer, shift > 0) read groups, insertion-ordered. */
 	shifted: Map<string, { buffer: string; node: BaseNode; shift: number }>;
@@ -999,12 +539,47 @@ function discover_store_desc(name: string, walk: PlanWalk): ElemDesc | null {
 	return desc;
 }
 
-function buffer_index_of(walk: PlanWalk, name: string, node: BaseNode): number | null {
+/** Pin the plan's descriptor to an array access's (all accesses agree). */
+function pin_desc(desc: ElemDesc, walk: PlanWalk): ElemDesc | null {
+	if (walk.elem && walk.elem !== desc) return null;
+	walk.elem = desc;
+	return desc;
+}
+
+const INT_NAMES = new Set<string>(ALL_INT_TYPES);
+
+/**
+ * The element descriptor of an array receiver's `at`/`set`, or null: a
+ * named one-level array (fixed or dynamic, local or parameter, not a view,
+ * nullable or variadic) of floats or 8-, 4- or 1-byte integers. Vector lanes
+ * touch exactly the elements the scalar iterations would, so the checker's
+ * proof that every scalar index is in bounds covers them.
+ */
+function array_receiver_desc(e: NirExpr, status: BuildStatus): ElemDesc | null {
+	if (e.kind !== "leaf" || !e.name) return null;
+	const t = type_from_value_node(e.node);
+	if (!t?.is_array || t.elem || t.is_view || t.is_nullable || t.is_nullable_array) return null;
+	if (status.function_variadic_params?.has(e.name)) return null;
+	if (t.name === "float") return ELEM_DESCS[0];
+	if (!INT_NAMES.has(t.name)) return null;
+	const size = aarch64_size(t.name);
+	if (size === 8) return ELEM_DESCS[1];
+	if (size === 4) return ELEM_DESCS[2];
+	if (size === 1) return ELEM_DESCS[3];
+	return null;
+}
+
+function buffer_index_of(
+	walk: PlanWalk,
+	name: string,
+	node: BaseNode,
+	array: boolean,
+): number | null {
 	const found = walk.buffer_index.get(name);
-	if (found !== undefined) return found;
+	if (found !== undefined) return !!walk.buffers[found].array === array ? found : null;
 	if (walk.buffers.length >= MAX_BUFFERS) return null;
 	const idx = walk.buffers.length;
-	walk.buffers.push({ name, node });
+	walk.buffers.push(array ? { name, node, array } : { name, node });
 	walk.buffer_index.set(name, idx);
 	return idx;
 }
@@ -1148,9 +723,13 @@ function lane_expr(
 	if (depth > MAX_OP_DEPTH) return null;
 	switch (e.kind) {
 		case "method_call": {
-			// `buf.load_T(i)` — the only call shape allowed; the method name
-			// picks (and pins) the element descriptor.
-			if (!discover_load_desc(e.name, walk)) return null;
+			// `buf.load_T(i)` or `arr.at(i)` — the only call shapes allowed;
+			// the method name (or the array's element type) picks and pins
+			// the element descriptor.
+			const array_desc = e.name === "at" ? array_receiver_desc(e.receiver, status) : null;
+			if (array_desc ? !pin_desc(array_desc, walk) : !discover_load_desc(e.name, walk)) {
+				return null;
+			}
 			if (e.facts.ref_arg_indices.length > 0 || e.facts.swap_exprs.length > 0) return null;
 			if (e.receiver.kind !== "leaf" || !e.receiver.name) return null;
 			if (e.facts.args.length !== 1) return null;
@@ -1173,8 +752,8 @@ function lane_expr(
 				return null;
 			}
 			const tname = type_from_value_node(e.receiver.node)?.name ?? "";
-			if (!is_buffer_type_name(tname)) return null;
-			const bi = buffer_index_of(walk, e.receiver.name, e.receiver.node);
+			if (!array_desc && !is_buffer_type_name(tname)) return null;
+			const bi = buffer_index_of(walk, e.receiver.name, e.receiver.node, !!array_desc);
 			if (bi === null) return null;
 			if (shift > 0) {
 				const key = `${e.receiver.name} ${shift}`;
@@ -1800,10 +1379,13 @@ function plan_common(
 			walk.lanes.push({ kind: "temp_def", name, value });
 			continue;
 		}
-		// eval: store_T only. Hoisted arg temps become per-lane temp_defs
-		// first (the NIR value arg references the temp name).
+		// eval: store_T (or an array's set) only. Hoisted arg temps become
+		// per-lane temp_defs first (the NIR value arg references the temp
+		// name).
 		const e = (s as { kind: "eval"; expr: NirExpr }).expr;
-		if (e.kind !== "method_call" || !discover_store_desc(e.name, walk)) {
+		if (e.kind !== "method_call") return null;
+		const array_desc = e.name === "set" ? array_receiver_desc(e.receiver, status) : null;
+		if (array_desc ? !pin_desc(array_desc, walk) : !discover_store_desc(e.name, walk)) {
 			return null;
 		}
 		if (e.facts.ref_arg_indices.length > 0 || e.facts.swap_exprs.length > 0) return null;
@@ -1812,8 +1394,10 @@ function plan_common(
 		const idx = e.facts.args[0];
 		if (idx.kind !== "leaf" || idx.name !== induction) return null;
 		const tname = type_from_value_node(e.receiver.node)?.name ?? "";
-		if (!is_buffer_type_name(tname)) return null;
-		if (buffer_index_of(walk, e.receiver.name, e.receiver.node) === null) return null;
+		if (!array_desc && !is_buffer_type_name(tname)) return null;
+		if (buffer_index_of(walk, e.receiver.name, e.receiver.node, !!array_desc) === null) {
+			return null;
+		}
 		const temps = alloc_temps_of(s, walk);
 		if (!temps) {
 			return null;
@@ -2027,6 +1611,45 @@ function plan_peel(
 			inline.add(lane.name);
 		}
 	}
+	// Loads must precede every store to their buffer (statement order). An
+	// inlined temp's loads run where its consumer runs, not at its own
+	// statement: a temp whose loads would then follow a store stays a cell,
+	// computed at its own statement.
+	const temp_defs = new Map<string, NeonLaneExpr>();
+	for (const lane of walk.lanes) {
+		if (lane.kind === "temp_def") temp_defs.set(lane.name, lane.value);
+	}
+	for (;;) {
+		const stored = new Set<string>();
+		let late: string | null = null;
+		const scan_loads = (e: NeonLaneExpr | undefined, via: string | null): string | null => {
+			if (!e) return null;
+			if (e.k === "load") {
+				// Moving a load past a store to ANY receiver could read what
+				// the store wrote (two receivers may name one array).
+				if (via !== null && stored.size > 0) {
+					late ??= via;
+					return e.buffer;
+				}
+				return stored.has(e.buffer) ? e.buffer : null;
+			}
+			if (e.k === "op") return scan_loads(e.left, via) ?? scan_loads(e.right, via);
+			if (e.k === "temp" && inline.has(e.name)) {
+				return scan_loads(temp_defs.get(e.name), via ?? e.name);
+			}
+			return null;
+		};
+		let hit: string | null = null;
+		for (const lane of walk.lanes) {
+			if (lane.kind !== "store" && lane.kind !== "temp_def") continue;
+			hit = scan_loads(lane.value, null);
+			if (hit) break;
+			if (lane.kind === "store") stored.add(lane.buffer);
+		}
+		if (!hit) break;
+		if (late === null) return refuse(`load of ${hit} follows its store`);
+		inline.delete(late);
+	}
 	const cell_temps = walk.temps.filter((t) => !inline.has(t)).length;
 	if (cell_temps * PEEL_GROUPS > PEEL_MAX_CELLS) {
 		return refuse(`cells ${cell_temps * PEEL_GROUPS} > ${PEEL_MAX_CELLS}`);
@@ -2046,26 +1669,6 @@ function plan_peel(
 	}
 	if (max_d > PEEL_MAX_DEPTH) {
 		return refuse(`lane depth ${max_d} > ${PEEL_MAX_DEPTH}`);
-	}
-	// Loads must precede every store to their buffer (statement order).
-	const stored = new Set<string>();
-	const scan_loads = (e: NeonLaneExpr | undefined): string | null => {
-		if (!e) return null;
-		if (e.k === "load") return stored.has(e.buffer) ? e.buffer : null;
-		if (e.k === "op") return scan_loads(e.left) ?? scan_loads(e.right);
-		return null;
-	};
-	for (const lane of walk.lanes) {
-		if (lane.kind === "store") {
-			const hit = scan_loads(lane.value);
-			if (hit) return refuse(`load of ${hit} follows its store`);
-			stored.add(lane.buffer);
-			continue;
-		}
-		if (lane.kind === "temp_def") {
-			const hit = scan_loads(lane.value);
-			if (hit) return refuse(`load of ${hit} follows its store`);
-		}
 	}
 	const need = PEEL_GROUPS * walk.elem!.group_elems;
 	// Literal bounds: the peel only when the literal provably covers it

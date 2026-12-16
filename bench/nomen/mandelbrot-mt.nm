@@ -6,198 +6,59 @@ import System
 
 // 8 pixels per group, mirroring the reference implementations' [8]float64
 // lane vectors (Go/Zig/Rust): 10 blocks of 5 iterations each, with an
-// all-lanes escape check between blocks. The lane state lives in
-// Buffer<float> rows of length 8 so the update loop is the canonical
-// elementwise shape both backends vectorize (NEON planner on aarch64;
-// clang loop-vectorizer on the C backend). `d` carries tr - ti
-// (= zr^2 - zi^2) so the kernel touches four buffers, not five; the
+// all-lanes escape check between blocks. The lane state lives in local
+// fixed-size arrays, which both backends vectorize: clang on the C backend,
+// and on aarch64 the NEON loop vectorizer, with the unrolled blocks kept in
+// vector registers by store-to-load forwarding. `d` carries tr - ti
+// (= zr^2 - zi^2) so the kernel touches four arrays, not five; the
 // arithmetic is bit-identical to the scalar tr/ti form (same rounded
 // products, subtracted/added in the same order).
-func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, ref Buffer<float> cr, float ci, out int) {
-	#if META.arch == "aarch64" {
-		// Every lane buffer is sized to 8 by the caller (the accu math
-		// assumes it) — but neither fact propagates through `ref`
-		// parameters. The ==8 equality guards pin the caps (`known_length`):
-		// the literal-bound kernel loop discharges its access constraints
-		// against them, and the resident-kernel planner can prove the peel
-		// covers the full width — the lane state then lives in v-registers
-		// across the whole j-loop (no per-iteration memory round trip), and
-		// memory resyncs once at the j-loop's boundary for the scalar
-		// consumers (the escape check below).
-		if zi.cap == 8 && zr.cap == 8 && d.cap == 8 && cr.cap == 8 {
+func mbrot8 = (float[8] cr, float ci, out int) {
+	var float[8] zr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var float[8] zi = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var float[8] d = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var block = 0
+	while block < 10; block += 1 {
+		var j = 0
+		while j < 5; j += 1 {
+			// One fused lane loop, in the references' order (zi needs the
+			// pre-update zr); lanes are independent, so it is bit-identical
+			// to the split per-array loops.
 			var l = 0
 			while l < 8; l += 1 {
-				zr.set(l, 0.0)
+				const zi1 = (zr.at(l) + zr.at(l)) * zi.at(l) + ci
+				const zr1 = d.at(l) + cr.at(l)
+				zi.set(l, zi1)
+				zr.set(l, zr1)
+				d.set(l, zr1 * zr1 - zi1 * zi1)
 			}
-			l = 0
-			while l < 8; l += 1 {
-				zi.set(l, 0.0)
-			}
-			l = 0
-			while l < 8; l += 1 {
-				d.set(l, 0.0)
-			}
-			var block = 0
-			while block < 10; block += 1 {
-				var j = 0
-				while j < 5; j += 1 {
-					// One fused lane loop: all three updates per lane, in the
-					// references' order (zi needs the pre-update zr). Lanes are
-					// independent, so the fused form is bit-identical to the
-					// split per-array loops. Loads are spelled inline so the
-					// body stays within the vectorizer's temp budget; the
-					// literal bound is what the resident planner pins the
-					// register residency to.
-					l = 0
-					while l < 8; l += 1 {
-						const float zi1 = (zr.load(l) + zr.load(l)) * zi.load(l) + ci
-						const float zr1 = d.load(l) + cr.load(l)
-						zi.set(l, zi1)
-						zr.set(l, zr1)
-						d.set(l, zr1 * zr1 - zi1 * zi1)
-					}
-				}
-				// every lane's |z|^2 escaped the radius-2 disk? A min-reduction
-				// (instead of an early-break scan) keeps the loop vectorizable on
-				// the C backend; aarch64 rides the scalar loop either way. The
-				// 1e30 seed can never mask an inside lane (|z|^2 <= 4 there), and
-				// an escaped lane's |z|^2 only grows (or reaches inf/NaN, which
-				// fail the `<` compare and stay "escaped").
-				var float min_s = 1000000000000000000000000000000.0
-				l = 0
-				while l < 8; l += 1 {
-					const float s = zr.load(l) * zr.load(l) + zi.load(l) * zi.load(l)
-					if s < min_s {
-						min_s = s
-					}
-				}
-				if min_s > 4.0 {
-					return 0
-				}
-			}
-			var accu = 0
-			l = 0
-			while l < 8; l += 1 {
-				const float z2 = zr.load(l) * zr.load(l)
-				if z2 + zi.load(l) * zi.load(l) <= 4.0 {
-					accu = accu + (128 >> l)
-				}
-			}
-			return accu
 		}
-		// Misshapen buffers (cap != 8): the pre-resident <=-guarded lanes
-		// loops — never taken by the caller, kept for behavior preservation.
-		if zi.cap <= zr.cap && zi.cap <= d.cap && zi.cap <= cr.cap {
-			var int lanes = zi.cap
-			var l = 0
-			while l < zr.cap; l += 1 {
-				zr.set(l, 0.0)
+		// Has every lane's |z|^2 escaped the radius-2 disk? A min-reduction
+		// (instead of an early-break scan) keeps the loop vectorizable. The
+		// 1e30 seed can never mask an inside lane (|z|^2 <= 4 there), and an
+		// escaped lane's |z|^2 only grows (or reaches inf/NaN, which fail the
+		// `<` compare and stay "escaped").
+		var min_s = 1000000000000000000000000000000.0
+		var l = 0
+		while l < 8; l += 1 {
+			const s = zr.at(l) * zr.at(l) + zi.at(l) * zi.at(l)
+			if s < min_s {
+				min_s = s
 			}
-			l = 0
-			while l < zi.cap; l += 1 {
-				zi.set(l, 0.0)
-			}
-			l = 0
-			while l < d.cap; l += 1 {
-				d.set(l, 0.0)
-			}
-			var block = 0
-			while block < 10; block += 1 {
-				var j = 0
-				while j < 5; j += 1 {
-					l = 0
-					while l < lanes; l += 1 {
-						const float zi1 = (zr.load(l) + zr.load(l)) * zi.load(l) + ci
-						const float zr1 = d.load(l) + cr.load(l)
-						zi.set(l, zi1)
-						zr.set(l, zr1)
-						d.set(l, zr1 * zr1 - zi1 * zi1)
-					}
-				}
-				var float min_s = 1000000000000000000000000000000.0
-				l = 0
-				while l < lanes; l += 1 {
-					const float s = zr.load(l) * zr.load(l) + zi.load(l) * zi.load(l)
-					if s < min_s {
-						min_s = s
-					}
-				}
-				if min_s > 4.0 {
-					return 0
-				}
-			}
-			var accu = 0
-			l = 0
-			while l < lanes; l += 1 {
-				const float z2 = zr.load(l) * zr.load(l)
-				if z2 + zi.load(l) * zi.load(l) <= 4.0 {
-					accu = accu + (128 >> l)
-				}
-			}
-			return accu
 		}
-		return 0
-	} else {
-		// The lane state lives in local fixed-size arrays (inline C arrays
-		// on this backend), not the caller's `ref Buffer<float>`s: clang
-		// can't prove distinct buffers don't alias, so with them it
-		// vectorizes behind runtime alias checks and round-trips every lane
-		// through memory each iteration. Locals that never escape stay in
-		// registers, like the references' [8]f64 vectors.
-		if cr.cap == 8 {
-			var float[8] lzr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-			var float[8] lzi = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-			var float[8] ld = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-			var float[8] lcr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-			var l = 0
-			while l < 8; l += 1 {
-				lcr.set(l, cr.load(l))
-			}
-			var block = 0
-			while block < 10; block += 1 {
-				var j = 0
-				while j < 5; j += 1 {
-					// One fused lane loop, in the references' order (zi needs the
-					// pre-update zr); lanes are independent, so it is
-					// bit-identical to the split per-array loops.
-					l = 0
-					while l < 8; l += 1 {
-						const float zi1 = (lzr.at(l) + lzr.at(l)) * lzi.at(l) + ci
-						const float zr1 = ld.at(l) + lcr.at(l)
-						lzi.set(l, zi1)
-						lzr.set(l, zr1)
-						ld.set(l, zr1 * zr1 - zi1 * zi1)
-					}
-				}
-				// every lane's |z|^2 escaped the radius-2 disk? A min-reduction
-				// (instead of an early-break scan) stays vectorizable. The 1e30
-				// seed can never mask an inside lane (|z|^2 <= 4 there), and an
-				// escaped lane's |z|^2 only grows (or reaches inf/NaN, which fail
-				// the `<` compare and stay "escaped").
-				var float min_s = 1000000000000000000000000000000.0
-				l = 0
-				while l < 8; l += 1 {
-					const float s = lzr.at(l) * lzr.at(l) + lzi.at(l) * lzi.at(l)
-					if s < min_s {
-						min_s = s
-					}
-				}
-				if min_s > 4.0 {
-					return 0
-				}
-			}
-			var accu = 0
-			l = 0
-			while l < 8; l += 1 {
-				const float z2 = lzr.at(l) * lzr.at(l)
-				if z2 + lzi.at(l) * lzi.at(l) <= 4.0 {
-					accu = accu + (128 >> l)
-				}
-			}
-			return accu
+		if min_s > 4.0 {
+			return 0
 		}
-		return 0
 	}
+	var accu = 0
+	var l = 0
+	while l < 8; l += 1 {
+		const z2 = zr.at(l) * zr.at(l)
+		if z2 + zi.at(l) * zi.at(l) <= 4.0 {
+			accu = accu + (128 >> l)
+		}
+	}
+	return accu
 }
 
 // Rows [y0, y1) of the image: each band has its own scratch rows and pixel
@@ -207,15 +68,8 @@ func band = (int size, int y0, int y1, out int) {
 	const float inv = 2.0 / (size as float)
 	const int pixel_count = (y1 - y0) * chunk_size
 	var pixels = Buffer<uint8>()
-	var zr = Buffer<float>()
-	var zi = Buffer<float>()
-	var d = Buffer<float>()
-	var cr = Buffer<float>()
 	pixels.alloc(pixel_count)
-	zr.alloc(8)
-	zi.alloc(8)
-	d.alloc(8)
-	cr.alloc(8)
+	var float[8] cr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 	// Each column's cr, computed once like the references' `xloc`.
 	var xloc = Buffer<float>()
 	xloc.alloc(size)
@@ -227,20 +81,20 @@ func band = (int size, int y0, int y1, out int) {
 	}
 
 	var checksum = 0
-	if pixel_count <= pixels.cap && 8 <= zr.cap && 8 <= zi.cap && 8 <= d.cap && 8 <= cr.cap {
+	if pixel_count <= pixels.cap {
 		var y = y0
 		while y < y1; y += 1 {
 			const float ci = (y as float) * inv - 1.0
 			var x = 0
 			while x < chunk_size; x += 1 {
 				var l = 0
-				while l < cr.cap; l += 1 {
+				while l < 8; l += 1 {
 					const int xl = x * 8 + l
 					if xl >= 0 && xl < xloc.cap {
 						cr.set(l, xloc.load(xl))
 					}
 				}
-				const int r = mbrot8(ref zr, ref zi, ref d, ref cr, ci)
+				const r = mbrot8(cr, ci)
 				const int off = (y - y0) * chunk_size + x
 				if off >= 0 && off < pixels.cap {
 					pixels.set(off, r as uint8)

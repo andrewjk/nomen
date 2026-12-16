@@ -8,7 +8,7 @@ import build_node from "./build_node.ts";
 import { emit_cond_branch } from "./build_operation_node.ts";
 import { tree_is_call_free } from "./build_operation_node.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
-import { emit_neon_vector_loop, emit_resident_splats } from "./neon_emit.ts";
+import { emit_neon_vector_loop } from "./neon_emit.ts";
 import type { NeonPlan } from "./neon_plan.ts";
 import type { UnrollPlan } from "./unroll.ts";
 import { emit_free } from "./utils/audit.ts";
@@ -157,9 +157,8 @@ export default function build_while_loop_node(
 				},
 				{
 					call_free,
-					// Enclosing-loop arms (the resident wrapper's j-loop, the
-					// block loop around it) pass vector=null but their bodies
-					// contain the vector kernel's x11-x15 pins — the published
+					// Enclosing-loop arms pass vector=null but their bodies
+					// contain a vector kernel's x11-x15 pins — the published
 					// clobber set gates their bracket pool off.
 					int_ext: call_free && !vector && !(status.vector_scratch_loops?.has(node) ?? false),
 				},
@@ -167,21 +166,10 @@ export default function build_while_loop_node(
 		);
 		// Field-pair SLP (ASM_PLAN_4): a pair hosting v8 (the NEON
 		// accumulator) makes the vector plan unsafe for this loop — drop
-		// it and emit the scalar loop. Resident plans never touch v8 (the
-		// straight-line peel and reductions keep to v0-v5/v9-v15 and their
-		// carried registers) and must not be dropped: their state lives in
-		// v-registers, so a scalar loop would read and write stale memory.
-		if (vector && !vector.resident && status.slp_pair_vregs?.has("v8")) {
+		// it and emit the scalar loop.
+		if (vector && status.slp_pair_vregs?.has("v8")) {
 			vector = null;
 		}
-	}
-
-	// Resident-kernel splats hoisted to this (the enclosing) loop: after
-	// the promotion loads above, so a promoted scalar operand is current.
-	if (status.pending_resident_splats?.node === node) {
-		const { plan } = status.pending_resident_splats;
-		status.pending_resident_splats = undefined;
-		emit_resident_splats(plan, status);
 	}
 
 	let pushed_labels = false;

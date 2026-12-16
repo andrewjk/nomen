@@ -40,18 +40,8 @@ import build_while_loop_node from "./build_while_loop_node.ts";
 import { cset_lowering_enabled } from "./cset_lower.ts";
 import { flag_form_enabled } from "./flag_form.ts";
 import { apply_forward_use, cset_flag_is_write_only, prepare_nir_forwarding } from "./forward.ts";
-import {
-	emit_resident_epilogue,
-	emit_resident_preheader,
-	neon_vectorization_enabled,
-} from "./neon_emit.ts";
-import {
-	plan_resident_kernel,
-	plan_resident_nest,
-	plan_vector_for,
-	plan_vector_loop,
-} from "./neon_plan.ts";
-import type { NeonPlan } from "./neon_plan.ts";
+import { neon_vectorization_enabled } from "./neon_emit.ts";
+import { plan_vector_for, plan_vector_loop } from "./neon_plan.ts";
 import { region_pool_enter, region_pool_exit } from "./region_pool.ts";
 import { slp_pair_enabled, try_emit_slp_pair } from "./slp_pair.ts";
 import { plan_full_unroll } from "./unroll.ts";
@@ -152,88 +142,15 @@ function emit_stmt_dispatch(
 				build_if_else_node(child as IfElseNode, status, nstmt);
 				return 1;
 			case "while": {
-				// Resident-kernel wrapper (value-level lane allocator): the
-				// enclosing loop's shape (scalar prologue + exactly one lane
-				// loop with a literal full-width bound) takes the carried-
-				// buffer form — v-registers across iterations, one load-group
-				// in the preheader and one store-group after the loop. The
-				// inner loop's plan is built HERE and handed to the inner
-				// dispatch through the pending stash.
-				// Two-level nest (the block loop around the resident kernel):
-				// the carried state stays in registers across the WHOLE outer
-				// loop — one load group before it, the store group on every
-				// exit edge (after it, and before each `return` inside it).
-				const nest =
-					neon_vectorization_enabled() && !status.resident_nest
-						? plan_resident_nest(nstmt, status)
-						: null;
-				if (nest) {
-					emit_resident_preheader(nest.kernel, status);
-					const saved_exit = status.resident_exit_plan;
-					status.resident_nest = nest;
-					status.resident_exit_plan = nest.kernel;
-					const seen = new Set<NeonPlan>();
-					status.resident_nest_seen = seen;
-					try {
-						build_while_loop_node(child as WhileLoopNode, status, nstmt, null, null);
-					} finally {
-						status.resident_nest = undefined;
-						status.resident_nest_seen = undefined;
-						status.resident_exit_plan = saved_exit;
-					}
-					// Every inner loop must have taken its register-reading
-					// vector form: one emitted scalar would read stale memory.
-					if (!seen.has(nest.kernel) || [...nest.reductions.values()].some((p) => !seen.has(p))) {
-						throw new Error("internal: resident nest loop emitted outside its plan");
-					}
-					emit_resident_epilogue(nest.kernel, status);
-					return 1;
-				}
-				// The nest's middle loop: the resident kernel without its own
-				// boundary sync (the nest's preheader/exits own it).
-				if (status.resident_nest?.mid_node === child) {
-					const plan = status.resident_nest.kernel;
-					status.pending_resident_plan = { node: status.resident_nest.inner_node, plan };
-					if (plan.resident_splats) {
-						status.pending_resident_splats = { node: child, plan };
-					}
-					build_while_loop_node(child as WhileLoopNode, status, nstmt, null, null);
-					status.pending_resident_plan = undefined;
-					status.pending_resident_splats = undefined;
-					return 1;
-				}
-				const resident = neon_vectorization_enabled()
-					? plan_resident_kernel(nstmt, index, ctx.stmts, status)
-					: null;
-				if (resident) {
-					emit_resident_preheader(resident.plan, status);
-					status.pending_resident_plan = { node: resident.inner_node, plan: resident.plan };
-					if (resident.plan.resident_splats) {
-						status.pending_resident_splats = { node: child, plan: resident.plan };
-					}
-					build_while_loop_node(child as WhileLoopNode, status, nstmt, null, null);
-					status.pending_resident_plan = undefined;
-					status.pending_resident_splats = undefined;
-					emit_resident_epilogue(resident.plan, status);
-					return 1;
-				}
 				// NEON vectorization + full-unroll planning ride exactly this
 				// dispatch point: the plans need the NIR list (init check +
 				// post-loop reads), which only exists under an active cursor.
 				// Null plans leave emission byte-identical to the scalar loop.
-				let neon_plan: ReturnType<typeof plan_vector_loop> = null;
-				const nest_reduction = status.resident_nest?.reductions.get(child);
-				if (status.pending_resident_plan && status.pending_resident_plan.node === child) {
-					neon_plan = status.pending_resident_plan.plan;
-					status.pending_resident_plan = undefined;
-				} else if (nest_reduction) {
-					neon_plan = nest_reduction;
-				} else if (neon_vectorization_enabled()) {
-					neon_plan = plan_vector_loop(nstmt, index, ctx.stmts, status);
-				}
-				// A vector plan wins over full unrolling: the builder would take
-				// the unroll path first, and a resident kernel's wrapper keeps
-				// the lane state in registers the scalar copies never update.
+				const neon_plan = neon_vectorization_enabled()
+					? plan_vector_loop(nstmt, index, ctx.stmts, status)
+					: null;
+				// A vector plan wins over full unrolling (the builder would
+				// take the unroll path first).
 				const unroll_plan = neon_plan
 					? null
 					: plan_full_unroll(nstmt, index, ctx.stmts, status.induction_const);

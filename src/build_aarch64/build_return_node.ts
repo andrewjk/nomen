@@ -46,7 +46,6 @@ import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chai
 import { build_operand, load_nullable_has } from "./build_operation_node.ts";
 import { emit_typed_store } from "./build_struct_node.ts";
 import { emit_expr_from_nir } from "./emit_nir.ts";
-import { emit_resident_epilogue } from "./neon_emit.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_malloc } from "./utils/audit.ts";
 import {
@@ -231,12 +230,6 @@ export default function build_return_node(
 	status.return_assign_struct_size = undefined;
 	status.return_assign_flag = undefined;
 	status.return_assign_flag_offset = undefined;
-	// A return out of a resident nest (neon_plan.plan_resident_nest) is one
-	// of its exit edges: the carried registers go back to their
-	// caller-visible buffers before anything else.
-	if (status.resident_exit_plan && !node.from_inline) {
-		emit_resident_epilogue(status.resident_exit_plan, status);
-	}
 	try {
 		build_function_return(node, status, nir_value);
 	} finally {
