@@ -10,9 +10,8 @@ import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 
 /**
- * Min/max update reordering — a release-mode AST pre-pass for the C
- * backend (the aarch64 backend does the same at the assembly level, see
- * asm_minmax_reassoc.ts).
+ * Min/max update reordering — a release-mode AST pre-pass for both
+ * native backends.
  *
  * The edit-distance cell
  *
@@ -33,8 +32,10 @@ import type ValueNode from "../nodes/ValueNode.ts";
  *     const insertion = curr.at(i - 1) + 1
  *     if insertion < best { best = insertion }
  *
- * leaving one compare-and-select on the chain (bench2 levenshtein, C
- * backend: about 1.7x).
+ * leaving one compare-and-select on the chain. Any dynamic-programming
+ * recurrence that takes a min or max over neighbouring cells (edit
+ * distance, LCS-style alignments, DTW) has this shape; clang and GCC keep
+ * the source order (bench2 levenshtein: about 1.7x on the C backend).
  *
  * Shape: a run of two or more consecutive top-level statement pairs of a
  * loop body, each

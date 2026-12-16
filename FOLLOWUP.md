@@ -1404,3 +1404,13 @@ mandelbrot 4000 686 / 655 / 594. Cheap fixes are used up; the rest needs:
 - Tried without gain: hoisting loops' 100000 bound out of the loop, pairing
   nbody's sqrt/div into `.2d` ops by hand (one pair: 536 → 535), a
   single-writeback prologue for fibonacci, `-mcpu=native` for the C build.
+
+## aarch64: a float `+=` of array reads spills through the stack
+
+`total += a.at(i) * b.at(i)` on two `Array<float>` params (with `total` in
+`d8`) loads each element into `d0` and round-trips the accumulator and the
+first product operand through `str …, [sp, #-16]!` / `ldr …, [sp], #16`
+every iteration. Not investigated: a likely cause is that the compound
+form doesn't reach build_assignment_node's call-free float expression tree
+(v16+ temps). Seen in `test/public_buffer_array.test.ts` ("a float Array element
+loads straight into a d register"); the same code at 46e0caa93.

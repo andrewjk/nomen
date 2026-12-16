@@ -3,6 +3,8 @@ import { expect, test } from "vite-plus/test";
 import {
 	duplicate_loop_headers_lines,
 	merge_value_tests_lines,
+	set_loop_header_dup_enabled,
+	set_value_tests_merge_enabled,
 } from "../src/build_aarch64/asm_value_tests";
 
 const code = (lines: string[]): string[] =>
@@ -64,6 +66,33 @@ test("merge_value_tests -- a constant arm merges into a move", () => {
 	const out = code(merge_value_tests_lines(lines));
 	expect(out).toContain("mov x0, x23");
 	expect(out).toContain("cmp x23, #2");
+});
+
+test("merge_value_tests -- arms writing another register merge too", () => {
+	// \`if n == 0 { r = a } ... if n == 1 { r = a + 1 }\` into a local held
+	// in x5 rather than the return register.
+	const lines = FIB.map((l) => l.replace(/^add x0, x24, #(\d)$/, "add x5, x24, #$1"));
+	const out = code(merge_value_tests_lines(lines));
+	expect(out).toContain("cmp x23, #2");
+	expect(out).toContain("add x5, x24, x23");
+	expect(out).not.toContain("add x5, x24, #1");
+});
+
+test("merge_value_tests -- arms writing different registers stay", () => {
+	const lines = FIB.map((l) => (l === "add x0, x24, #1" ? "add x5, x24, #1" : l));
+	expect(merge_value_tests_lines(lines)).toBe(lines);
+});
+
+test("merge_value_tests and duplicate_loop_headers -- kill switches", () => {
+	set_value_tests_merge_enabled(false);
+	set_loop_header_dup_enabled(false);
+	try {
+		expect(merge_value_tests_lines(FIB)).toBe(FIB);
+		expect(duplicate_loop_headers_lines(FIB)).toBe(FIB);
+	} finally {
+		set_value_tests_merge_enabled(true);
+		set_loop_header_dup_enabled(true);
+	}
 });
 
 test("duplicate_loop_headers -- the back-edge becomes a copy of the header chain", () => {

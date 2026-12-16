@@ -48,7 +48,6 @@ import {
 	is_macho_platform,
 	rename_macho_local_functions_lines,
 } from "./build_aarch64/asm_macho_labels.ts";
-import { minmax_reassoc_lines } from "./build_aarch64/asm_minmax_reassoc.ts";
 import { narrow_dead_upper_lines } from "./build_aarch64/asm_narrow.ts";
 import {
 	eliminate_dead_copy_moves_lines,
@@ -187,10 +186,10 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 	// loop-carried integer add chains (reroot_carried_adds.ts). The AST is
 	// shared between builds, so the rewrite is undone afterwards.
 	const undo = options.optimize && options.arch !== "js" ? reroot_carried_adds(root) : undefined;
-	// C only: the aarch64 backend reorders the same chains in its assembly
-	// (asm_minmax_reassoc.ts).
+	// Both native backends: move a min/max chain's loop-carried update last
+	// (reorder_minmax_updates.ts).
 	const undo_minmax =
-		options.optimize && (options.arch ?? "c") === "c" ? reorder_minmax_updates(root) : undefined;
+		options.optimize && options.arch !== "js" ? reorder_minmax_updates(root) : undefined;
 	try {
 		return build_impl(root, options);
 	} finally {
@@ -1102,10 +1101,6 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// iteration stored reads a register instead (see asm_loop_carry.ts).
 		// After branch_cinc, whose selects leave loop bodies straight-line.
 		step(loop_carry_lines);
-		// A chain of min/max selects applies its loop-carried candidate last
-		// (see asm_minmax_reassoc.ts). After loop_carry, which turns the
-		// carried reload into a register the chain can be traced through.
-		step(minmax_reassoc_lines);
 		// Loop-invariant element promotion — an element the loop reads and
 		// writes at one fixed address lives in a register for the loop,
 		// loaded before it and stored after it (see asm_element_promote.ts).

@@ -1,8 +1,11 @@
 /**
- * Two control-flow folds for small recursive kernels (bench2's fibonacci):
+ * Two control-flow folds:
  *
- * 1. merge_value_tests_lines: a chain of equality tests whose arms return
- *    the tested value itself becomes one unsigned range test.
+ * 1. merge_value_tests_lines: a chain of equality tests whose arms each set
+ *    one register to the tested value (or to a base plus it) becomes one
+ *    unsigned range test — LLVM's switch-to-linear-map. The base-case idiom
+ *    `if n == 0 { return 0 }` / `if n == 1 { return 1 }` is the common
+ *    source; the arms may write any x register, not only the return value.
  *
  *        cbnz x23, L1                  cmp x23, #2
  *        add x0, x24, #0               b.hs L2
@@ -14,8 +17,9 @@
  *        b R
  *      L2:
  *
- *    Arm k produces `xA + k` (or `k`) exactly when n == k, so the merged arm
- *    produces `xA + n` (or `n`) for every n in [0, m]: `(uint64)n < m + 1`.
+ *    Arm k produces `xA + k` (or `k`) in xD exactly when n == k, so the
+ *    merged arm produces `xA + n` (or `n`) for every n in [0, m]:
+ *    `(uint64)n < m + 1`. Every arm must write the same xD.
  *
  * 2. duplicate_loop_headers_lines: tail duplication for loops whose header
  *    test jumps INTO the body and falls through into an exit stub (the
@@ -38,7 +42,21 @@
  *    The copied chain ends in an unconditional branch, so nothing falls out
  *    of the copy into the code after the old back-edge; labels inside the
  *    chain are renamed in the copy (only the copy jumps to them).
+ *
+ * Kill-switches: `set_value_tests_merge_enabled(false)`,
+ * `set_loop_header_dup_enabled(false)`.
  */
+
+let value_tests_merge_on = true;
+let loop_header_dup_on = true;
+
+export function set_value_tests_merge_enabled(enabled: boolean): void {
+	value_tests_merge_on = enabled;
+}
+
+export function set_loop_header_dup_enabled(enabled: boolean): void {
+	loop_header_dup_on = enabled;
+}
 
 const LABEL_RE = /^([A-Za-z_.$][\w.$]*):$/;
 const B_RE = /^b ([A-Za-z_.$][\w.$]*)$/;
@@ -99,22 +117,25 @@ function label_reads_flags(lines: string[], at: Map<string, number>, l: string):
 const MOV_RR_RE = /^mov (x\d+), (x\d+)$/;
 
 interface Arm {
+	/** The register the arm writes. */
+	dest: string;
 	/** The arm's value: `xA + k` (base set) or `k`. */
 	base: string | null;
 }
 
-/** `add x0, xA, #k` / `mov x0, xA` (k = 0) / `mov x0, #k`. */
+/** `add xD, xA, #k` / `mov xD, xA` (k = 0) / `mov xD, #k`. */
 function arm_value(t: string, k: number): Arm | null {
-	let m = /^add x0, (x\d+), #(\d+)$/.exec(t);
-	if (m && Number(m[2]) === k && m[1] !== "x0") return { base: m[1] };
-	m = /^mov x0, (x\d+)$/.exec(t);
-	if (m && k === 0 && m[1] !== "x0") return { base: m[1] };
-	m = /^mov x0, #(\d+)$/.exec(t);
-	if (m && Number(m[1]) === k) return { base: null };
+	let m = /^add (x\d+), (x\d+), #(\d+)$/.exec(t);
+	if (m && Number(m[3]) === k && m[2] !== m[1]) return { dest: m[1], base: m[2] };
+	m = /^mov (x\d+), (x\d+)$/.exec(t);
+	if (m && k === 0 && m[2] !== m[1]) return { dest: m[1], base: m[2] };
+	m = /^mov (x\d+), #(\d+)$/.exec(t);
+	if (m && Number(m[2]) === k) return { dest: m[1], base: null };
 	return null;
 }
 
 export function merge_value_tests_lines(input: string[]): string[] {
+	if (!value_tests_merge_on) return input;
 	let out: string[] | null = null;
 	let uses: Map<string, number> | null = null;
 	let at: Map<string, number> | null = null;
@@ -153,6 +174,7 @@ export function merge_value_tests_lines(input: string[]): string[] {
 		}
 		// Each arm's body and exit, from arm 0 on.
 		let base: string | null | undefined;
+		let dest: string | undefined;
 		let exit: string | null = null;
 		let k = 0;
 		let cursor = p;
@@ -171,7 +193,8 @@ export function merge_value_tests_lines(input: string[]): string[] {
 				break;
 			}
 			if (base === undefined) base = arm.base;
-			if (arm.base !== base || arm.base === n) {
+			if (dest === undefined) dest = arm.dest;
+			if (arm.base !== base || arm.base === n || arm.dest !== dest) {
 				ok = false;
 				break;
 			}
@@ -205,7 +228,7 @@ export function merge_value_tests_lines(input: string[]): string[] {
 			next_label = bn[2];
 			cursor = q2 + 1;
 		}
-		if (!ok || k < 1 || exit === null || base === undefined) continue;
+		if (!ok || k < 1 || exit === null || base === undefined || dest === undefined) continue;
 		at ??= label_lines(lines);
 		const tail = at.get(next_label);
 		if (tail === undefined || tail <= i) continue;
@@ -217,7 +240,7 @@ export function merge_value_tests_lines(input: string[]): string[] {
 		out[i] = [
 			`cmp ${n}, #${k + 1}`,
 			`b.hs ${next_label}`,
-			base === null ? `mov x0, ${n}` : `add x0, ${base}, ${n}`,
+			base === null ? `mov ${dest}, ${n}` : `add ${dest}, ${base}, ${n}`,
 			`b ${exit}`,
 		].join("\n");
 		// Line numbers stay put (blanked in place); labels are unchanged
@@ -232,6 +255,7 @@ const DUP_BAD_RE = /^(?:bl|blr|br|svc|tbz|tbnz|eret|brk|hlt)\b|^\.|^#/;
 let dup_counter = 0;
 
 export function duplicate_loop_headers_lines(input: string[]): string[] {
+	if (!loop_header_dup_on) return input;
 	let out: string[] | null = null;
 	const at = label_lines(input);
 	for (let j = 0; j < input.length; j++) {
