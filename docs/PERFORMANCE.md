@@ -395,12 +395,15 @@ large size, why it is slower where it is, and what would fix it. Numbers in
   Zig add a node per entry. It now uses the System library's `LinkedList`
   through public calls, adding a node per new key until the cache is full,
   as the references do. Measured side by side, this changed Nomen's time by
-  under 10%, so the profile below still describes where the time goes.
-- **Result (large):** A 1,708, C 881, Go 1,773, Zig 460, Rust 1,084.
+  under 10%. The timings and profile below were taken before the change; they
+  still describe where the time goes, but not to the millisecond.
+- **Result (large):** A 1,420, C 847, Go 1,758, Zig 456, Rust 1,083 (the
+  table above).
   - C passes (beats Go and Rust).
-  - A beats only Go, by 4%. To beat Rust, A must cut its time by 38%.
+  - A beats only Go, by 19%. To beat Rust, A must cut its time by 25%.
 - **Why A is slower than C.** Every hot instruction is in a method:
-  `LRU.get`/`put`/`unlink`/`link_tail` and
+  `LRU.get`/`put`/`unlink`/`push_back`, the `LinkedList` link accessors
+  (`next_at`/`previous_at`/`set_next`/`set_previous`) and
   `Map.get_or`/`set`/`remove`/`find_slot`. So:
   - every guard in them pays the unfused `cset/cmp/beq` (§4.1);
   - the probe loops contain branches, so no loop pass applies (§4.2);
@@ -422,11 +425,13 @@ large size, why it is slower where it is, and what would fix it. Numbers in
 - **Why Zig is 2× faster than everyone** (not profiled). Its LRU is an
   intrusive doubly linked list keyed through `std.HashMap`. That map checks
   a one-byte fingerprint per slot before touching any key, and keeps
-  metadata, keys and values in one allocation. A Nomen `Map` keeps four
-  separately allocated parallel buffers (`keys`, `values`, `used`,
-  `hashes`), so a probe can touch four cache lines.
-- **Fixes:** §7 items 1, 3, 4, 5 and 6 for A. Item 14 (Map layout) helps
-  both backends.
+  metadata, keys and values in one allocation. A Nomen `Map` keeps three
+  separately allocated parallel buffers (`keys`, `values` and `used`, the
+  control words; four before item 14's first step), so a probe can touch
+  three cache lines.
+- **Fixes:** §7 items 1, 3, 5 and 6 for A have landed, and item 4 was tried
+  and dropped. Item 14 (Map layout) helps both backends; its first step has
+  landed (below).
 - **Item 14, first step landed:** Map and Set now keep one control word
   per slot (0 = empty, else the hash tag with the top bit set) instead of
   separate `used` and `hashes` buffers, so a probe loads one word per slot

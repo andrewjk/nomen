@@ -453,8 +453,8 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   Readonly fields are protected (kept across undeclared calls, and a
   function that changes one must declare it) only one level below the
   parameter (`p.size`). Nested ones (`self.nkeys.cap`, a Buffer field's
-  cap) are dropped by any undeclared `ref` call, so code like lru.nm
-  re-guards after a helper call. Covering every depth would need
+  cap) are dropped by any undeclared `ref` call, so code that indexes a
+  Buffer field must re-guard after a helper call. Covering every depth would need
   declarations on ~60 library methods (List/Map/StableList internals,
   Regex's rx_compile), but it would bring those facts back. There is also
   no form for "may change to any value" (a write of a local the signature
