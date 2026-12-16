@@ -1442,3 +1442,23 @@ C and aarch64 backends do that. The JS backend's lowering panics instead
 lowering of `int.parse` follow the documented rules (seen while moving
 `int.parse` to `atoll`, test/number_to_string.test.ts).
 
+## aarch64: inlining a probe loop costs knucleotide 28%
+
+The Map/Set probe loop is hand-copied into `Map.add`, `get`, `get_or`, `has`
+and `Set.has`, `get`, `get_or` (the "find_slot's probe, inlined" comments).
+Replacing the copies with one `internal inline func probe` (slot on a hit,
+`-1 - slot` on a miss) was tried and measured, interleaved best-of-7 user time:
+
+| bench | aarch64 old → new | C old → new |
+|---|---|---|
+| knucleotide (input ×40) | 0.18s → 0.23s (+28%) | 0.16s → 0.16s |
+| lru 1000 20000000 | 1.19s → 1.16s | 0.89s → 0.90s |
+| map_remove 200000 40 | 2.14s → 2.11s | 2.08s → 2.10s |
+
+C is unchanged; aarch64 regresses because the spliced callee is worse than the
+hand copy in `Map_int_int_add`: a 96-byte frame appears, the hash tag spills to
+`[x29, #24]`, x24/x25 get saved, and the early `return i` becomes
+`mov x0, x24; b inline_ret` followed by `cmp x0, #0; b.lt` after the loop.
+Once the aarch64 inliner splices a one-loop callee with an early return
+without the frame and spills (and threads the return value's sign test into
+the branch), the copies can collapse into the helper. Until then they stay.
