@@ -122,7 +122,8 @@ through `q` stays silent), and a call reads its callee — a called closure
 (`"\{f()}"`) and a `T: type` parameter constructed as `T()` count as used.
 Regression tests live in `test/warnings.test.ts`.
 
-- `Method receiver 'self' mutates only value-type storage — declare '{}'` used
+- `Method receiver 'self' mutates only value-type storage — declare an empty
+field set ('ref self {}')` used
   to fire on every simple `ref self` setter (README Counter, SPEC `readonly`
   Counter). Plain-struct receivers now DERIVE `{}` — every field a Copyable
   struct can declare is value storage, so the wildcard provably displaces

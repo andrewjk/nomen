@@ -1520,11 +1520,3 @@ int (expected char)": overload resolution of `StringBuilder.append`
 expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
 
-## A task moved into a function leaks
-
-Seen 2026-12-16. A started `Task` passed `mv` into a user function that
-consumes it there (`func peek = (mv Task<uint64> t) { t.result() }`, called
-as `peek(mv t)` inside an `async` block) leaks 5 allocations under `--audit`
-on both backends; the same task used locally (`t.result()` in the block)
-doesn't. The callee's `mv` task parameter is likely never destroyed (or the
-block's join still owns it and skips it as moved).

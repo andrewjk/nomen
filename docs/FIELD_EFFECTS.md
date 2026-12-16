@@ -34,7 +34,8 @@ the edit is local:
   annotations"), so the silent fallback only covers third-party code and
   trait-dispatched receivers. A direct self-recursive call is not an
   unknown — it has the function's own effects;
-- an un-annotated ref that displaces nothing says `declare '{}'` — so calls
+- an un-annotated ref that displaces nothing says `declare an empty field set
+('ref Item item {}')` — so calls
   stop invalidating callers' borrows — unless the type is copyable and the
   parameter is never written through, in which case taking it by value is the
   better shape (no fix: the call sites would change too);

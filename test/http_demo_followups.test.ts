@@ -112,8 +112,8 @@ pub func main = () {
 }
 `);
 		expect(parsed.errors.map((e) => e.message)).toEqual([]);
-		expect(parsed.warnings.map((e) => e.message).filter((m) => m.includes("declare '{}'"))).toEqual(
-			[],
-		);
+		expect(
+			parsed.warnings.map((e) => e.message).filter((m) => m.includes("declare an empty field set")),
+		).toEqual([]);
 	});
 });

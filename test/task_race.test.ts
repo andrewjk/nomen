@@ -414,3 +414,56 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+describe("tasks passed to functions", () => {
+	// A task moved into a function is the callee's: it is destroyed there,
+	// whether the callee reads its result or never touches it.
+	batch.test(
+		"a task read in the callee is freed",
+		`import System
+
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+func peek = (ref List<Task<uint64>> outer, mv Task<uint64> t) {
+	Console.write_line("\\{outer.length} \\{t.result() !! 0}")
+}
+
+pub func main = () {
+	var outer = List<Task<uint64>>()
+	async {
+		peek(ref outer, Thread(compute(1)).start())
+	}
+	Console.write_line("done")
+}
+`,
+		"task_param_read",
+		"0 2\ndone\n",
+		{ raw: true },
+	);
+	batch.test(
+		"a task the callee ignores is freed",
+		`import System
+
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+func drop_it = (mv Task<uint64> t) {
+	Console.write_line("dropped")
+}
+
+pub func main = () {
+	async {
+		var t = Thread(compute(1)).start()
+		drop_it(mv t)
+	}
+	Console.write_line("done")
+}
+`,
+		"task_param_ignored",
+		"dropped\ndone\n",
+		{ raw: true },
+	);
+});

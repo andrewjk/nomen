@@ -26,6 +26,7 @@ import find_parking_under_lock from "./utils/lock_parking.ts";
 import { is_owning_struct_value_type } from "./utils/ownership.ts";
 import type QuickFix from "./utils/QuickFix.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 
 /**
@@ -178,7 +179,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 					// would push users away from the permissive shape.
 					add_warning(
 						status,
-						`Method receiver 'self' mutates only value-type storage — declare '{}' so calls keep callers' borrows alive`,
+						`Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive`,
 						param.name_start ?? param.start,
 						field_set_quick_fix(param, []),
 					);
@@ -223,7 +224,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				// Scalar mutations only: `{}` is exact (they displace nothing).
 				add_warning(
 					status,
-					`Ref parameter '${param.name}' displaces no heap field — declare '{}' so calls keep callers' borrows alive`,
+					`Ref parameter '${param.name}' displaces no heap field — declare an empty field set (${empty_field_set_spelling(param)}) so calls keep callers' borrows alive`,
 					param.start,
 					field_set_quick_fix(param, []),
 				);
@@ -231,7 +232,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				// A pure reader of an owning struct: `ref` is its borrow spelling.
 				add_warning(
 					status,
-					`Ref parameter '${param.name}' is never written through — declare '{}' so calls keep callers' borrows alive`,
+					`Ref parameter '${param.name}' is never written through — declare an empty field set (${empty_field_set_spelling(param)}) so calls keep callers' borrows alive`,
 					param.start,
 					field_set_quick_fix(param, []),
 				);
@@ -621,4 +622,10 @@ function add_warning(
 ): void {
 	if (!status.warnings) status.warnings = [];
 	status.warnings.push({ message, start, line: 0, column: 0, ...(quick_fix ? { quick_fix } : {}) });
+}
+
+/** The parameter as declared with an empty field set: `'ref Item item {}'`. */
+function empty_field_set_spelling(param: ParameterNode): string {
+	const type = type_name(param.type);
+	return `'${type.startsWith("ref ") ? type : `ref ${type}`} ${param.name} {}'`;
 }

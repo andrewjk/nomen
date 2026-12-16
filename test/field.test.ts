@@ -315,7 +315,7 @@ pub func main = (Init init) {
 `);
 			expect(r.errors).toEqual([]);
 			expect(r.warnings).toContain(
-				"Method receiver 'self' mutates only value-type storage — declare '{}' so calls keep callers' borrows alive",
+				"Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive",
 			);
 		});
 
@@ -346,7 +346,7 @@ pub func main = (Init init) {
 `);
 			expect(r.errors).toEqual([]);
 			expect(r.warnings).not.toContain(
-				"Method receiver 'self' mutates only value-type storage — declare '{}' so calls keep callers' borrows alive",
+				"Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive",
 			);
 		});
 
@@ -374,7 +374,7 @@ pub func main = (Init init) {
 `);
 			expect(r.errors).toEqual([]);
 			expect(r.warnings).not.toContain(
-				"Method receiver 'self' mutates only value-type storage — declare '{}' so calls keep callers' borrows alive",
+				"Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive",
 			);
 
 			const forwarded = run(`
@@ -687,7 +687,7 @@ pub func main = (Init init) {
 `);
 			expect(r.errors).toEqual([]);
 			expect(r.warnings).toContain(
-				"Ref parameter 'item' is never written through — declare '{}' so calls keep callers' borrows alive",
+				"Ref parameter 'item' is never written through — declare an empty field set ('ref Item item {}') so calls keep callers' borrows alive",
 			);
 		});
 
@@ -729,7 +729,7 @@ pub func main = (Init init) {
 `);
 			expect(r.errors).toEqual([]);
 			expect(r.warnings).toContain(
-				"Ref parameter 'item' displaces no heap field — declare '{}' so calls keep callers' borrows alive",
+				"Ref parameter 'item' displaces no heap field — declare an empty field set ('ref Item item {}') so calls keep callers' borrows alive",
 			);
 		});
 

@@ -204,6 +204,9 @@ function receiver_escapes_through(
 	const overloads = struct.functions.filter((f) => f.name === method_name);
 	if (overloads.length === 0) return true;
 	for (const func of overloads) {
+		// A value struct is only borrowed by a method that doesn't take
+		// `mv self`, whatever its body does (a raw `Task.result` included).
+		if (borrows_box(func, struct)) continue;
 		if (receiver_escapes(func, struct.name, state)) return true;
 	}
 	return false;
@@ -226,7 +229,7 @@ function receiver_escapes(
 }
 
 /**
- * Whether `func` only borrows a boxed value-struct receiver. The trait box is
+ * Whether `func` only borrows a value-struct receiver (boxed or not). The trait box is
  * the callee's own heap shell: a method that takes `self` (or `ref self`)
  * sees a pointer into it and may move fields out — a spawnable's raw `start`
  * does, leaving `started` so its destroy no-ops — but can't keep the shell.
