@@ -262,9 +262,13 @@ describe("bench/nomen/pidigits.nm", () => {
 	});
 
 	test("produces correct output on both backends", async () => {
-		// check_output compares only a prefix; pidigits prints 2000 digits
-		// then "\t:2000". Verify the well-known opening of pi.
-		await build_and_check_bench("pidigits", "31415926535897932384626433832795028841971693993751");
+		// check_output compares only a prefix; pidigits prints 2000 digits in
+		// the benchmark's format, ten per line with a "\t:N" count. Verify the
+		// well-known opening of pi.
+		await build_and_check_bench(
+			"pidigits",
+			"3141592653\t:10\n5897932384\t:20\n6264338327\t:30\n9502884197\t:40\n",
+		);
 	});
 });
 
