@@ -54,6 +54,7 @@ import {
 	is_field_struct_borrow,
 } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
+import { emit_constant_divide } from "./utils/constant_divide.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import {
 	allocate_stack_space,
@@ -535,9 +536,18 @@ function build_int_tree_inner(
 			ensure_newline(status);
 			const rs = src_reg(op.right_value);
 			const rreg = rs ?? `x${INT_TREE_FIRST + next.v++}`;
+			const unsigned = int_op_is_unsigned(op);
+			// A literal divisor: its register holds the reciprocal instead.
+			const divisor = op.op === "/" && !rs ? literal_divisor(op) : undefined;
+			if (
+				divisor !== undefined &&
+				emit_constant_divide(dest, lreg, rreg, divisor, unsigned, status)
+			) {
+				if (op_result_wraps(op)) emit_sized_wrap(dest, op.type?.name, status);
+				return dest;
+			}
 			if (!rs) build_int_tree(op.right_value, rreg, next, status);
 			ensure_newline(status);
-			const unsigned = int_op_is_unsigned(op);
 			emit_asm(status, `${map_op(op.op, unsigned)} ${dest}, ${lreg}, ${rreg}\n`);
 			if (op_result_wraps(op)) emit_sized_wrap(dest, op.type?.name, status);
 			return dest;
@@ -1168,6 +1178,24 @@ function map_cmp(op: string, unsigned: boolean = false): string {
 		default:
 			return "eq";
 	}
+}
+
+/**
+ * The literal divisor of an integer `/` or `%` (`n / 10`) that
+ * emit_constant_divide may replace with a reciprocal multiply. Not for
+ * int32/uint32, which divide in w registers.
+ */
+function literal_divisor(node: OperationNode): bigint | undefined {
+	if (node.op !== "/" && node.op !== "%") return undefined;
+	if (is_float_type(node) || is_float_type(node.left_value) || is_float_type(node.right_value)) {
+		return undefined;
+	}
+	if (w32_divide_type(node)) return undefined;
+	const right = node.right_value;
+	if (right?.node_type !== "value") return undefined;
+	const text = (right as ValueNode).value;
+	if (typeof text !== "string" || !is_int_literal(text)) return undefined;
+	return parse_int_literal_bigint(text) ?? undefined;
 }
 
 function map_op(op: string, unsigned: boolean = false): string {
@@ -2927,6 +2955,13 @@ function build_operation_node_root(
 			return;
 		}
 		if (ls) {
+			const divisor = node.op === "/" ? literal_divisor(node) : undefined;
+			if (
+				divisor !== undefined &&
+				emit_constant_divide(hint ?? "x0", ls, "x0", divisor, unsigned, status)
+			) {
+				return;
+			}
 			build_operand(node.right_value, "x0", status);
 			ensure_newline(status);
 			emit_op(hint ?? "x0", ls, "x0");
@@ -2936,6 +2971,16 @@ function build_operation_node_root(
 			build_operand(node.left_value, "x0", status);
 			ensure_newline(status);
 			emit_op(hint ?? "x0", "x0", rs);
+			return;
+		}
+		const hint_divisor = hint && node.op === "/" ? literal_divisor(node) : undefined;
+		if (hint && hint_divisor !== undefined) {
+			build_operand(node.left_value, "x1", status);
+			ensure_newline(status);
+			if (emit_constant_divide(hint, "x1", "x2", hint_divisor, unsigned, status)) return;
+			build_operand(node.right_value, "x2", status);
+			ensure_newline(status);
+			emit_op(hint, "x1", "x2");
 			return;
 		}
 		if (hint) {
@@ -2968,13 +3013,38 @@ function build_operation_node_root(
 		}
 	}
 
+	// A literal divisor (`n / 10`, `n % 10`): a high multiply by its
+	// reciprocal (utils/constant_divide.ts), the quotient into x0 (or x3,
+	// which `%`'s msub reads, with the divisor reloaded into x2).
+	const generic_divisor = !is_comparison(node.op) ? literal_divisor(node) : undefined;
+	let operands_built = false;
+	if (generic_divisor !== undefined) {
+		build_operand(node.left_value, "x1", status);
+		ensure_newline(status);
+		const divide_unsigned = int_op_is_unsigned(node);
+		const quotient = node.op === "%" ? "x3" : "x0";
+		if (emit_constant_divide(quotient, "x1", "x2", generic_divisor, divide_unsigned, status)) {
+			if (node.op === "%") {
+				build_operand(node.right_value, "x2", status);
+				ensure_newline(status);
+				emit_asm(status, `msub x0, x3, x2, x1\n`);
+			}
+			return;
+		}
+		build_operand(node.right_value, "x2", status);
+		ensure_newline(status);
+		operands_built = true;
+	}
+
 	// Spill-order elimination (ASM_PLAN_2 tranche B): complex-left builds
 	// FIRST (nothing live to destroy); spill only when both sides are
 	// complex (the right's eval would clobber x1).
 	const left_simple_op = is_simple(node.left_value);
 	const need_spill = !left_simple_op && !is_simple(node.right_value);
 
-	if (!left_simple_op) {
+	if (operands_built) {
+		// Both are in x1/x2 already.
+	} else if (!left_simple_op) {
 		build_operand(node.left_value, "x1", status);
 		if (need_spill) {
 			ensure_newline(status);

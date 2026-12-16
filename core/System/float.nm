@@ -1300,11 +1300,9 @@ pub struct float: Stringable {
 	// word-sized copies out of the scratch digits (kept in the reserved
 	// slack), which over-copy into that slack.
 	internal func write_decimal = (ref StringBuilder sb {}, uint64 f, int e10) {
-		// x / 10^8 as a high multiply by its reciprocal, ceil(2^90 / 10^8)
-		// (exact for every uint64): our backend divides with `udiv`.
-		const q1 = float.mul_hi(f, 0xABCC77118461CEFD) >> 26
+		const q1 = f / 100000000
 		const lo = f - q1 * 100000000
-		const hi = float.mul_hi(q1, 0xABCC77118461CEFD) >> 26
+		const hi = q1 / 100000000
 		const mid = q1 - hi * 100000000
 		const w0 = float.digit_lanes(mid)
 		const w1 = float.digit_lanes(lo)

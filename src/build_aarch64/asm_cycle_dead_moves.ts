@@ -108,6 +108,7 @@ const PURE_DEF_OPS = new Set([
 	"mul",
 	"madd",
 	"msub",
+	"smulh",
 	"umulh",
 	"neg",
 	"mvn",

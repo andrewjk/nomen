@@ -474,6 +474,153 @@ function hoist_one_fmov(input: string[]): string[] | null {
 	return null;
 }
 
+/** Kill switch for hoisting in-loop integer constants (phase 4). */
+let int_hoist_on = true;
+export function set_int_const_hoist_enabled(enabled: boolean): void {
+	int_hoist_on = enabled;
+}
+
+/**
+ * The multi-instruction integer constant materialized at line `i` into an
+ * x-register, with the lines it spans: a literal-pool `ldr xN, =K`, or a
+ * `movz` followed by its `movk`s. A single `mov xN, #K` is left in place:
+ * hoisting saves one cheap instruction and hides the immediate from the
+ * folds that run later (`lsr` + `and #255` → `ubfx`).
+ */
+function int_constant_at(
+	parsed: (AsmInstruction | null)[],
+	i: number,
+): { reg: string; end: number } | null {
+	const instr = parsed[i];
+	if (!instr || instr.operands.length < 2) return null;
+	const dst = instr.operands[0];
+	if (dst.kind !== "reg" || dst.cls !== "gpr" || !/^x\d+$/.test(dst.name)) return null;
+	const src = instr.operands[1];
+	if (
+		instr.op === "ldr" &&
+		instr.operands.length === 2 &&
+		src.kind === "imm" &&
+		src.raw.startsWith("=")
+	) {
+		return { reg: dst.name, end: i + 1 };
+	}
+	if (instr.op === "movz") {
+		let end = i + 1;
+		while (end < parsed.length) {
+			const next = parsed[end];
+			const nd = next?.operands[0];
+			if (!next || next.op !== "movk" || nd?.kind !== "reg" || nd.name !== dst.name) break;
+			end++;
+		}
+		return end > i + 1 ? { reg: dst.name, end } : null;
+	}
+	return null;
+}
+
+/**
+ * Phase 4 — hoist one in-cycle integer constant (`ldr xN, =K`, a
+ * `movz`/`movk` run) to the preheader under a fresh caller-saved
+ * register, renaming the reads it reaches: the int analog of
+ * hoist_one_fmov, with the same soundness rules. A divide by a literal
+ * reloads its reciprocal every iteration otherwise (`x = x / 10`).
+ *
+ * The fresh register comes from x9–x15 and is textually absent from the
+ * whole function in either view: the validated cycle has no calls, and the
+ * register holds nothing else anywhere, so nothing can clobber it between
+ * the preheader and a read. The rename scope ends at the next definition of
+ * xN; a label inside it, a `wN` view of the register, or any mention of xN
+ * outside the cycle refuses.
+ */
+function hoist_one_int_const(input: string[]): string[] | null {
+	const lines = input.slice();
+	const { parsed, labels, jumps } = build_tables(lines);
+	const cycles = build_validated_cycles(labels, jumps, parsed);
+	for (let i = 0; i < parsed.length; i++) {
+		const constant = int_constant_at(parsed, i);
+		if (!constant) continue;
+		const header = containing_cycle_from(cycles, i, i);
+		if (!header) continue;
+		const { h, e } = header;
+		if (constant.end > e) continue;
+		const xN = constant.reg;
+		const num = xN.slice(1);
+		const w_view = new RegExp(`\\bw${num}\\b`);
+		const any_view = new RegExp(`\\b[xw]${num}\\b`);
+
+		let J = -1;
+		let scope_unsafe = false;
+		for (let k = constant.end; k < e; k++) {
+			const c = parsed[k];
+			if (!c) {
+				const t = lines[k].trim();
+				if (!t || t.startsWith("//") || t.startsWith(".")) continue;
+				scope_unsafe = true;
+				break;
+			}
+			if (w_view.test(lines[k])) {
+				scope_unsafe = true;
+				break;
+			}
+			if (exact_defs(c).includes(xN)) {
+				J = k;
+				break;
+			}
+		}
+		if (scope_unsafe) continue;
+		const scope_end = J === -1 ? e : J + 1;
+
+		// The whole function, early `ret`s included (a forward jump past one
+		// can reach code that reads a register the hoist would clobber):
+		// bounded by the section directives that separate functions.
+		const is_function_boundary = (t: string): boolean =>
+			t.startsWith(".p2align") || t.startsWith(".data") || t.startsWith(".text");
+		let chunk_start = 0;
+		for (let k = i - 1; k >= 0; k--) {
+			if (is_function_boundary(lines[k].trim())) {
+				chunk_start = k + 1;
+				break;
+			}
+		}
+		let chunk_end = lines.length;
+		for (let k = i + 1; k < lines.length; k++) {
+			if (is_function_boundary(lines[k].trim())) {
+				chunk_end = k;
+				break;
+			}
+		}
+		let outside = false;
+		for (let k = chunk_start; k < chunk_end && !outside; k++) {
+			if (k >= h + 1 && k < e) continue;
+			if (any_view.test(lines[k])) outside = true;
+		}
+		if (outside) continue;
+
+		let xM: string | null = null;
+		for (let m = 9; m <= 15 && !xM; m++) {
+			const re = new RegExp(`\\b[xw]${m}\\b`);
+			let present = false;
+			for (let k = chunk_start; k < chunk_end && !present; k++) {
+				if (re.test(lines[k])) present = true;
+			}
+			if (!present) xM = `x${m}`;
+		}
+		if (!xM) continue;
+
+		for (let k = constant.end; k < scope_end; k++) {
+			const c = parsed[k];
+			if (!c) continue;
+			lines[k] = rename_reads(lines[k], c, xN, xM);
+		}
+		const moved = lines
+			.splice(i, constant.end - i)
+			.map((line) => line.replace(new RegExp(`\\b${xN}\\b`), xM!));
+		const indent = lines[h].match(/^\s*/)?.[0] ?? "";
+		lines.splice(h, 0, ...moved.map((line) => indent + line.trim()));
+		return flat_lines(lines);
+	}
+	return null;
+}
+
 /** Rewrite `line` so every READ occurrence of `from` becomes `to`. The
  *  textual occurrences of a register token map one-to-one onto its reg
  *  operands in order, so the q-th match is the q-th dX operand — rename
@@ -537,5 +684,13 @@ export function rematerialize_constants_lines(input: string[]): string[] {
 		if (next === null) break;
 		out = next;
 	}
-	return flat_lines(remat_int_literals(out));
+	out = flat_lines(remat_int_literals(out));
+	if (int_hoist_on) {
+		for (let round = 0; round < 8; round++) {
+			const next = hoist_one_int_const(out);
+			if (next === null) break;
+			out = next;
+		}
+	}
+	return out;
 }
