@@ -506,6 +506,10 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 					// A value-struct element leaves x0 at its temp: the slot
 					// holds the struct's bytes, not the temp's address.
 					emit_struct_copy("x0", "x29", slot, element_size, status);
+				} else if (is_string_array) {
+					// A fat string row (`"x".copy()`): both halves. Storing x0
+					// alone left the length slot as whatever the frame held.
+					emit_pair_store_x29(status, slot, "x0", "x1");
 				} else {
 					emit_asm(status, `str x0, [x29, #${slot}]\n`);
 				}

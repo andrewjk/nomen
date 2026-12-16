@@ -1504,6 +1504,30 @@ pub func main = () {
 					);
 				}
 			}
+			// A row from a call (`.copy()`) stores both halves: aarch64 kept
+			// only the pointer, and the length was whatever the frame held.
+			batch.test(
+				"rows from calls keep their lengths",
+				`import System
+
+struct Maker {
+	var int seed = 0
+
+	func fresh = (self, out string[]) {
+		return ["abc".copy(), "de".copy(), "f".copy()]
+	}
+}
+
+pub func main = () {
+	const m = Maker()
+	const xs = m.fresh()
+	Console.write_line("\\{xs.at_or(0, "").length} \\{xs.at_or(1, "").length} \\{xs.at_or(2, "").length}")
+}
+`,
+				"array_method_fresh_row_lengths",
+				"3 2 1",
+				{ raw: true },
+			);
 		});
 	});
 });
