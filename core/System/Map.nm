@@ -15,19 +15,17 @@
 // in `[0, cap)`, which is why no negative adjustment is needed.
 //
 // Each slot has one 32-bit control word in `used`: 0 for an empty slot,
-// otherwise the key's hash tag — the low 31 bits of its hash with the top
-// bit set, so an occupied word is never 0. A probe reads only that word:
+// otherwise the key's hash tag — 31 bits of its mixed hash with the top bit
+// set, so an occupied word is never 0 (`hash_tag`). A probe reads only that word:
 // empty ends the walk, and a word that differs from the key's tag skips the
 // key load and `==` entirely (the Swiss-table short-circuit: the full key
 // compare only runs on a tag match, and a false match still falls through
-// to `==`, so the truncation costs nothing). The tag's low bits are the
-// hash's, so the home slot (`tag & (cap - 1)`) comes from the word too —
+// to `==`, so the truncation costs nothing). The home slot (`tag & (cap - 1)`) comes from the word too —
 // rehash and backward-shift deletion never call `key.hash()` again.
 //
-// The table grows when it would pass 7/16 full. Linear probing degrades fast
-// with load (expected probes per miss grow as 1/(1-a)^2), and backward-shift
-// deletion walks the rest of the cluster, so a remove-heavy workload at the
-// old 3/4 threshold ran 2-4x slower than at 7/16.
+// The table grows when it would pass 3/4 full. Linear probing degrades with
+// clustering, so the tag mixes the key's hash first (`hash_tag`, Hashable.nm):
+// int keys hash to themselves, and dense ones would fill neighbouring slots.
 pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV> {
 	/**
 	 * The number of entries in the map.
@@ -76,7 +74,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// the registers they need) out of every insert's prologue.
 		// `new_cap` is annotated: a generic mono body is not re-checked, so an
 		// inferred `cap * 2` would reach the C backend untyped.
-		if self.length * 16 >= cap * 7 {
+		if self.length * 4 >= cap * 3 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -84,7 +82,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.rehash(new_cap)
 			cap = self.keys.cap
 		}
-		const h = (key.hash() as uint32) | 2147483648
+		const h = hash_tag(key.hash())
 		var int idx = self.find_slot(key, h, cap)
 		// The key is already present: an owning duplicate key is still ours
 		// to free (it arrived `mv`), so it takes the key slot and the old
@@ -144,7 +142,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// key and amount never have to survive a call here.
 		// The hash and the probed slot go on to `add_insert`, so a new key is
 		// hashed once and probed once unless the table has to grow first.
-		const h = (key.hash() as uint32) | 2147483648
+		const h = hash_tag(key.hash())
 		var idx = -1
 		const cap = self.keys.cap
 		if cap > 0 {
@@ -184,7 +182,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		var int cap = self.keys.cap
 		var idx = probed
 		// The first insert allocates through rehash, as in `set`.
-		if self.length * 16 >= cap * 7 {
+		if self.length * 4 >= cap * 3 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -222,7 +220,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	internal func set_slot_ptr = (ref self { keys, used, values }, TK key, out ptr TV) {
 		var int cap = self.keys.cap
 		// The first insert allocates through rehash, as in `set`.
-		if self.length * 16 >= cap * 7 {
+		if self.length * 4 >= cap * 3 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -230,7 +228,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.rehash(new_cap)
 			cap = self.keys.cap
 		}
-		const h = (key.hash() as uint32) | 2147483648
+		const h = hash_tag(key.hash())
 		var int idx = self.find_slot(key, h, cap)
 		if self.used.load_u32(idx) == 0 {
 			self.used.store_u32(idx, h)
@@ -260,7 +258,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// Hit fast path: see insert_ptr.
 		const cap = self.keys.cap
 		if cap > 0 {
-			const hit = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
+			const hit = self.find_slot(key, hash_tag(key.hash()), cap)
 			if self.used.load_u32(hit) != 0 {
 				if TK_TAKES_OWNERSHIP {
 					self.drop_key(mv key)
@@ -280,7 +278,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// and load-factor checks, which only a miss needs.
 		const cap = self.keys.cap
 		if cap > 0 {
-			const hit = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
+			const hit = self.find_slot(key, hash_tag(key.hash()), cap)
 			if self.used.load_u32(hit) != 0 {
 				if TK_TAKES_OWNERSHIP {
 					self.drop_key(mv key)
@@ -296,7 +294,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	internal func insert_slot = (ref self { keys, used, values }, mv TK key, func (out TV) make, out int) {
 		var int cap = self.keys.cap
 		// The first insert allocates through rehash, as in `set`.
-		if self.length * 16 >= cap * 7 {
+		if self.length * 4 >= cap * 3 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -304,7 +302,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			self.rehash(new_cap)
 			cap = self.keys.cap
 		}
-		const h = (key.hash() as uint32) | 2147483648
+		const h = hash_tag(key.hash())
 		const idx = self.find_slot(key, h, cap)
 		if self.used.load_u32(idx) == 0 {
 			self.used.store_u32(idx, h)
@@ -343,7 +341,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return 0
 		}
-		const h = (key.hash() as uint32) | 2147483648
+		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
@@ -372,7 +370,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return fallback
 		}
-		const h = (key.hash() as uint32) | 2147483648
+		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
@@ -402,7 +400,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			panic("key not found")
 		}
-		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
+		var int idx = self.find_slot(key, hash_tag(key.hash()), cap)
 		if self.used.load_u32(idx) == 0 {
 			panic("key not found")
 		}
@@ -426,7 +424,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		unsafe {
 			var int cap = self.keys.cap
 			if cap > 0 {
-				var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
+				var int idx = self.find_slot(key, hash_tag(key.hash()), cap)
 				if self.used.load_u32(idx) != 0 {
 					return self.values.slot_ptr(idx)
 				}
@@ -443,7 +441,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return false
 		}
-		const h = (key.hash() as uint32) | 2147483648
+		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
@@ -471,7 +469,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if cap == 0 {
 			return
 		}
-		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
+		var int idx = self.find_slot(key, hash_tag(key.hash()), cap)
 		if self.used.load_u32(idx) == 0 {
 			return
 		}

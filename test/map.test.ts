@@ -10,6 +10,32 @@ describe("map", () => {
 
 	describe("Map set and get", () => {
 		batch.test(
+			"power-of-two strided keys, set, get and remove",
+			`
+// int keys hash to themselves; Map mixes the hash before taking a slot, so
+// keys that share their low bits still spread over the table.
+var m = Map<int, int>()
+for i of 0..3000 {
+	m.set(i * 4096, i)
+}
+for i of 0..1500 {
+	m.remove(i * 8192)
+}
+var sum = 0
+for i of 0..3000 {
+	sum += m.get_or(i * 4096, 0)
+}
+var s = Set<int>()
+for i of 0..3000 {
+	s.add(i << 20)
+}
+Console.write("\\{m.length} \\{sum} \\{s.length} \\{m.has(4096)} \\{m.has(0)}")
+`,
+			"map_strided_keys",
+			"1500 2250000 3000 true false",
+		);
+
+		batch.test(
 			"set and get single value",
 			`
 var Map<int, int> m = Map<int, int>()

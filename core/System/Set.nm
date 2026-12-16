@@ -46,7 +46,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		// the registers they need) out of every insert's prologue.
 		// `new_cap` is annotated: a generic mono body is not re-checked, so an
 		// inferred `cap * 2` would reach the C backend untyped.
-		if self.length * 16 >= cap * 7 {
+		if self.length * 4 >= cap * 3 {
 			var int new_cap = cap * 2
 			if new_cap == 0 {
 				new_cap = 8
@@ -54,7 +54,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 			self.rehash(new_cap)
 			cap = self.slots.cap
 		}
-		const h = (value.hash() as uint32) | 2147483648
+		const h = hash_tag(value.hash())
 		var int idx = self.find_slot(value, h, cap)
 		// An equal value is already present: an owning duplicate is still
 		// ours to free (it arrived `mv`), so it takes the slot and the old
@@ -94,7 +94,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		if cap == 0 {
 			return false
 		}
-		const h = (value.hash() as uint32) | 2147483648
+		const h = hash_tag(value.hash())
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
@@ -123,7 +123,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		if cap == 0 {
 			return 0
 		}
-		const h = (key.hash() as uint32) | 2147483648
+		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
@@ -150,7 +150,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		if cap == 0 {
 			return fallback
 		}
-		const h = (key.hash() as uint32) | 2147483648
+		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add): a hit returns from
 		// inside the loop, and the loop only ends on an empty slot, so the
 		// slot's tag isn't loaded a second time to tell the two apart.
@@ -177,7 +177,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		if cap == 0 {
 			panic("value not found in set")
 		}
-		var int idx = self.find_slot(key, (key.hash() as uint32) | 2147483648, cap)
+		var int idx = self.find_slot(key, hash_tag(key.hash()), cap)
 		if self.used.load_u32(idx) == 0 {
 			panic("value not found in set")
 		}
@@ -192,7 +192,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		if cap == 0 {
 			return
 		}
-		var int idx = self.find_slot(value, (value.hash() as uint32) | 2147483648, cap)
+		var int idx = self.find_slot(value, hash_tag(value.hash()), cap)
 		if self.used.load_u32(idx) == 0 {
 			return
 		}

@@ -49,3 +49,13 @@ pub trait Hashable {
 		return acc
 	}
 }
+
+// A Map or Set slot's control word for a hash: the hash's bits mixed by a
+// Fibonacci multiply (2^64 / the golden ratio) and the high 32 kept, with
+// the top bit set so an occupied word is never 0. The home slot is the
+// word's low bits, and `hash` methods are free to be weak in them: int's
+// is the value itself, so keys that differ only in their high bits
+// (multiples of 4096, say) would otherwise share a few home slots.
+func hash_tag = (uint hash, out uint32) {
+	return ((hash * 11400714819323198485) >> 32) as uint32 | 2147483648
+}
