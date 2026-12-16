@@ -1314,7 +1314,9 @@ mv struct Value {
 `,
 		"factory_field_type",
 		"7",
-		{ js: true },
+		// Alone: it reads a file-scope global from a function declared above it, and a
+		// shared program would wrap the global in a function.
+		{ js: true, alone: true },
 	);
 
 	batch.test(
@@ -1455,7 +1457,8 @@ pub func main = () {
 `,
 		"generic_global_from_method",
 		"2",
-		{ raw: true },
+		// Alone: file-scope globals, which a shared program wraps in a function.
+		{ raw: true, alone: true },
 	);
 
 	batch.test(
@@ -1844,7 +1847,8 @@ var verbose = true
 `,
 		"root_var_hoisted",
 		"16 15\n",
-		{ raw: true, js: true },
+		// Alone: file-scope globals, which a shared program wraps in a function.
+		{ raw: true, js: true, alone: true },
 	);
 
 	// List's type parameter `T` resolved to the program's struct, so
@@ -1911,7 +1915,8 @@ pub func main = () {
 `,
 		"root_var_string",
 		"2 ab 5\n5 abcde\nlit\n",
-		{ raw: true, js: true },
+		// Alone: file-scope globals, which a shared program wraps in a function.
+		{ raw: true, js: true, alone: true },
 	);
 
 	// A program method named \`first\` was taken for the container borrow
@@ -2189,7 +2194,8 @@ pub func main = () {
 `,
 		"user_type_shadows_stream",
 		"/v1/x 2\n",
-		{ raw: true, js: true },
+		// Alone: a type shadowing one of System's needs a whole-program build.
+		{ raw: true, js: true, alone: true },
 	);
 
 	// \`s.input = v.deep_copy()\` skipped the displaced-value destroy (only
@@ -2274,7 +2280,9 @@ pub func main = () {
 `,
 		"libc_named_globals",
 		"2 5 8 8\n",
-		{ raw: true, js: true },
+		// Alone: file-scope globals named like libc symbols, which a shared program
+		// wraps in a function.
+		{ raw: true, js: true, alone: true },
 	);
 
 	batch.test(
@@ -2932,5 +2940,81 @@ Console.write("\\{check("alpha", "alpha")} \\{check("alpha", "beta")}\\n")
 `,
 		"c_view_call_compare",
 		"true false\n",
+	);
+});
+
+describe("function-local types", () => {
+	// Two scopes each declaring a `Def` relabel them apart (`first_Def`,
+	// `second_Def`), but a local function's `out List<Def>` kept the bare
+	// name and specialized a stray `List_Def` over a type C never declared.
+	batch.test(
+		"same-named local structs in two functions",
+		`
+func first = () {
+	mv struct Def {
+		mv tag = ""
+		var status = 0
+	}
+
+	func count = (ref List<Def> defs, out int) => defs.length
+
+	var defs = List<Def>()
+	defs.push(Def())
+	Console.write("\\{count(ref defs)} ")
+}
+
+func second = () {
+	mv struct Def {
+		mv tag = ""
+		mv more = List<string>()
+	}
+
+	func make_defs = (out List<Def>) {
+		var ds = List<Def>()
+		ds.push(Def())
+		ds.push(Def())
+		return ds
+	}
+
+	var ds = make_defs()
+	Console.write("\\{ds.length}")
+}
+
+first()
+second()
+`,
+		"local_structs_same_name",
+		"1 2",
+		{ js: true },
+	);
+});
+
+describe("per-function C build state", () => {
+	// The C backend kept the names of owned string joins across functions,
+	// so `second`'s all-literal `m` was freed at scope exit like `first`'s.
+	batch.test(
+		"a string join's ownership doesn't leak to the next function",
+		`
+func first = (int n) {
+	const m = match n {
+		case 1 -> "one \\{n}"
+		case _ -> "other"
+	}
+	Console.write(m + " ")
+}
+
+func second = () {
+	const m = match 2 {
+		case 1 -> "N"
+		case _ -> "S"
+	}
+	Console.write(m)
+}
+
+first(1)
+second()
+`,
+		"join_owned_name_per_function",
+		"one 1 S",
 	);
 });

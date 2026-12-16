@@ -78,6 +78,17 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	// relabelled type names in its own namespace, so a call checked before
 	// its callee sees the declaration the callee means.
 	if (node.node_type === "root") resolve_signature_type_names(node, status);
+	else if (names.structs.size) {
+		// The same for a function body that declares its own types: a local
+		// function's `out List<S>` must name this scope's `S`, which a sibling
+		// scope's struct of the same name relabels apart (`second_S`). Left
+		// bare, the deferred return below specialized a stray `List_S` over a
+		// type C never declares.
+		const push = node.node_type === "func" && !status.stack.includes(node);
+		if (push) status.stack.push(node);
+		resolve_signature_type_names(node, status);
+		if (push) status.stack.pop();
+	}
 
 	// At the root, pre-register every top-level `const` so its name is visible
 	// to functions compiled earlier in statement order — mirroring how

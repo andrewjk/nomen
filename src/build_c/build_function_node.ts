@@ -128,6 +128,10 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.heap_strings = new Set();
 	const old_owned_string_vars = status.owned_string_vars;
 	status.owned_string_vars = new Set();
+	// Name-keyed too: an owned string join `m` in one function made a later
+	// function's all-literal `m` look owned, and its scope exit freed a literal.
+	const old_string_join_owned_vars = status.string_join_owned_vars;
+	status.string_join_owned_vars = new Set();
 	// heap_string_fields is name-keyed too ("var.field"): a record a callee
 	// added for its `ref` param would leak into a LATER function's build — a
 	// same-named local of an unrelated struct would free a field holding
@@ -854,6 +858,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.heap_string_fields = old_heap_string_fields;
 	status.heap_strings = old_heap_strings;
 	status.owned_string_vars = old_owned_string_vars;
+	status.string_join_owned_vars = old_string_join_owned_vars;
 	status.heap_array_vars = old_heap_array_vars;
 	status.stack_array_lengths = old_stack_array_lengths;
 	status.moved = old_moved;

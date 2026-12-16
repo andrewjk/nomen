@@ -41,8 +41,12 @@ const execPromise = util.promisify(exec);
 //
 // A test whose code doesn't compile inside the shared program (its errors
 // land in its own lines) is dropped from it and takes the ordinary per-test
-// path, which reports its own error; the rest of the file stays shared. If
-// errors can't be pinned to tests, every test falls back.
+// path; the rest of the file stays shared. If errors can't be pinned to
+// tests, every test falls back. With NOMEN_BATCH_STRICT=1 the test then
+// FAILS, saying why: a fallback costs every run its own build (and a broken
+// shared program costs every test in the file one), so it should be fixed, in
+// the compiler or by marking the test `alone` with a comment saying why.
+// (Opt-in until the existing fallbacks are fixed; then the default.)
 //
 // A whole program (`raw`: its own imports, types and `main`) is nested in
 // its test function, with its `main` called at the end.
@@ -89,12 +93,21 @@ export function output_batch(key: string) {
 	const built = new Map<Arch, Promise<Built | undefined>>();
 	// Tests dropped from the shared program (on any backend): they run alone.
 	const excluded = new Set<number>();
+	// Tests that run alone on purpose (`alone`, a per-test option, a whole
+	// program that reads `init`); any other exclusion is a failure.
+	const intended = new Set<number>();
+	// Why a test was dropped from the shared program.
+	const reasons = new Map<number, string>();
+	// Why a backend's shared program failed to build.
+	const build_errors = new Map<Arch, string>();
 
 	const get_built = (arch: Arch): Promise<Built | undefined> => {
 		let p = built.get(arch);
 		if (!p) {
-			p = build_batch(key, arch, entries, excluded).catch((e) => {
-				console.warn(`[output_batch] ${key}/${arch} failed to build: ${e?.message ?? e}`);
+			p = build_batch(key, arch, entries, excluded, reasons).catch((e) => {
+				const message = String(e?.message ?? e);
+				build_errors.set(arch, message);
+				console.warn(`[output_batch] ${key}/${arch} failed to build: ${message}`);
 				return undefined;
 			});
 			built.set(arch, p);
@@ -116,20 +129,39 @@ export function output_batch(key: string) {
 			const raw = !!raw_option;
 			entries.push({ input, name, js, raw });
 			const solo_options = audit === false ? { ...extra, audit } : extra;
-			if (alone || Object.keys(solo_options).length > 0) excluded.add(index);
+			if (alone || Object.keys(solo_options).length > 0) {
+				excluded.add(index);
+				intended.add(index);
+			}
 			// The shared program has no `Init` to hand a test's `main`, so its
 			// `(Init init)` becomes `()` (batch_source); a program that reads
 			// `init` runs alone.
 			if (raw && INIT_MAIN.test(input) && (input.match(INIT_USE) ?? []).length > 1) {
 				excluded.add(index);
+				intended.add(index);
 			}
 			test(title, { timeout: timeout as number | undefined }, async () => {
 				const arches = js ? [...NATIVE, "js" as Arch] : NATIVE;
 				const programs = await Promise.all(arches.map(get_built));
 				if (programs.some((p) => !p) || excluded.has(index)) {
 					// Not in the shared program: this test takes the ordinary
-					// per-test path, which reports its own error.
+					// per-test path, which reports its own error. In strict mode,
+					// unless it runs alone on purpose, it then fails for falling back.
 					await build_and_check_output(input, name, expected, raw, { js, ...solo_options });
+					if (process.env.NOMEN_BATCH_STRICT !== "1") return;
+					const failed = arches.find((a) => build_errors.has(a));
+					if (failed) {
+						throw new Error(
+							`the shared "${key}" program failed to build on ${failed}, so every test ` +
+								`in the file built alone: ${build_errors.get(failed)}`,
+						);
+					}
+					if (!intended.has(index)) {
+						throw new Error(
+							`dropped from the shared "${key}" program: ${reasons.get(index) ?? "see the warning above"}. ` +
+								`Fix the cause, or pass { alone: true } with a comment saying why.`,
+						);
+					}
 					return;
 				}
 				for (const program of programs) await run_one(program!, index, expected);
@@ -202,6 +234,7 @@ async function build_batch(
 	arch: Arch,
 	entries: Entry[],
 	excluded: Set<number>,
+	reasons: Map<number, string>,
 ): Promise<Built | undefined> {
 	const audit = true;
 	const slots = new Map<number, number>();
@@ -227,22 +260,33 @@ async function build_batch(
 		.update(arch === "js" ? "" : (object_content_hash(arch, audit) ?? ""))
 		.update(fs.existsSync("src/audit_runtime.c") ? fs.readFileSync("src/audit_runtime.c") : "")
 		.digest("hex");
-	// The key file records the cache key and the tests the build dropped.
+	// The key file records the cache key, the tests the build dropped, and why.
 	const key_file = path.join(folder, ".batch_key");
 	if (fs.existsSync(run_file) && fs.existsSync(key_file)) {
-		const [saved_key, dropped = ""] = fs.readFileSync(key_file, "utf8").split("\n");
+		const [saved_key, dropped = "", saved_reasons = "{}"] = fs
+			.readFileSync(key_file, "utf8")
+			.split("\n");
 		if (saved_key === cache_key) {
+			const why = JSON.parse(saved_reasons) as Record<string, string>;
 			for (const i of dropped.split(",").filter(Boolean).map(Number)) {
 				excluded.add(i);
 				slots.delete(i);
+				if (why[i]) reasons.set(i, why[i]);
 			}
 			return { run, folder, slots };
 		}
 	}
 	fs.rmSync(key_file, { force: true });
 	const dropped = new Set<number>();
+	const drop = (i: number, why: string) => {
+		dropped.add(i);
+		excluded.add(i);
+		slots.delete(i);
+		reasons.set(i, `${why} (${arch})`);
+	};
 	const save = (built: Built): Built => {
-		fs.writeFileSync(key_file, `${cache_key}\n${[...dropped].join(",")}`);
+		const why = Object.fromEntries([...dropped].map((i) => [i, reasons.get(i) ?? ""]));
+		fs.writeFileSync(key_file, `${cache_key}\n${[...dropped].join(",")}\n${JSON.stringify(why)}`);
 		return built;
 	};
 
@@ -255,9 +299,10 @@ async function build_batch(
 			throw new Error(`compile errors: ${parsed.errors.map((e) => e.message).join("; ")}`);
 		}
 		for (const i of culprits) {
-			dropped.add(i);
-			excluded.add(i);
-			slots.delete(i);
+			const [a, b] = lines.get(i)!;
+			const own = parsed.errors.filter((e) => e.line !== undefined && e.line >= a && e.line <= b);
+			const messages = [...new Set(own.map((e) => e.message))].slice(0, 3).join("; ");
+			drop(i, `its code doesn't compile inside a function: ${messages}`);
 		}
 		parsed = parse_program(batch_source(entries, slots).source, { arch });
 	}
@@ -276,9 +321,7 @@ async function build_batch(
 			});
 			if (culprits.length > 0 && culprits.length < slots.size) {
 				for (const i of culprits) {
-					dropped.add(i);
-					excluded.add(i);
-					slots.delete(i);
+					drop(i, "it needs a whole-program build (ObjC/GUI, or a type shadowing System's)");
 				}
 				parsed = parse_program(batch_source(entries, slots).source, { arch });
 				if (parsed.errors.length) {

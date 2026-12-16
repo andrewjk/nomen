@@ -73,6 +73,17 @@ L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/de
   and `process.env` back before each file. A new kind of global state that
   a test changes (anything other than those) must be reset there too.
 
+### Shared test programs (`output_batch`)
+
+Most output tests use `output_batch` (`test/output_batch.ts`): every test in a
+file is compiled into ONE program per backend, and each test runs it as its
+own process. A test that doesn't compile inside that program is dropped and
+built alone, and if the shared program fails to build, every test in the file
+is built alone. Both are silent by default and make the file much slower. Run
+with `NOMEN_BATCH_STRICT=1` to make each fallback fail with its reason; fix
+the compiler, or mark a test that genuinely needs its own program (file-scope
+globals, a type shadowing System's) `alone: true` with a comment saying why.
+
 ### Alternative Test Framework
 
 The project also has uvu configured:
