@@ -1444,11 +1444,11 @@ and `Set.has`, `get`, `get_or` (the "find_slot's probe, inlined" comments).
 Replacing the copies with one `internal inline func probe` (slot on a hit,
 `-1 - slot` on a miss) was tried and measured, interleaved best-of-7 user time:
 
-| bench | aarch64 old → new | C old → new |
-|---|---|---|
+| bench                   | aarch64 old → new    | C old → new   |
+| ----------------------- | -------------------- | ------------- |
 | knucleotide (input ×40) | 0.18s → 0.23s (+28%) | 0.16s → 0.16s |
-| lru 1000 20000000 | 1.19s → 1.16s | 0.89s → 0.90s |
-| map_remove 200000 40 | 2.14s → 2.11s | 2.08s → 2.10s |
+| lru 1000 20000000       | 1.19s → 1.16s        | 0.89s → 0.90s |
+| map_remove 200000 40    | 2.14s → 2.11s        | 2.08s → 2.10s |
 
 C is unchanged; aarch64 regresses because the spliced callee is worse than the
 hand copy in `Map_int_int_add`: a 96-byte frame appears, the hash tag spills to
