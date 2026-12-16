@@ -251,12 +251,13 @@ byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
   file-scope carrier gets skipped on aarch64 (its content never emits —
   put such blocks in a real method, e.g. set_content_size).
 
-## Endgame: compiler magic keyed on marker traits (`#weak` and Box)
+## Endgame: compiler magic keyed on marker traits (Box)
 
 `#spawn` began as a one-time construction hook (Thread/Coroutine) and `#weak`
-followed it. `#spawn` is retired (2026-12-16): the deferred-call construction
-is keyed on `Spawnable<T>` conformance (with no written `#init`). `#weak` is
-still a member marker, and Box's
+followed it. Both are retired (2026-12-16): the deferred-call construction is
+keyed on `Spawnable<T>` conformance (with no written `#init`), and the
+weak-register construction on the internal `WeakReferable` marker that
+`WeakHandle<T>` conforms to. What remains is Box: its
 representation magic is NAME-keyed (`stamp_box_wrapper_representation`
 matches `name === "Box"` at src/check/check_block_node.ts — the one place
 `is_class` is stamped — with `is_box_type` gating ~15 call sites). This
@@ -300,10 +301,10 @@ unify both without a second mechanism.
 Markers are traits: PascalCase, and every trait the compiler gives meaning
 to ends in `-able`, markers included: `Enumerable`, `Indexable`,
 `Hashable`, `Equatable`, `Spawnable<T>` (operation traits with members) and
-`Sendable`, `Viewable`, `StableIndexable` (memberless markers). The plain
-nouns in core (`Control`, `App`) are ordinary UI traits, not markers. So
-the proposed representation markers for Box and WeakHandle (never created)
-should take `-able` names too, not `HeapWrapper`/`RegistryHandle`. Marker
+`Sendable`, `Viewable`, `StableIndexable`, `WeakReferable` (memberless
+markers). The plain nouns in core (`Control`, `App`) are ordinary UI traits,
+not markers. So the proposed representation marker for Box (never created)
+should take an `-able` name too, not `HeapWrapper`. Marker
 names live in the type namespace (no collision with the runtime `Task`
 type) and are reserved in core with the same shadow-proofing `Box` gets at
 parse today.
@@ -325,14 +326,13 @@ family for free, including the construct-in-place Box elision (landed
 2026-10-11: `Box<T>(T(...))` builds the wrapped value directly into the
 malloc'd slot, both backends).
 
-### `#weak` demotion path
+### `#spawn`/`#weak` demotion (done)
 
-Done for `#spawn`: `Spawnable<T>` conformance is the marker
-(`src/check/utils/spawnable.ts`). The weak construction should follow — a
-declared strategy (`: RegistryHandle`, renamed to an `-able` marker) in place
-of the `#weak` member. INTERIM guardrail until this lands: freeze the
-`#`-member namespace (the checker rejects unknown `#foo` members as reserved)
-so the family stops growing.
+`Spawnable<T>` conformance marks the deferred-call construction
+(`src/check/utils/spawnable.ts`); the internal `WeakReferable` marker marks
+the weak-register one. `#init`, `#destroy` and `#handle` are the `#`-members
+left. A possible guardrail: make the checker reject unknown `#foo` members as
+reserved, so the family doesn't grow again.
 
 ## TextView.set_placeholder relies on AppKit's private KVC placeholder
 

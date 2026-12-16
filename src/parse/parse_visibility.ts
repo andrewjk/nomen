@@ -199,22 +199,13 @@ export default function parse_visibility(
 				consume(status); // consume #
 				consume(status); // consume destroy
 				parse_function(visibility, status, "#destroy");
-			} else if (next2 === "weak") {
-				consume(status); // consume pub
-				consume(status); // consume #
-				consume(status); // consume weak
-				parse_function(visibility, status, "#weak");
 			} else if (next2 === "handle") {
 				consume(status); // consume pub
 				consume(status); // consume #
 				consume(status); // consume handle
 				parse_function(visibility, status, "#handle");
 			} else {
-				add_error(
-					status,
-					`Expected #init, #destroy, #weak or #handle after pub`,
-					get_index(status),
-				);
+				add_error(status, `Expected #init, #destroy or #handle after pub`, get_index(status));
 				consume(status);
 			}
 			break;

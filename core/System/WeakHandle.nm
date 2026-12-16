@@ -31,14 +31,11 @@
  * var Window? live = w.get()
  * ```
  **/
-pub struct WeakHandle<T> {
-	// The construction hook (the library-tier marker, beside #init and
-	// #destroy): `WeakHandle<T>(obj)` registers `obj` in the process-wide
-	// registry. The construction itself is compiler-generated (register the
-	// object, capture the slot's generation), so the body is a declaration.
-	#weak = () {
-	}
-
+// Conforming to `WeakReferable` is the construction marker:
+// `WeakHandle<T>(obj)` registers `obj` in the process-wide registry. The
+// construction itself is compiler-generated (register the object, capture
+// the slot's generation).
+pub struct WeakHandle<T> : WeakReferable {
 	/**
 	 * The registry slot (internal).
 	 **/

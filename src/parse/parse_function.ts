@@ -37,7 +37,7 @@ const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The `#`-lifecycle names a `func #<name>` spelling may declare (`#op_*`
  *  is the open-ended fifth family, checked separately). Anything else
  *  after `#` in a name position is a comptime name splice. */
-const LIFECYCLE_NAMES = new Set(["init", "destroy", "weak", "handle"]);
+const LIFECYCLE_NAMES = new Set(["init", "destroy", "handle"]);
 
 export default function parse_function(
 	visibility: "pub" | "private" | "internal",
@@ -218,10 +218,10 @@ export default function parse_function(
 					expect("}", status);
 					status.stack.pop();
 
-					// Constructors, destructors and the construction markers
-					// (Spawnable, WeakHandle, Handle) return through their own
-					// machinery, not a Nomen `return`.
-					if (name !== "#init" && name !== "#destroy" && name !== "#weak" && name !== "#handle") {
+					// Constructors, destructors and the Handle construction
+					// marker return through their own machinery, not a Nomen
+					// `return`.
+					if (name !== "#init" && name !== "#destroy" && name !== "#handle") {
 						check_missing_return(func, status);
 					}
 				}

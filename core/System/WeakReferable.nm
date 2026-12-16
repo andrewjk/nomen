@@ -1,0 +1,9 @@
+// WeakReferable — the marker for the weak-register construction (the
+// `-able` marker family; see FOLLOWUP.md, "Endgame: compiler magic keyed on
+// marker traits"). `X(obj)` on a conformer registers `obj` in the
+// process-wide (pointer, generation) registry and yields the handle, with
+// its `id`/`gen` fields written directly — so only `WeakHandle<T>`, whose
+// layout the construction writes, conforms, and the trait is internal to
+// the System library.
+internal trait WeakReferable {
+}

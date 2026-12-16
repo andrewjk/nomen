@@ -231,12 +231,13 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	}
 
 	// `WeakHandle<T>(obj)` (STRUCT_PLAN_3 N3) — the construction is keyed on
-	// the `#weak` MEMBER (a marker the user can see, like `Spawnable`):
+	// `WeakReferable` CONFORMANCE (a marker the user can see, like
+	// `Spawnable`; internal to System):
 	// register `obj` in the process-wide (pointer, generation) registry and
 	// yield the handle value. The tracked type must be a class — a weak
 	// handle to a value-struct local would outlive the stack storage it
 	// names.
-	if (spawn_hook_struct?.functions.some((f) => f.name === "#weak")) {
+	if (spawn_hook_struct?.traits.includes("WeakReferable")) {
 		return check_weak_ctor(node, status);
 	}
 
