@@ -1,6 +1,7 @@
 import { cancel_cell_runtime, cancel_wake_runtime } from "../build_common/cancel_tree_runtime.ts";
 import { cancel_watch_dog, cancel_watch_waits } from "../build_common/cancel_watch_runtime.ts";
 import { channel_set_runtime } from "../build_common/channel_set_runtime.ts";
+import emission_label from "../build_common/emission_label.ts";
 import { fiber_mutex } from "../build_common/fiber_mutex.ts";
 import { fiber_runqueue_decls, fiber_runqueue_runtime } from "../build_common/fiber_runqueue.ts";
 import { fiber_stack_guard } from "../build_common/fiber_stack_guard.ts";
@@ -1735,7 +1736,7 @@ export function spawn_arg_c_types(call: FunctionCallNode, status: BuildStatus): 
  */
 export function spawn_arg_types(call: FunctionCallNode, status: BuildStatus): Type[] {
 	const arg_types: Type[] = [];
-	const callee = find_spawn_callee(call.name, status);
+	const callee = find_spawn_callee(call, status);
 	const callee_params = callee?.params?.filter((p) => !p.is_self_param) ?? [];
 	for (let i = 0; i < call.params.length; i++) {
 		// Use the callee's declared param type only when it lowers to a real
@@ -1765,15 +1766,34 @@ function is_resolvable_c_type(type: { name: string }, status: BuildStatus): bool
  * struct/trait method (matched by its mangled `Struct_method` name) — so the
  * trampoline's forward declaration can copy the callee's DECLARED parameter
  * types. Monomorphized clones are also reachable this way (they are appended
- * to the AST). A same-named pair would already collide at C level, so the
- * first match is as good as any.
+ * to the AST). Nested functions are matched by emission label first: two
+ * functions may each nest a same-named helper with its own signature.
  */
-function find_spawn_callee(name: string, status: BuildStatus): FunctionNode | undefined {
+function find_spawn_callee(call: FunctionCallNode, status: BuildStatus): FunctionNode | undefined {
+	// A nested function's C symbol is its emission label (`outer_work`), and
+	// two functions may nest a same-named helper with different signatures —
+	// so look the callee up by the label the call resolved to first, and by
+	// its bare name only when no function carries that label.
+	const label = emission_label(call.resolved_function ?? call);
+	return (
+		find_spawn_callee_by(status, (f) => !!f.label_name && emission_label(f) === label) ??
+		find_spawn_callee_by(
+			status,
+			(f, owner) =>
+				f.name === call.name || (owner !== undefined && `${owner}_${f.name}` === call.name),
+		)
+	);
+}
+
+function find_spawn_callee_by(
+	status: BuildStatus,
+	matches: (func: FunctionNode, owner?: string) => boolean,
+): FunctionNode | undefined {
 	let found: FunctionNode | undefined;
 	const visit = (node: BaseNode | undefined | null): void => {
 		if (found || !node || typeof node !== "object") return;
 		if (node.node_type === "func") {
-			if ((node as FunctionNode).name === name) {
+			if (matches(node as FunctionNode)) {
 				found = node as FunctionNode;
 				return;
 			}
@@ -1781,7 +1801,7 @@ function find_spawn_callee(name: string, status: BuildStatus): FunctionNode | un
 			const functions = (node as unknown as { functions?: FunctionNode[] }).functions ?? [];
 			for (const func of functions) {
 				const owner = (node as unknown as { name: string }).name;
-				if (func.name === name || `${owner}_${func.name}` === name) {
+				if (matches(func, owner)) {
 					found = func;
 					return;
 				}
