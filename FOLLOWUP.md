@@ -1455,3 +1455,32 @@ type apart (`batch_test_7_Cell`) fixes them, but also renames the local
 `Box` that `parse_with_imports` tests declare in `main` (`main_Box<float>`
 in error messages, `printBox_main_Box_int`), which `test/generics.test.ts`
 asserts against. Decide which one gives.
+
+## Writing through `Buffer.load`'s ref is broken on both backends
+
+`load` returns `ref out T`, but neither backend lets a caller write through
+it on a scalar Buffer:
+
+```
+var n = Buffer<int>()
+n.alloc(3)
+n.load(1) = 40       // C: "expression is not assignable"
+bump(ref n.load(2))  // C: "cannot take the address of an rvalue"
+```
+
+C emits `Buffer_int_load(&n, 1L) = 40L`, because the mono `load` returns the
+element by value. The aarch64 build segfaults (exit 139). Both predate the
+typed-Buffer pre-pass (`src/build_aarch64/typed_buffer_access.ts`), which
+leaves these calls alone. Found while writing
+`test/public_buffer_array.test.ts`.
+
+## aarch64: Array length and data pointer reloaded per iteration
+
+A loop over a heap `Array` (`flags.at(i)`, `flags.set(j, 1)` in
+bench/nomen/nsieve.nm) reloads the length (`ldr x0, [arr]`) for the bounds
+check and re-derives the data pointer (`add x9, arr, #8`) on every
+iteration. A Buffer's data pointer is pinned for the loop by the region
+pre-seed (`status.buffer_data_cache`, build_while_loop_node.ts), and the
+checker usually removes its bounds check. Arrays need the same: pin
+`arr + 8` (and the length, which is `const`) in a register at loop entry
+when the receiver isn't reassigned in the loop.

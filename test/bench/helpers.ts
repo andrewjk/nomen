@@ -18,7 +18,7 @@ export function read_bench(name: string): string {
 }
 
 export function parse_bench(name: string, arch?: string) {
-	return parse(read_bench(name), lib, undefined, { allow_internal: true, arch });
+	return parse(read_bench(name), lib, undefined, { arch });
 }
 
 /**
@@ -51,7 +51,7 @@ export async function build_and_check_bench(name: string, expected: string) {
 	for (const arch of ["aarch64", "c"] as const) {
 		// Per-target parse: the `#if META.arch` fold selects raw arms at
 		// check time (stage 5), so each backend's build needs its own tree.
-		const parsed = parse(source, lib, undefined, { allow_internal: true, arch });
+		const parsed = parse(source, lib, undefined, { arch });
 		expect(parsed.errors).toEqual([]);
 		const { result, check_opts } = await bench_options(parsed, arch);
 		await check_output(`${name}_${arch}`, result, expected, check_opts);
@@ -65,7 +65,7 @@ export async function build_and_check_bench_args(name: string, expected: string,
 	const source = read_bench(name);
 	for (const arch of ["aarch64", "c"] as const) {
 		// Per-target parse (stage 5: raw arms fold at check time).
-		const parsed = parse(source, lib, undefined, { allow_internal: true, arch });
+		const parsed = parse(source, lib, undefined, { arch });
 		expect(parsed.errors).toEqual([]);
 		const { result, check_opts } = await bench_options(parsed, arch);
 		await check_output(`${name}_${args.join("_")}_${arch}`, result, expected, {
@@ -91,7 +91,7 @@ export async function build_and_check_bench_with_files(
 	const check_name = `${name}${variant ? `_${variant}` : ""}`;
 	for (const arch of ["aarch64", "c"] as const) {
 		// Per-target parse (stage 5: raw arms fold at check time).
-		const parsed = parse(source, lib, undefined, { allow_internal: true, arch });
+		const parsed = parse(source, lib, undefined, { arch });
 		expect(parsed.errors).toEqual([]);
 		const folder = path.resolve(".", "test", "out", arch, `${check_name}_${arch}`);
 		for (const [src, target] of Object.entries(files)) {

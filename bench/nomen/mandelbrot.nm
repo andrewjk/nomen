@@ -23,15 +23,15 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 		if zi.cap == 8 && zr.cap == 8 && d.cap == 8 && cr.cap == 8 {
 			var l = 0
 			while l < 8; l += 1 {
-				zr.store_float(l, 0.0)
+				zr.set(l, 0.0)
 			}
 			l = 0
 			while l < 8; l += 1 {
-				zi.store_float(l, 0.0)
+				zi.set(l, 0.0)
 			}
 			l = 0
 			while l < 8; l += 1 {
-				d.store_float(l, 0.0)
+				d.set(l, 0.0)
 			}
 			var block = 0
 			while block < 10; block += 1 {
@@ -46,11 +46,11 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 					// register residency to.
 					l = 0
 					while l < 8; l += 1 {
-						const float zi1 = (zr.load_float(l) + zr.load_float(l)) * zi.load_float(l) + ci
-						const float zr1 = d.load_float(l) + cr.load_float(l)
-						zi.store_float(l, zi1)
-						zr.store_float(l, zr1)
-						d.store_float(l, zr1 * zr1 - zi1 * zi1)
+						const float zi1 = (zr.load(l) + zr.load(l)) * zi.load(l) + ci
+						const float zr1 = d.load(l) + cr.load(l)
+						zi.set(l, zi1)
+						zr.set(l, zr1)
+						d.set(l, zr1 * zr1 - zi1 * zi1)
 					}
 				}
 				// every lane's |z|^2 escaped the radius-2 disk? A min-reduction
@@ -62,7 +62,7 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 				var float min_s = 1000000000000000000000000000000.0
 				l = 0
 				while l < 8; l += 1 {
-					const float s = zr.load_float(l) * zr.load_float(l) + zi.load_float(l) * zi.load_float(l)
+					const float s = zr.load(l) * zr.load(l) + zi.load(l) * zi.load(l)
 					if s < min_s {
 						min_s = s
 					}
@@ -74,8 +74,8 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 			var accu = 0
 			l = 0
 			while l < 8; l += 1 {
-				const float z2 = zr.load_float(l) * zr.load_float(l)
-				if z2 + zi.load_float(l) * zi.load_float(l) <= 4.0 {
+				const float z2 = zr.load(l) * zr.load(l)
+				if z2 + zi.load(l) * zi.load(l) <= 4.0 {
 					accu = accu + (128 >> l)
 				}
 			}
@@ -87,15 +87,15 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 			var int lanes = zi.cap
 			var l = 0
 			while l < zr.cap; l += 1 {
-				zr.store_float(l, 0.0)
+				zr.set(l, 0.0)
 			}
 			l = 0
 			while l < zi.cap; l += 1 {
-				zi.store_float(l, 0.0)
+				zi.set(l, 0.0)
 			}
 			l = 0
 			while l < d.cap; l += 1 {
-				d.store_float(l, 0.0)
+				d.set(l, 0.0)
 			}
 			var block = 0
 			while block < 10; block += 1 {
@@ -103,17 +103,17 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 				while j < 5; j += 1 {
 					l = 0
 					while l < lanes; l += 1 {
-						const float zi1 = (zr.load_float(l) + zr.load_float(l)) * zi.load_float(l) + ci
-						const float zr1 = d.load_float(l) + cr.load_float(l)
-						zi.store_float(l, zi1)
-						zr.store_float(l, zr1)
-						d.store_float(l, zr1 * zr1 - zi1 * zi1)
+						const float zi1 = (zr.load(l) + zr.load(l)) * zi.load(l) + ci
+						const float zr1 = d.load(l) + cr.load(l)
+						zi.set(l, zi1)
+						zr.set(l, zr1)
+						d.set(l, zr1 * zr1 - zi1 * zi1)
 					}
 				}
 				var float min_s = 1000000000000000000000000000000.0
 				l = 0
 				while l < lanes; l += 1 {
-					const float s = zr.load_float(l) * zr.load_float(l) + zi.load_float(l) * zi.load_float(l)
+					const float s = zr.load(l) * zr.load(l) + zi.load(l) * zi.load(l)
 					if s < min_s {
 						min_s = s
 					}
@@ -125,8 +125,8 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 			var accu = 0
 			l = 0
 			while l < lanes; l += 1 {
-				const float z2 = zr.load_float(l) * zr.load_float(l)
-				if z2 + zi.load_float(l) * zi.load_float(l) <= 4.0 {
+				const float z2 = zr.load(l) * zr.load(l)
+				if z2 + zi.load(l) * zi.load(l) <= 4.0 {
 					accu = accu + (128 >> l)
 				}
 			}
@@ -147,7 +147,7 @@ func mbrot8 = (ref Buffer<float> zr, ref Buffer<float> zi, ref Buffer<float> d, 
 			var float[8] lcr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 			var l = 0
 			while l < 8; l += 1 {
-				lcr.set(l, cr.load_float(l))
+				lcr.set(l, cr.load(l))
 			}
 			var block = 0
 			while block < 10; block += 1 {
@@ -214,23 +214,23 @@ pub func main = (Init init) {
 	var zi = Buffer<float>()
 	var d = Buffer<float>()
 	var cr = Buffer<float>()
-	pixels.alloc_u32(pixel_count)
-	zr.alloc_float(8)
-	zi.alloc_float(8)
-	d.alloc_float(8)
-	cr.alloc_float(8)
+	pixels.alloc(pixel_count)
+	zr.alloc(8)
+	zi.alloc(8)
+	d.alloc(8)
+	cr.alloc(8)
 	// Each column's cr, computed once like the references' `xloc`.
 	var xloc = Buffer<float>()
-	xloc.alloc_float(size)
+	xloc.alloc(size)
 	var xi = 0
 	while xi < size; xi += 1 {
 		if xi >= 0 && xi < xloc.cap {
-			xloc.store_float(xi, (xi as float) * inv - 1.5)
+			xloc.set(xi, (xi as float) * inv - 1.5)
 		}
 	}
 
-	// The allocs sizing facts above don't propagate (alloc returns a numeric
-	// cap, not a symbolic one), so hoist them once and let the loops inside
+	// The sizing facts above don't propagate (alloc returns a numeric cap,
+	// not a symbolic one), so hoist them once and let the loops inside
 	// discharge their access constraints against these guards.
 	if pixel_count <= pixels.cap && 8 <= zr.cap && 8 <= zi.cap && 8 <= d.cap && 8 <= cr.cap {
 		var y = 0
@@ -242,13 +242,13 @@ pub func main = (Init init) {
 				while l < cr.cap; l += 1 {
 					const int xl = x * 8 + l
 					if xl >= 0 && xl < xloc.cap {
-						cr.store_float(l, xloc.load_float(xl))
+						cr.set(l, xloc.load(xl))
 					}
 				}
 				const int r = mbrot8(ref zr, ref zi, ref d, ref cr, ci)
 				const int off = y * chunk_size + x
 				if off >= 0 && off < pixels.cap {
-					pixels.store_u8(off, r as uint8)
+					pixels.set(off, r as uint8)
 				}
 			}
 		}
@@ -257,7 +257,7 @@ pub func main = (Init init) {
 		var i = 0
 		while i < pixel_count; i += 1 {
 			if i >= 0 && i < pixels.cap {
-				checksum = checksum + (pixels.load_u8(i) as int)
+				checksum = checksum + (pixels.load(i) as int)
 			}
 		}
 		Console.write("checksum \{checksum}\n")

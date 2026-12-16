@@ -85,6 +85,16 @@ pub func main = () {}
 	}
 });
 
+test("an Array length guard folds to one unsigned compare", () => {
+	// An array's length is fixed at creation and never negative (Array.with
+	// requires a non-negative count), so it bounds the compare like a cap.
+	for (const param of ["Array<int> arr", "Array<float> arr", "Array<uint8> arr"]) {
+		const fn = fn_body(compile(guard_program(param, "arr.length")), "guard");
+		expect(fn, param).not.toMatch(ZERO_TEST);
+		expect(fn, param).toMatch(/cmp x\d+, x\d+\nb\.hs /);
+	}
+});
+
 test("kill switch keeps the two signed compares", () => {
 	set_bounds_fold_enabled(false);
 	try {

@@ -1,0 +1,222 @@
+import { describe, expect, test } from "vite-plus/test";
+
+import build from "../src/build";
+import { output_batch } from "./output_batch";
+import { parse_raw } from "./parse_with_imports";
+
+/**
+ * The public element APIs the benchmarks use (bench/compile_nomen.ts
+ * compiles them as user code, with no `internal` library members):
+ *
+ * - Buffer's public `load`/`set` on a scalar element take the typed
+ *   accessors' inline paths on aarch64 (src/build_aarch64/
+ *   typed_buffer_access.ts), so a float loads straight into a d register.
+ * - Array's inline `at`/`set` load a float element into a d register and
+ *   scale the index in the address, and count as call-free so float
+ *   expression trees can use them.
+ * - Spawning a function that takes an `Array<float>` passes the array's
+ *   handle on the C backend (it was typed as its element).
+ */
+
+function compile(source: string): string {
+	const parsed = parse_raw(source, { arch: "aarch64" });
+	expect(parsed.errors).toEqual([]);
+	const result = build(parsed.root, { arch: "aarch64" });
+	expect(result.errors ?? []).toEqual([]);
+	return result.code;
+}
+
+/** The body of `name` in the emitted asm (up to the next function). */
+function fn_body(code: string, name: string): string {
+	const start = code.indexOf(`\n${name}:`);
+	expect(start).toBeGreaterThanOrEqual(0);
+	const end = code.indexOf("\n.p2align 2\n.globl", start + 1);
+	return code.slice(start, end < 0 ? undefined : end);
+}
+
+test("public Buffer load/set use the typed inline accessors on aarch64", () => {
+	const code = compile(`
+import System
+
+func sum = (Buffer<float> buf, int n, out float) {
+	var total = 0.0
+	if n <= buf.cap {
+		var i = 0
+		while i < n; i += 1 {
+			total += buf.load(i)
+		}
+	}
+	return total
+}
+
+func fill = (ref Buffer<uint32> buf, int n) {
+	if n <= buf.cap {
+		var i = 0
+		while i < n; i += 1 {
+			buf.set(i, i as uint32)
+		}
+	}
+}
+
+pub func main = () {}
+`);
+	const sum = fn_body(code, "sum");
+	expect(sum).toMatch(/ldr d\d+, \[x\d+/);
+	expect(sum).not.toMatch(/\bbl\b/);
+	const fill = fn_body(code, "fill");
+	expect(fill).toMatch(/str w\d+, \[x\d+/);
+	expect(fill).not.toMatch(/\bbl\b/);
+});
+
+test("a float Array element loads straight into a d register", () => {
+	const code = compile(`
+import System
+
+func dot = (Array<float> a, Array<float> b, out float) {
+	var total = 0.0
+	var i = 0
+	while i < a.length && i < b.length; i += 1 {
+		total += a.at(i) * b.at(i)
+	}
+	return total
+}
+
+pub func main = () {}
+`);
+	const dot = fn_body(code, "dot");
+	expect(dot).toMatch(/ldr d\d+, \[x9, x\d+, lsl #3\]/);
+	expect(dot).not.toMatch(/fmov d\d+, x0/);
+	expect(dot).not.toMatch(/\bbl\b/);
+});
+
+const batch = output_batch("public_buffer_array");
+
+describe("public Buffer and Array element access", () => {
+	batch.test(
+		"Buffer load/set on scalar elements and through a ref Buffer",
+		`import System
+
+struct Point {
+	var float x
+	var float y
+}
+
+func fill = (ref Buffer<int> buf, int base) {
+	var i = 0
+	while i < buf.cap; i += 1 {
+		buf.set(i, base + i)
+	}
+}
+
+pub func main = () {
+	var f = Buffer<float>()
+	f.alloc(4)
+	var i = 0
+	while i < 4; i += 1 {
+		f.set(i, i as float * 1.5)
+	}
+	var total = 0.0
+	i = 0
+	while i < 4; i += 1 {
+		total += f.load(i) * 2.0
+	}
+	Console.write_line("float \\{total}")
+
+	var n = Buffer<int>()
+	n.alloc(3)
+	fill(ref n, -1)
+	n.set(2, n.load(2) * 50)
+	Console.write_line("int \\{n.load(0)} \\{n.load(1)} \\{n.load(2)}")
+
+	var b = Buffer<uint8>()
+	b.alloc(3)
+	b.set(0, 250)
+	b.set(1, 5)
+	b.set(2, b.load(0) + b.load(1))
+	Console.write_line("uint8 \\{b.load(2)}")
+
+	var w = Buffer<uint32>()
+	w.alloc(2)
+	w.set(0, 4000000000)
+	w.set(1, w.load(0) / 2)
+	Console.write_line("uint32 \\{w.load(0)} \\{w.load(1)}")
+
+	var p = Buffer<Point>()
+	p.alloc(1)
+	p.set(0, Point(1.5, 2.5))
+	Console.write_line("struct \\{p.load(0).x + p.load(0).y}")
+}
+`,
+		"buffer_scalar_elements",
+		"float 18.0\nint -1 0 50\nuint8 255\nuint32 4000000000 2000000000\nstruct 4.0\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"Array at/set on float, int and uint8 elements",
+		`import System
+
+func guard = (Array<int> arr, int i, out int) {
+	if i >= 0 && i < arr.length {
+		return arr.at(i)
+	}
+	return -1
+}
+
+pub func main = () {
+	var f = Array.with(0.0, 4)
+	var i = 0
+	while i < 4; i += 1 {
+		f.set(i, i as float + 0.25)
+	}
+	var total = 0.0
+	i = 0
+	while i < f.length; i += 1 {
+		total += f.at(i) * f.at(i)
+	}
+	Console.write_line("float \\{total}")
+
+	var n = Array.with(3, 3)
+	n.set(1, -4)
+	Console.write_line("int \\{guard(n, 1)} \\{guard(n, -1)} \\{guard(n, 3)}")
+
+	var b = Array.with(0 as uint8, 5)
+	b.set(4, 200)
+	b.set(0, b.at(4) + 50)
+	Console.write_line("uint8 \\{b.at(0)} \\{b.at(4)}")
+}
+`,
+		"array_scalar_elements",
+		"float 17.25\nint -4 -1 -1\nuint8 250 200\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"spawning a function that takes an Array<float>",
+		`import System
+
+func band = (Array<float> values, int start, int count, out float) {
+	var total = 0.0
+	var i = 0
+	while i < values.length; i += 1 {
+		if i >= start && i < start + count {
+			total += values.at(i)
+		}
+	}
+	return total
+}
+
+pub func main = () {
+	const values = Array.with(1.5, 8)
+	async {
+		var a = Thread(band(values, 0, 4)).start()
+		var b = Thread(band(values, 4, 4)).start()
+		Console.write_line("bands \\{(a.result() !! 0.0) + (b.result() !! 0.0)}")
+	}
+}
+`,
+		"spawn_array_float_arg",
+		"bands 12.0\n",
+		{ raw: true },
+	);
+});

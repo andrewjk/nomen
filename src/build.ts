@@ -99,6 +99,7 @@ import { reset_string_counter as reset_value_string_counter } from "./build_aarc
 import { reset_label_counter as reset_while_label_counter } from "./build_aarch64/build_while_loop_node.ts";
 import { lift_functions_lines, stack_balance_errors_from_lift } from "./build_aarch64/lift_asm.ts";
 import { reset_neon_counter } from "./build_aarch64/neon_emit.ts";
+import type_buffer_accesses from "./build_aarch64/typed_buffer_access.ts";
 import { emit_malloc, HEAP_FREE_SYMBOL } from "./build_aarch64/utils/audit.ts";
 import { companion_function_label, generate_companion } from "./build_aarch64/utils/c_companion.ts";
 import { install_asm_code_buffer } from "./build_aarch64/utils/code_buffer.ts";
@@ -299,7 +300,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		status.heap_returning_functions = scan_heap_returning_functions(root);
 		status.inline_functions = scan_inline_candidates(root);
 		set_inline_method_registry(status.structs);
+		const untype_buffer_accesses = type_buffer_accesses(root);
 		build_aarch64_node(root, status);
+		untype_buffer_accesses();
 		// `<Box_T>_box_clone` helpers (the Box-in-container fix) buffer during
 		// the walk (their call sites are mid-function-body: the specialized
 		// load_T emitters) and flush at file scope — the .s has no nesting.

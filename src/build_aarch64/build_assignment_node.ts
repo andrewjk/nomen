@@ -2785,8 +2785,7 @@ function build_assignment_inner(
 				// with the root landing directly in the target register —
 				// no d0/d1 scratch, no spills, no writeback fmov.
 				if (alloc_reg_fast !== "d0" && alloc_reg_fast !== "d1" && alloc_reg_fast !== "d2") {
-					const seen = new Set<unknown>();
-					if (!tree_has_call(node.right_value, seen)) {
+					if (!tree_has_call(node.right_value, new Set(), status)) {
 						const budget = { n: 14 - (status.slp_pair_vregs?.size ?? 0) };
 						if (float_tree_ok(node.right_value, budget)) {
 							status.float_result_in_d0 = false;

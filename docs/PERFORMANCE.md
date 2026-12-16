@@ -1076,6 +1076,35 @@ languages (fannkuch-redux-mt, binarytrees-mt, mandelbrot-mt,
 spectral-norm-mt). The scoreboard in §1 was measured after all of these
 changes.
 
+**Public APIs only (2026-12-16).** `bench/compile_nomen.ts` used to parse
+the benchmarks with `allow_internal`, so they could call System's
+`internal` typed Buffer primitives (`load_float`, `store_int`,
+`alloc_u32`, …), which a Nomen user can't. It now compiles them as user code:
+
+- nsieve and spectral-norm(-mt) use `Array` (`Array.with`, `at`, `set`,
+  `length`);
+- mandelbrot(-mt) and knucleotide use Buffer's public `alloc`/`load`/`set`;
+- json-serde, json-serde-typed, regex-redux and the string benches import
+  what they use (`System::Stream`, `System::Text`) and call public methods.
+
+To keep the comparison about codegen rather than API choice, the aarch64
+backend now gives the public calls the same code the internal ones got:
+
+- public `load`/`set` on a scalar Buffer take the typed accessors' inline
+  and NEON paths (`build_aarch64/typed_buffer_access.ts`; mandelbrot's
+  `mbrot8` is byte-for-byte the same size, with the same 136 `.2d` ops);
+- `Array.at` on a float loads straight into a d register;
+- `i >= 0 && i < arr.length` folds to one unsigned compare, as `buf.cap`
+  already did;
+- 2- and 4-byte elements scale the index in the address.
+
+Instruction counts against the old internal builds: spectral-norm's
+`eval_a_times_u` 138 (was 139) and nsieve's `nsieve` 70 (was 100). The
+nsieve, knucleotide, mandelbrot(-mt) and spectral-norm(-mt) rows were
+measured before this change and are due for a re-measure. One gap is left:
+an Array's length and data pointer are still reloaded on every iteration,
+where a Buffer's are pinned for the loop (FOLLOWUP.md).
+
 Mirroring a reference's formulation is fair and recommended where Nomen
 currently does _more_ work: Rust's nbody `bj_mass_mag` factoring and its
 spectral-norm 4-row blocking.

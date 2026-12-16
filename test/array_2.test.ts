@@ -193,8 +193,9 @@ pub func main = () {}
 		const reg = fills[0]!.split(",")[0]!.replace("add ", "");
 		// Both field loads ride the SAME pinned register — no second address
 		// derivation, and the float hop loads a d-register directly (no x0
-		// crossing; the FP staging fold may retarget it off d0).
-		expect(fn).toContain(`ldr d0, [${reg}, #8]`);
+		// crossing; the FP staging fold or a float expression tree may
+		// retarget it off d0).
+		expect(fn).toMatch(new RegExp(`ldr d\\d+, \\[${reg}, #8\\]`));
 		expect(fn).toMatch(new RegExp(`ldr d\\d+, \\[${reg}, #16\\]`));
 		// The pre-tranche idiom is gone from the loop body.
 		expect(fn).not.toContain(`mul x1, x1, x2`);

@@ -18,6 +18,11 @@ These benchmarks have been converted to Nomen and are included in `benchmark.sh`
 | json-serde-typed | ✅    | ✅  | ✅  | GeoJSON decode into structs + encode (typed row)                         |
 | regex-redux      | ✅    | ✅  | -   | FASTA sequence regex counting and substitution                           |
 
+> **Note (public APIs):** `compile_nomen.ts` compiles the benchmarks as user
+> code, so they can't call System's `internal` members (such as Buffer's
+> typed `load_float`/`store_int`). They use `Array` or Buffer's public
+> `alloc`/`load`/`set`, which compile to the same inline code on aarch64.
+
 > **Note (json-serde):** the benchmark runs in two rows over the same
 > `bench/sample.json` — the **untyped/DOM** row (Nomen `Json.parse` into a
 > `JsonTree` + `Json.stringify`; Go `map[string]interface{}`; Zig

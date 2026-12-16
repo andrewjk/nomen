@@ -3,20 +3,22 @@ import System
 // nsieve: the same algorithm as the Go, Rust and Zig versions: one flag byte
 // per candidate, every i from 2, crossing off from 2*i in steps of i.
 func nsieve = (int n) {
-	var flags = Buffer<uint8>()
-	flags.alloc(n)
+	if n < 0 {
+		return
+	}
+	var flags = Array.with(0 as uint8, n)
 
 	var count = 0
 	var i = 2
 	while i < n; i += 1 {
-		// The verifier can't carry `i < n <= flags.cap` into the accessor
+		// The verifier can't carry `i < n <= flags.length` into the accessor
 		// constraint, so guard the index explicitly.
-		if i >= 0 && i < flags.cap && flags.load_u8(i) == 0 {
+		if i >= 0 && i < flags.length && flags.at(i) == 0 {
 			count += 1
 			var j = i * 2
 			while j < n; j += i {
-				if j >= 0 && j < flags.cap {
-					flags.store_u8(j, 1)
+				if j >= 0 && j < flags.length {
+					flags.set(j, 1)
 				}
 			}
 		}

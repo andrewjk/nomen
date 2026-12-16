@@ -1,4 +1,6 @@
 import System
+import System::Stream
+import System::Text
 
 // json-serde benchmark — mirrors the Go/Rust/Zig versions: read a GeoJSON
 // document, parse it into a new JsonTree (numbers read as values), and

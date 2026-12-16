@@ -4610,8 +4610,7 @@ function build_declaration(
 			) {
 				status.last_result_is_heap = false;
 				status.float_result_in_d0 = true;
-				const seen = new Set<unknown>();
-				if (!tree_has_call(node.value, seen)) {
+				if (!tree_has_call(node.value, new Set(), status)) {
 					const budget = { n: 14 - (status.slp_pair_vregs?.size ?? 0) };
 					if (float_tree_ok(node.value, budget)) {
 						status.float_result_in_d0 = false;

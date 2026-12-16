@@ -30,7 +30,7 @@ async function build_bench(name: string, arch: "c" | "aarch64"): Promise<string>
 	const src = fs.readFileSync(path.resolve("bench", "nomen", `${name}.nm`), "utf8");
 	// Per-target parse: the `#if META.arch` fold selects raw arms at check
 	// time (stage 5).
-	const parsed = parse(src, system, undefined, { allow_internal: true, arch });
+	const parsed = parse(src, system, undefined, { arch });
 	if (parsed.errors.length) {
 		throw new Error(
 			`${name} (${arch}) — check failed:\n${parsed.errors.map((e) => e.message).join("\n")}`,

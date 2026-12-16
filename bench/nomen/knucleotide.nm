@@ -1,4 +1,5 @@
 import System
+import System::Stream
 
 // knucleotide benchmark (single-threaded port of the Go version).
 // Reads a FASTA file, extracts the sequence under the >THREE header,
@@ -71,7 +72,7 @@ func count_all = (ref Buffer<int> data, int n, int k, out Map<int, int>) {
 		var key = 0
 		var j = 0
 		while j < k; j += 1 {
-			key = (key << 2) | data.load_int(j)
+			key = (key << 2) | data.load(j)
 		}
 		freq.add(key, 1)
 		var i = 1
@@ -79,7 +80,7 @@ func count_all = (ref Buffer<int> data, int n, int k, out Map<int, int>) {
 		while i <= end; i += 1 {
 			const int next = i + k - 1
 			if next >= 0 && next < data.cap {
-				key = ((key << 2) | data.load_int(next)) & mask
+				key = ((key << 2) | data.load(next)) & mask
 			}
 			freq.add(key, 1)
 		}
@@ -93,8 +94,8 @@ func write_freq = (ref Buffer<int> data, int n, int k) {
 
 	var keys = Buffer<int>()
 	var counts = Buffer<int>()
-	keys.alloc_int(limit)
-	counts.alloc_int(limit)
+	keys.alloc(limit)
+	counts.alloc(limit)
 	var found = 0
 	// Read the map's entries out in key order (k <= 2 here, so at most 16
 	// keys), then sort by count. `keys.cap` and `counts.cap` were just set
@@ -106,8 +107,8 @@ func write_freq = (ref Buffer<int> data, int n, int k) {
 			const int c = freq.get_or(kk, 0)
 			if c > 0 {
 				if found >= 0 && found < keys.cap && found < counts.cap {
-					keys.store_int(found, kk)
-					counts.store_int(found, c)
+					keys.set(found, kk)
+					counts.set(found, c)
 				}
 				found += 1
 			}
@@ -120,19 +121,19 @@ func write_freq = (ref Buffer<int> data, int n, int k) {
 		var int b = a + 1
 		while b < found; b += 1 {
 			if b >= 0 && b < counts.cap && best >= 0 && best < counts.cap {
-				if counts.load_int(b) > counts.load_int(best) {
+				if counts.load(b) > counts.load(best) {
 					best = b
 				}
 			}
 		}
 		if best != a {
 			if a >= 0 && a < keys.cap && a < counts.cap && best >= 0 && best < keys.cap && best < counts.cap {
-				const int tk = keys.load_int(a)
-				const int tc = counts.load_int(a)
-				keys.store_int(a, keys.load_int(best))
-				counts.store_int(a, counts.load_int(best))
-				keys.store_int(best, tk)
-				counts.store_int(best, tc)
+				const int tk = keys.load(a)
+				const int tc = counts.load(a)
+				keys.set(a, keys.load(best))
+				counts.set(a, counts.load(best))
+				keys.set(best, tk)
+				counts.set(best, tc)
 			}
 		}
 	}
@@ -144,8 +145,8 @@ func write_freq = (ref Buffer<int> data, int n, int k) {
 	var idx = 0
 	while idx < found; idx += 1 {
 		if idx >= 0 && idx < keys.cap && idx < counts.cap {
-			const int code = keys.load_int(idx)
-			const int c = counts.load_int(idx)
+			const int code = keys.load(idx)
+			const int c = counts.load(idx)
 			const int pct = (c * 100000 + sum / 2) / sum
 			write_nucleotides(code, k)
 			Console.write(" ")
@@ -180,7 +181,7 @@ pub func main = (Init init) {
 
 					var data = Buffer<int>()
 					const int text_len = text.length
-					data.alloc_int(text_len)
+					data.alloc(text_len)
 					var n = 0
 
 					var i = 0
@@ -191,7 +192,7 @@ pub func main = (Init init) {
 							if c != 10 {
 								if c != 13 {
 									if n >= 0 && n < data.cap {
-										data.store_int(n, base_code(c))
+										data.set(n, base_code(c))
 									}
 									n += 1
 								}

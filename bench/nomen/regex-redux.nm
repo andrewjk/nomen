@@ -1,4 +1,6 @@
 import System
+import System::Stream
+import System::Text
 
 // regex-redux benchmark — mirrors the Go version: read a FASTA file,
 // strip headers and newlines, count 9 DNA regex variants, apply 5

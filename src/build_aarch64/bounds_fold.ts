@@ -149,8 +149,25 @@ export function is_nonneg_buffer_cap(node: BaseNode, status: BuildStatus): boole
 }
 
 /**
- * Match `i >= 0 && i < buf.cap` (either operand order, either comparison
- * spelling) for `&&`, or `i < 0 || i >= buf.cap` for `||`. Returns the
+ * `arr.length` for an array (fixed or heap): an array's length is set when it
+ * is created (`Array.with` requires a non-negative count) and never goes
+ * below zero, so it bounds an unsigned compare like a Buffer's cap.
+ */
+export function is_nonneg_array_length(node: BaseNode): boolean {
+	node = unwrap_grouped(node)!;
+	if (node.node_type !== "access") return false;
+	const a = node as AccessNode;
+	if (a.access.node_type !== "access_field") return false;
+	const field = a.access as AccessFieldNode;
+	if (field.name !== "length" || field.type?.name !== "int" || field.type.is_nullable) return false;
+	if (!is_plain_place(a.target)) return false;
+	const target_type = type_from_value_node(a.target);
+	return !!target_type?.is_array && !target_type.is_nullable && !target_type.is_pointer;
+}
+
+/**
+ * Match `i >= 0 && i < buf.cap` (or `arr.length`; either operand order,
+ * either comparison spelling) for `&&`, or `i < 0 || i >= buf.cap` for `||`. Returns the
  * index and bound to compare unsigned, or null when the shape or the
  * bound's non-negativity can't be established.
  */
@@ -167,7 +184,9 @@ export function match_bounds_test(op_node: OperationNode, status: BuildStatus): 
 		if (!zero) continue;
 		const bound = bound_side(b, negated);
 		if (!bound || bound.index.value !== zero.value) continue;
-		if (!is_nonneg_buffer_cap(bound.bound, status)) continue;
+		if (!is_nonneg_buffer_cap(bound.bound, status) && !is_nonneg_array_length(bound.bound)) {
+			continue;
+		}
 		return bound;
 	}
 	return null;

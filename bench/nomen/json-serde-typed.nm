@@ -1,4 +1,6 @@
 import System
+import System::Stream
+import System::Text
 
 // json-serde-typed benchmark — the compile-time-serde counterpart to
 // json-serde.nm. The whole decoder is the standard library's

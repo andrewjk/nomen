@@ -61,13 +61,12 @@ if (lib_arg) {
 
 const source = join(resolved, lib_path);
 const library = lib_path ? get_library(lib_path) : undefined;
-// Benchmarks are trusted System consumers: several drive Buffer's low-level
-// primitives directly, which `internal` hides from real user code. The parse
-// MUST carry the target (stage 5's per-target-parse contract): target-selected
+// Benchmarks compile as user code: no `internal` library members, so they
+// measure what a Nomen user can write. The parse MUST carry the target (stage 5's per-target-parse contract): target-selected
 // raw arms fold at check, so a C-checked tree built through the aarch64
 // backend emits the C arms' text into the .s (and vice versa). Dead System
 // library bodies are skipped, as in the CLI (src/compile_program.ts).
-const parse_options = { allow_internal: true, arch };
+const parse_options = { arch };
 let parsed = parse_program(source, library, undefined, parse_options);
 
 if (parsed.errors.length) {

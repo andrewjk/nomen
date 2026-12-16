@@ -82,7 +82,14 @@ const INLINE_BUFFER_ACCESSORS = new Set([
 	"store_u32",
 ]);
 
-export function tree_has_call(node: BaseNode, seen: Set<unknown>): boolean {
+/**
+ * Whether a tree may emit a call (or anything else that could clobber a
+ * float expression tree's d16+ temps). Only the typed Buffer accessors and,
+ * when `status` is given, an array `.at(i)` that inlines to a plain strided
+ * load count as call-free: user inline methods do not, since their bodies
+ * may build float trees of their own from the same register pool.
+ */
+export function tree_has_call(node: BaseNode, seen: Set<unknown>, status?: BuildStatus): boolean {
 	if (!node || typeof node !== "object" || seen.has(node)) return false;
 	seen.add(node);
 	const n = node as unknown as Record<string, unknown>;
@@ -91,7 +98,9 @@ export function tree_has_call(node: BaseNode, seen: Set<unknown>): boolean {
 		const acc = (n as { access?: { node_type?: string; name?: string; params?: unknown[] } })
 			.access;
 		if (acc && acc.node_type === "access_func") {
-			if (!INLINE_BUFFER_ACCESSORS.has(acc.name ?? "")) return true;
+			const array_at =
+				!!status && acc.name === "at" && at_inline_is_call_free(n.target as BaseNode, status);
+			if (!INLINE_BUFFER_ACCESSORS.has(acc.name ?? "") && !array_at) return true;
 		}
 	}
 	for (const key of Object.keys(n)) {
@@ -99,10 +108,10 @@ export function tree_has_call(node: BaseNode, seen: Set<unknown>): boolean {
 		const v = n[key];
 		if (Array.isArray(v)) {
 			for (const item of v) {
-				if (tree_has_call(item, seen)) return true;
+				if (tree_has_call(item, seen, status)) return true;
 			}
 		} else if (v && typeof v === "object" && "node_type" in (v as object)) {
-			if (tree_has_call(v as unknown as BaseNode, seen)) return true;
+			if (tree_has_call(v as unknown as BaseNode, seen, status)) return true;
 		}
 	}
 	return false;
@@ -143,9 +152,15 @@ function at_inline_is_call_free(target: BaseNode | undefined, status: BuildStatu
 	};
 	const t = resolve_array_type();
 	if (!t?.is_array) return false;
-	// Fixed length only: dynamic (heap) arrays hit the inline path too, but
-	// a non-inlineable fallback there dispatches to a real method call.
-	if (!t.length || (t.length.start ?? -1) < 0) return false;
+	// A dynamic (heap) array of a scalar element, read through a plain local
+	// or parameter, always takes the inline strided path (build_access_node's
+	// can_inline arm). Any other dynamic shape (struct, string, enum or
+	// nested elements, or a field receiver) may dispatch to a real method
+	// call, so only fixed-length arrays qualify for those.
+	const fixed = !!t.length && (t.length.start ?? -1) >= 0;
+	if (!fixed) {
+		return target.node_type === "value" && !t.elem && !t.is_view && is_scalar_type(t.name ?? "");
+	}
 	if (target.node_type === "value") {
 		const name = (target as unknown as { value?: string }).value;
 		if (typeof name === "string" && status.heap_array_vars?.has(name)) return false;

@@ -2612,21 +2612,19 @@ function build_access_method(
 				build_node(access_func.params[1], status);
 				ensure_newline(status);
 				emit_asm(status, `mov x2, x0\n`);
-				// store
+				// store (power-of-two sizes scale the index in the address)
 				if (elem_size === 8) {
 					emit_asm(status, `str x2, [x9, x1, lsl #3]\n`);
+				} else if (elem_size === 1) {
+					emit_asm(status, `strb w2, [x9, x1]\n`);
+				} else if (elem_size === 2) {
+					emit_asm(status, `strh w2, [x9, x1, lsl #1]\n`);
+				} else if (elem_size === 4) {
+					emit_asm(status, `str w2, [x9, x1, lsl #2]\n`);
 				} else {
 					emit_asm(status, `mov x3, #${elem_size}\n`);
 					emit_asm(status, `mul x1, x1, x3\n`);
-					if (elem_size === 1) {
-						emit_asm(status, `strb w2, [x9, x1]\n`);
-					} else if (elem_size === 2) {
-						emit_asm(status, `strh w2, [x9, x1]\n`);
-					} else if (elem_size === 4) {
-						emit_asm(status, `str w2, [x9, x1]\n`);
-					} else {
-						emit_asm(status, `str x2, [x9, x1]\n`);
-					}
+					emit_asm(status, `str x2, [x9, x1]\n`);
 				}
 				return;
 			}
@@ -2843,20 +2841,32 @@ function build_access_method(
 					emit_asm(status, `add x0, x9, x1, lsl #4\n`);
 					emit_asm(status, `ldp x0, x1, [x0]\n`);
 				} else {
-					if (elem_size === 8) {
+					if (elem_size === 8 && elem_type_name === "float") {
+						// A float element loads straight into d0 when the caller
+						// takes it there (build_float_operand), as Buffer's
+						// load_float does; otherwise the bits ride x0.
+						const caller_wants_d0 = status.float_result_in_d0 ?? false;
+						status.float_result_in_d0 = false;
+						emit_asm(status, `ldr d0, [x9, x1, lsl #3]\n`);
+						if (!caller_wants_d0) emit_asm(status, `fmov x0, d0\n`);
+					} else if (elem_size === 8) {
 						emit_asm(status, `ldr x0, [x9, x1, lsl #3]\n`);
+					} else if (elem_size === 1) {
+						emit_asm(status, elem_signed ? `ldrsb x0, [x9, x1]\n` : `ldrb w0, [x9, x1]\n`);
+					} else if (elem_size === 2) {
+						emit_asm(
+							status,
+							elem_signed ? `ldrsh x0, [x9, x1, lsl #1]\n` : `ldrh w0, [x9, x1, lsl #1]\n`,
+						);
+					} else if (elem_size === 4) {
+						emit_asm(
+							status,
+							elem_signed ? `ldrsw x0, [x9, x1, lsl #2]\n` : `ldr w0, [x9, x1, lsl #2]\n`,
+						);
 					} else {
 						emit_asm(status, `mov x2, #${elem_size}\n`);
 						emit_asm(status, `mul x1, x1, x2\n`);
-						if (elem_size === 1) {
-							emit_asm(status, elem_signed ? `ldrsb x0, [x9, x1]\n` : `ldrb w0, [x9, x1]\n`);
-						} else if (elem_size === 2) {
-							emit_asm(status, elem_signed ? `ldrsh x0, [x9, x1]\n` : `ldrh w0, [x9, x1]\n`);
-						} else if (elem_size === 4) {
-							emit_asm(status, elem_signed ? `ldrsw x0, [x9, x1]\n` : `ldr w0, [x9, x1]\n`);
-						} else {
-							emit_asm(status, `ldr x0, [x9, x1]\n`);
-						}
+						emit_asm(status, `ldr x0, [x9, x1]\n`);
 					}
 				}
 				return;
@@ -2994,18 +3004,22 @@ function build_access_method(
 					// Simple element: compute offset and load value
 					if (elem_size === 8) {
 						emit_asm(status, `ldr x0, [x19, x1, lsl #3]\n`);
+					} else if (elem_size === 1) {
+						emit_asm(status, elem_signed ? `ldrsb x0, [x19, x1]\n` : `ldrb w0, [x19, x1]\n`);
+					} else if (elem_size === 2) {
+						emit_asm(
+							status,
+							elem_signed ? `ldrsh x0, [x19, x1, lsl #1]\n` : `ldrh w0, [x19, x1, lsl #1]\n`,
+						);
+					} else if (elem_size === 4) {
+						emit_asm(
+							status,
+							elem_signed ? `ldrsw x0, [x19, x1, lsl #2]\n` : `ldr w0, [x19, x1, lsl #2]\n`,
+						);
 					} else {
 						emit_asm(status, `mov x2, #${elem_size}\n`);
 						emit_asm(status, `mul x1, x1, x2\n`);
-						if (elem_size === 1) {
-							emit_asm(status, elem_signed ? `ldrsb x0, [x19, x1]\n` : `ldrb w0, [x19, x1]\n`);
-						} else if (elem_size === 2) {
-							emit_asm(status, elem_signed ? `ldrsh x0, [x19, x1]\n` : `ldrh w0, [x19, x1]\n`);
-						} else if (elem_size === 4) {
-							emit_asm(status, elem_signed ? `ldrsw x0, [x19, x1]\n` : `ldr w0, [x19, x1]\n`);
-						} else {
-							emit_asm(status, `ldr x0, [x19, x1]\n`);
-						}
+						emit_asm(status, `ldr x0, [x19, x1]\n`);
 					}
 				}
 			} else {
@@ -3088,18 +3102,16 @@ function build_access_method(
 				} else {
 					if (elem_size === 8) {
 						emit_asm(status, `str x2, [x19, x1, lsl #3]\n`);
+					} else if (elem_size === 1) {
+						emit_asm(status, `strb w2, [x19, x1]\n`);
+					} else if (elem_size === 2) {
+						emit_asm(status, `strh w2, [x19, x1, lsl #1]\n`);
+					} else if (elem_size === 4) {
+						emit_asm(status, `str w2, [x19, x1, lsl #2]\n`);
 					} else {
 						emit_asm(status, `mov x3, #${elem_size}\n`);
 						emit_asm(status, `mul x1, x1, x3\n`);
-						if (elem_size === 1) {
-							emit_asm(status, `strb w2, [x19, x1]\n`);
-						} else if (elem_size === 2) {
-							emit_asm(status, `strh w2, [x19, x1]\n`);
-						} else if (elem_size === 4) {
-							emit_asm(status, `str w2, [x19, x1]\n`);
-						} else {
-							emit_asm(status, `str x2, [x19, x1]\n`);
-						}
+						emit_asm(status, `str x2, [x19, x1]\n`);
 					}
 				}
 			}

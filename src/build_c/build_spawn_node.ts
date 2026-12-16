@@ -1713,6 +1713,9 @@ static int __nomen_deadlock_check_worker(void) {
 export function spawn_arg_c_types(call: FunctionCallNode, status: BuildStatus): string[] {
 	return spawn_arg_types(call, status).map((t) => {
 		const mono_name = mono_type_name(t);
+		// A heap array (`Array<float>`) rides as its `struct Array_<T> *`
+		// handle, not as its element type.
+		if (t.is_array && !t.is_view) return `struct Array_${mono_name} *`;
 		const is_class = !!status.structs.find((s) => s.name === mono_name && s.is_class);
 		const is_trait = !!status.traits.find((t) => t.name === mono_name);
 		if (is_class || is_trait) return `struct ${mono_name} *`;

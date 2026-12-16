@@ -4,7 +4,7 @@ import System
 // uses the post-change API, so only the changed compiler builds it). Both
 // spellings run in the SAME binary, so the new-vs-old delta is isolated from
 // layout/allocation drift:
-//   old — `sb.append_string(i.to_string())` (intermediate string per append)
+//   old — `sb.append(i.to_string())` (intermediate string per append)
 //   new — `sb.append(i)` (overload → the spliced int formatter)
 // Run with: <binary> <n> <old|new>
 
@@ -22,7 +22,7 @@ pub func main = (Init init) {
 		var StringBuilder sb = StringBuilder()
 		var i = 0
 		while i < n {
-			sb.append_string(i.to_string())
+			sb.append(i.to_string())
 			i += 1
 		}
 		Console.write("O \{sb.length()}\n")
