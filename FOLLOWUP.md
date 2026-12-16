@@ -1405,27 +1405,12 @@ mandelbrot 4000 686 / 655 / 594. Cheap fixes are used up; the rest needs:
   nbody's sqrt/div into `.2d` ops by hand (one pair: 536 → 535), a
   single-writeback prologue for fibonacci, `-mcpu=native` for the C build.
 
-## Returning an error value from a generic `T ! E` method
+## aarch64: a float `+=` of array reads spills through the stack
 
-`return err`, where `err` is a local of the error type, is rejected in a
-method of a generic struct whose result is `T ! E`: "Type mismatch in
-return: Oops (expected Result<T, Oops>)". The same method with a concrete
-success type (`out string ! Oops`) lifts the error, and so does returning
-the case directly (`return .code(n)`). Seen at file scope, so it isn't a
-function-local naming issue:
-
-```
-error Oops {
-	case code(int n)
-}
-mv struct Pair<T> {
-	var T first
-	pub func fail = (self, int n, out T ! Oops) {
-		const err = Oops.code(n)
-		return err
-	}
-}
-```
-
-The return check compares against the template's unsubstituted
-`Result<T, Oops>` instead of lifting the error value.
+`total += a.at(i) * b.at(i)` on two `Array<float>` params (with `total` in
+`d8`) loads each element into `d0` and round-trips the accumulator and the
+first product operand through `str …, [sp, #-16]!` / `ldr …, [sp], #16`
+every iteration. Not investigated: a likely cause is that the compound
+form doesn't reach build_assignment_node's call-free float expression tree
+(v16+ temps). Seen in `test/public_buffer_array.test.ts` ("a float Array element
+loads straight into a d register"); the same code at 46e0caa93.

@@ -1098,12 +1098,15 @@ backend now gives the public calls the same code the internal ones got:
   already did;
 - 2- and 4-byte elements scale the index in the address.
 
+A loop over a heap array now keeps its data pointer (and, when a register
+is left, its length) in registers for the loop, as it already did for a
+Buffer's data pointer (`region_pool.ts`, `@arr:`/`@len:` pins). nsieve's
+inner loop is 7 instructions, the same as the old Buffer version.
+
 Instruction counts against the old internal builds: spectral-norm's
-`eval_a_times_u` 138 (was 139) and nsieve's `nsieve` 70 (was 100). The
+`eval_a_times_u` 135 (was 139) and nsieve's `nsieve` 70 (was 100). The
 nsieve, knucleotide, mandelbrot(-mt) and spectral-norm(-mt) rows were
-measured before this change and are due for a re-measure. One gap is left:
-an Array's length and data pointer are still reloaded on every iteration,
-where a Buffer's are pinned for the loop (FOLLOWUP.md).
+measured before this change and are due for a re-measure.
 
 Mirroring a reference's formulation is fair and recommended where Nomen
 currently does _more_ work: Rust's nbody `bj_mass_mag` factoring and its

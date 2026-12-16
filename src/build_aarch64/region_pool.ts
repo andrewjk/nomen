@@ -45,7 +45,11 @@
 
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
-import { emit_buffer_struct_addr } from "./build_access_node.ts";
+import {
+	array_data_ptr_derivable,
+	emit_array_data_ptr,
+	emit_buffer_struct_addr,
+} from "./build_access_node.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
 import { CALLER_SAVED_EXT_X, NIR_SCRATCH_X, region_pool_enabled } from "./utils/nir_regalloc.ts";
 import {
@@ -281,6 +285,13 @@ export function region_pool_enter(
 	for (let i = 0; i < n; i++) {
 		const pin = entry.pins[i];
 		const receiver = entry.receivers[i];
+		// A heap array pin holds the array's data pointer (`@arr:<name>`)
+		// or its length (`@len:<name>`); one whose pointer can't be derived
+		// from its name stays unpinned.
+		const array_length = receiver.key.startsWith("@len:");
+		const array_name =
+			receiver.key.startsWith("@arr:") || array_length ? receiver.key.slice(5) : null;
+		if (array_name !== null && !array_data_ptr_derivable(array_name, status)) continue;
 		const resolved = resolve_displaced(status, pin.displaced);
 		let reg = pin.reg;
 		// Scratch-fallback pin (ASM_PLAN_7 tranche 3): the planned register
@@ -351,8 +362,13 @@ export function region_pool_enter(
 		// last bracket closes).
 		if (!status.region_pinned) status.region_pinned = new Map();
 		status.region_pinned.set(reg, (status.region_pinned.get(reg) ?? 0) + 1);
-		emit_buffer_struct_addr(receiver.node, status);
-		emit_asm(status, `ldr x9, [x9, #8]\n`);
+		if (array_name !== null) {
+			emit_array_data_ptr(array_name, status);
+			if (array_length) emit_asm(status, `ldr x9, [x9, #-8]\n`);
+		} else {
+			emit_buffer_struct_addr(receiver.node, status);
+			emit_asm(status, `ldr x9, [x9, #8]\n`);
+		}
 		emit_asm(status, `mov ${reg}, x9\n`);
 		// Base-folded addressing (ASM_PLAN_6 tranche 3): preload each
 		// plan-assigned fold register with `pin + base*8`. The base is

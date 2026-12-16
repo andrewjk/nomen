@@ -174,6 +174,39 @@ const BUFFER_PIN_ACCESSORS = new Set([
 	"store_or_int",
 ]);
 
+/** The pin cache key for a heap array's data pointer (`arr + 8`): a
+ *  separate namespace from the Buffer receiver keys. */
+export function array_pin_key(name: string): string {
+	return `@arr:${name}`;
+}
+
+/** The pin cache key for a heap array's length word (`const`, at data - 8). */
+export function array_length_key(name: string): string {
+	return `@len:${name}`;
+}
+
+/**
+ * The array name when `call` is an inline `at`/`set` on a heap array of a
+ * scalar element read through a plain name — the shape build_access_node's
+ * inline strided path emits with x9/x1/x2 only, whose data pointer
+ * (`arr + 8`) a loop can pin. Fixed (stack) arrays address their frame slot
+ * directly and need no pin.
+ */
+export function pinnable_array_access(
+	receiver: BaseNode | undefined,
+	call: { node_type?: string; name?: string },
+): string | null {
+	if (!receiver || receiver.node_type !== "value") return null;
+	if (call.node_type !== "access_func" || (call.name !== "at" && call.name !== "set")) return null;
+	const name = (receiver as ValueNode).value;
+	if (typeof name !== "string" || !/^[A-Za-z_]/.test(name) || name === "self") return null;
+	const t = type_from_value_node(receiver);
+	if (!t?.is_array || t.elem || t.is_view || t.is_nullable_array) return null;
+	if (t.length && (t.length.start ?? -1) >= 0) return null;
+	if (!t.name || t.name === "string" || !SCALAR_TYPES.includes(t.name)) return null;
+	return name;
+}
+
 /**
  * Raw stable accessors (BigInt.get/set/get_at/set_at/data_ptr): indexed
  * limb access through the CURRENT data pointer. Their raw bodies only read
@@ -221,10 +254,21 @@ function statement_marshalling_roots(node: unknown): Set<string> {
 				if (key) own_roots.add(key.split(".")[0]);
 			}
 		}
+		// An array's inline `set` writes an element, never the array
+		// pointer itself.
+		if (call && pinnable_array_access(a.target, call)) {
+			own_roots.add((a.target as ValueNode).value);
+		}
 		for (const v of Object.values(n)) scan_own(v);
 	};
 	scan_own(node);
 	return own_roots;
+}
+
+/** The variable a receiver pin key is rooted at. */
+function pin_key_root(key: string): string {
+	if (key.startsWith("@arr:") || key.startsWith("@len:")) return key.slice(5);
+	return key.split(".")[0];
 }
 
 /** The receiver key a buffer_cache_key pin would take: a plain name or
@@ -762,6 +806,8 @@ function inline_call_scratch_safe(
 	status: BuildStatus | undefined,
 ): boolean {
 	if (!status) return false;
+	// A heap array's inline at/set uses x9 and x0–x3 only.
+	if (pinnable_array_access(target, { node_type: "access_func", name: acc.name })) return true;
 	let type_name = target ? type_from_value_node(target)?.name : undefined;
 	if (
 		!type_name &&
@@ -1498,6 +1544,9 @@ export function plan_nir_registers(
 			// or a write of a receiver ROOT inside the loop refuses the
 			// pins (the receiver cell could be reallocated).
 			const receivers = new Map<string, { node: BaseNode; call: BaseNode }>();
+			const length_receivers = new Map<string, { node: BaseNode; call: BaseNode }>();
+			/** Roots written by something other than their own accessors. */
+			const roots_rewritten = new Set<string>();
 			let refuse = false;
 			const seen = new Set<unknown>();
 			/** Base-fold candidates (ASM_PLAN_6): the `load_int`/`store_int`
@@ -1532,6 +1581,22 @@ export function plan_nir_registers(
 				if (n.node_type === "access") {
 					const acc = n as AccessNode;
 					const call = acc.access;
+					const array_name = call ? pinnable_array_access(acc.target, call) : null;
+					if (array_name) {
+						receivers.set(array_pin_key(array_name), { node: acc.target, call: n });
+					}
+					// `arr.length` on the same kind of array: a `const` word
+					// at data - 8, pinned after the data pointers.
+					if (
+						call?.node_type === "access_field" &&
+						(call as unknown as { name?: string }).name === "length" &&
+						pinnable_array_access(acc.target, { node_type: "access_func", name: "at" })
+					) {
+						length_receivers.set(array_length_key((acc.target as ValueNode).value), {
+							node: acc.target,
+							call: n,
+						});
+					}
 					if (call && call.node_type === "access_func" && BUFFER_PIN_ACCESSORS.has(call.name)) {
 						const receiver = acc.target;
 						const key =
@@ -1583,8 +1648,9 @@ export function plan_nir_registers(
 						// form `root.field = …`) can rewire the pinned field
 						// itself — refuse every key rooted there.
 						if (s.op === "assign" || !own_roots.has(R)) {
+							roots_rewritten.add(R);
 							for (const key of receivers.keys()) {
-								if (key.split(".")[0] === R) roots_refused.add(key);
+								if (pin_key_root(key) === R) roots_refused.add(key);
 							}
 						} else {
 							roots_written.add(R);
@@ -1611,7 +1677,13 @@ export function plan_nir_registers(
 			}
 			if (refuse) continue;
 			for (const key of receivers.keys()) {
-				if (roots_refused.has(key)) receivers.delete(key);
+				const array_key = key.startsWith("@arr:");
+				if (roots_refused.has(key) || (array_key && roots_rewritten.has(pin_key_root(key)))) {
+					receivers.delete(key);
+				}
+			}
+			for (const [key, info] of length_receivers) {
+				if (!roots_rewritten.has(pin_key_root(key))) receivers.set(key, info);
 			}
 			// Scratch-set modeling (ASM_PLAN_6): a call-free loop's emission
 			// provably avoids the caller-saved scratch registers x4–x8 (no

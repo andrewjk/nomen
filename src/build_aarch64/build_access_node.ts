@@ -79,6 +79,7 @@ import {
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_deep_array_copy } from "./utils/deep_array_copy.ts";
 import emit_fixed_array_arg, { fixed_array_arg_kind } from "./utils/fixed_array_arg.ts";
+import { array_length_key, array_pin_key } from "./utils/nir_regalloc.ts";
 import { owns_specialized_primitive } from "./utils/owning_buffer_specialize.ts";
 import { emit_index_address, pointer_element_size } from "./utils/ptr_access.ts";
 import { is_auto_inline_method } from "./utils/scan_inline_candidates.ts";
@@ -1183,6 +1184,47 @@ export function buffer_cache_key(target: BaseNode): string | null {
 // lifted to module scope so the loop-invariant hoist (loop_buffer_licm) can
 // call it from the loop preheader — and so the NEON vectorizer's preheader
 // can pin data pointers the same way.
+/**
+ * Whether a heap array's data pointer (its first element) can be derived
+ * from the name alone: a register parameter, a spilled array parameter, or
+ * a heap-array variable. A `ref`-bound local or a stack array is not pinned.
+ */
+export function array_data_ptr_derivable(name: string, status: BuildStatus): boolean {
+	if (is_local_ref_var(name, status)) return false;
+	// A variadic parameter keeps its length in a hidden slot, not at -8.
+	if (status.function_variadic_params?.has(name)) return false;
+	return (
+		!!get_param_reg(name, status) ||
+		!!status.heap_array_vars?.has(name) ||
+		!!status.function_array_params?.has(name)
+	);
+}
+
+/**
+ * Emit a heap array's data pointer into x9, as the inline `at`/`set` path
+ * derives it: a parameter already points at the first element; a heap-array
+ * variable holds the header pointer (length at +0, elements from +8).
+ */
+export function emit_array_data_ptr(name: string, status: BuildStatus): void {
+	const param_reg = get_param_reg(name, status);
+	if (param_reg) {
+		emit_asm(status, `mov x9, ${param_reg}\n`);
+	} else if (status.heap_array_vars?.has(name)) {
+		emit_var_address(status, "x9", name);
+		emit_asm(status, `ldr x9, [x9]\n`);
+		emit_asm(status, `add x9, x9, #8\n`);
+	} else {
+		emit_var_address(status, "x9", name);
+		emit_asm(status, `ldr x9, [x9]\n`);
+	}
+}
+
+/** The register a loop pinned a heap array's data pointer in, if any. */
+function pinned_array_data(target: BaseNode, status: BuildStatus): string | undefined {
+	if (target.node_type !== "value") return undefined;
+	return status.buffer_data_cache?.get(array_pin_key((target as ValueNode).value));
+}
+
 export function emit_buffer_struct_addr(target: BaseNode, status: BuildStatus) {
 	if (target.node_type === "value") {
 		const name = (target as ValueNode).value;
@@ -1717,6 +1759,21 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 			ensure_newline(status);
 			emit_asm(status, `ldr x0, [x0]\n`);
 			return;
+		}
+		// A loop-pinned length, or a loop-pinned data pointer with the
+		// length word just before it.
+		if (!target_type.elem && node.target.node_type === "value") {
+			const name = (node.target as ValueNode).value;
+			const length_reg = status.buffer_data_cache?.get(array_length_key(name));
+			if (length_reg) {
+				emit_asm(status, `mov x0, ${length_reg}\n`);
+				return;
+			}
+			const data_reg = pinned_array_data(node.target, status);
+			if (data_reg) {
+				emit_asm(status, `ldr x0, [${data_reg}, #-8]\n`);
+				return;
+			}
 		}
 		// For heap arrays: load pointer, then load length from [pointer]
 		if (
@@ -2543,7 +2600,10 @@ function build_access_method(
 				// passed in x1) is read before x1 is overwritten by the index.
 				const name = (node.target as ValueNode).value;
 				const paramReg = get_param_reg(name, status);
-				if (nested_access) {
+				const pinned = nested_access ? undefined : pinned_array_data(node.target, status);
+				if (pinned) {
+					emit_asm(status, `mov x9, ${pinned}\n`);
+				} else if (nested_access) {
 					// A NESTED receiver holds the heap outer-buffer POINTER —
 					// the row-pointer slots sit past the 8-byte length header.
 					if (paramReg) {
@@ -2660,8 +2720,12 @@ function build_access_method(
 					build_operand(access_func.params[0], "x1", status);
 					ensure_newline(status);
 				}
-				// Build target (array base) into x9
-				if (node.target.node_type === "value") {
+				// Build target (array base) into x9 — or read it from the
+				// register its loop pinned it in.
+				const pinned = nested_access ? undefined : pinned_array_data(node.target, status);
+				if (pinned) {
+					emit_asm(status, `mov x9, ${pinned}\n`);
+				} else if (node.target.node_type === "value") {
 					const name = (node.target as ValueNode).value;
 					const paramReg = get_param_reg(name, status);
 					if (nested_access) {

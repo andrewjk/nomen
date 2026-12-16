@@ -40,7 +40,12 @@ import check_func_argument_signature from "./utils/check_func_argument_signature
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { copy_early_exit_operand } from "./utils/early_exit_operand.ts";
-import { element_copy_accessor, element_copy_advice } from "./utils/element_copy.ts";
+import {
+	container_accessor_call,
+	element_copy_accessor,
+	element_copy_advice,
+	matching_set_method,
+} from "./utils/element_copy.ts";
 import { element_read_owner_error } from "./utils/element_read_copy.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of, verify_field_effects_at_assignment } from "./utils/field_effects.ts";
@@ -298,6 +303,55 @@ function element_set_assignment(assign: AssignmentNode, status: CheckStatus): bo
 	return check_node(store, status);
 }
 
+/**
+ * `xs.at(i) = v` / `buf.load(i) += v` on a struct container: the accessor
+ * hands the element back by value, so the store goes through the
+ * container's `set` (`xs.set(i, v)`, `buf.set(i, buf.load(i) + v)`), as an
+ * array's `at` store does above. A container without a matching `set` is an
+ * error: the write would change a copy.
+ */
+function accessor_set_assignment(assign: AssignmentNode, status: CheckStatus): boolean | undefined {
+	if (assign.swap) return undefined;
+	const left = assign.left_value;
+	const found = container_accessor_call(left, status);
+	if (!found) return undefined;
+	const { call, struct } = found;
+	const set = matching_set_method(call, struct);
+	const parent = status.stack.at(-1) as BlockNode | undefined;
+	const index = parent && Array.isArray(parent.statements) ? parent.statements.indexOf(assign) : -1;
+	// A compound store reads the element again, so its arguments must be
+	// plain values (the checker hoists anything else into a temp first).
+	const args_simple = call.params.every((p) => p.node_type === "value");
+	if (!set || index === -1 || (assign.operator && !args_simple)) {
+		add_error(
+			status,
+			`Cannot assign to '.${call.name}(...)': it returns a copy of the element; store the new value with '.set(...)'`,
+			left.start,
+		);
+		return false;
+	}
+	let value = assign.right_value;
+	if (assign.operator) {
+		value = new OperationNode(
+			left.start,
+			assign.operator.slice(0, -1) as Operator,
+			clone_node(left),
+			value,
+		);
+	}
+	const target = (left as AccessNode).target;
+	const store = new AccessNode(
+		left.start,
+		clone_node(target),
+		new AccessFunctionCallNode(left.start, "set", undefined, [
+			...call.params.map((p) => clone_node(p)),
+			value,
+		]),
+	);
+	parent!.statements[index] = store;
+	return check_node(store, status);
+}
+
 function is_fixed_array(t: Type | undefined): t is Type {
 	return (
 		!!t?.is_array &&
@@ -382,6 +436,8 @@ export default function check_assignment_node(
 
 	if (!is_compound && copy_fixed_array_assignment(assign, status)) return true;
 	if (element_set_assignment(assign, status)) return true;
+	const accessor_set = accessor_set_assignment(assign, status);
+	if (accessor_set !== undefined) return accessor_set;
 
 	// Declared field effects (FIELD_EFFECTS.md) rule 1: a write through a
 	// clause-bound `ref` parameter (`item.name = …`) must target a declared

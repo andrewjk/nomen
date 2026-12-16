@@ -100,6 +100,7 @@ import {
 import { build_swap_params } from "./utils/build_swap.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import emit_fixed_array_arg from "./utils/fixed_array_arg.ts";
+import { array_length_key, array_pin_key } from "./utils/nir_regalloc.ts";
 import { emit_index_address, emit_index_store, pointer_element_size } from "./utils/ptr_access.ts";
 import {
 	allocate_stack_space,
@@ -1530,6 +1531,8 @@ function build_assignment_inner(
 		for (const side of [node.left_value, node.right_value]) {
 			if (side.node_type === "value") {
 				keys_to_invalidate.push((side as ValueNode).value);
+				keys_to_invalidate.push(array_pin_key((side as ValueNode).value));
+				keys_to_invalidate.push(array_length_key((side as ValueNode).value));
 			} else if (
 				side.node_type === "access" &&
 				(side as AccessNode).access.node_type === "access_field" &&

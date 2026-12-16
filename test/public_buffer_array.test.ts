@@ -14,6 +14,9 @@ import { parse_raw } from "./parse_with_imports";
  * - Array's inline `at`/`set` load a float element into a d register and
  *   scale the index in the address, and count as call-free so float
  *   expression trees can use them.
+ * - A loop over a heap array keeps its data pointer and length in
+ *   registers (region pins, src/build_aarch64/region_pool.ts), as it does a
+ *   Buffer's data pointer.
  * - Spawning a function that takes an `Array<float>` passes the array's
  *   handle on the C backend (it was typed as its element).
  */
@@ -84,9 +87,47 @@ func dot = (Array<float> a, Array<float> b, out float) {
 pub func main = () {}
 `);
 	const dot = fn_body(code, "dot");
-	expect(dot).toMatch(/ldr d\d+, \[x9, x\d+, lsl #3\]/);
+	expect(dot).toMatch(/ldr d\d+, \[x\d+(, x\d+, lsl #3\]|\], #8)/);
 	expect(dot).not.toMatch(/fmov d\d+, x0/);
 	expect(dot).not.toMatch(/\bbl\b/);
+});
+
+test("a loop pins a heap array's data pointer and length", () => {
+	const code = compile(`
+import System
+
+func sieve = (int n, out int) {
+	if n < 2 {
+		return 0
+	}
+	var flags = Array.with(0 as uint8, n)
+	var count = 0
+	var i = 2
+	while i < n; i += 1 {
+		if i < flags.length && flags.at(i) == 0 {
+			count += 1
+			var j = i * 2
+			while j < n; j += i {
+				if j >= 0 && j < flags.length {
+					flags.set(j, 1)
+				}
+			}
+		}
+	}
+	return count
+}
+
+pub func main = () {}
+`);
+	const fn = fn_body(code, "sieve");
+	// The inner loop: the store and its bounds check read registers set
+	// before the loop — no header load (\`ldr xN, [arr]\`), no \`arr + 8\`.
+	const start = fn.lastIndexOf("_rot:");
+	expect(start).toBeGreaterThanOrEqual(0);
+	const inner = fn.slice(start, fn.indexOf(".end_while", start));
+	expect(inner).toMatch(/strb w\d+, \[x\d+, x\d+\]/);
+	expect(inner).not.toMatch(/add x\d+, x\d+, #8\n/);
+	expect(inner).not.toMatch(/ldur? x\d+, \[x\d+(, #-8)?\]\n/);
 });
 
 const batch = output_batch("public_buffer_array");
@@ -188,6 +229,52 @@ pub func main = () {
 `,
 		"array_scalar_elements",
 		"float 17.25\nint -4 -1 -1\nuint8 250 200\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"array pins follow a reassigned array and ref array params",
+		`import System
+
+func scale = (ref Array<float> xs, float k) {
+	var i = 0
+	while i < xs.length; i += 1 {
+		xs.set(i, xs.at(i) * k)
+	}
+}
+
+func total = (Array<int> xs, out int) {
+	var sum = 0
+	var i = 0
+	while i < xs.length; i += 1 {
+		sum += xs.at(i)
+	}
+	return sum
+}
+
+pub func main = () {
+	var xs = Array.with(1.5, 4)
+	scale(ref xs, 2.0)
+	Console.write_line("scaled \\{xs.at(0)} \\{xs.length}")
+
+	// The loop replaces the array it reads: every pass must see the new
+	// one, with its own length.
+	var ns = Array.with(1, 1)
+	var seen = 0
+	var round = 0
+	while round < 4; round += 1 {
+		seen += total(ns)
+		var k = 0
+		while k < ns.length; k += 1 {
+			seen += ns.at(k)
+		}
+		ns = Array.with(round + 2, round + 2)
+	}
+	Console.write_line("seen \\{seen} \\{ns.length}")
+}
+`,
+		"array_pin_reassigned",
+		"scaled 3.0 4\nseen 60 5\n",
 		{ raw: true },
 	);
 

@@ -1168,7 +1168,11 @@ only, never the body:
 | `ref out T` | a borrow of `self` or a parameter   | storage reached from `self` or a parameter, a `ref out` call on it, or a literal                                     |
 
 The container accessors (`at`, `at_or`, `first`, `get`, `get_or`, …) are
-`ref out`: an element read lends the slot rather than copying it.
+`ref out`: an element read lends the slot rather than copying it. A store
+through an accessor (`xs.at(i) = v`, `buf.load(i) += 1`, `m.get(k) = v`)
+goes through the container's `set`; a container with no matching `set`
+rejects it, and passing an accessor call to a `ref` parameter
+(`bump(ref xs.at(i))`) is an error, since the callee would change a copy.
 
 ```
 mv struct Shelf {

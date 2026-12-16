@@ -46,6 +46,7 @@ import check_merged_missing_return from "./utils/check_merged_missing_return.ts"
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import compound_index_bounds from "./utils/compound_index_bounds.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
+import { container_accessor_call } from "./utils/element_copy.ts";
 import { enumerable_shape_of } from "./utils/enumerable.ts";
 import evaluate_const_condition, {
 	evaluate_numeric_or_bool,
@@ -1055,6 +1056,18 @@ export default function check_function_call(
 				add_error(
 					status,
 					`Cannot pass const '${param_value}' to ref parameter '${func_param.name}' — declare it 'var' or pass a mutable value`,
+					param.start,
+				);
+			}
+		}
+		// A container accessor (`ref xs.at(i)`, `ref buf.load(i)`) hands its
+		// element back by value, so the callee would change a copy.
+		if (func_param.type.is_ref && has_ref_keyword) {
+			const found = container_accessor_call(param, status);
+			if (found) {
+				add_error(
+					status,
+					`Cannot pass '.${found.call.name}(...)' to ref parameter '${func_param.name}': it returns a copy of the element; pass a 'var' holding it, then store it back with '.set(...)'`,
 					param.start,
 				);
 			}
