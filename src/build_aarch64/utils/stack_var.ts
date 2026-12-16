@@ -1,4 +1,5 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
+import { is_signed_int_type } from "../../built_in_types.ts";
 import aarch64_size from "./aarch64_size.ts";
 import { emit_asm } from "./code_buffer.ts";
 
@@ -100,9 +101,11 @@ export function get_stack_offset(status: BuildStatus, name: string): number | un
 /**
  * Load a stack slot into a promoted (callee-saved) register with the slot's
  * width. A sub-word slot (bool/char/int8 = strb, int16 = strh, int32 = str w)
- * must be loaded with the matching zero-extending ldrb/ldrh/ldr w — a
- * full-width `ldr` picks up dirty stack bytes above the slot and a bool can
- * read as true regardless of its stored value.
+ * must be loaded with the matching ldrb/ldrh/ldr w — a full-width `ldr` picks
+ * up dirty stack bytes above the slot and a bool can read as true regardless
+ * of its stored value. A signed int is sign-extended (ldrsb/ldrsh/ldrsw), as
+ * every other load of it is: the register is read whole (`cmp x23, #0`), so a
+ * zero-extended -1 would read as 4294967295.
  */
 export function emit_promoted_load(
 	status: BuildStatus,
@@ -111,12 +114,23 @@ export function emit_promoted_load(
 	type_name: string,
 ) {
 	const size = aarch64_size(type_name);
+	const w = reg.replace("x", "w");
+	const signed = is_signed_int_type(type_name);
 	if (size === 1) {
-		emit_asm(status, `ldrb ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
+		emit_asm(
+			status,
+			signed ? `ldrsb ${reg}, [x29, #${offset}]\n` : `ldrb ${w}, [x29, #${offset}]\n`,
+		);
 	} else if (size === 2) {
-		emit_asm(status, `ldrh ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
+		emit_asm(
+			status,
+			signed ? `ldrsh ${reg}, [x29, #${offset}]\n` : `ldrh ${w}, [x29, #${offset}]\n`,
+		);
 	} else if (size === 4) {
-		emit_asm(status, `ldr ${reg.replace("x", "w")}, [x29, #${offset}]\n`);
+		emit_asm(
+			status,
+			signed ? `ldrsw ${reg}, [x29, #${offset}]\n` : `ldr ${w}, [x29, #${offset}]\n`,
+		);
 	} else {
 		emit_asm(status, `ldr ${reg}, [x29, #${offset}]\n`);
 	}

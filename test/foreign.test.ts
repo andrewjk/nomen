@@ -112,4 +112,21 @@ Console.write("\\{lt < 0} \\{gt > 0} \\{strcmp("x", "x") == 0} \\{(lt as int) < 
 		"foreign_narrow_return",
 		"true true true true",
 	);
+	// A loop variable kept in a register is loaded from its slot with the
+	// slot's sign: `ldr w` zero-extended the -1, and `c >= 0` held.
+	batch.test(
+		"a negative int32 loop variable stays negative in its register",
+		`
+foreign func strcmp = (string a, string b, out int32)
+var n = 0
+var c = strcmp("apple", "banana")
+while c >= 0 && c != 10 {
+	n += 1
+	c = strcmp("x", "y")
+}
+Console.write("\\{n} \\{c < 0}")
+`,
+		"foreign_negative_loop_var",
+		"0 true",
+	);
 });
