@@ -2777,18 +2777,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 			// A TUPLE variable's normalized heap string fields (a
 			// string-only tuple local is not destroyed): free each recorded
 			// field in place.
-			const tuple_field_offsets = status.heap_string_tuple_fields?.get(decl.name);
-			if (tuple_field_offsets?.length) {
-				const var_offset = status.stack_offsets?.get(decl.name);
-				if (var_offset !== undefined && var_offset >= 0) {
-					for (const field_offset of tuple_field_offsets) {
-						emit_asm(status, `add x0, x29, #${var_offset}\n`);
-						emit_asm(status, `ldr x0, [x0, #${field_offset}]\n`);
-						emit_free(status);
-					}
-					continue;
-				}
-			}
+			if (emit_tuple_record_frees(status, decl.name)) continue;
 			// A func-typed local holding a capturing closure owns a heap env +
 			// descriptor (CLOSURE.md Phase 2) — reclaim them (the helper's
 			// func arm runs the owned-flag guard; capture-free closures point at
@@ -2997,18 +2986,7 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 		}
 		// A TUPLE variable's normalized heap string fields (see the
 		// heap_slots branch above).
-		const tuple_field_offsets = status.heap_string_tuple_fields?.get(decl.name);
-		if (tuple_field_offsets?.length) {
-			const var_offset = status.stack_offsets?.get(decl.name);
-			if (var_offset !== undefined && var_offset >= 0) {
-				for (const field_offset of tuple_field_offsets) {
-					emit_asm(status, `add x0, x29, #${var_offset}\n`);
-					emit_asm(status, `ldr x0, [x0, #${field_offset}]\n`);
-					emit_free(status);
-				}
-				continue;
-			}
-		}
+		if (emit_tuple_record_frees(status, decl.name)) continue;
 		// An expression-temp borrow-accessor carrier: reclaim the deep-copied
 		// container fields but leave the aliased strings alone — see the
 		// heap_slots branch above.
@@ -3384,6 +3362,24 @@ export function emit_string_field_strdups_at(
 			emit_pair_store_to(status, base_reg, off, "x13", "x1");
 		}
 	}
+}
+
+/**
+ * Free the string fields recorded as owned by the tuple local `name`
+ * (`heap_string_tuple_fields`), at a scope exit or a return. Returns
+ * whether it had records to free.
+ */
+export function emit_tuple_record_frees(status: BuildStatus, name: string): boolean {
+	const field_offsets = status.heap_string_tuple_fields?.get(name);
+	if (!field_offsets?.length) return false;
+	const var_offset = status.stack_offsets?.get(name);
+	if (var_offset === undefined || var_offset < 0) return false;
+	for (const field_offset of field_offsets) {
+		emit_asm(status, `add x0, x29, #${var_offset}\n`);
+		emit_asm(status, `ldr x0, [x0, #${field_offset}]\n`);
+		emit_free(status);
+	}
+	return true;
 }
 
 /** The frame-slot name of a func local's runtime "owns its closure" flag. */

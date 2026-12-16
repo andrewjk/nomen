@@ -1361,6 +1361,12 @@ export default interface BuildStatus {
 	/** Tuple string helpers already emitted (build_common/tuple_helpers.ts). */
 	tuple_helpers?: Set<string>;
 	/**
+	 * A branch joining into a tuple that owns every string field (the join
+	 * target and its fields): each arm's store copies what its value doesn't
+	 * hand over (tuple_store_copies).
+	 */
+	tuple_join_owned?: { target: string; fields: string[]; struct?: string };
+	/**
 	 * Counter for generating unique spawn-site IDs (struct + trampoline names).
 	 */
 	spawn_counter?: number;

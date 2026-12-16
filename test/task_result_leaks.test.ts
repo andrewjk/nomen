@@ -129,8 +129,8 @@ pub func main = () {
 		{ raw: true, audit: false },
 	);
 
-	// The moved-to tuple local isn't freed yet (FOLLOWUP.md), so this checks
-	// the value only: the match must not free the payload the arm moved out.
+	// The match must not free the payload the arm moved out, and the local
+	// it moved into frees it.
 	batch.test(
 		"an arm moving its tuple binding out keeps it alive",
 		`import System
@@ -168,6 +168,38 @@ pub func main = () {
 `,
 		"task_result_leaks_moved_binding",
 		"x1 x2\n",
+		{ raw: true },
+	);
+
+	// A nested tuple's inner strings aren't owned yet (FOLLOWUP.md, "Nested
+	// tuples"), so this checks the values only.
+	batch.test(
+		"Task.all over a tuple-returning task reads through !!",
+		`import System
+
+func pair = (int n, out [int, string]) {
+	return [n, "x" + n.to_string()]
+}
+
+func word = (int n, out string) {
+	return "w" + n.to_string()
+}
+
+pub func main = () {
+	async {
+		var both = Task.all(Thread(pair(1)).start(), Thread(word(2)).start())
+		const [p, w] = both.result() !! [[0, ""], ""]
+		Console.write_line("\\{p._1} \\{w}")
+	}
+	async {
+		var both = Task.all(Thread(pair(3)).start(), Thread(word(4)).start())
+		const r = both.result() !! [[0, "f"], "g"]
+		Console.write_line("\\{r._0._1} \\{r._1}")
+	}
+}
+`,
+		"task_result_leaks_nested_all",
+		"x1 w2\nx3 w4\n",
 		{ raw: true, audit: false },
 	);
 });

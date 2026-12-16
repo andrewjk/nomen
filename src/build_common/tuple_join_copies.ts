@@ -1,6 +1,9 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import { is_whole_assigned } from "../check/utils/reassigned_array.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
+import type OperationNode from "../nodes/OperationNode.ts";
 import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import { direct_string_fields } from "./has_string_fields.ts";
@@ -54,4 +57,77 @@ export function tuple_join_arm_copies(
 		}
 	}
 	return is_producer_call(arm) ? [] : fields;
+}
+
+/**
+ * The string fields a store of `value` into a tuple that owns every string
+ * field must copy: what the value doesn't hand over. Like
+ * tuple_join_arm_copies, plus:
+ *
+ * - a branch (`if`/`match`/`switch`): none — its arms copy for themselves;
+ * - a `!!` join: none — it already owns every field;
+ * - a match binding whose payload the match hands out (`moves_payload`):
+ *   none;
+ * - a moved tuple local: the fields its owner hadn't recorded as owned
+ *   (`recorded`), since the rest move over with it;
+ * - any other variable: every field (its owner keeps its own).
+ */
+export function tuple_store_copies(
+	value: BaseNode,
+	fields: string[],
+	heap_strings: Set<string> | undefined,
+	recorded: (name: string) => Set<string>,
+	moved_owns = false,
+): string[] {
+	let v = value;
+	while (v.node_type === "grouped") v = (v as unknown as { value: BaseNode }).value;
+	switch (v.node_type) {
+		case "if":
+		case "match":
+		case "switch":
+			return [];
+		case "op":
+			return (v as OperationNode).op === "!!"
+				? []
+				: tuple_join_arm_copies(v, fields, heap_strings, moved_owns);
+		case "value": {
+			const named = v as ValueNode;
+			if (named.moves_payload) return [];
+			if (!named.is_moved) return fields;
+			const owned = recorded(String(named.value));
+			return fields.filter((f) => !owned.has(f));
+		}
+		default:
+			return tuple_join_arm_copies(v, fields, heap_strings, moved_owns);
+	}
+}
+
+/**
+ * The string fields of a tuple local that owns all of them, or undefined
+ * when it keeps the per-field records (only the fields its initializer
+ * handed over are its own). A local owns every field when stores into it
+ * could otherwise leave it owning some fields on one path and not another:
+ * a `var` the function assigns as a whole later, and a local a branch
+ * (`match`, `if`, `switch`) yields into. Each store then copies what its
+ * value doesn't hand over (tuple_store_copies).
+ */
+export function tuple_local_owned_fields(
+	decl: DeclarationNode,
+	status: BuildStatus,
+): string[] | undefined {
+	if (decl.name.startsWith("_tuple_dst_") || !decl.value) return undefined;
+	if (decl.declaration !== "var" && decl.declaration !== "const") return undefined;
+	const fields = tuple_join_string_fields(decl.type, status);
+	if (!fields) return undefined;
+	let init = decl.value;
+	while (init?.node_type === "grouped") init = (init as unknown as { value: BaseNode }).value;
+	if (
+		init &&
+		(init.node_type === "if" || init.node_type === "match" || init.node_type === "switch")
+	) {
+		return fields;
+	}
+	const func = status.current_function;
+	if (decl.declaration === "var" && func && is_whole_assigned(func, decl.name)) return fields;
+	return undefined;
 }

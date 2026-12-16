@@ -33,6 +33,7 @@ import {
 	is_string_borrow,
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
+import { tuple_local_owned_fields, tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
 import { is_float_type } from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
@@ -62,7 +63,10 @@ import build_array_values_node, { resolve_static_value } from "./build_array_val
 import {
 	emit_swap_value,
 	get_source_address,
+	record_owned_tuple,
+	recorded_tuple_fields,
 	release_moved_heap_array,
+	release_tuple_donor,
 } from "./build_assignment_node.ts";
 import { emit_box_call_in_place } from "./build_function_call_node.ts";
 import { build_in_place_donor_declaration } from "./build_in_place_push.ts";
@@ -1420,7 +1424,27 @@ function build_declaration(
 	// fresh non-borrow expression) — the rest alias rodata/borrows.
 	// `const` owns exactly like `var` here (the binding is immutable, not
 	// borrowed): skipping it stranded the returned fields' buffers.
-	if (
+	// A tuple local that owns every string field (one assigned later, or a
+	// branch's join target): copy what the initializer doesn't hand over
+	// once it's stored (a branch's arms copy for themselves).
+	const owned_tuple_fields = tuple_local_owned_fields(node, status);
+	if (owned_tuple_fields) {
+		const copies = tuple_store_copies(
+			node.value!,
+			owned_tuple_fields,
+			status.heap_strings,
+			(name) => recorded_tuple_fields(status, name),
+		);
+		if (copies.length) {
+			if (!status.tuple_pending_field_strdups) status.tuple_pending_field_strdups = new Map();
+			status.tuple_pending_field_strdups.set(node.name, {
+				struct: node.type.name,
+				skip: new Set(owned_tuple_fields.filter((f) => !copies.includes(f))),
+			});
+		}
+		release_tuple_donor(node.value!, status);
+		record_owned_tuple(status, node.name, node.type.name, owned_tuple_fields);
+	} else if (
 		(node.declaration === "var" || node.declaration === "const") &&
 		node.type.name?.startsWith("_Tuple_") &&
 		!node.name.startsWith("_tuple_dst_") &&
@@ -4015,10 +4039,19 @@ function build_declaration(
 					const old_return_assign = status.return_assign;
 					const old_return_assign_size = status.return_assign_size;
 					const old_return_assign_struct_size = status.return_assign_struct_size;
+					const old_tuple_join = status.tuple_join_owned;
+					if (owned_tuple_fields) {
+						status.tuple_join_owned = {
+							target: node.name,
+							fields: owned_tuple_fields,
+							struct: node.type.name,
+						};
+					}
 					status.return_assign = node.name;
 					status.return_assign_size = struct_size;
 					status.return_assign_struct_size = struct_size;
 					emit_init_value(node.value, nir_init, status);
+					status.tuple_join_owned = old_tuple_join;
 					status.return_assign = old_return_assign;
 					status.return_assign_size = old_return_assign_size;
 					status.return_assign_struct_size = old_return_assign_struct_size;

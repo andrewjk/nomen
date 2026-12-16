@@ -36,6 +36,7 @@ import {
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
 import { superseded_param_temp_names } from "../build_common/temp_anchor_consolidation.ts";
+import { tuple_local_owned_fields, tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
 import type { NirExpr } from "../nir/nir.ts";
@@ -60,7 +61,9 @@ import ValueNode from "../nodes/ValueNode.ts";
 import build_array_values_node from "./build_array_values_node.ts";
 import {
 	nullable_value_flag_expr,
+	recorded_tuple_fields,
 	release_moved_heap_array,
+	release_tuple_donor,
 	string_var_owns_heap,
 } from "./build_assignment_node.ts";
 import { struct_needs_destroy_by_name } from "./build_auto_free.ts";
@@ -419,7 +422,28 @@ function build_declaration(
 		// A `!!` join is owned field by field (build_operation_node.ts).
 		const init_is_join =
 			node.value?.node_type === "op" && (node.value as OperationNode).op === "!!";
-		if (
+		// A tuple local that owns every string field (one assigned later, or
+		// a branch's join target): copy what the initializer doesn't hand
+		// over once it's stored (a branch's arms copy for themselves).
+		const owned_fields = tuple_local_owned_fields(node, status);
+		if (owned_fields) {
+			const copies = tuple_store_copies(
+				node.value!,
+				owned_fields,
+				status.heap_strings,
+				(name) => recorded_tuple_fields(status, name),
+				true,
+			);
+			if (copies.length) {
+				if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
+				for (const f of copies) {
+					status.pending_mv_owns_sets.push(`${safe_name}.${f} = nomen_str_dup(${safe_name}.${f});`);
+				}
+			}
+			release_tuple_donor(node.value!, status);
+			if (!status.heap_string_fields) status.heap_string_fields = new Set();
+			for (const f of owned_fields) status.heap_string_fields.add(`${node.name}.${f}`);
+		} else if (
 			node.type.name?.startsWith("_Tuple_") &&
 			!node.name.startsWith("_tuple_dst_") &&
 			init_is_join
@@ -1687,7 +1711,11 @@ function build_declaration(
 					if (!status.string_join_owned_vars) status.string_join_owned_vars = new Set();
 					status.string_join_owned_vars.add(safe_name);
 				}
+				const old_tuple_join = status.tuple_join_owned;
+				const tuple_fields = tuple_local_owned_fields(node, status);
+				if (tuple_fields) status.tuple_join_owned = { target: safe_name, fields: tuple_fields };
 				build_node(node.value, status);
+				status.tuple_join_owned = old_tuple_join;
 				status.join_needs_owned_string = old_join_owned;
 				status.return_assign = old_return_assign;
 			} else if (

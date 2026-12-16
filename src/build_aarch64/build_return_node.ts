@@ -36,7 +36,7 @@ import ReturnNode from "../nodes/ReturnNode.ts";
 import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { resolve_static_value } from "./build_array_values_node.ts";
-import { get_source_address } from "./build_assignment_node.ts";
+import { get_source_address, recorded_tuple_fields } from "./build_assignment_node.ts";
 import { emit_nursery_joins_on_return_a64 } from "./build_async_block_node.ts";
 import { emit_string_array_labels, resolve_array_element } from "./build_declaration_node.ts";
 import { build_constructor_params, is_magic_spawn_ctor } from "./build_declaration_node.ts";
@@ -56,6 +56,7 @@ import {
 	emit_heap_slots_cleanup_for_return,
 	emit_moved_local_cleanup,
 	emit_string_field_strdups_at,
+	emit_tuple_record_frees,
 	emit_borrow_carrier_exit_free,
 	is_field_struct_borrow,
 	mark_local_moved_flag,
@@ -303,6 +304,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			// aliased destroy-worthy state the slot owns (see
 			// is_pure_borrow_element_load).
 			if (is_pure_borrow_element_load(decl, status)) continue;
+			if (emit_tuple_record_frees(status, decl.name)) continue;
 			emit_destroy_for_decl(
 				status,
 				decl.name,
@@ -337,6 +339,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			if (emit_borrow_carrier_exit_free(status, decl)) continue;
 			if (is_field_struct_borrow(decl)) continue;
 			if (is_pure_borrow_element_load(decl, status)) continue;
+			if (emit_tuple_record_frees(status, decl.name)) continue;
 			emit_destroy_for_decl(
 				status,
 				decl.name,
@@ -374,6 +377,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			}
 			if (emit_borrow_carrier_exit_free(status, decl)) continue;
 			if (is_field_struct_borrow(decl)) continue;
+			if (emit_tuple_record_frees(status, decl.name)) continue;
 			emit_destroy_for_decl(
 				status,
 				decl.name,
@@ -422,6 +426,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				// The `List<Own>.at()` pure borrow is not destroyed — see
 				// is_pure_borrow_element_load.
 				if (is_pure_borrow_element_load(decl, status)) continue;
+				if (emit_tuple_record_frees(status, decl.name)) continue;
 				emit_destroy_for_decl(
 					status,
 					decl.name,
@@ -628,6 +633,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				// The `List<Own>.at()` pure borrow is not destroyed — see
 				// is_pure_borrow_element_load.
 				if (is_pure_borrow_element_load(decl, status)) continue;
+				if (emit_tuple_record_frees(status, decl.name)) continue;
 				emit_destroy_for_decl(
 					status,
 					decl.name,
@@ -1281,6 +1287,12 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 							skip_fields.add(key.slice(prefix.length));
 						}
 					}
+					// A tuple local's recorded fields transfer the same way.
+					for (const f of recorded_tuple_fields(status, returned_var)) {
+						skip_fields ??= new Set<string>();
+						skip_fields.add(f);
+					}
+					status.heap_string_tuple_fields?.delete(returned_var);
 					emit_string_field_strdups_at(status, ret_struct.name, "x8", 0, skip_fields);
 				}
 				// Struct-CONSTRUCTOR RETURN normalization (`return R(a, b)`, and
@@ -1534,6 +1546,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			}
 			if (emit_borrow_carrier_exit_free(status, decl)) continue;
 			if (is_field_struct_borrow(decl)) continue;
+			if (emit_tuple_record_frees(status, decl.name)) continue;
 			emit_destroy_for_decl(
 				status,
 				decl.name,

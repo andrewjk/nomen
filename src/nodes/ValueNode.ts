@@ -56,6 +56,13 @@ export default class ValueNode extends BaseNode {
 	 * (`MatchNode.payload_moved_out`).
 	 */
 	is_case_move?: boolean;
+	/**
+	 * Stamped by the checker on a match binding whose payload the match hands
+	 * out with it: a yielded binding over a call scrutinee
+	 * (`payload_moved_out`), or a tuple binding moved out (`mv v`). A store
+	 * of it takes the payload's strings over instead of copying them.
+	 */
+	moves_payload?: boolean;
 
 	constructor(start: number, value: string, type?: Type) {
 		super("value", start);

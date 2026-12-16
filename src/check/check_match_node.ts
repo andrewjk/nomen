@@ -603,6 +603,8 @@ function mark_moved_out_case_bindings(match_node: MatchNode, status: CheckStatus
 		if (!yielded || yielded.node_type !== "value") continue;
 		if ((yielded as ValueNode).value !== param) continue;
 		(yielded as ValueNode).is_case_move = true;
+		// The builders keep the payload alive only for a call scrutinee's temp.
+		if (scrutinee_is_owned_temp(match_node)) (yielded as ValueNode).moves_payload = true;
 		const case_name = match_case_shorthand(arm.match_value)?.substring(1);
 		if (!case_name) continue;
 		if (!match_node.payload_moved_out) match_node.payload_moved_out = [];
@@ -637,7 +639,7 @@ function mark_moved_tuple_bindings(
 			const t = enum_case.params[i]?.type;
 			const is_tuple =
 				!!t && !t.is_array && (t.name === "tuple" || !!t.name?.startsWith("_Tuple_"));
-			return is_tuple && moves_value(arm.branch, param);
+			return is_tuple && stamp_payload_moves(arm.branch, param);
 		});
 		if (!moved) continue;
 		if (match_node.value.node_type === "value") {
@@ -651,17 +653,24 @@ function mark_moved_tuple_bindings(
 	}
 }
 
-/** Whether `node` contains `mv name`. */
-function moves_value(node: unknown, name: string): boolean {
+/**
+ * Whether `node` contains `mv name`, stamping each such value
+ * `moves_payload`: the store it feeds takes the payload's strings over.
+ */
+function stamp_payload_moves(node: unknown, name: string): boolean {
 	if (!node || typeof node !== "object") return false;
 	const n = node as { node_type?: string; value?: unknown; is_moved?: boolean };
-	if (n.node_type === "value" && n.value === name && n.is_moved) return true;
+	if (n.node_type === "value" && n.value === name && n.is_moved) {
+		(node as ValueNode).moves_payload = true;
+		return true;
+	}
+	let found = false;
 	for (const child of Object.values(node)) {
 		if (Array.isArray(child)) {
-			if (child.some((c) => moves_value(c, name))) return true;
+			for (const c of child) if (stamp_payload_moves(c, name)) found = true;
 		} else if (child && typeof child === "object" && (child as { node_type?: string }).node_type) {
-			if (moves_value(child, name)) return true;
+			if (stamp_payload_moves(child, name)) found = true;
 		}
 	}
-	return false;
+	return found;
 }

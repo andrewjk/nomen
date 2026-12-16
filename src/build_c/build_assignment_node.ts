@@ -29,6 +29,7 @@ import { call_result_type, is_nullable_scalar_type } from "../build_common/nulla
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { call_returns_borrow, is_string_borrow } from "../build_common/string_return_analysis.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
+import { tuple_local_owned_fields, tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
 import type { NirExpr } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -202,6 +203,7 @@ function build_assignment_inner(
 		if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
 		return;
 	}
+	if (emit_owned_tuple_store(node, status, nir_rhs)) return;
 	// Evaluate override values into temporaries before the base lands in the
 	// destination, so an override reading the destination (`m = [ .. x,
 	// node_type = m.node_type ]`) sees the pre-assignment value.
@@ -252,13 +254,20 @@ function build_assignment_inner(
 			status.code += `${c_spell} ${temp};\n`;
 			const old_return_assign = status.return_assign;
 			const old_join_owned = status.join_needs_owned_string;
+			const old_tuple_join = status.tuple_join_owned;
+			// A tuple local that owns its strings: each arm copies what its
+			// value doesn't hand over, so the temp owns every field.
+			const tuple_fields = owned_tuple_local(lhs_name, status);
+			if (tuple_fields) status.tuple_join_owned = { target: temp, fields: tuple_fields };
 			status.return_assign = temp;
 			build_node(node.right_value, status);
+			status.tuple_join_owned = old_tuple_join;
 			status.join_needs_owned_string = old_join_owned;
 			status.return_assign = old_return_assign;
 			if (join_struct) {
 				const donor = new ValueNode(node.right_value.start, temp, new Type(join.mono_name));
 				donor.is_moved = true;
+				if (tuple_fields) donor.moves_payload = true;
 				build_assignment_node(new AssignmentNode(node.start, node.left_value, donor), status);
 				return;
 			}
@@ -2425,6 +2434,89 @@ function build_assignment_inner(
 		emit_rhs_value(node.swap, nir_swap, status);
 		status.code += `; }\n`;
 	}
+}
+
+/**
+ * The string fields of a tuple local that owns all of them
+ * (tuple_local_owned_fields), or undefined.
+ */
+export function owned_tuple_local(name: string, status: BuildStatus): string[] | undefined {
+	const hit = find_decl_in_c_scopes(status, name);
+	const decl = hit?.frame[hit.index];
+	return decl ? tuple_local_owned_fields(decl, status) : undefined;
+}
+
+/** The string fields recorded as owned by the tuple local `name`. */
+export function recorded_tuple_fields(status: BuildStatus, name: string): Set<string> {
+	const owned = new Set<string>();
+	for (const key of status.heap_string_fields ?? []) {
+		if (key.startsWith(`${name}.`) && !key.slice(name.length + 1).includes(".")) {
+			owned.add(key.slice(name.length + 1));
+		}
+	}
+	return owned;
+}
+
+/**
+ * Hand a moved tuple local's owned strings to their new owner: drop its
+ * records and its scope-exit cleanup. A payload binding the match handed
+ * out (`moves_payload`) has neither.
+ */
+export function release_tuple_donor(value: BaseNode, status: BuildStatus): void {
+	if (value.node_type !== "value") return;
+	const donor = value as ValueNode;
+	if (!donor.is_moved || donor.moves_payload) return;
+	const name = String(donor.value);
+	for (const key of Array.from(status.heap_string_fields ?? [])) {
+		if (key.startsWith(`${name}.`)) status.heap_string_fields!.delete(key);
+	}
+	splice_decl_from_c_scopes(status, name);
+	if (!status.moved) status.moved = new Set();
+	status.moved.add(name);
+}
+
+/**
+ * A whole store into a tuple local that owns every string field
+ * (tuple_local_owned_fields): build the value into a temp (it may read the
+ * local), copy the fields it doesn't hand over, free the displaced strings,
+ * then store. Branches are joined first (above) and arrive here as a moved
+ * temp.
+ */
+function emit_owned_tuple_store(
+	node: AssignmentNode,
+	status: BuildStatus,
+	nir_rhs: NirExpr | null | undefined,
+): boolean {
+	if (node.operator || node.swap || node.left_value.node_type !== "value") return false;
+	const rhs = node.right_value;
+	if (is_branch_expression(rhs)) return false;
+	const lhs_name = (node.left_value as ValueNode).value;
+	if (rhs.node_type === "value" && (rhs as ValueNode).value === lhs_name) return false;
+	const fields = owned_tuple_local(lhs_name, status);
+	if (!fields) return false;
+	const hit = find_decl_in_c_scopes(status, lhs_name)!;
+	const struct_name = hit.frame[hit.index].type.name;
+	const copies = tuple_store_copies(
+		rhs,
+		fields,
+		status.heap_strings,
+		(name) => recorded_tuple_fields(status, name),
+		true,
+	);
+	const lhs = c_function_name(lhs_name);
+	const temp = `_tst_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+	const free_fn = status.audit ? "nomen_free_wrap" : "free";
+	status.code += `{ struct ${struct_name} ${temp} = `;
+	emit_rhs_value(rhs, nir_rhs, status);
+	status.code += `;\n`;
+	for (const f of copies) status.code += `${temp}.${f} = nomen_str_dup(${temp}.${f});\n`;
+	for (const f of fields) status.code += `${free_fn}((void *)${lhs}.${f}.ptr);\n`;
+	status.code += `${lhs} = ${temp};\n}\n`;
+	release_tuple_donor(rhs, status);
+	if (!status.heap_string_fields) status.heap_string_fields = new Set();
+	for (const f of fields) status.heap_string_fields.add(`${lhs_name}.${f}`);
+	if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
+	return true;
 }
 
 /** Build a node into a scratch buffer, then return the emitted text. */

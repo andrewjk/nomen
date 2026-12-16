@@ -31,9 +31,11 @@ export function sanitize_type_name(t: Type): string {
 		}
 		return "Arr_" + sanitize_type_name(element) + (t.is_nullable_array ? "_optarr" : "");
 	}
-	if (t.tuple_types?.length) {
-		return "Tup_" + t.tuple_types.map(sanitize_type_name).join("_");
-	}
+	// A nested tuple spells its own struct's name, the one an element type
+	// that has already been resolved to that struct carries (a generic's
+	// substituted `[[int, string], string]` and the literal written for it
+	// must name the same struct).
+	if (t.tuple_types?.length) return tuple_struct_name(t.tuple_types);
 	if (t.enum_cases?.length && t.name === "anon_enum") {
 		const sorted = [...t.enum_cases].sort((a, b) => a.name.localeCompare(b.name));
 		return (
@@ -85,6 +87,18 @@ export function get_or_create_tuple_struct(tuple_types: Type[], status: CheckSta
 	const name = tuple_struct_name(tuple_types);
 	const existing = status.structs.find((s) => s.name === name);
 	if (existing) return existing;
+	// A struct made during a check whose struct list was rolled back since
+	// (a speculative pass) is still in the root, which the build emits:
+	// register that one again rather than emitting a second definition.
+	const tuple_root = status.stack[0] as RootNode | undefined;
+	const rooted = tuple_root?.statements?.find(
+		(n) => n.node_type === "struct" && (n as StructNode).name === name,
+	) as StructNode | undefined;
+	if (rooted) {
+		status.structs.push(rooted);
+		if (!status.types.includes(name)) status.types.push(name);
+		return rooted;
+	}
 
 	// Create fields `_0`, `_1`, ... with materialized element types.
 	// Nested tuple elements must be materialized so the generated struct

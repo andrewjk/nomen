@@ -1612,31 +1612,29 @@ Still open alongside: `var t = c.start()` warns
 ## Tuples holding owned values: remaining leaks and gaps
 
 Found 2026-12-16 while adding `Task.all`. Fixed since: an unread task result
-of any owning shape (`string ! E`, tuples, structs: the future's
-`slot_free`, `build_common/result_slot_free.ts`), a tuple read through `!!`
-(both arms own every string field, `build_common/tuple_join_copies.ts`), and
-a tuple bound in a `match` arm (tuple payloads now count as owning). Still
-open, each one allocation on both backends (`test/task_result_leaks.test.ts`
-has the shapes that are clean):
+of any owning shape (the future's `slot_free`, `build_common/result_slot_free.ts`),
+a tuple read through `!!`, a tuple bound in a `match` arm, and a tuple local
+stored into after its declaration or yielded into by a branch (it then owns
+every string field: `tuple_local_owned_fields` / `tuple_store_copies` in
+`build_common/tuple_join_copies.ts`). Still open:
 
-- A tuple local doesn't own strings assigned into it later:
-  `var res = [0, ""]` then `res = mv v` (an arm moving its binding out) and
-  `return res` leaks the moved-in strings — the return copies a tuple's
-  strings, and the local never frees its own. The match no longer frees
-  the moved payload (`scrutinee_payload_moved` / `payload_moved_out`), so
-  the value is right.
-- A `match` yielding a tuple into a binding (`const x = match t.result() {
-case .ok(v) -> v ... }`): the yielded payload is moved out, but the
-  binding isn't recorded as owning its strings (the C record in
-  `build_declaration_node.ts` covers calls, literals and `!!`), and a
-  literal arm (`[0, "f"]`) would need copying first, as `!!` does.
-- A nested tuple through `!!` (`const [a, b] = both.result() !! [[0, ""],
-""]` over `Task.all`): only direct string fields are owned.
+- **Nested tuples** (`[[int, string], string]`) only own their direct
+  string fields, on both backends, so the inner strings leak and one shape
+  reads freed memory. In plain code, `func f = (out [[int, string], string])
+{ return [[n, "a" + n.to_string()], "b"] }` frees the inner literal's
+  string after copying it into the result (C: the hoisted `_param_0`'s
+  auto-free); the caller then prints garbage. Destructuring
+  (`const [p, w] = f(1)`) and field reads (`r._0._1`) never free the inner
+  string, and `Task.all(...)` over a tuple-returning task through `!!`
+  leaks it (`test/task_result_leaks.test.ts` checks that one's values
+  with `audit: false`). The fix is to make the per-local records (C's
+  `heap_string_fields` keys, aarch64's `heap_string_tuple_fields` offsets)
+  cover nested string fields, plus the return and destructure paths.
 - A tuple type written with a generic enum element (`[int, Result<string,
 E>]`) or a `T ! E` element (`[int, string ! E]`) doesn't check in plain
   code: the element stays the bare generic `Result`. `Task.all` gets there
   only through substitution. A function can't return `out [A, B] ! E`
-  either.
+  either; nor can a parameter be `Result<[int, string], string>`.
 
 ## A renamed error type and a task's flattened error set
 

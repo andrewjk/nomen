@@ -128,6 +128,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.is_struct_zero = n.is_struct_zero;
 			c.is_moved = n.is_moved;
 			c.is_case_move = n.is_case_move;
+			c.moves_payload = n.moves_payload;
 			c.allocations = n.allocations?.map(clone_node);
 			c.type_args = n.type_args?.map(clone_type);
 			return c;

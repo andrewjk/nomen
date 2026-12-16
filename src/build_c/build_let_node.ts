@@ -1,10 +1,15 @@
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { is_owned_string_branch_value } from "../build_common/string_return_analysis.ts";
+import { tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import { nullable_value_flag_expr } from "./build_assignment_node.ts";
+import {
+	nullable_value_flag_expr,
+	recorded_tuple_fields,
+	release_tuple_donor,
+} from "./build_assignment_node.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 
@@ -60,6 +65,28 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 		build_node(value, status);
 		status.current_nullable_call_flag = old_flag;
 		if (!call_is_nullable) status.code += `;\n${flag_target} = 1`;
+		return;
+	}
+	// An arm joining into a tuple that owns every string field: copy what
+	// this value doesn't hand over (decided before the build, which moves).
+	const tuple_join = status.tuple_join_owned;
+	if (
+		status.return_assign &&
+		!joins_through_branches &&
+		tuple_join?.target === status.return_assign
+	) {
+		const target = status.return_assign;
+		const copies = tuple_store_copies(
+			node.value,
+			tuple_join.fields,
+			status.heap_strings,
+			(name) => recorded_tuple_fields(status, name),
+			true,
+		);
+		status.code += `${target} = `;
+		build_node(node.value, status);
+		for (const f of copies) status.code += `;\n${target}.${f} = nomen_str_dup(${target}.${f})`;
+		release_tuple_donor(node.value, status);
 		return;
 	}
 	if (status.return_assign && !joins_through_branches) {

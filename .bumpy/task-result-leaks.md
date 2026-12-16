@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: an unread task result and a tuple taken through `!!` or `match` no longer leak their strings
+Fix: unread task results and tuples of strings (via `!!`, `match` or a later store) no longer leak

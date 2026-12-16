@@ -3,13 +3,19 @@ import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { is_owned_string_branch_value } from "../build_common/string_return_analysis.ts";
+import { tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import LetNode from "../nodes/LetNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import { get_source_address } from "./build_assignment_node.ts";
+import {
+	get_source_address,
+	recorded_tuple_fields,
+	release_tuple_donor,
+} from "./build_assignment_node.ts";
 import build_node from "./build_node.ts";
 import { load_nullable_has } from "./build_operation_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_strdup } from "./utils/audit.ts";
+import { emit_string_field_strdups_at } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_var_address, emit_var_store } from "./utils/stack_var.ts";
 import { emit_struct_copy } from "./utils/struct_layout.ts";
@@ -72,10 +78,27 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 			build_node(node.value, status);
 			return;
 		}
+		// An arm joining into a tuple that owns every string field: copy what
+		// this value doesn't hand over (decided before the build, which moves).
+		const tuple_join =
+			status.tuple_join_owned?.target === status.return_assign
+				? status.tuple_join_owned
+				: undefined;
+		const copies = tuple_join
+			? tuple_store_copies(node.value, tuple_join.fields, status.heap_strings, (name) =>
+					recorded_tuple_fields(status, name),
+				)
+			: [];
 		get_source_address(node.value, status);
 		ensure_newline(status);
 		emit_var_address(status, "x1", status.return_assign);
 		emit_struct_copy("x0", "x1", 0, status.return_assign_struct_size, status);
+		if (tuple_join?.struct && copies.length) {
+			emit_var_address(status, "x0", status.return_assign);
+			const skip = new Set(tuple_join.fields.filter((f) => !copies.includes(f)));
+			emit_string_field_strdups_at(status, tuple_join.struct, "x0", 0, skip);
+		}
+		if (tuple_join) release_tuple_donor(node.value, status);
 		return;
 	}
 	build_node(node.value, status);
