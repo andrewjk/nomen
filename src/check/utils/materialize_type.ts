@@ -24,7 +24,23 @@ import { materialize_tuple_type } from "./tuple_struct.ts";
  */
 export default function materialize_type(type: Type, status: CheckStatus): Type {
 	if (type.name === "tuple" && type.tuple_types?.length) {
-		return materialize_tuple_type(type, status);
+		// A generic element (`[int, Result<string, E>]`, `[int, string ! E]`)
+		// resolves to its mono first, so the tuple's field (and name) carry
+		// the concrete type rather than the bare generic.
+		type.tuple_types = type.tuple_types.map((t) => materialize_generic_arg(t, status));
+		const tuple = materialize_tuple_type(type, status);
+		resolve_tuple_fields(tuple.name, status);
+		return tuple;
+	}
+	if (type.name.startsWith("_Tuple_")) {
+		resolve_tuple_fields(type.name, status);
+		return type;
+	}
+	// A generic whose args hold a tuple (`Result<[int, string], E>`,
+	// `[int, string] ! E`): the arg becomes its struct before the caller
+	// instantiates the generic.
+	if (!type.is_array && type.type_args?.length) {
+		type.type_args = type.type_args.map((t) => materialize_type(t, status));
 	}
 	// A NESTED array (`int[][]`, `Array<Array<int>>`): materialize the inner
 	// level's generics (best effort — simple element types are unchanged) and
@@ -68,4 +84,32 @@ export default function materialize_type(type: Type, status: CheckStatus): Type 
 		}
 	}
 	return type;
+}
+
+/** A tuple element: materialized, and a generic instantiated to its mono. */
+function materialize_generic_arg(t: Type, status: CheckStatus): Type {
+	const element = materialize_type(t, status);
+	if (!element.is_array && element.type_args?.length && element.name !== "tuple") {
+		instantiate_generic_type(element, status);
+	}
+	return element;
+}
+
+/**
+ * The signature gather runs before generic enums can instantiate, so a tuple
+ * struct it made may hold a bare `Result` field: resolve such fields in place
+ * once a later pass materializes the type again (a field's Type is shared
+ * with `#init`'s param). Nested tuple fields too.
+ */
+function resolve_tuple_fields(name: string, status: CheckStatus, seen = new Set<string>()): void {
+	if (seen.has(name)) return;
+	seen.add(name);
+	const struct = status.structs.find((s) => s.name === name && !s.is_generic);
+	for (const field of struct?.fields ?? []) {
+		if (field.type.name.startsWith("_Tuple_")) {
+			resolve_tuple_fields(field.type.name, status, seen);
+		} else if (!field.type.is_array && field.type.type_args?.length) {
+			instantiate_generic_type(field.type, status);
+		}
+	}
 }

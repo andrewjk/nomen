@@ -3165,6 +3165,37 @@ export function mark_local_moved_flag(status: BuildStatus, name: string) {
 	}
 }
 
+/**
+ * Mark a call's `mv` argument moved, except an enum-with-data value passed
+ * to a struct `#init`: the init copies enum fields, so the caller still
+ * reclaims its own at scope exit (the general call path's rule —
+ * build_function_call_node). An enum case constructor moves its payload.
+ */
+export function mark_moved_arg(
+	call: { name?: string; params: BaseNode[] },
+	idx: number,
+	status: BuildStatus,
+) {
+	const value = call.params[idx] as
+		| { node_type?: string; value?: unknown; type?: { name?: string; is_array?: boolean } }
+		| undefined;
+	const is_init = status.structs.some((s) => s.name === call.name && !s.is_class);
+	if (is_init && value?.node_type === "value") {
+		const decl = all_scope_frames(status)
+			.flat()
+			.find((d) => d.name === value.value);
+		const type = decl?.type ?? value.type;
+		if (
+			type?.name &&
+			!type.is_array &&
+			status.enums.some((e) => e.name === type.name && e.has_associated_data)
+		) {
+			return;
+		}
+	}
+	mark_moved_if_struct(value, status);
+}
+
 export function mark_moved_if_struct(
 	value: any,
 	status: BuildStatus,

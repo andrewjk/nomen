@@ -203,3 +203,181 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+describe("Task.any", () => {
+	// The first input to SUCCEED wins; a failure wins only as the last to
+	// finish. Over results that can't fail it is a race.
+	batch.test(
+		"Task.any takes the first success, else the last failure",
+		`import System
+
+mv error FetchError {
+	case notfound(string why)
+}
+
+func fetch = (int ms, bool ok, string tag, out string ! FetchError, Cancelled) {
+	for i of 0..ms {
+		Task.sleep_ms(1)!
+	}
+	if !ok {
+		return FetchError.notfound(tag + " missing")
+	}
+	return tag + "!"
+}
+
+func plain = (int ms, string tag, out string) {
+	Time.sleep_ms(ms as uint64)
+	return tag + "?"
+}
+
+pub func main = () {
+	async {
+		var first = Task.any(
+			Thread(fetch(1, false, "cache")).start(),
+			Thread(fetch(40, true, "db")).start(),
+			Thread(fetch(400, true, "slow")).start(),
+		)
+		Console.write_line(first.result() !! "none")
+		var none = Task.any(
+			Thread(fetch(1, false, "a")).start(),
+			Thread(fetch(30, false, "b")).start(),
+		)
+		const r = none.result() !! "all failed"
+		Console.write_line(r)
+		var quick = Task.any(Thread(plain(1, "x")).start(), Thread(plain(200, "y")).start())
+		Console.write_line(quick.result() !! "none")
+	}
+}
+`,
+		"task_any",
+		"db!\nall failed\nx?\n",
+		{ raw: true },
+	);
+	batch.test(
+		"Task.any takes the first success (system allocator)",
+		`import System
+
+mv error FetchError {
+	case notfound(string why)
+}
+
+func fetch = (int ms, bool ok, string tag, out string ! FetchError, Cancelled) {
+	for i of 0..ms {
+		Task.sleep_ms(1)!
+	}
+	if !ok {
+		return FetchError.notfound(tag + " missing")
+	}
+	return tag + "!"
+}
+
+func plain = (int ms, string tag, out string) {
+	Time.sleep_ms(ms as uint64)
+	return tag + "?"
+}
+
+pub func main = () {
+	async {
+		var first = Task.any(
+			Thread(fetch(1, false, "cache")).start(),
+			Thread(fetch(40, true, "db")).start(),
+			Thread(fetch(400, true, "slow")).start(),
+		)
+		Console.write_line(first.result() !! "none")
+		var none = Task.any(
+			Thread(fetch(1, false, "a")).start(),
+			Thread(fetch(30, false, "b")).start(),
+		)
+		const r = none.result() !! "all failed"
+		Console.write_line(r)
+		var quick = Task.any(Thread(plain(1, "x")).start(), Thread(plain(200, "y")).start())
+		Console.write_line(quick.result() !! "none")
+	}
+}
+`,
+		"task_any_plain",
+		"db!\nall failed\nx?\n",
+		{ raw: true, audit: false },
+	);
+	// A task whose error set already holds Cancelled hands its result back
+	// as is: an owning error isn't freed under the caller.
+	batch.test(
+		"a failed task's owning error reaches the caller once",
+		`import System
+
+mv error FetchError {
+	case notfound(string why)
+}
+
+func fetch = (int ms, bool ok, string tag, out string ! FetchError, Cancelled) {
+	for i of 0..ms {
+		Task.sleep_ms(1)!
+	}
+	if !ok {
+		return FetchError.notfound(tag + " missing")
+	}
+	return tag + "!"
+}
+
+func plain = (int ms, string tag, out string) {
+	Time.sleep_ms(ms as uint64)
+	return tag + "?"
+}
+
+pub func main = () {
+	async {
+		var t = Thread(fetch(1, false, "a")).start()
+		const r = t.result() !! "all failed"
+		Console.write_line(r)
+	}
+}
+`,
+		"task_owning_error",
+		"all failed\n",
+		{ raw: true },
+	);
+	batch.test(
+		"a unit task's owning error reaches the caller once",
+		`import System
+
+mv error FetchError {
+	case notfound(string why)
+}
+
+func work = (bool ok, out ! FetchError, Cancelled) {
+	Task.sleep_ms(1)!
+	if !ok {
+		return FetchError.notfound("missing")
+	}
+}
+
+pub func main = () {
+	async {
+		var a = Thread(work(true)).start()
+		try a.result() catch {
+			case .notfound(why) {
+				Console.write_line("a failed " + why)
+			}
+			case .cancelled {
+				Console.write_line("a cancelled")
+			}
+		}
+		Console.write_line("a done")
+		var b = Thread(work(false)).start()
+		try b.result() catch {
+			case .notfound(why) {
+				Console.write_line("b failed " + why)
+			}
+			case .cancelled {
+				Console.write_line("b cancelled")
+			}
+		}
+		Console.write_line("b done")
+	}
+}
+`,
+		"task_owning_unit_error",
+		"a done\nb failed missing\nb done\n",
+		{ raw: true },
+	);
+});

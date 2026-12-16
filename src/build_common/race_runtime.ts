@@ -29,8 +29,8 @@ static void __nomen_race_notify(struct nomen_future *race, struct nomen_future *
  */
 export function race_runtime(linkage: string): string {
 	return `// Task.race: a future that finishes with the first of count inputs, each
-// result size bytes (fat when it is a string).
-${linkage}struct nomen_future *__nomen_race_new(long long count, long long size, int fat) {
+// result size bytes (fat when it is a string); Task.any with \`any\`.
+${linkage}struct nomen_future *__nomen_race_new(long long count, long long size, int fat, int any) {
 	struct nomen_future *r = (struct nomen_future *)calloc(1, sizeof(struct nomen_future));
 	pthread_mutex_init(&r->mu, NULL);
 	pthread_cond_init(&r->cv, NULL);
@@ -42,13 +42,15 @@ ${linkage}struct nomen_future *__nomen_race_new(long long count, long long size,
 	r->race_inputs = (struct nomen_future **)calloc(count > 0 ? (size_t)count : 1, sizeof(struct nomen_future *));
 	r->race_cap = (int)count;
 	r->race_size = size;
+	r->race_any = any;
 	// Nothing to wait for: finished at once, with the zero value.
 	if (count <= 0) __nomen_future_complete(r);
 	return r;
 }
 // Task.race's handle: a new race future written into a Task's three fields.
-${linkage}void __nomen_race_start(unsigned long long *slot, unsigned long long *cancel, unsigned long long *future, long long count, long long size, int fat) {
-	struct nomen_future *r = __nomen_race_new(count, size, fat);
+// \`any\` (Task.any, Result inputs): a failed input wins only if it finishes last.
+${linkage}void __nomen_race_start(unsigned long long *slot, unsigned long long *cancel, unsigned long long *future, long long count, long long size, int fat, int any) {
+	struct nomen_future *r = __nomen_race_new(count, size, fat, any);
 	*slot = (unsigned long long)r->result_slot;
 	*cancel = (unsigned long long)r->cancel_flag;
 	*future = (unsigned long long)r;
@@ -83,11 +85,15 @@ ${linkage}void __nomen_race_add(struct nomen_future *r, struct nomen_future *in)
 // An input finished: the first one wins. Its result moves into the race's
 // slot (its own cell is zeroed, so neither its release nor an unread-error
 // check sees it again), the other inputs are cancelled, and the race
-// completes. Drops the listener's reference either way.
+// completes. Under Task.any a failed input (a Result's \`fail\`, tag 1) wins
+// only as the last to finish; an earlier one keeps its result, which its own
+// release frees. Drops the listener's reference either way.
 static void __nomen_race_notify(struct nomen_future *r, struct nomen_future *in) {
 	pthread_mutex_lock(&r->mu);
-	int first = !r->race_won;
-	r->race_won = 1;
+	r->race_finished++;
+	int failed = r->race_any && in->result_slot && *(int *)in->result_slot == 1;
+	int first = !r->race_won && (!failed || r->race_finished >= r->race_cap);
+	if (first) r->race_won = 1;
 	int n = r->race_count;
 	pthread_mutex_unlock(&r->mu);
 	if (first) {
@@ -139,5 +145,7 @@ export const RACE_FUTURE_FIELDS = `	// Task.race (see race_runtime.ts): races li
 	int race_cap;
 	int race_count;
 	int race_won;
+	int race_any;
+	int race_finished;
 	long long race_size;
 `;

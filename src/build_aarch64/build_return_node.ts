@@ -63,6 +63,7 @@ import {
 	is_field_struct_borrow,
 	mark_local_moved_flag,
 	mark_moved_if_struct,
+	mark_moved_arg,
 	release_heap_string_fields,
 } from "./utils/auto_destroy.ts";
 import { build_swap_params } from "./utils/build_swap.ts";
@@ -575,7 +576,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 				if (func_call.move_param_indices?.length) {
 					for (const idx of func_call.move_param_indices) {
-						mark_moved_if_struct(func_call.params[idx], status);
+						mark_moved_arg(func_call, idx, status);
 					}
 				}
 				build_swap_params(func_call, status);

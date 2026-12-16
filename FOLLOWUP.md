@@ -1520,120 +1520,53 @@ int (expected char)": overload resolution of `StringBuilder.append`
 expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
 
-## Async values, `Task.race`/`Task.all` and scoped tasks (design agreed)
+## Async values: the task escape check assumes a store
 
-Agreed 2026-12-15; implemented 2026-12-16 (SPEC: "async value",
-"AsyncScoped", "The Task Handle"). Left open: `any` (below), and the
-escape check covers assignment, `return`, `detach`, and a method or
-function moving a task (or a closure capturing one) into an outer receiver
-or `ref` argument that can hold it. Conservative: a function taking a
-`ref` container that can hold a task plus an `mv` task is assumed to store
-it (its body isn't read). Replaces per-mode nursery options and
-library combinators that take unstarted jobs. One construct scopes, times out
-and yields; combinators only combine started tasks.
+Implemented 2026-12-16 (SPEC: "async value", "AsyncScoped", "The Task
+Handle"; `Task.race`, `Task.any`, `Task.all`). The escape check covers
+assignment, `return`, `detach`, and a method or function moving a task (or a
+closure capturing one) into an outer receiver or `ref` argument that can hold
+it. It is conservative there: a function taking a `ref` container that can
+hold a task plus an `mv` task is assumed to store it (its body isn't read),
+so a helper that only reads the container is rejected too. Reading the
+callee's body (or a summary of what it stores) would lift that.
+
+## Widening an owning error out of a nested `match` frees it twice
+
+Found 2026-12-16 while adding `Task.any`. Returning an error member bound
+in a nested `match` into a larger error set frees the error twice when it
+owns heap memory (both backends, audit: `AUDIT-STALE-FREE`):
 
 ```
-const page = async(timeout = 500) {
-	let Thread(fetch_from_cache(key)).start()
-} !! ""
+mv error FetchError {
+	case notfound(string why)
+}
 
-const page = async(timeout = 500) {
-	let Task.race(
-		Thread(fetch_from_cache(key)).start(),
-		Thread(fetch_from_db(key)).start(),
-	)
-} !! ""
-
-async(timeout = 500) {
-	Thread(fetch_from_cache(key)).start()
+func widen = (out string ! FetchError, ParseError, Cancelled) {
+	match fetch() {    // out string ! FetchError, ParseError
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			match e {
+				case .FetchError(x) {
+					return x   // `mv x` too
+				}
+				case .ParseError(x) {
+					return x
+				}
+			}
+		}
+	}
 }
 ```
 
-- **`async` as an expression** yields with `let`, under the branch-value rules
-  (SPEC, "Branch Values"): every path ends in `let`, `return` or `panic`;
-  `return` leaves the enclosing function; all `let`s share one type. The
-  expression's type is `T ! Cancelled` (timeout or outer cancellation fails
-  it). Without `let` it is the existing statement.
-- **`let` of a `Task<T>` waits and yields `T`**; the task's cancellation
-  becomes the block's. A plain value (`let compute()`) runs inline and can't
-  be interrupted by the timeout.
-- **`Task.race(...Task<T>)` returns a `Task<T>`** that finishes with the first
-  input and cancels the rest. It never reads a result itself, so a fallible
-  `T` (a `Result`) passes through and the waiting `let` gets the flattened
-  `U ! E, Cancelled` from the existing `Task` specializer (`task_result.ts`).
-  Needs a derived/runtime-completed task (or a coroutine per combinator) and
-  the runtime wait, not polling.
-- **`Task.all(a, b)` is settled only**: it waits for every input and returns
-  `Task<[A, B]>` holding each result, errors included (per-arity overloads; a
-  `List` form for one type). No error sets are joined, so it is plain generic
-  Nomen. There is no fail-fast combinator: fail-fast is `!` inside the block
-  (next rule).
-- **Leaving an `async` block early cancels its remaining tasks, then joins
-  them.** `return`, `!` and `break` out of the block cancel what is still
-  running; falling off the end still waits for every task. Today an early
-  exit only joins (a failing `!` waited ~3 s for a 2 s sibling on both
-  backends), and the SPEC doesn't say which. Behaviour change.
-- **`any` (first success) is deferred** until needed. It needs a
-  non-consuming `failed()` on `Task` (finished, not cancelled, result tag 1 —
-  the runtime already reads that tag in `__nomen_future_release`), after which
-  it's a short loop.
-- **Other tasks in the block** are joined when it ends normally; `race`
-  cancels only its own losers; the timeout and an early exit cancel everything.
-- **`async(mode = race)` is removed** (`Task.race` covers it); `timeout` stays.
-- **`AsyncScoped` marker trait** (in `core/`, like `Sendable`; the compiler checks
-  the trait, never the name `Task`): `Task<T> : Awaitable, AsyncScoped`; a struct
-  with an `AsyncScoped` field is `AsyncScoped`; user types may opt in.
-  - An `AsyncScoped` value can't outlive the `async` block it was created in: not
-    yielded by `let` (it waits instead), not stored outside the block, not
-    moved into a `detach()`ed task, never `Sendable`.
-  - `.start()` needs a lexically enclosing `async` block or a named nursery
-    (`pool.start(...)`). **`main` is not implicitly async**: top-level code
-    writes `async { }` too.
-  - Functions may take and return `AsyncScoped` values (`Task.race`); the result is
-    tied to the caller's block.
-  - `detach()` stays the only unscoped launch (it returns nothing).
-  - Breaking: code that starts tasks outside an `async` block (helpers without
-    a `Nursery`, top-level `main` spawns) stops compiling. Needs `!Feat:` and a
-    `BREAKING:` line. The escape check is the real work; the region checks for
-    async-borrowed values are the likely base.
-
-Groundwork already done: generic spawnables, trait and owning variadics and
-the related leaks are fixed (`test/generic_function_args.test.ts`); a blocking
-`race` works as plain Nomen over `mv ...Spawnable<T>` and `mv List<Coroutine<T>>`.
-
-Generic code can't join a type parameter's error set with another
-(`out T ! Cancelled` with `T = int ! FetchError` doesn't compile), which is why
-the combinators pass `Task<T>`s through instead of reading results.
-
-Still open alongside: `var t = c.start()` warns
-"never changed" although `cancel()`/`result()` take `ref self`; `List` has no
-`[]` (use `ref x = list.at(i)`).
-
-## Tuples holding owned values: remaining leaks and gaps
-
-Found 2026-12-16 while adding `Task.all`. Fixed since: an unread task result
-of any owning shape (the future's `slot_free`, `build_common/result_slot_free.ts`),
-a tuple read through `!!`, a tuple bound in a `match` arm, and a tuple local
-stored into after its declaration or yielded into by a branch (it then owns
-every string field: `tuple_local_owned_fields` / `tuple_store_copies` in
-`build_common/tuple_join_copies.ts`), nested tuples included (ownership
-goes path by path, `tuple_string_paths`). Still open:
-
-- A tuple type written with a generic enum element (`[int, Result<string,
-E>]`) or a `T ! E` element (`[int, string ! E]`) doesn't check in plain
-  code: the element stays the bare generic `Result`. `Task.all` gets there
-  only through substitution. A function can't return `out [A, B] ! E`
-  either; nor can a parameter be `Result<[int, string], string>`.
-
-## A renamed error type and a task's flattened error set
-
-Seen 2026-12-16 in `test/async_value.test.ts`: in a batched test (each
-test's declarations get a `batch_test_N_` label), `Coroutine(fetch(3))`
-with `fetch` declared `out int ! FetchError` fails with "Unknown type:
-FetchError" and "'!' propagates 'batch_test_0_FetchError' but the enclosing
-function expects one of the set's error enums (FetchError, Cancelled)". The
-`Task.result()` specializer (`task_result.ts`) builds the flattened
-`FetchError, Cancelled` set from the source name rather than the type's
-label, so any relabelled error type (`assign_type_label`, e.g. one declared
-inside a function) likely hits it too. The test declares `fetch` with both
-errors to sidestep it.
+The set's case constructor moves `x` into the returned value, but `x` is a
+binding into the outer scrutinee, whose cleanup still frees the payload. The
+`moves_payload` stamp (check_match_node) covers a binding over a call
+scrutinee only, not a binding of a binding. `Task.result()` used to build
+exactly this for any task whose error is a composed set
+(`task_result.ts`, `retag_tail`); a set that already holds `Cancelled` now
+passes the result through instead, so only a composed set without
+`Cancelled` (`Thread(f()).start()` with `f` declared `out T ! A, B`) still
+reaches it.

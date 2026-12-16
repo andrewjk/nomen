@@ -6646,8 +6646,8 @@ const page = async(timeout = 500) {
 ```
 
 The block is still a nursery: falling off the `let` waits for its other
-tasks, and the timeout cancels everything. `Task.race` and `Task.all` combine
-started tasks into one task to `let`:
+tasks, and the timeout cancels everything. `Task.race`, `Task.any` and
+`Task.all` combine started tasks into one task to `let`:
 
 ```
 const page = async(timeout = 500) {
@@ -6806,6 +6806,10 @@ pub mv struct Task<T> : Awaitable {
 - `Task.race(tasks...)` (static) takes started tasks of one type and returns a
   task that finishes with whichever finishes first — its result or its error —
   and cancels the rest. Cancelling the race cancels them all.
+- `Task.any(tasks...)` (static) is `Task.race` that waits for a success: the
+  first input to succeed wins and the rest are cancelled. If every input
+  fails, it fails with the last failure. Over results that can't fail it is
+  `Task.race`.
 - `Task.all(a, b)` and `Task.all(a, b, c)` (static) return a task that
   finishes once every input has, with a tuple of their results, errors
   included: a failed input doesn't stop the others. Cancelling it cancels them

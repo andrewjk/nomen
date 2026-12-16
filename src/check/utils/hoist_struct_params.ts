@@ -29,7 +29,14 @@ export default function hoist_struct_params(
 		const is_struct = !!status.structs.find(
 			(s) => s.name === param_type.name && !s.is_simple_type && !s.is_class,
 		);
-		if (!is_struct) continue;
+		// A data-carrying enum (`[1, word()]` with `word` returning
+		// `string ! E`): `#init` copies it, so the call's own value needs a
+		// named temp that scope exit frees (as check_function_call hoists a
+		// constructor's arguments).
+		const is_data_enum =
+			!param_type.is_array &&
+			status.enums.some((e) => e.name === param_type.name && e.has_associated_data);
+		if (!is_struct && !is_data_enum) continue;
 
 		const declaration_name = `_param_${status.var_name_counter.value++}`;
 		const hoisted = new DeclarationNode(

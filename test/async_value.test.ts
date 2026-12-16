@@ -27,7 +27,7 @@ func slow = (string s, out string ! Cancelled) {
 	return s + "?"
 }
 
-func fetch = (int v, out int ! FetchError, Cancelled) {
+func fetch = (int v, out int ! FetchError) {
 	if v < 0 {
 		return .notfound
 	}

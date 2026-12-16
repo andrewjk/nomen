@@ -41,6 +41,7 @@ import {
 	all_scope_frames,
 	mark_local_moved_flag,
 	mark_moved_if_struct,
+	mark_moved_arg,
 	find_anchor_slot,
 	mark_heap_string,
 	resolve_struct_name,
@@ -238,7 +239,7 @@ export function emit_box_value_struct_arg(
 		emit_asm(status, `bl ${fc.mangled_name ?? `${fc.name}_init`}\n`);
 		if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 		if (fc.move_param_indices?.length) {
-			for (const idx of fc.move_param_indices) mark_moved_if_struct(fc.params[idx], status);
+			for (const idx of fc.move_param_indices) mark_moved_arg(fc, idx, status);
 		}
 		build_swap_params(fc, status);
 		emit_asm(status, `ldr x0, [x29, #${dest_offset}]\n`);
@@ -422,7 +423,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 			if (inner.move_param_indices?.length) {
 				for (const idx of inner.move_param_indices) {
-					mark_moved_if_struct(inner.params[idx], status);
+					mark_moved_arg(inner, idx, status);
 				}
 			}
 			build_swap_params(inner, status);

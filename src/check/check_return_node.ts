@@ -193,6 +193,16 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	const old_expected_type = status.expected_type;
 	if (func?.return_type?.name && func.return_type.name !== "?") {
 		status.expected_type = func.return_type;
+		// A literal returned from an `out [A, B] ! E` lifts into the success
+		// type, so it takes that shape (a tuple, not an array).
+		const result_fn = func as FunctionNode;
+		if (result_fn.returns_result && ret.value.node_type === "array") {
+			const result_enum =
+				status.enums.findLast((e) => e.name === func.return_type.name) ??
+				find_mono_enum(func.return_type.name, status);
+			const ok_type = result_enum?.cases.find((c) => c.name === "ok")?.params[0]?.type;
+			if (ok_type?.name?.startsWith("_Tuple_")) status.expected_type = ok_type;
+		}
 	}
 	// A nullable return type (`out T?`) accepts a may-be-null value — the
 	// null-ness travels with the value (both backends carry a companion

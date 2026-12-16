@@ -48,8 +48,14 @@ export function tuple_join_string_fields(
 	return paths.length ? paths : undefined;
 }
 
+type Ownership =
+	| Set<string>
+	| { heap_strings?: Set<string>; heap_returning_functions?: Set<string> }
+	| undefined;
+
 interface OwnsContext {
-	heap_strings: Set<string> | undefined;
+	/** heap_strings, or the build status (for its heap-returning callees). */
+	heap_strings: Ownership;
 	/** A moved local's owned paths, for a store that takes it over. */
 	recorded?: (name: string) => Set<string>;
 	/** A moved string always hands over an owned buffer (C). */
@@ -108,7 +114,7 @@ function owns_path(value: BaseNode, path: string[], ctx: OwnsContext): boolean {
 export function tuple_owned_paths(
 	value: BaseNode,
 	paths: string[],
-	heap_strings: Set<string> | undefined,
+	heap_strings: Ownership,
 	moved_owns = false,
 	expr_owned = true,
 ): string[] {
@@ -182,4 +188,22 @@ export function tuple_local_owned_fields(
 	const func = status.current_function;
 	if (decl.declaration === "var" && func && is_whole_assigned(func, decl.name)) return fields;
 	return undefined;
+}
+
+/**
+ * The string paths a tuple-literal enum payload (`.ok([4, "x4"])`) must
+ * copy: the case ctor takes a tuple as is and its payload freer frees every
+ * path, so what the literal doesn't own (a literal, a borrow) is copied —
+ * the return boundary's rule. Not a literal: none.
+ */
+export function tuple_literal_payload_copies(
+	arg: BaseNode | undefined,
+	status: BuildStatus,
+): string[] {
+	if (arg?.node_type !== "func_call") return [];
+	const name = String((arg as FunctionCallNode).name ?? "");
+	if (!name.startsWith("_Tuple_")) return [];
+	const paths = tuple_string_paths(name, status);
+	const owned = new Set(tuple_owned_paths(arg, paths, status, false, false));
+	return paths.filter((p) => !owned.has(p));
 }

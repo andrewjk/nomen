@@ -285,8 +285,9 @@ targets.
   kill-trampoline gap (see FOLLOWUP.md), a liveness hole, not a soundness
   one.
 - **Racing tasks** — there is no race mode: `Task.race(a, b, ...)` combines
-  started tasks into one that finishes with the first, cancelling the rest,
-  and an `async` value (`const v = async { let Task.race(...) } !! d`) waits
+  started tasks into one that finishes with the first, cancelling the rest
+  (`Task.any` with the first to succeed: a failed input wins only by
+  finishing last — `race_any` in `race_runtime.ts`), and an `async` value (`const v = async { let Task.race(...) } !! d`) waits
   for it inside the block. The block's deadline also cancels its own waits
   (`__nomen_deadline_enter` gives the body a cancel cell that reads as
   cancelled once the deadline passes).

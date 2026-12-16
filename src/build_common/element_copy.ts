@@ -64,7 +64,15 @@ export function is_enum_element_read(
 ): boolean {
 	if (!decl.type?.name || decl.type.is_array) return false;
 	if (!enums.some((e) => e.name === decl.type!.name && e.has_associated_data)) return false;
-	return is_array_element_read_value(decl.value);
+	return is_array_element_read_value(decl.value) || is_local_field_read(decl.value);
+}
+
+/** A field read off a named local (`const r = holder.r`, or a destructured
+ *  `_tuple_dst_N._1`): the struct keeps owning the field and frees it. */
+function is_local_field_read(value: BaseNode | undefined): boolean {
+	if (!value || value.node_type !== "access") return false;
+	const access = value as AccessNode;
+	return access.access.node_type === "access_field" && access.target.node_type === "value";
 }
 
 /** Whether `value` reads an element of an array in place (`arr.at(i)`,

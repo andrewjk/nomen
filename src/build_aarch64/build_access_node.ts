@@ -14,6 +14,10 @@ import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
+import {
+	tuple_literal_payload_copies,
+	tuple_string_paths,
+} from "../build_common/tuple_join_copies.ts";
 import { is_float_type } from "../built_in_types.ts";
 import {
 	is_built_in_type,
@@ -65,6 +69,7 @@ import {
 	all_scope_frames,
 	emit_row_free,
 	consume_anchor_slot,
+	emit_string_field_strdups_at,
 	find_anchor_slot,
 	mark_moved_if_struct,
 	trait_class_for,
@@ -533,6 +538,15 @@ export function emit_direct_field_load(
 		!field_type_obj?.is_nullable &&
 		is_struct_type(resolved_field_type, status);
 	if (field_is_struct || resolved_field_type === "string" || field_type_obj?.is_view) return false;
+	// An enum-with-data field is multi-word: its value is its address, which
+	// build_access_field takes (a word load would read the tag).
+	if (
+		!field_type_obj?.is_ref &&
+		!field_type_obj?.is_array &&
+		is_enum_with_data_type(resolved_field_type, status)
+	) {
+		return false;
+	}
 
 	const offset = compute_field_offset(access_node, status);
 	return load_field_from_receiver_home(
@@ -680,6 +694,23 @@ function is_struct_type(type_name: string, status: BuildStatus): boolean {
  *   directly; the sret temp home and the struct copy disappear. A ≤8-byte
  *   struct payload keeps the ordinary width store (no temp exists to elide).
  */
+/**
+ * A tuple literal payload (`.ok([4, "x4"])`): the payload frees every string
+ * path, so copy the ones the literal doesn't own, in the payload slot.
+ */
+function copy_tuple_literal_payload(
+	status: BuildStatus,
+	arg: BaseNode,
+	type_name: string,
+	abs_offset: number,
+) {
+	const copies = tuple_literal_payload_copies(arg, status);
+	if (!copies.length) return;
+	const all = tuple_string_paths(type_name, status);
+	const skip = new Set(all.filter((p) => !copies.includes(p)));
+	emit_string_field_strdups_at(status, type_name, "x29", abs_offset, skip);
+}
+
 export function emit_enum_payload_arg_store(
 	status: BuildStatus,
 	arg: BaseNode,
@@ -752,11 +783,14 @@ export function emit_enum_payload_arg_store(
 			status.call_x8_preset = old_preset;
 			status.struct_return_buffer_var = old_var;
 			status.call_x8_slot_offset = old_slot;
+			ensure_newline(status);
+			copy_tuple_literal_payload(status, arg, type_name, abs_offset);
 			return;
 		}
 		emit_address_of(arg, status);
 		ensure_newline(status);
 		emit_struct_copy("x0", "x29", abs_offset, size, status);
+		copy_tuple_literal_payload(status, arg, type_name, abs_offset);
 		return;
 	}
 	build_node(arg, status);

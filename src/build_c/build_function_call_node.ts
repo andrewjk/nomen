@@ -14,6 +14,7 @@ import { ref_string_slot_plan } from "../build_common/ref_string_slot.ts";
 import { scan_ref_string_param_writes } from "../build_common/scan_ref_string_writes.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
+import { tuple_literal_payload_copies } from "../build_common/tuple_join_copies.ts";
 import { is_box_type } from "../check/utils/box.ts";
 import { parse_interp_name } from "../check/utils/interp_arg_kinds.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -121,6 +122,21 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				status.code += ", ";
 			}
 			if (try_emit_boxed_trait_arg_c(status, node.params[i], case_param_types[i]?.type.name)) {
+				continue;
+			}
+			// A tuple literal payload (`.ok([4, "x4"])`): the case ctor takes
+			// the tuple as is and the payload frees its strings, so copy the
+			// paths the literal doesn't own (the return boundary's rule).
+			const copies = tuple_literal_payload_copies(node.params[i], status);
+			if (copies.length) {
+				const tmp = `_tpl_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+				status.code += `({ struct ${(node.params[i] as FunctionCallNode).name} ${tmp} = `;
+				build_node(node.params[i], status);
+				status.code += "; ";
+				for (const path of copies) {
+					status.code += `${tmp}.${path} = nomen_str_dup(${tmp}.${path}); `;
+				}
+				status.code += `${tmp}; })`;
 				continue;
 			}
 			build_node(node.params[i], status);

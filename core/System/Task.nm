@@ -268,6 +268,30 @@ pub mv struct Task<T> : Awaitable, AsyncScoped {
 	}
 
 	/**
+	 * A task that finishes with the first of `tasks` to succeed, and takes its result; the
+	 * others are cancelled. If every task fails, it fails with the last failure. A task whose
+	 * result can't fail succeeds when it finishes, so over those `any` is `race`.
+	 *
+	 * ```
+	 * async {
+	 *     var page = Task.any(
+	 *         Thread(fetch_from_cache(key)).start(),
+	 *         Thread(fetch_from_db(key)).start(),
+	 *     )
+	 *     Console.write_line(page.result() !! "")
+	 * }
+	 * ```
+	 **/
+	pub func any<U> = (mv ...Task<U> tasks, out Task<U>) {
+		var won = Task<U>()
+		won.any_start(tasks.length)
+		for ref t of tasks {
+			won.race_add(ref t)
+		}
+		return won
+	}
+
+	/**
 	 * A task that finishes once both `a` and `b` have, with both results, errors included:
 	 * a failed task doesn't stop the other. Cancelling it cancels both.
 	 *
@@ -310,7 +334,7 @@ pub mv struct Task<T> : Awaitable, AsyncScoped {
 	internal func race_start = (ref self {}, int count) {
 		#if META.arch == "c" {
 			#raw {
-				__nomen_race_start(&self->result_slot, &self->cancel_flag, &self->future, count, sizeof(T), T_FAT);
+				__nomen_race_start(&self->result_slot, &self->cancel_flag, &self->future, count, sizeof(T), T_FAT, 0);
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -321,6 +345,29 @@ pub mv struct Task<T> : Awaitable, AsyncScoped {
 				add x2, x19, #24
 				mov x4, #T_SIZE
 				mov x5, #T_FAT
+				mov x6, #0
+				bl ___nomen_race_start
+			}
+		}
+	}
+
+	// Make this handle a new race over `count` inputs that a failed input wins
+	// only by finishing last (Task.any). A result that can't fail is a race.
+	internal func any_start = (ref self {}, int count) {
+		#if META.arch == "c" {
+			#raw {
+				__nomen_race_start(&self->result_slot, &self->cancel_flag, &self->future, count, sizeof(T), T_FAT, T_IS_RESULT);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				mov x3, x1
+				add x0, x19, #8
+				add x1, x19, #16
+				add x2, x19, #24
+				mov x4, #T_SIZE
+				mov x5, #T_FAT
+				mov x6, #T_IS_RESULT
 				bl ___nomen_race_start
 			}
 		}

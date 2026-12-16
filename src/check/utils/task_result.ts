@@ -52,18 +52,24 @@ export function specialize_task_result(
 	if (!err) return;
 	const members = error_members(err, status);
 	if (!members) return;
-	if (!members.includes("Cancelled")) members.push("Cancelled");
+	// A set that already holds `Cancelled` is the result's own set: the
+	// task's result passes through as is (no retag, which can't move an
+	// owning error member out of its nested match yet).
+	const same_set = members.includes("Cancelled");
+	if (!same_set) members.push("Cancelled");
 
 	const old_index = mono.functions.findIndex((f) => f.name === "result" && !f.is_static);
 	if (old_index < 0) return;
 	const old = mono.functions[old_index];
 
 	const out = `${ok ? type_name(ok) + " " : ""}! ${members.join(", ")}`;
-	const tail = composed_cases(err, status)
-		? retag_tail(unit, composed_cases(err, status)!)
-		: unit
-			? "self.take()!"
-			: "return self.take()!";
+	const tail = same_set
+		? "return self.take()"
+		: composed_cases(err, status)
+			? retag_tail(unit, composed_cases(err, status)!)
+			: unit
+				? "self.take()!"
+				: "return self.take()!";
 	const source = `struct __TaskResult {
 	pub func result = (ref self {}, mv out ${out}) {
 		if self.wait_cancelled() {

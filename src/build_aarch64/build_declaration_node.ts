@@ -104,6 +104,7 @@ import {
 	mark_heap_string,
 	mark_local_moved_flag,
 	mark_moved_if_struct,
+	mark_moved_arg,
 	is_field_struct_borrow,
 	set_trait_class_local,
 	track_struct_decl,
@@ -536,7 +537,7 @@ function emit_struct_constructor_to_slot(
  *  `m.copy()` temp): their scope-exit destroy must skip what the element
  *  now owns. */
 function mark_moved_ctor_args(fc: FunctionCallNode, status: BuildStatus) {
-	for (const idx of fc.move_param_indices ?? []) mark_moved_if_struct(fc.params[idx], status);
+	for (const idx of fc.move_param_indices ?? []) mark_moved_arg(fc, idx, status);
 }
 
 /**
@@ -2115,7 +2116,7 @@ function build_declaration(
 					if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 					if (func_call.move_param_indices?.length) {
 						for (const idx of func_call.move_param_indices) {
-							mark_moved_if_struct(func_call.params[idx], status);
+							mark_moved_arg(func_call, idx, status);
 							// STRUCT_PLAN_3 B2: a `Box<T>(mv x)` construction
 							// SHALLOW-copies x — ownership of the pointee's
 							// state moves with the bytes. The donor's string
@@ -2183,7 +2184,7 @@ function build_declaration(
 					if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 					if (func_call.move_param_indices?.length) {
 						for (const idx of func_call.move_param_indices) {
-							mark_moved_if_struct(func_call.params[idx], status);
+							mark_moved_arg(func_call, idx, status);
 							// STRUCT_PLAN_3 B2: a `Box<T>(mv x)` construction
 							// SHALLOW-copies x — ownership of the pointee's
 							// state moves with the bytes. The donor's string
@@ -3758,7 +3759,7 @@ function build_declaration(
 						if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 						if (box_inner.move_param_indices?.length) {
 							for (const idx of box_inner.move_param_indices) {
-								mark_moved_if_struct(box_inner.params[idx], status);
+								mark_moved_arg(box_inner, idx, status);
 							}
 						}
 						build_swap_params(box_inner, status);
@@ -3773,7 +3774,7 @@ function build_declaration(
 						if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 						if (func_call.move_param_indices?.length) {
 							for (const idx of func_call.move_param_indices) {
-								mark_moved_if_struct(func_call.params[idx], status);
+								mark_moved_arg(func_call, idx, status);
 								// STRUCT_PLAN_3 B2: a `Box<T>(mv x)` construction
 								// SHALLOW-copies x — ownership of the pointee's
 								// state moves with the bytes. The donor's string
@@ -4019,7 +4020,7 @@ function build_declaration(
 					if (outgoing > 0) emit_asm(status, `add sp, sp, #${outgoing}\n`);
 					if (func_call.move_param_indices?.length) {
 						for (const idx of func_call.move_param_indices) {
-							mark_moved_if_struct(func_call.params[idx], status);
+							mark_moved_arg(func_call, idx, status);
 							// STRUCT_PLAN_3 B2: a `Box<T>(mv x)` construction
 							// SHALLOW-copies x — ownership of the pointee's
 							// state moves with the bytes. The donor's string

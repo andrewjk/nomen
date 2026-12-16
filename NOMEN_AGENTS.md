@@ -505,7 +505,7 @@ it out of the block. To get one value with a timeout, `let` it from an
 ```nomen
 const page = async(timeout = 500) {
 	let Task.race(Coroutine(from_cache(key)).start(), Coroutine(from_db(key)).start())
-} !! ""   // Task.race: the first to finish wins; Task.all(a, b) waits for both
+} !! ""   // Task.race: the first to finish wins; Task.any: the first to succeed; Task.all(a, b) waits for both
 ```
 
 `t.result()` returns `T ! Cancelled` (a fallible task's errors join
