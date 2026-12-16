@@ -19,6 +19,7 @@ import {
 	set_trait_class_local,
 } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
+import { with_dest_hints_parked } from "./utils/dest_hints.ts";
 import { allocate_stack_space } from "./utils/stack_var.ts";
 import {
 	emit_enum_payload_binding_load,
@@ -70,6 +71,14 @@ function emit_pattern_tag(match_value: BaseNode, enum_name: string, status: Buil
 }
 
 export default function build_match_node(
+	node: MatchNode,
+	status: BuildStatus,
+	nir?: NirStmt & { kind: "switch_match" },
+) {
+	return with_dest_hints_parked(status, () => build_match_node_inner(node, status, nir));
+}
+
+function build_match_node_inner(
 	node: MatchNode,
 	status: BuildStatus,
 	nir?: NirStmt & { kind: "switch_match" },

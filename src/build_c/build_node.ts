@@ -173,8 +173,20 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 			break;
 		}
 		case "grouped": {
+			const inner = (node as GroupedNode).value;
 			status.code += "(";
-			build_node((node as GroupedNode).value, status);
+			// Parentheses hold a value, so an `if`/`match`/`switch` in them is a
+			// value flow wherever they sit (`1 + (switch { … })`, a call
+			// argument): it joins into a temp of its own, never an enclosing
+			// declaration's slot (return_assign) — C has no statement there.
+			if (
+				(inner.node_type === "if" || inner.node_type === "match" || inner.node_type === "switch") &&
+				(inner as IfElseNode | MatchNode | SwitchNode).return_type
+			) {
+				build_flow_value_expr(inner, status);
+			} else {
+				build_node(inner, status);
+			}
 			status.code += ")";
 			break;
 		}

@@ -5,6 +5,7 @@ import { emit_cond_branch } from "./build_operation_node.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
 import { enter_scope_frame, exit_scope_frame } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
+import { with_dest_hints_parked } from "./utils/dest_hints.ts";
 
 let label_counter = 0;
 
@@ -19,6 +20,14 @@ export function next_if_label(): number {
 }
 
 export default function build_if_else_node(
+	node: IfElseNode,
+	status: BuildStatus,
+	nir?: NirStmt & { kind: "if" },
+) {
+	return with_dest_hints_parked(status, () => build_if_else_node_inner(node, status, nir));
+}
+
+function build_if_else_node_inner(
 	node: IfElseNode,
 	status: BuildStatus,
 	nir?: NirStmt & { kind: "if" },

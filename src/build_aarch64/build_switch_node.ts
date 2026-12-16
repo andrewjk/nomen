@@ -5,6 +5,7 @@ import build_node from "./build_node.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
 import { enter_scope_frame, exit_scope_frame } from "./utils/auto_destroy.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
+import { with_dest_hints_parked } from "./utils/dest_hints.ts";
 
 let label_counter = 0;
 
@@ -13,6 +14,14 @@ export function reset_label_counter() {
 }
 
 export default function build_switch_node(
+	node: SwitchNode,
+	status: BuildStatus,
+	nir?: NirStmt & { kind: "switch_match" },
+) {
+	return with_dest_hints_parked(status, () => build_switch_node_inner(node, status, nir));
+}
+
+function build_switch_node_inner(
 	node: SwitchNode,
 	status: BuildStatus,
 	nir?: NirStmt & { kind: "switch_match" },

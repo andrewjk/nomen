@@ -55,19 +55,31 @@ export default function emit_allocations(node: BaseNode, status: BuildStatus) {
 	for (const alloc of allocations) {
 		if (status.emitted_allocations.has(alloc)) continue;
 		status.emitted_allocations.add(alloc);
+		// A hoisted temp whose initializer carries its own hoisted temps
+		// emits those first, even when the temp itself is forwarded (its
+		// tree re-builds at the read, but the temps it names must exist).
+		emit_nested_allocations(alloc, status);
 		if (forwarded.has((alloc as DeclarationNode).name)) continue;
-		// A hoisted temp whose initializer carries its own hoisted temps (a
-		// nested array literal moved into a `_param_N` — its row temps hang
-		// off the literal, which the statement walk no longer reaches):
-		// emit those first.
-		const init = (alloc as DeclarationNode).value;
-		if (init) {
-			for (const inner of collect_allocations(init)) {
-				if (status.emitted_allocations.has(inner)) continue;
-				status.emitted_allocations.add(inner);
-				build_node(inner, status, true);
-			}
-		}
 		build_node(alloc, status, true);
+	}
+}
+
+/**
+ * Emit the hoisted temps hanging off `alloc`'s initializer, depth-first.
+ * They nest: a nested array literal moved into a `_param_N` keeps its row
+ * temps on the literal, and a call whose earlier arguments were hoisted
+ * before a `switch` argument leaves those temps on the switch's first case
+ * condition — so `f(a + b, (switch …), (switch …))` hangs arg 0's temp off
+ * arg 1's, and arg 1's off arg 2's. One level missed arg 0 entirely: the
+ * call then read an undefined `_param_N` global (test/differential).
+ */
+export function emit_nested_allocations(alloc: BaseNode, status: BuildStatus): void {
+	const init = (alloc as DeclarationNode).value;
+	if (!init) return;
+	for (const inner of collect_allocations(init)) {
+		if (status.emitted_allocations!.has(inner)) continue;
+		status.emitted_allocations!.add(inner);
+		emit_nested_allocations(inner, status);
+		build_node(inner, status, true);
 	}
 }

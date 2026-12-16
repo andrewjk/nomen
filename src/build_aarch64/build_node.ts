@@ -68,6 +68,7 @@ import {
 	materialize_lambda_descriptor_a64,
 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
+import { emit_nested_allocations } from "./utils/emit_allocations.ts";
 import { allocate_stack_space, emit_var_address } from "./utils/stack_var.ts";
 import { get_struct_size } from "./utils/struct_layout.ts";
 
@@ -200,6 +201,7 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 		for (let decl of node.allocations) {
 			if (status.emitted_allocations.has(decl)) continue;
 			status.emitted_allocations.add(decl);
+			emit_nested_allocations(decl, status);
 			build_node(decl, status, true);
 		}
 	}

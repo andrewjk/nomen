@@ -853,11 +853,16 @@ export function build_body_with_cursor(func: FunctionNode, status: BuildStatus):
 	// inline label rewrites shift absolute code positions — pins from the
 	// enclosing scope must not survive into it (ASM_PLAN_3 tranche L).
 	pins_taint(status);
+	// The enclosing statement's forwarded `_param_N` map is put back after
+	// the body: an inlined body inside a call argument would otherwise leave
+	// the call's own forwarded temps unresolvable (read as globals).
+	const old_forwarded = status.forwarded_param_inits;
 	status.forwarded_param_inits = undefined;
 	try {
 		build_block_node(func, status);
 	} finally {
 		status.nir_emit_ctx = old_ctx;
+		status.forwarded_param_inits = old_forwarded;
 		vn.undo();
 	}
 }
