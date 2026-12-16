@@ -9,6 +9,11 @@ export default class TraitNode extends BaseNode {
 	functions: FunctionNode[];
 	/** True when this trait is defined in the appended System library source. */
 	is_library?: boolean;
+	/** The source-level name when `name` was rewritten to a scope-unique
+	 *  emission label (see StructNode.source_name). */
+	source_name?: string;
+	/** Emission label of the function whose body declares this trait. */
+	emission_scope?: string;
 	/**
 	 * Generic trait type parameters, e.g. `trait Viewable<T>` → ["T"].
 	 * Trait methods/fields may reference these; conforming structs supply

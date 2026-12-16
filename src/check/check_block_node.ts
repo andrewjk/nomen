@@ -78,7 +78,7 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	// relabelled type names in its own namespace, so a call checked before
 	// its callee sees the declaration the callee means.
 	if (node.node_type === "root") resolve_signature_type_names(node, status);
-	else if (names.structs.size) {
+	else if (names.structs.size || names.traits.size) {
 		// The same for a function body that declares its own types: a local
 		// function's `out List<S>` must name this scope's `S`, which a sibling
 		// scope's struct of the same name relabels apart (`second_S`). Left
@@ -732,6 +732,7 @@ function gather_declarations(
 				} else {
 					names.traits.add(type_key(trait, block));
 					assign_namespace_type_label(trait, block, status);
+					assign_type_label(trait, block, status);
 					status.types.push(trait.name);
 					status.traits.push(trait);
 					// Trait method signatures get the same gather-time
@@ -1064,7 +1065,31 @@ function resolve_signature_type_names(block: BlockNode, status: CheckStatus): vo
 		status.stack.pop();
 		if (owner) status.stack.pop();
 	};
+	const relabelled_traits = new Set(
+		status.traits
+			.filter((t) => t.source_name && t.source_name !== t.name)
+			.map((t) => t.source_name!),
+	);
 	for (const child of block.statements) {
+		// A conformance clause (`struct Dog: Speaker`) names the trait like
+		// any type reference: a relabelled trait (`run_Speaker`, declared in
+		// a function body beside a sibling's `Speaker`) must be the one this
+		// scope declares, so its vtable and default members bind apart.
+		if (child.node_type === "struct" || child.node_type === "enum") {
+			const conformer = child as StructNode | EnumNode;
+			for (let i = 0; i < conformer.traits.length; i++) {
+				if (!relabelled_traits.has(conformer.traits[i])) continue;
+				const declared = resolve_declared_type(conformer.traits[i], status);
+				if (declared) conformer.traits[i] = declared.name;
+			}
+			for (const bounds of (conformer as StructNode).type_param_bounds ?? []) {
+				for (let i = 0; i < bounds.length; i++) {
+					if (!relabelled_traits.has(bounds[i])) continue;
+					const declared = resolve_declared_type(bounds[i], status);
+					if (declared) bounds[i] = declared.name;
+				}
+			}
+		}
 		if (child.node_type === "func") {
 			resolve_function(child as FunctionNode);
 		} else if (child.node_type === "struct" || child.node_type === "trait") {
