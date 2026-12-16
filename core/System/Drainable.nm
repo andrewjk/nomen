@@ -1,0 +1,7 @@
+// Drainable — the marker for `for v of ch`: the loop drains the value with
+// `receive()` until it fails (closed, or the waiting task cancelled)
+// instead of walking it as an `Enumerable` (src/check/check_for_loop_node.ts).
+// A conformer declares `receive = (self, out T ! E)`. Only `Channel<T>`
+// conforms, and the trait is internal to the System library.
+internal trait Drainable {
+}

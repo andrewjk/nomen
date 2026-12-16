@@ -114,9 +114,10 @@ qualified enum cases) and not in modifier-ambiguous type positions — spell
 those forms in PascalCase (`View`), which was never reserved.
 
 The System traits the compiler gives a meaning to are reserved type names:
-`Appendable`, `AsyncScoped`, `BoxReferable`, `Copyable`, `Disposable`,
-`Enumerable`, `Equatable`, `Hashable`, `Indexable`, `Sendable`,
-`SlotBorrowable`, `Spawnable`, `StableIndexable` and `WeakReferable`. A
+`Appendable`, `AsyncScoped`, `BoxReferable`, `ChannelElement`, `Copyable`,
+`Disposable`, `Drainable`, `Enumerable`, `Equatable`, `Hashable`, `Indexable`,
+`Sendable`, `SlotBorrowable`, `Spawnable`, `StableIndexable` and
+`WeakReferable`. A
 program can't declare a trait, struct or enum with one of these names, at
 file scope or inside a function: conforming to such a type would trigger the
 compiler's contract for System's trait. Conform to System's trait instead.

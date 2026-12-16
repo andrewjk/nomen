@@ -110,13 +110,17 @@ function hoist_literal_list(for_loop: ForLoopNode, status: CheckStatus): boolean
  * for the loop's lifetime (freed at the block's end), the call runs once,
  * and the index loop has a named list to bound its `.at` reads against.
  */
-/** True for a `Channel<T>` value (generic annotation or its mono). */
+/**
+ * True for a value the loop drains (`Channel<T>`, generic annotation or its
+ * mono): a `Drainable` conformer with a `receive`. Keyed on the marker, not
+ * the name.
+ */
 function is_channel_type(t: Type, status: CheckStatus): boolean {
 	if (!t.name || t.is_array || t.is_nullable) return false;
-	if (t.name !== "Channel" && !t.name.startsWith("Channel_")) return false;
 	return status.structs.some(
 		(s) =>
 			(s.name === t.name || s.name === mono_type_name(t)) &&
+			s.traits.includes("Drainable") &&
 			s.functions.some((f) => f.name === "receive"),
 	);
 }

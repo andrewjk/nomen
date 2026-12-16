@@ -1191,17 +1191,6 @@ synthetic `ForLoopNode` there is lowered as an empty array loop (tried and
 reverted). It would need the desugared form built directly, or the
 dispatch bodies built before the for-loop pass.
 
-## `Channel`'s element rule is keyed on its name
-
-`monomorphize` (`check_function_call_node.ts`) runs
-`reject_unsupported_channel_element` when the generic is the library
-`Channel`. The rule (no classes but `Box`, `mv` enums need deep-copyable
-payloads, no bare arrays/nullables) comes from how `Channel` stores values:
-it copies them into its nodes as bytes. It isn't `Sendable` (a `Sendable`
-class is still rejected), so no existing trait states it. A declared bound
-(`Channel<T: ChannelElement>` with a compiler-derived marker trait, the way
-`Sendable` auto-derives) would replace the name check.
-
 ## Terminal stack: remaining gaps
 
 - `Console.resized()` polls TIOCGWINSZ; there is no SIGWINCH notification.

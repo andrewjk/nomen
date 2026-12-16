@@ -310,8 +310,27 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	for (let i = 0; i < struct.type_params.length; i++) {
 		const bounds = bounds_parallel ? struct.type_param_bounds[i] : [];
 		for (const bound of bounds) {
-			if (!status.traits.find((t) => t.name === bound)) {
+			const trait = status.traits.find((t) => t.name === bound);
+			if (!trait) {
 				add_error(status, `Unknown trait bound: ${bound}`, struct.start);
+				continue;
+			}
+			// A bound names the trait like the conformance clause does: an
+			// `internal` one (System's derived `ChannelElement`) is out of reach
+			// from another package.
+			if (
+				!struct.generic_name &&
+				!status.allow_internal &&
+				trait.visibility !== "pub" &&
+				!is_visible(
+					decl_namespace(trait),
+					trait.visibility,
+					struct.namespace,
+					struct.file_id !== undefined ? status.namespace_imports?.get(struct.file_id) : undefined,
+					status.package_roots,
+				)
+			) {
+				add_error(status, `Can't access ${trait.visibility} type: ${bound}`, struct.start);
 			}
 		}
 	}

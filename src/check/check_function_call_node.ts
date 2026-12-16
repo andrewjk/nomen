@@ -1,5 +1,4 @@
 import add_error from "../add_error.ts";
-import { enum_copy_is_deep } from "../build_common/box_clone.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import { element_copy_struct } from "../build_common/element_copy.ts";
 import { fold_asm_constants } from "../build_common/fold_asm_constants.ts";
@@ -43,6 +42,7 @@ import {
 } from "./utils/comptime.ts";
 import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
 import { synthesize_copy_method } from "./utils/copy_synthesis.ts";
+import { DERIVED_BOUNDS } from "./utils/derived_bounds.ts";
 import {
 	monomorphize_enum,
 	enforce_case_payload_ownership,
@@ -688,59 +688,6 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	return check_function_call(node, status, func);
 }
 
-/**
- * `Channel<T>`'s queue node carries a `T`-sized payload that its raw bodies
- * byte-copy in and out: a scalar (an integer, float, bool, char or
- * payload-less enum), a `string` (copied in, moved out) or a plain value
- * struct, a `mv` struct (destroyed through `T_drop`) or an enum. An array
- * or nullable argument arrives here as its wrapper struct (generic_arg_wrap),
- * so it takes the struct path. A type whose resources the raw drain can't
- * destroy is rejected at instantiation, reported at the type argument (the
- * use site) when it carries a position.
- */
-function reject_unsupported_channel_element(element: Type, start: number, status: CheckStatus) {
-	const name = element.name ?? "";
-	const built_in = get_built_in_type(name);
-	// An enum with payloads copies by bytes too; a `mv enum` keeps the enum
-	// copy convention (the node deep-copies its payloads, the sender keeps its
-	// own), so its payloads must have a deep copy (no reference payloads, a
-	// `mv` struct payload needs `copy`) and no nested owning enum.
-	const enum_node = status.enums.find((e) => e.name === name);
-	const is_enum =
-		!!enum_node &&
-		(!enum_node.has_associated_data ||
-			!enum_node.is_owning ||
-			(enum_copy_is_deep(enum_node, status) &&
-				!enum_node.cases.some((c) =>
-					c.params.some((p) =>
-						status.enums.some(
-							(e) => e.name === p.type.name && e.has_associated_data && e.is_owning,
-						),
-					),
-				)));
-	// A non-`mv` struct is bitwise-copyable (the checker rejects a Copyable
-	// struct whose fields own heap memory); a `mv` struct moves in (`send`
-	// takes `mv T`, zeroing the sender's storage) and an undrained node is
-	// destroyed through `T_drop`.
-	const is_value_struct = status.structs.some(
-		(s) => s.name === name && !s.is_simple_type && !s.is_generic && !s.is_class,
-	);
-	// A `Box<T>` is one owning pointer (its storage is stamped class-shaped,
-	// stamp_box_wrapper_representation): it moves in like a `mv` struct and
-	// an undrained node destroys it (and its pointee) through `T_drop`.
-	const is_box = is_box_type(name, status.structs);
-	const supported =
-		!element.is_array &&
-		!element.is_nullable &&
-		(name === "string" || is_enum || is_value_struct || is_box || !!built_in);
-	if (supported) return;
-	add_error(
-		status,
-		`Channel<${name}${element.is_array ? "[]" : ""}${element.is_nullable ? "?" : ""}> is not supported — a channel carries a number, bool, char, an enum, string, a struct, an array, a nullable or a Box; send an index or id and keep the value elsewhere`,
-		start,
-	);
-}
-
 export function monomorphize(
 	generic_struct: StructNode,
 	type_args: Type[],
@@ -809,6 +756,19 @@ export function monomorphize(
 		const arg_struct = status.structs.findLast((s) => s.name === arg_name);
 		const arg_enum = arg_struct ? undefined : status.enums.findLast((e) => e.name === arg_name);
 		for (const bound of bounds) {
+			// A derived bound (`Channel<T: ChannelElement>`): the compiler
+			// decides what satisfies it; nothing declares it.
+			const derived = DERIVED_BOUNDS.get(bound);
+			if (derived) {
+				if (!derived.holds(flat_args[i], status)) {
+					add_error(
+						status,
+						derived.message(generic_struct.name, flat_args[i]),
+						type_args[i].start ?? generic_struct.start,
+					);
+				}
+				continue;
+			}
 			const conforms =
 				(!!arg_struct && arg_struct.traits.includes(bound)) ||
 				(!!arg_enum && arg_enum.traits.includes(bound));
@@ -823,14 +783,6 @@ export function monomorphize(
 				);
 			}
 		}
-	}
-
-	if (generic_struct.is_library && generic_struct.name === "Channel") {
-		reject_unsupported_channel_element(
-			flat_args[0],
-			type_args[0].start ?? generic_struct.start,
-			status,
-		);
 	}
 
 	const mono_fields = generic_struct.fields.map((field) => {

@@ -96,3 +96,60 @@ pub func main = () {
 		expect(errors(input)).toEqual([]);
 	});
 });
+
+// `Channel<T: ChannelElement>`: the bound is derived (src/check/utils/
+// derived_bounds.ts) — the compiler decides what a channel can carry.
+describe("derived bounds", () => {
+	test("a channel element satisfies the bound without conforming", () => {
+		const input = `import System
+
+struct P {
+	var int v
+}
+
+mv struct Pipe<T> {
+	mv Channel<T> ch
+}
+
+pub func main = () {
+	const a = Channel<int>()
+	const b = Channel<string>()
+	const c = Channel<P>()
+	const d = Pipe<int>(Channel<int>())
+}
+`;
+		expect(parse_program(input).errors.map((e) => e.message)).toEqual([]);
+	});
+
+	test("the bound holds through a generic wrapper", () => {
+		const input = `import System
+
+trait Speaker {
+	func say = (self, out string)
+}
+
+mv struct Pipe<T> {
+	mv Channel<T> ch
+}
+
+pub func main = () {
+	const p = Pipe<Speaker>(Channel<Speaker>())
+}
+`;
+		const errors = parse_program(input).errors.map((e) => e.message);
+		expect(errors.some((m) => m.startsWith("Channel<Speaker> is not supported"))).toBe(true);
+	});
+
+	test("user code can't name the derived bound", () => {
+		const input = `import System
+
+struct Pipe<T: ChannelElement> {
+	var int n
+}
+
+pub func main = () {
+}
+`;
+		expect(errors(input)).toEqual(["Can't access internal type: ChannelElement"]);
+	});
+});

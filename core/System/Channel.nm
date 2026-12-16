@@ -55,7 +55,9 @@
  * up after `ms` milliseconds. Channels are the preferred way for
  * tasks to communicate.
  **/
-pub mv struct Channel<T> {
+// `T: ChannelElement` is what a channel can carry (derived by the compiler:
+// see ChannelElement.nm); `Drainable` makes `for v of ch` drain it.
+pub mv struct Channel<T: ChannelElement> : Drainable {
 	/**
 	 * Runtime handle (internal).
 	 **/

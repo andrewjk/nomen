@@ -1,0 +1,8 @@
+// ChannelElement — the bound on `Channel<T>`'s element: what a channel can
+// carry, given that it copies each message into a queue node as bytes (see
+// Channel.nm). It is DERIVED, never declared: the compiler decides which
+// types satisfy it (src/check/utils/derived_bounds.ts) — numbers, bool,
+// char, `string`, value structs, `Box`, and enums whose payloads copy deeply
+// — so the trait is internal and nothing conforms to it.
+internal trait ChannelElement {
+}
