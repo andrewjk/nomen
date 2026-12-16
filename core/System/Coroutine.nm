@@ -222,32 +222,14 @@ pub mv struct Coroutine<T> : Spawnable<T> {
 	 * Let the next runnable coroutine use this worker. Does nothing outside a coroutine.
 	 **/
 	pub func yield = () {
-		#if META.arch == "c" {
-			#raw {
-				__nomen_fiber_yield();
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				bl ___nomen_fiber_yield
-			}
-		}
+		FiberOs.__nomen_fiber_yield()
 	}
 
 	/**
 	 * Whether the calling code is running inside a coroutine.
 	 **/
 	pub func is_coroutine = (out bool) {
-		#if META.arch == "c" {
-			#raw {
-				return __nomen_fiber_is_active();
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				bl ___nomen_fiber_is_active
-			}
-		}
+		return FiberOs.__nomen_fiber_is_active() != 0
 	}
 
 	/**
@@ -256,16 +238,11 @@ pub mv struct Coroutine<T> : Spawnable<T> {
 	 * something only another thread could provide never resumes.
 	 **/
 	pub func set_cooperative = (bool on) {
-		#if META.arch == "c" {
-			#raw {
-				__nomen_fiber_set_cooperative(on ? 1 : 0);
-			}
+		var flag = 0 as int32
+		if on {
+			flag = 1
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				bl ___nomen_fiber_set_cooperative
-			}
-		}
+		FiberOs.__nomen_fiber_set_cooperative(flag)
 	}
 
 	/**
@@ -276,15 +253,18 @@ pub mv struct Coroutine<T> : Spawnable<T> {
 	 * is outside 1..1048576.
 	 **/
 	pub func set_stack_size = (int kb, out int) {
-		#if META.arch == "c" {
-			#raw {
-				return __nomen_fiber_set_stack_kb((long long)kb);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				bl ___nomen_fiber_set_stack_kb
-			}
-		}
+		return FiberOs.__nomen_fiber_set_stack_kb(kb) as int
 	}
+}
+
+/**
+ * The fiber scheduler calls behind `Coroutine`'s statics.
+ **/
+// Not on `Coroutine` itself: a generic struct's specializations don't build
+// foreign funcs. Using these pulls the concurrency runtime in.
+internal struct FiberOs {
+	foreign func __nomen_fiber_yield = ()
+	foreign func __nomen_fiber_is_active = (out int32)
+	foreign func __nomen_fiber_set_cooperative = (int32 on)
+	foreign func __nomen_fiber_set_stack_kb = (int kb, out int32)
 }

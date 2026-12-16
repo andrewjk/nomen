@@ -24,17 +24,7 @@ pub struct TaskRuntime {
 	// worker pool. The closure must come from a construction of an
 	// Awaitable-conforming spawnable — it is not callable.
 	pub func pool_submit = (uint64 closure) {
-		#if META.arch == "c" {
-			#raw {
-				__nomen_pool_submit((struct nomen_closure *)(void *)closure);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x0 = closure
-				bl ___nomen_pool_submit
-			}
-		}
+		TaskRuntime.__nomen_pool_submit(closure)
 	}
 
 	/**
@@ -43,17 +33,7 @@ pub struct TaskRuntime {
 	// Park until the task completes (in a coroutine this parks the coroutine and
 	// frees its worker; on a raw thread it blocks). Idempotent once done.
 	pub func future_wait = (uint64 future) {
-		#if META.arch == "c" {
-			#raw {
-				__nomen_future_wait((struct nomen_future *)(void *)future);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x0 = future
-				bl ___nomen_future_wait
-			}
-		}
+		TaskRuntime.__nomen_future_wait(future)
 	}
 
 	/**
@@ -106,16 +86,12 @@ pub struct TaskRuntime {
 	// freed along with the result slot, cancel flag, and packed task closure
 	// it owns. After a release the handle's fields are gone: zero them.
 	pub func future_release = (uint64 future) {
-		#if META.arch == "c" {
-			#raw {
-				__nomen_future_release((struct nomen_future *)(void *)future);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x0 = future
-				bl ___nomen_future_release
-			}
-		}
+		TaskRuntime.__nomen_future_release(future)
 	}
+
+	// The task runtime (src/build_c/build_spawn_node.ts and its aarch64
+	// twin), which these calls pull in.
+	foreign func __nomen_pool_submit = (uint64 closure)
+	foreign func __nomen_future_wait = (uint64 future)
+	foreign func __nomen_future_release = (uint64 future)
 }

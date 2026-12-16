@@ -1859,6 +1859,11 @@ function raw_bodies_reference_runtime(node: BaseNode | undefined): boolean {
  * dependency now belongs to the library code itself.
  */
 export function ensure_runtime_for_method(func: FunctionNode, status: BuildStatus): void {
+	// A `foreign func __nomen_*` names a runtime symbol directly.
+	if (func.is_foreign && func.name.startsWith("__nomen_")) {
+		ensure_concurrency_runtime(status);
+		return;
+	}
 	for (const stmt of func.statements ?? []) {
 		if (raw_bodies_reference_runtime(stmt)) {
 			ensure_concurrency_runtime(status);

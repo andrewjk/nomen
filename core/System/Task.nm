@@ -67,21 +67,8 @@ pub mv struct Task<T> : Awaitable {
 	// reads `self->future`), so the ABI is unchanged; the bare spelling is
 	// what lets the read-only `Awaitable` dispatch form typecheck.
 	pub func wait = (self) {
-		#if META.arch == "c" {
-			#raw {
-				if (self->future) {
-					__nomen_future_wait((struct nomen_future *)self->future);
-				}
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// if (self->future) __nomen_future_wait(self->future)
-				ldr x0, [x19, #24]
-				cbz x0, .Lwait_done
-				bl ___nomen_future_wait
-				.Lwait_done:
-			}
+		if self.future != 0 {
+			TaskOs.__nomen_future_wait(self.future)
 		}
 	}
 
@@ -106,27 +93,11 @@ pub mv struct Task<T> : Awaitable {
 	// Block until the task finishes; true when the task doing the waiting
 	// was cancelled first (the awaited task may still be running).
 	internal func wait_cancelled = (ref self {}, out bool) {
-		#if META.arch == "c" {
-			#raw {
-				if (!self->future) return 0;
-				__nomen_future_wait((struct nomen_future *)self->future);
-				return !__nomen_future_is_done((struct nomen_future *)self->future);
-			}
+		if self.future == 0 {
+			return false
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				ldr x0, [x19, #24]
-				cbz x0, .Lwait_cancelled_none
-				bl ___nomen_future_wait
-				ldr x0, [x19, #24]
-				bl ___nomen_future_is_done
-				eor x0, x0, #1
-				b .Lwait_cancelled_end
-				.Lwait_cancelled_none:
-				mov x0, #0
-				.Lwait_cancelled_end:
-			}
-		}
+		TaskOs.__nomen_future_wait(self.future)
+		return TaskOs.__nomen_future_is_done(self.future) == 0
 	}
 
 	// result() without the cancellation report: block until the task
@@ -280,18 +251,7 @@ pub mv struct Task<T> : Awaitable {
 	// between wait (blocking) and cancel (cooperative): event loops use it
 	// to notice a finished task without parking the UI thread.
 	pub func is_done = (ref self {}, out bool) {
-		#if META.arch == "c" {
-			#raw {
-				return __nomen_future_is_done((struct nomen_future *)self->future);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// x0 = self->future; result in x0.
-				ldr x0, [x19, #24]
-				bl ___nomen_future_is_done
-			}
-		}
+		return TaskOs.__nomen_future_is_done(self.future) != 0
 	}
 
 	/**
@@ -334,19 +294,8 @@ pub mv struct Task<T> : Awaitable {
 	 * `discard()` opts out. `var _ = spawn ...` calls it for you.
 	 **/
 	pub func discard = (ref self {}) {
-		#if META.arch == "c" {
-			#raw {
-				if (self->future) __nomen_future_ignore_fail((struct nomen_future *)self->future);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// if (self->future) __nomen_future_ignore_fail(self->future)
-				ldr x0, [x19, #24]
-				cbz x0, .Ldiscard_done
-				bl ___nomen_future_ignore_fail
-				.Ldiscard_done:
-			}
+		if self.future != 0 {
+			TaskOs.__nomen_future_ignore_fail(self.future)
 		}
 	}
 
@@ -468,16 +417,7 @@ pub mv struct Task<T> : Awaitable {
 	// Do NOT call from a spawned task (a worker joining its coworkers
 	// deadlocks).
 	pub func shutdown_pool = () {
-		#if META.arch == "c" {
-			#raw {
-				__nomen_pool_shutdown();
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				bl ___nomen_pool_shutdown
-			}
-		}
+		TaskOs.__nomen_pool_shutdown()
 	}
 
 	/**
@@ -553,4 +493,16 @@ pub mv struct Task<T> : Awaitable {
 			}
 		}
 	}
+}
+
+/**
+ * The task runtime calls behind `Task`.
+ **/
+// Not on `Task` itself: a generic struct's specializations don't build
+// foreign funcs. Using these pulls the concurrency runtime in.
+internal struct TaskOs {
+	foreign func __nomen_future_wait = (uint64 future)
+	foreign func __nomen_future_is_done = (uint64 future, out int32)
+	foreign func __nomen_future_ignore_fail = (uint64 future)
+	foreign func __nomen_pool_shutdown = ()
 }

@@ -1470,6 +1470,11 @@ export function spawn_arg_is_string(node: BaseNode): boolean {
  * ensure_runtime_for_method.
  */
 export function ensure_runtime_for_method_a64(func: FunctionNode, status: BuildStatus): void {
+	// A `foreign func __nomen_*` names a runtime symbol directly.
+	if (func.is_foreign && func.name.startsWith("__nomen_")) {
+		ensure_concurrency_runtime_a64(status);
+		return;
+	}
 	for (const stmt of func.statements ?? []) {
 		if (raw_bodies_reference_runtime(stmt)) {
 			ensure_concurrency_runtime_a64(status);
