@@ -918,6 +918,59 @@ Console.write("\\{n + neg + via_init}\\n")
 		);
 	});
 
+	// Tasks run inline, but a timeout is still a deadline: once it passes, the
+	// cancellation polls report it and a sleep stops at it.
+	test("an async timeout cancels the code inside it", async () => {
+		await js_output(
+			"js_async_timeout",
+			`
+func spin = (out int) {
+	var n = 0
+	while !Task.current_cancelled() {
+		n += 1
+	}
+	return n
+}
+
+func polite = (out int ! Cancelled) {
+	var n = 0
+	while true {
+		Task.check_cancelled()!
+		n += 1
+	}
+	return n
+}
+
+func napper = (out string) {
+	var said = "slept"
+	match Task.sleep_ms(60000) {
+		case .ok {
+			said = "slept"
+		}
+		case .fail(_) {
+			said = "woken"
+		}
+	}
+	return said
+}
+
+async(timeout = 20) {
+	const a = Thread(spin()).start().result() !! -1
+	Console.write("spin stopped \\{a > 0}\\n")
+}
+async(timeout = 20) {
+	const b = Thread(polite()).start().result() !! -1
+	Console.write("polite \\{b}\\n")
+}
+async(timeout = 20) {
+	Console.write("\\{napper()}\\n")
+}
+Console.write("after \\{Task.current_cancelled()}\\n")
+`,
+			"spin stopped true\npolite -1\nwoken\nafter false\n",
+		);
+	});
+
 	test("Random (seeded) and Time", async () => {
 		await js_output(
 			"js_random_time",

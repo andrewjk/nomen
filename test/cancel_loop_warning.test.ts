@@ -320,4 +320,55 @@ pub func main = () {
 `;
 		expect(warned_lines(source)).toEqual([4, 11, 18]);
 	});
+
+	test("a check bound to a name counts only if the name is read", () => {
+		const source = `import System
+
+func ignores_poll = () {
+	var n = 0
+	while n >= 0 {
+		const stop = Task.current_cancelled()
+		n += 1
+	}
+}
+
+func ignores_result = () {
+	var n = 0
+	while n >= 0 {
+		const r = Task.check_cancelled()
+		n += 1
+	}
+}
+
+func reads_poll = () {
+	var n = 0
+	while n >= 0 {
+		const stop = Task.current_cancelled()
+		if stop {
+			return
+		}
+		n += 1
+	}
+}
+
+func overwrites_poll = () {
+	var n = 0
+	var stop = false
+	while n >= 0 {
+		stop = Task.current_cancelled()
+		n += 1
+	}
+}
+
+pub func main = () {
+	async {
+		Thread(ignores_poll()).start()
+		Thread(ignores_result()).start()
+		Thread(reads_poll()).start()
+		Thread(overwrites_poll()).start()
+	}
+}
+`;
+		expect(warned_lines(source)).toEqual([5, 13, 33]);
+	});
 });

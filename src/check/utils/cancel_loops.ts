@@ -231,10 +231,17 @@ function called_names(node: BaseNode | BaseNode[]): Call[] {
 	// `x !! <statement>` lowers to `const __r_N = x` and a match whose
 	// early-exit branch holds the statement: does that statement leave?
 	const fallback_exits = new Map<string, boolean>();
+	// Names read in the body (not counting assignment targets): a check bound
+	// to a name counts only if the name is looked at.
+	const read_names = new Set<string>();
+	const assigned = new Set<BaseNode>();
 	walk_body(node, (n) => {
 		const target = spawn_target(n);
 		if (target) spawned.add(target);
 		for (const c of child_nodes(n)) if (c) parents.set(c, n);
+		if (n.node_type === "assign")
+			assigned.add((n as unknown as { left_value: BaseNode }).left_value);
+		if (n.node_type === "value" && !assigned.has(n)) read_names.add(String((n as ValueNode).value));
 		if (n.node_type === "match" && (n as { from_early_exit?: boolean }).from_early_exit) {
 			const subject = child_nodes(n)[0];
 			if (subject?.node_type === "value") {
@@ -254,7 +261,7 @@ function called_names(node: BaseNode | BaseNode[]): Call[] {
 			out.push({
 				name: call.name,
 				type: call.type?.name || undefined,
-				handled: result_handled(expr, parents.get(expr), fallback_exits),
+				handled: result_handled(expr, parents.get(expr), fallback_exits, read_names),
 			});
 		}
 	});
@@ -266,13 +273,20 @@ function result_handled(
 	expr: BaseNode,
 	parent: BaseNode | undefined,
 	fallback_exits: Map<string, boolean>,
+	read_names: Set<string>,
 ): boolean {
 	if (!parent) return true;
 	if (parent.node_type === "declare") {
 		const name = (parent as unknown as { name: string }).name;
 		if (name.startsWith("_disc_")) return false;
 		if (name.startsWith("__r_")) return fallback_exits.get(name) ?? true;
-		return true;
+		// `const stop = Task.current_cancelled()` with `stop` never read
+		// checks nothing.
+		return read_names.has(name);
+	}
+	if (parent.node_type === "assign") {
+		const target = (parent as unknown as { left_value: BaseNode }).left_value;
+		if (target.node_type === "value") return read_names.has(String((target as ValueNode).value));
 	}
 	if (parent.node_type === "op") {
 		const op = parent as unknown as { op: string; left_value?: BaseNode };

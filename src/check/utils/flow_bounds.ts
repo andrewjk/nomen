@@ -1624,7 +1624,7 @@ export function numeric_interval(
 				if (target_path) {
 					const cap = lookup_buffer_cap(target_path, status);
 					if (cap !== undefined) return { lower: cap, upper: cap + 1 };
-					// Inside a struct method, buffer_caps are keyed by the
+					// Inside a struct method, buffer caps are keyed by the
 					// callee's "self.X" path; resolve via the caller's alias.
 					if (target_path.includes(".")) {
 						const dot_idx = target_path.indexOf(".");
@@ -1834,15 +1834,28 @@ export function apply_negated_bounds(
 
 /**
  * Record that the buffer at `path` (e.g. "buf", "self.items") has had a
- * grow/alloc call ensuring its capacity is at least `min_cap`.
- * Takes the max with any existing value (grow_monotonic invariant).
+ * grow/alloc call ensuring its capacity is at least `min_cap`. Takes the max
+ * with any existing value (grow_monotonic invariant).
+ *
+ * The fact is a lower bound on `<path>.cap` in the base variable's path
+ * facts, so it lives and dies with them: a reassignment of the variable (or
+ * of a field on the path) drops it, a shadowing declaration doesn't see it,
+ * and an if/else or loop keeps it only where every path recorded it.
  */
 export function record_buffer_cap(path: string, min_cap: number, status: CheckStatus) {
-	if (!status.buffer_caps) status.buffer_caps = new Map();
-	const existing = status.buffer_caps.get(path);
-	if (existing === undefined || min_cap > existing) {
-		status.buffer_caps.set(path, min_cap);
-	}
+	const base = status.values.findLast((v) => v.name === path.split(".")[0]);
+	if (!base) return;
+	const key = `${path}.cap`;
+	const entry = base.path_bounds?.get(key);
+	if (entry?.range_lower !== undefined && entry.range_lower >= min_cap) return;
+	const map = new Map(base.path_bounds ?? []);
+	const keep_upper = entry?.range_upper !== undefined && entry.range_upper > min_cap;
+	map.set(key, {
+		...entry,
+		range_lower: min_cap,
+		range_upper: keep_upper ? entry!.range_upper : undefined,
+	});
+	base.path_bounds = map;
 }
 
 /**
@@ -1850,13 +1863,8 @@ export function record_buffer_cap(path: string, min_cap: number, status: CheckSt
  * Returns undefined if no grow/alloc has been recorded.
  */
 export function lookup_buffer_cap(path: string, status: CheckStatus): number | undefined {
-	return status.buffer_caps?.get(path);
-} /**
- * Clear buffer cap tracking for `path` (call when the buffer variable is
- * reassigned, since the new buffer may have a different cap).
- */
-export function clear_buffer_cap(path: string, status: CheckStatus) {
-	status.buffer_caps?.delete(path);
+	const base = status.values.findLast((v) => v.name === path.split(".")[0]);
+	return base?.path_bounds?.get(`${path}.cap`)?.range_lower;
 }
 
 /**

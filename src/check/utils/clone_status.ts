@@ -90,8 +90,6 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// a capture error reported inside one clone must suppress the
 		// repeat report in a sibling clone.
 		reported_capture_errors: status.reported_capture_errors,
-		// Buffer cap tracking: share the same map (writes propagate to parent)
-		buffer_caps: status.buffer_caps,
 		// Parallel-length equations: block clones stay in the same function,
 		// so carry a copy (blocks never write; the copy is only for reads).
 		// check_function_node resets this for a freshly-entered function.

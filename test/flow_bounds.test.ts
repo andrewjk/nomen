@@ -1,7 +1,7 @@
 import { expect, describe, test } from "vite-plus/test";
 
 import { output_batch } from "./output_batch";
-import parse_with_imports from "./parse_with_imports";
+import parse_with_imports, { parse_program } from "./parse_with_imports";
 
 const batch = output_batch("flow_bounds");
 
@@ -504,3 +504,65 @@ batch.test(
 	"fslots_store_store",
 	"1488\n",
 );
+
+// A Buffer's known capacity (from `alloc(8)` / `grow_int(8)`) belongs to the
+// buffer the variable holds at that point: it doesn't survive replacing the
+// buffer or its parent, isn't seen by a shadowing declaration, and holds
+// after an if or a loop only if every path established it.
+describe("known buffer capacity is scoped to the buffer", () => {
+	const store_errors = (body: string) =>
+		parse_program(`import System
+mv struct Holder {
+	mv Buffer<int> items
+}
+pub func main = (Init init) {
+	const n = init.args.length
+	${body}
+	Console.write("done")
+}
+`).errors.map((e) => e.message.split("\n")[0]);
+	const UNVERIFIED = ["Parameter constraint cannot be verified: i"];
+
+	test("an alloc'd buffer verifies within its capacity", () => {
+		expect(store_errors(`var b = Buffer<int>()\n\tb.alloc(8)\n\tb.store(7, 1)`)).toEqual([]);
+		expect(
+			store_errors(
+				`var b = Buffer<int>()\n\tb.alloc(8)\n\tif n > 0 && n <= b.cap {\n\t\tb.store(n - 1, 1)\n\t}`,
+			),
+		).toEqual([]);
+	});
+
+	test.each([
+		["replaced", `var b = Buffer<int>()\n\tb.alloc(8)\n\tb = Buffer<int>()\n\tb.store(0, 1)`],
+		[
+			"replaced inside the guard",
+			`var b = Buffer<int>()\n\tb.alloc(8)\n\tif n > 0 && n <= b.cap {\n\t\tb = Buffer<int>()\n\t\tb.store(n - 1, 1)\n\t}`,
+		],
+		[
+			"replaced in one arm",
+			`var b = Buffer<int>()\n\tb.alloc(8)\n\tif init.argc > 3 {\n\t\tb = Buffer<int>()\n\t}\n\tb.store(7, 1)`,
+		],
+		[
+			"alloc'd in one arm",
+			`var b = Buffer<int>()\n\tif init.argc > 3 {\n\t\tb.alloc(8)\n\t}\n\tb.store(7, 1)`,
+		],
+		[
+			"alloc'd in a loop",
+			`var b = Buffer<int>()\n\tfor i of 0..n {\n\t\tb.alloc(8)\n\t}\n\tb.store(7, 1)`,
+		],
+		[
+			"shadowed",
+			`var b = Buffer<int>()\n\tb.alloc(8)\n\t{\n\t\tvar b = Buffer<int>()\n\t\tb.store(7, 1)\n\t}`,
+		],
+		[
+			"field replaced",
+			`var h = Holder(Buffer<int>())\n\th.items.alloc(8)\n\th.items = Buffer<int>()\n\th.items.store(7, 1)`,
+		],
+		[
+			"parent replaced",
+			`var h = Holder(Buffer<int>())\n\th.items.alloc(8)\n\th = Holder(Buffer<int>())\n\th.items.store(7, 1)`,
+		],
+	])("the capacity is forgotten when %s", (_name, body) => {
+		expect(store_errors(body)).toEqual(UNVERIFIED);
+	});
+});

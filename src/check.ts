@@ -73,7 +73,6 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 		type_params: [],
 		errors: [],
 		warnings: [],
-		buffer_caps: new Map(),
 		mutated_local_names: new Set(),
 		ref_param_writes: new Map(),
 		function_emission_names: new Set(),

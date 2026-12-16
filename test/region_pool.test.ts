@@ -146,7 +146,10 @@ pub func main = () {
 		}
 		i += 1
 	}
-	Console.write("\\{buf.load_int(0)}")
+	// Reassigned in the loop, so its capacity is unknown after it.
+	if buf.cap > 0 {
+		Console.write("\\{buf.load_int(0)}")
+	}
 }
 `);
 	// The derivation appears INSIDE the loop (no hoist) — soundness first.

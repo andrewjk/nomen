@@ -114,7 +114,7 @@ function evaluate_operation(
 	// Also handles field accesses: `self.length < self.items.cap` resolves
 	// "self.length" as a variable name and checks its bounds.
 	// Also handles literal < field access: `0 < self.values.cap` resolves
-	// the field access via buffer_caps and evaluates numerically.
+	// the field access via the recorded buffer cap and evaluates numerically.
 	if (op.op === "<" || op.op === "<=" || op.op === ">" || op.op === ">=") {
 		// Numeric range path: evaluate the comparison using the variable's
 		// proven numeric interval [lower, upper) and the right side's numeric
@@ -583,7 +583,7 @@ function evaluate_operation(
 		if (flow_result !== undefined) return flow_result;
 
 		// Literal < field access: `0 < self.values.cap` — resolve the field
-		// access via buffer_caps and evaluate numerically.
+		// access via the recorded buffer cap and evaluate numerically.
 		const left_num = evaluate_numeric_or_bool(op.left_value, status);
 		const right_num = evaluate_numeric_or_bool(op.right_value, status);
 		if (typeof left_num === "number" && typeof right_num === "number") {
@@ -1017,7 +1017,7 @@ export function evaluate_numeric_or_bool(
 				if (target_path) {
 					const cap = lookup_buffer_cap(target_path, status);
 					if (cap !== undefined) return cap;
-					// Fallback: inside struct methods, buffer_caps are recorded under
+					// Fallback: inside struct methods, buffer caps are recorded under
 					// the callee's "self.X" path, but the constraint evaluator resolves
 					// via the caller's alias (e.g. "list.X"). Try "self.X" as fallback.
 					if (target_path.includes(".")) {

@@ -195,9 +195,38 @@ function __math_power(base, exp) {
 	return result;
 }
 
+// The deadlines of the \`async(timeout = N)\` blocks running now, innermost
+// last. Everything runs inline, so the code inside a block (its tasks
+// included) is cancelled once any of them has passed, as on the native
+// backends; a sleep stops at the deadline.
+const __deadlines = [];
+
+function __async_enter(timeout) {
+	__deadlines.push(Date.now() + Number(timeout));
+}
+
+function __async_leave() {
+	__deadlines.pop();
+}
+
+function __cancelled() {
+	const now = Date.now();
+	return __deadlines.some((d) => now >= d);
+}
+
+function __check_cancelled() {
+	return __cancelled() ? { $tag: 1, err: { $tag: 0 } } : { $tag: 0 };
+}
+
 function __sleep_ms(ms) {
-	const wait = Number(ms);
+	let wait = Number(ms);
+	if (__deadlines.length > 0) wait = Math.min(wait, Math.min(...__deadlines) - Date.now());
 	if (wait > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+}
+
+function __task_sleep_ms(ms) {
+	__sleep_ms(ms);
+	return __check_cancelled();
 }
 
 function __string_hash(text) {
@@ -231,9 +260,11 @@ function __utf8_encode(code_point) {
 	return String.fromCodePoint(cp);
 }
 
+// int.parse, like C's atoll: leading whitespace and a sign allowed, parsing
+// stops at the first non-digit, and no digits gives 0.
 function __parse_int(text) {
-	if (typeof text !== "string" || !/^[+-]?[0-9]+$/.test(text)) __panic("invalid int: " + text);
-	return BigInt(text);
+	const m = /^[ \\t\\n\\v\\f\\r]*([+-]?[0-9]+)/.exec(text);
+	return m ? BigInt.asIntN(64, BigInt(m[1])) : 0n;
 }
 
 // float.parse, like C's strtod: the longest decimal prefix (after leading
@@ -355,8 +386,8 @@ const __task_methods = {
 	result_uint64: (self) => __task_result_uint64(self),
 	is_done: () => true,
 	cancel: () => {},
-	current_cancelled: () => false,
-	check_cancelled: () => ({ $tag: 0 }),
+	current_cancelled: () => __cancelled(),
+	check_cancelled: () => __check_cancelled(),
 };
 
 function __spawn_start(thread) {

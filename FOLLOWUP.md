@@ -444,12 +444,6 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   unknown change, not `= 0`. Amounts must be integer literals. Also open:
   effects on trait methods (a trait call doesn't apply its conformer's
   effects).
-- **Buffer.store's `i < self.cap` isn't enforced from user code**: in
-  `var b = Buffer<int>(); b.alloc(8); if n > 0 && n <= b.cap { b = Buffer<int>(); b.store(n - 1, 1) }`
-  the store verifies although `b` was just replaced (cap 0). Seen while
-  testing path facts; probably the internal/inline accessor's constraint
-  is skipped or discharged by the buffer-cap tracking. Worth checking
-  which, since user code can call `Buffer` directly.
 - **Bare-container guard facts on the variable**: exact values are
   ordinary path facts now (a one-value range on `xs.length`, `h.xs.length`,
   `b.cap`), but a guard on a bare container (`if xs.length > 2`) still
@@ -569,8 +563,10 @@ synchronously rather than being skipped:
 - `Channel.receive` does not block: an empty queue reads as closed (it
   returns the error Result), so producer/consumer choreography that relies on blocking changes
   shape. `Mutex.lock`/`unlock` are no-ops and `Atomic` is single-threaded.
-- A nursery's `timeout` and `mode: "race"` are ignored: every started task is
-  already complete when the join runs, so there is nothing to cancel.
+- A nursery's `timeout` is a deadline for the code inside the block:
+  `Task.current_cancelled()`, `Task.check_cancelled()` and `Task.sleep_ms`
+  report cancellation once it passes, and sleeps stop at it. A task that
+  never polls still runs to the end.
 - `Task.result` consumes once (a second call yields the zero value), matching
   the native move-out; `Task.wait` is a no-op.
 - The must-start contract is not enforced: a `Thread`/`Coroutine` value that is
@@ -1038,8 +1034,7 @@ a change to the string ABI on both backends.
 
 The warning (src/check/utils/cancel_loops.ts) finds task code by function
 name. It misses `for` loops over huge ranges, recursion, and blocking foreign/raw
-calls (counted `while cond; update` loops are skipped on purpose). A check bound to a named
-variable counts even if the variable is never inspected. Short `while k < m`
+calls (counted `while cond; update` loops are skipped on purpose). Short `while k < m`
 loops stay flagged on purpose: each pass can take arbitrarily long.
 
 ## Cancel watchdog aborts the program, not the task
@@ -1051,8 +1046,9 @@ whether a per-task kill (threads only) is worth having.
 
 ## Cancellation gaps on smaller paths
 
-- JS backend: nothing is ever cancelled; `Task.check_cancelled()` and
-  `Task.sleep_ms()` always succeed.
+- JS backend: only an `async(timeout = N)` deadline cancels (the polls report
+  it once it passes, and sleeps stop at it). `Task.cancel()` can't: every task
+  has already finished by the time `start()` returns.
 - A cancelled thread waiter polls and can take up to 20ms to notice.
 
 ## The GUI table dispatch assumes the count field is `length`
@@ -1304,15 +1300,6 @@ what of the gap to the resident kernel remains. Candidates in the block
 loop are its per-block setup (the frame addresses and the `ci` splat are
 rebuilt for every lane loop) and the scalar escape-test bookkeeping.
 
-## js: `int.parse` is stricter than native
-
-`int.parse` documents C `atoll` semantics (leading whitespace and a sign
-allowed, parsing stops at the first non-digit, no digits gives 0), and the
-C and aarch64 backends do that. The JS backend's lowering panics instead
-(`panic: invalid int:   42` for `"  42"`, and for `"-17x"`). Make the JS
-lowering of `int.parse` follow the documented rules (seen while moving
-`int.parse` to `atoll`, test/number_to_string.test.ts).
-
 ## aarch64: inlining a probe loop costs knucleotide 28%
 
 The Map/Set probe loop is hand-copied into `Map.add`, `get`, `get_or`, `has`
@@ -1393,3 +1380,30 @@ int (expected char)": overload resolution of `StringBuilder.append`
 expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
 
+
+## Bounds checking: two unsound folds around `if`
+
+Found 2026-12-17 while fixing the Buffer capacity scoping. Fixing the first
+exposes the second, so they need to land together.
+
+- **A one-sided range decides comparisons both ways.** `evaluate_range_bound`
+  (src/check/utils/evaluate_const_condition.ts) answers from whichever end of
+  `[range_lower, range_upper)` it has: with only `n >= 0` known (`const n =
+init.args.length`), `n > 3` folds to false, so check_if_else_node treats the
+  arm as unreachable and its effects vanish from the facts after the `if`. The
+  fix is to return true only when the whole range satisfies the comparison and
+  false only when none of it does (a lower bound alone can only prove `>`/`>=`
+  true, an upper bound `<`/`<=`).
+- **An `if` with no `else` keeps only the arm's facts.** When both paths fall
+  through, check_if_else_node copies the arm's bounds onto the variable
+  verbatim and adds the negated condition, so `var i = 10; if c { i = 0 };
+[1, 2, 3].at(i)` verifies. It should merge the arm with the pre-if state
+  plus the negated condition (as the `has_else` branch does). The clamp shape
+  `if e > t.cap { e = t.cap }` has to keep `e <= t.cap` afterwards; the two
+  "guard-clause range refinement" tests in test/constraints.test.ts pass today
+  only because of the first fold (the clamp arm is taken as dead).
+- **Precision, not soundness:** a Buffer reassigned inside a loop loses its
+  known capacity after the loop even when every path re-allocates it to the
+  same size (test/region_pool.test.ts now guards its read with
+  `if buf.cap > 0`). Keeping it needs the loop exit to merge path facts like
+  an `if` does.

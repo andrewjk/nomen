@@ -576,6 +576,11 @@ function task_result_js(
 		});
 		return `((__tr) => __tr.$tag === 0 ? __tr : { $tag: 1, ${out_fail_field}: [${arms.join(", ")}][__tr.${stored_err!.name}.$tag](__tr.${stored_err!.name}) })(__task_result(${task}))`;
 	}
+	// The task's own error IS the result's (`out int ! Cancelled`): its stored
+	// result already has the result's shape.
+	if (stored_err && stored_err.type.name === out_fail?.params[0]?.type.name) {
+		return `__task_result(${task})`;
+	}
 	if (!member) {
 		const has_value = !!out?.cases.find((c) => c.name === "ok")?.params.length;
 		return has_value ? `({ $tag: 0, ${ok_field}: __task_result(${task}) })` : `({ $tag: 0 })`;

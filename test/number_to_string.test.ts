@@ -46,4 +46,21 @@ Console.write(int.parse("3000000000").to_string() + " " + int.parse("-9223372036
 		"3000000000 -9223372036854775808",
 		{ js: true },
 	);
+
+	// atoll's rules on every backend: leading whitespace and a sign, stop at
+	// the first non-digit, no digits gives 0.
+	batch.test(
+		"int.parse skips leading whitespace and stops at a non-digit",
+		`
+const a = int.parse("  42")
+const b = int.parse("-17x")
+const c = int.parse("+5 apples")
+const d = int.parse("abc")
+const e = int.parse("")
+Console.write("\\{a} \\{b} \\{c} \\{d} \\{e}\\n")
+`,
+		"int_parse_lenient",
+		"42 -17 5 0 0\n",
+		{ js: true },
+	);
 });
