@@ -1616,20 +1616,9 @@ of any owning shape (the future's `slot_free`, `build_common/result_slot_free.ts
 a tuple read through `!!`, a tuple bound in a `match` arm, and a tuple local
 stored into after its declaration or yielded into by a branch (it then owns
 every string field: `tuple_local_owned_fields` / `tuple_store_copies` in
-`build_common/tuple_join_copies.ts`). Still open:
+`build_common/tuple_join_copies.ts`), nested tuples included (ownership
+goes path by path, `tuple_string_paths`). Still open:
 
-- **Nested tuples** (`[[int, string], string]`) only own their direct
-  string fields, on both backends, so the inner strings leak and one shape
-  reads freed memory. In plain code, `func f = (out [[int, string], string])
-{ return [[n, "a" + n.to_string()], "b"] }` frees the inner literal's
-  string after copying it into the result (C: the hoisted `_param_0`'s
-  auto-free); the caller then prints garbage. Destructuring
-  (`const [p, w] = f(1)`) and field reads (`r._0._1`) never free the inner
-  string, and `Task.all(...)` over a tuple-returning task through `!!`
-  leaks it (`test/task_result_leaks.test.ts` checks that one's values
-  with `audit: false`). The fix is to make the per-local records (C's
-  `heap_string_fields` keys, aarch64's `heap_string_tuple_fields` offsets)
-  cover nested string fields, plus the return and destructure paths.
 - A tuple type written with a generic enum element (`[int, Result<string,
 E>]`) or a `T ! E` element (`[int, string ! E]`) doesn't check in plain
   code: the element stays the bare generic `Result`. `Task.all` gets there

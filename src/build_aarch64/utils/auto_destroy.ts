@@ -21,7 +21,10 @@ import { is_generic_unwrap_chain } from "../../build_common/null_chain.ts";
 import { has_flag_name, is_nullable_struct_type } from "../../build_common/nullable_struct.ts";
 import { packed_own_fields } from "../../build_common/struct_packing.ts";
 import { superseded_param_temp_names } from "../../build_common/temp_anchor_consolidation.ts";
-import { tuple_join_string_fields } from "../../build_common/tuple_join_copies.ts";
+import {
+	tuple_join_string_fields,
+	tuple_string_paths,
+} from "../../build_common/tuple_join_copies.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
@@ -3338,9 +3341,13 @@ export function emit_string_field_strdups_at(
 		(s) => s.name === struct_name && !s.is_simple_type && !s.is_class,
 	);
 	if (!struct) return;
-	for (const field of direct_string_fields(struct)) {
-		if (skip_fields?.has(field.name)) continue;
-		const off = base_offset + get_field_offset(struct_name, field.name, status);
+	// A tuple's strings include those of the tuples nested in it.
+	const names = struct_name.startsWith("_Tuple_")
+		? tuple_string_paths(struct_name, status)
+		: direct_string_fields(struct).map((f) => f.name);
+	for (const name of names) {
+		if (skip_fields?.has(name)) continue;
+		const off = base_offset + get_field_offset(struct_name, name, status);
 		// The strdup bl clobbers base_reg (and the pair load would clobber it
 		// when base_reg is x0) — spill the base BEFORE the load, strdup, then
 		// restore and store the owned pair.

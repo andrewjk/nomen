@@ -28,7 +28,11 @@ import {
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { is_string_borrow } from "../build_common/string_return_analysis.ts";
-import { tuple_local_owned_fields, tuple_store_copies } from "../build_common/tuple_join_copies.ts";
+import {
+	tuple_local_owned_fields,
+	tuple_store_copies,
+	tuple_string_paths,
+} from "../build_common/tuple_join_copies.ts";
 import { is_float_type } from "../built_in_types.ts";
 import type { KnownNullStamp } from "../check/utils/known_null_fields.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
@@ -1256,8 +1260,8 @@ export function recorded_tuple_fields(status: BuildStatus, name: string): Set<st
 		? status.structs.find((s) => s.name === type.name && !s.is_simple_type)
 		: undefined;
 	if (!offsets?.length || !st) return owned;
-	for (const f of direct_string_fields(st)) {
-		if (offsets.includes(get_field_offset(st.name, f.name, status))) owned.add(f.name);
+	for (const path of tuple_string_paths(st.name, status)) {
+		if (offsets.includes(get_field_offset(st.name, path, status))) owned.add(path);
 	}
 	return owned;
 }

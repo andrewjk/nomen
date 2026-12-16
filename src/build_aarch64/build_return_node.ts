@@ -20,8 +20,10 @@ import {
 	current_function_returns_borrow,
 	is_container_borrow_access,
 	is_owned_string_branch_value,
+	is_producer_call,
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
+import { tuple_string_paths } from "../build_common/tuple_join_copies.ts";
 import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
 import { is_float_type } from "../built_in_types.ts";
 import type { NirExpr } from "../nir/nir.ts";
@@ -1373,16 +1375,40 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 					String((node.value as FunctionCallNode).name ?? "").startsWith("_Tuple_") &&
 					(node.value as FunctionCallNode).type?.name?.startsWith("_Tuple_")
 				) {
+					// Nested tuples path by path: a nested literal is walked to
+					// its element; a nested tuple that a call produced, or that
+					// a moved local had recorded, hands its strings over.
 					const tuple_call = node.value as FunctionCallNode;
 					const skip_fields = new Set<string>();
-					for (const field of direct_string_fields(ret_struct)) {
-						const idx = parseInt(field.name.replace(/^_/, ""), 10);
-						const element = tuple_call.params[idx];
-						if (element && tuple_return_owned_element(element, status)) {
-							skip_fields.add(field.name);
+					const donors = new Set<string>();
+					for (const path of tuple_string_paths(ret_struct.name, status)) {
+						let element: BaseNode | undefined = tuple_call;
+						let rest = path.split(".");
+						while (
+							rest.length &&
+							element?.node_type === "func_call" &&
+							String((element as FunctionCallNode).name ?? "").startsWith("_Tuple_")
+						) {
+							element = (element as FunctionCallNode).params[
+								parseInt(rest[0].replace(/^_/, ""), 10)
+							];
+							rest = rest.slice(1);
 						}
+						if (!element) continue;
+						let owned = false;
+						if (!rest.length) {
+							owned = tuple_return_owned_element(element, status);
+						} else if (is_producer_call(element)) {
+							owned = true;
+						} else if (element.node_type === "value" && (element as ValueNode).is_moved) {
+							const donor = String((element as ValueNode).value);
+							owned = recorded_tuple_fields(status, donor).has(rest.join("."));
+							if (owned) donors.add(donor);
+						}
+						if (owned) skip_fields.add(path);
 					}
 					emit_string_field_strdups_at(status, ret_struct.name, "x8", 0, skip_fields);
+					for (const donor of donors) status.heap_string_tuple_fields?.delete(donor);
 				}
 			}
 		}

@@ -18,7 +18,7 @@ import {
 } from "../build_common/destroy_analysis.ts";
 import { returns_owned_array } from "../build_common/element_copy.ts";
 import fold_string_const from "../build_common/fold_string_const.ts";
-import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
+import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import is_compiler_temp_name from "../build_common/is_compiler_temp_name.ts";
 import mark_tuple_literal_move_owners from "../build_common/mark_tuple_literal_move_owners.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
@@ -30,10 +30,15 @@ import {
 	collect_expression_branch_values,
 	call_returns_borrow,
 	is_owned_string_branch_value,
+	is_producer_call,
 	is_string_borrow,
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
-import { tuple_local_owned_fields, tuple_store_copies } from "../build_common/tuple_join_copies.ts";
+import {
+	tuple_local_owned_fields,
+	tuple_store_copies,
+	tuple_string_paths,
+} from "../build_common/tuple_join_copies.ts";
 import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
 import { is_float_type } from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
@@ -1449,6 +1454,7 @@ function build_declaration(
 		node.type.name?.startsWith("_Tuple_") &&
 		!node.name.startsWith("_tuple_dst_") &&
 		(node.value?.node_type === "func_call" ||
+			(node.value?.node_type === "access" && is_producer_call(node.value)) ||
 			(node.value?.node_type === "op" && (node.value as OperationNode).op === "!!"))
 	) {
 		const tuple_call = node.value as FunctionCallNode;
@@ -1458,21 +1464,25 @@ function build_declaration(
 		// A `!!` join (`t.result() !! [0, ""]`) owns its tuple like a call
 		// result: each arm copies the string fields it doesn't hand over
 		// (build_operation_node.ts, tuple_join_copies.ts).
+		// A method's tuple result is owned like a free call's (a hoisted
+		// `_param_N = t.take()` included).
 		const init_is_tuple_call =
 			node.value?.node_type === "op" ||
+			node.value?.node_type === "access" ||
 			(!String(tuple_call.name ?? "").startsWith("_Tuple_") &&
 				!!tuple_call.type?.name?.startsWith("_Tuple_"));
 		const init_is_tuple_literal =
 			!init_is_tuple_call && String(tuple_call.name ?? "").startsWith("_Tuple_");
 		if (tuple_struct && (init_is_tuple_call || init_is_tuple_literal)) {
 			const offsets: number[] = [];
-			const all_string_fields = direct_string_fields(tuple_struct);
+			// Nested tuples own their strings path by path (`pair._0._1`).
+			const all_paths = tuple_string_paths(tuple_struct.name, status);
 			const copy_fields = new Set<string>();
 			if (init_is_tuple_call) {
 				// A tuple-returning CALL is normalized to uniformly-heap fields
 				// at its return (see build_return_node) — every field owns.
-				for (const field of all_string_fields) {
-					offsets.push(get_field_offset(tuple_struct.name, field.name, status));
+				for (const path of all_paths) {
+					offsets.push(get_field_offset(tuple_struct.name, path, status));
 				}
 			} else {
 				// A tuple LITERAL transfers each arg raw. A field whose element
@@ -1482,21 +1492,31 @@ function build_declaration(
 				// tuple_pending_field_strdups) — the field then owns a heap
 				// copy and the record below frees it. Literal seeds /
 				// non-transferred literals stay rodata (no copy, no record).
-				for (const field of all_string_fields) {
-					const idx = parseInt(field.name.replace(/^_/, ""), 10);
-					const element = tuple_call.params[idx];
-					if (!element) continue;
-					const owned = tuple_return_owned_element(element, status);
-					const needs_copy = !owned && element.node_type !== "value";
-					if (owned || needs_copy) {
-						offsets.push(get_field_offset(tuple_struct.name, field.name, status));
+				// A nested literal is walked to its own elements; a nested
+				// tuple that is a call's result owns its strings.
+				for (const path of all_paths) {
+					let element: BaseNode | undefined = tuple_call;
+					let rest = path.split(".");
+					while (
+						rest.length &&
+						element?.node_type === "func_call" &&
+						String((element as FunctionCallNode).name ?? "").startsWith("_Tuple_")
+					) {
+						element = (element as FunctionCallNode).params[parseInt(rest[0].replace(/^_/, ""), 10)];
+						rest = rest.slice(1);
 					}
-					if (needs_copy) copy_fields.add(field.name);
+					if (!element) continue;
+					const owned = rest.length
+						? element.node_type === "func_call"
+						: tuple_return_owned_element(element, status);
+					const needs_copy = !rest.length && !owned && element.node_type !== "value";
+					if (owned || needs_copy) {
+						offsets.push(get_field_offset(tuple_struct.name, path, status));
+					}
+					if (needs_copy) copy_fields.add(path);
 				}
 				if (copy_fields.size) {
-					const skip = new Set(
-						all_string_fields.map((f) => f.name).filter((n) => !copy_fields.has(n)),
-					);
+					const skip = new Set(all_paths.filter((n) => !copy_fields.has(n)));
 					if (!status.tuple_pending_field_strdups) status.tuple_pending_field_strdups = new Map();
 					status.tuple_pending_field_strdups.set(node.name, {
 						struct: tuple_struct.name,
@@ -1565,6 +1585,43 @@ function build_declaration(
 					mark_heap_string(status, node.name);
 				}
 			}
+		}
+	}
+
+	// A destructured TUPLE binding (`const [p, w] = f()`, `p` a nested
+	// tuple) owns its strings when its element handed them over: every path
+	// off a call's or a join's result, or off a literal's call element. The
+	// temp never frees its fields.
+	if (
+		(node.declaration === "var" || node.declaration === "const") &&
+		node.type.name?.startsWith("_Tuple_") &&
+		!node.type.is_array &&
+		node.value?.node_type === "access" &&
+		(node.value as AccessNode).access.node_type === "access_field" &&
+		(node.value as AccessNode).target.node_type === "value" &&
+		String(((node.value as AccessNode).target as ValueNode).value ?? "").startsWith("_tuple_dst_")
+	) {
+		const access = node.value as AccessNode;
+		const temp_name = String((access.target as ValueNode).value);
+		const temp_init = status.scoped_declarations.findLast((d) => d.name === temp_name)?.value;
+		const m = /^_(\d+)$/.exec(String((access.access as AccessFieldNode).name ?? ""));
+		const literal =
+			temp_init?.node_type === "func_call" &&
+			String((temp_init as FunctionCallNode).name ?? "").startsWith("_Tuple_");
+		const element =
+			literal && m ? (temp_init as FunctionCallNode).params[parseInt(m[1], 10)] : undefined;
+		const owns_all = literal
+			? !!element && is_producer_call(element)
+			: temp_init?.node_type === "op" ||
+				temp_init?.node_type === "match" ||
+				(!!temp_init && is_producer_call(temp_init));
+		if (owns_all) {
+			record_owned_tuple(
+				status,
+				node.name,
+				node.type.name,
+				tuple_string_paths(node.type.name, status),
+			);
 		}
 	}
 

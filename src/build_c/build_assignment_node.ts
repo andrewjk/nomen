@@ -2450,7 +2450,7 @@ export function owned_tuple_local(name: string, status: BuildStatus): string[] |
 export function recorded_tuple_fields(status: BuildStatus, name: string): Set<string> {
 	const owned = new Set<string>();
 	for (const key of status.heap_string_fields ?? []) {
-		if (key.startsWith(`${name}.`) && !key.slice(name.length + 1).includes(".")) {
+		if (key.startsWith(`${name}.`)) {
 			owned.add(key.slice(name.length + 1));
 		}
 	}

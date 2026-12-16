@@ -6,34 +6,121 @@ import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type OperationNode from "../nodes/OperationNode.ts";
 import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
-import { direct_string_fields } from "./has_string_fields.ts";
 import { is_producer_call } from "./string_return_analysis.ts";
 import tuple_return_owned_element from "./tuple_return_owned_element.ts";
 
 /**
+ * The string paths of a tuple struct: its string fields, and those of the
+ * tuples nested in it (`[[int, string], string]` → `_0._1`, `_1`). A tuple
+ * owns its strings path by path (C's `heap_string_fields` keys
+ * `<local>.<path>`, aarch64's `heap_string_tuple_fields` offsets).
+ */
+export function tuple_string_paths(
+	struct_name: string,
+	status: Pick<BuildStatus, "structs">,
+): string[] {
+	const st = status.structs.find((s) => s.name === struct_name && !s.is_simple_type);
+	if (!st) return [];
+	const paths: string[] = [];
+	for (const f of st.fields) {
+		const t = f.type;
+		if (t.is_ref || t.is_view || t.is_array || t.is_nullable) continue;
+		if (t.name === "string") {
+			paths.push(f.name);
+		} else if (t.name?.startsWith("_Tuple_") && t.name !== struct_name) {
+			for (const inner of tuple_string_paths(t.name, status)) paths.push(`${f.name}.${inner}`);
+		}
+	}
+	return paths;
+}
+
+/**
  * `r !! fallback` yielding a tuple that holds strings: the binding owns every
- * string field, on both arms. This picks the fields an arm must copy so that
- * holds: none for a call's result (a fresh value the binding takes over),
- * the fields of a tuple literal whose element doesn't already own its string
- * (a literal, a borrowed variable — `mv s` and fresh expressions own theirs),
- * and every field of anything else (a variable's value, which its owner
- * keeps).
- *
- * Returns undefined when the type isn't a tuple with string fields.
+ * string path, on both arms. Returns those paths, or undefined when the type
+ * isn't a tuple with strings.
  */
 export function tuple_join_string_fields(
 	type: Type | undefined,
 	status: BuildStatus,
 ): string[] | undefined {
 	if (!type?.name?.startsWith("_Tuple_") || type.is_array || type.is_nullable) return undefined;
-	const st = status.structs.find((s) => s.name === type.name && !s.is_simple_type);
-	const fields = st ? direct_string_fields(st).map((f) => f.name) : [];
-	return fields.length ? fields : undefined;
+	const paths = tuple_string_paths(type.name, status);
+	return paths.length ? paths : undefined;
+}
+
+interface OwnsContext {
+	heap_strings: Set<string> | undefined;
+	/** A moved local's owned paths, for a store that takes it over. */
+	recorded?: (name: string) => Set<string>;
+	/** A moved string always hands over an owned buffer (C). */
+	moved_owns: boolean;
+	/**
+	 * Every non-value expression element owns its string (a C local,
+	 * where string returns are heap). The return boundary passes false: a
+	 * borrow accessor's result (`.at(0)`) is copied there.
+	 */
+	expr_owned?: boolean;
 }
 
 /**
- * The string fields `arm` must copy (see tuple_join_string_fields).
- * `moved_owns`: a moved value always hands over an owned string (the C
+ * Whether `value` hands over an owned string at `path` (empty: `value` is
+ * the string itself): a tuple literal by its element, nested literals by
+ * theirs; a call's or `!!` join's result owns everything; a moved local
+ * what it recorded; a variable's value nothing (its owner keeps it).
+ */
+function owns_path(value: BaseNode, path: string[], ctx: OwnsContext): boolean {
+	let v = value;
+	while (v.node_type === "grouped") v = (v as unknown as { value: BaseNode }).value;
+	if (path.length === 0) {
+		if (ctx.moved_owns && v.node_type === "value" && (v as ValueNode).is_moved) return true;
+		return tuple_return_owned_element(v, ctx.heap_strings, ctx.expr_owned ?? true);
+	}
+	switch (v.node_type) {
+		case "func_call": {
+			const call = v as FunctionCallNode;
+			if (!String(call.name ?? "").startsWith("_Tuple_")) return is_producer_call(v);
+			const element = call.params[parseInt(path[0].replace(/^_/, ""), 10)];
+			return !!element && owns_path(element, path.slice(1), ctx);
+		}
+		case "op":
+			return (v as OperationNode).op === "!!" || is_producer_call(v);
+		case "if":
+		case "match":
+		case "switch":
+			return true;
+		case "value": {
+			const named = v as ValueNode;
+			if (named.moves_payload) return true;
+			if (!named.is_moved || !ctx.recorded) return false;
+			return ctx.recorded(String(named.value)).has(path.join("."));
+		}
+		default:
+			return is_producer_call(v);
+	}
+}
+
+/**
+ * The paths of a fresh tuple value (a call's result, a literal) that it
+ * hands over owned: everything for a call, and for a literal the paths
+ * whose element owns its string (see owns_path). `moved_owns` as for
+ * tuple_join_arm_copies.
+ */
+export function tuple_owned_paths(
+	value: BaseNode,
+	paths: string[],
+	heap_strings: Set<string> | undefined,
+	moved_owns = false,
+	expr_owned = true,
+): string[] {
+	const ctx = { heap_strings, moved_owns, expr_owned };
+	return paths.filter((p) => owns_path(value, p.split("."), ctx));
+}
+
+/**
+ * The string paths `arm` of a `!!` must copy (see tuple_join_string_fields):
+ * none for a call's result, the paths of a tuple literal whose element
+ * doesn't already own its string, and every path of a variable's value.
+ * `moved_owns`: a moved string always hands over an owned buffer (the C
  * backend, where every string local owns its buffer and isn't listed in
  * `heap_strings`).
  */
@@ -43,34 +130,18 @@ export function tuple_join_arm_copies(
 	heap_strings: Set<string> | undefined,
 	moved_owns = false,
 ): string[] {
-	if (arm.node_type === "func_call") {
-		const call = arm as FunctionCallNode;
-		if (String(call.name ?? "").startsWith("_Tuple_")) {
-			return fields.filter((f) => {
-				const element = call.params[parseInt(f.replace(/^_/, ""), 10)];
-				if (!element) return true;
-				if (moved_owns && element.node_type === "value" && (element as ValueNode).is_moved) {
-					return false;
-				}
-				return !tuple_return_owned_element(element, heap_strings, true);
-			});
-		}
-	}
-	return is_producer_call(arm) ? [] : fields;
+	if (arm.node_type === "value") return fields;
+	const ctx = { heap_strings, moved_owns };
+	return fields.filter((f) => !owns_path(arm, f.split("."), ctx));
 }
 
 /**
- * The string fields a store of `value` into a tuple that owns every string
- * field must copy: what the value doesn't hand over. Like
- * tuple_join_arm_copies, plus:
- *
- * - a branch (`if`/`match`/`switch`): none — its arms copy for themselves;
- * - a `!!` join: none — it already owns every field;
- * - a match binding whose payload the match hands out (`moves_payload`):
- *   none;
- * - a moved tuple local: the fields its owner hadn't recorded as owned
- *   (`recorded`), since the rest move over with it;
- * - any other variable: every field (its owner keeps its own).
+ * The string paths a store of `value` into a tuple that owns every string
+ * path must copy: what the value doesn't hand over. A branch's arms and a
+ * `!!` join copy for themselves; a match binding whose payload the match
+ * hands out (`moves_payload`) hands over everything; a moved tuple local
+ * the paths its owner had recorded as owned (`recorded`); any other
+ * variable nothing (its owner keeps its own).
  */
 export function tuple_store_copies(
 	value: BaseNode,
@@ -79,27 +150,8 @@ export function tuple_store_copies(
 	recorded: (name: string) => Set<string>,
 	moved_owns = false,
 ): string[] {
-	let v = value;
-	while (v.node_type === "grouped") v = (v as unknown as { value: BaseNode }).value;
-	switch (v.node_type) {
-		case "if":
-		case "match":
-		case "switch":
-			return [];
-		case "op":
-			return (v as OperationNode).op === "!!"
-				? []
-				: tuple_join_arm_copies(v, fields, heap_strings, moved_owns);
-		case "value": {
-			const named = v as ValueNode;
-			if (named.moves_payload) return [];
-			if (!named.is_moved) return fields;
-			const owned = recorded(String(named.value));
-			return fields.filter((f) => !owned.has(f));
-		}
-		default:
-			return tuple_join_arm_copies(v, fields, heap_strings, moved_owns);
-	}
+	const ctx = { heap_strings, recorded, moved_owns };
+	return fields.filter((f) => !owns_path(value, f.split("."), ctx));
 }
 
 /**

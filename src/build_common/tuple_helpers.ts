@@ -1,5 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
-import { direct_string_fields } from "./has_string_fields.ts";
+import { tuple_string_paths } from "./tuple_join_copies.ts";
 
 /**
  * Callable string helpers for a tuple that a generic raw body carries by
@@ -29,7 +29,8 @@ export function tuple_helper(
 	return {
 		copy: m[1] === "copy",
 		tuple: m[2],
-		fields: direct_string_fields(st).map((f) => f.name),
+		// Nested tuples path by path (`_0._1`).
+		fields: tuple_string_paths(st.name, status),
 	};
 }
 

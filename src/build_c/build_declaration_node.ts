@@ -28,6 +28,7 @@ import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable
 import {
 	is_borrow_accessor_carrier,
 	call_returns_borrow,
+	is_producer_call,
 	is_string_borrow,
 } from "../build_common/string_return_analysis.ts";
 import {
@@ -36,7 +37,12 @@ import {
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
 import { superseded_param_temp_names } from "../build_common/temp_anchor_consolidation.ts";
-import { tuple_local_owned_fields, tuple_store_copies } from "../build_common/tuple_join_copies.ts";
+import {
+	tuple_local_owned_fields,
+	tuple_owned_paths,
+	tuple_store_copies,
+	tuple_string_paths,
+} from "../build_common/tuple_join_copies.ts";
 import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
 import type { NirExpr } from "../nir/nir.ts";
@@ -448,40 +454,37 @@ function build_declaration(
 			!node.name.startsWith("_tuple_dst_") &&
 			init_is_join
 		) {
-			const tuple_struct = status.structs.find(
-				(st) => st.name === node.type.name && !st.is_simple_type,
-			);
-			for (const field of tuple_struct ? direct_string_fields(tuple_struct) : []) {
+			for (const path of tuple_string_paths(node.type.name, status)) {
 				if (!status.heap_string_fields) status.heap_string_fields = new Set();
-				status.heap_string_fields.add(`${node.name}.${field.name}`);
+				status.heap_string_fields.add(`${node.name}.${path}`);
 			}
 		} else if (
 			node.type.name?.startsWith("_Tuple_") &&
 			!node.name.startsWith("_tuple_dst_") &&
-			node.value?.node_type === "func_call"
+			(node.value?.node_type === "func_call" ||
+				(node.value?.node_type === "access" && is_producer_call(node.value)))
 		) {
 			const tuple_call = node.value as FunctionCallNode;
 			const tuple_struct = status.structs.find(
 				(st) => st.name === node.type.name && !st.is_simple_type,
 			);
+			// A method's tuple result is owned like a free call's (a hoisted
+			// `_param_N = t.take()` included).
 			const init_is_tuple_call =
-				!String(tuple_call.name ?? "").startsWith("_Tuple_") &&
-				!!tuple_call.type?.name?.startsWith("_Tuple_");
+				node.value.node_type === "access" ||
+				(!String(tuple_call.name ?? "").startsWith("_Tuple_") &&
+					!!tuple_call.type?.name?.startsWith("_Tuple_"));
 			const init_is_tuple_literal = String(tuple_call.name ?? "").startsWith("_Tuple_");
-			if (tuple_struct && init_is_tuple_call) {
-				for (const field of direct_string_fields(tuple_struct)) {
-					if (!status.heap_string_fields) status.heap_string_fields = new Set();
-					status.heap_string_fields.add(`${node.name}.${field.name}`);
-				}
-			} else if (tuple_struct && init_is_tuple_literal) {
-				for (const field of direct_string_fields(tuple_struct)) {
-					const idx = parseInt(field.name.replace(/^_/, ""), 10);
-					const element = tuple_call.params[idx];
-					if (element && tuple_return_owned_element(element, status.heap_strings, true)) {
-						if (!status.heap_string_fields) status.heap_string_fields = new Set();
-						status.heap_string_fields.add(`${node.name}.${field.name}`);
-					}
-				}
+			// Nested tuples own their strings path by path (`pair._0._1`).
+			const paths = tuple_struct ? tuple_string_paths(tuple_struct.name, status) : [];
+			const owned = init_is_tuple_call
+				? paths
+				: init_is_tuple_literal
+					? tuple_owned_paths(tuple_call, paths, status.heap_strings)
+					: [];
+			for (const path of owned) {
+				if (!status.heap_string_fields) status.heap_string_fields = new Set();
+				status.heap_string_fields.add(`${node.name}.${path}`);
 			}
 		}
 		// A destructured STRING binding off a tuple temp whose element was
@@ -532,6 +535,41 @@ function build_declaration(
 				} else if (param && !tuple_return_owned_element(param, status.heap_strings, true)) {
 					node.c_string_view_binding = true;
 				}
+			}
+		}
+		// A destructured TUPLE binding (`const [p, w] = f()`, `p` a nested
+		// tuple) owns the strings its element hands over: every path off a
+		// call's or a `!!` join's result (both own all of theirs), and off a
+		// literal what its element owned. The temp never frees its fields.
+		if (
+			(node.declaration === "var" || node.declaration === "const") &&
+			node.type.name?.startsWith("_Tuple_") &&
+			!node.type.is_array &&
+			node.value?.node_type === "access" &&
+			(node.value as AccessNode).access.node_type === "access_field" &&
+			(node.value as AccessNode).target.node_type === "value" &&
+			String(((node.value as AccessNode).target as ValueNode).value ?? "").startsWith("_tuple_dst_")
+		) {
+			const access = node.value as AccessNode;
+			const temp_name = String((access.target as ValueNode).value);
+			const temp_init = status.scoped_declarations.findLast((d) => d.name === temp_name)?.value;
+			const m = /^_(\d+)$/.exec(String((access.access as AccessFieldNode).name ?? ""));
+			const paths = tuple_string_paths(node.type.name, status);
+			let owned: string[] = [];
+			if (temp_init?.node_type === "op" && (temp_init as OperationNode).op === "!!") {
+				owned = paths;
+			} else if (temp_init?.node_type === "func_call" && m) {
+				const call = temp_init as FunctionCallNode;
+				if (!String(call.name ?? "").startsWith("_Tuple_")) {
+					owned = call.type?.name?.startsWith("_Tuple_") ? paths : [];
+				} else {
+					const element = call.params[parseInt(m[1], 10)];
+					owned = element ? tuple_owned_paths(element, paths, status.heap_strings) : [];
+				}
+			}
+			for (const path of owned) {
+				if (!status.heap_string_fields) status.heap_string_fields = new Set();
+				status.heap_string_fields.add(`${node.name}.${path}`);
 			}
 		}
 		const mono_name = mono_type_name(node.type);

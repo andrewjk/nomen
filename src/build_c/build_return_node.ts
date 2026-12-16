@@ -22,7 +22,7 @@ import {
 	current_function_returns_borrow,
 	is_string_borrow,
 } from "../build_common/string_return_analysis.ts";
-import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
+import { tuple_owned_paths, tuple_string_paths } from "../build_common/tuple_join_copies.ts";
 import type { NirExpr } from "../nir/nir.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
@@ -1080,12 +1080,16 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			String((node.value as FunctionCallNode).name ?? "").startsWith("_Tuple_") &&
 			!!(node.value as FunctionCallNode).type?.name?.startsWith("_Tuple_")
 		) {
+			// Nested tuples path by path (`_return_val._0._1`): a nested
+			// literal's hoisted temp keeps (and frees) its own strings.
 			const tuple_call = node.value as FunctionCallNode;
-			for (const field of direct_string_fields(return_struct)) {
-				const idx = parseInt(field.name.replace(/^_/, ""), 10);
-				const element = tuple_call.params[idx];
-				if (element && tuple_return_owned_element(element, status.heap_strings)) continue;
-				status.code += `_return_val.${field.name} = nomen_str_dup(_return_val.${field.name});\n`;
+			const paths = tuple_string_paths(return_struct.name, status);
+			const owned = new Set(
+				tuple_owned_paths(tuple_call, paths, status.heap_strings, false, false),
+			);
+			for (const path of paths) {
+				if (owned.has(path)) continue;
+				status.code += `_return_val.${path} = nomen_str_dup(_return_val.${path});\n`;
 			}
 		}
 		if (moved_string_flag) {

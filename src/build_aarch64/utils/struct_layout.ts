@@ -57,6 +57,19 @@ export function get_field_offset(
 	field_name: string,
 	status: BuildStatus,
 ): number {
+	// A dotted path reaches into a nested value struct (a tuple's `_0._1`).
+	const dot = field_name.indexOf(".");
+	if (dot > 0) {
+		const head = field_name.slice(0, dot);
+		const st = status.structs.find((s) => s.name === struct_name && !s.is_simple_type);
+		const inner = st?.fields.find((f) => f.name === head)?.type.name;
+		if (inner) {
+			return (
+				layout_field_offset(struct_name, head, status) +
+				get_field_offset(inner, field_name.slice(dot + 1), status)
+			);
+		}
+	}
 	return layout_field_offset(struct_name, field_name, status);
 }
 

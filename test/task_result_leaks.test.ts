@@ -171,8 +171,7 @@ pub func main = () {
 		{ raw: true },
 	);
 
-	// A nested tuple's inner strings aren't owned yet (FOLLOWUP.md, "Nested
-	// tuples"), so this checks the values only.
+	// A nested tuple owns its inner strings through the join too.
 	batch.test(
 		"Task.all over a tuple-returning task reads through !!",
 		`import System
@@ -200,6 +199,6 @@ pub func main = () {
 `,
 		"task_result_leaks_nested_all",
 		"x1 w2\nx3 w4\n",
-		{ raw: true, audit: false },
+		{ raw: true },
 	);
 });
