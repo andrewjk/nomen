@@ -98,4 +98,18 @@ Console.write("\\{same} \\{strlen("hello")} \\{home.length > 0} after")
 		"foreign_nested",
 		"true 5 true after",
 	);
+
+	// A C `int` result defines only the low 32 bits of x0 on aarch64: an
+	// `out int32` foreign widens it, so a negative result reads as negative.
+	batch.test(
+		"a narrow foreign result is sign-extended",
+		`
+foreign func strcmp = (string a, string b, out int32)
+const lt = strcmp("apple", "banana")
+const gt = strcmp("banana", "apple")
+Console.write("\\{lt < 0} \\{gt > 0} \\{strcmp("x", "x") == 0} \\{(lt as int) < 0}")
+`,
+		"foreign_narrow_return",
+		"true true true true",
+	);
 });

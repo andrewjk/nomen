@@ -127,7 +127,8 @@ export default function build_foreign(
 			moves.every((m) => m.out === m.in) &&
 			!node.params.some((p) => p.is_variadic || p.type.name.startsWith("float")) &&
 			node.return_type.name !== "string" &&
-			!node.return_type.name.startsWith("float")
+			!node.return_type.name.startsWith("float") &&
+			!NARROW_RETURN_EXTEND[node.return_type.name]
 		) {
 			register_passthrough_foreign(label, symbol);
 		}
@@ -156,6 +157,11 @@ export default function build_foreign(
 			// A float-returning foreign returns d0 — mv the bits back to x0.
 			emit_asm(status, `fmov x0, d0\n`);
 		}
+		// A narrow integer result (a C `int` as `out int32`) defines only its
+		// low bits: AAPCS64 leaves the rest of x0 unspecified, and Nomen reads
+		// the whole register, so extend it.
+		const extend = NARROW_RETURN_EXTEND[node.return_type.name];
+		if (extend) emit_asm(status, `${extend}\n`);
 	}
 
 	emit_asm(status, `ldp x29, x30, [sp], #16\n`);
@@ -165,6 +171,17 @@ export default function build_foreign(
 	}
 	emit_asm(status, `\n`);
 }
+
+/** The instruction that widens each narrow integer result to all of x0. */
+const NARROW_RETURN_EXTEND: Record<string, string> = {
+	int32: "sxtw x0, w0",
+	int16: "sxth x0, w0",
+	int8: "sxtb x0, w0",
+	uint32: "mov w0, w0",
+	uint16: "and w0, w0, #0xffff",
+	uint8: "and w0, w0, #0xff",
+	bool: "and w0, w0, #0xff",
+};
 
 /** The empty C string a NULL foreign string result reads as. */
 function foreign_nul_label(label: string): string {
