@@ -77,6 +77,7 @@ import {
 	duplicate_loop_headers_lines,
 	merge_value_tests_lines,
 } from "./build_aarch64/asm_value_tests.ts";
+import { propagate_vector_copies_lines } from "./build_aarch64/asm_vector_copies.ts";
 import { vector_forward_lines } from "./build_aarch64/asm_vector_forward.ts";
 import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
@@ -1147,6 +1148,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// lines (see asm_vector_forward.ts): unrolled vector loops keep their
 		// state in registers between copies.
 		step(vector_forward_lines);
+		// The forwarded reloads are copies, read once: read the source
+		// instead and drop the copy (see asm_vector_copies.ts).
+		step(propagate_vector_copies_lines);
 		step(forward_fp_reloads_lines);
 		step(drop_leaf_frames_lines);
 		// A calling function's local area that the slot passes emptied (no

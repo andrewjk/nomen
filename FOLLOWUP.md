@@ -1424,14 +1424,12 @@ vs 0.78 s). The peel now covers the escape check's reduction, and frame
 alias facts (`asm_frame_escape.ts`) let the lane state stay in registers
 between blocks (16 vector loads and 12 stores per call, down from 32 and 60) — which bought only ~2%: the forwarded loads were cheap L1 hits.
 
-What's left is register copies: the block loop is ~340 instructions, 95
-of them `mov vD.16b, vS.16b`. Most come from forwarding (a load becomes a
-copy into its old destination, read once: `mov v13, v4` then
-`fadd v14, v13, v13`) and from parking values in spare v16–v31 registers
-(`fsub v15, …` then `mov v18, v15`). A copy-propagation step after
-`vector_forward_lines` (rename the reads of the copy, then drop the copy
-when its register is redefined unread), and running fp_dce's
-`fold_vector_copies` again after it, would remove most of them.
+`asm_vector_copies.ts` then removed the register copies forwarding left
+behind (95 `mov vD.16b, vS.16b` in the block loop down to 3; about 2%
+faster on a quiet machine, ~17% on a loaded one). Not yet investigated:
+what of the gap to the resident kernel remains. Candidates in the block
+loop are its per-block setup (the frame addresses and the `ci` splat are
+rebuilt for every lane loop) and the scalar escape-test bookkeeping.
 
 ## js: `int.parse` is stricter than native
 
