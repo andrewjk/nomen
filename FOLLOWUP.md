@@ -1432,3 +1432,13 @@ copy into its old destination, read once: `mov v13, v4` then
 `vector_forward_lines` (rename the reads of the copy, then drop the copy
 when its register is redefined unread), and running fp_dce's
 `fold_vector_copies` again after it, would remove most of them.
+
+## js: `int.parse` is stricter than native
+
+`int.parse` documents C `atoll` semantics (leading whitespace and a sign
+allowed, parsing stops at the first non-digit, no digits gives 0), and the
+C and aarch64 backends do that. The JS backend's lowering panics instead
+(`panic: invalid int:   42` for `"  42"`, and for `"-17x"`). Make the JS
+lowering of `int.parse` follow the documented rules (seen while moving
+`int.parse` to `atoll`, test/number_to_string.test.ts).
+

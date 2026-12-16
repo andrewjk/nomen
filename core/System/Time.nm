@@ -14,36 +14,7 @@ pub struct Time {
 	 * Wall-clock milliseconds since the Unix epoch.
 	 **/
 	pub func now_ms = (out uint64) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <time.h>
-			}
-		}
-		#if META.arch == "c" {
-			#raw {
-				struct timespec ts;
-				clock_gettime(CLOCK_REALTIME, &ts);
-				return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				sub sp, sp, #160
-				mov x0, #0
-				mov x1, sp
-				bl _clock_gettime
-				ldr x0, [sp, #0]
-				mov x1, #1000
-				mul x0, x0, x1
-				ldr x1, [sp, #8]
-				ldr x2, =1000000
-				udiv x1, x1, x2
-				add x0, x0, x1
-				add sp, sp, #160
-				b .return_Time_now_ms
-			}
-		}
-		return 0
+		return Time.now_ns() / 1000000
 	}
 
 	/**
@@ -54,46 +25,18 @@ pub struct Time {
 	// which `Tester.bench` needs to time short function bodies. Seconds since the epoch
 	// times 1e9 stays well inside uint64 range.
 	pub func now_ns = (out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				struct timespec ts;
-				clock_gettime(CLOCK_REALTIME, &ts);
-				return (uint64_t)ts.tv_sec * 1000000000 + (uint64_t)ts.tv_nsec;
-			}
+		#if META.platform == "macos" {
+			return TimeOs.clock_gettime_nsec_np(0)
+		} else {
+			return TimeOs.realtime_ns()
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				sub sp, sp, #160
-				mov x0, #0
-				mov x1, sp
-				bl _clock_gettime
-				ldr x0, [sp, #0]
-				ldr x1, =1000000000
-				mul x0, x0, x1
-				ldr x1, [sp, #8]
-				add x0, x0, x1
-				add sp, sp, #160
-				b .return_Time_now_ns
-			}
-		}
-		return 0
 	}
 
 	/**
 	 * Wall-clock seconds since the Unix epoch.
 	 **/
 	pub func now_unix = (out uint64) {
-		#if META.arch == "c" {
-			#raw {
-				return (uint64_t)time(NULL);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x0, #0
-				bl _time
-			}
-		}
+		return TimeOs.time(0) as uint64
 	}
 
 	/**
@@ -112,6 +55,32 @@ pub struct Time {
 			#raw {
 				bl ___nomen_sleep_ms
 			}
+		}
+	}
+}
+
+/**
+ * The C library clock calls behind `Time`.
+ **/
+// Clock 0 is CLOCK_REALTIME on both macOS and Linux.
+internal struct TimeOs {
+	foreign func time = (uint64 result, out int)
+	#if META.platform == "macos" {
+		foreign func clock_gettime_nsec_np = (int32 clock, out uint64)
+	} else {
+		foreign func clock_gettime = (int32 clock, uint64 timespec, out int32)
+
+		/**
+		 * The realtime clock in nanoseconds, through a heap `struct timespec`
+		 * (two 64-bit fields on LP64).
+		 **/
+		internal unsafe func realtime_ns = (out uint64) {
+			const ts = calloc(1, 16)
+			var _ = TimeOs.clock_gettime(0, ts)
+			const fields = ts as ptr int
+			const ns = (fields[0] * 1000000000 + fields[1]) as uint64
+			free(ts)
+			return ns
 		}
 	}
 }

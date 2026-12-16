@@ -928,22 +928,8 @@ func json_float_span = (string s, int start, int end, int len, out float) {
 
 // `strtod` at byte `at` of `s`. The caller guarantees a non-number byte
 // follows the number within `s`.
-func json_strtod_at = (string s, int at, out float) {
-	#if META.arch == "c" {
-		#raw {
-			return strtod(s.ptr + at, NULL);
-		}
-	}
-	#if META.arch == "aarch64" {
-		#raw {
-			// s = (x0 ptr, x1 len), at = x2. The double comes back in d0; a
-			// float result leaves in x0.
-			add x0, x0, x2
-			mov x1, #0
-			bl _strtod
-			fmov x0, d0
-		}
-	}
+unsafe func json_strtod_at = (string s, int at, out float) {
+	return NumberOs.strtod((s as ptr char) as uint64 + at as uint64, 0)
 }
 
 func json_read_bool = (string s, ref int pos, int len, out bool) {

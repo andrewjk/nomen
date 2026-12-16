@@ -1,0 +1,49 @@
+import { describe } from "vite-plus/test";
+
+import { output_batch } from "./output_batch";
+
+const batch = output_batch("number_to_string");
+
+// The sized integer, char and bool `to_string`s are plain Nomen over
+// `int.to_string` (they used to be snprintf in raw C and asm, where `uint`
+// printed its top half as negative).
+describe("number to_string", () => {
+	batch.test(
+		"every sized type prints its value",
+		`
+const a = 5 as int8
+const b = -300 as int16
+const c = -70000 as int32
+const d = -5000000000 as int64
+const e = 18446744073709551615 as uint
+const f = 200 as uint8
+const g = 65535 as uint16
+const h = 4294967295 as uint32
+const i = 18446744073709551615 as uint64
+const j = 'x'
+const k = true
+Console.write_line(a.to_string() + " " + b.to_string() + " " + c.to_string() + " " + d.to_string() + " " + e.to_string())
+Console.write_line(f.to_string() + " " + g.to_string() + " " + h.to_string() + " " + i.to_string() + " " + j.to_string() + " " + k.to_string() + " " + false.to_string())
+const m = -128 as int8
+const n = 9223372036854775808 as uint64
+const o = 9223372036854775807 as uint
+Console.write(m.to_string() + " " + n.to_string() + " " + o.to_string() + " " + (0 as uint).to_string() + " " + (10 as uint64).to_string())
+`,
+		"number_to_string_types",
+		`5 -300 -70000 -5000000000 18446744073709551615
+200 65535 4294967295 18446744073709551615 x true false
+-128 9223372036854775808 9223372036854775807 0 10`,
+		{ js: true },
+	);
+
+	// `atoll`, not `atoi`: the C `int` result wrapped at 32 bits.
+	batch.test(
+		"int.parse reads the whole 64-bit range",
+		`
+Console.write(int.parse("3000000000").to_string() + " " + int.parse("-9223372036854775808").to_string())
+`,
+		"int_parse_64_bit",
+		"3000000000 -9223372036854775808",
+		{ js: true },
+	);
+});

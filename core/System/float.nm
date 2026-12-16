@@ -1059,22 +1059,8 @@ pub struct float: Stringable {
 	}
 
 	// C's `strtod` over the bytes of `s` up to their NUL terminator.
-	internal func strtod = (string s, out float) {
-		#if META.arch == "c" {
-			#raw {
-				return strtod(s.ptr, NULL);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// Fat-string ABI: s = (x0 ptr, x1 len); strtod takes the ptr half and an
-				// end pointer (none). The double comes back in d0, and a float result
-				// leaves in x0.
-				mov x1, #0
-				bl _strtod
-				fmov x0, d0
-			}
-		}
+	internal unsafe func strtod = (string s, out float) {
+		return NumberOs.strtod((s as ptr char) as uint64, 0)
 	}
 
 	internal func bits_of = (float x, out uint64) {
@@ -1434,4 +1420,12 @@ pub struct float: Stringable {
 		float.store_word(dst + 8, float.load_word(src + 8))
 		float.store_word(dst + 16, float.load_word(src + 16))
 	}
+}
+
+/**
+ * The C library's decimal parsers, for `int.parse`, `float.parse` and `Json`.
+ **/
+internal struct NumberOs {
+	foreign func strtod = (uint64 text, uint64 end, out float)
+	foreign func atoll = (string text, out int)
 }

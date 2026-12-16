@@ -156,16 +156,6 @@ pub struct int: Stringable, Hashable, Equatable {
 	 * allowed). Parsing stops at the first non-digit, and a string with no digits gives 0.
 	 **/
 	pub func parse = (string s, out int) {
-		#if META.arch == "c" {
-			#raw {
-				return atoi(s.ptr);
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// Fat-string ABI: s = (x0 ptr, x1 len); atoi takes the ptr half.
-				bl _atoi
-			}
-		}
+		return NumberOs.atoll(s)
 	}
 }
