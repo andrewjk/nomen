@@ -1638,17 +1638,6 @@ E>]`) or a `T ! E` element (`[int, string ! E]`) doesn't check in plain
   only through substitution. A function can't return `out [A, B] ! E`
   either.
 
-## A channel of tuples drops the sent strings
-
-Seen 2026-12-16 on both backends: `ch.send([1, "one" + 1.to_string()])` on
-a `Channel<[int, string]>` frees the tuple temp's string right after the
-send (`nomen_free(_param_0._1.ptr)` in the C), while the channel's queue
-still holds it; `ch.send(mv p)` of a tuple local corrupts the same way. A
-later `receive()` reads freed memory (wrong text), and anything that then
-frees the received string double-frees (a destructuring `!!` aborts under
-the system allocator; the audit runtime doesn't notice). Not caused by the
-`!!` work — the base commit does the same.
-
 ## A renamed error type and a task's flattened error set
 
 Seen 2026-12-16 in `test/async_value.test.ts`: in a batched test (each

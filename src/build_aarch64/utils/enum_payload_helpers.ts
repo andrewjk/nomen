@@ -1,8 +1,11 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
+import { tuple_helper } from "../../build_common/tuple_helpers.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type StructNode from "../../nodes/StructNode.ts";
+import { emit_free, emit_strdup } from "./audit.ts";
 import { emit_enum_payload_frees_at, emit_enum_payload_strdups_at } from "./auto_destroy.ts";
 import { emit_asm } from "./code_buffer.ts";
+import { get_field_offset } from "./struct_layout.ts";
 
 /**
  * Callable payload helpers for a `mv enum` that a generic raw body carries by
@@ -29,6 +32,11 @@ export function emit_enum_payload_helpers_for(node: StructNode, status: BuildSta
 	for (const label of wanted) {
 		if (emitted.has(label)) continue;
 		emitted.add(label);
+		const tuple = tuple_helper(label, status);
+		if (tuple) {
+			emit_tuple_helper(label, tuple, status);
+			continue;
+		}
 		const is_free = label.startsWith("nomen_enum_free_");
 		const enum_name = label.substring(
 			is_free ? "nomen_enum_free_".length : "nomen_enum_copy_".length,
@@ -50,7 +58,36 @@ export function emit_enum_payload_helpers_for(node: StructNode, status: BuildSta
 	}
 }
 
-const HELPER_REF = /\bnomen_enum_(?:free|copy)_\w+/g;
+const HELPER_REF = /\bnomen_(?:enum_(?:free|copy)|tuple_(?:copy|free))_\w+/g;
+
+/** A tuple string helper (build_common/tuple_helpers.ts), in place on x0. */
+function emit_tuple_helper(
+	label: string,
+	tuple: { copy: boolean; tuple: string; fields: string[] },
+	status: BuildStatus,
+): void {
+	emit_asm(status, `.p2align 2\n`);
+	emit_asm(status, `${label}:\n`);
+	emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);
+	emit_asm(status, `mov x29, sp\n`);
+	emit_asm(status, `stp x19, x20, [sp, #-16]!\n`);
+	emit_asm(status, `mov x19, x0\n`);
+	for (const f of tuple.fields) {
+		const off = get_field_offset(tuple.tuple, f, status);
+		if (tuple.copy) {
+			emit_asm(status, `ldp x0, x1, [x19, #${off}]\n`);
+			emit_strdup(status);
+			emit_asm(status, `\nstp x0, x1, [x19, #${off}]\n`);
+		} else {
+			emit_asm(status, `ldr x0, [x19, #${off}]\n`);
+			emit_free(status);
+			emit_asm(status, `\n`);
+		}
+	}
+	emit_asm(status, `ldp x19, x20, [sp], #16\n`);
+	emit_asm(status, `ldp x29, x30, [sp], #16\n`);
+	emit_asm(status, `ret\n`);
+}
 
 function collect_helper_refs(node: BaseNode | undefined, out: Set<string>): void {
 	if (!node || typeof node !== "object") return;

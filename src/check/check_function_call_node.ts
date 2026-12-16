@@ -3,9 +3,11 @@ import { enum_copy_is_deep } from "../build_common/box_clone.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import { element_copy_struct } from "../build_common/element_copy.ts";
 import { fold_asm_constants } from "../build_common/fold_asm_constants.ts";
+import { direct_string_fields } from "../build_common/has_string_fields.ts";
 import { layout_size_of_name } from "../build_common/layout.ts";
 import { mono_type_name, type StructTable } from "../build_common/mono_name.ts";
 import type { NullableTypeTables } from "../build_common/nullable_scalar.ts";
+import { tuple_owns_strings } from "../build_common/tuple_helpers.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -2749,6 +2751,21 @@ function substitute_raw_in_node(
 			);
 			value = value.replace(new RegExp(`\\b${param}_IS_RESULT\\b`, "g"), result_enum ? "1" : "0");
 			value = value.replace(new RegExp(`\\b${param}_ENUM_OWNS\\b`, "g"), owning_enum ? "1" : "0");
+			// T_TUPLE_OWNS / T_tuple_copy / T_tuple_free: a tuple holding
+			// strings (Channel copies them in, the sender keeps its own, and an
+			// undelivered one is freed), through in-place helpers each backend
+			// emits on demand (build_common/tuple_helpers.ts).
+			const owning_tuple =
+				!!struct_node && tuple_owns_strings(struct_node, direct_string_fields(struct_node));
+			value = value.replace(new RegExp(`\\b${param}_TUPLE_OWNS\\b`, "g"), owning_tuple ? "1" : "0");
+			value = value.replace(
+				new RegExp(`\\b${param}_tuple_copy\\b`, "g"),
+				owning_tuple ? `nomen_tuple_copy_${type}` : pure_asm ? "_free" : "free",
+			);
+			value = value.replace(
+				new RegExp(`\\b${param}_tuple_free\\b`, "g"),
+				owning_tuple ? `nomen_tuple_free_${type}` : pure_asm ? "_free" : "free",
+			);
 			const dead_symbol = pure_asm ? "_free" : "free";
 			value = value.replace(
 				new RegExp(`\\b${param}_enum_copy\\b`, "g"),

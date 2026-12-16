@@ -1297,4 +1297,54 @@ pub func main = () {
 			);
 		}
 	});
+
+	describe("channel of tuples", () => {
+		// A tuple holding strings is copied into the node like a string (the
+		// sender keeps and frees its own: a temp, a moved local, a literal),
+		// moved out by receive, and freed with the node if never received.
+		const tuples = `import System
+
+func pair = (int n, out [int, string]) {
+	return [n, "x" + n.to_string()]
+}
+
+pub func main = () {
+	var ch = Channel<[int, string]>(8)
+	ch.send([1, "one" + 1.to_string()])
+	var p2 = pair(2)
+	ch.send(mv p2)
+	ch.send([3, "lit"])
+	ch.send(pair(4))
+	ch.send([5, "undelivered" + 5.to_string()])
+	ch.close()
+	const a = ch.receive() !! [0, "fallback"]
+	const [n, e] = ch.receive() !! [0, "fb"]
+	match ch.receive() {
+		case .ok(v) -> Console.write_line(v._1)
+		case .fail(err) -> Console.write_line("fail")
+	}
+	const r = ch.receive()
+	match r {
+		case .ok(v) -> Console.write_line(v._1)
+		case .fail(err) -> Console.write_line("fail")
+	}
+	Console.write_line("\\{a._1} \\{n} \\{e}")
+}
+`;
+		batch.test(
+			"a channel of tuples keeps the sent strings",
+			tuples,
+			"channel_tuples",
+			"lit\nx4\none1 2 x2\n",
+			{ raw: true },
+		);
+		// Without the audit runtime, whose free tolerates a literal's bytes.
+		batch.test(
+			"a channel of tuples keeps the sent strings (system allocator)",
+			tuples,
+			"channel_tuples_plain",
+			"lit\nx4\none1 2 x2\n",
+			{ raw: true, audit: false },
+		);
+	});
 });

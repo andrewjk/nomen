@@ -17,7 +17,8 @@
 // byte copy is a full copy; a `mv` struct MOVES in — `send` takes `mv T` and
 // zeroes the sender's storage once the node holds the bytes; a `mv enum`
 // keeps the enum copy convention — the node deep-copies its payloads
-// (`T_enum_copy`) and the sender frees its own.
+// (`T_enum_copy`) and the sender frees its own. A tuple holding strings
+// (`T_TUPLE_OWNS`) does the same through `T_tuple_copy` / `T_tuple_free`.
 //
 // String payloads are copied in and moved out: `send` duplicates a string
 // value into the node (the sender keeps its own string), and `receive`
@@ -230,6 +231,11 @@ pub mv struct Channel<T> {
 				// copy of the payloads, the sender frees its own.
 				_v = T_enum_copy(_v);
 				#endif
+				#if T_TUPLE_OWNS
+				// A tuple holding strings: the node owns copies of them, the sender
+				// frees its own.
+				T_tuple_copy(&_v);
+				#endif
 				memcpy(n->value, &_v, sizeof(T));
 				#if T_TAKES_OWNERSHIP
 				// A `mv` struct moved in: the node owns its resources now, so zero
@@ -332,6 +338,15 @@ pub mv struct Channel<T> {
 				add x0, x0, #8
 				bl T_enum_copy
 				7:
+				mov x9, #T_TUPLE_OWNS
+				cmp x9, #0
+				b.eq 22f
+				// A tuple holding strings: copy them into the node in place (the
+				// sender frees its own).
+				ldr x0, [sp, #16]
+				add x0, x0, #8
+				bl T_tuple_copy
+				22:
 				mov x9, #T_TAKES_OWNERSHIP
 				cmp x9, #0
 				b.eq 6f
@@ -684,6 +699,9 @@ pub mv struct Channel<T> {
 						#if T_ENUM_OWNS
 						T_enum_free((T *)n->value);
 						#endif
+						#if T_TUPLE_OWNS
+						T_tuple_free((T *)n->value);
+						#endif
 						#if T_BOX_OWNS
 						// A `Box<T>` moved in: the node owns the wrapper and its pointee.
 						if (n->value[0]) {
@@ -745,6 +763,13 @@ pub mv struct Channel<T> {
 				add x0, x0, #8            // &node->value: a `mv enum`'s payloads
 				bl T_enum_free
 				11:
+				mov x9, #T_TUPLE_OWNS
+				cmp x9, #0
+				b.eq 23f
+				ldr x0, [sp, #0]          // node
+				add x0, x0, #8            // &node->value: a tuple's strings
+				bl T_tuple_free
+				23:
 				mov x9, #T_BOX_OWNS
 				cmp x9, #0
 				b.eq 15f

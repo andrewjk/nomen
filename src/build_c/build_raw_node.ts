@@ -1,3 +1,4 @@
+import { tuple_helpers_c } from "../build_common/tuple_helpers.ts";
 import RawNode from "../nodes/RawNode.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { c_typedef_mangling } from "./utils/c_type.ts";
@@ -9,6 +10,8 @@ export default function build_raw_node(node: RawNode, status: BuildStatus) {
 	// dialect is the aarch64 companion's concern.
 	const code = node.value;
 	const scope = node.scope ?? "block";
+	// A tuple string helper the body calls (Channel's `T_tuple_copy`).
+	if (code) status.headers += tuple_helpers_c(code, status);
 	if (code) {
 		if (scope === "file") {
 			if (!status.emitted_file_scope_blocks) {
