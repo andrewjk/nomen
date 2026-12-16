@@ -14,6 +14,10 @@ import {
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { is_call_expression, is_producer_call } from "../build_common/string_return_analysis.ts";
 import {
+	tuple_join_arm_copies,
+	tuple_join_string_fields,
+} from "../build_common/tuple_join_copies.ts";
+import {
 	get_built_in_type,
 	is_float_type as name_is_float_type,
 	is_scalar_type,
@@ -69,6 +73,7 @@ import {
 	get_enum_size,
 	get_enum_sret_size,
 	get_field_has_offset,
+	get_field_offset,
 	get_struct_size,
 } from "./utils/struct_layout.ts";
 import { emit_view_string_arg, is_view_value } from "./utils/view_value.ts";
@@ -1813,6 +1818,18 @@ function build_operation_node_root(
 			if (!status.moved) status.moved = new Set();
 			status.moved.add((node.left_value as ValueNode).value);
 		}
+		// A tuple holding strings: the binding owns every string field on
+		// both arms, so an arm copies the fields it doesn't hand over
+		// (tuple_join_copies.ts), into a slot of its own.
+		const tuple_fields = tuple_join_string_fields(node.type, status);
+		// Decided before the arms are built: building `mv s` drops `s` from
+		// the heap strings.
+		const left_copies = tuple_fields
+			? tuple_join_arm_copies(node.left_value, tuple_fields, status.heap_strings)
+			: [];
+		const right_copies = tuple_fields
+			? tuple_join_arm_copies(node.right_value, tuple_fields, status.heap_strings)
+			: [];
 		if (!node.unchecked_ok) {
 			// A call's Result is a temp nobody else owns: taking the fallback
 			// drops it, so an owning error payload (an `mv error` case carrying
@@ -1829,12 +1846,18 @@ function build_operation_node_root(
 				emit_strdup(status);
 				ensure_newline(status);
 			}
+			if (tuple_fields) {
+				emit_tuple_join_copy(status, node.type!.name, right_copies);
+			}
 			clear_fallback_moved_arrays(node.right_value, status);
 		}
 		emit_asm(status, `b ${done_label}\n`);
 		emit_asm(status, `${have_label}:\n`);
 		emit_asm(status, `ldr x9, [x29, #${spill}]\n`);
-		if (is_string) {
+		if (tuple_fields && !node.unchecked_ok) {
+			emit_asm(status, `add x0, x9, #${payload_off}\n`);
+			emit_tuple_join_copy(status, node.type!.name, left_copies);
+		} else if (is_string) {
 			emit_asm(status, `ldp x0, x1, [x9, #${payload_off}]\n`);
 			if (!left_is_producer) {
 				// ptr in x0, len rides x1 across the strdup (emit_strdup's ABI)
@@ -3414,4 +3437,35 @@ function build_value_flow_in_x0(node: BaseNode, status: BuildStatus): void {
 	status.return_assign_struct_size = old_struct_size;
 	ensure_newline(status);
 	emit_var_load(status, "x0", temp, 8);
+}
+
+/**
+ * x0 holds a tuple's address: when `copies` names fields, copy the tuple
+ * into a slot of its own with those string fields duplicated, and leave the
+ * slot's address in x0 (the source — a variable, a Result's payload — keeps
+ * its own strings).
+ */
+function emit_tuple_join_copy(status: BuildStatus, struct_name: string, copies: string[]) {
+	if (!copies.length) return;
+	const size = get_struct_size(struct_name, status);
+	const slot = allocate_stack_space(status, size, 16);
+	const slot_address = (reg: string) => {
+		emit_asm(status, `mov ${reg}, #${slot}\n`);
+		emit_asm(status, `add ${reg}, x29, ${reg}\n`);
+	};
+	slot_address("x10");
+	for (let off = 0; off < size; off += 8) {
+		emit_asm(status, `ldr x9, [x0, #${off}]\n`);
+		emit_asm(status, `str x9, [x10, #${off}]\n`);
+	}
+	for (const f of copies) {
+		const off = get_field_offset(struct_name, f, status);
+		slot_address("x10");
+		emit_asm(status, `ldp x0, x1, [x10, #${off}]\n`);
+		emit_strdup(status);
+		ensure_newline(status);
+		slot_address("x10");
+		emit_asm(status, `stp x0, x1, [x10, #${off}]\n`);
+	}
+	slot_address("x0");
 }

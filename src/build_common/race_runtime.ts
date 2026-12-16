@@ -60,6 +60,9 @@ ${linkage}void __nomen_race_add(struct nomen_future *r, struct nomen_future *in)
 	pthread_mutex_lock(&r->mu);
 	int won = r->race_won;
 	if (r->race_count < r->race_cap) r->race_inputs[r->race_count++] = in;
+	// The inputs share one result type: the race frees an unread result as
+	// they would.
+	if (!r->slot_free) r->slot_free = in->slot_free;
 	r->refs++; // the listener's reference
 	pthread_mutex_unlock(&r->mu);
 	pthread_mutex_lock(&in->mu);

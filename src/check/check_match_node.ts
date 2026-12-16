@@ -7,6 +7,7 @@ import { is_block_node } from "../nodes/check_node_type.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import MatchNode from "../nodes/MatchNode.ts";
+import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_block_node from "./check_block_node.ts";
 import { type_contains_unresolved_param } from "./check_function_call_node.ts";
@@ -124,6 +125,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	if (!match_node.from_try && scrutinee_is_owned_temp(match_node)) {
 		mark_moved_out_case_bindings(match_node, status);
 	}
+	if (!match_node.from_try) mark_moved_tuple_bindings(match_node, match_type, status);
 
 	// ERRORS_PLAN stage 5: flat error arms (`.notfound`, `LoadError.timeout`,
 	// `LoadError(err)`) lower into the nested matches the builders already
@@ -608,4 +610,58 @@ function mark_moved_out_case_bindings(match_node: MatchNode, status: CheckStatus
 			match_node.payload_moved_out.push(case_name);
 		}
 	}
+}
+
+/**
+ * An arm that moves a tuple binding out (`case .ok(v) -> res = mv v`) hands
+ * the payload's strings to wherever it went: the payload's owner must not
+ * free them as well. The case joins `payload_moved_out` (a call scrutinee's
+ * temp keeps it), and a variable scrutinee is stamped so its scope-exit
+ * reclaim is dropped (`scrutinee_payload_moved`; leak-never-dangle when
+ * another case ran instead). A string binding needs none of this: moving it
+ * takes a copy.
+ */
+function mark_moved_tuple_bindings(
+	match_node: MatchNode,
+	match_type: Type,
+	status: CheckStatus,
+): void {
+	const enum_node = match_type?.name ? find_mono_enum(match_type.name, status) : undefined;
+	if (!enum_node) return;
+	for (const arm of match_node.cases) {
+		if (!arm.params?.length) continue;
+		const case_name = match_case_shorthand(arm.match_value)?.substring(1);
+		const enum_case = enum_node.cases.find((c) => c.name === case_name);
+		if (!case_name || !enum_case) continue;
+		const moved = arm.params.some((param, i) => {
+			const t = enum_case.params[i]?.type;
+			const is_tuple =
+				!!t && !t.is_array && (t.name === "tuple" || !!t.name?.startsWith("_Tuple_"));
+			return is_tuple && moves_value(arm.branch, param);
+		});
+		if (!moved) continue;
+		if (match_node.value.node_type === "value") {
+			match_node.scrutinee_payload_moved = true;
+		} else {
+			if (!match_node.payload_moved_out) match_node.payload_moved_out = [];
+			if (!match_node.payload_moved_out.includes(case_name)) {
+				match_node.payload_moved_out.push(case_name);
+			}
+		}
+	}
+}
+
+/** Whether `node` contains `mv name`. */
+function moves_value(node: unknown, name: string): boolean {
+	if (!node || typeof node !== "object") return false;
+	const n = node as { node_type?: string; value?: unknown; is_moved?: boolean };
+	if (n.node_type === "value" && n.value === name && n.is_moved) return true;
+	for (const child of Object.values(node)) {
+		if (Array.isArray(child)) {
+			if (child.some((c) => moves_value(c, name))) return true;
+		} else if (child && typeof child === "object" && (child as { node_type?: string }).node_type) {
+			if (moves_value(child, name)) return true;
+		}
+	}
+	return false;
 }

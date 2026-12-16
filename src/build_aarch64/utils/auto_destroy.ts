@@ -21,6 +21,7 @@ import { is_generic_unwrap_chain } from "../../build_common/null_chain.ts";
 import { has_flag_name, is_nullable_struct_type } from "../../build_common/nullable_struct.ts";
 import { packed_own_fields } from "../../build_common/struct_packing.ts";
 import { superseded_param_temp_names } from "../../build_common/temp_anchor_consolidation.ts";
+import { tuple_join_string_fields } from "../../build_common/tuple_join_copies.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
@@ -1103,6 +1104,7 @@ export function emit_enum_payload_frees_at(
 					p.type.name === "string" ||
 					enum_payload_is_reference(p, status) ||
 					!!enum_payload_destroy_struct(p, status) ||
+					!!tuple_join_string_fields(p.type, status) ||
 					is_enum_payload(p),
 			),
 	);
@@ -1117,10 +1119,29 @@ export function emit_enum_payload_frees_at(
 			const is_ref = enum_payload_is_reference(p, status);
 			const p_struct = is_ref ? undefined : enum_payload_destroy_struct(p, status);
 			const p_enum = is_ref || p_struct || !is_enum_payload(p) ? undefined : p.type.name;
-			if (p.type.name !== "string" && !is_ref && !p_struct && !p_enum) continue;
 			// Tag VALUE = declaration index (case monos carry the base tag).
 			const case_index = c.tag_index ?? enum_node.cases.indexOf(c);
 			const payload_off = get_enum_payload_offset(enum_name, c.name, p.name, status);
+			// A tuple holding strings owns them: free each field's buffer.
+			const tuple_strings = is_ref ? undefined : tuple_join_string_fields(p.type, status);
+			if (tuple_strings && !p_struct && !p_enum) {
+				for (const f of tuple_strings) {
+					const at = base_offset + payload_off + get_field_offset(p.type.name!, f, status);
+					const skip = `.Lskip_epf_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+					emit_asm(status, `ldr x9, ${tag_addr}\n`);
+					emit_asm(status, `mov x10, #${case_index}\n`);
+					emit_asm(status, `cmp x9, x10\n`);
+					emit_asm(status, `b.ne ${skip}\n`);
+					emit_asm(status, `ldr x13, [${base_reg}, #${at}]\n`);
+					emit_asm(status, `str ${base_reg}, [sp, #-16]!\n`);
+					emit_asm(status, `mov x0, x13\n`);
+					emit_free(status);
+					emit_asm(status, `ldr ${base_reg}, [sp], #16\n`);
+					emit_asm(status, `${skip}:\n`);
+				}
+				continue;
+			}
+			if (p.type.name !== "string" && !is_ref && !p_struct && !p_enum) continue;
 			const payload_addr = base_offset
 				? `[${base_reg}, #${base_offset + payload_off}]`
 				: `[${base_reg}, #${payload_off}]`;
@@ -1199,10 +1220,30 @@ export function emit_enum_payload_strdups_at(
 		for (const p of c.params) {
 			const is_ref = enum_payload_is_reference(p, status);
 			const p_struct = is_ref ? undefined : enum_payload_deep_copy_struct(p, status);
-			if ((p.type.name !== "string" || is_ref) && !p_struct) continue;
 			// Tag VALUE = declaration index (case monos carry the base tag).
 			const case_index = c.tag_index ?? enum_node.cases.indexOf(c);
 			const payload_off = get_enum_payload_offset(enum_name, c.name, p.name, status);
+			// A tuple holding strings: the copy owns its own buffers.
+			const tuple_strings = is_ref ? undefined : tuple_join_string_fields(p.type, status);
+			if (tuple_strings && !p_struct) {
+				for (const f of tuple_strings) {
+					const at = base_offset + payload_off + get_field_offset(p.type.name!, f, status);
+					const skip = `.Lskip_eps_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+					emit_asm(status, `ldr x9, ${tag_addr}\n`);
+					emit_asm(status, `mov x10, #${case_index}\n`);
+					emit_asm(status, `cmp x9, x10\n`);
+					emit_asm(status, `b.ne ${skip}\n`);
+					emit_asm(status, `str ${base_reg}, [sp, #-16]!\n`);
+					emit_asm(status, `ldp x0, x1, [${base_reg}, #${at}]\n`);
+					emit_strdup(status);
+					emit_asm(status, `mov x13, x0\n`);
+					emit_asm(status, `ldr ${base_reg}, [sp], #16\n`);
+					emit_asm(status, `str x13, [${base_reg}, #${at}]\n`);
+					emit_asm(status, `${skip}:\n`);
+				}
+				continue;
+			}
+			if ((p.type.name !== "string" || is_ref) && !p_struct) continue;
 			const payload_addr = base_offset
 				? `[${base_reg}, #${base_offset + payload_off}]`
 				: `[${base_reg}, #${payload_off}]`;

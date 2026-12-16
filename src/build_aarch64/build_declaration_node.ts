@@ -1424,16 +1424,22 @@ function build_declaration(
 		(node.declaration === "var" || node.declaration === "const") &&
 		node.type.name?.startsWith("_Tuple_") &&
 		!node.name.startsWith("_tuple_dst_") &&
-		node.value?.node_type === "func_call"
+		(node.value?.node_type === "func_call" ||
+			(node.value?.node_type === "op" && (node.value as OperationNode).op === "!!"))
 	) {
 		const tuple_call = node.value as FunctionCallNode;
 		const tuple_struct = status.structs.find(
 			(st) => st.name === node.type.name && !st.is_simple_type,
 		);
+		// A `!!` join (`t.result() !! [0, ""]`) owns its tuple like a call
+		// result: each arm copies the string fields it doesn't hand over
+		// (build_operation_node.ts, tuple_join_copies.ts).
 		const init_is_tuple_call =
-			!String(tuple_call.name ?? "").startsWith("_Tuple_") &&
-			!!tuple_call.type?.name?.startsWith("_Tuple_");
-		const init_is_tuple_literal = String(tuple_call.name ?? "").startsWith("_Tuple_");
+			node.value?.node_type === "op" ||
+			(!String(tuple_call.name ?? "").startsWith("_Tuple_") &&
+				!!tuple_call.type?.name?.startsWith("_Tuple_"));
+		const init_is_tuple_literal =
+			!init_is_tuple_call && String(tuple_call.name ?? "").startsWith("_Tuple_");
 		if (tuple_struct && (init_is_tuple_call || init_is_tuple_literal)) {
 			const offsets: number[] = [];
 			const all_string_fields = direct_string_fields(tuple_struct);
@@ -1498,8 +1504,8 @@ function build_declaration(
 			const temp_init = temp_decl?.value as FunctionCallNode | undefined;
 			const m = /^_(\d+)$/.exec(String((binding_value.access as AccessFieldNode).name ?? ""));
 			// A `!!` join (`t.result() !! [0, ""]`) owns its tuple like a
-			// call result: the success side moved out of the result, and the
-			// fallback's literals are skipped by the free (as on C).
+			// call result: each arm copies the string fields it doesn't hand
+			// over (tuple_join_copies.ts).
 			const temp_is_join =
 				(temp_init?.node_type === "op" || temp_init?.node_type === "match") &&
 				!!temp_decl?.type?.name?.startsWith("_Tuple_");

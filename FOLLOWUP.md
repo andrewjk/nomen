@@ -1609,40 +1609,45 @@ Still open alongside: `var t = c.start()` warns
 "never changed" although `cancel()`/`result()` take `ref self`; `List` has no
 `[]` (use `ref x = list.at(i)`).
 
-## A dropped fallible task leaks a string result
-
-Seen 2026-12-16 on both backends: `var _ = Coroutine(f()).start()` (or a
-`Task.race` of such tasks) where `f` is `out string ! Cancelled` reports
-`LEAK: 1 allocation(s)` once the task succeeds. `__nomen_future_release`
-frees an unconsumed result only when the slot is a bare fat string
-(`slot_fat`); a `Result<string, E>` slot keeps the string at the payload
-offset after the tag, and nothing frees it. The slot needs a second shape
-flag (a fallible fat result: free the payload's ptr when the tag is ok), set
-where `slot_fat` is set in both `build_magic_ctor.ts` files and passed to
-`__nomen_race_new`.
-
 ## Tuples holding owned values: remaining leaks and gaps
 
-Found 2026-12-16 while adding `Task.all` (which yields `Task<[A, B]>`).
-Destructuring the result (`const [a, s] = t.result() !! [0, ""]`) is clean
-on both backends, which is the form the docs use. The other forms are not:
+Found 2026-12-16 while adding `Task.all`. Fixed since: an unread task result
+of any owning shape (`string ! E`, tuples, structs: the future's
+`slot_free`, `build_common/result_slot_free.ts`), a tuple read through `!!`
+(both arms own every string field, `build_common/tuple_join_copies.ts`), and
+a tuple bound in a `match` arm (tuple payloads now count as owning). Still
+open, each one allocation on both backends (`test/task_result_leaks.test.ts`
+has the shapes that are clean):
 
-- A tuple bound in a `match` arm (`case .ok(v) -> ...` over a
-  `Result<[int, string], E>`) never frees `v`'s strings: tuple structs are
-  excluded from `owns_strings_via_destroy` (`destroy_analysis.ts`), and the
-  match's scrutinee reclaim (`build_match_node.ts`) only reclaims payloads
-  whose struct needs a destroy.
-- `const v = t.result() !! [0, ""]` with a tuple leaks the same way: the
-  tuple-variable record in `build_declaration_node.ts` (C) only covers a
-  call or a literal initialiser, not a `!!` join.
-- A finished task whose tuple result is never read leaks the result's
-  strings (`__nomen_future_release` frees only a bare fat-string slot; see
-  "A dropped fallible task leaks a string result").
+- A tuple local doesn't own strings assigned into it later:
+  `var res = [0, ""]` then `res = mv v` (an arm moving its binding out) and
+  `return res` leaks the moved-in strings — the return copies a tuple's
+  strings, and the local never frees its own. The match no longer frees
+  the moved payload (`scrutinee_payload_moved` / `payload_moved_out`), so
+  the value is right.
+- A `match` yielding a tuple into a binding (`const x = match t.result() {
+case .ok(v) -> v ... }`): the yielded payload is moved out, but the
+  binding isn't recorded as owning its strings (the C record in
+  `build_declaration_node.ts` covers calls, literals and `!!`), and a
+  literal arm (`[0, "f"]`) would need copying first, as `!!` does.
+- A nested tuple through `!!` (`const [a, b] = both.result() !! [[0, ""],
+""]` over `Task.all`): only direct string fields are owned.
 - A tuple type written with a generic enum element (`[int, Result<string,
 E>]`) or a `T ! E` element (`[int, string ! E]`) doesn't check in plain
   code: the element stays the bare generic `Result`. `Task.all` gets there
   only through substitution. A function can't return `out [A, B] ! E`
   either.
+
+## A channel of tuples drops the sent strings
+
+Seen 2026-12-16 on both backends: `ch.send([1, "one" + 1.to_string()])` on
+a `Channel<[int, string]>` frees the tuple temp's string right after the
+send (`nomen_free(_param_0._1.ptr)` in the C), while the channel's queue
+still holds it; `ch.send(mv p)` of a tuple local corrupts the same way. A
+later `receive()` reads freed memory (wrong text), and anything that then
+frees the received string double-frees (a destructuring `!!` aborts under
+the system allocator; the audit runtime doesn't notice). Not caused by the
+`!!` work — the base commit does the same.
 
 ## A renamed error type and a task's flattened error set
 

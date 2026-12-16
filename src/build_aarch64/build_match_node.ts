@@ -104,6 +104,12 @@ function build_match_node_inner(
 	// address would point into the callee's dead frame), and the temp owns
 	// its string payloads so they can be freed when the match ends.
 	let scrutinee_is_temp = false;
+	// An arm moved the variable scrutinee's tuple payload out
+	// (check_match_node): the variable no longer owns it.
+	if (node.scrutinee_payload_moved && node.value.node_type === "value") {
+		if (!status.moved) status.moved = new Set();
+		status.moved.add(String((node.value as { value?: unknown }).value));
+	}
 	let temp_blob_slot = 0;
 	// An OWNED temp blob's payloads are freed at match end, so arm values that
 	// ALIAS its payloads (a yield rooted at an arm binding) must strdup into

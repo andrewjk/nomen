@@ -416,7 +416,22 @@ function build_declaration(
 		// LITERAL records only the fields whose elements already own heap
 		// (a transferred heap local, a fresh non-borrow expression) — the
 		// rest alias rodata/borrows and must not be freed.
+		// A `!!` join is owned field by field (build_operation_node.ts).
+		const init_is_join =
+			node.value?.node_type === "op" && (node.value as OperationNode).op === "!!";
 		if (
+			node.type.name?.startsWith("_Tuple_") &&
+			!node.name.startsWith("_tuple_dst_") &&
+			init_is_join
+		) {
+			const tuple_struct = status.structs.find(
+				(st) => st.name === node.type.name && !st.is_simple_type,
+			);
+			for (const field of tuple_struct ? direct_string_fields(tuple_struct) : []) {
+				if (!status.heap_string_fields) status.heap_string_fields = new Set();
+				status.heap_string_fields.add(`${node.name}.${field.name}`);
+			}
+		} else if (
 			node.type.name?.startsWith("_Tuple_") &&
 			!node.name.startsWith("_tuple_dst_") &&
 			node.value?.node_type === "func_call"

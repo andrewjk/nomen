@@ -14,6 +14,7 @@ import { has_destroy } from "../build_common/destroy_analysis.ts";
 import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { result_slot_free_c } from "../build_common/result_slot_free.ts";
 import { spawn_env_destroys_moved_arg } from "../build_common/spawn_moved_arg.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -298,6 +299,12 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// --- Companion C: trampoline + descriptor + constructor helper ---
 	let c = `// --- spawn construction site ${id} (${kind}) ---\n`;
 	c += ret_definition;
+	const slot_free = result_slot_free_c(
+		node.function_return_type,
+		status,
+		`__nomen_spawn_${id}_slot_free`,
+	);
+	if (slot_free) c += slot_free;
 	// The generalized Awaitable instance is trait-dispatchable: the helper
 	// installs the class's traits table (foreign — the table lives in the
 	// emitted data segment; Thread/Coroutine keep their vtable-less emission).
@@ -458,6 +465,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// The last release frees an unconsumed fat-string result (see the
 	// runtime's __nomen_future_release).
 	c += `\tf->slot_fat = ${slot_c_type === "nomen_string" ? 1 : 0};\n`;
+	c += `\tf->slot_free = ${slot_free ? `__nomen_spawn_${id}_slot_free` : "NULL"};\n`;
 	c += `\tf->watch_fail = 0;\n`;
 	c += `\tf->name = ${task_label_c(call)};\n\tf->cancel_seen = 0;\n`;
 	c += `\tf->fiber_waiters = NULL;\n`;
@@ -703,6 +711,12 @@ function build_fn_value_ctor_a64(
 		c += `extern void *${mono_name}_traits[];\n`;
 	}
 	c += ret_definition;
+	const slot_free = result_slot_free_c(
+		node.function_return_type,
+		status,
+		`__nomen_spawn_${id}_slot_free`,
+	);
+	if (slot_free) c += slot_free;
 	if (env_def) c += env_def;
 	if (dup_result) {
 		// The companion does not include main.h, where build.ts emits
@@ -769,6 +783,7 @@ function build_fn_value_ctor_a64(
 	// dup_result is exactly "the result is a fat string" here; the last
 	// release frees it when never consumed.
 	c += `\tf->slot_fat = ${dup_result ? 1 : 0};\n`;
+	c += `\tf->slot_free = ${slot_free ? `__nomen_spawn_${id}_slot_free` : "NULL"};\n`;
 	c += `\tf->watch_fail = 0;\n`;
 	c += `\tf->name = ${task_label_c(fn_value)};\n\tf->cancel_seen = 0;\n`;
 	c += `\tf->fiber_waiters = NULL;\n`;

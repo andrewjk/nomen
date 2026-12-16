@@ -2,6 +2,7 @@ import { task_label_c } from "../build_common/cancel_watch_runtime.ts";
 import { has_destroy, struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { result_slot_free_c } from "../build_common/result_slot_free.ts";
 import { spawn_env_destroys_moved_arg } from "../build_common/spawn_moved_arg.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { is_built_in_type } from "../built_in_types.ts";
@@ -502,6 +503,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// The last release frees an unconsumed fat-string result (see the
 	// runtime's __nomen_future_release).
 	status.code += `\t_future->slot_fat = ${slot_c_type === "nomen_string" ? 1 : 0};\n`;
+	status.code += `\t_future->slot_free = ${emit_slot_free(node, status, id)};\n`;
 	status.code += `\t_future->watch_fail = 0;\n`;
 	status.code += `\t_future->name = ${task_label_c(call)};\n\t_future->cancel_seen = 0;\n`;
 	status.code += `\t_future->fiber_waiters = NULL;\n`;
@@ -710,6 +712,7 @@ function build_fn_value_ctor(
 	// dup_result is exactly "the result is a fat string" here (see its
 	// definition); the last release frees it when never consumed.
 	status.code += `\t_future->slot_fat = ${dup_result ? 1 : 0};\n`;
+	status.code += `\t_future->slot_free = ${emit_slot_free(node, status, id)};\n`;
 	status.code += `\t_future->watch_fail = 0;\n`;
 	status.code += `\t_future->name = ${task_label_c(fn_value)};\n\t_future->cancel_seen = 0;\n`;
 	status.code += `\t_future->fiber_waiters = NULL;\n`;
@@ -776,4 +779,16 @@ function is_struct_ret(node: FunctionCallNode, status: BuildStatus): boolean {
 	const name = node.function_return_type?.name;
 	if (!name) return false;
 	return !!status.structs.find((s) => s.name === name && !s.is_class && !s.is_simple_type);
+}
+
+/**
+ * Emit this site's unread-result freer (build_common/result_slot_free.ts)
+ * and return the expression for the future's `slot_free`.
+ */
+function emit_slot_free(node: FunctionCallNode, status: BuildStatus, id: number | string): string {
+	const name = `__nomen_spawn_${id}_slot_free`;
+	const fn = result_slot_free_c(node.function_return_type, status, name);
+	if (!fn) return "NULL";
+	status.headers += fn;
+	return name;
 }

@@ -14,6 +14,7 @@ import {
 	race_runtime,
 	race_runtime_decls,
 } from "../build_common/race_runtime.ts";
+import { SLOT_FREE_FIELD, SLOT_FREE_RELEASE } from "../build_common/result_slot_free.ts";
 import { is_built_in_type } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -282,7 +283,7 @@ struct nomen_future {
 	// (monotonic ms, 0 = not yet).
 	const char *name;
 	long long cancel_seen;
-${RACE_FUTURE_FIELDS}};
+${RACE_FUTURE_FIELDS}${SLOT_FREE_FIELD}};
 ${race_runtime_decls()}// A fallible task failed and nothing read its error (see watch_fail).
 static void __nomen_task_error_dropped_abort(void) {
 	fprintf(stderr, "error: a task failed and its error was never read - call .result() on its Task and handle the error, or .discard() it (var _ = ...) to ignore it\\n");
@@ -489,7 +490,7 @@ static void __nomen_future_release(struct nomen_future *f) {
 				_s[1] = 0;
 			}
 		}
-		free(f->result_slot);
+${SLOT_FREE_RELEASE}		free(f->result_slot);
 		// The task closure is owned by the future: disposing it here (the
 		// last release, ordered after every use — trampoline, Task destroy,
 		// nursery join) instead of inside the trampoline avoids the worker's

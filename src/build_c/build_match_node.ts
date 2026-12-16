@@ -1,6 +1,7 @@
 import { enum_payload_destroy_struct } from "../build_common/destroy_analysis.ts";
 import { is_array_element_read_value } from "../build_common/element_copy.ts";
 import { match_arms_alias_payload_yields } from "../build_common/string_return_analysis.ts";
+import { tuple_join_string_fields } from "../build_common/tuple_join_copies.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -39,6 +40,8 @@ export function owning_payload_cases(enum_node: EnumNode, status: BuildStatus) {
 				p.type.name === "string" ||
 				payload_is_reference(p.type, status) ||
 				!!enum_payload_destroy_struct(p, status) ||
+				// A tuple holding strings owns them (reclaimed field by field).
+				!!tuple_join_string_fields(p.type, status) ||
 				// A nested enum-with-data payload owns its own payloads — the
 				// reclaim walks it through its `<T>_free_payloads` helper (the
 				// same condition the enum-local auto-free uses).
@@ -158,6 +161,12 @@ export default function build_match_node(
 	// result owns heap strings that need a home for the scope-exit free.
 	let value_expr = value_expr_raw;
 	const scrutinee_is_identifier = match_type.node_type === "value";
+	// An arm moved the variable scrutinee's tuple payload out
+	// (check_match_node): the variable no longer owns it.
+	if (node.scrutinee_payload_moved && node.value.node_type === "value") {
+		if (!status.moved) status.moved = new Set();
+		status.moved.add(String((node.value as { value?: unknown }).value));
+	}
 	// Only CALL-shaped scrutinees become OWNED temps: their result blob would
 	// otherwise point into the callee's dead frame (or be a temporary whose
 	// payloads need a home). A variable/field-access scrutinee is a BORROW of

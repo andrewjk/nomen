@@ -2,6 +2,7 @@ import {
 	enum_payload_deep_copy_struct,
 	enum_payload_destroy_struct,
 } from "../build_common/destroy_analysis.ts";
+import { tuple_join_string_fields } from "../build_common/tuple_join_copies.ts";
 import EnumNode from "../nodes/EnumNode.ts";
 import type Type from "../nodes/Type.ts";
 import { emit_struct_destroys } from "./build_auto_free.ts";
@@ -144,8 +145,13 @@ function build_tagged_union_enum(
 			const stmts: string[] = [];
 			for (const p of c.params) {
 				const ref = payload_is_reference(p.type, status);
+				const tuple_strings = tuple_join_string_fields(p.type, status);
 				if (p.type.name === "string" && !ref) {
 					stmts.push(`free(v->_data._${c.name}.${p.name}.ptr);`);
+				} else if (tuple_strings) {
+					// A tuple holding strings owns them.
+					for (const f of tuple_strings)
+						stmts.push(`free(v->_data._${c.name}.${p.name}.${f}.ptr);`);
 				} else if (ref) {
 					stmts.push(`${p.type.name}_destroy(v->_data._${c.name}.${p.name});`);
 					stmts.push(`free(v->_data._${c.name}.${p.name});`);
@@ -191,8 +197,18 @@ function build_tagged_union_enum(
 		for (const c of node.cases) {
 			for (const p of c.params) {
 				const ref = payload_is_reference(p.type, status);
+				const tuple_strings = tuple_join_string_fields(p.type, status);
 				if (p.type.name === "string" && !ref) {
 					status.code += `if (r.tag == ${node.name}_${c.name}) { r._data._${c.name}.${p.name} = nomen_str_dup(r._data._${c.name}.${p.name}); }\n`;
+				} else if (tuple_strings) {
+					// A tuple holding strings: each copy owns its own.
+					const dups = tuple_strings
+						.map((f) => {
+							const at = `r._data._${c.name}.${p.name}.${f}`;
+							return `${at} = nomen_str_dup(${at});`;
+						})
+						.join(" ");
+					status.code += `if (r.tag == ${node.name}_${c.name}) { ${dups} }\n`;
 				} else if (!ref) {
 					// A mv-STRUCT payload: byte-copying the blob would share the
 					// payload's owned heap state with the source — both deaths

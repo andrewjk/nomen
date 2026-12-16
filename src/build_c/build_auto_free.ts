@@ -16,6 +16,7 @@ import {
 	is_string_borrow,
 } from "../build_common/string_return_analysis.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
+import { tuple_join_string_fields } from "../build_common/tuple_join_copies.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -63,6 +64,12 @@ export function emit_enum_payload_reclaim(
 		status.code += `${guard} { ${p.type.name}_destroy(${cname}._data._${c.name}.${p.name}); free(${cname}._data._${c.name}.${p.name}); }\n`;
 	} else if (p.type.name === "string") {
 		status.code += `${guard} { free(${cname}._data._${c.name}.${p.name}.ptr); }\n`;
+	} else if (tuple_join_string_fields(p.type, status)) {
+		// A tuple holding strings owns them.
+		const frees = tuple_join_string_fields(p.type, status)!
+			.map((f) => `free(${cname}._data._${c.name}.${p.name}.${f}.ptr);`)
+			.join(" ");
+		status.code += `${guard} { ${frees} }\n`;
 	} else {
 		const p_struct = enum_payload_destroy_struct(p, status);
 		if (p_struct) {
@@ -584,6 +591,7 @@ export function free_scoped_declarations(
 							p.type.name === "string" ||
 							payload_is_reference(p.type, status) ||
 							!!enum_payload_destroy_struct(p, status) ||
+							!!tuple_join_string_fields(p.type, status) ||
 							// A nested enum-with-data payload owns its own payloads.
 							!!(p.type.is_array
 								? undefined

@@ -7,6 +7,10 @@ import {
 } from "../build_common/nullable_struct.ts";
 import { is_call_expression, is_producer_call } from "../build_common/string_return_analysis.ts";
 import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
+import {
+	tuple_join_arm_copies,
+	tuple_join_string_fields,
+} from "../build_common/tuple_join_copies.ts";
 import { get_built_in_type, is_float_type } from "../built_in_types.ts";
 import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -245,6 +249,30 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			status.code += ` : (${on_fail}${right_is_producer ? "" : "nomen_str_dup("}(`;
 			build_node(node.right_value, status);
 			status.code += `)${right_is_producer ? "" : ")"}); })`;
+		} else if (tuple_join_string_fields(node.type, status)) {
+			// A tuple holding strings: the binding owns every string field on
+			// both arms (build_declaration_node.ts records a `!!` tuple init),
+			// so an arm copies the fields it doesn't hand over
+			// (tuple_join_copies.ts).
+			const fields = tuple_join_string_fields(node.type, status)!;
+			// Decided before the arms are built: building `mv s` drops `s`
+			// from the heap strings.
+			const copies = (arm: BaseNode): string[] =>
+				tuple_join_arm_copies(arm, fields, status.heap_strings, true);
+			const left_copies = copies(node.left_value);
+			const right_copies = copies(node.right_value);
+			const v = `_rcv_${id}`;
+			const dup = (copies: string[]): string =>
+				copies.map((f) => `${v}.${f} = nomen_str_dup(${v}.${f});`).join(" ");
+			status.code += `({ struct ${mono} _rco_${id} = `;
+			build_node(node.left_value, status);
+			status.code += `; struct ${node.type!.name} ${v}; if (_rco_${id}.tag == ${tag_const}) { ${v} = _rco_${id}._data._ok.${field}; ${dup(left_copies)} } else { ${reclaim_fail ? `${mono}_free_payloads(&_rco_${id}); ` : ""}${v} = (`;
+			// A value moved into the fallback (`!! [0, mv s]`) is handed over
+			// only on this arm (see the general case below).
+			const pending_before = status.pending_mv_owns_sets?.length ?? 0;
+			build_node(node.right_value, status);
+			const cleared = status.pending_mv_owns_sets?.splice(pending_before) ?? [];
+			status.code += `); ${cleared.join(" ")} ${dup(right_copies)} } ${v}; })`;
 		} else {
 			status.code += `({ struct ${mono} _rco_${id} = `;
 			build_node(node.left_value, status);
