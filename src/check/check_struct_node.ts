@@ -19,7 +19,12 @@ import {
 } from "./check_function_call_node.ts";
 import check_function_node from "./check_function_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import { is_box_referable, is_box_type } from "./utils/box.ts";
+import {
+	BOX_MARKER,
+	check_box_referable_shape,
+	is_box_referable,
+	is_box_type,
+} from "./utils/box.ts";
 import check_init_assigns_all_fields from "./utils/check_init_fields.ts";
 import { bind_comptime_self, expand_struct_member_pragmas } from "./utils/comptime.ts";
 import { check_enumerable_bound } from "./utils/enumerable.ts";
@@ -243,6 +248,9 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 				`Trait '${trait_name}' expects ${trait.type_params.length} type argument(s), got ${args.length}`,
 				struct.start,
 			);
+		}
+		if (trait_name === BOX_MARKER && !struct.generic_name) {
+			check_box_referable_shape(struct, trait, args, status);
 		}
 	}
 

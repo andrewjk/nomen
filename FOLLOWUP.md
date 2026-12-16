@@ -251,20 +251,22 @@ byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
   file-scope carrier gets skipped on aarch64 (its content never emits —
   put such blocks in a real method, e.g. set_content_size).
 
-## Endgame: compiler magic keyed on marker traits (shape contracts left)
+## Endgame: compiler magic keyed on marker traits (reserved names left)
 
 `#spawn` began as a one-time construction hook (Thread/Coroutine) and `#weak`
 followed it, and Box's representation was keyed on its NAME. All three are
 keyed on traits now (2026-12-16): the deferred-call construction on
 `Spawnable<T>` conformance (with no written `#init`), the weak-register
 construction on the internal `WeakReferable` marker `WeakHandle<T>` conforms
-to, and the heap-wrapper representation on the internal `BoxReferable`
-marker `Box<T>` conforms to (`stamp_box_wrapper_representation` turns the
-conformance into the `is_box_wrapper` flag that `is_box_type` reads and monos
-inherit, and drops the spent marker so the wrapper gets no trait table). What's left is the
-shape contract (work items below): the compiler, not the trait, still checks
-that a `BoxReferable` has its single `__value` field. The JS backend's
-library mapping still names `Box` along with `List`, `Map` and the rest. This
+to, and the heap-wrapper representation on the internal `BoxReferable<T>`
+marker `Box<T>` conforms to. `stamp_box_wrapper_representation` turns the
+conformance into the `is_box_wrapper` flag that `is_box_type` reads; the
+template keeps the marker (so the visibility, arity and shape checks see it)
+and its monos drop it, so a wrapper gets no trait table. `BoxReferable<T>`
+declares `mv T __value`, and `check_box_referable_shape` holds a conformer to
+exactly that (src/check/utils/box.ts, test/box_referable.test.ts). The JS
+backend's library mapping still names `Box` along with `List`, `Map` and the
+rest. This
 section records the converged endgame (design discussion 2026-10-11) so the
 next "add a hook" request lands here instead of growing `#`-members.
 
@@ -314,19 +316,19 @@ parse today.
 
 ### Work items (all extensions of existing machinery)
 
-1. Required trait fields: today a trait field means provided-with-default
-   (inherited, ctor-seeded). Markers need required-no-default — "the
-   conformer must declare `__value` itself" — a small checker rule on the
-   existing feature.
-2. Generic markers: field conformance under T-substitution. Generic traits
-   already clone with substitution for functions; ride the same machinery.
-3. Reserved marker set: declared in core; the checker rejects shadowing.
-
-Done without them: `is_box_type` keeps its exact semantics, keyed on
-`BoxReferable` instead of the name, and every downstream call site is
-unchanged. Items 1 and 2 would move the `__value` shape check into the trait
-(`mv T __value` declared on `BoxReferable<T>`), so a malformed conformer is
-rejected where it conforms instead of silently not being a box.
+1. Required trait fields: done for `BoxReferable` only, where
+   `check_box_referable_shape` requires the conformer to declare the
+   trait's field itself, spelled the same with `T` bound by the conformance.
+   Other traits' fields are still provided-with-default (inherited,
+   ctor-seeded). A general rule ("a conformer that declares a trait field's
+   name must match its spelling") is the next step if another marker needs
+   one.
+2. Generic markers: done (`BoxReferable<T>`, arity-checked like any generic
+   trait).
+3. Reserved marker set: still open. The markers are matched by NAME, so a
+   user's own `trait BoxReferable<T>` (or `WeakReferable`) that a struct
+   conforms to triggers the compiler contract. The checker should reject a
+   user declaration that shadows a core marker.
 
 ### `#spawn`/`#weak` demotion (done)
 

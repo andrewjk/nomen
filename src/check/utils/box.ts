@@ -1,4 +1,9 @@
+import add_error from "../../add_error.ts";
 import type StructNode from "../../nodes/StructNode.ts";
+import type TraitNode from "../../nodes/TraitNode.ts";
+import type Type from "../../nodes/Type.ts";
+import type CheckStatus from "../CheckStatus.ts";
+import type_name from "./type_name.ts";
 
 /** The marker trait that gives a struct the Box representation (core's `BoxReferable`). */
 export const BOX_MARKER = "BoxReferable";
@@ -13,8 +18,7 @@ export function is_box_referable(
 	structs: readonly StructNode[],
 ): boolean {
 	if (!type_name) return false;
-	const st = structs.find((s) => s.name === type_name);
-	return !!(st?.is_box_wrapper || st?.traits.includes(BOX_MARKER));
+	return !!structs.find((s) => s.name === type_name)?.is_box_wrapper;
 }
 
 /**
@@ -40,4 +44,62 @@ export function is_box_type(
 	const declared = structs.find((st) => st.name === type_name && st.is_class);
 	if (!declared?.is_box_wrapper) return false;
 	return declared.fields.length === 1 && declared.fields[0].name === "__value";
+}
+
+/**
+ * The shape contract `BoxReferable<T>` declares: a conformer is generic and
+ * holds exactly the trait's fields (`mv T __value`), spelled as the trait
+ * spells them with its parameter bound to the conformance argument
+ * (`mv struct Box<T> : BoxReferable<T>`). The compiler writes a box's
+ * layout itself — one pointer to that value — so anything else is rejected
+ * here, where the struct conforms, rather than mislaid at a use.
+ */
+export function check_box_referable_shape(
+	struct: StructNode,
+	trait: TraitNode,
+	args: Type[] | undefined,
+	status: CheckStatus,
+): void {
+	const shape = trait.fields
+		.map((f) => `${f.declaration} ${type_name(f.type)} ${f.name}`)
+		.join(", ");
+	if (!struct.is_generic) {
+		add_error(
+			status,
+			`'${struct.name}' conforms to ${BOX_MARKER} but isn't generic — a box wraps its type parameter: 'mv struct ${struct.name}<T> : ${BOX_MARKER}<T>'`,
+			struct.start,
+		);
+		return;
+	}
+	const bound = new Map<string, string>();
+	trait.type_params.forEach((p, i) => {
+		const arg = args?.[i]?.name;
+		if (arg) bound.set(p, arg);
+	});
+	for (const required of trait.fields) {
+		const field = struct.fields.find((f) => f.name === required.name);
+		const want = bound.get(required.type.name) ?? required.type.name;
+		const matches =
+			!!field &&
+			field.declaration === required.declaration &&
+			field.type.name === want &&
+			!field.type.type_args?.length &&
+			!field.type.is_nullable &&
+			!field.type.is_array;
+		if (!matches) {
+			add_error(
+				status,
+				`'${struct.name}' conforms to ${BOX_MARKER}, so it must declare '${required.declaration} ${want} ${required.name}'`,
+				field?.start ?? struct.start,
+			);
+		}
+	}
+	for (const field of struct.fields) {
+		if (trait.fields.some((f) => f.name === field.name)) continue;
+		add_error(
+			status,
+			`'${struct.name}' conforms to ${BOX_MARKER}, which holds only '${shape}' — a box is one pointer to its value, so '${field.name}' has nowhere to live`,
+			field.start,
+		);
+	}
 }

@@ -34,6 +34,11 @@ export default function check_trait_node(trait: TraitNode, status: CheckStatus) 
 	const type_params_length_before = status.type_params.length;
 	status.type_params.push(...trait.type_params);
 
+	// A field's check declares its name as a value: scope it to this walk,
+	// as check_struct_node does, or it leaks into every later sibling's
+	// scope (a constructor parameter of the same name then reads as a
+	// duplicate — `Box`'s `__value` against `BoxReferable`'s).
+	const values_length_before_fields = status.values.length;
 	for (let decl of trait.fields) {
 		// The ownership-spelling rules key on this: a trait field's `mv` is
 		// the slot's declaration, never a transfer marker, so the
@@ -67,6 +72,7 @@ export default function check_trait_node(trait: TraitNode, status: CheckStatus) 
 		}
 		check_declaration_node(decl, status);
 	}
+	status.values.length = values_length_before_fields;
 
 	for (let func of trait.functions) {
 		// A trait method dispatches on the receiver, so it must declare one —

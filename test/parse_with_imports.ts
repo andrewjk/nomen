@@ -22,6 +22,7 @@ ${source}
 export function parse_program(
 	source: string,
 	options?: {
+		allow_internal?: boolean;
 		allow_user_raw?: boolean;
 		arch?: string;
 		platform?: string;

@@ -4,5 +4,12 @@
 // single `__value` field inline, and access through it is transparent
 // (`box.f` reads `box.__value.f`). The compiler writes that layout itself,
 // so only `Box<T>` conforms, and the trait is internal to the System library.
-internal trait BoxReferable {
+//
+// The field below is the shape contract: a conformer is generic and declares
+// exactly this field, with `T` bound by its conformance
+// (`mv struct Box<T> : BoxReferable<T>`). Anything else is an error where it
+// conforms. The field is a requirement, not an inherited slot: a box's
+// marker never reaches its layout.
+internal trait BoxReferable<T> {
+	mv T __value
 }

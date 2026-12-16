@@ -986,6 +986,13 @@ export function monomorphize(
 		mono_struct.traits = mono_struct.traits.filter((_, i) => i !== copyable_at);
 		mono_struct.trait_args = mono_struct.trait_args.filter((_, i) => i !== copyable_at);
 	}
+	// A box's marker is spent on its template (stamped as `is_box_wrapper`):
+	// the wrapper has no trait table, so no `_vt` slot to fill.
+	const box_marker_at = mono_struct.traits.indexOf(BOX_MARKER);
+	if (box_marker_at >= 0) {
+		mono_struct.traits = mono_struct.traits.filter((_, i) => i !== box_marker_at);
+		mono_struct.trait_args = mono_struct.trait_args.filter((_, i) => i !== box_marker_at);
+	}
 	for (const func of generic_struct.functions) {
 		if (func.name === "#init") continue;
 		// Clone the method as written, not as the template's check left it

@@ -647,14 +647,14 @@ function strip_param_length_equalities(func: FunctionNode) {
  * is the storage shape.
  */
 function stamp_box_wrapper_representation(struct: StructNode): void {
-	if (!struct.traits.includes(BOX_MARKER) || !struct.is_generic) return;
-	if (struct.fields.length !== 1 || struct.fields[0].name !== "__value") return;
+	if (!struct.traits.includes(BOX_MARKER)) return;
+	// Stamped whatever the shape: a malformed conformer is an error where it
+	// conforms (check_box_referable_shape), never a silent non-box. The
+	// template keeps the marker so the conformance checks (visibility,
+	// arity, shape) see it; its monos drop it (monomorphize) — a wrapper has
+	// no trait table — and carry the flag instead.
 	struct.is_class = true;
-	// The marker triggers the representation and is then spent: a wrapper
-	// has no trait table (no `_vt` slot), so it leaves the trait list and
-	// the flag (copied into every mono) carries it from here.
 	struct.is_box_wrapper = true;
-	struct.traits = struct.traits.filter((t) => t !== BOX_MARKER);
 }
 
 /**
