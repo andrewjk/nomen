@@ -282,8 +282,19 @@ export function needs_raw_memory(node: BaseNode): boolean {
 		if (call.resolved_function && call.resolved_function.has_body === false) return true;
 	}
 	if (node.node_type === "access") {
-		const access = (node as unknown as { access?: { name?: string } }).access;
+		const { access, target } = node as unknown as {
+			access?: { name?: string; resolved_function?: { is_foreign?: boolean } };
+			target?: { value?: unknown };
+		};
 		if (access?.name?.startsWith("foreign_")) return true;
+		// A struct-scoped foreign func (`FileOs.fopen`), unless JS maps that
+		// struct's calls itself (`ProcessOs.setenv` is `__proc_setenv`).
+		if (
+			access?.resolved_function?.is_foreign &&
+			!(typeof target?.value === "string" && is_native_library_type(target.value))
+		) {
+			return true;
+		}
 	}
 	for (const child of child_nodes(node)) {
 		if (needs_raw_memory(child)) return true;

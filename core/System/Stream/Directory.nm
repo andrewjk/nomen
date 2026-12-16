@@ -41,29 +41,8 @@ pub struct Directory {
 	 * Low-level `create`: returns the errno (0 on success) instead of a `Result`.
 	 **/
 	internal func raw_create = (string path, out int) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <errno.h>
-			}
-		}
-		#if META.arch == "c" {
-			#raw {
-				if (mkdir(path.ptr, 0777)) return errno;
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x1, #0x1FF
-				bl _mkdir
-				cbz w0, .Ldir_create_ok
-				bl ___error
-				ldr w0, [x0]
-				b .return_Directory_raw_create
-				.Ldir_create_ok:
-				mov x0, #0
-				b .return_Directory_raw_create
-			}
+		if FileOs.mkdir(path, 511) != 0 {
+			return ProcessOs.errno()
 		}
 		return 0
 	}
@@ -84,23 +63,8 @@ pub struct Directory {
 	 * Low-level `remove`: returns the errno (0 on success) instead of a `Result`.
 	 **/
 	internal func raw_remove = (string path, out int) {
-		#if META.arch == "c" {
-			#raw {
-				if (rmdir(path.ptr)) return errno;
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				bl _rmdir
-				cbz w0, .Ldir_remove_ok
-				bl ___error
-				ldr w0, [x0]
-				b .return_Directory_raw_remove
-				.Ldir_remove_ok:
-				mov x0, #0
-				b .return_Directory_raw_remove
-			}
+		if FileOs.rmdir(path) != 0 {
+			return ProcessOs.errno()
 		}
 		return 0
 	}
@@ -122,33 +86,7 @@ pub struct Directory {
 	 * not an error, and so is a file: use `File.exists` for those.
 	 **/
 	pub func exists = (string path, out bool) {
-		#if META.arch == "c" {
-			#raw {
-				struct stat st;
-				return stat(path.ptr, &st) == 0 && S_ISDIR(st.st_mode) ? 1 : 0;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// st_mode is the uint16 at offset 4 of macOS's struct stat;
-				// S_IFMT is 0xf000 and S_IFDIR 0x4000.
-				sub sp, sp, #160
-				mov x1, sp
-				bl _stat
-				cbnz w0, .Ldirectory_exists_missing
-				ldrh w0, [sp, #4]
-				and w0, w0, #0xf000
-				cmp w0, #0x4000
-				cset x0, eq
-				b .Ldirectory_exists_done
-				.Ldirectory_exists_missing:
-				mov x0, #0
-				.Ldirectory_exists_done:
-				add sp, sp, #160
-				b .return_Directory_exists
-			}
-		}
-		return false
+		return FileOs.kind(path) == 2
 	}
 
 	/**
@@ -156,179 +94,18 @@ pub struct Directory {
 	 * left out). `.ok(text)`, or `.fail(DirectoryError)` when the directory can't be
 	 * opened.
 	 **/
-	// The whole operation is one raw body per backend: the listing must be
-	// built and any open failure mapped to its errno inside a single
-	// opendir/closedir lifetime, so the Result is constructed directly in
-	// `#arch` code. Case ordinals mirrored below come from
-	// System/Result.nm (ok=0, fail=1) and DirectoryError.nm (not_found=0,
-	// access_denied=1, already_exists=2, not_empty=3, other=4).
-	//
-	// On macOS/iOS the entry length is read from `dirent.d_namlen`, so the
-	// aarch64 body is currently macOS-specific (the C backend is portable).
 	pub func list = (string path, out Result<string, DirectoryError>) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <errno.h>
-				#include <dirent.h>
-			}
+		const dir = ProcessOs.opendir(path.copy())
+		if dir == 0 {
+			return Result.fail(Directory.error_of(ProcessOs.errno()))
 		}
-		#if META.arch == "c" {
-			#raw {
-				// Struct tags and plain ints, not typedef names: a GUI build
-				// prefixes every typedef with `nm_` (see c_type.ts).
-				struct Result_string_DirectoryError r;
-				DIR *d = opendir(path.ptr);
-				if (!d) {
-					int e = errno;
-					long long de = 4;
-					if (e == ENOENT) de = 0;
-					else if (e == EACCES) de = 1;
-					r.tag = 1;
-					r._data._fail.err = de;
-					return r;
-				}
-				int cap = 4096;
-				int len = 0;
-				char *buf = (char*)malloc(cap);
-				struct dirent *ent;
-				while ((ent = readdir(d)) != NULL) {
-					if (ent->d_name[0] == '.' && ent->d_name[1] == 0) continue;
-					if (ent->d_name[0] == '.' && ent->d_name[1] == '.' && ent->d_name[2] == 0) continue;
-					int nl = (int)strlen(ent->d_name);
-					if (len + nl + 2 > cap) {
-						while (len + nl + 2 > cap) cap *= 2;
-						buf = (char*)realloc(buf, cap);
-					}
-					memcpy(buf + len, ent->d_name, nl);
-					len += nl;
-					buf[len++] = '\n';
-				}
-				buf[len] = 0;
-				closedir(d);
-				r.tag = 0;
-				r._data._ok.value.ptr = buf;
-				r._data._ok.value.len = len;
-				// len bytes were appended — the count is exact, no strlen.
-				return r;
-			}
+		var sb = StringBuilder()
+		var entry = FileOs.readdir(dir)
+		while entry != 0 {
+			FileOs.append_entry_name(ref sb, entry)
+			entry = FileOs.readdir(dir)
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// Fat-string ABI: path = (x0, x1). Enum-with-data returns use the
-				// sret convention: x8 holds the caller-provided destination buffer
-				// on entry (the prologue spills it; this body re-saves it across the
-				// calls below). The final blob (tag+payload, 24 bytes) is copied
-				// through x8 and the buffer address returned in x0.
-				//
-				// Frame (sp-relative): #0 DIR*, #8 blob.tag, #16 blob.ptr,
-				// #24 blob.len, #32 readdir ent, #40 namlen, #48 cap, #56 buf,
-				// #64 saved sret pointer (x8).
-				sub sp, sp, #80
-				str x8, [sp, #64]
-				bl _opendir
-				str x0, [sp, #0]
-				cbnz x0, .Ldir_list_opened
-				bl ___error
-				ldr w0, [x0]
-				// Map errno -> DirectoryError ordinal (see header comment).
-				mov x9, #4
-				cmp w0, #2
-				b.ne .Ldir_list_nf_skip
-				mov x9, #0
-				b .Ldir_list_emap
-				.Ldir_list_nf_skip:
-				cmp w0, #13
-				b.ne .Ldir_list_emap
-				mov x9, #1
-				.Ldir_list_emap:
-				mov x10, #1
-				str x10, [sp, #8]      // tag = fail
-				str x9, [sp, #16]      // payload = DirectoryError ordinal
-				b .Ldir_list_ret
-				.Ldir_list_opened:
-				mov x0, #4096
-				bl _malloc
-				str x0, [sp, #56]      // buf
-				mov x1, #0
-				str x1, [sp, #24]      // len
-				mov x1, #4096
-				str x1, [sp, #48]      // cap
-				.Ldir_list_loop:
-				ldr x0, [sp, #0]
-				bl _readdir
-				str x0, [sp, #32]
-				cbz x0, .Ldir_list_done
-				ldrb w1, [x0, #21]
-				cmp w1, #46
-				bne .Ldir_list_keep
-				ldrb w1, [x0, #22]
-				cbz w1, .Ldir_list_loop
-				cmp w1, #46
-				bne .Ldir_list_keep
-				ldrb w1, [x0, #23]
-				cbz w1, .Ldir_list_loop
-				.Ldir_list_keep:
-				ldrh w2, [x0, #18]     // d_namlen (macOS dirent)
-				str x2, [sp, #40]
-				.Ldir_list_grow:
-				ldr x1, [sp, #24]
-				ldr x2, [sp, #40]
-				add x1, x1, x2
-				add x1, x1, #2
-				ldr x2, [sp, #48]
-				cmp x1, x2
-				ble .Ldir_list_grow_ok
-				lsl x2, x2, #1
-				str x2, [sp, #48]
-				ldr x0, [sp, #56]
-				bl _realloc
-				str x0, [sp, #56]
-				b .Ldir_list_grow
-				.Ldir_list_grow_ok:
-				ldr x0, [sp, #56]
-				ldr x1, [sp, #24]
-				add x0, x0, x1         // dst = buf + len
-				ldr x1, [sp, #32]
-				add x1, x1, #21        // src = ent->d_name
-				ldr x2, [sp, #40]      // nl
-				bl _memcpy
-				ldr x1, [sp, #24]
-				ldr x2, [sp, #40]
-				add x1, x1, x2
-				str x1, [sp, #24]      // len += nl
-				ldr x0, [sp, #56]
-				ldr x1, [sp, #24]
-				mov w2, #10
-				strb w2, [x0, x1]      // buf[len++] = '\n'
-				add x1, x1, #1
-				str x1, [sp, #24]
-				b .Ldir_list_loop
-				.Ldir_list_done:
-				ldr x0, [sp, #56]
-				ldr x1, [sp, #24]
-				strb wzr, [x0, x1]
-				ldr x0, [sp, #0]
-				bl _closedir
-				// ok: tag = 0, payload = (buf, len)
-				str xzr, [sp, #8]
-				ldr x0, [sp, #56]
-				ldr x1, [sp, #24]
-				stp x0, x1, [sp, #16]
-				.Ldir_list_ret:
-				// Copy the blob into the caller's sret buffer (x8), then hand the
-				// buffer address back in x0.
-				ldr x8, [sp, #64]
-				ldr x0, [sp, #8]
-				str x0, [x8]
-				ldr x0, [sp, #16]
-				str x0, [x8, #8]
-				ldr x0, [sp, #24]
-				str x0, [x8, #16]
-				mov x0, x8
-				add sp, sp, #80
-				b .return_Directory_list
-			}
-		}
-		return Result.fail(DirectoryError.other)
+		var _ = ProcessOs.closedir(dir)
+		return Result.ok(sb.to_string())
 	}
 }

@@ -83,38 +83,10 @@ pub mv struct File {
 	// Open the file at `path` with a C mode string ("r", "w", "a", …).
 	// Stores the handle and records errno (0 on success) in `last_error`.
 	internal func raw_open = (ref self {}, string path, string mode) {
-		#if META.arch == "c" {
-			#raw("file") {
-				#include <errno.h>
-			}
-		}
-		#if META.arch == "c" {
-			#raw {
-				// Fat-string ABI: strings pass their ptr half at FFI boundaries.
-				self->handle = (unsigned long long)fopen(path.ptr, mode.ptr);
-				if (self->handle) {
-					self->last_error = 0;
-				} else {
-					self->last_error = errno;
-				}
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// Fat-string ABI: path = (x1, x2), mode = (x3, x4).
-				mov x0, x1
-				mov x1, x3
-				bl _fopen
-				str x0, [x19, #8]
-				cbnz x0, .Lfile_open_ok
-				bl ___error
-				ldr w0, [x0]
-				str x0, [x19, #24]
-				b .Lfile_open_end
-				.Lfile_open_ok:
-				str xzr, [x19, #24]
-				.Lfile_open_end:
-			}
+		self.handle = FileOs.fopen(path, mode)
+		self.last_error = 0
+		if self.handle == 0 {
+			self.last_error = ProcessOs.errno()
 		}
 	}
 
@@ -137,39 +109,15 @@ pub mv struct File {
 	// performed automatically by #destroy; calling close explicitly releases
 	// the resource early.
 	internal func raw_close = (ref self {}) {
-		#if META.arch == "c" {
-			#raw {
-				if (self->handle) {
-					if (fclose((FILE*)(unsigned long long)self->handle)) {
-						self->last_error = errno;
-					} else {
-						self->handle = 0;
-						self->last_error = 0;
-					}
-				} else {
-					self->last_error = 0;
-				}
-			}
+		self.last_error = 0
+		if self.handle == 0 {
+			return
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				ldr x0, [x19, #8]
-				cbz x0, .Lfile_close_clean
-				bl _fclose
-				cbnz w0, .Lfile_close_err
-				str xzr, [x19, #8]
-				str xzr, [x19, #24]
-				b .Lfile_close_end
-				.Lfile_close_err:
-				bl ___error
-				ldr w0, [x0]
-				str x0, [x19, #24]
-				b .Lfile_close_end
-				.Lfile_close_clean:
-				str xzr, [x19, #24]
-				.Lfile_close_end:
-			}
+		if FileOs.fclose(self.handle) != 0 {
+			self.last_error = ProcessOs.errno()
+			return
 		}
+		self.handle = 0
 	}
 
 	/**
@@ -190,66 +138,19 @@ pub mv struct File {
 	// Declared `mv out string`: the raw body mallocs a fresh buffer and hands ownership
 	// to the caller.
 	internal func raw_read_all = (ref self {}, mv out string) {
-		#if META.arch == "c" {
-			#raw {
-				FILE *f = (FILE*)(unsigned long long)self->handle;
-				if (!f) { self->last_error = 9; return (nomen_string){ NULL, 0 }; }
-				fseek(f, 0, SEEK_END);
-				long long size = ftell(f);
-				fseek(f, 0, SEEK_SET);
-				char *buf = (char*)malloc(size + 1);
-				fread(buf, 1, size, f);
-				buf[size] = 0;
-				self->eof = 1;
-				self->last_error = 0;
-				// size bytes were read — the count is exact, no strlen.
-				return (nomen_string){ buf, size };
-			}
+		if self.handle == 0 {
+			self.last_error = 9
+			return ""
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				ldr x0, [x19, #8]
-				cbnz x0, .Lfile_read_all_go
-				mov x0, #9
-				str x0, [x19, #24]
-				mov x0, #0
-				mov x1, #0
-				b .return_File_raw_read_all
-				.Lfile_read_all_go:
-				sub sp, sp, #16
-				ldr x0, [x19, #8]
-				mov x1, #0
-				mov x2, #2
-				bl _fseek
-				ldr x0, [x19, #8]
-				bl _ftell
-				str x0, [sp, #0]
-				ldr x0, [x19, #8]
-				mov x1, #0
-				mov x2, #0
-				bl _fseek
-				ldr x0, [sp, #0]
-				add x0, x0, #1
-				bl _malloc
-				str x0, [sp, #8]
-				ldr x0, [sp, #8]
-				mov x1, #1
-				ldr x2, [sp, #0]
-				ldr x3, [x19, #8]
-				bl _fread
-				ldr x0, [sp, #8]
-				ldr x1, [sp, #0]
-				strb wzr, [x0, x1]
-				mov w1, #1
-				strb w1, [x19, #16]
-				str xzr, [x19, #24]
-				ldr x0, [sp, #8]
-				ldr x1, [sp, #0]          // fat len half = size read
-				add sp, sp, #16
-				b .return_File_raw_read_all
-			}
-		}
-		return ""
+		var _ = FileOs.fseek(self.handle, 0, 2)
+		const size = FileOs.ftell(self.handle)
+		var _ = FileOs.fseek(self.handle, 0, 0)
+		var sb = StringBuilder()
+		sb.ensure(size + 1)
+		sb.len = FileOs.fread(sb.data, 1, size, self.handle)
+		self.eof = true
+		self.last_error = 0
+		return sb.to_string()
 	}
 
 	/**
@@ -269,32 +170,14 @@ pub mv struct File {
 	 * `Result`.
 	 **/
 	internal func raw_write_all = (ref self {}, string data) {
-		#if META.arch == "c" {
-			#raw {
-				FILE *f = (FILE*)(unsigned long long)self->handle;
-				if (!f) { self->last_error = 9; return; }
-				// Byte-exact write of the tracked length (fputs stopped at the
-				// first embedded NUL).
-				fwrite(data.ptr, 1, data.len, f);
-				self->last_error = 0;
-			}
+		if self.handle == 0 {
+			self.last_error = 9
+			return
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// Fat-string ABI: data = (x1 ptr, x2 len).
-				ldr x3, [x19, #8]
-				cbnz x3, .Lfile_write_all_go
-				mov x0, #9
-				str x0, [x19, #24]
-				b .return_File_raw_write_all
-				.Lfile_write_all_go:
-				// fwrite(ptr, 1, len, f) — byte-exact (fputs truncated at NUL)
-				mov x0, x1
-				mov x1, #1
-				bl _fwrite
-				str xzr, [x19, #24]
-			}
-		}
+		// Byte-exact write of the tracked length (fputs stopped at the first
+		// embedded NUL).
+		var _ = FileOs.fwrite(data, 1, data.length, self.handle)
+		self.last_error = 0
 	}
 
 	/**
@@ -314,95 +197,21 @@ pub mv struct File {
 	 **/
 	// The raw body mallocs a fresh buffer — `mv out string` transfers it.
 	internal func raw_read_line = (ref self {}, mv out string) {
-		#if META.arch == "c" {
-			#raw {
-				FILE *f = (FILE*)(unsigned long long)self->handle;
-				if (!f) { self->last_error = 9; return (nomen_string){ NULL, 0 }; }
-				int cap = 16;
-				int len = 0;
-				char *buf = (char*)malloc(cap);
-				int c = fgetc(f);
-				while (c != EOF && c != '\n') {
-					if (len + 1 >= cap) {
-						cap *= 2;
-						buf = (char*)realloc(buf, cap);
-					}
-					buf[len++] = (char)c;
-					c = fgetc(f);
-				}
-				buf[len] = 0;
-				if (c == EOF) self->eof = 1;
-				self->last_error = 0;
-				return (nomen_string){ buf, len };
-			}
+		if self.handle == 0 {
+			self.last_error = 9
+			return ""
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				ldr x0, [x19, #8]
-				cbnz x0, .Lfile_read_line_go
-				mov x0, #9
-				str x0, [x19, #24]
-				mov x0, #0
-				mov x1, #0
-				b .return_File_raw_read_line
-				.Lfile_read_line_go:
-				sub sp, sp, #32
-				mov x0, #16
-				bl _malloc
-				str x0, [sp, #0]
-				mov x1, #16
-				str x1, [sp, #8]
-				str xzr, [sp, #16]
-				ldr x0, [x19, #8]
-				bl _fgetc
-				str w0, [sp, #24]
-				.Lfile_read_line_loop:
-				ldr w0, [sp, #24]
-				cmp w0, #0
-				blt .Lfile_read_line_done
-				cmp w0, #10
-				beq .Lfile_read_line_done
-				ldr x0, [sp, #16]
-				add x0, x0, #1
-				ldr x1, [sp, #8]
-				cmp x0, x1
-				ble .Lfile_read_line_store
-				ldr x1, [sp, #8]
-				lsl x1, x1, #1
-				str x1, [sp, #8]
-				ldr x0, [sp, #0]
-				bl _realloc
-				str x0, [sp, #0]
-				.Lfile_read_line_store:
-				ldr x0, [sp, #0]
-				ldr x1, [sp, #16]
-				ldr w2, [sp, #24]
-				strb w2, [x0, x1]
-				ldr x0, [sp, #16]
-				add x0, x0, #1
-				str x0, [sp, #16]
-				ldr x0, [x19, #8]
-				bl _fgetc
-				str w0, [sp, #24]
-				b .Lfile_read_line_loop
-				.Lfile_read_line_done:
-				ldr x0, [sp, #0]
-				ldr x1, [sp, #16]
-				strb wzr, [x0, x1]
-				ldr w0, [sp, #24]
-				cmp w0, #0
-				bge .Lfile_read_line_ret
-				mov w1, #1
-				strb w1, [x19, #16]
-				.Lfile_read_line_ret:
-				str xzr, [x19, #24]
-				ldr x0, [sp, #0]
-				ldr x1, [sp, #16]         // fat len half
-				add sp, sp, #32
-				b .return_File_raw_read_line
-			}
+		var sb = StringBuilder()
+		var c = FileOs.fgetc(self.handle)
+		while c >= 0 && c != 10 {
+			sb.append_char(c as char)
+			c = FileOs.fgetc(self.handle)
 		}
-		return ""
+		if c < 0 {
+			self.eof = true
+		}
+		self.last_error = 0
+		return sb.to_string()
 	}
 
 	/**
@@ -422,36 +231,13 @@ pub mv struct File {
 	 * `Result`.
 	 **/
 	internal func raw_write_line = (ref self {}, string data) {
-		#if META.arch == "c" {
-			#raw {
-				FILE *f = (FILE*)(unsigned long long)self->handle;
-				if (!f) { self->last_error = 9; return; }
-				// Byte-exact write of the tracked length (fputs stopped at the
-				// first embedded NUL).
-				fwrite(data.ptr, 1, data.len, f);
-				fputc('\n', f);
-				self->last_error = 0;
-			}
+		if self.handle == 0 {
+			self.last_error = 9
+			return
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// Fat-string ABI: data = (x1 ptr, x2 len).
-				ldr x3, [x19, #8]
-				cbnz x3, .Lfile_write_line_go
-				mov x0, #9
-				str x0, [x19, #24]
-				b .return_File_raw_write_line
-				.Lfile_write_line_go:
-				// fwrite(ptr, 1, len, f) — byte-exact (fputs truncated at NUL)
-				mov x0, x1
-				mov x1, #1
-				bl _fwrite
-				mov w0, #10
-				ldr x1, [x19, #8]
-				bl _fputc
-				str xzr, [x19, #24]
-			}
-		}
+		var _ = FileOs.fwrite(data, 1, data.length, self.handle)
+		var _ = FileOs.fputc(10, self.handle)
+		self.last_error = 0
 	}
 
 	/**
@@ -470,55 +256,19 @@ pub mv struct File {
 	 **/
 	// The raw body mallocs a fresh buffer — `mv out string` transfers it.
 	internal func raw_read_chunk = (ref self {}, int size, mv out string) {
-		#if META.arch == "c" {
-			#raw {
-				FILE *f = (FILE*)(unsigned long long)self->handle;
-				if (!f) { self->last_error = 9; return (nomen_string){ NULL, 0 }; }
-				char *buf = (char*)malloc(size + 1);
-				long long n = fread(buf, 1, size, f);
-				buf[n] = 0;
-				if (n < size) self->eof = 1;
-				self->last_error = 0;
-				return (nomen_string){ buf, n };
-			}
+		if self.handle == 0 {
+			self.last_error = 9
+			return ""
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				ldr x0, [x19, #8]
-				cbnz x0, .Lfile_read_chunk_go
-				mov x0, #9
-				str x0, [x19, #24]
-				mov x0, #0
-				mov x1, #0
-				b .return_File_raw_read_chunk
-				.Lfile_read_chunk_go:
-				sub sp, sp, #16
-				str x1, [sp, #0]
-				ldr x0, [sp, #0]
-				add x0, x0, #1
-				bl _malloc
-				str x0, [sp, #8]
-				ldr x0, [sp, #8]
-				mov x1, #1
-				ldr x2, [sp, #0]
-				ldr x3, [x19, #8]
-				bl _fread
-				ldr x1, [sp, #8]
-				strb wzr, [x1, x0]
-				ldr x2, [sp, #0]
-				cmp x0, x2
-				bge .Lfile_read_chunk_ret
-				mov w3, #1
-				strb w3, [x19, #16]
-				.Lfile_read_chunk_ret:
-				str xzr, [x19, #24]
-				ldr x0, [sp, #8]
-				ldr x1, [sp, #0]          // fat len half = bytes read
-				add sp, sp, #16
-				b .return_File_raw_read_chunk
-			}
+		var sb = StringBuilder()
+		sb.ensure(size + 1)
+		const n = FileOs.fread(sb.data, 1, size, self.handle)
+		sb.len = n
+		if n < size {
+			self.eof = true
 		}
-		return ""
+		self.last_error = 0
+		return sb.to_string()
 	}
 
 	/**
@@ -538,31 +288,12 @@ pub mv struct File {
 	 * `Result`.
 	 **/
 	internal func raw_write_chunk = (ref self {}, string data, int size) {
-		#if META.arch == "c" {
-			#raw {
-				FILE *f = (FILE*)(unsigned long long)self->handle;
-				if (!f) { self->last_error = 9; return; }
-				fwrite(data.ptr, 1, size, f);
-				self->last_error = 0;
-			}
+		if self.handle == 0 {
+			self.last_error = 9
+			return
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// Fat-string ABI: data = (x1, x2), size in x3.
-				ldr x4, [x19, #8]
-				cbnz x4, .Lfile_write_chunk_go
-				mov x0, #9
-				str x0, [x19, #24]
-				b .return_File_raw_write_chunk
-				.Lfile_write_chunk_go:
-				mov x0, x1
-				mov x2, x3
-				mov x1, #1
-				mov x3, x4
-				bl _fwrite
-				str xzr, [x19, #24]
-			}
-		}
+		var _ = FileOs.fwrite(data, 1, size, self.handle)
+		self.last_error = 0
 	}
 
 	/**
@@ -583,56 +314,15 @@ pub mv struct File {
 	 * error, and so is a directory: use `Directory.exists` for those.
 	 **/
 	pub func exists = (string path, out bool) {
-		#if META.arch == "c" {
-			#raw {
-				struct stat st;
-				return stat(path.ptr, &st) == 0 && !S_ISDIR(st.st_mode) ? 1 : 0;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// st_mode is the uint16 at offset 4 of macOS's struct stat;
-				// S_IFMT is 0xf000 and S_IFDIR 0x4000.
-				sub sp, sp, #160
-				mov x1, sp
-				bl _stat
-				cbnz w0, .Lfile_exists_missing
-				ldrh w0, [sp, #4]
-				and w0, w0, #0xf000
-				cmp w0, #0x4000
-				cset x0, ne
-				b .Lfile_exists_done
-				.Lfile_exists_missing:
-				mov x0, #0
-				.Lfile_exists_done:
-				add sp, sp, #160
-				b .return_File_exists
-			}
-		}
-		return false
+		return FileOs.kind(path) == 1
 	}
 
 	/**
 	 * Low-level `delete`: returns the errno (0 on success) instead of a `Result`.
 	 **/
 	internal func raw_delete = (string path, out int) {
-		#if META.arch == "c" {
-			#raw {
-				if (remove(path.ptr)) return errno;
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				bl _remove
-				cbz w0, .Lfile_delete_ok
-				bl ___error
-				ldr w0, [x0]
-				b .return_File_raw_delete
-				.Lfile_delete_ok:
-				mov x0, #0
-				b .return_File_raw_delete
-			}
+		if FileOs.remove(path) != 0 {
+			return ProcessOs.errno()
 		}
 		return 0
 	}
@@ -652,24 +342,8 @@ pub mv struct File {
 	 * Low-level `rename`: returns the errno (0 on success) instead of a `Result`.
 	 **/
 	internal func raw_rename = (string from, string to, out int) {
-		#if META.arch == "c" {
-			#raw {
-				if (rename(from.ptr, to.ptr)) return errno;
-				return 0;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				mov x1, x2
-				bl _rename
-				cbz w0, .Lfile_rename_ok
-				bl ___error
-				ldr w0, [x0]
-				b .return_File_raw_rename
-				.Lfile_rename_ok:
-				mov x0, #0
-				b .return_File_raw_rename
-			}
+		if FileOs.rename(from, to) != 0 {
+			return ProcessOs.errno()
 		}
 		return 0
 	}
@@ -752,22 +426,75 @@ pub mv struct File {
 	// at scope exit, so an unclosed `File` never leaks. Best-effort: failures
 	// are not reported (use `close` to observe them).
 	func #destroy = (self) {
-		#if META.arch == "c" {
-			#raw {
-				if (self->handle) {
-					fclose((FILE*)(unsigned long long)self->handle);
-					self->handle = 0;
-				}
-			}
+		if self.handle != 0 {
+			var _ = FileOs.fclose(self.handle)
 		}
-		#if META.arch == "aarch64" {
-			#raw {
-				ldr x0, [x19, #8]
-				cbz x0, .Lfile_destroy_end
-				bl _fclose
-				.Lfile_destroy_end:
-				str xzr, [x19, #8]
-			}
+	}
+}
+
+/**
+ * The C library calls behind `File` and `Directory`.
+ **/
+// Declared here, not on `File`, because `remove` and `rename` would clash with
+// File's own methods of those names.
+internal struct FileOs {
+	foreign func fopen = (string path, string mode, out uint64)
+	foreign func fclose = (uint64 stream, out int32)
+	foreign func fseek = (uint64 stream, int offset, int32 whence, out int32)
+	foreign func ftell = (uint64 stream, out int)
+	foreign func fread = (uint64 buffer, int size, int count, uint64 stream, out int)
+	foreign func fwrite = (string data, int size, int count, uint64 stream, out int)
+	foreign func fgetc = (uint64 stream, out int32)
+	foreign func fputc = (int32 c, uint64 stream, out int32)
+	foreign func remove = (string path, out int32)
+	foreign func rename = (string from, string to, out int32)
+	foreign func access = (string path, int32 mode, out int32)
+	foreign func mkdir = (string path, int32 mode, out int32)
+	foreign func rmdir = (string path, out int32)
+	foreign func readdir = (uint64 dir, out uint64)
+	foreign func strlen = (uint64 text, out int)
+
+	/**
+	 * What is at `path`, following symlinks: 0 nothing, 1 anything that isn't a
+	 * directory (a file, device, pipe or socket), 2 a directory.
+	 **/
+	// Portable without `struct stat` (whose layout differs per platform):
+	// `access` says something is there, and `opendir` tells a directory
+	// (opened, or refused for permissions) from anything else (ENOTDIR).
+	/**
+	 * Append the name of a `readdir` entry and a newline, unless it is `.` or `..`.
+	 **/
+	// The name is a NUL-terminated array at a fixed offset of `struct dirent`:
+	// after d_ino, d_seekoff, d_reclen, d_namlen and d_type on macOS, and
+	// d_ino, d_off, d_reclen and d_type on Linux (glibc).
+	internal unsafe func append_entry_name = (ref StringBuilder sb {}, uint64 entry) {
+		var name = entry + 19
+		#if META.platform == "macos" {
+			name = entry + 21
 		}
+		const n = FileOs.strlen(name)
+		const bytes = name as ptr char
+		if bytes[0] == '.' && (n == 1 || (n == 2 && bytes[1] == '.')) {
+			return
+		}
+		sb.ensure(sb.len + n + 1)
+		var _ = memcpy(sb.data + sb.len as uint64, name, n)
+		sb.len += n
+		sb.append_char('\n')
+	}
+
+	internal func kind = (string path, out int) {
+		if FileOs.access(path, 0) != 0 {
+			return 0
+		}
+		const dir = ProcessOs.opendir(path.copy())
+		if dir != 0 {
+			var _ = ProcessOs.closedir(dir)
+			return 2
+		}
+		if ProcessOs.errno() == 20 {
+			return 1
+		}
+		return 2
 	}
 }
