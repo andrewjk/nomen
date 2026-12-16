@@ -23,7 +23,9 @@ UPSTREAM_COMMIT="48fce55eef1aab3d88cbc969ae0824d6fca31fcc"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HERE="$ROOT/bench2"
-CACHE="${BENCH2_CACHE:-${TMPDIR:-/tmp}/nomen_bench2}"
+# Not $TMPDIR: macOS's daily cleanup deletes old files there and leaves the
+# folders, which breaks the clone in a way a `-d .git` test doesn't see.
+CACHE="${BENCH2_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/nomen_bench2}"
 UP="$CACHE/languages"
 BUILD="$CACHE/build"
 mkdir -p "$BUILD"
@@ -36,7 +38,8 @@ for tool in go zig cargo hyperfine node clang; do
 done
 
 # Upstream sources, at the pinned commit.
-if [ ! -d "$UP/.git" ]; then
+if ! git --git-dir="$UP/.git" rev-parse -q --verify HEAD > /dev/null 2>&1; then
+	rm -rf "$UP"
 	git clone -q "$UPSTREAM_URL" "$UP"
 fi
 if [ "$(git -C "$UP" rev-parse HEAD)" != "$UPSTREAM_COMMIT" ]; then

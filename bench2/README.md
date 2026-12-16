@@ -12,7 +12,7 @@ bench2/run.sh        # 10 timed runs per program; bench2/run.sh 3 for a quick pa
 ```
 
 It needs `go`, `zig`, `cargo`, `hyperfine`, `clang` and `node`. The script
-fetches upstream at a pinned commit (48fce55) into `$TMPDIR/nomen_bench2`
+fetches upstream at a pinned commit (48fce55) into `~/.cache/nomen_bench2`
 (override with `BENCH2_CACHE`), builds everything, checks every program's
 output with upstream's `check.sh`, then times each one with hyperfine and
 prints the tables below.
