@@ -5,6 +5,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import BitsetNode from "../nodes/BitsetNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import EnumNode from "../nodes/EnumNode.ts";
 import ExtendNode from "../nodes/ExtendNode.ts";
@@ -707,9 +708,12 @@ function type_names_user_struct(type: Type | undefined, names: BlockNames): bool
 	if (names.local_types?.has(type.name)) return true;
 	const nested = [...(type.type_args ?? []), ...(type.tuple_types ?? [])];
 	if (type.elem) nested.push(type.elem);
+	// A type argument may already name the struct's label (`main_ErrorDef`,
+	// resolved at gather when a sibling scope shares the source name).
 	return nested.some(
 		(t) =>
 			names.user_structs.has(t.name) ||
+			!!names.struct_labels?.has(t.name) ||
 			!!names.local_types?.has(t.name) ||
 			type_names_user_struct(t, names),
 	);
@@ -1069,7 +1073,14 @@ function apply_extensions(block: BlockNode, status: CheckStatus) {
 	for (const node of block.statements) {
 		if (node.node_type !== "extend") continue;
 		const ext = node as ExtendNode;
-		const target = status.structs.find((s) => s.name === ext.name);
+		// A struct this block declares comes first: one in a function body
+		// may be labelled apart (`main_Box`) from a same-named type elsewhere.
+		const local = block.statements.find(
+			(n) => n.node_type === "struct" && (n as StructNode).source_name === ext.name,
+		) as StructNode | undefined;
+		const target = local
+			? status.structs.find((s) => s.name === local.name)
+			: status.structs.find((s) => s.name === ext.name);
 		if (!target) {
 			add_error(status, `Cannot extend unknown type: ${ext.name}`, ext.start);
 			continue;
@@ -1138,6 +1149,41 @@ function resolve_signature_type_names(
 		for (const elem of type.tuple_types ?? []) resolve(elem, type_params);
 		if (type.elem) resolve(type.elem, type_params);
 	};
+	const rename = (name: string, type_params: readonly string[]): string => {
+		if (!relabelled.has(name) || type_params.includes(name)) return name;
+		return resolve_declared_type(name, status)?.name ?? name;
+	};
+	const resolve_body_names = (node: BaseNode, type_params: readonly string[]) => {
+		switch (node.node_type) {
+			case "func_call": {
+				const call = node as FunctionCallNode;
+				call.name = rename(call.name, type_params);
+				for (const arg of call.type_args ?? []) resolve(arg, type_params);
+				break;
+			}
+			case "value": {
+				const value = node as ValueNode;
+				if (value.type_args?.length) {
+					value.value = rename(value.value, type_params);
+					for (const arg of value.type_args) resolve(arg, type_params);
+				}
+				break;
+			}
+			case "declare":
+				resolve((node as DeclarationNode).type, type_params);
+				break;
+			case "access": {
+				// A type as a receiver: `BoxError.code(i)`.
+				const target = (node as AccessNode).target;
+				if (target.node_type === "value") {
+					const value = target as ValueNode;
+					value.value = rename(value.value, type_params);
+				}
+				break;
+			}
+		}
+		for (const child of child_nodes(node)) resolve_body_names(child, type_params);
+	};
 	const resolve_function = (func: FunctionNode, owner?: BaseNode, owner_params: string[] = []) => {
 		const type_params = [...owner_params, ...(func.type_params ?? [])];
 		if (owner) status.stack.push(owner);
@@ -1183,6 +1229,15 @@ function resolve_signature_type_names(
 			// a sibling's relabelled `Holder` no longer resolves: name the
 			// declarations now, while this scope is on the stack.
 			if (body_local && child.node_type === "struct" && owner_params.length) {
+				// Its methods are specialized there too (`map<U>`'s clone is
+				// checked per call): their bodies' constructions and declared
+				// types (`return Pair<U>(…)`) name this scope's declarations.
+				for (const func of owner.functions) {
+					const params = [...owner_params, ...(func.type_params ?? [])];
+					status.stack.push(owner, func);
+					for (const stmt of func.statements ?? []) resolve_body_names(stmt, params);
+					status.stack.length -= 2;
+				}
 				for (const field of (owner as StructNode).fields) {
 					resolve(field.type, owner_params);
 					if (field.value?.node_type !== "func_call") continue;

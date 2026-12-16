@@ -300,6 +300,8 @@ pub func main = () {
 `,
 		"short_circuit_hoisted_args",
 		"6 0 7\nyes\n8 true false true\n",
-		{ raw: true, js: true },
+		// Alone: it reads file-scope globals, which the shared program
+		// would make locals of its test function.
+		{ raw: true, js: true, alone: true },
 	);
 });

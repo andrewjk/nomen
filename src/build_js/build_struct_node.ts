@@ -17,7 +17,14 @@ import { copy_if_value_struct } from "./types.ts";
  *    construction is the factory, and the GC replaces destroy.
  */
 export default function build_struct_node(node: StructNode, status: BuildStatus): void {
-	if (node.is_generic) return;
+	if (node.is_generic) {
+		// A nested generic's instantiations take its place (and its scope:
+		// their methods call the function's nested functions).
+		for (const mono of status.nested_struct_specializations?.get(node.name) ?? []) {
+			build_struct_node(mono, status);
+		}
+		return;
+	}
 
 	const fields = node.fields.filter((f) => !!f.name);
 	// Positional arguments fill the REQUIRED fields only (SPEC, struct

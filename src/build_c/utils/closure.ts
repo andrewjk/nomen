@@ -136,10 +136,11 @@ function materialize_named_function_descriptor(func: FunctionNode, status: Build
 
 /**
  * Emit (once per lambda per TU) the static descriptor for a capture-free
- * lambda, and return the descriptor expression. The lambda's definition
- * (with its hidden env parameter) has already been emitted by
- * build_lambda_closure_value via build_function_node — headers carry its
- * prototype.
+ * lambda, and return the descriptor expression. The header holds only a
+ * tentative definition: a nested function can name an enclosing function's
+ * lambda (`var func quad = (y) => y * 4`) before that lambda is built, so
+ * its prototype may not be in the headers yet. The initialized definition
+ * flushes with the closure definitions, after every function.
  */
 function materialize_lambda_descriptor(func: FunctionNode, status: BuildStatus): string {
 	ensure_closure_runtime(status);
@@ -147,7 +148,10 @@ function materialize_lambda_descriptor(func: FunctionNode, status: BuildStatus):
 	const existing = status.closure_descriptors?.get(code);
 	if (existing) return existing;
 	const descriptor = `_nomen_closure_desc_${code}`;
-	status.headers += `static struct nomen_closure ${descriptor} = { (void *)${code}, NULL, 0, NULL };\n`;
+	status.headers += `static struct nomen_closure ${descriptor};\n`;
+	status.closure_definitions =
+		(status.closure_definitions ?? "") +
+		`static struct nomen_closure ${descriptor} = { (void *)${code}, NULL, 0, NULL };\n\n`;
 	status.closure_descriptors!.set(code, `&${descriptor}`);
 	return `&${descriptor}`;
 }

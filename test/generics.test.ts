@@ -2488,6 +2488,30 @@ Console.write_line("\\{s.length} \\{s.has(P(2, 1))} \\{s.has(null)} \\{s.has(P(3
 			"3 true true false\n",
 		);
 
+		// A derived `hash` binds per conformer; its `?.` chain was shared
+		// between the clones, so the second conformer (the `P?` key's
+		// wrapper) read the first one's field.
+		run(
+			"two_conformers_nullable_chain",
+			`
+mv struct K: Hashable, Equatable {
+	mv string? v
+}
+struct P: Hashable, Equatable {
+	var int x
+}
+var s = Set<K>()
+s.add(K("a"))
+s.add(K(null))
+var t = Set<P?>()
+t.add(P(1))
+t.add(null)
+t.add(P(1))
+Console.write_line("\\{s.length} \\{t.length} \\{t.has(P(1))}")
+`,
+			"2 2 true\n",
+		);
+
 		run(
 			"map_int_opt_key",
 			`

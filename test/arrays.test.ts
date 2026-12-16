@@ -403,7 +403,9 @@ pub func main = () {
 `,
 		"array_global_at_in_func",
 		"10 20 30",
-		{ raw: true },
+		// Alone: it reads file-scope globals, which the shared program
+		// would make locals of its test function.
+		{ raw: true, alone: true },
 	);
 
 	batch.test(
@@ -694,7 +696,9 @@ Console.write("\\{n}")
 `,
 		"array_literal_wrap_stack_global",
 		"12",
-		{ raw: true },
+		// Alone: it reads file-scope globals, which the shared program
+		// would make locals of its test function.
+		{ raw: true, alone: true },
 	);
 
 	batch.test(

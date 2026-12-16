@@ -3,6 +3,7 @@ import { child_nodes } from "../nodes/child_nodes.ts";
 import { specialization_key } from "../nodes/FunctionNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type RootNode from "../nodes/RootNode.ts";
+import type StructNode from "../nodes/StructNode.ts";
 import { emit, stmt } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 
@@ -62,6 +63,7 @@ function is_library(node: BaseNode): boolean {
  */
 function collect_nested_specializations(root: RootNode, status: BuildStatus): void {
 	const nested = new Set<string>();
+	const nested_structs = new Set<string>();
 	const visit = (node: BaseNode, depth: number): void => {
 		if (node.node_type === "func") {
 			const func = node as FunctionNode;
@@ -69,10 +71,24 @@ function collect_nested_specializations(root: RootNode, status: BuildStatus): vo
 			for (const child of child_nodes(node)) visit(child, depth + 1);
 			return;
 		}
+		if (node.node_type === "struct" && depth > 0 && (node as StructNode).is_generic) {
+			nested_structs.add((node as StructNode).name);
+		}
 		for (const child of child_nodes(node)) visit(child, depth);
 	};
 	for (const statement of root.statements) {
 		if (!is_library(statement)) visit(statement, 0);
+	}
+	if (nested_structs.size) {
+		status.nested_struct_specializations = new Map();
+		for (const statement of root.statements) {
+			if (statement.node_type !== "struct" || is_library(statement)) continue;
+			const template = (statement as StructNode).generic_name;
+			if (!template || !nested_structs.has(template)) continue;
+			const list = status.nested_struct_specializations.get(template) ?? [];
+			list.push(statement as StructNode);
+			status.nested_struct_specializations.set(template, list);
+		}
 	}
 	if (nested.size === 0) return;
 	status.nested_specializations = new Map();
@@ -87,6 +103,13 @@ function collect_nested_specializations(root: RootNode, status: BuildStatus): vo
 }
 
 function is_nested_specialization(node: BaseNode, status: BuildStatus): boolean {
+	if (node.node_type === "struct") {
+		const template = (node as StructNode).generic_name;
+		return (
+			!!template &&
+			!!status.nested_struct_specializations?.get(template)?.includes(node as StructNode)
+		);
+	}
 	const key = node.node_type === "func" ? (node as FunctionNode).specialization_of : undefined;
 	return !!key && !!status.nested_specializations?.get(key)?.includes(node as FunctionNode);
 }

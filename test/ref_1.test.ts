@@ -159,7 +159,9 @@ pub func main = () {
 `,
 			"ref_binding_root_scope",
 			"1 1\n1",
-			{ raw: true },
+			// Alone: it reads file-scope globals, which the shared program
+			// would make locals of its test function.
+			{ raw: true, alone: true },
 		);
 
 		batch.test(

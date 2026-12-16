@@ -39,6 +39,13 @@ export default function check(
 		 *  still reached one (BuildResult.skipped_reached); compile_program
 		 *  handles that by compiling again without skipping. */
 		skip_dead_library?: boolean;
+		/** Type names declared outside this program's source — the prebuilt
+		 *  System object's, when the build links that instead of compiling
+		 *  System in (the test harness's split build). A type a function
+		 *  body declares under one of these names is labelled apart
+		 *  (`main_Cell`), as if the name were declared twice, so its C
+		 *  struct and functions don't collide with the object's. */
+		reserved_type_names?: Iterable<string>;
 	},
 ): CheckResult {
 	const end_static_mono_requests = begin_static_mono_requests();
@@ -124,6 +131,10 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 	// the stamp as an inferred `mv` when the element's type turns out to be
 	// a mv struct. The stamps don't change the tree's shape.
 	status.type_name_counts = count_declared_type_names(root, move_on_last_use_enabled());
+	for (const name of options?.reserved_type_names ?? []) {
+		const count = status.type_name_counts.get(name);
+		if (count) status.type_name_counts.set(name, count + 1);
+	}
 	// Library bodies nothing live names are skipped (after the `#if` fold,
 	// so a raw arm is visible as raw; see dead_library.ts).
 	if (options?.skip_dead_library) mark_dead_library_bodies(root);

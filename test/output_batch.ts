@@ -7,7 +7,10 @@ import util from "node:util";
 import { expect, test } from "vite-plus/test";
 
 import build, { build_needs_objc, default_platform } from "../src/build";
-import build_and_check_output, { shadows_system } from "./build_and_check_output";
+import build_and_check_output, {
+	shadows_system,
+	system_type_names,
+} from "./build_and_check_output";
 import { compiler_source_hash } from "./build_cache";
 import { ensure_audit_obj, OBJC_RE } from "./check_output";
 import parse_with_imports, { parse_program, parse_raw } from "./parse_with_imports";
@@ -171,7 +174,7 @@ export function output_batch(key: string) {
 }
 
 /** A whole program's `main` taking the startup `Init`. */
-const INIT_MAIN = /^((?:pub\s+)?func main = )\(Init init\)/m;
+const INIT_MAIN = /^([ \t]*(?:pub\s+)?func main = )\(Init init\)/m;
 /** A mention of `init` (the signature's own counts as one; `#init` doesn't). */
 const INIT_USE = /(?<![#\w])init\b/g;
 const IMPORT_LINE = /^import\s+\S.*$/gm;
@@ -293,8 +296,15 @@ async function build_batch(
 	// Compile; drop the tests whose lines hold the errors and try again. A
 	// whole program (`raw`) alone is parsed with `allow_user_raw` (parse_raw),
 	// so the shared program holding one is too.
+	// A test's own types are local to its `batch_test_N`. One named like a
+	// System type (`Cell`) is labelled apart from it (`batch_test_N_Cell`):
+	// the split build links the prebuilt System object, which declares every
+	// System type, used or not.
 	const allow_user_raw = [...slots.keys()].some((i) => entries[i].raw);
-	let parsed = parse_program(source, { arch, allow_user_raw });
+	const reserved_type_names = arch === "js" ? undefined : system_type_names();
+	const parse_shared = (text: string) =>
+		parse_program(text, { arch, allow_user_raw, reserved_type_names });
+	let parsed = parse_shared(source);
 	for (let round = 0; parsed.errors.length; round++) {
 		const { lines } = batch_source(entries, slots);
 		const culprits = round < MAX_EXCLUDE_ROUNDS ? blame(parsed.errors, lines) : undefined;
@@ -307,15 +317,14 @@ async function build_batch(
 			const messages = [...new Set(own.map((e) => e.message))].slice(0, 3).join("; ");
 			drop(i, `its code doesn't compile inside a function: ${messages}`);
 		}
-		parsed = parse_program(batch_source(entries, slots).source, { arch, allow_user_raw });
+		parsed = parse_shared(batch_source(entries, slots).source);
 	}
 	// One test that needs a whole-program build (a GUI/ObjC test, or one
 	// declaring a type that shadows a System type) would make the whole
 	// shared program one: System compiled in, nothing pruned (a 46-test
 	// program: 50,000 lines of asm). Find those tests and run them alone.
-	// Only a FILE-SCOPE type shadows System's: a test's own types are local
-	// to its `batch_test_N` here, labelled apart from System's (a test's
-	// `struct Box` is `batch_test_N_Box`), so they share the program.
+	// Only a FILE-SCOPE type shadows System's: a test's own types are
+	// labelled apart from System's (above), so they share the program.
 	if (arch !== "js" && slots.size > 1) {
 		const whole = (root: typeof parsed.root): boolean =>
 			build_needs_objc(root, default_platform()) || shadows_system(root, true);
@@ -329,7 +338,7 @@ async function build_batch(
 				for (const i of culprits) {
 					drop(i, "it needs a whole-program build (ObjC/GUI, or a type shadowing System's)");
 				}
-				parsed = parse_program(batch_source(entries, slots).source, { arch, allow_user_raw });
+				parsed = parse_shared(batch_source(entries, slots).source);
 				if (parsed.errors.length) {
 					throw new Error(`compile errors: ${parsed.errors.map((e) => e.message).join("; ")}`);
 				}

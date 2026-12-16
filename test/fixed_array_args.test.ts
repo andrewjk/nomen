@@ -542,7 +542,9 @@ pub func main = () {
 `,
 		"fixed_array_return_call_local",
 		"7010 7010 8011\n",
-		{ raw: true, js: true },
+		// Alone: it reads file-scope globals, which the shared program
+		// would make locals of its test function.
+		{ raw: true, js: true, alone: true },
 	);
 
 	// A `ref T[N]` parameter forwarded to a by-value `T[N]` one: aarch64 passed

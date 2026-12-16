@@ -86,6 +86,7 @@ import {
 	resolve_declared_enum,
 	resolve_declared_struct,
 	default as resolve_declared_type,
+	resolve_type_arg_names,
 } from "./utils/resolve_declared_type.ts";
 import { enforce_detach_owns_captures, enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
@@ -98,6 +99,14 @@ import { view_fields_invalidated } from "./utils/view_fields.ts";
 
 export default function check_access_node(node: AccessNode, status: CheckStatus): boolean {
 	if (!hoist_branching_target(node, status)) return false;
+	// A static call on a generic type (`Array<Rec>.with(…)`): its written
+	// type arguments name this scope's declarations, which a same-named
+	// type in a sibling function relabels apart (`two_Rec`).
+	if (node.target.node_type === "value") {
+		for (const arg of (node.target as ValueNode).type_args ?? []) {
+			resolve_type_arg_names(arg, status);
+		}
+	}
 	const ok = check_access_node_inner(node, status);
 	// A `T` read out of a nullable or array type argument's instantiation is
 	// its wrapper struct: unwrap it to the real type (generic_arg_wrap.ts).
@@ -1104,7 +1113,10 @@ export function check_access_function_node(
 					if (declared) arg_type = new Type(declared.name);
 					// A generic constructor (`Box<P>(…)`) carries its arguments.
 					const call_args = (first as FunctionCallNode).type_args;
-					if (declared && call_args?.length) arg_type.type_args = call_args;
+					if (declared && call_args?.length) {
+						for (const arg of call_args) resolve_type_arg_names(arg, status);
+						arg_type.type_args = call_args;
+					}
 				}
 				// An enum case (`Tag.none`, `Tag.name(s)`) is the enum's value.
 				if (

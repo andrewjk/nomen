@@ -4,6 +4,7 @@ import type Type from "../../nodes/Type.ts";
 import { type_contains_unresolved_param } from "../check_function_call_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { monomorphize_enum } from "./enum_mono.ts";
+import { resolve_declared_enum } from "./resolve_declared_type.ts";
 
 /**
  * Variable-mode enums (PERF_PLAN item 13, GOOSE #6): a case-qualified type
@@ -54,6 +55,15 @@ export function resolve_case_enum_type(type: Type, status: CheckStatus, start: n
 	// `case_name` (set at parse for both spellings); the flattened-name
 	// derivation remains for synthesized/replayed annotations.
 	const case_name = type.case_name ?? type.name.substring(base.length + 2);
+	// By scope: an enum a function body declares may be labelled apart
+	// (`main_Res`) from a same-named one elsewhere; the case type is named
+	// from the label (`main_Res__ok`).
+	const declared = resolve_declared_enum(base, status) as EnumNode | undefined;
+	if (declared && declared.name !== base) {
+		base = declared.name;
+		type.case_enum = base;
+		if (!type.type_args?.length) type.name = case_mono_name(base, case_name);
+	}
 	// A generic base (`Option<int>.some`): materialize the instantiation
 	// first, then resolve the case over the mono. Deferred while an arg
 	// still references an unresolved type param (a generic CONTEXT spells

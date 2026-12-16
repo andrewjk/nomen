@@ -76,6 +76,9 @@ export default interface BuildStatus {
 	 *  the generic's `specialization_of` key: emitted beside the generic so
 	 *  they share its scope (the function's local structs and functions). */
 	nested_specializations?: Map<string, FunctionNode[]>;
+	/** The same for a generic STRUCT declared inside a function body: its
+	 *  instantiations (`Runner_int`), by the template's emission name. */
+	nested_struct_specializations?: Map<string, StructNode[]>;
 	/** On-demand library lowering: emitted code, pending declarations, and the
 	 *  set of declarations already emitted. */
 	library_code: string;

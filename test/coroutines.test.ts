@@ -55,7 +55,9 @@ pub func main = () {
 `,
 			"coroutine_mutex_park",
 			"done 200, overlaps 0\n",
-			{ raw: true },
+			// Alone: it reads file-scope globals, which the shared program
+			// would make locals of its test function.
+			{ raw: true, alone: true },
 		);
 
 		batch.test(
@@ -78,7 +80,9 @@ pub func main = () {
 `,
 			"coroutine_mutex_mixed",
 			"done 180, overlaps 0\n",
-			{ raw: true },
+			// Alone: it reads file-scope globals, which the shared program
+			// would make locals of its test function.
+			{ raw: true, alone: true },
 		);
 
 		test("release builds hold the lock across parks too", async () => {
@@ -171,7 +175,9 @@ pub func main = () {
 `,
 			"coroutine_process_parallel",
 			"done 18, ticks 20, overlapped true\n",
-			{ raw: true },
+			// Alone: it reads file-scope globals, which the shared program
+			// would make locals of its test function.
+			{ raw: true, alone: true },
 		);
 
 		// More than a pipe holds on both streams at once, so the wait must
@@ -206,7 +212,9 @@ pub func main = () {
 `,
 			"coroutine_process_big",
 			"total 520000\n",
-			{ raw: true },
+			// Alone: it reads file-scope globals, which the shared program
+			// would make locals of its test function.
+			{ raw: true, alone: true },
 		);
 
 		batch.test(
@@ -245,7 +253,9 @@ pub func main = () {
 `,
 			"coroutine_process_cancel",
 			"cancelled 1, quick true, left 0\n",
-			{ raw: true },
+			// Alone: it reads file-scope globals, which the shared program
+			// would make locals of its test function.
+			{ raw: true, alone: true },
 		);
 	});
 });

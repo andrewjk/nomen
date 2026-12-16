@@ -34,6 +34,8 @@ export default function parse(
 		 *  still reached one (BuildResult.skipped_reached); compile_program
 		 *  handles that by compiling again without skipping. */
 		skip_dead_library?: boolean;
+		/** See check()'s `reserved_type_names`. */
+		reserved_type_names?: Iterable<string>;
 	},
 ): ParseResult {
 	let user_source_length = source.length;
@@ -157,6 +159,7 @@ export default function parse(
 		arch: options?.arch,
 		platform: options?.platform,
 		skip_dead_library: options?.skip_dead_library && !!library,
+		reserved_type_names: options?.reserved_type_names,
 	});
 
 	return {

@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: same-named local types, generics, error enums and lambdas in two function bodies compile apart
+Fix: a function's own types, generics, enums and lambdas work like file-scope ones

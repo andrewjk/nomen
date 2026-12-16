@@ -25,6 +25,7 @@ import LetNode from "./LetNode.ts";
 import MatchNode from "./MatchNode.ts";
 import type { MatchPattern } from "./MatchPattern.ts";
 import NestedBlockNode from "./NestedBlockNode.ts";
+import NullAccessNode from "./NullAccessNode.ts";
 import OperationNode from "./OperationNode.ts";
 import PanicNode from "./PanicNode.ts";
 import ParameterNode from "./ParameterNode.ts";
@@ -171,6 +172,20 @@ export default function clone_node(node: BaseNode): BaseNode {
 			const n = node as AccessNode;
 			const c = new AccessNode(n.start, clone_node(n.target), clone_node(n.access) as any);
 			c.is_moved = n.is_moved;
+			c.allocations = n.allocations?.map(clone_node);
+			return c;
+		}
+		case "null_access": {
+			// `a?.b`: shared, a trait default's chain would be rewritten for
+			// the first conformer (`self.v?.hash()`) and every later clone
+			// would read that conformer's field.
+			const n = node as NullAccessNode;
+			const c = new NullAccessNode(
+				n.start,
+				clone_node(n.target),
+				clone_node(n.access) as AccessFieldNode | AccessFunctionCallNode,
+			);
+			c.is_inner_hop = n.is_inner_hop;
 			c.allocations = n.allocations?.map(clone_node);
 			return c;
 		}

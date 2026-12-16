@@ -204,7 +204,9 @@ pub func main = () {
 `,
 				"work_stealing_starve",
 				"receiver ran\n",
-				{ raw: true },
+				// Alone: it reads file-scope globals, which the shared program
+				// would make locals of its test function.
+				{ raw: true, alone: true },
 			);
 
 			batch.test(

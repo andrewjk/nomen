@@ -4,6 +4,9 @@ import { output_batch } from "./output_batch";
 
 const batch = output_batch("root_scope_trait_global");
 
+// Every test here is about file-scope globals, which the shared program
+// would make locals of its test function: each runs alone.
+
 // BUGS.md #5's shaped gap for trait-typed root globals: a root-scope
 // `var Trait g = Concrete()` must keep MODULE-scope storage (so every other
 // function resolves the symbol) and its handle binding must be visible from
@@ -29,7 +32,7 @@ pub func main = () {
 `,
 		"root_trait_global",
 		"woof",
-		{ raw: true },
+		{ raw: true, alone: true },
 	);
 
 	batch.test(
@@ -54,7 +57,7 @@ pub func main = () {
 `,
 		"root_trait_global_str",
 		"Rex|destroy:Rex",
-		{ raw: true },
+		{ raw: true, alone: true },
 	);
 
 	batch.test(
@@ -78,7 +81,7 @@ pub func main = () {
 `,
 		"root_trait_global_arg",
 		"woof7 woof3",
-		{ raw: true },
+		{ raw: true, alone: true },
 	);
 
 	batch.test(
@@ -102,7 +105,7 @@ pub func main = () {
 `,
 		"root_trait_global_relay",
 		"woof5",
-		{ raw: true },
+		{ raw: true, alone: true },
 	);
 
 	batch.test(
@@ -127,6 +130,6 @@ pub func main = () {
 `,
 		"root_trait_global_return",
 		"woof",
-		{ raw: true },
+		{ raw: true, alone: true },
 	);
 });

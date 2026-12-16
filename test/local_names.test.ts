@@ -487,4 +487,263 @@ pub func main = () {
 		"eof wrapped: boom",
 		{ raw: true },
 	);
+
+	batch.test(
+		"a nested function passes its enclosing function's lambda var",
+		`
+import System
+
+func apply = (func (int, out int) f, int x, out int) { return f(x) }
+
+func outer = () {
+	var func (int, out int) quad = (y) => y * 4
+	func inner = () {
+		Console.write("\\{apply(quad, 3)}")
+	}
+	inner()
+}
+
+pub func main = () {
+	outer()
+}
+`,
+		"local_names_nested_lambda_var",
+		"12",
+		{ raw: true },
+	);
+
+	batch.test(
+		"a function's own type named like a System type",
+		`
+import System
+
+func one = () {
+	mv struct Cell {
+		var int x
+		var int y
+	}
+	var p = Box<Cell>(Cell(10, 20))
+	Console.write("\\{p.x + p.y} ")
+}
+
+pub func main = () {
+	one()
+	struct Cell {
+		var int value
+	}
+	const c = Cell(7)
+	Console.write("\\{c.value}")
+}
+`,
+		"local_names_system_type_name",
+		"30 7",
+		{ raw: true },
+	);
+
+	batch.test(
+		"a static call's type argument names the function's own struct",
+		`
+import System
+
+func one = () {
+	mv struct Rec {
+		mv string name
+	}
+	var q = Array<Rec>.with(Rec("q"), 2)
+	Console.write("\\{q.length} ")
+}
+
+pub func main = () {
+	one()
+	mv struct Rec {
+		mv string name
+	}
+	var r = [Rec("p")]
+	var q = Array<Rec>.with(Rec("q"), 2)
+	const rs = r + q
+	var b = Array.with(Box<Rec>(Rec("b")), 2)
+	Console.write(rs.at_or(2, Rec("-")).name + b.at_or_panic(1).name)
+}
+`,
+		"local_names_static_type_arg",
+		"2 qb",
+		{ raw: true },
+	);
+
+	batch.test(
+		"an extend and a generic call use the function's own struct",
+		`
+import System
+
+func one = () {
+	struct Version {
+		var int major
+	}
+	extend struct Version {
+		func bump = (ref self) {
+			self.major = self.major + 1
+		}
+	}
+	var v = Version(1)
+	v.bump()
+	Console.write("\\{v.major} ")
+}
+
+pub func main = () {
+	one()
+	struct Version {
+		var int major
+		var int minor
+
+		func #op_cmp = (self, Version other, out int) {
+			if self.major != other.major {
+				return self.major - other.major
+			}
+			return self.minor - other.minor
+		}
+	}
+	extend struct Version {
+		func bump = (ref self) {
+			self.minor = self.minor + 1
+		}
+	}
+	func larger<T> = (T a, T b, out T) {
+		if a > b {
+			return a
+		}
+		return b
+	}
+	var top = larger(Version(1, 2), Version(2, 0))
+	top.bump()
+	Console.write("\\{top.major}.\\{top.minor}")
+}
+`,
+		"local_names_extend_and_infer",
+		"2 2.1",
+		{ raw: true },
+	);
+
+	batch.test(
+		"a local generic struct's methods name the function's own types",
+		`
+import System
+
+func one = () {
+	struct Pair<T> {
+		var T first
+	}
+	error Oops {
+		case bad
+	}
+	Console.write("\\{Pair<int>(1).first} ")
+}
+
+pub func main = () {
+	one()
+	error Oops {
+		case code(int n)
+	}
+	mv struct Pair<T> {
+		var T first
+		var T second
+
+		pub func map<U> = (self, func (T, out U) f, out Pair<U>) {
+			return Pair<U>(f(self.first), f(self.second))
+		}
+
+		pub func fail = (self, int n, out string ! Oops) {
+			const err = Oops.code(n)
+			return err
+		}
+	}
+	const p = Pair<int>(3, 4)
+	const s = p.map((int x, out string) => "n\\{x}")
+	const f = p.fail(7) !! "failed"
+	Console.write("\\{s.first} \\{s.second} \\{f}")
+}
+`,
+		"local_names_generic_method_types",
+		"1 n3 n4 failed",
+		{ raw: true },
+	);
+
+	batch.test(
+		"a local generic struct's method calls a nested function",
+		`
+import System
+
+pub func main = () {
+	func twice = (int n, out int) {
+		return n * 2
+	}
+	struct Plain {
+		var int value
+		pub func go = (self, out int) {
+			return twice(self.value)
+		}
+	}
+	struct Runner<T> {
+		var T value
+		pub func go = (self, int n, out int) {
+			return twice(n)
+		}
+	}
+	const p = Plain(3)
+	const r = Runner<int>(1)
+	Console.write("\\{p.go()} \\{r.go(5)} \\{r.value}")
+}
+`,
+		"local_names_generic_method_nested_fn",
+		"6 10 1",
+		{ raw: true, js: true },
+	);
+
+	batch.test(
+		"a nested function's List return over a relabelled struct is sized after its fields",
+		`
+import System
+
+func one = () {
+	mv struct ErrorDef {
+		mv tag = ""
+		var status = 0
+	}
+	var defs = List<ErrorDef>()
+	defs.push(ErrorDef())
+	Console.write("\\{defs.length} ")
+}
+
+pub func main = () {
+	one()
+	mv struct Matcher {
+		var status = 0
+		mv body_values = List<string>()
+	}
+	mv struct ErrorDef {
+		mv tag = ""
+		mv matchers = List<Matcher>()
+	}
+	func make_defs = (out List<ErrorDef>) {
+		var ds = List<ErrorDef>()
+		var i = 0
+		while i < 3; i += 1 {
+			var d = ErrorDef()
+			d.tag = "t\\{i}"
+			var m = Matcher()
+			m.body_values.push("v\\{i}")
+			d.matchers.push(mv m)
+			ds.push(mv d)
+		}
+		return ds
+	}
+	var ds = make_defs()
+	const def = ds.at_or_panic(1)
+	const m = def.matchers.at_or_panic(0)
+	Console.write(def.tag.copy() + " " + m.body_values.at_or_panic(0))
+}
+`,
+		"local_names_deferred_list_return",
+		"1 t1 v1",
+		{ raw: true },
+	);
 });

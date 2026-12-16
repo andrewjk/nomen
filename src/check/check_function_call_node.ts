@@ -182,7 +182,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	// name dispatch — and its is_library/shadow guardrails — are gone.
 	const spawn_hook_struct = resolve_declared_struct(node.name, status) as StructNode | undefined;
 	const magic_ctor = spawn_hook_struct?.functions.some((f) => f.name === "#spawn")
-		? node.name
+		? spawn_hook_struct!.name
 		: undefined;
 	// The construction takes an UNEVALUATED CALL (`Thread(work(n))`) or a
 	// zero-argument FUNCTION VALUE (`Thread(() => work(n))` — a lambda
@@ -1352,6 +1352,43 @@ function retarget_own_static_calls(
 	for (const stmt of statements) visit(stmt);
 }
 
+const declaring_scope_cache = new WeakMap<BaseNode, FunctionNode[]>();
+
+/**
+ * The nested functions in scope where a generic struct is declared: those of
+ * every function body enclosing its declaration, outermost first (so the
+ * innermost wins a by-name lookup). Empty for a file-scope struct.
+ */
+function declaring_scope_functions(
+	struct: StructNode,
+	root: RootNode,
+	status: CheckStatus,
+): FunctionNode[] {
+	const generic_name = (struct as { generic_name?: string }).generic_name;
+	const template =
+		(generic_name && status.structs.find((s) => s.name === generic_name && s.is_generic)) || struct;
+	const cached = declaring_scope_cache.get(template);
+	if (cached) return cached;
+	let found: FunctionNode[] = [];
+	const visit = (statements: BaseNode[], enclosing: FunctionNode[]): boolean => {
+		for (const stmt of statements) {
+			if (stmt === template) {
+				found = enclosing.flatMap((f) =>
+					(f.statements ?? []).filter((n): n is FunctionNode => n.node_type === "func"),
+				);
+				return true;
+			}
+			if (stmt.node_type !== "func") continue;
+			const func = stmt as FunctionNode;
+			if (visit(func.statements ?? [], [...enclosing, func])) return true;
+		}
+		return false;
+	};
+	visit(root.statements, []);
+	declaring_scope_cache.set(template, found);
+	return found;
+}
+
 /**
  * Check a generic struct method's mono clone (monomorphize): its own status
  * over the shared tables, rooted at the program root like a specialized free
@@ -1386,12 +1423,16 @@ export function check_mono_method(
 	const enum_methods = scope?.functions?.filter(
 		(f) => f.enum_method_of && !status.functions.includes(f),
 	);
+	// A struct a function body declares calls that body's nested functions
+	// (and its enclosing bodies') by name, as its non-generic methods do.
+	const nested = struct.is_library ? [] : declaring_scope_functions(struct, root, status);
+	const extra = [...(enum_methods ?? []), ...nested.filter((f) => !status.functions.includes(f))];
 	const tables = {
 		structs: merge(scope?.structs, status.structs),
 		traits: merge(scope?.traits, status.traits),
 		enums: status.enums,
 		bitsets: status.bitsets,
-		functions: enum_methods?.length ? [...status.functions, ...enum_methods] : status.functions,
+		functions: extra.length ? [...status.functions, ...extra] : status.functions,
 	};
 	const method_status: CheckStatus = {
 		stack: [root],
@@ -3490,7 +3531,11 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 		// registered struct, and the constructor's return type is that
 		// struct. (Stage 2: the inference source for bare-T params of
 		// reflection-driven generics.)
-		const ctor_struct = status.structs.findLast((s) => s.name === fc.name);
+		// By scope: a struct a function body declares may be labelled apart
+		// (`main_Version`) from a same-named one elsewhere.
+		const ctor_struct =
+			resolve_declared_struct(fc.name, status) ??
+			status.structs.findLast((s) => s.name === fc.name);
 		if (ctor_struct) return new Type(ctor_struct.name);
 		return fc.type;
 	}

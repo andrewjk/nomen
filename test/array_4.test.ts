@@ -442,7 +442,9 @@ pub func main = (Init init) {
 `,
 			"global_const_array_literals",
 			"alpha\ngamma\n3 4\n30 3\n",
-			{ raw: true },
+			// Alone: it reads file-scope globals, which the shared program
+			// would make locals of its test function.
+			{ raw: true, alone: true },
 		);
 
 		// `const Array<T> X = [...]` at file scope took the heap-array path, which
@@ -580,7 +582,9 @@ pub func main = () {
 `,
 			"global_const_array_coalesce",
 			"2 3 2 3 2 3 8\n",
-			{ raw: true, js: true },
+			// Alone: it reads file-scope globals, which the shared program
+			// would make locals of its test function.
+			{ raw: true, js: true, alone: true },
 		);
 
 		batch.test(
@@ -613,7 +617,9 @@ pub func main = () {
 `,
 			"global_const_heap_array_literals",
 			"23 4502 cde\n",
-			{ raw: true, js: true },
+			// Alone: it reads file-scope globals, which the shared program
+			// would make locals of its test function.
+			{ raw: true, js: true, alone: true },
 		);
 
 		// A local `const Array<int> t = [...]` of primitives (or strings) is stack

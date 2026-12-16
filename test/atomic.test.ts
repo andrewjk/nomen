@@ -41,7 +41,9 @@ pub func main = () {
 `,
 		"atomic_ref_borrow_bump",
 		"1\n",
-		{ raw: true },
+		// Alone: it reads file-scope globals, which the shared program
+		// would make locals of its test function.
+		{ raw: true, alone: true },
 	);
 
 	batch.test(
