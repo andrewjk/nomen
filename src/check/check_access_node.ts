@@ -83,6 +83,7 @@ import {
 } from "./utils/ownership.ts";
 import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import {
+	resolve_declared_enum,
 	resolve_declared_struct,
 	default as resolve_declared_type,
 } from "./utils/resolve_declared_type.ts";
@@ -1112,8 +1113,11 @@ export function check_access_function_node(
 					(first as AccessNode).target.node_type === "value"
 				) {
 					const enum_name = ((first as AccessNode).target as ValueNode).value;
-					const en = status.enums.find((e) => e.name === enum_name && !e.is_generic);
-					if (en) arg_type = new Type(en.name);
+					// By scope: a body-declared enum may be relabelled (`f_Tag`).
+					const en = resolve_declared_enum(enum_name, status) as
+						| import("../nodes/EnumNode.ts").default
+						| undefined;
+					if (en && !en.is_generic) arg_type = new Type(en.name);
 				}
 				// An unchecked call argument (`Array.with(a.to_string(), 2)`) has
 				// no stamped type yet: take the element from the declared type

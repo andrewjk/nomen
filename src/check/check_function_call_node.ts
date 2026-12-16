@@ -1267,7 +1267,7 @@ export function monomorphize(
 				func: cloned,
 				struct: mono_struct,
 				bindings: mono_type_bindings,
-				scope: { structs: status.structs, traits: status.traits },
+				scope: { structs: status.structs, traits: status.traits, functions: status.functions },
 			});
 		} else {
 			check_mono_method(cloned, mono_struct, status, mono_type_bindings);
@@ -1379,12 +1379,19 @@ export function check_mono_method(
 		for (const item of local) if (!merged.includes(item)) merged.push(item);
 		return merged;
 	};
+	// The scope's enum methods (`enum__<Enum>__hash`, hoisted where a
+	// function body declares its enum) come along too: their names carry
+	// the enum's unique emission label, so they shadow nothing, and a
+	// `Map<Tag, int>`'s `key.hash()` must find a body-declared `Tag`'s.
+	const enum_methods = scope?.functions?.filter(
+		(f) => f.enum_method_of && !status.functions.includes(f),
+	);
 	const tables = {
 		structs: merge(scope?.structs, status.structs),
 		traits: merge(scope?.traits, status.traits),
 		enums: status.enums,
 		bitsets: status.bitsets,
-		functions: status.functions,
+		functions: enum_methods?.length ? [...status.functions, ...enum_methods] : status.functions,
 	};
 	const method_status: CheckStatus = {
 		stack: [root],

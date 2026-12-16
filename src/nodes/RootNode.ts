@@ -57,4 +57,6 @@ export default class RootNode extends BaseNode implements BlockNode {
 export interface MonoMethodScope {
 	structs: CheckStatus["structs"];
 	traits: CheckStatus["traits"];
+	/** The scope's functions; only its enum methods are used. */
+	functions?: CheckStatus["functions"];
 }

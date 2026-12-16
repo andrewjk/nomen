@@ -266,10 +266,13 @@ function eq_source(enum_node: EnumNode): string {
 /** The derived `to_string`: `Shape.rect(w=1, h=2)`, `Shape.dot`. */
 function to_string_source(enum_node: EnumNode): string {
 	const name = enum_node.name;
+	// Rendered as written: a body-declared enum relabelled apart (`f_Shape`)
+	// still prints `Shape`.
+	const shown = enum_node.source_name ?? name;
 	const arms = enum_node.cases.map((c) => {
-		if (!c.params.length) return `\t\tcase .${c.name} -> "${name}.${c.name}"`;
+		if (!c.params.length) return `\t\tcase .${c.name} -> "${shown}.${c.name}"`;
 		const fields = c.params.map((p) => `${p.name}=\\{${p.name}}`).join(", ");
-		return `\t\tcase .${c.name}(${c.params.map((p) => p.name).join(", ")}) -> "${name}.${c.name}(${fields})"`;
+		return `\t\tcase .${c.name}(${c.params.map((p) => p.name).join(", ")}) -> "${shown}.${c.name}(${fields})"`;
 	});
 	return `func ${enum_method_name(name, "to_string")} = (${name} _self, out string) {\n\treturn match _self {\n${arms.join("\n")}\n\t}\n}\n`;
 }

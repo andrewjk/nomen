@@ -54,7 +54,15 @@ function resolve_in(
 		if (nested.length) return nested.at(-1);
 		return nearest(by_source, status);
 	}
-	return by_source[0] ?? visible.findLast((n) => n.name === name);
+	return (
+		by_source[0] ??
+		visible.findLast((n) => n.name === name) ??
+		// A scope-labelled declaration named by its emission label
+		// (`f_Point`, as a generic specialized over it spells its `T`) is
+		// that declaration wherever the reference is checked: labels are
+		// unique program-wide.
+		arr.findLast((n) => n.emission_scope && n.source_name !== n.name && n.name === name)
+	);
 }
 
 /**
@@ -113,6 +121,16 @@ export function resolve_declared_struct(
 ): DeclaredTypeNode | undefined {
 	if (!qualifier && status.type_params.includes(name)) return undefined;
 	return resolve_in(name, status.structs as readonly DeclaredTypeNode[], status, qualifier);
+}
+
+/** Enum-specific variant of {@link resolve_declared_type} (`META.info(E).cases`). */
+export function resolve_declared_enum(
+	name: string,
+	status: CheckStatus,
+	qualifier?: string,
+): DeclaredTypeNode | undefined {
+	if (!qualifier && status.type_params.includes(name)) return undefined;
+	return resolve_in(name, status.enums as readonly DeclaredTypeNode[], status, qualifier);
 }
 
 /**

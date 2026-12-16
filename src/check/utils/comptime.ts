@@ -34,7 +34,10 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type AttributeMeta from "../../types/AttributeMeta.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { distribute_member, fold_member_pragmas, type PragmaConsts } from "./pragma.ts";
-import resolve_declared_type, { resolve_declared_struct } from "./resolve_declared_type.ts";
+import resolve_declared_type, {
+	resolve_declared_enum,
+	resolve_declared_struct,
+} from "./resolve_declared_type.ts";
 
 /** The fold consts for generated code's member pragmas (the main fold ran
  *  at check() start, before any generation existed). */
@@ -458,7 +461,7 @@ function resolve_meta_iterable(node: BaseNode, status: CheckStatus): IterableRes
 		return { deferred: true };
 	}
 	if (member === "cases") {
-		const enum_node = status.enums.findLast((e) => e.name === type_name);
+		const enum_node = resolve_declared_enum(type_name, status) as EnumNode | undefined;
 		if (!enum_node || enum_node.is_generic) {
 			return {
 				error: `META.info: unknown enum '${type_name}' — .cases reflects over enum types`,
@@ -772,6 +775,29 @@ export function substitute_pragma_iterables(
 	for (const stmt of statements) visit(stmt);
 }
 
+const DECLARATION_NODE_TYPES = new Set(["func", "struct", "enum", "bitset", "trait", "extend"]);
+
+/**
+ * Whether a `#for`'s arm holds only declarations (functions, types,
+ * `extend`s, or further such loops). A body-scope loop like that generates
+ * declarations exactly as a file-scope one does — it has no runtime
+ * statements and so no iteration locals to keep apart — so the body's
+ * gather expands it early and flat (see check_block_node): the generated
+ * functions and types are the body's own, and an `extend` it generates is
+ * merged before the walk.
+ */
+export function generates_declarations_only(loop: PragmaForNode): boolean {
+	const statements = loop.block.statements ?? [];
+	return (
+		statements.length > 0 &&
+		statements.every(
+			(stmt) =>
+				DECLARATION_NODE_TYPES.has(stmt.node_type) ||
+				(stmt.node_type === "pragma_for" && generates_declarations_only(stmt as PragmaForNode)),
+		)
+	);
+}
+
 /**
  * Expand every FILE-SCOPE `#for` in place, before the gather's extension
  * merge and the statement walk.
@@ -793,10 +819,12 @@ export function expand_file_scope_pragmas(
 	block: { statements: BaseNode[] },
 	status: CheckStatus,
 	on_generated: (statements: BaseNode[]) => void,
+	declarations_only = false,
 ): void {
 	for (let i = 0; i < block.statements.length; i++) {
 		const stmt = block.statements[i];
 		if (stmt.node_type !== "pragma_for") continue;
+		if (declarations_only && !generates_declarations_only(stmt as PragmaForNode)) continue;
 		const iterations = expand_pragma_for(stmt as PragmaForNode, status);
 		if (iterations === null) continue; // deferred: unreachable at file scope
 		const flat: BaseNode[] = [];
@@ -1944,7 +1972,10 @@ export function rewrite_meta_name_chains(
 							const declared = resolve_declared_struct(type_name, status);
 							if (declared && (declared as StructNode).type_params.length === 0) {
 								const struct = declared as StructNode;
-								if (meta_arg === "") return comptime_string(n.start, struct.name);
+								// The name as written: a body-declared type
+								// relabelled apart (`f_Point`) is still `Point`.
+								if (meta_arg === "")
+									return comptime_string(n.start, struct.source_name ?? struct.name);
 								if (meta_arg === "#count") {
 									// A comptime int: the number of fields `#for`
 									// iterates (typed fields — the same filter
