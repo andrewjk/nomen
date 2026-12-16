@@ -59,6 +59,7 @@ export default function parse_function(
 	// `Regex.match(...)`), which parses in its own unambiguous position.
 	let name = name_override || "";
 	let comptime_name: string | undefined;
+	const name_start = get_index(status);
 	if (!name_override) {
 		if (
 			peek_current(status) === "#" &&
@@ -68,6 +69,23 @@ export default function parse_function(
 			// A `#`-lifecycle or operator name (`#init`, `#op_eq`, ...).
 			consume(status); // #
 			name = `#${consume(status)}`;
+		} else if (
+			peek_current(status) === "#" &&
+			/^[A-Za-z_]\w*$/.test(status.tokens[status.i + 1]?.value ?? "") &&
+			status.tokens[status.i + 1].i === status.tokens[status.i].i + 1
+		) {
+			// `func #frob`: a `#` name glued to a word that isn't one of the
+			// members above. Say so once and keep the name, rather than reading
+			// it as a broken `#{...}` splice (whose follow-on errors bury it).
+			const start = get_index(status);
+			consume(status); // #
+			const word = consume(status);
+			add_error(
+				status,
+				`'#${word}' isn't a member the compiler knows — the '#' members are #init, #destroy, #handle and the #op_ operators (a name splice is '#{dotted.path}')`,
+				start,
+			);
+			name = `#${word}`;
 		} else {
 			// A comptime name splice — `func #{field.name} = ...` or a glued
 			// prefix/suffix template (`func get_#{field.name}`) inside a `#for`
@@ -96,6 +114,12 @@ export default function parse_function(
 	};
 	if (op_internal[name]) {
 		name = op_internal[name];
+	} else if (name.startsWith("#op_")) {
+		add_error(
+			status,
+			`'${name}' isn't an operator the compiler knows — the operators are ${Object.keys(op_internal).join(", ")}`,
+			name_start,
+		);
 	}
 	const parent_for_type = status.stack.at(-1);
 	let return_type = new Type("");
