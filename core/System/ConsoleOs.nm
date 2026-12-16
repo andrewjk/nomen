@@ -13,6 +13,12 @@
 //
 // `internal`: the System library's own building block, not user surface.
 internal struct ConsoleOs {
+	// Behind `Console.write_line` and its readers. `Console.write` and
+	// `unbuffered` stay raw: they need `printf`'s C varargs or the `stdout`
+	// global, which a foreign func can't reach.
+	foreign func puts = (string text, out int32)
+	foreign func getchar = (out int32)
+
 	internal func read_hidden_line = (view string prompt, mv out string) {
 		#if META.arch != "js" {
 			#raw("c", "file") {

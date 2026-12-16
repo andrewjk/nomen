@@ -132,7 +132,9 @@ test("the defaults are ON", () => {
 test("a call to a non-spliceable method keeps the host on the bl path", () => {
 	// int.to_string() is neither an foreign nor a spliceable method
 	// (scalar receiver — the at_or receipt class), so the candidate
-	// refuses and the call site keeps the real call.
+	// refuses and the call site keeps the real call. (Not passed to
+	// `Console.write_line`: that is a spliceable one-liner over `puts`
+	// now, and the candidate takes the whole call.)
 	const src = `
 import System
 
@@ -140,7 +142,7 @@ struct Tag {
 	var int n = 0
 
 	func render = (ref self) {
-		Console.write_line(self.n.to_string())
+		self.n = self.n.to_string().length
 	}
 }
 

@@ -1462,3 +1462,61 @@ hand copy in `Map_int_int_add`: a 96-byte frame appears, the hash tag spills to
 Once the aarch64 inliner splices a one-loop callee with an early return
 without the frame and spills (and threads the return value's sign test into
 the branch), the copies can collapse into the helper. Until then they stay.
+
+## String and StringBuilder raw bodies: Nomen versions measured slower
+
+Rewriting `String`'s `==`, `<`, `to_string`, `+` and `*`, and
+`StringBuilder`'s `append_char`, `append_int` and `take_since`, in Nomen
+(over `memcmp`/`memcpy` foreign funcs, with a StringBuilder and an
+exact-size `reserve_exact` for the allocating ones) gave the same output and
+passed `--audit`, but lost on the release benchmarks (cycles, new vs raw,
+load ~10):
+
+| op | C | aarch64 |
+|---|---|---|
+| `==` | -5% | +20% |
+| `<` | -2% | +7% |
+| `append_char` | -9% | +10% |
+| `to_string` (copy) | +2% | +25% |
+| `+` | +8% | +27% |
+| `append_int` | +31% | +24% |
+| `take_since` | +27% | +30% |
+| `*` | +71% | +48% |
+
+So they stay raw. What the aarch64 code showed, for whoever revisits:
+
+- A fat `string` parameter (`other`) is spilled to an 80-byte frame and
+  reloaded just to read its length.
+- `foreign func memcmp = (…, out int32)`: the narrow result needs a `sxtw`
+  in the adapter, which keeps it off the direct-call fast path
+  (`register_passthrough_foreign`), so every compare goes through
+  `foreign_memcmp`. Folding the extension into the call site would let a
+  narrow-result foreign be called directly.
+- `+`, `to_string`, `*` and `take_since` pay for a StringBuilder (init,
+  `ensure` per append, `to_string`'s capacity check and field resets) that
+  the raw bodies don't have. `*` appends `count` times through `append`.
+- `append_int` divides once per digit; the raw versions do two digits per
+  step (C) or build the digits in registers (aarch64).
+
+The primitives (`String.slice`, `StringBuilder.view_range`,
+`StringBuilder.to_string`) are how a pointer and length become a string or
+view, and `Console.write`/`unbuffered` need `printf`'s C varargs or the
+`stdout` global; those have no Nomen form at all.
+
+## Indexing a `string` array with an unproven index: misleading error
+
+`const a = words[i & 7]` (an `Array<string>` element bound to a local, or
+used directly as `words[i] == words[j]`) fails with "Pointer indexing
+requires an unsafe context" and "Cannot index Array<string>: only a 'ptr T'
+value or an Array can be indexed (in unsafe code)". The index simply isn't
+proven in range; `words.at_or_panic(i & 7)` works. The error should say
+that (and `words[i] < words[j]` compiles, so the two paths disagree about
+when the proof is needed). Seen while writing string benchmarks.
+
+## `sb.append(int expression)` picks the `char` overload
+
+`sb.append(i * 7919 - k * 104729)` and
+`sb.append(-9223372036854775807 - 1)` fail with "Type mismatch in param:
+int (expected char)": overload resolution of `StringBuilder.append`
+(`view string` / `int` / `float` / `char`) chooses `char` for a subtraction
+expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
