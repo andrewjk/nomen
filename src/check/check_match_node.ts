@@ -7,6 +7,7 @@ import { is_block_node } from "../nodes/check_node_type.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import MatchNode from "../nodes/MatchNode.ts";
+import type ReturnNode from "../nodes/ReturnNode.ts";
 import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_block_node from "./check_block_node.ts";
@@ -25,6 +26,7 @@ import {
 	record_loop_exit_moves,
 	union_moved_variables,
 } from "./utils/moved_variables.ts";
+import { type_owns_heap } from "./utils/ownership.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
@@ -589,13 +591,49 @@ function mark_moved_out_case_bindings(match_node: MatchNode, status: CheckStatus
 	// so such an arm leaves it to the scrutinee temp's reclaim.
 	const func = status.stack.findLast((n) => n.node_type === "func") as FunctionNode | undefined;
 	const returns_result = !!func?.returns_result;
+	const scrutinee_enum = matched_enum(match_node, status);
 	for (const arm of match_node.cases) {
 		if (arm.params?.length !== 1) continue;
 		const param = arm.params[0];
 		const statements = arm.branch.statements;
 		if (statements.length !== 1) continue;
 		const statement = statements[0];
-		if (statement.node_type === "return" && returns_result) continue;
+		const case_name = match_case_shorthand(arm.match_value)?.substring(1);
+		const payload_type = scrutinee_enum?.cases.find((c) => c.name === case_name)?.params[0]?.type;
+		// An arm that only matches its own binding, every inner arm of which
+		// hands its payload over (or holds nothing owned): this case's payload
+		// is handed over too (`case .fail(e) { match e { case .A(x) { return
+		// x } ... } }`, widening an error set).
+		// A return inside it that hands its binding on whole skips this
+		// match's reclaim on its way out, whatever the other inner arms do.
+		if (statement.node_type === "match" && case_name) {
+			const handing = handing_returns(statement as MatchNode, param, payload_type, status);
+			if (handing.length) match_node.handover_id ??= ++handover_ids;
+			for (const ret of handing) {
+				const ids = (ret.hands_over_matches ??= []);
+				if (!ids.includes(match_node.handover_id!)) ids.push(match_node.handover_id!);
+			}
+		}
+		if (
+			statement.node_type === "match" &&
+			case_name &&
+			hands_payload_over(statement as MatchNode, param, payload_type, status)
+		) {
+			if (!match_node.payload_moved_out) match_node.payload_moved_out = [];
+			if (!match_node.payload_moved_out.includes(case_name)) {
+				match_node.payload_moved_out.push(case_name);
+			}
+			continue;
+		}
+		// The `.ok` wrapper copies a string; an owning enum (an error widened
+		// into a larger set, or any enum value) is moved into its case.
+		if (
+			statement.node_type === "return" &&
+			returns_result &&
+			!is_owning_data_enum(payload_type, status)
+		) {
+			continue;
+		}
 		const yielded =
 			statement.node_type === "let" || statement.node_type === "return"
 				? (statement as { value?: BaseNode }).value
@@ -605,13 +643,105 @@ function mark_moved_out_case_bindings(match_node: MatchNode, status: CheckStatus
 		(yielded as ValueNode).is_case_move = true;
 		// The builders keep the payload alive only for a call scrutinee's temp.
 		if (scrutinee_is_owned_temp(match_node)) (yielded as ValueNode).moves_payload = true;
-		const case_name = match_case_shorthand(arm.match_value)?.substring(1);
 		if (!case_name) continue;
 		if (!match_node.payload_moved_out) match_node.payload_moved_out = [];
 		if (!match_node.payload_moved_out.includes(case_name)) {
 			match_node.payload_moved_out.push(case_name);
 		}
 	}
+}
+
+let handover_ids = 0;
+
+/** The data enum a match's scrutinee is, if any. */
+function matched_enum(match_node: MatchNode, status: CheckStatus) {
+	const name = type_from_value_node(match_node.value, status)?.name;
+	if (!name) return undefined;
+	return status.enums.findLast((e) => e.name === name) ?? find_mono_enum(name, status);
+}
+
+function is_owning_data_enum(type: Type | undefined, status: CheckStatus): boolean {
+	if (!type?.name || type.is_array) return false;
+	const en =
+		status.enums.findLast((e) => e.name === type.name) ?? find_mono_enum(type.name, status);
+	return !!en?.has_associated_data && !!en.is_owning;
+}
+
+/**
+ * Whether `inner` (a match over the binding `param` of type `param_type`, with no `else`) hands
+ * every owned payload over: each case is in its `payload_moved_out`, or
+ * owns nothing.
+ */
+function hands_payload_over(
+	inner: MatchNode,
+	param: string,
+	param_type: Type | undefined,
+	status: CheckStatus,
+): boolean {
+	if (inner.else_branch) return false;
+	if (inner.value.node_type !== "value" || (inner.value as ValueNode).value !== param) return false;
+	const en = binding_enum(param_type, status);
+	if (!en?.has_associated_data) return false;
+	return en.cases.every((c) => {
+		const arm = inner.cases.find(
+			(a) => match_case_shorthand(a.match_value)?.substring(1) === c.name,
+		);
+		if (!arm) return false;
+		if (c.params.every((p) => !type_owns_heap(p.type, status))) return true;
+		return !!handing_statement(arm, c, status);
+	});
+}
+
+/** The enum a binding of type `param_type` is (its arm's scope, where the
+ *  binding resolves, is gone by now). */
+function binding_enum(param_type: Type | undefined, status: CheckStatus) {
+	if (!param_type?.name) return undefined;
+	return (
+		status.enums.findLast((e) => e.name === param_type.name) ??
+		find_mono_enum(param_type.name, status)
+	);
+}
+
+/**
+ * The arm's single statement when it hands its one owning enum binding on
+ * whole: `return x` / `let x` (an enum case moves it in; inside a `T ! E`
+ * function the return wraps it in `.fail` or a set member).
+ */
+function handing_statement(
+	arm: MatchNode["cases"][number],
+	c: { params: { type: Type }[] },
+	status: CheckStatus,
+): BaseNode | undefined {
+	if (c.params.length !== 1 || arm.params?.length !== 1) return undefined;
+	if (!is_owning_data_enum(c.params[0].type, status)) return undefined;
+	const statements = arm.branch.statements;
+	if (statements.length !== 1) return undefined;
+	const statement = statements[0];
+	if (statement.node_type !== "return" && statement.node_type !== "let") return undefined;
+	const value = (statement as { value?: BaseNode }).value;
+	if (value?.node_type !== "value" || (value as ValueNode).value !== arm.params[0])
+		return undefined;
+	return statement;
+}
+
+/** The `return`s of `inner` (a match over `param`) that hand their binding on whole. */
+function handing_returns(
+	inner: MatchNode,
+	param: string,
+	param_type: Type | undefined,
+	status: CheckStatus,
+): ReturnNode[] {
+	if (inner.value.node_type !== "value" || (inner.value as ValueNode).value !== param) return [];
+	const en = binding_enum(param_type, status);
+	if (!en?.has_associated_data) return [];
+	const out: ReturnNode[] = [];
+	for (const arm of inner.cases) {
+		const c = en.cases.find((ec) => `.${ec.name}` === match_case_shorthand(arm.match_value));
+		if (!c) continue;
+		const statement = handing_statement(arm, c, status);
+		if (statement?.node_type === "return") out.push(statement as ReturnNode);
+	}
+	return out;
 }
 
 /**

@@ -336,6 +336,39 @@ pub func main = () {
 		"all failed\n",
 		{ raw: true },
 	);
+	// A composed set without Cancelled is retagged member by member; each
+	// owning member moves into the result's set.
+	batch.test(
+		"a composed task error reaches the caller once",
+		`import System
+
+mv error FetchError {
+	case notfound(string why)
+}
+
+mv error ParseError {
+	case bad(string what)
+}
+
+func fetch = (bool ok, out string ! FetchError, ParseError) {
+	if !ok {
+		return FetchError.notfound("missing")
+	}
+	return "fine"
+}
+
+pub func main = () {
+	async {
+		var t = Thread(fetch(false)).start()
+		const r = t.result() !! "failed"
+		Console.write_line(r)
+	}
+}
+`,
+		"task_composed_owning_error",
+		"failed\n",
+		{ raw: true },
+	);
 	batch.test(
 		"a unit task's owning error reaches the caller once",
 		`import System

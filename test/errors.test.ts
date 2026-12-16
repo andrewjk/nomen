@@ -2348,6 +2348,185 @@ pub func main = () {
 });
 
 describe("errors: enum-payload ownership", () => {
+	// An error bound in a nested match and returned into a larger set moves
+	// into the set's case: the outer scrutinee doesn't free it as well.
+	batch.test(
+		"an owning error widened out of a nested match is freed once",
+		`import System
+
+mv error FetchError {
+	case notfound(string why)
+}
+
+mv error ParseError {
+	case bad(string what)
+}
+
+func fetch = (bool ok, out string ! FetchError, ParseError) {
+	if !ok {
+		return FetchError.notfound("missing")
+	}
+	return "fine"
+}
+
+func widen = (bool ok, out string ! FetchError, ParseError, Cancelled) {
+	match fetch(ok) {
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			match e {
+				case .FetchError(x) {
+					return x
+				}
+				case .ParseError(x) {
+					return x
+				}
+			}
+		}
+	}
+}
+
+pub func main = () {
+	Console.write_line(widen(false) !! "failed")
+	Console.write_line(widen(true) !! "failed")
+}
+`,
+		"errors_widen_nested",
+		"failed\nfine\n",
+		{ raw: true },
+	);
+	batch.test(
+		"a widened error is freed once when another arm drops its own",
+		`import System
+
+mv error FetchError {
+	case notfound(string why)
+}
+
+mv error ParseError {
+	case bad(string what)
+}
+
+func fetch = (bool ok, out string ! FetchError, ParseError) {
+	if !ok {
+		return FetchError.notfound("missing")
+	}
+	return "fine"
+}
+
+func parse = (bool ok, out string ! ParseError) {
+	if !ok {
+		return ParseError.bad("junk")
+	}
+	return "parsed"
+}
+
+func pass = (bool ok, out string ! ParseError) {
+	match parse(ok) {
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			return e
+		}
+	}
+}
+
+func partial = (bool ok, out string ! FetchError, ParseError, Cancelled) {
+	match fetch(ok) {
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			match e {
+				case .FetchError(x) {
+					return x
+				}
+				case .ParseError(x) {
+					Console.write_line("dropping a parse error")
+					return "recovered"
+				}
+			}
+		}
+	}
+}
+
+pub func main = () {
+	Console.write_line(pass(false) !! "pass failed")
+	Console.write_line(pass(true) !! "pass failed")
+	Console.write_line(partial(false) !! "partial failed")
+	Console.write_line(partial(true) !! "partial failed")
+}
+`,
+		"errors_widen_partial",
+		"pass failed\nparsed\npartial failed\nfine\n",
+		{ raw: true },
+	);
+	batch.test(
+		"an arm that drops its error frees it",
+		`import System
+
+mv error FetchError {
+	case notfound(string why)
+}
+
+mv error ParseError {
+	case bad(string what)
+}
+
+func fetch = (bool ok, out string ! FetchError, ParseError) {
+	if !ok {
+		return ParseError.bad("garbled")
+	}
+	return "fine"
+}
+
+func parse = (bool ok, out string ! ParseError) {
+	if !ok {
+		return ParseError.bad("junk")
+	}
+	return "parsed"
+}
+
+func pass = (bool ok, out string ! ParseError) {
+	match parse(ok) {
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			return e
+		}
+	}
+}
+
+func partial = (bool ok, out string ! FetchError, ParseError, Cancelled) {
+	match fetch(ok) {
+		case .ok(v) {
+			return v
+		}
+		case .fail(e) {
+			match e {
+				case .FetchError(x) {
+					return x
+				}
+				case .ParseError(x) {
+					Console.write_line("dropping a parse error")
+					return "recovered"
+				}
+			}
+		}
+	}
+}
+
+pub func main = () {
+	Console.write_line(partial(false) !! "partial failed")
+}
+`,
+		"errors_widen_dropped",
+		"dropping a parse error\nrecovered\n",
+		{ raw: true },
+	);
 	batch.test(
 		"a mv-enum variable donor transfers through the lifted fail wrap",
 		`

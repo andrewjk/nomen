@@ -181,6 +181,7 @@ function build_match_node_inner(
 					},
 					loop_depth: status.loop_labels?.length ?? 0,
 					owner: status.function_return_label,
+					match: node.handover_id,
 				}
 			: undefined;
 	if (exit_reclaim) (status.exit_reclaims ??= []).push(exit_reclaim);

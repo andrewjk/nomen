@@ -135,7 +135,9 @@ export function reclaim_all_c_scopes(status: BuildStatus) {
 		}
 	}
 	for (const reclaim of status.exit_reclaims ?? []) {
-		if (reclaim.owner === status.current_function_name) reclaim.emit();
+		if (reclaim.owner !== status.current_function_name) continue;
+		if (reclaim.match && status.return_skip_matches?.has(reclaim.match)) continue;
+		reclaim.emit();
 	}
 	const stack = status.c_scope_stack;
 	if (!stack?.length) {

@@ -53,8 +53,7 @@ export function specialize_task_result(
 	const members = error_members(err, status);
 	if (!members) return;
 	// A set that already holds `Cancelled` is the result's own set: the
-	// task's result passes through as is (no retag, which can't move an
-	// owning error member out of its nested match yet).
+	// task's result passes through as is, no retag.
 	const same_set = members.includes("Cancelled");
 	if (!same_set) members.push("Cancelled");
 

@@ -62,6 +62,8 @@ export default class MatchNode extends BaseNode implements ReturningNode {
 	 *  not free their payloads — the match result owns them now — and the
 	 *  join analyses treat the arm value as an owned branch. */
 	payload_moved_out?: string[];
+	/** This match's id for ReturnNode.hands_over_matches (check_match_node). */
+	handover_id?: number;
 	/** A variable scrutinee whose tuple payload an arm moved out
 	 *  (check_match_node's mark_moved_tuple_bindings): its scope-exit reclaim
 	 *  must not free the payload as well. */

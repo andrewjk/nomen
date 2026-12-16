@@ -546,7 +546,9 @@ export function emit_heap_slots_cleanup_for_return(status: BuildStatus) {
 	// Owned match-scrutinee temps the return jumps past (see exit_reclaims):
 	// every return path calls this after saving its value.
 	for (const reclaim of status.exit_reclaims ?? []) {
-		if (reclaim.owner === status.function_return_label) reclaim.emit();
+		if (reclaim.owner !== status.function_return_label) continue;
+		if (reclaim.match && status.return_skip_matches?.has(reclaim.match)) continue;
+		reclaim.emit();
 	}
 	const moved = status.moved ?? new Set<string>();
 	// `for ref x of strings` items: a return inside the loop body skips the

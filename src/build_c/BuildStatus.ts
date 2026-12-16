@@ -193,7 +193,9 @@ export default interface BuildStatus {
 	 * (C: current_function_name; aarch64: function_return_label) — an
 	 * inlined method or nested function built meanwhile never runs it.
 	 */
-	exit_reclaims?: { emit: () => void; loop_depth: number; owner?: string }[];
+	exit_reclaims?: { emit: () => void; loop_depth: number; owner?: string; match?: number }[];
+	/** The matches the return being built hands a payload over from (ReturnNode.hands_over_matches). */
+	return_skip_matches?: Set<number>;
 	/**
 	 * Stack of frame indices (into c_scope_stack) marking each enclosing loop's
 	 * BODY frame. break/continue free frames from the top down to (and

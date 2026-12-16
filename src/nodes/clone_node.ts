@@ -328,6 +328,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			);
 			c.from_inline = n.from_inline;
 			c.allocations = n.allocations?.map(clone_node);
+			c.hands_over_matches = n.hands_over_matches ? [...n.hands_over_matches] : undefined;
 			return c;
 		}
 		case "let": {
@@ -382,6 +383,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.is_statement = n.is_statement;
 			c.in_statement_position = n.in_statement_position;
 			c.payload_moved_out = n.payload_moved_out ? [...n.payload_moved_out] : undefined;
+			c.handover_id = n.handover_id;
 			c.allocations = n.allocations?.map(clone_node);
 			return c;
 		}

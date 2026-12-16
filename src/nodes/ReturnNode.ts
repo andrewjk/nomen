@@ -20,6 +20,14 @@ export default class ReturnNode extends BaseNode {
 	 * check_function_node's post-body pass.
 	 */
 	nrvo_elided?: boolean;
+	/**
+	 * Matches whose scrutinee payload this return hands over whole (`return
+	 * x`, `x` bound in a nested `match` over an arm's own binding: widening an
+	 * error set). Its way out skips those matches' arm reclaims. Stamped by
+	 * check_match_node (`MatchNode.handover_id`; an id, not the node, so the
+	 * tree stays acyclic); re-stamped when a clone is checked again.
+	 */
+	hands_over_matches?: number[];
 
 	constructor(start: number, value: BaseNode | null, type?: Type) {
 		super("return", start);

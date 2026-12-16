@@ -271,6 +271,7 @@ export default function build_match_node(
 						},
 						loop_depth: status.c_loop_frame_depth?.length ?? 0,
 						owner: status.current_function_name,
+						match: node.handover_id,
 					}
 				: undefined;
 		if (arm_reclaim) (status.exit_reclaims ??= []).push(arm_reclaim);

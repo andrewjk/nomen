@@ -217,11 +217,27 @@ function emit_return_value(
  * (return_assign and its size/flag companions) belongs to the enclosing
  * branch, so it is cleared while the return builds.
  */
+/**
+ * A return that hands a matched payload over (ReturnNode.hands_over_matches)
+ * skips those matches' reclaims on its way out.
+ */
 export default function build_return_node(
 	node: ReturnNode,
 	status: BuildStatus,
 	nir_value?: NirExpr | null,
 ) {
+	const old_skip = status.return_skip_matches;
+	status.return_skip_matches = node.hands_over_matches?.length
+		? new Set(node.hands_over_matches)
+		: undefined;
+	try {
+		return build_return(node, status, nir_value);
+	} finally {
+		status.return_skip_matches = old_skip;
+	}
+}
+
+function build_return(node: ReturnNode, status: BuildStatus, nir_value?: NirExpr | null) {
 	const saved = {
 		return_assign: status.return_assign,
 		return_assign_size: status.return_assign_size,
