@@ -1419,12 +1419,16 @@ loads straight into a d register"); the same code at 46e0caa93.
 
 The resident kernel (built for mandelbrot's exact shape) was replaced by
 general array vectorization plus `asm_vector_forward.ts`; aarch64
-mandelbrot is about 17% slower than with it (n=8000, quiet machine: 0.90
-vs 0.77 s, after the peel learned reductions). What's left is mostly
-memory traffic between blocks:
+mandelbrot is about 13% slower than with it (n=8000, quiet machine: 0.88
+vs 0.78 s). The peel now covers the escape check's reduction, and frame
+alias facts (`asm_frame_escape.ts`) let the lane state stay in registers
+between blocks (16 vector loads and 12 stores per call, down from 32 and 60) — which bought only ~2%: the forwarded loads were cheap L1 hits.
 
-- **Frame-local alias facts in the forwarding pass.** A load through a
-  pointer read from a frame slot (an array parameter like `cr`) may alias
-  any frame store, so it keeps every pending store of the local lane arrays
-  alive and is never forwarded itself. Knowing that no local array's
-  address escapes would let those stores die and the loads forward.
+What's left is register copies: the block loop is ~340 instructions, 95
+of them `mov vD.16b, vS.16b`. Most come from forwarding (a load becomes a
+copy into its old destination, read once: `mov v13, v4` then
+`fadd v14, v13, v13`) and from parking values in spare v16–v31 registers
+(`fsub v15, …` then `mov v18, v15`). A copy-propagation step after
+`vector_forward_lines` (rename the reads of the copy, then drop the copy
+when its register is redefined unread), and running fp_dce's
+`fold_vector_copies` again after it, would remove most of them.

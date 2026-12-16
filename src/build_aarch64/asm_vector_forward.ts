@@ -1,3 +1,4 @@
+import { type FrameFacts, frame_escapes } from "./asm_frame_escape.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { exact_defs } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
@@ -30,7 +31,10 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  * any other def starts a fresh, unknown key. Two accesses with one key and
  * immediate offsets touch the same bytes exactly when their ranges overlap;
  * a register offset (`[x11, x10, lsl #4]`) may touch any byte of its key;
- * and accesses through different keys may alias, so they are assumed to.
+ * and accesses through different keys may alias, so they are assumed to —
+ * except a frame cell no escaped address reaches against an access through
+ * a register that can't hold a frame address (`asm_frame_escape.ts`): a
+ * local array and memory reached through a pointer are disjoint.
  *
  * Soundness:
  * - Straight line only: labels something jumps to, unconditional branches,
@@ -59,16 +63,19 @@ const COND_BRANCH_RE = /^(cbz|cbnz|tbz|tbnz|b\.\w+)$/;
 const STORE_RE = /^(st|swp|ld(add|clr|set|eor|smax|smin|umax|umin)|cas)/;
 const LOAD_RE = /^(ld|prfm)/;
 
-/** A memory access: key, offset (null when it is a register offset) and bytes. */
+/** A memory access: key, offset (null when it is a register offset), bytes,
+ *  and whether it may reach the frame (always, for the frame's own key). */
 interface Access {
 	key: string;
 	off: number | null;
 	bytes: number;
+	may_frame: boolean;
 }
 
 interface Cell {
 	key: string;
 	off: number;
+	may_frame: boolean;
 	vreg: number;
 	vver: number;
 	/** The line where vreg held the cell's contents (its store or load). */
@@ -78,11 +85,20 @@ interface Cell {
 interface Pending {
 	key: string;
 	off: number;
+	may_frame: boolean;
 	line: number;
 }
 
-function may_alias(a: Access, b: { key: string; off: number | null; bytes: number }): boolean {
-	if (a.key !== b.key) return true;
+/** Whether two accesses may touch the same bytes. `escape_from`: frame
+ *  offsets below it are private to the function. */
+function may_alias(a: Access, b: Access, escape_from: number): boolean {
+	if (a.key !== b.key) {
+		const private_cell = (x: Access): boolean =>
+			x.key === "fp" && x.off !== null && x.off + x.bytes <= escape_from;
+		if (private_cell(a) && !b.may_frame) return false;
+		if (private_cell(b) && !a.may_frame) return false;
+		return true;
+	}
 	if (a.off === null || b.off === null) return true;
 	return a.off < b.off + b.bytes && b.off < a.off + a.bytes;
 }
@@ -150,6 +166,12 @@ export function vector_forward_lines(input: string[]): string[] {
 	const base = new Map<string, { key: string; off: number }>();
 	// Registers whose key names the cell they were loaded from.
 	const loaded_from = new Map<string, Access>();
+	// Slots pointers were loaded from, each with a version that changes
+	// whenever a store may write it: a loaded pointer's key names the slot
+	// AND its version, so a reload after the slot changes is a new pointer
+	// (cells under the old key may stay — they name the old pointer's
+	// memory, and no access reaches them through the new one).
+	let slots: { acc: Access; ver: number }[] = [];
 	const xver = new Map<string, number>();
 	const vver = new Map<number, number>();
 	let cells: Cell[] = [];
@@ -160,6 +182,23 @@ export function vector_forward_lines(input: string[]): string[] {
 	const spare_last_read = new Map<number, number>();
 	let spares: number[][] | null = null;
 	let next_version = 1_000_000;
+	// The current function's frame facts, computed when first needed.
+	let chunk_start = 0;
+	let chunk_end = input.length;
+	let facts: FrameFacts | null | undefined;
+	const chunk_end_from = (from: number): number => {
+		for (let j = from + 1; j < input.length; j++) {
+			const t = input[j].trim();
+			if (t.startsWith(".p2align") || t.startsWith(".text") || t.startsWith(".data")) return j;
+		}
+		return input.length;
+	};
+	chunk_end = chunk_end_from(0);
+	const frame_facts = (): FrameFacts | null => {
+		if (facts === undefined) facts = frame_escapes(input, chunk_start, chunk_end);
+		return facts;
+	};
+	const escape_from = (): number => frame_facts()?.escape_from ?? -Infinity;
 	// Labels some instruction or directive names: only those can be entered
 	// other than by falling into them.
 	const named = new Set<string>();
@@ -172,6 +211,7 @@ export function vector_forward_lines(input: string[]): string[] {
 	const reset = (): void => {
 		base.clear();
 		loaded_from.clear();
+		slots = [];
 		cells = [];
 		pending = [];
 	};
@@ -180,23 +220,40 @@ export function vector_forward_lines(input: string[]): string[] {
 		if (x === "x29") return { key: "fp", off: 0 };
 		return base.get(x) ?? { key: `${x}@${xver.get(x) ?? 0}`, off: 0 };
 	};
-	const access_of = (ins: AsmInstruction): Access | null => {
+	const access_of = (ins: AsmInstruction, i: number): Access | null => {
 		const mem = ins.operands.find((o) => o.kind === "mem");
 		if (!mem || mem.kind !== "mem") return null;
 		const at = address(mem.base);
 		const bytes = access_bytes(ins);
-		if (mem.writeback === "post") return { key: at.key, off: at.off, bytes };
-		if (!mem.offset) return { key: at.key, off: at.off, bytes };
-		if (mem.offset.kind === "imm") {
-			return { key: at.key, off: at.off + Number(mem.offset.value), bytes };
+		let may_frame = true;
+		if (at.key !== "fp" && mem.base !== "sp") {
+			const reg = /^x(\d+)$/.exec(mem.base);
+			const st = reg ? frame_facts()?.before[i - chunk_start] : null;
+			may_frame = !st || st[Number(reg![1])] !== Infinity;
 		}
-		return { key: at.key, off: null, bytes };
+		const off =
+			mem.writeback === "post" || !mem.offset
+				? at.off
+				: mem.offset.kind === "imm"
+					? at.off + Number(mem.offset.value)
+					: null;
+		return { key: at.key, off, bytes, may_frame };
 	};
+	const cell_access = (c: { key: string; off: number; may_frame: boolean }): Access => ({
+		key: c.key,
+		off: c.off,
+		bytes: 16,
+		may_frame: c.may_frame,
+	});
 	/** Forget what a write to `acc` may change. */
 	const clobber = (acc: Access): void => {
-		cells = cells.filter((c) => !may_alias(acc, { key: c.key, off: c.off, bytes: 16 }));
+		const ef = escape_from();
+		cells = cells.filter((c) => !may_alias(acc, cell_access(c), ef));
+		for (const slot of slots) {
+			if (may_alias(acc, slot.acc, ef)) slot.ver = next_version++;
+		}
 		for (const [x, src] of loaded_from) {
-			if (!may_alias(acc, src)) continue;
+			if (!may_alias(acc, src, ef)) continue;
 			loaded_from.delete(x);
 			base.delete(x);
 			xver.set(x, (xver.get(x) ?? 0) + 1);
@@ -204,10 +261,17 @@ export function vector_forward_lines(input: string[]): string[] {
 	};
 	/** A read of `acc`: the stores it may see are needed. */
 	const read = (acc: Access): void => {
-		pending = pending.filter((p) => !may_alias(acc, { key: p.key, off: p.off, bytes: 16 }));
+		const ef = escape_from();
+		pending = pending.filter((p) => !may_alias(acc, cell_access(p), ef));
 	};
 
 	for (let i = 0; i < input.length; i++) {
+		if (i >= chunk_end) {
+			reset();
+			chunk_start = i;
+			chunk_end = chunk_end_from(i);
+			facts = undefined;
+		}
 		const raw = input[i];
 		const c = raw.indexOf("//");
 		const t = (c < 0 ? raw : raw.slice(0, c)).trim();
@@ -231,7 +295,7 @@ export function vector_forward_lines(input: string[]): string[] {
 
 		const is_store = STORE_RE.test(ins.op);
 		const is_load = !is_store && LOAD_RE.test(ins.op);
-		const acc = is_store || is_load ? access_of(ins) : null;
+		const acc = is_store || is_load ? access_of(ins, i) : null;
 		if ((is_store || is_load) && !acc) {
 			reset();
 			continue;
@@ -273,6 +337,7 @@ export function vector_forward_lines(input: string[]): string[] {
 						cells.push({
 							key: acc.key,
 							off: acc.off,
+							may_frame: acc.may_frame,
 							vreg: dest,
 							vver: vversion(dest),
 							line: i,
@@ -297,8 +362,15 @@ export function vector_forward_lines(input: string[]): string[] {
 			clobber(acc);
 			if (q_store && acc.off !== null) {
 				const src = Number(q_store[1]);
-				cells.push({ key: acc.key, off: acc.off, vreg: src, vver: vversion(src), line: i });
-				pending.push({ key: acc.key, off: acc.off, line: i });
+				cells.push({
+					key: acc.key,
+					off: acc.off,
+					may_frame: acc.may_frame,
+					vreg: src,
+					vver: vversion(src),
+					line: i,
+				});
+				pending.push({ key: acc.key, off: acc.off, may_frame: acc.may_frame, line: i });
 			}
 		}
 
@@ -315,7 +387,16 @@ export function vector_forward_lines(input: string[]): string[] {
 		if (m && m[1] !== "x29") derived = { reg: m[1], at: address(m[2]) };
 		m = /^ldr (x\d+), \[(x\d+)(?:, #(-?\d+))?\]$/.exec(t);
 		if (m && m[1] !== m[2] && m[1] !== "x29" && acc && acc.off !== null) {
-			derived = { reg: m[1], at: { key: `*${acc.key}+${acc.off}`, off: 0 }, from: acc };
+			let slot = slots.find((sl) => sl.acc.key === acc.key && sl.acc.off === acc.off);
+			if (!slot) {
+				slot = { acc, ver: 0 };
+				slots.push(slot);
+			}
+			derived = {
+				reg: m[1],
+				at: { key: `*${acc.key}+${acc.off}#${slot.ver}`, off: 0 },
+				from: acc,
+			};
 		}
 		for (const d of exact_defs(ins)) {
 			const v = vector_def(d);
@@ -338,7 +419,14 @@ export function vector_forward_lines(input: string[]): string[] {
 		}
 		if (is_load && q_load && acc && acc.off !== null) {
 			const dest = Number(q_load[1]);
-			cells.push({ key: acc.key, off: acc.off, vreg: dest, vver: vversion(dest), line: i });
+			cells.push({
+				key: acc.key,
+				off: acc.off,
+				may_frame: acc.may_frame,
+				vreg: dest,
+				vver: vversion(dest),
+				line: i,
+			});
 		}
 		if (derived) {
 			base.set(derived.reg, derived.at);

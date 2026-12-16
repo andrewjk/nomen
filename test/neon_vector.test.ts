@@ -1908,13 +1908,12 @@ func lanes = (float[8] cr, float ci, out float) {
 
 test("unrolled vector copies forward their lanes instead of reloading them", () => {
 	const body = func_body(compile_aarch64(LANE_BLOCKS + "pub func main = () {}\n"), "lanes");
-	// Four copies of an 8-lane update over the local zr and zi: only the
-	// first copy loads them (4 groups each); later copies read registers.
-	// (cr comes through a pointer, which could alias the frame's stores, so
-	// its loads, and the stores they might read, stay.)
-	// Without forwarding each copy loads 12 groups (48 in all); with it the
-	// later copies load only cr's 4.
-	expect(body.match(/ldr q\d+, \[x\d+, #\d+\]/g)?.length).toBe(8 + 4 * 4);
+	// Four copies of an 8-lane update: only the first copy loads zr, zi
+	// and cr (4 groups each); later copies read registers. cr comes through
+	// a pointer, which can't reach the frame (no frame address escapes), so
+	// stores to the local arrays don't force it to be reloaded.
+	// Without forwarding each copy loads 12 groups (48 in all).
+	expect(body.match(/ldr q\d+, \[x\d+, #\d+\]/g)?.length).toBe(12);
 	expect(body).toMatch(/mov v\d+\.16b, v\d+\.16b/);
 });
 
