@@ -1404,3 +1404,54 @@ mandelbrot 4000 686 / 655 / 594. Cheap fixes are used up; the rest needs:
 - Tried without gain: hoisting loops' 100000 bound out of the loop, pairing
   nbody's sqrt/div into `.2d` ops by hand (one pair: 536 → 535), a
   single-writeback prologue for fibonacci, `-mcpu=native` for the C build.
+
+## Hashable default over a nullable non-scalar field breaks beside a `T?` container
+
+Seen in the `generics` test batch (`generic_hashable_keys`): a struct with a
+nullable non-scalar field that derives `Hashable`, in a program that also
+instantiates a container over a nullable struct (`List<P?>`, `Set<P?>`, whose
+`_Wrap_` wrapper binds the derived defaults mid-check in
+`check/utils/generic_arg_wrap.ts`), fails with `Field not found: v` at
+`core/System/Hashable.nm` (the `field.get(self)?.hash()` arm). Reproduces with
+everything at root scope, so it is not a function-local naming bug:
+
+```
+mv struct K: Hashable {
+	mv string? v
+}
+struct P: Hashable, Equatable {
+	var int x
+}
+pub func main = () {
+	var s = List<P?>()
+	s.push(null)
+	Console.write_line("\{K("a").hash() > 0}")
+}
+```
+
+## Batched raw programs whose functions read root `var`s
+
+`test/root_scope_trait_global.test.ts` (all five tests) declares root
+`var Greeter g = Dog()` globals that its functions read. Under
+`output_batch` a raw program is nested in `batch_test_N`, so the globals
+become locals of that function and every function reading them fails with
+`Nested function cannot capture outer local 'g'`. Nested functions are not
+closures (SPEC "Nested Functions and Structs"); only literal consts are
+exempt. Making mutable outer locals readable from nested functions is a
+language design question, so the harness should run these tests alone (or
+hoist a raw program's root declarations out of its batch function).
+
+## Batched tests whose types are named like System types get dropped
+
+`shadows_system` in `test/build_and_check_output.ts` flags any non-library
+type named like a System type, wherever it is declared. A raw batched
+program's root `struct Cell` becomes a local of `batch_test_N`, keeps the
+name `Cell` (it is relabelled only when another body declares a `Cell`),
+and the harness drops the test as needing a whole-program build. Seen in
+`task_errors` ("a struct-typed Task result"), `place_borrows` ("accessor
+reads through the boxed field", "the assignment-path twin") and
+`list_in_place_push`. Labelling every local type named like a library
+type apart (`batch_test_7_Cell`) fixes them, but also renames the local
+`Box` that `parse_with_imports` tests declare in `main` (`main_Box<float>`
+in error messages, `printBox_main_Box_int`), which `test/generics.test.ts`
+asserts against. Decide which one gives.

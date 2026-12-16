@@ -62,7 +62,17 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// flows that never pass a block gather: monomorphized clones registered
 	// straight from check_function_call_node.
 	if (status.function_emission_names) {
-		status.function_emission_names.add(func.label_name ?? func.name);
+		// A declaration lambda is named after its binding (`var func (int,
+		// out int) add10 = (x, out int) => …`), which another body may bind
+		// too: give the second its own label, as a nested function gets.
+		const taken = status.function_emission_names;
+		const is_lambda = (func as unknown as { is_closure?: boolean }).is_closure;
+		if (is_lambda && !func.label_name && taken.has(func.name)) {
+			let suffix = 2;
+			while (taken.has(`${func.name}_${suffix}`)) suffix++;
+			func.label_name = `${func.name}_${suffix}`;
+		}
+		taken.add(func.label_name ?? func.name);
 	}
 
 	// Strip parallel-length equality clauses (`a.length == b.length`) from

@@ -2973,6 +2973,14 @@ func process = (int value, out int) {
 }
 ```
 
+A nested function is not a closure: it cannot read the enclosing function's
+parameters or locals — pass them as arguments, or use a lambda, which
+captures. A `const` initialized with a literal (a number, `true`/`false`, a
+character, or a string without interpolation) is the exception: it is a
+compile-time value, not state, so a nested function — or a nested struct's
+field default — may read it, even when it is declared below the nested
+function.
+
 ### Imports
 
 ```

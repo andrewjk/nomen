@@ -309,6 +309,13 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 
 	const values_length_before_fields = status.values.length;
 	const spelling_folded_fields = new Set<string>();
+	// A field default runs in the constructor, a function of its own: an
+	// enclosing function's local is out of its reach (a literal const is
+	// inlined; anything else is a capture — check_value_node).
+	const old_value_base = status.function_value_base;
+	const old_enclosing_closure = status.enclosing_closure;
+	status.function_value_base = values_length_before_fields;
+	status.enclosing_closure = undefined;
 	for (let decl of struct.fields) {
 		decl.scope = struct;
 		// A `ref` field would be a non-mv borrow stored in a struct with
@@ -429,6 +436,8 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 		}
 	}
 	status.values.length = values_length_before_fields;
+	status.function_value_base = old_value_base;
+	status.enclosing_closure = old_enclosing_closure;
 
 	// Resolve generic field types on non-generic structs (e.g. Buffer<T> →
 	// Buffer_T or HandleBuffer_T). Generic structs get this rewrite inside

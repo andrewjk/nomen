@@ -46,6 +46,7 @@ import {
 import fold_int_constant, { coercion_value } from "./utils/fold_int_constant.ts";
 import in_function from "./utils/in_function.ts";
 import is_place from "./utils/is_place.ts";
+import { const_literal } from "./utils/literal_const.ts";
 import { lock_root_of } from "./utils/lock_borrow.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
@@ -505,6 +506,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			is_null: decl_starts_null(decl, status),
 			const_value: declaration === "const" ? extract_const_value(decl.value) : undefined,
 			const_int: const_int_of(declaration, decl, status),
+			literal: const_literal(decl),
 			constraint: decl.constraint,
 			func_params: decl.func_params?.map((p) => ({
 				name: p.name,
@@ -1449,6 +1451,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			is_null: decl_starts_null(decl, status),
 			const_value: declaration === "const" ? extract_const_value(decl.value) : undefined,
 			const_int: const_int_of(declaration, decl, status),
+			literal: const_literal(decl),
 			constraint: decl.constraint,
 			decl_depth: status.scope_depth,
 			borrow_depth: pushed_borrow_depth,

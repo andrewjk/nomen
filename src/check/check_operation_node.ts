@@ -39,6 +39,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
+import { member_case_name } from "./utils/error_member.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import flatten_string_concat from "./utils/flatten_string_concat.ts";
 import { expr_to_string, restore_all_bounds, snapshot_all_bounds } from "./utils/flow_bounds.ts";
@@ -196,12 +197,12 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 						: undefined;
 				const declared_enum = status.enums.findLast((e) => e.name === declared_err.name);
 				const member_case = member
-					? declared_enum?.cases.find((c) => c.name === member.name)
+					? declared_enum?.cases.find((c) => c.name === member_case_name(member, status))
 					: undefined;
 				if (member && declared_enum && member_case?.params[0]) {
 					op.propagate_into = {
 						mono: declared_enum.name,
-						case: member.name,
+						case: member_case.name,
 						field: member_case.params[0].name,
 						outer_mono: enclosing_enum.name,
 						outer_field: enclosing_fail.params[0].name,

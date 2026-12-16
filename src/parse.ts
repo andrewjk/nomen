@@ -575,15 +575,52 @@ export function resolve_linked_types(source: string, library: Library, file_path
 	// A name the program declares itself means the program's type, so the
 	// token scan below doesn't link the library type of that name for it
 	// (a library dependency still can).
+	// A type declared inside a function body shadows the library's only in
+	// that body: its uses there name the local type, but a use anywhere else
+	// still means the library type, which is then linked (the local one is
+	// labelled apart at check time). `shadowed_tokens` holds the token
+	// indexes of the local names' uses in their bodies.
 	const user_defined = new Set<string>();
+	const shadowed_tokens = new Set<number>();
+	const DECL_KEYWORDS = ["struct", "class", "trait", "enum", "bitset"];
+	// Each open brace: the function body it opens (with the type names
+	// declared in it), or null for any other brace.
+	type Body = { start: number; names: Set<string> };
+	const open_braces: (Body | null)[] = [];
+	const bodies: Body[] = [];
+	const closed: { start: number; end: number; names: Set<string> }[] = [];
+	let pending_func = false;
 	for (let i = 0; i < tokens.length; i++) {
-		// `class` too: a user class shadowing a library CLASS (e.g. a sizing
-		// example `class Box` against System's `Box<T>` — STRUCT_PLAN_3 B2)
-		// must not pull the library declaration in alongside it.
-		if (["struct", "class", "trait", "enum", "bitset"].includes(tokens[i].value)) {
-			if (i + 1 < tokens.length) {
-				user_defined.add(tokens[i + 1].value);
+		const value = tokens[i].value;
+		if (value === "func") {
+			pending_func = true;
+		} else if (value === "{") {
+			const body = pending_func ? { start: i, names: new Set<string>() } : null;
+			open_braces.push(body);
+			if (body) bodies.push(body);
+			pending_func = false;
+		} else if (value === "}") {
+			const body = open_braces.pop();
+			if (body) {
+				bodies.pop();
+				if (body.names.size) closed.push({ start: body.start, end: i, names: body.names });
 			}
+			pending_func = false;
+		} else if (DECL_KEYWORDS.includes(value)) {
+			pending_func = false;
+			if (i + 1 >= tokens.length) continue;
+			// `class` too: a user class shadowing a library CLASS (e.g. a
+			// sizing example `class Box` against System's `Box<T>` —
+			// STRUCT_PLAN_3 B2) must not pull the library declaration in
+			// alongside it.
+			const body = bodies.at(-1);
+			if (body) body.names.add(tokens[i + 1].value);
+			else user_defined.add(tokens[i + 1].value);
+		}
+	}
+	for (const body of closed) {
+		for (let i = body.start; i <= body.end; i++) {
+			if (body.names.has(tokens[i].value)) shadowed_tokens.add(i);
 		}
 	}
 
@@ -651,7 +688,7 @@ export function resolve_linked_types(source: string, library: Library, file_path
 		if (import_tokens.has(i)) continue;
 		if (attribute_name_tokens.has(i)) continue;
 		const token = tokens[i];
-		if (user_defined.has(token.value)) continue;
+		if (user_defined.has(token.value) || shadowed_tokens.has(i)) continue;
 		if (library.types.has(token.value) && !BASE_TYPES.includes(token.value)) {
 			needed.add(token.value);
 		} else if (library.functions.has(token.value) && !user_declared_funcs.has(token.value)) {

@@ -4,6 +4,7 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import resolve_declared_type from "./resolve_declared_type.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
 /**
@@ -60,7 +61,11 @@ function comparable_name(type: Type | undefined, status: CheckStatus): string | 
 	// A generic instantiation compares by its MONO name (`Box<Counter>` and
 	// the substituted `Box_Counter` are the same type); a bare-name compare
 	// would mismatch every generic parameter spelling.
-	return type.type_args?.length ? mono_type_name(type) : name;
+	if (type.type_args?.length) return mono_type_name(type);
+	// A lambda's written type is still its source name when it is compared
+	// (`func (n, out Named)` inside a function whose `Named` was labelled
+	// apart from a sibling scope's as `f_Named`): compare declarations.
+	return resolve_declared_type(name, status, type.qualifier)?.name ?? name;
 }
 
 /**

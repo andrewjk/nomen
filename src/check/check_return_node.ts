@@ -26,6 +26,7 @@ import {
 	hoist_case_string_arg_temp,
 	stamp_in_place_enum_payloads,
 } from "./utils/enum_mono.ts";
+import { member_case_name } from "./utils/error_member.ts";
 import { declared_returned_field, expr_to_string } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
@@ -151,7 +152,12 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			}
 			if (owners.length >= 1) {
 				const fail_value = fn_composed
-					? new FunctionCallNode(shorthand.start, `.${owners[0].name}`, undefined, [ret.value])
+					? new FunctionCallNode(
+							shorthand.start,
+							`.${member_case_name(owners[0], status)}`,
+							undefined,
+							[ret.value],
+						)
 					: ret.value;
 				ret.value = new FunctionCallNode(shorthand.start, ".fail", undefined, [fail_value]);
 			} else if (on_ok) {
@@ -549,11 +555,12 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 				const composed_enum = member
 					? status.enums.findLast((e) => e.name === fail_name)
 					: undefined;
-				const composed_case = member && composed_enum?.cases.find((c) => c.name === member.name);
+				const case_name = member ? member_case_name(member, status) : "";
+				const composed_case = member && composed_enum?.cases.find((c) => c.name === case_name);
 				if (member && composed_enum && composed_case) {
 					const inner = make_case_call(
 						composed_enum.name,
-						member.name,
+						case_name,
 						composed_case,
 						[ret.value],
 						ret.value.start,

@@ -150,6 +150,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.heap_array_vars = undefined;
 	const old_stack_array_lengths = status.stack_array_lengths;
 	status.stack_array_lengths = undefined;
+	const old_stack_array_vars = status.stack_array_vars;
+	status.stack_array_vars = undefined;
 	const old_moved = status.moved;
 	status.moved = new Set();
 	const old_pending_mv_owns = status.pending_mv_owns_sets;
@@ -861,6 +863,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.string_join_owned_vars = old_string_join_owned_vars;
 	status.heap_array_vars = old_heap_array_vars;
 	status.stack_array_lengths = old_stack_array_lengths;
+	status.stack_array_vars = old_stack_array_vars;
 	status.moved = old_moved;
 }
 

@@ -123,7 +123,7 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 		// type C never declares.
 		const push = node.node_type === "func" && !status.stack.includes(node);
 		if (push) status.stack.push(node);
-		resolve_signature_type_names(node, status);
+		resolve_signature_type_names(node, status, true);
 		if (push) status.stack.pop();
 	}
 
@@ -837,7 +837,20 @@ function gather_declarations(
 					// program `error E` is labelled apart from System's `E`
 					// type parameter, as are same-named types in other
 					// namespaces) before the Result mono is made.
-					if (func.returns_result) {
+					// A body's function returning a generic over this body's
+					// types (`out Result<int, FetchError>`) is instantiated
+					// right below too: its arguments must name this scope's
+					// (possibly relabelled) declarations by then.
+					// The function's own type parameters shadow types, and
+					// a generic over them (`out T ! E`) is no instantiation.
+					const old_type_params = status.type_params;
+					if (func.type_params?.length) {
+						status.type_params = [...old_type_params, ...func.type_params];
+					}
+					if (
+						func.returns_result ||
+						(block.node_type === "func" && func.return_type?.type_args?.length)
+					) {
 						// A sibling nested type is visible only while its
 						// declaring function is on the stack — gathering runs
 						// with the block itself off it.
@@ -864,6 +877,7 @@ function gather_declarations(
 					if (names.deferred_returns && type_names_user_struct(func.return_type, names))
 						names.deferred_returns.push(func);
 					else instantiate_generic_type(func.return_type, status);
+					status.type_params = old_type_params;
 					// Gather-time parallel-length strip (see
 					// strip_param_length_equalities): callers checked before this
 					// function's statement walk must see the stripped
@@ -1102,7 +1116,11 @@ function apply_extensions(block: BlockNode, status: CheckStatus) {
  * argument against the bare source name and reported a mismatch. Only the
  * relabelled source names are touched; type parameters are left alone.
  */
-function resolve_signature_type_names(block: BlockNode, status: CheckStatus): void {
+function resolve_signature_type_names(
+	block: BlockNode,
+	status: CheckStatus,
+	body_local = false,
+): void {
 	const relabelled = new Set<string>();
 	for (const list of [status.structs, status.enums, status.bitsets, status.traits]) {
 		for (const decl of list as readonly { name: string; source_name?: string }[]) {
@@ -1160,6 +1178,22 @@ function resolve_signature_type_names(block: BlockNode, status: CheckStatus): vo
 			const owner = child as StructNode | TraitNode;
 			const owner_params = (owner as { type_params?: string[] }).type_params ?? [];
 			for (const func of owner.functions) resolve_function(func, owner, owner_params);
+			// A local generic's fields are substituted per instantiation
+			// outside this body (`var h = Holder<T>()` in `Wrap<T>`), where
+			// a sibling's relabelled `Holder` no longer resolves: name the
+			// declarations now, while this scope is on the stack.
+			if (body_local && child.node_type === "struct" && owner_params.length) {
+				for (const field of (owner as StructNode).fields) {
+					resolve(field.type, owner_params);
+					if (field.value?.node_type !== "func_call") continue;
+					const call = field.value as FunctionCallNode;
+					if (relabelled.has(call.name) && !owner_params.includes(call.name)) {
+						const declared = resolve_declared_type(call.name, status);
+						if (declared) call.name = declared.name;
+					}
+					for (const arg of call.type_args ?? []) resolve(arg, owner_params);
+				}
+			}
 		} else if (child.node_type === "enum") {
 			// Case payloads too: `case found(Rec rec)` names this scope's
 			// `Rec`, which a sibling scope's `Rec` relabels apart.

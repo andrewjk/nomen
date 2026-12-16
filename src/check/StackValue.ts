@@ -48,6 +48,12 @@ export default interface StackValue {
 	 */
 	const_int?: bigint;
 	/**
+	 * For a `const` initialized from a literal (utils/literal_const.ts), the
+	 * literal's source text: a nested function reads it inlined, since the
+	 * value is no closure capture.
+	 */
+	literal?: string;
+	/**
 	 * Constraint expression from the declaration (e.g. `var int x: x > 5`)
 	 */
 	constraint?: BaseNode;

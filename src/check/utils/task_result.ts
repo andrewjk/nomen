@@ -81,6 +81,16 @@ export function specialize_task_result(
 	const fn = holder?.functions.find((f) => f.name === "result") as FunctionNode | undefined;
 	if (!fn) return;
 
+	// A composed set names each case after its member enum's SOURCE name
+	// (`case .FetchError(e)`); a function-local member is spelled by its
+	// label above, so name its case as the declaration does.
+	for (const arg of fn.return_type?.type_args ?? []) {
+		if (!arg.is_composed_error_set) continue;
+		for (const c of arg.enum_cases ?? []) {
+			const member = status.enums.find((e) => e.name === c.types?.[0]?.name);
+			if (member && is_local(member) && member.source_name) c.name = member.source_name;
+		}
+	}
 	restamp(fn, old);
 	fn.doc = old.doc;
 	fn.is_library = true;
@@ -128,7 +138,14 @@ function error_members(err: Type, status: CheckStatus): string[] | undefined {
 	}
 	// An anonymous error set is its own generated enum, which can't join a set.
 	if (en.name === "anon_enum" || en.name.startsWith("_AnonEnum_")) return undefined;
-	return [en.source_name ?? en.name];
+	// A function-local enum is spelled by its unique label: the composed
+	// method is checked outside the declaring body.
+	return [is_local(en) ? en.name : (en.source_name ?? en.name)];
+}
+
+/** Whether an enum is declared in a function body (labelled by gather). */
+function is_local(en: EnumNode): boolean {
+	return !!(en as { emission_scope?: string }).emission_scope;
 }
 
 /** Give the parsed method the source position and file of the one it replaces. */

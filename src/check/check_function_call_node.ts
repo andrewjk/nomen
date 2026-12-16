@@ -3329,8 +3329,6 @@ function specialize_function(
 		monomorphize(generic_struct, type_args, status);
 	}
 
-	const specialized_name = generic_func.name + "_" + suffix_parts.join("_");
-
 	// Memoize over the SHARED tree, not status.functions: clone_status gives
 	// every function body its own slice of the functions table, so a
 	// specialization created for a call in one function is invisible to a
@@ -3339,9 +3337,22 @@ function specialize_function(
 	// generic free function from two functions used to break exactly this
 	// way). root.statements is where every clone is appended.
 	const root_for_memo = status.stack[0] as RootNode;
-	const existing = root_for_memo.statements.findLast(
-		(f) => f.node_type === "func" && (f as FunctionNode).name === specialized_name,
-	) as FunctionNode | undefined;
+	const memo = (name: string) =>
+		root_for_memo.statements.findLast(
+			(f) => f.node_type === "func" && (f as FunctionNode).name === name,
+		) as FunctionNode | undefined;
+	let specialized_name = generic_func.name + "_" + suffix_parts.join("_");
+	let existing = memo(specialized_name);
+	// A generic declared in a function body may share its name with another
+	// body's (`first<T>` in two functions): when the name is already another
+	// generic's specialization, this one is named by its emission label
+	// (`run_first_int`) instead, so neither is handed the other's clone.
+	const nested = !!generic_func.label_name && !root_for_memo.statements.includes(generic_func);
+	const key = specialization_key(generic_func);
+	if (nested && existing?.specialization_of !== undefined && existing.specialization_of !== key) {
+		specialized_name = generic_func.label_name + "_" + suffix_parts.join("_");
+		existing = memo(specialized_name);
+	}
 	if (existing) return existing;
 
 	const cloned = clone_node(generic_func) as FunctionNode;
@@ -3403,8 +3414,23 @@ function specialize_function(
 		if (bound) function_type_bindings.set(tp, bound);
 	}
 
+	// A generic declared in a function body names that body's types by
+	// their source names (`return E.bad`): its clone is checked with the
+	// declaring functions in scope, so they resolve as in the template.
+	const declaring_scope: BaseNode[] = [];
+	if (nested) {
+		const at = status.stack.findIndex(
+			(n) => n.node_type === "func" && (n as FunctionNode).statements?.includes(generic_func),
+		);
+		if (at >= 0) {
+			for (const n of status.stack.slice(1, at + 1)) {
+				if (n.node_type === "func") declaring_scope.push(n);
+			}
+		}
+	}
+
 	const root_status: CheckStatus = {
-		stack: [root],
+		stack: [root, ...declaring_scope],
 		scope_depth: status.scope_depth,
 		types: status.types.slice(),
 		values: [],

@@ -5,6 +5,7 @@ import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { find_mono_enum, monomorphize_enum } from "./utils/enum_mono.ts";
+import { const_literal, enclosing_const_declaration } from "./utils/literal_const.ts";
 import type_from_value from "./utils/type_from_value.ts";
 
 // Names other languages use for values Nomen spells differently.
@@ -40,6 +41,17 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	if (resolved.name) {
 		node.type = resolved;
 	} else if (!node.type?.name) {
+		// A nested function reads an enclosing function's literal const
+		// declared below it, as a root function reads a root const.
+		const outer = status.is_assignment_target
+			? undefined
+			: enclosing_const_declaration(node.value, status);
+		if (outer) {
+			const literal = const_literal(outer)!;
+			node.value = literal;
+			node.type = outer.type?.name ? outer.type : type_from_value(literal, status);
+			return true;
+		}
 		if (node.value.startsWith("#") && node.value.length > 1) {
 			add_error(
 				status,
@@ -99,6 +111,17 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		!decl_value.is_global &&
 		!status.enclosing_closure
 	) {
+		// A literal const is its value: reading it is no capture. The
+		// reference becomes the literal (typed as the const), which every
+		// backend emits in place.
+		if (
+			decl_value.literal !== undefined &&
+			decl_value.declaration === "const" &&
+			!status.is_assignment_target
+		) {
+			node.value = decl_value.literal;
+			return true;
+		}
 		add_error(
 			status,
 			`Nested function cannot capture outer local '${node.value}'; closures are not supported — pass it as a parameter`,

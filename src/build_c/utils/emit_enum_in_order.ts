@@ -91,8 +91,18 @@ export function emit_enum_deps_for_struct(struct: StructNode, status: BuildStatu
 	const pull = (type: Type) => {
 		if (!type?.name) return;
 		if (type.is_ref || type.is_view || type.is_array_heap) return;
-		const enum_node = status.enums.find((e) => e.name === mono_type_name(type) && !e.is_generic);
+		const name = mono_type_name(type);
+		const enum_node = status.enums.find((e) => e.name === name && !e.is_generic);
 		if (enum_node) emit_enum_in_order(enum_node, status);
+		// A bitset declared in a function body (`List<Perm>`) is otherwise
+		// typedef'd only when that body is built, after these prototypes.
+		const bitset = status.bitsets.find((b) => b.name === name);
+		if (
+			bitset &&
+			should_emit_definition(bitset, status.emit_mode, status.structs, status.system_struct_names)
+		) {
+			build_bitset_node(bitset, status);
+		}
 	};
 	for (const field of struct.fields) {
 		pull(field.type);
