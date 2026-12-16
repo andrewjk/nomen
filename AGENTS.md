@@ -79,10 +79,12 @@ Most output tests use `output_batch` (`test/output_batch.ts`): every test in a
 file is compiled into ONE program per backend, and each test runs it as its
 own process. A test that doesn't compile inside that program is dropped and
 built alone, and if the shared program fails to build, every test in the file
-is built alone. Both are silent by default and make the file much slower. Run
-with `NOMEN_BATCH_STRICT=1` to make each fallback fail with its reason; fix
-the compiler, or mark a test that genuinely needs its own program (file-scope
-globals, a type shadowing System's) `alone: true` with a comment saying why.
+is built alone. Either one makes the file much slower, so each fallback
+fails the test with its reason. Fix the compiler, or mark a test that
+genuinely needs its own program (file-scope globals, a type shadowing
+System's) `alone: true` with a comment saying why. `NOMEN_BATCH_STRICT=0`
+turns the failures off (the tests then fall back silently), for a run that
+needs to get past a known breakage.
 
 ### Alternative Test Framework
 

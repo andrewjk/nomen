@@ -466,7 +466,22 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		if (is_result_like && fail_case?.params[0]) {
 			let value_name = mono_type_name(ret.type);
 			const has_ok_payload = !!ok_case?.params[0];
-			const ok_name = has_ok_payload ? mono_type_name(ok_case.params[0].type) : undefined;
+			// Checked as a generic template (`out T ! Oops` in `Pair<T>`), the
+			// Result is still the generic enum, its cases typed `T` and `E`:
+			// name them by the signature's arguments, so an error value
+			// (`return err`) lifts into `fail` as it does in each instance.
+			const generic_args = new Map<string, string>();
+			if (result_enum.is_generic && fn.return_type.type_args?.length) {
+				result_enum.type_params.forEach((param, i) => {
+					const arg = fn.return_type.type_args![i];
+					if (arg) generic_args.set(param, mono_type_name(arg));
+				});
+			}
+			const case_type_name = (type: Type): string => {
+				const name = mono_type_name(type);
+				return generic_args.get(name) ?? name;
+			};
+			const ok_name = has_ok_payload ? case_type_name(ok_case.params[0].type) : undefined;
 			if (has_ok_payload && value_name !== ok_name) {
 				const ok_type = ok_case.params[0].type;
 				// A bare numeric literal takes the success type, as it would in
@@ -499,7 +514,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 					}
 				}
 			}
-			const fail_name = mono_type_name(fail_case.params[0].type);
+			const fail_name = case_type_name(fail_case.params[0].type);
 			const make_case_call = (
 				mono: string,
 				case_name: string,

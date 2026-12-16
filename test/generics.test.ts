@@ -1173,6 +1173,45 @@ pub func main = () {
 			{ raw: true },
 		);
 		batch.test(
+			"an error value returned from a generic method lifts into fail",
+			`
+import System
+
+error Oops {
+	case code(int n)
+}
+
+struct Pair<T> {
+	var T first
+
+	pub func pick = (self, int n, out T ! Oops) {
+		if n > 0 {
+			const err = Oops.code(n)
+			return err
+		}
+		return self.first
+	}
+}
+
+pub func main = () {
+	const p = Pair<int>(4)
+	const q = Pair<bool>(true)
+	match p.pick(3) {
+		case .ok(v) -> Console.write("ok \\{v} ")
+		case .fail(e) {
+			match e {
+				case .code(n) -> Console.write("code \\{n} ")
+			}
+		}
+	}
+	Console.write("\\{p.pick(0) !! 0} \\{q.pick(0) !! false} \\{q.pick(1) !! false}\\n")
+}
+`,
+			"generic_method_error_value_return",
+			"code 3 4 true false\n",
+			{ raw: true, js: true },
+		);
+		batch.test(
 			"returns lift when the struct is declared after its use",
 			`
 import System

@@ -45,11 +45,11 @@ const execPromise = util.promisify(exec);
 // A test whose code doesn't compile inside the shared program (its errors
 // land in its own lines) is dropped from it and takes the ordinary per-test
 // path; the rest of the file stays shared. If errors can't be pinned to
-// tests, every test falls back. With NOMEN_BATCH_STRICT=1 the test then
-// FAILS, saying why: a fallback costs every run its own build (and a broken
-// shared program costs every test in the file one), so it should be fixed, in
-// the compiler or by marking the test `alone` with a comment saying why.
-// (Opt-in until the existing fallbacks are fixed; then the default.)
+// tests, every test falls back. The test then FAILS, saying why: a fallback
+// costs every run its own build (and a broken shared program costs every test
+// in the file one), so it should be fixed, in the compiler or by marking the
+// test `alone` with a comment saying why. NOMEN_BATCH_STRICT=0 turns the
+// failures off.
 //
 // A whole program (`raw`: its own imports, types and `main`) is nested in
 // its test function, with its `main` called at the end.
@@ -148,10 +148,11 @@ export function output_batch(key: string) {
 				const programs = await Promise.all(arches.map(get_built));
 				if (programs.some((p) => !p) || excluded.has(index)) {
 					// Not in the shared program: this test takes the ordinary
-					// per-test path, which reports its own error. In strict mode,
-					// unless it runs alone on purpose, it then fails for falling back.
+					// per-test path, which reports its own error. Unless it runs
+					// alone on purpose (or NOMEN_BATCH_STRICT=0), it then fails
+					// for falling back.
 					await build_and_check_output(input, name, expected, raw, { js, ...solo_options });
-					if (process.env.NOMEN_BATCH_STRICT !== "1") return;
+					if (process.env.NOMEN_BATCH_STRICT === "0") return;
 					const failed = arches.find((a) => build_errors.has(a));
 					if (failed) {
 						throw new Error(
