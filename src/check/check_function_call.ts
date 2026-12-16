@@ -82,7 +82,7 @@ import {
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
-import { bumps_length_by_one, conforms_to, implements_trait_method } from "./utils/indexable.ts";
+import { bumped_count_field, conforms_to, implements_trait_method } from "./utils/indexable.ts";
 import {
 	borrow_interp_string_args,
 	build_interp_name,
@@ -2247,6 +2247,8 @@ export default function check_function_call(
 		// the mechanical facts through build_common/in_place_push.ts so the
 		// lowers can't drift from this decision. Every clause below closes a
 		// hole documented in in_place_push.ts.
+		// The count push's `out: self.<field> += 1` names; the lowering bumps it.
+		const push_bump_field = func.name === "push" ? bumped_count_field(func) : undefined;
 		const in_place_container =
 			// The container push: the `push` of an `Appendable<T>` conformer
 			// (core/System/Appendable.nm, internal to System: List and
@@ -2261,7 +2263,11 @@ export default function check_function_call(
 			func_param === func.params[1] &&
 			func_param.is_moved &&
 			conforms_to(target_type?.name, "Appendable", status) &&
-			bumps_length_by_one(func) &&
+			!!push_bump_field &&
+			// The bumped count is one of the container's own fields.
+			!!status.structs
+				.find((s) => s.name === target_type?.name)
+				?.fields.some((f) => f.name === push_bump_field) &&
 			// Statement position: push is void, but the emission is a
 			// multi-statement splice — only a bare statement hosts it.
 			in_statement_position(node, status) &&
@@ -2404,6 +2410,7 @@ export default function check_function_call(
 			!node.swap_params?.has(i);
 		if (in_place_push) {
 			(node as AccessFunctionCallNode).in_place_push_index = i;
+			(node as AccessFunctionCallNode).in_place_push_bump_field = push_bump_field;
 		}
 		// The store sibling: same value-argument quality gate, stamped with
 		// the slot primitive kind (see the container gate above).
@@ -2461,6 +2468,7 @@ export default function check_function_call(
 					receiver_field_path: donor_path?.fields.length ? donor_path.fields : undefined,
 				};
 				(node as AccessFunctionCallNode).in_place_donor_name = decl.name;
+				(node as AccessFunctionCallNode).in_place_push_bump_field = push_bump_field;
 			}
 		}
 

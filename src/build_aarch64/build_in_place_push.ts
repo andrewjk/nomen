@@ -112,7 +112,7 @@ export function build_in_place_push(
 		false,
 		field_path_root_struct(status, node.target),
 	);
-	if (!facts) return false;
+	if (!facts?.bump_field) return false;
 	emit_in_place_push(facts, status);
 	return true;
 }
@@ -126,7 +126,7 @@ function emit_in_place_push(facts: InPlacePushFacts, status: BuildStatus): void 
 	construct_into_frame_slot(arg, elem_is_string, slot, status);
 
 	// 4. The slot is a real element.
-	bump_length(status, emit_addr, list_mono);
+	bump_count(status, emit_addr, list_mono, facts.bump_field!);
 }
 
 /**
@@ -326,18 +326,20 @@ function emit_reserve_and_slot(
 	return slot;
 }
 
-/** Step 4: the slot is a real element. */
-function bump_length(
+/** Step 4: the slot is a real element — bump the count field push's
+ *  declared effect names (`out: self.length += 1`). */
+function bump_count(
 	status: BuildStatus,
 	emit_addr: (reg: string) => void,
 	list_mono: string,
+	field: string,
 ): void {
-	const length_off = get_field_offset(list_mono, "length", status);
+	const count_off = get_field_offset(list_mono, field, status);
 	emit_addr("x9");
 	ensure_newline(status);
-	emit_asm(status, `ldr x10, [x9, #${length_off}]\n`);
+	emit_asm(status, `ldr x10, [x9, #${count_off}]\n`);
 	emit_asm(status, `add x10, x10, #1\n`);
-	emit_asm(status, `str x10, [x9, #${length_off}]\n`);
+	emit_asm(status, `str x10, [x9, #${count_off}]\n`);
 }
 
 /**
@@ -407,25 +409,27 @@ export function build_in_place_donor_declaration(
  */
 export function build_in_place_donor_bump(
 	node: { target: BaseNode },
+	bump_field: string | undefined,
 	status: BuildStatus,
 ): boolean {
 	const path = in_place_receiver_path(node.target);
-	if (!path) return false;
+	if (!path || !bump_field) return false;
 	if (!path.fields.length) {
 		const recv_type = type_from_value_node(node.target);
 		const list_mono = recv_type ? mono_type_name(recv_type) : undefined;
 		if (!list_mono) return false;
-		bump_length(status, (reg) => emit_var_address(status, reg, path.root), list_mono);
+		bump_count(status, (reg) => emit_var_address(status, reg, path.root), list_mono, bump_field);
 		return true;
 	}
 	const root_struct = in_place_field_path_root_struct_name(status, path.root);
 	if (!root_struct) return false;
 	const walk = in_place_field_path_owners(root_struct, path.fields, status.structs);
 	if (!walk) return false;
-	bump_length(
+	bump_count(
 		status,
 		(reg) => emit_field_path_address(status, path.root, path.fields, reg),
 		walk.container_mono,
+		bump_field,
 	);
 	return true;
 }

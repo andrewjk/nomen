@@ -83,23 +83,28 @@ export function keeps_element_borrows(
 }
 
 /**
- * Whether `func`'s `out` contract declares `self.length += 1` — the commit
- * the in-place push lowering performs after building into the append slot.
+ * The count field `func`'s `out` contract bumps by one (`self.length += 1`
+ * names `length`) — the commit the in-place push lowering performs after
+ * building into the append slot, read from the contract rather than
+ * assumed. Undefined when no such effect is declared.
  */
-export function bumps_length_by_one(func: FunctionNode): boolean {
-	return (func.length_effects ?? []).some((e) => {
-		if (e.operator !== "+=" || e.right_value?.node_type !== "value") return false;
-		if ((e.right_value as ValueNode).value !== "1") return false;
+export function bumped_count_field(func: FunctionNode): string | undefined {
+	for (const e of func.length_effects ?? []) {
+		if (e.operator !== "+=" || e.right_value?.node_type !== "value") continue;
+		if ((e.right_value as ValueNode).value !== "1") continue;
 		const lhs = e.left_value as {
 			node_type: string;
 			target?: ValueNode;
 			access?: { name?: string };
 		};
-		return (
+		if (
 			lhs.node_type === "access" &&
 			lhs.target?.node_type === "value" &&
 			lhs.target.value === "self" &&
-			lhs.access?.name === "length"
-		);
-	});
+			lhs.access?.name
+		) {
+			return lhs.access.name;
+		}
+	}
+	return undefined;
 }

@@ -240,6 +240,9 @@ export interface InPlacePushFacts {
 	 *  struct): the backends pass the array value itself (C) / the element
 	 *  base (aarch64) as the slot primitive's receiver, never `&receiver`. */
 	receiver_is_array: boolean;
+	/** The count field a push bumps (the stamp's `in_place_push_bump_field`);
+	 *  undefined for the in-place stores, which bump nothing. */
+	bump_field?: string;
 }
 
 /**
@@ -253,7 +256,7 @@ export interface InPlacePushFacts {
  * struct table.
  */
 export function in_place_push_facts(
-	access: { in_place_push_index?: number; params?: BaseNode[] },
+	access: { in_place_push_index?: number; in_place_push_bump_field?: string; params?: BaseNode[] },
 	target: BaseNode,
 	receiver_type_name: string | undefined,
 	elem_type: Type | undefined,
@@ -263,6 +266,7 @@ export function in_place_push_facts(
 ): InPlacePushFacts | undefined {
 	const idx = access.in_place_push_index;
 	if (idx === undefined) return undefined;
+	const bump_field = access.in_place_push_bump_field;
 	const path = in_place_receiver_path(target);
 	if (!path) return undefined;
 	let receiver_type = receiver_type_name;
@@ -296,6 +300,7 @@ export function in_place_push_facts(
 		list_mono: receiver_is_array ? `Array_${elem_type.name}` : receiver_type,
 		arg: arg as FunctionCallNode,
 		receiver_is_array,
+		bump_field,
 	};
 }
 

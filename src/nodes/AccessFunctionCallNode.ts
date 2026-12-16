@@ -100,6 +100,13 @@ export default class AccessFunctionCallNode extends BaseNode {
 	 */
 	in_place_donor_name?: string;
 	/**
+	 * The count field an in-place push (direct or donor) bumps once the slot
+	 * holds the element: the field push's `out: self.<field> += 1` names
+	 * (bumped_count_field). Set with `in_place_push_index` /
+	 * `in_place_donor_name`.
+	 */
+	in_place_push_bump_field?: string;
+	/**
 	 * The in-place construction guarantee, enum-payload tranche (PERF_PLAN
 	 * item 7): indices of this enum case construction's arguments that are
 	 * direct calls of the payload type — the case store builds each stamped

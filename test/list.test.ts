@@ -4,7 +4,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build, { default_platform } from "../src/build";
 import { set_leaf_call_inline_enabled } from "../src/build_aarch64/asm_leaf_call_inline";
+import { bumped_count_field } from "../src/check/utils/indexable";
 import { get_library } from "../src/lib";
+import type FunctionNode from "../src/nodes/FunctionNode";
 import parse from "../src/parse";
 import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_raw } from "./parse_with_imports.ts";
@@ -1678,6 +1680,31 @@ pub func main = (Init init) {
 	});
 
 	describe("in-place push: lowering shape", () => {
+		test("the bumped count is the field push's declared effect names", () => {
+			// The lowering bumps whatever field `out: self.<field> += 1` names,
+			// not a field assumed to be called `length`.
+			const input = `
+struct Bag {
+	var int count = 0
+	func push = (ref self, int v, out: self.count += 1) {
+		self.count += 1
+	}
+	func pop = (ref self, out: self.count -= 1) {
+		self.count -= 1
+	}
+}
+`;
+			const parsed = parse(input);
+			expect(parsed.errors).toEqual([]);
+			const bag = parsed.root.statements.find(
+				(n) => (n as unknown as { name?: string }).name === "Bag",
+			) as unknown as { functions: FunctionNode[] };
+			const push = bag.functions.find((f) => f.name === "push")!;
+			const pop = bag.functions.find((f) => f.name === "pop")!;
+			expect(bumped_count_field(push)).toBe("count");
+			expect(bumped_count_field(pop)).toBeUndefined();
+		});
+
 		test("C backend reserves and constructs into the slot, no temp", async () => {
 			const input = `
 import System

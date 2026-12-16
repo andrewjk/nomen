@@ -1172,17 +1172,17 @@ whether a per-task kill (threads only) is worth having.
   `Task.sleep_ms()` always succeed.
 - A cancelled thread waiter polls and can take up to 20ms to notice.
 
-## In-place push assumes the bumped field is `length`
+## The GUI table dispatch assumes the count field is `length`
 
-The in-place `push` lowering follows the receiver's `Appendable<T>`
-conformance and `push`'s declared `out: self.length += 1`, but both backends
-still bump a field named `length` (at a fixed offset in the mono layout)
-after building into `append_slot_ptr`'s slot. The field could be read from
-the declared effect instead. Low value while `Appendable` is `internal` to
-System and only `List`/`StableList` conform.
+The in-place `push` lowering bumps the field `push`'s declared effect names
+(`out: self.length += 1`, stamped as `in_place_push_bump_field`). Its
+inline fast path for `List`/`StableList` (`fast_slot_layout` in
+src/build_aarch64/build_in_place_push.ts) still reads `length` and
+`items.cap` directly, but it is keyed on those two library containers'
+layouts on purpose.
 
 The GUI dynamic-tree dispatch (`list_forward_loop` in
-`src/check/utils/handlers.ts`) has the same assumption: it accepts any
+`src/check/utils/handlers.ts`) still assumes the name: it accepts any
 `Indexable` + `SlotBorrowable` field, but its generated `while` loop bounds
 the index with a field named `length`. A generated `for ref row of
 self.rows` would drop that and also take `LinkedList`/`Tree`/`Graph` fields,

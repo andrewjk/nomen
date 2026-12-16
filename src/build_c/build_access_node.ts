@@ -1856,14 +1856,15 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				// contexts.
 				if (access_func.in_place_donor_name !== undefined) {
 					const path = in_place_receiver_path(node.target);
-					if (path && !path.fields.length) {
-						status.code += `${path.root}.length += 1L`;
+					const bump = access_func.in_place_push_bump_field;
+					if (path && !path.fields.length && bump) {
+						status.code += `${path.root}.${bump} += 1L`;
 						return;
 					}
 					// Field-path donor: the spelling must resolve exactly as
 					// the stamped declaration resolved it (the same walk) —
 					// otherwise both fall back to the ordinary lowering.
-					if (path) {
+					if (path && bump) {
 						const root_struct = field_path_root_struct(status, node.target);
 						const walk = root_struct
 							? in_place_field_path_owners(root_struct, path.fields, status.structs)
@@ -1875,7 +1876,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 								walk.class_hops,
 								status.function_ref_params?.has(path.root) ?? false,
 							);
-							status.code += `${expr}.length += 1L`;
+							status.code += `${expr}.${bump} += 1L`;
 							return;
 						}
 					}
@@ -1912,7 +1913,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						false,
 						field_path_root_struct(status, node.target),
 					);
-					if (facts) {
+					if (facts?.bump_field) {
 						const elem_c = facts.elem_is_string ? "nomen_string" : `struct ${facts.elem_name}`;
 						const recv_c = c_in_place_receiver(facts, status);
 						status.code += `${c_function_name(`${facts.list_mono}_reserve`)}(&${recv_c}, 1L);\n`;
@@ -1923,7 +1924,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						build_node(facts.arg, status);
 						// No trailing terminator: the statement wrapper adds the
 						// final `;\n` after the length bump.
-						status.code += `;\n${recv_c}.length += 1L`;
+						status.code += `;\n${recv_c}.${facts.bump_field} += 1L`;
 						return;
 					}
 				}

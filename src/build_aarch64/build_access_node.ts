@@ -948,7 +948,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 			// lowering when the stamps are absent or the shape changed under
 			// us.
 			if (access_func.in_place_donor_name !== undefined) {
-				if (build_in_place_donor_bump(node, status)) {
+				if (build_in_place_donor_bump(node, access_func.in_place_push_bump_field, status)) {
 					return;
 				}
 			} else if (build_in_place_store(node, access_func, status)) {
