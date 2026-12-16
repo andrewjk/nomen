@@ -7,7 +7,7 @@ closure machinery the spawn seam is built on, see [CLOSURE.md](CLOSURE.md).
 ## Implementation status
 
 Shipped on both the C and aarch64 backends (Mutex, Task, Channel all have
-aarch64 raw-asm arms (selected by the `#if META.arch` fold); the `#spawn` construction and `async` build
+aarch64 raw-asm arms (selected by the `#if META.arch` fold); the `Spawnable` construction and `async` build
 phases emit aarch64 assembly + C companion, and the launch methods are
 library code with raw bodies). End-to-end usable for concurrency on both
 targets.
@@ -222,10 +222,11 @@ targets.
   return type mentions `T`; `Awaitable` stays non-generic (`wait` does not).
   A generic helper over `Spawnable<T>` can `start` any spawnable type; the
   await half is guaranteed by the return type, so an author cannot forget it.
-- **Extension: a type with its own `#spawn`** — the construction special
-  form belongs to any type that declares the `#spawn` hook, not to the
-  names `Thread`/`Coroutine` (see "The construction special form" below). A user
-  type declaring `#spawn` gains the `X(fn(args))` construction and packs
+- **Extension: a user `Spawnable`** — the construction special
+  form belongs to any type that conforms to `Spawnable<T>` (and writes no
+  `#init`), not to the names `Thread`/`Coroutine` (see "The construction
+  special form" below). A user type that conforms gains the `X(fn(args))`
+  construction and packs
   the wrapped call's machinery into its own uint64 fields (`task` /
   `result_slot` / `cancel_flag` / `future` — the handles the `Task.*` seam's
   statics drive); its own launch methods consume them exactly like the
@@ -233,8 +234,7 @@ targets.
   frees like a library spawn. A heap-backed construction builds a heap
   instance;
   a mv struct's yields the inline value (same fields, written
-  directly). No `#init` runs (declaring `#spawn`
-  suppresses the default): the construction is compiler-generated and the
+  directly). No `#init` runs (the conformance suppresses the default): the construction is compiler-generated and the
   handles written directly, so field defaults stay zero-valid. Must-start is
   the type's own `#destroy` contract.
 - **Runtime dependency is the library's own** — the concurrency runtime
@@ -361,29 +361,31 @@ This is the deliberate exception to structured concurrency, kept honest by
 being explicit: `.start()` creates a bounded, joined task; `.detach()`
 creates an unbounded one and says so at the call site.
 
-## The construction special form: `#spawn`
+## The construction special form: `Spawnable`
 
 `Thread(fn(args))` is a **special form**: the argument is an _unevaluated
 call_. The compiler resolves the function, evaluates and packs its arguments
 eagerly, and defers the call into a per-site trampoline. A closure form also
 exists — `Thread(() => work(n))`, whose captures become the eager arguments.
 
-The form is spelled with an explicit marker. A spawn type declares its
-construction hook as `#spawn` — a lifecycle marker beside `#init` and
-`#destroy` — and the compiler treats `X(...)` on a `#spawn`-bearing type as
-the special form. Declaring `#spawn` suppresses the default `#init`, so the
-type is not ordinarily constructible, and the compiler matches the MEMBER,
+The form is spelled with an explicit marker: conformance to `Spawnable<T>`.
+The compiler treats `X(...)` on a conforming type that writes no `#init` as
+the special form; the conformance also suppresses the default `#init`, so the
+type is not ordinarily constructible. The compiler matches the CONFORMANCE,
 never a type's name: a user struct that happens to be named `Thread` does
-not gain the sugar, and a user struct that declares its own `#spawn` does.
+not gain the sugar, and a user struct that conforms does. A conformer that
+writes its own `#init` (a wrapper over a `Thread`) constructs ordinarily.
 (Heap-backed constructions build a heap instance; mv-struct constructions
-yield the inline value.)
+yield the inline value.) An earlier design marked the type with an empty
+`#spawn` member instead; the conformance said the same thing twice, so the
+member was dropped.
 
 The design property this upholds:
 
 > **The compiler may know a construct is special; it must not know a library
 > type's name. Special forms are spelled with a marker the user can see.**
 
-A `#spawn` constructor takes no ordinary parameters. Its single argument is,
+The construction takes no ordinary parameters. Its single argument is,
 by syntax:
 
 - a **deferred call** — `Thread(work(n))`: the arguments are evaluated and
@@ -392,8 +394,8 @@ by syntax:
   the eager arguments), or a func-typed local (moved into the task).
 
 Anything else — a plain value, or a lambda with parameters — is a compile
-error anchored at the argument: `` `#spawn` expects a call or a
-zero-argument function value (bind arguments in the lambda's captures) ``.
+error anchored at the argument: `'Thread' expects a call or a
+zero-argument function value (bind arguments in the lambda's captures)`.
 Selection is by syntax, not overload resolution: the call form's argument is
 not a value, so there is no type for an overload to match.
 
@@ -460,7 +462,7 @@ decisions, with the paths not taken:
   exactly what the marker-based design removes), its only example
   re-derived `Thread`, and the plausible use (policy wrappers) is served by
   a plain struct conforming to `Awaitable` over a `Thread`. Extension is now
-  explicit: declare your own `#spawn`. _Downside accepted:_ a user
+  explicit: conform to `Spawnable<T>`. _Downside accepted:_ a user
   `Spawnable<T>` type cannot be passed to a nursery's `.start(...)` /
   `.detach()` escape hatch (those take the `Thread` construction); it is
   `.start()`ed explicitly. _Path not taken:_ keep the sugar and re-motivate

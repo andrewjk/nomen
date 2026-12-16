@@ -126,14 +126,14 @@ higher-order call sites.
 The async runtime speaks this ABI: a submitted task IS a
 `struct nomen_closure *` whose code receives the closure itself — the pool,
 the fiber scheduler, and the daemon launcher all take one. The spawn
-constructions (`Thread(fn(args))` / `Coroutine(fn(args))` — or any class
-declaring its own `#spawn` hook — plus the function-value form) pack the
+constructions (`Thread(fn(args))` / `Coroutine(fn(args))` — or any other
+`Spawnable` conformer — plus the function-value form) pack the
 wrapped call's arguments eagerly into a mv env, or wrap a given
 function value through a per-site adapter. Those mechanics — eager packing
 and its ownership rules, Sendable validation, must-start, the
 `TaskRuntime.pool_submit` / `TaskRuntime.future_*` launch seam — are documented in
 ASYNC.md ("Spawn arguments are owned by the task env", "Function-value
-constructions", "The construction special form: `#spawn`"), not here.
+constructions", "The construction special form: `Spawnable`"), not here.
 
 ## Raw bodies and the descriptor ABI
 

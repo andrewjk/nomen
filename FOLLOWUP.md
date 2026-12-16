@@ -251,10 +251,12 @@ byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
   file-scope carrier gets skipped on aarch64 (its content never emits —
   put such blocks in a real method, e.g. set_content_size).
 
-## Endgame: compiler magic keyed on marker traits (the `#spawn` retirement)
+## Endgame: compiler magic keyed on marker traits (`#weak` and Box)
 
 `#spawn` began as a one-time construction hook (Thread/Coroutine) and `#weak`
-followed it; the family is now cited as the extension point, and Box's
+followed it. `#spawn` is retired (2026-12-16): the deferred-call construction
+is keyed on `Spawnable<T>` conformance (with no written `#init`). `#weak` is
+still a member marker, and Box's
 representation magic is NAME-keyed (`stamp_box_wrapper_representation`
 matches `name === "Box"` at src/check/check_block_node.ts — the one place
 `is_class` is stamped — with `is_box_type` gating ~15 call sites). This
@@ -323,13 +325,14 @@ family for free, including the construct-in-place Box elision (landed
 2026-10-11: `Box<T>(T(...))` builds the wrapped value directly into the
 malloc'd slot, both backends).
 
-### `#spawn`/`#weak` demotion path
+### `#weak` demotion path
 
-The construction special forms become implementation details of declared
-strategies — `: Spawnable` (async) and `: RegistryHandle` (weak) — with a
-deprecation cycle for the user-Awaitable `#spawn` spelling. INTERIM
-guardrail until this lands: freeze the `#`-member namespace (the checker
-rejects unknown `#foo` members as reserved) so the family stops growing.
+Done for `#spawn`: `Spawnable<T>` conformance is the marker
+(`src/check/utils/spawnable.ts`). The weak construction should follow — a
+declared strategy (`: RegistryHandle`, renamed to an `-able` marker) in place
+of the `#weak` member. INTERIM guardrail until this lands: freeze the
+`#`-member namespace (the checker rejects unknown `#foo` members as reserved)
+so the family stops growing.
 
 ## TextView.set_placeholder relies on AppKit's private KVC placeholder
 

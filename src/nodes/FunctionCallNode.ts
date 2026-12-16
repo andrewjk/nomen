@@ -43,7 +43,7 @@ export default class FunctionCallNode extends BaseNode {
 	 */
 	move_owned_param_indices?: number[];
 	/**
-	 * Indices of a `#spawn` construction's packed arguments that are
+	 * Indices of a `Spawnable` construction's packed arguments that are
 	 * region-checked BORROWS (STRUCT_PLAN_3 N1a R1): a mv value struct
 	 * passed bare inside an `async { }` block. The env stores the donor's
 	 * pointer (no deep copy, no env-side destroy) and the donor is frozen
@@ -205,10 +205,10 @@ export default class FunctionCallNode extends BaseNode {
 	/** Coroutine flavor of the magic spawn constructor (see is_thread_ctor). */
 	is_fiber_ctor?: boolean;
 	/**
-	 * The catch-all spawn-constructor flavor: a `#spawn`-bearing class that
-	 * is neither Thread nor Coroutine (a user class declaring its own
-	 * construction hook — ASYNC.md). The construction is keyed
-	 * on the `#spawn` member, never on Awaitable conformance (the old
+	 * The catch-all spawn-constructor flavor: a `Spawnable` conformer that
+	 * is neither Thread nor Coroutine (a user launcher — ASYNC.md). The
+	 * construction is keyed on `Spawnable` conformance, never on Awaitable
+	 * conformance (the old
 	 * field-contract sugar retired; see docs/ASYNC.md, "Design decisions"). `X(fn(args))` packs the
 	 * wrapped call eagerly and yields a heap `X` instance (monomorphized
 	 * `X<T>` when generic) whose fields carry the launch machinery (the

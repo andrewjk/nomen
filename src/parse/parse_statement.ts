@@ -276,7 +276,7 @@ export default function parse_statement(status: ParseStatus) {
 				break;
 			}
 			case "#": {
-				// #init / #destroy / #spawn — special struct functions
+				// #init / #destroy — special struct functions
 				const next = status.tokens[status.i + 1]?.value;
 				if (next === "if" || next === "switch") {
 					// Compile-time conditionals (docs/COMPTIME.md stage
@@ -342,15 +342,6 @@ export default function parse_statement(status: ParseStatus) {
 					consume(status); // consume #
 					consume(status); // consume destroy
 					parse_destroy(default_visibility(status), status, "#destroy");
-				} else if (next === "spawn") {
-					// The Spawnable construction hook (ASYNC.md):
-					// declares the class's construction as the deferred-call
-					// special form. Like #init/#destroy, a lifecycle marker —
-					// the compiler generates the construction; the body is a
-					// declaration, not user code.
-					consume(status); // consume #
-					consume(status); // consume spawn
-					parse_destroy(default_visibility(status), status, "#spawn");
 				} else if (next === "weak") {
 					// The WeakHandle construction hook (STRUCT_PLAN_3 N3):
 					// declares the struct's construction as the weak-register
@@ -365,7 +356,7 @@ export default function parse_statement(status: ParseStatus) {
 					// `<Name>Handle` twin is synthesized from this struct —
 					// same public bare-self methods, one `handle` field, no
 					// `#destroy` (copies never release; the owner does).
-					// Like #init/#destroy/#spawn/#weak, a lifecycle marker —
+					// Like #init/#destroy/#weak, a lifecycle marker —
 					// the body is a declaration, not user code.
 					consume(status); // consume #
 					consume(status); // consume handle
@@ -373,7 +364,7 @@ export default function parse_statement(status: ParseStatus) {
 				} else {
 					add_error(
 						status,
-						`Expected #if, #switch, #init, #destroy, #spawn, #weak or #handle`,
+						`Expected #if, #switch, #init, #destroy, #weak or #handle`,
 						get_index(status),
 					);
 					consume(status);

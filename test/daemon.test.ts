@@ -164,7 +164,7 @@ pub func main = () {
 
 	test("a bare mv argument to a daemon is rejected outside a nursery (R1)", () => {
 		// Thread.start is a library method and the construction resolves
-		// through Thread's declared #spawn member, so the source imports
+		// through Thread's Spawnable conformance, so the source imports
 		// System explicitly (no parse_raw auto-import here: the input is a
 		// full program with its own main).
 		const input = `

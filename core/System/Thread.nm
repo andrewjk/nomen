@@ -55,19 +55,13 @@
  * error that aborts the program. The pool starts with 4 workers (see `Task.set_pool_size`)
  * and grows on demand up to 64.
  **/
+// Conforming to `Spawnable<T>` (with no `#init`) makes `Thread(call)` the
+// deferred-call construction (ASYNC.md): the single argument is a call (args
+// packed eagerly, call deferred) or a zero-arg function value, and the
+// compiler generates the construction (pack the args, allocate the future
+// machinery, build the instance). The compiler keys on the conformance,
+// never the type name.
 pub mv struct Thread<T> : Spawnable<T> {
-	/**
-	 * Construction hook: makes `Thread(call)` a deferred call.
-	 **/
-	// The construction hook (ASYNC.md): declares this type's
-	// construction as the deferred-call special form — the single argument
-	// is a call (args packed eagerly, call deferred) or a zero-arg function
-	// value. The compiler matches this member, never the type name; the
-	// construction itself is compiler-generated (pack the args, allocate the
-	// future machinery, build the instance), so the body is a declaration.
-	#spawn = () {
-	}
-
 	/**
 	 * Runtime handle (internal).
 	 **/

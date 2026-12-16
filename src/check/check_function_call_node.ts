@@ -82,6 +82,7 @@ import {
 	resolve_type_arg_names,
 } from "./utils/resolve_declared_type.ts";
 import { spawn_arg_root_name } from "./utils/spawn_region.ts";
+import is_spawnable_construction from "./utils/spawnable.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { specialize_task_result } from "./utils/task_result.ts";
 import { bind_trait_defaults } from "./utils/trait_defaults.ts";
@@ -175,15 +176,13 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	// `#destroy` enforces must-start (the library pattern, ASYNC.md).
 	// Task<T> stamping stays with the consumers — `.start()` on the result,
 	// or a nursery's `.start(Thread(fn(args)))` escape hatch.
-	// ASYNC.md: the special form is keyed on the `#spawn` MEMBER,
-	// never on a type's name. A class whose construction hook is `#spawn`
-	// (the Spawnable construction marker — the library Thread/Coroutine declare
-	// it) takes the deferred-call form; a user struct that merely shares the
-	// name resolves ordinarily below, and a user struct that DECLARES its
-	// own `#spawn` gains the sugar. The old `node.name === "Thread"/"Coroutine"`
-	// name dispatch — and its is_library/shadow guardrails — are gone.
+	// ASYNC.md: the special form is keyed on `Spawnable<T>` CONFORMANCE,
+	// never on a type's name. A struct that conforms (the library
+	// Thread/Coroutine do) and writes no `#init` takes the deferred-call form;
+	// a user struct that merely shares the name resolves ordinarily below, and
+	// a user launcher that conforms gains the sugar.
 	const spawn_hook_struct = resolve_declared_struct(node.name, status) as StructNode | undefined;
-	const magic_ctor = spawn_hook_struct?.functions.some((f) => f.name === "#spawn")
+	const magic_ctor = is_spawnable_construction(spawn_hook_struct)
 		? spawn_hook_struct!.name
 		: undefined;
 	// The construction takes an UNEVALUATED CALL (`Thread(work(n))`) or a
@@ -212,13 +211,13 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 		node.params.length === 1 &&
 		(node.params[0].node_type === "func_call" || func_value_arg) &&
 		!find_free_function(status, node.name, node.qualifier);
-	// A `#spawn`-bearing class with a MALFORMED argument — a plain value, or
-	// a lambda with parameters — is the dedicated #spawn error, anchored at
-	// the argument, not a confusing missing-#init one.
+	// A spawnable with a MALFORMED argument — a plain value, or a lambda with
+	// parameters — is the dedicated construction error, anchored at the
+	// argument, not a confusing missing-#init one.
 	if (magic_ctor && !spawn_ctor_shape && !find_free_function(status, node.name, node.qualifier)) {
 		add_error(
 			status,
-			"`#spawn` expects a call or a zero-argument function value (bind arguments in the lambda's captures)",
+			`'${node.name}' expects a call or a zero-argument function value (bind arguments in the lambda's captures)`,
 			first?.start ?? node.start,
 		);
 		return false;
@@ -226,13 +225,13 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	// The generalized Awaitable-conformance sugar is RETIRED (docs/ASYNC.md,
 	// "Design decisions"): an Awaitable-conforming class no longer gets the
 	// `X(fn(args))` construction by conformance — the special form belongs
-	// to classes that declare the `#spawn` hook, resolved above.
+	// to `Spawnable` conformers, resolved above.
 	if (magic_ctor && spawn_ctor_shape) {
 		return check_magic_ctor(node, status, magic_ctor);
 	}
 
 	// `WeakHandle<T>(obj)` (STRUCT_PLAN_3 N3) — the construction is keyed on
-	// the `#weak` MEMBER (the same library-tier marker rule as `#spawn`):
+	// the `#weak` MEMBER (a marker the user can see, like `Spawnable`):
 	// register `obj` in the process-wide (pointer, generation) registry and
 	// yield the handle value. The tracked type must be a class — a weak
 	// handle to a value-struct local would outlive the stack storage it
@@ -2022,7 +2021,7 @@ function check_weak_ctor(node: FunctionCallNode, status: CheckStatus): boolean {
  *  nothing) — carries T on the type args, which the `.start()` /
  *  nursery paths read. Also materializes Task<T>: the launch seam a user
  *  primitive drives is the TaskRuntime hooks (TaskRuntime.pool_submit / future_* —
- *  docs/ASYNC.md, "Extension: a class with its own `#spawn`"), and
+ *  docs/ASYNC.md, "Extension: a user `Spawnable`"), and
  *  statics on the bare
  *  generic only link once a mono instantiation exists (the same
  *  materialization a `.start()` launch performs). */
@@ -3653,7 +3652,7 @@ function spawn_ctor_arg_type(
 	ctor_struct: StructNode,
 	status: CheckStatus,
 ): Type | undefined {
-	if (!ctor_struct.functions.some((f) => f.name === "#spawn")) return undefined;
+	if (!is_spawnable_construction(ctor_struct)) return undefined;
 	if (fc.params.length !== 1 || fc.params[0].node_type !== "func_call") return undefined;
 	if (find_free_function(status, fc.name, fc.qualifier)) return undefined;
 	const call = fc.params[0] as FunctionCallNode;

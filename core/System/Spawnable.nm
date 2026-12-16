@@ -8,6 +8,9 @@
 // `Spawnable` is generic because `start`'s return type does.
 //
 // `detach` is the daemon role: run the work unjoinable, statement only.
+//
+// Conformance is also the construction marker: `X(call)` on a conformer that
+// writes no `#init` is the deferred-call special form (ASYNC.md).
 
 /**
  * A type that can launch a deferred call and hand back its Task<T> handle

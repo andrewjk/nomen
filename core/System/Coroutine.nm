@@ -44,13 +44,6 @@
  **/
 pub mv struct Coroutine<T> : Spawnable<T> {
 	/**
-	 * Construction hook: makes `Coroutine(call)` a deferred call.
-	 **/
-	// The construction hook (see Thread.nm): the deferred-call special form.
-	#spawn = () {
-	}
-
-	/**
 	 * Runtime handle (internal).
 	 **/
 	// The packed task closure (a `struct nomen_closure *`); owned by this

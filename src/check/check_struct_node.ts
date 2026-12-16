@@ -33,6 +33,7 @@ import {
 	type_owns_heap,
 } from "./utils/ownership.ts";
 import { resolve_type_arg_names } from "./utils/resolve_declared_type.ts";
+import is_spawnable_construction from "./utils/spawnable.ts";
 import type_from_value from "./utils/type_from_value.ts";
 import type_name from "./utils/type_name.ts";
 
@@ -127,7 +128,7 @@ export function synthesize_auto_inits(status: CheckStatus): void {
 function synthesize_auto_init_once(struct: StructNode): void {
 	const existing = struct.functions.find((f) => f.name === "#init");
 	if (existing && !existing.is_synthesized_init) return;
-	if (struct.functions.some((f) => f.name === "#spawn")) return;
+	if (is_spawnable_construction(struct)) return;
 	if (existing?.is_synthesized_init) return;
 	struct.functions.unshift(build_auto_init(struct));
 }
@@ -160,8 +161,8 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	// constructor must cover the FINAL member list, including fields that
 	// only exist for this target (`#if`-selected members folded at the
 	// start of check) and `#for`-generated members (expanded above).
-	// A `#spawn` construction hook (ASYNC.md) suppresses the default
-	// `#init` too: the class constructs through the compiler's
+	// `Spawnable` conformance with no written `#init` (ASYNC.md) suppresses
+	// the default `#init` too: the class constructs through the compiler's
 	// deferred-call special form, not an ordinary constructor. The
 	// pre-pass already placed one for forward references — replace it when
 	// expansion changed the member shape.
@@ -784,9 +785,8 @@ export function resolve_struct_field_types(
  *
  * A trait method with a default body need not be overridden; if it isn't,
  * the default is inherited (and, for generic traits, already synthesized
- * onto the struct by synthesize_generic_trait_defaults). `#init`,
- * `#destroy` and `#spawn` are lifecycle hooks, not contract methods, so
- * they're skipped.
+ * onto the struct by synthesize_generic_trait_defaults). `#init` and
+ * `#destroy` are lifecycle hooks, not contract methods, so they're skipped.
  */
 function check_trait_conformance(
 	struct: StructNode,
@@ -819,12 +819,7 @@ function check_trait_conformance(
 		}
 
 		for (const trait_func of trait.functions) {
-			if (
-				trait_func.name === "#init" ||
-				trait_func.name === "#destroy" ||
-				trait_func.name === "#spawn"
-			)
-				continue;
+			if (trait_func.name === "#init" || trait_func.name === "#destroy") continue;
 
 			const overrides = struct.functions.filter((f) => f.name === trait_func.name);
 

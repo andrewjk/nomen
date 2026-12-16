@@ -258,8 +258,8 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 			break;
 		}
 		case "func_call": {
-			// The `#spawn` construction (the deferred-call special form —
-			// Thread/Coroutine(fn(args)) or any class declaring its own hook)
+			// The `Spawnable` construction (the deferred-call special form —
+			// Thread/Coroutine(fn(args)) or any other `Spawnable` conformer)
 			// packs its task eagerly and yields the instance (docs/ASYNC.md,
 			// "The construction special form") — it never resolves as a call.
 			const fc = node as FunctionCallNode;

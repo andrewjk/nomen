@@ -275,7 +275,7 @@ describe("spawn_ctor_struct", () => {
 
 	const system = get_library("core");
 
-	// STRUCT_PLAN_3 Phase R, tranche 1: the `#spawn` construction hook on a
+	// STRUCT_PLAN_3 Phase R, tranche 1: the `Spawnable` construction on a
 	// VALUE-STRUCT spawnable (a mv struct). The construction was
 	// class-shaped in both backends — the C statement expression yielded a
 	// heap pointer and the aarch64 helper returned a malloc'd instance — which
@@ -284,7 +284,8 @@ describe("spawn_ctor_struct", () => {
 	// through the sret pointer (aarch64), so a mv struct can carry the
 	// launch surface `class` used to monopolize.
 
-	// A minimal user spawnable: the construction packs the machinery, `start`
+	// A minimal user spawnable (it conforms to `Spawnable`, so `.start()`
+	// needs an `async` block like Thread's): the construction packs the machinery, `start`
 	// submits the task closure through Task's runtime seam and hands back the
 	// Task<T> handle (the same shape Thread.start's body uses). `#destroy`
 	// releases the machinery of a never-started construction, so a dropped
@@ -293,12 +294,13 @@ describe("spawn_ctor_struct", () => {
 	const SPAWNABLE = `
 import System
 
-mv pub struct Job {
+mv pub struct Job : Spawnable<uint64> {
 	pub var uint64 task = 0
 	pub var uint64 result_slot = 0
 	pub var uint64 cancel_flag = 0
 	pub var uint64 future = 0
-	#spawn = () {
+	pub func detach = (ref self) {
+		panic("a test launcher never detaches")
 	}
 	pub func start = (ref self, mv out Task<uint64>) {
 		TaskRuntime.future_set_refs(self.future, 2)
@@ -335,9 +337,11 @@ func work = (uint64 n, out uint64) {
 }
 
 pub func main = () {
-	var j = Job(work(21))
-	var h = j.start()
-	Console.write_line("\\{h.result() !! 0}")
+	async {
+		var j = Job(work(21))
+		var h = j.start()
+		Console.write_line("\\{h.result() !! 0}")
+	}
 }
 `,
 			"spawn_struct_call_form",
@@ -350,9 +354,11 @@ pub func main = () {
 			`
 ${SPAWNABLE}
 pub func main = () {
-	var j = Job(() => 7 * 6)
-	var h = j.start()
-	Console.write_line("\\{h.result() !! 0}")
+	async {
+		var j = Job(() => 7 * 6)
+		var h = j.start()
+		Console.write_line("\\{h.result() !! 0}")
+	}
 }
 `,
 			"spawn_struct_fnval_form",
@@ -369,11 +375,13 @@ func work = (uint64 n, out uint64) {
 }
 
 pub func main = () {
-	var a = Job(work(11))
-	var b = Job(work(22))
-	const x = a.start().result() !! return
-	const y = b.start().result() !! return
-	Console.write_line("\\{x} \\{y}")
+	async {
+		var a = Job(work(11))
+		var b = Job(work(22))
+		const x = a.start().result() !! return
+		const y = b.start().result() !! return
+		Console.write_line("\\{x} \\{y}")
+	}
 }
 `,
 			"spawn_struct_two_sites",
@@ -386,12 +394,13 @@ pub func main = () {
 			`
 import System
 
-mv pub struct Greeter {
+mv pub struct Greeter : Spawnable<string> {
 	pub var uint64 task = 0
 	pub var uint64 result_slot = 0
 	pub var uint64 cancel_flag = 0
 	pub var uint64 future = 0
-	#spawn = () {
+	pub func detach = (ref self) {
+		panic("a test launcher never detaches")
 	}
 	pub func start = (ref self, mv out Task<string>) {
 		TaskRuntime.future_set_refs(self.future, 2)
@@ -422,9 +431,11 @@ func greet = (string name, out string) {
 }
 
 pub func main = () {
-	var g = Greeter(greet("ada"))
-	var h = g.start()
-	Console.write_line(h.result() !! "")
+	async {
+		var g = Greeter(greet("ada"))
+		var h = g.start()
+		Console.write_line(h.result() !! "")
+	}
 }
 `,
 			"spawn_struct_string_result",
@@ -437,12 +448,13 @@ pub func main = () {
 			`
 import System
 
-	mv pub struct Job<T> {
+	mv pub struct Job<T> : Spawnable<T> {
 		pub var uint64 task = 0
 		pub var uint64 result_slot = 0
 		pub var uint64 cancel_flag = 0
 		pub var uint64 future = 0
-		#spawn = () {
+		pub func detach = (ref self) {
+			panic("a test launcher never detaches")
 		}
 		pub func start = (ref self, mv out Task<T>) {
 			TaskRuntime.future_set_refs(self.future, 2)
@@ -473,9 +485,11 @@ func work = (uint64 n, out uint64) {
 }
 
 pub func main = () {
-	var j = Job<uint64>(work(41))
-	var h = j.start()
-	Console.write_line("\\{h.result() !! 0}")
+	async {
+		var j = Job<uint64>(work(41))
+		var h = j.start()
+		Console.write_line("\\{h.result() !! 0}")
+	}
 }
 `,
 			"spawn_struct_generic",
@@ -515,8 +529,10 @@ func work = (out uint64) {
 	return 9
 }
 pub func main = () {
-	var h = Job(work()).start()
-	Console.write_line("\\{h.result() !! 0}")
+	async {
+		var h = Job(work()).start()
+		Console.write_line("\\{h.result() !! 0}")
+	}
 }
 `,
 			"spawn_struct_expr_receiver",
@@ -531,12 +547,15 @@ ${SPAWNABLE}
 func work = (out uint64) {
 	return 9
 }
-func launch = (mv Job j, mv out Task<uint64>) {
-	return j.start()
+func launch = (mv Job j, out uint64) {
+	var uint64 r = 0
+	async {
+		r = j.start().result() !! 0
+	}
+	return r
 }
 pub func main = () {
-	var h = launch(Job(work()))
-	Console.write_line("\\{h.result() !! 0}")
+	Console.write_line("\\{launch(Job(work()))}")
 }
 `,
 			"spawn_struct_expr_arg",
@@ -544,7 +563,39 @@ pub func main = () {
 			{ raw: true },
 		);
 
-		test("a plain struct (no #spawn) still constructs ordinarily", () => {
+		test("a Spawnable conformer with its own #init constructs ordinarily", () => {
+			const input = `
+import System
+
+mv pub struct Wrapped : Spawnable<uint64> {
+	var uint64 n = 0
+
+	pub func #init = (ref self, uint64 n) {
+		self.n = n
+	}
+
+	pub func start = (ref self, mv out Task<uint64>) {
+		panic("not launched in this test")
+	}
+
+	pub func detach = (ref self) {
+		panic("not launched in this test")
+	}
+}
+
+pub func main = () {
+	var w = Wrapped(3)
+	Console.write_line("\\{w.n}")
+}
+`;
+			const parsed = parse(input, system, undefined, {
+				allow_user_raw: true,
+				allow_internal: true,
+			});
+			expect(parsed.errors).toEqual([]);
+		});
+
+		test("a plain struct (not Spawnable) still constructs ordinarily", () => {
 			const input = `
 import System
 

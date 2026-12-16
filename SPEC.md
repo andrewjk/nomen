@@ -6409,20 +6409,21 @@ async {
 }
 ```
 
-The construction is a **special form keyed on the type's `#spawn` member** —
-a lifecycle marker, like `#init`/`#destroy`, that declares the type's
-construction hook.
+The construction is a **special form keyed on `Spawnable<T>` conformance**:
+a type that conforms to `Spawnable<T>` and writes no `#init` of its own
+constructs through it.
 
-- `Thread` and `Coroutine` declare `#spawn`; the compiler treats `X(...)` on a
-  `#spawn`-bearing type as the deferred-call construction, and a type that
-  merely shares the name does not gain it.
+- `Thread` and `Coroutine` conform to `Spawnable<T>`; the compiler treats
+  `X(...)` on a conforming type as the deferred-call construction, and a type
+  that merely shares the name does not gain it. A conformer that writes an
+  `#init` (a wrapper over a `Thread`, say) constructs ordinarily.
 - `Thread` and `Coroutine` are **mv structs**: every field is an opaque handle
   (uint64/bool), so the construction yields an inline value that moves, and
   `#destroy` enforces must-start.
-- Any mv struct declaring `#spawn` constructs through the same special form:
+- Any mv struct conforming to `Spawnable<T>` constructs through the same special form:
   the construction yields the inline value, with the handle fields written
   directly.
-- A `#spawn` constructor's single argument is either a deferred call or a
+- The construction's single argument is either a deferred call or a
   zero-arg function value; anything else is an error anchored at the
   argument.
 

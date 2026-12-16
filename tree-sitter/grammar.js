@@ -191,7 +191,7 @@ module.exports = grammar({
 
 		_func_name: ($) => choice($.identifier, $.hash_identifier, $.template_name),
 
-		// `#handle = () { }`, `#spawn = () { … }` — lifecycle hooks declared
+		// `#handle = () { }`, `#weak = () { … }` — lifecycle hooks declared
 		// without `func`.
 		hook_declaration: ($) =>
 			prec.right(

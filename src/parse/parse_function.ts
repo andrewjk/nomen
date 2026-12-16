@@ -37,7 +37,7 @@ const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The `#`-lifecycle names a `func #<name>` spelling may declare (`#op_*`
  *  is the open-ended fifth family, checked separately). Anything else
  *  after `#` in a name position is a comptime name splice. */
-const LIFECYCLE_NAMES = new Set(["init", "destroy", "spawn", "weak", "handle"]);
+const LIFECYCLE_NAMES = new Set(["init", "destroy", "weak", "handle"]);
 
 export default function parse_function(
 	visibility: "pub" | "private" | "internal",
@@ -100,7 +100,7 @@ export default function parse_function(
 	const parent_for_type = status.stack.at(-1);
 	let return_type = new Type("");
 	if (
-		(name === "#init" || name === "#spawn") &&
+		name === "#init" &&
 		(parent_for_type?.node_type === "struct" || parent_for_type?.node_type === "extend")
 	) {
 		return_type = new Type((parent_for_type as StructNode).name);
@@ -149,9 +149,7 @@ export default function parse_function(
 		}
 
 		// `#destroy` and `#init` are instance lifecycle methods — they must
-		// declare their receiver, like any other instance method (`#spawn` is
-		// exempt: the Spawnable construction marker's body is a declaration,
-		// the construction itself is compiler-generated — ASYNC.md). A method
+		// declare their receiver, like any other instance method. A method
 		// with no `self` parameter is static, and a lifecycle hook that never
 		// received its instance is meaningless. On a missing receiver the
 		// error fires and a read-only `self` is injected so the body still
@@ -168,24 +166,6 @@ export default function parse_function(
 			);
 			const self_param = new ParameterNode(start, "self", new Type((parent as StructNode).name));
 			self_param.is_self_param = true;
-			func.params.unshift(self_param);
-		}
-
-		// `#spawn` may be written with no parameter list (`func #spawn = ()`)
-		// or with an explicit `self`/`ref self`. Auto-inject a mutable self
-		// when the author didn't supply one — otherwise a duplicate "self"
-		// parameter is created and the author's (mutable) declaration is
-		// lost. (`#spawn` is the Spawnable construction marker — ASYNC.md;
-		// its body is a declaration, the compiler generates the
-		// construction.)
-		if (
-			name === "#spawn" &&
-			parent.node_type === "struct" &&
-			!func.params.some((p) => p.is_self_param)
-		) {
-			const self_param = new ParameterNode(start, "self", new Type((parent as StructNode).name));
-			self_param.is_self_param = true;
-			self_param.declaration = "var";
 			func.params.unshift(self_param);
 		}
 
@@ -241,13 +221,7 @@ export default function parse_function(
 					// Constructors, destructors and the construction markers
 					// (Spawnable, WeakHandle, Handle) return through their own
 					// machinery, not a Nomen `return`.
-					if (
-						name !== "#init" &&
-						name !== "#destroy" &&
-						name !== "#spawn" &&
-						name !== "#weak" &&
-						name !== "#handle"
-					) {
+					if (name !== "#init" && name !== "#destroy" && name !== "#weak" && name !== "#handle") {
 						check_missing_return(func, status);
 					}
 				}

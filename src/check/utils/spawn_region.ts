@@ -15,7 +15,7 @@ import type_from_value_node from "./type_from_value_node.ts";
 /**
  * STRUCT_PLAN_3 Phase N — checked region borrows at the task boundary.
  *
- * Class and trait arguments to a `#spawn` construction are SHARED pointers
+ * Class and trait arguments to a `Spawnable` construction are SHARED pointers
  * (the env aliases the instance — build_magic_ctor, "Class and trait args
  * stay shared pointers"). `Sendable` gates aliasability but not LIFETIME: a
  * donor whose scope ends before the task stops reading the alias dangles.

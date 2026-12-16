@@ -27,9 +27,9 @@ import { materialize_func_value } from "./utils/closure.ts";
 import { emit_closure_env_type } from "./utils/closure_env.ts";
 
 /**
- * The `#spawn` construction (the deferred-call special form — the library
- * `Thread(fn(args))` / `Coroutine(fn(args))`, or any class declaring its own
- * `#spawn` hook; docs/ASYNC.md, "The construction special form") — packs
+ * The `Spawnable` construction (the deferred-call special form — the library
+ * `Thread(fn(args))` / `Coroutine(fn(args))`, or any other `Spawnable`
+ * conformer; docs/ASYNC.md, "The construction special form") — packs
  * the wrapped call's
  * arguments EAGERLY into a task environment, allocates the result slot,
  * cancel flag, and future, and builds the task closure — a heap descriptor
@@ -520,7 +520,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// Awaitable flavor — the trait vtable (the instance is
 	// trait-dispatchable; Thread/Coroutine keep their vtable-less emission).
 	// A CLASS spawns a heap instance and yields the pointer; a value-struct
-	// spawnable (mv struct with `#spawn` — STRUCT_PLAN_3 Phase R) builds
+	// spawnable (a `Spawnable` mv struct — STRUCT_PLAN_3 Phase R) builds
 	// the inline value: the declaration side types the initializer as the
 	// struct itself, so the statement expression must yield the struct, not
 	// a pointer to it. Only a class carries an embedded `_vt`.
@@ -729,7 +729,7 @@ function build_fn_value_ctor(
 	status.code += `\t_closure->owned = 1;\n`;
 	status.code += `\t_future->owner_args = _closure;\n`;
 	// The instance: classes yield a heap pointer, value-struct spawnables
-	// (mv struct with `#spawn`) the inline value — see the call form.
+	// (a `Spawnable` mv struct) the inline value — see the call form.
 	const emit_instance_fields = (access: string): void => {
 		status.code += `\t${access}task = (unsigned long long)_closure;\n`;
 		status.code += `\t${access}result_slot = (unsigned long long)_result_ptr;\n`;

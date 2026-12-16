@@ -72,7 +72,7 @@ export default function check_trait_node(trait: TraitNode, status: CheckStatus) 
 		// A trait method dispatches on the receiver, so it must declare one —
 		// a method with no `self` parameter is static, and a static cannot
 		// dispatch through a trait vtable. `#`-prefixed lifecycle markers
-		// (`#init`/`#destroy`/`#spawn`) are construction hooks, not dispatch
+		// (`#init`/`#destroy`) are construction hooks, not dispatch
 		// entries, and keep their own receiver rules.
 		if (!func.name.startsWith("#") && !func.params.some((p) => p.is_self_param)) {
 			add_error(

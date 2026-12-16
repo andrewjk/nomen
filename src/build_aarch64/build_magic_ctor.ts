@@ -44,9 +44,9 @@ function result_cell_c(slot_c_type: string, returns_value: boolean): string {
 // Destroy symbols already exported for env destructors, per build.
 const exported_destroys = new WeakMap<BuildStatus, Set<string>>();
 /**
- * The `#spawn` construction (the deferred-call special form — the library
- * `Thread(fn(args))` / `Coroutine(fn(args))`, or any class declaring its own
- * `#spawn` hook; docs/ASYNC.md, "The construction special form"),
+ * The `Spawnable` construction (the deferred-call special form — the library
+ * `Thread(fn(args))` / `Coroutine(fn(args))`, or any other `Spawnable`
+ * conformer; docs/ASYNC.md, "The construction special form"),
  * aarch64 backend: the per-site
  * trampoline and a constructor helper are emitted as C in the companion
  * file; the assembly stages the wrapped call's arguments and calls the
@@ -405,7 +405,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	// Constructor helper: packs env + machinery + closure into an instance
 	// of the mono spawn class. A CLASS instance is heap-allocated and
 	// returned by pointer; a value-struct spawnable (mv struct with
-	// `#spawn` — STRUCT_PLAN_3 Phase R) is written through the sret `out`
+	// `Spawnable` — STRUCT_PLAN_3 Phase R) is written through the sret `out`
 	// parameter (x0) — the same convention the WeakHandle construction
 	// uses, with the consuming context's struct-return machinery pointing
 	// the destination register.

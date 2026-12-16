@@ -2,8 +2,8 @@
 
 ## `class TaskRuntime`
 
-Low-level runtime hooks for user-defined async primitives: a class declaring
-`#spawn` drives its packed task through these, exactly as `Thread` and
+Low-level runtime hooks for user-defined async primitives: a `Spawnable`
+launcher drives its packed task through these, exactly as `Thread` and
 `Coroutine` do. Ordinary code spawns with `Thread(...)` or `Coroutine(...)`.
 
 **Members:**
