@@ -9,7 +9,7 @@ import { expect, test } from "vite-plus/test";
 import build, { build_needs_objc, default_platform } from "../src/build";
 import build_and_check_output, { shadows_system } from "./build_and_check_output";
 import { compiler_source_hash } from "./build_cache";
-import { ensure_audit_obj } from "./check_output";
+import { ensure_audit_obj, OBJC_RE } from "./check_output";
 import parse_with_imports, { parse_program, parse_raw } from "./parse_with_imports";
 import { postprocess_macos, postprocess_macos_for_user } from "./postprocess";
 import {
@@ -290,8 +290,11 @@ async function build_batch(
 		return built;
 	};
 
-	// Compile; drop the tests whose lines hold the errors and try again.
-	let parsed = parse_program(source, { arch });
+	// Compile; drop the tests whose lines hold the errors and try again. A
+	// whole program (`raw`) alone is parsed with `allow_user_raw` (parse_raw),
+	// so the shared program holding one is too.
+	const allow_user_raw = [...slots.keys()].some((i) => entries[i].raw);
+	let parsed = parse_program(source, { arch, allow_user_raw });
 	for (let round = 0; parsed.errors.length; round++) {
 		const { lines } = batch_source(entries, slots);
 		const culprits = round < MAX_EXCLUDE_ROUNDS ? blame(parsed.errors, lines) : undefined;
@@ -304,15 +307,18 @@ async function build_batch(
 			const messages = [...new Set(own.map((e) => e.message))].slice(0, 3).join("; ");
 			drop(i, `its code doesn't compile inside a function: ${messages}`);
 		}
-		parsed = parse_program(batch_source(entries, slots).source, { arch });
+		parsed = parse_program(batch_source(entries, slots).source, { arch, allow_user_raw });
 	}
 	// One test that needs a whole-program build (a GUI/ObjC test, or one
 	// declaring a type that shadows a System type) would make the whole
 	// shared program one: System compiled in, nothing pruned (a 46-test
 	// program: 50,000 lines of asm). Find those tests and run them alone.
+	// Only a FILE-SCOPE type shadows System's: a test's own types are local
+	// to its `batch_test_N` here, labelled apart from System's (a test's
+	// `struct Box` is `batch_test_N_Box`), so they share the program.
 	if (arch !== "js" && slots.size > 1) {
 		const whole = (root: typeof parsed.root): boolean =>
-			build_needs_objc(root, default_platform()) || shadows_system(root);
+			build_needs_objc(root, default_platform()) || shadows_system(root, true);
 		if (whole(parsed.root)) {
 			const culprits = [...slots.keys()].filter((i) => {
 				const e = entries[i];
@@ -323,7 +329,7 @@ async function build_batch(
 				for (const i of culprits) {
 					drop(i, "it needs a whole-program build (ObjC/GUI, or a type shadowing System's)");
 				}
-				parsed = parse_program(batch_source(entries, slots).source, { arch });
+				parsed = parse_program(batch_source(entries, slots).source, { arch, allow_user_raw });
 				if (parsed.errors.length) {
 					throw new Error(`compile errors: ${parsed.errors.map((e) => e.message).join("; ")}`);
 				}
@@ -339,7 +345,7 @@ async function build_batch(
 	}
 	const split =
 		!build_needs_objc(parsed.root, default_platform()) &&
-		!shadows_system(parsed.root) &&
+		!shadows_system(parsed.root, true) &&
 		system_lib_fresh(arch as "aarch64" | "c", audit);
 	const options = { arch: arch as "aarch64" | "c", audit };
 	const result = split
@@ -381,11 +387,22 @@ async function build_batch(
 		steps.push(`clang -c ${companion} -o ${folder}/main_companion.o`);
 		objects += ` ${folder}/main_companion.o`;
 	}
+	// The Apple frameworks, when the program uses ObjC (a test that imports
+	// System::Controls gets the event-loop runtime in its companion): the
+	// same test check_output applies to a test built alone.
+	const uses_objc =
+		OBJC_RE.test(code) ||
+		OBJC_RE.test(result.headers || "") ||
+		(!!result.companion && OBJC_RE.test(result.companion));
+	const frameworks =
+		process.platform === "darwin" && uses_objc
+			? " -framework CoreGraphics -framework Foundation -framework AppKit -lobjc"
+			: "";
 	if (arch === "aarch64") {
 		steps.push(`clang -c -x assembler ${codefile} -o ${folder}/main.o`);
-		steps.push(`clang ${folder}/main.o${objects}${links} -o ${outfile}`);
+		steps.push(`clang ${folder}/main.o${objects}${links} -o ${outfile}${frameworks}`);
 	} else {
-		steps.push(`clang -o ${outfile} ${codefile}${objects}${links}`);
+		steps.push(`clang -o ${outfile} ${codefile}${objects}${links}${frameworks}`);
 	}
 	const cmd = steps.join(" && ");
 	await execPromise(cmd, { maxBuffer: 10 * 1024 * 1024 });

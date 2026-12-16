@@ -19,7 +19,10 @@ ${source}
 }
 
 /** Parse a complete program (its imports and `pub func main` included) as-is. */
-export function parse_program(source: string, options?: { arch?: string; platform?: string }) {
+export function parse_program(
+	source: string,
+	options?: { allow_user_raw?: boolean; arch?: string; platform?: string },
+) {
 	return parse(source, system, undefined, { allow_internal: true, ...options });
 }
 

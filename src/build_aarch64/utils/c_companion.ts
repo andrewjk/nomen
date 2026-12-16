@@ -1,6 +1,7 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import { runtime_declarations } from "../../build_c/runtime_split.ts";
 import c_type from "../../build_c/utils/c_type.ts";
+import emission_label from "../../build_common/emission_label.ts";
 import { is_fixed_array, layout_header_size } from "../../build_common/layout.ts";
 import {
 	is_load_deep_copy_container,
@@ -50,7 +51,9 @@ export function companion_function_label(
 		}
 		return `${struct_name}_${func.name.replace(/#/g, "")}`;
 	}
-	return func.name === "main" ? "_nomen_main" : func.name;
+	// A nested function's symbol is its emission label (`outer_dims`), as the
+	// asm side calls it: two functions may each nest a same-named one.
+	return func.name === "main" ? "_nomen_main" : emission_label(func);
 }
 
 /**

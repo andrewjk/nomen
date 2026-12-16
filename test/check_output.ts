@@ -17,7 +17,7 @@ const execPromise = util.promisify(exec);
 // blocks (the codegen never synthesises them). Their presence is the same signal
 // build_c/build_root_node uses to gate Foundation/Cocoa imports, so reuse it to
 // decide whether to link the (expensive) Apple frameworks at all.
-const OBJC_RE = /\bobjc_msgSend\b|\bobjc_getClass\b|\bsel_registerName\b/;
+export const OBJC_RE = /\bobjc_msgSend\b|\bobjc_getClass\b|\bsel_registerName\b/;
 
 // audit_runtime.c is byte-for-byte identical for every test, so compile it once
 // into a shared object keyed by its content hash and reuse it across the whole

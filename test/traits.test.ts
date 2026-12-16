@@ -1099,7 +1099,8 @@ pub func main = () {
 				input,
 				"container_control_runtime",
 				"800x70",
-				{ raw: true, timeout: 60000 },
+				// Alone: Controls' classes need the GUI System object (an ObjC build).
+				{ raw: true, timeout: 60000, alone: true },
 			);
 			test("Container dispatches measure through a Control receiver (checks)", () => {
 				const parsed = parse(input, system);
@@ -1134,7 +1135,8 @@ pub func main = () {
 `,
 			"control_slot_by_name",
 			"800x30 1",
-			{ raw: true, timeout: 60000 },
+			// Alone: Controls' classes need the GUI System object (an ObjC build).
+			{ raw: true, timeout: 60000, alone: true },
 		);
 	});
 });
