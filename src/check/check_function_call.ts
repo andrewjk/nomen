@@ -33,6 +33,7 @@ import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import {
+	body_may_store,
 	can_hold_async_scoped,
 	declared_outside_block,
 	holds_async_scoped,
@@ -3309,7 +3310,9 @@ export function stack_array_arg(func_param: ParameterNode | undefined, param_typ
  * container is the receiver, or a `ref` argument, whose root variable is
  * declared outside the innermost `async` block (a parameter counts) and whose
  * type can hold the value — `wait_on(ref count, mv t)` with an `int` count
- * is fine. Library code is trusted (the combinators keep their inputs).
+ * is fine — and, for a user function, whose body can store the value into it
+ * (body_may_store). Library code is trusted (the combinators keep their
+ * inputs).
  */
 function enforce_async_scoped_receiver(
 	node: FunctionCallNode | AccessFunctionCallNode,
@@ -3320,24 +3323,36 @@ function enforce_async_scoped_receiver(
 ) {
 	if (!status.nursery_scope_depths?.length || status.current_function?.is_library) return;
 	// The containers this call can store into.
-	const containers: { name: string; type: Type | undefined }[] = [];
+	// `index` is the callee parameter it binds (-1: a receiver with no
+	// `self` parameter to read the body through).
+	const containers: { name: string; type: Type | undefined; index: number }[] = [];
 	const receiver = root_name(self_target);
 	if (self_target && declared_outside_block(receiver, status)) {
-		containers.push({ name: receiver!, type: type_from_value_node(self_target, status) });
+		const self_index = func.params.findIndex((p) => p.is_self_param);
+		containers.push({
+			name: receiver!,
+			type: type_from_value_node(self_target, status),
+			index: self_index,
+		});
 	}
 	for (const [i, arg] of node.params.entries()) {
 		const func_param = func.params[i + self_offset];
 		if (!func_param?.type.is_ref || func_param.is_self_param) continue;
 		const name = root_name(arg);
 		if (declared_outside_block(name, status)) {
-			containers.push({ name: name!, type: func_param.type });
+			containers.push({ name: name!, type: func_param.type, index: i + self_offset });
 		}
 	}
-	if (containers.length === 0) return;
+	const holding = containers.filter((c) => can_hold_async_scoped(c.type, status));
+	if (holding.length === 0) return;
 	for (const [i, arg] of node.params.entries()) {
 		const func_param = func.params[i + self_offset];
 		if (!func_param?.is_moved || !holds_async_scoped(arg, status)) continue;
-		const into = containers.find((c) => can_hold_async_scoped(c.type, status));
+		// The callee's body decides which containers the value can reach
+		// (`peek(ref outer, mv t)` that only reads `outer` keeps it).
+		const into = holding.find(
+			(c) => c.index < 0 || body_may_store(func, i + self_offset, [c.index], status),
+		);
 		if (!into) continue;
 		add_error(
 			status,

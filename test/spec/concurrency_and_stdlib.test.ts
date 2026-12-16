@@ -370,6 +370,19 @@ func wait_on = (ref uint64 total, mv Task<uint64> t) {
 	total += t.result() !! 0
 }
 
+func peek = (ref List<Task<uint64>> outer, mv Task<uint64> t) {
+	Console.write_line("\\{outer.length} \\{t.result() !! 0}")
+}
+
+func hand_on = (ref List<Task<uint64>> outer, mv Task<uint64> t) {
+	var x = mv t
+	stash(ref outer, mv x)
+}
+
+func peek_on = (ref List<Task<uint64>> outer, mv Task<uint64> t) {
+	peek(ref outer, mv t)
+}
+
 pub func main = () {
 	var outer = List<Task<uint64>>()
 	var total = 0
@@ -378,12 +391,45 @@ pub func main = () {
 		stash(ref outer, mv t)
 		var u = Thread(compute(2)).start()
 		wait_on(ref total, mv u)
+		peek(ref outer, Thread(compute(3)).start())
+		hand_on(ref outer, Thread(compute(4)).start())
+		peek_on(ref outer, Thread(compute(5)).start())
 	}
 }
 `;
 			const found = messages(input).filter((m) => m.includes("outlives the 'async' block"));
+			// `stash` and `hand_on` (through a local and another call) store
+			// the task; `peek` and `peek_on` only read the list.
 			expect(found).toEqual([
 				"'outer' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block",
+				"'outer' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block",
+			]);
+		});
+
+		test("a closure capturing a task can't be stored through a ref argument", () => {
+			const input = `
+func compute = (uint64 n, out uint64) {
+	return n + 1
+}
+
+pub func main = () {
+	var later = Later(() => compute(0))
+	async {
+		keep(ref later, Thread(compute(1)).start())
+	}
+}
+
+func keep = (ref Later outer, mv Task<uint64> t) {
+	outer.f = () => t.result() !! 0
+}
+
+mv struct Later {
+	var func (out uint64) f
+}
+`;
+			const found = messages(input).filter((m) => m.includes("outlives the 'async' block"));
+			expect(found).toEqual([
+				"'later' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block",
 			]);
 		});
 

@@ -6745,7 +6745,9 @@ the marker trait for such values. `Task<T>` declares it, a struct with an
 - It can't be assigned to a variable declared outside the block, moved into
   one by a method (`outer.push(t)`, a field's `outer.tasks.push(t)`, a `ref`
   parameter's `list.push(t)`) or by a function through a `ref` argument that
-  can hold it (`stash(ref outer, mv t)`), or returned out of it.
+  can hold it (`stash(ref outer, mv t)`), or returned out of it. A function's
+  body decides whether it stores: one that only reads the `ref` argument
+  (`peek(ref outer, mv t)` calling `t.result()`) is fine.
 - A closure that captures a task is held to the same rules, and so is a
   variable bound to one. A function may return one that started in its caller's block,
   as `pool.start(...)` and `Task.race` do.
