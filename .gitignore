@@ -27,6 +27,8 @@ test/out/system_lib/*_gui/
 test/out/**/failure.log
 # Shared per-file test programs (test/output_batch.ts), rebuilt as needed
 test/out/*/_batch_*/
+# Generated programs of the aarch64-vs-C differential test (test/differential)
+test/out/*/differential_*/
 
 # Claude Code: worktrees and personal settings stay local; shared config
 # (launch.json) is tracked.

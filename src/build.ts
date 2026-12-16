@@ -181,6 +181,40 @@ type BuildOptions = {
 	system_defines_weak_runtime?: boolean;
 };
 
+/**
+ * aarch64 assembly passes the build must run whatever NOMEN_ASM_SKIP says:
+ * without them the assembly doesn't assemble or link (unencodable operands,
+ * far addresses, Mach-O label rules) — they make code legal, not faster.
+ */
+const REQUIRED_ASM_PASSES = new Set([
+	"foreign_direct_calls_lines",
+	"prune_unreachable",
+	"rename_macho_local_functions_lines",
+	"rewrite_large_frame_offsets_lines",
+	"expand_large_mov_immediates_lines",
+	"expand_far_adr_addresses_lines",
+]);
+
+/**
+ * NOMEN_ASM_SKIP turns aarch64 assembly passes off by function name, for
+ * finding which pass miscompiles a program: a comma-separated list of names,
+ * or `all` for every pass that isn't required (REQUIRED_ASM_PASSES).
+ * test/differential compares a program's output with and without them.
+ */
+function asm_pass_skips(): ((name: string) => boolean) | undefined {
+	const spec = process.env.NOMEN_ASM_SKIP;
+	if (!spec) return undefined;
+	if (spec === "all") return (name) => !REQUIRED_ASM_PASSES.has(name);
+	const names = new Set(spec.split(",").map((s) => s.trim()));
+	return (name) => names.has(name) && !REQUIRED_ASM_PASSES.has(name);
+}
+
+/** The names NOMEN_ASM_SKIP accepts: every pass in the build's pipeline. */
+export function asm_pass_names(): string[] {
+	return [...ASM_PASS_NAMES];
+}
+const ASM_PASS_NAMES = new Set<string>();
+
 export default function build(root: BaseNode, options: BuildOptions = {}): BuildResult {
 	// Release-mode AST pre-pass shared by both native backends: re-root
 	// loop-carried integer add chains (reroot_carried_adds.ts). The AST is
@@ -787,7 +821,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// result is flattened (a pass may splice several lines into one
 		// entry, which the old text hand-off split apart).
 		let asm = split_lines(status.code);
+		const skip = asm_pass_skips();
 		const step = (pass: (lines: string[]) => string[]): void => {
+			ASM_PASS_NAMES.add(pass.name);
+			if (skip && skip(pass.name)) return;
 			const next = pass(asm);
 			if (next !== asm) asm = flat_lines(next);
 		};
