@@ -17,7 +17,7 @@ import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
-import { is_box_type } from "./box.ts";
+import { is_box_referable, is_box_type } from "./box.ts";
 import { destroy_releases, type_owns_heap } from "./ownership.ts";
 
 /** Whether `type` is an `Array<T>` field that `Array.copy()` can copy: its
@@ -52,7 +52,7 @@ export function array_elements_copyable(
 	if (!type_owns_heap(elem, status)) return true;
 	// A `Box<T>` clones its wrapper and the pointee's owned state
 	// (`<Box_T>_box_clone`, the helper List's load_T uses).
-	if (name === "Box" || is_box_type(name, status.structs)) return true;
+	if (is_box_referable(name, status.structs)) return true;
 	// A `mv enum` with payloads deep-copies them (the enum copy convention:
 	// `<E>_copy` / `nomen_enum_copy_<E>`).
 	const en = status.enums.find((e) => e.name === name && e.has_associated_data);
@@ -259,10 +259,7 @@ function container_copyable(
 	const elem_args = container_element_args(type, status);
 	if (!elem_args) return undefined;
 	return elem_args.every(
-		(arg) =>
-			arg.name === "Box" ||
-			is_box_type(arg.name, status.structs) ||
-			element_copyable(arg, status, visited),
+		(arg) => is_box_referable(arg.name, status.structs) || element_copyable(arg, status, visited),
 	);
 }
 

@@ -1,0 +1,8 @@
+// BoxReferable — the marker for the heap-wrapper representation (the
+// `-able` marker family; see FOLLOWUP.md, "Endgame: compiler magic keyed on
+// marker traits"). A conformer is one pointer to a heap slot holding its
+// single `__value` field inline, and access through it is transparent
+// (`box.f` reads `box.__value.f`). The compiler writes that layout itself,
+// so only `Box<T>` conforms, and the trait is internal to the System library.
+internal trait BoxReferable {
+}

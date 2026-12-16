@@ -331,6 +331,8 @@ mv struct Holder {
 	// an incomplete struct in C).
 	test("Box<Trait> fields are not supported yet either", () => {
 		const input = `
+import System
+
 trait Speaker {
 	func say = (self, out string)
 }
@@ -344,12 +346,12 @@ mv struct Holder {
 	mv Box<Speaker> t
 }
 `;
-		const parsed = parse(input);
+		const parsed = parse_program(input);
 		expect(parsed.errors).toEqual([
 			test_error(
 				input,
 				"a trait-typed field is not supported yet — declare 't' with the concrete type that conforms to 'Speaker', or `Box<Concrete>`",
-				12,
+				14,
 				2,
 			),
 		]);

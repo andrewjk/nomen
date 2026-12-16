@@ -251,18 +251,22 @@ byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
   file-scope carrier gets skipped on aarch64 (its content never emits —
   put such blocks in a real method, e.g. set_content_size).
 
-## Endgame: compiler magic keyed on marker traits (Box)
+## Endgame: compiler magic keyed on marker traits (shape contracts left)
 
 `#spawn` began as a one-time construction hook (Thread/Coroutine) and `#weak`
-followed it. Both are retired (2026-12-16): the deferred-call construction is
-keyed on `Spawnable<T>` conformance (with no written `#init`), and the
-weak-register construction on the internal `WeakReferable` marker that
-`WeakHandle<T>` conforms to. What remains is Box: its
-representation magic is NAME-keyed (`stamp_box_wrapper_representation`
-matches `name === "Box"` at src/check/check_block_node.ts — the one place
-`is_class` is stamped — with `is_box_type` gating ~15 call sites). This
-section records the converged endgame (design discussion 2026-10-11) so
-the next "add a hook" request lands here instead of growing `#`-members.
+followed it, and Box's representation was keyed on its NAME. All three are
+keyed on traits now (2026-12-16): the deferred-call construction on
+`Spawnable<T>` conformance (with no written `#init`), the weak-register
+construction on the internal `WeakReferable` marker `WeakHandle<T>` conforms
+to, and the heap-wrapper representation on the internal `BoxReferable`
+marker `Box<T>` conforms to (`stamp_box_wrapper_representation` turns the
+conformance into the `is_box_wrapper` flag that `is_box_type` reads and monos
+inherit, and drops the spent marker so the wrapper gets no trait table). What's left is the
+shape contract (work items below): the compiler, not the trait, still checks
+that a `BoxReferable` has its single `__value` field. The JS backend's
+library mapping still names `Box` along with `List`, `Map` and the rest. This
+section records the converged endgame (design discussion 2026-10-11) so the
+next "add a hook" request lands here instead of growing `#`-members.
 
 ### The design: one mechanism — traits — carrying three axes
 
@@ -301,10 +305,9 @@ unify both without a second mechanism.
 Markers are traits: PascalCase, and every trait the compiler gives meaning
 to ends in `-able`, markers included: `Enumerable`, `Indexable`,
 `Hashable`, `Equatable`, `Spawnable<T>` (operation traits with members) and
-`Sendable`, `Viewable`, `StableIndexable`, `WeakReferable` (memberless
-markers). The plain nouns in core (`Control`, `App`) are ordinary UI traits,
-not markers. So the proposed representation marker for Box (never created)
-should take an `-able` name too, not `HeapWrapper`. Marker
+`Sendable`, `Viewable`, `StableIndexable`, `WeakReferable`, `BoxReferable`
+(memberless markers). The plain nouns in core (`Control`, `App`) are ordinary
+UI traits, not markers. Marker
 names live in the type namespace (no collision with the runtime `Task`
 type) and are reserved in core with the same shadow-proofing `Box` gets at
 parse today.
@@ -319,12 +322,11 @@ parse today.
    already clone with substitution for functions; ride the same machinery.
 3. Reserved marker set: declared in core; the checker rejects shadowing.
 
-`is_box_type` keeps its exact semantics — the stamp function checks marker
-conformance instead of the name, and every downstream call site is
-unchanged. A core wrapper conforming to `HeapWrapper` then gets the whole
-family for free, including the construct-in-place Box elision (landed
-2026-10-11: `Box<T>(T(...))` builds the wrapped value directly into the
-malloc'd slot, both backends).
+Done without them: `is_box_type` keeps its exact semantics, keyed on
+`BoxReferable` instead of the name, and every downstream call site is
+unchanged. Items 1 and 2 would move the `__value` shape check into the trait
+(`mv T __value` declared on `BoxReferable<T>`), so a malformed conformer is
+rejected where it conforms instead of silently not being a box.
 
 ### `#spawn`/`#weak` demotion (done)
 

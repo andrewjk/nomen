@@ -25,7 +25,9 @@
  * addresses (`var Box<Node>? next`); fields and methods of the boxed value are reached
  * straight through the box (`box.value` for a boxed struct's `value` field).
  **/
-pub mv struct Box<T> {
+// Conforming to `BoxReferable` is the representation marker: the compiler
+// stores a `Box<T>` as one pointer to a heap wrapper (see BoxReferable.nm).
+pub mv struct Box<T> : BoxReferable {
 	/**
 	 * The boxed value. You never name this field: access through the box is transparent.
 	 **/

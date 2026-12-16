@@ -30,7 +30,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { materialize_result_anon_slots } from "./utils/anon_enum.ts";
 import { array_row_type, heap_array_type_of, register_array_row } from "./utils/array_row_types.ts";
-import { is_box_type } from "./utils/box.ts";
+import { BOX_MARKER, is_box_type } from "./utils/box.ts";
 import { maybe_record_capture } from "./utils/captures.ts";
 import { resolve_case_enum_type } from "./utils/case_enum.ts";
 import { arg_signature } from "./utils/check_func_argument_signature.ts";
@@ -145,12 +145,14 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	// (check_struct_node): the backends box it as the trait's (incomplete)
 	// layout, so reject the construction with the field's wording rather than
 	// a confusing ownership error (or a crash at run time).
-	const boxed_trait = node.name === "Box" ? node.type_args?.[0]?.name : undefined;
-	if (
-		boxed_trait &&
-		status.traits.some((t) => t.name === boxed_trait) &&
-		(resolve_declared_struct("Box", status) as StructNode | undefined)?.is_library
-	) {
+	const box_struct = node.type_args?.length
+		? (resolve_declared_struct(node.name, status) as StructNode | undefined)
+		: undefined;
+	const boxed_trait =
+		box_struct?.is_box_wrapper || box_struct?.traits.includes(BOX_MARKER)
+			? node.type_args?.[0]?.name
+			: undefined;
+	if (boxed_trait && status.traits.some((t) => t.name === boxed_trait) && box_struct?.is_library) {
 		add_error(
 			status,
 			`\`Box<${boxed_trait}>\` is not supported yet — box the concrete type that conforms to '${boxed_trait}' (\`Box<Concrete>\`)`,
@@ -925,6 +927,7 @@ export function monomorphize(
 	mono_struct.generic_name = generic_struct.source_name ?? generic_struct.name;
 	mono_struct.attrs = generic_struct.attrs;
 	mono_struct.is_class = generic_struct.is_class;
+	mono_struct.is_box_wrapper = generic_struct.is_box_wrapper;
 	// STRUCT_PLAN_3 B1 full cutover: a mono's ownership is DERIVED from its
 	// substituted fields, mirroring enum_mono — a generic whose type param
 	// lands on a mv field (`Wrapper<List<int>>`) is move-only like a

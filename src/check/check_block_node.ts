@@ -22,6 +22,7 @@ import { resolve_struct_field_types } from "./check_struct_node.ts";
 import { synthesize_auto_inits } from "./check_struct_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { materialize_result_anon_slots } from "./utils/anon_enum.ts";
+import { BOX_MARKER } from "./utils/box.ts";
 import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/comptime.ts";
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
@@ -646,9 +647,14 @@ function strip_param_length_equalities(func: FunctionNode) {
  * is the storage shape.
  */
 function stamp_box_wrapper_representation(struct: StructNode): void {
-	if (struct.name !== "Box" || !struct.is_generic) return;
+	if (!struct.traits.includes(BOX_MARKER) || !struct.is_generic) return;
 	if (struct.fields.length !== 1 || struct.fields[0].name !== "__value") return;
 	struct.is_class = true;
+	// The marker triggers the representation and is then spent: a wrapper
+	// has no trait table (no `_vt` slot), so it leaves the trait list and
+	// the flag (copied into every mono) carries it from here.
+	struct.is_box_wrapper = true;
+	struct.traits = struct.traits.filter((t) => t !== BOX_MARKER);
 }
 
 /**

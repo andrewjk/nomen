@@ -19,7 +19,7 @@ import {
 } from "./check_function_call_node.ts";
 import check_function_node from "./check_function_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import { is_box_type } from "./utils/box.ts";
+import { is_box_referable, is_box_type } from "./utils/box.ts";
 import check_init_assigns_all_fields from "./utils/check_init_fields.ts";
 import { bind_comptime_self, expand_struct_member_pragmas } from "./utils/comptime.ts";
 import { check_enumerable_bound } from "./utils/enumerable.ts";
@@ -386,7 +386,9 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 		// `Box<Trait>` is the same pending lowering behind a box: the checker
 		// used to accept it and the backends then referenced undefined
 		// temps / incomplete structs.
-		const boxed_arg = decl.type.name === "Box" ? decl.type.type_args?.[0] : undefined;
+		const boxed_arg = is_box_referable(decl.type.name, status.structs)
+			? decl.type.type_args?.[0]
+			: undefined;
 		const field_is_boxed_trait =
 			!!boxed_arg?.name && !!status.traits.find((t) => t.name === boxed_arg.name);
 		if (!struct.is_class && (field_is_trait_type || field_is_boxed_trait)) {
