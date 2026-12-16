@@ -5,6 +5,7 @@ import type Type from "../nodes/Type.ts";
 import build_node from "./build_node.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import {
+	constant_index_offset,
 	emit_index_address,
 	emit_index_load,
 	pointer_element_size,
@@ -38,6 +39,15 @@ export default function build_index_node(node: IndexNode, status: BuildStatus) {
 			emit_asm(status, `${fused}\n`);
 			return;
 		}
+	}
+
+	const constant_offset = constant_index_offset(node.index, size);
+	if (constant_offset !== undefined) {
+		build_node(node.target, status);
+		ensure_newline(status);
+		emit_asm(status, `add x9, x0, #${constant_offset}\n`);
+		emit_index_load(elem, status);
+		return;
 	}
 
 	build_node(node.target, status);

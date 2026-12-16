@@ -1,5 +1,7 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
+import type BaseNode from "../../nodes/BaseNode.ts";
 import type Type from "../../nodes/Type.ts";
+import type ValueNode from "../../nodes/ValueNode.ts";
 import { emit_asm } from "./code_buffer.ts";
 import { get_enum_size, get_struct_size } from "./struct_layout.ts";
 
@@ -47,6 +49,19 @@ function aarch64_scalar_size(name: string): number {
  * Element sizes are powers of two for every instantiated element type, but
  * `madd` is correct regardless — raw blocks use the same shape.
  */
+/**
+ * A literal non-negative index whose byte offset fits an `add` immediate
+ * (`word[0]`, `p[3]`): the element address folds to one `add` off the
+ * pointer, with no index register or multiply.
+ */
+export function constant_index_offset(index: BaseNode, size: number): number | undefined {
+	if (index.node_type !== "value") return undefined;
+	const text = (index as ValueNode).value;
+	if (typeof text !== "string" || !/^\d+$/.test(text)) return undefined;
+	const offset = Number(text) * size;
+	return offset < 4096 ? offset : undefined;
+}
+
 export function emit_index_address(size: number, status: BuildStatus) {
 	if (size === 1) {
 		emit_asm(status, `add x9, x0, x1\n`);

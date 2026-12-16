@@ -101,7 +101,12 @@ import { build_swap_params } from "./utils/build_swap.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import emit_fixed_array_arg from "./utils/fixed_array_arg.ts";
 import { array_length_key, array_pin_key } from "./utils/nir_regalloc.ts";
-import { emit_index_address, emit_index_store, pointer_element_size } from "./utils/ptr_access.ts";
+import {
+	constant_index_offset,
+	emit_index_address,
+	emit_index_store,
+	pointer_element_size,
+} from "./utils/ptr_access.ts";
 import {
 	allocate_stack_space,
 	emit_deref_var_address,
@@ -4079,12 +4084,18 @@ function index_elem_type(index: IndexNode, _status: BuildStatus): Type {
 function build_index_element_address(index: IndexNode, status: BuildStatus) {
 	build_node(index.target, status);
 	ensure_newline(status);
+	const size = pointer_element_size(index_elem_type(index, status), status);
+	const constant_offset = constant_index_offset(index.index, size);
+	if (constant_offset !== undefined) {
+		emit_asm(status, `add x9, x0, #${constant_offset}\n`);
+		return;
+	}
 	emit_asm(status, `str x0, [sp, #-16]!\n`);
 	build_node(index.index, status);
 	ensure_newline(status);
 	emit_asm(status, `mov x1, x0\n`);
 	emit_asm(status, `ldr x0, [sp], #16\n`);
-	emit_index_address(pointer_element_size(index_elem_type(index, status), status), status);
+	emit_index_address(size, status);
 }
 
 /**
@@ -4118,7 +4129,7 @@ function build_index_store(node: AssignmentNode, status: BuildStatus, nir_rhs?: 
 		}
 	}
 
-	emit_asm(status, `add x9, x9, #${offset}\n`);
+	if (offset) emit_asm(status, `add x9, x9, #${offset}\n`);
 	emit_asm(status, `str x9, [sp, #-16]!\n`);
 	// A branching RHS (`xs[i] = match …`) joins into a frame temp: the match
 	// epilogue's scrutinee cleanup would clobber the x0(/x1) the store below

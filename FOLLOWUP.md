@@ -1414,3 +1414,12 @@ every iteration. Not investigated: a likely cause is that the compound
 form doesn't reach build_assignment_node's call-free float expression tree
 (v16+ temps). Seen in `test/public_buffer_array.test.ts` ("a float Array element
 loads straight into a d register"); the same code at 46e0caa93.
+
+## aarch64: constant division and repeated constants
+
+Found replacing `float.write_decimal`'s raw arms with Nomen (2026-12-16). The
+aarch64 backend divides by a constant with `udiv` (clang uses a high
+multiply by a reciprocal), and it rebuilds a wide constant (`movz`/`movk`)
+before every use instead of keeping it in a register. `write_decimal` works
+around the first by calling `float.mul_hi` with the reciprocal of 10^8 by
+hand; both are general and would help any arithmetic-heavy Nomen code.
