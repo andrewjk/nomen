@@ -1,3 +1,4 @@
+import { line_ends_straight_line } from "./asm_classify.ts";
 import {
 	analyze_function_at_lines,
 	function_chunk_bounds,
@@ -59,7 +60,6 @@ const MEM_IMM_RE =
 	/^(ldr|str|ldur|stur|ldrb|strb|ldrh|strh|ldrsw|ldrsb|ldrsh) ([wxdsqhb]\d+), \[(x\d+)(?:, #(-?\d+))?\]$/;
 const FRAME_ADD_RE = /^add (x\d+), x29, #(\d+)$/;
 const LABEL_RE = /^(?:[A-Za-z_.$][\w.$]*|\d+):/;
-const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|cbz|cbnz|tbz|tbnz)\b|^b\./;
 
 /** Bytes moved by a load/store mnemonic + transfer register. */
 function access_size(op: string, rt: string): number {
@@ -116,7 +116,7 @@ function fold_chunk(out: string[], start: number, end: number): Set<number> {
 	for (let i = start; i < end; i++) {
 		const t = out[i].trim();
 		if (t === "" || t.startsWith("//")) continue;
-		if (LABEL_RE.test(t) || t.startsWith(".") || FLOW_RE.test(t)) {
+		if (LABEL_RE.test(t) || t.startsWith(".") || line_ends_straight_line(t)) {
 			clear();
 			continue;
 		}

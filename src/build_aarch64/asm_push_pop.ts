@@ -1,3 +1,4 @@
+import { line_ends_straight_line } from "./asm_classify.ts";
 import { exact_defs } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
@@ -40,7 +41,6 @@ export function set_push_pop_forward_enabled(enabled: boolean): void {
 const PUSH_RE = /^str (x\d+), \[sp, #-16\]!$/;
 const POP_RE = /^ldr (x\d+), \[sp\], #16$/;
 const LABEL_RE = /^(?:[A-Za-z_.$][\w.$]*|\d+):/;
-const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|cbz|cbnz|tbz|tbnz|brk|hlt)\b|^b\./;
 const SP_RE = /\bsp\b|\bwsp\b/;
 /** Lines scanned past a push before giving up. */
 const WINDOW = 16;
@@ -85,7 +85,8 @@ function forward_round(input: string[]): string[] {
 				i = j;
 				break;
 			}
-			if (LABEL_RE.test(t) || t.startsWith(".") || FLOW_RE.test(t) || SP_RE.test(t)) break;
+			if (LABEL_RE.test(t) || t.startsWith(".") || line_ends_straight_line(t) || SP_RE.test(t))
+				break;
 			const instr = parse_asm_instruction_shared(input[j], j + 1);
 			if (!instr) break;
 			const defs = exact_defs(instr);

@@ -1,3 +1,4 @@
+import { line_ends_straight_line } from "./asm_classify.ts";
 import { analyze_function_at_lines } from "./asm_cycle_dead_moves.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { exact_defs, live_before, xw_live } from "./asm_liveness.ts";
@@ -78,7 +79,6 @@ export function set_loop_carry_enabled(enabled: boolean): void {
 
 const LABEL_RE = /^([A-Za-z_.$][\w.$]*|\d+):$/;
 const BACK_RE = /^b(?:\.(?:eq|ne|hs|lo|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le))? (\S+)$/;
-const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|cbz|cbnz|tbz|tbnz|brk|hlt|eret)\b|^b\./;
 const ADD_SUB_IMM_RE = /^(add|sub) (x\d+), (x\d+), #(\d+)$/;
 const MOV_RE = /^mov (x\d+), (x\d+)$/;
 const INDEXED_RE = /^(ldr|str) (x\d+), \[(x\d+), (x\d+), lsl #3\]$/;
@@ -164,7 +164,7 @@ export function find_loops(lines: string[]): Loop[] {
 				if (b[1] === label) back = k;
 				break;
 			}
-			if (FLOW_RE.test(t)) break;
+			if (line_ends_straight_line(t)) break;
 			body.push(k);
 		}
 		if (back < 0 || body.length === 0) continue;

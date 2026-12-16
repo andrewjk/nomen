@@ -1,4 +1,5 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { line_ends_straight_line } from "./asm_classify.ts";
 /**
  * Tiny leaf call inlining.
  *
@@ -47,7 +48,6 @@ const EPILOGUE_RE =
 // v8–v15 (d8–d15) are callee-saved too.
 const FORBIDDEN_REG_RE = /\b(sp|x29|x30|[xw]18|[xw]19|[xw]2[0-8]|fp|lr|[vqdshb](8|9|1[0-5]))\b/;
 const FRAME_STORE_RE = /^(str|strb|strh|stp|stur)\s+[^[]*\[x29(, #\d+)?\]$/;
-const BRANCH_RE = /^(b|bl|blr|br|ret|svc|cbn?z|tbn?z|b\.\w+)\b/;
 
 function strip(line: string): string {
 	return line.replace(/\/\/.*$/, "").trim();
@@ -110,7 +110,7 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
 		if (/^b \.return_[\w.$]*$/.test(t)) continue;
 		if (EPILOGUE_RE.test(t)) break;
 		if (t.endsWith(":") || t.startsWith(".")) return undefined;
-		if (BRANCH_RE.test(t)) return undefined;
+		if (line_ends_straight_line(t)) return undefined;
 		// A store into the callee's own frame is dead once the frame is gone
 		// (the argument spills the emitter makes before a later pass drops
 		// them); any other use of x29, a load included, is refused below.
@@ -154,7 +154,7 @@ function frameless_body(lines: string[], i: number): string[] | undefined {
 			return out.length <= MAX_BODY ? out : undefined;
 		}
 		if (t.endsWith(":") || t.startsWith(".")) return undefined;
-		if (BRANCH_RE.test(t) || FORBIDDEN_REG_RE.test(t)) return undefined;
+		if (line_ends_straight_line(t) || FORBIDDEN_REG_RE.test(t)) return undefined;
 		body.push(t);
 		if (body.length > 2 * MAX_BODY) return undefined;
 	}

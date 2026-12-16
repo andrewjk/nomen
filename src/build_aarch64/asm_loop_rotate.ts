@@ -1,3 +1,5 @@
+import { is_conditional_branch, line_ends_straight_line, line_op } from "./asm_classify.ts";
+
 /**
  * Loop rotation for top-tested loops.
  *
@@ -80,8 +82,7 @@ const COND_B_RE = /^b\.(\w+) (\S+)$/;
 const CB_RE = /^(cbz|cbnz) ([wx]\d+), (\S+)$/;
 /** Header lines must be plain instructions: no control flow, calls, labels
  *  or directives. */
-const HEADER_BAD_RE =
-	/^(?:b|bl|blr|br|ret|svc|cbz|cbnz|tbz|tbnz|eret|brk|hlt)\b|^b\.|^\.|:$|^#|^\/\//;
+const HEADER_BAD_RE = /^\.|:$|^#|^\/\//;
 
 const skip = (t: string): boolean => t === "" || t.startsWith("//");
 
@@ -114,6 +115,14 @@ export function rotate_loops_lines(input: string[]): string[] {
 				break;
 			}
 			if (HEADER_BAD_RE.test(t) || header.length >= MAX_HEADER) break;
+			// A conditional branch out of the header (`cmp x24, #0` / `beq
+			// .end_while_N` ahead of the bound test) copies soundly: the copy
+			// jumps to the same label. Any other transfer of control, or a
+			// branch back to the head itself, ends the header.
+			if (line_ends_straight_line(t)) {
+				const op = line_op(t)!;
+				if (!is_conditional_branch(op) || t.endsWith(` ${lh}`)) break;
+			}
 			header.push(t);
 		}
 		if (test < 0) continue;

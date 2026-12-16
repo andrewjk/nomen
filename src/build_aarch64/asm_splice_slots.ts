@@ -1,4 +1,5 @@
 import { join_lines, lines_include, split_lines } from "../build_common/asm_lines.ts";
+import { is_call, is_unconditional_exit, line_op } from "./asm_classify.ts";
 /**
  * Splice frame-slot re-homing.
  *
@@ -75,7 +76,12 @@ function opaque_frame_use(line: string, o: number): boolean {
 	return k < o + 8 && o < k + 16;
 }
 
-const CALL_RE = /^(bl|blr|ret|br)\b/;
+/** A call, or a way out of the function (`b` jumps are handled by the
+ *  label and branch-target checks). */
+function calls_or_leaves(t: string): boolean {
+	const op = line_op(t);
+	return op !== null && (is_call(op) || (is_unconditional_exit(op) && op !== "b"));
+}
 
 /** How a line touches the 8-byte frame slot at `o`: an exact x-register
  *  store or load (an x-form ldp/stp half counts), nothing, or anything
@@ -126,7 +132,7 @@ function rehome_function(lines: string[], start: number, end: number): boolean {
 		let ok = true;
 		for (let k = m + 1; k < e && ok; k++) {
 			const t = text(k);
-			if (CALL_RE.test(t)) ok = false;
+			if (calls_or_leaves(t)) ok = false;
 			const l = label_of(t);
 			if (l) {
 				for (const from of jumps_to.get(l) ?? []) {
@@ -148,7 +154,7 @@ function rehome_function(lines: string[], start: number, end: number): boolean {
 			for (let k = m + 1; k < e; k++) {
 				const t = text(k);
 				if (t === "" || t.startsWith("//")) continue;
-				if (label_of(t) || branch_target(t) !== undefined || CALL_RE.test(t)) break;
+				if (label_of(t) || branch_target(t) !== undefined || calls_or_leaves(t)) break;
 				const u = touch(t, o);
 				if (u === "none") continue;
 				if (u === "store") {
@@ -160,7 +166,7 @@ function rehome_function(lines: string[], start: number, end: number): boolean {
 			for (let k = m - 1; store < 0 && k >= start && k >= m - SCAN_BACK && good; k--) {
 				const t = text(k);
 				if (t === "" || t.startsWith("//")) continue;
-				if (label_of(t) || branch_target(t) !== undefined || CALL_RE.test(t)) {
+				if (label_of(t) || branch_target(t) !== undefined || calls_or_leaves(t)) {
 					good = false;
 					break;
 				}

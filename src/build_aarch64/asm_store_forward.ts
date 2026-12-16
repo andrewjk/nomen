@@ -1,3 +1,4 @@
+import { is_conditional_branch, line_ends_straight_line, line_op } from "./asm_classify.ts";
 import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { exact_defs } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
@@ -48,10 +49,8 @@ const STORE_RE = /^(str|strb|strh) ([wxds])(\d+), (\[[^\]!]*\])$/;
 // duplicate-load pass).
 const LOAD_ORIGIN_RE = /^(ldr) (x)(\d+), (\[[^\]!]*\])$/;
 const LABEL_RE = /^(?:[A-Za-z_.$][\w.$]*|\d+):/;
-const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|eret|brk|hlt)\b/;
 // A conditional branch that is not taken changes nothing: the scan goes on
 // down its fall-through, which nothing else enters before the next label.
-const COND_BRANCH_RE = /^(?:cbz|cbnz|tbz|tbnz)\b|^b\./;
 const PLAIN_LOADS = new Set([
 	"ldr",
 	"ldrb",
@@ -225,8 +224,9 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 		for (let j = i + 1; j < input.length; j++) {
 			const line = (out ?? input)[j].trim();
 			if (line === "" || line.startsWith("//")) continue;
-			if (COND_BRANCH_RE.test(line)) continue;
-			if (LABEL_RE.test(line) || line.startsWith(".") || FLOW_RE.test(line)) break;
+			const line_op_ = line_op(line);
+			if (line_op_ !== null && is_conditional_branch(line_op_)) continue;
+			if (LABEL_RE.test(line) || line.startsWith(".") || line_ends_straight_line(line)) break;
 			let rep = forward(is_load ? "str" : st_op, cls, t, line, addr);
 			if (rep !== undefined && t_lost) {
 				const d = /^ldr x(\d+), /.exec(line);

@@ -1,3 +1,4 @@
+import { ends_straight_line } from "./asm_classify.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
 /**
@@ -31,7 +32,6 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
 const SPARES = [...Array.from({ length: 16 }, (_, i) => 31 - i), 7, 6, 5, 4, 3, 2];
 const MEM_RE = /^(str|stur|ldr|ldur) ([dq])(\d+), \[(x\d+)(?:, #(-?\d+))?\]$/;
-const FLOW_RE = /^(b|bl|blr|br|ret|svc|cbz|cbnz|tbz|tbnz|b\.\w+)$/;
 const STORE_OPS = new Set(["str", "stur", "stp", "strb", "strh", "sturb", "sturh", "stnp"]);
 const NO_DEF_OPS = new Set([...STORE_OPS, "cmp", "cmn", "tst", "fcmp", "fcmpe"]);
 const FP_RE = /\b[bhsdqv](\d+)\b/g;
@@ -116,7 +116,7 @@ function spare_free(lines: string[], s: number, l: number, t: number): boolean {
 		if (/^[\w.$]+:$/.test(x)) return false;
 		const op = x.split(/\s/)[0];
 		if (op === "ret") return true;
-		if (FLOW_RE.test(op)) return false;
+		if (ends_straight_line(op)) return false;
 		if (fp_nums(x).includes(t)) return full_fp_def(x) === t && !reads_fp(x, t);
 	}
 	return false;
@@ -141,7 +141,7 @@ function forward_chunk(lines: string[]): boolean {
 			continue;
 		}
 		const op = t.split(/\s/)[0];
-		if (FLOW_RE.test(op) || !parse_asm_instruction_shared(t, i + 1)) {
+		if (ends_straight_line(op) || !parse_asm_instruction_shared(t, i + 1)) {
 			reset();
 			if (op === "bl" || op === "blr") {
 				version = new Map(Array.from({ length: 31 }, (_, k) => [k, ver(k) + 1]));

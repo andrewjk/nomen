@@ -1,3 +1,10 @@
+import {
+	is_call,
+	is_conditional_branch,
+	is_unconditional_exit,
+	may_read_memory,
+	may_write_memory,
+} from "./asm_classify.ts";
 import { type FrameFacts, frame_escapes } from "./asm_frame_escape.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { exact_defs } from "./asm_liveness.ts";
@@ -57,11 +64,6 @@ let vector_forward_on = true;
 export function set_vector_forward_enabled(enabled: boolean): void {
 	vector_forward_on = enabled;
 }
-
-const FLOW_RE = /^(b|bl|blr|br|ret|retaa|retab|svc|eret|brk|hlt)$/;
-const COND_BRANCH_RE = /^(cbz|cbnz|tbz|tbnz|b\.\w+)$/;
-const STORE_RE = /^(st|swp|ld(add|clr|set|eor|smax|smin|umax|umin)|cas)/;
-const LOAD_RE = /^(ld|prfm)/;
 
 /** A memory access: key, offset (null when it is a register offset), bytes,
  *  and whether it may reach the frame (always, for the frame's own key). */
@@ -287,14 +289,14 @@ export function vector_forward_lines(input: string[]): string[] {
 			reset();
 			continue;
 		}
-		if (FLOW_RE.test(ins.op)) {
+		if (is_unconditional_exit(ins.op) || is_call(ins.op)) {
 			reset();
 			continue;
 		}
-		if (COND_BRANCH_RE.test(ins.op)) pending = [];
+		if (is_conditional_branch(ins.op)) pending = [];
 
-		const is_store = STORE_RE.test(ins.op);
-		const is_load = !is_store && LOAD_RE.test(ins.op);
+		const is_store = may_write_memory(ins.op);
+		const is_load = !is_store && may_read_memory(ins.op);
 		const acc = is_store || is_load ? access_of(ins, i) : null;
 		if ((is_store || is_load) && !acc) {
 			reset();

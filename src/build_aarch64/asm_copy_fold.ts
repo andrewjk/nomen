@@ -37,6 +37,7 @@
  * Kill-switch: `set_copy_fold_enabled(false)`.
  */
 
+import { line_ends_straight_line } from "./asm_classify.ts";
 import { dead_from, LABEL_RE, reg_probe } from "./asm_zero_branch.ts";
 
 let copy_fold_on = true;
@@ -66,18 +67,11 @@ const MOV_IMM_RE = /^mov [xw](\d+), #-?\d+$/;
 // Lines that only read their register operands and leave memory alone
 // apart from a plain store: nothing a retargeted result has to step over.
 const READ_ONLY_RE = /^(?:cmp|cmn|tst|str|strb|strh) [^!]*$/;
-const FLOW_RE = /^(?:b|bl|blr|br|ret|svc|cbz|cbnz|tbz|tbnz|eret|brk|hlt)\b|^b\./;
 const MAX_BETWEEN = 3;
 
 /** An instruction line: not a label, a directive or a transfer of control. */
 function plain(t: string): boolean {
-	return (
-		t !== "" &&
-		!LABEL_RE.test(t) &&
-		!t.startsWith(".") &&
-		!FLOW_RE.test(t) &&
-		!/^b[a-z]{2} /.test(t)
-	);
+	return t !== "" && !LABEL_RE.test(t) && !t.startsWith(".") && !line_ends_straight_line(t);
 }
 
 /** A pre- or post-indexed address also writes its base register. */
