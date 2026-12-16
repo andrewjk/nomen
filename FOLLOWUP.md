@@ -146,8 +146,6 @@ heap stack. A call now errors and points at `.start()`
 (`src/check/check_access_node.ts`). To bring an embedded/no-heap path back,
 two things are needed first:
 
-Two things are missing to make it real:
-
 1. **Storage for `T[N]` no-init declarations.** `var uint64[2048] stack_buf`
    lowers to an UNINITIALIZED `T*` element pointer in the C backend
    (`build_declaration_node`: a stack C array requires a literal/range
@@ -253,22 +251,11 @@ byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
 
 ## Endgame: compiler magic keyed on marker traits
 
-`#spawn` began as a one-time construction hook (Thread/Coroutine) and `#weak`
-followed it, and Box's representation was keyed on its NAME. All three are
-keyed on traits now (2026-12-16): the deferred-call construction on
-`Spawnable<T>` conformance (with no written `#init`), the weak-register
-construction on the internal `WeakReferable` marker `WeakHandle<T>` conforms
-to, and the heap-wrapper representation on the internal `BoxReferable<T>`
-marker `Box<T>` conforms to. `stamp_box_wrapper_representation` turns the
-conformance into the `is_box_wrapper` flag that `is_box_type` reads; the
-template keeps the marker (so the visibility, arity and shape checks see it)
-and its monos drop it, so a wrapper gets no trait table. `BoxReferable<T>`
-declares `mv T __value`, and `check_box_referable_shape` holds a conformer to
-exactly that (src/check/utils/box.ts, test/box_referable.test.ts). The JS
-backend's library mapping still names `Box` along with `List`, `Map` and the
-rest. This
-section records the converged endgame (design discussion 2026-10-11) so the
-next "add a hook" request lands here instead of growing `#`-members.
+`#spawn`, `#weak` and Box's representation are keyed on marker traits now
+(`Spawnable<T>`, `WeakReferable`, `BoxReferable<T>`), and the reserved marker
+set and unknown-`#`-member errors are in place. This section records the
+converged design (discussion 2026-10-11) so the next "add a hook" request
+lands here instead of growing `#`-members.
 
 ### The design: one mechanism — traits — carrying three axes
 
@@ -314,30 +301,15 @@ names live in the type namespace (no collision with the runtime `Task`
 type) and are reserved in core with the same shadow-proofing `Box` gets at
 parse today.
 
-### Work items (all extensions of existing machinery)
+### Still open
 
-1. Required trait fields: done for `BoxReferable` only, where
-   `check_box_referable_shape` requires the conformer to declare the
-   trait's field itself, spelled the same with `T` bound by the conformance.
-   Other traits' fields are still provided-with-default (inherited,
-   ctor-seeded). A general rule ("a conformer that declares a trait field's
-   name must match its spelling") is the next step if another marker needs
-   one.
-2. Generic markers: done (`BoxReferable<T>`, arity-checked like any generic
-   trait).
-3. Reserved marker set: done. The markers are matched by name, so a user
-   trait, struct or enum may not take one
-   (`src/check/utils/marker_traits.ts`, test/marker_traits.test.ts; SPEC,
-   "Reserved Words"). A new name-keyed System trait goes in that set.
-   `App` is left out: user code names its own `App` struct.
-
-### `#spawn`/`#weak` demotion (done)
-
-`Spawnable<T>` conformance marks the deferred-call construction
-(`src/check/utils/spawnable.ts`); the internal `WeakReferable` marker marks
-the weak-register one. `#init`, `#destroy` and `#handle` are the `#`-members
-left. A possible guardrail: make the checker reject unknown `#foo` members as
-reserved, so the family doesn't grow again.
+- Required trait fields in general: only `BoxReferable` holds a conformer to
+  the trait field's exact spelling (`check_box_referable_shape`). Other
+  traits' fields are still provided-with-default (inherited, ctor-seeded). A
+  general rule ("a conformer that declares a trait field's name must match
+  its spelling") is the next step if another marker needs one.
+- The JS backend's library mapping still names `Box` along with `List`,
+  `Map` and the rest (src/build_js/build_function_call_node.ts).
 
 ## TextView.set_placeholder relies on AppKit's private KVC placeholder
 
@@ -471,8 +443,7 @@ constraint (`out List<T>: out.length > 0`). That is the spelled fact
   Replacing the list outright (`self.items = List<int>()`) counts as an
   unknown change, not `= 0`. Amounts must be integer literals. Also open:
   effects on trait methods (a trait call doesn't apply its conformer's
-  effects), and `record_fresh_list_length` still names the library
-  containers for the fresh = 0 fact.
+  effects).
 - **Buffer.store's `i < self.cap` isn't enforced from user code**: in
   `var b = Buffer<int>(); b.alloc(8); if n > 0 && n <= b.cap { b = Buffer<int>(); b.store(n - 1, 1) }`
   the store verifies although `b` was just replaced (cap 0). Seen while
@@ -595,8 +566,8 @@ synchronously rather than being skipped:
   also runs it immediately, so a process-lifetime daemon loop never returns
   (the site's 5-second watchdog stops it). The native form returns from
   `detach` while the daemon lives on.
-- `Channel.receive` does not block: it returns the zero value when the queue
-  is empty, so producer/consumer choreography that relies on blocking changes
+- `Channel.receive` does not block: an empty queue reads as closed (it
+  returns the error Result), so producer/consumer choreography that relies on blocking changes
   shape. `Mutex.lock`/`unlock` are no-ops and `Atomic` is single-threaded.
 - A nursery's `timeout` and `mode: "race"` are ignored: every started task is
   already complete when the join runs, so there is nothing to cancel.
@@ -749,84 +720,6 @@ and the comparison in [`docs/COMPTIME_COMPARISON.md`](./docs/COMPTIME_COMPARISON
   multi-value query surface are the next step for ORM/CLI-grade
   configuration.
 
-## Resident-region extension (value-level lane allocator, phase 2)
-
-**Attempted, reverted, designed-to-completion-minus-one-bug** (2026-11-22).
-Goal: hoist the resident kernel's register/memory sync from once per block
-iteration to once per `mbrot8` call — the remaining ~5-8% of the
-mandelbrot residual. The committed state (item 52/53) syncs per block
-because the escape check reads zr/zi from memory; feeding the escape check
-from the carried v-registers requires the sync at the block-loop boundary.
-
-What was built and reverted: `plan_resident_region` (wraps the enclosing
-loop: preheader load-group before, store-group after; the inner kernel and
-escape-reduce loops consume carried v-registers via a pending-plan stash),
-`plan_resident_reduce` (a load-only min/max loop over carried buffers with
-a literal full-width bound), and `emit_resident_reduce` (a straight-line
-register-fed reduce that reuses `emit_peel_expr`'s carried-load hook).
-Reverted because the classification has a hole and the fallback was wrong:
-
-1. **Kernel/reduce misclassification**: `plan_resident_kernel` treats any
-   single inner while as "the kernel" — but the escape check (a load-only
-   min/max loop) ALSO plans (`plan_vector_loop` accepts the new min/max
-   shape), comes back with `resident` undefined (no stores → no carried
-   buffers), and the region then misfiles the J-LOOP as the reduce
-   candidate. Fix design: classify the inner loop by its SHAPE — the
-   kernel's inner loop must contain a STORE of a carried buffer; the
-   reduce's must be store-free with all loads carried — before
-   registering either.
-2. **The fallback was unsound, not merely slow**: with the region
-   declined, the kernel ran the memory-based peel and the escape read
-   memory — that pairing is correct — but the escape's own min/max VECTOR
-   reduction (which plans fine standalone) and the kernel's peel interleave
-   with the region-less bracket promotions in ways the current discipline
-   does not model (the all-255 receipt). The region must be all-or-nothing
-   per enclosing loop, and the enclosing loop's `int_ext` gate must fire
-   from the clobber set BEFORE the body builds (the
-   `collect_vector_scratch_loops` mechanism, which landed and works).
-3. **Build-order coupling**: `collect_vector_scratch_loops` and
-   `has_resident_kernel` must run on the SAME NIR tree the emitter walks
-   (`plan_nir`, not `nir.body` — the emission cursor may replace the body
-   list). The landed `int_ext` gate works because both sides agree; the
-   region's inner-loop pending stash keyed on AST-node identity also
-   agreed in traces, but the classification hole (item 1) masked the
-   verification.
-
-Recovery path: reimplement `plan_resident_region` with shape-first
-classification (store-carrying inner loop = kernel; load-only min/max =
-reduce), keep the comparison-only exactness gate for the reduce, reserve
-x11/x12/x13/x15 (+x14, the second-group index) with sentinel plan
-allocations when a resident kernel exists (`exclude_ext_pool` — landed and
-working), and gate every enclosing loop's `int_ext` off the published
-clobber set (landed and working). Expected: ~5-8% mandelbrot (the per-block
-24-op sync), on top of the landed −32/−33%.
-
-**Update (2026-11-23, round 2)**: the region was re-implemented with
-shape-first classification and reached a _working, correct, green_ state —
-the region fires at the block loop, the kernel rides v16-v27, and the
-escape check emits as a straight-line register-fed min/max reduce. The
-classification fix that made it work: `plan_resident_kernel` refuses
-store-free inner loops (a store-free loop is a reduce, never a kernel), and
-the region classifies every child while by shape before registering (an
-enclosing loop hosting the kernel span classifies as the kernel span even
-though its body contains another while). Two encode fixes also landed
-en route: element extraction is `mov dN, vM.d[1]` (fmov has no vector
-element form) and `fminnm`/`fmaxnm` joined the IR contract.
-
-**Result: perf-neutral (+4.8% @ n=1000, −2.4% @ n=2000, interleaved) —
-reverted.** The region emits its sync at the region boundary, but an inner
-region ALSO fires at the j-loop (both loops classify as regions), so the
-per-block sync remains — the nested double-sync eats the escape
-vectorization win. The remaining work is region-composition discipline:
-`in_resident_region` must suppress the inner region entirely (the gate
-exists but the inner kernel/reduce wrapping still fires through the
-pending-stash path), and the outer region's sync must then be the only one.
-With that, the expected win is the escape vectorization (~~+10%) plus the
-per-group sync hoist (~~+5%). The scaffolding (region/reduce planners, the
-comparison-only exactness gate, the clobber set, the sentinels, the .cap
-discharge) is correct and green — recovery is straightforward from this
-note plus the round-1 analysis below.
-
 ## Early-exit coalesce: deferred shapes
 
 `x ?? return` / `r !! return` (also `break`/`continue`) is a post-parse
@@ -941,16 +834,6 @@ only knows `j >= 3`, so `ps.at(j)` on a `P[4]` after the loop needs an
 explicit `if j < 4` guard (see test/array_2.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
-
-## JSON encodes floats with six fixed decimals
-
-`json_append_float` (core/System/Text/Json.nm) writes every float as
-`whole.ffffff` with integer math, so `1e-9` encodes as `0.000000` and
-`0.1 + 0.2` loses digits; it also has no exponent form for large values.
-`float.to_string` now gives the shortest round-trip text, which is what a
-JSON number wants (inf/NaN still need a decision: JSON has no spelling for
-them). The serializer kept its fixed format because its hot path avoids
-snprintf, so switching it is a speed trade-off to measure.
 
 ## aarch64: write-only emitter temp slots stay in hot loops
 
@@ -1154,8 +1037,8 @@ a change to the string ABI on both backends.
 ## Cancellation-loop warning: misses
 
 The warning (src/check/utils/cancel_loops.ts) finds task code by function
-name. It misses `for` loops over huge ranges, recursion, blocking foreign/raw
-calls, and counted `while cond; update` loops. A check bound to a named
+name. It misses `for` loops over huge ranges, recursion, and blocking foreign/raw
+calls (counted `while cond; update` loops are skipped on purpose). A check bound to a named
 variable counts even if the variable is never inspected. Short `while k < m`
 loops stay flagged on purpose: each pass can take arbitrarily long.
 
@@ -1391,13 +1274,6 @@ mandelbrot 4000 686 / 655 / 594. Cheap fixes are used up; the rest needs:
   function, so a textual rename can't free them; it needs interference
   (live ranges) per register. Removing five saves from nbody's `advance`
   measured 0%, so expect 1–2% at most.
-- **Reloads inside nbody's `advance` (fixed).** Swapping C's compiled
-  out-of-line `advance` into our binary (with `fmov d0, x1` for dt) runs
-  about 7% faster than ours (min over noisy runs: 546 vs 586), with the
-  same instruction counts. It was not instruction order (a critical-path
-  list schedule gained nothing) but eight store-then-reload round trips of
-  body velocities; asm_spill_forward.ts now forwards them through spare
-  registers (about 8%, now level with C's out-of-line body).
 - Tried without gain: hoisting loops' 100000 bound out of the loop, pairing
   nbody's sqrt/div into `.2d` ops by hand (one pair: 536 → 535), a
   single-writeback prologue for fibonacci, `-mcpu=native` for the C build.
