@@ -20,8 +20,10 @@ func first = () {
 	func work = (uint64 arg) {
 		Console.write_line("first \\{arg}")
 	}
-	var t = Thread(work(1)).start()
-	t.wait()
+	async {
+		var t = Thread(work(1)).start()
+		t.wait()
+	}
 }
 
 func second = () {

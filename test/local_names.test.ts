@@ -231,9 +231,11 @@ func a = () {
 		return n + 1
 	}
 	func run = (int n, out int ! FetchError, Cancelled) {
-		var t = Coroutine(fetch(n)).start()
-		const r = t.result()!
-		return r
+		async {
+			var t = Coroutine(fetch(n)).start()
+			const r = t.result()!
+			return r
+		}
 	}
 	Console.write("\\{run(41) !! 0} \\{run(0) !! 99} ")
 }

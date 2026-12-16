@@ -3,6 +3,7 @@ import Type from "../../nodes/Type.ts";
 import { instantiate_generic_type } from "../check_function_call_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { materialize_anon_enum_type } from "./anon_enum.ts";
+import { resolve_type_arg_names } from "./resolve_declared_type.ts";
 import { materialize_tuple_type } from "./tuple_struct.ts";
 
 /**
@@ -90,6 +91,9 @@ export default function materialize_type(type: Type, status: CheckStatus): Type 
 function materialize_generic_arg(t: Type, status: CheckStatus): Type {
 	const element = materialize_type(t, status);
 	if (!element.is_array && element.type_args?.length && element.name !== "tuple") {
+		// A local type argument (`Result<string, FetchError>` inside a
+		// function) takes its scope's label before the mono is named.
+		resolve_type_arg_names(element, status);
 		instantiate_generic_type(element, status);
 	}
 	return element;

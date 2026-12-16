@@ -857,7 +857,8 @@ function gather_declarations(
 					}
 					if (
 						func.returns_result ||
-						(block.node_type === "func" && func.return_type?.type_args?.length)
+						(block.node_type === "func" &&
+							(func.return_type?.type_args?.length || func.return_type?.tuple_types?.length))
 					) {
 						// A sibling nested type is visible only while its
 						// declaring function is on the stack — gathering runs
@@ -866,6 +867,10 @@ function gather_declarations(
 						if (push_block) status.stack.push(block);
 						for (const arg of func.return_type?.type_args ?? []) {
 							if (arg.name !== "anon_enum") resolve_type_arg_names(arg, status);
+						}
+						// A tuple's elements (`out [int, Result<string, FetchError>]`).
+						for (const elem of func.return_type?.tuple_types ?? []) {
+							if (elem.name !== "anon_enum") resolve_type_arg_names(elem, status);
 						}
 						for (const member of func.result_error_types ?? []) {
 							if (member.name && member.name !== "?" && member.name !== "anon_enum") {

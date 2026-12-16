@@ -694,9 +694,12 @@ function ensure_static_mono(name: string, status: CheckStatus): void {
  * decides whether one is needed.
  */
 function static_owner_mono(generic: StructNode, status: CheckStatus): StructNode | undefined {
+	// One of THIS template's monos: a mono records only the source name, so
+	// two same-named local templates (`main_Holder`, `f_Holder`) also need
+	// the template's own (labelled) name as the mono's prefix.
 	const source = generic.source_name ?? generic.name;
 	const existing = status.structs.find(
-		(s) => !s.is_generic && (s.generic_name === source || s.name.startsWith(`${generic.name}_`)),
+		(s) => !s.is_generic && s.generic_name === source && s.name.startsWith(`${generic.name}_`),
 	);
 	if (existing) return existing;
 	return (
