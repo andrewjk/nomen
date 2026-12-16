@@ -1973,3 +1973,80 @@ pub func main = () {
 	"184 45 0.5\n",
 	{ raw: true },
 );
+
+// --- Reductions in the straight-line peel ---
+
+const PEEL_REDUCE = `
+import System
+
+// (A float min vectorizes only when the result is only compared: the
+// vector and scalar forms may differ in the sign of a zero.)
+func below = (float[8] a, float[8] b, float limit, out bool) {
+	var m = 1000.0
+	var l = 0
+	while l < 8; l += 1 {
+		const s = a.at(l) * a.at(l) + b.at(l)
+		if s < m {
+			m = s
+		}
+	}
+	return m < limit
+}
+
+func total = (Array<int> a, int n, out int) {
+	if n <= a.length {
+		var t = 5
+		var i = 0
+		while i < n; i += 1 {
+			t = t + a.at(i)
+		}
+		return t
+	}
+	return 0
+}
+`;
+
+test("a literal-width min-reduction peels into a tree with no loop", () => {
+	const body = func_body(compile_aarch64(PEEL_REDUCE + "pub func main = () {}\n"), "below");
+	expect(body).not.toContain(".Lneon_");
+	expect(body).not.toMatch(/_rot:/);
+	// Four group partials fold pairwise, then into the accumulator.
+	expect(body.match(/fminnm v\d+\.2d/g)?.length).toBe(4);
+	expect(body).toMatch(/fminnm v2\.2d, v2\.2d, v\d+\.2d/);
+});
+
+test("a runtime-bound sum peels ahead of its counted loop", () => {
+	const body = func_body(compile_aarch64(PEEL_REDUCE + "pub func main = () {}\n"), "total");
+	expect(body).toMatch(/\.Lneon_\d+_np:/);
+	expect(body).toMatch(/add v2\.2d, v2\.2d, v\d+\.2d/);
+	// The peel's partials avoid the live accumulator: v2 is written only by
+	// its seed and by accumulates into itself.
+	const writes = body
+		.split("\n")
+		.map((l) => l.trim())
+		.filter((l) => /^\w+ [vqd]2\b/.test(l));
+	for (const w of writes) expect(w).toMatch(/^(fmov d2, x\d+|add v2\.2d, v2\.2d, v\d+\.2d)$/);
+});
+
+batch.test(
+	"behavioral: peeled reductions print exact results",
+	PEEL_REDUCE +
+		`
+pub func main = () {
+	var float[8] a = [1.5, -2.0, 0.5, 3.0, -0.25, 2.5, -1.0, 4.0]
+	var float[8] b = [0.0, -3.0, 1.0, 2.0, -9.5, 0.0, 1.0, -20.0]
+	// the lowest lane is -0.25 * -0.25 - 9.5 = -9.4375
+	Console.write("\\{below(a, b, -9.4)} \\{below(a, b, -9.5)} ")
+	var xs = Array.with(0, 40)
+	var i = 0
+	while i < 40; i += 1 {
+		xs.set(i, i * 3 - 7)
+	}
+	// 5: scalar only; 8: the peel alone; 20: peel, counted loop and tail
+	Console.write_line("\\{total(xs, 5)} \\{total(xs, 8)} \\{total(xs, 20)} \\{total(xs, 40)}")
+}
+`,
+	"neon_peel_reductions",
+	"true false 0 33 435 2065\n",
+	{ raw: true },
+);

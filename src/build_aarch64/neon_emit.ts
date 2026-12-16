@@ -57,7 +57,9 @@ import { emit_var_load, emit_var_store } from "./utils/stack_var.ts";
  * compare+branch (`bound < peel*G + max_shift` skips it, x10 starts at 0
  * instead of `peel`); the counted loop resumes at group `peel` either way,
  * so big-N loops keep full vector coverage and no element is computed
- * twice. The scalar tail is unchanged.
+ * twice. The scalar tail is unchanged. A reduction computes its operand
+ * per group into partial cells, folds them as a tree and then into its
+ * accumulator, which the counted loop (if any) keeps accumulating into.
  *
  * Register discipline: the vector loop contains NO calls, so the
  * caller-saved scratches x9–x17 and v0–v15 are stable across iterations;
@@ -123,9 +125,11 @@ function d_of(vreg: string): string {
 // The peel runs the plan once over `peel` whole groups before the counted
 // loop, straight-line. Register file:
 //
-// - v0–v7: value CELLS — lane temp t (def order) × group g lives in
-//   v{t*4+g}. The counted loop's own temp regs (v4–v7) are dead by the
-//   time it resumes at group `peel`, so the peel may claim the whole bank.
+// - v0–v7: value CELLS — lane temp t (def order) × group g, then each
+//   reduction's per-group partials, take the bank's registers in order,
+//   skipping the live accumulators (v2, and v3 with two reductions). The
+//   counted loop's own temp regs (v4–v7) are dead by the time it resumes
+//   at group `peel`, so the peel may claim the rest of the bank.
 // - v15→v11: operand slots, indexed by lane-op depth (depth d writes the
 //   subtree's slot v{15-d}); the planner caps peel depth at 3 so slots
 //   never reach the splat regs below.
@@ -137,19 +141,25 @@ function d_of(vreg: string): string {
 // reach an op with no staging mov, and a store whose value is already a
 // cell or splat stores straight from it.
 
-/** Cell registers of lane temp `name` for the peel: one per group. Temps
- *  the plan inlines into their single consumer get no cells. */
-function peel_cells(plan: NeonPlan): Map<string, string[]> {
+/** Cell registers for the peel, one per group: each lane temp's (temps
+ *  the plan inlines into their single consumer get none), then each
+ *  reduction's partials (keyed `%name`). The accumulators stay out. */
+function peel_cells(plan: NeonPlan, acc_regs: Map<string, string>): Map<string, string[]> {
+	const live = new Set(acc_regs.values());
+	const bank = Array.from({ length: 8 }, (_, i) => `v${i}`).filter((r) => !live.has(r));
 	const cells = new Map<string, string[]>();
-	let t = 0;
+	let next = 0;
+	const take = (key: string): void => {
+		cells.set(key, bank.slice(next, next + plan.peel));
+		next += plan.peel;
+	};
 	for (const l of plan.lanes) {
 		if (l.kind !== "temp_def" || cells.has(l.name)) continue;
 		if (plan.peel_inline.includes(l.name)) continue;
-		cells.set(
-			l.name,
-			Array.from({ length: plan.peel }, (_, g) => `v${t * 4 + g}`),
-		);
-		t++;
+		take(l.name);
+	}
+	for (const l of plan.lanes) {
+		if (l.kind === "reduction") take(`%${l.name}`);
 	}
 	return cells;
 }
@@ -505,21 +515,55 @@ function emit_peel_expr(
 /** The straight-line peel body: every lane statement, per group, in
  *  statement-major × group-minor order — all loads (statement order is
  *  store-free ahead of them, verified by the planner) run ahead of every
- *  store, matching the scalar event order. Zero branches. */
+ *  store, matching the scalar event order. Zero branches. A reduction
+ *  computes its operand per group into partial cells, folds them pairwise
+ *  (a tree, so the groups don't wait on one another) and then into its
+ *  accumulator; the peel's reductions are min/max or integer `+` (the
+ *  planner keeps fast_math plans off the peel), exact in any order. */
 function emit_neon_peel(
 	plan: NeonPlan,
 	status: BuildStatus,
 	buffer_regs: Map<string, string>,
 	shifted_regs: Map<string, string>,
 	splats: Map<string, string>,
+	acc_regs: Map<string, string>,
 ): void {
-	const cells = peel_cells(plan);
+	const cells = peel_cells(plan, acc_regs);
 	const defs = new Map<string, NeonLaneExpr>();
 	for (const lane of plan.lanes) {
 		if (lane.kind === "temp_def") defs.set(lane.name, lane.value);
 	}
 	for (const lane of plan.lanes) {
-		if (lane.kind === "reduction") continue; // peel plans carry none
+		if (lane.kind === "reduction") {
+			const parts = cells.get(`%${lane.name}`)!;
+			for (let g = 0; g < plan.peel; g++) {
+				const r = emit_peel_expr(
+					lane.operand,
+					status,
+					plan,
+					buffer_regs,
+					shifted_regs,
+					g,
+					parts[g],
+					0,
+					splats,
+					cells,
+					defs,
+					new Map(),
+				);
+				if (r !== parts[g]) emit_asm(status, `mov ${parts[g]}.16b, ${r}.16b\n`);
+			}
+			const mn = reduction_mnemonic(lane, plan);
+			const a = plan.elem.arr;
+			for (let step = 1; step < plan.peel; step *= 2) {
+				for (let g = 0; g + step < plan.peel; g += step * 2) {
+					emit_asm(status, `${mn} ${parts[g]}.${a}, ${parts[g]}.${a}, ${parts[g + step]}.${a}\n`);
+				}
+			}
+			const acc = acc_regs.get(lane.name) ?? "v2";
+			emit_asm(status, `${mn} ${acc}.${a}, ${acc}.${a}, ${parts[0]}.${a}\n`);
+			continue;
+		}
 		if (lane.kind === "temp_def") {
 			if (plan.peel_inline.includes(lane.name)) continue; // fused into its consumer
 			const regs = cells.get(lane.name)!;
@@ -846,13 +890,13 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 	const lit = (plan.bound_node as ValueNode | undefined)?.value;
 	if (
 		plan.peel > 0 &&
-		plan.reductions.length === 0 &&
 		typeof lit === "string" &&
 		/^\d+$/.test(lit) &&
 		Number(lit) - plan.max_shift >= plan.peel * plan.elem.group_elems &&
 		(Math.floor((Number(lit) - plan.max_shift) / plan.elem.group_elems) & ~1) <= plan.peel
 	) {
-		emit_neon_peel(plan, status, buffer_regs, shifted_regs, splats);
+		emit_neon_peel(plan, status, buffer_regs, shifted_regs, splats, acc_regs);
+		emit_reduction_combines(plan, acc_regs, status);
 		emit_asm(status, `mov x0, #${plan.peel * plan.elem.group_elems}\n`);
 		emit_var_store(status, "x0", plan.induction, 8);
 		status.float_result_in_d0 = saved_d0;
@@ -879,7 +923,7 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 		const skip_label = `${label}_np`;
 		emit_asm(status, `cmp x0, #${need}\n`);
 		emit_asm(status, `b.lt ${skip_label}\n`);
-		emit_neon_peel(plan, status, buffer_regs, shifted_regs, splats);
+		emit_neon_peel(plan, status, buffer_regs, shifted_regs, splats, acc_regs);
 		emit_asm(status, `mov x10, #${plan.peel}\n`);
 		emit_asm(status, `${skip_label}:\n`);
 	}

@@ -1447,10 +1447,11 @@ pixels per group like the references (previously one pixel per call).
 - **Remaining gap:** Zig/Rust run 14.4/45.5 ms (8×f64 straight-line SIMD with
   4 `.2d` registers per op) — the resident shape was Nomen's version until
   item 52 was replaced by general array vectorization plus vector store
-  forwarding; the residual is the escape check (now a counted vector
-  reduction loop per block — a literal-width reduction peel would remove it) (~14% of the kernel, scalar min-reduction —
-  an `fmin` vectorization would need the ±0-sign caveat, gated work) and
-  the per-block preheader/epilogue sync.
+  forwarding. The escape check's min-reduction now runs in the straight-line
+  peel (four group partials, an `fminnm` tree, no loop: −4% at n=8000);
+  the residual is the per-block store/reload of the lane arrays, which the
+  forwarding pass can't remove past loads through the `cr` pointer
+  (FOLLOWUP.md).
 
 ### edigits (125 / 734 ms → 8.5 / 39 ms → 9 ms → 6.9 / 24 ms — within ~2× of Rust)
 

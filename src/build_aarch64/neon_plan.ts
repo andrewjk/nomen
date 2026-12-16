@@ -139,6 +139,12 @@ const PEEL_MAX_CELLS = 8;
  *  bank by depth; a deeper tree would spill into the v9/v10 splat regs. */
 const PEEL_MAX_DEPTH = 3;
 
+/** The expression a lane statement evaluates: a store's or temp's value,
+ *  a reduction's operand. */
+function lane_value(l: NeonLaneStmt): NeonLaneExpr {
+	return l.kind === "reduction" ? l.operand : l.value;
+}
+
 /** Lane-op nesting depth of a peel expression tree. */
 function lane_depth(e: NeonLaneExpr): number {
 	if (e.k !== "op") return 0;
@@ -1529,10 +1535,12 @@ function plan_common(
  * counted vector loop resumes at group `peel` — so eligibility is about
  * register fit and event order, not trip counts:
  *
- * - no reductions (the horizontal-combine machinery is loop-shaped) and no
- *   fast_math contraction (the fmla addend-preload dance stays on the
- *   counted loop for now);
- * - every lane temp × `peel` groups fits the v0–v7 cell bank;
+ * - no fast_math contraction (the fmla addend-preload dance stays on the
+ *   counted loop for now; it also keeps float `+`/`*` reductions, which
+ *   need fast_math, off the peel — the peel's reductions are min/max and
+ *   wrap-exact integer `+`, which any association leaves exact);
+ * - every lane temp × `peel` groups, plus `peel` partial cells per
+ *   reduction, fits the v0–v7 cell bank less the live accumulators;
  * - lane-op nesting stays within the v15→v11 operand-slot bank;
  * - NO load follows a store to the same buffer in statement order —
  *   statement-major × group-minor emission runs every statement for all
@@ -1561,7 +1569,6 @@ function plan_peel(
 		}
 		return { groups: 0, inline: [] };
 	};
-	if (reductions.length > 0) return refuse("reductions ride the counted loop");
 	if (fma_contract) return refuse("fma contraction stays on the counted loop");
 	// Single-consumer temps inline into their consumer's tree: a hoisted
 	// store arg (`d.store_float(l, zr1*zr1 - zi1*zi1)` arrives as one) is
@@ -1583,10 +1590,9 @@ function plan_peel(
 		let consumers = 0;
 		let consumer_depth = 0;
 		for (const other of walk.lanes) {
-			if (other.kind !== "store" && other.kind !== "temp_def") continue;
-			const n = count_temp_refs(other.value, lane.name);
+			const n = count_temp_refs(lane_value(other), lane.name);
 			consumers += n;
-			if (n > 0) consumer_depth = Math.max(consumer_depth, lane_depth(other.value));
+			if (n > 0) consumer_depth = Math.max(consumer_depth, lane_depth(lane_value(other)));
 		}
 		let chained = def_depth.get(lane.name)!;
 		const walk_refs = (e: NeonLaneExpr): void => {
@@ -1641,8 +1647,7 @@ function plan_peel(
 		};
 		let hit: string | null = null;
 		for (const lane of walk.lanes) {
-			if (lane.kind !== "store" && lane.kind !== "temp_def") continue;
-			hit = scan_loads(lane.value, null);
+			hit = scan_loads(lane_value(lane), null);
 			if (hit) break;
 			if (lane.kind === "store") stored.add(lane.buffer);
 		}
@@ -1650,19 +1655,23 @@ function plan_peel(
 		if (late === null) return refuse(`load of ${hit} follows its store`);
 		inline.delete(late);
 	}
-	const cell_temps = walk.temps.filter((t) => !inline.has(t)).length;
-	if (cell_temps * PEEL_GROUPS > PEEL_MAX_CELLS) {
-		return refuse(`cells ${cell_temps * PEEL_GROUPS} > ${PEEL_MAX_CELLS}`);
+	// Each cell temp and each reduction's per-group partials take
+	// PEEL_GROUPS cells; the accumulators themselves (v2/v3) stay live
+	// across the peel, so they leave the bank.
+	const cell_sets = walk.temps.filter((t) => !inline.has(t)).length + reductions.length;
+	const bank = PEEL_MAX_CELLS - reductions.length;
+	if (cell_sets * PEEL_GROUPS > bank) {
+		return refuse(`cells ${cell_sets * PEEL_GROUPS} > ${bank}`);
 	}
 	// Post-inline lane depth: a lane referencing an inlined temp grows by
 	// the substituted tree's depth.
 	let max_d = 0;
 	for (const lane of walk.lanes) {
-		if (lane.kind !== "store" && lane.kind !== "temp_def") continue;
-		let d = lane_depth(lane.value);
+		const value = lane_value(lane);
+		let d = lane_depth(value);
 		for (const name of inline) {
-			if (count_temp_refs(lane.value, name) > 0) {
-				d = Math.max(d, lane_depth(lane.value) + (inline_tree_depth.get(name) ?? 0));
+			if (count_temp_refs(value, name) > 0) {
+				d = Math.max(d, lane_depth(value) + (inline_tree_depth.get(name) ?? 0));
 			}
 		}
 		max_d = Math.max(max_d, d);

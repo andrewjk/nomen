@@ -1415,28 +1415,14 @@ form doesn't reach build_assignment_node's call-free float expression tree
 (v16+ temps). Seen in `test/public_buffer_array.test.ts` ("a float Array element
 loads straight into a d register"); the same code at 46e0caa93.
 
-## aarch64: constant division and repeated constants
-
-Found replacing `float.write_decimal`'s raw arms with Nomen (2026-12-16). The
-aarch64 backend divides by a constant with `udiv` (clang uses a high
-multiply by a reciprocal), and it rebuilds a wide constant (`movz`/`movk`)
-before every use instead of keeping it in a register. `write_decimal` works
-around the first by calling `float.mul_hi` with the reciprocal of 10^8 by
-hand; both are general and would help any arithmetic-heavy Nomen code.
-
 ## aarch64: mandelbrot's remaining gap to the old resident kernel
 
 The resident kernel (built for mandelbrot's exact shape) was replaced by
 general array vectorization plus `asm_vector_forward.ts`; aarch64
-mandelbrot is about 25% slower than with it (n=4000: 0.81 vs 0.63 s on a
-loaded machine). Two general pieces would close most of it:
+mandelbrot is about 17% slower than with it (n=8000, quiet machine: 0.90
+vs 0.77 s, after the peel learned reductions). What's left is mostly
+memory traffic between blocks:
 
-- **A literal-width reduction peel.** The escape check's min-reduction over
-  8 lanes still runs as a counted vector loop after every block; the
-  straight-line peel refuses reductions. Folding the four groups pairwise
-  (`fminnm` tree, then the scalar combine) would make the block loop
-  straight-line. The removed `emit_resident_reduction` in git history
-  (before "Fix: general array NEON loops, vector forwarding") shows the fold.
 - **Frame-local alias facts in the forwarding pass.** A load through a
   pointer read from a frame slot (an array parameter like `cr`) may alias
   any frame store, so it keeps every pending store of the local lane arrays
