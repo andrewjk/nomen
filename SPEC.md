@@ -1176,6 +1176,25 @@ pub mv struct Transaction {
 }
 ```
 
+To destroy a value before its scope ends, discard it: `_ = expr` (or the
+longer `var _ = expr`) takes ownership of the value and runs its `#destroy`
+right after the statement. This is how a value moved out of a collection, or
+a binding that is no longer needed, is released early:
+
+```
+var list = List<Transaction>()
+list.push(Transaction(1))
+list.push(Transaction(2))
+_ = list.remove_at_or_panic(0)   // Transaction 1 is destroyed here
+
+var t = Transaction(3)
+_ = mv t                         // Transaction 3 is destroyed here; t is moved
+```
+
+A statement whose call returns an owned value that is not bound is discarded
+the same way. A nested block (`{ ... }`) also ends its declarations' lifetime
+at its closing brace.
+
 ### Owning Structs
 
 An `mv struct` has a single owner. Binding one moves it instead of copying it,
@@ -2190,7 +2209,7 @@ func try_it = (out Attempt) {
     return Attempt.fail(5)
 }
 
-var _ = try_it()      // explicit discard
+_ = try_it()          // explicit discard (also `var _ = try_it()`)
 const r = try_it()    // bound: a use
 match try_it() {
     case .ok -> Console.write("ok")

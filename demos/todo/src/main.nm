@@ -176,9 +176,8 @@ mv struct TodoApp: App {
 	// hit row. Returns whether anything was removed (the caller re-dances
 	// only then). The grid node is removed first — a freed handle left in
 	// the tree would still be measured and re-framed — then the control
-	// itself is freed by moving it out of the list into a nested block: its
-	// #destroy runs at the block's closing brace, removing the view and
-	// releasing it.
+	// itself is moved out of the list and discarded: its #destroy runs right
+	// there, removing the view and releasing it.
 	func remove_todo_at = (ref self, int tx, int ty, out bool) {
 		var found = -1
 		var uint64 found_handle = 0
@@ -201,10 +200,8 @@ mv struct TodoApp: App {
 		}
 		if found != -1 {
 			self.todos.remove_leaf(found_handle)
-			{
-				var CheckBox _dead = self.owned.remove_at_or_panic(found)
-			}
-			var uint64 _gone = self.handles.remove_at_or_panic(found)
+			_ = self.owned.remove_at_or_panic(found)
+			_ = self.handles.remove_at_or_panic(found)
 			return true
 		}
 		return false

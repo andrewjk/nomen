@@ -226,8 +226,8 @@ nullable results, status structs, or a boolean plus an out-parameter.
 
 `Result<T, E>` is declared `checked`: you must bind or match the value of a
 call that returns it. A bare `f.close()` statement is a compile error; write
-`var _ = f.close()` to discard the result on purpose. Any enum or bitset can
-opt in with the `checked` modifier.
+`_ = f.close()` to discard the result on purpose. Any enum or bitset can opt
+in with the `checked` modifier.
 
 ## Tests
 
@@ -399,6 +399,8 @@ Construct a value by calling the type name: `Point(1, 2)`. A `struct` with a
 field that can't be copied is a compile error; mark it `mv struct`. `#destroy`
 also requires `mv struct`, because a type with a destructor can't be copyable:
 the copyable form is rejected, and copying the mv struct is a move error.
+To destroy a value early, discard it: `_ = list.remove_at_or_panic(i)` or
+`_ = mv x` runs its `#destroy` right after the statement.
 To share a mv instance, say how: `ref` (alias), `Box<T>` (owned heap slot) or
 `WeakHandle<T>` (checked back-pointer).
 

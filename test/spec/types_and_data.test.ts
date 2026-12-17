@@ -1183,6 +1183,7 @@ func try_it = (out Attempt) {
     return Attempt.fail(5)
 }
 
+_ = try_it()
 var _ = try_it()
 const r = try_it()
 match try_it() {
@@ -1459,6 +1460,32 @@ pub mv struct Transaction {
     }
 
     func #destroy = (ref self) {
+    }
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+
+		test("discarding destroys the value at the statement", () => {
+			const input = `
+pub func main = () {
+    var list = List<Transaction>()
+    list.push(Transaction(1))
+    list.push(Transaction(2))
+    _ = list.remove_at_or_panic(0)   // Transaction 1 is destroyed here
+
+    var t = Transaction(3)
+    _ = mv t                         // Transaction 3 is destroyed here; t is moved
+}
+
+pub mv struct Transaction {
+    pub var int handle
+
+    func #init = (ref self, int handle) {
+        self.handle = handle
+    }
+
+    func #destroy = (self) {
     }
 }
 `;

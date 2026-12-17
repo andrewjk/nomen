@@ -12,6 +12,7 @@ import ExtendNode from "../nodes/ExtendNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import LetNode from "../nodes/LetNode.ts";
+import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
@@ -252,6 +253,7 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	status.scope_depth--;
 
 	hoist_discarded_class_results(node, status);
+	scope_owned_discards(node, status);
 }
 
 /**
@@ -610,6 +612,44 @@ function discarded_class_result_type(
 		return t;
 	}
 	return undefined;
+}
+
+/**
+ * A discarded owned value is destroyed where it is discarded, not at the end
+ * of the enclosing scope: `var _ = list.remove_at(i)`, `var _ = mv conn` and a
+ * bare `make_owned()` statement (hoisted above into `_disc_N`) each run the
+ * value's `#destroy` right after the statement. Each such `_disc_N`
+ * declaration — with the `.discard()` call `auto_discard_task` put after a
+ * discarded fallible Task — is wrapped in a nested block, whose closing brace
+ * is the existing block-exit destroy. Values with nothing to release keep
+ * their plain declaration.
+ */
+function scope_owned_discards(block: BlockNode, status: CheckStatus) {
+	if (block.node_type === "root") return;
+	const statements = block.statements;
+	for (let i = 0; i < statements.length; i++) {
+		const child = statements[i];
+		if (child.node_type !== "declare") continue;
+		const decl = child as DeclarationNode;
+		if (!decl.name.startsWith("_disc_") || !discard_needs_destroy(decl.type, status)) continue;
+		const inner: BaseNode[] = [decl];
+		const next = statements[i + 1];
+		if (
+			next?.node_type === "access" &&
+			(next as AccessNode).target.node_type === "value" &&
+			((next as AccessNode).target as ValueNode).value === decl.name
+		) {
+			inner.push(next);
+		}
+		statements.splice(i, inner.length, new NestedBlockNode(decl.start, inner));
+	}
+}
+
+function discard_needs_destroy(t: Type | undefined, status: CheckStatus): boolean {
+	if (!t?.name || t.name === "void" || t.is_ref) return false;
+	const struct = status.structs.find((s) => s.name === t.name);
+	if (!struct) return false;
+	return !!struct.is_class || is_owning_struct_type_requiring_move(new Type(struct.name), status);
 }
 
 function clone_type(t: Type): Type {

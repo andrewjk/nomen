@@ -3,6 +3,7 @@ import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import GroupedNode from "../nodes/GroupedNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
@@ -678,6 +679,18 @@ function parse_statement_start(status: ParseStatus) {
 			case "=": {
 				accept("=", status);
 				const rhs = parse_expression(status);
+				// `_ = expr` is the discard statement: the same binding as
+				// `var _ = expr` (an owned value is destroyed right there).
+				if (
+					node.node_type === "value" &&
+					(node as ValueNode).value === "_" &&
+					!(node as ValueNode).qualifier
+				) {
+					const discard = new DeclarationNode(node.start, "private", "var", "_", undefined, rhs);
+					discard.name_start = node.start;
+					node = discard;
+					break;
+				}
 				const assign = new AssignmentNode(node.start, node, rhs);
 				if (peek_current(status) === "swap") {
 					consume(status);

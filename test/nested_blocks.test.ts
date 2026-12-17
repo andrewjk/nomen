@@ -181,3 +181,55 @@ Console.write(x)
 		"1|outer",
 	);
 });
+
+// `_ = expr` / `var _ = expr` and a bare owned-result call statement destroy
+// the discarded value right after the statement (each is wrapped in its own
+// nested block), not at the end of the enclosing scope.
+describe("discards destroy at the statement", () => {
+	batch.test(
+		"discarded owned values are destroyed immediately",
+		`
+mv struct Res {
+	var int id
+	func #destroy = (self) {
+		Console.write("~\\{self.id} ")
+	}
+}
+
+func make = (int id, out Res) {
+	return Res(id)
+}
+
+func early = (bool stop, out int) {
+	_ = make(7)
+	if stop {
+		return 1
+	}
+	return 0
+}
+
+var list = List<Res>()
+list.push(Res(1))
+list.push(Res(2))
+_ = list.remove_at_or_panic(0)
+Console.write("a ")
+var _ = make(3)
+Console.write("b ")
+var r = Res(4)
+_ = mv r
+Console.write("c ")
+make(5)
+Console.write("d ")
+for i of 0..2 {
+	_ = make(10 + i)
+}
+Console.write("e ")
+const n = early(true)
+Console.write("f\\{n} ")
+_ = 5
+Console.write("end ")
+`,
+		"discard_destroys_now",
+		"~1 a ~3 b ~4 c ~5 d ~10 ~11 e ~7 f1 end ~2 ",
+	);
+});
