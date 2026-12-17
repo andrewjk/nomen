@@ -965,28 +965,21 @@ discards the output under extreme load (2026-12-24).
 
 ## Debug info residuals (docs/DEBUGGING.md)
 
-- **AArch64 variable coverage**: the DWARF post-pass
-  (`src/build_aarch64/debug_dwarf.ts`) types integers, floats, `bool`,
-  `char`, `string` and value structs. Arrays, `view`s, nullables (value +
-  `_has` flag pairs), `ref` locals, tuples, generic/owning containers
-  (`List<T>`, `Map<K, V>`), enums with payloads and trait-typed handles are
-  left out. Struct-typed PARAMS (passed by address in x19–x22, see
-  build_function_node's callee-saved param path) are not described either.
-- **AArch64 lexical scopes**: variables are sampled per statement into one
-  flat list per function (first type seen wins). Same-named locals in sibling
-  scopes share a DIE; emitting `DW_TAG_lexical_block`s from the
-  build_block_node scope frames would separate them.
+- **AArch64 types still left out**: tuples, and a heap array's element
+  count (it is shown as a pointer to `T[]` because the length is only known
+  at run time; a `DW_AT_count` expression reading the length word would fix
+  it).
 - **AArch64 sampling granularity**: locations are exact at statement starts
   (where breakpoints land). Mid-statement — e.g. inside a loop-promotion
   bracket that moves a slot into a register partway through a statement —
   the location can be stale until the next statement.
-- **AArch64 CFI**: the prologue analysis recognizes the emitter's
-  `stp`/`str` pushes, `sub sp, sp, #N` and `mov x29, sp`. Raw-asm library
-  routines with other prologue shapes (and large frames, whose `sub sp` goes
-  through x17) get CFA rules only up to the first unrecognized instruction;
-  unwinding from inside those frames falls back to lldb's own analysis.
-  Epilogues are not described (stepping through the final `ldp`/`ret` can
-  show one bogus frame).
+- **AArch64 CFI**: the prologue/epilogue analysis (`function_cfi` in
+  `src/build_aarch64/debug_dwarf.ts`) recognizes the emitter's shapes:
+  pre-index `stp`/`str` pushes, `sub sp` (including `lsl #12`), stores into
+  `[sp, #M]`, `mov x29, sp` / `add x29, sp, #M`, and teardowns by `add sp`,
+  post-index `ldp`/`ldr` and `mov sp, x29` before a `ret` or tail `b`.
+  Raw-asm library routines with other shapes get CFA rules only up to the
+  first unrecognized instruction.
 - **AArch64 Mach-O label renaming**: so DWARF ranges fold to constants, the
   debug post-pass renames every defined label that is neither `.globl` nor
   a detected function entry to an `Lnm…` temporary (raw library asm's
@@ -994,12 +987,13 @@ discards the output under extreme load (2026-12-24).
   unchanged, but function detection is heuristic (`find_functions`): an
   unexported routine it misses (reached only through a pointer, say) loses
   its symbol, and `bt` shows it as an offset into the preceding function.
-- **AArch64 on ELF**: the post-pass emits ELF section syntax and `.L`
-  temporaries off macOS, but this path is untested (no Linux arm64 CI).
-- **C column info**: `#line` carries no column, so lldb's column caret points
-  at the C expression's column, not the Nomen one.
-- **`nomen test` and debug info**: `nomen test` builds its harness binaries
-  without debug info (cli/src/test.ts has its own build path); a
-  `--debug` there would make failing tests debuggable.
+- **AArch64 backend on Linux**: the debug records assemble and pass
+  `dwarfdump --verify` as ELF (test/debug_info.test.ts), but the backend
+  itself still emits Mach-O spellings with `--platform linux`
+  (`sym@PAGE`/`@PAGEOFF`, `.section __DATA,…`, `.private_extern`,
+  `.weak_definition`), so a Linux AArch64 build does not assemble yet.
+- **C column info**: C debug info is line-only (`-gno-column-info`). Columns
+  would need the C emitter to place each statement's first token at its
+  `.nm` column.
 - **JS source maps are statement-granular**: no `names` and no
   expression-level segments.

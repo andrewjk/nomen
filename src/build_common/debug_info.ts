@@ -23,7 +23,8 @@ export interface SourcePosition {
 interface FileMarker {
 	/** 0-based joined-source line index the marker sits on. */
 	line_index: number;
-	file: string;
+	/** Undefined for a section with no source of its own (see below). */
+	file?: string;
 }
 
 const MARKER = "// file://";
@@ -40,12 +41,21 @@ export class DebugLineMap {
 		for (let i = 0; i < source.length; i++) {
 			if (source.charCodeAt(i) === 10) this.line_starts.push(i + 1);
 		}
+		// A file whose marker comes back later (the entry file re-opened for
+		// `nomen test`'s generated harness, cli/src/test_compile.ts) holds
+		// generated code there: its lines would collide with the file's
+		// real ones, so that section maps to no source line.
+		const seen = new Set<string>();
+		if (!source.startsWith(MARKER)) seen.add(this.entry_file);
 		for (let l = 0; l < this.line_starts.length; l++) {
 			const start = this.line_starts[l];
 			if (source.startsWith(MARKER, start)) {
 				const end = l + 1 < this.line_starts.length ? this.line_starts[l + 1] - 1 : source.length;
-				const file = source.slice(start + MARKER.length, end).trim();
-				if (file) this.markers.push({ line_index: l, file: path.resolve(file) });
+				const name = source.slice(start + MARKER.length, end).trim();
+				if (!name) continue;
+				const file = path.resolve(name);
+				this.markers.push({ line_index: l, file: seen.has(file) ? undefined : file });
+				seen.add(file);
 			}
 		}
 	}
@@ -65,7 +75,7 @@ export class DebugLineMap {
 		}
 		const marker = lo > 0 ? this.markers[lo - 1] : undefined;
 		if (!marker) return { file: this.entry_file, line: line_index + 1, column };
-		if (marker.line_index === line_index) return undefined;
+		if (marker.line_index === line_index || !marker.file) return undefined;
 		return { file: marker.file, line: line_index - marker.line_index, column };
 	}
 }
@@ -188,8 +198,41 @@ export function finalize_c_lines(code: string, generated_file: string): string {
 // AArch64 backend
 // ---------------------------------------------------------------------------
 
-/** Where a variable lives at a statement boundary. */
-export type AsmVarLocation = { reg: string } | { slot: number };
+/**
+ * Where a variable lives at a statement boundary:
+ * - `reg`: the value is in the register.
+ * - `slot`: the value is in the `[x29, #slot]` frame slot.
+ * - `param_reg`: a struct/enum/trait/class parameter's callee-saved
+ *   register. It holds the value's ADDRESS for a value type, the instance
+ *   pointer for a class or trait (the post-pass decides by type).
+ * - `deref`: the reg/slot holds the value's address (a `ref` binding).
+ * - `has`: a nullable's `_has` flag, stored apart from its value.
+ */
+export type AsmVarLocation = (
+	| { reg: string; slot?: undefined; param_reg?: undefined }
+	| { slot: number; reg?: undefined; param_reg?: undefined }
+	| { param_reg: string; reg?: undefined; slot?: undefined }
+) & { deref?: boolean; has?: AsmVarLocation };
+
+/** A user variable of one scope: same-named locals in sibling or nested
+ *  blocks are separate variables. */
+export interface AsmVariable {
+	name: string;
+	/** Index into `AsmFunctionDebug.scopes` (0 is the function body). */
+	scope: number;
+	type: Type;
+	is_param: boolean;
+}
+
+/** A nested block of a function: the statements it holds are the ids in
+ *  [first_stmt, end_stmt). */
+export interface AsmScope {
+	parent: number;
+	first_stmt: number;
+	end_stmt: number;
+	/** Names declared directly in this scope so far. */
+	declared: Set<string>;
+}
 
 /** Per-function variable samples for the DWARF post-pass. */
 export interface AsmFunctionDebug {
@@ -197,12 +240,19 @@ export interface AsmFunctionDebug {
 	file: number;
 	line: number;
 	/** One sample per statement, in emission order: statement id → where
-	 *  each user variable lives when that statement starts. */
+	 *  each user variable (keyed by `variable_key`) lives when that
+	 *  statement starts. */
 	samples: { id: number; locs: Map<string, AsmVarLocation> }[];
-	types: Map<string, Type>;
+	variables: Map<string, AsmVariable>;
 	/** Parameter names and declared types (the emitter's variable_types map
 	 *  only covers locals). */
 	params: Map<string, Type>;
+	/** Scope 0 is the function body; nested blocks follow. */
+	scopes: AsmScope[];
+	/** The open scopes, innermost last. */
+	scope_stack: number[];
+	/** Types of names the emitter's maps leave untyped (loop variables). */
+	extra_types: Map<string, Type>;
 }
 
 /** The slice of BuildStatus the statement sampler reads. */
@@ -210,6 +260,30 @@ export interface AsmFrameView {
 	stack_offsets?: Map<string, number>;
 	register_allocations?: Map<string, string>;
 	variable_types?: Map<string, Type>;
+	function_param_regs?: Map<string, string>;
+}
+
+/** The statement node fields the sampler reads (declarations register their
+ *  name in the current scope). */
+interface StatementView {
+	node_type: string;
+	start?: number;
+	name?: string;
+	type?: Type;
+}
+
+function variable_key(scope: number, name: string): string {
+	return `${scope}:${name}`;
+}
+
+/** The scope a name resolves to: the innermost open scope that declared
+ *  it, else the function body. */
+function resolve_scope(fn: AsmFunctionDebug, name: string): number {
+	for (let k = fn.scope_stack.length - 1; k >= 0; k--) {
+		const scope = fn.scope_stack[k];
+		if (fn.scopes[scope].declared.has(name)) return scope;
+	}
+	return 0;
 }
 
 /**
@@ -221,36 +295,98 @@ export interface AsmFrameView {
  */
 export function asm_statement_loc(
 	state: DebugState | undefined,
-	offset: number | undefined,
+	node: StatementView,
 	frame: AsmFrameView,
 ): string {
 	if (!state) return "";
-	const pos = state.map.lookup(offset);
+	const pos = state.map.lookup(node.start);
 	if (!pos) return "";
 	const file = asm_file_number(state, pos.file);
 	const id = state.statement_count++;
 	const fn = state.current_function;
 	if (fn) {
 		const locs = new Map<string, AsmVarLocation>();
+		const where = (name: string): AsmVarLocation | undefined => {
+			const reg = frame.register_allocations?.get(name);
+			if (reg) return { reg };
+			const slot = frame.stack_offsets?.get(name);
+			if (slot !== undefined) return { slot };
+			const param_reg = frame.function_param_regs?.get(name);
+			if (param_reg) return { param_reg };
+			return undefined;
+		};
 		const consider = (name: string) => {
 			if (!name || name.startsWith("_") || name.includes("@") || name === "self") return;
 			if (is_compiler_temp_name(name)) return;
-			const type = frame.variable_types?.get(name) ?? fn.params.get(name);
+			const type =
+				frame.variable_types?.get(name) ?? fn.params.get(name) ?? fn.extra_types.get(name);
 			if (!type) return;
-			const reg = frame.register_allocations?.get(name);
-			if (reg) locs.set(name, { reg });
-			else {
-				const slot = frame.stack_offsets?.get(name);
-				if (slot === undefined) return;
-				locs.set(name, { slot });
+			const base = where(name);
+			if (!base) return;
+			const loc: AsmVarLocation = { ...base };
+			// A `ref` binding's reg/slot holds the value's address. A struct
+			// param's register always does (`param_reg`, decided later).
+			if (type.is_ref && !("param_reg" in loc && loc.param_reg)) loc.deref = true;
+			if (type.is_nullable) {
+				const has = where(`${name}_has`);
+				if (has) loc.has = has;
 			}
-			if (!fn.types.has(name)) fn.types.set(name, type);
+			const scope = resolve_scope(fn, name);
+			const key = variable_key(scope, name);
+			locs.set(key, loc);
+			if (!fn.variables.has(key)) {
+				fn.variables.set(key, { name, scope, type, is_param: scope === 0 && fn.params.has(name) });
+			}
 		};
-		for (const name of frame.stack_offsets?.keys() ?? []) consider(name);
-		for (const name of frame.register_allocations?.keys() ?? []) consider(name);
+		const names = new Set<string>([
+			...(frame.stack_offsets?.keys() ?? []),
+			...(frame.register_allocations?.keys() ?? []),
+			...[...fn.params.keys()].filter((n) => frame.function_param_regs?.has(n)),
+		]);
+		for (const name of names) consider(name);
 		fn.samples.push({ id, locs });
+		// The declaration's own statement still sees any outer variable of
+		// the same name; the new one is in scope from the next statement on.
+		if (node.node_type === "declare" && node.name) {
+			fn.scopes[fn.scope_stack[fn.scope_stack.length - 1] ?? 0].declared.add(node.name);
+			if (node.type && !frame.variable_types?.has(node.name)) {
+				fn.extra_types.set(node.name, node.type);
+			}
+		}
 	}
 	return `.loc ${file} ${pos.line} ${pos.column} // nm_s${id}\n`;
+}
+
+/**
+ * Open a nested block's scope (an `if`/`while` body, a `for` loop). A `for`
+ * loop's item (and index) variables belong to it.
+ */
+export function enter_asm_scope(
+	state: DebugState | undefined,
+	loop_vars: { name: string; type?: Type }[] = [],
+): void {
+	const fn = state?.current_function;
+	if (!fn || !state) return;
+	const parent = fn.scope_stack[fn.scope_stack.length - 1] ?? 0;
+	const scope: AsmScope = {
+		parent,
+		first_stmt: state.statement_count,
+		end_stmt: state.statement_count,
+		declared: new Set(),
+	};
+	for (const v of loop_vars) {
+		scope.declared.add(v.name);
+		if (v.type) fn.extra_types.set(v.name, v.type);
+	}
+	fn.scopes.push(scope);
+	fn.scope_stack.push(fn.scopes.length - 1);
+}
+
+export function leave_asm_scope(state: DebugState | undefined): void {
+	const fn = state?.current_function;
+	if (!fn || !state || !fn.scope_stack.length) return;
+	const scope = fn.scope_stack.pop()!;
+	fn.scopes[scope].end_stmt = state.statement_count;
 }
 
 export function asm_file_number(state: DebugState, file: string): number {
@@ -288,8 +424,11 @@ export function enter_asm_function(
 		file: asm_file_number(state, pos.file),
 		line: pos.line,
 		samples: [],
-		types: new Map(),
+		variables: new Map(),
 		params: new Map(params.filter((p) => p.type).map((p) => [p.name, p.type])),
+		scopes: [{ parent: -1, first_stmt: 0, end_stmt: 0, declared: new Set() }],
+		scope_stack: [],
+		extra_types: new Map(),
 	};
 	state.functions.set(label, fn);
 	state.current_function = fn;

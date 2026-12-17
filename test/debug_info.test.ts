@@ -72,6 +72,13 @@ test("DebugLineMap maps joined-source offsets back to files and lines", () => {
 	// Synthetic offsets and the marker lines themselves have no position.
 	expect(map.lookup(0)).toBeUndefined();
 	expect(map.lookup(source.indexOf("// file:///lib/a.nm") + 3)).toBeUndefined();
+	// A file re-opened later (`nomen test`'s harness after the entry file)
+	// holds generated code there: no position, so its lines never collide
+	// with the file's real ones.
+	const reopened = "user code\n// file:///lib/a.nm\nalpha\n// file:///entry/main.nm\nharness\n";
+	const map2 = new DebugLineMap(reopened, "/entry/main.nm");
+	expect(map2.lookup(reopened.indexOf("code"))?.line).toBe(1);
+	expect(map2.lookup(reopened.indexOf("harness"))).toBeUndefined();
 });
 
 test("finalize_c_lines pins every code line under a #line and resets generated code", () => {
@@ -141,6 +148,12 @@ test("AArch64 backend emits .file/.loc, CFI and a DWARF compile unit", () => {
 	const add = code.slice(code.indexOf("\nadd:\n") + 1);
 	expect(add).toMatch(/^add:\nLnm_fbeg\d+:\n\.cfi_startproc\n\.loc \d+ 8 0\n/);
 	expect(add).toContain(".cfi_def_cfa w29, ");
+	// The epilogue switches the CFA to sp while x29 is restored, inside a
+	// remember/restore pair.
+	const add_body = add.slice(0, add.indexOf(".cfi_endproc"));
+	expect(add_body).toMatch(/\.cfi_remember_state\n\.cfi_def_cfa sp, \d+\n/);
+	expect(add_body).toMatch(/\.cfi_restore w29\n/);
+	expect(add_body).toMatch(/ret\n\.cfi_restore_state\n/);
 	expect(code).toContain(".section __DWARF,__debug_info,regular,debug");
 	expect(code).toContain(".section __DWARF,__debug_loc,regular,debug");
 	// `.`-labels become assembler temporaries so DWARF ranges fold.
@@ -250,6 +263,210 @@ for (const arch of ["c", "aarch64"] as const) {
 		expect(out).toMatch(/stop reason = step over[\s\S]*main\.nm:20/);
 	});
 }
+
+// Line numbers below are 1-based lines of TYPES_SAMPLE.
+const TYPES_SAMPLE = `import System
+
+struct Point {
+	var int x
+	var int y
+}
+
+enum Shape {
+	case circle(int radius)
+	case rect(int w, int h)
+}
+
+func area = (Point p, Shape s, out int) {
+	const base = p.x * p.y
+	return base
+}
+
+func bump = (ref Point p) {
+	p.x = p.x + 1
+}
+
+pub func main = () {
+	var nums = [1, 2, 3]
+	var int? maybe = null
+	maybe = 7
+	var xs = List<int>()
+	xs.push(4)
+	var p = Point(2, 3)
+	bump(ref p)
+	const s = Shape.rect(2, 4)
+	const a = area(p, s)
+	var total = 0
+	for n of nums {
+		const doubled = n * 2
+		total = total + doubled
+	}
+	if total > 0 {
+		const doubled = total * 10
+		Console.write("\\{doubled}\\n")
+	}
+	Console.write("\\{a} \\{maybe ?? 0} \\{xs.length}\\n")
+}
+`;
+
+/** Build `source` with the CLI in a temp dir and run lldb over `commands`. */
+function lldb_run(
+	source: string,
+	arch: "c" | "aarch64",
+	commands: string[],
+	file = "main.nm",
+	cli_args = ["build", "--in", "main.nm", "--arch", arch],
+	binary = path.join("build", "main"),
+): string {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), `nomen-debug-${arch}-`));
+	try {
+		fs.writeFileSync(path.join(dir, file), source);
+		spawnSync(tsx, [cli, ...cli_args], { cwd: dir, stdio: "pipe" });
+		expect(fs.existsSync(path.join(dir, binary))).toBe(true);
+		const result = spawnSync(
+			"lldb",
+			["--batch", ...commands.flatMap((c) => ["-o", c]), path.join(dir, binary)],
+			{ encoding: "utf8", timeout: 60_000 },
+		);
+		return result.stdout + result.stderr;
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+test.skipIf(!has_lldb)(
+	"lldb: aarch64 describes params, refs, enums, arrays, nullables, containers and scopes",
+	() => {
+		const out = lldb_run(TYPES_SAMPLE, "aarch64", [
+			"breakpoint set --file main.nm --line 19",
+			"breakpoint set --file main.nm --line 15",
+			"breakpoint set --file main.nm --line 35",
+			"breakpoint set --file main.nm --line 39",
+			"breakpoint set --file main.nm --line 33",
+			"run",
+			// bump: a `ref Point` param (its register holds the address).
+			"frame variable p",
+			"continue",
+			// area: a struct param and an enum-with-data param.
+			"frame variable p s base",
+			"continue",
+			// Back in main before the loop: the loop's variables are out of scope.
+			// (`lldb --batch` stops at a failing command, so list every variable
+			// rather than ask for `doubled` by name.)
+			"frame variable",
+			"continue",
+			// In the loop body: its item and its own `doubled`.
+			"frame variable n doubled total",
+			"breakpoint delete 3",
+			"continue",
+			// The `if` block's `doubled` is a different variable.
+			"frame variable doubled",
+			"kill",
+		]);
+		expect(out).toMatch(/\(Point\) p = \{\s*x = 2\s*y = 3\s*\}/);
+		expect(out).toMatch(/\(Point\) p = \{\s*x = 3\s*y = 3\s*\}/);
+		expect(out).toMatch(/\(Shape\) s = \{\s*tag = rect[\s\S]*rect = \(w = 2, h = 4\)/);
+		expect(out).toMatch(/\(long\) base = 9/);
+		expect(out).toMatch(
+			/\(int\[3\]\) nums = \{\s*length = 3\s*items = \(\[0\] = 1, \[1\] = 2, \[2\] = 3\)/,
+		);
+		expect(out).toMatch(/\(int\?\) maybe = \(value = 7, has = true\)/);
+		expect(out).toMatch(/\(List_int\) xs = \{\s*length = 1/);
+		const before_loop = out.slice(out.indexOf("breakpoint 5.1"));
+		expect(before_loop.slice(0, before_loop.indexOf("(lldb) continue"))).not.toContain(") doubled =");
+		expect(out).toMatch(/\(long\) n = 1\n\(long\) doubled = 2\n\(long\) total = 0/);
+		expect(out).toMatch(/\(long\) doubled = 120/);
+	},
+);
+
+test.skipIf(!has_lldb)("lldb: aarch64 unwinds through a function's epilogue", () => {
+	const steps = Array.from({ length: 6 }, () => ["thread step-inst", "bt 2"]).flat();
+	const out = lldb_run(TYPES_SAMPLE, "aarch64", [
+		"breakpoint set --name bump",
+		"run",
+		...steps,
+		"kill",
+	]);
+	// Every step inside bump (prologue done, body, epilogue, ret) still
+	// finds main one frame up.
+	const frames = [...out.matchAll(/frame #0: .*?`(\w+)[\s\S]*?frame #1: .*?`(\w+)/g)];
+	expect(frames.length).toBeGreaterThan(0);
+	for (const [, frame0, frame1] of frames) {
+		if (frame0 === "bump") expect(frame1).toBe("main");
+	}
+});
+
+test.skipIf(!has_lldb)("lldb: nomen test --debug builds a debuggable harness", () => {
+	const source = `import System
+import System::Test
+
+func add = (int a, int b, out int) {
+	const sum = a + b
+	return sum
+}
+
+pub func test_add = (ref Tester t) {
+	t.expect(add(2, 2) == 4, "2 + 2 should be 4")
+}
+`;
+	const out = lldb_run(
+		source,
+		"aarch64",
+		["breakpoint set --file math.test.nm --line 6", "run", "bt 3", "frame variable sum", "kill"],
+		"math.test.nm",
+		["test", "--debug"],
+		path.join("build", "test", "math.test"),
+	);
+	expect(out).toMatch(/frame #0: .*`add\(a=2, b=2\) at math\.test\.nm:6/);
+	expect(out).toMatch(/frame #1: .*`test_add.* at math\.test\.nm:10/);
+	expect(out).toMatch(/\(long\) sum = 4/);
+});
+
+const has_elf_tools =
+	process.platform === "darwin" &&
+	spawnSync("dwarfdump", ["--version"], { stdio: "ignore" }).status === 0;
+
+test.skipIf(!has_elf_tools)("AArch64 debug info assembles and verifies on ELF", () => {
+	const parsed = parse(TYPES_SAMPLE, system, ENTRY, {
+		allow_internal: true,
+		arch: "aarch64",
+		platform: "linux",
+	});
+	expect(parsed.errors).toEqual([]);
+	const result = build(parsed.root, {
+		arch: "aarch64",
+		platform: "linux",
+		debug: { generated_file: "main.s" },
+	});
+	expect(result.code).toContain('.section .debug_info,"",@progbits');
+	expect(result.code).toMatch(/^\.Lnm_fbeg\d+:/m);
+	// The backend still spells some data references the Mach-O way on Linux
+	// (FOLLOWUP.md, "AArch64 backend on Linux"): patch those, so this checks
+	// the debug info alone.
+	const elf = result.code
+		.replace(/^(adrp [^,]+, )([\w$.]+)@PAGE$/gm, "$1$2")
+		.replace(/^(add [^,]+, [^,]+, )([\w$.]+)@PAGEOFF$/gm, "$1:lo12:$2")
+		.replace(/^\.section __DATA_CONST,__nomen_lit.*$/gm, ".section .rodata")
+		.replace(/^\.section __DATA,__data.*$/gm, ".data")
+		.replace(/^\.private_extern /gm, ".hidden ")
+		.replace(/^\.weak_definition /gm, ".weak ");
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-debug-elf-"));
+	try {
+		fs.writeFileSync(path.join(dir, "main.s"), elf);
+		const as = spawnSync(
+			"clang",
+			["--target=aarch64-linux-gnu", "-gdwarf-4", "-c", "main.s", "-o", "main.o"],
+			{ cwd: dir, encoding: "utf8" },
+		);
+		expect(as.stderr).not.toContain("error:");
+		const verify = spawnSync("dwarfdump", ["--verify", "main.o"], { cwd: dir, encoding: "utf8" });
+		expect(verify.stdout).toContain("No errors.");
+		const info = spawnSync("dwarfdump", ["--debug-info", "main.o"], { cwd: dir, encoding: "utf8" });
+		expect(info.stdout).toContain("DW_TAG_lexical_block");
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 function escape(s: string): string {
 	return s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");

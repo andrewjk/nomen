@@ -24,6 +24,9 @@ export interface CompileRequest {
 	 * architecture is JS — the compile is then a single self-contained TU.
 	 */
 	system?: SystemCompile;
+	/** Source-level debug info (`nomen test --debug`): the path the
+	 *  generated code is written to, which generated helpers map back to. */
+	debug_file?: string;
 }
 
 /** The generated code, or why the compile failed. */
@@ -76,6 +79,7 @@ export function compile_test_file(request: CompileRequest): CompileResult {
 				arch: request.arch as "aarch64" | "c",
 				audit: request.audit,
 				optimize: request.release,
+				debug: request.debug_file ? { generated_file: request.debug_file } : undefined,
 			};
 	const { parsed, result: built } = first.errors.length
 		? { parsed: first, result: undefined }

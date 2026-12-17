@@ -162,6 +162,7 @@ try {
 			audit: args.audit,
 			audit_runtime: args.audit_runtime,
 			release: args.release,
+			debug: args.debug,
 			jobs: args.jobs !== undefined ? parseInt(args.jobs, 10) : undefined,
 		});
 		process.exit(ok ? 0 : 1);
@@ -612,12 +613,15 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 			// so lldb/gdb read the DWARF straight from them (on macOS through
 			// the binary's debug map) — no per-build dsymutil pass. The
 			// aarch64 .s carries DWARF 4 records, so its line table must be
-			// DWARF 4 too.
+			// DWARF 4 too. The C backend's `#line`s carry no column, and the
+			// columns clang would record are the generated C's, so C debug
+			// info is line-only.
 			const objects: string[] = [];
 			for (const source of [codefile, companionfile]) {
 				if (!source) continue;
 				const object = source.replace(/\.[^./]+$/, ".o");
-				const dwarf = source === codefile && arch === "aarch64" ? " -gdwarf-4" : "";
+				const dwarf =
+					source !== codefile ? "" : arch === "aarch64" ? " -gdwarf-4" : " -gno-column-info";
 				execSync(`clang${C_SEMANTICS_FLAGS_STR}${opt_flags} -g${dwarf} -c ${source} -o ${object}`);
 				objects.push(object);
 			}

@@ -1,6 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import { should_emit_definition } from "../build_c/utils/is_system_definition.ts";
-import { asm_statement_loc } from "../build_common/debug_info.ts";
+import { asm_statement_loc, enter_asm_scope, leave_asm_scope } from "../build_common/debug_info.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
@@ -15,10 +15,13 @@ import { is_function_node, is_struct_node, is_trait_node } from "../nodes/check_
 import { child_nodes } from "../nodes/child_nodes.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import EnumNode from "../nodes/EnumNode.ts";
+import type ForLoopNode from "../nodes/ForLoopNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import type LetNode from "../nodes/LetNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
+import type Type from "../nodes/Type.ts";
+import type ValueNode from "../nodes/ValueNode.ts";
 import { emit_daemon_exit_a64 } from "./build_async_block_node.ts";
 import build_function_node from "./build_function_node.ts";
 import build_struct_node, { build_struct_user_specializations } from "./build_struct_node.ts";
@@ -235,6 +238,10 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 		}
 	}
 
+	// Debug builds: a nested block (an `if`/`while` body, a `for` loop) is a
+	// lexical scope of its own, holding the loop's item/index variables.
+	const debug_scope = !!status.debug && node.node_type !== "func" && node.node_type !== "root";
+	if (debug_scope) enter_asm_scope(status.debug, loop_variables(node));
 	for (let index = 0; index < node.statements.length; index++) {
 		const child = node.statements[index];
 		if (module_init_set.has(child)) continue;
@@ -285,6 +292,8 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 			status.forwarded_param_inits = prev_forwarded;
 		}
 	}
+
+	if (debug_scope) leave_asm_scope(status.debug);
 
 	// The entry main's fall-through exit: stop here if a daemon still runs.
 	if (node.node_type === "func" && status.entry_main_body) emit_daemon_exit_a64(status);
@@ -371,11 +380,24 @@ function holds_branch(value: BaseNode): boolean {
 	return child_nodes(value).some(holds_branch);
 }
 
+/** A `for` loop's item and index variables, with their types. */
+function loop_variables(node: BlockNode): { name: string; type?: Type }[] {
+	if (node.node_type !== "for") return [];
+	const loop = node as unknown as ForLoopNode;
+	const out: { name: string; type?: Type }[] = [];
+	for (const v of [loop.item, loop.index]) {
+		const value = v as ValueNode | undefined;
+		if (value?.node_type === "value" && value.value)
+			out.push({ name: value.value, type: value.type });
+	}
+	return out;
+}
+
 /** Debug builds: a `.loc` mapping the statement's instructions to its `.nm`
  *  line (docs/DEBUGGING.md). */
 function emit_debug_loc(node: BaseNode, status: BuildStatus): void {
 	if (!status.debug) return;
-	const loc = asm_statement_loc(status.debug, node.start, status);
+	const loc = asm_statement_loc(status.debug, node, status);
 	if (!loc) return;
 	ensure_newline(status);
 	emit_asm(status, loc);

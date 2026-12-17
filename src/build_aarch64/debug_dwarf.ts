@@ -1,8 +1,17 @@
+import path from "node:path";
+
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type { AsmVarLocation, DebugState } from "../build_common/debug_info.ts";
+import { resolve_mono_type } from "../build_common/mono_name.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import type Type from "../nodes/Type.ts";
-import { get_field_offset, get_struct_size, layout_fields } from "./utils/struct_layout.ts";
+import {
+	get_enum_size,
+	get_field_offset,
+	get_struct_size,
+	get_type_size,
+	layout_fields,
+} from "./utils/struct_layout.ts";
 
 /**
  * AArch64 debug-info post-pass (docs/DEBUGGING.md). Runs on the FINAL
@@ -13,7 +22,8 @@ import { get_field_offset, get_struct_size, layout_fields } from "./utils/struct
  *   directives reference (prepended; `.loc` lines come from the emitter).
  * - `.cfi_startproc` / `.cfi_endproc` around every function, with CFA rules
  *   derived from its prologue (`stp`/`str` pushes, `sub sp`, `mov x29, sp`)
- *   so lldb can unwind (`bt`) through Nomen frames.
+ *   and its epilogues (inside `.cfi_remember_state`/`.cfi_restore_state`)
+ *   so lldb can unwind (`bt`) through Nomen frames at every instruction.
  * - A DWARF 4 compile unit (`.debug_abbrev` / `.debug_info`): without one
  *   the line table the assembler builds from `.loc` is unreachable. One
  *   `DW_TAG_subprogram` per function names it and records its `.nm`
@@ -24,8 +34,12 @@ import { get_field_offset, get_struct_size, layout_fields } from "./utils/struct
  *   ids become address labels here, and each variable gets a DWARF
  *   location list over the statement ranges — so `frame variable` reads the
  *   right place even while the register allocator holds a value in a
- *   register. Scalars, strings and value structs are typed; the rest are
- *   left out (FOLLOWUP.md).
+ *   register. Scalars, strings, structs, arrays, views, nullables, enums,
+ *   generic containers and class/trait handles are typed (`TypeTable`);
+ *   tuples are left out (FOLLOWUP.md).
+ * - Lexical blocks: the emitter records the statement range of every loop
+ *   and `if` body and which variables each declares, so shadowed and
+ *   sibling-scoped names are separate variables, in scope only there.
  */
 
 interface FunctionRange {
@@ -106,73 +120,173 @@ function find_functions(lines: string[], local: string): FunctionRange[] {
 	return ranges;
 }
 
-const SAVE_REG_RE = /^(x(?:19|2[0-8]|29|30)|fp|lr)$/;
+const SAVE_REG_RE = /^(x(?:19|2[0-8]|29|30)|fp|lr|d(?:[89]|1[0-5]))$/;
 
+/** The CFI name of a callee-saved register, or undefined for a scratch one. */
 function cfi_reg(r: string): string | undefined {
 	if (r === "fp") r = "x29";
 	if (r === "lr") r = "x30";
-	return SAVE_REG_RE.test(r) ? "w" + r.slice(1) : undefined;
+	if (!SAVE_REG_RE.test(r)) return undefined;
+	return r.startsWith("d") ? "b" + r.slice(1) : "w" + r.slice(1);
+}
+
+/** An `#imm` operand, with an optional `lsl #12` shift. */
+function imm(value: string, shift?: string): number {
+	return Number(value) * (shift ? 4096 : 1);
+}
+
+interface FunctionCfi {
+	/** Directives that follow the line at the index. */
+	after: Map<number, string[]>;
+	/** Directives that precede the line at the index. */
+	before: Map<number, string[]>;
 }
 
 /**
- * CFI directives keyed by the line index they follow, derived from the
- * prologue that starts at `start + 1`.
+ * CFI for one function, from its prologue and epilogues.
+ *
+ * Prologue: the pushes (`stp`/`str` pre-index), frame allocation (`sub sp`,
+ * plain or `lsl #12`), saves into the allocated area (`stp a, b, [sp, #M]`)
+ * and the frame pointer (`mov x29, sp` / `add x29, sp, #M`), which moves
+ * the CFA rule onto x29. Analysis stops at the first instruction it can't
+ * describe; the rules so far still hold.
+ *
+ * Epilogues: once the frame pointer rule is set, every `ret` (or tail `b`)
+ * preceded by frame teardown (`add sp`, `ldr x, [sp], #N`, `ldp a, b,
+ * [sp], #N`) gets sp-based rules through the teardown — x29 is restored
+ * partway, so the x29 rule would be wrong — inside `.cfi_remember_state` /
+ * `.cfi_restore_state`, so the code after the `ret` keeps the body's rules.
  */
-function prologue_cfi(lines: string[], range: FunctionRange): Map<number, string[]> {
-	const out = new Map<number, string[]>();
-	let cfa = 0;
-	const add = (i: number, d: string) => {
-		const list = out.get(i) ?? [];
+function function_cfi(lines: string[], range: FunctionRange): FunctionCfi {
+	const after = new Map<number, string[]>();
+	const before = new Map<number, string[]>();
+	const add = (map: Map<number, string[]>, i: number, d: string) => {
+		const list = map.get(i) ?? [];
 		list.push(d);
-		out.set(i, list);
+		map.set(i, list);
 	};
+	const text = (i: number) => strip(lines[i]).replace(/\s+/g, " ");
+	const is_skippable = (t: string) => !t || t.startsWith(".") || /^[\w.$]+ = [\w.$]+$/.test(t);
+	let cfa = 0;
+	let frame_pointer = false;
 	for (let i = range.start + 1, n = 0; i <= range.end && n < 200; i++) {
-		const t = strip(lines[i]).replace(/\s+/g, " ");
-		if (!t || t.startsWith(".") || /^[\w.$]+ = [\w.$]+$/.test(t)) continue;
+		const t = text(i);
+		if (is_skippable(t)) continue;
 		if (t.endsWith(":")) break;
 		n++;
 		let m = /^stp (\w+), (\w+), \[sp, #-(\d+)\]!$/.exec(t);
 		if (m) {
 			cfa += Number(m[3]);
-			add(i, `.cfi_def_cfa_offset ${cfa}`);
+			add(after, i, `.cfi_def_cfa_offset ${cfa}`);
 			const a = cfi_reg(m[1]);
 			const b = cfi_reg(m[2]);
-			if (a) add(i, `.cfi_offset ${a}, -${cfa}`);
-			if (b) add(i, `.cfi_offset ${b}, -${cfa - 8}`);
+			if (a) add(after, i, `.cfi_offset ${a}, -${cfa}`);
+			if (b) add(after, i, `.cfi_offset ${b}, -${cfa - 8}`);
 			continue;
 		}
 		m = /^str (\w+), \[sp, #-(\d+)\]!$/.exec(t);
 		if (m) {
 			cfa += Number(m[2]);
-			add(i, `.cfi_def_cfa_offset ${cfa}`);
+			add(after, i, `.cfi_def_cfa_offset ${cfa}`);
 			const a = cfi_reg(m[1]);
-			if (a) add(i, `.cfi_offset ${a}, -${cfa}`);
+			if (a) add(after, i, `.cfi_offset ${a}, -${cfa}`);
 			continue;
 		}
-		m = /^sub sp, sp, #(\d+)$/.exec(t);
+		m = /^sub sp, sp, #(\d+)(?:, lsl #12)?$/.exec(t);
 		if (m) {
-			cfa += Number(m[1]);
-			add(i, `.cfi_def_cfa_offset ${cfa}`);
+			cfa += imm(m[1], t.includes("lsl") ? "12" : undefined);
+			add(after, i, `.cfi_def_cfa_offset ${cfa}`);
+			continue;
+		}
+		// Saves into the allocated area (clang's shape: `sub sp` first).
+		m = /^stp (\w+), (\w+), \[sp(?:, #(\d+))?\]$/.exec(t);
+		if (m) {
+			const at = cfa - Number(m[3] ?? 0);
+			const a = cfi_reg(m[1]);
+			const b = cfi_reg(m[2]);
+			if (a) add(after, i, `.cfi_offset ${a}, -${at}`);
+			if (b) add(after, i, `.cfi_offset ${b}, -${at - 8}`);
+			continue;
+		}
+		m = /^str (\w+), \[sp(?:, #(\d+))?\]$/.exec(t);
+		if (m && cfi_reg(m[1])) {
+			add(after, i, `.cfi_offset ${cfi_reg(m[1])}, -${cfa - Number(m[2] ?? 0)}`);
 			continue;
 		}
 		if (/^mov (x29|fp), sp$/.test(t)) {
-			add(i, `.cfi_def_cfa w29, ${cfa}`);
+			add(after, i, `.cfi_def_cfa w29, ${cfa}`);
+			frame_pointer = true;
 			break;
 		}
 		m = /^add (?:x29|fp), sp, #(\d+)$/.exec(t);
 		if (m) {
-			add(i, `.cfi_def_cfa w29, ${cfa - Number(m[1])}`);
+			add(after, i, `.cfi_def_cfa w29, ${cfa - Number(m[1])}`);
+			frame_pointer = true;
 			break;
 		}
 		// Anything else that moves sp, transfers control or redefines x29
-		// ends what the prologue analysis can describe.
+		// ends what the prologue analysis can describe. Other instructions
+		// (moving arguments into callee-saved registers) are skipped.
 		if (
-			/\bsp\b.*\]!|\[sp\], #|^\w+ sp,|^(b|bl|blr|br|ret|cbz|cbnz|b\.\w+)\b|^\w+ (x29|fp),/.test(t)
+			/\bsp\b.*\]!|\[sp\], #|^\w+ sp,|^(b|bl|blr|br|ret|cbz|cbnz|tbz|tbnz|b\.\w+)\b|^\w+ (x29|fp),/.test(
+				t,
+			)
 		) {
 			break;
 		}
 	}
-	return out;
+	if (!frame_pointer) return { after, before };
+
+	// Epilogues, walked back from each return.
+	for (let i = range.start + 1; i <= range.end; i++) {
+		const t = text(i);
+		if (!/^(ret\b|b [A-Za-z_])/.test(t)) continue;
+		const teardown: number[] = [];
+		for (let j = i - 1; j > range.start; j--) {
+			const u = text(j);
+			if (is_skippable(u)) continue;
+			if (
+				/^add sp, sp, #\d+(, lsl #12)?$/.test(u) ||
+				/^ldr \w+, \[sp\], #\d+$/.test(u) ||
+				/^ldp \w+, \w+, \[sp\], #\d+$/.test(u) ||
+				/^mov sp, (x29|fp)$/.test(u)
+			) {
+				teardown.unshift(j);
+				continue;
+			}
+			break;
+		}
+		if (!teardown.length) continue;
+		// A tail `b` is only a return when the frame record is popped.
+		if (t.startsWith("b ") && !teardown.some((j) => /\bx29\b|\bfp\b/.test(text(j)))) continue;
+		// At the teardown's start sp is back at the frame base (x29).
+		add(before, teardown[0], ".cfi_remember_state");
+		add(before, teardown[0], `.cfi_def_cfa sp, ${cfa}`);
+		let cur = cfa;
+		for (const j of teardown) {
+			const u = text(j);
+			let m = /^add sp, sp, #(\d+)(, lsl #12)?$/.exec(u);
+			if (m) cur -= imm(m[1], m[2]);
+			m = /^ldr (\w+), \[sp\], #(\d+)$/.exec(u);
+			if (m) {
+				cur -= Number(m[2]);
+				const r = cfi_reg(m[1]);
+				if (r) add(after, j, `.cfi_restore ${r}`);
+			}
+			m = /^ldp (\w+), (\w+), \[sp\], #(\d+)$/.exec(u);
+			if (m) {
+				cur -= Number(m[3]);
+				for (const reg of [m[1], m[2]]) {
+					const r = cfi_reg(reg);
+					if (r) add(after, j, `.cfi_restore ${r}`);
+				}
+			}
+			if (/^mov sp, (x29|fp)$/.test(u)) cur = cfa;
+			add(after, j, `.cfi_def_cfa_offset ${cur}`);
+		}
+		add(after, i, ".cfi_restore_state");
+	}
+	return { after, before };
 }
 
 /**
@@ -243,20 +357,66 @@ function asciz(s: string): string {
 	return `.asciz "${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-/** DWARF location expression for a sampled variable location. */
-function location_expr(loc: AsmVarLocation): number[] | undefined {
-	if ("slot" in loc) return [0x91, ...sleb(loc.slot)]; // DW_OP_fbreg
-	const m = /^([xwd])(\d+)$/.exec(loc.reg);
+const DW_OP_deref = 0x06;
+const DW_OP_piece = 0x93;
+
+function register_number(reg: string): { kind: "x" | "d"; n: number } | undefined {
+	const m = /^([xwd])(\d+)$/.exec(reg);
 	if (!m) return undefined;
-	const n = Number(m[2]);
-	if (m[1] === "d") return [0x90, ...uleb(64 + n)]; // DW_OP_regx v<n>
-	return n <= 31 ? [0x50 + n] : undefined; // DW_OP_reg<n>
+	return { kind: m[1] === "d" ? "d" : "x", n: Number(m[2]) };
+}
+
+/** DW_OP_reg<n> / DW_OP_regx: the value is the register itself. */
+function register_expr(reg: string): number[] | undefined {
+	const r = register_number(reg);
+	if (!r) return undefined;
+	if (r.kind === "d") return [0x90, ...uleb(64 + r.n)]; // DW_OP_regx v<n>
+	return r.n <= 31 ? [0x50 + r.n] : undefined;
+}
+
+/** DW_OP_breg<n> <offset>: the value is in memory at the address in the
+ *  register (plus the offset). */
+function register_address_expr(reg: string, offset = 0): number[] | undefined {
+	const r = register_number(reg);
+	if (!r || r.kind !== "x" || r.n > 31) return undefined;
+	return [0x70 + r.n, ...sleb(offset)];
+}
+
+/**
+ * DWARF location expression for a sampled variable location. `is_pointer`
+ * says the described type is a pointer (a class or trait handle): a
+ * parameter register then holds the pointer itself rather than the address
+ * of the value. `elements` marks a stack array, whose slot (or address)
+ * is its first element: the described struct starts at the length word
+ * 8 bytes before it.
+ */
+function base_location_expr(
+	loc: AsmVarLocation,
+	is_pointer: boolean,
+	elements = false,
+): number[] | undefined {
+	const back = elements ? -8 : 0;
+	if (loc.param_reg !== undefined) {
+		return is_pointer ? register_expr(loc.param_reg) : register_address_expr(loc.param_reg, back);
+	}
+	if (loc.deref || (elements && loc.reg !== undefined)) {
+		// The reg/slot holds the value's address (a `ref` binding, or an
+		// array's elements).
+		if (loc.reg !== undefined) return register_address_expr(loc.reg, back);
+		const expr = [0x91, ...sleb(loc.slot!), DW_OP_deref]; // DW_OP_fbreg, DW_OP_deref
+		// DW_OP_constu 8, DW_OP_minus
+		return elements ? [...expr, 0x10, 8, 0x1c] : expr;
+	}
+	if (loc.reg !== undefined) return register_expr(loc.reg);
+	return [0x91, ...sleb(loc.slot! + back)]; // DW_OP_fbreg
 }
 
 type DwarfType =
 	| { kind: "base"; name: string; encoding: number; size: number }
 	| { kind: "struct"; name: string; size: number; members: DwarfMember[] }
-	| { kind: "pointer"; to: string };
+	| { kind: "pointer"; to: string }
+	| { kind: "array"; of: string; count?: number }
+	| { kind: "enum"; name: string; size: number; values: { name: string; value: number }[] };
 
 interface DwarfMember {
 	name: string;
@@ -273,11 +433,75 @@ class TypeTable {
 
 	constructor(private status: BuildStatus) {}
 
-	/** Key of the described type, or undefined when it can't be described. */
+	/** Key of the described type, or undefined when it can't be described.
+	 *  A `ref` describes its target (the location carries the deref). */
 	describe(type: Type): string | undefined {
-		if (type.is_array || type.is_view || type.is_ref || type.is_pointer) return undefined;
-		if (type.is_nullable || type.type_args?.length || type.tuple_types?.length) return undefined;
+		if (type.elem || type.tuple_types?.length || type.func_params) return undefined;
+		if (type.is_view) {
+			const elem = this.describe(plain(type));
+			if (!elem) return undefined;
+			// `view string` borrows one string's chars: same (ptr, len) shape.
+			if (elem === "string") return elem;
+			return this.view_type(elem);
+		}
+		if (type.storage_kind === "stack_array" || type.storage_kind === "heap_array") {
+			const elem = this.describe(plain(type));
+			if (!elem) return undefined;
+			if (type.storage_kind === "heap_array") return this.pointer_to(this.array_struct(elem));
+			const count = Number((type.length as unknown as { value?: string } | undefined)?.value);
+			return this.array_struct(elem, Number.isInteger(count) && count >= 0 ? count : undefined);
+		}
+		if (type.type_args?.length) {
+			const mono = resolve_mono_type(type, this.status);
+			if (mono === type) return undefined;
+			return this.named(mono.name);
+		}
 		return this.named(type.name);
+	}
+
+	/** The nullable form of a described type: the value with its `_has`
+	 *  flag right after it (the location stitches the two together). */
+	nullable(key: string): string {
+		const nkey = `${key}?`;
+		if (!this.types.has(nkey)) {
+			const size = this.size_of(key);
+			this.types.set(nkey, {
+				kind: "struct",
+				name: `${this.display_name(key)}?`,
+				size: size + 1,
+				members: [
+					{ name: "value", offset: 0, type: key },
+					{ name: "has", offset: size, type: this.bool_type() },
+				],
+			});
+		}
+		return nkey;
+	}
+
+	is_pointer(key: string): boolean {
+		return this.types.get(key)?.kind === "pointer";
+	}
+
+	size_of(key: string): number {
+		const t = this.types.get(key);
+		if (!t) return 8;
+		switch (t.kind) {
+			case "base":
+			case "struct":
+			case "enum":
+				return t.size;
+			case "pointer":
+				return 8;
+			case "array":
+				return (t.count ?? 0) * this.size_of(t.of);
+		}
+	}
+
+	private display_name(key: string): string {
+		const t = this.types.get(key);
+		if (t && "name" in t) return t.name;
+		if (t?.kind === "pointer") return `${this.display_name(t.to)}*`;
+		return key;
 	}
 
 	private named(name: string): string | undefined {
@@ -299,6 +523,15 @@ class TypeTable {
 			this.types.set(name, { kind: "base", name, encoding, size: builtin.bytes });
 			return name;
 		}
+		const enum_node = this.status.enums.find((e) => e.name === name);
+		if (enum_node) return this.enum_type(enum_node);
+		if (this.status.traits.some((t) => t.name === name)) {
+			// A trait handle points at the concrete struct (vtable first):
+			// shown as an opaque pointer.
+			const opaque = `%trait:${name}`;
+			this.types.set(opaque, { kind: "struct", name, size: 0, members: [] });
+			return this.pointer_to(opaque);
+		}
 		const struct = this.status.structs.find((s) => s.name === name);
 		if (!struct || struct.is_generic || struct.is_simple_type) return undefined;
 		const desc: DwarfType = {
@@ -311,8 +544,12 @@ class TypeTable {
 		this.types.set(name, desc);
 		for (const field of layout_fields(struct, this.status)) {
 			if (!field.type) continue;
-			const member_type = this.describe(field.type);
+			let member_type = this.describe(field.type);
 			if (!member_type) continue;
+			// A nullable field's `_has` flag word follows its value.
+			if (field.type.is_nullable && !this.is_pointer(member_type)) {
+				member_type = this.nullable(member_type);
+			}
 			desc.members.push({
 				name: field.name,
 				offset: get_field_offset(name, field.name, this.status),
@@ -320,23 +557,114 @@ class TypeTable {
 			});
 		}
 		if (!struct.is_class) return name;
-		const ptr = `${name}*`;
-		this.types.set(ptr, { kind: "pointer", to: name });
+		return this.pointer_to(name);
+	}
+
+	/**
+	 * A plain enum is an 8-byte tag: an enumeration type names its cases.
+	 * An enum with associated data is the tag word followed by the active
+	 * case's payload: a struct with the tag and one member per case, every
+	 * case's payload at offset 8 (only the active one is meaningful).
+	 */
+	private enum_type(enum_node: BuildStatus["enums"][number]): string | undefined {
+		const name = enum_node.name;
+		const tag_key = enum_node.has_associated_data ? `%tag:${name}` : name;
+		if (!this.types.has(tag_key)) {
+			this.types.set(tag_key, {
+				kind: "enum",
+				name: enum_node.has_associated_data ? `${name}.tag` : name,
+				size: 8,
+				values: enum_node.cases.map((c, i) => ({ name: c.name, value: c.tag_index ?? i })),
+			});
+		}
+		if (!enum_node.has_associated_data) return name;
+		if (this.types.has(name)) return name;
+		const desc: DwarfType = {
+			kind: "struct",
+			name,
+			size: get_enum_size(name, this.status),
+			members: [{ name: "tag", offset: 0, type: tag_key }],
+		};
+		this.types.set(name, desc);
+		for (const c of enum_node.cases) {
+			if (!c.params.length) continue;
+			const case_key = `%case:${name}.${c.name}`;
+			const members: DwarfMember[] = [];
+			let offset = 0;
+			let size = 0;
+			for (const p of c.params) {
+				const member_type = p.type ? this.describe(p.type) : undefined;
+				if (member_type) members.push({ name: p.name, offset, type: member_type });
+				offset += p.type ? get_type_size(p.type, this.status) : 8;
+				size = offset;
+			}
+			this.types.set(case_key, { kind: "struct", name: `${name}.${c.name}`, size, members });
+			desc.members.push({ name: c.name, offset: 8, type: case_key });
+		}
+		return name;
+	}
+
+	private pointer_to(key: string): string {
+		const ptr = `${key}*`;
+		if (!this.types.has(ptr)) this.types.set(ptr, { kind: "pointer", to: key });
 		return ptr;
+	}
+
+	/** An array's storage: the length word, then the elements. */
+	private array_struct(elem: string, count?: number): string {
+		const key = `${elem}[${count ?? ""}]`;
+		if (this.types.has(key)) return key;
+		const items = `%items:${key}`;
+		this.types.set(items, { kind: "array", of: elem, count });
+		this.types.set(key, {
+			kind: "struct",
+			name: `${this.display_name(elem)}[${count ?? ""}]`,
+			size: 8 + (count ?? 0) * this.size_of(elem),
+			members: [
+				{ name: "length", offset: 0, type: this.long_type() },
+				{ name: "items", offset: 8, type: items },
+			],
+		});
+		return key;
+	}
+
+	private view_type(elem: string): string {
+		const key = `%view:${elem}`;
+		if (!this.types.has(key)) {
+			this.types.set(key, {
+				kind: "struct",
+				name: `view ${this.display_name(elem)}`,
+				size: 16,
+				members: [
+					{ name: "ptr", offset: 0, type: this.pointer_to(elem) },
+					{ name: "len", offset: 8, type: this.long_type() },
+				],
+			});
+		}
+		return key;
+	}
+
+	private long_type(): string {
+		if (!this.types.has("%len")) {
+			this.types.set("%len", { kind: "base", name: "long", encoding: 0x05, size: 8 });
+		}
+		return "%len";
+	}
+
+	private bool_type(): string {
+		return this.named("bool") ?? this.long_type();
 	}
 
 	private string_type(): string {
 		if (!this.types.has("string")) {
 			this.types.set("%char", { kind: "base", name: "char", encoding: 0x06, size: 1 });
-			this.types.set("%char*", { kind: "pointer", to: "%char" });
-			this.types.set("%len", { kind: "base", name: "long", encoding: 0x05, size: 8 });
 			this.types.set("string", {
 				kind: "struct",
 				name: "string",
 				size: 16,
 				members: [
-					{ name: "ptr", offset: 0, type: "%char*" },
-					{ name: "len", offset: 8, type: "%len" },
+					{ name: "ptr", offset: 0, type: this.pointer_to("%char") },
+					{ name: "len", offset: 8, type: this.long_type() },
 				],
 			});
 		}
@@ -344,12 +672,38 @@ class TypeTable {
 	}
 }
 
+/** `type` without its array/view/ref/nullable modifiers: the element (or
+ *  referenced) type. */
+function plain(type: Type): Type {
+	const copy = Object.assign(Object.create(Object.getPrototypeOf(type)), type) as Type;
+	copy.storage_kind = undefined;
+	copy.length = undefined;
+	copy.is_ref = false;
+	copy.is_nullable = false;
+	return copy;
+}
+
+interface DwarfVariable {
+	name: string;
+	is_param: boolean;
+	type: string;
+	loclist: string;
+}
+
+interface DwarfBlock {
+	begin: string;
+	end: string;
+	vars: DwarfVariable[];
+	blocks: DwarfBlock[];
+}
+
 interface Subprogram {
 	id: number;
 	name: string;
 	file?: number;
 	line?: number;
-	vars: { name: string; is_param: boolean; type: string; loclist: string }[];
+	vars: DwarfVariable[];
+	blocks: DwarfBlock[];
 }
 
 export function add_aarch64_debug_info(
@@ -373,8 +727,11 @@ export function add_aarch64_debug_info(
 	// function at its declaration line, anything else (runtime helpers, raw
 	// library routines) at line 0 ("no source") so it never inherits the
 	// previous function's last statement line.
-	if (!state.files.size) state.files.set(state.map.entry_file, 1);
-	const entry_file = 1;
+	// The generated file names that "no source" code (lldb shows
+	// `main.s:0` rather than an unrelated `.nm` file).
+	const generated = path.resolve(generated_file);
+	if (!state.files.has(generated)) state.files.set(generated, state.files.size + 1);
+	const entry_file = state.files.get(generated)!;
 
 	// Statement ids → the first line carrying them (unrolling may duplicate
 	// a statement; later copies stay unlabelled).
@@ -402,7 +759,9 @@ export function add_aarch64_debug_info(
 		const end = `${local}nm_fend${id}`;
 		const loc = record ? `.loc ${record.file} ${record.line} 0` : `.loc ${entry_file} 0 0`;
 		push(after, range.start, [begin + ":", ".cfi_startproc", loc]);
-		for (const [i, items] of prologue_cfi(lines, range)) push(after, i, items);
+		const cfi = function_cfi(lines, range);
+		for (const [i, items] of cfi.after) push(after, i, items);
+		for (const [i, items] of cfi.before) push(before, i, items);
 		push(after, range.end, [end + ":", ".cfi_endproc"]);
 		const sp: Subprogram = {
 			id,
@@ -410,25 +769,41 @@ export function add_aarch64_debug_info(
 			file: record?.file,
 			line: record?.line,
 			vars: [],
+			blocks: [],
 		};
 		subprograms.push(sp);
 		if (!record) return;
 
+		const in_function = (line: number | undefined): line is number =>
+			line !== undefined && line > range.start && line <= range.end;
 		// The function's statements in physical order (passes may have
 		// dropped some), each covering the code up to the next one.
 		const samples = record.samples
 			.map((s) => ({ ...s, line: statement_lines.get(s.id) }))
-			.filter((s) => s.line !== undefined && s.line > range.start && s.line <= range.end)
+			.filter((s) => in_function(s.line))
 			.sort((a, b) => a.line! - b.line!);
-		for (const [name, type] of record.types) {
-			const type_key = types.describe(type);
-			if (!type_key) continue;
+
+		const scope_vars = new Map<number, DwarfVariable[]>();
+		for (const [key, variable] of record.variables) {
+			const value_key = types.describe(variable.type);
+			if (!value_key) continue;
+			const is_pointer = types.is_pointer(value_key);
+			const elements = variable.type.storage_kind === "stack_array";
+			let type_key = value_key;
 			const entries: string[] = [];
 			for (let k = 0; k < samples.length; k++) {
-				const where = samples[k].locs.get(name);
+				const where = samples[k].locs.get(key);
 				if (!where) continue;
-				const expr = location_expr(where);
+				let expr = base_location_expr(where, is_pointer, elements);
 				if (!expr) continue;
+				if (where.has && !is_pointer) {
+					// A nullable's value and `_has` flag live apart: one
+					// composite location pieces them into the `T?` struct.
+					const has = base_location_expr(where.has, false);
+					if (!has) continue;
+					expr = [...expr, DW_OP_piece, ...uleb(types.size_of(value_key)), ...has, DW_OP_piece, 1];
+					type_key = types.nullable(value_key);
+				}
 				const from = `${local}nm_s${samples[k].id}`;
 				const to = k + 1 < samples.length ? `${local}nm_s${samples[k + 1].id}` : end;
 				entries.push(`.quad ${from}-${begin}`, `.quad ${to}-${begin}`);
@@ -440,8 +815,47 @@ export function add_aarch64_debug_info(
 			// a difference against the CU's first function would cross other
 			// functions' symbols, which Mach-O cannot fold to a constant.
 			loc_lists.push(label + ":", ".quad -1", `.quad ${begin}`, ...entries, ".quad 0", ".quad 0");
-			sp.vars.push({ name, is_param: record.params.has(name), type: type_key, loclist: label });
+			const list = scope_vars.get(variable.scope) ?? [];
+			list.push({
+				name: variable.name,
+				is_param: variable.is_param,
+				type: type_key,
+				loclist: label,
+			});
+			scope_vars.set(variable.scope, list);
 		}
+
+		// Lexical blocks: a scope covers its statements, from the first one
+		// to the statement that follows the block. A scope with no labelled
+		// statement (or no variables anywhere inside) merges into its parent.
+		const sample_ids = samples.map((s) => s.id);
+		const block_of = (scope: number): DwarfBlock | undefined => {
+			const s = record.scopes[scope];
+			const first = sample_ids.find((n) => n >= s.first_stmt && n < s.end_stmt);
+			if (first === undefined) return undefined;
+			const first_line = statement_lines.get(first)!;
+			const next = sample_ids.find((n) => n >= s.end_stmt && statement_lines.get(n)! > first_line);
+			return {
+				begin: `${local}nm_s${first}`,
+				end: next !== undefined ? `${local}nm_s${next}` : end,
+				vars: [],
+				blocks: [],
+			};
+		};
+		const fill = (scope: number, target: { vars: DwarfVariable[]; blocks: DwarfBlock[] }) => {
+			target.vars.push(...(scope_vars.get(scope) ?? []));
+			record.scopes.forEach((child, index) => {
+				if (index === 0 || child.parent !== scope) return;
+				const block = block_of(index);
+				if (!block) {
+					fill(index, target);
+					return;
+				}
+				fill(index, block);
+				if (block.vars.length || block.blocks.length) target.blocks.push(block);
+			});
+		};
+		fill(0, sp);
 	});
 
 	const out: string[] = [];
@@ -476,6 +890,7 @@ function debug_sections(
 	const DW_FORM_data2 = 0x05;
 	const DW_FORM_data4 = 0x06;
 	const DW_FORM_string = 0x08;
+	const DW_FORM_sdata = 0x0d;
 	const DW_FORM_udata = 0x0f;
 	const DW_FORM_ref4 = 0x13;
 	const DW_FORM_sec_offset = 0x17;
@@ -539,6 +954,21 @@ function debug_sections(
 			[0x49, DW_FORM_ref4],
 			[0x0b, DW_FORM_data1],
 		]),
+		...abbrev(10, 0x01, true, [[0x49, DW_FORM_ref4]]), // DW_TAG_array_type
+		...abbrev(11, 0x21, false, [[0x37, DW_FORM_udata]]), // DW_TAG_subrange_type, count
+		...abbrev(12, 0x21, false, []), // DW_TAG_subrange_type, unknown count
+		...abbrev(13, 0x04, true, [
+			[0x03, DW_FORM_string],
+			[0x0b, DW_FORM_data1],
+		]), // DW_TAG_enumeration_type
+		...abbrev(14, 0x28, false, [
+			[0x03, DW_FORM_string],
+			[0x1c, DW_FORM_sdata], // const_value
+		]), // DW_TAG_enumerator
+		...abbrev(15, 0x0b, true, [
+			[0x11, DW_FORM_addr],
+			[0x12, DW_FORM_data4],
+		]), // DW_TAG_lexical_block
 		".byte 0",
 	);
 
@@ -570,6 +1000,20 @@ function debug_sections(
 		mach_o ? ".long 0" : `.long ${local}nm_ranges`,
 	);
 	const loc_base = `${local}nm_debug_loc`;
+	const emit_vars = (vars: DwarfVariable[]) => {
+		for (const v of vars) {
+			info.push(v.is_param ? ".byte 5" : ".byte 4", asciz(v.name), ref(v.type));
+			info.push(mach_o ? `.long ${v.loclist}-${loc_base}` : `.long ${v.loclist}`);
+		}
+	};
+	const emit_blocks = (blocks: DwarfBlock[]) => {
+		for (const b of blocks) {
+			info.push(".byte 15", `.quad ${b.begin}`, `.long ${b.end}-${b.begin}`);
+			emit_vars(b.vars);
+			emit_blocks(b.blocks);
+			info.push(".byte 0");
+		}
+	};
 	for (const sp of subprograms) {
 		info.push(sp.line !== undefined ? ".byte 2" : ".byte 3");
 		info.push(`.quad ${local}nm_fbeg${sp.id}`);
@@ -579,24 +1023,38 @@ function debug_sections(
 		info.push(asciz(sp.name));
 		if (sp.line === undefined) continue;
 		info.push(...bytes(uleb(sp.file ?? 1)), ...bytes(uleb(sp.line)));
-		for (const v of sp.vars) {
-			info.push(v.is_param ? ".byte 5" : ".byte 4", asciz(v.name), ref(v.type));
-			info.push(mach_o ? `.long ${v.loclist}-${loc_base}` : `.long ${v.loclist}`);
-		}
+		emit_vars(sp.vars);
+		emit_blocks(sp.blocks);
 		info.push(".byte 0");
 	}
 	for (const [key, t] of types.types) {
 		info.push(`${type_label.get(key)}:`);
-		if (t.kind === "base") {
-			info.push(".byte 6", asciz(t.name), `.byte ${t.encoding}`, `.byte ${t.size}`);
-		} else if (t.kind === "pointer") {
-			info.push(".byte 9", ref(t.to), ".byte 8");
-		} else {
-			info.push(".byte 7", asciz(t.name), ...bytes(uleb(t.size)));
-			for (const m of t.members) {
-				info.push(".byte 8", asciz(m.name), ref(m.type), ...bytes(uleb(m.offset)));
-			}
-			info.push(".byte 0");
+		switch (t.kind) {
+			case "base":
+				info.push(".byte 6", asciz(t.name), `.byte ${t.encoding}`, `.byte ${t.size}`);
+				break;
+			case "pointer":
+				info.push(".byte 9", ref(t.to), ".byte 8");
+				break;
+			case "array":
+				info.push(".byte 10", ref(t.of));
+				info.push(
+					...(t.count !== undefined ? [".byte 11", ...bytes(uleb(t.count))] : [".byte 12"]),
+				);
+				info.push(".byte 0");
+				break;
+			case "enum":
+				info.push(".byte 13", asciz(t.name), `.byte ${t.size}`);
+				for (const v of t.values) info.push(".byte 14", asciz(v.name), ...bytes(sleb(v.value)));
+				info.push(".byte 0");
+				break;
+			case "struct":
+				info.push(".byte 7", asciz(t.name), ...bytes(uleb(t.size)));
+				for (const m of t.members) {
+					info.push(".byte 8", asciz(m.name), ref(m.type), ...bytes(uleb(m.offset)));
+				}
+				info.push(".byte 0");
+				break;
 		}
 	}
 	info.push(".byte 0", `${local}nm_info_end:`);

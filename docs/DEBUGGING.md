@@ -63,6 +63,10 @@ Locals keep their Nomen names in the C output, so `frame variable` and
 `p total` work as written in the source, along with struct fields. A few
 compiler temporaries (`_param_0`, `_mv_owns_…`) show up too.
 
+C debug info is line-only: `#line` has no column, and the columns clang
+would record are the generated C's, so the build passes
+`-gno-column-info` rather than show a misleading caret.
+
 ### AArch64 (the default on macOS)
 
 The assembly carries:
@@ -70,7 +74,8 @@ The assembly carries:
 - `.file`/`.loc` directives at each statement, so the assembler builds a
   DWARF line table pointing at the `.nm` files.
 - CFI (`.cfi_startproc` … `.cfi_endproc`) derived from each function's
-  prologue, so lldb can unwind through Nomen frames (`bt`, `finish`, `up`).
+  prologue and epilogues, so lldb can unwind through Nomen frames (`bt`,
+  `finish`, `up`) at every instruction, including the final `ldp`/`ret`.
 - A DWARF 4 compile unit with one `DW_TAG_subprogram` per function and a
   `DW_TAG_variable`/`DW_TAG_formal_parameter` per local and parameter. Each
   variable gets a location list built at statement granularity: at every
@@ -79,7 +84,15 @@ The assembly carries:
   slot. So `frame variable` reads the right place even while a loop keeps
   the value in a register.
 - Types: integers, floats, `bool`, `char`, `string` (shown as
-  `{ptr, len}`), and value structs with fields of those types.
+  `{ptr, len}`), value structs (parameters too, and `ref` bindings),
+  fixed-length arrays (`{length, items}`), heap arrays (a pointer to the
+  same layout), `view`s, nullables (`{value, has}`), plain enums (by case
+  name), enums with payloads (the tag plus each case's fields), generic
+  containers such as `List<T>` and `Map<K, V>`, and class and trait
+  handles (as pointers).
+- Lexical blocks: a variable declared inside a loop or an `if` is only in
+  scope there, and two blocks' same-named locals are separate variables.
+- ELF sections and `.L` temporaries when building for Linux.
 
 In debug builds the AArch64 backend does not inline Nomen functions, so a
 breakpoint inside a small function still hits and the frame shows in `bt`.
@@ -90,9 +103,8 @@ emitted form, the backend's `-O0`. A `--release --debug` build keeps the
 passes, so its line info is right but some variables may show stale
 values.
 
-What isn't described yet is listed in [FOLLOWUP.md](../FOLLOWUP.md) (arrays,
-nullable values, generic and owning containers, lexical scopes for shadowed
-names).
+What isn't described yet is listed in [FOLLOWUP.md](../FOLLOWUP.md)
+(tuples, and the element count of a heap array).
 
 ### JavaScript (`--arch js`)
 
@@ -151,6 +163,20 @@ Copy the templates from the extension's `debug/` folder
 The program path is `build/<entry name>`, which is `build/main` for a project
 made by `nomen init`. Add `"--arch", "c"` to the task's args to debug the C
 backend.
+
+## Debugging tests
+
+`nomen test` builds without debug info, so the suite stays fast. Pass
+`--debug` to build each harness with it; a failing file then names its
+binary:
+
+```bash
+nomen test --debug --filter math
+lldb build/test/math.test
+```
+
+Test functions keep their names, so `breakpoint set --name test_add` stops
+in a test.
 
 ## Troubleshooting
 

@@ -58,6 +58,9 @@ export interface TestFileResult {
 	// the tests whose allocation balance grew while they ran. Collected in
 	// every run; only --audit fails the file on them.
 	leaking_tests: LeakRecord[];
+	// The linked harness binary, when built with debug info (`--debug`): a
+	// failing file names it so it can be opened in lldb.
+	binary?: string;
 	// Set when the compiled binary crashed before finishing (e.g. a segfault
 	// in a test). We still surface whatever records it managed to emit.
 	crashed?: string;
@@ -341,6 +344,7 @@ export async function run_test_file(
 	cwd?: string,
 	compile?: (request: CompileRequest) => Promise<PooledResult>,
 	system?: SystemCompile,
+	debug = false,
 ): Promise<TestFileResult> {
 	let start = performance.now();
 	const source_text = fs.readFileSync(entry_path, "utf8");
@@ -361,6 +365,14 @@ export async function run_test_file(
 	};
 
 	const resolved = path.resolve(entry_path);
+	const buildDir = build_dir_for(resolved, true);
+	const platform = default_platform();
+	// Match the run/build command's emission: ObjC-bearing sources (GUI code
+	// pulled in through the library graph) must land in a `.m` TU on Apple
+	// platforms — the ObjC framework headers are Objective-C, and including
+	// them from a plain `.c` TU fails with `@class NSString` syntax errors.
+	const ext = arch === "aarch64" ? ".s" : platform === "macos" || platform === "ios" ? ".m" : ".c";
+	const codefile = path.join(buildDir, path.basename(entry_path, ".nm") + ext);
 	const compiled: PooledResult = await (compile ?? compile_in_process)({
 		entry_path,
 		lib_path,
@@ -369,6 +381,7 @@ export async function run_test_file(
 		release,
 		harness,
 		system,
+		debug_file: debug ? codefile : undefined,
 	});
 	// A pooled compile may wait for a free worker: time the file from when
 	// its compile began, not from when it joined the queue.
@@ -382,7 +395,6 @@ export async function run_test_file(
 	}
 	const buildResult = compiled;
 
-	const buildDir = build_dir_for(resolved, true);
 	if (!fs.existsSync(buildDir)) fs.mkdirSync(buildDir, { recursive: true });
 	// The audit runtime is linked into EVERY test build: the generated
 	// harness polls nomen_audit_count() around every test for per-test leak
@@ -409,13 +421,6 @@ export async function run_test_file(
 	// a stale slab. The runtime is tiny; recompiling per file costs ~0.1s.
 	const audit_obj = path.join(buildDir, path.basename(entry_path, ".nm") + "_audit.o");
 	await execFile_async("clang", ["-c", runtime_src, "-o", audit_obj]);
-	const platform = default_platform();
-	// Match the run/build command's emission: ObjC-bearing sources (GUI code
-	// pulled in through the library graph) must land in a `.m` TU on Apple
-	// platforms — the ObjC framework headers are Objective-C, and including
-	// them from a plain `.c` TU fails with `@class NSString` syntax errors.
-	const ext = arch === "aarch64" ? ".s" : platform === "macos" || platform === "ios" ? ".m" : ".c";
-	const codefile = path.join(buildDir, path.basename(entry_path, ".nm") + ext);
 	const outfile = path.join(buildDir, path.basename(entry_path, ".nm"));
 	// The C backend's generated source does `#include "main.h"`, so the
 	// header lands next to the code. (aarch64 inlines everything into the
@@ -457,9 +462,45 @@ export async function run_test_file(
 	// companion C) with -O3, matching the run/build command; the aarch64 .s is
 	// assembled verbatim — its optimizations are the passes enabled via
 	// `optimize` above.
-	const link_args = [...C_SEMANTICS_FLAGS, "-o", outfile, codefile];
-	if (companionfile) link_args.push(companionfile);
+	const link_args = [...C_SEMANTICS_FLAGS, "-o", outfile];
 	if (release) link_args.unshift("-O3");
+	try {
+		if (debug) {
+			// Debug info (docs/DEBUGGING.md): compile each source to an object
+			// with `-g` and link the objects, which lldb reads the DWARF from
+			// (as `nomen build` does). The .s carries DWARF 4 records.
+			for (const source of [codefile, companionfile]) {
+				if (!source) continue;
+				const object = source.replace(/\.[^./]+$/, ".o");
+				// C: line-only, as in `nomen build` (cli/src/index.ts).
+				const dwarf =
+					source !== codefile ? [] : arch === "aarch64" ? ["-gdwarf-4"] : ["-gno-column-info"];
+				const opt = release ? ["-O3"] : [];
+				await execFile_async("clang", [
+					...C_SEMANTICS_FLAGS,
+					...opt,
+					"-g",
+					...dwarf,
+					"-c",
+					source,
+					"-o",
+					object,
+				]);
+				link_args.push(object);
+			}
+			result.binary = outfile;
+		} else {
+			link_args.push(codefile);
+			if (companionfile) link_args.push(companionfile);
+		}
+	} catch (err: any) {
+		const stderr = err.stderr ? err.stderr.toString() : (err.message ?? "");
+		result.ok = false;
+		result.phase = "link";
+		result.crashed = `compile failed: ${stderr.trim() || "clang error"}`;
+		result.ms = performance.now() - start;
+		return result;
+	}
 	if (audit_obj) link_args.push(audit_obj);
 	// Split build: the precompiled System object (and its aarch64 C-bodies
 	// companion) provide the library half of the program.
@@ -616,6 +657,9 @@ export function report_file(result: TestFileResult, progress?: string): void {
 						: "(failed to build)";
 		console.log(` ${C.red("✗")} ${rel} ${C.red(label)}${counter}`);
 		console.log(C.red(result.crashed));
+		if (result.phase === "run" && result.binary) {
+			console.log(C.dim(`   debug: lldb ${path.relative(process.cwd(), result.binary)}`));
+		}
 		return;
 	}
 	const totalTests = result.tests.length;
@@ -649,6 +693,9 @@ export function report_file(result: TestFileResult, progress?: string): void {
 			);
 		}
 	}
+	if (!result.ok && result.binary) {
+		console.log(C.dim(`   debug: lldb ${path.relative(process.cwd(), result.binary)}`));
+	}
 	for (const b of result.benches) {
 		console.log(
 			`   ${C.cyan("⏱")} ${b.label} ${C.dim(`(n=${b.n})`)} ` +
@@ -669,6 +716,8 @@ export interface RunTestsOptions {
 	audit?: boolean;
 	audit_runtime?: string;
 	release?: boolean;
+	/** Build each harness with source-level debug info (docs/DEBUGGING.md). */
+	debug?: boolean;
 	/**
 	 * Maximum test files built and run concurrently. Each file compiles into
 	 * its own build folder and runs in its own process, so the latency-bound
@@ -840,9 +889,10 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
 	// the library half of the program is not recompiled per file. The
 	// canonical build costs far more than one small test file's compile, so
 	// only use it when the suite can amortize it — or when an earlier run
-	// already cached the object.
+	// already cached the object. Debug builds compile each program whole:
+	// the shared object carries no debug info.
 	let system: SystemCompile | undefined;
-	if (arch !== "js" && lib && files.length > 0) {
+	if (arch !== "js" && lib && files.length > 0 && !options.debug) {
 		const sys_opts = {
 			library: get_library(lib),
 			arch: arch as "c" | "aarch64",
@@ -901,6 +951,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
 				binary_cwd,
 				pool?.compile,
 				system,
+				options.debug,
 			);
 			done += 1;
 			report_file(results[i], `[${done}/${files.length}]`);
