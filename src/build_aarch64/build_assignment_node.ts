@@ -63,6 +63,7 @@ import build_node from "./build_node.ts";
 import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
 import { emit_sized_wrap, is_owned_heap_temp, load_nullable_has } from "./build_operation_node.ts";
 import {
+	alloc_float_tree_temp,
 	build_float_tree,
 	build_int_tree,
 	count_int_tree_allocs,
@@ -2845,6 +2846,29 @@ function build_assignment_inner(
 				}
 			}
 			if (alloc_reg_op) {
+				// Float compound assignment on a promoted d-register: build
+				// a call-free RHS through the float expression tree into a
+				// fresh d temp and combine in place. The generic path below
+				// spills the old value and stages the RHS through x0/d0, and
+				// a RHS tree like `a.at(i) * b.at(i)` would spill each
+				// operand through the stack.
+				if (
+					alloc_reg_op.startsWith("d") &&
+					(node.operator === "+=" || node.operator === "-=" || node.operator === "*=") &&
+					!tree_has_call(node.right_value, new Set(), status)
+				) {
+					const budget = { n: 14 - (status.slp_pair_vregs?.size ?? 0) };
+					if (float_tree_ok(node.right_value, budget)) {
+						const next = { v: 0 };
+						const rhs_reg = alloc_float_tree_temp(next, status);
+						build_float_tree(node.right_value, rhs_reg, next, status);
+						const fop = node.operator === "+=" ? "fadd" : node.operator === "-=" ? "fsub" : "fmul";
+						emit_asm(status, `${fop} ${alloc_reg_op}, ${alloc_reg_op}, ${rhs_reg}\n`);
+						ensure_newline(status);
+						build_swap(node, status, nir_swap);
+						return;
+					}
+				}
 				if (alloc_reg_op.startsWith("d")) {
 					emit_asm(status, `fmov x1, ${alloc_reg_op}\n`);
 				} else {

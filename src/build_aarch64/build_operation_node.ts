@@ -340,6 +340,10 @@ function tree_temp(next: { v: number }, status: BuildStatus): number {
 	return idx;
 }
 
+export function alloc_float_tree_temp(next: { v: number }, status: BuildStatus): string {
+	return `d${tree_temp(next, status)}`;
+}
+
 export function build_float_tree(
 	node: BaseNode,
 	dest: string,

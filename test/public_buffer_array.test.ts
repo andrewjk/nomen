@@ -90,6 +90,36 @@ pub func main = () {}
 	expect(dot).toMatch(/ldr d\d+, \[x\d+(, x\d+, lsl #3\]|\], #8)/);
 	expect(dot).not.toMatch(/fmov d\d+, x0/);
 	expect(dot).not.toMatch(/\bbl\b/);
+	// The compound form builds its call-free RHS in d-temps and adds in
+	// place: no stack spill of the accumulator or the product operands.
+	expect(dot).toMatch(/fadd d\d+, d\d+, d\d+/);
+	const loop = dot.slice(dot.indexOf("_rot:"), dot.indexOf("_update_"));
+	expect(loop).not.toMatch(/\[sp/);
+});
+
+test("float compound assignments with -= and *= stay in registers", () => {
+	const code = compile(`
+import System
+
+func scale = (Array<float> a, float k, int n, out float) {
+	var acc = 1.0
+	var i = 0
+	while i < n && i < a.length; i += 1 {
+		acc *= a.at(i)
+		acc -= a.at(i) * k
+		acc += acc * 0.5
+	}
+	return acc
+}
+
+pub func main = () {}
+`);
+	const fn = fn_body(code, "scale");
+	expect(fn).toMatch(/fmul d\d+, d\d+, d\d+/);
+	expect(fn).toMatch(/fsub d\d+, d\d+, d\d+/);
+	expect(fn).toMatch(/fadd d\d+, d\d+, d\d+/);
+	const loop = fn.slice(fn.indexOf("_rot:"), fn.indexOf("_update_"));
+	expect(loop).not.toMatch(/\[sp/);
 });
 
 test("a loop pins a heap array's data pointer and length", () => {
