@@ -134,3 +134,28 @@ Console.write(s)
 	"XXXXXX",
 	{ audit: true },
 );
+
+// A string literal stored into an owning struct field shares the literal
+// section's bytes instead of copying (and each reassignment leaves no
+// per-literal allocation to free).
+batch.test(
+	"literal stored in an owning field is shared and re-assignable",
+	`
+mv struct Holder {
+	var mv string type = "default"
+}
+var Holder h = Holder()
+var int i = 0
+while i < 3 {
+	h.type = "text"
+	i += 1
+}
+Console.write(h.type)
+h.type = "other"
+Console.write(" ")
+Console.write(h.type)
+`,
+	"literal_owning_field_shared",
+	"text other",
+	{ audit: true },
+);

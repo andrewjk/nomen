@@ -393,15 +393,19 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			status.code += status.vtable_data;
 			status.code += ".text\n";
 		}
-		if (status.strings && status.strings.size > 0) {
-			status.code += "\n";
-			for (const [label, value] of status.strings) {
+		// Every string literal's bytes live in the shared literal section:
+		// emit_strdup skips a pointer inside it (the bytes are shared, never
+		// copied), and free/realloc/String.set already treat section pointers
+		// as shared read-only data (A64_EMPTY_STRING_RUNTIME).
+		if (
+			(status.strings && status.strings.size > 0) ||
+			(status.static_literals && status.static_literals.size > 0)
+		) {
+			status.code += `\n${A64_LIT_SECTION}\n`;
+			for (const [label, value] of status.strings ?? []) {
 				status.code += `${label}: .asciz ${escape_asciz(value)}\n`;
 			}
-		}
-		if (status.static_literals && status.static_literals.size > 0) {
-			status.code += `\n${A64_LIT_SECTION}\n`;
-			for (const [label, value] of status.static_literals) {
+			for (const [label, value] of status.static_literals ?? []) {
 				status.code += `${label}: .asciz ${escape_asciz(value)}\n`;
 			}
 			status.code += `.text\n`;
@@ -1299,7 +1303,12 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		status.code =
 			`typedef struct { void* ptr; long long len; } nomen_view;\n` +
 			`typedef struct { char* ptr; long long len; } nomen_string;\n` +
-			`#define nomen_str_lit(s, n) ((nomen_string){ (s), (long long)(n) })\n` +
+			// Literal values live in the shared literal section where the object
+			// format has one (C_STATIC_LIT_RUNTIME): an owned copy shares those
+			// bytes instead of allocating (nomen_str_dup below), and free,
+			// realloc and String.set already treat a section pointer as shared
+			// read-only data.
+			`#define nomen_str_lit(s, n) NOMEN_LIT_STRING(s, n)\n` +
 			// A bare prototype, not <stdlib.h>: a system include here would
 			// precede the runtime's _XOPEN_SOURCE define and pin the wrong
 			// ucontext_t layout (see the feature-test macro note below).
@@ -1312,6 +1321,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			C_EMPTY_STRING_RUNTIME +
 			`static nomen_string nomen_str_dup(nomen_string s) {\n` +
 			`\tif (!s.ptr) return s;\n` +
+			// A shared literal already owns neither allocation nor a free (see
+			// C_STATIC_LIT_RUNTIME): keep its bytes and share them.
+			`\tif (NOMEN_IS_STATIC_LIT(s.ptr)) return s;\n` +
 			// An empty copy shares the never-freed empty buffer (see
 			// C_EMPTY_STRING_RUNTIME): no allocation, no free.
 			`\tif (s.len == 0) { nomen_string e = { nomen_empty_buf, 0 }; return e; }\n` +
@@ -1323,11 +1335,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			`\treturn r;\n` +
 			`}\n` +
 			// A literal returned through a plain `out` (see
-			// C_STATIC_LIT_RUNTIME): its bytes in the literal section, which
-			// frees skip — or a copy where there is no such section.
+			// C_STATIC_LIT_RUNTIME): shared exactly like any other literal
+			// value now — or a copy where there is no literal section.
 			`#if defined(NOMEN_LIT_SECTION)\n` +
-			`#define NOMEN_RET_LIT(s, n) ({ static const char _nomen_rl[] NOMEN_LIT_SECTION = s; ` +
-			`(nomen_string){ (char *)_nomen_rl, (long long)(n) }; })\n` +
+			`#define NOMEN_RET_LIT(s, n) nomen_str_lit(s, n)\n` +
 			`#else\n` +
 			`#define NOMEN_RET_LIT(s, n) nomen_str_dup(nomen_str_lit(s, n))\n` +
 			`#endif\n` +
@@ -1663,9 +1674,14 @@ export const C_STATIC_LIT_RUNTIME =
 	`#if defined(NOMEN_LIT_SECTION)\n` +
 	`#define NOMEN_IS_STATIC_LIT(p) ((const char *)(p) >= (const char *)nomen_lit_start && (const char *)(p) < (const char *)nomen_lit_end)\n` +
 	`#define NOMEN_LIT_AVAIL(p) ((__SIZE_TYPE__)((const char *)nomen_lit_end - (const char *)(p)))\n` +
+	// A string literal value: its bytes live once in the literal section (the
+	// pointer is shared; free/realloc/String.set treat it as shared read-only).
+	`#define NOMEN_LIT_STRING(s, n) ({ static const char _nomen_ls[] NOMEN_LIT_SECTION = s; ` +
+	`(nomen_string){ (char *)_nomen_ls, (long long)(n) }; })\n` +
 	`#else\n` +
 	`#define NOMEN_IS_STATIC_LIT(p) 0\n` +
 	`#define NOMEN_LIT_AVAIL(p) 0UL\n` +
+	`#define NOMEN_LIT_STRING(s, n) ((nomen_string){ (s), (long long)(n) })\n` +
 	`#endif\n` +
 	// String.set's copy-on-write test (a `foreign func` in String.nm).
 	`static inline int nomen_is_static_lit(void *p) { return NOMEN_IS_STATIC_LIT(p); }\n`;

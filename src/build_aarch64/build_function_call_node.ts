@@ -62,6 +62,7 @@ import {
 	emit_var_load,
 	is_local_ref_var,
 } from "./utils/stack_var.ts";
+import { register_static_literal } from "./utils/static_literal.ts";
 import {
 	get_enum_sret_size,
 	get_enum_size,
@@ -1194,7 +1195,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 						arr.values.forEach((v, idx) => {
 							if (v.node_type === "value" && (v as ValueNode).value.startsWith('"')) {
 								const str_label = `_arr_str_${array_param_counter++}_${idx}`;
-								emit_asm(status, `${str_label}: .asciz ${(v as ValueNode).value}\n.p2align 2\n`);
+								register_static_literal(status, str_label, (v as ValueNode).value);
 								str_labels.push(str_label);
 							} else {
 								str_labels.push(null);

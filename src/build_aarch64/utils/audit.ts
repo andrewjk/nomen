@@ -1,4 +1,5 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
+import { A64_LIT_END, A64_LIT_START } from "../../build_common/static_lit.ts";
 import { emit_asm } from "./code_buffer.ts";
 
 export function emit_malloc(status: BuildStatus) {
@@ -41,6 +42,20 @@ export function emit_strdup(status: BuildStatus) {
 	const skip = `.Lstrdup_null_${id}`;
 	const copy = `.Lstrdup_copy_${id}`;
 	emit_asm(status, `cbz x0, ${skip}\n`);
+	// A string literal's bytes live in the shared literal section (build.ts
+	// A64_LIT_SECTION; free/realloc/String.set treat them as shared read-only):
+	// share those bytes instead of copying — x0/x1 already are the (ptr, len)
+	// pair.
+	const notlit = `.Lstrdup_notlit_${id}`;
+	emit_asm(status, `adrp x16, ${A64_LIT_START}@PAGE\n`);
+	emit_asm(status, `add x16, x16, ${A64_LIT_START}@PAGEOFF\n`);
+	emit_asm(status, `cmp x0, x16\n`);
+	emit_asm(status, `b.lo ${notlit}\n`);
+	emit_asm(status, `adrp x16, ${A64_LIT_END}@PAGE\n`);
+	emit_asm(status, `add x16, x16, ${A64_LIT_END}@PAGEOFF\n`);
+	emit_asm(status, `cmp x0, x16\n`);
+	emit_asm(status, `b.lo ${skip}\n`);
+	emit_asm(status, `${notlit}:\n`);
 	// An empty copy shares the never-freed empty buffer (build.ts
 	// A64_EMPTY_STRING_RUNTIME): no allocation, no free. x1 stays 0.
 	emit_asm(status, `cbnz x1, ${copy}\n`);

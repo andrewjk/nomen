@@ -24,7 +24,6 @@ import mark_tuple_literal_move_owners from "../build_common/mark_tuple_literal_m
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
-import { escape_asciz } from "../build_common/string_escapes.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import {
 	collect_expression_branch_values,
@@ -124,6 +123,7 @@ import {
 	emit_var_store,
 	is_local_ref_var,
 } from "./utils/stack_var.ts";
+import { register_static_literal } from "./utils/static_literal.ts";
 import { emit_string_global_store, string_global_storage } from "./utils/string_global.ts";
 import {
 	emit_pair_load_x29,
@@ -343,7 +343,7 @@ function emit_string_array_labels(values: BaseNode[], status: BuildStatus): Map<
 		const resolved = resolve_static_value(value, status);
 		if (resolved !== null && resolved.startsWith('"')) {
 			const label = `_str_arr_${string_array_counter++}`;
-			emit_data(status, `${label}: .asciz ${escape_asciz(resolved)}\n.p2align 2\n`);
+			register_static_literal(status, label, resolved);
 			labels.set(resolved, label);
 		}
 	});
@@ -894,7 +894,7 @@ export function build_constructor_params(
 				const resolved = resolve_static_value(v, status);
 				if (resolved !== null && resolved.startsWith('"')) {
 					const label = `_arr_str_${string_array_counter++}`;
-					emit_asm(status, `${label}: .asciz ${escape_asciz(resolved)}\n.p2align 2\n`);
+					register_static_literal(status, label, resolved);
 					rows.push(`.quad ${label}\n\t.quad ${string_literal_length(resolved)}`);
 				} else {
 					rows.push(`.quad ${resolved !== null ? resolved : "0"}\n\t.quad 0`);
@@ -4284,7 +4284,7 @@ function build_declaration(
 				const offset = allocate_stack_space(status, 16);
 				status.stack_offsets!.set(node.name, offset);
 				const label = `_str_fold_${decl_const_counter++}`;
-				emit_data(status, `${label}: .asciz ${escape_asciz(str_result)}\n.p2align 2\n`);
+				register_static_literal(status, label, str_result);
 				emit_asm(status, `adr x0, ${label}\n`);
 				emit_strdup_literal(status, string_literal_length(str_result));
 				emit_pair_store_x29(status, offset);
@@ -4301,7 +4301,7 @@ function build_declaration(
 					if (!label) {
 						label = `_str_fold_${decl_const_counter++}`;
 						folded_string_labels.set(node, label);
-						emit_data(status, `${label}: .asciz ${escape_asciz(str_result)}\n.p2align 2\n`);
+						register_static_literal(status, label, str_result);
 					}
 					if (!status.string_literal_labels) status.string_literal_labels = new Map();
 					status.string_literal_labels.set(node.name, label);
@@ -4309,7 +4309,7 @@ function build_declaration(
 					// Already emitted: an unrolled loop builds the same
 					// declaration once per copy, and the label is the same.
 				} else {
-					emit_asm(status, `${node.name}: .asciz ${escape_asciz(str_result)}\n.p2align 2\n`);
+					register_static_literal(status, node.name, str_result);
 				}
 				status.string_literal_names!.add(node.name);
 			} else {
@@ -4468,14 +4468,14 @@ function build_declaration(
 					const lit_len = string_literal_length(raw);
 					if (status.force_heap_strings?.has(node.name)) {
 						const label = `_str_init_${decl_const_counter++}`;
-						emit_data(status, `${label}: .asciz ${escape_asciz(raw)}\n.p2align 2\n`);
+						register_static_literal(status, label, raw);
 						emit_asm(status, `adr x0, ${label}\n`);
 						emit_strdup_literal(status, lit_len);
 						emit_pair_store_x29(status, offset);
 						mark_heap_string(status, node.name);
 					} else {
 						const label = `_str_init_${decl_const_counter++}`;
-						emit_data(status, `${label}: .asciz ${escape_asciz(raw)}\n.p2align 2\n`);
+						register_static_literal(status, label, raw);
 						emit_asm(status, `adr x0, ${label}\n`);
 						emit_asm(status, `mov x1, #${lit_len}\n`);
 						emit_pair_store_x29(status, offset);
@@ -4499,7 +4499,7 @@ function build_declaration(
 				if (node.type.name === "string" && raw.startsWith('"')) {
 					// (An unrolled copy rebuilds the same declaration: one label.)
 					if (!status.string_literal_names?.has(node.name)) {
-						emit_data(status, `${node.name}: .asciz ${escape_asciz(raw)}\n.p2align 2\n`);
+						register_static_literal(status, node.name, raw);
 					}
 					status.string_literal_names!.add(node.name);
 					if (!status.string_literal_lengths) status.string_literal_lengths = new Map();
