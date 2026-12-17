@@ -419,29 +419,21 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 			check_declaration_node(decl, status);
 			continue;
 		}
-		// A trait-typed field is a mv handle too, but its FIELD lowering
-		// (boxed handle storage + vtable dispatch through the field) is not
-		// built yet — reject with the concrete-type fix until it lands (B5
-		// remainder; the R shape menu holds fields by concrete type, Box, or
-		// WeakHandle).
-		const field_is_trait_type =
-			!!decl.type.name &&
-			!decl.type.is_ref &&
-			!!status.traits.find((t) => t.name === decl.type.name);
-		// `Box<Trait>` is the same pending lowering behind a box: the checker
-		// used to accept it and the backends then referenced undefined
-		// temps / incomplete structs.
+		// A trait-typed field (`mv Speaker pet`) is a boxed handle, the same
+		// shape as a trait local or parameter: one pointer to a heap instance
+		// whose first word is the conformer's vtable (B5). `Box<Trait>` would
+		// be a box around that box; the trait field already is the
+		// pointer-shaped owner, so the box is rejected with that spelling.
 		const boxed_arg = is_box_referable(decl.type.name, status.structs)
 			? decl.type.type_args?.[0]
 			: undefined;
 		const field_is_boxed_trait =
 			!!boxed_arg?.name && !!status.traits.find((t) => t.name === boxed_arg.name);
-		if (!struct.is_class && (field_is_trait_type || field_is_boxed_trait)) {
-			const trait_name = field_is_boxed_trait ? boxed_arg!.name : decl.type.name;
+		if (!struct.is_class && field_is_boxed_trait) {
 			add_error(
 				status,
 				"trait_typed_field",
-				`a trait-typed field is not supported yet — declare '${decl.name}' with the concrete type that conforms to '${trait_name}', or \`Box<Concrete>\``,
+				`a trait-typed field is already a boxed handle — declare '${decl.name}' as \`mv ${boxed_arg!.name} ${decl.name}\` instead of \`Box<${boxed_arg!.name}>\``,
 				decl.start,
 			);
 			continue;

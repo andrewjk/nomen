@@ -264,7 +264,7 @@ treat it as **a method of the enclosing struct that the framework invokes**:
   their bodies, and both backends already lower them. No new codegen.
 - The registration site emits **no code at all**. It is checked into a
   dispatch **arm** — `if handle == self.add_btn.handle { #on_click_1(ref
-self, ref win) }` — whose handle expression re-evaluates at dispatch,
+  self, ref win) }` — whose handle expression re-evaluates at dispatch,
   against final fields. Staleness (wall 3) dissolves because nothing was
   captured; only the _path_ is remembered.
 - The borrow of `self` is taken **by the dispatcher, at dispatch time**, by
@@ -483,11 +483,11 @@ discipline.
 
 Two different walls, often conflated:
 
-| Wall                                                                 | What breaks it                                       | Status                                                             |
-| -------------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------ |
-| **Borrow** (handler can't hold app state)                            | Dispatch-time borrow from the owner — protocol calls | Exists (trait params: `run`'s `mv App`)                            |
-| **Routing** (non-root hosts, composites)                             | Host forwarding down static field paths              | Checker synthesis, no B5                                           |
-| **Storage** (handlers as first-class values; heterogeneous children) | **B5** — `mv ClickHandler` fields, `List<Control>`   | Recorded tranche (FOLLOWUP.md, "Trait-typed FIELDS on mv structs") |
+| Wall                                                                 | What breaks it                                       | Status                                                                   |
+| -------------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------ |
+| **Borrow** (handler can't hold app state)                            | Dispatch-time borrow from the owner — protocol calls | Exists (trait params: `run`'s `mv App`)                                  |
+| **Routing** (non-root hosts, composites)                             | Host forwarding down static field paths              | Checker synthesis, no B5                                                 |
+| **Storage** (handlers as first-class values; heterogeneous children) | **B5** — `mv ClickHandler` fields, `List<Control>`   | Exists (trait-typed fields and `List<Trait>`; test/trait_fields.test.ts) |
 
 B5 is storage-shaped, not borrow-shaped: a stored handler object still cannot
 hold a borrow of the app. What B5 genuinely adds here is **dynamic trees of

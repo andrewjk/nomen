@@ -257,7 +257,14 @@ export function build_vtable_target(node: BaseNode, status: BuildStatus) {
 		const expr_type = type_from_value_node(node);
 		const expr_is_class =
 			!!expr_type?.name && !!status.structs.find((s) => s.name === expr_type.name && s.is_class);
-		if (expr_is_class) {
+		// A trait-typed FIELD (`h.pet`) holds the boxed handle itself (B5):
+		// the field's value is already the instance pointer.
+		const expr_is_trait_field =
+			is_field_chain(node) &&
+			!!expr_type?.name &&
+			!expr_type.is_ref &&
+			status.traits.some((t) => t.name === expr_type.name);
+		if (expr_is_class || expr_is_trait_field) {
 			status.suppress_dereference = true;
 			build_node(node, status);
 			status.suppress_dereference = false;

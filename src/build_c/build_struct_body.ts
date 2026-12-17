@@ -225,6 +225,11 @@ function field_c_type(type: Type, status: BuildStatus): string {
 		// Class-typed fields are heap pointers, not embedded structs.
 		return struct_node.is_class ? `struct ${mono_name} *` : `struct ${mono_name}`;
 	}
+	// A trait-typed field holds a boxed handle: a pointer to a heap instance
+	// whose first word is the conformer's vtable (the parameter shape).
+	if (status.traits.some((t) => t.name === type.name)) {
+		return `struct ${type.name} *`;
+	}
 	return c_type(type.name);
 }
 

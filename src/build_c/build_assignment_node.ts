@@ -70,6 +70,7 @@ import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
+import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, c_view_string_arg, is_view_value } from "./utils/view_value.ts";
 
@@ -576,6 +577,65 @@ function build_assignment_inner(
 
 				return;
 			}
+		}
+	}
+
+	// Trait-typed field store (`h.pet = Cat(9)`, B5): the field holds a boxed
+	// handle. The new handle is computed first (the RHS may read the field),
+	// a value-struct conformer is boxed, and the displaced instance is then
+	// reclaimed through the trait's `<Trait>_destroy` shim (its concrete
+	// type is only known at run time).
+	if (
+		!node.operator &&
+		!node.swap &&
+		node.left_value.node_type === "access" &&
+		(node.left_value as AccessNode).access.node_type === "access_field"
+	) {
+		const field_access_node = (node.left_value as AccessNode).access as AccessFieldNode;
+		const trait_name = field_access_node.type?.name;
+		if (
+			trait_name &&
+			!field_access_node.type!.is_ref &&
+			status.traits.some((t) => t.name === trait_name)
+		) {
+			const init_target_is_self =
+				(node.left_value as AccessNode).target.node_type === "value" &&
+				((node.left_value as AccessNode).target as ValueNode).value === "self" &&
+				status.current_function?.name === "#init";
+			const init_field_key = `self.${field_access_node.name}`;
+			const first_init_write =
+				init_target_is_self && !status.init_assigned_fields?.has(init_field_key);
+			if (init_target_is_self && status.init_assigned_fields) {
+				status.init_assigned_fields.add(init_field_key);
+			}
+			const saved_len = begin_code_scratch(status);
+			status.suppress_dereference = true;
+			build_node(node.left_value, status);
+			status.suppress_dereference = false;
+			const field_access = end_code_scratch(status, saved_len);
+			const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+			const temp = `_tfield_${id}`;
+			const rhs = node.right_value;
+			const is_null = rhs.node_type === "value" && (rhs as ValueNode).value === "null";
+			status.code += `void *${temp} = `;
+			if (is_null) {
+				status.code += `NULL`;
+			} else if (!try_emit_boxed_trait_arg_c(status, rhs, trait_name)) {
+				status.code += `(void *)`;
+				status.suppress_dereference = true;
+				emit_rhs_value(rhs, nir_rhs, status);
+				status.suppress_dereference = false;
+				// A trait-handle local moved in: the field owns it now.
+				if (rhs.node_type === "value") {
+					splice_decl_from_c_scopes(status, (rhs as ValueNode).value);
+				}
+			}
+			status.code += `;\n`;
+			if (!first_init_write) {
+				status.code += `if (${field_access}) { ${trait_name}_destroy(${field_access}); free(${field_access}); }\n`;
+			}
+			status.code += `${field_access} = ${temp};\n`;
+			return;
 		}
 	}
 

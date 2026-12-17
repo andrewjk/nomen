@@ -90,6 +90,7 @@ import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
+import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, is_view_value } from "./utils/view_value.ts";
 
@@ -896,6 +897,12 @@ function build_declaration(
 				// borrow-returner (bounded leak posture, as for classes).
 				(node.value !== undefined &&
 					node.value.node_type === "func_call" &&
+					!!status.traits.find((t) => t.name === type_from_value_node(node.value!)?.name)) ||
+				// B5: a trait-typed FIELD read (`h.pet`, e.g. a call-argument
+				// temp) is the field's handle, borrowed — the owning struct
+				// still frees it.
+				(node.value?.node_type === "access" &&
+					(node.value as AccessNode).access.node_type === "access_field" &&
 					!!status.traits.find((t) => t.name === type_from_value_node(node.value!)?.name)));
 		if (val_is_trait_method_return && node.value) {
 			const inner =
@@ -911,10 +918,15 @@ function build_declaration(
 				if (!status.variable_types) status.variable_types = new Map();
 				status.variable_types.set(safe_name, node.type);
 			}
+			// `var Speaker old = mv h.pet swap Cat(4)` (B5): the binding takes
+			// the field's handle (owned), and the replacement — boxed when it
+			// is a value conformer — is stored back into the field.
+			const swap_field = !!node.swap && inner?.node_type === "access_field" ? node.swap : undefined;
 			const owned =
-				inner !== undefined || node.value.node_type !== "func_call"
+				swap_field !== undefined ||
+				(inner !== undefined || node.value.node_type !== "func_call"
 					? !!inner?.owned_return
-					: !call_returns_borrow(node.value);
+					: !call_returns_borrow(node.value));
 			if (owned) {
 				status.scoped_declarations.push(node);
 			} else {
@@ -927,6 +939,22 @@ function build_declaration(
 				emit_init_value(node.value, nir_init, status);
 			}
 			status.code += `;\n`;
+			if (swap_field) {
+				const saved = begin_code_scratch(status);
+				status.suppress_dereference = true;
+				build_node(node.value, status);
+				status.suppress_dereference = false;
+				const field_access = end_code_scratch(status, saved);
+				status.code += `${field_access} = `;
+				if (!try_emit_boxed_trait_arg_c(status, swap_field, node.type.name)) {
+					status.code += `(void *)`;
+					emit_swap_value(swap_field, nir_swap, status);
+					if (swap_field.node_type === "value") {
+						splice_decl_from_c_scopes(status, (swap_field as ValueNode).value);
+					}
+				}
+				status.code += `;\n`;
+			}
 			return;
 		}
 		if (node.type.is_pointer) {

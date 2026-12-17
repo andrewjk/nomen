@@ -74,7 +74,11 @@ import {
 	release_moved_heap_array,
 	release_tuple_donor,
 } from "./build_assignment_node.ts";
-import { emit_box_call_in_place } from "./build_function_call_node.ts";
+import {
+	boxable_value_struct_arg,
+	emit_box_call_in_place,
+	emit_box_value_struct_arg,
+} from "./build_function_call_node.ts";
 import { build_in_place_donor_declaration } from "./build_in_place_push.ts";
 import build_node from "./build_node.ts";
 import { has_null_chain_a64, emit_null_chain_value_a64 } from "./build_null_chain_value.ts";
@@ -2314,6 +2318,11 @@ function build_declaration(
 			// handle — owned unless the function is a registered
 			// borrow-returner (bounded leak posture, as for classes).
 			(node.value?.node_type === "func_call" &&
+				!!status.traits.find((t) => t.name === type_from_value_node(node.value!)?.name)) ||
+			// B5: a trait-typed FIELD read (`var Speaker p = h.pet`) is the
+			// field's handle, borrowed — the owning struct still frees it.
+			(node.value?.node_type === "access" &&
+				(node.value as AccessNode).access.node_type === "access_field" &&
 				!!status.traits.find((t) => t.name === type_from_value_node(node.value!)?.name)))
 	) {
 		const inner =
@@ -2328,10 +2337,33 @@ function build_declaration(
 		emit_init_value(node.value, nir_init, status);
 		ensure_newline(status);
 		emit_var_store(status, "x0", node.name, 8);
+		// `var Speaker old = mv h.pet swap Cat(4)` (B5): the binding takes
+		// the field's handle (owned), and the replacement — boxed when it is
+		// a value conformer — is stored back into the field.
+		const swap_field = !!node.swap && inner?.node_type === "access_field" ? node.swap : undefined;
+		if (swap_field) {
+			const slot = allocate_stack_space(status, 8, 8);
+			const conformer = boxable_value_struct_arg(status, swap_field);
+			if (conformer) {
+				emit_box_value_struct_arg(status, swap_field, conformer, slot);
+			} else {
+				emit_swap_value(swap_field, nir_swap, status);
+				ensure_newline(status);
+				emit_asm(status, `str x0, [x29, #${slot}]\n`);
+			}
+			mark_moved_if_struct(swap_field, status);
+			emit_address_of(node.value, status);
+			ensure_newline(status);
+			emit_asm(status, `ldr x2, [x29, #${slot}]\n`);
+			emit_asm(status, `str x2, [x0]\n`);
+			// The anchor below records x0: the binding's handle, not the field.
+			emit_var_load(status, "x0", node.name, 8);
+		}
 		const owned =
-			inner !== undefined || node.value.node_type !== "func_call"
+			swap_field !== undefined ||
+			(inner !== undefined || node.value.node_type !== "func_call"
 				? !!inner?.owned_return
-				: !call_returns_borrow(node.value);
+				: !call_returns_borrow(node.value));
 		if (owned) {
 			anchor_heap_pointer(status, node.name, undefined, node.type.is_nullable);
 			mark_anchor_destroy(status, node.name, node.type.name);

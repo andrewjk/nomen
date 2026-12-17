@@ -3313,8 +3313,40 @@ mv struct Holder {
 }
 ```
 
-Trait-typed fields aren't supported yet. Use the concrete type or
-`Box<Concrete>` instead.
+**Trait-typed fields.** A field can have a trait as its type, so an `mv struct`
+can own a value of any type that conforms to the trait.
+
+- Storing a value moves it to the heap, and method calls on the field run the
+  stored type's own methods.
+- Reassigning the field destroys the old value, and so does destroying the
+  struct.
+- Reading the field (`var Speaker p = h.pet`) borrows the value. To take it out,
+  write `mv h.pet swap <replacement>`.
+- A plain `struct` can't have a trait-typed field, because the field owns heap
+  memory. `Box<Trait>` is rejected too: declare the trait field itself.
+
+```
+trait Speaker {
+    func speak = (self, out string)
+}
+
+struct Cat: Speaker {
+    var int lives
+    func speak = (self, out string) { return "cat" }
+}
+
+struct Dog: Speaker {
+    func speak = (self, out string) { return "dog" }
+}
+
+mv struct Holder {
+    mv Speaker pet  // any type that conforms to Speaker
+}
+
+var h = Holder(Cat(9))
+Console.write(h.pet.speak())
+h.pet = Dog()       // the Cat is destroyed and the Dog takes its place
+```
 
 **How nullable fields are stored.** `T?` behaves the same for every type, but
 is stored in one of two ways. A pointer type such as `Box<T>?` uses the null

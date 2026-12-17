@@ -59,6 +59,7 @@ import {
 	resolve_at_element_addr,
 } from "./build_access_node.ts";
 import { build_constructor_params, is_magic_spawn_ctor } from "./build_declaration_node.ts";
+import { boxable_value_struct_arg, emit_box_value_struct_arg } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
 import { emit_sized_wrap, is_owned_heap_temp, load_nullable_has } from "./build_operation_node.ts";
@@ -94,6 +95,7 @@ import {
 	emit_heap_array_buffer_free,
 	emit_recorded_field_reclaim_for_slot,
 	emit_string_field_strdups_at,
+	emit_trait_handle_free,
 	find_anchor_slot,
 	mark_anchor_destroy,
 	mark_local_moved_flag,
@@ -3338,6 +3340,19 @@ function build_assignment_inner(
 			}
 			const field_is_struct = is_struct_type(field_type, status);
 
+			if (
+				!node.operator &&
+				!node.swap &&
+				target_type?.name &&
+				field_type?.name &&
+				!field_type.is_ref &&
+				!field_type.is_array &&
+				status.traits.some((t) => t.name === field_type!.name)
+			) {
+				build_trait_field_store(node, access, target_type.name, field_type.name, status, nir_rhs);
+				return;
+			}
+
 			if (access.target.node_type === "value") {
 				const name = (access.target as ValueNode).value;
 				const paramReg = status.function_param_regs?.get(name);
@@ -4224,6 +4239,53 @@ function build_assignment_inner(
  * Whether the assignment target is a member of a pointer-indexed element
  * (`p[i].field = v`): an access whose receiver is an index node.
  */
+/**
+ * Store into a trait-typed field (`h.pet = Cat(9)`, B5). The field holds a
+ * boxed handle: the new handle is built first (the RHS may read the field),
+ * a value-struct conformer is boxed, then the displaced instance is
+ * reclaimed through `<Trait>_destroy` (its concrete type is only known at
+ * run time) and the new handle stored. Mirrors the C backend's trait-field
+ * store.
+ */
+function build_trait_field_store(
+	node: AssignmentNode,
+	access: AccessNode,
+	target_name: string,
+	trait_name: string,
+	status: BuildStatus,
+	nir_rhs?: NirExpr | null,
+) {
+	const field_name = (access.access as AccessFieldNode).name;
+	const offset = get_field_offset(target_name, field_name, status);
+	const rhs = node.right_value;
+	const slot = allocate_stack_space(status, 8, 8);
+	const is_null = rhs.node_type === "value" && (rhs as ValueNode).value === "null";
+	const conformer = is_null ? undefined : boxable_value_struct_arg(status, rhs);
+	if (is_null) {
+		emit_asm(status, `str xzr, [x29, #${slot}]\n`);
+	} else if (conformer) {
+		emit_box_value_struct_arg(status, rhs, conformer, slot);
+	} else {
+		emit_rhs_value(rhs, nir_rhs, status);
+		ensure_newline(status);
+		emit_asm(status, `str x0, [x29, #${slot}]\n`);
+	}
+	// A moved-in donor (a trait-handle local, or a concrete local boxed
+	// above) no longer owns what the field now holds.
+	mark_moved_if_struct(rhs, status);
+	const target_var = access.target.node_type === "value" ? (access.target as ValueNode).value : "";
+	const first_init_write = is_first_init_field_write(target_var, field_name, status);
+	mark_init_field_write(target_var, field_name, status);
+	if (!first_init_write) {
+		get_base_address(access, status, "x0");
+		emit_asm(status, `ldr x0, [x0, #${offset}]\n`);
+		emit_trait_handle_free(status, trait_name);
+	}
+	get_base_address(access, status, "x0");
+	emit_asm(status, `ldr x2, [x29, #${slot}]\n`);
+	emit_asm(status, `str x2, [x0, #${offset}]\n`);
+}
+
 function is_index_member_store(node: AssignmentNode): boolean {
 	return (
 		node.left_value.node_type === "access" &&

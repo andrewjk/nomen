@@ -3874,6 +3874,15 @@ function build_access_method(
 					emit_asm(status, `ldr x0, [x0]\n`);
 					emit_asm(status, `add x0, x0, #8\n`);
 				}
+				// A trait-typed field holds a boxed handle (B5): the receiver
+				// is the instance it points at, not the field's address.
+				if (
+					!target_type.is_ref &&
+					!target_type.is_array &&
+					status.traits.some((t) => t.name === target_type.name)
+				) {
+					emit_asm(status, `ldr x0, [x0]\n`);
+				}
 			} else {
 				build_node(node.target, status);
 				ensure_newline(status);

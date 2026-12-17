@@ -7,6 +7,7 @@ import {
 	field_load_deep_copy,
 	has_destroy,
 	is_pure_borrow_element_load,
+	is_trait_field_type,
 	owned_fixed_string_array_length,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
@@ -920,6 +921,12 @@ function emit_field_destroys_at(
 			}
 			continue;
 		}
+		if (is_trait_field_type(field.type, status)) {
+			emit_slot_base(status, root_slot, root_is_class, field_acc);
+			emit_asm(status, `ldr x0, [x0]\n`);
+			emit_trait_handle_free(status, field.type.name);
+			continue;
+		}
 		if (field.type.is_array && field_struct && !field_struct.is_class) {
 			// A fixed-size array FIELD of value-struct elements: destroy each
 			// element in place — the scalar arms below resolve the ELEMENT
@@ -977,6 +984,22 @@ function emit_field_destroys_at(
 			emit_free(status);
 		}
 	}
+}
+
+/**
+ * Reclaim the trait handle in x0 (B5 trait-typed field): skip a null handle,
+ * else run `<Trait>_destroy` (the vtable-dispatched concrete destroy) and
+ * free the box. Clobbers x0.
+ */
+export function emit_trait_handle_free(status: BuildStatus, trait_name: string) {
+	const label_id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	const skip_label = `.Lskip_trait_field_${label_id}`;
+	emit_asm(status, `cbz x0, ${skip_label}\n`);
+	emit_asm(status, `str x0, [sp, #-16]!\n`);
+	emit_asm(status, `bl ${trait_name}_destroy\n`);
+	emit_asm(status, `ldr x0, [sp], #16\n`);
+	emit_heap_free(status);
+	emit_asm(status, `${skip_label}:\n`);
 }
 
 /**
@@ -2302,6 +2325,17 @@ export function emit_field_destroys(
 				emit_asm(status, `ldr x0, [x0, #${actual_offset + i * 16}]\n`);
 				emit_free_if_set(status);
 			}
+			continue;
+		}
+		// A trait-typed field owns its boxed handle (B5): destroy through the
+		// trait shim, then free (the class-field posture).
+		if (is_trait_field_type(field.type, status)) {
+			if (decl_name) {
+				emit_base_ptr(status, decl_name, is_class_parent);
+			}
+			const actual_offset = base_offset !== undefined ? base_offset + offset : offset;
+			emit_asm(status, `ldr x0, [x0, #${actual_offset}]\n`);
+			emit_trait_handle_free(status, field.type.name);
 			continue;
 		}
 		const resolved = resolve_struct_name(field.type.name, field.type.type_args, status);

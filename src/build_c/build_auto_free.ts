@@ -2,6 +2,7 @@ import {
 	enum_payload_destroy_struct,
 	has_destroy,
 	is_pure_borrow_element_load,
+	is_trait_field_type,
 	owned_fixed_string_array_length,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
@@ -1034,6 +1035,13 @@ function emit_struct_destroys_inner(
 			status.code += `${field_enum.name}_free_payloads(&${var_expr}.${field.name});\n`;
 			continue;
 		}
+		// A trait-typed field owns its boxed handle (B5) — the class-field
+		// posture: destroy through the trait shim, then free (null-guarded).
+		if (is_trait_field_type(field.type, status)) {
+			const f = `${var_expr}.${field.name}`;
+			status.code += `if (${f}) { ${field.type.name}_destroy(${f}); free(${f}); }\n`;
+			continue;
+		}
 		// An owned func-typed field (a capturing-closure descriptor, `owned =
 		// 1`) on a class or OWNING struct: reclaim the env + descriptor —
 		// EXCEPT when this local is a marked BORROW copy (`var b =
@@ -1156,6 +1164,12 @@ function capture_destroys(
 		const fixed_strings = owned_fixed_string_array_length(struct, field.type);
 		if (fixed_strings > 0) {
 			emit_fixed_string_array_free(status, `${var_expr}${accessor}${field.name}`, fixed_strings);
+			continue;
+		}
+		// A trait-typed field owns its boxed handle (B5).
+		if (is_trait_field_type(field.type, status)) {
+			const f = `${var_expr}${accessor}${field.name}`;
+			status.code += `if (${f}) { ${field.type.name}_destroy(${f}); free(${f}); } `;
 			continue;
 		}
 		const field_struct = resolve_struct_type(field.type, status);

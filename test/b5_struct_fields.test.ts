@@ -306,7 +306,9 @@ struct Holder {
 		]);
 	});
 
-	test("trait-typed fields are not supported yet (fix named)", () => {
+	// A trait-typed field is a boxed handle (the trait local/parameter shape);
+	// the runtime behaviour is pinned in trait_fields.test.ts.
+	test("trait-typed fields on an mv struct are accepted", () => {
 		const input = `
 trait Speaker {
 	func say = (self, out string)
@@ -316,20 +318,35 @@ mv struct Holder {
 }
 `;
 		const parsed = parse(input);
+		expect(parsed.errors).toEqual([]);
+	});
+
+	test("mv out of a trait field requires a swap", () => {
+		const input = `
+trait Speaker {
+	func say = (self, out string)
+}
+struct Cat: Speaker {
+	var n = 1
+	func say = (self, out string) {
+		return "meow"
+	}
+}
+mv struct Holder {
+	mv Speaker s
+}
+var h = Holder(Cat())
+var Speaker taken = mv h.s
+`;
+		const parsed = parse(input);
 		expect(parsed.errors).toEqual([
-			test_error(
-				input,
-				"a trait-typed field is not supported yet — declare 's' with the concrete type that conforms to 'Speaker', or `Box<Concrete>`",
-				6,
-				2,
-			),
+			test_error(input, "mv out of a field requires a swap to revalidate it", 15, 24),
 		]);
 	});
 
-	// `Box<Trait>` is the same pending lowering: it used to be accepted and
-	// then miscompiled (undefined `_param_0` in the owner's init on aarch64,
-	// an incomplete struct in C).
-	test("Box<Trait> fields are not supported yet either", () => {
+	// A trait field already IS the pointer-shaped owner, so `Box<Trait>`
+	// (a box around that box) names the plain spelling instead.
+	test("Box<Trait> fields name the trait-field spelling", () => {
 		const input = `
 import System
 
@@ -350,7 +367,7 @@ mv struct Holder {
 		expect(parsed.errors).toEqual([
 			test_error(
 				input,
-				"a trait-typed field is not supported yet — declare 't' with the concrete type that conforms to 'Speaker', or `Box<Concrete>`",
+				"a trait-typed field is already a boxed handle — declare 't' as `mv Speaker t` instead of `Box<Speaker>`",
 				14,
 				2,
 			),

@@ -194,9 +194,8 @@ and residual list (full detail in `FOLLOWUP.md`, which is the tracker).
 - **E4**: opaque-closure spawn string result leaks the original
   (leak-never-dangle, bounded at one per run; posture decided in
   `docs/ASYNC.md`).
-- **B5 remainder**: trait-typed fields on mv structs stay rejected
-  ("concrete type, or `Box<Concrete>`") until a boxed-handle field
-  lowering exists — may stay rejected permanently.
+- **B5 remainder**: closed — trait-typed fields on mv structs hold a
+  boxed handle (test/trait_fields.test.ts).
 - **B4 corners**: root-scope trait consts re-derive their box per use.
 
 ### B1/D3 residuals (checker)

@@ -3,6 +3,7 @@ import { owned_fixed_string_array_length } from "../../build_common/destroy_anal
 import { element_copy_struct } from "../../build_common/element_copy.ts";
 import { direct_string_fields } from "../../build_common/has_string_fields.ts";
 import { mono_struct_name } from "../../build_common/mono_name.ts";
+import { is_built_in_type } from "../../built_in_types.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -297,8 +298,7 @@ function field_copyable(type: Type, status: CheckStatus, visited?: Set<string>):
 	// and there is no Nomen-level `.copy()` on enums to deep-copy them.
 	const en = status.enums.find((e) => e.name === type.name);
 	if (en) return !en.has_associated_data;
-	// Traits have no copy story; primitives do.
-	return !status.traits.some((t) => t.name === type.name);
+	return has_plain_copy(type.name, status);
 }
 
 /** Whether a `List<T>` element type is deep-copyable (see
@@ -326,7 +326,19 @@ function element_copyable(
 	}
 	const en = status.enums.find((e) => e.name === type.name);
 	if (en) return !en.has_associated_data;
-	return !status.traits.some((t) => t.name === type.name);
+	return has_plain_copy(type.name, status);
+}
+
+/**
+ * Whether a name that is neither a struct nor an enum copies as plain bytes:
+ * a built-in scalar or a bitset. A trait has no copy story (its stored
+ * instance would be shared), and neither does a name this scope cannot see:
+ * the copy pre-pass re-runs while a library body is checked, where a user
+ * trait is out of scope, and an unknown name there is never a primitive.
+ */
+function has_plain_copy(name: string, status: CheckStatus): boolean {
+	if (status.traits.some((t) => t.name === name)) return false;
+	return is_built_in_type(name) || status.bitsets.some((b) => b.name === name);
 }
 
 /** Whether `build_copy` must route the field through a `.copy()` call (a

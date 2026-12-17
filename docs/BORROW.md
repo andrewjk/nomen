@@ -63,14 +63,15 @@ mv struct Holder {
   verifier rejects it, naming the fix (the field clause appears when the field
   itself still needs the `mv` spelling):
   `'Wrapper' cannot be copyable — field 'c' owns heap memory --> mark the
-struct `mv struct Wrapper`and declare the field`mv Config c`, or remove the
-field`.
+  struct `mv struct Wrapper`and declare the field`mv Config c`, or remove the
+  field`.
 - `mv` is allowed on class, trait, and mv struct types. `mv int` or `mv Point`
   (a copyable struct) is a compile error:
   "mv is only allowed for class, trait, or mv struct types, not 'Point'".
-- A trait-typed field is not supported yet — declare the concrete type or
-  `Box<Concrete>` (the boxed-handle field lowering is pending; see
-  FOLLOWUP.md).
+- A trait-typed field (`mv Speaker pet`) holds a boxed handle and owns it:
+  a store boxes a value conformer and reclaims the displaced instance, the
+  owner's destroy frees it, a plain read borrows it, and `mv h.pet swap …`
+  takes it out. `Box<Trait>` is rejected in favour of the trait field.
 
 ### Owning parameters
 
@@ -281,4 +282,4 @@ immutable borrow — assigning to its fields is a compile error ("Cannot mutate
 - Recursive `#destroy` of mv-owned fields frees the full subtree (the
   one-level-deep bug is closed — see `test/recursive-destroy-leak.test.ts`,
   now a passing regression test). Remaining open work: per-field invalidation
-  precision and the trait-typed field lowering are recorded in FOLLOWUP.md.
+  precision is recorded in FOLLOWUP.md.

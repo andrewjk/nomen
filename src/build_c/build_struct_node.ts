@@ -1,4 +1,5 @@
 import {
+	is_trait_field_type,
 	owned_fixed_string_array_length,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
@@ -651,12 +652,13 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 						const field_struct = status.structs.find(
 							(s) => s.name === mono_struct_name(field.type, status) && !s.is_simple_type,
 						);
-						const field_trait = status.traits.find((t) => t.name === field.type.name);
+						// A trait-typed param is the boxed handle the field holds
+						// (B5), so it is stored as is, like a class pointer.
 						// A heap `Array<T>` param is already the buffer pointer
 						// the field holds — never the element struct by pointer
 						// (the type name keys the ELEMENT).
 						const is_heap_array = field.type.storage_kind === "heap_array";
-						if (!is_heap_array && ((field_struct && !field_struct.is_class) || field_trait)) {
+						if (!is_heap_array && field_struct && !field_struct.is_class) {
 							status.code += `*`;
 						}
 						// The param, as the ctor signature spells it (c_param_decl).
@@ -1626,6 +1628,13 @@ function build_auto_destroy_body(node: StructNode, status: BuildStatus) {
 		if (field.type.name === "func" && (node.is_class || node.is_owning === true)) {
 			const f = `((struct nomen_closure *)self->${field.name})`;
 			status.code += `if (${f} && ${f}->owned) { if (${f}->destroy_env) ${f}->destroy_env(${f}->env); free(${f}->env); free(${f}); }\n`;
+			continue;
+		}
+		// A trait-typed field owns its boxed handle (B5): destroy through the
+		// trait shim (the concrete type is only known at run time), then free.
+		if (is_trait_field_type(field.type, status)) {
+			const f = `self->${field.name}`;
+			status.code += `if (${f}) { ${field.type.name}_destroy(${f}); free(${f}); }\n`;
 			continue;
 		}
 		// Resolve the MONOMORPHIZED struct for a generic field type (e.g.

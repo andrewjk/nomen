@@ -169,6 +169,26 @@ export function has_struct_fields_with_destroy(struct: StructNode, table: Struct
 }
 
 /**
+ * Whether the struct has a trait-typed field (B5): the field holds an owned
+ * boxed handle, reclaimed through the trait's `<Trait>_destroy` shim and
+ * then freed.
+ */
+export function struct_has_trait_field(struct: StructNode, table: EnumAwareTable): boolean {
+	return struct.fields.some((f) => is_trait_field_type(f.type, table));
+}
+
+/** Whether a field of this type is an owned trait handle (B5). */
+export function is_trait_field_type(type: Type, table: EnumAwareTable): boolean {
+	return (
+		!!type.name &&
+		!type.is_ref &&
+		!type.is_view &&
+		!type.is_array &&
+		!!table.traits?.some((t) => t.name === type.name)
+	);
+}
+
+/**
  * Whether any TRAIT-DECLARED field of the struct requires destroy handling.
  * A class/mv conformer's trait string defaults are strdup'd at construction
  * (uniform-heap), so a conformer whose OWN field list is empty (all its
@@ -216,6 +236,7 @@ function struct_has_trait_declared_destroy_fields(
 export function struct_needs_destroy(struct: StructNode, table: StructTable): boolean {
 	return (
 		has_destroy(struct) ||
+		struct_has_trait_field(struct, table) ||
 		has_struct_fields_with_destroy(struct, table) ||
 		struct_has_owning_enum_field(struct, table) ||
 		struct_has_owned_func_field(struct) ||

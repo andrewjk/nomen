@@ -1,0 +1,263 @@
+import { describe } from "vite-plus/test";
+
+import { output_batch } from "./output_batch";
+
+// Trait-typed struct fields (STRUCT_PLAN_3 B5): a `mv Trait` field holds a
+// boxed handle — one pointer to a heap instance whose first word is the
+// conformer's vtable, the same shape as a trait local or parameter. Calls
+// dispatch through the field, a store boxes a value conformer and reclaims
+// the displaced instance through `<Trait>_destroy`, and the owning struct's
+// destroy frees whatever the field holds.
+
+const batch = output_batch("trait_fields");
+
+const SPEAKERS = `
+trait Speaker { func speak = (self, out string) }
+mv struct Dog : Speaker {
+	mv string name
+	func speak = (self, out string) { return "dog " + self.name }
+	func #destroy = (ref self) { Console.write("[free \\{self.name}]") }
+}
+struct Cat : Speaker {
+	var int lives
+	func speak = (self, out string) { return "cat \\{self.lives}" }
+}
+mv struct Holder {
+	mv Speaker pet
+}
+`;
+
+describe("trait-typed fields", () => {
+	batch.test(
+		"construct and dispatch through the field; destroy frees it",
+		SPEAKERS +
+			`
+if true {
+	var h = Holder(mv Dog("Rex"))
+	Console.write(h.pet.speak())
+}
+Console.write("|")
+`,
+		"trait_field_dispatch",
+		"dog Rex[free Rex]|",
+	);
+
+	batch.test(
+		"a value conformer is boxed into the field",
+		SPEAKERS +
+			`
+if true {
+	var h = Holder(Cat(7))
+	Console.write(h.pet.speak())
+}
+Console.write("|")
+`,
+		"trait_field_value_conformer",
+		"cat 7|",
+	);
+
+	batch.test(
+		"reassigning the field reclaims the displaced instance",
+		SPEAKERS +
+			`
+if true {
+	var h = Holder(mv Dog("Rex"))
+	h.pet = Cat(9)
+	Console.write(h.pet.speak())
+	h.pet = Dog("Max")
+	Console.write(";" + h.pet.speak())
+}
+Console.write("|")
+`,
+		"trait_field_reassign",
+		"[free Rex]cat 9;dog Max[free Max]|",
+	);
+
+	batch.test(
+		"a trait local moves into the field",
+		SPEAKERS +
+			`
+if true {
+	var Speaker s = Dog("Rex")
+	var h = Holder(Cat(1))
+	h.pet = mv s
+	Console.write(h.pet.speak())
+}
+Console.write("|")
+`,
+		"trait_field_move_local",
+		"dog Rex[free Rex]|",
+	);
+
+	batch.test(
+		"the field passes to a borrowed trait parameter",
+		SPEAKERS +
+			`
+func greet = (Speaker s, out string) { return "hi " + s.speak() }
+if true {
+	var h = Holder(Cat(2))
+	Console.write(greet(h.pet))
+}
+Console.write("|")
+`,
+		"trait_field_borrow_arg",
+		"hi cat 2|",
+	);
+
+	batch.test(
+		"a trait-typed local borrows the field's handle",
+		SPEAKERS +
+			`
+if true {
+	var h = Holder(mv Dog("Rex"))
+	var Speaker p = h.pet
+	Console.write(p.speak())
+}
+Console.write("|")
+`,
+		"trait_field_borrow_local",
+		"dog Rex[free Rex]|",
+	);
+
+	batch.test(
+		"swap moves the handle out and boxes the replacement in",
+		SPEAKERS +
+			`
+if true {
+	var h = Holder(mv Dog("Rex"))
+	var Speaker old = mv h.pet swap Cat(4)
+	Console.write(old.speak() + ";" + h.pet.speak())
+}
+Console.write("|")
+`,
+		"trait_field_swap",
+		"dog Rex;cat 4[free Rex]|",
+	);
+
+	batch.test(
+		"a function dispatches through a borrowed owner's trait field",
+		SPEAKERS +
+			`
+func name_of = (Holder h, out string) { return h.pet.speak() }
+if true {
+	var h = Holder(mv Dog("Rex"))
+	Console.write(name_of(h))
+}
+Console.write("|")
+`,
+		"trait_field_param_owner",
+		"dog Rex[free Rex]|",
+	);
+
+	batch.test(
+		"a method dispatches through self's trait field (injection shape)",
+		`
+trait Logger { func log = (self, string msg, out string) }
+struct Plain : Logger {
+	func log = (self, string msg, out string) { return msg }
+}
+struct Loud : Logger {
+	func log = (self, string msg, out string) { return msg + "!" }
+}
+mv struct Service {
+	mv Logger logger
+	func run = (self, out string) { return self.logger.log("ran") }
+}
+if true {
+	var a = Service(Plain())
+	var b = Service(Loud())
+	Console.write(a.run() + " " + b.run())
+}
+`,
+		"trait_field_injection",
+		"ran ran!",
+		{ js: true },
+	);
+
+	batch.test(
+		"a nullable trait field starts null and takes a conformer",
+		SPEAKERS +
+			`
+mv struct Slot {
+	mv Speaker? pet
+}
+if true {
+	var s = Slot(null)
+	if s.pet == null { Console.write("empty;") }
+	s.pet = Cat(1)
+	if s.pet != null { Console.write("full;") }
+	s.pet = null
+	if s.pet == null { Console.write("empty again;") }
+}
+Console.write("|")
+`,
+		"trait_field_nullable",
+		"empty;full;empty again;|",
+	);
+
+	batch.test(
+		"a struct with a trait field is destroyed as a List element",
+		SPEAKERS +
+			`
+if true {
+	var holders = List<Holder>()
+	holders.push(Holder(mv Dog("Rex")))
+	holders.push(Holder(Cat(3)))
+	Console.write("\\{holders.length};")
+}
+Console.write("|")
+`,
+		"trait_field_in_list",
+		"2;[free Rex]|",
+	);
+
+	batch.test(
+		"a List<Trait> field (no copy is synthesized for it)",
+		SPEAKERS +
+			`
+mv struct Zoo {
+	mv List<Speaker> pets
+}
+if true {
+	var z = Zoo(List<Speaker>())
+	z.pets.push(mv Dog("Rex"))
+	z.pets.push(Cat(3))
+	for i of 0 .. z.pets.length {
+		var Speaker p = z.pets.at(i)
+		Console.write(p.speak() + ";")
+	}
+}
+Console.write("|")
+`,
+		"trait_field_list_field",
+		"dog Rex;cat 3;[free Rex]|",
+	);
+
+	batch.test(
+		"JS: construct, dispatch and reassign a trait field",
+		`
+trait Shape { func area = (self, out int) }
+struct Square : Shape {
+	var int side
+	func area = (self, out int) { return self.side * self.side }
+}
+struct Rect : Shape {
+	var int w
+	var int h
+	func area = (self, out int) { return self.w * self.h }
+}
+mv struct Frame {
+	mv Shape shape
+}
+if true {
+	var f = Frame(Square(3))
+	Console.write("\\{f.shape.area()};")
+	f.shape = Rect(2, 5)
+	Console.write("\\{f.shape.area()}")
+}
+`,
+		"trait_field_js",
+		"9;10",
+		{ js: true },
+	);
+});

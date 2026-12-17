@@ -15,16 +15,6 @@ the "STRUCT_PLAN_3" labels below are its section names.)
   E2 endgame (a real transfer) is deferred; the current model is sound
   and matches the pre-D3 output for capture-then-reassign shapes.
 
-### Trait-typed FIELDS on mv structs (the B5 remainder)
-
-Rejected with a named fix ("declare it with the concrete type, or
-`Box<Concrete>`") until the boxed-handle field lowering exists — field
-storage as a `void*`-shaped handle plus vtable dispatch THROUGH a field
-(both backends; the aarch64 field-shaped dispatch path still carries the
-pre-B4 inline shape and the C field member type needs `void *`). Not in
-the R shape menu (fields hold concrete types / `Box` / `WeakHandle`), so
-this may stay rejected permanently if R doesn't need it.
-
 ### B4 residual corners (deliberate, recorded for later)
 
 - **Root-scope trait consts** (`const Named n = Alice()`) are still
@@ -191,7 +181,7 @@ lands here instead of growing `#`-members.
   shape AT the declaration site (a compile error where you write
   `: HeapWrapper<T>`, never silent misbehavior at a use site), and the
   declared field is the same offset information the B5 field-dispatch
-  design needs (see "Trait-typed FIELDS on mv structs" above).
+  design used.
 - **Nothing** → pure semantic marker that TRIGGERS a compiler contract.
   Markers trigger, they don't encode — the semantics live in the compiler
   and conformance is the opt-in (Rust's `Copy`/`Send`/`Sized` are the

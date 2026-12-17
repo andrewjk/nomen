@@ -258,6 +258,8 @@ export function type_owns_heap(t: Type, status: CheckStatus): boolean {
 	if (!t.name || t.is_ref || t.is_view) return false;
 	if (t.name === "string") return true;
 	if (is_class_type(t.name, status) || is_box_type(t.name, status.structs)) return true;
+	// A trait-typed value is a boxed handle that owns its heap instance (B4).
+	if (status.traits.some((tr) => tr.name === t.name)) return true;
 	const en = status.enums.find((e) => e.name === t.name);
 	if (en) {
 		if (en.is_owning) return true;

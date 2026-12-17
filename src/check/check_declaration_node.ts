@@ -1199,7 +1199,18 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			!((decl.value as AccessNode).access as AccessFieldNode).generic_unwrap
 		) {
 			const field_type = type_from_value_node(decl.value, status);
-			if (field_type.name && is_owning_struct_type_requiring_move(field_type, status)) {
+			// A trait-typed field (B5) holds an owned handle: a plain read
+			// borrows it (the owner still frees it), and `mv` out of it takes
+			// the same swap revalidation an owning struct field does.
+			const field_is_trait =
+				!!field_type.name &&
+				!field_type.is_ref &&
+				!field_type.is_array &&
+				status.traits.some((t) => t.name === field_type.name);
+			if (
+				field_type.name &&
+				(is_owning_struct_type_requiring_move(field_type, status) || field_is_trait)
+			) {
 				const access_field = (decl.value as AccessNode).access as AccessFieldNode;
 				const field_name = access_field.name;
 				// A destructuring binding off a compiler TEMP (`var [a, b] =
@@ -1234,6 +1245,8 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 						`cannot destructure '${field_type.name}' out of an array element — bind the element first (\`var e = pairs.at(i)\`) or read the field with .copy()`,
 						decl.value.start,
 					);
+				} else if (!decl.value.is_moved && field_is_trait) {
+					// A plain read of a trait field: a borrow of its handle.
 				} else if (!decl.value.is_moved && !temp_rhs) {
 					add_error(
 						status,

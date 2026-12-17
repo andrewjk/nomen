@@ -92,11 +92,10 @@ mv struct Holder {
 		});
 	});
 
-	describe("trait-typed fields are not supported yet", () => {
-		// STRUCT_PLAN_3 B5: a trait handle is a boxed, mv value (B4), but
-		// the FIELD lowering (boxed handle storage + vtable dispatch through
-		// the field) is not built yet — the error names the fix. A class with
-		// a trait field keeps working (HandleBuffer routing).
+	describe("trait-typed fields own their handle", () => {
+		// STRUCT_PLAN_3 B5: a trait-typed field holds a boxed handle that it
+		// owns, so a plain (copyable) struct cannot hold one — the Copyable
+		// verifier names the fix.
 		test("struct with trait field using mv", () => {
 			const input = `
 trait Speaker {
@@ -110,7 +109,7 @@ struct Holder {
 			expect(without_fix(parsed.errors)).toEqual([
 				test_error(
 					input,
-					"a trait-typed field is not supported yet — declare 's' with the concrete type that conforms to 'Speaker', or `Box<Concrete>`",
+					"'Holder' cannot be copyable — field 's' owns heap memory --> mark the struct `mv struct Holder`, or remove the field",
 					6,
 					3,
 				),

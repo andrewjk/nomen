@@ -1482,6 +1482,32 @@ pub func main = () {
 	});
 
 	describe("spec: mv structs (types section)", () => {
+		test("trait-typed field holds any conformer", () => {
+			const input = `
+trait Speaker {
+	func speak = (self, out string)
+}
+
+struct Cat: Speaker {
+	var int lives
+	func speak = (self, out string) { return "cat" }
+}
+
+struct Dog: Speaker {
+	func speak = (self, out string) { return "dog" }
+}
+
+mv struct Holder {
+	mv Speaker pet
+}
+
+var h = Holder(Cat(9))
+Console.write(h.pet.speak())
+h.pet = Dog()
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
 		test("mv struct declaration and construction", () => {
 			const input = `
 mv struct Config {
