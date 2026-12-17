@@ -1,3 +1,4 @@
+import { ends_straight_line } from "./asm_classify.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
 /**
@@ -35,7 +36,6 @@ export function set_vector_copy_prop_enabled(enabled: boolean): void {
 }
 
 const COPY_RE = /^mov v(\d+)\.16b, v(\d+)\.16b$/;
-const STOP_RE = /^(b|bl|blr|br|ret|retaa|retab|cbz|cbnz|tbz|tbnz|svc|eret|brk|hlt|b\.\w+)$/;
 // Ops whose destination is also an input.
 const ACCUM_RE =
 	/^(fmla|fmls|mla|mls|bsl|bit|bif|ins|tbx|sdot|udot|fcmla|fmlal|fmlal2|fmlsl|fmlsl2|sqrdmlah|sqrdmlsh|smlal|smlal2|umlal|umlal2|smlsl|smlsl2|umlsl|umlsl2|sadalp|uadalp|sri|sli|srsra|ursra|ssra|usra)$/;
@@ -127,7 +127,7 @@ export function propagate_vector_copies_lines(input: string[]): string[] {
 			return named.has(label[1]) || t !== `${label[1]}:` ? { kind: "stop" } : { kind: "skip" };
 		}
 		const ins = parse_asm_instruction_shared(t, j + 1);
-		if (!ins || STOP_RE.test(ins.op)) return { kind: "stop" };
+		if (!ins || ends_straight_line(ins.op)) return { kind: "stop" };
 		const sp = t.search(/\s/);
 		const op = sp < 0 ? t : t.slice(0, sp);
 		const ops = sp < 0 ? [] : split_operands(t.slice(sp + 1));
