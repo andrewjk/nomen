@@ -167,43 +167,6 @@ It can stay Coroutine-specific; `Spawnable<T>`'s surface remains
 
 ## aarch64 code-quality notes
 
-### Post-processing passes dominate large builds
-
-On a synthetic 1609-function corpus, ~15 s of an ~18.8 s build phase is
-the UNCONDITIONAL asm post-processing pipeline, all linear but with heavy
-per-line regex work (the three profiled hotspots were cheapened
-2026-10-01, byte-identical outputs, ~30% off the pipeline). If
-large-program builds need more headroom, the remaining cost is each
-pass's own per-line analysis — a shared `label/directive/alias/code` memo
-keyed on the trimmed line is the next candidate.
-
-## Tranche-3 shelved pieces (measured, not shipped)
-
-ASM_PLAN_5 tranche 3 landed the ext-borrow machinery + hardenings; these
-were tried in the same session and reverted (full bench matrix
-byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
-
-- **x15 reservation**: withholding x15 function-wide whenever any loop
-  holds a pinnable accessor cost +0.02 on pidigits and LOST the D6
-  x23/x24 pins. Verdict: pool-shift cost exceeds pin benefit at this
-  shape; revisit only with a per-function proven trade.
-- **Nested-loop pin refusal**: skipping pins for loops containing nested
-  loops — unmeasured benefit, shelved to keep the tranche codegen-neutral.
-- **collect_var_refs coverage** (method-arg params under `access_func`,
-  if/match/switch branch fields, ref/mov address-taken): broad promotion
-  effects need their own tranche with isolated timing receipts. (The
-  coupled `_param_N`/`_vn_N` promotion exclusion SHIPPED — neutral.)
-- **Promotion site-sharing**: sharing loop claims onto decl-site regs
-  under the adjacency proof — needs an isolated receipt (the D-arm
-  collision it targets refuses by construction, but no bench proves the
-  gain).
-- **Session-2 forensics**: the preheader `_vn = wd_off + u_len + 1` hoist
-  IS firing in div_to's D4 loops; the in-body index chains still read
-  u_len from its slot and rebuild. Whether the recorded eval+argN splice
-  survives to the eval dispatch for these statements is the open
-  question — rebuild the repro from the test harness (check_output's
-  audit path), not a hand-written mini.
-
 ### ASM gotchas (kept for future work)
 
 - `ldp/stp` simm7-scaled range tops out at **+504** — use the guarded
@@ -248,6 +211,33 @@ byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
   functions with bodies); an empty-body free function used purely as a
   file-scope carrier gets skipped on aarch64 (its content never emits —
   put such blocks in a real method, e.g. set_content_size).
+
+## Tranche-3 shelved pieces (measured, not shipped)
+
+ASM_PLAN_5 tranche 3 landed the ext-borrow machinery + hardenings; these
+were tried in the same session and reverted (full bench matrix
+byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
+
+- **x15 reservation**: withholding x15 function-wide whenever any loop
+  holds a pinnable accessor cost +0.02 on pidigits and LOST the D6
+  x23/x24 pins. Verdict: pool-shift cost exceeds pin benefit at this
+  shape; revisit only with a per-function proven trade.
+- **Nested-loop pin refusal**: skipping pins for loops containing nested
+  loops — unmeasured benefit, shelved to keep the tranche codegen-neutral.
+- **collect_var_refs coverage** (method-arg params under `access_func`,
+  if/match/switch branch fields, ref/mov address-taken): broad promotion
+  effects need their own tranche with isolated timing receipts. (The
+  coupled `_param_N`/`_vn_N` promotion exclusion SHIPPED — neutral.)
+- **Promotion site-sharing**: sharing loop claims onto decl-site regs
+  under the adjacency proof — needs an isolated receipt (the D-arm
+  collision it targets refuses by construction, but no bench proves the
+  gain).
+- **Session-2 forensics**: the preheader `_vn = wd_off + u_len + 1` hoist
+  IS firing in div_to's D4 loops; the in-body index chains still read
+  u_len from its slot and rebuild. Whether the recorded eval+argN splice
+  survives to the eval dispatch for these statements is the open
+  question — rebuild the repro from the test harness (check_output's
+  audit path), not a hand-written mini.
 
 ## Endgame: compiler magic keyed on marker traits
 
@@ -795,20 +785,6 @@ reproduce under lldb (timing), and macOS wrote no crash report for it. 64
 client fibers and 64 handler fibers on few workers; suspect a fiber/netpoller
 wake race.
 
-## Found porting distilled to Nomen (~/Source/distilled-nomen)
-
-Issues hit while writing the distilled-nomen runtime (`src/Distilled/` there) with the
-compiler at `c483da18`. Each workaround in that repo points back here. aarch64 unless
-noted.
-
-### Namespaces, packages and tests
-
-- **Test compile time** (partly fixed: the distilled suite went from 1,053 s to 253 s).
-  Each test file still recompiles the whole library, now in parallel on worker threads.
-  What remains per file is the always-on asm passes (`step`, ~23 s on the largest
-  smoke test), clang, and running the binary. Caching the checked library between
-  files, or compiling all test files into one binary, would cut the rest.
-
 ## Loop bodies see first-iteration facts
 
 `check_while_loop_node` / `check_for_loop_node` check the body once, in a
@@ -831,42 +807,13 @@ explicit `if j < 4` guard (see test/array_2.test.ts). Deriving
 `j <= max(start, N)` when the step is the only `+= 1` assignment would
 restore it.
 
-## aarch64: write-only emitter temp slots stay in hot loops
+## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 
-Emitter temporaries such as the `i + 1` index of `perm.at(i + 1)` are stored
-to frame slots every iteration and never read back (fannkuch's flip loop:
-`str x0, [x29, #744]` inside `L.while_33`). `asm_fp_dce.ts` already prices
-frame slots but deletes only FP-source stores, and it gives up on any
-function that keeps an `add xD, x29, #k` address live (every array local
-does). A text-level experiment that deleted GPR stores to slots no
-`[x29, #k]` load names — even restricted to functions with no frame address
-at all — changed the output of every bench tried, so these slots are read
-through paths a line scan cannot see; where it did apply, the instruction
-gain was small (pidigits −1.4%, most benches flat). A sound version needs
-object bounds from the emitter (`allocate_stack_space` knows each
-allocation's offset and size, so a derived pointer could only reach its own
-object) plus the FP-DCE liveness extended to GPR stores.
-
-## aarch64: x19–x22 as extra homes for hot slots — measured, no gain
-
-Prototype (bench `.s` post-pass): in a function where every x19–x22
-mention sits inside a balanced `stp/str … [sp, #-16]!` … `ldp/ldr …
-[sp], #16` wrapper (the emitter's scratch protocol, which preserves the
-register), move up to four loop-touched 64-bit `[x29, #k]` slots into the
-free registers, saving each register into its now-unused slot after
-`mov x29, sp` and restoring it before the epilogue. Outputs matched on 11
-benches, but instruction counts were flat (within ±1%): the hot kernels
-use x19–x22 unwrapped (method `self`, argument pointers, struct params), so
-the functions that qualify are the cold ones. A real gain needs the
-emitter's ABI/scratch use of x19–x22 moved elsewhere first.
-
-## Nullable-element slots carry a vtable word
-
-An `int?[]` slot is the wrapper struct, so it carries every struct's leading
-`_vt` word (24 bytes for `int?`, 16 for `bool?`). A layout flag for
-compiler-generated structs that never dispatch through a vtable would cut the
-slot to `{ value, value_has }`; the aarch64 field-offset walk and the C
-`build_struct_body` both assume the word today.
+`is_headerless` drops the vtable word from non-owning nullable wrappers whose
+headerless layout stays multiword (`int?[]` 24→16 bytes). Sub-word wrappers
+(`bool?` etc.) would shrink to one word (≤8 bytes), below the aarch64 raw
+Buffer/Array bodies' `T_SIZE > 8` value-struct convention; making them
+headerless needs a `T_IS_VALUE_STRUCT` split through those generic bodies.
 
 ## mandelbrot: aarch64 kernel is 1.2x C in cycles, cause not found
 
@@ -986,15 +933,6 @@ open questions are `+`-joined multiple bounds (as on structs), bounds on
 bound (strict, like Rust, is the point). Needs parser, checker, SPEC and
 tree-sitter coverage.
 
-## `Map.add` could be marked `inline`
-
-Explicit `inline` on `Map.add` used to segfault knucleotide on aarch64 (a
-moved `int` key spliced as an address). It no longer does: the hit path
-splices into `count_all` (only `add_insert` stays a call) and the output
-matches C. C inlines it already, at about half aarch64's instructions per
-window; whether `pub inline func add` pays off on aarch64 needs a timing run
-on a large input (bench/knucleotide_input.txt runs in ~10 ms).
-
 ## Generic methods on System structs don't link in split builds
 
 A generic method on a non-generic System struct (`func add<T> = (self,
@@ -1018,17 +956,6 @@ volatile asm hides, and `test/coroutines.test.ts` checks the redirect lands
 ahead of the library code. Still to do: build a release binary on Linux, read
 its disassembly for a Tcp send loop, and confirm `__nomen_errno_location` is
 called after each park.
-
-## Share non-empty string literals too
-
-Recorded 2026-12-08. An owned empty string now points at a shared,
-never-freed buffer (`nomen_empty_buf`, see `C_EMPTY_STRING_RUNTIME` in
-`src/build.ts`), which removed about a quarter of the allocations in the
-allmark benchmark. Short literals stored into owning slots (`node.type =
-"text"`) still copy: `nomen_str_dup(nomen_str_lit(...))` on C, `emit_strdup`
-on aarch64. Sharing those means not copying a literal until it is written,
-which needs an owns-buffer bit per string (a flag or a tagged pointer) and is
-a change to the string ABI on both backends.
 
 ## Cancellation-loop warning: misses
 
@@ -1153,68 +1080,6 @@ allocate and fill it.
   allocator spill the loop's invariants (starts, finals) to the frame. The
   plain loop keeps them inline for that reason.
 
-## aarch64 keeps loop-invariant constants inside loops with calls
-
-lru's main loop rebuilds `movz/movk x0, #1103515245` and `mov x2, #12345`
-on every iteration (clang hoists both into callee-saved registers), and its
-counter `i` and the `n0`/`n1` temporaries round-trip through stack slots.
-asm_loop_promote only handles call-free cycles; a loop with calls needs a
-callee-saved register the function doesn't use (and the prologue/epilogue
-to save it). About 6 instructions per lru iteration, more in other loops.
-
-Tried (branch `worktree-agent-a400ac1cba4be2875`, commit d6afed07, not
-landed): a pass hoisting the constants into unused callee-saved registers,
-pushing them in the prologue (padded to 64 bytes) when no saved one is free.
-lru: -2.1% instructions but cycles flat within noise (about -0.4% median),
-other benchmarks at most -1.7% instructions, so the frame rewriting wasn't
-worth its risk. The bigger cost is the stack slots: main passes `&lru` to
-its calls, so at the assembly level nothing bounds that object and `i`,
-`n`, `n0`, `n1` can't be proved distinct from its fields. Promoting them
-needs the emitter (it knows the locals are separate); treating the update
-clause as a write in `promote_loop_locals` promoted `i` for another -1%
-on lru but cost edigits 0.17% (it took asm_inline_rebind's spare register).
-
-## aarch64 compile times are still above 0.17.4
-
-bench/compile_nomen.ts, median of 3, against nomen-lang@0.17.4 on the same
-machine (ms, total / check / build; the machine was busy, so ±50 ms):
-
-| program          | backend | 0.17.4            | now               |
-| ---------------- | ------- | ----------------- | ----------------- |
-| pidigits         | aarch64 | 1776 / 297 / 1134 | 2147 / 361 / 1449 |
-| pidigits         | C       | 908 / 267 / 138   | 947 / 384 / 177   |
-| json-serde-typed | aarch64 | 2242 / 387 / 1452 | 2706 / 465 / 1954 |
-| json-serde-typed | C       | 1438 / 361 / 230  | 1509 / 528 / 309  |
-| regex-redux      | aarch64 | 2349 / 458 / 1472 | 2940 / 594 / 2015 |
-| regex-redux      | C       | 1559 / 457 / 211  | 1306 / 537 / 245  |
-| helloworld       | aarch64 | 552 / 147 / 167   | 440 / 180 / 163   |
-| helloworld       | C       | 494 / 140 / 68    | 353 / 178 / 86    |
-
-Done since 0.17.4: clang no longer sees library functions `main` can't
-reach (build_c/prune_c_functions.ts); the literal-realloc path is out of
-line; the CLI keeps the System library's file scans between runs
-(src/lib.ts, about 0.1 s per compile); the aarch64 companion no longer
-carries the concurrency runtime unless the program uses it; the asm prune
-drops unused trait tables and constant arrays; and the CLI, `nomen test`
-and the bench runner skip checking and building the library functions
-nothing live names (check/utils/dead_library.ts, compile_program.ts:
-20–90 ms per compile, least on regex-redux, which uses most of the
-library).
-
-Left:
-
-- Checking is still 40–170 ms slower. The dead-body skip is by name, so
-  shared method names keep a lot alive: any `append` keeps
-  `StringBuilder.append(float)`, which keeps `float` and its formatter. A
-  skip keyed on receiver types would need the checker's types, so it
-  would have to run during checking rather than before it.
-- The aarch64 build is 300–550 ms slower: about 15 passes added since
-  0.17.4 (10–30 ms each), and live code is about 20% larger (regex-redux
-  14.9k → 18.2k `.s` lines). The largest costs are still dead float
-  values, dead cycle moves and copy coalescing at about 0.1 s each; each
-  pass re-parses the lines, so one shared parsed form is the bigger lever.
-- The C prune itself costs about 30 ms per build.
-
 ## Leftovers from checking generic struct methods per instantiation
 
 `monomorphize` now checks every mono method clone (`check_mono_method`).
@@ -1274,16 +1139,6 @@ mandelbrot 4000 686 / 655 / 594. Cheap fixes are used up; the rest needs:
   nbody's sqrt/div into `.2d` ops by hand (one pair: 536 → 535), a
   single-writeback prologue for fibonacci, `-mcpu=native` for the C build.
 
-## aarch64: a float `+=` of array reads spills through the stack
-
-`total += a.at(i) * b.at(i)` on two `Array<float>` params (with `total` in
-`d8`) loads each element into `d0` and round-trips the accumulator and the
-first product operand through `str …, [sp, #-16]!` / `ldr …, [sp], #16`
-every iteration. Not investigated: a likely cause is that the compound
-form doesn't reach build_assignment_node's call-free float expression tree
-(v16+ temps). Seen in `test/public_buffer_array.test.ts` ("a float Array element
-loads straight into a d register"); the same code at 46e0caa93.
-
 ## aarch64: mandelbrot's remaining gap to the old resident kernel
 
 The resident kernel (built for mandelbrot's exact shape) was replaced by
@@ -1320,46 +1175,6 @@ hand copy in `Map_int_int_add`: a 96-byte frame appears, the hash tag spills to
 Once the aarch64 inliner splices a one-loop callee with an early return
 without the frame and spills (and threads the return value's sign test into
 the branch), the copies can collapse into the helper. Until then they stay.
-
-## String and StringBuilder raw bodies: Nomen versions measured slower
-
-Rewriting `String`'s `==`, `<`, `to_string`, `+` and `*`, and
-`StringBuilder`'s `append_char`, `append_int` and `take_since`, in Nomen
-(over `memcmp`/`memcpy` foreign funcs, with a StringBuilder and an
-exact-size `reserve_exact` for the allocating ones) gave the same output and
-passed `--audit`, but lost on the release benchmarks (cycles, new vs raw,
-load ~10):
-
-| op | C | aarch64 |
-|---|---|---|
-| `==` | -5% | +20% |
-| `<` | -2% | +7% |
-| `append_char` | -9% | +10% |
-| `to_string` (copy) | +2% | +25% |
-| `+` | +8% | +27% |
-| `append_int` | +31% | +24% |
-| `take_since` | +27% | +30% |
-| `*` | +71% | +48% |
-
-So they stay raw. What the aarch64 code showed, for whoever revisits:
-
-- A fat `string` parameter (`other`) is spilled to an 80-byte frame and
-  reloaded just to read its length.
-- `foreign func memcmp = (…, out int32)`: the narrow result needs a `sxtw`
-  in the adapter, which keeps it off the direct-call fast path
-  (`register_passthrough_foreign`), so every compare goes through
-  `foreign_memcmp`. Folding the extension into the call site would let a
-  narrow-result foreign be called directly.
-- `+`, `to_string`, `*` and `take_since` pay for a StringBuilder (init,
-  `ensure` per append, `to_string`'s capacity check and field resets) that
-  the raw bodies don't have. `*` appends `count` times through `append`.
-- `append_int` divides once per digit; the raw versions do two digits per
-  step (C) or build the digits in registers (aarch64).
-
-The primitives (`String.slice`, `StringBuilder.view_range`,
-`StringBuilder.to_string`) are how a pointer and length become a string or
-view, and `Console.write`/`unbuffered` need `printf`'s C varargs or the
-`stdout` global; those have no Nomen form at all.
 
 ## Indexing a `string` array with an unproven index: misleading error
 
@@ -1408,16 +1223,3 @@ pub func main = () {
 in main_companion.o`. The companion's spawn trampoline calls a renamed
 `_nomen_log`, which the assembly never defines. The C backend runs it, and so
 does the same program with the function named `note` or `print`.
-
-## lru and bench2 loops are about 2× slower than the README's last numbers
-
-Found running bench and bench2 for the 0.18 README update (2026-12-17). Both
-reproduce in isolation with hyperfine, so they aren't load noise:
-
-- `bench/nomen/lru.nm` (`1000 20000000`): Nomen/A 1.23s (was 524ms), Nomen/C
-  0.91s (was 413ms). Both backends, so likely a library change (`Map`,
-  `LinkedList`) rather than codegen.
-- `bench2/nomen/loops.nm` (`40`): Nomen/A 2.06s (was 971ms). Nomen/C is
-  unchanged at 0.60s, so this is aarch64 codegen (the inner `%` loop).
-
-Bisect from the commit that last updated the README tables.

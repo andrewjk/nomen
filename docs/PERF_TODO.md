@@ -56,6 +56,34 @@ Ordered by expected win per unit of effort.
   escape check on the local.
 - Larger arrays, or a length known only at run time (alloca with a cap).
 
+### Compiler compile time vs 0.17.4
+
+`bench/compile_nomen.ts` on HEAD is still slower than `nomen-lang@0.17.4`.
+(Paired CPU runs measured 1.44× check / 1.20× build on pidigits and 1.73×
+check / 1.58× build on regex-redux. The original table predates the
+2026-12-16 public-API benchmark conversion; refresh it when re-measuring.)
+
+Left:
+
+- Checking is still slower: the dead-body skip is by name, so shared method
+  names keep dead `float` and its formatter alive; receiver-type skipping
+  needs the checker's types and would have to run during checking.
+- The aarch64 build is still slower: the multi-pass asm pipeline dominates;
+  live output also grew (~14.9k → 19.3k `.s` lines on regex-redux). Costs are
+  spread across ~15-added passes at ~0.1 s each; a shared parsed IR is the
+  remaining big lever.
+- The C prune (`build_c/prune_c_functions.ts`) itself still costs ~30 ms per
+  build.
+
+### Cache the checked library across `nomen test` files
+
+Each test file still re-parses/checks/builds its whole library; worker
+threads only parallelize files. A current-HEAD debug compile of
+distilled-nomen's largest smoke test (`test/smoke_s_z.test.nm`) alone took
+over 2.5 min CPU before link/run. Caching the checked library between files
+(or compiling all test files into one binary) would cut the rest and would
+also cut Nomen's own `nomen test` suite time.
+
 ## Rejected — don't re-suggest
 
 - A faster allocator (slab/bump): built, measured neutral on performance cores
@@ -73,3 +101,22 @@ Ordered by expected win per unit of effort.
   bench/IMPROVEMENTS.md.
 - GC tuning, JIT tiering, write barriers (no counterpart), and profile-guided
   devirtualization or layout (needs a profiling build).
+- Lowering Map/Set's load factor below 3/4 (e.g. 7/16) on lru evidence:
+  7/16 makes lru 35% (A) / 46% (C) faster (cycles −34%/−50%) and leaves
+  knucleotide neutral (±1–2%), but the doubled table capacity costs
+  `element_borrow_reads` 12–14% time (+12–22% cycles, +37–41% RSS) and
+  `map_remove` +77% RSS / +8% cycles. 3/4 is the memory/cache trade-off;
+  hash mixing (`59c8395a7`) stays.
+- Rewriting `String`'s `==`, `<`, `to_string`, `+`, `*` and
+  `StringBuilder`'s `append_char`, `append_int`, `take_since` in Nomen over
+  `memcmp`/`memcpy` foreign funcs: same output and audit-clean, but lost on
+  the release benchmarks (C −5% to +71%, aarch64 +7% to +48%). They stay
+  raw. (The narrow-result foreign adapter lead was resolved: pass-through
+  narrow-result externs are now called directly with `sxtw` folded at the
+  call site.)
+- A shared per-line `label/directive/alias/code` memo across the aarch64 asm
+  passes: tried 2026-12-17, byte-identical output, measured neutral (pidigits
+  full 60-step pipeline CPU 1.002× vs baseline, 3 paired interleaved rounds).
+  The pipeline still dominates aarch64 builds, but the saved `trim()`/regex
+  work is offset by the memo lookup; a shared parsed IR would be the remaining
+  lever, not a line-classification cache.

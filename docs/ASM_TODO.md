@@ -89,5 +89,27 @@ landed; PLAN_7's pidigits target is met-or-structurally-accounted
   a convention registry.
 - **ASM_PLAN_5 tranche-3 shelved pieces**: x15 reservation, nested-loop pin
   refusal, `collect_var_refs` coverage, promotion site-sharing.
+- **Loop-invariant constants in call-bearing loops** — tried (branch
+  `worktree-agent-a400ac1cba4be2875`, commit `d6afed07`, not landed):
+  hoisting constants into unused callee-saved registers cut lru
+  instructions 2.1% but cycles were flat (~−0.4% median); update-clause
+  write promotion gained 1% on lru but cost edigits 0.17%. lru's
+  `i`/`n0`/`n1` stack slots need emitter object bounds because `&lru`
+  escapes.
+- **x19–x22 as extra homes for hot slots** — prototype post-pass matched
+  outputs on 11 benches, instructions flat within ±1%; hot kernels use
+  x19–x22 unwrapped (`self`, args), so only cold functions qualify. Reopen
+  only after emitter ABI/scratch changes.
+- **Write-only emitter temp slots above an escaped array** — dead GPR frame
+  stores below the lowest escaped address already drop (`asm_fp_dce`, since
+  `19748c5b3`); fannkuch's flip-loop `str x0, [x29, #744]` sits above an
+  escaped array and needs per-object allocation bounds from
+  `allocate_stack_space` + GPR liveness. Text-level deletion was unsound
+  (changed output on every bench tried) and small where it applied
+  (pidigits −1.4%, most flat).
+- **`Map.add` marked `inline`** — rejected: on aarch64 the explicit splice
+  spills heavily (frame 224→384 bytes) and measured **1.60× slower** on the
+  ×40 knucleotide input (12 interleaved pairs, 0.432 s → 0.692 s); output
+  matches C. C already inlines it.
 - **PERF.md** is current as of 2026-10-03 (rewritten for the post-arc
   reality; the release-vs-debug table re-measured).
