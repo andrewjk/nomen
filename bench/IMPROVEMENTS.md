@@ -1,15 +1,18 @@
 # Benchmark Performance Improvements
 
-Results from `sh benchmark.sh` (Nomen vs Go / Zig / Rust). Nomen is compiled to
-AArch64 assembly via a non-optimizing code generator, then linked with `clang`.
-Run times are the median of three runs; the workload sizes are set per-benchmark
-in `benchmark.sh`.
+Historical record of the early codegen-optimization arc (items 1–53 below),
+from `sh benchmark.sh` (Nomen vs Go / Zig / Rust). The numbers in this file
+were measured as each item landed and are not current: see `README.md` and
+`bench2/README.md` for the current benchmark tables, `docs/PERF.md` for the
+current optimizer, and `docs/PERF_TODO.md` / `docs/ASM_TODO.md` for the open
+work.
 
-Nomen is consistently the slowest language, often by 10–100×. The causes are
-almost entirely **compiler-level** (no optimization passes) rather than
-algorithmic — the Nomen sources mirror the reference implementations. The notes
-below cover, per benchmark, where the time goes and the highest-leverage fixes.
-A cross-cutting summary is at the end.
+The arc started with Nomen the slowest language, often by 10–100×, with a
+non-optimizing code generator. The causes were almost entirely
+**compiler-level** rather than algorithmic — the Nomen sources mirror the
+reference implementations. The notes below cover, per benchmark, where the
+time went and the highest-leverage fixes; the per-item entries are ordered as
+they landed. A cross-cutting summary is at the end.
 
 Fixes are tagged by where they live:
 
@@ -233,10 +236,10 @@ Changes applied:
     back to the old `fmov target, x0` path. This is a targeted fix for the
     "float arithmetic routes through integer registers" known issue — it
     eliminates the round-trip for nested float expression chains (e.g.
-    `(zr+zr)*zi+ci`) without changing the calling convention or ABI. The full
-    d0-based float-result convention (d0 returns, d0–d7 params, `fcmp` for
-    float comparisons) remains a future improvement. Combined with item 18,
-    lifts mandelbrot 1.76×, nbody 1.40×.
+    `(zr+zr)*zi+ci`) without changing the calling convention or ABI. (The
+    rest of the d0 convention landed later: `fcmp` comparisons in item 26,
+    d0 returns in item 27; d0–d7 params are deferred, see docs/ASM_TODO.md.)
+    Combined with item 18, lifts mandelbrot 1.76×, nbody 1.40×.
 
 18. **Adjacent push/pop peephole elimination** (`build_function_node.ts`):
     The peephole optimizer now removes `str xN, [sp, #-16]!` immediately
@@ -504,7 +507,7 @@ Changes applied:
     associative/commutative), so they vectorize unconditionally — no
     fast_math needed. Accumulation rides `add vACC.<arr>`; horizontal
     combines are kind-specific (`addp d0, v2.2d` for `.2d`, `addv s0,
-v2.4s` for `.4s`), with the combined bits routed `fmov x0, d0` /
+    v2.4s` for `.4s`), with the combined bits routed `fmov x0, d0` /
     `fmov w0, s0` into the standard store (the x↔s move isn't encodable —
     the assembler caught it). Integer `*` reductions still reject (no
     horizontal multiply combine). Behavioral test covers negative sums,
@@ -660,7 +663,7 @@ complex_val)` site corrupted memory.
     `tr - ti` is folded into one `d` buffer so each update touches at most
     three buffers (the NEON planner's per-plan pointer budget), and the lane
     loops are bounded by the buffer `cap` hoisted into a local (`var int
-lanes = zi.cap`) — a runtime trip count, which is what clang's loop
+    lanes = zi.cap`) — a runtime trip count, which is what clang's loop
     vectorizer needs (a literal-8 group body only ever reached unroll+SLP,
     which declines this shape at any -O level; a runtime-bound loop
     vectorizes to `.2d` pairs). Row bytes are stored to a `Buffer<uint8>`
@@ -668,7 +671,7 @@ lanes = zi.cap`) — a runtime trip count, which is what clang's loop
     hash traffic (Nomen has no MD5, so the byte-sum is the verifier).
     Measured min-of-5: n=1000 aarch64 51.5 → 36.9 ms, C 48.5 → 24.7 ms;
     n=2000 aarch64 196 → 137 ms, C 185 → 93 ms. Zig/Rust sit at 14.4/45.5
-    (8-lane straight-line SIMD; the residual is recorded in FOLLOWUP.md).
+    (8-lane straight-line SIMD; the residual is recorded in docs/ASM_TODO.md).
 
 45. **NEON emitter efficiency + 4-buffer plans** (`neon_emit.ts`,
     `neon_plan.ts`): the vector-loop emitter staged every operand through
@@ -780,7 +783,7 @@ lanes = zi.cap`) — a runtime trip count, which is what clang's loop
     divide-and-conquer radix conversion `math/big` and `ibig` use inside their
     decimal `to_string` — the very calls the references' output rides: split x
     at a power of 10^18 whose limb count is at most half of x's (a `p.len * 4
-<= x.len` guard — squaring doubles the limb count, so checking halves
+    <= x.len` guard — squaring doubles the limb count, so checking halves
     before squaring lets the squared rung reach `x.len` limbs, where the
     divisor can exceed x, the quotient hits 0 and the recursion never
     terminates), recurse low half then high half, base case at ≤ 7 limbs rides
@@ -815,7 +818,7 @@ lanes = zi.cap`) — a runtime trip count, which is what clang's loop
     the digit loop and the compare reuses the already-read `u[j+n]`; (c) per
     compile target — the C backend replaces the whole correction machinery
     with the Hacker's Delight two-limb refinement (`q_hat * v[n-2] >
-(r_hat:u_mid)`, one multiply, ≤2 decrements) and a single FUSED
+    (r_hat:u_mid)`, one multiply, ≤2 decrements) and a single FUSED
     multiply-subtract pass riding the borrow chain, with the D5 add-back as
     the deferred correction, while aarch64/js keep the two-pass shape
     (measured: the fused body's wider live set spills against the aarch64
@@ -868,8 +871,9 @@ lanes = zi.cap`) — a runtime trip count, which is what clang's loop
     n=2000 113.7 → 103.4 ms (−9.1%); spectral-norm and nbody byte-identical
     and perf-neutral. The escape check's kernel share fell ~25% → ~14% —
     the remaining mandelbrot gap to the references' straight-line 8×f64
-    shape is the value-level lane allocator (FOLLOWUP.md), not scalar
-    cleanup.
+    shape was the value-level lane allocator, not scalar cleanup (item 52
+    replaced it with general vectorization; the remaining gap is in
+    docs/ASM_TODO.md).
 
 52. **[REMOVED] Value-level lane allocator — resident kernels.** Replaced by
     general pieces: the NEON vectorizer plans `at`/`set` loops over Arrays,
@@ -955,14 +959,13 @@ sqrt inline (item 21), and float assignment round-trip elimination (item 22),
 mandelbrot is now 2.61× faster than the pre-float-regalloc baseline — the
 eliminated `fmov` instructions far outweigh the prologue cost.
 
-**Float arithmetic round-trip — partially fixed (items 17, 22).** Nested float
-expression chains no longer round-trip through x0 (item 17), and assignments
-to register-allocated float vars now go directly `d0 → dN` instead of
-`d0 → x0 → dN` (item 22). **Remaining:** float function returns still arrive
-in x0 rather than d0, and float comparisons still use integer bit-pattern
-`cmp` instead of `fcmp`. A full d0-based calling convention (d0 returns,
-d0–d7 params) would close the gap further but requires coordinated changes
-across the ABI boundary.
+**Float arithmetic round-trip — fixed (items 17, 22, 26, 27).** Nested float
+expression chains no longer round-trip through x0 (item 17), assignments to
+register-allocated float vars go directly `d0 → dN` (item 22), float
+comparisons use `fcmp` (item 26), and float returns ride `d0` (item 27).
+The remaining half of a full d0-based calling convention — d0–d7 float
+params — was deferred: measured value ≈ 0 on the suite, against a broad
+`function_param_regs` blast radius (tracked in docs/ASM_TODO.md).
 
 **spectral-norm `nan` — FIXED (item 20).** The `Buffer.load_float` inline fast
 path now emits `fmov x0, d0` for non-d0-aware consumers (or consumes the
@@ -1451,7 +1454,7 @@ pixels per group like the references (previously one pixel per call).
   peel (four group partials, an `fminnm` tree, no loop: −4% at n=8000);
   the residual is the per-block store/reload of the lane arrays, which the
   forwarding pass can't remove past loads through the `cr` pointer
-  (FOLLOWUP.md).
+  (docs/ASM_TODO.md).
 
 ### edigits (125 / 734 ms → 8.5 / 39 ms → 9 ms → 6.9 / 24 ms — within ~2× of Rust)
 
@@ -1526,13 +1529,13 @@ three families.
 These are the **biggest single wins** because they change the work, not just the
 constant factor:
 
-| Benchmark       | Source-level change                                        | Impact | Status         |
-| --------------- | ---------------------------------------------------------- | ------ | -------------- |
-| **edigits**     | Product-tree algorithm + bulk divmod + binary exp          | ~20×   | ✓ Done         |
-| **lru**         | Doubly-linked list + map (O(1) LRU) instead of shift-array | ~2.8×  | ✓ Done         |
-| **nsieve**      | Bit-pack flags; stop outer loop at `i*i < n`; skip evens   | ~5–10× | ✓ Done (1.46×) |
-| **regex-redux** | In-place substitution; compiled-once patterns              | ~2–3×  | Not done       |
-| **fannkuch**    | Precomputed permutation masks (no per-iteration rotate)    | ~2×    | Not done       |
+| Benchmark       | Source-level change                                        | Impact | Status                           |
+| --------------- | ---------------------------------------------------------- | ------ | -------------------------------- |
+| **edigits**     | Product-tree algorithm + bulk divmod + binary exp          | ~20×   | ✓ Done                           |
+| **lru**         | Doubly-linked list + map (O(1) LRU) instead of shift-array | ~2.8×  | ✓ Done                           |
+| **nsieve**      | Bit-pack flags; stop outer loop at `i*i < n`; skip evens   | ~5–10× | ✓ Done (1.46×)                   |
+| **regex-redux** | In-place substitution (fairness); compiled API exists      | —      | Skipped — patterns run once each |
+| **fannkuch**    | Precomputed permutation masks (no per-iteration rotate)    | ~2×    | Rejected — SIMD-only win         |
 
 (binarytrees and merkletrees source "wins" are **excluded for fairness** — see
 the note at the top.)
@@ -1550,10 +1553,13 @@ the note at the top.)
    reverted — it doesn't pay off; see Known issues.)
 3. ✓ **DONE (item 9):** `BigInt.div_to` (in-place variant) removes the per-call
    value-copy in both BigInt-heavy benchmarks.
-4. **Zero-copy substring / arena allocation in the JSON parser.** Lifts
-   **json-serde**. Not done.
-5. **Compiled-regex API + in-place substitution.** Lifts **regex-redux**. Not
-   done.
+4. ✓ **DONE (arena):** JSON tree arena + offset/length text (`JsonTree.nm`):
+   no per-node allocation; the typed decode walk is zero-copy. Zero-copy
+   source slices (strings referencing the input instead of the arena) are
+   not done.
+5. ✓ **DONE (compiled API):** `Regex.compile` / `Regex.compile_ci` →
+   `CompiledRegex`. In-place substitution is skipped for fairness (see the
+   regex-redux note).
 6. ✓ **DONE:** bit-packing for **nsieve** — 64 flags per `Buffer<int>` slot,
    1.46× at n=40M.
 
@@ -1585,14 +1591,15 @@ the note at the top.)
 6. ✓ **DONE:** Fixed register allocation bug — variables redeclared inside loop
    bodies were promoted using stale stack offsets from sibling scopes (the
    BigInt Karatsuba self-multiply corruption).
-7. ✓ **DONE (partial):** Constant folding — binary operations on two integer
-   literals are now folded to a single immediate at compile time. Strength
-   reduction (e.g., `x * 1` → `x`, replacing divides by powers of 2 with shifts)
-   and float constant folding remain.
-8. **Lower per-call prologue cost** (binarytrees, nbody recursion). Not started.
-   Every function — even a one-line recursive helper — pays a full
-   `stp x29,x30; sub sp,...` frame; a lighter calling convention or tail-call
-   would compound with the inlining fix.
+7. ✓ **DONE:** Constant folding — binary operations on two integer literals
+   are folded to a single immediate at compile time; strength reduction and
+   float constant folding landed in the always-on / release passes (see
+   `docs/PERF.md`).
+8. ✓ **DONE (mostly):** Lower per-call prologue cost — shrink-wrapping,
+   dead/leaf-frame drops, pair saves and tail calls landed
+   (`asm_shrink_wrap.ts`, `asm_pair_saves.ts`, `asm_tail_calls.ts`,
+   `asm_elide_unused_saves.ts`). The remaining binarytrees/merkletrees gap is
+   pointer-chasing/allocation latency (Box store/destroy), not frames.
 9. ✗ **REVERTED — true `Buffer.data` LICM (preheader hoist) doesn't pay off.**
    A sound loop-invariant hoist was implemented (`loop_buffer_licm`): pre-scan
    each loop body, load invariant Buffer data pointers once into callee-saved
@@ -1606,12 +1613,13 @@ the note at the top.)
    See Known issues for the full analysis. The conservative "drop every field
    cache entry on any `bl`" invalidation in `build_function_call_node` remains a
    worthwhile follow-up independent of LICM (it currently limits within-body
-   field dedup in any loop with a non-inlined call).
+   field dedup in any loop with a non-inlined call); tracked in
+   docs/ASM_TODO.md.
 10. ✓ **DONE (item 17):** Float expression round-trip elimination — float binary
     ops keep their result in `d0` when the immediate consumer is another float op,
     instead of round-tripping through x0. 1.76× on mandelbrot, 1.40× on nbody.
-    This is a targeted fix; the full d0-based calling convention (d0 returns,
-    d0–d7 params, `fcmp`) remains a future improvement.
+    (The rest of the d0 convention landed in items 26–27: `fcmp` comparisons
+    and d0 returns; d0–d7 params are deferred — docs/ASM_TODO.md.)
 11. ✓ **DONE (item 18):** Adjacent push/pop peephole elimination — removes
     `str xN, [sp, #-16]!` / `ldr xN, [sp], #16` no-op pairs in the peephole
     optimizer. Broad win: 1.32× fannkuch, 1.60–1.70× nsieve, 1.38× knucleotide,
@@ -1638,27 +1646,29 @@ the note at the top.)
 
 - **Family A (source)** is the cheapest to land (per-benchmark edits, no compiler
   work) and contains the largest individual wins. The edigits, lru, nsieve, and
-  spectral-norm (float recurrence) changes are done. regex-redux (needs a
-  stdlib compiled-pattern API) remains; fannkuch permutation masks are
-  **rejected** for scalar codegen (see its section — SIMD-only win).
+  spectral-norm (float recurrence) changes are done. The regex compiled-pattern
+  API now exists (`Regex.compile`, `CompiledRegex`; the bench patterns are used
+  once each, so there is no gain to hoist), and in-place substitution is
+  skipped for fairness. fannkuch permutation masks are **rejected** for scalar
+  codegen (see its section — SIMD-only win).
 - **Family B (stdlib)** is a handful of localized stdlib changes that unblock
-  whole classes of code. None done yet.
+  whole classes of code. Items 1–3 and 6 are done; item 4's arena landing and
+  item 5's compiled-regex API have since landed too (see the list above).
 - **Family C (codegen)** — items 1–6 and 10–16 are done. The float
   round-trip is eliminated for expressions and assignments; branch
   conditions no longer materialize booleans; float comparisons are IEEE
   (`fcmp`); float returns ride d0 (item 27). **d0–d7 float params are
   deferred** — measured value ≈ 0 on the suite (no hot non-inlined
   float-param calls; sqrt is naked-inline), against broad
-  `function_param_regs` blast radius. The dominant remaining float-gap vs
-  clang -O2/Rust/Zig (nbody 143 vs 22 ms, spectral 367 vs 14, mandelbrot
-  155 vs 48) is **NEON auto-vectorization**, not the scalar ABI.
+  `function_param_regs` blast radius. **NEON auto-vectorization has since
+  landed** (items 33–53) and did most of the float work; the remaining
+  open items are in `docs/PERF_TODO.md` and `docs/ASM_TODO.md`.
 
 The float benchmarks (mandelbrot, nbody, spectral-norm) have moved from
 ~30–143× off the references into a 6–20× band, and the guarded-loop
 benchmarks (spectral-norm, pidigits, nsieve) gained another 5–25% from item
 25 (spectral-norm the most — its inner loop is the guard-heaviest). The d0
 convention is half-landed (fcmp + d0 returns, items 26–27); d0 params are
-deferred as measured-value-free. **The remaining float lever is NEON
-auto-vectorization** — that's where clang -O2's 3–6× advantage on
-nbody/spectral/mandelbrot comes from. regex-redux's compiled-pattern
-stdlib API remains the top non-codegen lever.
+deferred as measured-value-free. The current benchmark tables are in
+`README.md` / `bench2/README.md`; `docs/PERF.md` summarises the optimizer and
+`docs/PERF_TODO.md` / `docs/ASM_TODO.md` list what remains.
