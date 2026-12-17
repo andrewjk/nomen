@@ -147,10 +147,26 @@ nomen test --release        # optimized builds — meaningful t.bench numbers
 | `--lib`     | Path to the `System` library folder (auto-resolved from the target by default). |
 | `--release` | Optimized builds (see [`--release`](CLI.md)); default is unoptimized.           |
 
-Files are compiled and run **serially**, one at a time. Each file is an
-independent program: parse + check + build + link with `clang` + execute, then
-the next file. Serial execution keeps the model simple and avoids contention
-during the compile-heavy phase.
+Files are compiled in a worker pool (at most `--jobs` at once, capped by
+memory as well as cores — a large compile peaks around 2.5 GB) and each file's
+binary runs in its own process, so the latency-bound clang/link/run steps
+overlap across files. Each file is an independent program: parse + check +
+build + link with `clang` + execute.
+
+### Shared System library object
+
+A suite of many files, or of large programs, does not recompile the System
+library into every test binary. `nomen test` builds one canonical System
+translation unit once — per arch and `--audit`/`--release` configuration —
+into a cached object under the OS temp dir (`nomen-cache/syslib-<hash>/`,
+keyed by the library source, the compiler and the flags), then builds each
+test file as a user TU and links the cached object. The canonical build costs
+more than a single small test file's compile, so small suites keep compiling
+one TU per file; the split is used once a suite is large (many files or large
+summed source) or the object is already cached. A file that links GUI/ObjC
+code or shadows a System type falls back to the single-TU compile too. On a
+warm cache a single small aarch64 test file compiled about 2× faster in the
+split than as a whole TU.
 
 ### Exit code
 
@@ -172,7 +188,8 @@ For each file the runner:
 2. Concatenates the file's source with a generated `main` (and, per benchmark,
    a generated `bench_loop_<name>` timing function from
    [`bench_loop.nm`](cli/src/bench_loop.nm)).
-3. Parses + checks + builds the combined program.
+3. Parses + checks + builds the combined program (as a user TU against the
+   cached System object when the suite uses the split build — see above).
 4. Links with `clang` and executes it, capturing stdout.
 5. Parses the [record protocol](#record-protocol) the binary emits and renders
    the result.

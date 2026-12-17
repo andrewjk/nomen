@@ -1,10 +1,13 @@
+import fs from "node:fs";
 import path from "node:path";
 
-import { default_platform } from "../../src/build.ts";
+import { build_needs_objc, default_platform } from "../../src/build.ts";
+import { postprocess_macos_for_user } from "../../src/build_common/postprocess_macos.ts";
 import { build_program, parse_program } from "../../src/compile_program.ts";
 import join from "../../src/join.ts";
 import { get_library } from "../../src/lib.ts";
 import { error_location } from "./format_errors.ts";
+import { shadows_system, type SystemCompile } from "./system_cache.ts";
 
 /** One test file's compile request: everything the parse and build need. */
 export interface CompileRequest {
@@ -15,11 +18,17 @@ export interface CompileRequest {
 	release: boolean;
 	/** The generated `main` + timing harness (see generate_harness). */
 	harness: string;
+	/**
+	 * The precompiled System object to link against (nomen test's split
+	 * build). Absent when the suite is too small to amortize it or the
+	 * architecture is JS — the compile is then a single self-contained TU.
+	 */
+	system?: SystemCompile;
 }
 
 /** The generated code, or why the compile failed. */
 export type CompileResult =
-	| { ok: true; code: string; headers: string; companion?: string }
+	| { ok: true; code: string; headers: string; companion?: string; split?: boolean }
 	| { ok: false; phase: "parse" | "build"; crashed: string };
 
 /**
@@ -45,13 +54,32 @@ export function compile_test_file(request: CompileRequest): CompileResult {
 	// Dead System library bodies are skipped (src/compile_program.ts).
 	const parse_options = { arch: request.arch, platform: default_platform() };
 	const first = parse_program(source, library, resolved, parse_options);
-	const { parsed, result: built } = first.errors.length
-		? { parsed: first, result: undefined }
-		: build_program(first, source, library, resolved, parse_options, {
+	// Split build against the precompiled System object when one was supplied
+	// and this program can link it: not ObjC/GUI (which needs its own
+	// companion/headers) and not shadowing a System type (both objects would
+	// define the same symbols). Otherwise compile the whole program as one TU.
+	const system = request.system;
+	const split =
+		!!system &&
+		!build_needs_objc(first.root, parse_options.platform) &&
+		!shadows_system(first.root, library);
+	const build_options = split
+		? {
 				arch: request.arch as "aarch64" | "c",
 				audit: request.audit,
 				optimize: request.release,
-			});
+				emit_mode: "user" as const,
+				system_struct_names: system.struct_names ? new Set(system.struct_names) : undefined,
+				system_defines_weak_runtime: system.weak_runtime_defined,
+			}
+		: {
+				arch: request.arch as "aarch64" | "c",
+				audit: request.audit,
+				optimize: request.release,
+			};
+	const { parsed, result: built } = first.errors.length
+		? { parsed: first, result: undefined }
+		: build_program(first, source, library, resolved, parse_options, build_options);
 	if (parsed.errors.length || !built) {
 		return {
 			ok: false,
@@ -70,10 +98,36 @@ export function compile_test_file(request: CompileRequest): CompileResult {
 				.join("\n"),
 		};
 	}
+	let code = built.code;
+	let headers = built.headers ?? "";
+	if (split) {
+		if (request.arch === "aarch64") {
+			// The user TU's references to System functions (which live in the
+			// precompiled object now) are rewritten to their exported aliases.
+			code = postprocess_macos_for_user(code, request.audit, system.fn_names ?? []);
+		} else if (request.arch === "c" && system.header) {
+			// A function the user TU defines under a name system.h also declares
+			// (System's unexported `rotr`, say) gets a name of its own (the C
+			// twin of the aarch64 postprocess's user__ rename).
+			try {
+				const system_h = fs.readFileSync(system.header, "utf8");
+				for (const m of code.matchAll(/^\/\/ Func (\w+)\n[^\n(]*\b(\w+)\(/gm)) {
+					const name = m[1];
+					if (m[2] !== name || !system_h.includes(`// Func ${name}\n`)) continue;
+					const re = new RegExp(`\\b${name}\\b`, "g");
+					code = code.replace(re, `user__${name}`);
+					headers = headers.replace(re, `user__${name}`);
+				}
+			} catch {
+				// Missing system.h: link will report it.
+			}
+		}
+	}
 	return {
 		ok: true,
-		code: built.code,
-		headers: built.headers ?? "",
+		code,
+		headers,
 		companion: built.companion,
+		split,
 	};
 }

@@ -75,15 +75,6 @@ Left:
 - The C prune (`build_c/prune_c_functions.ts`) itself still costs ~30 ms per
   build.
 
-### Cache the checked library across `nomen test` files
-
-Each test file still re-parses/checks/builds its whole library; worker
-threads only parallelize files. A current-HEAD debug compile of
-distilled-nomen's largest smoke test (`test/smoke_s_z.test.nm`) alone took
-over 2.5 min CPU before link/run. Caching the checked library between files
-(or compiling all test files into one binary) would cut the rest and would
-also cut Nomen's own `nomen test` suite time.
-
 ## Rejected — don't re-suggest
 
 - A faster allocator (slab/bump): built, measured neutral on performance cores

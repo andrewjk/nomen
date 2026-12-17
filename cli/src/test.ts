@@ -8,9 +8,12 @@ import { Worker } from "node:worker_threads";
 
 import { default_platform } from "../../src/build.ts";
 import { C_SEMANTICS_FLAGS } from "../../src/c_flags.ts";
+import join from "../../src/join.ts";
+import { get_library } from "../../src/lib.ts";
 import { strip_jsonc_comments } from "../../src/packages.ts";
 import { find_bundled, find_bundled_audit_runtime } from "./init.ts";
 import { build_dir_for } from "./paths.ts";
+import { cached_system_object, ensure_system_object, type SystemCompile } from "./system_cache.ts";
 import { compile_test_file, type CompileRequest, type CompileResult } from "./test_compile.ts";
 
 const RECORD_PREFIX = "\\nomen|";
@@ -336,6 +339,7 @@ export async function run_test_file(
 	release = false,
 	cwd?: string,
 	compile?: (request: CompileRequest) => Promise<PooledResult>,
+	system?: SystemCompile,
 ): Promise<TestFileResult> {
 	let start = performance.now();
 	const source_text = fs.readFileSync(entry_path, "utf8");
@@ -363,6 +367,7 @@ export async function run_test_file(
 		audit,
 		release,
 		harness,
+		system,
 	});
 	// A pooled compile may wait for a free worker: time the file from when
 	// its compile began, not from when it joined the queue.
@@ -419,6 +424,16 @@ export async function run_test_file(
 	// the write and the clang read and fail (or mis-declare) spuriously.
 	const header_name = path.basename(entry_path, ".nm") + ".main.h";
 	fs.writeFileSync(path.join(buildDir, header_name), buildResult.headers ?? "");
+	// The split build's user TU includes "system.h" (the precompiled System
+	// typedefs/prototypes). Stage it beside the user header atomically: all
+	// test files in this folder share the one system.h, and a concurrent C
+	// build could otherwise read a half-written copy.
+	if (compiled.split && system?.header) {
+		const dest = path.join(buildDir, "system.h");
+		const tmp = `${dest}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}`;
+		fs.writeFileSync(tmp, fs.readFileSync(system.header));
+		fs.renameSync(tmp, dest);
+	}
 	let code_text: string = buildResult.code;
 	if (arch !== "aarch64") {
 		code_text = code_text.replace('#include "main.h"', `#include "${header_name}"`);
@@ -448,6 +463,12 @@ export async function run_test_file(
 	if (companionfile) link_args.push(companionfile);
 	if (release) link_args.unshift("-O3");
 	if (audit_obj) link_args.push(audit_obj);
+	// Split build: the precompiled System object (and its aarch64 C-bodies
+	// companion) provide the library half of the program.
+	if (compiled.split && system) {
+		link_args.push(system.obj);
+		if (system.companion) link_args.push(system.companion);
+	}
 	if (platform === "macos" || platform === "ios") {
 		link_args.push(
 			"-framework",
@@ -826,6 +847,42 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
 	// fixture paths resolve there no matter where the CLI was invoked from.
 	const binary_cwd = path.resolve(root);
 
+	// Precompiled System object for the split build: one canonical system TU
+	// is built (or read from its cache) and linked into every test binary, so
+	// the library half of the program is not recompiled per file. The
+	// canonical build costs far more than one small test file's compile, so
+	// only use it when the suite can amortize it — or when an earlier run
+	// already cached the object.
+	let system: SystemCompile | undefined;
+	if (arch !== "js" && lib && files.length > 0) {
+		const sys_opts = {
+			library: get_library(lib),
+			arch: arch as "c" | "aarch64",
+			audit: !!options.audit,
+			release: !!options.release,
+		};
+		const cached = cached_system_object(sys_opts);
+		if (cached) {
+			system = cached;
+		} else {
+			// Amortization check: a suite of many files, or of large programs
+			// (summed joined source — the user source + its imports), repays
+			// the one canonical build; a handful of small files does not.
+			let total_chars = 0;
+			for (const file of files) {
+				try {
+					total_chars += join(file, lib).length;
+				} catch {
+					// unreadable file: the compile reports it
+				}
+			}
+			if (files.length >= 16 || total_chars >= 256_000) {
+				console.log(` ${C.dim("Building the shared System library object...")}`);
+				system = await ensure_system_object(sys_opts);
+			}
+		}
+	}
+
 	// Bounded-concurrency pool: at most `jobs` files are in flight. The
 	// parse/build halves are synchronous (no internal awaits), so they run
 	// atomically on the main thread between the subprocess awaits — the
@@ -855,6 +912,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
 				options.release,
 				binary_cwd,
 				pool?.compile,
+				system,
 			);
 			done += 1;
 			report_file(results[i], `[${done}/${files.length}]`);
