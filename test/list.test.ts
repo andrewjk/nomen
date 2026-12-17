@@ -1801,7 +1801,7 @@ pub func main = (Init init) {
 				pos = code.indexOf("bl _List_string_reserve", pos + 1)
 			) {
 				const window = code.slice(pos, pos + 420);
-				if (window.includes("str x0, [x10]") && window.includes("str x1, [x10, #8]")) {
+				if (window.includes("stp x0, x1, [x10]")) {
 					at = pos;
 					seq = window;
 					break;
@@ -1847,14 +1847,14 @@ pub func main = (Init init) {
 				pos = code.indexOf("bl _List_string_reserve", pos + 1)
 			) {
 				const window = code.slice(pos, pos + 400);
-				if (window.includes("str x0, [x10]") && window.includes("str x1, [x10, #8]")) {
+				if (window.includes("stp x0, x1, [x10]")) {
 					at = pos;
 					break;
 				}
 			}
 			expect(at).toBeGreaterThan(0);
 			const donor_seq = code.slice(at, at + 400);
-			expect(donor_seq).toContain("str x1, [x10, #8]");
+			expect(donor_seq).toContain("stp x0, x1, [x10]");
 			const bump = code.indexOf("add x10, x10, #1", at);
 			expect(bump).toBeGreaterThan(at);
 			expect(code.slice(bump, bump + 40)).toContain("str x10, [x9, #");
@@ -2263,7 +2263,7 @@ pub func main = (Init init) {
 				// Every return of `build` is a bare `return items` and items is read
 				// nowhere else — the pure-transfer shape: the binding constructs in
 				// the caller's variable and the returns copy nothing.
-				void default_platform;
+				 default_platform;
 				// C shape: the binding IS `_return_val` (constructed once, no local
 				// `items`, no copy at the return).
 				const parsed = parse_raw(input);

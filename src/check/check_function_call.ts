@@ -82,6 +82,7 @@ import {
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
+import { is_owned_array_call, stack_array_buffer_eligible } from "./utils/hoist_array_temp.ts";
 import { bumped_count_field, conforms_to, implements_trait_method } from "./utils/indexable.ts";
 import {
 	borrow_interp_string_args,
@@ -2637,7 +2638,11 @@ export default function check_function_call(
 			// a heap param only applies to `ref` params, which never take this
 			// copy path).
 			else if (param_is_heap_array && param_type.length) {
-				hoisted.is_heap_array_copy = true;
+				// Only a stack-array source needs the copy temp; an owned
+				// call result already carries a heap buffer (classifying it as
+				// a copy made stack_buffer leak the result). Both strip the
+				// compile-time length from the heap temp type.
+				if (!is_owned_array_call(param)) hoisted.is_heap_array_copy = true;
 				hoisted_type = heap_temp_type_of(param_type);
 				hoisted.type = hoisted_type;
 			}
@@ -3264,31 +3269,6 @@ function arg_is_owned_heap_array(arg: ValueNode, status: CheckStatus): boolean {
 	);
 }
 
-/** Element types a frame-buffer argument may hold: scalars, and strings
- *  (whose slots are freed one by one at scope exit either way). */
-const STACK_ARRAY_ELEMENTS: Record<string, number> = {
-	int: 8,
-	int8: 1,
-	int16: 2,
-	int32: 4,
-	int64: 8,
-	uint: 8,
-	uint8: 1,
-	uint16: 2,
-	uint32: 4,
-	uint64: 8,
-	byte: 1,
-	char: 1,
-	bool: 1,
-	float: 8,
-	float32: 4,
-	float64: 8,
-	string: 16,
-};
-
-/** The most element bytes a frame-buffer argument may take. */
-const STACK_ARRAY_MAX_BYTES = 1024;
-
 /**
  * Whether a heap `Array<T>` argument temp bound to `func_param` can keep its
  * buffer in the caller's frame: the parameter borrows it (not `mv`, which
@@ -3299,15 +3279,7 @@ const STACK_ARRAY_MAX_BYTES = 1024;
 export function stack_array_arg(func_param: ParameterNode | undefined, param_type: Type): boolean {
 	if (!func_param || func_param.is_moved || func_param.is_ref || func_param.type?.is_ref)
 		return false;
-	if (param_type.elem || !param_type.name) return false;
-	const size = STACK_ARRAY_ELEMENTS[param_type.name];
-	if (size === undefined) return false;
-	const length = param_type.length;
-	if (!length || length.node_type !== "value") return false;
-	const text = (length as ValueNode).value;
-	if (!/^[0-9]+$/.test(text)) return false;
-	const count = parseInt(text, 10);
-	return count > 0 && count * size <= STACK_ARRAY_MAX_BYTES;
+	return stack_array_buffer_eligible(param_type);
 }
 
 /**

@@ -1417,7 +1417,7 @@ pub func main = () {
 		// The old value is freed THROUGH the receiver register and the new pair
 		// stores through it — no base push/pop, no [sp, #16] reload of the base.
 		expect(body).toMatch(/ldr x0, \[x19, #\d+\]\nbl _nomen_free\n/);
-		expect(body).toMatch(/str x2, \[x19, #\d+\]\nstr x3, \[x19, #\d+\]\n/);
+		expect(body).toMatch(/stp x2, x3, \[x19, #\d+\]\n/);
 		expect(body).not.toMatch(/str x0, \[sp, #-16\]![\s\S]*ldr x0, \[sp\], #16\n/);
 	});
 
@@ -1444,7 +1444,7 @@ pub func main = () {
 }
 `);
 		const body = fn_body(code, "Panel_set_text");
-		expect(body).toMatch(/str x2, \[x19, #\d+\]\nstr x3, \[x19, #\d+\]\n/);
+		expect(body).toMatch(/stp x2, x3, \[x19, #\d+\]\n/);
 		expect(body).not.toMatch(/str x0, \[sp, #-16\]![\s\S]*ldr x0, \[sp\], #16\n/);
 	});
 

@@ -23,6 +23,7 @@ import { global_copy_prop_lines } from "../src/build_aarch64/asm_global_copy_pro
 import { remove_inline_rebinds_lines } from "../src/build_aarch64/asm_inline_rebind";
 import { localize_labels } from "../src/build_aarch64/asm_local_labels.ts";
 import { optimize_float_forwarding_lines } from "../src/build_aarch64/asm_opt";
+import { pair_stores_lines, set_pair_stores_enabled } from "../src/build_aarch64/asm_pair_stores";
 import { validate_asm, validate_stack_balance } from "../src/build_aarch64/lift_asm";
 import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
@@ -2381,5 +2382,51 @@ describe("asm_dead_labels", () => {
 				"b end_4",
 			]);
 		});
+	});
+});
+
+describe("asm_pair_stores", () => {
+	test("merges adjacent 64-bit stores to consecutive words into one stp", () => {
+		const lines = ["f:", "str x0, [x9, #0]", "str x1, [x9, #8]", "ret"];
+		const out = pair_stores_lines(lines);
+		expect(out).toEqual(["f:", "stp x0, x1, [x9]", "", "ret"]);
+	});
+
+	test("merges non-zero offsets, blank lines and comments between stores", () => {
+		const lines = [
+			"f:",
+			"str x2, [x19, #16] // second field",
+			"// paired field",
+			"str xzr, [x19, #24]",
+			"ret",
+		];
+		const out = pair_stores_lines(lines);
+		expect(out[1]).toBe("stp x2, xzr, [x19, #16] // second field");
+		expect(out[3]).toBe("");
+	});
+
+	test("leaves non-consecutive, mismatched-base and unencodable stores alone", () => {
+		const gap = ["f:", "str x0, [x9, #0]", "str x1, [x9, #16]", "ret"];
+		expect(pair_stores_lines(gap)).toBe(gap);
+		const bases = ["f:", "str x0, [x9, #0]", "str x1, [x10, #8]", "ret"];
+		expect(pair_stores_lines(bases)).toBe(bases);
+		const label = ["f:", "str x0, [x9, #0]", "L1:", "str x1, [x9, #8]", "ret"];
+		expect(pair_stores_lines(label)).toBe(label);
+		const wide = ["f:", "str w0, [x9, #0]", "str x1, [x9, #8]", "ret"];
+		expect(pair_stores_lines(wide)).toBe(wide);
+		const tooFar = ["f:", "str x0, [x9, #504]", "str x1, [x9, #512]", "ret"];
+		expect(pair_stores_lines(tooFar)).toBe(tooFar);
+		const writeback = ["f:", "str x0, [x9], #8", "str x1, [x9, #8]", "ret"];
+		expect(pair_stores_lines(writeback)).toBe(writeback);
+	});
+
+	test("kill switch leaves the text unchanged", () => {
+		const lines = ["f:", "str x0, [x9, #0]", "str x1, [x9, #8]", "ret"];
+		set_pair_stores_enabled(false);
+		try {
+			expect(pair_stores_lines(lines)).toBe(lines);
+		} finally {
+			set_pair_stores_enabled(true);
+		}
 	});
 });

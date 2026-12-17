@@ -56,6 +56,7 @@ import {
 	run_float_forwarding_lines,
 } from "./build_aarch64/asm_opt.ts";
 import { pair_saves_lines } from "./build_aarch64/asm_pair_saves.ts";
+import { pair_stores_lines } from "./build_aarch64/asm_pair_stores.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
 import { prune_unreachable_functions_lines } from "./build_aarch64/asm_prune_functions.ts";
 import { push_pop_forward_lines } from "./build_aarch64/asm_push_pop.ts";
@@ -1134,6 +1135,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// The slot passes above leave frame stores nothing reads: drop them
 		// before the frame drop looks at the function.
 		step(eliminate_dead_fp_values_lines);
+		// Adjacent 64-bit stores to consecutive words of one base become one
+		// `stp` (see asm_pair_stores.ts). Before the remaining peepholes,
+		// which already support `stp` as a plain store.
+		step(pair_stores_lines);
 		step(zero_branch_lines);
 		// A branch around one `add xN, xN, #1` becomes `cinc` (see
 		// asm_branch_cinc.ts): a counting `if` no longer mispredicts. After

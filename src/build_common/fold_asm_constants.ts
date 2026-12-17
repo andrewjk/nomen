@@ -40,6 +40,8 @@ const FLAG_ENDERS = new Set([
 	"cmp",
 	"cmn",
 	"tst",
+	"ccmp",
+	"ccmn",
 	"adds",
 	"subs",
 	"ands",
@@ -297,7 +299,7 @@ export function fold_asm_constants_lines(lines: string[]): string[] {
 
 		// Any other instruction: invalidate its destination if tracked
 		// (AArch64 datapath ops are dest-first; stores write memory).
-		if (!["str", "stp", "cmp", "tst", "cbz", "cbnz", "tbz", "tbnz"].includes(mn)) {
+		if (!["str", "stp", "cmp", "tst", "ccmp", "ccmn", "cbz", "cbnz", "tbz", "tbnz"].includes(mn)) {
 			invalidate_dest(ops);
 		}
 		out.push(raw_line);

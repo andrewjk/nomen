@@ -2202,6 +2202,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			const old_force_heap = status.force_heap_strings;
 			const old_reassigned_vars = status.reassigned_vars;
 			const old_function_name = status.current_function_name;
+			const old_current_function = status.current_function;
 			// A struct declared INSIDE a function body builds its methods while
 			// the enclosing function's whole-function promotions are live. Clear
 			// both maps for the method build: a same-named method local must not
@@ -2338,6 +2339,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			// method string-return normalization silently missed them; the
 			// current_struct fallback below resolves the real type instead.
 			status.current_function_name = func.name;
+			status.current_function = func;
 			const old_function_return_type = status.function_return_type;
 			if (uses_sret) {
 				status.function_return_type = func.return_type;
@@ -3150,6 +3152,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus) {
 			status.struct_return_buffer = old_struct_return_buffer;
 			status.function_return_type = old_function_return_type;
 			status.current_function_name = old_function_name;
+			status.current_function = old_current_function;
 			status.return_buffer_stack_offset = undefined;
 			status.stack_size = old_stack_size;
 			status.stack_offsets = old_stack_offsets;

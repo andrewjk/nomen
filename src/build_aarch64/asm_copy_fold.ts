@@ -66,7 +66,7 @@ const STORE_VIA_RE = /^(str|strb|strh) ([xw])(\d+|zr), \[x(\d+)(?:, #(\d+))?\]$/
 const MOV_IMM_RE = /^mov [xw](\d+), #-?\d+$/;
 // Lines that only read their register operands and leave memory alone
 // apart from a plain store: nothing a retargeted result has to step over.
-const READ_ONLY_RE = /^(?:cmp|cmn|tst|str|strb|strh) [^!]*$/;
+const READ_ONLY_RE = /^(?:cmp|cmn|tst|ccmp|ccmn|str|strb|strh) [^!]*$/;
 const MAX_BETWEEN = 3;
 
 /** An instruction line: not a label, a directive or a transfer of control. */

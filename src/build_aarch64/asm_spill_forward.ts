@@ -33,7 +33,7 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
 const SPARES = [...Array.from({ length: 16 }, (_, i) => 31 - i), 7, 6, 5, 4, 3, 2];
 const MEM_RE = /^(str|stur|ldr|ldur) ([dq])(\d+), \[(x\d+)(?:, #(-?\d+))?\]$/;
 const STORE_OPS = new Set(["str", "stur", "stp", "strb", "strh", "sturb", "sturh", "stnp"]);
-const NO_DEF_OPS = new Set([...STORE_OPS, "cmp", "cmn", "tst", "fcmp", "fcmpe"]);
+const NO_DEF_OPS = new Set([...STORE_OPS, "cmp", "cmn", "tst", "ccmp", "ccmn", "fcmp", "fcmpe"]);
 const FP_RE = /\b[bhsdqv](\d+)\b/g;
 
 const strip = (t: string): string => {

@@ -91,6 +91,8 @@ function instr_defs(instr: AsmInstruction): string[] {
 		case "cmp":
 		case "tst":
 		case "cmn":
+		case "ccmp":
+		case "ccmn":
 		case "b":
 		case "ret":
 			return [];
@@ -767,6 +769,8 @@ function eliminate_dead_float_stage_moves_lines(input: string[]): string[] {
 			case "cmp":
 			case "tst":
 			case "cmn":
+			case "ccmp":
+			case "ccmn":
 			case "ret":
 				return defs;
 			case "ldp": {
@@ -805,6 +809,8 @@ function eliminate_dead_float_stage_moves_lines(input: string[]): string[] {
 			case "cmp":
 			case "tst":
 			case "cmn":
+			case "ccmp":
+			case "ccmn":
 				skip = 0;
 				break;
 			case "ldp":
@@ -970,6 +976,8 @@ export function eliminate_dead_copy_moves_lines(input: string[]): string[] {
 			case "cmp":
 			case "tst":
 			case "cmn":
+			case "ccmp":
+			case "ccmn":
 			case "ret":
 				return defs;
 			case "ldp": {
@@ -1009,6 +1017,8 @@ export function eliminate_dead_copy_moves_lines(input: string[]): string[] {
 			case "cmp":
 			case "tst":
 			case "cmn":
+			case "ccmp":
+			case "ccmn":
 				skip = 0;
 				break;
 			case "ldp":
@@ -1254,6 +1264,8 @@ export function eliminate_redundant_widen_masks_lines(input: string[]): string[]
 			op === "cmp" ||
 			op === "tst" ||
 			op === "cmn" ||
+			op === "ccmp" ||
+			op === "ccmn" ||
 			op.startsWith("b.") ||
 			op === "b" ||
 			op === "cbz" ||

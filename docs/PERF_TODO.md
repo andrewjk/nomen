@@ -36,24 +36,25 @@ Ordered by expected win per unit of effort.
 | Async paths audit (16)                                                              | ?      | Unknown                | Coroutine/Task/Channel/Nursery spawning allocates and copies; no bench exercises it.  |
 | Trait devirtualization extensions (11r)                                             | —      | —                      | Blocked on trait fields, or needs a different analysis.                               |
 
-### Branch rewrites and peepholes (PERF_PLAN_2 item 6, partly landed)
+### Branch rewrites and peepholes (PERF_PLAN_2 item 6, mostly landed)
 
-- `&&`/`||` chains → `ccmp`. The asm validator doesn't support `ccmp` yet.
-- Membership in a small constant set → one bit test against a mask. The
-  whitespace-test kernel is the case both of these would help.
+- Membership in a small constant set → one bit test against a mask: tried
+  and removed. It fires nowhere in bench/ or bench2/ (char-literal
+  sets like `c == ' ' || c == '\t'` don't qualify), only in UI code, and it
+  miscompiled 63 (`cmp #63; b.hs`). Revisit only with a kernel it speeds up.
+- `&&`/`||` comparison chains → `cmp` + `ccmp`: tried and removed.
+  It fired in json-serde, regex-redux, edigits, pidigits and levenshtein, but
+  moved none of them past noise (hyperfine ×40, all within ±0.7%) for about
+  160 lines plus an operand walk. The passes still accept `ccmp` from raw asm.
+- Frame-allocated temps (borrow-only closure locals, small array temps for
+  operators and `set`/`with` rows): tried and removed. About 300
+  lines across the checker and both backends; the generated code was
+  identical on every bench/ and bench2/ program, the micro benches included.
 - `match` over constant strings → switch on length, then first byte, then one
   comparison.
-- Default-then-overwrite selects (`var x = false; if c { x = true }`)
-  canonicalized to one conditional select.
-- Adjacent stores → `stp`.
 
-### Stack allocation of non-escaping temporaries (PERF_PLAN_2 item 7, partly landed)
+### Stack allocation of non-escaping temporaries (PERF_PLAN_2 item 7, mostly landed)
 
-- The other `_param_N` hoists: an operator operand (`a + [1, 2]`), a receiver
-  or row argument, and nested arrays.
-- A capturing lambda bound to a local and only ever passed as a borrow
-  (`const f = () => ...; pick(f)`) is still a heap closure: it needs an
-  escape check on the local.
 - Larger arrays, or a length known only at run time (alloca with a cap).
 
 ### Compiler compile time vs 0.17.4

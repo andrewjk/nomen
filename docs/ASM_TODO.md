@@ -16,11 +16,10 @@ landed; PLAN_7's pidigits target is met-or-structurally-accounted
   (measured 2026-10-04, pre-session `7b36feac` vs HEAD, 10 interleaved
   pairs, distributions cleanly separated). The spliced `ensure`→`grow_int`
   chains grow the hot functions' text (~+96 lines in mul_to alone) at an
-  I-cache/layout cost; the store-store kill clawed back ~0.7% of it. The
-  candidate fix is a splice **cost model**: skip expansion when the callee's
-  text growth lands in a function whose hot loops would be displaced
-  (a size-vs-call-frequency heuristic). Small tranche, clear receipt
-  (pidigits back to ~500 ms, lru keeps its win).
+  I-cache/layout cost; the store-store kill clawed back ~0.7% of it. A
+  splice cost model (tried and removed) set its threshold between the
+  pidigits and json chains' AST weights without a receipt; a real fix needs
+  a measured size-vs-call-frequency heuristic, not one fitted to two cases.
 - **NEON variable-shift reads — planner support.** The checker now
   discharges `load_int(j + d)` against `while j < n - d` (variable-shift
   discharge, 2026-10-03), but the NEON planner's `shifted_index_of` still
@@ -40,7 +39,11 @@ landed; PLAN_7's pidigits target is met-or-structurally-accounted
   one-operand-different). Both need allocator-level insight (live ranges
   for the staging temporaries), not text passes.
 - **Large-leaf inlining into the sole call site** — clang inlines nbody's
-  `advance` and mandelbrot's `mbrot8`, which is most of the remaining gap.
+  `advance` and mandelbrot's `mbrot8`, but the call itself is not the gap: an
+  asm-level pass that moved each optimized body, frame and all, into its sole
+  call site (tried and reverted) measured 0% on both (nbody +0.2%,
+  mandelbrot −0.4%, hyperfine ×12). Any gain needs cross-boundary
+  optimization of the inlined body, not the removed `bl`/`ret`.
   Our splice path rejects array/`ref T[N]` params and explicit `inline` on
   free functions (`scan_inline_candidates.ts`), and experimentally admitting
   them compiled correctly but ran slower (`mbrot8` ~+2–5%; `advance` ~1.9×

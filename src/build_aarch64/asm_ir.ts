@@ -369,6 +369,17 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 		],
 		setsFlags: true,
 	},
+	// Conditional compare: `ccmp Rn, Rm, #nzcv, cond` / `ccmp Rn, #imm, #nzcv, cond`
+	// — compares when cond holds, else sets flags to the 4-bit nzcv immediate.
+	// The emitter does not produce it; raw asm blocks may.
+	ccmp: {
+		shapes: [
+			["r", "r", "i", "c"],
+			["r", "i", "i", "c"],
+		],
+		setsFlags: true,
+		readsFlags: true,
+	},
 	cset: { shapes: [["r", "c"]], readsFlags: true },
 	csel: { shapes: [["r", "r", "r", "c"]], readsFlags: true },
 	csinc: { shapes: [["r", "r", "r", "c"]], readsFlags: true },

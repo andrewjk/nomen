@@ -70,6 +70,8 @@ const FLAG_SETTERS = new Set([
 	"cmp",
 	"cmn",
 	"tst",
+	"ccmp",
+	"ccmn",
 	"fcmp",
 	"fcmpe",
 	"adds",

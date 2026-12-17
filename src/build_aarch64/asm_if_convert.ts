@@ -159,6 +159,8 @@ export function exact_defs(instr: AsmInstruction): string[] {
 		case "cmp":
 		case "tst":
 		case "cmn":
+		case "ccmp":
+		case "ccmn":
 		case "ret":
 			return [];
 		// LSE atomics `op xS, xT, [xN]` write the SECOND register.

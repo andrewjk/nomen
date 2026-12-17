@@ -173,8 +173,7 @@ Console.write("\\{arr.at(2)} \\{arr.length}\\n")
 				const slot = /stp xzr, xzr, \[(x\d+)\]/.exec(before)?.[1];
 				expect(slot).toBeDefined();
 				const after = code.slice(start, start + 120);
-				expect(after).toContain(`str x0, [${slot}]`);
-				expect(after).toContain(`str x1, [${slot}, #8]`);
+				expect(after).toContain(`stp x0, x1, [${slot}]`);
 			});
 
 			test("the C set splice assigns the producer result to the slot", () => {

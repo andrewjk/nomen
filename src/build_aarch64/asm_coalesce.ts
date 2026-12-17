@@ -120,6 +120,8 @@ export function exact_defs(instr: AsmInstruction): string[] {
 		case "cmp":
 		case "tst":
 		case "cmn":
+		case "ccmp":
+		case "ccmn":
 		case "ret":
 			return [];
 		// LSE atomics `op xS, xT, [xN]`: xS is read, xT receives the old
@@ -182,6 +184,8 @@ export function reads_of(instr: AsmInstruction): RegRead[] {
 		case "cmp":
 		case "tst":
 		case "cmn":
+		case "ccmp":
+		case "ccmn":
 			skip = 0;
 			break;
 		case "ldp":

@@ -186,7 +186,7 @@ function rewrite_block(ctx: Ctx, start: number): boolean {
 			const sp = t.indexOf(" ");
 			const opname = t.slice(0, sp);
 			const ops = t.slice(sp + 1).split(", ");
-			const ndef = defs.length > 0 && !["str", "stp", "cmp", "cmn", "tst"].includes(ins.op) ? 1 : 0;
+			const ndef = defs.length > 0 && !["str", "stp", "cmp", "cmn", "tst", "ccmp", "ccmn"].includes(ins.op) ? 1 : 0;
 			for (let k = ndef; k < ops.length; k++) {
 				ops[k] = ops[k].replace(new RegExp(`\\bw${tn}\\b`, "g"), `w${sn}`);
 			}

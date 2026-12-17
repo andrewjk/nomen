@@ -133,6 +133,8 @@ export function exact_defs(instr: AsmInstruction): string[] {
 		case "cmp":
 		case "tst":
 		case "cmn":
+		case "ccmp":
+		case "ccmn":
 		case "fcmp":
 		case "ret":
 			return [];
@@ -182,6 +184,8 @@ export function reads_of(instr: AsmInstruction): string[] {
 		case "cmp":
 		case "tst":
 		case "cmn":
+		case "ccmp":
+		case "ccmn":
 		case "fcmp":
 		case "blr":
 		case "br":

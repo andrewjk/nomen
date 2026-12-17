@@ -170,3 +170,50 @@ batch.test(
 	"377659455 3 525\n",
 	{ raw: true },
 );
+
+// Behavioural coverage for constant-set and &&/|| comparison chains.
+const cond_chain_probe = `
+import System
+
+func set_classify = (int c, out int) {
+	var n = 0
+	if c == 32 || c == 9 || c == 10 || c == 13 {
+		n += 1
+	}
+	if c == 1 || c == 2 || c == 4 || c == 8 {
+		n += 2
+	}
+	return n
+}
+
+func logic = (int a, int b, int c, out int) {
+	var n = 0
+	if a > 1 && b < 3 {
+		n += 1
+	}
+	if a <= 2 || b >= 4 || c != 0 {
+		n += 2
+	}
+	if !(a > 1 && b < 3) {
+		n += 4
+	}
+	return n
+}
+
+pub func main = () {
+	var sum = 0
+	var c = -1
+	while c <= 40; c += 1 {
+		sum += set_classify(c)
+	}
+	Console.write_line("\\{sum} \\{logic(2, 1, 0)} \\{logic(0, 5, 0)} \\{logic(2, 1, 3)} \\{logic(5, 9, 7)}")
+}
+`;
+
+batch.test(
+	"behavioral: constant-set and comparison chains (both backends)",
+	cond_chain_probe,
+	"cond_chain",
+	"12 3 6 3 6\n",
+	{ raw: true },
+);

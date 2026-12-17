@@ -1552,8 +1552,7 @@ pub func main = (Init init) {
 			// The produced (ptr, len) pair lands straight in the payload slot —
 			// no strdup between the call and the pair store, no hoisted temp.
 			const seq = body.slice(call_at, call_at + 120);
-			expect(seq).toContain("str x0, [x29, #");
-			expect(seq).toContain("str x1, [x29, #");
+			expect(seq).toMatch(/stp x0, x1, \[x29, #\d+\]/);
 			expect(seq).not.toContain("bl _strdup");
 			expect(seq).not.toContain("str_copy");
 			expect(seq).not.toContain("_param_");

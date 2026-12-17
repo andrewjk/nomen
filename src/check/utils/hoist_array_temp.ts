@@ -10,6 +10,58 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { clone_type } from "./tuple_struct.ts";
 
+/** Element types a frame-buffer heap-array temp may hold: scalars, and
+ *  strings (whose slots are freed one by one at scope exit either way). */
+const STACK_ARRAY_ELEMENTS: Record<string, number> = {
+	int: 8,
+	int8: 1,
+	int16: 2,
+	int32: 4,
+	int64: 8,
+	uint: 8,
+	uint8: 1,
+	uint16: 2,
+	uint32: 4,
+	uint64: 8,
+	byte: 1,
+	char: 1,
+	bool: 1,
+	float: 8,
+	float32: 4,
+	float64: 8,
+	string: 16,
+};
+
+/** The most element bytes a frame-buffer array temp may take. */
+export const STACK_ARRAY_MAX_BYTES = 1024;
+
+/**
+ * Whether a flat heap-array temp of `type` (known compile-time length, no
+ * nested rows) may keep its buffer in the caller's frame instead of malloc:
+ * scalar or string elements, up to STACK_ARRAY_MAX_BYTES. The owner must
+ * also be a borrowed temp that cannot outlive the enclosing call/expression
+ * (DeclarationNode.stack_buffer; scope-exit cleanup frees only its elements).
+ */
+export function stack_array_buffer_eligible(type: Type | undefined): boolean {
+	if (!type?.is_array || !type.name) return false;
+	let size: number | undefined;
+	if (type.elem) {
+		// A nested array's outer buffer holds one 8-byte row pointer per slot;
+		// the rows themselves are ordinary heap buffers freed by the nested
+		// cleanup walk (the frame only replaces the outer header+slots).
+		size = 8;
+	} else {
+		size = STACK_ARRAY_ELEMENTS[type.name];
+	}
+	if (size === undefined) return false;
+	const length = type.length;
+	if (!length || length.node_type !== "value") return false;
+	const text = (length as ValueNode).value;
+	if (!/^[0-9]+$/.test(text)) return false;
+	const count = parseInt(text, 10);
+	return count > 0 && 8 + count * size <= STACK_ARRAY_MAX_BYTES;
+}
+
 /**
  * True for a checked call that hands back a fresh heap array its caller
  * owns: any plain `out` array result (`returns_owned_array` — `xs.copy()`,

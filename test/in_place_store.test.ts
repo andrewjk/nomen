@@ -457,7 +457,7 @@ pub func main = (Init init) {
 		// is one statement — the set mono's body may exist (and set_or_panic
 		// may call it internally), but this statement never does.
 		expect(code).toMatch(
-			/bl _List_string_slot_ptr\n[\s\S]{0,200}?bl _nomen_free\n[\s\S]{0,200}?bl fake_parse\n[\s\S]{0,200}?str x0, \[x10\]\nstr x1, \[x10, #8\]\n/,
+			/bl _List_string_slot_ptr\n[\s\S]{0,200}?bl _nomen_free\n[\s\S]{0,200}?bl fake_parse\n[\s\S]{0,200}?stp x0, x1, \[x10\]\n/,
 		);
 	});
 

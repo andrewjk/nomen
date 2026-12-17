@@ -49,6 +49,8 @@ function defs_of(instr: AsmInstruction): string[] {
 		op === "cmp" ||
 		op === "tst" ||
 		op === "cmn" ||
+		op === "ccmp" ||
+		op === "ccmn" ||
 		op === "fcmp" ||
 		op === "ret" ||
 		op.startsWith("b.") ||
