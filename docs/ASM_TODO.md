@@ -39,6 +39,20 @@ landed; PLAN_7's pidigits target is met-or-structurally-accounted
   if-conversion pass cannot merge: the arms are empty-vs-computed, not
   one-operand-different). Both need allocator-level insight (live ranges
   for the staging temporaries), not text passes.
+- **Large-leaf inlining into the sole call site** — clang inlines nbody's
+  `advance` and mandelbrot's `mbrot8`, which is most of the remaining gap.
+  Our splice path rejects array/`ref T[N]` params and explicit `inline` on
+  free functions (`scan_inline_candidates.ts`), and experimentally admitting
+  them compiled correctly but ran slower (`mbrot8` ~+2–5%; `advance` ~1.9×
+  slower) because the spliced body loses its register/frame state. Needs an
+  inliner that keeps loop-carried state in registers and pairs the body's
+  loads/stores, not just a scanner relaxation.
+- **Liveness-based renaming of callee-saved registers in leaves** — `mbrot8`
+  saves x19–x28/d8–d15 but calls nothing; removing five saves from `advance`
+  measured 0%, so the expected gain is 1–2% and needs live-range interference.
+- **Mandelbrot kernel gap (~1.1× clang)** — remaining candidates are
+  per-copy frame-address / `ci`-splat rederivation in unrolled blocks and
+  scalar accu-loop stack spills.
 
 ## Runtime / library
 
@@ -80,7 +94,7 @@ landed; PLAN_7's pidigits target is met-or-structurally-accounted
   because the measured win on the suite is ~0 and `function_param_regs`
   has a broad blast radius — do it only with a receipt.
 
-## Parked / closed-unless (already recorded in FOLLOWUP.md / ASM_PLAN_7)
+## Parked / closed-unless (moved from FOLLOWUP.md / ASM_PLAN_7)
 
 - **Function-scoped write-only-slot elimination** — closed: "never-loaded"
   slots have invisible consumers (foreign adapters and helper frame
@@ -111,5 +125,64 @@ landed; PLAN_7's pidigits target is met-or-structurally-accounted
   spills heavily (frame 224→384 bytes) and measured **1.60× slower** on the
   ×40 knucleotide input (12 interleaved pairs, 0.432 s → 0.692 s); output
   matches C. C already inlines it.
+- **Inlining the Map/Set probe loop (tried, regressed)** — replacing the
+  hand-copied probes in `Map.add/get/get_or/has` and `Set.has/get/get_or`
+  with one `internal inline func probe` cost knucleotide 28% on aarch64
+  (0.18→0.23 s, input ×40), neutral on C (0.16→0.16 s), and was
+  ~flat/slightly better on lru/map_remove. The spliced `Map_int_int_add` grew
+  a 96-byte frame, spilled the hash tag to `[x29,#24]`, saved x24/x25, and
+  turned the early return into `mov x0,x24; b inline_ret` + `cmp x0,#0;
+  b.lt` after the loop. Revisit only if the aarch64 inliner can splice a
+  one-loop callee with an early return without a frame/spills and thread the
+  return-value sign test into the branch; until then the copies stay.
+- **`drop_dead_labels` on internal labels** — the mid-pipeline pass matches
+  only `L`-prefixed labels, while internal labels are `.while_...` until the
+  late localization; matching internal names was neutral on most benches and
+  cost fannkuch ~3%, so left alone.
 - **PERF.md** is current as of 2026-10-03 (rewritten for the post-arc
   reality; the release-vs-debug table re-measured).
+
+## ASM gotchas (kept for future work)
+
+- `ldp/stp` simm7-scaled range tops out at **+504** — use the guarded
+  helpers (`emit_pair_load_x29` / `emit_pair_store_x29` /
+  `emit_string_pair_load/store` in `src/build_aarch64/utils/string_pair.ts`)
+  or split ldr/str pairs.
+- String-receiver methods: self pair occupies AAPCS slots 0–1 → first real
+  param starts at x2 (`start_reg = 2` at call sites; callee prologue
+  `slot_idx += 2`). `ref string` self stays ONE slot (&slot) — see
+  `self_is_string` gating in build_struct_node.
+- Call-site pair detection is by ARGUMENT static type
+  (`type_from_value_node(param)?.name === "string"`), NOT callee param
+  types — generic signatures (`TK key`) stay generic post-mono.
+- `_string_interpolate_N` (aarch64, build.ts): overflow pairs k≥3 read
+  from `[x29_helper, #(16 + (k-3)*16)]`.
+- Raw `#arch: c` bodies see FAT nomen_string values directly (the thin
+  `_raw_`-adapter ABI was removed 2026-09-15) — a C `char*` is an explicit
+  `.ptr` (docs/MEMORY.md, "Raw blocks"). T-generic container bodies
+  (Buffer_/Array_/…) are natively fat via checker substitution
+  (`raw_c_type_name` → nomen_string, `raw_type_size` string→16 — and it
+  must mirror struct_layout's ALIGNED sizes).
+- String literal lengths come from
+  `src/build_common/string_literal_length.ts` (unescape-aware); do NOT use
+  sizeof-1 (escapes miscount) or the raw token length.
+- Any emitted assembly that must survive a `bl` may only rely on
+  callee-saved registers (x19–x28, sp) or stack slots — x0–x18 are
+  caller-saved and clobbered by the callee.
+- An aarch64_use_c FREE function is emitted into the C companion with an
+  `__asm__("name")` label — and clang rejects a label applied after first
+  use, so every `extern` declaration of it (e.g. a walker in another file's
+  `#scope: file` block) must carry the SAME `__asm__` label. Externs must
+  also spell parameters with the companion's `nm_` typedef names
+  (`nm_Container`, `nm__Tuple_int_int`, …) — `struct Container *` is a
+  different (incomplete) type there and conflicts. Pure-Nomen free
+  functions are asm-emitted instead (no companion definition, no label);
+  their externs keep the plain `struct`/`_Tuple` spellings. Live example:
+  `nomen_scroll_thunk`/`set_content_size`'s registry/`nomen_scroll_measure`
+  in core/System/Controls/{Scrollable,Container}.nm. Related
+  hoisting rule: `#scope: file` blocks hoist to the top of the generated
+  TU regardless of where the carrier function sits — and the aarch64
+  backend only hoists them from GENERATED functions (methods, or free
+  functions with bodies); an empty-body free function used purely as a
+  file-scope carrier gets skipped on aarch64 (its content never emits —
+  put such blocks in a real method, e.g. set_content_size).

@@ -120,3 +120,17 @@ also cut Nomen's own `nomen test` suite time.
   The pipeline still dominates aarch64 builds, but the saved `trim()`/regex
   work is offset by the memo lookup; a shared parsed IR would be the remaining
   lever, not a line-classification cache.
+- `Map.add` hit-path inline on aarch64 (knucleotide): made it ~25% slower
+  with the current inline-splice codegen.
+- nbody inlining/scalar replacement of `Body[5]`: no small sound piece gave
+  a real gain (experimentally admitting explicit inline + array/`ref T[N]`
+  params compiled but ran `advance` ~1.9× slower).
+- Regex broad shift-and prefilter: the rare-set prefilter stays; scanning
+  common bytes (`a[NSt]|BY`, DNA counts) lost 3–10% instructions/cycles, and
+  scanning on every pattern lost 20% instructions / 50% cycles (scan/step
+  mispredicts).
+- Regex `rx_sa_take`/`rx_sa_alive` helpers: cut C regex-redux counts 13% but
+  cost aarch64 8% (loop invariants spill around the call).
+- nbody/mandelbrot knobs tried without gain: hoisting the `100000` loop
+  bound, hand-pairing sqrt/div into `.2d` (536→535), a single-writeback
+  prologue for fibonacci, `-mcpu=native`.

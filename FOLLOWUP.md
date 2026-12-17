@@ -165,80 +165,6 @@ runtime seam (mirroring `Thread.start`'s body) and drop the removal error.
 It can stay Coroutine-specific; `Spawnable<T>`'s surface remains
 `start`/`detach`.
 
-## aarch64 code-quality notes
-
-### ASM gotchas (kept for future work)
-
-- `ldp/stp` simm7-scaled range tops out at **+504** — use the guarded
-  helpers (`emit_pair_load_x29` / `emit_pair_store_x29` /
-  `emit_string_pair_load/store` in `src/build_aarch64/utils/string_pair.ts`)
-  or split ldr/str pairs.
-- String-receiver methods: self pair occupies AAPCS slots 0–1 → first real
-  param starts at x2 (`start_reg = 2` at call sites; callee prologue
-  `slot_idx += 2`). `ref string` self stays ONE slot (&slot) — see
-  `self_is_string` gating in build_struct_node.
-- Call-site pair detection is by ARGUMENT static type
-  (`type_from_value_node(param)?.name === "string"`), NOT callee param
-  types — generic signatures (`TK key`) stay generic post-mono.
-- `_string_interpolate_N` (aarch64, build.ts): overflow pairs k≥3 read
-  from `[x29_helper, #(16 + (k-3)*16)]`.
-- Raw `#arch: c` bodies see FAT nomen_string values directly (the thin
-  `_raw_`-adapter ABI was removed 2026-09-15) — a C `char*` is an explicit
-  `.ptr` (docs/MEMORY.md, "Raw blocks"). T-generic container bodies
-  (Buffer_/Array_/…) are natively fat via checker substitution
-  (`raw_c_type_name` → nomen_string, `raw_type_size` string→16 — and it
-  must mirror struct_layout's ALIGNED sizes).
-- String literal lengths come from
-  `src/build_common/string_literal_length.ts` (unescape-aware); do NOT use
-  sizeof-1 (escapes miscount) or the raw token length.
-- Any emitted assembly that must survive a `bl` may only rely on
-  callee-saved registers (x19–x28, sp) or stack slots — x0–x18 are
-  caller-saved and clobbered by the callee.
-- An aarch64_use_c FREE function is emitted into the C companion with an
-  `__asm__("name")` label — and clang rejects a label applied after first
-  use, so every `extern` declaration of it (e.g. a walker in another file's
-  `#scope: file` block) must carry the SAME `__asm__` label. Externs must
-  also spell parameters with the companion's `nm_` typedef names
-  (`nm_Container`, `nm__Tuple_int_int`, …) — `struct Container *` is a
-  different (incomplete) type there and conflicts. Pure-Nomen free
-  functions are asm-emitted instead (no companion definition, no label);
-  their externs keep the plain `struct`/`_Tuple` spellings. Live example:
-  `nomen_scroll_thunk`/`set_content_size`'s registry/`nomen_scroll_measure`
-  in core/System/Controls/{Scrollable,Container}.nm. Related
-  hoisting rule: `#scope: file` blocks hoist to the top of the generated
-  TU regardless of where the carrier function sits — and the aarch64
-  backend only hoists them from GENERATED functions (methods, or free
-  functions with bodies); an empty-body free function used purely as a
-  file-scope carrier gets skipped on aarch64 (its content never emits —
-  put such blocks in a real method, e.g. set_content_size).
-
-## Tranche-3 shelved pieces (measured, not shipped)
-
-ASM_PLAN_5 tranche 3 landed the ext-borrow machinery + hardenings; these
-were tried in the same session and reverted (full bench matrix
-byte-identical; pidigits baseline-relative arc 1.89× → ~1.53× vs C `-O2`):
-
-- **x15 reservation**: withholding x15 function-wide whenever any loop
-  holds a pinnable accessor cost +0.02 on pidigits and LOST the D6
-  x23/x24 pins. Verdict: pool-shift cost exceeds pin benefit at this
-  shape; revisit only with a per-function proven trade.
-- **Nested-loop pin refusal**: skipping pins for loops containing nested
-  loops — unmeasured benefit, shelved to keep the tranche codegen-neutral.
-- **collect_var_refs coverage** (method-arg params under `access_func`,
-  if/match/switch branch fields, ref/mov address-taken): broad promotion
-  effects need their own tranche with isolated timing receipts. (The
-  coupled `_param_N`/`_vn_N` promotion exclusion SHIPPED — neutral.)
-- **Promotion site-sharing**: sharing loop claims onto decl-site regs
-  under the adjacency proof — needs an isolated receipt (the D-arm
-  collision it targets refuses by construction, but no bench proves the
-  gain).
-- **Session-2 forensics**: the preheader `_vn = wd_off + u_len + 1` hoist
-  IS firing in div_to's D4 loops; the in-body index chains still read
-  u_len from its slot and rebuild. Whether the recorded eval+argN splice
-  survives to the eval dispatch for these statements is the open
-  question — rebuild the repro from the test harness (check_output's
-  audit path), not a hand-written mini.
-
 ## Endgame: compiler magic keyed on marker traits
 
 `#spawn`, `#weak` and Box's representation are keyed on marker traits now
@@ -815,26 +741,6 @@ headerless layout stays multiword (`int?[]` 24→16 bytes). Sub-word wrappers
 Buffer/Array bodies' `T_SIZE > 8` value-struct convention; making them
 headerless needs a `T_IS_VALUE_STRUCT` split through those generic bodies.
 
-## mandelbrot: aarch64 kernel is 1.2x C in cycles, cause not found
-
-`mbrot8` on aarch64 runs about 2.3x the instructions of the C build and about
-1.2x the cycles (all samples land in `mbrot8`). Three hand experiments on the
-generated assembly each left cycles unchanged within noise, so none of these is
-the cause:
-
-- removing the 12 vector register moves per kernel iteration (temps computed
-  straight into the carried registers; instructions -8%);
-- hoisting the 12 `ldr q16..q27` state reloads out of the block loop;
-- stripping the per-iteration pointer pins, the `mov/asr/bic` bound math and the
-  never-taken counted-loop and scalar-tail checks.
-
-Next step is an instruction-level profile of `mbrot8` (the zero-init loops, the
-min-reduction escape check and the scalar `accu` loop are the unexamined parts),
-not more guessing. Also seen while here: `drop_dead_labels` in the middle of the
-pipeline removes nothing, because it only matches `L`-prefixed labels and the
-prefix is added at the end; making it match the internal names was neutral on
-most benches and cost fannkuch about 3%, so it was left alone.
-
 ## Per-instruction profiles: xctrace works where `sample` and lldb don't
 
 `sample` collapses offsets within a function, and an lldb interrupt loop is too
@@ -1046,40 +952,6 @@ startup code on both backends (`build_c/build_function_node.ts` and
 `build_aarch64/build_function_node.ts`, the `is_main_with_init` paths) to
 allocate and fill it.
 
-## Perf ideas investigated but not landed
-
-- Inlining Map.add's hit path on aarch64 (knucleotide) made it ~25% slower
-  with the current inline-splice codegen.
-- nbody: inlining the single-call-site `advance` and scalar-replacing the
-  local `Body[5]` found no small sound piece with a real gain.
-- Finding 52 (nsieve's Buffer cap/data reloaded every iteration) is fixed on
-  aarch64. The C backend never had it: clang inlines `alloc`, scalarizes the
-  Buffer and hoists both fields. On aarch64 the early loop-promotion round
-  saw the inlined accessors' `add x0, x29, #8` + `ldr x0, [x0, #16]`
-  receiver derivations, which it refuses for frame bases; only the later
-  address fold turned them into plain `[x29, #24]`/`[x29, #16]` reads. A late
-  read-only round (`promote_loop_slots_late_lines`, before loop rotation)
-  now hoists them, gated on every in-loop store going through a pointer
-  loaded from a slot that never holds a frame address. nsieve 12: -16%
-  instructions, about -3% cycles (the strided byte stores dominate). Left:
-  the loop still rebuilds `mov x2, #1` every iteration (the
-  loop-invariant-constants item below).
-- The regex shift-and skip prefilter (rx_sa_prefilter in Regex.nm) landed for
-  rare sets only (weight 7: uppercase, digits, punctuation, no lowercase).
-  Scanning for a byte as common as one DNA base (`a[NSt]|BY` -> {a, B}, about
-  25% of regex-redux's input) lost 3% instructions and up to 10% cycles on
-  both backends, and scanning on every pattern (the plain first-byte set,
-  {a, t} for the variant counts) lost 20% instructions and 50% cycles: the
-  scan/step switching mispredicts. A two-byte or rarest-byte filter can't
-  help the nine DNA counts either, since every byte there is equally common;
-  their remaining cost is the automaton step itself (17 aarch64
-  instructions a byte against about 9 hand-written), which is the next lever.
-- Moving the shift-and loop's match/alive bookkeeping into helper functions
-  (rx_sa_take / rx_sa_alive) cut the C build's regex-redux counts by 13%
-  instructions but cost aarch64 8%: a call anywhere in a loop makes the
-  allocator spill the loop's invariants (starts, finals) to the frame. The
-  plain loop keeps them inline for that reason.
-
 ## Leftovers from checking generic struct methods per instantiation
 
 `monomorphize` now checks every mono method clone (`check_mono_method`).
@@ -1110,71 +982,6 @@ program races a TLS handshake against a coroutine serving plain text on a
 fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
-
-## aarch64 perf: what's left on nbody and mandelbrot
-
-Measured 2026-12-16 (Mcycles, aarch64 / C / Rust): nbody 5M 536 / 433 / 420,
-mandelbrot 4000 686 / 655 / 594. Cheap fixes are used up; the rest needs:
-
-- **Inlining a big leaf with array/`ref` params into its only call site.**
-  C inlines nbody's `advance` (and mandelbrot's `mbrot8`) into `main`'s
-  loop; with `__attribute__((noinline))` C's nbody goes 433 → 496, so this
-  is most of the gap. Our inliner (`scan_inline_candidates.ts`) rejects
-  array params and bodies over 15 statements, and an explicit `inline` on
-  a free function taking `ref Body[5]` is ignored (the call stays a `bl`).
-  The win also needs the body state kept in registers across steps, not
-  just the call removed: C's inlined nbody step does 18 loads and 10 stores
-  against our 43 and 29, and pairs the sqrt/div into `.2d` ops across the
-  unrolled pairs.
-- Mandelbrot after precomputing `cr` like the references (2026-12-16):
-  aarch64 672, C 607, Rust 594. C with `mbrot8` out of line was 692 (vs our
-  680 then), so aarch64's remaining gap is the same inlining.
-- **Liveness-based renaming of callee-saved registers in leaves.**
-  `mbrot8` saves x19–x28 and d8–d15 on every call (once per 8 pixels) but
-  calls nothing. No caller-saved register is unused across the whole
-  function, so a textual rename can't free them; it needs interference
-  (live ranges) per register. Removing five saves from nbody's `advance`
-  measured 0%, so expect 1–2% at most.
-- Tried without gain: hoisting loops' 100000 bound out of the loop, pairing
-  nbody's sqrt/div into `.2d` ops by hand (one pair: 536 → 535), a
-  single-writeback prologue for fibonacci, `-mcpu=native` for the C build.
-
-## aarch64: mandelbrot's remaining gap to the old resident kernel
-
-The resident kernel (built for mandelbrot's exact shape) was replaced by
-general array vectorization plus `asm_vector_forward.ts`; aarch64
-mandelbrot is about 13% slower than with it (n=8000, quiet machine: 0.88
-vs 0.78 s). The peel now covers the escape check's reduction, and frame
-alias facts (`asm_frame_escape.ts`) let the lane state stay in registers
-between blocks (16 vector loads and 12 stores per call, down from 32 and 60) — which bought only ~2%: the forwarded loads were cheap L1 hits.
-
-`asm_vector_copies.ts` then removed the register copies forwarding left
-behind (95 `mov vD.16b, vS.16b` in the block loop down to 3; about 2%
-faster on a quiet machine, ~17% on a loaded one). Not yet investigated:
-what of the gap to the resident kernel remains. Candidates in the block
-loop are its per-block setup (the frame addresses and the `ci` splat are
-rebuilt for every lane loop) and the scalar escape-test bookkeeping.
-
-## aarch64: inlining a probe loop costs knucleotide 28%
-
-The Map/Set probe loop is hand-copied into `Map.add`, `get`, `get_or`, `has`
-and `Set.has`, `get`, `get_or` (the "find_slot's probe, inlined" comments).
-Replacing the copies with one `internal inline func probe` (slot on a hit,
-`-1 - slot` on a miss) was tried and measured, interleaved best-of-7 user time:
-
-| bench                   | aarch64 old → new    | C old → new   |
-| ----------------------- | -------------------- | ------------- |
-| knucleotide (input ×40) | 0.18s → 0.23s (+28%) | 0.16s → 0.16s |
-| lru 1000 20000000       | 1.19s → 1.16s        | 0.89s → 0.90s |
-| map_remove 200000 40    | 2.14s → 2.11s        | 2.08s → 2.10s |
-
-C is unchanged; aarch64 regresses because the spliced callee is worse than the
-hand copy in `Map_int_int_add`: a 96-byte frame appears, the hash tag spills to
-`[x29, #24]`, x24/x25 get saved, and the early `return i` becomes
-`mov x0, x24; b inline_ret` followed by `cmp x0, #0; b.lt` after the loop.
-Once the aarch64 inliner splices a one-loop callee with an early return
-without the frame and spills (and threads the return value's sign test into
-the branch), the copies can collapse into the helper. Until then they stay.
 
 ## Indexing a `string` array with an unproven index: misleading error
 
