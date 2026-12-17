@@ -3,6 +3,7 @@ import array_struct_name from "../build_c/utils/array_struct.ts";
 import decode_char_literal from "../build_common/decode_char_literal.ts";
 import {
 	has_destroy,
+	is_trait_field_type,
 	owned_fixed_string_array_length,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
@@ -25,6 +26,7 @@ import { trait_slot_names } from "../build_common/trait_slots.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
 import { is_int_literal, to_decimal_string } from "../int_literal.ts";
+import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import RootNode from "../nodes/RootNode.ts";
@@ -32,6 +34,7 @@ import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import build_foreign from "./build_foreign.ts";
+import { boxable_value_struct_arg, emit_box_value_struct_arg } from "./build_function_call_node.ts";
 import build_function_node, {
 	emit_moved_variadic_teardown,
 	type MovedVariadicSlot,
@@ -168,6 +171,36 @@ function init_enum_shorthand_field_default(
 	return true;
 }
 
+/**
+ * A trait-typed field's default (B5): the field holds an owned boxed
+ * handle, so a value-conformer default (`mv Speaker pet = Cat(1)`) is boxed
+ * onto the heap and `null` stores a null handle. The instance is in x19.
+ */
+function init_trait_field_default(
+	node: StructNode,
+	field: DeclarationNode,
+	status: BuildStatus,
+): boolean {
+	if (!field.value || !is_trait_field_type(field.type, status)) return false;
+	const offset = get_field_offset(node.name, field.name, status);
+	const value = field.value as BaseNode;
+	if (value.node_type === "value" && (value as ValueNode).value === "null") {
+		emit_asm(status, `str xzr, [x19, #${offset}]\n`);
+		return true;
+	}
+	const conformer = boxable_value_struct_arg(status, value);
+	if (conformer) {
+		const slot = allocate_stack_space(status, 8, 8);
+		emit_box_value_struct_arg(status, value, conformer, slot);
+		emit_asm(status, `ldr x9, [x29, #${slot}]\n`);
+		emit_asm(status, `str x9, [x19, #${offset}]\n`);
+	} else {
+		build_node(value, status);
+		ensure_newline(status);
+		emit_asm(status, `str x0, [x19, #${offset}]\n`);
+	}
+	return true;
+}
 /**
  * Initialize a nullable struct/scalar field's default value, returning true
  * if this field was handled (caller should `continue`). `base_reg` is the
@@ -1199,6 +1232,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 
 	for (const field of node.fields) {
 		if (field.value) {
+			if (init_trait_field_default(node, field, status)) continue;
 			if (init_nullable_field_default(node, field, "x19", status)) continue;
 			if (init_enum_shorthand_field_default(node, field, "x19", status)) continue;
 			if (init_fixed_array_field_default(node, field, "x19", status)) continue;
@@ -1378,6 +1412,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 		for (const field of trait.fields) {
 			if (!field.value) continue;
 			if (node.fields.find((nf) => nf.name === field.name)) continue;
+			if (init_trait_field_default(node, field, status)) continue;
 			const offset = get_field_offset(node.name, field.name, status);
 			const val = field.value.node_type === "value" ? (field.value as any).value : undefined;
 			// A `null` default on a nullable trait field clears the companion
@@ -1791,6 +1826,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 			// as already-assigned so the body's first write reclaims the
 			// default instead of skipping (see init_assigned_fields).
 			status.init_assigned_fields?.add(`self.${field.name}`);
+			if (init_trait_field_default(node, field, status)) continue;
 			if (init_nullable_field_default(node, field, "x19", status)) continue;
 			if (init_enum_shorthand_field_default(node, field, "x19", status)) continue;
 			if (init_fixed_array_field_default(node, field, "x19", status)) continue;
@@ -1958,6 +1994,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 			// so the body's first write reclaims the default (see
 			// init_assigned_fields).
 			status.init_assigned_fields?.add(`self.${field.name}`);
+			if (init_trait_field_default(node, field, status)) continue;
 			const offset = get_field_offset(node.name, field.name, status);
 			const val = field.value.node_type === "value" ? (field.value as any).value : undefined;
 			if (

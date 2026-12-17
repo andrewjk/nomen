@@ -260,4 +260,165 @@ if true {
 		"9;10",
 		{ js: true },
 	);
+
+	batch.test(
+		"a conformer redeclares a trait-declared trait field",
+		SPEAKERS +
+			`
+trait Pet { mv Speaker friend }
+mv struct Owner : Pet {
+	mv Speaker friend
+}
+if true {
+	var o = Owner(mv Dog("Rex"))
+	Console.write(o.friend.speak() + ";")
+	var Pet p = Owner(Cat(2))
+	Console.write(p.friend.speak())
+}
+Console.write("|")
+`,
+		"trait_field_in_trait",
+		"dog Rex;cat 2[free Rex]|",
+	);
+
+	batch.test(
+		"a conformer inherits a defaulted trait field",
+		SPEAKERS +
+			`
+trait Pet { mv Speaker friend = Cat(1) }
+mv struct Owner : Pet {
+	var int id
+}
+if true {
+	var o = Owner(5)
+	Console.write(o.friend.speak() + ";")
+	o.friend = Dog("Max")
+	Console.write(o.friend.speak())
+}
+Console.write("|")
+`,
+		"trait_field_inherited_default",
+		"cat 1;dog Max[free Max]|",
+	);
+
+	batch.test(
+		"stores through a trait-typed owner reclaim the displaced handle",
+		SPEAKERS +
+			`
+trait Pet { mv Speaker friend }
+mv struct Owner : Pet {
+	mv Speaker friend
+}
+if true {
+	var Pet p = Owner(mv Dog("Rex"))
+	p.friend = Cat(4)
+	Console.write(p.friend.speak() + ";")
+	p.friend = Dog("Max")
+	Console.write(p.friend.speak())
+}
+Console.write("|")
+`,
+		"trait_field_store_through_trait",
+		"[free Rex]cat 4;dog Max[free Max]|",
+	);
+
+	batch.test(
+		"stores and reads through trait-typed parameters",
+		SPEAKERS +
+			`
+trait Pet { mv Speaker friend }
+mv struct Owner : Pet {
+	mv Speaker friend
+}
+func rehome = (ref Pet p) {
+	p.friend = Cat(5)
+}
+func describe = (Pet p, out string) {
+	return p.friend.speak()
+}
+if true {
+	var o = Owner(mv Dog("Rex"))
+	rehome(ref o)
+	Console.write(describe(o) + ";")
+}
+Console.write("|")
+`,
+		"trait_field_trait_params",
+		"[free Rex]cat 5;|",
+	);
+
+	batch.test(
+		"null-chaining through a nullable trait field",
+		SPEAKERS +
+			`
+mv struct Slot {
+	mv Speaker? pet
+}
+if true {
+	var s = Slot(null)
+	Console.write((s.pet?.speak() ?? "none") + ";")
+	s.pet = Cat(3)
+	Console.write(s.pet?.speak() ?? "none")
+}
+Console.write("|")
+`,
+		"trait_field_null_chain",
+		"none;cat 3|",
+	);
+
+	// A trait handle is not Sendable on its own, but an owner moved into a
+	// spawned call (or borrowed inside an `async` block) takes its field with it.
+	const JOB = `import System
+trait Speaker { func speak = (self, out string) }
+mv struct Dog : Speaker {
+	mv string name
+	func speak = (self, out string) { return "dog " + self.name }
+	func #destroy = (ref self) { Console.write("[free \\{self.name}]") }
+}
+mv struct Job {
+	mv Speaker pet
+}
+`;
+
+	batch.test(
+		"an owner with a trait field moves into a spawned task",
+		JOB +
+			`
+func take = (mv Job j) {
+	Console.write(j.pet.speak() + ";")
+}
+pub func main = () {
+	var j = Job(mv Dog("Rex"))
+	async {
+		var t = Thread(take(mv j)).start()
+		t.wait()
+	}
+	Console.write("|")
+}
+`,
+		"trait_field_spawn_move",
+		"dog Rex;[free Rex]|",
+		{ raw: true },
+	);
+
+	batch.test(
+		"an owner with a trait field is borrowed by a spawned task",
+		JOB +
+			`
+func peek = (Job j) {
+	Console.write(j.pet.speak() + ";")
+}
+pub func main = () {
+	var k = Job(mv Dog("Max"))
+	async {
+		var u = Thread(peek(k)).start()
+		u.wait()
+	}
+	Console.write("|")
+}
+`,
+		"trait_field_spawn_borrow",
+		"dog Max;|[free Max]",
+		{ raw: true },
+	);
 });

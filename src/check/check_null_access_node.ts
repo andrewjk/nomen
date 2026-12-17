@@ -103,8 +103,13 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 	if (node.access.node_type === "access_func") {
 		const guarded = new AccessNode(node.start, node.target, node.access);
 		status.allow_null_value = true;
+		// The hop tests the base first, so a base tracked as may-be-null
+		// (`s.pet` after `Slot(null)`) is fine here.
+		const old_guard = status.in_null_chain_guard;
+		status.in_null_chain_guard = true;
 		const pending = detach_pending(node.target, status);
 		const call_ok = check_access_node(guarded, status);
+		status.in_null_chain_guard = old_guard;
 		status.allow_null_value = old_allow_null;
 		if (!call_ok) return false;
 		node.call = guarded;

@@ -698,3 +698,32 @@ pub func main = () {
 		{ raw: true, js: true },
 	);
 });
+
+describe("a method hop on a field known to be null (`s.f?.m()`)", () => {
+	// A field seeded with `null` is tracked as may-be-null, and the method
+	// hop checked its base as a plain read, so `?.` itself was rejected with
+	// "Variable 's.inner' may be null".
+	const input = `import System
+struct Inner {
+	var int score = 7
+	func doubled = (self, out int) { return self.score * 2 }
+}
+
+struct Slot {
+	var Inner? inner
+}
+
+pub func main = () {
+	var s = Slot(null)
+	const before = s.inner?.doubled() ?? -1
+	s.inner = Inner()
+	const after = s.inner?.doubled() ?? -1
+	Console.write_line("\\{before} \\{after}")
+}
+`;
+
+	batch.test("checks and runs on both paths", input, "null_chain_method_null_field", "-1 14", {
+		raw: true,
+		js: true,
+	});
+});

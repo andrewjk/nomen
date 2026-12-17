@@ -1004,6 +1004,11 @@ function emit_struct_destroys_inner(
 			if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
 			if (field.type.name === "string") {
 				status.code += `free(${var_expr}.${field.name}.ptr);\n`;
+			} else if (!struct.fields.includes(field) && is_trait_field_type(field.type, status)) {
+				// An inherited trait-declared trait field owns its handle
+				// (own fields take the arm in the loop below).
+				const f = `${var_expr}.${field.name}`;
+				status.code += `if (${f}) { ${field.type.name}_destroy(${f}); free(${f}); }\n`;
 			}
 		}
 	}
@@ -1148,6 +1153,9 @@ function capture_destroys(
 			if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
 			if (field.type.name === "string") {
 				status.code += `free(${var_expr}${accessor}${field.name}.ptr); `;
+			} else if (!struct.fields.includes(field) && is_trait_field_type(field.type, status)) {
+				const f = `${var_expr}${accessor}${field.name}`;
+				status.code += `if (${f}) { ${field.type.name}_destroy(${f}); free(${f}); } `;
 			}
 		}
 	}

@@ -3281,7 +3281,11 @@ export function mark_moved_if_struct(
 	const is_class_param =
 		!!status.moved_class_params?.has(var_name) ||
 		(!!status.function_param_regs?.has(var_name) && is_struct_type(var_type.name, status));
-	if (!is_local && !has_anchor && !is_class_param) return;
+	// A frame local declared outside the current block body (an `async`
+	// block's spawn moving an enclosing local) is not in the block's scope
+	// frames, but its runtime moved flag is still live.
+	const has_owns_flag = !!status.mv_owns_flag?.has(var_name);
+	if (!is_local && !has_anchor && !is_class_param && !has_owns_flag) return;
 	// An `Array<T>` buffer moved into a `mv` parameter (an owning struct's
 	// auto-init field): the new owner frees it. The move may sit on one
 	// branch only, so the donor's scope-exit free can't be dropped

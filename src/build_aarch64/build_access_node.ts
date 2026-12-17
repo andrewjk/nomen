@@ -3858,6 +3858,16 @@ function build_access_method(
 							emit_deref_var_address(status, "x0", name);
 						} else {
 							emit_var_address(status, "x0", name);
+							// B4: a boxed trait local's fields live in the heap
+							// instance its slot points at.
+							const base_type = type_from_value_node(base);
+							if (
+								base_type?.name &&
+								status.traits.some((t) => t.name === base_type.name) &&
+								trait_class_for(status, name) !== undefined
+							) {
+								emit_asm(status, `ldr x0, [x0]\n`);
+							}
 						}
 					} else {
 						build_node(base, status);

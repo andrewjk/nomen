@@ -1,4 +1,4 @@
-import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
+import { is_trait_field_type, struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import { has_string_fields } from "../build_common/has_string_fields.ts";
 import {
 	c_field_path_spelling,
@@ -661,9 +661,11 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 				const field_is_struct = !!status.structs.find(
 					(s) => s.name === traitField.type.name && !s.is_simple_type,
 				);
-				const type = field_is_struct
-					? `struct ${traitField.type.name}`
-					: c_type(traitField.type.name);
+				const type = is_trait_field_type(traitField.type, status)
+					? `struct ${traitField.type.name} *`
+					: field_is_struct
+						? `struct ${traitField.type.name}`
+						: c_type(traitField.type.name);
 				const cast = `(${type}(*)(void *))`;
 				status.code += `(${cast}_get_trait_func((void *)`;
 				build_vtable_target(node.target, status);

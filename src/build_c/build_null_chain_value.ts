@@ -31,7 +31,13 @@ export function emit_chain_tests(hops: BaseNode[], status: BuildStatus): string 
 		// Only NULLABLE hops carry a condition: a non-nullable member's chain
 		// result is null exactly when an earlier hop is, already tested.
 		if (!t?.is_nullable) continue;
-		if (t.name === "string") {
+		if (!t.is_ref && status.traits.some((tr) => tr.name === t.name)) {
+			// A trait handle: in-band null pointer.
+			const saved = begin_code_scratch(status);
+			build_node(hop, status);
+			const expr = end_code_scratch(status, saved);
+			parts.push(`(${expr} != 0)`);
+		} else if (t.name === "string") {
 			// In-band null: the fat ptr half.
 			const saved = begin_code_scratch(status);
 			build_node(hop, status);

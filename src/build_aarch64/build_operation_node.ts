@@ -1663,7 +1663,10 @@ function emit_null_hop(hop: BaseNode, status: BuildStatus) {
 	const t = type_from_value_node(hop);
 	// A nullable heap array (in-band null pointer) or a nullable string (the
 	// in-band ptr half) loads its pointer word.
-	if (t?.is_nullable_array || (t?.is_nullable && t.name === "string")) {
+	// A trait handle is an in-band null pointer too.
+	const trait_handle =
+		!!t?.is_nullable && !t.is_ref && status.traits.some((tr) => tr.name === t.name);
+	if (t?.is_nullable_array || (t?.is_nullable && t.name === "string") || trait_handle) {
 		build_operand(hop, "x1", status);
 		ensure_newline(status);
 	} else {

@@ -50,6 +50,40 @@ pub func main = () {
 			{ raw: true },
 		);
 
+		// A mv struct moved into a spawn inside an `async` block: the block's
+		// scope frames don't hold the enclosing local, so aarch64 skipped its
+		// moved flag and the caller destroyed it again after the task did.
+		batch.test(
+			"a mv struct moved into a task inside an async block is destroyed once",
+			`import System
+
+mv struct Conn {
+	mv string name
+	func #destroy = (ref self) { Console.write("[close \\{self.name}]") }
+}
+
+mv struct Job {
+	mv Conn conn
+}
+
+func work = (mv Job j) {
+	Console.write(j.conn.name + ";")
+}
+
+pub func main = () {
+	var j = Job(mv Conn("db"))
+	async {
+		var t = Thread(work(mv j)).start()
+		t.wait()
+	}
+	Console.write("|")
+}
+`,
+			"spawn_move_into_async",
+			"db;[close db]|",
+			{ raw: true },
+		);
+
 		// Two coroutines that keep a float across a channel wait. The aarch64 fiber
 		// switch saved x19-x30 and sp but not d8-d15, so a coroutine resumed with the
 		// other one's float registers and the sums came out wrong.

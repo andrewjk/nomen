@@ -208,6 +208,7 @@ function struct_has_trait_declared_destroy_fields(
 		for (const field of trait.fields) {
 			if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
 			if (field.type.name === "string") return true;
+			if (is_trait_field_type(field.type, table)) return true;
 			const field_struct = resolve_struct_type(field.type, table);
 			if (field_struct) {
 				if (field_struct.is_class) return true;

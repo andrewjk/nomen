@@ -13,6 +13,7 @@ import { override_displaced_string_fields } from "../build_common/ctor_return_ow
 import {
 	enum_payload_destroy_struct,
 	has_destroy,
+	is_trait_field_type,
 	struct_needs_auto_destroy,
 	struct_needs_destroy,
 } from "../build_common/destroy_analysis.ts";
@@ -503,9 +504,12 @@ function build_assignment_inner(
 				const field_is_struct = !!status.structs.find(
 					(s) => s.name === traitField.type.name && !s.is_simple_type,
 				);
-				const type = field_is_struct
-					? `struct ${traitField.type.name}`
-					: c_type(traitField.type.name);
+				const field_is_trait = is_trait_field_type(traitField.type, status);
+				const type = field_is_trait
+					? `struct ${traitField.type.name} *`
+					: field_is_struct
+						? `struct ${traitField.type.name}`
+						: c_type(traitField.type.name);
 				const cast = `(void (*)(void *, ${type}))`;
 				// A trait-declared `string` field whose EVERY known conformer is
 				// class/owning has dup-and-reclaim setters (see
@@ -563,7 +567,10 @@ function build_assignment_inner(
 				status.code += `, ${traitIndex}, ${fieldIndex}))(`;
 				build_vtable_target(accessNode.target, status);
 				status.code += `, `;
-				if (set_rhs_free_temp) {
+				if (field_is_trait) {
+					// The conformer's setter takes ownership of a boxed handle.
+					emit_trait_handle_rhs_c(node.right_value, traitField.type.name, nir_rhs, status);
+				} else if (set_rhs_free_temp) {
 					status.code += set_rhs_free_temp;
 				} else if (set_rhs_text !== undefined) {
 					status.code += set_rhs_text;
@@ -615,21 +622,8 @@ function build_assignment_inner(
 			const field_access = end_code_scratch(status, saved_len);
 			const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 			const temp = `_tfield_${id}`;
-			const rhs = node.right_value;
-			const is_null = rhs.node_type === "value" && (rhs as ValueNode).value === "null";
 			status.code += `void *${temp} = `;
-			if (is_null) {
-				status.code += `NULL`;
-			} else if (!try_emit_boxed_trait_arg_c(status, rhs, trait_name)) {
-				status.code += `(void *)`;
-				status.suppress_dereference = true;
-				emit_rhs_value(rhs, nir_rhs, status);
-				status.suppress_dereference = false;
-				// A trait-handle local moved in: the field owns it now.
-				if (rhs.node_type === "value") {
-					splice_decl_from_c_scopes(status, (rhs as ValueNode).value);
-				}
-			}
+			emit_trait_handle_rhs_c(node.right_value, trait_name, nir_rhs, status);
 			status.code += `;\n`;
 			if (!first_init_write) {
 				status.code += `if (${field_access}) { ${trait_name}_destroy(${field_access}); free(${field_access}); }\n`;
@@ -2948,4 +2942,29 @@ function emit_displaced_destroys(status: BuildStatus, struct: StructNode, name: 
 	status.code += `if (!${flag}) {\n`;
 	emit_struct_destroys(status, struct, name);
 	status.code += `}\n${flag} = 0;\n`;
+}
+
+/**
+ * Emit the handle a trait-typed field takes ownership of: `NULL`, a value
+ * conformer boxed onto the heap, or an existing handle (a trait local moved
+ * in is spliced out of its scope, so it isn't freed twice).
+ */
+function emit_trait_handle_rhs_c(
+	rhs: BaseNode,
+	trait_name: string,
+	nir_rhs: NirExpr | null | undefined,
+	status: BuildStatus,
+): void {
+	if (rhs.node_type === "value" && (rhs as ValueNode).value === "null") {
+		status.code += `NULL`;
+		return;
+	}
+	if (try_emit_boxed_trait_arg_c(status, rhs, trait_name)) return;
+	status.code += `(void *)`;
+	status.suppress_dereference = true;
+	emit_rhs_value(rhs, nir_rhs, status);
+	status.suppress_dereference = false;
+	if (rhs.node_type === "value") {
+		splice_decl_from_c_scopes(status, (rhs as ValueNode).value);
+	}
 }

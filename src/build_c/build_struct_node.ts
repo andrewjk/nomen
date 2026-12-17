@@ -71,6 +71,7 @@ import {
 	owning_buffer_is_string_elem,
 } from "./utils/owning_buffer_specialize.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
+import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 
 export default function build_struct_node(node: StructNode, status: BuildStatus) {
 	if (node.is_generic) return;
@@ -332,7 +333,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 							!field.type.is_ref &&
 							!is_owned_heap_temp(field.value as BaseNode, status);
 						if (wrap) status.code += "nomen_str_dup(";
-						build_node(field.value, status);
+						emit_field_default_c(field, status);
 						if (wrap) status.code += ")";
 					}
 					status.code += ";\n";
@@ -641,7 +642,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 					) {
 						emit_heap_array_literal(field.value as ArrayValuesNode, field.type, status);
 					} else if (field.value) {
-						build_node(field.value, status);
+						emit_field_default_c(field, status);
 					} else {
 						// Struct params are passed by pointer — dereference when
 						// assigning into a by-value field. Class fields are now
@@ -692,7 +693,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 							!field.type.is_ref &&
 							!is_owned_heap_temp(field.value as BaseNode, status);
 						if (wrap) status.code += "nomen_str_dup(";
-						build_node(field.value, status);
+						emit_field_default_c(field, status);
 						if (wrap) status.code += ")";
 					}
 					status.code += ";\n";
@@ -1466,11 +1467,15 @@ function build_struct_functions(
 			);
 			// A `view T` trait field accessor passes the (ptr, len) pair by
 			// value — the universal nomen_view form, not the element type.
+			// A trait-typed field is a boxed handle: `struct <Trait> *`.
+			const field_is_trait = is_trait_field_type(field_type, status);
 			const field_c_type = field_type.is_view
 				? "nomen_view"
-				: field_is_struct
-					? `struct ${field_type.name}`
-					: c_type(field_type.name);
+				: field_is_trait
+					? `struct ${field_type.name} *`
+					: field_is_struct
+						? `struct ${field_type.name}`
+						: c_type(field_type.name);
 			const get_signature = `${field_c_type} get_${node.name}_${field.name}(struct ${node.name} *self)`;
 			status.headers += `${get_signature};\n`;
 			status.code += `${get_signature} { return self->${field.name}; }\n`;
@@ -1483,7 +1488,14 @@ function build_struct_functions(
 			// value and reclaim the displaced one. A raw store would leave
 			// rodata in the field, which the destroy then frees
 			// (AUDIT-STALE-FREE), and leak the displaced heap value.
-			if (
+			if (field_is_trait) {
+				// The field owns its handle: the trait-dispatched store
+				// reclaims the displaced instance, like a concrete store.
+				const f = `self->${field.name}`;
+				status.code += `${set_signature} {\n`;
+				status.code += `if (${f} && ${f} != value) { ${field_type.name}_destroy(${f}); free(${f}); }\n`;
+				status.code += `${f} = value;\n}\n`;
+			} else if (
 				field_type.name === "string" &&
 				!field_type.is_view &&
 				!field_type.is_array &&
@@ -1498,6 +1510,22 @@ function build_struct_functions(
 			}
 		}
 	}
+}
+
+/**
+ * A field's default value. A trait-typed field holds a boxed handle, so a
+ * value-conformer default (`mv Speaker pet = Cat(1)`) is boxed onto the heap.
+ */
+function emit_field_default_c(field: DeclarationNode, status: BuildStatus): void {
+	const value = field.value as BaseNode;
+	if (is_trait_field_type(field.type, status)) {
+		if (value.node_type === "value" && (value as ValueNode).value === "null") {
+			status.code += "NULL";
+			return;
+		}
+		if (try_emit_boxed_trait_arg_c(status, value, field.type.name)) return;
+	}
+	build_node(value, status);
 }
 
 /**
