@@ -935,35 +935,44 @@ function evaluate_operation(
 		op: string,
 		right_val: number,
 	): boolean | undefined {
+		// Decide only when the whole range agrees: true when every value in
+		// it satisfies the comparison, false when none does, otherwise
+		// unknown. A lower bound alone can prove `>`/`>=` true or `<`/`<=`
+		// false, and an upper bound the reverse.
+		const lo = decl.range_lower;
+		const hi = decl.range_upper;
 		switch (op) {
 			case ">=":
-				return decl.range_lower !== undefined ? decl.range_lower >= right_val : undefined;
+				if (lo !== undefined && lo >= right_val) return true;
+				if (hi !== undefined && hi <= right_val) return false;
+				return undefined;
 			case "<":
 				// i < X: since i < range_upper (exclusive), need range_upper <= X
-				return decl.range_upper !== undefined ? decl.range_upper <= right_val : undefined;
+				if (hi !== undefined && hi <= right_val) return true;
+				if (lo !== undefined && lo >= right_val) return false;
+				return undefined;
 			case ">":
-				return decl.range_lower !== undefined ? decl.range_lower > right_val : undefined;
+				if (lo !== undefined && lo > right_val) return true;
+				if (hi !== undefined && hi - 1 <= right_val) return false;
+				return undefined;
 			case "<=":
 				// i <= X: max value is range_upper - 1, need range_upper - 1 <= X
-				return decl.range_upper !== undefined ? decl.range_upper - 1 <= right_val : undefined;
+				if (hi !== undefined && hi - 1 <= right_val) return true;
+				if (lo !== undefined && lo > right_val) return false;
+				return undefined;
 			case "==":
-				if (
-					decl.range_lower !== undefined &&
-					decl.range_upper !== undefined &&
-					decl.range_lower === decl.range_upper - 1
-				) {
-					return decl.range_lower === right_val;
+			case "!=": {
+				// Equal only when the range is that one value; unequal when the
+				// value lies outside the range.
+				let equal: boolean | undefined;
+				if ((lo !== undefined && right_val < lo) || (hi !== undefined && right_val >= hi)) {
+					equal = false;
+				} else if (lo !== undefined && hi !== undefined && lo === hi - 1) {
+					equal = lo === right_val;
 				}
-				return undefined;
-			case "!=":
-				if (
-					decl.range_lower !== undefined &&
-					decl.range_upper !== undefined &&
-					decl.range_lower === decl.range_upper - 1
-				) {
-					return decl.range_lower !== right_val;
-				}
-				return undefined;
+				if (equal === undefined) return undefined;
+				return op === "==" ? equal : !equal;
+			}
 			default:
 				return undefined;
 		}

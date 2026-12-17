@@ -1379,31 +1379,9 @@ int (expected char)": overload resolution of `StringBuilder.append`
 (`view string` / `int` / `float` / `char`) chooses `char` for a subtraction
 expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
+## Bounds checking: Buffer capacity after a loop
 
-
-## Bounds checking: two unsound folds around `if`
-
-Found 2026-12-17 while fixing the Buffer capacity scoping. Fixing the first
-exposes the second, so they need to land together.
-
-- **A one-sided range decides comparisons both ways.** `evaluate_range_bound`
-  (src/check/utils/evaluate_const_condition.ts) answers from whichever end of
-  `[range_lower, range_upper)` it has: with only `n >= 0` known (`const n =
-init.args.length`), `n > 3` folds to false, so check_if_else_node treats the
-  arm as unreachable and its effects vanish from the facts after the `if`. The
-  fix is to return true only when the whole range satisfies the comparison and
-  false only when none of it does (a lower bound alone can only prove `>`/`>=`
-  true, an upper bound `<`/`<=`).
-- **An `if` with no `else` keeps only the arm's facts.** When both paths fall
-  through, check_if_else_node copies the arm's bounds onto the variable
-  verbatim and adds the negated condition, so `var i = 10; if c { i = 0 };
-[1, 2, 3].at(i)` verifies. It should merge the arm with the pre-if state
-  plus the negated condition (as the `has_else` branch does). The clamp shape
-  `if e > t.cap { e = t.cap }` has to keep `e <= t.cap` afterwards; the two
-  "guard-clause range refinement" tests in test/constraints.test.ts pass today
-  only because of the first fold (the clamp arm is taken as dead).
-- **Precision, not soundness:** a Buffer reassigned inside a loop loses its
-  known capacity after the loop even when every path re-allocates it to the
-  same size (test/region_pool.test.ts now guards its read with
-  `if buf.cap > 0`). Keeping it needs the loop exit to merge path facts like
-  an `if` does.
+A Buffer reassigned inside a loop loses its known capacity after the loop even
+when every path re-allocates it to the same size (test/region_pool.test.ts now
+guards its read with `if buf.cap > 0`). Keeping it needs the loop exit to merge
+path facts like an `if` does.

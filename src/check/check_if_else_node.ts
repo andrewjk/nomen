@@ -8,13 +8,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
-import {
-	apply_negated_bounds,
-	intersect_strs,
-	merge_path_bounds,
-	union_max,
-	union_min,
-} from "./utils/flow_bounds.ts";
+import { intersect_strs, merge_path_bounds, union_max, union_min } from "./utils/flow_bounds.ts";
 import {
 	outer_scope_moved,
 	record_loop_exit_moves,
@@ -109,26 +103,6 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	const if_falls_through = if_reachable && !if_returns;
 	const else_falls_through = else_reachable && (!has_else || !else_returns);
 
-	// For a no-else `if cond { ... }` where the implicit else is reachable,
-	// code after the if can also be reached when cond was FALSE — so the
-	// negation of cond holds for that path. Apply the negated bounds to the
-	// parent directly so the post-if state carries them. This runs alongside
-	// the reconciliation (which copies the if-branch's state) — both paths'
-	// facts are recorded; verification succeeds if either path's bound
-	// discharges the constraint. The previous code only did this for guard
-	// clauses (if_returns); extending it to the no-else fall-through case is
-	// what makes a clamp pattern like `if e > text.length { e = text.length }`
-	// establish `e <= text.length` afterwards.
-	//
-	// Guard clauses (if_returns) are EXCLUDED here and handled after the
-	// reconciliation loop instead: the loop's else-path copy for `var` locals
-	// would otherwise clobber these bounds (assignment in an earlier clamp
-	// cleared them, and the copy restores the cleared pre-if state), which is
-	// exactly why a guard after a clamp used to lose its facts.
-	if (!has_else && else_reachable && !if_returns) {
-		apply_negated_bounds(if_else.condition, status);
-	}
-
 	for (let [i, value] of status.values.entries()) {
 		// is_set reconciliation: only branches that fall through contribute to post-if state
 		const contributing_sets: boolean[] = [];
@@ -180,11 +154,14 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 		//     undefined (i.e. the branch cleared it via reassignment).
 		//   - bound exprs: intersection (only keep exprs that hold in BOTH
 		//     branches); undefined if either side is undefined.
-		// When only one branch falls through, copy its bounds verbatim.
+		// When only one branch falls through, copy its bounds verbatim. A
+		// missing else is its own arm: else_status carries the negated
+		// condition, so `if e > n { e = n }` keeps `e <= n` from both sides
+		// while `if c { i = 0 }` forgets i's pre-if range.
 		const if_v = if_status.values[i];
 		const else_v = else_status.values[i];
 		if (value.declaration === "var") {
-			if (if_falls_through && else_falls_through && has_else) {
+			if (if_falls_through && else_falls_through) {
 				value.range_lower = union_min(if_v?.range_lower, else_v?.range_lower);
 				value.range_upper = union_max(if_v?.range_upper, else_v?.range_upper);
 				value.upper_bound_exprs = intersect_strs(
@@ -204,6 +181,9 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 					else_v?.lower_bound_inclusive_exprs,
 				);
 				value.nonzero_exprs = intersect_strs(if_v?.nonzero_exprs, else_v?.nonzero_exprs);
+				value.upper_bound_expr = same(if_v?.upper_bound_expr, else_v?.upper_bound_expr);
+				value.lower_bound_expr = same(if_v?.lower_bound_expr, else_v?.lower_bound_expr);
+				value.alias_of = same(if_v?.alias_of, else_v?.alias_of);
 			} else if (if_falls_through) {
 				value.range_lower = if_v?.range_lower;
 				value.range_upper = if_v?.range_upper;
@@ -316,6 +296,11 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 			add_error(status, "If expression must have an else branch", if_else.start);
 		}
 	}
+}
+
+/** A single-valued fact holds after the if only when both arms agree on it. */
+function same(a: string | undefined, b: string | undefined): string | undefined {
+	return a === b ? a : undefined;
 }
 
 /**

@@ -1690,6 +1690,7 @@ export function apply_negated_bounds(
 	condition: BaseNode,
 	status: CheckStatus,
 	refine_numeric = false,
+	mirrored = false,
 ) {
 	if (condition.node_type !== "op") return;
 	const op = condition as OperationNode;
@@ -1734,6 +1735,16 @@ export function apply_negated_bounds(
 			var_decl.range_upper = 1;
 		}
 		return;
+	}
+
+	// With a plain name on both sides, the negation is a fact about each:
+	// `s > e` failing leaves `s <= e`, which is also `e >= s`. Record it from
+	// the right-hand side too (and a literal on the left, `0 > x`, still
+	// reaches `x` this way).
+	if (!mirrored && op.left_value.node_type === "value" && op.right_value.node_type === "value") {
+		const flipped = op.op === "<" ? ">" : op.op === "<=" ? ">=" : op.op === ">" ? "<" : "<=";
+		const swapped = new OperationNode(op.start, flipped, op.right_value, op.left_value, op.type);
+		apply_negated_bounds(swapped, status, refine_numeric, true);
 	}
 
 	// Determine the variable and the expression it's compared against

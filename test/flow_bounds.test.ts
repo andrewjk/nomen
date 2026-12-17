@@ -566,3 +566,68 @@ pub func main = (Init init) {
 		expect(store_errors(body)).toEqual(UNVERIFIED);
 	});
 });
+
+// An `if` decides nothing it can't prove, and the code after a no-else `if`
+// sees both paths: the arm's and the one where the condition was false.
+describe("facts after an if hold on every path", () => {
+	const at_errors = (body: string) =>
+		parse_program(`import System
+pub func main = (Init init) {
+	const n = init.args.length
+	const c = init.argc > 1
+	${body}
+}
+`).errors.map((e) => e.message.split("\n")[0]);
+
+	test.each([
+		[
+			"a clamp keeps the bound",
+			`var e = n\n\tif e > 3 {\n\t\te = 3\n\t}\n\tConsole.write("\\{[1, 2, 3, 4].at(e)}")`,
+		],
+		[
+			"a clamp then a guard",
+			`var e = init.argc\n\tif e < 0 {\n\t\te = 0\n\t}\n\tif e >= 4 {\n\t\treturn\n\t}\n\tConsole.write("\\{[1, 2, 3, 4].at(e)}")`,
+		],
+		["a guard clause", `if n > 3 {\n\t\treturn\n\t}\n\tConsole.write("\\{[1, 2, 3, 4].at(n)}")`],
+	])("verifies: %s", (_name, body) => {
+		expect(at_errors(body)).toEqual([]);
+	});
+
+	test.each([
+		[
+			"a var set in an arm with no else",
+			`var i = 10\n\tif c {\n\t\ti = 0\n\t}\n\tConsole.write("\\{[1, 2, 3].at(i)}")`,
+		],
+		[
+			"a one-sided range doesn't make the arm dead",
+			`var i = 0\n\tif n > 3 {\n\t\ti = 10\n\t}\n\tConsole.write("\\{[1, 2, 3].at(i)}")`,
+		],
+		[
+			"a const's negated condition holds on one path only",
+			`if n > 3 {\n\t\tConsole.write("big")\n\t}\n\tConsole.write("\\{[1, 2, 3, 4].at(n)}")`,
+		],
+	])("doesn't verify: %s", (_name, body) => {
+		expect(at_errors(body)).toContainEqual(
+			expect.stringMatching(/cannot be verified|not satisfied/),
+		);
+	});
+});
+
+test("an alias set before an if doesn't survive a reassignment in its arm", () => {
+	const errors = (arms: string) =>
+		parse_program(`import System
+func probe = (string text, bool c, out string) {
+	var e = text.length
+	${arms}
+	return text.slice(0, e).to_string()
+}
+Console.write(probe("abc", true))
+`).errors.map((e) => e.message.split("\n")[0]);
+	expect(errors(``)).toEqual([]);
+	expect(errors(`if c {\n\t\te = 100\n\t}`)).toContainEqual(
+		expect.stringMatching(/cannot be verified|not satisfied/),
+	);
+	expect(errors(`if c {\n\t\te = 100\n\t} else {\n\t\te = 50\n\t}`)).toContainEqual(
+		expect.stringMatching(/cannot be verified|not satisfied/),
+	);
+});
