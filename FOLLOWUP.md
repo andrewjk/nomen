@@ -1519,13 +1519,3 @@ int (expected char)": overload resolution of `StringBuilder.append`
 (`view string` / `int` / `float` / `char`) chooses `char` for a subtraction
 expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
-## Tcp over foreign funcs: ~2.7% more instructions on C
-
-`Tcp`'s helpers are Nomen over `TcpOs` foreign funcs now. A 20,000
-round-trip loopback echo (`--release`) has the same wall time, with
-instructions +0.6% on aarch64 and +2.7% on C (about 900 per socket call on
-C). One suspect is `recv_some_until` building its result through a
-StringBuilder (`realloc(NULL, 128)` where the C used `malloc(64)`), because
-there is no way to turn a malloc'd buffer and a length into a `string`
-without copying. A zero-copy constructor for that would help here and in
-`File`.
