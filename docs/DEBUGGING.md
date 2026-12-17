@@ -73,9 +73,11 @@ The assembly carries:
 
 - `.file`/`.loc` directives at each statement, so the assembler builds a
   DWARF line table pointing at the `.nm` files.
-- CFI (`.cfi_startproc` … `.cfi_endproc`) derived from each function's
-  prologue and epilogues, so lldb can unwind through Nomen frames (`bt`,
-  `finish`, `up`) at every instruction, including the final `ldp`/`ret`.
+- CFI (`.cfi_startproc` … `.cfi_endproc`) from a simulation of each
+  function's frame along its instructions and branches, so lldb can unwind
+  through Nomen frames and the runtime's assembly routines (`bt`,
+  `finish`, `up`) at every instruction: in the prologue, the epilogue, and
+  on fast paths taken before a frame exists.
 - A DWARF 4 compile unit with one `DW_TAG_subprogram` per function and a
   `DW_TAG_variable`/`DW_TAG_formal_parameter` per local and parameter. Each
   variable gets a location list built at statement granularity: at every
@@ -85,11 +87,12 @@ The assembly carries:
   the value in a register.
 - Types: integers, floats, `bool`, `char`, `string` (shown as
   `{ptr, len}`), value structs (parameters too, and `ref` bindings),
-  fixed-length arrays (`{length, items}`), heap arrays (a pointer to the
-  same layout), `view`s, nullables (`{value, has}`), plain enums (by case
-  name), enums with payloads (the tag plus each case's fields), generic
-  containers such as `List<T>` and `Map<K, V>`, and class and trait
-  handles (as pointers).
+  fixed-length arrays (`{length, items}`), heap arrays (their elements,
+  as many as the array holds, like a C variable-length array), tuples
+  (`[int, string]` with fields `_0`, `_1`, …), `view`s, nullables
+  (`{value, has}`), plain enums (by case name), enums with payloads (the
+  tag plus each case's fields), generic containers such as `List<T>` and
+  `Map<K, V>`, and class and trait handles (as pointers).
 - Lexical blocks: a variable declared inside a loop or an `if` is only in
   scope there, and two blocks' same-named locals are separate variables.
 - ELF sections and `.L` temporaries when building for Linux.
@@ -103,14 +106,17 @@ emitted form, the backend's `-O0`. A `--release --debug` build keeps the
 passes, so its line info is right but some variables may show stale
 values.
 
-What isn't described yet is listed in [FOLLOWUP.md](../FOLLOWUP.md)
-(tuples, and the element count of a heap array).
+A heap-array parameter is listed with the locals rather than in the
+`bt` argument list: lldb only resolves a parameter's run-time length the
+first time it shows the type. What isn't covered yet is listed in
+[FOLLOWUP.md](../FOLLOWUP.md).
 
 ### JavaScript (`--arch js`)
 
 A debug build writes `build/main.mjs.map` next to the module (and a
 `//# sourceMappingURL` comment), mapping each statement back to its `.nm`
-line. `nomen debug --arch js` runs
+line, and each call inside it to its own column, so column breakpoints and
+"step into" reach every call of a statement. `nomen debug --arch js` runs
 `node --inspect-brk --enable-source-maps build/main.mjs`: open
 `chrome://inspect`, or attach VS Code, and the `.nm` files show up as
 sources. Variables keep their Nomen names in the JS output.

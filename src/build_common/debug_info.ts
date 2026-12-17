@@ -207,12 +207,15 @@ export function finalize_c_lines(code: string, generated_file: string): string {
  *   pointer for a class or trait (the post-pass decides by type).
  * - `deref`: the reg/slot holds the value's address (a `ref` binding).
  * - `has`: a nullable's `_has` flag, stored apart from its value.
+ * - `array`: a heap array's reg/slot holds a pointer: to its header (the
+ *   length word, elements from +8), or straight to its elements (a spilled
+ *   array parameter, length word at -8).
  */
 export type AsmVarLocation = (
 	| { reg: string; slot?: undefined; param_reg?: undefined }
 	| { slot: number; reg?: undefined; param_reg?: undefined }
 	| { param_reg: string; reg?: undefined; slot?: undefined }
-) & { deref?: boolean; has?: AsmVarLocation };
+) & { deref?: boolean; has?: AsmVarLocation; array?: "header" | "elements" };
 
 /** A user variable of one scope: same-named locals in sibling or nested
  *  blocks are separate variables. */
@@ -261,6 +264,8 @@ export interface AsmFrameView {
 	register_allocations?: Map<string, string>;
 	variable_types?: Map<string, Type>;
 	function_param_regs?: Map<string, string>;
+	heap_array_vars?: Set<string>;
+	function_array_params?: Set<string>;
 }
 
 /** The statement node fields the sampler reads (declarations register their
@@ -327,6 +332,11 @@ export function asm_statement_loc(
 			// A `ref` binding's reg/slot holds the value's address. A struct
 			// param's register always does (`param_reg`, decided later).
 			if (type.is_ref && !("param_reg" in loc && loc.param_reg)) loc.deref = true;
+			if (frame.heap_array_vars?.has(name) && !type.is_nullable_array) {
+				loc.array = loc.param_reg !== undefined || loc.deref ? "elements" : "header";
+			} else if (frame.function_array_params?.has(name)) {
+				loc.array = "elements";
+			}
 			if (type.is_nullable) {
 				const has = where(`${name}_has`);
 				if (has) loc.has = has;

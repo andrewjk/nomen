@@ -148,12 +148,12 @@ test("AArch64 backend emits .file/.loc, CFI and a DWARF compile unit", () => {
 	const add = code.slice(code.indexOf("\nadd:\n") + 1);
 	expect(add).toMatch(/^add:\nLnm_fbeg\d+:\n\.cfi_startproc\n\.loc \d+ 8 0\n/);
 	expect(add).toContain(".cfi_def_cfa w29, ");
-	// The epilogue switches the CFA to sp while x29 is restored, inside a
-	// remember/restore pair.
+	// The epilogue switches the CFA back to sp once x29 is reloaded, and
+	// restores the saved registers.
 	const add_body = add.slice(0, add.indexOf(".cfi_endproc"));
-	expect(add_body).toMatch(/\.cfi_remember_state\n\.cfi_def_cfa sp, \d+\n/);
-	expect(add_body).toMatch(/\.cfi_restore w29\n/);
-	expect(add_body).toMatch(/ret\n\.cfi_restore_state\n/);
+	expect(add_body).toMatch(
+		/ldp x29, x30, \[sp\], #16\n\.cfi_def_cfa sp, 0\n\.cfi_restore w29\n\.cfi_restore w30\n/,
+	);
 	expect(code).toContain(".section __DWARF,__debug_info,regular,debug");
 	expect(code).toContain(".section __DWARF,__debug_loc,regular,debug");
 	// `.`-labels become assembler temporaries so DWARF ranges fold.
@@ -185,6 +185,14 @@ test("JS backend emits a source map back to the .nm source", () => {
 	expect(sum.originalSource).toBe(`file://${ENTRY}`);
 	expect(sum.originalLine).toBe(8); // 0-based: line 9
 	expect(find(/total = .*add\(total, i\)/).originalLine).toBe(16);
+	// A call inside a statement gets its own segment, at the call's column.
+	const i = lines.findIndex((l) => /total = .*add\(total, i\)/.test(l));
+	const call = map.findEntry(i, lines[i].indexOf("add(")) as {
+		originalLine?: number;
+		originalColumn?: number;
+	};
+	expect(call.originalLine).toBe(16);
+	expect(call.originalColumn).toBe(SAMPLE.split("\n")[16].indexOf("add("));
 });
 
 // ---------------------------------------------------------------------------
@@ -373,11 +381,57 @@ test.skipIf(!has_lldb)(
 		expect(out).toMatch(/\(int\?\) maybe = \(value = 7, has = true\)/);
 		expect(out).toMatch(/\(List_int\) xs = \{\s*length = 1/);
 		const before_loop = out.slice(out.indexOf("breakpoint 5.1"));
-		expect(before_loop.slice(0, before_loop.indexOf("(lldb) continue"))).not.toContain(") doubled =");
+		expect(before_loop.slice(0, before_loop.indexOf("(lldb) continue"))).not.toContain(
+			") doubled =",
+		);
 		expect(out).toMatch(/\(long\) n = 1\n\(long\) doubled = 2\n\(long\) total = 0/);
 		expect(out).toMatch(/\(long\) doubled = 120/);
 	},
 );
+
+const HEAP_SAMPLE = `import System
+
+func total = (int[] xs, out int) {
+	var sum = 0
+	for x of xs {
+		sum = sum + x
+	}
+	return sum
+}
+
+func make = (out int[]) {
+	var result = Array<int>(1, 2, 3, 4)
+	return result
+}
+
+pub func main = () {
+	var big = make()
+	const pair = [3, "hi"]
+	const t = total(big)
+	Console.write("\\{t} \\{pair._0} \\{pair._1}\\n")
+}
+`;
+
+test.skipIf(!has_lldb)("lldb: aarch64 shows heap arrays with their length, and tuples", () => {
+	const out = lldb_run(HEAP_SAMPLE, "aarch64", [
+		"breakpoint set --file main.nm --line 19",
+		"breakpoint set --file main.nm --line 6",
+		"breakpoint set --file main.nm --line 20",
+		"run",
+		"frame variable big",
+		"continue",
+		// A heap-array parameter, after another frame's array was shown.
+		"frame variable xs",
+		"breakpoint delete 2",
+		"continue",
+		"frame variable pair t",
+		"kill",
+	]);
+	expect(out).toMatch(/\(long\[\]\) big = \(\[0\] = 1, \[1\] = 2, \[2\] = 3, \[3\] = 4\)/);
+	expect(out).toMatch(/\(long\[\]\) xs = \(\[0\] = 1, \[1\] = 2, \[2\] = 3, \[3\] = 4\)/);
+	expect(out).toMatch(/\(\[int, string\]\) pair = \{\s*_0 = 3\s*_1 = \(ptr = "hi", len = 2\)/);
+	expect(out).toMatch(/\(long\) t = 10/);
+});
 
 test.skipIf(!has_lldb)("lldb: aarch64 unwinds through a function's epilogue", () => {
 	const steps = Array.from({ length: 6 }, () => ["thread step-inst", "bt 2"]).flat();

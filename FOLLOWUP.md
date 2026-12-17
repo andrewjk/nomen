@@ -965,35 +965,35 @@ discards the output under extreme load (2026-12-24).
 
 ## Debug info residuals (docs/DEBUGGING.md)
 
-- **AArch64 types still left out**: tuples, and a heap array's element
-  count (it is shown as a pointer to `T[]` because the length is only known
-  at run time; a `DW_AT_count` expression reading the length word would fix
-  it).
 - **AArch64 sampling granularity**: locations are exact at statement starts
   (where breakpoints land). Mid-statement — e.g. inside a loop-promotion
   bracket that moves a slot into a register partway through a statement —
-  the location can be stale until the next statement.
-- **AArch64 CFI**: the prologue/epilogue analysis (`function_cfi` in
-  `src/build_aarch64/debug_dwarf.ts`) recognizes the emitter's shapes:
-  pre-index `stp`/`str` pushes, `sub sp` (including `lsl #12`), stores into
-  `[sp, #M]`, `mov x29, sp` / `add x29, sp, #M`, and teardowns by `add sp`,
-  post-index `ldp`/`ldr` and `mov sp, x29` before a `ret` or tail `b`.
-  Raw-asm library routines with other shapes get CFA rules only up to the
-  first unrecognized instruction.
+  the location can be stale until the next statement. Fixing it means
+  sampling at every register-allocation change, not only per statement.
+- **AArch64 heap-array parameters** are emitted as `DW_TAG_variable`, not
+  `DW_TAG_formal_parameter`: lldb resolves a parameter's dynamic
+  `DW_AT_count` only the first time it shows the type, and lists `{}` after
+  another frame's array was shown. So they don't appear in `bt`'s argument
+  list.
 - **AArch64 Mach-O label renaming**: so DWARF ranges fold to constants, the
   debug post-pass renames every defined label that is neither `.globl` nor
-  a detected function entry to an `Lnm…` temporary (raw library asm's
-  `end_0:` included). The rename is file-consistent, so behavior is
-  unchanged, but function detection is heuristic (`find_functions`): an
-  unexported routine it misses (reached only through a pointer, say) loses
-  its symbol, and `bt` shows it as an offset into the preceding function.
+  a detected function entry to an `Lnm…` temporary. Detection
+  (`find_functions`) takes labels after `.p2align`/`.text` or a symbol
+  directive, and labels that are called (`bl`) or taken as code pointers
+  (`adr`/`adrp`/`.quad`); across the benchmark corpus it misses none, but a
+  routine reached some other way would lose its symbol.
 - **AArch64 backend on Linux**: the debug records assemble and pass
   `dwarfdump --verify` as ELF (test/debug_info.test.ts), but the backend
   itself still emits Mach-O spellings with `--platform linux`
   (`sym@PAGE`/`@PAGEOFF`, `.section __DATA,…`, `.private_extern`,
-  `.weak_definition`), so a Linux AArch64 build does not assemble yet.
-- **C column info**: C debug info is line-only (`-gno-column-info`). Columns
-  would need the C emitter to place each statement's first token at its
-  `.nm` column.
-- **JS source maps are statement-granular**: no `names` and no
-  expression-level segments.
+  `.weak_definition`, `section$start$…` symbols, underscore-prefixed C
+  symbols), here and in `core/`'s raw asm, so a Linux AArch64 build does
+  not assemble yet.
+- **C column info**: C debug info is line-only (`-gno-column-info`). Clang
+  records the column of each C expression, not of the statement, so
+  `#line` plus indentation can't carry the Nomen column; it would need the
+  C emitter to lay each expression out at its `.nm` column, or a
+  post-link rewrite of the line table.
+- **JS source maps**: statements and calls are mapped; other expressions
+  are not, and there are no `names` (identifiers keep their Nomen names,
+  except JS reserved words, which get a `$` prefix).

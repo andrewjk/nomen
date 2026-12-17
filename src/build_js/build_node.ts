@@ -51,6 +51,13 @@ import build_while_loop_node from "./build_while_loop_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { source_map_marker } from "./source_map.ts";
 
+/** A source-map marker in front of a call expression in a debug build:
+ *  the debugger can then stop on, and step into, each call of a statement
+ *  (column breakpoints), not only the statement's first. */
+function call_marker(node: BaseNode, status: BuildStatus): string {
+	return status.debug_map && node.start > 0 ? source_map_marker(node.start) : "";
+}
+
 /** Append a statement line at the current indentation. */
 export function emit(status: BuildStatus, text: string): void {
 	let marker = "";
@@ -259,11 +266,14 @@ export function expr(node: BaseNode, status: BuildStatus): string {
 		case "access":
 			// A plain member after a `?.` step (`a?.b.c`) continues the chain.
 			if (has_null_chain((node as AccessNode).target)) return build_null_chain(node, status);
-			return build_access_node(node as AccessNode, status);
+			return (
+				((node as AccessNode).access.node_type === "access_func" ? call_marker(node, status) : "") +
+				build_access_node(node as AccessNode, status)
+			);
 		case "null_access":
 			return build_null_chain(node, status);
 		case "func_call":
-			return build_function_call_node(node as FunctionCallNode, status);
+			return call_marker(node, status) + build_function_call_node(node as FunctionCallNode, status);
 		case "array":
 			return build_array_values_node(node as ArrayValuesNode, status);
 		case "range": {
