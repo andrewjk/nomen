@@ -113,6 +113,7 @@ import {
 	get_struct_size,
 	get_type_size,
 } from "./utils/struct_layout.ts";
+import { emit_trait_field_offset_add, trait_of_target } from "./utils/trait_field_offset.ts";
 import {
 	emit_view_materialize_owned,
 	emit_view_string_arg,
@@ -626,6 +627,8 @@ export function emit_address_of(node: BaseNode, status: BuildStatus) {
 			const access_field = access.access as AccessFieldNode;
 			const target_type = type_from_value_node(access.target);
 			const offset = get_field_offset(target_type.name, access_field.name, status);
+			// A trait-declared field's offset depends on the conformer.
+			const target_trait = trait_of_target(target_type, status);
 			if (access.target.node_type === "value") {
 				const name = (access.target as ValueNode).value;
 				const paramReg = get_param_reg(name, status);
@@ -646,17 +649,20 @@ export function emit_address_of(node: BaseNode, status: BuildStatus) {
 						emit_asm(status, `ldr x0, [x0]\n`);
 					}
 				}
-			} else if (access_chain_crosses_class(access, status)) {
+			} else if (access_chain_crosses_class(access, status) || target_trait) {
 				// The target chain crosses a class-typed hop: it evaluates to a
 				// POINTER, so recurse by building it (loading each hop) rather
-				// than taking the address of the pointer slot.
+				// than taking the address of the pointer slot. A trait-typed
+				// target likewise builds to its handle (the instance pointer).
 				build_node(access.target, status);
 				ensure_newline(status);
 			} else {
 				emit_address_of(access.target, status);
 				ensure_newline(status);
 			}
-			if (offset) {
+			if (target_trait) {
+				emit_trait_field_offset_add(status, target_trait, access_field.name);
+			} else if (offset) {
 				emit_asm(status, `add x0, x0, #${offset}\n`);
 			}
 		} else {
@@ -1102,6 +1108,18 @@ function compute_field_offset(node: AccessNode, status: BuildStatus): number {
 	}
 
 	return 0;
+}
+
+/**
+ * Whether a field chain reaches a field through a trait-typed hop: its
+ * offset depends on the conformer, so a summed static offset is wrong.
+ */
+function chain_has_trait_hop(node: AccessNode, status: BuildStatus): boolean {
+	if (node.access.node_type !== "access_field") return false;
+	if (trait_of_target(type_from_value_node(node.target), status)) return true;
+	return (
+		node.target.node_type === "access" && chain_has_trait_hop(node.target as AccessNode, status)
+	);
 }
 
 function get_base_target(node: AccessNode): ValueNode | AccessNode {
@@ -2268,7 +2286,16 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 	// and read the FINAL field from its result in x0. Value-only chains keep
 	// the single base + summed offset below.
 	let target_built = false;
-	if (node.target.node_type === "access" && access_chain_crosses_class(node, status)) {
+	// A trait-declared field's offset depends on the conformer: it is read
+	// from the vtable once x0 holds the instance (below). A trait-typed hop
+	// in a chain holds a handle, so the chain is built like a class hop.
+	const target_trait = trait_of_target(target_type, status);
+	if (
+		node.target.node_type === "access" &&
+		(access_chain_crosses_class(node, status) ||
+			target_trait ||
+			chain_has_trait_hop(node.target as AccessNode, status))
+	) {
 		build_node(node.target, status);
 		ensure_newline(status);
 		offset = get_field_offset(target_type?.name || "", access_field.name, status);
@@ -2301,6 +2328,10 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 			build_node(base, status);
 			ensure_newline(status);
 		}
+	}
+	if (target_trait) {
+		emit_trait_field_offset_add(status, target_trait, access_field.name);
+		offset = 0;
 	}
 
 	const field_type_obj = resolve_field_type(access_field, target_type?.name, status);
@@ -3819,9 +3850,17 @@ function build_access_method(
 		) {
 			const access_target = node.target as AccessNode;
 			if (access_target.access.node_type === "access_field") {
+				// A trait-declared field: the object is the conformer
+				// instance, and the field's offset comes from its vtable.
+				const recv_object_trait = trait_of_target(
+					type_from_value_node(access_target.target),
+					status,
+				);
 				if (
 					!chain_is_pure_fields(access_target) ||
-					access_chain_crosses_class(access_target, status)
+					access_chain_crosses_class(access_target, status) ||
+					recv_object_trait ||
+					chain_has_trait_hop(access_target, status)
 				) {
 					// The receiver chain crosses a class-typed hop (the base is a
 					// class pointer, or an intermediate field is one) — the
@@ -3841,7 +3880,13 @@ function build_access_method(
 					);
 					build_node(access_target.target, status);
 					ensure_newline(status);
-					if (field_offset > 0) {
+					if (recv_object_trait) {
+						emit_trait_field_offset_add(
+							status,
+							recv_object_trait,
+							(access_target.access as AccessFieldNode).name,
+						);
+					} else if (field_offset > 0) {
 						emit_asm(status, `add x0, x0, #${field_offset}\n`);
 					}
 				} else {
@@ -3858,16 +3903,6 @@ function build_access_method(
 							emit_deref_var_address(status, "x0", name);
 						} else {
 							emit_var_address(status, "x0", name);
-							// B4: a boxed trait local's fields live in the heap
-							// instance its slot points at.
-							const base_type = type_from_value_node(base);
-							if (
-								base_type?.name &&
-								status.traits.some((t) => t.name === base_type.name) &&
-								trait_class_for(status, name) !== undefined
-							) {
-								emit_asm(status, `ldr x0, [x0]\n`);
-							}
 						}
 					} else {
 						build_node(base, status);

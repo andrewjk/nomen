@@ -422,3 +422,164 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+// A trait-declared field sits at a different offset in each conformer. A
+// read or write through a trait-typed value finds it through the conformer
+// (aarch64: an offset word in the vtable; C: the get/set accessors), not at
+// the trait's own layout offset, which only matched a conformer that
+// declared the field first.
+describe("trait-declared fields through trait-typed values", () => {
+	batch.test(
+		"int field after other fields, through borrowed and ref params",
+		`
+trait Counted { var int count }
+struct Big : Counted {
+	var int id
+	var int extra
+	var int count
+}
+struct Small : Counted {
+	var int count
+}
+func bump_count = (ref Counted c) {
+	c.count = c.count + 10
+	c.count += 1
+}
+func read_count = (Counted c, out int) {
+	return c.count
+}
+var b = Big(1, 2, 3)
+var s = Small(4)
+bump_count(ref b)
+bump_count(ref s)
+Console.write("\\{read_count(b)};\\{read_count(s)};\\{b.id}\\{b.extra}")
+`,
+		"trait_decl_field_int_params",
+		"14;15;12",
+	);
+
+	batch.test(
+		"int field through a trait-typed local",
+		`
+trait Tallied { var int tally }
+struct Sheet : Tallied {
+	var int id
+	var int tally
+}
+if true {
+	var Tallied t = Sheet(1, 5)
+	t.tally = t.tally * 2
+	Console.write("\\{t.tally}")
+}
+`,
+		"trait_decl_field_int_local",
+		"10",
+	);
+
+	batch.test(
+		"string field after another field",
+		`
+trait Named { mv string name }
+mv struct Person : Named {
+	var int age
+	mv string name
+}
+func rename_named = (ref Named n) {
+	n.name = "Bo"
+}
+func show_named = (Named n, out string) {
+	return n.name + ":" + n.name.length.to_string()
+}
+if true {
+	var p = Person(3, "Al")
+	Console.write(show_named(p) + ";")
+	rename_named(ref p)
+	Console.write(show_named(p) + ";\\{p.age}")
+}
+`,
+		"trait_decl_field_string",
+		"Al:2;Bo:2;3",
+	);
+
+	batch.test(
+		"a write into a struct-valued trait field",
+		`
+struct Spot {
+	var int x
+	var int y
+}
+trait Located { var Spot pos }
+struct Pin : Located {
+	var int id
+	var Spot pos
+}
+func shift_pos = (ref Located l) {
+	l.pos.x = l.pos.x + 100
+}
+func pos_sum = (Located l, out int) {
+	return l.pos.x + l.pos.y
+}
+var p = Pin(7, Spot(1, 2))
+shift_pos(ref p)
+Console.write("\\{pos_sum(p)};\\{p.id}")
+`,
+		"trait_decl_field_struct",
+		"103;7",
+	);
+
+	batch.test(
+		"a trait-typed field after other fields",
+		SPEAKERS +
+			`
+trait Pet { mv Speaker friend }
+mv struct Owner : Pet {
+	var int id
+	mv string tag
+	mv Speaker friend
+}
+mv struct Other : Pet {
+	mv Speaker friend
+}
+func give_cat = (ref Pet p) {
+	p.friend = Cat(5)
+}
+func friend_says = (Pet p, out string) {
+	return p.friend.speak()
+}
+if true {
+	var o = Owner(3, "t", mv Dog("Rex"))
+	var q = Other(Cat(8))
+	give_cat(ref o)
+	Console.write(friend_says(o) + ";" + friend_says(q) + ";\\{o.id}" + o.tag)
+	var Pet tp = Owner(4, "u", Cat(9))
+	Console.write(";" + tp.friend.speak())
+	tp.friend = Dog("Max")
+	Console.write(";" + tp.friend.speak())
+}
+Console.write("|")
+`,
+		"trait_decl_field_trait_typed",
+		"[free Rex]cat 5;cat 8;3t;cat 9;dog Max[free Max]|",
+	);
+
+	batch.test(
+		"a field of a trait-typed field",
+		`
+trait Ticked { var int ticks }
+struct Clock : Ticked {
+	var int id
+	var int ticks
+}
+mv struct Tower {
+	mv Ticked inner
+}
+if true {
+	var w = Tower(Clock(1, 6))
+	w.inner.ticks = w.inner.ticks + 1
+	Console.write("\\{w.inner.ticks}")
+}
+`,
+		"trait_decl_field_through_field",
+		"7",
+	);
+});

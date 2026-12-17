@@ -487,13 +487,50 @@ function build_assignment_inner(
 		return;
 	}
 
+	// A write INTO a trait-declared field (`l.pos.x = …`, where `pos` is
+	// declared by `l`'s trait): the field is only reachable by value through
+	// the conformer's accessors, so copy it out, write the copy, and store it
+	// back through the setter.
+	const trait_hop = inner_trait_field_hop(node.left_value, status);
+	if (trait_hop) {
+		const { hop, parent } = trait_hop;
+		const hop_type = (hop.access as AccessFieldNode).type!;
+		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+		const temp = `_tfw_${id}`;
+		const temp_c_type = status.structs.some((s) => s.name === hop_type.name && !s.is_simple_type)
+			? `struct ${hop_type.name}`
+			: c_type(hop_type.name);
+		status.code += `{ ${temp_c_type} ${temp} = `;
+		build_node(hop, status);
+		status.code += `;\n`;
+		const temp_value = new ValueNode(hop.start, temp);
+		temp_value.type = hop_type;
+		parent.target = temp_value;
+		try {
+			build_assignment_inner(node, status, nir_rhs, undefined);
+		} finally {
+			parent.target = hop;
+		}
+		status.code += `;\n`;
+		build_assignment_inner(
+			new AssignmentNode(node.start, hop, temp_value),
+			status,
+			undefined,
+			undefined,
+		);
+		status.code += `; }`;
+		return;
+	}
+
 	// Check whether this is an access of a field from a trait rather than a concrete type
-	// HACK: This needs to be much more comprehensive, e.g. to handle access
-	// chains where something in the middle is a trait
 	if (node.left_value.node_type === "access") {
 		const accessNode = node.left_value as AccessNode;
-		if (accessNode.target.node_type === "value") {
-			const traitName = type_from_value_node(accessNode.target as ValueNode).name;
+		const target_is_trait_chain =
+			accessNode.target.node_type === "value" ||
+			(accessNode.target.node_type === "access" &&
+				(accessNode.target as AccessNode).access.node_type === "access_field");
+		if (target_is_trait_chain && accessNode.access.node_type === "access_field") {
+			const traitName = type_from_value_node(accessNode.target).name;
 			const trait = status.traits.find((t) => t.name === traitName);
 			if (trait) {
 				const traitField = trait.fields.find((f) => f.name == accessNode.access.name)!;
@@ -567,7 +604,15 @@ function build_assignment_inner(
 				status.code += `, ${traitIndex}, ${fieldIndex}))(`;
 				build_vtable_target(accessNode.target, status);
 				status.code += `, `;
-				if (field_is_trait) {
+				if (node.operator && !field_is_trait && traitField.type.name !== "string") {
+					// A compound store (`c.count += 1`): read through the getter.
+					const saved_read = begin_code_scratch(status);
+					build_node(node.left_value, status);
+					const read = end_code_scratch(status, saved_read);
+					status.code += `(${read}) ${node.operator.slice(0, -1)} (`;
+					emit_rhs_value(node.right_value, nir_rhs, status);
+					status.code += `)`;
+				} else if (field_is_trait) {
 					// The conformer's setter takes ownership of a boxed handle.
 					emit_trait_handle_rhs_c(node.right_value, traitField.type.name, nir_rhs, status);
 				} else if (set_rhs_free_temp) {
@@ -2967,4 +3012,33 @@ function emit_trait_handle_rhs_c(
 	if (rhs.node_type === "value") {
 		splice_decl_from_c_scopes(status, (rhs as ValueNode).value);
 	}
+}
+
+/**
+ * The hop of a field-store chain that reads a trait-declared field
+ * (`l.pos` in `l.pos.x = …`, `l` trait-typed) below the stored field
+ * itself, with the access whose target it is.
+ */
+function inner_trait_field_hop(
+	left: BaseNode,
+	status: BuildStatus,
+): { hop: AccessNode; parent: AccessNode } | undefined {
+	if (left.node_type !== "access") return undefined;
+	let parent = left as AccessNode;
+	while (parent.target.node_type === "access") {
+		const hop = parent.target as AccessNode;
+		if (hop.access.node_type !== "access_field") return undefined;
+		const hop_type = (hop.access as AccessFieldNode).type;
+		const owner_type = type_from_value_node(hop.target);
+		if (
+			hop_type?.name &&
+			!hop_type.is_array &&
+			!is_trait_field_type(hop_type, status) &&
+			status.traits.some((t) => t.name === owner_type?.name)
+		) {
+			return { hop, parent };
+		}
+		parent = hop;
+	}
+	return undefined;
 }

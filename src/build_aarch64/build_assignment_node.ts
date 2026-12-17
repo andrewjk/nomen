@@ -134,6 +134,7 @@ import {
 	get_field_offset,
 	get_struct_size,
 } from "./utils/struct_layout.ts";
+import { emit_trait_field_offset_add, trait_of_target } from "./utils/trait_field_offset.ts";
 import { emit_view_materialize_owned, is_view_value } from "./utils/view_value.ts";
 
 function is_mutable_param(name: string, status: BuildStatus): boolean {
@@ -292,6 +293,33 @@ function rhs_preserves_x1(node: AssignmentNode, status: BuildStatus): boolean {
 }
 
 function get_base_address(access: AccessNode, status: BuildStatus, reg: string) {
+	// A trait-declared field sits at a per-conformer offset, while every
+	// store site addresses `[base, #get_field_offset(<Trait>, f)]` (the trait's
+	// own layout). Return the base shifted so that static offset lands on the
+	// conformer's field (trait_field_offset.ts).
+	const target_trait =
+		access.access.node_type === "access_field"
+			? trait_of_target(type_from_value_node(access.target), status)
+			: undefined;
+	if (target_trait) {
+		if (access.target.node_type === "value") {
+			get_base_address_inner(access, status, reg);
+		} else {
+			// A trait-typed hop holds a handle: build it to the instance.
+			build_node(access.target, status);
+			ensure_newline(status);
+			if (reg !== "x0") emit_asm(status, `mov ${reg}, x0\n`);
+		}
+		const field_name = (access.access as AccessFieldNode).name;
+		emit_trait_field_offset_add(status, target_trait, field_name, reg);
+		const static_offset = get_field_offset(target_trait.name, field_name, status);
+		if (static_offset) emit_asm(status, `sub ${reg}, ${reg}, #${static_offset}\n`);
+		return;
+	}
+	get_base_address_inner(access, status, reg);
+}
+
+function get_base_address_inner(access: AccessNode, status: BuildStatus, reg: string) {
 	if (access.target.node_type === "value") {
 		const name = (access.target as ValueNode).value;
 		const paramReg = status.function_param_regs?.get(name);
@@ -341,6 +369,13 @@ function get_base_address(access: AccessNode, status: BuildStatus, reg: string) 
  * Returns the register, or undefined to keep the emit + push flow.
  */
 function deferred_field_base_reg(access: AccessNode, status: BuildStatus): string | undefined {
+	// A trait-declared field's address needs the vtable offset (get_base_address).
+	if (
+		access.access.node_type === "access_field" &&
+		trait_of_target(type_from_value_node(access.target), status)
+	) {
+		return undefined;
+	}
 	if (access.target.node_type === "value") {
 		const name = (access.target as ValueNode).value;
 		if (typeof name !== "string") return undefined;

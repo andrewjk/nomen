@@ -3624,9 +3624,10 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
  * trait table → `[trait, #func_index*8]` → the concrete function.
  *
  * Trait field get/set accessors are also emitted here (the C backend emits them
- * in build_struct_functions). They handle scalar/string (single-word) fields;
- * on aarch64 trait field access reads through the concrete storage directly
- * (build_access_field), so multi-word struct trait fields work via that path.
+ * in build_struct_functions), keeping the table shape the same on both
+ * backends. aarch64 code doesn't call them: a field reached through a
+ * trait-typed value is addressed directly, at the offset word each trait
+ * table ends with (one per trait field — see utils/trait_field_offset.ts).
  */
 function build_struct_traits(node: StructNode, status: BuildStatus) {
 	if (node.traits.length === 0) return;
@@ -3647,6 +3648,10 @@ function build_struct_traits(node: StructNode, status: BuildStatus) {
 		for (const field of trait.fields) {
 			status.vtable_data += `.quad get_${node.name}_${field.name}\n`;
 			status.vtable_data += `.quad set_${node.name}_${field.name}\n`;
+		}
+		// Each field's offset in THIS conformer (see trait_field_offset.ts).
+		for (const field of trait.fields) {
+			status.vtable_data += `.quad ${get_field_offset(node.name, field.name, status)}\n`;
 		}
 	}
 
