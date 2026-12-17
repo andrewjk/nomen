@@ -1,0 +1,4 @@
+spin stopped true
+polite -1
+woken
+after false
