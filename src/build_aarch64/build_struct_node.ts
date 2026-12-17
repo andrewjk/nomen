@@ -905,22 +905,24 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 	// offset 0 (the reserved VT_SIZE slot) so trait-typed dispatch can resolve
 	// the concrete methods/fields. Mirrors the C backend's `self._vt =
 	// &_Struct_traits`.
-	if (node.traits.length > 0) {
-		// adrp+add (not adr): the vtable lives in the __DATA segment, so the
-		// cross-section address needs page-relative addressing on Mach-O.
-		emit_asm(status, `adrp x9, _${node.name}_traits@PAGE\n`);
-		emit_asm(status, `add x9, x9, _${node.name}_traits@PAGEOFF\n`);
-		emit_asm(status, `str x9, [x19]\n`);
-	} else if (!node.is_class) {
-		// Constructed stamp: a value struct's word 0 is non-zero for every
-		// constructed instance (the traits table for conformers, the constant
-		// 1 here), so a mv Buffer's per-slot destroy can distinguish a
-		// live element from a zeroed (unconstructed / moved-out) cap slot —
-		// the inline counterpart of HandleBuffer's NULL pointer-slot guard.
-		emit_asm(status, `mov x9, #1\n`);
-		emit_asm(status, `str x9, [x19]\n`);
-	} else if (layout_header_size(node) > 0) {
-		emit_asm(status, `str xzr, [x19]\n`);
+	if (layout_header_size(node) > 0) {
+		if (node.traits.length > 0) {
+			// adrp+add (not adr): the vtable lives in the __DATA segment, so the
+			// cross-section address needs page-relative addressing on Mach-O.
+			emit_asm(status, `adrp x9, _${node.name}_traits@PAGE\n`);
+			emit_asm(status, `add x9, x9, _${node.name}_traits@PAGEOFF\n`);
+			emit_asm(status, `str x9, [x19]\n`);
+		} else if (!node.is_class) {
+			// Constructed stamp: a value struct's word 0 is non-zero for every
+			// constructed instance (the traits table for conformers, the constant
+			// 1 here), so a mv Buffer's per-slot destroy can distinguish a
+			// live element from a zeroed (unconstructed / moved-out) cap slot —
+			// the inline counterpart of HandleBuffer's NULL pointer-slot guard.
+			emit_asm(status, `mov x9, #1\n`);
+			emit_asm(status, `str x9, [x19]\n`);
+		} else {
+			emit_asm(status, `str xzr, [x19]\n`);
+		}
 	}
 	const param_regs = ["x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 	// Fat-string fields consume TWO AAPCS slots (ptr, len pair) — track the
@@ -1763,20 +1765,21 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	const old_init_heap_string_fields = status.heap_string_fields;
 	status.heap_string_fields = undefined;
 
-	// Zero the struct memory
-	emit_asm(status, `str xzr, [x19]\n`);
-
-	// Install the vtable pointer at offset 0 for trait-conforming structs.
-	if (node.traits.length > 0) {
-		emit_asm(status, `adrp x9, _${node.name}_traits@PAGE\n`);
-		emit_asm(status, `add x9, x9, _${node.name}_traits@PAGEOFF\n`);
-		emit_asm(status, `str x9, [x19]\n`);
-	} else if (!node.is_class) {
-		// Constructed stamp (see build_init_function): word 0 non-zero marks a
-		// constructed instance, so a mv Buffer's per-slot destroy skips
-		// zeroed empty slots.
-		emit_asm(status, `mov x9, #1\n`);
-		emit_asm(status, `str x9, [x19]\n`);
+	// Zero the struct memory and install the vtable pointer at offset 0 for
+	// trait-conforming structs (a headerless struct has no word 0 to write).
+	if (layout_header_size(node) > 0) {
+		emit_asm(status, `str xzr, [x19]\n`);
+		if (node.traits.length > 0) {
+			emit_asm(status, `adrp x9, _${node.name}_traits@PAGE\n`);
+			emit_asm(status, `add x9, x9, _${node.name}_traits@PAGEOFF\n`);
+			emit_asm(status, `str x9, [x19]\n`);
+		} else if (!node.is_class) {
+			// Constructed stamp (see build_init_function): word 0 non-zero marks a
+			// constructed instance, so a mv Buffer's per-slot destroy skips
+			// zeroed empty slots.
+			emit_asm(status, `mov x9, #1\n`);
+			emit_asm(status, `str x9, [x19]\n`);
+		}
 	}
 
 	// Initialize default field values

@@ -1,4 +1,5 @@
 import { element_copy_struct } from "../../build_common/element_copy.ts";
+import { layout_struct_size } from "../../build_common/layout.ts";
 import { type_arg_needs_wrapper, type_arg_wrapper_name } from "../../build_common/mono_name.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
@@ -108,6 +109,16 @@ function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructN
 	struct.functions.push(init);
 	status.structs.push(struct);
 	status.types.push(name);
+	// A non-owning wrapper around a nullable scalar/simple enum is never a
+	// trait object (the user cannot name it) and has no destroy pass that
+	// reads the constructed-stamp word: drop the leading vtable word so an
+	// `int?[]` slot is the value+flag pair rather than 24 bytes. Keep the
+	// header when the remaining layout would be one word (<= 8 bytes): the
+	// aarch64 raw generic bodies use `T_SIZE > 8` as the value-struct test.
+	if (!owns && !is_heap_array) {
+		struct.is_headerless = true;
+		if (layout_struct_size(name, status) <= 8) struct.is_headerless = false;
+	}
 	const root = status.stack[0] as RootNode | undefined;
 	if (root) place_wrapper(root, struct, inner, status);
 	// A nullable key (`Set<int?>`, `Map<string?, V>`) needs the wrapper to

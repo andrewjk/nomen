@@ -46,8 +46,9 @@ export const LAYOUT_VT_SIZE = 8;
  * header, so trait dispatch through `box.__value` is unchanged.
  */
 export function layout_header_size(
-	struct: { is_class?: boolean; fields: DeclarationNode[] } | undefined,
+	struct: { is_class?: boolean; is_headerless?: boolean; fields: DeclarationNode[] } | undefined,
 ): number {
+	if (struct?.is_headerless) return 0;
 	if (struct?.is_class && struct.fields.length === 1 && struct.fields[0].name === "__value") {
 		return 0;
 	}
@@ -71,6 +72,7 @@ export interface LayoutStruct {
 	is_simple_type?: boolean;
 	is_class?: boolean;
 	is_generic?: boolean;
+	is_headerless?: boolean;
 	fields: DeclarationNode[];
 	traits?: string[];
 	functions?: FunctionNode[];

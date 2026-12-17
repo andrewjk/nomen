@@ -55,6 +55,11 @@ export default class StructNode extends BaseNode {
 	/** A compiler-generated type (tuple, anonymous struct, generic-argument
 	 *  wrapper) — never a user declaration, whatever its name. */
 	is_synthetic?: boolean;
+	/** Compiler-generated struct that never dispatches through a vtable: its
+	 *  layout omits the leading vtable word (and constructors/stores skip the
+	 *  vtable/constructed-stamp writes). Only set where the value can never be
+	 *  a trait object and carries no owning destroy guard that reads the word. */
+	is_headerless?: boolean;
 	/** On a monomorphized struct (`List_int`): the generic it was stamped
 	 *  from (`List`) — the name diagnostics show the user. */
 	generic_name?: string;

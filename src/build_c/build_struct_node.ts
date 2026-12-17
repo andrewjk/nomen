@@ -4,6 +4,7 @@ import {
 	struct_needs_destroy,
 } from "../build_common/destroy_analysis.ts";
 import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
+import { layout_header_size } from "../build_common/layout.ts";
 import { mono_struct_name, mono_type_name } from "../build_common/mono_name.ts";
 import {
 	moved_variadic_elem_struct,
@@ -182,14 +183,16 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			} else {
 				status.code += `struct ${node.name} self;\n`;
 			}
-			if (node.traits.length) {
-				status.code += `self${accessor}_vt = &_${node.name}_traits;\n`;
-			} else if (!is_class) {
-				// Constructed stamp: a value struct's `_vt` is non-zero for
-				// every constructed instance, so a mv Buffer's per-slot
-				// destroy can skip zeroed (unconstructed) cap slots — the
-				// inline counterpart of HandleBuffer's NULL pointer-slot guard.
-				status.code += `self${accessor}_vt = (void *)1;\n`;
+			if (layout_header_size(node) > 0) {
+				if (node.traits.length) {
+					status.code += `self${accessor}_vt = &_${node.name}_traits;\n`;
+				} else if (!is_class) {
+					// Constructed stamp: a value struct's `_vt` is non-zero for
+					// every constructed instance, so a mv Buffer's per-slot
+					// destroy can skip zeroed (unconstructed) cap slots — the
+					// inline counterpart of HandleBuffer's NULL pointer-slot guard.
+					status.code += `self${accessor}_vt = (void *)1;\n`;
+				}
 			}
 
 			// Track which `self.<field>`s hold a real value while the init body
@@ -463,13 +466,15 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		} else {
 			status.code += `struct ${node.name} ${object_name};\n`;
 		}
-		if (node.traits.length) {
-			status.code += `${object_name}${accessor}_vt = &_${node.name}_traits;\n`;
-		} else if (!is_class) {
-			// Constructed stamp (see the custom-init path): `_vt` non-zero
-			// marks a constructed instance, so a mv Buffer's per-slot
-			// destroy skips zeroed empty cap slots.
-			status.code += `${object_name}${accessor}_vt = (void *)1;\n`;
+		if (layout_header_size(node) > 0) {
+			if (node.traits.length) {
+				status.code += `${object_name}${accessor}_vt = &_${node.name}_traits;\n`;
+			} else if (!is_class) {
+				// Constructed stamp (see the custom-init path): `_vt` non-zero
+				// marks a constructed instance, so a mv Buffer's per-slot
+				// destroy skips zeroed empty cap slots.
+				status.code += `${object_name}${accessor}_vt = (void *)1;\n`;
+			}
 		}
 		// Fields from the struct
 		for (const field of node.fields) {

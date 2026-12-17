@@ -292,6 +292,35 @@ pub func main = (Init init) {
 		});
 	});
 
+	describe("headerless compiler-generated wrappers", () => {
+		const NULLABLE_ARRAY_PROGRAM = `
+import System
+pub func main = () {
+	var int?[] a = [1, null, 0]
+	var bool?[] b = [false, null, true]
+	Console.write("\\{a.at(0) ?? -1} \\{a.at_or(1, 9) ?? -1} \\{b.at(2) == true}")
+}
+`;
+
+		test("C wrapper omits the vtable word", () => {
+			const code = build_c(NULLABLE_ARRAY_PROGRAM);
+			const body = code.match(/typedef struct _Wrap_int_opt\n\{\n([\s\S]*?)\n\} _Wrap_int_opt;/);
+			expect(body).not.toBeNull();
+			expect(body![1]).not.toContain("_vt");
+			expect(body![1]).toContain("long long value;");
+			expect(body![1]).toContain("unsigned char value_has;");
+		});
+
+		test("aarch64 init writes value at offset 0 and no vtable stamp", () => {
+			const code = build_aarch64(NULLABLE_ARRAY_PROGRAM);
+			const init = code.match(/_Wrap_int_opt_init:\n([\s\S]*?)\nret/);
+			expect(init).not.toBeNull();
+			expect(init![1]).not.toContain("_Wrap_int_opt_traits");
+			expect(init![1]).toContain("str x1, [x0]");
+			expect(init![1]).toContain("strb w2, [x0, #8]");
+		});
+	});
+
 	describe("packed layout runtime (both backends, audit on)", () => {
 		batch.test(
 			"fields read back through the packed layout",
