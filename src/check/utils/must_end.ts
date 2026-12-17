@@ -79,21 +79,47 @@ export function report_unended(
 		if (v.is_param && !v.is_moved) continue;
 		if (v.is_ref_binding || v.is_slot_borrow) continue;
 		if (status.moved_variables?.has(v.name)) continue;
-		const struct = must_end_struct(v.type, status);
-		if (!struct) continue;
-		// A finisher's own `self` is what it ends.
-		if (v.name === "self" && v.is_param && func?.is_final) continue;
 		const where =
 			exit === "scope"
 				? "before it goes out of scope"
 				: exit === "return"
 					? "before this return"
 					: `before this ${exit} leaves the loop`;
+		// A finisher's own `self` is what it ends — but the fields that must
+		// be finished themselves have to be moved out (and finished) first.
+		if (v.name === "self" && v.is_param && func?.is_final) {
+			report_unended_fields(v, status, at, where);
+			continue;
+		}
+		const struct = must_end_struct(v.type, status);
+		if (!struct) continue;
 		add_error(
 			status,
 			"value_not_finished",
 			`'${v.name}' must be finished with ${finisher_list(struct)} ${where} — ${struct.name} has no #destroy, so it can't end on its own`,
 			exit === "scope" ? (v.start ?? at) : at,
+		);
+	}
+}
+
+function report_unended_fields(
+	self: StackValue,
+	status: CheckStatus,
+	at: number,
+	where: string,
+): void {
+	const name = self.type.type_args?.length ? mono_type_name(self.type) : self.type.name;
+	const owner =
+		status.structs.findLast((s) => s.name === name) ??
+		status.structs.findLast((s) => s.name === self.type.name);
+	for (const field of owner?.fields ?? []) {
+		const inner = must_end_struct(field.type, status);
+		if (!inner || status.moved_variables?.has(`self.${field.name}`)) continue;
+		add_error(
+			status,
+			"value_not_finished",
+			`'self.${field.name}' must be finished ${where} — move it out ('const ${field.name} = mv self.${field.name}') and call ${finisher_list(inner)} on it`,
+			at,
 		);
 	}
 }
@@ -183,27 +209,33 @@ export function report_partially_ended(
 }
 
 /**
- * v1 limit: a value that must be finished can only live in a plain local or
- * parameter — nothing could finish it inside a field, a container, an array
- * slot or a nullable (no partial moves out of those yet). Reports once per
- * declaration; `as_field` words it for a struct field.
+ * Where a value that must be finished may live: a local, a parameter, or a
+ * field of a struct (`holder`) whose finishers move it out and finish it.
+ * Not in a container, an array slot or a nullable — nothing could finish it
+ * there yet. Reports once per declaration.
  */
 export function report_must_end_holder(
 	type: Type | undefined,
 	status: CheckStatus,
 	at: number,
-	as_field = false,
+	holder?: StructNode,
 ): void {
 	if (!type?.name) return;
 	const direct = must_end_struct(type, status);
 	if (direct) {
-		if (as_field) {
-			add_error(
-				status,
-				"must_finish_value_in_field",
-				`A ${direct.name} can't be a field yet — it must be finished with ${finisher_list(direct)}, and a field can't be moved out to finish it`,
-				at,
-			);
+		// A field is finished by its holder's finishers (which move it out):
+		// the holder needs some, and no `#destroy` that would drop it.
+		if (holder) {
+			const has_destroy = holder.functions.some((f) => f.name === "#destroy");
+			const has_finishers = holder.functions.some((f) => f.is_final);
+			if (has_destroy || !has_finishers) {
+				add_error(
+					status,
+					"must_finish_value_in_field",
+					`${holder.name} holds a ${direct.name}, which must be finished with ${finisher_list(direct)} — give ${holder.name} a 'final func' that moves it out and finishes it${has_destroy ? ", instead of a #destroy" : ""}`,
+					at,
+				);
+			}
 		}
 		return;
 	}

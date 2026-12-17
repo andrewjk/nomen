@@ -234,6 +234,7 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	if (node.node_type === "while" || node.node_type === "for") {
 		status.loop_value_base = block_value_base;
 	}
+	if (node.node_type === "func") status.function_body_depth = status.scope_depth;
 	for (let i = 0; i < node.statements.length; i++) {
 		const child = node.statements[i];
 		// Hoisted ELEMENT-BORROW receiver temps registered by this statement

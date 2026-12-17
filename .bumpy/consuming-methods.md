@@ -3,4 +3,4 @@ nomen-lang: minor
 nomen: minor
 ---
 
-Feat: `mv self` methods consume their receiver; `final func` finishers end values in place of #destroy
+Feat: `mv self` methods, `final func` finishers, and partial moves (`mv x.field`) of owned values

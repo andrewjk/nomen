@@ -2141,12 +2141,21 @@ function build_assignment_inner(
 						["??", "!!", "p!"].includes((node.right_value as OperationNode).op) &&
 						struct_type?.is_owning === true &&
 						!rhs_references_var(node, lhs_name);
+					// A field moved out (`c = mv l.a swap …`, or a partial move
+					// `c = mv l.a`) hands over the field's value: the source no
+					// longer owns it, so it is fresh to the variable — which must
+					// keep its scope-exit destroy (splicing it leaked the value).
+					const rhs_is_field_move =
+						node.right_value.node_type === "access" &&
+						(node.right_value as AccessNode).access.node_type === "access_field" &&
+						(!!node.swap || !!(node.right_value as AccessNode).partial_move);
 					if (
 						is_fresh_constructor(node, status) ||
 						rhs_is_free_factory ||
 						rhs_is_owned_method_return ||
 						rhs_is_owned_choice ||
-						rhs_is_fresh_copy
+						rhs_is_fresh_copy ||
+						rhs_is_field_move
 					) {
 						// A self-referencing fresh copy (`p = p.copy()`) READS the
 						// displaced value — materialize the copy into a temp BEFORE

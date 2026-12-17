@@ -439,15 +439,41 @@ func h = (mv Tx t) {
 	mv Tx tx
 }
 
+mv struct Kept {
+	mv Tx tx
+	final func done = (self) {
+		const tx = mv self.tx
+		tx.commit()
+	}
+	func #destroy = (self) {
+	}
+}
+
+mv struct Forgets {
+	mv Tx tx
+	final func done = (self) {
+	}
+}
+
 func f = (Tx[] a) {
 	var Tx? n = null
 	const l = List<Tx>()
+}
+
+func g = () {
+	const t = Tx(1)
+	var func (out int) f = (out int) => t.id
+	f()
+	t.commit()
 }`),
 		).toEqual([
-			"A Tx can't be a field yet — it must be finished with commit() or rollback(), and a field can't be moved out to finish it",
+			"Holder holds a Tx, which must be finished with commit() or rollback() — give Holder a 'final func' that moves it out and finishes it",
+			"Kept holds a Tx, which must be finished with commit() or rollback() — give Kept a 'final func' that moves it out and finishes it, instead of a #destroy",
+			"'self.tx' must be finished before it goes out of scope — move it out ('const tx = mv self.tx') and call commit() or rollback() on it",
 			"A Tx can't be held in 'Tx[]' yet — it must be finished with commit() or rollback(), so keep it in a local or parameter",
 			"A Tx can't be held in 'Tx?' yet — it must be finished with commit() or rollback(), so keep it in a local or parameter",
 			"A Tx can't be held in 'List<Tx>' yet — it must be finished with commit() or rollback(), so keep it in a local or parameter",
+			"Cannot capture 't' in a closure: a Tx must be finished with commit() or rollback(), and a closure would drop it unfinished",
 		]);
 	});
 
@@ -473,6 +499,231 @@ pub func main = () {
 			"a 'final' func ends the value, so it takes 'self', not 'ref self'",
 			"a 'final' func ends the value it's called on — declare its receiver: 'final func b = (self)'",
 			"'final' is only allowed on a struct's methods",
+		]);
+	});
+});
+
+// A borrowed value (a bare or `ref` parameter, or a borrowed `self`) can't be
+// moved whole into an `mv` parameter: its owner destroys it too.
+describe("moving borrowed values", () => {
+	test("a borrowed parameter or receiver can't be moved into an mv parameter", () => {
+		const errors = compile_module(`
+mv struct Tx {
+	var int id
+	func take = (mv Tx t) {
+	}
+	func via_ref = (ref self) {
+		self.id = 2
+		Tx.take(mv self)
+	}
+	func via_self = (self) {
+		Tx.take(mv self)
+	}
+	func #destroy = (self) {
+	}
+}
+
+func bare = (Tx t) {
+	Tx.take(mv t)
+}
+
+func by_ref = (ref Tx t) {
+	t.id = 3
+	Tx.take(mv t)
+}
+`).map((e) => e.message);
+		const self_error =
+			"cannot move 'self' out — this method only borrows its receiver; declare it 'mv self' to consume it";
+		expect(errors).toEqual([
+			self_error,
+			self_error,
+			"cannot move 't' out — it is a parameter, so the caller still owns it; declare it 'mv' (and pass it with 'mv' at the call site), or .copy() it",
+			"cannot move 't' out — it is a 'ref' parameter, so the caller still owns it; declare it 'mv' (and pass it with 'mv' at the call site), or .copy() it",
+		]);
+	});
+});
+
+// Partial moves: `mv root.field` takes one field out of an owned value — a
+// local, an `mv` parameter, or `self` in a consuming method or finisher — and
+// the root then frees only its remaining fields.
+describe("partial moves", () => {
+	batch.test(
+		"fields move out of owned values",
+		`
+mv struct Cell {
+	mv string text
+	func #destroy = (self) {
+		Console.write("~\\{self.text}|")
+	}
+}
+
+func eat = (mv Cell c) {
+	Console.write("eat \\{c.text}|")
+}
+
+mv struct Pair {
+	mv Cell a
+	mv Cell b
+	var int n
+	final func split = (self) {
+		eat(mv self.a)
+		Console.write("split \\{self.n} \\{self.b.text}|")
+	}
+	func #destroy = (self) {
+		Console.write("~pair|")
+	}
+}
+
+mv struct Plain {
+	mv Cell a
+	mv string s
+	mv Cell b
+}
+
+func plain_split = (mv Plain p) {
+	eat(mv p.b)
+	Console.write("plain \\{p.s}|")
+}
+
+func local_split = () {
+	var l = Plain(Cell("l1".to_string()), "t".to_string(), Cell("l2".to_string()))
+	var c = Cell("tmp".to_string())
+	c = mv l.a
+	Console.write("c \\{c.text}|")
+	const b = mv l.b
+	Console.write("b \\{b.text}|")
+}
+
+const p = Pair(Cell("x".to_string()), Cell("y".to_string()), 7)
+p.split()
+plain_split(Plain(Cell("q".to_string()), "s".to_string(), Cell("r".to_string())))
+local_split()
+Console.write("end")
+`,
+		"partial_moves",
+		"eat x|~x|split 7 y|~y|eat r|~r|plain s|~q|~tmp|c l1|b l2|~l1|~l2|end",
+	);
+
+	// A field moved out with a swap into an existing variable (C dropped the
+	// variable's scope-exit destroy: the moved-in value leaked).
+	batch.test(
+		"a swapped-out field is owned by the variable it lands in",
+		`
+mv struct Cell {
+	mv string text
+	func #destroy = (self) {
+		Console.write("~\\{self.text}|")
+	}
+}
+
+mv struct Plain {
+	mv Cell a
+}
+
+func f = () {
+	var l = Plain(Cell("l1".to_string()))
+	var c = Cell("tmp".to_string())
+	c = mv l.a swap Cell("new".to_string())
+	Console.write("c \\{c.text}|")
+}
+
+f()
+Console.write("end")
+`,
+		"swap_field_into_var",
+		"~tmp|c l1|~new|~l1|end",
+	);
+
+	batch.test(
+		"a finisher finishes the values its fields hold",
+		`
+mv struct Tx {
+	var int id
+	final func commit = (self) {
+		Console.write("commit \\{self.id}|")
+	}
+	final func rollback = (self) {
+		Console.write("rollback \\{self.id}|")
+	}
+}
+
+mv struct Session {
+	mv Tx tx
+	mv string user
+	final func close = (self) {
+		const tx = mv self.tx
+		tx.commit()
+		Console.write("closed \\{self.user}|")
+	}
+	final func abort = (self) {
+		const tx = mv self.tx
+		tx.rollback()
+	}
+}
+
+func run = (bool ok, int id) {
+	const s = Session(Tx(id), "ann".to_string())
+	if ok {
+		s.close()
+	} else {
+		s.abort()
+	}
+}
+
+run(true, 1)
+run(false, 2)
+Console.write("end")
+`,
+		"finisher_holds_finishers",
+		"commit 1|closed ann|rollback 2|end",
+	);
+});
+
+describe("partial move errors", () => {
+	test("what a partial move allows", () => {
+		const errors = compile_module(`
+mv struct Cell {
+	mv string text
+}
+
+mv struct Plain {
+	mv Cell a
+	mv Cell b
+	func look = (self) {
+	}
+}
+
+mv struct Guarded {
+	mv Cell a
+	func #destroy = (self) {
+	}
+}
+
+func take = (mv Plain p) {
+}
+
+func f = (mv Plain p, bool c) {
+	const a = mv p.a
+	const a2 = mv p.a
+	Console.write(p.a.text)
+	p.look()
+	take(mv p)
+	if c {
+		const b = mv p.b
+	}
+}
+
+func g = (mv Guarded g) {
+	const a = mv g.a
+}
+`).map((e) => e.message);
+		expect(errors).toEqual([
+			"Variable 'p.a' used after mv",
+			"Variable 'p.a' used after mv",
+			"Variable 'p' used after one of its fields was moved out — only its remaining fields can be used",
+			"Variable 'p' used after one of its fields was moved out — only its remaining fields can be used",
+			"cannot mv 'b' out of 'p' here — a field can only be moved out in the block that declares 'p' (or use 'mv ... swap <replacement>')",
+			"cannot mv 'a' out of 'g' — Guarded has a #destroy, which would run on the rest; take it apart in a 'final func' of Guarded, or use 'mv ... swap <replacement>'",
 		]);
 	});
 });

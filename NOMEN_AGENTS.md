@@ -406,7 +406,12 @@ A method taking `mv self` consumes its receiver (`b.into_text()` moves `b`).
 `final func commit = (self)` is a finisher: it ends the value and `#destroy`
 doesn't run after it. A type with finishers and no `#destroy` must reach a
 finisher (or be moved on, e.g. `_ = mv t`) on every path — forgetting is an
-error — and can't be a field, element or nullable yet.
+error. It can be a field only of a struct whose finishers move it out and
+finish it (`const tx = mv self.tx`), and not an element, nullable or closure
+capture yet.
+
+`mv x.field` moves one field out of an owned value (a partial move) in the
+block that declares `x`, for types without a `#destroy` (or in a finisher).
 
 To share a mv instance, say how: `ref` (alias), `Box<T>` (owned heap slot) or
 `WeakHandle<T>` (checked back-pointer).

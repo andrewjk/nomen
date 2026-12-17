@@ -613,16 +613,18 @@ Console.write_line(a.name)
 			expect(parsed.errors.some((e) => e.message.includes("used after mv"))).toBe(true);
 		});
 
-		test("moving a pbv struct out of a field requires swap", () => {
+		// A borrowed holder can't give its field away (an owned local could:
+		// that is a partial move — test/consuming_methods.test.ts).
+		test("moving a pbv struct out of a borrowed field requires swap", () => {
 			const input = `
 mv struct Info { mv string name = "" }
 struct Holder { mv Info info = Info() }
 func consume = (mv Info p) {
 	Console.write_line(p.name)
 }
-var Holder h = Holder()
-h.info.name = "inner"
-consume(mv h.info)
+func give = (Holder h) {
+	consume(mv h.info)
+}
 `;
 			const parsed = parse_with_imports(input);
 			expect(parsed.errors.some((e) => e.message.includes("use 'mv ... swap <replacement>'"))).toBe(

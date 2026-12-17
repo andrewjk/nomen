@@ -731,6 +731,10 @@ export default interface BuildStatus {
 	 * is returned (the sret byte-copy transfers the string pointers).
 	 */
 	heap_string_fields?: Set<string>;
+	/** aarch64: fields moved out of an owned PARAMETER (a partial move,
+	 *  `mv p.field`), by param name — per function. Locals are keyed by
+	 *  their declaration (build_common/partial_moves.ts). */
+	partial_param_moves?: Map<string, Set<string>>;
 	/**
 	 * `self.<field>` keys already assigned inside the current custom `#init`
 	 * body. A custom init starts from a fresh `malloc` — the fields hold

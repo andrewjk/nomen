@@ -1219,7 +1219,32 @@ const s = b.into_text()   // b is moved into the call
 Only an owner can give a value away: a borrowed receiver (a bare or `ref`
 parameter, a `ref` binding, or `self` in a method that doesn't take
 `mv self`) can't call a consuming method, and neither can an element still in
-its container (remove it first).
+its container (remove it first). The same goes for passing a borrowed value
+whole to an `mv` parameter.
+
+An owner can also move a single field out — a **partial move** — with
+`mv value.field`. The rest of the value is freed as usual, without the field;
+afterwards the moved field and the value as a whole can't be used, though its
+other fields can:
+
+```
+mv struct Parts {
+    mv string head
+    mv string tail
+}
+
+func take_head = (mv Parts p, out string) {
+    const head = mv p.head     // p.tail is still freed when p goes out of scope
+    return head
+}
+```
+
+A partial move is allowed on a local, an `mv` parameter or a consuming
+method's `self`, in the block that declares it (not inside a branch or loop
+nested in that block), and only for a type without a `#destroy` — that
+`#destroy` would run on a value missing a field. A type with a `#destroy` is
+taken apart in one of its finishers, where `#destroy` doesn't run. Elsewhere,
+move a field out with `mv value.field swap <replacement>`.
 
 ### Finishers (`final func`)
 
@@ -1267,9 +1292,23 @@ func forget = () {
 A type with finishers **and** a `#destroy` gets both: finishing is optional,
 and a value that isn't finished is destroyed as usual.
 
-For now, a value that must be finished can only live in a local or a
-parameter: it can't be a struct field, a container or array element, or
-nullable, because nothing could finish it there.
+A struct can hold a value that must be finished if its own finishers move it
+out and finish it. Such a struct has finishers and no `#destroy`, so it must
+be finished too:
+
+```
+pub mv struct Session {
+    mv Transaction tx
+
+    final func close = (self) {
+        const tx = mv self.tx
+        tx.commit()
+    }
+}
+```
+
+For now, a value that must be finished can't be a container or array element,
+nullable, or captured by a closure, because nothing could finish it there.
 
 ### Owning Structs
 

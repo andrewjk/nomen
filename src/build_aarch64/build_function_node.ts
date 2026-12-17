@@ -4,6 +4,7 @@ import { enter_asm_function, leave_asm_function } from "../build_common/debug_in
 import { has_destroy, struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { direct_string_fields } from "../build_common/has_string_fields.ts";
+import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { resolve_mono_type, resolve_struct_type } from "../build_common/mono_name.ts";
 import {
 	moved_variadic_elem_struct,
@@ -42,6 +43,7 @@ import {
 	release_heap_string_fields,
 	set_trait_class_local,
 } from "./utils/auto_destroy.ts";
+import { param_partial_moves } from "./utils/auto_destroy.ts";
 import { closure_env_layout_a64 } from "./utils/closure_a64.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
 import { plan_function_promotions } from "./utils/func_regalloc.ts";
@@ -286,6 +288,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// so each function sees only its own marks.
 	const old_heap_strings = status.heap_strings;
 	status.heap_strings = new Set<string>();
+	const old_partial_param_moves = status.partial_param_moves;
+	status.partial_param_moves = undefined;
 	// The string owns-flags are name-keyed frame offsets: one function's
 	// entry for `b` would otherwise be reused by a later function's own `b`
 	// — never allocated or zeroed in that frame, and an offset that may lie
@@ -1692,7 +1696,20 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				// `<T>_destroy` is the only call (it frees fields+strings).
 				const vstruct = status.structs.find((s) => s.name === info.value_struct_destroy_name);
 				release_heap_string_fields(status, name, info.value_struct_destroy_name);
-				if (vstruct && has_destroy(vstruct)) {
+				// A partial move (`mv p.field`) took some fields: free the rest.
+				const moved_fields = param_partial_moves(status, name);
+				if (vstruct && moved_fields) {
+					emit_field_destroys(
+						status,
+						vstruct,
+						name,
+						undefined,
+						undefined,
+						// As `<T>_destroy_fields` (a finisher) or the plain field walk.
+						has_destroy(vstruct) && owns_strings_uniformly(vstruct),
+						moved_fields,
+					);
+				} else if (vstruct && has_destroy(vstruct)) {
 					emit_asm(status, `ldr x0, [x29, #${info.offset}]\n`);
 					emit_asm(status, `bl ${info.value_struct_destroy_name}_destroy\n`);
 				} else if (vstruct) {
@@ -1809,6 +1826,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.stack_buffer_arrays = old_stack_buffer_arrays;
 	status.heap_string_fields = old_heap_string_fields;
 	status.heap_strings = old_heap_strings;
+	status.partial_param_moves = old_partial_param_moves;
 	status.string_owns_flags = old_string_owns_flags;
 	status.heap_string_arrays = old_heap_string_arrays;
 	status.heap_owned_string_arrays = old_heap_owned_string_arrays;

@@ -9,6 +9,9 @@ export default class AccessNode extends BaseNode {
 	 *  a call receiver here addresses storage being written, so it must not be
 	 *  hoisted into an owning `_recv_N` copy. Stamped by check_assignment_node. */
 	is_assign_lhs?: boolean;
+	/** `mv root.field` moves the field out of an owned root, which then
+	 *  frees only its other fields (check/utils/partial_moves.ts). */
+	partial_move?: boolean;
 
 	constructor(start: number, target: BaseNode, access: AccessFieldNode | AccessFunctionCallNode) {
 		super("access", start);

@@ -18,7 +18,9 @@ export function outer_scope_moved(
 	if (!scoped.moved_variables?.size) return undefined;
 	let filtered: Set<string> | undefined;
 	for (const name of scoped.moved_variables) {
-		const idx = scoped.values.findLastIndex((v) => v.name === name);
+		// A partial move is keyed `root.field` (utils/partial_moves.ts).
+		const root = name.includes(".") ? name.slice(0, name.indexOf(".")) : name;
+		const idx = scoped.values.findLastIndex((v) => v.name === root);
 		if (idx >= 0 && idx < scope_base) {
 			filtered ??= new Set();
 			filtered.add(name);

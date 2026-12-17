@@ -6,6 +6,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { find_mono_enum, monomorphize_enum } from "./utils/enum_mono.ts";
 import { const_literal, enclosing_const_declaration } from "./utils/literal_const.ts";
+import { is_partially_moved } from "./utils/partial_moves.ts";
 import { reject_borrowed_payload_move } from "./utils/take_owned.ts";
 import type_from_value from "./utils/type_from_value.ts";
 
@@ -100,6 +101,17 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 
 	if (status.moved_variables?.has(node.value)) {
 		add_error(status, "use_after_mv", `Variable '${node.value}' used after mv`, node.start);
+		return false;
+	}
+	// A partially moved root can still be read through its other fields
+	// (the access checks the field), but not used whole.
+	if (status.access_target !== node && is_partially_moved(node.value, status)) {
+		add_error(
+			status,
+			"use_after_partial_move",
+			`Variable '${node.value}' used after one of its fields was moved out — only its remaining fields can be used`,
+			node.start,
+		);
 		return false;
 	}
 

@@ -1159,13 +1159,15 @@ var Group b = Group(a.items)
 			expect(err).toBeDefined();
 		});
 
-		test("bare mv out of a field into the constructor is rejected (needs swap)", () => {
+		// From a borrowed value (an owned local could: that is a partial move).
+		test("bare mv out of a borrowed field into the constructor is rejected (needs swap)", () => {
 			const input = `
 mv struct Group {
   mv List<int> items
 }
-var Group a = Group(List<int>())
-var Group b = Group(mv a.items)
+func regroup = (Group a) {
+  var Group b = Group(mv a.items)
+}
 `;
 			const parsed = parse_with_imports(input);
 			const err = parsed.errors.find((e) =>

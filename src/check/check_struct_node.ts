@@ -204,9 +204,9 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 			(f) => type_owns_heap(f.type, status) || is_owned_heap_array(f.type),
 		);
 	}
-	// A value that must be finished (utils/must_end.ts) can't be a field yet.
+	// A field that must be finished (utils/must_end.ts) needs finishers here.
 	for (const field of struct.fields) {
-		report_must_end_holder(field.type, status, field.start, true);
+		report_must_end_holder(field.type, status, field.start, struct);
 	}
 	// STRUCT_PLAN_3 B2 — the inline-containment cycle detector: a value
 	// struct whose fields reach themselves through NON-Box value-struct

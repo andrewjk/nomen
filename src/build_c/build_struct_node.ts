@@ -189,6 +189,12 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			// then return it.
 			status.code += `${ctor_sig(custom_init)}\n{\n`;
 			emit_c_trace(status, `${node.name}_init`, `${node.name}.#init`, node.is_library);
+			// A constructor is a function of its own: start it with fresh
+			// name-keyed ownership maps, as methods do (build_struct_functions).
+			// It can be emitted mid-way through another function (a generic
+			// mono's `#init`), and that function's `var v` flag answered the
+			// init's own `v` — `_mv_owns_v = 1;` with no declaration here.
+			const restore_ownership_maps = reset_name_keyed_ownership(status);
 			if (is_class) {
 				status.code += `struct ${node.name}* self = malloc(sizeof(struct ${node.name}));\n`;
 			} else {
@@ -438,6 +444,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			}
 			leave_c_scope(status);
 			status.scoped_declarations = old_init_scope;
+			restore_ownership_maps();
 			status.code += `return self;\n`;
 			status.code += `}\n`;
 			status.function_ref_params = old_ref_params;
@@ -746,6 +753,41 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 
 	status.headers += "\n";
 	status.code += "\n";
+}
+
+/**
+ * Give a function body its own name-keyed ownership maps (the C names they
+ * key are per-function locals); returns the restore. Mirrors the reset
+ * block in build_struct_functions / build_function_node.
+ */
+function reset_name_keyed_ownership(status: BuildStatus): () => void {
+	const saved = {
+		c_mv_owns_flags: status.c_mv_owns_flags,
+		c_alias_owns_flags: status.c_alias_owns_flags,
+		alias_decl_frames: status.alias_decl_frames,
+		class_alias_vars: status.class_alias_vars,
+		class_alias_source_map: status.class_alias_source_map,
+		aliased_class_sources: status.aliased_class_sources,
+		heap_strings: status.heap_strings,
+		moved: status.moved,
+		pending_mv_owns_sets: status.pending_mv_owns_sets,
+		string_borrow_vars: status.string_borrow_vars,
+		moved_string_vars: status.moved_string_vars,
+		owned_string_vars: status.owned_string_vars,
+	};
+	status.c_mv_owns_flags = new Map();
+	status.c_alias_owns_flags = new Map();
+	status.alias_decl_frames = new Map();
+	status.class_alias_vars = new Set();
+	status.class_alias_source_map = new Map();
+	status.aliased_class_sources = new Set();
+	status.heap_strings = new Set();
+	status.moved = new Set();
+	status.pending_mv_owns_sets = undefined;
+	status.string_borrow_vars = new Set();
+	status.moved_string_vars = new Set();
+	status.owned_string_vars = new Set();
+	return () => Object.assign(status, saved);
 }
 
 function build_struct_traits(node: StructNode, status: BuildStatus) {

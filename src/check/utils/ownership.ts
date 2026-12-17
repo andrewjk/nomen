@@ -306,6 +306,16 @@ export function enclosing_function_param(
 	return func?.params.find((p) => p.name === name && !p.is_self_param);
 }
 
+/** As enclosing_function_param, but a borrowed `self` receiver counts too. */
+export function enclosing_param_or_self(
+	status: CheckStatus,
+	name: string | undefined,
+): ParameterNode | undefined {
+	if (!name) return undefined;
+	const func = status.stack.findLast((n) => n.node_type === "func") as FunctionNode | undefined;
+	return func?.params.find((p) => p.name === name);
+}
+
 /**
  * The B3 borrow contract for a BARE (non-`mv`) parameter of an owning mv
  * struct type: the call boundary does NOT materialize a private deep copy
@@ -356,6 +366,36 @@ export function borrowed_param_transfer_error(
 		`cannot transfer ownership out of parameter '${param.name}' — a bare parameter of ` +
 		`mv struct type '${param.type.name}' is a borrow; declare it 'mv' (and pass it with ` +
 		`'mv' at the call site), or .copy() it`
+	);
+}
+
+/**
+ * Moving a borrowed parameter WHOLE into an owning `mv` parameter
+ * (`Tx.take(mv t)`, no swap): the callee destroys the value at its exit, and
+ * so does the caller that still owns it — a double destroy, which for an
+ * `mv struct` runs its `#destroy` twice even when no heap is involved. Covers
+ * what borrowed_param_transfer_error exempts: `ref` parameters, a borrowed
+ * `self` (bare or `ref`), and declared-`mv` structs without heap fields.
+ */
+export function borrowed_whole_move_error(
+	param: ParameterNode | undefined,
+	status: CheckStatus,
+): string | undefined {
+	const heap_error = borrowed_param_transfer_error(param, status);
+	if (heap_error || !param || param.is_moved || param.type.is_view) return heap_error;
+	if (!param.type.name || param.type.is_array || param.type.is_nullable) return undefined;
+	const name = param.type.type_args?.length ? mono_type_name(param.type) : param.type.name;
+	const s = status.structs.find(
+		(st) => (st.name === name || st.name === param.type.name) && !st.is_simple_type && !st.is_class,
+	);
+	if (!s || s.is_owning !== true) return undefined;
+	if (param.is_self_param) {
+		return `cannot move 'self' out — this method only borrows its receiver; declare it 'mv self' to consume it`;
+	}
+	const kind = param.type.is_ref ? "a 'ref' parameter" : "a parameter";
+	return (
+		`cannot move '${param.name}' out — it is ${kind}, so the caller still owns it; ` +
+		`declare it 'mv' (and pass it with 'mv' at the call site), or .copy() it`
 	);
 }
 

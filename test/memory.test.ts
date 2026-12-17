@@ -881,7 +881,7 @@ h1.content = h2.content
 				);
 			});
 
-			test("cannot mv out of class field", () => {
+			test("cannot mv out of a borrowed class field", () => {
 				const input = `
 mv struct Box {
 	var int value
@@ -889,8 +889,9 @@ mv struct Box {
 mv struct Holder {
 	mv Box content
 }
-var Holder h1 = Holder(mv Box(42))
-var Holder h2 = Holder(mv h1.content)
+func rehome = (Holder h1) {
+	var Holder h2 = Holder(mv h1.content)
+}
 `;
 				const parsed = parse_with_imports(input, { arch: "aarch64" });
 				expect(parsed.errors.length).toBeGreaterThan(0);

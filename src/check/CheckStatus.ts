@@ -85,6 +85,12 @@ export default interface CheckStatus {
 	 * `break`/`continue` leaves (utils/must_end.ts). Undefined outside loops.
 	 */
 	loop_value_base?: number;
+	/** `scope_depth` inside the current function's body (its top level). */
+	function_body_depth?: number;
+	/** The ValueNode being checked as an access's target (`root` of
+	 *  `root.field`): a partially moved root may still be read through its
+	 *  remaining fields. */
+	access_target?: object;
 	/**
 	 * The closure lambda whose body is currently being checked, if any
 	 * (CLOSURE.md Phase 2). References below `function_value_base`

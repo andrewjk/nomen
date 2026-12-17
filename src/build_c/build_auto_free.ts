@@ -12,6 +12,7 @@ import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { mono_type_name, resolve_struct_type } from "../build_common/mono_name.ts";
 import { is_generic_unwrap_chain } from "../build_common/null_chain.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
+import { partially_moved_fields } from "../build_common/partial_moves.ts";
 import {
 	is_borrow_accessor_carrier,
 	is_string_borrow,
@@ -357,6 +358,7 @@ export function free_scoped_declarations(
 					param_struct,
 					`(*${c_function_name(dec.name)})`,
 					dec.skip_user_destroy,
+					partially_moved_fields(dec),
 				);
 			}
 			continue;
@@ -683,14 +685,16 @@ export function free_scoped_declarations(
 					status.code += "\n// Auto-free\n";
 					commented = true;
 				}
+				// Fields moved out (a partial move) are the destination's now.
+				const moved_fields = partially_moved_fields(dec);
 				if (mv_owns_flag !== undefined) {
 					// Conditional-move guard: reclaim only when the move did
 					// not happen (0 = owns).
 					status.code += `if (!${mv_owns_flag}) { `;
-					emit_struct_destroys(status, struct_type, cname);
+					emit_struct_destroys(status, struct_type, cname, !!moved_fields, moved_fields);
 					status.code += `}\n`;
 				} else {
-					emit_struct_destroys(status, struct_type, cname);
+					emit_struct_destroys(status, struct_type, cname, !!moved_fields, moved_fields);
 				}
 			}
 		}
@@ -973,11 +977,12 @@ export function emit_struct_destroys(
 	struct: StructNode,
 	var_expr: string,
 	skip_user_destroy?: boolean,
+	skip_fields?: Set<string>,
 ): void {
 	const outermost = !DESTROYS_IN_PROGRESS.has(struct.name);
 	DESTROYS_IN_PROGRESS.add(struct.name);
 	try {
-		emit_struct_destroys_inner(status, struct, var_expr, skip_user_destroy);
+		emit_struct_destroys_inner(status, struct, var_expr, skip_user_destroy, skip_fields);
 	} finally {
 		if (outermost) DESTROYS_IN_PROGRESS.delete(struct.name);
 	}
@@ -995,6 +1000,7 @@ function emit_struct_destroys_inner(
 	struct: StructNode,
 	var_expr: string,
 	skip_user_destroy?: boolean,
+	skip_fields?: Set<string>,
 ): void {
 	if (has_destroy(struct) && !skip_user_destroy) {
 		status.code += `${struct.name}_destroy(&${var_expr});\n`;
@@ -1010,6 +1016,7 @@ function emit_struct_destroys_inner(
 		// Trait-declared string defaults are uniformly heap too (the ctor
 		// strdup'd them) — walk the merged field list (struct + trait).
 		for (const field of struct_destroy_fields(struct, status)) {
+			if (skip_fields?.has(field.name)) continue;
 			if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
 			if (field.type.name === "string") {
 				status.code += `free(${var_expr}.${field.name}.ptr);\n`;
@@ -1023,6 +1030,7 @@ function emit_struct_destroys_inner(
 	}
 	for (const field of struct.fields) {
 		if (field.type.is_ref) continue;
+		if (skip_fields?.has(field.name)) continue;
 		// A dynamic `Array<T>` field of a class / OWNING struct owns its heap
 		// buffer (a plain struct cannot hold one — check_struct_node).
 		if (field.type.storage_kind === "heap_array") {

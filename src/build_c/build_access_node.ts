@@ -15,6 +15,7 @@ import {
 	is_nullable_enum_with_data,
 	is_nullable_struct_type,
 } from "../build_common/nullable_struct.ts";
+import { record_partial_move } from "../build_common/partial_moves.ts";
 import {
 	drop_self_written_string_field_records,
 	scan_self_string_field_writes,
@@ -460,6 +461,8 @@ function field_path_root_struct(status: BuildStatus, target: BaseNode): string |
 }
 
 export default function build_access_node(node: AccessNode, status: BuildStatus) {
+	// `mv root.field` (a partial move): the root's teardown skips the field.
+	if (node.partial_move) note_partial_move_c(node, status);
 	if (node.access.node_type !== "access_func") {
 		build_access(node, status);
 		return;
@@ -2618,11 +2621,7 @@ function build_access(node: AccessNode, status: BuildStatus) {
 						const callee_move_param = !!string_transfer_callee?.params?.filter(
 							(p) => !p.is_self_param,
 						)[idx]?.is_moved;
-						// Read the flag off the declaration itself: the name-keyed
-						// map can hold a same-named local of an enclosing build (a
-						// generic mono emitted mid-function), whose flag isn't
-						// declared here.
-						const owns_flag = decl_hit?.frame[decl_hit.index].c_mv_owns_flag;
+						const owns_flag = status.c_mv_owns_flags?.get(vname);
 						if (
 							owns_flag &&
 							is_value_struct &&
@@ -2813,4 +2812,15 @@ function heap_array_to_string(arr: string, type: Type, depth: number): string {
 		? `({ ${elem_c} _ts_a${d} = ${elem}; ${heap_array_to_string(`_ts_a${d}`, type.elem, depth + 1)}; })`
 		: `${name}_to_string(${elem})`;
 	return `({ long long _ts_l${d} = ${arr}->length; long long _ts_c${d} = _ts_l${d} * 21 + 1; char* _ts_r${d} = (char*)malloc(_ts_c${d}); long long _ts_n${d} = 0; for (long long _i${d} = 0; _i${d} < _ts_l${d}; _i${d}++) { nomen_string _s${d} = ${elem_string}; if (_ts_n${d} + _s${d}.len + 1 > _ts_c${d}) { while (_ts_c${d} < _ts_n${d} + _s${d}.len + 1) _ts_c${d} *= 2; _ts_r${d} = (char*)realloc(_ts_r${d}, _ts_c${d}); } memcpy(_ts_r${d} + _ts_n${d}, _s${d}.ptr, _s${d}.len); _ts_n${d} += _s${d}.len; free(_s${d}.ptr); } _ts_r${d}[_ts_n${d}] = 0; (nomen_string){ _ts_r${d}, _ts_n${d} }; })`;
+}
+
+function note_partial_move_c(node: AccessNode, status: BuildStatus): void {
+	const root = (node.target as ValueNode).value;
+	const field = (node.access as AccessFieldNode).name;
+	const hit =
+		find_decl_in_c_scopes(status, root) ?? find_decl_in_c_scopes(status, c_function_name(root));
+	if (!hit) return;
+	record_partial_move(hit.frame[hit.index], field);
+	// The field's heap-string record moves with it (never freed here).
+	status.heap_string_fields?.delete(`${root}.${field}`);
 }

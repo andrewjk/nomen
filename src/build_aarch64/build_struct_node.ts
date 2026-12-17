@@ -54,6 +54,7 @@ import {
 	emit_field_destroys,
 	release_heap_string_fields,
 } from "./utils/auto_destroy.ts";
+import { param_partial_moves } from "./utils/auto_destroy.ts";
 import { ensure_box_clone_aarch64 } from "./utils/box_clone.ts";
 import {
 	emit_descriptor_address,
@@ -2237,6 +2238,8 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 			// double-free another body's field releases. Mirrors
 			// build_function_node's save/reset/restore.
 			const old_heap_string_fields = status.heap_string_fields;
+			const old_partial_param_moves = status.partial_param_moves;
+			status.partial_param_moves = undefined;
 			status.heap_string_fields = undefined;
 			const old_mv_owns_flag = status.mv_owns_flag;
 			status.mv_owns_flag = undefined;
@@ -3114,7 +3117,21 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 						// sequence (`<T>_destroy` frees fields+strings).
 						const vstruct = status.structs.find((s) => s.name === info.value_struct_destroy_name);
 						release_heap_string_fields(status, name, info.value_struct_destroy_name);
-						if (vstruct && has_destroy(vstruct)) {
+						// A partial move (`mv self.field`, in a finisher or a
+						// consuming method) took some fields: free the rest.
+						const moved_fields = param_partial_moves(status, name);
+						if (vstruct && moved_fields) {
+							emit_field_destroys(
+								status,
+								vstruct,
+								name,
+								undefined,
+								undefined,
+								// As `<T>_destroy_fields` (a finisher) or the plain field walk.
+								has_destroy(vstruct) && owns_strings_uniformly(vstruct),
+								moved_fields,
+							);
+						} else if (vstruct && has_destroy(vstruct)) {
 							// A finisher's `self` frees the fields only.
 							const suffix = info.skip_user_destroy ? "_destroy_fields" : "_destroy";
 							emit_asm(status, `ldr x0, [x29, #${info.offset}]\n`);
@@ -3190,6 +3207,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 			status.scoped_declarations = old_scoped_declarations;
 			status.heap_strings = old_heap_strings;
 			status.heap_string_fields = old_heap_string_fields;
+			status.partial_param_moves = old_partial_param_moves;
 			status.variable_types = old_variable_types;
 			status.trait_class_frames = old_trait_class_frames;
 			status.moved = old_moved;

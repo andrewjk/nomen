@@ -84,6 +84,7 @@ import {
 	is_owning_struct_type,
 	is_owning_struct_type_requiring_move,
 } from "./utils/ownership.ts";
+import { check_partial_move } from "./utils/partial_moves.ts";
 import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import { replaces_ref_array } from "./utils/replaces_ref_array.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -1675,12 +1676,18 @@ export default function check_assignment_node(
 					assign.right_value.start,
 				);
 			} else if (!assign.swap) {
-				add_error(
-					status,
-					"mv_field_needs_swap",
-					`mv out of a field requires a swap to revalidate it`,
-					assign.right_value.start,
-				);
+				const partial = check_partial_move(assign.right_value, status);
+				if (partial?.error) {
+					const { code, message } = partial.error;
+					add_error(status, code, message, assign.right_value.start);
+				} else if (!partial) {
+					add_error(
+						status,
+						"mv_field_needs_swap",
+						`mv out of a field requires a swap to revalidate it`,
+						assign.right_value.start,
+					);
+				}
 			}
 		}
 	}

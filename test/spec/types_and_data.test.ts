@@ -1572,6 +1572,23 @@ mv struct Builder {
 		});
 	});
 
+	describe("spec: partial moves", () => {
+		test("a field moves out of an owned value", () => {
+			const input = `
+mv struct Parts {
+    mv string head
+    mv string tail
+}
+
+func take_head = (mv Parts p, out string) {
+    const head = mv p.head     // p.tail is still freed when p goes out of scope
+    return head
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: finishers (final func)", () => {
 		const transaction = `
 pub mv struct Transaction {
@@ -1595,6 +1612,20 @@ func transfer = (bool ok) {
         t.commit()
     } else {
         t.rollback()
+    }
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+
+		test("a struct holding a value finishes it in its finishers", () => {
+			const input = `${transaction}
+pub mv struct Session {
+    mv Transaction tx
+
+    final func close = (self) {
+        const tx = mv self.tx
+        tx.commit()
     }
 }
 `;

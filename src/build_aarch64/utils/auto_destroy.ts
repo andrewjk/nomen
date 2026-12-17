@@ -21,6 +21,7 @@ import {
 import { mono_type_name, resolve_struct_type } from "../../build_common/mono_name.ts";
 import { is_generic_unwrap_chain } from "../../build_common/null_chain.ts";
 import { has_flag_name, is_nullable_struct_type } from "../../build_common/nullable_struct.ts";
+import { partially_moved_fields, record_partial_move } from "../../build_common/partial_moves.ts";
 import { packed_own_fields } from "../../build_common/struct_packing.ts";
 import { superseded_param_temp_names } from "../../build_common/temp_anchor_consolidation.ts";
 import {
@@ -2187,7 +2188,13 @@ export function emit_destroy_for_decl(
 	// fields). Call it for every class; the field-destroy recursion below is
 	// only for value structs (repeating it after a class destroy would
 	// double-free the fields).
-	if (has_destroy(struct_type) || struct_type.is_class) {
+	// Fields moved out (a partial move) belong to their destination now; the
+	// checker allows one only on a type without a `#destroy`.
+	const moved_fields =
+		addr_offset === undefined && !struct_type.is_class
+			? partial_moved_fields_for(status, decl_name)
+			: undefined;
+	if ((has_destroy(struct_type) && !moved_fields) || struct_type.is_class) {
 		if (struct_type.is_class) {
 			if (addr_offset !== undefined) {
 				emit_asm(status, `ldr x0, [x0, #${addr_offset}]\n`);
@@ -2231,7 +2238,9 @@ export function emit_destroy_for_decl(
 		// (the same contract as the class arm above). Non-mv structs
 		// with a user destroy keep the walk (their destroy frees nothing).
 		const destroy_handled_fields =
-			struct_type.is_owning === true && (has_destroy(struct_type) || struct_type.is_class);
+			!moved_fields &&
+			struct_type.is_owning === true &&
+			(has_destroy(struct_type) || struct_type.is_class);
 		if (!destroy_handled_fields) {
 			emit_field_destroys(
 				status,
@@ -2240,6 +2249,7 @@ export function emit_destroy_for_decl(
 				addr_offset,
 				undefined,
 				owns_strings_uniformly(struct_type),
+				moved_fields,
 			);
 		}
 	}
@@ -2298,6 +2308,7 @@ export function emit_field_destroys(
 	base_offset: number | undefined,
 	is_class_parent: boolean | undefined,
 	free_strings: boolean,
+	skip_fields?: Set<string>,
 ) {
 	// A CLASS's — or, B1 cutover, an OWNING struct's — trait-declared fields
 	// are owned (the ctor strdup's their string defaults), so include them.
@@ -2309,6 +2320,7 @@ export function emit_field_destroys(
 		struct_type.is_class || owns_strings_uniformly(struct_type) ? layout : struct_type.fields;
 	const header = layout_header_size(struct_type);
 	for (const field of destroy_fields) {
+		if (skip_fields?.has(field.name)) continue;
 		const offset = get_field_offset_of_fields(layout, field.name, status, header);
 		// An enum-with-data field owns its ACTIVE case's payloads (case
 		// construction strdups string args / transfers reference pointers, and
@@ -3538,4 +3550,41 @@ function emit_decl_buffer_free(status: BuildStatus, name: string): void {
 	if (status.stack_buffer_arrays?.has(name)) return;
 	emit_var_load(status, "x0", name, 8);
 	emit_free(status);
+}
+
+/**
+ * The fields moved out of `name` (a partial move): a local is keyed by its
+ * scope declaration, an owned parameter (not in a scope frame) by name in
+ * the current function's `partial_param_moves`.
+ */
+export function partial_moved_fields_for(
+	status: BuildStatus,
+	name: string,
+): Set<string> | undefined {
+	const decl = all_scope_frames(status)
+		.flat()
+		.findLast((d) => d.name === name);
+	return decl ? partially_moved_fields(decl) : status.partial_param_moves?.get(name);
+}
+
+/** Record `mv root.field` (a partial move) for the root's teardown. */
+export function note_partial_move(status: BuildStatus, root: string, field: string): void {
+	const decl = all_scope_frames(status)
+		.flat()
+		.findLast((d) => d.name === root);
+	if (decl) {
+		record_partial_move(decl, field);
+	} else {
+		status.partial_param_moves ??= new Map();
+		let set = status.partial_param_moves.get(root);
+		if (!set) status.partial_param_moves.set(root, (set = new Set()));
+		set.add(field);
+	}
+	// The field's heap-string record moves with it (never freed here).
+	status.heap_string_fields?.delete(`${root}.${field}`);
+}
+
+/** The fields a partial move took out of the owned parameter `name`. */
+export function param_partial_moves(status: BuildStatus, name: string): Set<string> | undefined {
+	return status.partial_param_moves?.get(name);
 }

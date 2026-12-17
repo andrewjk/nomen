@@ -1194,7 +1194,6 @@ function build_declaration(
 				status.code += mv_owns_flag_decl(flag);
 				if (!status.c_mv_owns_flags) status.c_mv_owns_flags = new Map();
 				status.c_mv_owns_flags.set(node.name, flag);
-				node.c_mv_owns_flag = flag;
 			}
 		} else {
 			// Record this as an object-level alias (`var R q = p`): it does

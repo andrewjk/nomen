@@ -66,6 +66,7 @@ import {
 	is_owning_struct_type_requiring_move,
 	is_value_struct,
 } from "./utils/ownership.ts";
+import { check_partial_move } from "./utils/partial_moves.ts";
 import reassigned_with_other_length, { is_whole_assigned } from "./utils/reassigned_array.ts";
 import reject_pointer_type from "./utils/reject_pointer_type.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -1277,7 +1278,16 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				} else if (access_field.swap_follows) {
 					// The next statement stores the replacement.
 				} else if (!decl.swap) {
-					if (!access_field.destructure_move && !temp_rhs) {
+					const partial =
+						!access_field.destructure_move && !temp_rhs
+							? check_partial_move(decl.value, status)
+							: undefined;
+					if (partial) {
+						if (partial.error) {
+							const { code, message } = partial.error;
+							add_error(status, code, message, decl.value.start);
+						}
+					} else if (!access_field.destructure_move && !temp_rhs) {
 						add_error(
 							status,
 							"mv_field_needs_swap",

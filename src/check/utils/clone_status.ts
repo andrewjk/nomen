@@ -72,6 +72,7 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// `check_function_node` resets it for a freshly-entered function.
 		function_value_base: status.function_value_base,
 		loop_value_base: status.loop_value_base,
+		function_body_depth: status.function_body_depth,
 		// Clone struct, trait and function arrays so that they can be reset when exiting a block
 		structs: status.structs.slice(),
 		traits: status.traits.slice(),

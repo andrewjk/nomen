@@ -195,7 +195,15 @@ function restore_wrapped_type_args(node: AccessNode): void {
 }
 
 function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean {
-	if (!check_node(node.target, status)) {
+	// `root.field` of a partially moved root: the field read is judged here
+	// (a moved field is gone), not the root's whole use.
+	const field_of_value =
+		node.access.node_type === "access_field" && node.target.node_type === "value";
+	const saved_access_target = status.access_target;
+	if (field_of_value) status.access_target = node.target;
+	const target_ok = check_node(node.target, status);
+	status.access_target = saved_access_target;
+	if (!target_ok) {
 		return false;
 	}
 	// In a statement of its own, the target's temporaries were attached to the
@@ -205,6 +213,13 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		node.target.allocations = undefined;
 	}
 	forward_wrapper_access(node, status);
+	if (field_of_value && !node.partial_move) {
+		const key = `${(node.target as ValueNode).value}.${(node.access as AccessFieldNode).name}`;
+		if (status.moved_variables?.has(key)) {
+			add_error(status, "use_after_mv", `Variable '${key}' used after mv`, node.start);
+			return false;
+		}
+	}
 
 	const target_type = type_from_value_node(node.target, status);
 	if (!target_type.name) {

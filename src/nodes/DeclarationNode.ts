@@ -268,9 +268,6 @@ export default class DeclarationNode extends BaseNode {
 	/** The `self` of a finisher (`final func`): its teardown frees the fields
 	 *  but skips the type's user `#destroy` — the finisher replaced it. */
 	skip_user_destroy?: boolean;
-	/** C: the runtime moved flag this owning mv value-struct local was
-	 *  declared with (also in c_mv_owns_flags, which is keyed by name). */
-	c_mv_owns_flag?: string;
 	/** True for a `mv ...T` param of owning VALUE-struct elements: the
 	 *  caller packed the moved values into a temporary array, so the callee
 	 *  owns every element's contents. free_scoped_declarations destroys each

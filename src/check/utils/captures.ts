@@ -4,6 +4,7 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
+import { finisher_list, must_end_struct } from "./must_end.ts";
 import { is_class_type, is_owning_struct_type_requiring_move } from "./ownership.ts";
 
 /**
@@ -102,6 +103,12 @@ export function capture_rejection(value: StackValue, status: CheckStatus): strin
 	if (type.is_pointer) return "raw pointers are not capturable";
 	if (type.name === "null" || type.name === "void" || type.name === "?") {
 		return `a ${type.name} value is not capturable`;
+	}
+	// A value that must be finished (utils/must_end.ts) would be dropped with
+	// the closure, unfinished.
+	const must_end = must_end_struct(type, status);
+	if (must_end) {
+		return `a ${must_end.name} must be finished with ${finisher_list(must_end)}, and a closure would drop it unfinished`;
 	}
 	if (is_func_value(value)) {
 		// A func-valued local is mv-captured (descriptor ownership). Its

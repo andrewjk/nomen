@@ -109,6 +109,8 @@ import {
 } from "./utils/namespaces.ts";
 import {
 	borrowed_param_transfer_error,
+	borrowed_whole_move_error,
+	enclosing_param_or_self,
 	enclosing_function_param,
 	is_class_type,
 	is_owning_ref_type,
@@ -118,6 +120,7 @@ import {
 	type_owns_heap,
 } from "./utils/ownership.ts";
 import { check_param_aliasing, place_of } from "./utils/param_aliasing.ts";
+import { check_partial_move } from "./utils/partial_moves.ts";
 import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
 import { enforce_not_iterated, enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -1539,6 +1542,11 @@ export default function check_function_call(
 				}
 			} else if (
 				func_param.type.name &&
+				// A field argument (`mv obj.field`) is checked below as a field
+				// move; it never moves the whole root.
+				!(
+					param.node_type === "access" && (param as AccessNode).access.node_type === "access_field"
+				) &&
 				(is_class_type(func_param.type.name, status) ||
 					// B4: a trait-typed mv param takes the box — the donor is
 					// invalidated (a concrete donor's bytes were boxed; a trait
@@ -1549,8 +1557,8 @@ export default function check_function_call(
 				// B3: a bare (non-`mv`) parameter of an owning mv struct type is
 				// a borrow — moving it into an owning parameter has no ownership
 				// to give.
-				const transfer_error = borrowed_param_transfer_error(
-					enclosing_function_param(status, param_value),
+				const transfer_error = borrowed_whole_move_error(
+					enclosing_param_or_self(status, param_value),
 					status,
 				);
 				if (transfer_error) {
@@ -1597,12 +1605,18 @@ export default function check_function_call(
 				// backing storage now owned by the destination) — the field
 				// must be revalidated with a swap.
 				const field_name = (access.access as AccessFieldNode).name;
-				add_error(
-					status,
-					"cannot_mv_owning_field_out",
-					`cannot mv '${field_name}' out of struct by value — it owns heap resources; use 'mv ... swap <replacement>' to revalidate the field`,
-					param.start,
-				);
+				const partial = func_param?.is_moved ? check_partial_move(param, status) : undefined;
+				if (partial?.error) {
+					const { code, message } = partial.error;
+					add_error(status, code, message, param.start);
+				} else if (!partial) {
+					add_error(
+						status,
+						"cannot_mv_owning_field_out",
+						`cannot mv '${field_name}' out of struct by value — it owns heap resources; use 'mv ... swap <replacement>' to revalidate the field`,
+						param.start,
+					);
+				}
 			} else if (
 				// B4/T2: boxing a FIELD into a `mv Trait` param would share
 				// the field's owned state between the box and its owner.

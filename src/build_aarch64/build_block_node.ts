@@ -3,6 +3,7 @@ import { should_emit_definition } from "../build_c/utils/is_system_definition.ts
 import { asm_statement_loc, enter_asm_scope, leave_asm_scope } from "../build_common/debug_info.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
+import { statement_partial_moves } from "../build_common/partial_moves.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
 import { takes_temp } from "../build_common/string_return_analysis.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
@@ -26,7 +27,11 @@ import { emit_daemon_exit_a64 } from "./build_async_block_node.ts";
 import build_function_node from "./build_function_node.ts";
 import build_struct_node, { build_struct_user_specializations } from "./build_struct_node.ts";
 import { emit_stmt_from_nir } from "./emit_nir.ts";
-import { emit_destroy_for_scope, mark_heap_string } from "./utils/auto_destroy.ts";
+import {
+	emit_destroy_for_scope,
+	mark_heap_string,
+	note_partial_move,
+} from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 
@@ -282,6 +287,9 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 			// free of borrowed bytes" class). Reset-first consumers are
 			// unaffected.
 			status.last_result_is_heap = false;
+			// `mv root.field` (a partial move): the root's teardown — at the
+			// scope's exit or a later early exit — skips the field.
+			for (const pm of statement_partial_moves(child)) note_partial_move(status, pm.root, pm.field);
 			// NIR-driven dispatch (phase 4 stage 2): consumes the index-aligned
 			// NIR entry when the emission ctx owns this statement list; falls
 			// back to the plain AST walk otherwise. Returns the number of
