@@ -1,4 +1,6 @@
 import add_error from "../add_error.ts";
+import type BaseNode from "../nodes/BaseNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import check_block_node from "./check_block_node.ts";
 import check_node from "./check_node.ts";
@@ -75,7 +77,30 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	forget_loop_assigned_bounds(while_loop, status);
 	forget_loop_changed_paths(while_loop, status);
 
-	// After the loop exits, the negation of the condition is true
-	// (e.g. `while idx >= cap` → after: idx < cap). Apply to parent scope.
-	apply_negated_bounds(while_loop.condition, status);
+	// A loop that ends because its condition failed leaves the negation
+	// true (e.g. `while idx >= cap` → after: idx < cap). A `break` leaves
+	// while the condition still holds, so the negation is a fact only when
+	// nothing in the body breaks out of THIS loop.
+	if (!breaks_out(while_loop.statements)) {
+		apply_negated_bounds(while_loop.condition, status);
+	}
+}
+
+/**
+ * Whether a `break` in `nodes` leaves the loop they belong to: statement
+ * breaks and expression ones (`x ?? break`, `y !! break`), but not a break
+ * in a nested loop (it leaves that loop) or a nested function.
+ */
+function breaks_out(nodes: BaseNode[]): boolean {
+	const stack = [...nodes];
+	const seen = new Set<BaseNode>();
+	while (stack.length) {
+		const n = stack.pop()!;
+		if (seen.has(n)) continue;
+		seen.add(n);
+		if (n.node_type === "break") return true;
+		if (n.node_type === "for" || n.node_type === "while" || n.node_type === "func") continue;
+		stack.push(...child_nodes(n));
+	}
+	return false;
 }

@@ -596,7 +596,9 @@ The provable fact set:
   after the whole `if`, with or without an explicit `else`.
 - **Loops.** A `while` condition holds in the loop body (each `&&` conjunct,
   null checks included), and `for i of 0..n` proves `i >= 0 && i < n` in the
-  body.
+  body. After a `while` loop its condition is false, unless a `break` can
+  leave the loop: `while j >= n { … }` proves `j < n` after it only when
+  nothing in the body breaks out.
 - **Length facts.** A value read from `.length`, `.count`, `.cap`, or
   `.size` is known `>= 0` — so a length snapshot compared against another
   length verifies a whole index contract:

@@ -631,3 +631,44 @@ Console.write(probe("abc", true))
 		expect.stringMatching(/cannot be verified|not satisfied/),
 	);
 });
+
+// A loop that ends because its condition failed leaves the negated condition
+// true, but a `break` leaves it while the condition still holds: the
+// negation is only a fact when nothing breaks out of this loop.
+describe("facts after a while loop", () => {
+	const at_errors = (body: string) =>
+		parse_program(`import System
+pub func main = (Init init) {
+	const c = init.argc > 1
+	var j = init.argc + 100
+	${body}
+}
+`).errors.map((e) => e.message.split("\n")[0]);
+	const tail = `\n\tif j >= 0 {\n\t\tConsole.write("\\{[1, 2, 3, 4].at(j)}")\n\t}`;
+
+	test.each([
+		["a loop with no break", `while j >= 4 {\n\t\tj -= 1\n\t}`],
+		[
+			"a break that leaves an inner loop",
+			`while j >= 4 {\n\t\tfor k of 0..2 {\n\t\t\tif c {\n\t\t\t\tbreak\n\t\t\t}\n\t\t}\n\t\tj -= 1\n\t}`,
+		],
+	])("verifies: %s", (_name, loop) => {
+		expect(at_errors(loop + tail)).toEqual([]);
+	});
+
+	test.each([
+		["a break", `while j >= 4 {\n\t\tif c {\n\t\t\tbreak\n\t\t}\n\t\tj -= 1\n\t}`],
+		[
+			"a break in a switch arm",
+			`while j >= 4 {\n\t\tswitch {\n\t\t\tcase c {\n\t\t\t\tbreak\n\t\t\t}\n\t\t}\n\t\tj -= 1\n\t}`,
+		],
+		[
+			"a '?? break'",
+			`while j >= 4 {\n\t\tconst v = [1, 2].at_or_null(init.argc) ?? break\n\t\tj -= v\n\t}`,
+		],
+	])("doesn't verify: %s", (_name, loop) => {
+		expect(at_errors(loop + tail)).toContainEqual(
+			expect.stringMatching(/cannot be verified|not satisfied/),
+		);
+	});
+});
