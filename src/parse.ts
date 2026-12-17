@@ -23,6 +23,9 @@ export default function parse(
 	file_path?: string,
 	options?: {
 		allow_user_raw?: boolean;
+		/** Lets the user source declare `unsafe` code, for compiler tests of
+		 *  the shapes the System library writes; never for real user code. */
+		allow_user_unsafe?: boolean;
 		allow_internal?: boolean;
 		/** Compile target for `#if META.arch` folding (defaults: C backend,
 		 *  host platform — see check()). The CLI passes its own config so
@@ -82,6 +85,9 @@ export default function parse(
 	// Undefined with no library — the feature is then rejected everywhere.
 	if (library) {
 		status.unsafe_boundary = user_source_length;
+	}
+	if (options?.allow_user_unsafe) {
+		status.unsafe_boundary = 0;
 	}
 
 	// A string that hits a line break without a closing quote (and isn't a

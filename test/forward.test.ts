@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
@@ -6,10 +8,13 @@ import { set_leaf_general_slots_enabled } from "../src/build_aarch64/asm_leaf_pa
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch";
 import { set_store_forward_enabled } from "../src/build_aarch64/asm_store_forward";
 import { set_forwarding_enabled } from "../src/build_aarch64/forward";
+import { get_library } from "../src/lib";
+import parse from "../src/parse";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
 const batch = output_batch("forward");
+const system = get_library(path.resolve(import.meta.dirname, "../core"));
 
 /**
  * Stage-4 straight-line store-to-load traffic elimination (ASM_PLAN_3):
@@ -321,3 +326,35 @@ pub func main = () {
 	"2830 10063996000\n",
 	{ raw: true },
 );
+
+test("a forwarded pointer index keeps its value", () => {
+	// `slot` is read once, as a pointer index, so forwarding drops its
+	// declaration and splices `1` into `p[slot]`. The AST splice didn't know
+	// `index` nodes, so the read fell back to a global named `slot` (an
+	// undefined symbol at link) when the System library's unsafe code did this.
+	const parsed = parse(
+		`
+import System
+
+unsafe func pick = (uint64 p, out uint64) {
+	var slot = 1
+	return (p as ptr uint64)[slot]
+}
+
+pub func main = () {
+	const buf = calloc(2, 8)
+	Console.write_line("\\{pick(buf)}")
+	free(buf)
+}
+`,
+		system,
+		undefined,
+		{ allow_user_unsafe: true, allow_internal: true, arch: "aarch64" },
+	);
+	expect(parsed.errors).toEqual([]);
+	const result = build(parsed.root, { arch: "aarch64" });
+	expect(result.errors ?? []).toEqual([]);
+	expect(result.code).not.toMatch(/\bslot@PAGE/);
+	// Reached through the index splice, not by keeping the slot.
+	expect(result.code).toMatch(/ldr x0, \[x\d+, #8\]|madd/);
+});

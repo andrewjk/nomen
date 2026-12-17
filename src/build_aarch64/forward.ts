@@ -7,6 +7,7 @@ import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
+import type IndexNode from "../nodes/IndexNode.ts";
 import type OperationNode from "../nodes/OperationNode.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 
@@ -417,6 +418,16 @@ function ast_child_at(node: BaseNode, step: PathStep): BaseNode | null {
 				: step === "right"
 					? (node as OperationNode).right_value
 					: null;
+		// `p[i]` lowers as a NIR binary (target, index): the same left/right
+		// steps. Without this a forwarded index (`var i = 1` then `p[i]`)
+		// lost its splice after its declaration was already elided, and the
+		// read fell back to a global named `i`.
+		case "index":
+			return step === "left"
+				? (node as IndexNode).target
+				: step === "right"
+					? (node as IndexNode).index
+					: null;
 		case "grouped":
 		case "cast":
 		case "let":
@@ -446,6 +457,10 @@ function ast_child_set(node: BaseNode, step: PathStep, value: BaseNode): void {
 		case "op":
 			if (step === "left") (node as OperationNode).left_value = value;
 			else if (step === "right") (node as OperationNode).right_value = value;
+			return;
+		case "index":
+			if (step === "left") (node as IndexNode).target = value;
+			else if (step === "right") (node as IndexNode).index = value;
 			return;
 		case "grouped":
 		case "cast":
@@ -765,6 +780,34 @@ function collect_hidden_reads(stmts: readonly NirStmt[], into: Set<string>): voi
 	walk(stmts);
 }
 
+/** Whether `path` descends, on the AST, from the use statement's value root
+ *  to a node apply_forward_use can replace. */
+function use_path_resolves(use_stmt: NirStmt, path: PathStep[]): boolean {
+	if (path.length === 0) return true;
+	let node: BaseNode | null;
+	switch (use_stmt.kind) {
+		case "declare":
+			node = (use_stmt.decl.node as unknown as { value?: BaseNode }).value ?? null;
+			break;
+		case "assign":
+			node = (use_stmt.node as unknown as { right_value?: BaseNode }).right_value ?? null;
+			break;
+		case "eval":
+			node = use_stmt.expr.node;
+			break;
+		case "return":
+			node = (use_stmt.node as unknown as { value?: BaseNode }).value ?? null;
+			break;
+		default:
+			return false;
+	}
+	for (const step of path) {
+		if (!node) return false;
+		node = ast_child_at(node, step);
+	}
+	return !!node;
+}
+
 /** Map the use statement onto the AST node + field that own its value
  *  expression root. Eval positions have no mv field — the host IS the
  *  root — so they require a non-empty descent path. */
@@ -953,6 +996,11 @@ function process_list(
 		// the inner candidate's window never checked. Keep the slot store so
 		// the inner tree stays at this declare's def position.
 		if (composed_inits.has(name)) continue;
+
+		// The emission splices through the AST (apply_forward_use): a path it
+		// can't follow would leave the read with no value once the declare is
+		// dropped, so such a use keeps its slot round trip.
+		if (!use_path_resolves(use_stmt, use_path)) continue;
 
 		// Rewrite: the use's leaf becomes the declaring initializer — on the
 		// NIR spine (analysis truth, keeps this pass idempotent) and as an

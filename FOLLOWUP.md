@@ -1521,26 +1521,6 @@ int (expected char)": overload resolution of `StringBuilder.append`
 (`view string` / `int` / `float` / `char`) chooses `char` for a subtraction
 expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
 
-## `unsafe func` with a `#if`-assigned local: undefined symbol at link (aarch64)
-
-Seen while moving `Tcp` to foreign funcs. In the System library this method
-compiled but the aarch64 link failed with `"slot", referenced from: ...`, as if
-the index were emitted as a symbol instead of a stack load:
-
-```
-internal unsafe func addrinfo_addr = (uint64 info, out uint64) {
-	var slot = 4
-	#if META.platform == "linux" {
-		slot = 3
-	}
-	return (info as ptr uint64)[slot]
-}
-```
-
-The same body as a plain `func` with an `unsafe { }` block works (that is
-what `TcpOs.addrinfo_addr` uses now). User code can't write `unsafe`, so a
-reproduction has to live in `core/`.
-
 ## Tcp over foreign funcs: ~2.7% more instructions on C
 
 `Tcp`'s helpers are Nomen over `TcpOs` foreign funcs now. A 20,000
