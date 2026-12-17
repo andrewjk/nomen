@@ -1385,3 +1385,39 @@ A Buffer reassigned inside a loop loses its known capacity after the loop even
 when every path re-allocates it to the same size (test/region_pool.test.ts now
 guards its read with `if buf.cap > 0`). Keeping it needs the loop exit to merge
 path facts like an `if` does.
+
+## A task calling a function named like a C library function fails to link (aarch64)
+
+Found while checking the 0.18 announcement's samples. On aarch64, a user
+function named `log` or `sqrt` (names the C library also defines) that is
+started as a task fails to link:
+
+```
+func log = (string line) {
+	Console.write_line(line)
+}
+
+pub func main = () {
+	async {
+		Thread(log("in block")).start()
+	}
+}
+```
+
+`Undefined symbols: "__nomen_log", referenced from ___nomen_spawn_2_trampoline
+in main_companion.o`. The companion's spawn trampoline calls a renamed
+`_nomen_log`, which the assembly never defines. The C backend runs it, and so
+does the same program with the function named `note` or `print`.
+
+## lru and bench2 loops are about 2× slower than the README's last numbers
+
+Found running bench and bench2 for the 0.18 README update (2026-12-17). Both
+reproduce in isolation with hyperfine, so they aren't load noise:
+
+- `bench/nomen/lru.nm` (`1000 20000000`): Nomen/A 1.23s (was 524ms), Nomen/C
+  0.91s (was 413ms). Both backends, so likely a library change (`Map`,
+  `LinkedList`) rather than codegen.
+- `bench2/nomen/loops.nm` (`40`): Nomen/A 2.06s (was 971ms). Nomen/C is
+  unchanged at 0.60s, so this is aarch64 codegen (the inner `%` loop).
+
+Bisect from the commit that last updated the README tables.
