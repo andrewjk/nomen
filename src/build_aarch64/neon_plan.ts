@@ -343,21 +343,26 @@ export function collect_vector_scratch_loops(
 		for (let i = 0; i < list.length; i++) {
 			const s = list[i];
 			if (s.kind === "while") {
-				if (plan_vector_loop(s, i, list, status) !== null) {
+				// A loop's own vector plan rides the `vector` argument at
+				// emission, but an ENCLOSING loop's promotion decision has to
+				// know its body contains one: its int-extension bracket pool
+				// (x12-x15) overlaps the vector pins. Mark every ancestor.
+				let hit = plan_vector_loop(s, i, list, status) !== null;
+				if (walk(s.body)) hit = true;
+				if (hit) {
 					out.add(s.node);
 					any = true;
 				}
-				if (walk(s.body)) any = true;
 			} else if (s.kind === "for") {
-				if (
+				let hit =
 					s.list?.kind === "binary" &&
 					(s.list.node as RangeNode).node_type === "range" &&
-					plan_vector_for(s, i, list, status) !== null
-				) {
+					plan_vector_for(s, i, list, status) !== null;
+				if (walk(s.body)) hit = true;
+				if (hit) {
 					out.add(s.node);
 					any = true;
 				}
-				if (walk(s.body)) any = true;
 			} else if (s.kind === "if") {
 				if (walk(s.then_branch)) any = true;
 				if (walk(s.else_branch)) any = true;

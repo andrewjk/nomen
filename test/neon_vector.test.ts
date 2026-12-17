@@ -1877,6 +1877,68 @@ batch.test(
 	{ raw: true },
 );
 
+// A loop that merely ENCLOSES a vectorizable loop still has x11-x15
+// clobbered by that inner loop's pins. Its bracket promotion must stay off
+// the caller-saved int extension pool (x12-x15) as well as an inlined body's
+// (which computes its own vector-scratch loop set). Seven hot accumulators
+// exhaust the callee-saved pool, so the old miss promoted one into x12 and
+// the vector loop overwrote it every iteration.
+batch.test(
+	"behavioral: enclosing loop promotion avoids an inner vector loop's pin pool",
+	`
+import System
+
+pub struct S {
+	var int pad = 0
+
+	pub inline func spend = (self, int n, out int) {
+		var float[8] u = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+		var float[8] v = [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+		var m = n
+		if m > 8 {
+			m = 8
+		}
+		var i = 0
+		var int a1 = 0
+		var int a2 = 0
+		var int a3 = 0
+		var int a4 = 0
+		var int a5 = 0
+		var int a6 = 0
+		var int a7 = 0
+		while i < n; i += 1 {
+			var j = 0
+			while j < m; j += 1 {
+				u.set(j, u.at(j) + v.at(j))
+				v.set(j, v.at(j) + 2.0)
+			}
+			a1 = a1 + 1
+			a2 = a2 + a1
+			a3 = a3 + a2
+			a4 = a4 + a3
+			a5 = a5 + a4
+			a6 = a6 + a5
+			a7 = a7 + a6
+		}
+		var s = 0
+		var k = 0
+		while k < 8; k += 1 {
+			s = s + (u.at(k) as int) + (v.at(k) as int)
+		}
+		return a1 + a2 + a3 + a4 + a5 + a6 + a7 + s
+	}
+}
+
+pub func main = (Init init) {
+	var s = S()
+	Console.write("\\{s.spend(10)}\\n")
+}
+`,
+	"neon_inline_enclosing_loop",
+	"20511\n",
+	{ raw: true },
+);
+
 // --- Unrolled vector copies keep their state in registers ---
 
 const LANE_BLOCKS = `

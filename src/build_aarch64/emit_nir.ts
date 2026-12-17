@@ -41,7 +41,7 @@ import { cset_lowering_enabled } from "./cset_lower.ts";
 import { flag_form_enabled } from "./flag_form.ts";
 import { apply_forward_use, cset_flag_is_write_only, prepare_nir_forwarding } from "./forward.ts";
 import { neon_vectorization_enabled } from "./neon_emit.ts";
-import { plan_vector_for, plan_vector_loop } from "./neon_plan.ts";
+import { collect_vector_scratch_loops, plan_vector_for, plan_vector_loop } from "./neon_plan.ts";
 import { region_pool_enter, region_pool_exit } from "./region_pool.ts";
 import { slp_pair_enabled, try_emit_slp_pair } from "./slp_pair.ts";
 import { plan_full_unroll } from "./unroll.ts";
@@ -841,6 +841,13 @@ export function build_body_with_cursor(func: FunctionNode, status: BuildStatus):
 		}
 	}
 	const old_ctx = status.nir_emit_ctx;
+	// A spliced body's vector loops publish their clobber set for the same
+	// reason build_function_node does: the body's enclosing loop brackets
+	// (block-loop promotions in an inlined mandelbrot kernel) run before
+	// the inner vector plan is emitted, and an int-extension claim on
+	// x12-x15 would be overwritten by the vector loop's pointer pins.
+	const old_vector_scratch = status.vector_scratch_loops;
+	status.vector_scratch_loops = collect_vector_scratch_loops(body_stmts, status);
 	status.nir_emit_ctx = {
 		stmts: prepared.stmts,
 		ast: func.statements,
@@ -862,6 +869,7 @@ export function build_body_with_cursor(func: FunctionNode, status: BuildStatus):
 		build_block_node(func, status);
 	} finally {
 		status.nir_emit_ctx = old_ctx;
+		status.vector_scratch_loops = old_vector_scratch;
 		status.forwarded_param_inits = old_forwarded;
 		vn.undo();
 	}
