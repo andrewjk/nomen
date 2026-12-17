@@ -178,7 +178,12 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 
 	const target_type = type_from_value_node(node.target, status);
 	if (!target_type.name) {
-		add_error(status, `Unknown target: ${value_from_value_node(node.target)}`, node.target.start);
+		add_error(
+			status,
+			"unknown_target",
+			`Unknown target: ${value_from_value_node(node.target)}`,
+			node.target.start,
+		);
 		return false;
 	}
 
@@ -222,7 +227,12 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 	) {
 		const base_path = expr_to_string(node.target);
 		if (base_path && status.null_paths?.has(base_path)) {
-			add_error(status, `Variable '${base_path}' may be null`, node.target.start);
+			add_error(
+				status,
+				"variable_may_be_null",
+				`Variable '${base_path}' may be null`,
+				node.target.start,
+			);
 			return false;
 		}
 	}
@@ -415,13 +425,19 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 				if (af.destructure_move) {
 					add_error(
 						status,
+						"mv_destructuring_needs_tuple",
 						`mv destructuring requires a tuple or struct (an array element has no field storage to revalidate)`,
 						node.start,
 					);
 					return false;
 				}
 				if (af.is_destructure_rename) {
-					add_error(status, `Cannot rename elements when destructuring an array`, node.start);
+					add_error(
+						status,
+						"cannot_rename_elements",
+						`Cannot rename elements when destructuring an array`,
+						node.start,
+					);
 					return false;
 				}
 				// Arrays may only be destructured when their length is known
@@ -434,6 +450,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 				if (Number.isNaN(known_len)) {
 					add_error(
 						status,
+						"cannot_destructure_array",
 						`Cannot destructure an array whose length is not known at compile time`,
 						node.start,
 					);
@@ -442,6 +459,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 				if (i >= known_len) {
 					add_error(
 						status,
+						"cannot_destructure_index_array",
 						`Cannot destructure index ${i} of an array with length ${known_len}`,
 						node.start,
 					);
@@ -466,7 +484,12 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 				// fall through to normal field access below
 			} else if (struct) {
 				if (af.is_destructure_rename) {
-					add_error(status, `Field '${af.name}' not found on ${target_type.name}`, node.start);
+					add_error(
+						status,
+						"field_not_found",
+						`Field '${af.name}' not found on ${target_type.name}`,
+						node.start,
+					);
 					return false;
 				}
 				// Tuple positional destructure: validate the index against the
@@ -474,6 +497,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 				if (struct.name.startsWith("_Tuple_") && i >= struct.fields.length) {
 					add_error(
 						status,
+						"cannot_destructure_index_tuple",
 						`Cannot destructure index ${i} of a tuple with ${struct.fields.length} elements`,
 						node.start,
 					);
@@ -483,7 +507,12 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 				af.is_destructure = undefined;
 				// fall through to normal field access below
 			} else {
-				add_error(status, `Cannot destructure value of type ${target_type.name}`, node.start);
+				add_error(
+					status,
+					"cannot_destructure_value",
+					`Cannot destructure value of type ${target_type.name}`,
+					node.start,
+				);
 				return false;
 			}
 		}
@@ -498,7 +527,12 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		const var_name = (node.target as import("../nodes/ValueNode.ts").default).value;
 		const decl = status.values.findLast((v) => v.name === var_name);
 		if (decl && decl.is_set === false && !status.allow_null_value) {
-			add_error(status, `Variable '${var_name}' is not initialized`, node.target.start);
+			add_error(
+				status,
+				"variable_not_initialized",
+				`Variable '${var_name}' is not initialized`,
+				node.target.start,
+			);
 			return false;
 		}
 	}
@@ -518,6 +552,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			const base = expr_to_string(node.target) || "the view";
 			add_error(
 				status,
+				"view_used_as_element",
 				`'${base}' is a view of ${target_type.name} elements, not a ${target_type.name} --> read an element first ('${base}.at(i).${field_name}'), or take a plain '${target_type.name}' parameter`,
 				node.target.start,
 			);
@@ -753,6 +788,7 @@ function check_access_field_node(
 			if (!enum_node) {
 				add_error(
 					status,
+					"generic_enum_needs_type_arguments",
 					`Generic enum ${target_type.name} requires concrete type arguments to access .${node.name}`,
 					node.start,
 				);
@@ -794,7 +830,12 @@ function check_access_field_node(
 						}
 					}
 				}
-				add_error(status, `Unknown enum case: ${target_type.name}.${node.name}`, node.start);
+				add_error(
+					status,
+					"unknown_enum_case",
+					`Unknown enum case: ${target_type.name}.${node.name}`,
+					node.start,
+				);
 				return false;
 			}
 		}
@@ -807,7 +848,12 @@ function check_access_field_node(
 				node.type = new Type(target_type.name);
 				return true;
 			} else {
-				add_error(status, `Unknown bitset case: ${target_type.name}.${node.name}`, node.start);
+				add_error(
+					status,
+					"unknown_bitset_case",
+					`Unknown bitset case: ${target_type.name}.${node.name}`,
+					node.start,
+				);
 				return false;
 			}
 		}
@@ -894,7 +940,12 @@ function check_access_field_node(
 						node.start,
 					);
 				} else {
-					add_error(status, `Can't access ${field_vis} field: ${node.name}`, node.start);
+					add_error(
+						status,
+						"cannot_access_field",
+						`Can't access ${field_vis} field: ${node.name}`,
+						node.start,
+					);
 					return false;
 				}
 			}
@@ -935,6 +986,7 @@ function check_access_field_node(
 			if (view_fields_invalidated(root, status, node.name)) {
 				add_error(
 					status,
+					"view_field_invalidated",
 					`view field '${node.name}' was invalidated by a mutation of its source; re-fetch it after the mutation`,
 					node.start,
 				);
@@ -942,7 +994,7 @@ function check_access_field_node(
 			}
 		}
 	} else {
-		add_error(status, `Field not found: ${node.name}`, node.start);
+		add_error(status, "field_not_found", `Field not found: ${node.name}`, node.start);
 		return false;
 	}
 
@@ -960,6 +1012,7 @@ export function check_access_function_node(
 	if (node.name === "to_string" && target_type.name === "func" && !target_type.is_array) {
 		add_error(
 			status,
+			"function_value_no_string",
 			"A function value has no string form — call it with '()' to use its result",
 			target.start,
 		);
@@ -995,6 +1048,7 @@ export function check_access_function_node(
 	if (target_type.name === "Coroutine" && node.name === "start_on") {
 		add_error(
 			status,
+			"start_on_removed",
 			"'start_on' was removed — a coroutine always runs on its own stack; use '.start()'",
 			node.start,
 		);
@@ -1015,6 +1069,7 @@ export function check_access_function_node(
 	) {
 		add_error(
 			status,
+			"start_needs_async_block",
 			"'.start()' needs an enclosing 'async' block, which waits for the task — wrap it in 'async { ... }', take a 'ref Nursery pool' and call 'pool.start(...)', or use '.detach()' for a task nothing waits for",
 			node.start,
 		);
@@ -1332,6 +1387,7 @@ export function check_access_function_node(
 			if (!enum_node) {
 				add_error(
 					status,
+					"generic_enum_needs_type_arguments",
 					`Generic enum ${target_type.name} requires concrete type arguments to construct .${node.name}`,
 					node.start,
 				);
@@ -1443,6 +1499,7 @@ export function check_access_function_node(
 			node.spawn_of !== undefined || status.current_function?.is_trait_default_binding;
 		add_error(
 			status,
+			"function_not_found",
 			`Function not found: ${target_type.name}.${node.name}${
 				in_derived
 					? " (inside compile-time-generated code — the derived body's field type lacks this method; write it on the field's type, or skip the field)"
@@ -1470,6 +1527,7 @@ export function check_access_function_node(
 	if (func.params[0]?.is_self_param && receiver_is_type_name) {
 		add_error(
 			status,
+			"instance_method_on_type",
 			`'${target_type.name}.${node.name}' is an instance method — call it on an instance ('value.${node.name}(…)')`,
 			node.start,
 		);
@@ -1478,6 +1536,7 @@ export function check_access_function_node(
 	if (!func.params[0]?.is_self_param && !receiver_is_type_name) {
 		add_error(
 			status,
+			"static_method_on_instance",
 			`'${node.name}' is a static method of '${target_type.name}' — call it on the type ('${target_type.name}.${node.name}(…)')`,
 			node.start,
 		);
@@ -1559,6 +1618,7 @@ export function check_access_function_node(
 				const shown_arg = type_name(blocked);
 				add_error(
 					status,
+					"copy_shares_stored_instances",
 					`${container_name}<${shown_args}>.${node.name}() would share the stored ${shown_arg} instances between ` +
 						`the source and the copy — each frees them on destroy (a double free). ` +
 						`Nomen has no auto-clone: keep one mv ${container_name} and index into it, ` +
@@ -1592,6 +1652,7 @@ export function check_access_function_node(
 			if (!slot_array && !wrapper_unwraps_to_array(wrapper, status.structs)) {
 				add_error(
 					status,
+					"to_array_not_available",
 					`${container}<${shown}>.to_array() is not available — its elements can't be copied.`,
 					node.start,
 				);
@@ -1623,6 +1684,7 @@ export function check_access_function_node(
 			const result = ret_is_array ? "array" : "copy";
 			add_error(
 				status,
+				"copy_shares_stored_instances",
 				`${container}<${shown}>.${node.name}() would share the stored ${shown} instances between ` +
 					`the source and the ${result} — ${ret_is_array ? "both free" : "each list frees"} them on destroy (a double free). ` +
 					`Nomen has no auto-clone: keep one mv list and index into it, ` +
@@ -1652,6 +1714,7 @@ export function check_access_function_node(
 			if (elem_name && !type_has_equality(elem_name, status.structs, status)) {
 				add_error(
 					status,
+					"elements_not_equatable",
 					`${eq_generic.name}<${elem_name}>.${node.name}() compares elements with '==', which '${elem_name}' doesn't define — declare '#op_eq' on it or conform it to 'Equatable'`,
 					node.start,
 				);
@@ -1694,6 +1757,7 @@ export function check_access_function_node(
 		if (readonly_segment) {
 			add_error(
 				status,
+				"cannot_call_mutating_method_readonly",
 				`Cannot call mutating method '${node.name}' on readonly field '${readonly_segment.field}' from outside ${readonly_segment.struct_name}`,
 				node.start,
 			);
@@ -1718,6 +1782,7 @@ export function check_access_function_node(
 		if (copied_by) {
 			add_error(
 				status,
+				"cannot_call_mutating_method",
 				`Cannot call mutating method '${node.name}' here: ${element_copy_advice(target_type.name, copied_by)}`,
 				node.start,
 			);
@@ -1727,6 +1792,7 @@ export function check_access_function_node(
 		if (copied_temp) {
 			add_error(
 				status,
+				"cannot_call_mutating_method_returns",
 				`Cannot call mutating method '${node.name}' here: '.${copied_temp}(...)' returns a copy, so the change would be lost; ${
 					copied_temp === "get"
 						? "use '.get_or_panic(k)' or '.get_or_insert(k, f)', which change the stored value"
@@ -1769,7 +1835,7 @@ export function check_access_function_node(
 					status.mutated_local_names?.add(decl.ref_source);
 				}
 				if (decl?.declaration === "const" && !decl?.type?.is_ref) {
-					add_error(status, `Update to const: ${target_name}`, node.start);
+					add_error(status, "update_const", `Update to const: ${target_name}`, node.start);
 					return false;
 				}
 			}
@@ -1794,7 +1860,7 @@ export function check_access_function_node(
 				!owner_decl.type?.is_ref &&
 				is_value_field_path(target, owner, status)
 			) {
-				add_error(status, `Update to const: ${owner}`, node.start);
+				add_error(status, "update_const", `Update to const: ${owner}`, node.start);
 				return false;
 			}
 		}
@@ -1806,6 +1872,7 @@ export function check_access_function_node(
 		if (target_type.is_const_ref) {
 			add_error(
 				status,
+				"cannot_call_mutating_method_const",
 				`Cannot call mutating method '${node.name}' on a const reference`,
 				node.start,
 			);
@@ -2263,6 +2330,7 @@ function check_nursery_spawn(node: AccessFunctionCallNode, status: CheckStatus):
 	if (node.params.length !== 1) {
 		add_error(
 			status,
+			"nursery_start_needs_thread",
 			"nursery.start expects Thread(fn(args)), e.g. .start(Thread(work(n)))",
 			node.start,
 		);
@@ -2276,6 +2344,7 @@ function check_nursery_spawn(node: AccessFunctionCallNode, status: CheckStatus):
 	if (ctor.node_type !== "func_call" || !check_function_call_node(ctor, status)) {
 		add_error(
 			status,
+			"nursery_start_needs_thread",
 			"nursery.start expects Thread(fn(args)), e.g. .start(Thread(work(n)))",
 			ctor.start,
 		);
@@ -2284,6 +2353,7 @@ function check_nursery_spawn(node: AccessFunctionCallNode, status: CheckStatus):
 	if (!ctor.is_thread_ctor) {
 		add_error(
 			status,
+			"nursery_start_needs_thread",
 			"nursery.start expects Thread(fn(args)), e.g. .start(Thread(work(n)))",
 			ctor.start,
 		);
@@ -2337,6 +2407,7 @@ function hoist_row_value(
 	) {
 		add_error(
 			status,
+			"type_mismatch_param_expected_row",
 			`Type mismatch in param: ${value_type?.name ?? "?"} (expected a row of ${row_type.name})`,
 			value.start,
 		);
@@ -2434,7 +2505,7 @@ function check_nested_with(
 	status: CheckStatus,
 ): boolean {
 	if (node.params.length !== 2) {
-		add_error(status, `Array.with expects a value and a count`, node.start);
+		add_error(status, "array_expects_value", `Array.with expects a value and a count`, node.start);
 		return false;
 	}
 	const row = clone_type(row_arg);
@@ -2454,6 +2525,7 @@ function check_nested_with(
 	if (count_type?.name && !is_integerish_name(count_type.name)) {
 		add_error(
 			status,
+			"type_mismatch_param_expected_int",
 			`Type mismatch in param: ${count_type.name} (expected int)`,
 			node.params[1].start,
 		);

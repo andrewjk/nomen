@@ -77,7 +77,12 @@ function lower_statements(statements: BaseNode[], status: ParseStatus) {
 		const op = decl.value as OperationNode;
 		const exit = op.right_value as BranchNode;
 		if (!decl.name) {
-			add_error(status, `'${op.op} ${exit_keyword(exit)}' needs a named binding`, op.start);
+			add_error(
+				status,
+				"needs_named_binding",
+				`'${op.op} ${exit_keyword(exit)}' needs a named binding`,
+				op.start,
+			);
 			continue;
 		}
 		if (op.op === "??") {
@@ -174,7 +179,12 @@ function lower_chain_exit(statements: BaseNode[], i: number, status: ParseStatus
 	const chain = coalesce_chain_exit(decl.value)!;
 	const { operands, exit, start } = chain;
 	if (!decl.name) {
-		add_error(status, `'?? ${exit_keyword(exit)}' needs a named binding`, start);
+		add_error(
+			status,
+			"needs_named_binding",
+			`'?? ${exit_keyword(exit)}' needs a named binding`,
+			start,
+		);
 		return 0;
 	}
 	const temp = `__c_${exit_counter++}`;

@@ -155,6 +155,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	if (boxed_trait && status.traits.some((t) => t.name === boxed_trait) && box_struct?.is_library) {
 		add_error(
 			status,
+			"box_not_supported",
 			`\`Box<${boxed_trait}>\` is not supported yet — box the concrete type that conforms to '${boxed_trait}' (\`Box<Concrete>\`)`,
 			node.start,
 		);
@@ -219,6 +220,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 	if (magic_ctor && !spawn_ctor_shape && !find_free_function(status, node.name, node.qualifier)) {
 		add_error(
 			status,
+			"expects_unevaluated_call",
 			`'${node.name}' expects a call or a zero-argument function value (bind arguments in the lambda's captures)`,
 			first?.start ?? node.start,
 		);
@@ -298,6 +300,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 		const owner = status.structs.find((s) => s.functions.includes(func!))!;
 		add_error(
 			status,
+			"static_method_on_instance",
 			`'${func.name}' is a static method of '${owner.name}' — call it on the type ('${owner.name}.${func.name}(…)')`,
 			node.start,
 		);
@@ -450,6 +453,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 					// instead of emitting the unresolvable generic init call.
 					add_error(
 						status,
+						"cannot_infer_type_arguments",
 						`Cannot infer type arguments for ${struct.name} — spell them, e.g. '${struct.name}<...>(...)'`,
 						node.start,
 					);
@@ -497,6 +501,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 		} else {
 			add_error(
 				status,
+				"field_overrides_need_constructor",
 				"`[ ... ]` field overrides can only follow a struct constructor call",
 				node.start,
 			);
@@ -533,14 +538,19 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 			// (A plain value reference goes through check_value_node's gate;
 			// a call's callee name never does, so it is checked here.)
 			if (param_value.is_null && !status.allow_null_value) {
-				add_error(status, `Variable '${node.name}' may be null`, node.start);
+				add_error(status, "variable_may_be_null", `Variable '${node.name}' may be null`, node.start);
 				return false;
 			}
 			// A moved func value (its descriptor was transferred to another
 			// owner) cannot be called — same use-after-mv rule as a plain
 			// value read (check_value_node).
 			if (status.moved_variables?.has(node.name)) {
-				add_error(status, `Variable '${node.name}' used after mv`, node.start);
+				add_error(
+					status,
+					"use_after_mv",
+					`Variable '${node.name}' used after mv`,
+					node.start,
+				);
 				return false;
 			}
 			// Calling a CAPTURED func value from inside a lambda is itself a
@@ -590,7 +600,12 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 			const case_name = node.name.substring(1);
 			const expected = status.expected_type;
 			if (!expected?.name) {
-				add_error(status, `Cannot resolve .${case_name} without a type hint`, node.start);
+				add_error(
+					status,
+					"enum_case_needs_type",
+					`Cannot resolve .${case_name} without a type hint`,
+					node.start,
+				);
 				return false;
 			}
 			let enum_node = status.enums.find((e) => e.name === expected.name);
@@ -605,6 +620,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 				if (!mono) {
 					add_error(
 						status,
+						"generic_enum_needs_type_arguments",
 						`Cannot resolve .${case_name}: generic enum ${enum_node.name} requires concrete type arguments`,
 						node.start,
 					);
@@ -613,21 +629,32 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 				enum_node = mono;
 			}
 			if (!enum_node) {
-				add_error(status, `Type ${expected.name} is not an enum`, node.start);
+				add_error(status, "type_not_enum", `Type ${expected.name} is not an enum`, node.start);
 				return false;
 			}
 			const enum_case = enum_node.cases.find((c) => c.name === case_name);
 			if (!enum_case) {
-				add_error(status, `Unknown enum case: .${case_name} on ${expected.name}`, node.start);
+				add_error(
+					status,
+					"unknown_enum_case",
+					`Unknown enum case: .${case_name} on ${expected.name}`,
+					node.start,
+				);
 				return false;
 			}
 			if (has_named_args(node.param_names)) {
-				add_error(status, `Enum case .${case_name} takes its arguments by position`, node.start);
+				add_error(
+					status,
+					"enum_case_positional_arguments",
+					`Enum case .${case_name} takes its arguments by position`,
+					node.start,
+				);
 				return false;
 			}
 			if (enum_case.params.length !== node.params.length) {
 				add_error(
 					status,
+					"enum_case_argument_count",
 					`Enum case .${case_name} expects ${enum_case.params.length} arguments, got ${node.params.length}`,
 					node.start,
 				);
@@ -669,7 +696,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 			node.is_enum_shorthand = true;
 			return true;
 		}
-		add_error(status, `Function not found: ${node.name}`, node.start);
+		add_error(status, "function_not_found", `Function not found: ${node.name}`, node.start);
 		return false;
 	}
 
@@ -696,6 +723,7 @@ export function monomorphize(
 	if (type_args.length !== generic_struct.type_params.length) {
 		add_error(
 			status,
+			"type_argument_count",
 			`Expected ${generic_struct.type_params.length} type arguments for ${generic_struct.name}, got ${type_args.length}`,
 			generic_struct.start,
 		);
@@ -763,6 +791,7 @@ export function monomorphize(
 				if (!derived.holds(flat_args[i], status)) {
 					add_error(
 						status,
+						"derived_bound_not_satisfied",
 						derived.message(generic_struct.name, flat_args[i]),
 						type_args[i].start ?? generic_struct.start,
 					);
@@ -778,6 +807,7 @@ export function monomorphize(
 				const shown = wrapped ? type_name(wrapped) : arg_name;
 				add_error(
 					status,
+					"type_argument_not_conform",
 					`Type argument '${shown}' does not conform to bound '${bound}' for type parameter '${generic_struct.type_params[i]}' of ${generic_struct.name}`,
 					type_args[i].start ?? generic_struct.start,
 				);
@@ -901,6 +931,7 @@ export function monomorphize(
 		const param_list = generic_struct.type_params.join(", ");
 		add_error(
 			status,
+			"instantiates_owning_type",
 			`'${generic_struct.name}<${param_list}>' instantiates to an owning type — a substituted field owns heap memory --> mark the generic \`mv struct ${generic_struct.name}<${param_list}>\``,
 			generic_struct.start,
 		);
@@ -1867,7 +1898,12 @@ function check_magic_ctor(node: FunctionCallNode, status: CheckStatus, name: str
 
 	const call = first as FunctionCallNode;
 	if (!check_function_call_node(call, status)) {
-		add_error(status, `Spawned call '${call.name}' did not resolve`, node.start);
+		add_error(
+			status,
+			"spawned_call_unresolved",
+			`Spawned call '${call.name}' did not resolve`,
+			node.start,
+		);
 		return false;
 	}
 	// The trampoline invokes the wrapped function through the task closure
@@ -1924,6 +1960,7 @@ function check_weak_ctor(node: FunctionCallNode, status: CheckStatus): boolean {
 	if (node.params.length !== 1) {
 		add_error(
 			status,
+			"weakhandle_obj_expects",
 			"`WeakHandle<T>(obj)` expects exactly one argument — the object to track",
 			node.start,
 		);
@@ -1935,6 +1972,7 @@ function check_weak_ctor(node: FunctionCallNode, status: CheckStatus): boolean {
 	if (!obj_type.name || !is_class_type(obj_type.name, status)) {
 		add_error(
 			status,
+			"weakhandle_tracks_heap",
 			`WeakHandle<T> tracks a heap-resident instance (a Box<T>) — '${obj_type.name || "<unknown>"}' is not one`,
 			obj.start,
 		);
@@ -1947,6 +1985,7 @@ function check_weak_ctor(node: FunctionCallNode, status: CheckStatus): boolean {
 	if (!spawn_arg_root_name(obj)) {
 		add_error(
 			status,
+			"weakhandle_tracks_object",
 			`WeakHandle<T> tracks an object owned elsewhere — bind it to a variable first (a fresh temporary has no owner)`,
 			obj.start,
 		);
@@ -1958,6 +1997,7 @@ function check_weak_ctor(node: FunctionCallNode, status: CheckStatus): boolean {
 	if (explicit_t?.name && explicit_t.name !== obj_type.name) {
 		add_error(
 			status,
+			"weakhandle_cannot_track",
 			`WeakHandle<${explicit_t.name}> cannot track a '${obj_type.name}' — use WeakHandle<${obj_type.name}>`,
 			node.start,
 		);
@@ -2028,6 +2068,7 @@ function check_magic_ctor_fn_value(
 	const zero_arg_error = () =>
 		add_error(
 			status,
+			"expects_zero_argument_function",
 			`${name}(fn) expects a zero-argument function value — func (out T) — bind the call's arguments with the lambda's captures`,
 			node.start,
 		);
@@ -2040,6 +2081,7 @@ function check_magic_ctor_fn_value(
 		if (lambda.params.some((p) => !p.is_self_param && !p.type.name)) {
 			add_error(
 				status,
+				"lambda_needs_parameter_types",
 				`a lambda passed to ${name}(...) must declare its parameter types (no target signature to infer against)`,
 				first.start,
 			);
@@ -2068,7 +2110,12 @@ function check_magic_ctor_fn_value(
 				return false;
 			}
 			if (status.moved_variables?.has(value.value)) {
-				add_error(status, `Variable '${value.value}' used after mv`, first.start);
+				add_error(
+					status,
+					"use_after_mv",
+					`Variable '${value.value}' used after mv`,
+					first.start,
+				);
 				return false;
 			}
 			// The construction MOVES the closure out of the local: the task's
@@ -2087,6 +2134,7 @@ function check_magic_ctor_fn_value(
 			if (!fn) {
 				add_error(
 					status,
+					"expects_unevaluated_call",
 					`${name}(fn) expects an unevaluated call or a zero-argument function value, got '${value.value}'`,
 					first.start,
 				);
@@ -2115,6 +2163,7 @@ function check_magic_ctor_fn_value(
 		if (!is_sendable_type(cap.type.name, status)) {
 			add_error(
 				status,
+				"spawn_argument_not_sendable",
 				`Spawn argument of type ${cap.type.name || "<unknown>"} is not Sendable`,
 				first.start,
 			);
@@ -3146,6 +3195,7 @@ function specialize_function(
 		if (written.length !== generic_func.type_params.length) {
 			add_error(
 				status,
+				"type_argument_count",
 				`'${generic_func.name}' takes ${generic_func.type_params.length} type argument${generic_func.type_params.length === 1 ? "" : "s"} — got ${written.length}`,
 				call_node.start,
 			);
@@ -3186,6 +3236,7 @@ function specialize_function(
 			) {
 				add_error(
 					status,
+					"type_parameter_takes_bare",
 					`a 'type' parameter takes a bare type name — ${generic_func.name}(type ${param.name})`,
 					arg?.start ?? call_node.start,
 				);
@@ -3209,6 +3260,7 @@ function specialize_function(
 				if (!generic) {
 					add_error(
 						status,
+						"takes_no_type_arguments",
 						get_built_in_type(type_name)
 							? `'${type_name}' takes no type arguments — a generic instantiation names a struct`
 							: `unknown type '${type_name}' — a 'type' parameter takes a struct or builtin type name`,
@@ -3219,6 +3271,7 @@ function specialize_function(
 				if (generic.type_params.length === 0 && !generic.is_generic) {
 					add_error(
 						status,
+						"not_generic",
 						`'${type_name}' is not generic — it takes no type arguments`,
 						(arg_node as ValueNode).start,
 					);
@@ -3227,6 +3280,7 @@ function specialize_function(
 				if (generic.type_params.length !== written_args.length) {
 					add_error(
 						status,
+						"type_argument_count",
 						`'${type_name}' takes ${generic.type_params.length} type argument(s), got ${written_args.length}`,
 						(arg_node as ValueNode).start,
 					);
@@ -3239,6 +3293,7 @@ function specialize_function(
 				if (!mono) {
 					add_error(
 						status,
+						"cannot_materialize_instantiation",
 						`cannot materialize '${type_name}' instantiation — monomorphization failed`,
 						(arg_node as ValueNode).start,
 					);
@@ -3264,6 +3319,7 @@ function specialize_function(
 							: undefined;
 				add_error(
 					status,
+					"type_parameter_takes_struct",
 					kind
 						? `a 'type' parameter takes a struct or builtin type — '${type_name}' is ${kind}`
 						: `unknown type '${type_name}' — a 'type' parameter takes a struct or builtin type name`,
@@ -3274,6 +3330,7 @@ function specialize_function(
 			if (declared && (declared.type_params.length > 0 || declared.is_generic)) {
 				add_error(
 					status,
+					"generic_needs_instantiation",
 					`'${type_name}' is generic — pass a concrete instantiation (e.g. ${type_name}<int>, or its monomorphized name ${type_name}_int)`,
 					(arg_node as ValueNode).start,
 				);
@@ -3404,6 +3461,7 @@ function specialize_function(
 	if (substitution.size === 0) {
 		add_error(
 			status,
+			"cannot_infer_type_arguments",
 			`Cannot infer type arguments for generic function: ${generic_func.name}`,
 			call_node.start,
 		);
@@ -3892,6 +3950,7 @@ export function validate_field_overrides(
 		if (seen.has(override.name)) {
 			add_error(
 				status,
+				"duplicate_field_overrides",
 				`Duplicate field '${override.name}' in [ ... ] overrides`,
 				override.value.start,
 			);
@@ -3903,6 +3962,7 @@ export function validate_field_overrides(
 		if (init_func.params.some((p) => p.name === override.name)) {
 			add_error(
 				status,
+				"parameter_not_override",
 				`'${override.name}' is a ${struct.name}(...) parameter, not a [ ... ] override`,
 				override.value.start,
 			);
@@ -3912,6 +3972,7 @@ export function validate_field_overrides(
 		if (!field) {
 			add_error(
 				status,
+				"unknown_field_overrides",
 				`Unknown field '${override.name}' in [ ... ] overrides for ${struct.name}`,
 				override.value.start,
 			);
@@ -3923,6 +3984,7 @@ export function validate_field_overrides(
 		if (!field.value) {
 			add_error(
 				status,
+				"field_no_default",
 				`Field '${override.name}' has no default; set it in ${struct.name}(...)`,
 				override.value.start,
 			);
@@ -4228,6 +4290,7 @@ export function specialize_method(
 		if (call_node.type_args.length !== type_params.length) {
 			add_error(
 				status,
+				"type_argument_count",
 				`'${generic_method.name}' takes ${type_params.length} type argument(s), got ${call_node.type_args.length}`,
 				call_node.start,
 			);
@@ -4264,6 +4327,7 @@ export function specialize_method(
 		if (status.type_params.length > 0) return "defer";
 		add_error(
 			status,
+			"cannot_infer_type_arguments",
 			`Cannot infer ${unbound.map((u) => `'${u}'`).join(", ")} for generic method ${owner.name}.${generic_method.name} — spell the type arguments, e.g. '.${generic_method.name}<${type_params.map(() => "...").join(", ")}>(...)'`,
 			call_node.start,
 		);

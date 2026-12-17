@@ -185,7 +185,13 @@ export default function check_return_ownership(func: FunctionNode, status: Check
 		const message = lender.lends_temporary_argument(value)
 			? `'${func.name}' is declared 'ref out' but may lend a temporary argument here, which is freed when '${func.name}' returns --> pass a field or parameter, or declare 'out ${type}' to hand over a copy`
 			: `'${func.name}' is declared 'ref out' but returns a new value here, which nothing would free --> return a borrow of 'self' or a parameter, or declare 'out ${type}' to hand the value over`;
-		add_error(status, message, value.start, drop_ref_quick_fix(func, type));
+		add_error(
+			status,
+			"ref_out_returns_unowned",
+			message,
+			value.start,
+			drop_ref_quick_fix(func, type),
+		);
 	}
 }
 

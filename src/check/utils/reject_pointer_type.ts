@@ -18,6 +18,7 @@ export default function reject_pointer_type(
 	if (type?.is_pointer && !status.in_unsafe) {
 		add_error(
 			status,
+			"ptr_reserved",
 			`'ptr' types are reserved for the System library — raw pointer manipulation is not available to user code`,
 			start,
 		);

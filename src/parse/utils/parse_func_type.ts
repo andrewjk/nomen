@@ -38,7 +38,12 @@ export function at_func_type(status: ParseStatus): boolean {
  */
 export function reject_void_type(type: Type, status: ParseStatus, at: number): void {
 	if (type.name !== "void") return;
-	add_error(status, "`void` has no value — a func type with no result omits `out`", at);
+	add_error(
+		status,
+		"void_no_value",
+		"`void` has no value — a func type with no result omits `out`",
+		at,
+	);
 }
 
 /**
@@ -165,6 +170,7 @@ export function parse_type_argument(status: ParseStatus): Type {
 	if (at_func_type(status)) {
 		add_error(
 			status,
+			"func_type_cannot_array",
 			`a func type cannot be an array or container element type`,
 			get_index(status),
 		);

@@ -9,7 +9,7 @@ interface TocEntry {
 /** A rendered Markdown document (README or SPEC) with a contents sidebar.
  *  The HTML is generated at build time by `scripts/render-docs.ts`. */
 export default function DocPage($props: {
-	current: "readme" | "spec";
+	current: "readme" | "spec" | "errors";
 	title: string;
 	doc: { html: string; toc: TocEntry[] };
 }) {

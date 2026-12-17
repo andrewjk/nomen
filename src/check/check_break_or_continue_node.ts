@@ -18,6 +18,11 @@ export default function check_break_or_continue_node(
 
 	if (!found) {
 		const description = node.node_type.substring(0, 1).toUpperCase() + node.node_type.substring(1);
-		add_error(status, `${description} must be inside a for or while loop`, node.start);
+		add_error(
+			status,
+			"break_outside_loop",
+			`${description} must be inside a for or while loop`,
+			node.start,
+		);
 	}
 }

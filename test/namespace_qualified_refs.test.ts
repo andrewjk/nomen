@@ -31,6 +31,7 @@ describe("namespace imports", () => {
 `;
 		expect(parse(input, core).errors).toEqual([
 			{
+				code: "import_not_namespace",
 				message:
 					"Can't import System::Controls::Geometry: imports name namespaces (folders), not module files or types --> use 'import System::Controls'",
 				start: 0,

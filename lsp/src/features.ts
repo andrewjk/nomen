@@ -21,7 +21,9 @@ import type {
 import type { TextDocument } from "vscode-languageserver-textdocument";
 
 import type QuickFix from "../../src/check/utils/QuickFix.ts";
+import { error_code_url } from "../../src/error_codes.ts";
 import { format_source } from "../../src/format.ts";
+import type CompileError from "../../src/types/CompileError.ts";
 import {
 	all_members,
 	def_at,
@@ -67,6 +69,7 @@ export function diagnostics_for(document: TextDocument): Diagnostic[] {
 		diags.push({
 			range: error_range(document, text, e.start),
 			message: e.message,
+			...diagnostic_code(e),
 			severity: DiagnosticSeverity.Error,
 			source: "nomen",
 		});
@@ -79,11 +82,17 @@ export function diagnostics_for(document: TextDocument): Diagnostic[] {
 		diags.push({
 			range: error_range(document, text, w.start),
 			message: w.message,
+			...diagnostic_code(w),
 			severity: DiagnosticSeverity.Warning,
 			source: "nomen",
 		});
 	}
 	return diags;
+}
+
+/** The diagnostic's stable code, linked to its entry on the errors page. */
+function diagnostic_code(e: CompileError): Pick<Diagnostic, "code" | "codeDescription"> {
+	return e.code ? { code: e.code, codeDescription: { href: error_code_url(e.code) } } : {};
 }
 
 function error_range(document: TextDocument, text: string, start: number): Range {

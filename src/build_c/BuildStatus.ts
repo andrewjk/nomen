@@ -1,3 +1,4 @@
+import type { ErrorCode } from "../error_codes.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import BitsetNode from "../nodes/BitsetNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -165,7 +166,8 @@ export default interface BuildStatus {
 	/**
 	 * Build errors (e.g. missing arch block for the target architecture).
 	 */
-	build_errors?: { message: string; start: number }[];
+	/** Backend failures; a code-less one is reported as `internal_backend_error`. */
+	build_errors?: { code?: ErrorCode; message: string; start: number }[];
 	/**
 	 * Declarations that were made in the current scope and will need to be freed
 	 */

@@ -217,12 +217,22 @@ export default function parse_statement(status: ParseStatus) {
 					if (peek_current(status) === "func") {
 						parse_function(default_visibility(status), status, undefined, true, false, true);
 					} else {
-						add_error(status, "Expected func after unsafe", get_index(status));
+						add_error(
+							status,
+							"expected_func_after_unsafe",
+							"Expected func after unsafe",
+							get_index(status),
+						);
 					}
 				} else if (peek_current(status) === "func") {
 					parse_function(default_visibility(status), status, undefined, true);
 				} else {
-					add_error(status, "Expected func after inline", get_index(status));
+					add_error(
+						status,
+						"expected_func_after_inline",
+						"Expected func after inline",
+						get_index(status),
+					);
 				}
 				break;
 			}
@@ -231,7 +241,12 @@ export default function parse_statement(status: ParseStatus) {
 				if (peek_current(status) === "func") {
 					parse_function(default_visibility(status), status, undefined, false, true);
 				} else {
-					add_error(status, "Expected func after foreign", get_index(status));
+					add_error(
+						status,
+						"expected_func_after_foreign",
+						"Expected func after foreign",
+						get_index(status),
+					);
 				}
 				break;
 			}
@@ -246,7 +261,12 @@ export default function parse_statement(status: ParseStatus) {
 						if (peek_current(status) === "func") {
 							parse_function(default_visibility(status), status, undefined, true, false, true);
 						} else {
-							add_error(status, "Expected func after inline", get_index(status));
+							add_error(
+								status,
+								"expected_func_after_inline",
+								"Expected func after inline",
+								get_index(status),
+							);
 						}
 					} else {
 						parse_function(default_visibility(status), status, undefined, false, false, true);
@@ -255,6 +275,7 @@ export default function parse_statement(status: ParseStatus) {
 					if (status.unsafe_boundary === undefined || unsafe_start < status.unsafe_boundary) {
 						add_error(
 							status,
+							"unsafe_reserved",
 							`'unsafe' is reserved for the System library — raw pointer manipulation is not available to user code`,
 							unsafe_start,
 						);
@@ -271,7 +292,12 @@ export default function parse_statement(status: ParseStatus) {
 					expect("}", status);
 					status.stack.pop();
 				} else {
-					add_error(status, "Expected func or { after unsafe", get_index(status));
+					add_error(
+						status,
+						"expected_func_after_unsafe",
+						"Expected func or { after unsafe",
+						get_index(status),
+					);
 				}
 				break;
 			}
@@ -353,7 +379,12 @@ export default function parse_statement(status: ParseStatus) {
 					consume(status); // consume handle
 					parse_destroy(default_visibility(status), status, "#handle");
 				} else {
-					add_error(status, `Expected #if, #switch, #init, #destroy or #handle`, get_index(status));
+					add_error(
+						status,
+						"expected_pragma",
+						`Expected #if, #switch, #init, #destroy or #handle`,
+						get_index(status),
+					);
 					consume(status);
 				}
 				break;
@@ -368,6 +399,7 @@ export default function parse_statement(status: ParseStatus) {
 				if (!attributes_target_allowed(target)) {
 					add_error(
 						status,
+						"expected_struct_field",
 						"Expected a struct, field or function declaration after attributes",
 						get_index(status),
 					);
@@ -387,7 +419,12 @@ export default function parse_statement(status: ParseStatus) {
 				// cases — so this branch is unambiguous.)
 				const on_enum = status.stack.some((n) => n.node_type === "enum");
 				if (!on_enum) {
-					add_error(status, "case declarations belong inside enum bodies", get_index(status));
+					add_error(
+						status,
+						"case_outside_enum",
+						"case declarations belong inside enum bodies",
+						get_index(status),
+					);
 					consume(status); // case
 					break;
 				}
@@ -458,6 +495,7 @@ export default function parse_statement(status: ParseStatus) {
 				if (value === "->") {
 					add_error(
 						status,
+						"arrow_does_not_yield_block",
 						`'->' doesn't yield a block — use 'let' for a branch value, or 'return' in a function body`,
 						yield_start,
 					);
@@ -474,6 +512,7 @@ export default function parse_statement(status: ParseStatus) {
 				// recover as a return of the expression (no cascades).
 				add_error(
 					status,
+					"arrow_introduces_lambda",
 					`'=>' introduces a lambda — use 'return' to return a value`,
 					get_index(status),
 				);
@@ -500,6 +539,7 @@ export default function parse_statement(status: ParseStatus) {
 				consume(status); // the body
 				add_error(
 					status,
+					"raw_fence_removed",
 					'raw blocks now use \'#raw { ... }\' — the ``` fence is gone (dialect/scope go on the opener: #raw("c", "file"))',
 					legacy_start,
 				);

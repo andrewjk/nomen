@@ -13,7 +13,7 @@ export default function add_to_parent(
 		parent.statements.push(node);
 		return true;
 	} else {
-		add_error(status, `${description} cannot appear here`, node.start);
+		add_error(status, "cannot_appear_here", `${description} cannot appear here`, node.start);
 		return false;
 	}
 }

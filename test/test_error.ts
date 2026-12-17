@@ -1,3 +1,5 @@
+import { expect } from "vite-plus/test";
+
 import type CompileError from "../src/types/CompileError.ts";
 
 export default function test_error(
@@ -21,6 +23,9 @@ export default function test_error(
 	start += column;
 
 	return {
+		// Every diagnostic carries a stable code (src/error_codes.ts); these
+		// assertions are about the message and position, so any code matches.
+		code: expect.any(String) as unknown as CompileError["code"],
 		message,
 		start,
 		line,

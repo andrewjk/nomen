@@ -141,7 +141,7 @@ export function try_check_handler_registration(
 	if (!receiver) return undefined;
 
 	const fail = (message: string): false => {
-		add_error(status, message, node.start);
+		add_error(status, "invalid_event_handler", message, node.start);
 		return false;
 	};
 

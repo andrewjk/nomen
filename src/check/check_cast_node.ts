@@ -42,11 +42,11 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 	const to = node.target_type.name;
 
 	if (!from) {
-		add_error(status, "Cannot cast unknown type", node.start);
+		add_error(status, "cannot_cast_unknown", "Cannot cast unknown type", node.start);
 		return;
 	}
 	if (!to) {
-		add_error(status, "Cannot cast to unknown type", node.start);
+		add_error(status, "cannot_cast_unknown", "Cannot cast to unknown type", node.start);
 		return;
 	}
 	// `as` is a closed numeric/bool/char allowlist — it is a value conversion,
@@ -57,6 +57,7 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 	if (node.target_type.is_ref || node.target_type.is_view) {
 		add_error(
 			status,
+			"cast_cannot_produce_reference",
 			`Cannot cast to ${type_name(node.target_type)}: 'as' cannot produce a reference`,
 			node.start,
 		);
@@ -71,6 +72,7 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 		if (!status.in_unsafe) {
 			add_error(
 				status,
+				"pointer_cast_needs_unsafe",
 				`Pointer casts require an unsafe context — wrap it in an 'unsafe' block or an 'unsafe func'`,
 				node.start,
 			);
@@ -92,6 +94,7 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 		if (!value_type.is_pointer && from_struct && to === "uint64") return;
 		add_error(
 			status,
+			"cannot_cast_unsafe",
 			`Cannot cast from ${type_name(value_type)} to ${type_name(node.target_type)} in unsafe code (integer ↔ ptr only, or string → ptr char)`,
 			node.start,
 		);
@@ -118,6 +121,7 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 		if (parent_enum && !enum_copy_is_deep(parent_enum, status)) {
 			add_error(
 				status,
+				"cannot_cast_payload_enum",
 				`Cannot cast ${parent} values: a case payload without a deep-copy story cannot ride the checked case cast — use match`,
 				node.start,
 			);
@@ -155,6 +159,7 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 			if (return_type !== to) {
 				add_error(
 					status,
+					"cannot_cast_operator",
 					`Cannot cast from ${from} to ${to}: as operator returns ${return_type}`,
 					node.start,
 				);
@@ -169,6 +174,7 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 
 	add_error(
 		status,
+		"cannot_cast",
 		`Cannot cast from ${type_name(value_type)} to ${type_name(node.target_type)}`,
 		node.start,
 	);

@@ -33,6 +33,7 @@ export default function build_raw_node(node: RawNode, status: BuildStatus) {
 			// (find_use_c_mixed_body); this is the ground-truth backstop.
 			if (!status.build_errors) status.build_errors = [];
 			status.build_errors.push({
+				code: "c_raw_block_in_nomen_body",
 				message: `aarch64 cannot splice an inline C raw block into a Nomen body — a C raw block is emitted only as a function's whole body; move this block into its own companion-C function and pass values as parameters`,
 				start: node.start,
 			});
@@ -115,6 +116,7 @@ export function check_c_fallback(
 		if (!status.build_errors) status.build_errors = [];
 		const label = struct_name ? `${struct_name}.${func.name.replace(/#/g, "")}` : func.name;
 		status.build_errors.push({
+			code: "variadic_float_abi",
 			message: `Function ${label} mixes variadic params with floats — no companion-C ABI thunk for that shape`,
 			start: func.start,
 		});

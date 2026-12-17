@@ -91,6 +91,7 @@ export default function lower_match_patterns(
 			if (names.some((n) => n !== names[0])) {
 				add_error(
 					status,
+					"or_pattern_bindings_differ",
 					`Every alternative of an or-pattern must bind the same names`,
 					pattern.start,
 				);
@@ -246,6 +247,7 @@ function compile(rows: Row[], occs: Occ[], ctx: Ctx): BranchNode {
 		if (!statement_scalar && !ctx.failed) {
 			add_error(
 				ctx.status,
+				"non_exhaustive_match_guarded",
 				`Non-exhaustive match: the guarded or refined arms leave values unmatched — add an arm for them (or 'case _')`,
 				ctx.start,
 			);
@@ -284,7 +286,12 @@ function compile(rows: Row[], occs: Occ[], ctx: Ctx): BranchNode {
 			}
 			return compile_test(rows, occs, col, ctx);
 		default:
-			add_error(ctx.status, `Or-patterns are only supported at the top of an arm`, p.start);
+			add_error(
+				ctx.status,
+				"or_pattern_not_top_level",
+				`Or-patterns are only supported at the top of an arm`,
+				p.start,
+			);
 			ctx.failed = true;
 			return new BranchNode(ctx.start);
 	}
@@ -296,6 +303,7 @@ function compile_enum(rows: Row[], occs: Occ[], col: number, ctx: Ctx): BranchNo
 	if (!enum_node) {
 		add_error(
 			ctx.status,
+			"type_not_enum_case",
 			`Type ${occ.type.name || "value"} is not an enum — a case pattern needs one`,
 			rows[0].pats[col].start,
 		);
@@ -314,7 +322,12 @@ function compile_enum(rows: Row[], occs: Occ[], col: number, ctx: Ctx): BranchNo
 			const at = rows.find(
 				(r) => r.pats[col].kind === "case" && (r.pats[col] as { name: string }).name === name,
 			)!;
-			add_error(ctx.status, `Unknown enum case: ${name} on ${enum_node.name}`, at.pats[col].start);
+			add_error(
+				ctx.status,
+				"unknown_enum_case",
+				`Unknown enum case: ${name} on ${enum_node.name}`,
+				at.pats[col].start,
+			);
 			ctx.failed = true;
 			return new BranchNode(ctx.start);
 		}
@@ -352,6 +365,7 @@ function compile_enum(rows: Row[], occs: Occ[], col: number, ctx: Ctx): BranchNo
 				if (args.length > 0 && args.length !== arity) {
 					add_error(
 						ctx.status,
+						"case_binding_count",
 						`Case ${name} expects ${arity} binding(s), got ${args.length}`,
 						q.start,
 					);
@@ -394,6 +408,7 @@ function compile_struct(rows: Row[], occs: Occ[], col: number, ctx: Ctx): Branch
 	if (!struct) {
 		add_error(
 			ctx.status,
+			"type_not_struct",
 			`Type ${occ.type.name || "value"} is not a struct — a '[field]' pattern needs one`,
 			rows[0].pats[col].start,
 		);
@@ -413,7 +428,12 @@ function compile_struct(rows: Row[], occs: Occ[], col: number, ctx: Ctx): Branch
 			for (const f of q.fields) {
 				const index = fields.findIndex((d) => d.name === f.name);
 				if (index === -1) {
-					add_error(ctx.status, `Struct ${struct.name} has no field '${f.name}'`, f.pattern.start);
+					add_error(
+						ctx.status,
+						"no_such_field",
+						`Struct ${struct.name} has no field '${f.name}'`,
+						f.pattern.start,
+					);
 					ctx.failed = true;
 					return new BranchNode(ctx.start);
 				}
@@ -422,6 +442,7 @@ function compile_struct(rows: Row[], occs: Occ[], col: number, ctx: Ctx): Branch
 		} else if (!is_settled(q)) {
 			add_error(
 				ctx.status,
+				"struct_pattern_needs_fields",
 				`A struct value is matched by its fields — use '[field = pattern]'`,
 				q.start,
 			);
@@ -538,6 +559,7 @@ function instantiate(
 		if (redeclares(copy, name)) {
 			add_error(
 				ctx.status,
+				"pattern_binding_redeclared",
 				`The pattern binding '${name}' is redeclared inside its arm — rename one of them`,
 				node.start,
 			);

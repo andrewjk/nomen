@@ -150,6 +150,7 @@ export function enforce_root_not_frozen(
 	if (lender !== undefined) {
 		add_error(
 			status,
+			"borrowed_until_async",
 			`'${name}' is borrowed by ${lender} until this 'async' block exits — it is read-only here (mv a copy in, or mv it in at the spawn)`,
 			start,
 		);
@@ -196,12 +197,14 @@ export function enforce_spawn_arg_region(
 		if (named_donor && root) {
 			add_error(
 				status,
+				"does_not_outlive_task",
 				`'${root}' does not outlive the task — the join at 'async' happens after '${root}'s scope ends; declare '${root}' in the 'async' block's scope or outside it, or mv it in ('mv ${root}')`,
 				param.start,
 			);
 		} else {
 			add_error(
 				status,
+				"task_shares_temporary",
 				`this task shares a temporary ${arg_type.name ?? ""} that dies before the 'async' join — bind it to a local in the 'async' block's scope and pass the local`,
 				param.start,
 			);
@@ -241,6 +244,7 @@ export function enforce_detach_owns_captures(ctor: FunctionCallNode, status: Che
 		if (holds_async_scoped(lambda, status)) {
 			add_error(
 				status,
+				"detached_task_cannot_capture",
 				"a detached task can't capture a started task — it belongs to the 'async' block it was started in, which a detached task outlives",
 				first.start,
 			);
@@ -250,6 +254,7 @@ export function enforce_detach_owns_captures(ctor: FunctionCallNode, status: Che
 			if (is_shared_reference_type(cap.type?.name, status)) {
 				add_error(
 					status,
+					"detached_task_captures_reference",
 					`detached task captures '${cap.name ?? cap.type?.name}' by reference — detach owns its captures; capture nothing shared, or spawn it into a nursery that outlives the use`,
 					first.start,
 				);
@@ -274,6 +279,7 @@ export function enforce_detach_owns_captures(ctor: FunctionCallNode, status: Che
 		if (is_async_scoped_type(arg_type.name, status)) {
 			add_error(
 				status,
+				"detached_task_cannot_take",
 				`a detached task can't take a ${arg_type.name} — it belongs to the 'async' block it was started in, which a detached task outlives`,
 				param.start,
 			);
@@ -297,12 +303,14 @@ export function enforce_detach_owns_captures(ctor: FunctionCallNode, status: Che
 		if (named && root) {
 			add_error(
 				status,
+				"detached_task_captures_reference",
 				`detached task captures '${root}' by reference — detach owns its captures; mv it in ('mv ${root}'), or spawn it into a nursery that outlives the use`,
 				param.start,
 			);
 		} else {
 			add_error(
 				status,
+				"detached_task_captures_temporary",
 				`detached task captures a temporary ${arg_type.name ?? ""} by reference — detach owns its captures; bind it to a local and mv it in, or spawn it into a nursery that outlives the use`,
 				param.start,
 			);
@@ -346,6 +354,7 @@ export function enforce_not_iterated(
 	const shown = [entry.root, ...entry.path].join(".");
 	add_error(
 		status,
+		"mutated_while_iterating",
 		`cannot change '${shown}' while a for-of loop iterates it — loop over its indices instead (for i of 0..${shown}.length)`,
 		start,
 	);

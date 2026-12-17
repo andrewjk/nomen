@@ -66,6 +66,7 @@ export function check_box_referable_shape(
 	if (!struct.is_generic) {
 		add_error(
 			status,
+			"box_trait_not_generic",
 			`'${struct.name}' conforms to ${BOX_MARKER} but isn't generic — a box wraps its type parameter: 'mv struct ${struct.name}<T> : ${BOX_MARKER}<T>'`,
 			struct.start,
 		);
@@ -89,6 +90,7 @@ export function check_box_referable_shape(
 		if (!matches) {
 			add_error(
 				status,
+				"trait_requires_declaration",
 				`'${struct.name}' conforms to ${BOX_MARKER}, so it must declare '${required.declaration} ${want} ${required.name}'`,
 				field?.start ?? struct.start,
 			);
@@ -98,6 +100,7 @@ export function check_box_referable_shape(
 		if (trait.fields.some((f) => f.name === field.name)) continue;
 		add_error(
 			status,
+			"box_trait_cannot_hold",
 			`'${struct.name}' conforms to ${BOX_MARKER}, which holds only '${shape}' — a box is one pointer to its value, so '${field.name}' has nowhere to live`,
 			field.start,
 		);

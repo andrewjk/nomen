@@ -30,7 +30,7 @@ export default function parse_import(status: ParseStatus) {
 			break;
 		}
 		default: {
-			add_error(status, "Import cannot appear here", imp.start);
+			add_error(status, "import_cannot_appear", "Import cannot appear here", imp.start);
 		}
 	}
 }
@@ -61,6 +61,7 @@ function consume_hyphenated_name(status: ParseStatus, segments: string[], start:
 	const renamed = folder.replace(/-/g, "_");
 	add_error(
 		status,
+		"namespace_folder_not_identifier",
 		`Can't import '${name}': namespace folder names must be identifiers --> rename the folder '${folder}' to '${renamed}' and use 'import ${name.replace(/-/g, "_")}'`,
 		start,
 	);
@@ -88,12 +89,13 @@ function validate_import_path(status: ParseStatus, segments: string[], start: nu
 	if (ns !== undefined) {
 		add_error(
 			status,
+			"import_not_namespace",
 			`Can't import ${segments.join("::")}: imports name namespaces (folders), not module files or types --> use 'import ${ns}'`,
 			start,
 		);
 		return;
 	}
-	add_error(status, `Unknown import path: ${segments.join("::")}`, start);
+	add_error(status, "unknown_import_path", `Unknown import path: ${segments.join("::")}`, start);
 }
 
 /**

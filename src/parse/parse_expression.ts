@@ -234,6 +234,7 @@ export function paren_after_call(node: BaseNode, status: ParseStatus): boolean {
 	}
 	add_error(
 		status,
+		"cannot_call_result",
 		"Cannot call the result of a call directly; bind it to a name first",
 		get_index(status),
 	);
@@ -404,6 +405,7 @@ function parse_primary(status: ParseStatus, value: string): BaseNode {
 			// written, and stand a literal in for it.
 			add_error(
 				status,
+				"unexpected_brace",
 				`Unexpected '{' — a value was expected here; construct a struct with its name, e.g. Point(1, 2)`,
 				start,
 			);

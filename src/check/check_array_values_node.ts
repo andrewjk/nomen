@@ -184,7 +184,7 @@ function check_tuple_element_ownership(array: ArrayValuesNode, status: CheckStat
 				status,
 			);
 			if (transfer_error) {
-				add_error(status, transfer_error, value.start);
+				add_error(status, "borrowed_parameter_transfer", transfer_error, value.start);
 				rejected = true;
 			} else if (vn.is_moved || vn.literal_last_use_move) {
 				// Ownership transfers to the tuple: the source's cleanup must
@@ -195,6 +195,7 @@ function check_tuple_element_ownership(array: ArrayValuesNode, status: CheckStat
 			} else {
 				add_error(
 					status,
+					"cannot_copy_owning_value",
 					`cannot copy '${t.name}' by value — it owns heap resources; use 'mv ${vn.value}' or '${vn.value}.copy()'`,
 					value.start,
 				);
@@ -221,6 +222,7 @@ function check_tuple_element_ownership(array: ArrayValuesNode, status: CheckStat
 			} else {
 				add_error(
 					status,
+					"string_local_reused",
 					`string local '${vn.value}' is read again after the literal — use 'mv ${vn.value}' or '${vn.value}.to_string()'`,
 					value.start,
 				);
@@ -360,6 +362,7 @@ function row_source(value: BaseNode, elem_type: Type, status: CheckStatus): Base
 	) {
 		add_error(
 			status,
+			"type_mismatch_array",
 			`Type mismatch in array: ${elem_type.name} (expected Array<${elem_type.name}>)`,
 			value.start,
 		);
@@ -477,6 +480,7 @@ function heapify_owning_tuple_elements(array: ArrayValuesNode, status: CheckStat
 		if (value.node_type !== "func_call") {
 			add_error(
 				status,
+				"cannot_copy_array",
 				`cannot copy '${type_name(vt)}' into an array of tuples by value — it owns heap resources; use a fresh tuple literal or '.copy()'`,
 				value.start,
 			);
@@ -565,7 +569,7 @@ function check_owning_struct_array_elements(
 				? `cannot transfer ownership out of parameter '${vn.value}' — a bare string parameter is a borrow; use '${vn.value}.copy()', or declare it 'mv' (and pass it with 'mv' at the call site)`
 				: borrowed_param_transfer_error(donor_param, status);
 		if (transfer_error) {
-			add_error(status, transfer_error, value.start);
+			add_error(status, "borrowed_parameter_transfer", transfer_error, value.start);
 			rejected = true;
 		} else if (vn.is_moved || vn.literal_last_use_move) {
 			vn.is_moved = true;
@@ -574,6 +578,7 @@ function check_owning_struct_array_elements(
 		} else {
 			add_error(
 				status,
+				"string_local_reused",
 				is_string
 					? `string local '${vn.value}' is read again after the literal — use 'mv ${vn.value}' or '${vn.value}.to_string()'`
 					: `cannot copy '${t.name}' by value — it owns heap resources; use 'mv ${vn.value}' or '${vn.value}.copy()'`,
@@ -685,6 +690,7 @@ function check_as_array_or_inferred_tuple(
 			const shown = value_types.find((t) => t.name && t.name !== "null");
 			add_error(
 				status,
+				"cannot_infer_null_array_element",
 				`Can't infer the element type of an array literal holding null — declare it (e.g. '${shown ? type_name(shown) : "int"}?[]')`,
 				first_null.start,
 			);

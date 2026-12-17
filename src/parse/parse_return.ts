@@ -17,7 +17,12 @@ export default function parse_return(status: ParseStatus) {
 	// Name the fix and recover as `return expr`.
 	const fat_arrow = peek_current(status) === "=>" ? get_index(status) : undefined;
 	if (fat_arrow !== undefined) {
-		add_error(status, `'=>' introduces a lambda — write 'return expr'`, fat_arrow);
+		add_error(
+			status,
+			"arrow_introduces_lambda",
+			`'=>' introduces a lambda — write 'return expr'`,
+			fat_arrow,
+		);
 		accept("=>", status);
 	}
 	if (fat_arrow !== undefined) {

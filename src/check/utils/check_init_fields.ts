@@ -130,6 +130,7 @@ export default function check_init_assigns_all_fields(
 			if (!has_unverifiable_fields || trusted) continue;
 			add_error(
 				status,
+				"cannot_verify_init",
 				`Cannot verify that '#init' assigns every field: ${writes.reason ?? "the body cannot be fully analyzed"}. Assign fields directly or call resolvable helpers, or declare field defaults.`,
 				init.start,
 			);
@@ -144,6 +145,7 @@ export default function check_init_assigns_all_fields(
 		if (!missed) continue;
 		add_error(
 			status,
+			"field_not_assigned",
 			`Field '${field.name}' is not assigned by '#init' and has no default`,
 			field.start,
 		);

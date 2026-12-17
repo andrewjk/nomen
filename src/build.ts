@@ -1523,7 +1523,12 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		headers: status.headers,
 		code: status.code,
 		companion,
-		errors: status.build_errors?.map((e) => ({ ...e, line: 0, column: 0 })),
+		errors: status.build_errors?.map((e) => ({
+			...e,
+			code: e.code ?? "internal_backend_error",
+			line: 0,
+			column: 0,
+		})),
 		weak_runtime_defined: status.weak_runtime_emitted,
 		skipped_reached: !!skipped_reached,
 	};

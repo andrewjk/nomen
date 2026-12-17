@@ -37,15 +37,15 @@ function parse_format_spec(
 	// it wins, otherwise the error from whichever grammar the text belongs
 	// to is reported.
 	if (!simple.structural) {
-		add_error(status, simple.error ?? "empty format spec", start);
+		add_error(status, "invalid_format_spec", simple.error ?? "empty format spec", start);
 		return undefined;
 	}
 	const pattern = parse_pattern_spec(text, start);
 	if (pattern.spec) return pattern.spec;
 	if (/[#,;%'"]/.test(text) || text.includes("E")) {
-		add_error(status, pattern.error ?? "empty format spec", start);
+		add_error(status, "invalid_format_spec", pattern.error ?? "empty format spec", start);
 	} else {
-		add_error(status, simple.error ?? "empty format spec", start);
+		add_error(status, "invalid_format_spec", simple.error ?? "empty format spec", start);
 	}
 	return undefined;
 }
@@ -264,6 +264,7 @@ export default function parse_string_interpolation(status: ParseStatus): Functio
 			if (peeked && FORMAT_SPEC_TOKEN.test(peeked.value)) {
 				add_error(
 					status,
+					"format_spec_requires",
 					`format spec '${peeked.value}' requires an expression before ':'`,
 					peeked.i,
 				);

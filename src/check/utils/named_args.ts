@@ -83,6 +83,7 @@ export default function bind_named_args(
 	) {
 		add_error(
 			status,
+			"named_arguments_need_direct_call",
 			`Named arguments need a direct call — '${node.name}' is a function value`,
 			node.start,
 		);
@@ -91,7 +92,7 @@ export default function bind_named_args(
 	const params = func.params.filter((p) => !p.is_self_param);
 	const slots = named_arg_slots(params, names, node.params.length, node.name);
 	if (typeof slots === "string") {
-		add_error(status, slots, node.start);
+		add_error(status, "named_argument_mismatch", slots, node.start);
 		return false;
 	}
 

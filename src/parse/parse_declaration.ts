@@ -57,7 +57,12 @@ export default function parse_declaration(
 	) {
 		const strayed = take_attributes(status);
 		if (strayed) {
-			add_error(status, "Attributes are not supported on destructuring declarations", start);
+			add_error(
+				status,
+				"attributes_not_supported_destructuring",
+				"Attributes are not supported on destructuring declarations",
+				start,
+			);
 		}
 		accept(keyword, status);
 		parse_destructuring(visibility, declaration, start, status);
@@ -73,7 +78,12 @@ export default function parse_declaration(
 			// renames, SQL column types), surfaced via META.
 			decl.attrs = attrs;
 		} else {
-			add_error(status, "Attributes are not supported on local declarations", start);
+			add_error(
+				status,
+				"attributes_not_supported_local",
+				"Attributes are not supported on local declarations",
+				start,
+			);
 		}
 	}
 	decl.is_readonly = is_readonly;
@@ -192,6 +202,7 @@ export default function parse_declaration(
 				if (RESERVED_WORDS.has(decl.name)) {
 					add_error(
 						status,
+						"reserved_word",
 						`'${decl.name}' is a reserved word and cannot be used as a name`,
 						status.tokens[saved_i + 1]?.i ?? 0,
 					);
@@ -280,7 +291,12 @@ export default function parse_declaration(
 		!decl.func_params &&
 		decl.comptime_type_template === undefined
 	) {
-		add_error(status, `Expected type or default value`, decl.start + keyword.length + 1);
+		add_error(
+			status,
+			"expected_type_default",
+			`Expected type or default value`,
+			decl.start + keyword.length + 1,
+		);
 	}
 
 	// TODO: Move this into add_to_parent somehow
@@ -289,7 +305,12 @@ export default function parse_declaration(
 	// `readonly` describes a field's write access, so it only makes sense on a
 	// struct/class field (a local has no "outside").
 	if (is_readonly && parent.node_type !== "struct") {
-		add_error(status, `'readonly' can only be used on a struct or class field`, decl.start);
+		add_error(
+			status,
+			"readonly_not_field",
+			`'readonly' can only be used on a struct or class field`,
+			decl.start,
+		);
 	}
 
 	switch (parent.node_type) {
@@ -314,7 +335,7 @@ export default function parse_declaration(
 			break;
 		}
 		default: {
-			add_error(status, "Declaration cannot appear here", decl.start);
+			add_error(status, "declaration_cannot_appear", "Declaration cannot appear here", decl.start);
 		}
 	}
 }
@@ -447,6 +468,7 @@ export function parse_anonymous_function(
 				// body must drop the arrow and use the `func` keyword.
 				add_error(
 					status,
+					"arrow_needs_expression",
 					`'=>' must be followed by an expression; remove '=>' for a block body`,
 					get_index(status),
 				);
@@ -564,7 +586,7 @@ function parse_anon_function_parameter(func: FunctionNode, status: ParseStatus) 
 	// are bare names whose types are inferred from the assigned function type,
 	// so an untyped parameter with a name is allowed here.
 	if (!param.type.name && !param.default_value && !param.name) {
-		add_error(status, `Expected type or default value`, param.start);
+		add_error(status, "expected_type_default", `Expected type or default value`, param.start);
 	}
 
 	// Next parameter
@@ -646,6 +668,7 @@ function parse_destructuring(
 		} else if (RESERVED_WORDS.has(first)) {
 			add_error(
 				status,
+				"reserved_word",
 				`'${first}' is a reserved word and cannot be used as a name`,
 				status.tokens[status.i - 1]?.i ?? 0,
 			);
@@ -676,7 +699,7 @@ function parse_destructuring(
 				break;
 			}
 			default: {
-				add_error(status, "Destructuring cannot appear here", start);
+				add_error(status, "destructuring_cannot_appear", "Destructuring cannot appear here", start);
 			}
 		}
 	};

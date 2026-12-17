@@ -58,6 +58,7 @@ export default function check_enum_node(node: EnumNode, status: CheckStatus) {
 				if (type_owns_heap(p.type, status)) {
 					add_error(
 						status,
+						"copyable_owns_memory",
 						`'${node.name}' cannot be copyable — case '.${c.name}' owns heap memory (its '${p.name}' payload is \`mv\`) --> mark it \`mv enum ${node.name}\``,
 						p.start || node.start,
 					);
@@ -77,6 +78,7 @@ export default function check_enum_node(node: EnumNode, status: CheckStatus) {
 			if (node.cases[i].name === node.cases[j].name) {
 				add_error(
 					status,
+					"duplicate_enum_case",
 					`Duplicate enum case: ${node.cases[j].name}`,
 					node.cases[j].params[0]?.start || node.start,
 				);
@@ -86,7 +88,7 @@ export default function check_enum_node(node: EnumNode, status: CheckStatus) {
 
 	for (const tp of node.type_params) {
 		if (node.type_params.filter((t) => t === tp).length > 1) {
-			add_error(status, `Duplicate type parameter: ${tp}`, node.start);
+			add_error(status, "duplicate_type_parameter", `Duplicate type parameter: ${tp}`, node.start);
 		}
 	}
 
@@ -101,12 +103,14 @@ export default function check_enum_node(node: EnumNode, status: CheckStatus) {
 			if (p.type.is_view) {
 				add_error(
 					status,
+					"enum_payload_view",
 					`enum case payloads cannot be 'view' — materialize the value ('.to_string()') or re-slice from the source on use`,
 					p.start || node.start,
 				);
 			} else if (p.type.name && struct_has_view_fields(p.type.name, status)) {
 				add_error(
 					status,
+					"enum_payload_view_struct",
 					`enum case payloads cannot be '${p.type.name}' — structs with 'view' fields are scope-local; store the fields (the views) instead`,
 					p.start || node.start,
 				);
@@ -116,7 +120,7 @@ export default function check_enum_node(node: EnumNode, status: CheckStatus) {
 			// monomorphization.
 			if (node.type_params.includes(p.type.name)) continue;
 			if (!status.types.includes(p.type.name)) {
-				add_error(status, `Unknown type: ${p.type.name}`, p.start);
+				add_error(status, "unknown_type", `Unknown type: ${p.type.name}`, p.start);
 			}
 		}
 	}

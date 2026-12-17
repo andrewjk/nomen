@@ -74,6 +74,7 @@ export function resolve_case_enum_type(type: Type, status: CheckStatus, start: n
 		if (!generic_enum) {
 			add_error(
 				status,
+				"unknown_generic_enum",
 				`Unknown generic enum: ${base} (in case type '${base}<...>.${case_name}')`,
 				start,
 			);
@@ -85,6 +86,7 @@ export function resolve_case_enum_type(type: Type, status: CheckStatus, start: n
 		) {
 			add_error(
 				status,
+				"generic_enum_needs_type_arguments",
 				`Generic enum ${generic_enum.name} requires ${generic_enum.type_params.length} concrete type arguments for a case type ('${base}<...>.${case_name}')`,
 				start,
 			);
@@ -103,12 +105,18 @@ export function resolve_case_enum_type(type: Type, status: CheckStatus, start: n
 		(e) => (e.name === base || e.source_name === base) && !e.is_generic,
 	);
 	if (!enum_node) {
-		add_error(status, `Unknown enum: ${base} (in case type '${base}.${case_name}')`, start);
+		add_error(
+			status,
+			"unknown_enum_case_type",
+			`Unknown enum: ${base} (in case type '${base}.${case_name}')`,
+			start,
+		);
 		return;
 	}
 	if (enum_node.is_generic) {
 		add_error(
 			status,
+			"case_type_generic",
 			`a case type on a generic enum ('${base}.${case_name}') requires concrete type arguments`,
 			start,
 		);
@@ -116,7 +124,7 @@ export function resolve_case_enum_type(type: Type, status: CheckStatus, start: n
 	}
 	const enum_case = enum_node.cases.find((c) => c.name === case_name);
 	if (!enum_case) {
-		add_error(status, `Enum ${base} has no case '${case_name}'`, start);
+		add_error(status, "enum_no_case", `Enum ${base} has no case '${case_name}'`, start);
 		return;
 	}
 	const mono_name = case_mono_name(base, case_name);
@@ -128,6 +136,7 @@ export function resolve_case_enum_type(type: Type, status: CheckStatus, start: n
 		if (!existing || !existing.is_case_mono || existing.parent_enum !== base) {
 			add_error(
 				status,
+				"case_type_collides",
 				`case type '${base}.${case_name}' collides with the existing type '${mono_name}'`,
 				start,
 			);

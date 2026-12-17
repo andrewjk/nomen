@@ -41,6 +41,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	if (not_bool !== undefined) {
 		add_error(
 			while_status,
+			"while_condition_not_bool",
 			`While loop condition must be a bool, not ${not_bool}`,
 			while_loop.condition.start,
 		);

@@ -1,3 +1,4 @@
+import type { ErrorCode } from "../error_codes.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
@@ -70,14 +71,14 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 	// (utils/cancel_loops.ts): the task can't be stopped once cancelled.
 	for (const { loop, sleeps } of find_uncancellable_loops(root, status)) {
 		const message = sleeps ? UNCANCELLABLE_SLEEP_LOOP_MESSAGE : UNCANCELLABLE_LOOP_MESSAGE;
-		add_warning(status, message, loop.start);
+		add_warning(status, "loop_ignores_cancellation", message, loop.start);
 	}
 
 	// A call that waits (a channel receive, a task result, a sleep) inside a
 	// `with` body: the lock stays held the whole time (utils/lock_parking.ts).
 	for (const stmt of user) {
 		for (const { start, message } of find_parking_under_lock(stmt, status)) {
-			add_warning(status, message, start);
+			add_warning(status, "waits_while_locked", message, start);
 		}
 	}
 
@@ -97,7 +98,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 		for (const func of funcs) {
 			if (func.is_library || func.is_derived) continue;
 			const w = missing_ref_out_warning(func);
-			if (w) add_warning(status, w.message, w.start, w.quick_fix);
+			if (w) add_warning(status, "missing_ref_out", w.message, w.start, w.quick_fix);
 		}
 	}
 
@@ -148,6 +149,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				if (param.is_self_param) {
 					add_warning(
 						status,
+						"receiver_never_mutated",
 						`Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'`,
 						param.name_start ?? param.start,
 						drop_ref_self_quick_fix(param),
@@ -155,6 +157,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				} else if (by_value_possible) {
 					add_warning(
 						status,
+						"ref_parameter_empty_set_unused",
 						`Ref parameter '${param.name}' declares the empty field set but is never written through — take it by value (or drop 'ref')`,
 						param.name_start ?? param.start,
 					);
@@ -168,6 +171,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				if (!entry.wrote) {
 					add_warning(
 						status,
+						"receiver_never_mutated",
 						`Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'`,
 						param.name_start ?? param.start,
 						drop_ref_self_quick_fix(param),
@@ -179,6 +183,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 					// would push users away from the permissive shape.
 					add_warning(
 						status,
+						"receiver_needs_empty_field_set",
 						`Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive`,
 						param.name_start ?? param.start,
 						field_set_quick_fix(param, []),
@@ -191,6 +196,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				const whole = entry.whole ? `; calls through the bare parameter may change any field` : "";
 				add_warning(
 					status,
+					"ref_parameter_undeclared_change",
 					`Ref parameter '${param.name}' changes ${fields
 						.map((f) => `'${f}'`)
 						.join(
@@ -212,6 +218,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				if (!can_declare_field_set(param.type)) continue;
 				add_warning(
 					status,
+					"ref_parameter_may_change_any",
 					`Ref parameter '${param.name}' may change any field of the aliased variable — declare a field set ('{ … }') to narrow invalidation for callers; calls through the bare parameter may change any field`,
 					param.start,
 				);
@@ -224,6 +231,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				// Scalar mutations only: `{}` is exact (they displace nothing).
 				add_warning(
 					status,
+					"ref_parameter_needs_empty_set",
 					`Ref parameter '${param.name}' displaces no heap field — declare an empty field set (${empty_field_set_spelling(param)}) so calls keep callers' borrows alive`,
 					param.start,
 					field_set_quick_fix(param, []),
@@ -232,6 +240,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				// A pure reader of an owning struct: `ref` is its borrow spelling.
 				add_warning(
 					status,
+					"ref_parameter_never_written",
 					`Ref parameter '${param.name}' is never written through — declare an empty field set (${empty_field_set_spelling(param)}) so calls keep callers' borrows alive`,
 					param.start,
 					field_set_quick_fix(param, []),
@@ -240,6 +249,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 				// A copyable pure reader: taking it by value is the better shape.
 				add_warning(
 					status,
+					"ref_parameter_never_written",
 					`Ref parameter '${param.name}' is never written through — take it by value (or drop 'ref')`,
 					param.name_start ?? param.start,
 				);
@@ -292,7 +302,7 @@ function warn_unused_function(
 	// A trait conformance makes methods reachable through vtable dispatch.
 	if (struct && struct.traits.length > 0) return;
 	if (referenced.has(func.name)) return;
-	add_warning(status, build_unused_function_message(func, struct), func.start);
+	add_warning(status, "unused_function", build_unused_function_message(func, struct), func.start);
 }
 
 function build_unused_function_message(func: FunctionNode, struct?: StructNode): string {
@@ -350,13 +360,23 @@ function warn_unused_param(
 	if (param.is_self_param || param.is_moved || param.is_ref || param.is_variadic) return;
 	if (is_discard(param.name)) return;
 	if (locals.reads.has(param.name)) return;
-	add_warning(status, `Parameter '${param.name}' is never used`, param.name_start ?? param.start);
+	add_warning(
+		status,
+		"parameter_never_used",
+		`Parameter '${param.name}' is never used`,
+		param.name_start ?? param.start,
+	);
 }
 
 function warn_unused_value(decl: DeclarationNode, locals: Locals, status: CheckStatus): void {
 	if (is_discard(decl.name)) return;
 	if (locals.reads.has(decl.name)) return;
-	add_warning(status, `Value '${decl.name}' is never used`, decl.name_start ?? decl.start);
+	add_warning(
+		status,
+		"value_never_used",
+		`Value '${decl.name}' is never used`,
+		decl.name_start ?? decl.start,
+	);
 }
 
 function warn_var_not_changed(decl: DeclarationNode, locals: Locals, status: CheckStatus): void {
@@ -380,6 +400,7 @@ function warn_var_not_changed(decl: DeclarationNode, locals: Locals, status: Che
 	if (decl.type?.is_view) {
 		add_warning(
 			status,
+			"view_never_repointed",
 			`View '${decl.name}' is never re-pointed, consider dropping 'var' (use 'view ${decl.name} = ...')`,
 			decl.name_start ?? decl.start,
 		);
@@ -387,6 +408,7 @@ function warn_var_not_changed(decl: DeclarationNode, locals: Locals, status: Che
 	}
 	add_warning(
 		status,
+		"variable_never_changed",
 		`Variable '${decl.name}' is never changed, consider using const`,
 		decl.name_start ?? decl.start,
 		decl.keyword_text === "var" && decl.keyword_start !== undefined
@@ -473,6 +495,7 @@ function warn_redundant_annotation(decl: DeclarationNode, status: CheckStatus): 
 
 	add_warning(
 		status,
+		"type_annotation_redundant",
 		`Type annotation on '${decl.name}' is redundant — '${type_display(
 			decl.type,
 		)}' is already inferred; run 'nomen format' to drop it`,
@@ -616,12 +639,20 @@ function is_discard(name: string): boolean {
 
 function add_warning(
 	status: CheckStatus,
+	code: ErrorCode,
 	message: string,
 	start: number,
 	quick_fix?: QuickFix,
 ): void {
 	if (!status.warnings) status.warnings = [];
-	status.warnings.push({ message, start, line: 0, column: 0, ...(quick_fix ? { quick_fix } : {}) });
+	status.warnings.push({
+		code,
+		message,
+		start,
+		line: 0,
+		column: 0,
+		...(quick_fix ? { quick_fix } : {}),
+	});
 }
 
 /** The parameter as declared with an empty field set: `'ref Item item {}'`. */

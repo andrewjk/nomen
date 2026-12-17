@@ -87,6 +87,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	if (returned_field && expr_to_string(ret.value) !== `self.${returned_field}`) {
 		add_error(
 			status,
+			"function_out_contract",
 			`This function's 'out' contract says it returns 'self.${returned_field}' --> return 'self.${returned_field}'`,
 			ret.value.start,
 		);
@@ -147,6 +148,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			if (owners.length > 1) {
 				add_error(
 					status,
+					"case_ambiguous_error_set_qualify",
 					`case '.${case_name}' is ambiguous in the error set (${owners.map((o) => o.name).join(", ")}) — qualify the origin (\`${owners[0].name}.${case_name}\`)`,
 					shorthand.start,
 				);
@@ -185,6 +187,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	) {
 		add_error(
 			status,
+			"cannot_return_view_struct",
 			`cannot return a '${func.return_type.name}' — structs with 'view' fields are scope-local; return the fields (the views) instead`,
 			ret.value.start,
 		);
@@ -255,6 +258,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	if (status.nursery_scope_depths?.length && holds_async_scoped(ret.value, status)) {
 		add_error(
 			status,
+			"task_returned_from_async",
 			"This task can't be returned out of the 'async' block it belongs to — the block waits for its tasks; return its result instead",
 			ret.value.start,
 		);
@@ -262,7 +266,8 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	// `return xs.at(0)` of a `mv` struct array element: the read aliases the
 	// slot, so the copy must be spelled.
 	const element_message = element_read_owner_error(ret.value, ret.type, status);
-	if (element_message) add_error(status, element_message, ret.value.start);
+	if (element_message)
+		add_error(status, "element_read_needs_copy", element_message, ret.value.start);
 
 	// A bare field read of an OWNING-typed field (`return h.c`) is a COPY of
 	// the field's value — the returned instance would share the field's owned
@@ -311,6 +316,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			) {
 				add_error(
 					status,
+					"cannot_copy_owning_field",
 					`cannot copy '${field.type.name}' out of field '${af.name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${field.type.name === "string" || !is_class_type(field.type.name, status) ? ", or .copy() for a deep copy" : ""}`,
 					ret.value.start,
 				);
@@ -327,6 +333,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			if (param && is_class_type(param.type.name, status) && !param.is_moved) {
 				add_error(
 					status,
+					"cannot_return_heap",
 					`Cannot return heap-instance parameter '${param.name}' without 'mv' — would create shared ownership`,
 					ret.value.start,
 				);
@@ -352,6 +359,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			if (param && !param.is_self_param && (param.is_ref || param.type.is_ref) && param_struct) {
 				add_error(
 					status,
+					"cannot_return_ref",
 					`cannot return '${param.name}' — a 'ref' borrow escapes implicitly; declare the parameter 'mv' to transfer it`,
 					ret.value.start,
 				);
@@ -375,7 +383,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			);
 			const transfer_error = borrowed_param_transfer_error(param, status);
 			if (transfer_error) {
-				add_error(status, transfer_error, ret.value.start);
+				add_error(status, "borrowed_parameter_transfer", transfer_error, ret.value.start);
 			}
 		}
 	}
@@ -387,7 +395,12 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		if (f.return_type?.is_view || f.return_type?.is_ref || f.returns_borrow) {
 			const root = lock_root_of(ret.value, status);
 			if (root) {
-				add_error(status, lock_escape_message(root.name, "be returned"), ret.value.start);
+				add_error(
+					status,
+					"lock_borrow_escapes",
+					lock_escape_message(root.name, "be returned"),
+					ret.value.start,
+				);
 				return false;
 			}
 		}
@@ -419,6 +432,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			if (!view_borrows_root_at_self(sv)) {
 				add_error(
 					status,
+					"cannot_return_view",
 					`cannot return '${ret.type.name}' — its 'view' field(s) borrow from this scope`,
 					ret.value.start,
 				);
@@ -438,6 +452,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			if (!safe_view_from_self && !safe_class_borrow_from_self && !explicit_mov) {
 				add_error(
 					status,
+					"cannot_return_borrowed",
 					`cannot return a borrowed reference — use 'mv' (with swap) to transfer ownership`,
 					ret.value.start,
 				);
@@ -460,6 +475,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		if (infos?.size && ![...infos.keys()].every((o) => o === "self")) {
 			add_error(
 				status,
+				"cannot_return_view",
 				`cannot return '${ret.type.name}' — its 'view' field(s) borrow from this scope`,
 				ret.value.start,
 			);
@@ -703,7 +719,12 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 				func.return_type.is_static = return_type.is_static;
 			}
 		} else if (!(func as import("../nodes/FunctionNode.ts").default).is_arrow_body) {
-			add_error(status, `Function returns a value but has no 'out' return type`, ret.start);
+			add_error(
+				status,
+				"function_returns_value",
+				`Function returns a value but has no 'out' return type`,
+				ret.start,
+			);
 			func.return_type = ret.type;
 		} else {
 			func.return_type = ret.type;

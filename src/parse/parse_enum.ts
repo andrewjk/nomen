@@ -132,6 +132,7 @@ export default function parse_enum(
 			}
 			add_error(
 				status,
+				"expected_case_declaration",
 				"expected a case declaration, a method or a compile-time pragma",
 				get_index(status),
 			);

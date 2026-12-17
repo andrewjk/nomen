@@ -191,8 +191,16 @@ packages are released: `nomen-lang` (the CLI, published to npm) and `nomen`
 
 - Use the `CompileError` interface for all compilation errors
 - Errors are collected in arrays on status objects, not thrown
-- Helper function `add_error(status, message, start)` for adding errors
-- Error objects include `message`, `start`, `line`, and `column` properties
+- Helper function `add_error(status, code, message, start)` for adding errors
+  (`add_warning` in `src/check/warnings.ts` likewise)
+- Error objects include `code`, `message`, `start`, `line`, and `column` properties
+- **Every diagnostic has a stable code** from `src/error_codes.ts`: a
+  snake_case name for the kind of error. The CLI and the editor link it to
+  `https://nomenlang.dev/errors#<code>`, a page the site generates from the
+  source (`site/scripts/error-catalog.ts`). A new diagnostic reuses the code
+  of the error it is a form of, or registers a new one. Never rename or
+  reuse a released code: links to it live in other people's logs.
+  `test/error_codes.test.ts` fails on a registered code nothing reports.
 - Always check `status.errors.length` before proceeding in multi-pass processes
 
 ### Node Architecture

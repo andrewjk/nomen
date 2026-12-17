@@ -108,6 +108,7 @@ export default function check_type_and_value_match(
 			const name = type_name(value_type);
 			add_error(
 				status,
+				"type_mismatch_expected",
 				`Type mismatch in ${node_type}: ${name} (expected ${type_name(effective_target)}) --> a 'view ${effective_target.name}' is a slice of ${effective_target.name} elements: pass a slice ('xs.slice(a, b)'), or take a plain '${effective_target.name}' to borrow one ${name}`,
 				i,
 			);
@@ -160,7 +161,7 @@ export default function check_type_and_value_match(
 					? undefined
 					: mixed_sign_message(effective_target.name, value_type.name);
 			if (mixed_sign) {
-				add_error(status, `Type mismatch in ${node_type}: ${mixed_sign}`, i);
+				add_error(status, "type_mismatch", `Type mismatch in ${node_type}: ${mixed_sign}`, i);
 				return;
 			}
 
@@ -265,7 +266,7 @@ function add_error_message(
 	if (node_type === "return" && expected_type && find_result_enum(expected_type, status)) {
 		message += ` — an explicit 'out Result<T, E>' does not lift: return '.ok(...)' or '.fail(...)', or declare the function 'out T ! E'`;
 	}
-	add_error(status, message, i);
+	add_error(status, "type_mismatch", message, i);
 }
 
 function can_coerce(target_type: string, value_type: string, value: string | undefined) {

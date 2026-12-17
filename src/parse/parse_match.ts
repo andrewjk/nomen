@@ -40,12 +40,17 @@ export default function parse_match(status: ParseStatus): MatchNode {
 			accept("_", status);
 			const branch = parse_match_branch(status);
 			if (match_node.else_branch) {
-				add_error(status, "Only one 'case _' arm is allowed", catchall_start);
+				add_error(
+					status,
+					"duplicate_catch_all_arm",
+					"Only one 'case _' arm is allowed",
+					catchall_start,
+				);
 			} else if (branch) {
 				match_node.else_branch = branch;
 			}
 			if (peek_current(status) === "case") {
-				add_error(status, "'case _' must be the last arm", get_index(status));
+				add_error(status, "catch_all_not_last", "'case _' must be the last arm", get_index(status));
 			}
 			continue;
 		}
@@ -65,6 +70,7 @@ export default function parse_match(status: ParseStatus): MatchNode {
 	if (peek_current(status) === "else") {
 		add_error(
 			status,
+			"else_in_match",
 			`'else' is not a match arm — the catch-all is 'case _ -> ...'`,
 			get_index(status),
 		);
@@ -79,6 +85,7 @@ export default function parse_match(status: ParseStatus): MatchNode {
 		// lives inside the braces as `case _`.
 		add_error(
 			status,
+			"match_else_outside_braces",
 			`match arms live inside the braces — the catch-all is 'case _ -> ...'`,
 			get_index(status),
 		);
@@ -105,7 +112,12 @@ export function parse_try(status: ParseStatus): MatchNode {
 	const value = parse_expression(status);
 
 	if (!accept("catch", status)) {
-		add_error(status, `'try' needs a 'catch' block after the expression`, get_index(status));
+		add_error(
+			status,
+			"try_needs_catch",
+			`'try' needs a 'catch' block after the expression`,
+			get_index(status),
+		);
 	}
 
 	expect("{", status);
@@ -121,12 +133,17 @@ export function parse_try(status: ParseStatus): MatchNode {
 			accept("_", status);
 			const branch = parse_match_branch(status);
 			if (match_node.else_branch) {
-				add_error(status, "Only one 'case _' arm is allowed", catchall_start);
+				add_error(
+					status,
+					"duplicate_catch_all_arm",
+					"Only one 'case _' arm is allowed",
+					catchall_start,
+				);
 			} else if (branch) {
 				match_node.else_branch = branch;
 			}
 			if (peek_current(status) === "case") {
-				add_error(status, "'case _' must be the last arm", get_index(status));
+				add_error(status, "catch_all_not_last", "'case _' must be the last arm", get_index(status));
 			}
 			continue;
 		}
@@ -210,6 +227,7 @@ function parse_match_branch(status: ParseStatus): BranchNode | null {
 	if (fat_arrow !== undefined) {
 		add_error(
 			status,
+			"arrow_introduces_lambda",
 			`'=>' introduces a lambda — use '->' for a one-line branch value, or 'return' for a function return`,
 			fat_arrow,
 		);
@@ -222,6 +240,7 @@ function parse_match_branch(status: ParseStatus): BranchNode | null {
 	if (let_start !== undefined) {
 		add_error(
 			status,
+			"let_yields_block",
 			`'let' yields a block branch — use '->' for a one-line branch value`,
 			let_start,
 		);
@@ -467,7 +486,7 @@ function parse_sub_pattern(status: ParseStatus): MatchPattern {
 	}
 	const low = parse_literal_or_name(status);
 	if (!low) {
-		add_error(status, `Expected a pattern`, start);
+		add_error(status, "expected_pattern", `Expected a pattern`, start);
 		consume(status);
 		return { kind: "wild", start };
 	}
@@ -476,7 +495,12 @@ function parse_sub_pattern(status: ParseStatus): MatchPattern {
 		accept(range_op, status);
 		const high = parse_literal_or_name(status);
 		if (high) return { kind: "range", low, high, inclusive: range_op === "..=", start };
-		add_error(status, `Expected the end of the range pattern`, get_index(status));
+		add_error(
+			status,
+			"expected_end_range",
+			`Expected the end of the range pattern`,
+			get_index(status),
+		);
 	}
 	return { kind: "value", node: low, start };
 }

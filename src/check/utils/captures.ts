@@ -180,6 +180,7 @@ export function maybe_record_capture(
 			status.reported_capture_errors.add(key);
 			add_error(
 				status,
+				"cannot_capture_closure",
 				`Cannot capture '${name}' in a closure: ${unsupported}`,
 				// At the reference in the lambda; a parameter has no
 				// declaration position of its own.

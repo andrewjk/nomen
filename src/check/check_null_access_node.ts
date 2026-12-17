@@ -64,7 +64,12 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 		if (!ok) return false;
 		const member_type = node.access.type;
 		if (!member_type?.name) {
-			add_error(status, `Field not found: ${node.access.name}`, node.access.start);
+			add_error(
+				status,
+				"field_not_found",
+				`Field not found: ${node.access.name}`,
+				node.access.start,
+			);
 			return false;
 		}
 		node.call = guarded;
@@ -78,6 +83,7 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 	if (!target_type.is_nullable) {
 		add_error(
 			status,
+			"null_access_not_nullable",
 			`'?.' needs a nullable target — '${type_name(target_type)}' is not nullable; use '.'`,
 			node.start,
 		);
@@ -97,7 +103,12 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 		if (!call_ok) return false;
 		node.call = guarded;
 		if (!node.access.type?.name) {
-			add_error(status, `Field not found: ${node.access.name}`, node.access.start);
+			add_error(
+				status,
+				"field_not_found",
+				`Field not found: ${node.access.name}`,
+				node.access.start,
+			);
 			return false;
 		}
 		if (node.access.type.is_array || node.access.type.is_view) {
@@ -113,7 +124,7 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 	const struct = status.structs.findLast((s) => s.name === base_name && !s.is_generic);
 	const field = struct?.fields.find((f) => f.name === node.access.name);
 	if (!field?.type?.name) {
-		add_error(status, `Field not found: ${node.access.name}`, node.access.start);
+		add_error(status, "field_not_found", `Field not found: ${node.access.name}`, node.access.start);
 		return false;
 	}
 	if (field.type.is_array || field.type.is_view) {
@@ -147,6 +158,7 @@ function yield_nullable_array(
 	if (member_type.is_view || member_type.storage_kind !== "heap_array") {
 		add_error(
 			status,
+			"null_chain_yields_heap_array",
 			`'?.' can only yield a heap array (Array<T>) — test the target with '!= null' first`,
 			node.start,
 		);
@@ -164,6 +176,7 @@ function yield_nullable_array(
 			if (decl.declaration !== "const") {
 				add_error(
 					status,
+					"borrows_array_declare",
 					`'${decl.name}' borrows its array from '?.' — declare it with 'const', or end the chain with '?.copy()'`,
 					node.start,
 				);

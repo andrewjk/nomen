@@ -26,7 +26,12 @@ export default function parse_embed_file(status: ParseStatus): ValueNode {
 	consume(status); // `#`
 	const name = consume(status);
 	if (name !== "embed_file") {
-		add_error(status, `Unknown compiler directive '#${name}' — did you mean '#embed_file'?`, start);
+		add_error(
+			status,
+			"unknown_compiler_directive",
+			`Unknown compiler directive '#${name}' — did you mean '#embed_file'?`,
+			start,
+		);
 		return new ValueNode(start, '""');
 	}
 	if (!expect("(", status)) {
@@ -34,7 +39,12 @@ export default function parse_embed_file(status: ParseStatus): ValueNode {
 	}
 	const path_token = status.tokens[status.i];
 	if (!path_token || !path_token.value.startsWith('"')) {
-		add_error(status, "Expected a string literal path in #embed_file", start);
+		add_error(
+			status,
+			"expected_string_literal",
+			"Expected a string literal path in #embed_file",
+			start,
+		);
 		return new ValueNode(start, '""');
 	}
 	status.i += 1;
@@ -44,7 +54,7 @@ export default function parse_embed_file(status: ParseStatus): ValueNode {
 	}
 
 	if (!rel_path) {
-		add_error(status, "#embed_file path is empty", start);
+		add_error(status, "embed_file_path_empty", "#embed_file path is empty", start);
 		return new ValueNode(start, '""');
 	}
 	const base = status.embed_root ?? process.cwd();
@@ -55,7 +65,12 @@ export default function parse_embed_file(status: ParseStatus): ValueNode {
 		// (below) round-trips every value; text files decode identically.
 		content = fs.readFileSync(full);
 	} catch {
-		add_error(status, `#embed_file could not read '${rel_path}' (resolved '${full}')`, start);
+		add_error(
+			status,
+			"embed_file_not_read",
+			`#embed_file could not read '${rel_path}' (resolved '${full}')`,
+			start,
+		);
 		return new ValueNode(start, '""');
 	}
 	return new ValueNode(start, `"${escape_embedded_bytes(content)}"`);

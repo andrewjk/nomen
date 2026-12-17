@@ -121,6 +121,7 @@ function mismatch(
 	if (expected_params && actual_params && expected_params.length !== actual_params.length) {
 		add_error(
 			status,
+			"function_signature_mismatch_expected",
 			`Function signature mismatch: expected ${expected_params.length} parameter(s)`,
 			start,
 		);
@@ -135,6 +136,7 @@ function mismatch(
 			if (want_name && got_name && want_name !== got_name) {
 				add_error(
 					status,
+					"function_signature_mismatch_parameter",
 					`Function signature mismatch: parameter ${i + 1} is ${got_name}, expected ${want_name}`,
 					start,
 				);
@@ -164,6 +166,7 @@ function mismatch(
 	if (want_void !== got_void || (want_ret && got_ret && want_ret !== got_ret)) {
 		add_error(
 			status,
+			"function_signature_mismatch_returns",
 			`Function signature mismatch: returns ${got_void ? "void" : got_ret}, expected ${
 				want_void ? "void" : want_ret
 			}`,

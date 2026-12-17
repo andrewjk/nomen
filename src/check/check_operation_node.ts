@@ -90,6 +90,7 @@ function reject_maybe_null_operand(
 	const name = op.op === "u-" ? "-" : op.op;
 	add_error(
 		status,
+		"nullable_value_needs_coalesce",
 		`'${name}' needs a value, but ${what} may be null --> coalesce it first with '??'`,
 		operand.start,
 	);
@@ -122,6 +123,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		const why = op.early_exit_refusal ? ` (${op.early_exit_refusal})` : "";
 		add_error(
 			status,
+			"cannot_hoist_expression",
 			`'${op.op} ${exit}' can't be hoisted here${why} — bind it first: 'const v = x ${op.op} ${exit}'`,
 			op.start,
 		);
@@ -155,6 +157,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		if (!left_is_result_like || !fail_case?.params[0]) {
 			add_error(
 				status,
+				"propagate_not_result",
 				`'!' propagates a 'T ! E' result — '${left_type.name || "value"}' is not a result type`,
 				op.start,
 			);
@@ -173,6 +176,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		if (!enclosing?.returns_result) {
 			add_error(
 				status,
+				"propagate_needs_result_return",
 				`'!' propagates to the caller — the enclosing function must declare a '!' result type`,
 				op.start,
 			);
@@ -214,6 +218,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 							: `'${declared_err.name}'`;
 					add_error(
 						status,
+						"propagate_error_mismatch",
 						`'!' propagates '${operand_err.name}' but the enclosing function expects ${expected}`,
 						op.start,
 					);
@@ -247,7 +252,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		if (reject_maybe_null_operand(op, op.right_value, op.type, status)) return false;
 		const t = op.type.name;
 		if (!is_negatable_type(t)) {
-			add_error(status, `Cannot negate type ${t}`, op.start);
+			add_error(status, "cannot_negate_type", `Cannot negate type ${t}`, op.start);
 			return false;
 		}
 		return true;
@@ -402,6 +407,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			// coalesce or fall back to.
 			add_error(
 				status,
+				"unit_result_no_success",
 				`a '!' unit result has no success value — discard it with 'var _ =' or propagate with '!'`,
 				op.start,
 			);
@@ -414,12 +420,14 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 				// a nullable left wanted `??` (the review's §1.3 trap).
 				add_error(
 					status,
+					"result_coalesce_on_nullable",
 					`'!!' coalesces results — use '??' for a nullable ('${type_name(left_type)}')`,
 					op.start,
 				);
 			} else {
 				add_error(
 					status,
+					"result_coalesce_not_result",
 					`'!!' needs a 'T ! E' result on the left — '${left_type.name || "value"}' is not a result type`,
 					op.start,
 				);
@@ -487,6 +495,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			if (mono_type_name(fallback_type) !== mono_type_name(success_type)) {
 				add_error(
 					status,
+					"result_fallback_type",
 					`the '!!' fallback must be the result's success type ('${success_type.name}') — got '${fallback_type.name || "value"}'`,
 					op.right_value.start,
 				);
@@ -720,7 +729,12 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		!left_type.is_array &&
 		["-", "/", "%", "&", "|", "^", "<<", ">>"].includes(op.op as string)
 	) {
-		add_error(status, `No operator ${op.op as string} defined for type string`, op.start);
+		add_error(
+			status,
+			"no_operator_for_string",
+			`No operator ${op.op as string} defined for type string`,
+			op.start,
+		);
 		return false;
 	}
 
@@ -734,6 +748,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		const ordering = op.op === "<" || op.op === "<=" || op.op === ">" || op.op === ">=";
 		add_error(
 			status,
+			"no_operator_for_type",
 			`No operator ${op.op as string} defined for type ${struct_name}${
 				ordering ? " — declare '#op_cmp' (a negative, zero or positive int) to order it" : ""
 			}`,
@@ -757,6 +772,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		) {
 			add_error(
 				status,
+				"shift_count_not_integer",
 				`A shift count must be an integer — got ${type_name(right_type)}`,
 				op.right_value.start,
 			);
@@ -905,6 +921,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 				const hint = find_result_enum(left_type.name, status) ? " (use '!!' for results)" : "";
 				add_error(
 					status,
+					"coalesce_not_nullable",
 					`'??' needs a nullable left — '${display}' is not nullable; the fallback could never run${hint}`,
 					op.start,
 				);
@@ -917,6 +934,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			if (has_null_chain(op.right_value)) {
 				add_error(
 					status,
+					"nullable_chain_cannot_fallback",
 					`a nullable chain cannot be a '??' fallback — coalesce the chain first ('x ?? (b?.c ?? fb)')`,
 					op.start,
 				);
@@ -930,6 +948,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			if (fallback_may_be_null(op.right_value, right_type, status)) {
 				add_error(
 					status,
+					"coalesce_fallback_nullable",
 					`the '??' fallback may be null — end the chain with a non-null fallback ('a ?? b ?? default')`,
 					op.right_value.start,
 				);
@@ -947,7 +966,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			break;
 		}
 		default: {
-			add_error(status, `Unknown operator: ${op.op as string}`, op.start);
+			add_error(status, "unknown_operator", `Unknown operator: ${op.op as string}`, op.start);
 			return false;
 		}
 	}
@@ -1030,6 +1049,7 @@ function find_custom_operator(
 	if (non_self_params.length !== 1) {
 		add_error(
 			status,
+			"operator_parameter_count",
 			`Operator function ${func_name} must take exactly one parameter (plus self)`,
 			op.start,
 		);
@@ -1081,6 +1101,7 @@ function rewrite_ordering_operator(
 	if (cmp.return_type.name !== "int") {
 		add_error(
 			status,
+			"op_cmp_return_int",
 			`'#op_cmp' must return int (negative, zero or positive) — '${struct.name}.#op_cmp' returns ${type_name(cmp.return_type) || "nothing"}`,
 			op.start,
 		);
@@ -1228,10 +1249,16 @@ function verify_operator_param_constraint(
 	const constraint_source = expression_to_source(other_param.constraint);
 	const suffix = constraint_source ? `\n  ${constraint_source}` : "";
 	if (satisfied === false || satisfied === "unsafe") {
-		add_error(status, `Parameter constraint not satisfied: ${other_param.name}${suffix}`, op.start);
+		add_error(
+			status,
+			"parameter_constraint_not_satisfied",
+			`Parameter constraint not satisfied: ${other_param.name}${suffix}`,
+			op.start,
+		);
 	} else if (strict && satisfied === undefined && !is_inside_core_method(status)) {
 		add_error(
 			status,
+			"parameter_constraint_not_verified",
 			`Parameter constraint cannot be verified: ${other_param.name}${suffix}`,
 			op.start,
 		);
@@ -1354,6 +1381,7 @@ function rewrite_array_operator(
 	if (op.op === "+" && !right_type.is_array) {
 		add_error(
 			status,
+			"type_mismatch_param_expected_array",
 			`Type mismatch in param: ${right_type.name} (expected Array<${left_type.name}>)`,
 			op.right_value.start,
 		);
@@ -1405,6 +1433,7 @@ function rewrite_nested_array_operator(
 	if (op.op === "+" && (flat_literal || !same_nesting(left_type, right_type))) {
 		add_error(
 			status,
+			"type_mismatch_param_expected_same",
 			`Type mismatch in param: ${right_type.name} (expected the same nesting of ${left_type.name})`,
 			op.right_value.start,
 		);
@@ -1413,6 +1442,7 @@ function rewrite_nested_array_operator(
 	if (op.op === "*" && !/^u?int(8|16|32|64)?$/.test(right_type.name ?? "")) {
 		add_error(
 			status,
+			"type_mismatch_param_expected_int",
 			`Type mismatch in param: ${right_type.name} (expected int)`,
 			op.right_value.start,
 		);
@@ -1519,6 +1549,7 @@ function check_null_array_coalesce(
 	) {
 		add_error(
 			status,
+			"type_mismatch_fallback",
 			`Type mismatch in '??' fallback: ${type_name(right_type)} (expected ${type_name(result_type)})`,
 			op.right_value.start,
 		);
@@ -1893,6 +1924,7 @@ function rewrite_mixed_sign_comparison(
 		} else {
 			add_error(
 				status,
+				"signed_unsigned_comparison",
 				`Comparing a signed ${type_name(signed_left ? left_type : right_type)} with an unsigned ${type_name(unsigned_type)}: bind one side to a variable first, or use 'as'`,
 				op.start,
 			);

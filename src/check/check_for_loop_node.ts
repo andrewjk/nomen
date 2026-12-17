@@ -148,6 +148,7 @@ function desugar_channel_for_loop(for_loop: ForLoopNode, status: CheckStatus): b
 	if (for_loop.item_is_ref) {
 		add_error(
 			status,
+			"ref_iteration_not_supported_channel",
 			`'ref' iteration is not supported for a Channel — each received value is the loop's own`,
 			for_loop.item.start,
 		);
@@ -156,6 +157,7 @@ function desugar_channel_for_loop(for_loop: ForLoopNode, status: CheckStatus): b
 	if (!chain_is_call_free(for_loop.list)) {
 		add_error(
 			status,
+			"channel_loop_needs_name",
 			`'for x of' over a Channel needs a named channel (a call would run every iteration) — bind it first`,
 			for_loop.list.start,
 		);
@@ -294,6 +296,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			if (for_loop.item_is_ref) {
 				add_error(
 					status,
+					"ref_iteration_not_supported_view",
 					`'ref' iteration is not supported for a view — views are read-only`,
 					for_loop.item.start,
 				);
@@ -321,6 +324,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			if (for_loop.item_is_ref && !slot_borrowable(for_loop.list, list_elem, status)) {
 				add_error(
 					status,
+					"ref_iteration_not_available",
 					`'ref' iteration isn't available for ${iterated_container_name(list_type, status)}: its elements can't be borrowed in place — index explicitly (for i of 0..xs.length) and use .set to write back`,
 					for_loop.item.start,
 				);
@@ -417,6 +421,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			if (for_loop.item_is_ref) {
 				add_error(
 					for_status,
+					"ref_iteration_not_supported_index",
 					`'ref' iteration is not supported for ${iterated_container_name(list_type, status)} — index explicitly (for i of 0..xs.length) and use .set to write back`,
 					for_loop.item.start,
 				);
@@ -430,6 +435,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		if (!list_type.is_array && list_type.name) {
 			add_error(
 				for_status,
+				"for_not_iterable",
 				`For loop list must be an array or Enumerable, not ${list_type.name}`,
 				for_loop.list.start,
 			);
@@ -449,6 +455,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			if (list_value && list_value.declaration !== "var") {
 				add_error(
 					for_status,
+					"ref_iteration_requires",
 					`'ref' iteration requires a 'var' array, but '${list_name}' is const`,
 					for_loop.list.start,
 				);
@@ -459,6 +466,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			if (for_loop.item_is_ref && for_loop.list instanceof RangeNode) {
 				add_error(
 					for_status,
+					"ref_iteration_needs_array",
 					`'ref' is only valid for array element iteration (for ref x of arr), not ranges or Enumerable types`,
 					for_loop.item.start,
 				);
@@ -476,6 +484,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			if (slot_elem && for_loop.item_is_ref) {
 				add_error(
 					for_status,
+					"ref_iteration_not_supported_over",
 					`'ref' iteration is not supported over an array of nullable elements — index explicitly (for i of 0..xs.length) and use .set to write back`,
 					for_loop.item.start,
 				);

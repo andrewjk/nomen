@@ -8,7 +8,7 @@ export default function consume(status: ParseStatus, advance = true): string {
 		return result;
 	} else {
 		const last = status.tokens.at(-1);
-		add_error(status, "Expected token", last ? last.i + last.value.length : 0);
+		add_error(status, "expected_token", "Expected token", last ? last.i + last.value.length : 0);
 		return "";
 	}
 }

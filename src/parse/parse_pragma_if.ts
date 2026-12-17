@@ -74,6 +74,7 @@ export function parse_pragma_switch(status: ParseStatus): PragmaIfNode {
 		// The inside-the-braces spelling — point at the switch-shaped form.
 		add_error(
 			status,
+			"switch_else_arms",
 			`#switch else arms sit outside the case braces: '#switch { cases } else { ... }'`,
 			get_index(status),
 		);
@@ -124,6 +125,7 @@ function parse_pragma_case_arm(status: ParseStatus, pragma: PragmaIfNode): Neste
 	if (fat_arrow !== undefined) {
 		add_error(
 			status,
+			"arrow_introduces_lambda",
 			`'=>' introduces a lambda — use '->' for a one-line branch value, or 'return' for a function return`,
 			fat_arrow,
 		);

@@ -58,6 +58,7 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 		if (type.is_nullable && type.enum_cases.some((c) => c.types.length > 0)) {
 			add_error(
 				status,
+				"nullable_type_not_supported",
 				`Nullable type '${type_name(type)}' is not supported: enums with associated data have no separate null flag`,
 				start,
 			);
@@ -125,7 +126,7 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 					report_not_imported(status, ctx, decl_ns, user_type_name(type.name, status), start);
 				} else {
 					status.reported_scope_errors?.add(key);
-					add_error(status, `Can't access ${vis} type: ${type.name}`, start);
+					add_error(status, "cannot_access_type", `Can't access ${vis} type: ${type.name}`, start);
 					return false;
 				}
 			}
@@ -151,13 +152,14 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 			if (enum_node?.has_associated_data) {
 				add_error(
 					status,
+					"nullable_type_not_supported",
 					`Nullable type '${type_name(type)}' is not supported: enums with associated data have no separate null flag`,
 					start,
 				);
 			}
 		}
 	} else if (!status.types.includes(type.name)) {
-		add_error(status, `Unknown type: ${type_name(type)}`, start);
+		add_error(status, "unknown_type", `Unknown type: ${type_name(type)}`, start);
 		return false;
 	}
 	if (type.tuple_types) {
@@ -174,6 +176,7 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 			if (arg.name === "func") {
 				add_error(
 					status,
+					"func_type_as_type_argument",
 					`func types cannot be used as type arguments ('${type.name}<...>')`,
 					start,
 				);
@@ -188,6 +191,7 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 			if (!all_registered) {
 				add_error(
 					status,
+					"generic_type_needs_arguments",
 					`Generic type '${type.name}' requires type arguments (expected <${struct.type_params.join(", ")}>)`,
 					start,
 				);
@@ -197,6 +201,7 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 			if (enum_node?.is_generic) {
 				add_error(
 					status,
+					"generic_type_needs_arguments",
 					`Generic type '${type.name}' requires type arguments (expected <${enum_node.type_params.join(", ")}>)`,
 					start,
 				);

@@ -62,6 +62,7 @@ export function synthesize_enum_methods(
 		if (enum_node.is_generic && (enum_node.functions.length || enum_node.traits.length)) {
 			add_error(
 				status,
+				"generic_enum_methods_unsupported",
 				`methods and traits on a generic enum are not supported yet ('${enum_node.source_name ?? enum_node.name}')`,
 				enum_node.start,
 			);
@@ -97,7 +98,7 @@ export function synthesize_enum_methods(
 		for (const trait_name of enum_node.traits) {
 			const trait = status.traits.find((t) => t.name === trait_name);
 			if (!trait) {
-				add_error(status, `Unknown trait: ${trait_name}`, enum_node.start);
+				add_error(status, "unknown_trait", `Unknown trait: ${trait_name}`, enum_node.start);
 				continue;
 			}
 			if (trait_name === "Stringable" && !own.has("to_string")) {
@@ -112,6 +113,7 @@ export function synthesize_enum_methods(
 				if (enum_node.has_associated_data && !comparable && !own.has("eq")) {
 					add_error(
 						status,
+						"type_cannot_derive",
 						`Type '${enum_node.name}' can't derive 'Equatable': a payload has no '==' — write its own 'eq'`,
 						enum_node.start,
 					);
@@ -122,6 +124,7 @@ export function synthesize_enum_methods(
 				if (!own.has(required.name)) {
 					add_error(
 						status,
+						"type_not_conform_trait_missing",
 						`Type '${enum_node.source_name ?? enum_node.name}' does not conform to trait '${trait_name}': missing required method '${required.name}'`,
 						enum_node.start,
 					);
@@ -148,13 +151,14 @@ function hoist_method(
 	if (self_param?.is_self_param && self_param.is_ref) {
 		add_error(
 			status,
+			"enum_method_mutates_self",
 			`enum methods take 'self' read-only — an enum value can't be changed in place; return a new one instead`,
 			self_param.start,
 		);
 		return undefined;
 	}
 	if (func.name.startsWith("#")) {
-		add_error(status, `'${func.name}' is not allowed on an enum`, func.start);
+		add_error(status, "not_allowed_on_enum", `'${func.name}' is not allowed on an enum`, func.start);
 		return undefined;
 	}
 	if (self_param?.is_self_param) {

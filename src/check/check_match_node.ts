@@ -65,7 +65,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 				: `'!!' needs a 'T ! E' result on the left — '${match_type.name || "value"}' is not a result type`;
 		}
 		if (message) {
-			add_error(status, message, match_node.start);
+			add_error(status, "result_coalesce_not_result", message, match_node.start);
 			return;
 		}
 	}
@@ -166,6 +166,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		if (match_type.name && case_type.name && match_type.name !== case_type.name) {
 			add_error(
 				status,
+				"match_case_type",
 				`Match case type ${type_name(case_type)} does not match value type ${type_name(match_type)}`,
 				match_case.match_value.start,
 			);
@@ -182,12 +183,14 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 			if (!enum_case) {
 				add_error(
 					status,
+					"unknown_enum_case",
 					`Unknown enum case: ${case_name} on ${match_type.name}`,
 					match_case.match_value.start,
 				);
 			} else if (enum_case.params.length !== match_case.params!.length) {
 				add_error(
 					status,
+					"case_binding_count",
 					`Case ${case_name} expects ${enum_case.params.length} binding(s), got ${match_case.params!.length}`,
 					match_case.match_value.start,
 				);
@@ -234,7 +237,12 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 			if (set_count === branch_statuses.length && branch_statuses.length > 0) {
 				value.is_set = true;
 			} else if (set_count > 0) {
-				add_error(status, `Const set incompletely: ${value.name}`, match_node.start);
+				add_error(
+					status,
+					"const_not_fully_set",
+					`Const set incompletely: ${value.name}`,
+					match_node.start,
+				);
 			}
 		}
 
@@ -353,6 +361,7 @@ function check_exhaustiveness(
 		if (missing.length > 0) {
 			add_error(
 				status,
+				"non_exhaustive_match",
 				`Non-exhaustive match: missing cases ${missing.join(", ")}`,
 				match_node.start,
 			);
@@ -374,6 +383,7 @@ function check_exhaustiveness(
 		if (missing.length > 0) {
 			add_error(
 				status,
+				"non_exhaustive_match",
 				`Non-exhaustive match: missing cases ${missing.join(", ")}`,
 				match_node.start,
 			);
@@ -381,7 +391,12 @@ function check_exhaustiveness(
 		return;
 	}
 
-	add_error(status, `Non-exhaustive match: missing cases — add a 'case _' arm`, match_node.start);
+	add_error(
+		status,
+		"non_exhaustive_match",
+		`Non-exhaustive match: missing cases — add a 'case _' arm`,
+		match_node.start,
+	);
 }
 
 function matchCaseHasParams(match_case: {
@@ -452,6 +467,7 @@ function mount_try_catch(
 			// A lowered `r !! fallback()`: the operator's own diagnostics.
 			add_error(
 				status,
+				"unit_result_no_success",
 				unit_result
 					? `a '!' unit result has no success value — discard it with 'var _ =' or propagate with '!'`
 					: match_type.is_nullable
@@ -466,6 +482,7 @@ function mount_try_catch(
 		// explicitly.
 		add_error(
 			status,
+			"try_needs_result",
 			`'try' needs a 'T ! E' result with a success value — '${type_name(match_type)}' has none; propagate with '!' or match it`,
 			match_node.start,
 		);
@@ -480,6 +497,7 @@ function mount_try_catch(
 	if (match_node.is_statement && !unit_result) {
 		add_error(
 			status,
+			"try_value_result",
 			`'try' on a value result in statement position must be consumed — bind it ('var _ = try ...'), propagate with '!', or return it`,
 			match_node.start,
 		);
@@ -491,6 +509,7 @@ function mount_try_catch(
 		if (arm_text === ".ok") {
 			add_error(
 				status,
+				"case_ok_in_try",
 				`'case .ok' is the success side — 'try/catch' handles the error side; the success value flows through`,
 				arm.match_value.start,
 			);
@@ -499,6 +518,7 @@ function mount_try_catch(
 		if (arm_text === ".fail") {
 			add_error(
 				status,
+				"case_fail_with_catch",
 				`'case .fail' competes with 'catch' — list the error cases flat (or bind a whole member with 'case E(err)')`,
 				arm.match_value.start,
 			);
@@ -516,6 +536,7 @@ function mount_try_catch(
 			if (statements.length === 1 && statements[0].node_type === "let") {
 				add_error(
 					status,
+					"try_unit_result",
 					`'try' on a unit result produces no value — its arms cannot '->' one; use a block branch '{ ... }' or 'return'`,
 					arm.match_value.start,
 				);

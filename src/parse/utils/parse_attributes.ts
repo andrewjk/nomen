@@ -30,7 +30,12 @@ export default function parse_attributes(status: ParseStatus): AttributeMeta[] {
 		consume(status); // @
 		const name_token = status.tokens[status.i];
 		if (!name_token || !/^[A-Za-z_]\w*$/.test(name_token.value)) {
-			add_error(status, "Expected attribute name after @", get_index(status));
+			add_error(
+				status,
+				"expected_attribute_name",
+				"Expected attribute name after @",
+				get_index(status),
+			);
 			break;
 		}
 		consume(status); // name
@@ -41,6 +46,7 @@ export default function parse_attributes(status: ParseStatus): AttributeMeta[] {
 			if (!value_token || value_token.value === ")") {
 				add_error(
 					status,
+					"expected_attribute_value",
 					"Expected an attribute value (string, int, float or bool literal)",
 					value_start,
 				);
@@ -61,6 +67,7 @@ export default function parse_attributes(status: ParseStatus): AttributeMeta[] {
 				} else {
 					add_error(
 						status,
+						"attribute_arguments_comptime",
 						"Attribute arguments must be comptime literals (string, int, float or bool)",
 						value_start,
 					);
@@ -69,6 +76,7 @@ export default function parse_attributes(status: ParseStatus): AttributeMeta[] {
 				if (accept(",", status)) {
 					add_error(
 						status,
+						"one_value_per_attribute",
 						"One value per attribute — repeat the attribute for more values",
 						get_index(status),
 					);
@@ -79,6 +87,7 @@ export default function parse_attributes(status: ParseStatus): AttributeMeta[] {
 		if (attrs.some((existing) => existing.name === attr.name)) {
 			add_error(
 				status,
+				"attribute_repeated",
 				`Attribute '@${attr.name}' repeated — repeats are not supported (attr/has_attr read the first)`,
 				start,
 			);

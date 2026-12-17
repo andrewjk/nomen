@@ -137,6 +137,7 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 	const wrong_length = (got: number): true => {
 		add_error(
 			status,
+			"type_mismatch_assignment",
 			`Type mismatch in assignment: ${lt.name}[${got}] (expected ${lt.name}[${length}])`,
 			right.start,
 		);
@@ -241,6 +242,7 @@ function copy_fixed_array_assignment(assign: AssignmentNode, status: CheckStatus
 		if (unproven.length > 0) {
 			add_error(
 				status,
+				"array_assign_length_unproven",
 				`Assigning to ${lt.name}[${length}] copies ${length} elements, but '${unproven_source}' ` +
 					`isn't known to hold ${length} --> constrain its length (\`${unproven_source}.length == ${length}\`)`,
 				right.start,
@@ -326,6 +328,7 @@ function accessor_set_assignment(assign: AssignmentNode, status: CheckStatus): b
 	if (!set || index === -1 || (assign.operator && !args_simple)) {
 		add_error(
 			status,
+			"cannot_assign_returns",
 			`Cannot assign to '.${call.name}(...)': it returns a copy of the element; store the new value with '.set(...)'`,
 			left.start,
 		);
@@ -428,6 +431,7 @@ export default function check_assignment_node(
 		if (copied_by) {
 			add_error(
 				status,
+				"cannot_assign_field",
 				`Cannot assign to a field here: ${element_copy_advice(type_from_value_node(base, status).name, copied_by)}`,
 				assign.left_value.start,
 			);
@@ -557,6 +561,7 @@ export default function check_assignment_node(
 		if (!lhs_value && assign.left_value.node_type === "value") {
 			add_error(
 				status,
+				"cannot_assign_lambda",
 				`cannot assign a lambda to '${lhs_value_name}' — the binding was initialized with a capture-free lambda and has no reassignable slot; declare it with '= null' (or from a named function) to reassign`,
 				assign.right_value.start,
 			);
@@ -622,7 +627,7 @@ export default function check_assignment_node(
 			type_from_value_node(assign.right_value, status),
 			status,
 		);
-		if (message) add_error(status, message, assign.right_value.start);
+		if (message) add_error(status, "element_read_needs_copy", message, assign.right_value.start);
 	}
 
 	// The mv rule (mv_rule.ts — the same predicate parameters, fields, and
@@ -669,6 +674,7 @@ export default function check_assignment_node(
 					: "store a fresh array (e.g. `Array.with(…)`)";
 			add_error(
 				status,
+				"array_store_shares_buffer",
 				`Storing '${src}' in the Array<T> field '${path_text(assign.left_value)}' would share its buffer --> ${fix}`,
 				rhs.start,
 			);
@@ -697,7 +703,7 @@ export default function check_assignment_node(
 		if (src_sv?.func_params === undefined && !array_transfer) {
 			const mv_error = mv_type_error(src_type, status);
 			if (mv_error) {
-				add_error(status, mv_error, assign.right_value.start);
+				add_error(status, "mv_not_allowed_for_type", mv_error, assign.right_value.start);
 			}
 		}
 	}
@@ -714,6 +720,7 @@ export default function check_assignment_node(
 	) {
 		add_error(
 			status,
+			"weakhandle_bind_declaration",
 			`'${value_from_value_node(assign.left_value)}' is a WeakHandle — bind it at the declaration; a handle is not re-pointed`,
 			assign.right_value.start,
 		);
@@ -746,6 +753,7 @@ export default function check_assignment_node(
 	) {
 		add_error(
 			status,
+			"lock_borrow_escapes",
 			lock_escape_message(lock_root.name, `be kept in '${left_value.name}'`),
 			assign.right_value.start,
 		);
@@ -753,7 +761,12 @@ export default function check_assignment_node(
 		return false;
 	}
 	if (!left_value) {
-		add_error(status, `Unknown variable: ${left_value_name}`, assign.left_value!.start);
+		add_error(
+			status,
+			"unknown_variable",
+			`Unknown variable: ${left_value_name}`,
+			assign.left_value!.start,
+		);
 		return false;
 	} else if (
 		left_value.is_slot_borrow &&
@@ -821,6 +834,7 @@ export default function check_assignment_node(
 		if (!(left_value.ref_source && is_var_binding(left_value.ref_source, status))) {
 			add_error(
 				status,
+				"cannot_mutate_through",
 				`cannot mutate through '${left_value_name}' — source '${left_value.ref_source ?? "?"}' is not var`,
 				assign.left_value!.start,
 			);
@@ -849,6 +863,7 @@ export default function check_assignment_node(
 		// But `var self` is pretty pointless, so let's just advise `ref self`
 		add_error(
 			status,
+			"cannot_mutate_self",
 			`Cannot mutate 'self' — it is immutable; declare as 'ref self' to allow mutation`,
 			assign.left_value!.start,
 		);
@@ -858,7 +873,12 @@ export default function check_assignment_node(
 		left_value_name !== "self"
 	) {
 		if (left_value.is_set) {
-			add_error(status, `Assignment to const: ${left_value_name}`, assign.left_value!.start);
+			add_error(
+				status,
+				"assign_to_const",
+				`Assignment to const: ${left_value_name}`,
+				assign.left_value!.start,
+			);
 			return false;
 		} else {
 			left_value.is_set = true;
@@ -874,6 +894,7 @@ export default function check_assignment_node(
 	) {
 		add_error(
 			status,
+			"cannot_mutate_field",
 			`Cannot mutate field of const reference: ${left_value_name}`,
 			assign.left_value!.start,
 		);
@@ -903,7 +924,7 @@ export default function check_assignment_node(
 					? status.values.findLast((v) => v.name === src_name)
 					: undefined;
 				if (src_sv && (src_sv.type.is_ref || src_sv.type.is_view)) {
-					add_error(status, boxing_owns_error(), assign.right_value.start);
+					add_error(status, "boxing_owns_instance", boxing_owns_error(), assign.right_value.start);
 					return false;
 				}
 				if (src_sv && is_value_struct_conformer(src_sv.type.name, trait_name, status)) {
@@ -914,7 +935,12 @@ export default function check_assignment_node(
 						status,
 					);
 					if (boxing_param_error) {
-						add_error(status, boxing_param_error, assign.right_value.start);
+						add_error(
+							status,
+							"borrowed_parameter_transfer",
+							boxing_param_error,
+							assign.right_value.start,
+						);
 					} else {
 						// Boxing a bare value-struct local is an implicit mv.
 						if (!(assign.right_value as ValueNode).is_moved) {
@@ -935,7 +961,7 @@ export default function check_assignment_node(
 					is_value_struct_conformer(init_type.name, trait_name, status) &&
 					!boxable_branch_trait_name(assign.right_value, trait_name, status)
 				) {
-					add_error(status, boxing_owns_error(), assign.right_value.start);
+					add_error(status, "boxing_owns_instance", boxing_owns_error(), assign.right_value.start);
 					return false;
 				}
 			}
@@ -1061,6 +1087,7 @@ export default function check_assignment_node(
 	if (scope_depth !== undefined && (left_value.decl_depth ?? 0) < scope_depth && right_holds_task) {
 		add_error(
 			status,
+			"outlives_async_block",
 			`'${left_value.name}' outlives the 'async' block this task belongs to — the block waits for its tasks; read the result inside it, or 'let' it from an async value`,
 			assign.right_value.start,
 		);
@@ -1111,7 +1138,12 @@ export default function check_assignment_node(
 				// A call returning a func value (`g = make_adder(2)`): the
 				// result transfers, like the declaration form.
 			} else if (assign.right_value.node_type !== "value") {
-				add_error(status, `Expected a function name`, assign.right_value.start);
+				add_error(
+					status,
+					"expected_function_name",
+					`Expected a function name`,
+					assign.right_value.start,
+				);
 			} else {
 				// Stamp the resolution: the build materializes the closure
 				// descriptor at this value site (CLOSURE.md).
@@ -1237,7 +1269,8 @@ export default function check_assignment_node(
 	// A null chain ending in an owning field (`r = h?.q`) copies it out.
 	if (!is_compound && !assign.swap) {
 		const chain_message = null_chain_field_copy_error(assign.right_value, status);
-		if (chain_message) add_error(status, chain_message, assign.right_value.start);
+		if (chain_message)
+			add_error(status, "null_chain_copies_owning_field", chain_message, assign.right_value.start);
 	}
 	const lhs_is_owning_field_store =
 		assign.left_value.node_type === "access" &&
@@ -1260,6 +1293,7 @@ export default function check_assignment_node(
 		if (!fresh_value && rhs_type.name && is_owning_struct_type(rhs_type, status)) {
 			add_error(
 				status,
+				"cannot_copy_string",
 				rhs_type.name === "string"
 					? `cannot copy a string by value — it owns its bytes; use 'mv' to transfer it, or .copy() for a deep copy`
 					: `cannot copy '${rhs_type.name}' by value — it owns heap resources; use .copy() or mv`,
@@ -1280,7 +1314,7 @@ export default function check_assignment_node(
 			status,
 		);
 		if (transfer_error) {
-			add_error(status, transfer_error, assign.right_value.start);
+			add_error(status, "borrowed_parameter_transfer", transfer_error, assign.right_value.start);
 		} else if (!assign.swap) {
 			// A `ref` alias is not the owner (STRUCT_PLAN_3 §A3.3): `mv` cannot
 			// transfer through it — mv the owner instead.
@@ -1290,6 +1324,7 @@ export default function check_assignment_node(
 			if (moved_src?.is_ref_binding) {
 				add_error(
 					status,
+					"mv_of_ref",
 					`'${(assign.right_value as ValueNode).value}' is a ref — mv the owner instead`,
 					assign.right_value.start,
 				);
@@ -1374,6 +1409,7 @@ export default function check_assignment_node(
 				if (is_const_field) {
 					add_error(
 						status,
+						"cannot_assign_const",
 						`Cannot assign to const field: ${field_access.name}`,
 						field_access.start,
 					);
@@ -1382,6 +1418,7 @@ export default function check_assignment_node(
 				if (!inside_declaring_type) {
 					add_error(
 						status,
+						"cannot_assign_readonly",
 						`Cannot assign to readonly field '${field_access.name}' from outside ${struct?.name ?? "its declaring type"}`,
 						field_access.start,
 					);
@@ -1394,6 +1431,7 @@ export default function check_assignment_node(
 			if (readonly_segment) {
 				add_error(
 					status,
+					"cannot_assign_readonly",
 					`Cannot assign to readonly field '${readonly_segment.field}' from outside ${readonly_segment.struct_name}`,
 					readonly_segment.start,
 				);
@@ -1442,6 +1480,7 @@ export default function check_assignment_node(
 					if (src_is_borrow) {
 						add_error(
 							status,
+							"cannot_store_mv",
 							`cannot store '${src_name}' into mv field '${field_access.name}' — the field takes ownership of a borrowed value; take a fresh instance, declare the parameter 'mv', or pass it with 'mv'`,
 							assign.right_value.start,
 						);
@@ -1459,6 +1498,7 @@ export default function check_assignment_node(
 						// before the donor identifier.
 						add_error(
 							status,
+							"owning_field_store_needs_mv",
 							`storing '${src_name}' into owning field '${field_access.name}' moves it — write '${field_access.name} = mv ${src_name}' to spell the transfer`,
 							assign.right_value.start,
 							{
@@ -1484,6 +1524,7 @@ export default function check_assignment_node(
 				) {
 					add_error(
 						status,
+						"capturing_closure_in_value_struct",
 						`cannot store a capturing closure in func field '${field_access.name}' of value struct '${target_type.name}' — value structs are copyable and would share the descriptor; declare the struct \`mv\` instead`,
 						assign.right_value.start,
 					);
@@ -1510,7 +1551,12 @@ export default function check_assignment_node(
 					const satisfied = evaluate_const_condition(field.constraint, status);
 					status.values.length = saved_length;
 					if (satisfied === false) {
-						add_error(status, `Constraint not satisfied: ${field.name}`, assign.right_value.start);
+						add_error(
+							status,
+							"constraint_not_satisfied",
+							`Constraint not satisfied: ${field.name}`,
+							assign.right_value.start,
+						);
 					}
 				}
 			}
@@ -1538,7 +1584,12 @@ export default function check_assignment_node(
 			const satisfied = evaluate_const_condition(left_value.constraint, status);
 			status.values.length = saved_length;
 			if (satisfied === false) {
-				add_error(status, `Constraint not satisfied: ${left_value.name}`, assign.right_value.start);
+				add_error(
+					status,
+					"constraint_not_satisfied",
+					`Constraint not satisfied: ${left_value.name}`,
+					assign.right_value.start,
+				);
 			}
 		}
 	}
@@ -1554,6 +1605,7 @@ export default function check_assignment_node(
 	) {
 		add_error(
 			status,
+			"cannot_copy_box",
 			`cannot copy '${rhs_type.name}' by value — a Box owns its pointee; use mv`,
 			assign.right_value.start,
 		);
@@ -1572,6 +1624,7 @@ export default function check_assignment_node(
 			if (!assign.swap) {
 				add_error(
 					status,
+					"cannot_assign_mv",
 					`cannot assign mv field '${rhs_type.name}' from another owner, use mv with swap`,
 					assign.right_value.start,
 				);
@@ -1590,12 +1643,14 @@ export default function check_assignment_node(
 				const field_name = (assign.right_value as AccessNode).access.name;
 				add_error(
 					status,
+					"cannot_copy_owning_field",
 					`cannot copy '${rhs_type.name}' out of field '${field_name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${rhs_type.name === "string" ? ", or .copy() for a deep copy" : ""}`,
 					assign.right_value.start,
 				);
 			} else if (!assign.swap) {
 				add_error(
 					status,
+					"mv_field_needs_swap",
 					`mv out of a field requires a swap to revalidate it`,
 					assign.right_value.start,
 				);
@@ -1619,6 +1674,7 @@ export default function check_assignment_node(
 	) {
 		add_error(
 			status,
+			"borrow_temporary_freed",
 			`'${left_value.name}' would borrow a temporary that is freed at the end of this block --> '.copy()' the value`,
 			assign.right_value.start,
 		);
@@ -1635,6 +1691,7 @@ export default function check_assignment_node(
 			if (left_value.decl_depth !== undefined && left_value.decl_depth < rhs_borrow_depth) {
 				add_error(
 					status,
+					"borrow_escapes_scope_use",
 					`borrow escapes its scope — use 'mv' (with swap) to transfer ownership`,
 					assign.right_value.start,
 				);
@@ -1682,6 +1739,7 @@ export default function check_assignment_node(
 					if (left_value.decl_depth !== undefined && left_value.decl_depth < depth) {
 						add_error(
 							status,
+							"borrow_escapes_scope_constructed",
 							`borrow escapes its scope — the constructed value would outlive its 'view' source`,
 							assign.right_value.start,
 						);
@@ -1768,6 +1826,7 @@ function check_heap_array_store(assign: AssignmentNode, status: CheckStatus): vo
 				: "store a copy (`.copy()`)";
 		add_error(
 			status,
+			"array_store_shares_buffer",
 			`Storing '${src}' in the Array<T> variable '${name}' would share its buffer --> ${fix}`,
 			value.start,
 		);

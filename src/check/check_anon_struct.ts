@@ -44,7 +44,12 @@ export default function check_anon_struct(node: AnonStructNode, status: CheckSta
 
 	for (const field of node.fields) {
 		if (seen.has(field.name)) {
-			add_error(status, `Duplicate field "${field.name}" in anonymous struct`, node.start);
+			add_error(
+				status,
+				"duplicate_field_anonymous",
+				`Duplicate field "${field.name}" in anonymous struct`,
+				node.start,
+			);
 			status.expected_type = old_expected;
 			return false;
 		}
@@ -98,6 +103,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 	if (base_type?.tuple_types?.length || base_type?.name?.startsWith("_Tuple_")) {
 		add_error(
 			status,
+			"struct_update_needs_struct",
 			`'[ .. expr, ... ]' needs a struct base with overridable fields — a tuple (${type_name(base_type)}) has none; write the tuple literal directly`,
 			node.base!.start,
 		);
@@ -107,6 +113,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 	if (base_type?.is_array) {
 		add_error(
 			status,
+			"struct_update_needs_struct",
 			`'[ .. expr, ... ]' needs a struct base — ${type_name(base_type)} is an array; use '+' to concatenate arrays`,
 			node.base!.start,
 		);
@@ -119,6 +126,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 	if (!struct || struct.is_class) {
 		add_error(
 			status,
+			"struct_update_needs_struct",
 			`'${base_type ? type_name(base_type) : "expression"}' is not a value struct — '[ .. expr, ... ]' needs a struct base`,
 			node.base!.start,
 		);
@@ -136,6 +144,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 	) {
 		add_error(
 			status,
+			"cannot_copy_owning_value",
 			`cannot copy '${base_type.name}' by value — it owns heap resources; use .copy() or mv`,
 			node.base!.start,
 		);
@@ -147,7 +156,12 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 	let result = true;
 	for (const field of node.fields) {
 		if (seen.has(field.name)) {
-			add_error(status, `Duplicate field "${field.name}" in anonymous struct`, node.start);
+			add_error(
+				status,
+				"duplicate_field_anonymous",
+				`Duplicate field "${field.name}" in anonymous struct`,
+				node.start,
+			);
 			result = false;
 			continue;
 		}
@@ -156,6 +170,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 		if (!target) {
 			add_error(
 				status,
+				"unknown_field_overrides",
 				`Unknown field '${field.name}' in [ ... ] overrides for ${struct.name}`,
 				field.value.start,
 			);
@@ -168,6 +183,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 		if (!target.value) {
 			add_error(
 				status,
+				"field_no_default",
 				`Field '${field.name}' has no default; set it in ${struct.name}(...)`,
 				field.value.start,
 			);
@@ -202,6 +218,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 			if (init_params.some((p) => p.name === field.name)) {
 				add_error(
 					status,
+					"parameter_not_override",
 					`'${field.name}' is a ${struct.name}(...) parameter, not a [ ... ] override`,
 					field.value.start,
 				);

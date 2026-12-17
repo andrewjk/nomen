@@ -48,6 +48,7 @@ export function check_enumerable_bound(struct: StructNode, status: CheckStatus):
 	if (bounded_at(struct)) return;
 	add_error(
 		status,
+		"enumerable_at_unbounded",
 		`Type '${struct.source_name ?? struct.name}' conforms to 'Enumerable' but its 'at' doesn't bound the index by one of its int fields --> declare it as 'at = (self, int i: i >= 0 && i < self.count, ref out T)'`,
 		struct.start,
 	);

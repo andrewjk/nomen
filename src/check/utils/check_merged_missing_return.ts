@@ -28,5 +28,5 @@ export default function check_merged_missing_return(func: FunctionNode, status: 
 	if (is_raw_only) {
 		return;
 	}
-	add_error(status, `Missing return`, func.start);
+	add_error(status, "missing_return", `Missing return`, func.start);
 }

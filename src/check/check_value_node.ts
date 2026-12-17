@@ -55,6 +55,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		if (node.value.startsWith("#") && node.value.length > 1) {
 			add_error(
 				status,
+				"unknown_comptime_entry",
 				`Unknown comptime entry '${node.value}' — comptime bindings come from #for loops`,
 				node.start,
 			);
@@ -63,6 +64,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		const hint = FOREIGN_VALUES[node.value];
 		add_error(
 			status,
+			"unknown_value",
 			hint ? `Unknown value: ${node.value} — ${hint}` : `Unknown value: ${node.value}`,
 			node.start,
 		);
@@ -82,7 +84,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	// clang/GAS actually decode (see build_common/string_escapes.ts).
 	if (node.value.startsWith('"')) {
 		for (const issue of scan_string_escapes(node.value)) {
-			add_error(status, issue, node.start);
+			add_error(status, "invalid_string_escape", issue, node.start);
 		}
 	}
 	// A function referenced as a VALUE (`apply(multiply, 4)`, `var func f = g`)
@@ -95,7 +97,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	}
 
 	if (status.moved_variables?.has(node.value)) {
-		add_error(status, `Variable '${node.value}' used after mv`, node.start);
+		add_error(status, "use_after_mv", `Variable '${node.value}' used after mv`, node.start);
 		return false;
 	}
 
@@ -124,6 +126,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		}
 		add_error(
 			status,
+			"nested_function_cannot_capture",
 			`Nested function cannot capture outer local '${node.value}'; closures are not supported — pass it as a parameter`,
 			node.start,
 		);
@@ -142,6 +145,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	) {
 		add_error(
 			status,
+			"cannot_move_borrowed_parameter",
 			`'${node.value}' is borrowed from the caller and cannot be moved --> declare the parameter \`mv\``,
 			node.start,
 		);
@@ -151,13 +155,14 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		const owner = decl_value.borrowed_from ? ` of '${decl_value.borrowed_from}'` : "";
 		add_error(
 			status,
+			"borrow_invalidated_mutation",
 			`Borrow '${node.value}' was invalidated by a mutation of its owner${owner}; re-fetch it after the mutation`,
 			node.start,
 		);
 		return false;
 	}
 	if (decl_value?.is_null && !status.allow_null_value && !status.is_assignment_target) {
-		add_error(status, `Variable '${node.value}' may be null`, node.start);
+		add_error(status, "variable_may_be_null", `Variable '${node.value}' may be null`, node.start);
 		return false;
 	}
 
@@ -171,7 +176,12 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		!status.is_assignment_target &&
 		!status.allow_null_value
 	) {
-		add_error(status, `Variable '${node.value}' is not initialized`, node.start);
+		add_error(
+			status,
+			"variable_not_initialized",
+			`Variable '${node.value}' is not initialized`,
+			node.start,
+		);
 		return false;
 	}
 
@@ -183,7 +193,12 @@ function check_enum_shorthand(node: ValueNode, status: CheckStatus): boolean {
 	const expected = status.expected_type;
 
 	if (!expected?.name) {
-		add_error(status, `Cannot resolve .${case_name} without a type hint`, node.start);
+		add_error(
+			status,
+			"enum_case_needs_type",
+			`Cannot resolve .${case_name} without a type hint`,
+			node.start,
+		);
 		return false;
 	}
 
@@ -204,6 +219,7 @@ function check_enum_shorthand(node: ValueNode, status: CheckStatus): boolean {
 		if (!mono) {
 			add_error(
 				status,
+				"generic_enum_needs_type_arguments",
 				`Cannot resolve .${case_name}: generic enum ${enum_node.name} requires concrete type arguments`,
 				node.start,
 			);
@@ -219,7 +235,12 @@ function check_enum_shorthand(node: ValueNode, status: CheckStatus): boolean {
 			node.is_enum_shorthand = true;
 			return true;
 		} else {
-			add_error(status, `Unknown enum case: .${case_name} on ${enum_node.name}`, node.start);
+			add_error(
+				status,
+				"unknown_enum_case",
+				`Unknown enum case: .${case_name} on ${enum_node.name}`,
+				node.start,
+			);
 			return false;
 		}
 	}
@@ -232,11 +253,21 @@ function check_enum_shorthand(node: ValueNode, status: CheckStatus): boolean {
 			node.is_enum_shorthand = true;
 			return true;
 		} else {
-			add_error(status, `Unknown bitset case: .${case_name} on ${expected.name}`, node.start);
+			add_error(
+				status,
+				"unknown_bitset_case",
+				`Unknown bitset case: .${case_name} on ${expected.name}`,
+				node.start,
+			);
 			return false;
 		}
 	}
 
-	add_error(status, `Type ${expected.name} is not an enum or bitset`, node.start);
+	add_error(
+		status,
+		"type_not_enum_bitset",
+		`Type ${expected.name} is not an enum or bitset`,
+		node.start,
+	);
 	return false;
 }

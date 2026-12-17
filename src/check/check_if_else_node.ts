@@ -38,6 +38,7 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 			const hint = find_result_enum(t.name, status) ? " (use '!!' for results)" : "";
 			add_error(
 				status,
+				"coalesce_not_nullable",
 				`'??' needs a nullable left — '${display}' is not nullable; the exit could never run${hint}`,
 				if_else.start,
 			);
@@ -49,7 +50,12 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	const condition_type = type_from_value_node(if_else.condition, status);
 	const not_bool = bool_condition_error(condition_type, status.errors.length);
 	if (not_bool !== undefined) {
-		add_error(status, `If/else condition must be a bool, not ${not_bool}`, if_else.condition.start);
+		add_error(
+			status,
+			"if_condition_not_bool",
+			`If/else condition must be a bool, not ${not_bool}`,
+			if_else.condition.start,
+		);
 	}
 
 	status.stack.push(if_else);
@@ -117,7 +123,12 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 			if (contributing_count > 0 && set_count === contributing_count) {
 				value.is_set = true;
 			} else if (set_count > 0 && set_count < contributing_count) {
-				add_error(status, `Const set incompletely: ${value.name}`, if_else.start);
+				add_error(
+					status,
+					"const_not_fully_set",
+					`Const set incompletely: ${value.name}`,
+					if_else.start,
+				);
 			}
 		}
 
@@ -293,7 +304,12 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	if (if_else.if_branch && !if_else.else_branch) {
 		const parent = status.stack.at(-1);
 		if (parent && (parent.node_type === "declare" || parent.node_type === "assign")) {
-			add_error(status, "If expression must have an else branch", if_else.start);
+			add_error(
+				status,
+				"if_expression_needs_else",
+				"If expression must have an else branch",
+				if_else.start,
+			);
 		}
 	}
 }

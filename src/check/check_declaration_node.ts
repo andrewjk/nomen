@@ -281,10 +281,20 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 
 	if (decl.func_params) {
 		if (is_view_keyword) {
-			add_error(status, `'view' cannot declare a function-typed binding`, decl.start);
+			add_error(
+				status,
+				"view_function_binding",
+				`'view' cannot declare a function-typed binding`,
+				decl.start,
+			);
 		}
 		if (is_ref_keyword) {
-			add_error(status, `'ref' cannot declare a function-typed binding`, decl.start);
+			add_error(
+				status,
+				"ref_function_binding",
+				`'ref' cannot declare a function-typed binding`,
+				decl.start,
+			);
 		}
 		// A func-typed BINDING takes the initializer's address: the lambda (or
 		// named function) is invoked through the variable's func value with a
@@ -306,6 +316,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		) {
 			add_error(
 				status,
+				"cannot_assign_null",
 				`cannot assign null to a non-nullable func — declare it 'func?' (or 'Func<...>?')`,
 				decl.value.start,
 			);
@@ -739,12 +750,13 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					} else {
 						add_error(
 							status,
+							"cannot_copy_trait",
 							`cannot copy a trait handle — use 'mv ${src_name}' to transfer it, or box a fresh instance`,
 							decl.value.start,
 						);
 					}
 				} else if (src_sv && (src_sv.type.is_ref || src_sv.type.is_view)) {
-					add_error(status, boxing_owns_error(), decl.value.start);
+					add_error(status, "boxing_owns_instance", boxing_owns_error(), decl.value.start);
 				} else if (src_sv && is_value_struct_conformer(src_sv.type.name, decl.type.name!, status)) {
 					// Boxing a borrowed mv-struct parameter is an implicit mv of a
 					// value with no owner to give (B3).
@@ -753,7 +765,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 						status,
 					);
 					if (boxing_param_error) {
-						add_error(status, boxing_param_error, decl.value.start);
+						add_error(status, "borrowed_parameter_transfer", boxing_param_error, decl.value.start);
 					} else {
 						// Boxing a bare value-struct local is an implicit mv (T2):
 						// invalidate the donor exactly like a `mv` declaration.
@@ -785,7 +797,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					is_value_struct_conformer(init_type.name, decl.type.name!, status) &&
 					!boxable_branch_trait_name(decl.value, decl.type.name!, status)
 				) {
-					add_error(status, boxing_owns_error(), decl.value.start);
+					add_error(status, "boxing_owns_instance", boxing_owns_error(), decl.value.start);
 				}
 			}
 
@@ -839,7 +851,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				// load when the body declares a nested function — the desugar's
 				// binding, not one the user wrote.)
 				const message = element_read_owner_error(decl.value, decl.type, status, true);
-				if (message) add_error(status, message, decl.value!.start);
+				if (message) add_error(status, "element_read_needs_copy", message, decl.value!.start);
 			}
 		}
 
@@ -865,7 +877,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		) {
 			const mv_error = mv_type_error(decl.type, status);
 			if (mv_error) {
-				add_error(status, mv_error, decl.start);
+				add_error(status, "mv_not_allowed_for_type", mv_error, decl.start);
 			}
 		}
 
@@ -918,6 +930,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 						: undefined;
 				add_error(
 					status,
+					"mv_transfers_nothing",
 					`'mv' on '${decl.name}' transfers nothing — the initializer is a fresh value with no owner to surrender; declare it without 'mv'`,
 					decl.value.start,
 					fix,
@@ -937,6 +950,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		if (is_view_keyword && decl.value && !decl.type.is_view) {
 			add_error(
 				status,
+				"view_binding_requires",
 				`'view' binding requires a view value (e.g. a .slice() result), got ${decl.type.name}`,
 				decl.value.start,
 			);
@@ -944,6 +958,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		if (!is_view_keyword && !declared_type_is_view && decl.type.is_view && decl.value) {
 			add_error(
 				status,
+				"view_binding_needs_view",
 				`binding a view requires the 'view' keyword (e.g. 'view name = ...' or 'var view name = ...')`,
 				decl.value.start,
 			);
@@ -998,6 +1013,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					const copy_read = element_copy_read_name(decl.value, status);
 					add_error(
 						status,
+						"ref_to_copy",
 						copy_read
 							? `'ref' can't alias the copy '${copy_read}' returns — borrow the element with '.at(i)', or use a plain binding`
 							: sliceable
@@ -1009,6 +1025,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				if (decl.value && !ref_src && decl.value.node_type === "value") {
 					add_error(
 						status,
+						"ref_needs_binding",
 						`'ref' requires an existing binding to alias, got an owned value`,
 						decl.value.start,
 					);
@@ -1021,6 +1038,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				if (decl.value && !ref_src && decl.value.node_type !== "value") {
 					add_error(
 						status,
+						"ref_needs_binding",
 						`'ref' requires an existing binding to alias, got an owned value`,
 						decl.value.start,
 					);
@@ -1031,6 +1049,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			if (decl.value && (decl.value as ValueNode).is_moved) {
 				add_error(
 					status,
+					"mv_through_ref",
 					`'ref' binds an alias — 'mv' cannot transfer through it`,
 					decl.value.start,
 				);
@@ -1110,6 +1129,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			if (!fresh_value && val_type.name && is_owning_struct_type(val_type, status)) {
 				add_error(
 					status,
+					"cannot_copy_string",
 					val_type.name === "string"
 						? `cannot copy a string by value — it owns its bytes; use 'mv' to transfer it, or .copy() for a deep copy`
 						: `cannot copy '${val_type.name}' by value — it owns heap resources; use .copy() or mv`,
@@ -1122,12 +1142,14 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				// never alias.
 				add_error(
 					status,
+					"cannot_copy_box",
 					`cannot copy a Box binding by value — it owns its pointee; use mv`,
 					decl.value.start,
 				);
 			} else if (owning_enum) {
 				add_error(
 					status,
+					"cannot_copy_mv_enum",
 					`cannot copy '${val_type.name}' by value — it is a \`mv enum\`; use mv`,
 					decl.value.start,
 				);
@@ -1137,7 +1159,8 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		// same; it has no swap, so the copy must be spelled (`h?.p?.copy()`).
 		if (!is_ref_keyword) {
 			const chain_message = null_chain_field_copy_error(decl.value, status);
-			if (chain_message) add_error(status, chain_message, decl.value!.start);
+			if (chain_message)
+				add_error(status, "null_chain_copies_owning_field", chain_message, decl.value!.start);
 		}
 		// Copying a mv struct out of a field (`var X b = obj.field`)
 		// duplicates the backing pointer; the field must be moved out with a swap
@@ -1186,12 +1209,14 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				) {
 					add_error(
 						status,
+						"cannot_destructure_out",
 						`cannot destructure '${field_type.name}' out of an array element — bind the element first (\`var e = pairs.at(i)\`) or read the field with .copy()`,
 						decl.value.start,
 					);
 				} else if (!decl.value.is_moved && !temp_rhs) {
 					add_error(
 						status,
+						"cannot_copy_owning_field",
 						`cannot copy '${field_type.name}' out of field '${field_name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${field_type.name === "string" ? ", or .copy() for a deep copy" : ""}`,
 						decl.value.start,
 					);
@@ -1199,6 +1224,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					if (!access_field.destructure_move && !temp_rhs) {
 						add_error(
 							status,
+							"mv_field_needs_swap",
 							`mv out of a field requires a swap to revalidate it`,
 							decl.value.start,
 						);
@@ -1248,6 +1274,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 							status.errors.length = errors_before_swap;
 							add_error(
 								status,
+								"no_empty_value_for_swap",
 								`no empty value of '${field_type.name}' can be synthesized for the transfer swap — give every field a default value, or make owning fields nullable`,
 								decl.value.start,
 							);
@@ -1292,7 +1319,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				status,
 			);
 			if (transfer_error) {
-				add_error(status, transfer_error, decl.value.start);
+				add_error(status, "borrowed_parameter_transfer", transfer_error, decl.value.start);
 			} else if (!decl.swap) {
 				// A `ref` alias is not the owner (STRUCT_PLAN_3 §A3.3): `mv`
 				// cannot transfer through it — mv the owner instead.
@@ -1300,6 +1327,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				if (moved_src?.is_ref_binding) {
 					add_error(
 						status,
+						"mv_of_ref",
 						`'${(decl.value as ValueNode).value}' is a ref — mv the owner instead`,
 						decl.value.start,
 					);
@@ -1343,6 +1371,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		if (!is_ref_keyword && class_alias_src !== undefined && !decl.value?.is_moved) {
 			add_error(
 				status,
+				"aliased_value_copied",
 				`'${class_alias_src}' is aliased — use 'ref' to share it, 'mv' to transfer it, or '.copy()' for a deep copy`,
 				decl.value!.start,
 			);
@@ -1383,6 +1412,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					if (status.scope_depth < depth) {
 						add_error(
 							status,
+							"borrow_escapes_scope_constructed",
 							`borrow escapes its scope — the constructed value would outlive its 'view' source`,
 							decl.value.start,
 						);
@@ -1536,7 +1566,12 @@ function reject_same_scope_redeclaration(decl: DeclarationNode, status: CheckSta
 		if (v.decl_depth === undefined || v.decl_depth < status.scope_depth) continue;
 		if (v.name !== decl.name || v.decl_depth !== status.scope_depth) continue;
 		if (v.start === decl.start) return;
-		add_error(status, `Variable already declared in this scope: ${decl.name}`, decl.start);
+		add_error(
+			status,
+			"variable_already_declared",
+			`Variable already declared in this scope: ${decl.name}`,
+			decl.start,
+		);
 		return;
 	}
 }
@@ -1587,6 +1622,7 @@ function check_constraint(decl: DeclarationNode, status: CheckStatus) {
 	if (constraint_type.name && constraint_type.name !== "bool") {
 		add_error(
 			status,
+			"constraint_not_bool",
 			`Constraint must be a boolean expression, got ${constraint_type.name}`,
 			decl.constraint.start,
 		);
@@ -1618,7 +1654,12 @@ function check_constraint(decl: DeclarationNode, status: CheckStatus) {
 	status.values.length = saved_length;
 
 	if (satisfied === false) {
-		add_error(status, `Constraint not satisfied: ${decl.name}`, decl.value.start);
+		add_error(
+			status,
+			"constraint_not_satisfied",
+			`Constraint not satisfied: ${decl.name}`,
+			decl.value.start,
+		);
 	}
 }
 
@@ -2008,6 +2049,7 @@ function check_heap_array_binding(decl: DeclarationNode, status: CheckStatus): b
 	const copy = t.is_nullable_array ? `${name}?.copy()` : `${name}.copy()`;
 	add_error(
 		status,
+		"binding_shares_buffer",
 		`Binding '${name}' to '${decl.name}' would share its buffer --> transfer it with \`mv ${name}\`, or bind a copy (\`${copy}\`)`,
 		value.start,
 	);

@@ -36,6 +36,7 @@ export default function check_with_block(
 	if (status.with_targets?.includes(info.target_text)) {
 		add_error(
 			status,
+			"lock_already_held",
 			`'${info.target_text}' is already held by an enclosing 'with' — taking it again would deadlock`,
 			info.target_start,
 		);
@@ -51,6 +52,7 @@ export default function check_with_block(
 	if (!is_mutex && !is_locked) {
 		add_error(
 			status,
+			"with_needs_lock",
 			`'with' takes a Mutex or a Locked<T>, but '${info.target_text}' is a ${t.name}`,
 			info.target_start,
 		);
@@ -62,6 +64,7 @@ export default function check_with_block(
 		if (binding) {
 			add_error(
 				status,
+				"mutex_guards_no_value",
 				`A Mutex guards no value to bind — hold a Locked<T> to work on a value ('with(${info.target_text}) { … }' just locks)`,
 				info.binding_start ?? info.target_start,
 			);
@@ -72,6 +75,7 @@ export default function check_with_block(
 	if (!binding) {
 		add_error(
 			status,
+			"locked_needs_binding",
 			`'with' on a Locked<T> needs a binding for its value: 'with(${info.target_text}) (ref value) { … }'`,
 			info.target_start,
 		);

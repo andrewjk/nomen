@@ -9,6 +9,7 @@ export const TITLES = {
 	home: "Nomen",
 	readme: "Nomen — README",
 	spec: "Nomen Language Specification",
+	errors: "Nomen Compiler Errors",
 	playground: "Nomen Playground",
 	share_preview: "Share preview",
 } as const;

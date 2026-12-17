@@ -536,6 +536,7 @@ function generate_c_function(
 				if (!seeded) {
 					if (!status.build_errors) status.build_errors = [];
 					status.build_errors.push({
+						code: "use_c_constructor_default",
 						message: `mv struct '${struct_name}' has a use_c constructor and field '${field.name}' has a non-literal default — assign it in the #init body`,
 						start: func.start,
 					});

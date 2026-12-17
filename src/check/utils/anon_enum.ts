@@ -74,12 +74,14 @@ export function get_or_create_anon_enum(
 			if (t.is_view) {
 				add_error(
 					status,
+					"enum_payload_view",
 					`enum case payloads cannot be 'view' — materialize the value ('.to_string()') or re-slice from the source on use`,
 					t.start ?? 0,
 				);
 			} else if (t.name && struct_has_view_fields(t.name, status)) {
 				add_error(
 					status,
+					"enum_payload_view_struct",
 					`enum case payloads cannot be '${t.name}' — structs with 'view' fields are scope-local; store the fields (the views) instead`,
 					t.start ?? 0,
 				);

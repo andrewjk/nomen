@@ -36,10 +36,10 @@ export default function expect_close_angle(status: ParseStatus): boolean {
 			token.value = ">>";
 			return true;
 		}
-		add_error(status, "Expected >", get_index(status));
+		add_error(status, "expected_token", "Expected >", get_index(status));
 	} else {
 		const last = status.tokens.at(-1);
-		add_error(status, "Expected token", last ? last.i + last.value.length : 0);
+		add_error(status, "expected_token", "Expected token", last ? last.i + last.value.length : 0);
 	}
 	return false;
 }

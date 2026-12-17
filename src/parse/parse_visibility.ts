@@ -34,7 +34,12 @@ export default function parse_visibility(
 		case "view":
 		case "ref": {
 			if (visibility === "internal" && status.stack.at(-1)?.node_type === "trait") {
-				add_error(status, `Trait fields cannot be ${visibility}`, get_index(status));
+				add_error(
+					status,
+					"trait_field_modifier",
+					`Trait fields cannot be ${visibility}`,
+					get_index(status),
+				);
 				consume(status);
 			} else {
 				parse_declaration(visibility, next, status);
@@ -61,7 +66,12 @@ export default function parse_visibility(
 				break;
 			}
 			if (visibility === "internal" && status.stack.at(-1)?.node_type === "trait") {
-				add_error(status, `Trait fields cannot be ${visibility}`, get_index(status));
+				add_error(
+					status,
+					"trait_field_modifier",
+					`Trait fields cannot be ${visibility}`,
+					get_index(status),
+				);
 				consume(status);
 			} else {
 				parse_declaration(visibility, "mv", status);
@@ -109,7 +119,12 @@ export default function parse_visibility(
 			} else if (next2 === "bitset") {
 				parse_bitset(visibility, status);
 			} else {
-				add_error(status, `Expected enum or bitset after checked`, get_index(status));
+				add_error(
+					status,
+					"expected_enum_bitset",
+					`Expected enum or bitset after checked`,
+					get_index(status),
+				);
 				consume(status);
 			}
 			break;
@@ -124,7 +139,12 @@ export default function parse_visibility(
 		}
 		case "func": {
 			if (visibility === "internal" && status.stack.at(-1)?.node_type === "trait") {
-				add_error(status, `Trait functions cannot be ${visibility}`, get_index(status));
+				add_error(
+					status,
+					"trait_function_modifier",
+					`Trait functions cannot be ${visibility}`,
+					get_index(status),
+				);
 				consume(status);
 			} else {
 				parse_function(visibility, status);
@@ -148,7 +168,12 @@ export default function parse_visibility(
 			if (peek_current(status) === "func") {
 				parse_function(visibility, status, undefined, true, false, unsafe_fn);
 			} else {
-				add_error(status, "Expected func after inline", get_index(status));
+				add_error(
+					status,
+					"expected_func_after_inline",
+					"Expected func after inline",
+					get_index(status),
+				);
 			}
 			break;
 		}
@@ -159,7 +184,12 @@ export default function parse_visibility(
 			if (peek_current(status) === "func") {
 				parse_function(visibility, status, undefined, false, true);
 			} else {
-				add_error(status, "Expected func after foreign", get_index(status));
+				add_error(
+					status,
+					"expected_func_after_foreign",
+					"Expected func after foreign",
+					get_index(status),
+				);
 			}
 			break;
 		}
@@ -176,14 +206,24 @@ export default function parse_visibility(
 				if (peek_current(status) === "func") {
 					parse_function(visibility, status, undefined, true, false, true);
 				} else {
-					add_error(status, "Expected func after inline", get_index(status));
+					add_error(
+						status,
+						"expected_func_after_inline",
+						"Expected func after inline",
+						get_index(status),
+					);
 				}
 				break;
 			}
 			if (peek_current(status) === "func") {
 				parse_function(visibility, status, undefined, false, false, true);
 			} else {
-				add_error(status, "Expected func after unsafe", get_index(status));
+				add_error(
+					status,
+					"expected_func_after_unsafe",
+					"Expected func after unsafe",
+					get_index(status),
+				);
 			}
 			break;
 		}
@@ -205,7 +245,12 @@ export default function parse_visibility(
 				consume(status); // consume handle
 				parse_function(visibility, status, "#handle");
 			} else {
-				add_error(status, `Expected #init, #destroy or #handle after pub`, get_index(status));
+				add_error(
+					status,
+					"expected_member_after_pub",
+					`Expected #init, #destroy or #handle after pub`,
+					get_index(status),
+				);
 				consume(status);
 			}
 			break;
@@ -214,6 +259,7 @@ export default function parse_visibility(
 		default: {
 			add_error(
 				status,
+				"visibility_not_allowed",
 				`Visibility can only be set for const, var, mv, readonly, struct, trait or func`,
 				get_index(status),
 			);

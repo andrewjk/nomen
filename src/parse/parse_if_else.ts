@@ -34,6 +34,7 @@ export default function parse_if_else(status: ParseStatus): IfElseNode {
 				if (!said_else_if) {
 					add_error(
 						status,
+						"else_if_not_supported",
 						`'else if' isn't supported — use a 'switch' for chained conditions`,
 						get_index(status),
 					);
@@ -70,6 +71,7 @@ function parse_if_branch(status: ParseStatus): BranchNode | null {
 	if (fat_arrow !== undefined) {
 		add_error(
 			status,
+			"arrow_introduces_lambda",
 			`'=>' introduces a lambda — use '->' for a one-line branch value, or 'return' for a function return`,
 			fat_arrow,
 		);
@@ -84,6 +86,7 @@ function parse_if_branch(status: ParseStatus): BranchNode | null {
 	if (let_start !== undefined) {
 		add_error(
 			status,
+			"let_yields_block",
 			`'let' yields a block branch — use '->' for a one-line branch value`,
 			let_start,
 		);

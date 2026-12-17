@@ -19,7 +19,7 @@ export default function parse_panic_or_todo(name: "panic" | "todo", status: Pars
 	// The message always sits in parentheses, like an attribute value.
 	const open_start = get_index(status);
 	if (!accept("(", status)) {
-		add_error(status, `Expected ( after ${name}`, open_start);
+		add_error(status, "expected_open_paren", `Expected ( after ${name}`, open_start);
 	}
 
 	const message_start = get_index(status);
@@ -27,13 +27,13 @@ export default function parse_panic_or_todo(name: "panic" | "todo", status: Pars
 	if (message && message.startsWith('"') && message.endsWith('"')) {
 		message = consume(status).substring(1, message.length - 1);
 	} else {
-		add_error(status, `Expected a ${name} message`, message_start);
+		add_error(status, "expected_message", `Expected a ${name} message`, message_start);
 		message = undefined;
 	}
 
 	const close_start = get_index(status);
 	if (!accept(")", status)) {
-		add_error(status, `Expected ) after ${name} message`, close_start);
+		add_error(status, "expected_close_paren", `Expected ) after ${name} message`, close_start);
 	}
 
 	const node =

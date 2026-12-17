@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { error_code_url } from "../../src/error_codes.ts";
 import type CompileError from "../../src/types/CompileError.ts";
 
 interface FileMarker {
@@ -76,6 +77,11 @@ export function render_warnings(source: string, warnings: CompileError[]): strin
 	return render_messages(source, warnings, "Warning");
 }
 
+// The link to the diagnostic's entry on the errors page.
+function see_line(message: CompileError): string[] {
+	return message.code ? [` See: ${error_code_url(message.code)}`] : [];
+}
+
 function render_messages(
 	source: string,
 	messages: CompileError[],
@@ -110,7 +116,7 @@ function render_messages(
 		// from a line of the program): the message alone, rather than a
 		// `File: :0:1` pointing at nothing.
 		if (markers.length > 0 && rel_path === "") {
-			blocks.push(`${severity}: ${message.message}`);
+			blocks.push([`${severity}: ${message.message}`, ...see_line(message)].join("\n"));
 			continue;
 		}
 
@@ -144,6 +150,7 @@ function render_messages(
 				`${gutter} |`,
 				`${file_line} | ${display_line}`,
 				`${gutter} | ${" ".repeat(visual_start(line_text, col))}${squiggle}`,
+				...see_line(message),
 			].join("\n"),
 		);
 	}

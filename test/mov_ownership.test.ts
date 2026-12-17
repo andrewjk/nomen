@@ -8,7 +8,7 @@ import test_error from "./test_error";
 // (test/mv.test.ts pins those shapes); the assertions here are
 // about the diagnostics themselves, so the payload is stripped.
 const without_fix = (errors: CompileError[]) =>
-	errors.map(({ message, line, column, start }) => ({ message, line, column, start }));
+	errors.map(({ code, message, line, column, start }) => ({ code, message, line, column, start }));
 
 // STRUCT_PLAN_3 B5 — the field restrictions collapsed into the Copyable
 // verifier: a class/trait-typed field (like a declared-mv or Box field)

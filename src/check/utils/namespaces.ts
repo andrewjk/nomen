@@ -182,7 +182,12 @@ export function report_not_imported(
 	if (status.reported_scope_errors?.has(key)) return;
 	status.reported_scope_errors?.add(key);
 	const hint = decl_ns === ".." ? "" : ` --> add 'import ${decl_ns}' to this file`;
-	add_error(status, `Namespace ${decl_ns} is not imported: ${name}${hint}`, start);
+	add_error(
+		status,
+		"namespace_not_imported",
+		`Namespace ${decl_ns} is not imported: ${name}${hint}`,
+		start,
+	);
 }
 
 /**

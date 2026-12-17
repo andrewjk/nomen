@@ -73,6 +73,7 @@ export default function check_length_effects(func: FunctionNode, status: CheckSt
 			if (ctx.exits.some((x) => x.eq !== amount)) {
 				add_error(
 					status,
+					"length_effect_not_met",
 					`Length effect not met: '${spelled}' — some path to a return does not end with '${target} = ${amount}'`,
 					effect.start,
 				);
@@ -82,6 +83,7 @@ export default function check_length_effects(func: FunctionNode, status: CheckSt
 		if (lit === undefined) {
 			add_error(
 				status,
+				"length_effect_needs_integer",
 				`Length effect '${spelled}' needs an integer literal amount`,
 				effect.right_value.start,
 			);
@@ -92,6 +94,7 @@ export default function check_length_effects(func: FunctionNode, status: CheckSt
 		if (ctx.exits.length > 0 && worst < need) {
 			add_error(
 				status,
+				"length_effect_not_met",
 				`Length effect not met: '${spelled}' — ${describe(worst, target)} on some path`,
 				effect.start,
 			);
@@ -413,6 +416,7 @@ function check_readonly_writes(func: FunctionNode, status: CheckStatus) {
 		reported.add(path);
 		add_error(
 			status,
+			"changes_readonly_field",
 			`'${func.name}' changes readonly field '${path}' without declaring it --> add 'out: ${path} = …' (or '+= k' / '-= k') to its signature`,
 			at,
 			declare_effect_quick_fix(func, path),

@@ -29,12 +29,17 @@ export default function parse_switch(status: ParseStatus): SwitchNode {
 			accept("_", status);
 			const branch = parse_case_branch(status);
 			if (switch_node.else_branch) {
-				add_error(status, "Only one 'case _' arm is allowed", catchall_start);
+				add_error(
+					status,
+					"duplicate_catch_all_arm",
+					"Only one 'case _' arm is allowed",
+					catchall_start,
+				);
 			} else if (branch) {
 				switch_node.else_branch = branch;
 			}
 			if (peek_current(status) === "case") {
-				add_error(status, "'case _' must be the last arm", get_index(status));
+				add_error(status, "catch_all_not_last", "'case _' must be the last arm", get_index(status));
 			}
 			continue;
 		}
@@ -47,6 +52,7 @@ export default function parse_switch(status: ParseStatus): SwitchNode {
 	if (peek_current(status) === "else") {
 		add_error(
 			status,
+			"else_in_switch",
 			`'else' is not a switch arm — the catch-all is 'case _ -> ...'`,
 			get_index(status),
 		);
@@ -61,6 +67,7 @@ export default function parse_switch(status: ParseStatus): SwitchNode {
 		// lives inside the braces as `case _`.
 		add_error(
 			status,
+			"switch_else_outside_braces",
 			`switch arms live inside the braces — the catch-all is 'case _ -> ...'`,
 			get_index(status),
 		);
@@ -78,6 +85,7 @@ function parse_case_branch(status: ParseStatus): BranchNode | null {
 	if (fat_arrow !== undefined) {
 		add_error(
 			status,
+			"arrow_introduces_lambda",
 			`'=>' introduces a lambda — use '->' for a one-line branch value, or 'return' for a function return`,
 			fat_arrow,
 		);
@@ -89,6 +97,7 @@ function parse_case_branch(status: ParseStatus): BranchNode | null {
 	if (let_start !== undefined) {
 		add_error(
 			status,
+			"let_yields_block",
 			`'let' yields a block branch — use '->' for a one-line branch value`,
 			let_start,
 		);

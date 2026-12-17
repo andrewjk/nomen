@@ -14,6 +14,7 @@ export default function consume_name(status: ParseStatus): string {
 	if (RESERVED_WORDS.has(name)) {
 		add_error(
 			status,
+			"reserved_word",
 			`'${name}' is a reserved word and cannot be used as a name`,
 			token ? token.i : 0,
 		);

@@ -1,3 +1,5 @@
+import type CompileError from "./CompileError.ts";
+
 export default interface BuildResult {
 	headers: string;
 	code: string;
@@ -24,7 +26,7 @@ export default interface BuildResult {
 	 * Build-phase errors (e.g. a function has raw blocks for other arches but
 	 * none matching the target architecture).
 	 */
-	errors?: { message: string; start: number; line: number; column: number }[];
+	errors?: CompileError[];
 	/**
 	 * Whether this build's TU emitted the WeakHandle registry definition
 	 * (external linkage). `build_split` reads it off the system TU and hands

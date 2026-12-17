@@ -29,6 +29,10 @@ Flags worth knowing:
 - [ ] `nomen test` passes
 - [ ] `nomen format` produces no diffs (run it, then re-`check`)
 
+Every error and warning ends with a `See:` link to its entry on
+<https://nomenlang.dev/errors>, named by a stable code (`#unknown_variable`).
+The entry lists the forms the message takes.
+
 ## Language Directives
 
 The rules below trip up newcomers and LLMs. Follow them.

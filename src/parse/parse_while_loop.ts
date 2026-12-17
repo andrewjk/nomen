@@ -22,7 +22,12 @@ export default function parse_while_loop(status: ParseStatus) {
 		// Name the actual problem: falling through to the body-brace expect
 		// reports a misleading "Expected {" against the loop body.
 		if (peek_current(status) === "{") {
-			add_error(status, `Expected update clause after ';'`, get_index(status));
+			add_error(
+				status,
+				"expected_update_clause",
+				`Expected update clause after ';'`,
+				get_index(status),
+			);
 		} else {
 			update = parse_expression(status);
 		}

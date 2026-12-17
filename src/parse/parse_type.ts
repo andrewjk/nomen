@@ -29,7 +29,12 @@ function parse_type_base(status: ParseStatus): Type {
 		consume(status); // #
 		const word = consume(status);
 		if (word !== "self") {
-			add_error(status, `unknown comptime type '#${word}' — only '#self' is defined`, start);
+			add_error(
+				status,
+				"unknown_comptime_type",
+				`unknown comptime type '#${word}' — only '#self' is defined`,
+				start,
+			);
 			return new Type("");
 		}
 		const type = new Type("#self");
@@ -72,6 +77,7 @@ function parse_type_base(status: ParseStatus): Type {
 		if (type.elem) {
 			add_error(
 				status,
+				"nested_arrays_tuples",
 				`nested arrays of tuples/enums are not supported — an element cannot be both a tuple and an array`,
 				start,
 			);
@@ -105,7 +111,7 @@ function parse_type_base(status: ParseStatus): Type {
 	let base = base_in;
 	const retired = RETIRED_FLOAT_TYPES[base];
 	if (retired) {
-		add_error(status, `'${base}' has retired — use '${retired}'`, start);
+		add_error(status, "retired_name", `'${base}' has retired — use '${retired}'`, start);
 		base = retired;
 	}
 	// `Self` is reserved (and undocumented) — the struct's own type spells
@@ -113,7 +119,12 @@ function parse_type_base(status: ParseStatus): Type {
 	// Rejecting here catches the trait-declaration path, whose body-less
 	// signatures the checker never resolves, with one clear message.
 	if (base === "Self") {
-		add_error(status, `'Self' is not a type — spell the struct's own type as '#self'`, start);
+		add_error(
+			status,
+			"self_type_spelling",
+			`'Self' is not a type — spell the struct's own type as '#self'`,
+			start,
+		);
 	}
 	const type = new Type(base);
 	if (qualifier) type.qualifier = qualifier;
@@ -140,7 +151,7 @@ function parse_type_base(status: ParseStatus): Type {
 		const case_start = get_index(status);
 		const case_name = consume(status);
 		if (!/^[A-Za-z_]\w*$/.test(case_name)) {
-			add_error(status, `Invalid enum case name: ${case_name}`, case_start);
+			add_error(status, "invalid_enum_case", `Invalid enum case name: ${case_name}`, case_start);
 		} else {
 			type.case_enum = type.name;
 			type.case_name = case_name;
@@ -162,7 +173,12 @@ function parse_type_base(status: ParseStatus): Type {
 		// pointers, and no pointer-to-array. (Pointer-to-pointer would also
 		// parse here as `ptr ptr T`; reject it with the same rule.)
 		if (type.is_view || type.is_ref || type.is_array || type.is_pointer) {
-			add_error(status, `ptr type cannot be combined with view/ref/array or another ptr`, start);
+			add_error(
+				status,
+				"ptr_type_cannot_combined",
+				`ptr type cannot be combined with view/ref/array or another ptr`,
+				start,
+			);
 		}
 		type.is_pointer = true;
 		type.is_view = undefined;
@@ -187,7 +203,12 @@ function parse_type_base(status: ParseStatus): Type {
 			type.is_nullable_array = true;
 		}
 		if (elem.name === "func" && elem.func_params === undefined) {
-			add_error(status, `a func type cannot be an array or container element type`, start);
+			add_error(
+				status,
+				"func_type_cannot_array",
+				`a func type cannot be an array or container element type`,
+				start,
+			);
 		}
 		if (elem.is_array) {
 			// `Array<Array<int>>` / `Array<int[]>` / `Array<Array<Array<int>>>` —
@@ -238,11 +259,17 @@ function parse_type_base(status: ParseStatus): Type {
 	if (type.name === "Func" && type.type_args?.length) {
 		add_error(
 			status,
+			"func_generic_removed",
 			`Func<...> has been removed — spell func types as 'func (params, out result)'`,
 			start,
 		);
 		if (type.is_array || type.is_pointer || type.is_view || type.is_ref) {
-			add_error(status, `Func<...> cannot be combined with '[]'/'ptr'/'view'/'ref'`, start);
+			add_error(
+				status,
+				"func_type_cannot_combine",
+				`Func<...> cannot be combined with '[]'/'ptr'/'view'/'ref'`,
+				start,
+			);
 			return type;
 		}
 		const args = type.type_args;
@@ -259,6 +286,7 @@ function parse_type_base(status: ParseStatus): Type {
 			if (args[i].name === "void") {
 				add_error(
 					status,
+					"void_type_argument",
 					`'void' is only allowed as the result (last) type argument of Func<...>`,
 					start,
 				);
@@ -311,6 +339,7 @@ function apply_array_suffix(type: Type, status: ParseStatus): void {
 		if (nested_chain_depth(type) >= 4) {
 			add_error(
 				status,
+				"nested_arrays_deeper",
 				`nested arrays deeper than five levels are not supported`,
 				type.start ?? get_index(status),
 			);
@@ -392,7 +421,7 @@ function parse_anon_enum_case(cases: { name: string; types: Type[] }[], status: 
 		expect(")", status);
 	}
 	if (cases.some((c) => c.name === name)) {
-		add_error(status, `Duplicate enum case: ${name}`, start);
+		add_error(status, "duplicate_enum_case", `Duplicate enum case: ${name}`, start);
 	}
 	cases.push({ name, types });
 }
@@ -425,6 +454,7 @@ function view_of_array(type: Type, status: ParseStatus): void {
 	if (type.length !== undefined || type.is_nullable_array) {
 		add_error(
 			status,
+			"view_fixed_or_nullable",
 			`a view cannot have a fixed length or be nullable — spell 'view ${type.name}[]'`,
 			type.start ?? get_index(status),
 		);
@@ -450,12 +480,14 @@ function apply_result_suffix(type: Type, status: ParseStatus): Type {
 		if (type.name === "void") {
 			add_error(
 				status,
+				"void_result_success",
 				`'void' cannot be a '!' success type — spell the unit result form \`out ! E\` instead`,
 				bang_start,
 			);
 		} else if (type.name === "Result") {
 			add_error(
 				status,
+				"nested_result",
 				`a '!' result cannot wrap another result — spell Result<Result<T, E>, E2> explicitly if that is meant`,
 				bang_start,
 			);
@@ -477,7 +509,12 @@ export function parse_error_set(status: ParseStatus, bang_start?: number): Type 
 	while (accept(",", status)) {
 		const member = parse_type(status);
 		if (err_types.some((t) => t.name === member.name)) {
-			add_error(status, `Duplicate error type: ${member.name}`, member.start ?? get_index(status));
+			add_error(
+				status,
+				"duplicate_error_type",
+				`Duplicate error type: ${member.name}`,
+				member.start ?? get_index(status),
+			);
 		}
 		err_types.push(member);
 	}
@@ -492,6 +529,7 @@ export function parse_error_set(status: ParseStatus, bang_start?: number): Type 
 		if (member.name === "anon_enum") {
 			add_error(
 				status,
+				"anonymous_error_set",
 				`an anonymous error set cannot join a composed set — name the error enum instead`,
 				member.start ?? bang_start ?? get_index(status),
 			);

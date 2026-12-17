@@ -74,6 +74,7 @@ export default function parse_with(status: ParseStatus): void {
 	if (!is_place(target)) {
 		add_error(
 			status,
+			"with_needs_variable",
 			`'with' takes a variable or field ('with(jobs)', 'with(self.jobs)'), not an expression`,
 			target.start,
 		);

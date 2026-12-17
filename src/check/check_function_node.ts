@@ -97,16 +97,27 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 
 	if (func.is_foreign) {
 		if (func.type_params.length > 0) {
-			add_error(status, `foreign functions cannot be generic`, func.start);
+			add_error(
+				status,
+				"foreign_functions_cannot_generic",
+				`foreign functions cannot be generic`,
+				func.start,
+			);
 		}
 		for (const param of func.params) {
 			if (param.is_variadic) {
-				add_error(status, `foreign variadic parameters are not supported yet`, param.start);
+				add_error(
+					status,
+					"foreign_variadic_parameters",
+					`foreign variadic parameters are not supported yet`,
+					param.start,
+				);
 				continue;
 			}
 			if (!foreign_supported_type(param.type)) {
 				add_error(
 					status,
+					"foreign_parameter_unsupported",
 					`foreign parameter '${param.name}' has an unsupported type '${param.type.name}' (scalars and string only)`,
 					param.start,
 				);
@@ -115,6 +126,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 		if (func.return_type.name && !foreign_supported_type(func.return_type)) {
 			add_error(
 				status,
+				"foreign_return_type",
 				`foreign return type '${func.return_type.name}' is unsupported (scalars and string only)`,
 				func.return_type_start ?? func.start,
 			);
@@ -131,6 +143,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	if (mixed_body) {
 		add_error(
 			status,
+			"function_mixes_companion",
 			mixed_body.dropped === "statement"
 				? `Function '${func.name}' mixes companion-C raw blocks with Nomen statements — the aarch64 backend replaces the whole body with the raw blocks and would drop the statements`
 				: mixed_body.dropped === "raw asm"
@@ -166,6 +179,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	) {
 		add_error(
 			status,
+			"function_no_implementation",
 			`Function '${func.name}' has no implementation for this target — every raw block arm was folded away; add an arm for META.arch == "${status.arch ?? "c"}"`,
 			func.start,
 		);
@@ -263,6 +277,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 			if (func.return_type.is_pointer && !func.is_library) {
 				add_error(
 					function_status,
+					"ptr_reserved",
 					`'ptr' return types are reserved for the System library — raw pointer manipulation is not available to user code`,
 					func.return_type_start ?? func.start,
 				);
@@ -306,6 +321,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 				if (!err_enum?.is_error) {
 					add_error(
 						function_status,
+						"requires_error_enum",
 						`'!' requires an error enum — '${member.name}' is not declared with 'error'; declare it \`error ${member.name}\` or spell Result<T, ${member.name}> explicitly`,
 						func.return_type_start ?? func.start,
 					);
@@ -328,6 +344,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 		) {
 			add_error(
 				function_status,
+				"cannot_return_view_struct",
 				`cannot return a '${func.return_type.name}' — structs with 'view' fields are scope-local; return the fields (the views) instead`,
 				func.return_type_start ?? func.start,
 			);

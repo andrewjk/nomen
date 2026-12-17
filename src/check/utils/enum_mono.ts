@@ -35,6 +35,7 @@ export function monomorphize_enum(
 	if (type_args.length !== generic_enum.type_params.length) {
 		add_error(
 			status,
+			"type_argument_count",
 			`Expected ${generic_enum.type_params.length} type arguments for ${generic_enum.name}, got ${type_args.length}`,
 			generic_enum.start,
 		);
@@ -251,6 +252,7 @@ export function enforce_case_payload_ownership(
 		) {
 			add_error(
 				status,
+				"cannot_pass_field",
 				`cannot pass a field read to case '.${case_name}' — the case payload takes ownership; construct a fresh instance or mv the field out with a swap`,
 				arg.start,
 			);
@@ -259,6 +261,7 @@ export function enforce_case_payload_ownership(
 		if (borrow_depth_of(arg, status) !== undefined) {
 			add_error(
 				status,
+				"cannot_pass_borrowed",
 				`cannot pass a borrowed value to case '.${case_name}' — the case payload takes ownership; construct a fresh instance or pass an owned local with 'mv'`,
 				arg.start,
 			);

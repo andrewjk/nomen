@@ -53,7 +53,12 @@ export default function check_trait_node(trait: TraitNode, status: CheckStatus) 
 			decl.type.is_view = true;
 		}
 		if (decl.declaration === "var" && decl.type.name && is_class_type(decl.type.name, status)) {
-			add_error(status, `class-type fields must use 'mv', not 'var'`, decl.start);
+			add_error(
+				status,
+				"class_field_needs_mv",
+				`class-type fields must use 'mv', not 'var'`,
+				decl.start,
+			);
 		}
 		// The ownership-spelling rule (mirrors check_struct_node's field
 		// walk): an OWNING-typed trait field spells `mv` — conformers
@@ -66,6 +71,7 @@ export default function check_trait_node(trait: TraitNode, status: CheckStatus) 
 		) {
 			add_error(
 				status,
+				"owning_field_needs_mv",
 				`field '${decl.name}' owns memory — declare it 'mv ${type_name(decl.type)} ${decl.name}' (plain 'var' is for non-owning types)`,
 				decl.start,
 			);
@@ -83,6 +89,7 @@ export default function check_trait_node(trait: TraitNode, status: CheckStatus) 
 		if (!func.name.startsWith("#") && !func.params.some((p) => p.is_self_param)) {
 			add_error(
 				status,
+				"trait_method_needs_self",
 				`trait method '${func.name}' must declare 'self' — instance methods take a receiver ('func ${func.name} = (self, …)')`,
 				func.start,
 			);

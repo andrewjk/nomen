@@ -32,7 +32,12 @@ export default function parse_pragma_error(status: ParseStatus): void {
 	// through the comptime string evaluator at check. Anything else
 	// (a non-string token, a missing message) is the usage error.
 	if (!token || !(value.startsWith('"') && !(value.length >= 2 && value.endsWith('"')))) {
-		add_error(status, `#error takes a string literal — #error "message"`, get_index(status));
+		add_error(
+			status,
+			"error_takes_string",
+			`#error takes a string literal — #error "message"`,
+			get_index(status),
+		);
 		return;
 	}
 	const node = new PragmaErrorNode(start, "");

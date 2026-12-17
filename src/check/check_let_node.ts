@@ -21,6 +21,7 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 	if (parent?.node_type === "async_block" && !(parent as AsyncBlockNode).is_expression) {
 		add_error(
 			status,
+			"let_yields_value",
 			`'let' yields the value of an 'async' expression — this 'async' block is a statement; write 'const x = async { ... let v }'`,
 			node.start,
 		);

@@ -96,6 +96,7 @@ export default function parse(
 		if (token.unterminated) {
 			add_error(
 				status,
+				"unterminated_string_close",
 				`Unterminated string --> close it with '"', or start each following line with '"' for a multiline string`,
 				token.i,
 			);
@@ -469,7 +470,7 @@ function validate_qualified_paths(
 		const accessor_ns = table.namespaces[file_id] ?? "";
 		if (ns_is_ancestor_or_self(ns, accessor_ns, package_roots)) continue;
 		if (imports_by_file.get(file_id)?.has(ns)) continue;
-		add_error(status, `Namespace ${ns} is not imported`, ref.start);
+		add_error(status, "namespace_not_imported", `Namespace ${ns} is not imported`, ref.start);
 	}
 }
 
@@ -497,7 +498,7 @@ function qualified_prefix_namespace(
 		// and a file-segment spelling is a loud error rather than a silent
 		// collapse (docs/SCOPING.md).
 		if (!dir_prefixes.has(rel)) {
-			add_error(status, `Unknown namespace: ${segments.join("::")}`, start);
+			add_error(status, "unknown_namespace", `Unknown namespace: ${segments.join("::")}`, start);
 			return undefined;
 		}
 		const parts = rel === "" ? [] : rel.split("/");
@@ -972,11 +973,17 @@ function report_runaway_block_comments(
 		if (c.nested_at !== undefined && c.nested_at < file_end) {
 			add_error(
 				status,
+				"unterminated_block_comment_block",
 				"Unterminated block comment --> block comments nest, and this `/*` opens an inner comment; close it with `*/` or reword it",
 				c.nested_at,
 			);
 		} else {
-			add_error(status, "Unterminated block comment --> close it with `*/`", c.start);
+			add_error(
+				status,
+				"unterminated_block_comment_close",
+				"Unterminated block comment --> close it with `*/`",
+				c.start,
+			);
 		}
 	}
 }

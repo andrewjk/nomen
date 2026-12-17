@@ -42,6 +42,7 @@ export function check_reserved_marker_name(
 	if (node.is_library || !COMPILER_MARKER_TRAITS.has(node.name)) return;
 	add_error(
 		status,
+		"reserved_trait_name",
 		`'${node.name}' is reserved for System's '${node.name}' trait, which the compiler gives a meaning — choose another name`,
 		node.start,
 	);

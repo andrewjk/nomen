@@ -13,6 +13,7 @@ import get_index from "./get_index.ts";
 export default function class_retired_error(status: ParseStatus) {
 	add_error(
 		status,
+		"class_retired",
 		`'class' has retired — declare \`mv struct\` (single-owner, move-only) and spell sharing where it happens (\`ref\`, \`Box<T>\`, \`Locked<T>\`, \`WeakHandle<T>\`)`,
 		get_index(status),
 	);

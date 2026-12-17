@@ -111,6 +111,7 @@ export default function validate_spawn_args_sendable(
 				const donor = spawn_arg_root_name(param);
 				add_error(
 					status,
+					"spawn_argument_owns_heap",
 					`spawn argument of type ${arg_type.name} owns heap memory — spawn it inside an 'async' block as a borrowed read (the join bounds the borrow)${
 						donor ? `, or mv it in ('mv ${donor}')` : ""
 					}`,
@@ -139,6 +140,7 @@ export default function validate_spawn_args_sendable(
 		}
 		add_error(
 			status,
+			"spawn_argument_not_sendable",
 			`Spawn argument of type ${arg_type.name || "<unknown>"} is not Sendable${
 				reason ??
 				" — a shared class/trait reference crossing a task boundary must be marked Sendable; mv it in (a `mv` parameter), share it as a checked region borrow inside an 'async' block, or mediate it through Mutex/Channel/Atomic<T>"

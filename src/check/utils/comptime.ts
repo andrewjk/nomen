@@ -186,7 +186,12 @@ export function resolve_comptime_name(
 		const segments = path.split(".");
 		const matched = bindings.findLast((b) => b.binding === segments[0]) ?? bindings.at(-1);
 		if (!matched) {
-			add_error(status, `'#${path}' must be a dotted path over an active '#for' binding`, start);
+			add_error(
+				status,
+				"invalid_comptime_path",
+				`'#${path}' must be a dotted path over an active '#for' binding`,
+				start,
+			);
 			return undefined;
 		}
 		const binding = matched.binding;
@@ -204,12 +209,18 @@ export function resolve_comptime_name(
 			if (field.kind === "type") {
 				return field.type_name;
 			}
-			add_error(status, `'#${path}' has no single value — field bindings fold via .name`, start);
+			add_error(
+				status,
+				"comptime_binding_has_no_value",
+				`'#${path}' has no single value — field bindings fold via .name`,
+				start,
+			);
 			return undefined;
 		}
 		if (segments.length < 2 || segments[0] !== binding) {
 			add_error(
 				status,
+				"invalid_comptime_path",
 				bindings.length === 1
 					? `'#${path}' must be a dotted path over the '#for' binding ('${binding}.name')`
 					: `'#${path}' must be a dotted path over an active '#for' binding (${bindings
@@ -226,7 +237,7 @@ export function resolve_comptime_name(
 		const rewritten = rewrite(expr, false, bindings, status);
 		const text = literal_string(rewritten);
 		if (text === undefined) {
-			add_error(status, `'#${path}' must fold to a comptime string`, start);
+			add_error(status, "name_not_comptime_string", `'#${path}' must fold to a comptime string`, start);
 			return undefined;
 		}
 		return text;
@@ -300,17 +311,19 @@ export function expand_struct_member_pragmas(host: MemberHost, status: CheckStat
 			if (head && (host_typed.type_params ?? []).includes(head)) {
 				add_error(
 					status,
+					"for_cannot_defer_body_scope",
 					`'#for' at '${display}' body scope cannot defer — '${head}' is the host's own type parameter and binds only per specialization; reflect over a concrete type`,
 					loop.iterable.start,
 				);
 			} else {
-				add_error(status, resolved.error, resolved.start);
+				add_error(status, "comptime_resolve_failed", resolved.error, resolved.start);
 			}
 			continue;
 		}
 		if ("deferred" in resolved) {
 			add_error(
 				status,
+				"for_cannot_defer_body_scope",
 				`'#for' at struct/trait-body scope ('${display}') cannot defer — reflect over a concrete type, not a type parameter`,
 				loop.iterable.start,
 			);
@@ -520,6 +533,7 @@ export function expand_pragma_for(
 			if (!folded || folded.kind !== "string") {
 				add_error(
 					status,
+					"for_over_table",
 					`#for over a table needs comptime string entries — #for w of ["a", "b"]`,
 					iterable_node.start,
 				);
@@ -558,6 +572,7 @@ export function expand_pragma_for(
 		if (!start_v || start_v.kind !== "int" || !end_v || end_v.kind !== "int") {
 			add_error(
 				status,
+				"for_over_range",
 				`#for over a range needs comptime int bounds — #for i of 0..16`,
 				range.start,
 			);
@@ -591,6 +606,7 @@ export function expand_pragma_for(
 	if ("error" in resolved) {
 		add_error(
 			status,
+			"for_specialization_failed",
 			mono_context
 				? `'#for' in the ${mono_context} specialization: ${resolved.error}`
 				: resolved.error,
@@ -879,6 +895,7 @@ export function expand_pragma_fors_in_list(
 			// silent drop.
 			add_error(
 				status,
+				"for_specialization_cannot_defer",
 				mono_context
 					? `'#for' in the ${mono_context} specialization cannot defer — its iterable still names an unbound type parameter; reflect over a concrete type`
 					: "'#for' cannot defer — reflect over a concrete type",
@@ -1001,7 +1018,12 @@ function rewrite(
 		const resolved = resolve_type_member(node, bindings);
 		if (resolved) {
 			if (resolved.kind === "error") {
-				add_error(status, resolved.error, resolved.error_start ?? node.start);
+				add_error(
+					status,
+					"comptime_resolve_failed",
+					resolved.error,
+					resolved.error_start ?? node.start,
+				);
 				return node;
 			}
 			if (resolved.kind === "string") return comptime_string(node.start, resolved.value ?? "");
@@ -1024,6 +1046,7 @@ function rewrite(
 				}
 				add_error(
 					status,
+					"invalid_for_type_member",
 					`#for: '${field_binding.binding}.type' is only valid as .name, .arg_count or .args[i]`,
 					node.start,
 				);
@@ -1031,6 +1054,7 @@ function rewrite(
 			}
 			add_error(
 				status,
+				"for_type_args_needs_index",
 				`#for: '${field_binding.binding}.type.args' must be indexed — args[0]`,
 				node.start,
 			);
@@ -1078,6 +1102,7 @@ function rewrite(
 				if (matched.field.kind === "int" || matched.field.kind === "string") {
 					add_error(
 						status,
+						"comptime_value_has_no_members",
 						`'#${matched.binding}' is the comptime value — value bindings have no members`,
 						access.access.start,
 					);
@@ -1110,6 +1135,7 @@ function rewrite(
 			if (bare.field.kind === "int" || bare.field.kind === "string" || bare.field.kind === "type") {
 				add_error(
 					status,
+					"comptime_value_in_name",
 					`'#${bare.binding}' is the comptime value — use '#${bare.binding}' in expressions and '#{${bare.binding}}' in names`,
 					node.start,
 				);
@@ -1117,6 +1143,7 @@ function rewrite(
 			}
 			add_error(
 				status,
+				"for_binding_used_bare",
 				`#for binding '${bare.binding}' used without .name, .get or .set`,
 				node.start,
 			);
@@ -1351,6 +1378,7 @@ function rewrite_binding_access(
 		}
 		add_error(
 			status,
+			"unknown_case_binding_member",
 			`case bindings expose .name, .param_count and .params[i] — '#${binding}.${wanted}' is not a case member`,
 			access.access.start,
 		);
@@ -1365,6 +1393,7 @@ function rewrite_binding_access(
 		}
 		add_error(
 			status,
+			"unknown_type_binding_member",
 			`type bindings expose .name — reflect with META.info(#${binding}) instead of '#${binding}.${wanted}'`,
 			access.access.start,
 		);
@@ -1373,6 +1402,7 @@ function rewrite_binding_access(
 	if (field.kind === "int" || field.kind === "string") {
 		add_error(
 			status,
+			"comptime_value_has_no_members",
 			`'#${binding}' is the comptime value — value bindings have no members`,
 			access.access.start,
 		);
@@ -1400,6 +1430,7 @@ function rewrite_binding_access(
 			if (!meta || meta.values.length === 0) {
 				add_error(
 					status,
+					"for_field_no_attribute",
 					`#for: field has no '@${name}' attribute — guard with ${binding}.has_attr("${name}")`,
 					node.start,
 				);
@@ -1418,6 +1449,7 @@ function rewrite_binding_access(
 			if (!statement_position) {
 				add_error(
 					status,
+					"for_set_not_statement",
 					`#for: '${binding}.set(obj, value)' must be a statement — assign through .set at statement level`,
 					node.start,
 				);
@@ -1438,6 +1470,7 @@ function rewrite_binding_access(
 		}
 		add_error(
 			status,
+			"unknown_for_binding_member",
 			`#for binding '${binding}' supports .name, .get(obj) and .set(obj, value) — not '.${call.name}'`,
 			access.access.start,
 		);
@@ -1478,6 +1511,7 @@ function rewrite_binding_access(
 	if (field_name === "type") {
 		add_error(
 			status,
+			"invalid_for_type_member",
 			`#for: '${binding}.type' is only valid as '${binding}.type.name', '${binding}.type.arg_count' or '${binding}.type.args[i]'`,
 			access.access.start,
 		);
@@ -1485,6 +1519,7 @@ function rewrite_binding_access(
 	}
 	add_error(
 		status,
+		"unknown_for_binding_member",
 		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_nullable, .get(obj) and .set(obj, value) — not '.${field_name}'`,
 		access.access.start,
 	);
@@ -1509,6 +1544,7 @@ function attr_arg_name(
 	if (!value || value.node_type !== "value") {
 		add_error(
 			status,
+			"for_attr_needs_name",
 			`#for: '${binding}.${method}' takes an attribute name string`,
 			arg?.start ?? 0,
 		);
@@ -1516,7 +1552,12 @@ function attr_arg_name(
 	}
 	const text = (value as ValueNode).value;
 	if (text.length < 2 || !text.startsWith('"')) {
-		add_error(status, `#for: '${binding}.${method}' takes an attribute name string`, value.start);
+		add_error(
+			status,
+			"for_attr_needs_name",
+			`#for: '${binding}.${method}' takes an attribute name string`,
+			value.start,
+		);
 		return undefined;
 	}
 	return text.substring(1, text.length - 1);
@@ -1776,6 +1817,7 @@ function rewrite_meta_layout(
 	if (args.length !== expected_args) {
 		add_error(
 			status,
+			"meta_offset_of_takes_type",
 			predicate === "offset_of"
 				? `META.offset_of takes a type and a field name — META.offset_of(T, "field")`
 				: `META.${predicate} takes a type name — META.${predicate}(T)`,
@@ -1790,7 +1832,12 @@ function rewrite_meta_layout(
 		type_name = type_name.substring(1, type_name.length - 1);
 	}
 	if (!type_name) {
-		add_error(status, `META.${predicate} takes a type name — META.${predicate}(T)`, node.start);
+		add_error(
+			status,
+			"meta_takes_type",
+			`META.${predicate} takes a type name — META.${predicate}(T)`,
+			node.start,
+		);
 		return node;
 	}
 	if (substitution?.has(type_name)) type_name = substitution.get(type_name)!;
@@ -1803,6 +1850,7 @@ function rewrite_meta_layout(
 		if (shape.is_generic || (shape.type_params?.length ?? 0) > 0) {
 			add_error(
 				status,
+				"meta_generic_reflect",
 				`META.${predicate}: '${type_name}' is generic — reflect over a concrete instantiation`,
 				node.start,
 			);
@@ -1825,6 +1873,7 @@ function rewrite_meta_layout(
 		if (!field_name) {
 			add_error(
 				status,
+				"meta_offset_of_takes_field",
 				`META.offset_of takes a field name string — META.offset_of(T, "field")`,
 				node.start,
 			);
@@ -1839,6 +1888,7 @@ function rewrite_meta_layout(
 		if (offset === undefined) {
 			add_error(
 				status,
+				"meta_offset_of_type",
 				`META.offset_of: type '${type_name}' has no field '${field_name}'`,
 				node.start,
 			);
@@ -1997,6 +2047,7 @@ export function rewrite_meta_name_chains(
 								}
 								add_error(
 									status,
+									"struct_no_attribute",
 									`struct '${struct.name}' has no '@${meta_arg}' attribute — guard with META.info(${type_name}).has_attr("${meta_arg}")`,
 									n.start,
 								);
@@ -2221,17 +2272,19 @@ export function expand_enum_member_pragmas(enum_node: EnumNode, status: CheckSta
 			if (head && (enum_node.type_params ?? []).includes(head)) {
 				add_error(
 					status,
+					"for_cannot_defer_body_scope",
 					`'#for' at '${display}' body scope cannot defer — '${head}' is the enum's own type parameter and binds only per specialization; reflect over a concrete type`,
 					loop.iterable.start,
 				);
 			} else {
-				add_error(status, resolved.error, resolved.start);
+				add_error(status, "comptime_resolve_failed", resolved.error, resolved.start);
 			}
 			continue;
 		}
 		if ("deferred" in resolved) {
 			add_error(
 				status,
+				"for_cannot_defer_body_scope",
 				`'#for' at enum-body scope ('${display}') cannot defer — reflect over a concrete type, not a type parameter`,
 				loop.iterable.start,
 			);
@@ -2268,7 +2321,12 @@ export function expand_enum_member_pragmas(enum_node: EnumNode, status: CheckSta
 					cloned.name = name ?? "";
 				}
 				if (!cloned.name) {
-					add_error(status, "a generated case needs a resolvable name", cloned.start);
+					add_error(
+						status,
+						"generated_case_needs_name",
+						"a generated case needs a resolvable name",
+						cloned.start,
+					);
 					continue;
 				}
 				const params: ParameterNode[] = [];
@@ -2334,6 +2392,7 @@ function resolve_case_param(
 		if (value.kind === "string") return value;
 		add_error(
 			status,
+			"splice_payload_name",
 			`'${template}' resolves to a ${value.kind === "param" ? "param" : "type"} — the payload NAME slot needs #{c.params[i].name}`,
 			start,
 		);
@@ -2350,6 +2409,7 @@ function resolve_case_param(
 		}
 		add_error(
 			status,
+			"splice_whole_param",
 			`'${type_template!}' resolves to a ${value.kind === "string" ? "name" : "type"} — the whole-param splice is #{c.params[i]} (or spell the slots: #{c.params[i].type} #{c.params[i].name})`,
 			start,
 		);
@@ -2389,7 +2449,7 @@ function eval_case_param_path(
 	| { kind: "type"; type: Type }
 	| undefined {
 	const fail = (message: string): undefined => {
-		add_error(status, message, start);
+		add_error(status, "invalid_case_param_path", message, start);
 		return undefined;
 	};
 	// A payload splice is exactly one `#{path}` marker — glued literals

@@ -1,6 +1,13 @@
 import type QuickFix from "../check/utils/QuickFix.ts";
+import type { ErrorCode } from "../error_codes.ts";
 
 export default interface CompileError {
+	/**
+	 * The diagnostic's stable code (src/error_codes.ts): it names the kind of
+	 * error, links to its entry on the errors page, and never changes when the
+	 * message is reworded.
+	 */
+	code: ErrorCode;
 	message: string;
 	start: number;
 	line: number;

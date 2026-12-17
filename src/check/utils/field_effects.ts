@@ -2,6 +2,7 @@ import add_error from "../../add_error.ts";
 import { struct_needs_destroy } from "../../build_common/destroy_analysis.ts";
 import { resolve_struct_type } from "../../build_common/mono_name.ts";
 import { SCALAR_TYPES, SIMPLE_TYPES } from "../../built_in_types.ts";
+import type { ErrorCode } from "../../error_codes.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -39,6 +40,7 @@ import type QuickFix from "./QuickFix.ts";
  */
 
 interface CompileErrorWithFix {
+	code: ErrorCode;
 	message: string;
 	start: number;
 	line: number;
@@ -316,6 +318,7 @@ export function validate_field_set(param: ParameterNode, status: CheckStatus): v
 	if (!can_declare_field_set(type)) {
 		add_error(
 			status,
+			"field_set_needs_struct",
 			`a field set requires a struct-typed ref parameter — '${param.name}' is '${type.name}'`,
 			start,
 		);
@@ -330,7 +333,7 @@ export function validate_field_set(param: ParameterNode, status: CheckStatus): v
 	}
 	for (const field of set) {
 		if (!known.has(field)) {
-			add_error(status, `'${type.name}' has no field '${field}'`, start);
+			add_error(status, "no_such_field", `'${type.name}' has no field '${field}'`, start);
 		}
 	}
 }
@@ -396,11 +399,12 @@ export function drop_ref_self_quick_fix(param: ParameterNode): QuickFix {
 
 function add_field_effects_error(
 	status: CheckStatus,
+	code: ErrorCode,
 	message: string,
 	start: number,
 	fix: QuickFix | undefined,
 ): void {
-	const error = { message, start, line: 0, column: 0 } as CompileErrorWithFix;
+	const error = { code, message, start, line: 0, column: 0 } as CompileErrorWithFix;
 	if (fix) error.quick_fix = fix;
 	status.errors.push(error);
 }
@@ -472,6 +476,7 @@ export function verify_field_effects_at_assignment(
 		if (declared === undefined || !is_struct_type(param.type, status)) return;
 		add_field_effects_error(
 			status,
+			"field_set_violated",
 			`'${func_name}' declares ${display_field_set(declared)}, but the body reassigns '${located.root}' — a whole-value write replaces every field; drop the set to allow it`,
 			start,
 			undefined,
@@ -490,6 +495,7 @@ export function verify_field_effects_at_assignment(
 	if (declared.includes(field) || !displaceable) return;
 	add_field_effects_error(
 		status,
+		"field_set_violated",
 		`'${func_name}' declares ${display_field_set(declared)}, but the body writes ${located.root}.${located.path.join(".")}`,
 		start,
 		field_set_quick_fix(param, [field]),
@@ -532,6 +538,7 @@ export function verify_field_effects_at_receiver_call(
 		if (declared.includes(field) || !displaceable) return;
 		add_field_effects_error(
 			status,
+			"field_set_violated",
 			`'${func_name}' declares ${display_field_set(declared)}, but the body calls a mutating method on ${located.root}.${located.path.join(".")}`,
 			start,
 			field_set_quick_fix(param, [field]),
@@ -557,6 +564,7 @@ export function verify_field_effects_at_receiver_call(
 	if (callee_set === undefined) {
 		add_field_effects_error(
 			status,
+			"field_set_escapes",
 			`calling '${callee.name}' may change any field of '${located.root}' — the receiver declares no field set, but '${func_name}' narrows '${located.root}' to ${display_field_set(declared)}; declare a set on the receiver's parameter or widen this one`,
 			start,
 			undefined,
@@ -567,6 +575,7 @@ export function verify_field_effects_at_receiver_call(
 	if (!outside.length) return;
 	add_field_effects_error(
 		status,
+		"field_set_escapes",
 		`'${callee.name}' may change ${outside.map((f) => `'${f}'`).join(", ")} through '${located.root}', which '${func_name}' does not declare`,
 		start,
 		field_set_quick_fix(param, outside),
@@ -624,6 +633,7 @@ export function verify_field_effects_at_ref_arg(
 		if (!field_can_displace(field_type_of(param.type, field, status), status)) return;
 		add_field_effects_error(
 			status,
+			"field_set_violated",
 			`'${func_name}' declares ${display_field_set(declared)}, but the body passes ${located.root}.${located.path.join(".")} by reference`,
 			start,
 			field_set_quick_fix(param, [field]),
@@ -634,6 +644,7 @@ export function verify_field_effects_at_ref_arg(
 	if (callee_param.field_set === undefined) {
 		add_field_effects_error(
 			status,
+			"field_set_escapes",
 			`passing '${located.root}' to ref parameter '${callee_param.name}' escapes this function's declared fields — the callee declares no field set, so it may change any field of '${located.root}' ('${func_name}' narrows it to ${display_field_set(declared)}); declare a set on '${callee_param.name}' or widen this one`,
 			start,
 			undefined,
@@ -644,6 +655,7 @@ export function verify_field_effects_at_ref_arg(
 	if (!outside.length) return;
 	add_field_effects_error(
 		status,
+		"field_set_escapes",
 		`'${callee_param.name}' may change ${outside.map((f) => `'${f}'`).join(", ")} through '${located.root}', which '${func_name}' does not declare`,
 		start,
 		field_set_quick_fix(param, outside),

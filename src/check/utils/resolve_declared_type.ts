@@ -184,6 +184,7 @@ export function report_ambiguous_reference(
 	const list = [...namespaces].sort();
 	add_error(
 		status,
+		"ambiguous_name",
 		`'${name}' is ambiguous: it is a ${kind} in both ${list.join(" and ")} — qualify it (\`${list[0]}::${name}\`)`,
 		start,
 	);

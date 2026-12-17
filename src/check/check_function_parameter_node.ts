@@ -33,13 +33,19 @@ export default function check_function_parameter_node(
 	) {
 		add_error(
 			status,
+			"box_parameter_needs_mv",
 			`Box parameter '${param.name ?? param.type.name}' must be declared \`mv\` (boxing owns its pointee) or \`ref\``,
 			param.type_start ?? param.start,
 		);
 	}
 	if (param.is_variadic) {
 		if (!param.type.name) {
-			add_error(status, `Variadic parameter requires a type`, param.start);
+			add_error(
+				status,
+				"variadic_parameter_requires",
+				`Variadic parameter requires a type`,
+				param.start,
+			);
 			return;
 		}
 		check_type_exists(param.type, status, param.type_start!);
@@ -61,6 +67,7 @@ export default function check_function_parameter_node(
 		if (param.type.is_pointer && !is_library_scope) {
 			add_error(
 				status,
+				"ptr_reserved",
 				`'ptr' parameters are reserved for the System library — raw pointer manipulation is not available to user code`,
 				param.type_start ?? param.start,
 			);
@@ -98,6 +105,7 @@ export default function check_function_parameter_node(
 	) {
 		add_error(
 			status,
+			"var_parameters_not_allowed",
 			`'var' parameters are not allowed — use 'ref' to mutate the caller's value (with 'ref' at the call site), or take it read-only and make a local 'var' copy`,
 			param.start,
 		);
@@ -119,12 +127,17 @@ export default function check_function_parameter_node(
 	if (param.is_moved && !status.is_mono_body_recheck) {
 		const mv_error = mv_type_error(param.type, status);
 		if (mv_error) {
-			add_error(status, mv_error, param.start);
+			add_error(status, "mv_not_allowed_for_type", mv_error, param.start);
 		}
 	}
 
 	if (param.is_variadic && param.default_value) {
-		add_error(status, `Variadic parameter cannot have a default value`, param.start);
+		add_error(
+			status,
+			"variadic_parameter_cannot_default",
+			`Variadic parameter cannot have a default value`,
+			param.start,
+		);
 		return;
 	}
 
@@ -167,7 +180,12 @@ export default function check_function_parameter_node(
 				!(is_library_scope && v.is_global),
 		)
 	) {
-		add_error(status, `Parameter already declared: ${param.name}`, param.start);
+		add_error(
+			status,
+			"parameter_already_declared",
+			`Parameter already declared: ${param.name}`,
+			param.start,
+		);
 	}
 
 	status.values.push({
@@ -235,6 +253,7 @@ export default function check_function_parameter_node(
 		if (constraint_type.name && constraint_type.name !== "bool") {
 			add_error(
 				status,
+				"constraint_not_bool",
 				`Constraint must be a boolean expression, got ${constraint_type.name}`,
 				param.constraint.start,
 			);

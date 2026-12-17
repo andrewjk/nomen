@@ -66,6 +66,7 @@ export default function check_format_spec_arg(
 	if (spec.precision !== undefined && !is_float) {
 		add_error(
 			status,
+			"format_spec_precision",
 			`format spec ':${spec.text}': precision requires a float, but the value is ${t.name || "value"}`,
 			spec.start,
 		);
@@ -74,6 +75,7 @@ export default function check_format_spec_arg(
 	if (spec.base && "xXbo".includes(spec.base) && !is_int) {
 		add_error(
 			status,
+			"format_spec_base",
 			`format spec ':${spec.text}': base requires an integer, but the value is ${t.name || "value"}`,
 			spec.start,
 		);
@@ -82,6 +84,7 @@ export default function check_format_spec_arg(
 	if (spec.base && "nN".includes(spec.base) && !is_int && !is_float) {
 		add_error(
 			status,
+			"format_spec_grouping",
 			`format spec ':${spec.text}': grouping requires an integer or float, but the value is ${t.name || "value"}`,
 			spec.start,
 		);
@@ -90,6 +93,7 @@ export default function check_format_spec_arg(
 	if (spec.pattern !== undefined && !is_int && !is_float) {
 		add_error(
 			status,
+			"format_spec_pattern",
 			`format spec ':${spec.text}': pattern requires an integer or float, but the value is ${t.name || "value"}`,
 			spec.start,
 		);
@@ -98,6 +102,7 @@ export default function check_format_spec_arg(
 	if (spec.base && "eE".includes(spec.base) && !is_float) {
 		add_error(
 			status,
+			"format_spec_exponential",
 			`format spec ':${spec.text}': exponential requires a float, but the value is ${t.name || "value"}`,
 			spec.start,
 		);
@@ -106,6 +111,7 @@ export default function check_format_spec_arg(
 	if (spec.zero && !is_float && !is_int) {
 		add_error(
 			status,
+			"format_spec_zero",
 			`format spec ':${spec.text}': zero-padding requires an integer or float, but the value is ${t.name || "value"}`,
 			spec.start,
 		);

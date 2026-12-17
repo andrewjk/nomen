@@ -23,7 +23,12 @@ export function distribute_member(member: BaseNode, host: MemberHost, status: Ch
 	} else if (member.node_type === "func") {
 		host.functions.push(member as FunctionNode);
 	} else {
-		add_error(status, "only fields and methods can be generated at type-body scope", member.start);
+		add_error(
+			status,
+			"type_body_generates_members_only",
+			"only fields and methods can be generated at type-body scope",
+			member.start,
+		);
 	}
 }
 
@@ -360,13 +365,19 @@ export function fold_pragma_ifs(
 			const inner = select_pragma_branch(pragma as PragmaIfNode, consts, status);
 			for (const member of inner) {
 				if (member.node_type !== "enum_case_decl") {
-					add_error(status, "only cases can be generated at enum-body scope", member.start);
+					add_error(
+						status,
+						"enum_body_generates_cases_only",
+						"only cases can be generated at enum-body scope",
+						member.start,
+					);
 					continue;
 				}
 				const decl = member as import("../../nodes/EnumCaseDeclNode.ts").default;
 				if (decl.comptime_name !== undefined) {
 					add_error(
 						status,
+						"if_case_needs_literal_name",
 						"a #if-selected case needs a literal name — name templates need a #for binding",
 						member.start,
 					);
@@ -443,7 +454,7 @@ function select_pragma_branch(
 		if (branch.condition) {
 			const result = evaluate_pragma_condition(branch.condition, consts);
 			if (!result.ok) {
-				add_error(status, result.message, result.start);
+				add_error(status, "invalid_pragma_condition", result.message, result.start);
 				return [];
 			}
 			// A bare META value is a string — conditions must be boolean.
@@ -452,6 +463,7 @@ function select_pragma_branch(
 			if (typeof result.value !== "boolean") {
 				add_error(
 					status,
+					"pragma_if_not_bool",
 					'#if condition must be a bool — compare META values with == / != (e.g. META.arch == "c")',
 					result.start,
 				);

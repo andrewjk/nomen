@@ -184,6 +184,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	if (!struct.is_class && !struct.is_owning && destroy_func) {
 		add_error(
 			status,
+			"copyable_with_destroy",
 			`'${struct.name}' cannot be copyable — it declares #destroy --> mark the struct \`mv struct ${struct.name}\`, or remove the destructor`,
 			destroy_func.start,
 		);
@@ -209,7 +210,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 		const trait_name = struct.traits[i];
 		const trait = status.traits.find((t) => t.name === trait_name);
 		if (!trait) {
-			add_error(status, `Unknown trait: ${trait_name}`, struct.start);
+			add_error(status, "unknown_trait", `Unknown trait: ${trait_name}`, struct.start);
 			continue;
 		}
 		// The conformance clause names the trait like any type reference:
@@ -227,7 +228,12 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 				status.package_roots,
 			)
 		) {
-			add_error(status, `Can't access ${trait.visibility} type: ${trait_name}`, struct.start);
+			add_error(
+				status,
+				"cannot_access_type",
+				`Can't access ${trait.visibility} type: ${trait_name}`,
+				struct.start,
+			);
 			unreachable_traits.add(trait_name);
 			continue;
 		}
@@ -239,12 +245,14 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 		if (trait.type_params.length > 0 && !args) {
 			add_error(
 				status,
+				"trait_type_argument_count",
 				`Trait '${trait_name}' expects ${trait.type_params.length} type argument(s) <${trait.type_params.join(", ")}>, got none`,
 				struct.start,
 			);
 		} else if (args && args.length !== trait.type_params.length) {
 			add_error(
 				status,
+				"trait_type_argument_count",
 				`Trait '${trait_name}' expects ${trait.type_params.length} type argument(s), got ${args.length}`,
 				struct.start,
 			);
@@ -275,6 +283,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 			if (struct.fields[i].name === struct.fields[j].name) {
 				add_error(
 					status,
+					"field_already_declared",
 					`Field already declared: ${struct.fields[j].name}`,
 					struct.fields[j].start,
 				);
@@ -288,6 +297,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 				if (!params_differ(struct.functions[i], struct.functions[j])) {
 					add_error(
 						status,
+						"function_already_declared",
 						`Function already declared: ${struct.functions[j].name}`,
 						struct.functions[j].start,
 					);
@@ -312,7 +322,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 		for (const bound of bounds) {
 			const trait = status.traits.find((t) => t.name === bound);
 			if (!trait) {
-				add_error(status, `Unknown trait bound: ${bound}`, struct.start);
+				add_error(status, "unknown_trait_bound", `Unknown trait bound: ${bound}`, struct.start);
 				continue;
 			}
 			// A bound names the trait like the conformance clause does: an
@@ -330,7 +340,12 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 					status.package_roots,
 				)
 			) {
-				add_error(status, `Can't access ${trait.visibility} type: ${bound}`, struct.start);
+				add_error(
+					status,
+					"cannot_access_type",
+					`Can't access ${trait.visibility} type: ${bound}`,
+					struct.start,
+				);
 			}
 		}
 	}
@@ -363,7 +378,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 		// reject views outright (check_enum_node) — payloads have no borrow
 		// tracking.
 		if (decl.type.is_ref) {
-			add_error(status, `struct fields cannot be 'ref'`, decl.start);
+			add_error(status, "ref_field", `struct fields cannot be 'ref'`, decl.start);
 			continue;
 		}
 		// A `view T name` field (the view DECLARATION keyword) gets its view
@@ -422,6 +437,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 			const trait_name = field_is_boxed_trait ? boxed_arg!.name : decl.type.name;
 			add_error(
 				status,
+				"trait_typed_field",
 				`a trait-typed field is not supported yet — declare '${decl.name}' with the concrete type that conforms to '${trait_name}', or \`Box<Concrete>\``,
 				decl.start,
 			);
@@ -455,6 +471,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 						: "";
 				add_error(
 					status,
+					"copyable_owns_memory",
 					`'${struct.name}' cannot be copyable — field '${decl.name}' owns heap memory --> mark the struct \`mv struct ${struct.name}\`${field_fix}, or remove the field`,
 					decl.start,
 				);
@@ -533,6 +550,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 				: undefined;
 		add_error(
 			status,
+			"owning_field_needs_mv",
 			`field '${field.name}' owns memory — declare it 'mv ${type_name(field.type)} ${field.name}' (plain 'var' is for non-owning types)`,
 			field.start,
 			fix,
@@ -856,6 +874,7 @@ function check_trait_conformance(
 				if (!trait_func.has_body) {
 					add_error(
 						status,
+						"type_not_conform_trait_missing",
 						`Type '${struct.source_name ?? struct.name}' does not conform to trait '${trait.name}': missing required method '${trait_func.name}'`,
 						struct.start,
 					);
@@ -872,6 +891,7 @@ function check_trait_conformance(
 			if (!matching) {
 				add_error(
 					status,
+					"type_not_conform_trait_method",
 					`Type '${struct.source_name ?? struct.name}' does not conform to trait '${trait.name}': method '${trait_func.name}' does not match the trait signature`,
 					overrides[0].start,
 				);
@@ -885,6 +905,7 @@ function check_trait_conformance(
 				if (override_set === undefined) {
 					add_error(
 						status,
+						"overrides_trait_method",
 						`'${matching.name}' overrides a trait method whose '${trait_func.params[k].name ?? "parameter"}' declares ${display_field_set(trait_set)} — the override must declare a subset (add '${trait_set.length ? `{ ${trait_set.join(", ")} }` : "{}"}' to the parameter)`,
 						param?.start ?? overrides[0].start,
 					);
@@ -894,6 +915,7 @@ function check_trait_conformance(
 				if (!outside.length) continue;
 				add_error(
 					status,
+					"widens_trait_field",
 					`'${matching.name}' widens the trait's field set: '${trait_func.params[k].name ?? "parameter"}' declares ${display_field_set(trait_set)} on the trait, the override also names ${outside.map((f) => `'${f}'`).join(", ")}`,
 					param?.start ?? overrides[0].start,
 				);
@@ -978,6 +1000,7 @@ function check_copy_declared(struct: StructNode, status: CheckStatus): void {
 	const name = struct.source_name ?? struct.name;
 	add_error(
 		status,
+		"copy_without_copyable",
 		`'${name}' writes its own copy() but doesn't declare 'Copyable', so copies the compiler makes (like Array.copy()) wouldn't call it --> declare it 'mv struct ${name}: Copyable'`,
 		copy.start,
 	);
@@ -1001,6 +1024,7 @@ function detect_inline_containment_cycle(struct: StructNode, status: CheckStatus
 			if (next.name === struct.name) {
 				add_error(
 					status,
+					"inline_containment_cycle",
 					`field '${path[path.length - 1]}.${field.name}' closes an inline containment cycle — declare it \`Box<${struct.name}>\``,
 					field.start || struct.start,
 				);

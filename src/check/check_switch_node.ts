@@ -54,6 +54,7 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 		if (not_bool !== undefined) {
 			add_error(
 				status,
+				"switch_condition_not_bool",
 				`Switch case condition must be a bool, not ${not_bool}`,
 				switch_case.condition.start,
 			);
@@ -82,7 +83,12 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 			if (set_count === branch_statuses.length && branch_statuses.length > 0) {
 				value.is_set = true;
 			} else if (set_count > 0) {
-				add_error(status, `Const set incompletely: ${value.name}`, switch_node.start);
+				add_error(
+					status,
+					"const_not_fully_set",
+					`Const set incompletely: ${value.name}`,
+					switch_node.start,
+				);
 			}
 		}
 
@@ -186,7 +192,12 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 	if (!switch_node.else_branch) {
 		const parent = status.stack.at(-1);
 		if (parent && (parent.node_type === "declare" || parent.node_type === "assign")) {
-			add_error(status, "Switch expression must have a 'case _' arm", switch_node.start);
+			add_error(
+				status,
+				"switch_expression_case",
+				"Switch expression must have a 'case _' arm",
+				switch_node.start,
+			);
 		}
 	}
 
@@ -214,6 +225,7 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 			if (arm_type.name && arm_type.name !== "void") {
 				if (!status.warnings) status.warnings = [];
 				status.warnings.push({
+					code: "switch_value_discarded",
 					message: `Switch arm value is discarded — bind it ('var x = switch { ... }') or use a block arm`,
 					start: value.start,
 					line: 0,

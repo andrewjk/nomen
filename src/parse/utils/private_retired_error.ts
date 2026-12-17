@@ -14,6 +14,7 @@ import get_index from "./get_index.ts";
 export default function private_retired_error(status: ParseStatus, start = get_index(status)) {
 	add_error(
 		status,
+		"private_retired",
 		"'private' has retired — an unmarked declaration is already the tightest scope: drop the keyword, or spell `internal` (this library) or `pub` (everywhere)",
 		start,
 	);

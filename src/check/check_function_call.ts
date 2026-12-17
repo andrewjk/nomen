@@ -402,6 +402,7 @@ export default function check_function_call(
 	) {
 		add_error(
 			status,
+			"copy_shares_elements",
 			`${func.name}() would share the elements' heap memory --> ${func.name}() supports plain values, strings, arrays, and structs with a copy()`,
 			node.start,
 		);
@@ -417,6 +418,7 @@ export default function check_function_call(
 	) {
 		add_error(
 			status,
+			"array_fill_shares_seed",
 			`Array.${func.name}() would share the seed's heap memory between slots --> give '${func.return_type!.name}' a copy(), or fill the slots with set()`,
 			node.start,
 		);
@@ -453,7 +455,12 @@ export default function check_function_call(
 				const key = `${name}@${accessor_ns}`;
 				if (!status.reported_scope_errors?.has(key)) {
 					status.reported_scope_errors?.add(key);
-					add_error(status, `Can't access ${vis} function: ${name}`, node.start);
+					add_error(
+						status,
+						"cannot_access_function",
+						`Can't access ${vis} function: ${name}`,
+						node.start,
+					);
 				}
 				return false;
 			};
@@ -604,13 +611,28 @@ export default function check_function_call(
 		variadic_param_index >= 0 ? node.params.length - non_variadic_param_count : 0;
 
 	if (variadic_param_index >= 0 && variadic_arg_count < 0) {
-		add_error(status, `Parameters missing for function: ${node.name}`, node.start);
+		add_error(
+			status,
+			"missing_arguments",
+			`Parameters missing for function: ${node.name}`,
+			node.start,
+		);
 		return false;
 	} else if (variadic_param_index < 0 && node.params.length > func.params.length - self_offset) {
-		add_error(status, `Too many parameters for function: ${node.name}`, node.start);
+		add_error(
+			status,
+			"too_many_arguments",
+			`Too many parameters for function: ${node.name}`,
+			node.start,
+		);
 		return false;
 	} else if (node.params.length < required_param_count) {
-		add_error(status, `Parameters missing for function: ${node.name}`, node.start);
+		add_error(
+			status,
+			"missing_arguments",
+			`Parameters missing for function: ${node.name}`,
+			node.start,
+		);
 		return false;
 	}
 
@@ -860,6 +882,7 @@ export default function check_function_call(
 			if (ctor_struct && !ctor_struct.is_class && !ctor_struct.is_owning) {
 				add_error(
 					status,
+					"capturing_closure_in_value_struct",
 					`cannot store a capturing closure in a func field of value struct '${ctor_struct.name}' — value structs are copyable and would share the descriptor; use a class instead`,
 					param.start,
 				);
@@ -915,6 +938,7 @@ export default function check_function_call(
 		) {
 			add_error(
 				status,
+				"cannot_pass_view_struct",
 				`cannot pass a '${param_type.name}' as an argument — structs with 'view' fields are scope-local; pass the fields (the views) instead`,
 				param.start,
 			);
@@ -1054,6 +1078,7 @@ export default function check_function_call(
 		) {
 			add_error(
 				status,
+				"cannot_pass_view",
 				`cannot pass a 'view string' to string parameter '${func_param.name}' — call .to_string() to materialize an owned copy`,
 				param.start,
 			);
@@ -1061,12 +1086,14 @@ export default function check_function_call(
 		if (func_param.type.is_ref && !has_ref_keyword) {
 			add_error(
 				status,
+				"missing_ref_keyword",
 				`Missing 'ref' keyword for ref parameter '${func_param.name}'`,
 				param.start,
 			);
 		} else if (!func_param.type.is_ref && has_ref_keyword) {
 			add_error(
 				status,
+				"unexpected_ref_keyword",
 				`Unexpected 'ref' keyword for non-ref parameter '${func_param.name}'`,
 				param.start,
 			);
@@ -1086,6 +1113,7 @@ export default function check_function_call(
 			if (arg_decl && arg_decl.declaration === "const" && !arg_decl.type.is_ref) {
 				add_error(
 					status,
+					"cannot_pass_const_ref",
 					`Cannot pass const '${param_value}' to ref parameter '${func_param.name}' — declare it 'var' or pass a mutable value`,
 					param.start,
 				);
@@ -1098,6 +1126,7 @@ export default function check_function_call(
 			if (found) {
 				add_error(
 					status,
+					"cannot_pass_ref",
 					`Cannot pass '.${found.call.name}(...)' to ref parameter '${func_param.name}': it returns a copy of the element; pass a 'var' holding it, then store it back with '.set(...)'`,
 					param.start,
 				);
@@ -1118,6 +1147,7 @@ export default function check_function_call(
 				if (field?.declaration === "const" && !field.is_view_keyword) {
 					add_error(
 						status,
+						"cannot_pass_const_field",
 						`Cannot pass const field '${field_access.name}' to ref parameter '${func_param.name}'`,
 						param.start,
 					);
@@ -1129,6 +1159,7 @@ export default function check_function_call(
 			if (readonly_segment) {
 				add_error(
 					status,
+					"cannot_pass_readonly",
 					`Cannot pass readonly field '${readonly_segment.field}' to ref parameter '${func_param.name}' from outside ${readonly_segment.struct_name}`,
 					param.start,
 				);
@@ -1152,6 +1183,7 @@ export default function check_function_call(
 				const kind = param.node_type === "value" ? "literal" : "computed";
 				add_error(
 					status,
+					"cannot_pass_value",
 					`Cannot pass a ${kind} value to ref parameter '${func_param.name}' — a mutable borrow requires a mutable value; assign it to a 'var' first`,
 					param.start,
 				);
@@ -1168,6 +1200,7 @@ export default function check_function_call(
 			const kind = func_param.type.is_ref ? "ref" : "mv";
 			add_error(
 				status,
+				"cannot_pass_const_reference",
 				`Cannot pass a const reference to ${kind} parameter '${func_param.name}' — extract from a non-const source or use a plain (copy) parameter`,
 				param.start,
 			);
@@ -1202,6 +1235,7 @@ export default function check_function_call(
 			if (func_param.type.is_ref && (arg_is_stack_array_var || arg_is_literal)) {
 				add_error(
 					status,
+					"cannot_pass_stack_array_ref",
 					`Cannot pass a stack array to 'ref Array<${elem_shown}>' parameter '${func_param.name}' — ` +
 						`it would be materialised into a heap copy whose mutation cannot propagate back. ` +
 						`Use a 'ref ${elem_shown}[]' parameter, or pass a heap 'Array<${elem_shown}>' variable`,
@@ -1215,6 +1249,7 @@ export default function check_function_call(
 			) {
 				add_error(
 					status,
+					"cannot_pass_stack_array_mv",
 					`Cannot pass a stack array of mv '${elem_shown}' instances to 'Array<${elem_shown}>' parameter '${func_param.name}' — ` +
 						`the materialised heap copy would share the instances with the caller's array (double free). ` +
 						`Build the heap array from fresh instances: pass an array literal, or use 'var Array<${elem_shown}>'`,
@@ -1230,6 +1265,7 @@ export default function check_function_call(
 			) {
 				add_error(
 					status,
+					"cannot_pass_array",
 					`Cannot pass an array of mv value struct '${elem_shown}' (string fields) to 'Array<${elem_shown}>' parameter '${func_param.name}' — ` +
 						`the materialised heap copy would share the element strings. ` +
 						`Use 'List<${elem_shown}>' instead: its Buffer deep-copies mv elements soundly`,
@@ -1307,7 +1343,12 @@ export default function check_function_call(
 			arg_is_owned_value &&
 			!arg_is_fresh_literal
 		) {
-			add_error(status, `Missing 'mv' keyword for mv parameter '${func_param.name}'`, param.start);
+			add_error(
+				status,
+				"missing_mv_keyword",
+				`Missing 'mv' keyword for mv parameter '${func_param.name}'`,
+				param.start,
+			);
 		} else if (
 			demand_mv &&
 			func_param.is_moved &&
@@ -1321,6 +1362,7 @@ export default function check_function_call(
 			const name = (param as ValueNode).value;
 			add_error(
 				status,
+				"missing_mv_keyword",
 				`Missing 'mv' keyword for mv parameter '${func_param.name}' — pass 'mv ${name}' to move the enum in, or '${name}.copy()' to keep it`,
 				param.start,
 			);
@@ -1339,12 +1381,14 @@ export default function check_function_call(
 			const name = (param as ValueNode).value;
 			add_error(
 				status,
+				"missing_mv_keyword",
 				`Missing 'mv' keyword for mv parameter '${func_param.name}' — pass 'mv ${name}' to move the array in, or '${name}.copy()' to keep it`,
 				param.start,
 			);
 		} else if (!func_param.is_moved && has_mov_keyword) {
 			add_error(
 				status,
+				"unexpected_mv_keyword",
 				`Unexpected 'mv' keyword for non-mv parameter '${func_param.name}'`,
 				param.start,
 			);
@@ -1367,6 +1411,7 @@ export default function check_function_call(
 			) {
 				add_error(
 					status,
+					"cannot_move_borrowed_parameter",
 					`'${param_value}' is borrowed from the caller and cannot be moved --> declare the parameter \`mv\``,
 					param.start,
 				);
@@ -1380,6 +1425,7 @@ export default function check_function_call(
 			if (binding?.case_binding_of && type_owns_heap(binding.type, status)) {
 				add_error(
 					status,
+					"borrows_payload_still",
 					`'${param_value}' borrows its payload from ${binding.case_binding_of}, which still owns it, so it cannot be moved --> pass '${param_value}.copy()'`,
 					param.start,
 				);
@@ -1391,7 +1437,12 @@ export default function check_function_call(
 		if (has_mov_keyword && param_value && func_param.is_moved) {
 			const binding = status.values.findLast((v) => v.name === param_value);
 			if (binding?.is_ref_binding) {
-				add_error(status, `'${param_value}' is a ref — mv the owner instead`, param.start);
+				add_error(
+					status,
+					"mv_of_ref",
+					`'${param_value}' is a ref — mv the owner instead`,
+					param.start,
+				);
 			}
 		}
 		if (has_mov_keyword && param_value && !node.swap_params?.has(i)) {
@@ -1428,6 +1479,7 @@ export default function check_function_call(
 					) {
 						add_error(
 							status,
+							"borrowed_parameter_transfer",
 							`cannot transfer ownership out of parameter '${param_value}' — a bare string parameter is a borrow; use '${param_value}.copy()', or declare it 'mv' (and pass it with 'mv' at the call site)`,
 							param.start,
 						);
@@ -1454,7 +1506,7 @@ export default function check_function_call(
 					status,
 				);
 				if (transfer_error) {
-					add_error(status, transfer_error, param.start);
+					add_error(status, "borrowed_parameter_transfer", transfer_error, param.start);
 				} else {
 					// R3: a frozen root (borrowed by a spawned task until the
 					// `async` block exits) cannot be mutable-passed — the callee
@@ -1477,6 +1529,7 @@ export default function check_function_call(
 				const field_name = (access.access as AccessFieldNode).name;
 				add_error(
 					status,
+					"cannot_mv_class_field_out",
 					`cannot mv '${field_name}' out of struct — struct owns its class fields`,
 					param.start,
 				);
@@ -1498,6 +1551,7 @@ export default function check_function_call(
 				const field_name = (access.access as AccessFieldNode).name;
 				add_error(
 					status,
+					"cannot_mv_owning_field_out",
 					`cannot mv '${field_name}' out of struct by value — it owns heap resources; use 'mv ... swap <replacement>' to revalidate the field`,
 					param.start,
 				);
@@ -1511,6 +1565,7 @@ export default function check_function_call(
 			) {
 				add_error(
 					status,
+					"boxing_owns_instance",
 					`boxing owns its instance — mv the value, or copy it ('.copy()')`,
 					param.start,
 				);
@@ -1546,6 +1601,7 @@ export default function check_function_call(
 			const field_name = ((param as AccessNode).access as AccessFieldNode).name;
 			add_error(
 				status,
+				"cannot_copy_field",
 				`cannot copy field '${field_name}' into parameter '${func_param.name}' by value — it owns heap resources; use 'mv ... swap <replacement>' or .copy()`,
 				param.start,
 			);
@@ -1576,6 +1632,7 @@ export default function check_function_call(
 			if (arg_borrow_depth !== undefined) {
 				add_error(
 					status,
+					"cannot_mv_borrowed",
 					`Cannot mv a borrowed value into mv parameter '${func_param.name}' — ` +
 						`it would create shared ownership (the destination frees the pointer on destroy, ` +
 						`leaving the borrow's source dangling). Pass an owned value: a fresh constructor, ` +
@@ -1587,7 +1644,7 @@ export default function check_function_call(
 		const swap_expr = node.swap_params?.get(i);
 		if (swap_expr) {
 			if (!has_mov_keyword) {
-				add_error(status, `swap requires mv keyword`, swap_expr.start);
+				add_error(status, "swap_requires_mv", `swap requires mv keyword`, swap_expr.start);
 			} else {
 				// B3: a bare (non-`mv`) parameter of an owning mv struct type is
 				// a borrow — the swap cannot revalidate the CALLER's original,
@@ -1597,7 +1654,7 @@ export default function check_function_call(
 					status,
 				);
 				if (swap_param_error) {
-					add_error(status, swap_param_error, param.start);
+					add_error(status, "borrowed_parameter_transfer", swap_param_error, param.start);
 				}
 				check_node(swap_expr, status);
 				const swap_type = type_from_value_node(swap_expr, status);
@@ -1681,6 +1738,7 @@ export default function check_function_call(
 			if (func_param.type.length) {
 				add_error(
 					status,
+					"array_parameter_unknown_length",
 					`Call passes an array of unknown length to array parameter '${func_param.name}' ` +
 						`whose compile-time length is ` +
 						`${String((func_param.type.length as ValueNode).value)} — the raw array ABI ` +
@@ -1700,6 +1758,7 @@ export default function check_function_call(
 		) {
 			add_error(
 				status,
+				"array_parameter_length_mismatch",
 				`Call passes ${String((param_type.length as ValueNode).value)} elements to array ` +
 					`parameter '${func_param.name}', which another call passes an array of unknown ` +
 					`length — the raw array ABI carries no runtime length, so one parameter serves ` +
@@ -1744,6 +1803,7 @@ export default function check_function_call(
 					} else {
 						add_error(
 							status,
+							"array_parameter_length_mismatch",
 							`Call passes ${incoming} elements to array parameter '${func_param.name}' ` +
 								`whose compile-time length is ${stamped} — the raw array ABI carries no ` +
 								`runtime length, so one parameter serves one compile-time length; ` +
@@ -2148,6 +2208,7 @@ export default function check_function_call(
 			if (satisfied === false) {
 				add_error(
 					status,
+					"parameter_constraint_not_satisfied",
 					`Parameter constraint not satisfied: ${func_param.name}${suffix}`,
 					param.start,
 				);
@@ -2168,6 +2229,7 @@ export default function check_function_call(
 				if (!inside_core) {
 					add_error(
 						status,
+						"parameter_constraint_not_verified",
 						`Parameter constraint cannot be verified: ${func_param.name}${suffix}`,
 						param.start,
 					);
@@ -2180,6 +2242,7 @@ export default function check_function_call(
 				// provable off-by-one, so reject it for every type (core or not).
 				add_error(
 					status,
+					"parameter_constraint_not_satisfied",
 					`Parameter constraint not satisfied: ${func_param.name}${suffix}`,
 					param.start,
 				);
@@ -2497,6 +2560,7 @@ export default function check_function_call(
 					: "pass a fresh array (e.g. `Array.with(…)`)";
 			add_error(
 				status,
+				"constructor_shares_array",
 				`Passing this array to '${func_param.name}' would share its buffer with the new struct --> ${fix}`,
 				param.start,
 			);
@@ -2749,6 +2813,7 @@ export default function check_function_call(
 			if (blocking) {
 				add_error(
 					status,
+					"mutable_parameter_aliasing",
 					`Aliasing: '${val}' passed as both '${blocking.name}' and '${func_param.name}' — mutable parameter aliasing can cause use-after-free`,
 					param.start,
 				);
@@ -3125,7 +3190,13 @@ function lint_deprecated_call(
 	);
 	if (!message) return;
 	if (!status.warnings) status.warnings = [];
-	status.warnings.push({ message, start: node.start, line: 0, column: 0 });
+	status.warnings.push({
+		code: "deprecated_method",
+		message,
+		start: node.start,
+		line: 0,
+		column: 0,
+	});
 }
 
 function lint_regex_entry_pattern(
@@ -3141,7 +3212,13 @@ function lint_regex_entry_pattern(
 	if (!raw.startsWith('"')) return;
 	if (!status.warnings) status.warnings = [];
 	for (const message of lint_regex_pattern(raw)) {
-		status.warnings.push({ message, start: pattern.start, line: 0, column: 0 });
+		status.warnings.push({
+			code: "regex_pattern_lint",
+			message,
+			start: pattern.start,
+			line: 0,
+			column: 0,
+		});
 	}
 }
 
@@ -3336,6 +3413,7 @@ function enforce_async_scoped_receiver(
 		if (!into) continue;
 		add_error(
 			status,
+			"outlives_async_block",
 			`'${into.name}' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block`,
 			arg.start,
 		);

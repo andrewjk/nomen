@@ -182,6 +182,7 @@ export function reconcile_loop_moves(
 		if (status.moved_variables?.has(name)) continue;
 		add_error(
 			status,
+			"moved_inside_loop",
 			`Variable '${name}' is moved inside a loop — the next iteration would use it after mv`,
 			move_site(body, name) ?? 0,
 		);

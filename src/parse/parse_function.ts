@@ -82,6 +82,7 @@ export default function parse_function(
 			const word = consume(status);
 			add_error(
 				status,
+				"unknown_hash_member",
 				`'#${word}' isn't a member the compiler knows — the '#' members are #init, #destroy, #handle and the #op_ operators (a name splice is '#{dotted.path}')`,
 				start,
 			);
@@ -117,6 +118,7 @@ export default function parse_function(
 	} else if (name.startsWith("#op_")) {
 		add_error(
 			status,
+			"unknown_operator_function",
 			`'${name}' isn't an operator the compiler knows — the operators are ${Object.keys(op_internal).join(", ")}`,
 			name_start,
 		);
@@ -141,6 +143,7 @@ export default function parse_function(
 		if (status.unsafe_boundary === undefined || start < status.unsafe_boundary) {
 			add_error(
 				status,
+				"unsafe_reserved",
 				`'unsafe' is reserved for the System library — raw pointer manipulation is not available to user code`,
 				start,
 			);
@@ -185,6 +188,7 @@ export default function parse_function(
 		) {
 			add_error(
 				status,
+				"receiver_not_declared",
 				`'${name}' must declare its receiver — spell it 'func ${name} = (self)' ('ref self' when it writes fields)`,
 				start,
 			);
@@ -196,7 +200,12 @@ export default function parse_function(
 		// Validate: variadic params must be last
 		for (let i = 0; i < func.params.length; i++) {
 			if (func.params[i].is_variadic && i < func.params.length - 1) {
-				add_error(status, `Variadic parameter must be the last parameter`, func.params[i].start);
+				add_error(
+					status,
+					"variadic_parameter_last",
+					`Variadic parameter must be the last parameter`,
+					func.params[i].start,
+				);
 			}
 		}
 
@@ -214,6 +223,7 @@ export default function parse_function(
 					// block body must drop the arrow (`func f = (…) { … }`).
 					add_error(
 						status,
+						"arrow_needs_expression",
 						`'=>' must be followed by an expression; remove '=>' for a block body`,
 						get_index(status),
 					);
@@ -273,7 +283,7 @@ export default function parse_function(
 					break;
 				}
 				default: {
-					add_error(status, "Function cannot appear here", func.start);
+					add_error(status, "function_cannot_appear", "Function cannot appear here", func.start);
 				}
 			}
 		}
@@ -444,6 +454,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		if (param.declaration === "var") {
 			add_error(
 				status,
+				"var_self_not_allowed",
 				`'var self' is not allowed — use 'ref self' to mutate, or bare 'self' for read-only access`,
 				param.start,
 			);
@@ -457,6 +468,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		if (peek_current(status) === "{") {
 			add_error(
 				status,
+				"field_set_needs_ref_parameter",
 				`a field set is only allowed on a 'ref' parameter — bare 'self' is a read-only receiver`,
 				get_index(status),
 			);
@@ -497,6 +509,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 			if (param.declaration !== "const") {
 				add_error(
 					status,
+					"type_parameter_takes_no_declaration",
 					`a 'type' parameter takes no declaration keyword — it names a type, not a runtime value`,
 					param.start,
 				);
@@ -508,6 +521,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 			) {
 				add_error(
 					status,
+					"type_parameters_not_allowed",
 					`'type' parameters are not allowed on methods — declare the function at file scope`,
 					param.start,
 				);
@@ -518,6 +532,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 				// binding the same type parameter so nothing cascades.
 				add_error(
 					status,
+					"type_colon_retired",
 					`'T: type' has retired — declare it 'type T' (the ordinary 'Type name' order)`,
 					param.start,
 				);
@@ -540,13 +555,19 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 			if (accept(":", status)) {
 				add_error(
 					status,
+					"type_parameter_takes_no_constraint",
 					`a 'type' parameter takes no constraint — gate on the bound type with the comptime META predicates instead`,
 					get_index(status),
 				);
 				param.constraint = parse_expression(status);
 			}
 			if (accept("=", status)) {
-				add_error(status, `a 'type' parameter takes no default value`, get_index(status));
+				add_error(
+					status,
+					"type_parameter_takes_no_default",
+					`a 'type' parameter takes no default value`,
+					get_index(status),
+				);
 				param.default_value_start = get_index(status);
 				param.default_value = parse_expression(status);
 			}
@@ -607,6 +628,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 			parse_field_set_raw(status);
 			add_error(
 				status,
+				"field_set_needs_ref_parameter",
 				`a field set is only allowed on a 'ref' parameter — '${param.name}' is not a ref`,
 				set_start,
 			);
@@ -624,7 +646,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 	}
 
 	if (!param.type.name && !param.default_value) {
-		add_error(status, `Expected type or default value`, param.start);
+		add_error(status, "expected_type_default", `Expected type or default value`, param.start);
 	}
 
 	if (accept(",", status) && peek_current(status) !== ")") {
@@ -651,7 +673,12 @@ function parse_field_set(param: ParameterNode, status: ParseStatus) {
 			const field = consume_name(status);
 			span_end = field_start + field.length;
 			if (fields.includes(field)) {
-				add_error(status, `Duplicate field '${field}' in the field set`, field_start);
+				add_error(
+					status,
+					"duplicate_field_set_field",
+					`Duplicate field '${field}' in the field set`,
+					field_start,
+				);
 			} else {
 				fields.push(field);
 			}
@@ -704,6 +731,7 @@ function parse_out_contract(func: FunctionNode, status: ParseStatus, effects_onl
 		) {
 			add_error(
 				status,
+				"invalid_out_effect",
 				`An 'out' effect must change a field: 'x.f += k', 'x.f -= k' or 'x.f = e'`,
 				effect.start,
 			);
@@ -712,7 +740,12 @@ function parse_out_contract(func: FunctionNode, status: ParseStatus, effects_onl
 		(func.length_effects ??= []).push(effect);
 	}
 	if (conditions.length > 0 && effects_only) {
-		add_error(status, `An 'out' contract without a return type can only declare effects`, start);
+		add_error(
+			status,
+			"out_contract_without_return",
+			`An 'out' contract without a return type can only declare effects`,
+			start,
+		);
 		return;
 	}
 	if (conditions.length > 0) {

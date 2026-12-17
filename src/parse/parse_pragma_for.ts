@@ -32,7 +32,7 @@ export default function parse_pragma_for(status: ParseStatus): PragmaForNode {
 	// tokenizer's definition).
 	const binding_token = status.tokens[status.i];
 	if (!binding_token || !/^[A-Za-z_]\w*$/.test(binding_token.value)) {
-		add_error(status, "Expected #for binding name", get_index(status));
+		add_error(status, "expected_for_binding", "Expected #for binding name", get_index(status));
 	}
 	const binding = binding_token ? binding_token.value : "_";
 	consume(status); // binding
@@ -40,7 +40,12 @@ export default function parse_pragma_for(status: ParseStatus): PragmaForNode {
 	// `in` is THE muscle-memory typo (Python/JS/Rust all iterate with it):
 	// name it, then recover as `of` so the rest of the header parses clean.
 	if (peek_current(status) === "in") {
-		add_error(status, `'in' is not Nomen — did you mean 'of'?`, get_index(status));
+		add_error(
+			status,
+			"in_is_not_nomen",
+			`'in' is not Nomen — did you mean 'of'?`,
+			get_index(status),
+		);
 		accept("in", status);
 	} else {
 		expect("of", status);

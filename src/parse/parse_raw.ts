@@ -38,6 +38,7 @@ export default function parse_raw(status: ParseStatus) {
 	if (!status.allow_user_raw && !is_library_region(status, start)) {
 		add_error(
 			status,
+			"raw_reserved",
 			`'raw' blocks are reserved for the System library — inline architecture code is not available to user code`,
 			start,
 		);
@@ -63,6 +64,7 @@ export default function parse_raw(status: ParseStatus) {
 			} else {
 				add_error(
 					status,
+					"unsupported_raw_argument",
 					`Unsupported #raw argument '${arg}' — expected "c" (companion-C source) and/or "file" (file scope)`,
 					start,
 				);
@@ -85,6 +87,7 @@ export default function parse_raw(status: ParseStatus) {
 		if (trimmed.startsWith("#arch:") || trimmed.startsWith("#platform:")) {
 			add_error(
 				status,
+				"raw_target_tags_removed",
 				`raw blocks no longer take '#arch:' / '#platform:' tags — select the target with #if META.arch == "..." { #raw { ... } }`,
 				start,
 			);
@@ -93,6 +96,7 @@ export default function parse_raw(status: ParseStatus) {
 		if (trimmed === "#c" || trimmed.startsWith("#scope:")) {
 			add_error(
 				status,
+				"raw_header_lines_removed",
 				`raw block header lines are gone — spell the dialect/scope on the opener: #raw("c", "file") { ... }`,
 				start,
 			);

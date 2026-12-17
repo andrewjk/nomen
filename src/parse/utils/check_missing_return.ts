@@ -29,7 +29,7 @@ export default function check_missing_return(func: FunctionNode, status: ParseSt
 	if (is_raw_only) {
 		return;
 	}
-	add_error(status, `Missing return`, status.tokens[status.i - 2].i);
+	add_error(status, "missing_return", `Missing return`, status.tokens[status.i - 2].i);
 }
 
 /** A raw block, or an `#if` whose every arm holds only raw-only statements. */

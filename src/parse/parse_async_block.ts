@@ -30,9 +30,19 @@ function parse_nursery_opts(status: ParseStatus, timeout: (v: BaseNode) => void)
 		const key_start = get_index(status);
 		const key = consume(status);
 		if (accept(":", status)) {
-			add_error(status, `Name a nursery option with '=': '${key} = …'`, key_start);
+			add_error(
+				status,
+				"nursery_option_syntax",
+				`Name a nursery option with '=': '${key} = …'`,
+				key_start,
+			);
 		} else if (!accept("=", status)) {
-			add_error(status, `Nursery options are named: 'timeout = …'`, key_start);
+			add_error(
+				status,
+				"nursery_option_syntax",
+				`Nursery options are named: 'timeout = …'`,
+				key_start,
+			);
 			break;
 		}
 		const value = parse_expression(status);
@@ -41,11 +51,17 @@ function parse_nursery_opts(status: ParseStatus, timeout: (v: BaseNode) => void)
 		} else if (key === "mode") {
 			add_error(
 				status,
+				"nursery_no_mode",
 				`A nursery has no 'mode' — race started tasks with 'Task.race(...)' instead: 'const x = async { let Task.race(a.start(), b.start()) }'`,
 				key_start,
 			);
 		} else {
-			add_error(status, `Unknown nursery option '${key}' (the option is 'timeout')`, key_start);
+			add_error(
+				status,
+				"unknown_nursery_option",
+				`Unknown nursery option '${key}' (the option is 'timeout')`,
+				key_start,
+			);
 		}
 		if (!accept(",", status)) break;
 	}
@@ -151,6 +167,7 @@ function parse_async_wrapper(status: ParseStatus): IfElseNode {
 	if (!ends) {
 		add_error(
 			status,
+			"async_block_value_needs_let",
 			`An 'async' block used as a value yields it with 'let' — end it with 'let', 'return' or 'panic'`,
 			block.start,
 		);

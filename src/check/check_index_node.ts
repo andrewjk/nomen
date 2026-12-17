@@ -21,6 +21,7 @@ export default function check_index_node(node: IndexNode, status: CheckStatus): 
 	if (!status.in_unsafe) {
 		add_error(
 			status,
+			"pointer_index_needs_unsafe",
 			`Pointer indexing requires an unsafe context — wrap it in an 'unsafe' block or an 'unsafe func'`,
 			node.start,
 		);
@@ -58,6 +59,7 @@ export default function check_index_node(node: IndexNode, status: CheckStatus): 
 	if (!target_type?.is_pointer && !array_elem_name) {
 		add_error(
 			status,
+			"not_indexable",
 			`Cannot index ${type_name(target_type)}: only a 'ptr T' value or an Array can be indexed (in unsafe code)`,
 			node.start,
 		);
@@ -78,6 +80,7 @@ export default function check_index_node(node: IndexNode, status: CheckStatus): 
 	if (index_type.name && !is_integerish(index_type.name)) {
 		add_error(
 			status,
+			"pointer_index_not_integer",
 			`Pointer index must be an integer, not ${type_name(index_type)}`,
 			node.index.start,
 		);

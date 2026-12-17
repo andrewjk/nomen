@@ -6,7 +6,12 @@ export default function check_bitset_node(node: BitsetNode, status: CheckStatus)
 	for (let i = 0; i < node.cases.length; i++) {
 		for (let j = i + 1; j < node.cases.length; j++) {
 			if (node.cases[i] === node.cases[j]) {
-				add_error(status, `Duplicate bitset case: ${node.cases[j]}`, node.start);
+				add_error(
+					status,
+					"duplicate_bitset_case",
+					`Duplicate bitset case: ${node.cases[j]}`,
+					node.start,
+				);
 			}
 		}
 	}

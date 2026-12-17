@@ -32,7 +32,12 @@ export default function parse_enum_case_decl(status: ParseStatus): EnumCaseDeclN
 		} else {
 			name = consume(status);
 			if (!/^[A-Za-z_]\w*$/.test(name)) {
-				add_error(status, "expected a case name or `#{...}` splice", get_index(status));
+				add_error(
+					status,
+					"expected_case_name",
+					"expected a case name or `#{...}` splice",
+					get_index(status),
+				);
 			}
 		}
 	}
@@ -72,7 +77,12 @@ function parse_case_param(status: ParseStatus): ParameterNode {
 		if (next !== "," && next !== ")") {
 			param.name = consume(status);
 			if (!/^[A-Za-z_]\w*$/.test(param.name)) {
-				add_error(status, "expected a payload param name or `#{...}` splice", get_index(status));
+				add_error(
+					status,
+					"expected_payload_param",
+					"expected a payload param name or `#{...}` splice",
+					get_index(status),
+				);
 			}
 		}
 	}

@@ -285,12 +285,17 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 				rewrite_meta_name_chains([pragma.message_expr], status);
 				const folded = evaluate_comptime(pragma.message_expr);
 				if (!folded || folded.kind !== "string") {
-					add_error(status, "'#error' message must fold to a comptime string", node.start);
+					add_error(
+						status,
+						"error_message_not_comptime",
+						"'#error' message must fold to a comptime string",
+						node.start,
+					);
 					break;
 				}
 				message = folded.value;
 			}
-			add_error(status, message, node.start);
+			add_error(status, "user_error", message, node.start);
 			break;
 		}
 		case "enum_case_decl": {
@@ -299,6 +304,7 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 			// that never ran (an enum host outside a checked path).
 			add_error(
 				status,
+				"enum_case_not_expanded",
 				"enum case declarations expand at the enum's check — this one never did",
 				node.start,
 			);
@@ -306,7 +312,7 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 			break;
 		}
 		default: {
-			add_error(status, `Unknown node type: ${node.node_type}`, node.start);
+			add_error(status, "unknown_node_type", `Unknown node type: ${node.node_type}`, node.start);
 			result = false;
 			break;
 		}

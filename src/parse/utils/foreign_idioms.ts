@@ -52,6 +52,7 @@ export function foreign_function_keyword(status: ParseStatus): boolean {
 	if (after !== "(" && after !== "<") return false;
 	add_error(
 		status,
+		"fn_is_not_nomen",
 		`'${keyword.value}' isn't Nomen — declare a function as 'func ${name!.value} = (int x, out int) { ... }'`,
 		keyword.i,
 	);
@@ -79,6 +80,7 @@ export function foreign_let(status: ParseStatus): "const" | "var" | undefined {
 		if (token_at(status, 3)?.value !== "=") return undefined;
 		add_error(
 			status,
+			"let_mut_is_not_nomen",
 			`'let mut' isn't Nomen — declare a binding that changes with 'var'`,
 			let_token.i,
 		);
@@ -89,6 +91,7 @@ export function foreign_let(status: ParseStatus): "const" | "var" | undefined {
 	if (is_name(token_at(status, 1)) && token_at(status, 2)?.value === "=") {
 		add_error(
 			status,
+			"let_yields_branch",
 			`'let' yields a branch value — declare a binding with 'const' (or 'var' if it changes)`,
 			let_token.i,
 		);
@@ -103,7 +106,12 @@ export function foreign_let(status: ParseStatus): "const" | "var" | undefined {
  * and steps over both arms.
  */
 export function foreign_ternary(status: ParseStatus, parse_arm: () => void) {
-	add_error(status, `'? :' isn't Nomen — write 'if cond -> a else -> b'`, token_at(status, 0)!.i);
+	add_error(
+		status,
+		"ternary_is_not_nomen",
+		`'? :' isn't Nomen — write 'if cond -> a else -> b'`,
+		token_at(status, 0)!.i,
+	);
 	status.i++;
 	parse_arm();
 	if (token_at(status, 0)?.value === ":") {
@@ -116,7 +124,12 @@ export function foreign_ternary(status: ParseStatus, parse_arm: () => void) {
 export function foreign_increment(status: ParseStatus): "+=" | "-=" | undefined {
 	const op = token_at(status, 0)?.value;
 	if ((op !== "+" && op !== "-") || !touching(status, op, op)) return undefined;
-	add_error(status, `'${op}${op}' isn't Nomen — write 'x ${op}= 1'`, token_at(status, 0)!.i);
+	add_error(
+		status,
+		"increment_is_not_nomen",
+		`'${op}${op}' isn't Nomen — write 'x ${op}= 1'`,
+		token_at(status, 0)!.i,
+	);
 	status.i += 2;
 	return op === "+" ? "+=" : "-=";
 }
@@ -126,6 +139,7 @@ export function foreign_short_declaration(status: ParseStatus): boolean {
 	if (!touching(status, ":", "=")) return false;
 	add_error(
 		status,
+		"colon_equals_is_not_nomen",
 		`':=' isn't Nomen — declare with 'const x = …' (or 'var' if it changes)`,
 		token_at(status, 0)!.i,
 	);
@@ -138,6 +152,7 @@ export function foreign_c_for(status: ParseStatus): boolean {
 	if (token_at(status, 0)?.value !== "(") return false;
 	add_error(
 		status,
+		"c_style_for_is_not_nomen",
 		`C-style 'for (…; …; …)' isn't Nomen — write 'for i of 0..n' (or a 'while' loop)`,
 		token_at(status, 0)!.i,
 	);

@@ -123,6 +123,7 @@ export default function rewrite_flat_error_arms(
 				} else if (declaring.length > 1) {
 					add_error(
 						status,
+						"case_ambiguous_error_set_spell",
 						`case '.${case_name}' is ambiguous in the error set (${declaring.map((o) => o.enum.name).join(", ")}) — spell the origin (\`${declaring[0].enum.name}.${case_name}\`)`,
 						pattern.start,
 					);
@@ -174,6 +175,7 @@ export default function rewrite_flat_error_arms(
 	if (has_explicit_fail) {
 		add_error(
 			status,
+			"flat_error_arms_with_fail",
 			`cannot mix flat error arms with a '.fail' arm — bind the error with 'case ${composed ? `${owners[0].enum.name}(err)` : ".fail(err)"}' or list the flat cases`,
 			match_node.start,
 		);
@@ -182,6 +184,7 @@ export default function rewrite_flat_error_arms(
 		if (group.whole && group.flat.length > 0) {
 			add_error(
 				status,
+				"case_binds_whole_error",
 				`'case ${group.owner.enum.name}(err)' binds the whole error — remove the '${group.owner.enum.name}.case' arms for the same origin`,
 				group.whole.match_value.start,
 			);
@@ -358,6 +361,7 @@ export function reject_flat_error_arms(
 	if (!offending) return false;
 	add_error(
 		status,
+		"case_on_error_side",
 		`'case ${error_side(offending)}' addresses the error side — 'match' arms on a result are '.ok'/'.fail' only; handle the error side with 'try ... catch { ... }'`,
 		offending.match_value.start,
 	);

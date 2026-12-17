@@ -31,7 +31,12 @@ export default function parse_for_loop(status: ParseStatus) {
 	// `in` is THE muscle-memory typo (Python/JS/Rust all iterate with it):
 	// name it, then recover as `of` so the rest of the header parses clean.
 	if (peek_current(status) === "in") {
-		add_error(status, `'in' is not Nomen — did you mean 'of'?`, get_index(status));
+		add_error(
+			status,
+			"in_is_not_nomen",
+			`'in' is not Nomen — did you mean 'of'?`,
+			get_index(status),
+		);
 		accept("in", status);
 	} else {
 		expect("of", status);

@@ -13,7 +13,7 @@ function at(source: string, needle: string, message: string): CompileError {
 	const before = source.slice(0, start);
 	const line = before.split("\n").length;
 	const column = start - before.lastIndexOf("\n");
-	return { message, start, line, column };
+	return { code: expect.any(String) as CompileError["code"], message, start, line, column };
 }
 
 describe("readonly fields", () => {

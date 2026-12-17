@@ -17,7 +17,7 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
 export default function check_spawn_node(node: SpawnNode, status: CheckStatus): boolean {
 	const ok = check_function_call_node(node.call, status);
 	if (!ok) {
-		add_error(status, "Spawned call did not resolve", node.start);
+		add_error(status, "spawned_call_unresolved", "Spawned call did not resolve", node.start);
 		return false;
 	}
 	// The trampoline invokes the wrapped function through the task closure
@@ -40,6 +40,7 @@ export default function check_spawn_node(node: SpawnNode, status: CheckStatus): 
 		if (!is_sendable_type(arg_type.name, status)) {
 			add_error(
 				status,
+				"spawn_argument_not_sendable",
 				`Spawn argument of type ${arg_type.name || "<unknown>"} is not Sendable`,
 				param.start,
 			);

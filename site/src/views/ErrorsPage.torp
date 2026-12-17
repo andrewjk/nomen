@@ -1,0 +1,15 @@
+import doc from "@/lib/docs/errors.generated";
+import { TITLES } from "@/lib/titles.ts";
+
+import DocPage from "./parts/DocPage.torp";
+
+/** The compiler's diagnostic codes, rendered at build time. */
+export default function ErrorsPage() {
+	@head {
+		<title>{TITLES.errors}</title>
+	}
+
+	@render {
+		<DocPage current="errors" title="Compiler Errors" doc={doc} />
+	}
+}

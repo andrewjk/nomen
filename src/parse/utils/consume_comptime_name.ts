@@ -50,7 +50,7 @@ export default function consume_comptime_name(status: ParseStatus): string | und
 		consume(status); // #
 		const open = status.tokens[status.i];
 		if (!open || open.value !== "{" || open.i !== hash.i + 1) {
-			add_error(status, SPLICE_HINT, hash.i);
+			add_error(status, "invalid_name_splice", SPLICE_HINT, hash.i);
 			return "";
 		}
 		consume(status); // {
@@ -69,7 +69,7 @@ export default function consume_comptime_name(status: ParseStatus): string | und
 		last_end = next.i + next.value.length;
 	}
 	if (!saw_splice) {
-		add_error(status, SPLICE_HINT, start);
+		add_error(status, "invalid_name_splice", SPLICE_HINT, start);
 		return "";
 	}
 	return template;
@@ -86,7 +86,7 @@ export function consume_comptime_name_path(status: ParseStatus): string {
 	const segments: string[] = [];
 	const first = status.tokens[status.i]?.value ?? "";
 	if (!SEGMENT.test(first)) {
-		add_error(status, SPLICE_HINT, get_index(status));
+		add_error(status, "invalid_name_splice", SPLICE_HINT, get_index(status));
 		return "";
 	}
 	segments.push(consume_comptime_name_segment(status));
@@ -94,7 +94,7 @@ export function consume_comptime_name_path(status: ParseStatus): string {
 		consume(status); // .
 		const segment = status.tokens[status.i]?.value ?? "";
 		if (!SEGMENT.test(segment)) {
-			add_error(status, SPLICE_HINT, get_index(status));
+			add_error(status, "invalid_name_splice", SPLICE_HINT, get_index(status));
 			return segments.join(".");
 		}
 		segments.push(consume_comptime_name_segment(status));
@@ -109,7 +109,7 @@ function consume_comptime_name_segment(status: ParseStatus): string {
 		consume(status); // [
 		const index = status.tokens[status.i]?.value ?? "";
 		if (!/^\d+$/.test(index)) {
-			add_error(status, SPLICE_HINT, get_index(status));
+			add_error(status, "invalid_name_splice", SPLICE_HINT, get_index(status));
 			return segment;
 		}
 		consume(status); // the index
