@@ -7,3 +7,9 @@ temp/
 src/lib/docs/
 src/assets/highlight.generated.css
 src/assets/api-highlight.generated.css
+# Agent-facing copies of the repo docs (scripts/render-llms.ts)
+src/public/llms.txt
+src/public/llms-full.txt
+src/public/agents.md
+src/public/readme.md
+src/public/spec.md
