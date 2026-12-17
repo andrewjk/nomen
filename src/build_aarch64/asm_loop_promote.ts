@@ -244,25 +244,42 @@ function word_shape(instr: AsmInstruction): WordShape | null {
 	return null;
 }
 
-/** The constant a large-frame shim staged in `reg` right before line `i`
+/** The constant a large-frame shim staged in `reg` before line `i`
  *  (`mov xR, #N`, or the `movz`/`movk` pair), or null. asm_large_frame
- *  spells an out-of-range `[x29, #N]` as `mov x17, #N` + `[x29, x17]`. */
+ *  spells an out-of-range `[x29, #N]` as `mov x17, #N` + `[x29, x17]`.
+ *  The staging `mov` need not be the immediately preceding line: the
+ *  emitter can interleave unrelated instructions (e.g. a zeroing store
+ *  between the `mov` and the access). Scan back over lines that neither
+ *  name `reg` nor cross a control-flow boundary to its reaching move. */
 function staged_offset(lines: string[], i: number, reg: string): number | null {
-	const prev = (k: number): number => {
-		let p = k - 1;
-		while (p >= 0 && lines[p].trim() === "") p--;
-		return p;
-	};
-	const p = prev(i);
-	if (p < 0) return null;
-	const t = lines[p].trim();
-	const mv = new RegExp(`^mov ${reg}, #(\\d+)$`).exec(t);
-	if (mv) return Number(mv[1]);
-	const mk = new RegExp(`^movk ${reg}, #(\\d+), lsl #16$`).exec(t);
-	if (!mk) return null;
-	const q = prev(p);
-	const mz = q >= 0 ? new RegExp(`^movz ${reg}, #(\\d+)$`).exec(lines[q].trim()) : null;
-	return mz ? Number(mz[1]) + Number(mk[1]) * 65536 : null;
+	const wreg = `w${reg.slice(1)}`;
+	const names_reg = (t: string): boolean =>
+		// A mention of the register in any role ends the straight-line
+		// search: it may read or overwrite the staged constant.
+		new RegExp(`\\b(?:${reg}|${wreg})\\b`).test(t);
+	const boundary = (t: string): boolean =>
+		/^[A-Za-z_.$][\w.$]*:/.test(t) ||
+		t.startsWith(".") ||
+		/^(?:b|b\.[a-z]+|bl|blr|br|ret|svc)\b/.test(t);
+	for (let p = i - 1, steps = 0; p >= 0 && steps < 16; p--, steps++) {
+		const t = lines[p].trim();
+		if (!t || t.startsWith("//")) continue;
+		const mv = new RegExp(`^mov ${reg}, #(\\d+)$`).exec(t);
+		if (mv) return Number(mv[1]);
+		const mk = new RegExp(`^movk ${reg}, #(\\d+), lsl #16$`).exec(t);
+		if (mk) {
+			for (let q = p - 1, qsteps = 0; q >= 0 && qsteps < 8; q--, qsteps++) {
+				const u = lines[q].trim();
+				if (!u || u.startsWith("//")) continue;
+				const mz = new RegExp(`^movz ${reg}, #(\\d+)$`).exec(u);
+				if (mz) return Number(mz[1]) + Number(mk[1]) * 65536;
+				if (boundary(u) || names_reg(u)) return null;
+			}
+			return null;
+		}
+		if (boundary(t) || names_reg(t)) return null;
+	}
+	return null;
 }
 
 /** One `[x29, …]` access, for the int32 slot model. */

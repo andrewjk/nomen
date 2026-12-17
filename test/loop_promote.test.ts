@@ -594,6 +594,26 @@ test("a resolved large-frame shim access is placed by its staged offset", () => 
 	expect(unknown).toContain("str w0, [x29, #96]");
 });
 
+test("a staged offset survives an unrelated instruction between the move and the access", () => {
+	// Large-frame emits `mov x17, #N` before an access, but an unrelated
+	// store can be scheduled between the staging move and the use.
+	const far = promote(word_loop(["mov x17, #8192", "str xzr, [x29, #128]", "str x5, [x29, x17]"]));
+	expect(far).toContain("sxtw x16, w0");
+	const near = promote(word_loop(["mov x17, #96", "str xzr, [x29, #128]", "str x5, [x29, x17]"]));
+	expect(near).toContain("str w0, [x29, #96]");
+	// A redefinition of x17 between the staging move and the use ends the
+	// search; so does a label or branch.
+	const clobbered = promote(
+		word_loop(["mov x17, #8192", "add x17, x17, #8", "str x5, [x29, x17]"]),
+	);
+	expect(clobbered).toContain("str w0, [x29, #96]");
+	const branched = promote(
+		word_loop(["mov x17, #8192", "b .skip", ".skip:", "str x5, [x29, x17]"]),
+	);
+	// The label breaks the scan for the slot fixed after it; no promotion.
+	expect(branched).toContain("str w0, [x29, #96]");
+});
+
 test("an in-loop write over an int32 read-only slot keeps it in memory", () => {
 	const lines = word_loop([]);
 	lines.splice(lines.indexOf("ldr w4, [x29, #96]"), 0, "strh w3, [x29, #18]");
