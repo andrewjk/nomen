@@ -120,17 +120,18 @@ export default function build_foreign(
 		}
 		emit_asm(status, `bl ${symbol}\n`);
 
-		// A bare forward — no argument moves, no result fixup, nothing on
-		// the stack: callers may call the symbol directly
-		// (asm_foreign_direct.ts).
+		// A bare forward — no argument moves, no stack fixup, nothing on
+		// the stack; a narrow result's extension is folded into each direct
+		// call site (asm_foreign_direct.ts). Callers may call the symbol
+		// directly unless the result needs a string/float fixup.
+		const narrow_extend = NARROW_RETURN_EXTEND[node.return_type.name];
 		if (
 			moves.every((m) => m.out === m.in) &&
 			!node.params.some((p) => p.is_variadic || p.type.name.startsWith("float")) &&
 			node.return_type.name !== "string" &&
-			!node.return_type.name.startsWith("float") &&
-			!NARROW_RETURN_EXTEND[node.return_type.name]
+			!node.return_type.name.startsWith("float")
 		) {
-			register_passthrough_foreign(label, symbol);
+			register_passthrough_foreign(label, symbol, narrow_extend);
 		}
 
 		if (node.return_type.name === "string") {
@@ -159,9 +160,10 @@ export default function build_foreign(
 		}
 		// A narrow integer result (a C `int` as `out int32`) defines only its
 		// low bits: AAPCS64 leaves the rest of x0 unspecified, and Nomen reads
-		// the whole register, so extend it.
-		const extend = NARROW_RETURN_EXTEND[node.return_type.name];
-		if (extend) emit_asm(status, `${extend}\n`);
+		// the whole register, so extend it. Direct call sites get the same
+		// instruction through register_passthrough_foreign's extend fold; this
+		// adapter copy serves indirect/address-taken uses.
+		if (narrow_extend) emit_asm(status, `${narrow_extend}\n`);
 	}
 
 	emit_asm(status, `ldp x29, x30, [sp], #16\n`);

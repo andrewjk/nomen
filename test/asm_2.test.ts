@@ -798,6 +798,19 @@ describe("asm_foreign_direct", () => {
 		expect(out).toContain("bl foreign_strncmp");
 	});
 
+	test("foreign direct -- a narrow result extends right after the direct call", () => {
+		register_passthrough_foreign("foreign_memcpy", "_memcpy", "sxtw x0, w0");
+		const out = foreign_direct_calls_lines(caller);
+		const at = out.indexOf("bl _memcpy");
+		expect(at).toBeGreaterThan(-1);
+		expect(out[at + 1]).toBe("sxtw x0, w0");
+		// The original (unrewritten) adapter call keeps its own line.
+		expect(out).not.toContain("bl foreign_memcpy");
+		// Conflicting extension records disable the rewrite.
+		register_passthrough_foreign("foreign_memcpy", "_memcpy", "mov w0, w0");
+		expect(foreign_direct_calls_lines(caller)).toBe(caller);
+	});
+
 	test("foreign direct -- nothing registered, conflicting records, or switched off", () => {
 		expect(foreign_direct_calls_lines(caller)).toBe(caller);
 		register_passthrough_foreign("foreign_memcpy", "_memcpy");

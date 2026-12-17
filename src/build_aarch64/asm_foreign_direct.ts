@@ -11,14 +11,22 @@
  *     ldp x29, x30, [sp], #16
  *     ret
  *
+ * A result extension (a narrow C `int` widened to the 64-bit Nomen x0
+ * value, e.g. `sxtw x0, w0` for `out int32`) is emitted right after the
+ * substituted call at each direct call site:
+ *
+ *     bl foreign_memcmp  →  bl _memcmp
+ *                           sxtw x0, w0
+ *
  * build_foreign.ts emits an adapter per `foreign func` that converts the
  * Nomen call ABI to the C one. When there is nothing to convert — no
  * argument moves (no string before another parameter), no float argument,
  * not variadic, and no result fixup (not a string, not a float) — the
  * adapter only forwards: the registers the symbol sees, and the ones the
- * caller gets back, are exactly the ones at the call. The adapter's frame
- * then costs a call, a return and a frame-record push/pop on every
- * StringBuilder append and allocation.
+ * caller gets back, are exactly the ones at the call (with the optional
+ * narrow-result extension). The adapter's frame then costs a call, a return
+ * and a frame-record push/pop on every StringBuilder append and allocation
+ * (and every narrow-result libc compare).
  *
  * Soundness:
  * - the adapter is registered here only when its body is the bare forward
@@ -47,17 +55,20 @@ export function set_foreign_direct_calls_enabled(on: boolean): void {
 }
 
 /** Adapter label → the C symbol it forwards to (null: conflicting records). */
-let passthrough = new Map<string, string | null>();
+let passthrough = new Map<string, { symbol: string; extend?: string } | null>();
 
 export function reset_passthrough_foreign(): void {
 	passthrough = new Map();
 }
 
-/** Record that the adapter at `label` is a bare forward to `symbol`. */
-export function register_passthrough_foreign(label: string, symbol: string): void {
+/** Record that the adapter at `label` is a bare forward to `symbol`, with an
+ *  optional result-extension instruction to run at each direct call site. */
+export function register_passthrough_foreign(label: string, symbol: string, extend?: string): void {
 	const prev = passthrough.get(label);
-	if (prev === undefined) passthrough.set(label, symbol);
-	else if (prev !== symbol) passthrough.set(label, null);
+	if (prev === undefined) passthrough.set(label, { symbol, extend });
+	else if (prev === null || prev.symbol !== symbol || prev.extend !== extend) {
+		passthrough.set(label, null);
+	}
 }
 
 const BL_RE = /^(\s*)bl ([\w.$]+)(\s*(?:\/\/.*)?)$/;
@@ -68,13 +79,20 @@ export function foreign_direct_calls_lines(input: string[]): string[] {
 	let out: string[] | null = null;
 	for (let i = 0; i < input.length; i++) {
 		const line = input[i];
-		if (!line.includes("bl ")) continue;
+		if (!line.includes("bl ")) {
+			out?.push(line);
+			continue;
+		}
 		const m = BL_RE.exec(line);
-		if (!m) continue;
-		const symbol = passthrough.get(m[2]);
-		if (!symbol) continue;
-		out ??= input.slice();
-		out[i] = `${m[1]}bl ${symbol}${m[3]}`;
+		const entry = m ? passthrough.get(m[2]) : undefined;
+		if (!m || !entry) {
+			out?.push(line);
+			continue;
+		}
+		out ??= input.slice(0, i);
+		out.push(`${m[1]}bl ${entry.symbol}${m[3]}`);
+		// Insert the extension immediately after the call (the result is in x0).
+		if (entry.extend) out.push(`${m[1]}${entry.extend}`);
 	}
 	return out ?? input;
 }

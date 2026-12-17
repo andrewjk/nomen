@@ -112,6 +112,22 @@ Console.write("\\{lt < 0} \\{gt > 0} \\{strcmp("x", "x") == 0} \\{(lt as int) < 
 		"foreign_narrow_return",
 		"true true true true",
 	);
+	// A narrow result (a C `int` as `out int32`) called directly (a
+	// pass-through foreign) gets its `sxtw` folded at the call site, so the
+	// extension still runs without the adapter's call/frame; the negative
+	// `abs` result proves it isn't left in the low half only.
+	batch.test(
+		"a direct narrow-result foreign call extends its result at the call site",
+		`
+foreign func abs = (int n, out int32)
+const a = abs(-7)
+const b = abs(9)
+Console.write("\\{a} \\{b} \\{a > 0} \\{b > 0} \\{(a as int) == 7}")
+`,
+		"foreign_narrow_direct",
+		"7 9 true true true",
+	);
+
 	// A loop variable kept in a register is loaded from its slot with the
 	// slot's sign: `ldr w` zero-extended the -1, and `c >= 0` held.
 	batch.test(
