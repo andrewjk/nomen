@@ -603,6 +603,8 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.return_slot_start = n.return_slot_start;
 			c.out_has_contract = n.out_has_contract;
 			c.is_static = n.is_static;
+			c.consumes_self = n.consumes_self;
+			c.is_final = n.is_final;
 			c.scope = n.scope;
 			c.allocations = n.allocations?.map(clone_node);
 			c.return_constraint = n.return_constraint ? clone_node(n.return_constraint) : undefined;

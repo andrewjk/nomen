@@ -280,6 +280,10 @@
         {
           "type": "STRING",
           "value": "checked"
+        },
+        {
+          "type": "STRING",
+          "value": "final"
         }
       ]
     },

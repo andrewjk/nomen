@@ -16,6 +16,7 @@ import {
 	record_loop_exit_moves,
 	union_moved_variables,
 } from "./utils/moved_variables.ts";
+import { report_partially_ended } from "./utils/must_end.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { bool_condition_error } from "./utils/type_name.ts";
 
@@ -127,6 +128,7 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 		} else {
 			contributors.push(status.moved_variables);
 		}
+		report_partially_ended(contributors, status, switch_node.start);
 		if (contributors.length > 0) {
 			status.moved_variables = union_moved_variables(contributors);
 		}

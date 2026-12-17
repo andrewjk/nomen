@@ -37,6 +37,20 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	out_end?: number;
 	out_has_contract?: boolean;
 	is_static?: boolean;
+	/**
+	 * A consuming method (`func commit = (mv self, …)`): the parser lowers it to
+	 * a static whose first parameter is an ordinary `mv` parameter named
+	 * `self`, and the checker rewrites `t.commit(x)` to `T.commit(mv t, x)` —
+	 * so the receiver moves into the call exactly as an `mv` argument does.
+	 */
+	consumes_self?: boolean;
+	/**
+	 * A finisher (`final func commit = (self, …)`): a consuming method that
+	 * ENDS the value — the value's `#destroy` doesn't run after it (fields it
+	 * didn't move out are still freed). A type with finishers and no
+	 * `#destroy` has no implicit ending, so each value must reach one.
+	 */
+	is_final?: boolean;
 	/** Set on a function hoisted from (or derived for) an enum's body: the
 	 *  enum's name, with `method_name` the name it is called by
 	 *  (`e.area()` → `Shape__area(e)`, enum_methods.ts). */

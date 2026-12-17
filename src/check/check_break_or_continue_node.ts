@@ -3,6 +3,7 @@ import BreakNode from "../nodes/BreakNode.ts";
 import ContinueNode from "../nodes/ContinueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import clone_status from "./utils/clone_status.ts";
+import { report_unended } from "./utils/must_end.ts";
 
 export default function check_break_or_continue_node(
 	node: BreakNode | ContinueNode,
@@ -15,6 +16,17 @@ export default function check_break_or_continue_node(
 			found = true;
 			break;
 		}
+	}
+
+	// A value with no implicit ending, declared inside the loop, must be
+	// finished (or moved on) before the loop is left or restarted.
+	if (found && status.loop_value_base !== undefined) {
+		report_unended(
+			status.values.slice(status.loop_value_base),
+			status,
+			node.start,
+			node.node_type === "break" ? "break" : "continue",
+		);
 	}
 
 	if (!found) {

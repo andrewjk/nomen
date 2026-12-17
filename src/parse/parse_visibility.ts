@@ -151,6 +151,23 @@ export default function parse_visibility(
 			}
 			break;
 		}
+		case "final": {
+			// `<visibility> final func …` — a finisher (FunctionNode.is_final).
+			if (status.tokens[status.i + 2]?.value === "func") {
+				consume(status); // the visibility
+				consume(status); // final
+				parse_function(visibility, status, undefined, false, false, false, true);
+			} else {
+				add_error(
+					status,
+					"expected_func_after_final",
+					"Expected func after final",
+					get_index(status),
+				);
+				consume(status);
+			}
+			break;
+		}
 		case "inline": {
 			consume(status);
 			// `<visibility> inline func …` — consume the `inline` marker too

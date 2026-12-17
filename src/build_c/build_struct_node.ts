@@ -1211,6 +1211,8 @@ function build_struct_functions(
 				const pname = c_function_name(param.name);
 				const decl = new DeclarationNode(param.start, "private", "mv", pname, param.type);
 				decl.moved_value_struct_param = true;
+				// A finisher's `self`: the fields are freed, `#destroy` is not.
+				if (func.is_final && param === func.params[0]) decl.skip_user_destroy = true;
 				// The record-free loop emits the recorded heap string fields
 				// through the param POINTER (`->`).
 				decl.string_fields_via_pointer = true;

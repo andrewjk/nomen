@@ -54,6 +54,7 @@ import { const_literal } from "./utils/literal_const.ts";
 import { lock_root_of } from "./utils/lock_borrow.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { value_may_be_null } from "./utils/may_be_null.ts";
+import { report_must_end_holder } from "./utils/must_end.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
 import {
@@ -162,6 +163,15 @@ function drop_inferred_value_ref(
 }
 
 export default function check_declaration_node(decl: DeclarationNode, status: CheckStatus) {
+	const result = check_declaration_node_inner(decl, status);
+	// Fields report from check_struct_node; this covers locals.
+	if (status.stack.at(-1)?.node_type !== "struct") {
+		report_must_end_holder(decl.type, status, decl.start);
+	}
+	return result;
+}
+
+function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus) {
 	if (decl.value) {
 		decl.value = copy_early_exit_operand(decl.value, status);
 		mark_early_exit_transfer(decl.value, status);

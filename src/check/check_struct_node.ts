@@ -30,6 +30,7 @@ import { bind_comptime_self, expand_struct_member_pragmas } from "./utils/compti
 import { check_enumerable_bound } from "./utils/enumerable.ts";
 import { display_field_set } from "./utils/field_effects.ts";
 import is_visible from "./utils/is_visible.ts";
+import { report_must_end_holder } from "./utils/must_end.ts";
 import { slot_requires_mv } from "./utils/mv_rule.ts";
 import { decl_namespace } from "./utils/namespaces.ts";
 import {
@@ -202,6 +203,10 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 		struct.is_owning = struct.fields.some(
 			(f) => type_owns_heap(f.type, status) || is_owned_heap_array(f.type),
 		);
+	}
+	// A value that must be finished (utils/must_end.ts) can't be a field yet.
+	for (const field of struct.fields) {
+		report_must_end_holder(field.type, status, field.start, true);
 	}
 	// STRUCT_PLAN_3 B2 — the inline-containment cycle detector: a value
 	// struct whose fields reach themselves through NON-Box value-struct

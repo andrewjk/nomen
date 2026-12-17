@@ -529,6 +529,11 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			} else if (!check_c_fallback(destroy_func, node.name, status)) {
 				build_destroy_function(node, destroy_func, status);
 			}
+			// A finisher (`final func`) frees the fields without the user
+			// `#destroy`: a fields-only twin for its teardown to call.
+			if (!node.is_class && node.functions.some((f) => f.is_final)) {
+				build_auto_destroy_function(node, status, `${node.name}_destroy_fields`);
+			}
 		} else if (node.is_class) {
 			build_auto_destroy_function(node, status);
 		} else if (struct_needs_auto_destroy(node, status)) {
@@ -783,9 +788,11 @@ function frameless_wrapper_destroy(func_label: string, status: BuildStatus): voi
 	status.code = status.code.slice(0, start + 1) + rewritten + lines.slice(end).join("\n");
 }
 
-function build_auto_destroy_function(node: StructNode, status: BuildStatus) {
-	const func_label = `${node.name}_destroy`;
-
+function build_auto_destroy_function(
+	node: StructNode,
+	status: BuildStatus,
+	func_label = `${node.name}_destroy`,
+) {
 	const old_scoped_declarations = status.scoped_declarations;
 
 	const old_heap_strings = status.heap_strings;
@@ -2876,6 +2883,9 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 					 *  path runs `<T>_destroy` on it (the fields' owned resources)
 					 *  and never frees the storage itself. */
 					value_struct_destroy_name?: string;
+					/** A finisher's `self` (`final func`): free the fields
+					 *  (`<T>_destroy_fields`), not the user `#destroy`. */
+					skip_user_destroy?: boolean;
 					/** A `mv ...T` pack: reclaimed per element. */
 					variadic?: MovedVariadicSlot;
 				}
@@ -2927,6 +2937,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 						// address at exit).
 						(vstruct.is_owning && direct_string_fields(vstruct).length > 0));
 				if (!is_class && !is_owning_value_struct) continue;
+				const finisher_self = !!func.is_final && param === func.params[0];
 				const reg = status.function_param_regs.get(param.name);
 				if (reg) {
 					const save_offset = allocate_stack_space(status, 8);
@@ -2937,6 +2948,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 						type_args: param.type.type_args,
 						is_nullable: param.type.is_nullable,
 						value_struct_destroy_name: is_owning_value_struct ? vstruct!.name : undefined,
+						skip_user_destroy: finisher_self,
 					});
 				} else {
 					const offset = status.stack_offsets!.get(param.name);
@@ -2947,6 +2959,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 							type_args: param.type.type_args,
 							is_nullable: param.type.is_nullable,
 							value_struct_destroy_name: is_owning_value_struct ? vstruct!.name : undefined,
+							skip_user_destroy: finisher_self,
 						});
 					}
 				}
@@ -3102,8 +3115,10 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 						const vstruct = status.structs.find((s) => s.name === info.value_struct_destroy_name);
 						release_heap_string_fields(status, name, info.value_struct_destroy_name);
 						if (vstruct && has_destroy(vstruct)) {
+							// A finisher's `self` frees the fields only.
+							const suffix = info.skip_user_destroy ? "_destroy_fields" : "_destroy";
 							emit_asm(status, `ldr x0, [x29, #${info.offset}]\n`);
-							emit_asm(status, `bl ${info.value_struct_destroy_name}_destroy\n`);
+							emit_asm(status, `bl ${info.value_struct_destroy_name}${suffix}\n`);
 						} else if (vstruct) {
 							emit_field_destroys(status, vstruct, name, undefined, undefined, false);
 						}

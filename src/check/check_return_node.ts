@@ -37,6 +37,7 @@ import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { ungroup } from "./utils/hoist_array_temp.ts";
 import { holds_literal, lift_literal_arms, lift_literals } from "./utils/lift_literals.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
+import { report_unended } from "./utils/must_end.ts";
 import {
 	borrowed_param_transfer_error,
 	is_owning_struct_type_requiring_move,
@@ -77,6 +78,21 @@ function bind_choice(value: BaseNode, type: Type, status: CheckStatus): BaseNode
 }
 
 export default function check_return_node(ret: ReturnNode, status: CheckStatus) {
+	const result = check_return_node_inner(ret, status);
+	// Every value with no implicit ending must be finished (or moved on)
+	// before the function returns — the returned value itself moves out.
+	const returned = ret.value?.node_type === "value" ? (ret.value as ValueNode).value : undefined;
+	report_unended(
+		status.values.slice(status.function_value_base),
+		status,
+		ret.start,
+		"return",
+		returned,
+	);
+	return result;
+}
+
+function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 	let func: ReturningNode | null = null;
 	for (let i = status.stack.length - 1; i >= 0; i--) {
 		if (status.stack[i].node_type === "func") {

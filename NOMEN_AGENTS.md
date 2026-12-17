@@ -401,6 +401,13 @@ also requires `mv struct`, because a type with a destructor can't be copyable:
 the copyable form is rejected, and copying the mv struct is a move error.
 To destroy a value early, discard it: `_ = list.remove_at_or_panic(i)` or
 `_ = mv x` runs its `#destroy` right after the statement.
+
+A method taking `mv self` consumes its receiver (`b.into_text()` moves `b`).
+`final func commit = (self)` is a finisher: it ends the value and `#destroy`
+doesn't run after it. A type with finishers and no `#destroy` must reach a
+finisher (or be moved on, e.g. `_ = mv t`) on every path — forgetting is an
+error — and can't be a field, element or nullable yet.
+
 To share a mv instance, say how: `ref` (alias), `Box<T>` (owned heap slot) or
 `WeakHandle<T>` (checked back-pointer).
 

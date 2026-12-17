@@ -81,6 +81,11 @@ export default interface CheckStatus {
 	 */
 	function_value_base: number;
 	/**
+	 * `values.length` when the innermost loop's body began: the bindings a
+	 * `break`/`continue` leaves (utils/must_end.ts). Undefined outside loops.
+	 */
+	loop_value_base?: number;
+	/**
 	 * The closure lambda whose body is currently being checked, if any
 	 * (CLOSURE.md Phase 2). References below `function_value_base`
 	 * are recorded on it as captures. Cleared for ordinary functions and for

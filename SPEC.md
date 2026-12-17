@@ -1195,6 +1195,82 @@ A statement whose call returns an owned value that is not bound is discarded
 the same way. A nested block (`{ ... }`) also ends its declarations' lifetime
 at its closing brace.
 
+### Consuming Methods (`mv self`)
+
+A method that declares `mv self` takes ownership of its receiver: calling it
+moves the value into the call, exactly like passing it as an `mv` argument.
+The receiver can't be used afterwards, and the method destroys it at its exit
+(unless it moves it on — returning it, or one of its fields).
+
+```
+mv struct Builder {
+    mv string text
+
+    func into_text = (mv self, out string) {
+        return mv self.text
+    }
+}
+
+const b = Builder("hello".to_string())
+const s = b.into_text()   // b is moved into the call
+// b.into_text()          // Error: b was moved
+```
+
+Only an owner can give a value away: a borrowed receiver (a bare or `ref`
+parameter, a `ref` binding, or `self` in a method that doesn't take
+`mv self`) can't call a consuming method, and neither can an element still in
+its container (remove it first).
+
+### Finishers (`final func`)
+
+A finisher is a consuming method that **ends** the value: once it has run,
+the type's `#destroy` does not (the fields it didn't move out are still
+freed). Its receiver is a plain `self` — `final` already says the value is
+consumed. Use finishers when a value must end in one of several deliberate
+ways, such as a transaction that is committed or rolled back:
+
+```
+pub mv struct Transaction {
+    var int handle
+
+    final func commit = (self) {
+        // write the changes
+    }
+
+    final func rollback = (self) {
+        // undo the changes
+    }
+}
+
+func transfer = (bool ok) {
+    const t = Transaction(1)
+    if ok {
+        t.commit()
+    } else {
+        t.rollback()
+    }
+}
+```
+
+A type with finishers and **no** `#destroy` has no implicit ending, so every
+value of it must be finished — or moved on (returned, passed as `mv`, or
+discarded on purpose with `_ = mv t`) — on every path before it goes out of
+scope, returns, or leaves a loop by `break`/`continue`. Forgetting is a
+compile error:
+
+```
+func forget = () {
+    const t = Transaction(2)
+}   // Error: 't' must be finished with commit() or rollback() before it goes out of scope
+```
+
+A type with finishers **and** a `#destroy` gets both: finishing is optional,
+and a value that isn't finished is destroyed as usual.
+
+For now, a value that must be finished can only live in a local or a
+parameter: it can't be a struct field, a container or array element, or
+nullable, because nothing could finish it there.
+
 ### Owning Structs
 
 An `mv struct` has a single owner. Binding one moves it instead of copying it,

@@ -169,7 +169,8 @@ module.exports = grammar({
 				optional(field("arguments", $.argument_list)),
 			),
 
-		modifier: (_) => choice("pub", "internal", "private", "inline", "unsafe", "foreign", "checked"),
+		modifier: (_) =>
+			choice("pub", "internal", "private", "inline", "unsafe", "foreign", "checked", "final"),
 
 		// --- functions ---
 

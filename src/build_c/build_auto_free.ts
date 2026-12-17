@@ -352,7 +352,12 @@ export function free_scoped_declarations(
 					status.code += "\n// Auto-free\n";
 					commented = true;
 				}
-				emit_struct_destroys(status, param_struct, `(*${c_function_name(dec.name)})`);
+				emit_struct_destroys(
+					status,
+					param_struct,
+					`(*${c_function_name(dec.name)})`,
+					dec.skip_user_destroy,
+				);
 			}
 			continue;
 		}
@@ -967,11 +972,12 @@ export function emit_struct_destroys(
 	status: BuildStatus,
 	struct: StructNode,
 	var_expr: string,
+	skip_user_destroy?: boolean,
 ): void {
 	const outermost = !DESTROYS_IN_PROGRESS.has(struct.name);
 	DESTROYS_IN_PROGRESS.add(struct.name);
 	try {
-		emit_struct_destroys_inner(status, struct, var_expr);
+		emit_struct_destroys_inner(status, struct, var_expr, skip_user_destroy);
 	} finally {
 		if (outermost) DESTROYS_IN_PROGRESS.delete(struct.name);
 	}
@@ -988,8 +994,9 @@ function emit_struct_destroys_inner(
 	status: BuildStatus,
 	struct: StructNode,
 	var_expr: string,
+	skip_user_destroy?: boolean,
 ): void {
-	if (has_destroy(struct)) {
+	if (has_destroy(struct) && !skip_user_destroy) {
 		status.code += `${struct.name}_destroy(&${var_expr});\n`;
 	}
 	// STRUCT_PLAN_3 B1 cutover: an OWNING struct's plain string fields are

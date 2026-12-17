@@ -47,6 +47,7 @@ export default function parse_function(
 	is_inline?: boolean,
 	is_foreign?: boolean,
 	is_unsafe?: boolean,
+	is_final?: boolean,
 ) {
 	const start = get_index(status);
 	if (name_override) {
@@ -136,6 +137,7 @@ export default function parse_function(
 	func.comptime_name = comptime_name;
 	func.attrs = take_attributes(status);
 	if (is_inline) func.is_inline = true;
+	if (is_final) func.is_final = true;
 	if (is_unsafe) {
 		func.is_unsafe = true;
 		// Lockdown: `unsafe` is reserved for the System library. The boundary
@@ -208,6 +210,34 @@ export default function parse_function(
 					func.params[i].start,
 				);
 			}
+		}
+
+		// A finisher ends a value: it needs one to end (`final func f = (self)`).
+		if (
+			func.is_final &&
+			!func.consumes_self &&
+			(parent.node_type === "struct" || parent.node_type === "extend") &&
+			!func.params.some((p) => p.is_self_param)
+		) {
+			add_error(
+				status,
+				"final_needs_self",
+				`a 'final' func ends the value it's called on — declare its receiver: 'final func ${name} = (self)'`,
+				start,
+			);
+		}
+		if (
+			func.is_final &&
+			parent.node_type !== "struct" &&
+			parent.node_type !== "extend" &&
+			!func.params.some((p) => p.name === "self")
+		) {
+			add_error(
+				status,
+				"final_needs_struct_method",
+				`'final' is only allowed on a struct's methods`,
+				start,
+			);
 		}
 
 		func.is_static = !func.params[0]?.is_self_param;
@@ -413,6 +443,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		break;
 	}
 
+	const keyword = peek_current(status);
 	if (accept("var", status)) {
 		param.declaration = "var";
 	} else if (accept("mv", status)) {
@@ -439,6 +470,14 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		param.type_start = param.start;
 		param.type = new Type(self_owner?.name ?? "");
 		param.is_self_param = true;
+		if (func.is_final) {
+			add_error(
+				status,
+				"final_takes_ref_self",
+				`a 'final' func ends the value, so it takes 'self', not 'ref self'`,
+				param.start,
+			);
+		}
 
 		if (accept(",", status) && peek_current(status) !== ")") {
 			parse_function_parameter(parent, func, status);
@@ -452,17 +491,53 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		// declaration="var") is detectable here because a bare `self` is
 		// still "const" at this point — this can't be done later in the
 		// check pass.
-		if (param.declaration === "var") {
+		// `mv self` is a consuming method: lowered to a static whose first
+		// parameter is an ordinary `mv` parameter of the owner type (see
+		// FunctionNode.consumes_self).
+		const owner_is_struct = self_owner.node_type === "struct" || self_owner.node_type === "extend";
+		const consumes_self = (param.is_moved || !!func.is_final) && owner_is_struct;
+		if ((param.is_moved || func.is_final) && !owner_is_struct) {
+			if (func.is_final) {
+				add_error(
+					status,
+					"final_needs_struct_method",
+					`'final' is only allowed on a struct's methods`,
+					param.start,
+				);
+			} else {
+				add_error(
+					status,
+					"mv_self_needs_struct_method",
+					`'mv self' is only allowed on a struct's methods`,
+					param.start,
+				);
+			}
+		} else if (param.declaration === "var" && !consumes_self) {
 			add_error(
 				status,
 				"var_self_not_allowed",
-				`'var self' is not allowed — use 'ref self' to mutate, or bare 'self' for read-only access`,
+				`'${keyword} self' is not allowed — use 'ref self' to mutate, 'mv self' to consume, or bare 'self' for read-only access`,
 				param.start,
 			);
 		}
 		// self with optional constraint: self: constraint
 		status.i += 1;
 		param.name = "self";
+		if (consumes_self) {
+			// `final func f = (self)` implies the move (`mv self` is accepted too).
+			param.is_moved = true;
+			param.declaration = "var";
+			func.consumes_self = true;
+			param.type_start = param.start;
+			param.type = new Type(self_owner.name);
+			if (self_owner.type_params?.length) {
+				param.type.type_args = self_owner.type_params.map((t) => new Type(t));
+			}
+			if (accept(",", status) && peek_current(status) !== ")") {
+				parse_function_parameter(parent, func, status);
+			}
+			return;
+		}
 
 		// `self { … }` — a field set refines a MUTABLE borrow; bare `self` is
 		// a read-only receiver with nothing to declare.

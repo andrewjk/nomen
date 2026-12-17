@@ -423,3 +423,37 @@ func push = (ref self, mv int value, out: self.length += 1) {
               (field_identifier))
             (number)))))
     (block)))
+
+================================================================================
+Finishers and consuming methods
+================================================================================
+
+final func commit = (self)
+pub final func rollback = (self)
+func into_text = (mv self, out string)
+const final = 3
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (modifier)
+    (identifier)
+    (parameter_list
+      (self_parameter)))
+  (function_declaration
+    (modifier)
+    (modifier)
+    (identifier)
+    (parameter_list
+      (self_parameter)))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (self_parameter)
+      (return_parameter
+        (type_identifier))))
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (number)))

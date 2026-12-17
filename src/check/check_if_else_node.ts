@@ -15,6 +15,7 @@ import {
 	record_loop_exit_moves,
 	union_moved_variables,
 } from "./utils/moved_variables.ts";
+import { report_partially_ended } from "./utils/must_end.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
 import { park_allocations, restore_allocations } from "./utils/park_allocations.ts";
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
@@ -180,6 +181,7 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 		else record_loop_exit_moves(if_status, if_else.if_branch);
 		if (else_falls_through) contributors.push(outer_scope_moved(else_status, arms_base));
 		else record_loop_exit_moves(else_status, if_else.else_branch);
+		report_partially_ended(contributors, status, if_else.start);
 		if (contributors.length > 0) {
 			status.moved_variables = union_moved_variables(contributors);
 		}

@@ -3426,6 +3426,10 @@
     "named": true
   },
   {
+    "type": "final",
+    "named": false
+  },
+  {
     "type": "for",
     "named": false
   },

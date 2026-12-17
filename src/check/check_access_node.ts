@@ -423,6 +423,11 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		node.target = new ValueNode(node.target.start, decl.name, target_type);
 	}
 
+	// `t.commit(x)` on a consuming method (`mv self`) is `T.commit(mv t, x)`:
+	// the receiver moves into the call (FunctionNode.consumes_self).
+	const consumed = rewrite_consuming_call(node, target_type, status);
+	if (consumed !== undefined) return consumed;
+
 	// A `Box<T>` returned by a free function or constructor and used inline
 	// as the receiver (`make().f`, `"\{make()}"` — the interpolation's
 	// `.to_string()` wrap): the transparent access below reads THROUGH the
@@ -715,6 +720,85 @@ function resolve_generic_enum_access(
  * resolution merge-order independent; `monomorphize` is idempotent and
  * defers (returns null) when an arg is still an unresolved type param.
  */
+/**
+ * A call of a consuming method (`func commit = (mv self, …)`) on an instance
+ * — `t.commit(x)` — is rewritten to the static the parser lowered it to,
+ * `T.commit(mv t, x)`, and re-checked: the receiver is then an ordinary `mv`
+ * argument (moved, invalidated, owns-flagged on a conditional path).
+ * `undefined` when the call isn't one.
+ */
+function rewrite_consuming_call(
+	node: AccessNode,
+	target_type: Type,
+	status: CheckStatus,
+): boolean | undefined {
+	if (node.access.node_type !== "access_func" || target_type.is_array) return undefined;
+	const call = node.access as AccessFunctionCallNode;
+	if (consumed_calls.has(call)) return undefined;
+	const struct =
+		(target_type.type_args?.length ? materialize_mono_struct(target_type, status) : undefined) ??
+		status.structs.find((s) => s.name === target_type.name);
+	const named = struct?.functions.filter((f) => f.name === call.name) ?? [];
+	if (!named.length || !named.every((f) => f.consumes_self)) return undefined;
+	const target = node.target;
+	// Already the static form (`T.commit(mv t)`, or this rewrite's re-check).
+	if (target.node_type === "value") {
+		const word = (target as ValueNode).value;
+		if (
+			word !== "self" &&
+			!status.values.some((v) => v.name === word) &&
+			resolve_declared_type(word, status, (target as ValueNode).qualifier)
+		) {
+			return undefined;
+		}
+		// A borrowed receiver has no ownership to hand over: a bare, `ref` or
+		// receiver (`self`) parameter, or a `ref` binding. (Only a `mv`
+		// parameter — including a consuming method's own `self` — owns.)
+		const value = status.values.findLast((v) => v.name === word);
+		if (
+			value &&
+			((value.is_param && !value.is_moved) || value.is_ref_binding || value.is_slot_borrow)
+		) {
+			add_error(
+				status,
+				"cannot_consume_borrowed",
+				word === "self"
+					? `'${call.name}' consumes its receiver, but 'self' is borrowed here — only a method that takes 'mv self' can consume it`
+					: `'${call.name}' consumes its receiver, but '${word}' is borrowed — declare it 'mv' to own it`,
+				node.start,
+			);
+			return false;
+		}
+		if (status.hoisted_element_borrows?.has(word) || status.hoisted_element_copies?.has(word)) {
+			add_error(
+				status,
+				"cannot_consume_element",
+				`'${call.name}' consumes its receiver — a container's element can't be consumed in place; remove it from the container first`,
+				node.start,
+			);
+			return false;
+		}
+	}
+	// The static is called on this receiver's own instantiation (`Cell_string`),
+	// not the bare generic, whose statics resolve against any instantiation.
+	const type_name = new ValueNode(target.start, struct!.name, new Type(struct!.name));
+	// The receiver becomes argument 0 (`mv`): shift the parser's per-argument
+	// records past it.
+	call.params.unshift(target);
+	if (call.param_names) call.param_names.unshift(undefined);
+	call.ref_param_indices = call.ref_param_indices?.map((i) => i + 1);
+	call.move_param_indices = [0, ...(call.move_param_indices?.map((i) => i + 1) ?? [])];
+	if (call.swap_params) {
+		call.swap_params = new Map([...call.swap_params].map(([i, e]) => [i + 1, e]));
+	}
+	node.target = type_name;
+	consumed_calls.add(call);
+	return check_node(node, status);
+}
+
+/** Calls already rewritten by rewrite_consuming_call (re-checked as statics). */
+const consumed_calls = new WeakSet<AccessFunctionCallNode>();
+
 function materialize_mono_struct(type: Type, status: CheckStatus): StructNode | undefined {
 	if (!type.type_args?.length) return undefined;
 	const generic = status.structs.findLast((s) => s.name === type.name);

@@ -211,6 +211,17 @@ export default function parse_statement(status: ParseStatus) {
 				parse_function(default_visibility(status), status);
 				break;
 			}
+			case "final": {
+				// Contextual: `final func …` is a finisher; any other `final` is
+				// an ordinary name.
+				if (status.tokens[status.i + 1]?.value === "func") {
+					consume(status);
+					parse_function(default_visibility(status), status, undefined, false, false, false, true);
+				} else {
+					parse_statement_start(status);
+				}
+				break;
+			}
 			case "inline": {
 				consume(status);
 				if (peek_current(status) === "unsafe") {

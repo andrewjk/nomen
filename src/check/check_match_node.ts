@@ -29,6 +29,7 @@ import {
 	record_loop_exit_moves,
 	union_moved_variables,
 } from "./utils/moved_variables.ts";
+import { report_partially_ended } from "./utils/must_end.ts";
 import { type_owns_heap } from "./utils/ownership.ts";
 import { park_allocations, restore_allocations } from "./utils/park_allocations.ts";
 import {
@@ -299,6 +300,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		if (!match_is_exhaustive(match_node, match_type, status)) {
 			contributors.push(status.moved_variables);
 		}
+		report_partially_ended(contributors, status, match_node.start);
 		if (contributors.length > 0) {
 			status.moved_variables = union_moved_variables(contributors);
 		}

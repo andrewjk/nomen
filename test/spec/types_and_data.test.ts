@@ -1551,6 +1551,68 @@ pub func main = () {
 		});
 	});
 
+	describe("spec: consuming methods (mv self)", () => {
+		test("a consuming method moves its receiver", () => {
+			const input = `
+pub func main = () {
+    const b = Builder("hello".to_string())
+    const s = b.into_text()   // b is moved into the call
+    // b.into_text()          // Error: b was moved
+}
+
+mv struct Builder {
+    mv string text
+
+    func into_text = (mv self, out string) {
+        return mv self.text
+    }
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+	});
+
+	describe("spec: finishers (final func)", () => {
+		const transaction = `
+pub mv struct Transaction {
+    var int handle
+
+    final func commit = (self) {
+        // write the changes
+    }
+
+    final func rollback = (self) {
+        // undo the changes
+    }
+}
+`;
+
+		test("a value is finished on every path", () => {
+			const input = `${transaction}
+func transfer = (bool ok) {
+    const t = Transaction(1)
+    if ok {
+        t.commit()
+    } else {
+        t.rollback()
+    }
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+
+		test("forgetting to finish is an error", () => {
+			const input = `${transaction}
+func forget = () {
+    const t = Transaction(2)
+}   // Error: 't' must be finished with commit() or rollback() before it goes out of scope
+`;
+			expect(compile_module(input).map((e) => e.message)).toEqual([
+				"'t' must be finished with commit() or rollback() before it goes out of scope — Transaction has no #destroy, so it can't end on its own",
+			]);
+		});
+	});
+
 	describe("spec: mv structs (types section)", () => {
 		test("trait-typed field holds any conformer", () => {
 			const input = `

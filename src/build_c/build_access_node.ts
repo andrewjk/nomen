@@ -2610,6 +2610,34 @@ function build_access(node: AccessNode, status: BuildStatus) {
 							? status.structs.find((s) => s.name === tname && !s.is_simple_type)
 							: undefined;
 						const is_value_struct = !!decl_struct && !decl_struct.is_class;
+						// An owning `mv` value-struct local handed to a `mv T`
+						// parameter (`Tx.commit(mv t)`) carries a runtime moved
+						// flag, as in build_function_call_node: a CONDITIONAL move
+						// keeps the local's scope-exit destroy live on the path
+						// that didn't move it, guarded on the flag.
+						const callee_move_param = !!string_transfer_callee?.params?.filter(
+							(p) => !p.is_self_param,
+						)[idx]?.is_moved;
+						// Read the flag off the declaration itself: the name-keyed
+						// map can hold a same-named local of an enclosing build (a
+						// generic mono emitted mid-function), whose flag isn't
+						// declared here.
+						const owns_flag = decl_hit?.frame[decl_hit.index].c_mv_owns_flag;
+						if (
+							owns_flag &&
+							is_value_struct &&
+							callee_move_param &&
+							decl_struct?.is_owning === true &&
+							!decl_struct.name.startsWith("_Tuple_") &&
+							!decl_struct.name.startsWith("_Anon_")
+						) {
+							const prefix = `${vname}.`;
+							for (const key of Array.from(status.heap_string_fields ?? [])) {
+								if (key.startsWith(prefix)) status.heap_string_fields!.delete(key);
+							}
+							(status.pending_mv_owns_sets ??= []).push(`${owns_flag} = 1;`);
+							continue;
+						}
 						// Splice from whichever scope frame holds the declaration —
 						// a `mv` inside an if/loop branch must also remove an
 						// OUTER-scope variable, or that scope's exit cleanup reclaims

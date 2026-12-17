@@ -12,6 +12,7 @@ import { apply_bounds, strip_length_equalities } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import { stamp_null_wrapper } from "./utils/generic_arg_wrap.ts";
 import materialize_type from "./utils/materialize_type.ts";
+import { report_must_end_holder } from "./utils/must_end.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import { is_pass_by_value_owning_struct } from "./utils/ownership.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -21,6 +22,7 @@ export default function check_function_parameter_node(
 	status: CheckStatus,
 	is_library_scope = false,
 ) {
+	report_must_end_holder(param.type, status, param.start);
 	// STRUCT_PLAN_3 B2/T2: `Box<T>` is OWNING — a bare Box parameter would
 	// alias the pointee across the boundary. It must be declared `mv`
 	// (transfer) or `ref` (a mutable borrow of the handle itself).

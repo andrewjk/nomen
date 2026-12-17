@@ -31,6 +31,12 @@ import { synthesize_enum_methods } from "./utils/enum_methods.ts";
 import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
 import { check_reserved_marker_name } from "./utils/marker_traits.ts";
 import materialize_type from "./utils/materialize_type.ts";
+import {
+	finisher_list,
+	must_end_struct,
+	never_falls_through,
+	report_unended,
+} from "./utils/must_end.ts";
 import { decl_namespace, namespace_label } from "./utils/namespaces.ts";
 import { register_foreign_for_ownership } from "./utils/ownership.ts";
 import { is_owning_struct_type_requiring_move } from "./utils/ownership.ts";
@@ -221,6 +227,13 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	const last = node.statements[node.statements.length - 1];
 	status.scope_depth++;
 	status.stack.push(node);
+	// Bindings this block declares start here (a function body's own
+	// parameters start at function_value_base) — see utils/must_end.ts.
+	const block_value_base = status.values.length;
+	const exit_value_base = node.node_type === "func" ? status.function_value_base : block_value_base;
+	if (node.node_type === "while" || node.node_type === "for") {
+		status.loop_value_base = block_value_base;
+	}
 	for (let i = 0; i < node.statements.length; i++) {
 		const child = node.statements[i];
 		// Hoisted ELEMENT-BORROW receiver temps registered by this statement
@@ -248,6 +261,11 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 			check_checked_enum_discard(child, status);
 		}
 		auto_discard_task(node, child, status);
+	}
+	// Falling off the end: a value with no implicit ending must have reached
+	// a finisher (or been moved on) on every path.
+	if (node.node_type !== "root" && !never_falls_through(node.statements)) {
+		report_unended(status.values.slice(exit_value_base), status, node.start, "scope");
 	}
 	status.stack.pop();
 	status.scope_depth--;
@@ -560,6 +578,7 @@ function infer_const_expr_type(
 export function hoist_discarded_class_results(block: BlockNode, status: CheckStatus) {
 	for (let i = 0; i < block.statements.length; i++) {
 		const child = block.statements[i];
+		report_discarded_unended(child, status);
 		const result_type = discarded_class_result_type(child, status);
 		if (!result_type) continue;
 		const original = child as DeclarationNode["value"] & {
@@ -584,6 +603,30 @@ export function hoist_discarded_class_results(block: BlockNode, status: CheckSta
 		}
 		block.statements[i] = decl;
 	}
+}
+
+/**
+ * A bare statement whose value must be finished (its type has finishers and
+ * no `#destroy`) silently drops it: finish it, or discard it on purpose with
+ * `_ = …`.
+ */
+function report_discarded_unended(child: BlockNode["statements"][number], status: CheckStatus) {
+	if (child.node_type !== "func_call" && child.node_type !== "access") return;
+	if (child.node_type === "access" && (child as AccessNode).access.node_type !== "access_func") {
+		return;
+	}
+	const t =
+		child.node_type === "access"
+			? ((child as AccessNode).access as { type?: Type })?.type
+			: (child as { type?: Type }).type;
+	const struct = must_end_struct(t, status);
+	if (!struct) return;
+	add_error(
+		status,
+		"value_not_finished",
+		`This ${struct.name} is dropped without being finished — call ${finisher_list(struct)} on it, or discard it on purpose with '_ = …'`,
+		child.start,
+	);
 }
 
 function discarded_class_result_type(
