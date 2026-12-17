@@ -3249,19 +3249,50 @@ function build_declaration(
 			) {
 				const offset = alloc_array_with_prefix(status, array_values.values.length, element_size);
 				status.stack_offsets!.set(node.name, offset);
-				array_values.values.forEach((value, i) => {
-					const raw = resolve_static_value(value, status);
-					if (raw !== null) {
-						emit_int_immediate(status, raw);
+				const raws = array_values.values.map((v) => resolve_static_value(v, status));
+				const is_zero = (raw: string): boolean => {
+					const bits = float_literal_bits(raw);
+					return parse_int_literal_bigint(bits ?? raw) === 0n;
+				};
+				for (let i = 0; i < raws.length; i++) {
+					const raw = raws[i];
+					if (raw === null) continue;
+					const slot = offset + i * element_size;
+					if (is_zero(raw)) {
+						// Zero stores read the zero register directly (no mov
+						// scratch fill) and adjacent 8-byte zeros pair.
 						if (element_size === 1) {
-							emit_asm(status, `strb w0, [x29, #${offset + i * element_size}]\n`);
+							emit_asm(status, `strb wzr, [x29, #${slot}]\n`);
 						} else if (element_size === 4) {
-							emit_asm(status, `str w0, [x29, #${offset + i * element_size}]\n`);
+							emit_asm(status, `str wzr, [x29, #${slot}]\n`);
+						} else if (
+							element_size === 8 &&
+							i + 1 < raws.length &&
+							raws[i + 1] !== null &&
+							is_zero(raws[i + 1]!) &&
+							slot >= -512 &&
+							slot <= 504 &&
+							slot % 8 === 0
+						) {
+							emit_asm(status, `stp xzr, xzr, [x29, #${slot}]\n`);
+							i++;
+						} else if (element_size === 8) {
+							emit_asm(status, `str xzr, [x29, #${slot}]\n`);
 						} else {
-							emit_asm(status, `str x0, [x29, #${offset + i * element_size}]\n`);
+							emit_int_immediate(status, raw);
+							emit_asm(status, `str x0, [x29, #${slot}]\n`);
 						}
+						continue;
 					}
-				});
+					emit_int_immediate(status, raw);
+					if (element_size === 1) {
+						emit_asm(status, `strb w0, [x29, #${slot}]\n`);
+					} else if (element_size === 4) {
+						emit_asm(status, `str w0, [x29, #${slot}]\n`);
+					} else {
+						emit_asm(status, `str x0, [x29, #${slot}]\n`);
+					}
+				}
 			} else if (status.function_return_label) {
 				const labels = emit_string_array_labels(array_values.values, status);
 				if (needs_runtime_array_init(array_values.values, status)) {

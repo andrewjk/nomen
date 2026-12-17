@@ -2728,3 +2728,46 @@ Console.write("\\{third(words)} \\{second(bytes)} \\{last(halves)} \\{high(float
 		"7 2 -4 2.5 8",
 	);
 });
+
+describe("stack array literal zero stores", () => {
+	const batch = output_batch("stack_array_zero_init");
+
+	test("zero elements store xzr directly and pair consecutive slots", () => {
+		const parsed = parse_raw(
+			`import System
+
+func zeros = (out float) {
+	var float[4] a = [0.0, 0.0, 0.0, 0.0]
+	return a.at(0)
+}
+
+pub func main = () {}
+`,
+			{ arch: "aarch64" },
+		);
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch: "aarch64" });
+		expect(result.errors ?? []).toEqual([]);
+		const body = (result.code as string).slice(
+			(result.code as string).indexOf("zeros:"),
+			(result.code as string).indexOf("_main:"),
+		);
+		expect(body).toContain("stp xzr, xzr, [x29,");
+		// No `mov x0, #0` fill before each zero store.
+		expect(body.match(/mov x0, #0\n/g)?.length ?? 0).toBeLessThanOrEqual(1);
+	});
+
+	batch.test(
+		"negative zero keeps its sign bit in a local array literal",
+		`import System
+
+pub func main = (Init init) {
+	var float[2] z = [-0.0, 0.0]
+	Console.write_line("\\{z.at(0)} \\{z.at(1)}")
+}
+`,
+		"stack_array_negative_zero",
+		"-0.0 0.0\n",
+		{ raw: true },
+	);
+});
