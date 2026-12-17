@@ -37,6 +37,312 @@
 
 
 
+
+## 0.18.0
+<sub>2026-12-17</sub>
+
+-  *(minor)*
+  !Feat: rename Fiber to Coroutine, so the lightweight spawn reads apart from Thread
+  BREAKING: Fiber is now Coroutine (Coroutine(f(x)).start(), Coroutine.yield(), is_coroutine())
+-  *(minor)*
+  !Feat: fallible tasks build on aarch64; dropping or never reading a task's error is an error
+  BREAKING: a statement .start(), pool.start(...) or .detach() of a fallible call is now an error
+-  *(minor)*
+  !Feat: Channel.close(), for-of over a Channel, and receive() returns T ! ChannelError
+
+  BREAKING: Channel.receive() returns T ! ChannelError — handle it with `!! fallback`, `!` or `match`
+-  *(minor)* - Feat: Channel<T>(capacity) bounds a channel, and send waits while it is full
+-  *(minor)* - Feat: ChannelSet waits on several channels (set.wait, set.wait_for); Channel.receive_for(ms)
+-  *(minor)*
+  !Feat: Task's runtime hooks move to TaskRuntime, and result_uint64 is deprecated
+
+  BREAKING: Task.pool_submit / Task.future_wait / future_result_uint64 / future_set_refs / future_release are now TaskRuntime.* (same signatures)
+-  *(minor)*
+  !Feat: Coroutine.start_on(buf) is removed — it ran on a heap stack anyway
+
+  BREAKING: Coroutine(...).start_on(buf) is now an error; use Coroutine(...).start()
+-  *(minor)* - Feat: a coroutine that overflows its stack stops with an error instead of corrupting memory
+-  *(minor)*
+  !Feat: named arguments in calls (f(1, unit = "box")); nursery options are named with '=' too
+
+  BREAKING: `async(timeout: 500)` and `Nursery(timeout: …)` are now spelled with `=`: `async(timeout = 500)`
+-  *(minor)* - Feat: Time.sleep_ms parks a coroutine instead of blocking its worker, and ends early when cancelled
+-  *(minor)* - Feat: coroutine stacks are 1 MB, using memory only for touched pages; Coroutine.set_stack_size(kb)
+-  *(minor)*
+  !Feat: Process waits park coroutines; a cancelled wait kills output/status children
+  BREAKING: ProcessError has a new `cancelled` case — an exhaustive match on it needs one too
+-  *(minor)* - Feat: lift Linux's ~32k live-coroutine cap; stacks past the guard budget come from slabs
+-  *(minor)*
+  Feat: declare length effects in `out` contracts (`out: self.length += 1`) to keep callers' bounds
+
+  BREAKING: a function that changes a readonly field of `ref self` or a `ref` parameter must declare it (`out: self.count += 1`)
+-  *(minor)* - Feat: Regex.compile/compile_ci return a reusable CompiledRegex; anchored patterns try position 0 only
+-  *(minor)* - Feat: Channel<Box<T>>; fix `!!` on a fallible Box (aarch64) and `id` constructor params (C)
+-  *(minor)* - Feat: a cancelled task that never stops is reported by name instead of hanging what waits for it
+-  *(minor)*
+  !Feat: Task.result() returns T ! Cancelled; Task.check_cancelled()! and Task.sleep_ms()! stop loops
+  BREAKING: handle result() like any Result: `t.result() !! fallback`, `t.result()!`, or a match
+-  *(minor)* - Feat: warn about while loops in tasks that never check for cancellation
+-  *(minor)* - Feat: errors inside a generic body add a note naming the call that instantiated it (`T = Cat`)
+-  *(minor)*
+  !Feat: `ref out T` lends a result; plain `out T` is always owned, whatever the method is named
+
+  BREAKING: string element reads (`at`, `get`, `get_or_panic`, …) are borrows invalidated by a mutation of their container: `.copy()` one to keep it
+-  *(minor)*
+  !Fix: operators need a value: a nullable call or `?.` chain must be coalesced first
+
+  BREAKING: `find(k) + 1`, `a?.n > 1`, `-a?.n` and `!a?.ok` are errors: write `(find(k) ?? 0) + 1`; `==`/`!=` still work
+-  *(minor)*
+  !Fix: a `T[]` struct field is a dynamic `Array<T>`, and its literal default builds an owned buffer
+
+  BREAKING: a `T[]` field (no length) needs an `mv struct`; spell `T[N]` for inline fixed-size storage
+-  *(minor)* - Feat: an `out.length == …` contract over its arguments' lengths gives a call's result a known length
+-  *(minor)*
+  !Feat: `for x of` iterates elements of any `Enumerable<T>`, like LinkedList, Tree, Graph
+
+  BREAKING: `Enumerable` is `Enumerable<T>` and needs `at(self, int i: i < self.count, ref out T)`
+-  *(minor)*
+  !Fix: `Channel<string>.send` takes an owned string variable with `mv`, like `List.push`
+
+  BREAKING: sending an owned string variable needs `send(mv s)`, or `send(s.copy())` to keep it
+-  *(minor)* - Feat: `out int: out == self.count` makes a call like `ll.length()` prove bounds on that field
+-  *(minor)*
+  !Feat: `Copyable` trait marks the `copy()` the compiler calls for an `mv struct`'s deep copies
+
+  BREAKING: an `mv struct` that writes its own `copy()` must declare `: Copyable`
+-  *(minor)* - Feat: `Indexable<T>` trait (`at`, `set`, `set_or_panic`), and `StableList.set_or_panic`
+-  *(minor)* - Feat: terminals — Process.spawn_pty, System::Term, TerminalView, Canvas, Font, Clipboard, watch_fd
+-  *(minor)* - Feat: `for ref x of` a List, StableList, LinkedList, Tree or Graph borrows each element in place
+-  *(minor)*
+  !Feat: Tcp.accept and HttpServer.accept fail with Cancelled; read_request gains .cancelled
+  BREAKING: handle accept()'s result (`server.accept() !! break`) and add `.cancelled` to exhaustive HttpRequestError matches
+-  *(minor)* - Feat: a `StableList` of self-handling rows dispatches GUI events to each row, like a `List`
+-  *(minor)* - Feat: `Map.get_or_insert(k, () => v)` looks up a key in one probe, building the value only on a miss
+-  *(minor)* - Feat: bounds proofs for `x % n`, `x & m`, `n / 2`, midpoints, reverse indexes and equal-length guards
+-  *(minor)* - Feat: Locked<T> guards a value, reached with `with(x) (ref v) { … }`; `with(mu) { … }` locks a Mutex
+-  *(minor)*
+  !Feat: Crypto adds (X)ChaCha20Poly1305, Scrypt, PBKDF2 and SecureRandom; Console.read_password
+
+  BREAKING: CryptoError gains `invalid_argument` and `not_authentic`; add them to exhaustive matches
+-  *(minor)* - Feat: add BigInt.pow_to and BigInt.to_string (divide-and-conquer decimal conversion)
+-  *(minor)*
+  !Fix: signed values no longer convert to unsigned implicitly; shift counts take any integer type
+
+  BREAKING: a signed value needs `as` to become unsigned (`total + count as uint64`), comparisons included; literals and all-literal constants that fit still convert
+-  *(minor)*
+  !Fix: shift counts wrap at the operand's width; float-to-int casts saturate at the target range
+
+  BREAKING: `int32 << 32` is now unchanged (was 0) and `300.7 as uint8` is 255 (was 44); `const int c = 1 << 63` is negative, so `c` no longer converts to `uint64`
+-  *(minor)* - Feat: a signed and an unsigned integer compare by value, with no `as` (`-1 < size` is true)
+-  *(minor)*
+  !Feat: leaving an `async` block early (`return`, `!`, `break`, `continue`) cancels its tasks
+
+  BREAKING: a task still running when the block is left early is cancelled instead of awaited; read its result first
+-  *(minor)* - Feat: errors name the Nomen form for fn, let x =, ? :, ++, :=, C-style for, nil and this
+-  *(minor)* - Feat: `Task.race` yields the first task to finish, `Task.any` the first success, `Task.all` them all
+-  *(minor)* - Feat: `async` yields a value with `let`, typed `T ! Cancelled`; its timeout stops the block's waits
+-  *(minor)*
+  !Feat: remove the nursery's race mode in favour of `Task.race`
+
+  BREAKING: `async(mode: race) { a.start(); b.start() }` is gone; write `const v = async { let Task.race(a.start(), b.start()) } !! fallback`, or `Task.race(...).wait()` for void tasks
+-  *(minor)*
+  !Feat: a started task belongs to its `async` block (`AsyncScoped`): `.start()` needs one
+
+  BREAKING: `.start()` outside an `async` block (top-level `main` code too) no longer compiles; wrap it in `async { ... }`, take a `ref Nursery pool`, or use `.detach()`
+-  *(minor)* - Feat: JsonTree reads number values (get_number, get_int, is_integer); stringify writes values back
+-  *(minor)* - Feat: JsonTree.get_member looks up an object's value by key
+-  *(minor)* - Feat: a nested function or struct field default reads its enclosing function's literal consts
+-  *(minor)*
+  !Feat: System's compiler-known trait names (`Copyable`, `Enumerable`, …) are reserved
+
+  BREAKING: a user trait, struct or enum named like one no longer compiles; rename it (SPEC, "Reserved Words")
+-  *(patch)* - Fix: generic functions and literal or array returns lift into their `T ! E` result
+-  *(patch)* - Fix: a string interpolation assigned to a field inside #init compiles and frees its temps on C
+-  *(patch)* - Fix: a positional call picks an overload whose trailing parameters have defaults
+-  *(patch)* - Fix: overloaded struct methods and operators work on the JS backend
+-  *(patch)* - Fix: cancelling a task also cancels the tasks it started; its nurseries still join them
+-  *(patch)* - Fix: faster coroutine spawns (stack reuse) and wakes (work stealing); no false deadlock reports
+-  *(patch)* - Fix: a Mutex held across a coroutine park no longer crashes release C or unlocks on another thread
+-  *(patch)* - Fix: smaller aarch64 code (only loops of 8 or fewer iterations are fully unrolled)
+-  *(patch)* - Fix: StableList.truncate and other shrinking calls no longer leave a stale length check in force
+-  *(patch)* - Fix: a value `try/catch` whose arms all `return` no longer fails with "Type mismatch in return"
+-  *(patch)* - Fix: aarch64 no longer frees an unset binding on a `return`/`break` from inside its own initializer
+-  *(patch)* - Fix: on JS, an `out ! E` function's success path returns `.ok` instead of crashing its caller
+-  *(patch)* - Fix: on JS, `break`/`continue` inside a value `if`/`match`/`switch` arm leaves the loop
+-  *(patch)* - Fix: on C, `break` inside a `match` arm leaves the loop instead of only the match
+-  *(patch)* - Fix: a field's length check no longer survives a branch or loop that shrinks it
+-  *(patch)* - Fix: a nested call's return contract no longer counts as a fact about the declared variable
+-  *(patch)* - Fix: storing an empty string into an owning slot no longer allocates (C and aarch64)
+-  *(patch)* - Fix: `Array.with` infers its element type from an operator seed (`"a" + b`, `n * 2`, `x ?? 0`)
+-  *(patch)* - Fix: aarch64 no longer crashes at scope exit after a string array local is moved out with `mv`
+-  *(patch)* - Fix: a `return` inside a kept `#if` arm followed by another `return` now builds on C
+-  *(patch)* - Fix: interpolating a method without `()` (`"\{sb.length}"`) is a compile error, not a link failure
+-  *(patch)* - Fix: C release builds on Linux no longer read a stale errno after a socket wait moves the coroutine
+-  *(patch)* - Fix: aarch64 `--fast-math` no longer flips the sign of `a*b - c` and `c - a*b`
+-  *(patch)* - Fix: aarch64 no longer crashes when a loop calls `fetch_add` or `swap` on a `ref Atomic` parameter
+-  *(patch)* - Fix: a `match` or `try/catch` value whose arms yield arrays builds on C and reads correctly on aarch64
+-  *(patch)* - Fix: `for x of f(Pick.one)` builds on C when the call takes an enum case argument
+-  *(patch)* - Fix: a method call after a `?.` chain (`a?.items.contains(x)`) now builds, guarded by the chain
+-  *(patch)* - Fix: a bound `a?.b.c` read is nullable, and a chain on a call builds as a reassignment or return
+-  *(patch)* - Fix: on aarch64, `==` between a nullable call or `?.` chain and a value compares the value
+-  *(patch)* - Fix: a user type's `at`/`copy` is an ordinary call, never lowered as a library slot borrow or copy
+-  *(patch)* - Fix: a function returning a string literal no longer allocates a copy on each call
+-  *(patch)* - Fix: an `out string` function can return a string field: the result is a copy
+-  *(patch)* - Fix: an mv struct's `string[N]` field owns its elements, and a whole `string[N]` assignment builds
+-  *(patch)* - Fix: returning a string payload from a match on a call through a `T ! E` return no longer leaks it
+-  *(patch)* - Fix: a C backend build for Windows compiles, with `size_t` allocation sizes and a 64-bit `int`
+-  *(patch)* - Fix: an `Array<T>` returned by any function frees its owning elements, not just `copy`/`to_array`'s
+-  *(patch)* - Fix: `a + b` and `a * n` reject array elements with no copy story, like `copy()` does
+-  *(patch)* - Fix: `xs + xs` on an `int[]` parameter, or passing one to an `Array<int>`, no longer reads garbage
+-  *(patch)* - Fix: `StableList.copy()` rejects elements with no copy story, like `List.copy()` does
+-  *(patch)* - Fix: C backend compiles a zero-argument static method that returns a nullable struct
+-  *(patch)* - Fix: float to_string is about 20x faster and always gives the shortest round-trip digits
+-  *(patch)* - Fix: String index_of, contains, split and replace search with memchr + memcmp (up to 7x faster)
+-  *(patch)* - Fix: many coroutines finishing at once no longer slow down quadratically
+-  *(patch)* - Fix: "\a" and "\v" string escapes build on aarch64 and mean bell / vertical tab under JS
+-  *(patch)* - Fix: while conditions re-evaluate call arguments each pass in methods and after && (C)
+-  *(patch)* - Fix: int to_string and int interpolation render two digits per step (up to 30% faster)
+-  *(patch)* - Fix: C backend builds a #init that passes a field read to a static call
+-  *(patch)* - Fix: aarch64 methods returning a float computed from fields return the right value when inlined
+-  *(patch)* - Fix: hex, binary and octal struct field defaults build on aarch64
+-  *(patch)* - Fix: `Tree<T>` holds any element type; a `Tree<string>` or `Tree<Point>` no longer fails to compile
+-  *(patch)* - Fix: aarch64 methods read the right value from a float parameter used several times
+-  *(patch)* - Fix: aarch64 raw("c") functions taking floats before string or int params get the right values
+-  *(patch)* - Fix: Window key and mouse modifiers report Shift, Control and Option
+-  *(patch)* - Fix: `Map.copy()` is an error when a key or value can't be deep-copied, instead of a double free
+-  *(patch)* - Fix: a folder with its own package.jsonc no longer compiles the .nm files in the folder above it
+-  *(patch)* - Fix: nomen format no longer indents the statement after a multi-line string that starts below its =
+-  *(patch)* - Fix: calling a func parameter in a generic method (library generics, or one declared after use)
+-  *(patch)* - Fix: a ref argument inside an if or switch arm in a loop no longer loses its write (aarch64)
+-  *(patch)* - Fix: arithmetic on a ref int parameter passed as an argument now compiles (C)
+-  *(patch)* - Fix: a struct with its own `set` and `slot_ptr` methods no longer has its `set` call skipped
+-  *(patch)* - Fix: a file-scope const Array<T> initialized from a literal now builds on aarch64 and C
+-  *(patch)* - Fix: a string returned by a call in a while condition is no longer leaked on every check (aarch64)
+-  *(patch)* - Fix: calling a func value that returns a struct crashed on aarch64
+-  *(patch)* - Fix: a borrowed string from a call with a string lambda argument was freed on aarch64
+-  *(patch)* - Fix: a lambda inside a loop failed to link on aarch64
+-  *(patch)* - Fix: a zero-argument func parameter now shadows a function with the same name
+-  *(patch)* - Fix: an if, switch or match expression used as a condition now works on C and aarch64
+-  *(patch)* - Fix: in a && b or a || b, calls in b no longer run when a decides the result (C, aarch64)
+-  *(patch)* - Fix: two functions with a same-named local const array or range now assemble (aarch64)
+-  *(patch)* - Fix: range `for` loops on aarch64 test their exit once per iteration, at the bottom
+-  *(patch)* - Fix: aarch64 release builds use cinc, madd/msub, ubfx and shift-adds for common loop shapes
+-  *(patch)* - Fix: Regex searches jump to a required literal or a rare byte, and past a line after a failed `.*`
+-  *(patch)* - Fix: passing an owned array to a `mv` parameter without `mv` is an error (it was freed twice)
+-  *(patch)* - Fix: small array literals passed to a borrowed `Array<T>` parameter no longer allocate
+-  *(patch)* - Fix: a `??` result over an array no longer crashes when its function returns (aarch64)
+-  *(patch)* - Fix: a local `const Array<T>` literal of constants that is only read is no longer allocated per call
+-  *(patch)* - Fix: assigning a struct through `ref v = xs.at(i)` replaces the element instead of leaking it
+-  *(patch)* - Fix: an overloaded method called in a generic struct's own methods picks the overload that matches
+-  *(patch)* - Fix: on aarch64, `const s = f()!` keeps an enum-with-data value instead of storing its address
+-  *(patch)* - Fix: aarch64 no longer crashes on a `uint32[N]`, `uint8[N]`, `int16[N]` or `float32[N]` parameter
+-  *(patch)* - Fix: float arguments and results of Thread and Coroutine tasks on aarch64
+-  *(patch)* - Fix: coroutines on aarch64 keep their float registers when they switch
+-  *(patch)* - Fix: a thread waiting on a channel or task runs queued coroutines itself, cutting handoffs up to 3×
+-  *(patch)* - Fix: coroutines on the C backend switch without a syscall on arm64, making handoffs up to 2× faster
+-  *(patch)* - Fix: a Channel reuses its last received queue node, so a send and receive in step allocate nothing
+-  *(patch)* - Fix: a capturing lambda passed straight to a call no longer allocates, making such calls up to 11× faster
+-  *(patch)* - Fix: swapping two arrays, lists or strings through a `mv` temporary no longer double-frees
+-  *(patch)*
+  Fix: index proofs follow a named length (`const len = m + 1`) and length equalities, and `x + 1 <= n` no longer over-proves
+-  *(patch)* - Fix: aarch64 release builds keep a value pushed and popped on a straight line in registers
+-  *(patch)* - Fix: aarch64 release builds turn a branch around one register move into csel
+-  *(patch)* - Fix: aarch64 loops reading the element the previous iteration stored keep it in a register
+-  *(patch)* - Fix: type checking is about 30% faster (warnings and tree walks skip the System library)
+-  *(patch)* - Fix: importing a System namespace links only the types a program uses, not the whole namespace
+-  *(patch)* - Fix: BigInt division by an equal-length divisor skips normalization (pidigits 1.5x faster)
+-  *(patch)* - Fix: Map and Set mix key hashes, so keys like multiples of 4096 no longer pile into a few slots
+-  *(patch)* - Fix: faster JSON: JsonTree keeps node texts in one reused arena, and json_encode presizes its output
+-  *(patch)* - Fix: C backend keeps clang from interleaving variable-stride loops (nsieve 15-25% fewer cycles)
+-  *(patch)* - Fix: macOS builds link with dead-stripping, halving binary size and trimming process startup
+-  *(patch)* - Fix: aarch64 no longer reads a reused register when re-emitting a single-use int temp
+-  *(patch)* - Fix: aarch64 inline methods with an mv T param at a scalar T no longer crash reading it
+-  *(patch)* - Fix: aarch64 loops apply a chain of min/max updates with the loop-carried candidate last
+-  *(patch)* - Fix: aarch64 builds run early returns that need no stack frame before the function prologue
+-  *(patch)* - Fix: BigInt add, subtract, multiply-by-limb and division carry four limbs a pass (pidigits ~1.4x)
+-  *(patch)* - Fix: release builds re-root loop-carried int add chains (spectral-norm 30-40% faster)
+-  *(patch)* - Fix: on aarch64, casts to int32/int16/int8 sign-extend and float casts narrow, fixing /, % and <
+-  *(patch)* - Fix: aarch64 folds `i >= 0 && i < buf.cap` into one compare; Buffer.alloc panics on a negative size
+-  *(patch)* - Fix: aarch64 functions with a large stack array keep their scalar locals in short-offset slots
+-  *(patch)* - Fix: aarch64 reloads of a just-stored int32/int16/int8 temp sign-extend the register instead
+-  *(patch)* - Fix: aarch64 int32 locals and argument temps in call-free loops stay in registers
+-  *(patch)* - Fix: aarch64 loops that update one array element keep it in a register for the whole loop
+-  *(patch)* - Fix: outside its type, a readonly field can't be passed by ref, assigned into or mutated by a method
+-  *(patch)* - Fix: Map and Set inserts on aarch64 save fewer registers (the first allocation goes through rehash)
+-  *(patch)* - Fix: aarch64 calls pass-through foreign funcs (memcpy, realloc, free, ...) directly
+-  *(patch)* - Fix: a Buffer's first growth takes zeroed storage from calloc instead of realloc plus memset
+-  *(patch)* - Fix: aarch64 vectorized `if acc > x { acc = x }` loops computed the maximum instead of the minimum
+-  *(patch)* - Fix: aarch64 float code no longer drops a reload into a register that was reused for another value
+-  *(patch)* - Fix: aarch64 zeroes destroyed Buffer slots of up to 64 bytes with stores instead of calling memset
+-  *(patch)* - Fix: a Box<T> allocation is the size of T (the wrapper's unused header word is gone)
+-  *(patch)* - Fix: float.parse and JSON float decoding use a fast exact parser (Eisel-Lemire) instead of strtod
+-  *(patch)* - Fix: json_encode writes floats as their shortest round-trip text, not a lossy 6 fixed decimals
+-  *(patch)* - Fix: aarch64 turns self-recursive int sums like fib(n - 1) + fib(n - 2) into a loop with one call
+-  *(patch)* - Fix: a StableList truncated below slabs it once filled frees those slabs when destroyed
+-  *(patch)* - Fix: a struct's destroy frees its Box children with a plain free (no empty-string/literal checks)
+-  *(patch)* - Fix: StableList.truncate zeroes elements that own nothing a chunk at a time, not slot by slot
+-  *(patch)* - Fix: integer overflow, shifts, MIN / -1 and mixed-sign division agree on the C and aarch64 backends
+-  *(patch)* - Fix: aarch64 spliced constructors keep one copy of a repeated constant and pair their word stores
+-  *(patch)* - Fix: aarch64 List and StableList pushes take the slot inline when no growth is needed
+-  *(patch)* - Fix: aarch64 functions that call drop a local stack area nothing addresses
+-  *(patch)* - Fix: aarch64 containers keep the sign of int8, int16 and int32 elements
+-  *(patch)* - Fix: constant range bounds divide toward zero, so `(-7 / 2)..0` starts at -3, not -4
+-  *(patch)* - Fix: aarch64 functions named with a leading `L` assemble on macOS and get symbols (`struct LRU`)
+-  *(patch)* - Fix: C backend destroys a reassigned instance at once, so its WeakHandle reads null
+-  *(patch)* - Fix: `int` coerces as a 64-bit type: a `uint32` fits in it, and `int64` and `int` interchange
+-  *(patch)* - Fix: inferred locals in generic struct methods keep their C type
+-  *(patch)* - Fix: `Directory.exists` is false for a file, and `File.exists` is false for a directory
+-  *(patch)* - Fix: aarch64 loops keep a same-named local from a sibling loop instead of reading a stale copy
+-  *(patch)* - Fix: aarch64 loops store the right value for a loop-invariant sum assigned under an if
+-  *(patch)* - Fix: the CLI keeps System library scans in the temp dir, about 0.1 s off every compile
+-  *(patch)* - Fix: functions sharing local names (string folds, tuples, nested enums) no longer miscompile
+-  *(patch)* - Fix: destructuring a call's string out of a tuple literal no longer leaks on aarch64
+-  *(patch)* - Fix: a `foreign func` declared inside a function no longer cuts that function short on aarch64
+-  *(patch)* - Fix: GUI programs on the C backend can use `Directory.list` and `StableList` again
+-  *(patch)* - Fix: aarch64 clamps on a zero-initialized local (`var n = 0; if n < 1 { n = 1 }`) read garbage
+-  *(patch)* - Fix: copy() shared a nested struct field when sibling functions declared structs of the same name
+-  *(patch)* - Fix: compiles skip System library code the program never names, up to 0.1 s faster
+-  *(patch)* - Fix: m.get_or_panic(k).push(x) and l.at(i).push(x) dropped the write on native backends
+-  *(patch)* - Fix: generic struct methods are checked per instantiation (T ! E returns, match, composed errors)
+-  *(patch)* - Fix: aarch64 functions nesting a struct returned strings with a garbage length
+-  *(patch)* - Fix: C backend freed a borrowed string from structs nested in functions named with a leading _
+-  *(patch)* - Fix: a call in a !! fallback ran even when the result was ok; try/catch also accepts case _
+-  *(patch)* - Fix: aarch64 Box locals joined from match arms, and try/match inside string interpolation
+-  *(patch)* - Fix: string + chains and interpolation build their result with one allocation
+-  *(patch)* - Fix: generic type args, trait and owning variadics, ref Trait value args, and mv param leaks
+-  *(patch)* - Fix: aarch64 int32 math drops dead sign-extensions and copies, and merges small-value tests
+-  *(patch)* - Fix: aarch64 vector code reuses just-stored values instead of reloading, and skips unused FP saves
+-  *(patch)* - Fix: aarch64 float code reuses stored values from registers instead of reloading them (nbody ~8%)
+-  *(patch)* - Fix: aarch64 early returns run their own copy of the epilogue instead of jumping to it (fibonacci ~4%)
+-  *(patch)* - Fix: `!!` no longer leaks an `mv error` payload when it falls back to the default
+-  *(patch)* - Fix: unread task results and tuples of strings, nested ones too, no longer leak or read freed memory
+-  *(patch)* - Fix: a channel of tuples holding strings keeps the sent strings alive instead of reading freed memory
+-  *(patch)* - Fix: C build fails when two functions spawn same-named nested helpers with different parameters
+-  *(patch)* - Fix: two functions declaring a same-named local trait now build and dispatch to their own trait
+-  *(patch)* - Fix: same-named lambdas or array locals in two functions no longer fail to assemble or compile
+-  *(patch)* - Fix: enums, derives, reflection and #for declarations inside a function body now build
+-  *(patch)* - Fix: tuples can hold a `Result` (`[int, string ! E]`); a struct's `Result` field works on aarch64
+-  *(patch)* - Fix: a function's own types, generics, enums and lambdas work like file-scope ones
+-  *(patch)* - Fix: an owning error widened out of a nested `match` into a larger error set is freed only once
+-  *(patch)* - Fix: the field-set warning spells out the declaration (`'ref Item item {}'`), not a bare `'{}'`
+-  *(patch)* - Fix: a `Task` (or other value struct) moved into a function that only reads it is freed there
+-  *(patch)* - Fix: faster aarch64 Buffer load/set and Array at/set/length in loops; C spawn taking an Array
+-  *(patch)* - Fix: a `?.` in a trait default (Hashable over a `T?` field) reads each conformer's own field
+-  *(patch)* - Fix: `xs.at(i) = v` and `buf.load(i) += v` store through `set`; `ref xs.at(i)` is an error
+-  *(patch)* - Fix: a foreign func's `int32`, `uint8` or `bool` result reads correctly on aarch64, also in loops
+-  *(patch)* - Feat: aarch64 vectorizes `at`/`set` loops over Arrays and fixed-size arrays with NEON
+-  *(patch)* - Fix: aarch64 vectorized sums that start from a non-zero value no longer count the start twice
+-  *(patch)* - Fix: aarch64 runs short vectorized min/max and integer-sum loops straight-line, with no loop
+-  *(patch)* - Fix: aarch64 divides by an integer literal with a multiply, and loads loop constants once
+-  *(patch)* - Fix: assigning a parenthesized `switch`/`if`/`match` could keep the old value (aarch64)
+-  *(patch)* - Fix: a call with several `switch` arguments could fail to link on aarch64 (undefined `_param_N`)
+-  *(patch)* - Fix: a `switch`, `if` or `match` value inside parentheses now compiles on the C backend
+-  *(patch)* - Fix: `int.parse` reads the full 64-bit range on C, and follows `atoll` on JS instead of panicking
+-  *(patch)* - Fix: `uint.to_string` prints values past 2^63 correctly, and sized number `to_string` is 4x faster
+-  *(patch)* - Fix: on aarch64, a returned array literal keeps the lengths of string rows built by calls
+-  *(patch)* - Fix: a Buffer's known capacity no longer survives reassignment, branches, loops or shadowing
+-  *(patch)* - Fix: bounds checks after an `if` with no `else` now account for the path where the arm did not run
+
 ## 0.17.4
 <sub>2026-12-07</sub>
 
