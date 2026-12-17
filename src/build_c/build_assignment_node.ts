@@ -72,6 +72,7 @@ import { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
+import { trait_field_flag_lvalues } from "./utils/trait_field_lvalue.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, c_view_string_arg, is_view_value } from "./utils/view_value.ts";
 
@@ -329,8 +330,11 @@ function build_assignment_inner(
 	// companion `<slot>_has` flag.
 	const lhs_nullable_type = lhs_nullable_struct_type(node, status);
 	if (!node.operator && lhs_nullable_type) {
-		const lhs_expr = capture_build(node.left_value, status);
-		const flag = `${lhs_expr}_has`;
+		// Through a trait-typed value the field and its flag are reached by
+		// address (utils/trait_field_lvalue.ts).
+		const trait_lvalues = trait_field_flag_lvalues(node.left_value, status);
+		const lhs_expr = trait_lvalues?.value ?? capture_build(node.left_value, status);
+		const flag = trait_lvalues?.has ?? `${lhs_expr}_has`;
 		const rhs_is_null =
 			node.right_value.node_type === "value" && (node.right_value as ValueNode).value === "null";
 		// The slot may currently hold a value whose recorded heap string
@@ -2673,6 +2677,8 @@ export function nullable_value_flag_expr(value: BaseNode, status: BuildStatus): 
 	if (value.node_type === "value") {
 		return has_flag_name((value as ValueNode).value);
 	}
+	const trait_lvalues = trait_field_flag_lvalues(value, status);
+	if (trait_lvalues) return trait_lvalues.has;
 	if (value.node_type === "access" && (value as AccessNode).access.node_type === "access_field") {
 		const saved = begin_code_scratch(status);
 		build_node(value, status);

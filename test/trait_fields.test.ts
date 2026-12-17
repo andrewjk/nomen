@@ -582,4 +582,90 @@ if true {
 		"trait_decl_field_through_field",
 		"7",
 	);
+
+	batch.test(
+		"a nullable int field: null checks, stores and clears",
+		`
+trait Scored { var int? score }
+struct Game : Scored {
+	var int id
+	var int? score
+}
+struct Quiz : Scored {
+	var int? score
+}
+func show_score = (Scored s, out string) {
+	if s.score == null {
+		return "none"
+	}
+	return (s.score ?? -1).to_string()
+}
+func set_score = (ref Scored s, int v) {
+	s.score = v
+}
+func clear_score = (ref Scored s) {
+	s.score = null
+}
+var g = Game(9, null)
+var q = Quiz(5)
+Console.write(show_score(g) + ";" + show_score(q) + ";")
+set_score(ref g, 42)
+clear_score(ref q)
+Console.write(show_score(g) + ";" + show_score(q) + ";\\{g.id}")
+`,
+		"trait_decl_field_nullable_int",
+		"none;5;42;none;9",
+	);
+
+	batch.test(
+		"a nullable string field",
+		`
+trait Tagged { mv string? tag }
+mv struct Item : Tagged {
+	var int id
+	mv string? tag
+}
+func tag_of = (Tagged t, out string) {
+	return t.tag ?? "-"
+}
+func retag = (ref Tagged t) {
+	t.tag = "new"
+}
+if true {
+	var i = Item(1, null)
+	Console.write(tag_of(i) + ";")
+	retag(ref i)
+	Console.write(tag_of(i) + ";\\{i.id}")
+}
+`,
+		"trait_decl_field_nullable_string",
+		"-;new;1",
+	);
+
+	batch.test(
+		"a nullable struct field, null-chained",
+		`
+struct Mark {
+	var int x
+	var int y
+}
+trait Aimed { var Mark? target }
+struct Turret : Aimed {
+	var int id
+	var Mark? target
+}
+func aim_x = (Aimed a, out int) {
+	return a.target?.x ?? -1
+}
+func aim_at = (ref Aimed a) {
+	a.target = Mark(3, 4)
+}
+var t = Turret(2, null)
+Console.write("\\{aim_x(t)};")
+aim_at(ref t)
+Console.write("\\{aim_x(t)};\\{t.id}")
+`,
+		"trait_decl_field_nullable_struct",
+		"-1;3;2",
+	);
 });

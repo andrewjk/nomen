@@ -134,7 +134,11 @@ import {
 	get_field_offset,
 	get_struct_size,
 } from "./utils/struct_layout.ts";
-import { emit_trait_field_offset_add, trait_of_target } from "./utils/trait_field_offset.ts";
+import {
+	emit_trait_field_offset_add,
+	trait_field_flag_distance,
+	trait_of_target,
+} from "./utils/trait_field_offset.ts";
 import { emit_view_materialize_owned, is_view_value } from "./utils/view_value.ts";
 
 function is_mutable_param(name: string, status: BuildStatus): boolean {
@@ -867,8 +871,8 @@ function build_nullable_struct_assignment(
 	const target_type = resolve_mono_type(type_from_value_node(access.target), status);
 	const field_name = field_access.name;
 	const type_name = field_access.type?.name || "";
-	const field_offset = get_field_offset(target_type.name, field_name, status);
-	const has_offset = get_field_has_offset(target_type.name, field_name, status);
+	let field_offset = get_field_offset(target_type.name, field_name, status);
+	let has_offset = get_field_has_offset(target_type.name, field_name, status);
 	const struct_size = get_struct_size(type_name, status);
 	// A nullable SCALAR field stores the value at its natural width and a
 	// 1-BYTE flag (matching C's `unsigned char <f>_has;` member layout);
@@ -876,7 +880,16 @@ function build_nullable_struct_assignment(
 	const field_is_scalar = is_nullable_scalar_type(field_access.type, status);
 
 	// Resolve the target object's address into x9 (preserved across RHS build).
-	get_source_address(access.target, status);
+	// A trait-declared field's address comes from the conformer's vtable, so
+	// the "object" is the field itself.
+	const target_trait = trait_of_target(type_from_value_node(access.target), status);
+	if (target_trait) {
+		emit_address_of(access, status);
+		has_offset = trait_field_flag_distance(status, target_trait, field_name);
+		field_offset = 0;
+	} else {
+		get_source_address(access.target, status);
+	}
 	ensure_newline(status);
 	emit_asm(status, `str x0, [sp, #-16]!\n`);
 

@@ -72,6 +72,7 @@ import {
 } from "./utils/owning_buffer_specialize.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
+import { trait_field_has_flag } from "./utils/trait_field_lvalue.ts";
 
 export default function build_struct_node(node: StructNode, status: BuildStatus) {
 	if (node.is_generic) return;
@@ -757,6 +758,11 @@ function build_struct_traits(node: StructNode, status: BuildStatus) {
 		status.code += trait.fields
 			.map((f) => `get_${node.name}_${f.name}, set_${node.name}_${f.name}`)
 			.join(", ");
+		// Field and flag address accessors (utils/trait_field_lvalue.ts).
+		for (const f of trait.fields) {
+			const has = trait_field_has_flag(f.type, status) ? `hasaddr_${node.name}_${f.name}` : "NULL";
+			status.code += `, addr_${node.name}_${f.name}, ${has}`;
+		}
 		status.code += `};\n`;
 	}
 
@@ -1476,6 +1482,14 @@ function build_struct_functions(
 					: field_is_struct
 						? `struct ${field_type.name}`
 						: c_type(field_type.name);
+			const addr_signature = `void *addr_${node.name}_${field.name}(struct ${node.name} *self)`;
+			status.headers += `${addr_signature};\n`;
+			status.code += `${addr_signature} { return &self->${field.name}; }\n`;
+			if (trait_field_has_flag(field_type, status)) {
+				const has_signature = `void *hasaddr_${node.name}_${field.name}(struct ${node.name} *self)`;
+				status.headers += `${has_signature};\n`;
+				status.code += `${has_signature} { return &self->${field.name}_has; }\n`;
+			}
 			const get_signature = `${field_c_type} get_${node.name}_${field.name}(struct ${node.name} *self)`;
 			status.headers += `${get_signature};\n`;
 			status.code += `${get_signature} { return self->${field.name}; }\n`;

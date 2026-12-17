@@ -9,6 +9,7 @@ import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
+import { trait_field_flag_lvalues } from "./utils/trait_field_lvalue.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 
 let chain_tmp_counter = 0;
@@ -56,6 +57,8 @@ export function emit_chain_tests(hops: BaseNode[], status: BuildStatus): string 
  *  build-order cycle): a nullable local/param's flag is the sibling
  *  `<name>_has` C variable; any other lvalue builds + appends `_has`. */
 function build_nullable_has(node: BaseNode, status: BuildStatus): string {
+	const trait_lvalues = trait_field_flag_lvalues(node, status);
+	if (trait_lvalues) return trait_lvalues.has;
 	if (node.node_type === "value") {
 		const name = (node as unknown as { value: string }).value;
 		const t = type_from_value_node(node);

@@ -33,6 +33,7 @@ import { reclaim_all_c_scopes } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import { enum_with_data_side, static_enum_case } from "./utils/enum_eq.ts";
+import { trait_field_flag_lvalues } from "./utils/trait_field_lvalue.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_view_string_arg, is_view_value } from "./utils/view_value.ts";
 
@@ -1013,6 +1014,8 @@ function nullable_scalar_compare(l: BaseNode, r: BaseNode, status: BuildStatus):
  * `_has` would give the syntactically wrong `(*p)_has` / `p_has` misread.
  */
 function build_nullable_has(node: any, status: BuildStatus): string {
+	const trait_lvalues = trait_field_flag_lvalues(node, status);
+	if (trait_lvalues) return trait_lvalues.has;
 	if (node.node_type === "value") {
 		const name = node.value;
 		// A nullable parameter's flag is the sibling `<pname>_has` C

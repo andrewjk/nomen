@@ -2290,13 +2290,23 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 	// from the vtable once x0 holds the instance (below). A trait-typed hop
 	// in a chain holds a handle, so the chain is built like a class hop.
 	const target_trait = trait_of_target(target_type, status);
-	if (
-		node.target.node_type === "access" &&
-		(access_chain_crosses_class(node, status) ||
-			target_trait ||
-			chain_has_trait_hop(node.target as AccessNode, status))
-	) {
+	if (node.target.node_type === "access" && access_chain_crosses_class(node, status)) {
 		build_node(node.target, status);
+		ensure_newline(status);
+		offset = get_field_offset(target_type?.name || "", access_field.name, status);
+		target_built = true;
+	} else if (
+		node.target.node_type === "access" &&
+		(target_trait || chain_has_trait_hop(node.target as AccessNode, status))
+	) {
+		// A trait-typed hop holds a handle: build it to the instance. An
+		// inline value reached through one is addressed (emit_address_of
+		// resolves the trait hop's offset), never loaded as a word.
+		if (target_trait) {
+			build_node(node.target, status);
+		} else {
+			emit_address_of(node.target, status);
+		}
 		ensure_newline(status);
 		offset = get_field_offset(target_type?.name || "", access_field.name, status);
 		target_built = true;

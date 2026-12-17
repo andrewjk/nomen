@@ -86,6 +86,7 @@ import {
 	get_field_offset,
 	get_struct_size,
 } from "./utils/struct_layout.ts";
+import { trait_field_flag_distance, trait_of_target } from "./utils/trait_field_offset.ts";
 import { emit_view_string_arg, is_view_value } from "./utils/view_value.ts";
 
 const FLOAT_TREE_FIRST = 16; // d16..d31 — scalar (64-bit) view of v16..v31
@@ -3372,6 +3373,20 @@ export function load_nullable_has(node: BaseNode, target_reg: string, status: Bu
 		const access = node as any;
 		const target_type = type_from_value_node(access.target);
 		const field_name = access.access.name;
+		const target_trait = trait_of_target(target_type, status);
+		if (target_trait) {
+			// A trait-declared field: its address comes from the conformer's
+			// vtable; the flag sits at a fixed distance past the value.
+			emit_address_of(node, status);
+			ensure_newline(status);
+			if (target_reg !== "x0") emit_asm(status, `mov ${target_reg}, x0\n`);
+			const flag_off = trait_field_flag_distance(status, target_trait, field_name);
+			const scalar_field = is_nullable_scalar_type(access.access.type, status);
+			const wreg = target_reg.replace("x", "w");
+			const load_op = scalar_field ? `ldrb ${wreg}` : `ldr ${target_reg}`;
+			emit_asm(status, `${load_op}, [${target_reg}, #${flag_off}]\n`);
+			return;
+		}
 		if (target_type?.name) {
 			const has_off = get_field_has_offset(target_type.name, field_name, status);
 			// Resolve the target object's base address into x0 (NOT its value —
