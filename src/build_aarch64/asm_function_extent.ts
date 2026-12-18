@@ -41,6 +41,7 @@ function code_of(line: string): string {
 
 /** The last instruction of a line (lines may hold several, `\n`-joined). */
 function last_of(line: string): string {
+	if (!line.includes("\n")) return code_of(line);
 	const parts = line.split("\n");
 	for (let k = parts.length - 1; k >= 0; k--) {
 		const t = code_of(parts[k]);
@@ -50,6 +51,7 @@ function last_of(line: string): string {
 }
 
 function first_of(line: string): string {
+	if (!line.includes("\n")) return code_of(line);
 	for (const p of line.split("\n")) {
 		const t = code_of(p);
 		if (t !== "") return t;
@@ -79,19 +81,32 @@ export function next_boundary(lines: string[], from: number, hard_end: number): 
 export function function_names(lines: string[]): Set<string> {
 	const out = new Set<string>(tail_targets());
 	for (const line of lines) {
-		for (const part of line.split("\n")) {
-			const t = code_of(part);
-			let m = /^\.globl\s+([\w.$]+)/.exec(t);
-			if (m) out.add(m[1]);
-			m = /^bl\s+([\w.$]+)$/.exec(t);
-			if (m) out.add(m[1]);
-			m = /^(?:[\w.$]+:\s*)?\.quad\s+([A-Za-z_.$][\w.$]*)$/.exec(t);
-			if (m) out.add(m[1]);
-			const a = /^([\w.$]+) = ([\w.$]+)$/.exec(t);
-			if (a) out.add(a[1]).add(a[2]);
-		}
+		if (!line.includes("\n")) add_names_of(code_of(line), out);
+		else for (const part of line.split("\n")) add_names_of(code_of(part), out);
 	}
 	return out;
+}
+
+/** function_names' work for one instruction. Each pattern is tried only
+ *  on text that can match it (most lines match none). */
+function add_names_of(t: string, out: Set<string>): void {
+	let m: RegExpExecArray | null;
+	if (t.startsWith(".globl")) {
+		m = /^\.globl\s+([\w.$]+)/.exec(t);
+		if (m) out.add(m[1]);
+	}
+	if (t.startsWith("bl")) {
+		m = /^bl\s+([\w.$]+)$/.exec(t);
+		if (m) out.add(m[1]);
+	}
+	if (t.includes(".quad")) {
+		m = /^(?:[\w.$]+:\s*)?\.quad\s+([A-Za-z_.$][\w.$]*)$/.exec(t);
+		if (m) out.add(m[1]);
+	}
+	if (t.includes(" = ")) {
+		const a = /^([\w.$]+) = ([\w.$]+)$/.exec(t);
+		if (a) out.add(a[1]).add(a[2]);
+	}
 }
 
 /** Does the segment opened by the `.p2align` at `at` start with the

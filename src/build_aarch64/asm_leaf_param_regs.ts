@@ -1,6 +1,6 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import { analyze_cfg } from "./asm_cycle_dead_moves.ts";
-import { function_end, function_names } from "./asm_function_extent.ts";
+import { function_end, function_names, next_boundary } from "./asm_function_extent.ts";
 import {
 	compute_live_in,
 	foreign_arg_reads,
@@ -187,7 +187,20 @@ function access_size(op: string, reg: string): number {
 	return pair ? size * 2 : size;
 }
 
+/** A line that is a call (`bl`, `blr`) or `svc`: what the leaf rewrites
+ *  below refuse. */
+const CALL_LINE_RE = /^\s*(bl|blr|svc)\b/;
+
+/** Does any line in [start, end) make a call? Both rewrites give up on
+ *  one, so checking first spares their full scans of every function that
+ *  calls (most of them). */
+function makes_call(lines: string[], start: number, end: number): boolean {
+	for (let i = start; i < end; i++) if (CALL_LINE_RE.test(lines[i])) return true;
+	return false;
+}
+
 function rewrite_function(lines: string[], start: number, end: number): boolean {
+	if (makes_call(lines, start, end)) return false;
 	const text = (i: number) => lines[i].trim();
 	const used = new Set<string>();
 	for (let i = start; i < end; i++) {
@@ -373,6 +386,7 @@ const RESTORE_LINE_RE = /^ldr (x19|x2[0-8]), \[sp\], #16$/;
 const ANY_SAVE_RE = /^str (x19|x2[0-8]), \[sp, #-16\]!$/;
 
 function drop_frame(lines: string[], start: number, end: number): boolean {
+	if (makes_call(lines, start, end)) return false;
 	const text = (i: number) => {
 		const t = lines[i].trim();
 		const c = t.indexOf("//");
@@ -504,12 +518,16 @@ export function drop_leaf_frames_lines(input: string[]): string[] {
 		prev = t;
 	}
 	let any = false;
-	const names = entries.length > 0 ? function_names(lines) : new Set<string>();
+	let names: Set<string> | null = null;
 	for (let c = 0; c < entries.length; c++) {
 		// The function runs to its real end (asm_function_extent.ts), not
 		// to the first `.p2align`: an epilogue past a mid-body one must go
 		// with the rest.
 		const hard_end = c + 1 < entries.length ? entries[c + 1] : lines.length;
+		// It runs at least to the next boundary: a call before that rules
+		// it out without finding its end.
+		if (makes_call(lines, entries[c], next_boundary(lines, entries[c] + 1, hard_end))) continue;
+		names ??= function_names(lines);
 		if (drop_frame(lines, entries[c], function_end(lines, entries[c], names, hard_end))) any = true;
 	}
 	return any ? lines : input;

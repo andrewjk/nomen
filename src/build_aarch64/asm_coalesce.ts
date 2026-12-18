@@ -61,7 +61,7 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { is_alias_line, is_cond } from "./asm_ir.ts";
-import { parse_asm_instruction } from "./lift_asm.ts";
+import { parse_asm_instruction, parse_asm_instruction_shared } from "./lift_asm.ts";
 
 let coalescing_on = true;
 
@@ -359,7 +359,9 @@ export function coalesce_copies_lines(input: string[]): string[] {
 			parsed.push(null);
 			continue;
 		}
-		const instr = parse_asm_instruction(text, i + 1);
+		// The memo's shared parse: substitution below takes its own copy
+		// before renaming an operand.
+		let instr = parse_asm_instruction_shared(text, i + 1);
 		if (!instr) {
 			clear_state();
 			out.push(text);
@@ -378,7 +380,7 @@ export function coalesce_copies_lines(input: string[]): string[] {
 
 		const emit_idx = out.length;
 		const defs = exact_defs(instr);
-		const reads = reads_of(instr);
+		let reads = reads_of(instr);
 
 		// --- redundant derivation tail ------------------------------------
 		if (expect_tail !== null) {
@@ -471,14 +473,34 @@ export function coalesce_copies_lines(input: string[]): string[] {
 
 		// --- substitution of read operands --------------------------------
 		let changed = false;
+		// Only a read with a recorded copy can change: the checks and the
+		// copy of the instruction are for those lines alone.
+		let candidate = false;
+		if (copies.size > 0) {
+			for (const r of reads) {
+				if (!is_xfam(r.reg)) continue;
+				if (copies.has(r.reg) || (r.reg[0] === "w" && copies.has(`x${r.reg.slice(1)}`))) {
+					candidate = true;
+					break;
+				}
+			}
+		}
+		if (candidate) {
+			instr = parse_asm_instruction(text, i + 1)!;
+			reads = reads_of(instr);
+		}
 		const indent = text.match(/^\s*/)?.[0] ?? "";
 		// Round-trip guard: the structured form does not model every
 		// textual feature (shifted ALU operands like `add x0, x1, x2,
 		// lsl #6` attach to the register and would be dropped by the
 		// renderer). Only rewrite lines whose pristine render is
 		// byte-identical to the input — everything else passes through.
-		const roundtrip = render(instr, indent) === text;
-		if (!has_writeback_mem(instr) && !has_substitution_conflict(instr, defs) && roundtrip) {
+		if (
+			candidate &&
+			!has_writeback_mem(instr) &&
+			!has_substitution_conflict(instr, defs) &&
+			render(instr, indent) === text
+		) {
 			for (const r of reads) {
 				if (!is_xfam(r.reg)) continue;
 				let copy = copies.get(r.reg);
@@ -624,7 +646,7 @@ export function coalesce_copies_lines(input: string[]): string[] {
 			// Hard-boundary instructions (b/ret/bl/blr/svc) were pushed with
 			// a null parsed entry for bookkeeping — re-parse them; the walk
 			// needs their semantics.
-			const instr = parsed[j] ?? parse_asm_instruction(text_j, j + 1);
+			const instr = parsed[j] ?? parse_asm_instruction_shared(text_j, j + 1);
 			if (!instr) return null;
 			const op = instr.op;
 			if (op === "ret") {
@@ -641,17 +663,8 @@ export function coalesce_copies_lines(input: string[]): string[] {
 				// UNCHANGED, so reads of them after the call are still
 				// upward-exposed (a `bl foo; ldr x1, [x20, #16]` exposes x20
 				// to everything above). The walk must continue.
-				for (let a = 0; a <= 8; a++) {
-					if (!defined.has(`x${a}`)) live.add(`x${a}`);
-					if (!defined.has(`d${a}`)) live.add(`d${a}`);
-				}
-				for (let a = 0; a <= 17; a++) {
-					defined.add(`x${a}`);
-					defined.add(`w${a}`);
-				}
-				defined.add("x30");
-				defined.add("w30");
-				for (let a = 0; a <= 7; a++) defined.add(`d${a}`);
+				for (const r of CALL_ARG_READS) if (!defined.has(r)) live.add(r);
+				for (const r of CALL_DEFS) defined.add(r);
 				continue;
 			}
 			if (op === "b" || op === "br") {
@@ -749,7 +762,7 @@ export function coalesce_copies_lines(input: string[]): string[] {
 		// Hard-boundary lines (b/ret/bl/blr/svc) carry a null parsed entry
 		// for bookkeeping — re-parse them; their defs/reads still matter
 		// here. Only genuinely unparseable lines take the conservative path.
-		const instr = parsed[i] ?? parse_asm_instruction(text, i + 1);
+		const instr = parsed[i] ?? parse_asm_instruction_shared(text, i + 1);
 		if (!instr) {
 			live.clear();
 			taint_all();
@@ -769,18 +782,14 @@ export function coalesce_copies_lines(input: string[]): string[] {
 		}
 		if (op === "bl" || op === "blr") {
 			// Arguments x0-x8 / d0-d7 are READ; x9-x17 and lr are defined.
-			for (let a = 0; a <= 8; a++) {
-				live.add(`x${a}`);
-				tainted.delete(`x${a}`);
-				live.add(`d${a}`);
-				tainted.delete(`d${a}`);
+			for (const r of CALL_ARG_READS) {
+				live.add(r);
+				tainted.delete(r);
 			}
-			for (let a = 9; a <= 17; a++) {
-				live.delete(`x${a}`);
-				tainted.delete(`x${a}`);
+			for (const r of CALL_CLOBBERS) {
+				live.delete(r);
+				tainted.delete(r);
 			}
-			live.delete("x30");
-			tainted.delete("x30");
 			continue;
 		}
 		if (op === "br") {
@@ -865,6 +874,20 @@ export function coalesce_copies_lines(input: string[]): string[] {
 
 	return out.map((l) => l ?? "");
 }
+
+/** A call's argument reads (x0–x8, d0–d8, in the order the walks add
+ *  them), what it defines for the forward walk (x0–x17 in both views, the
+ *  link register, d0–d7) and what the backward walk ends at it (x9–x17,
+ *  x30). Built once: the walks meet a call on most lines of a program. */
+const CALL_ARG_READS: string[] = [];
+for (let a = 0; a <= 8; a++) CALL_ARG_READS.push(`x${a}`, `d${a}`);
+const CALL_DEFS: string[] = [];
+for (let a = 0; a <= 17; a++) CALL_DEFS.push(`x${a}`, `w${a}`);
+CALL_DEFS.push("x30", "w30");
+for (let a = 0; a <= 7; a++) CALL_DEFS.push(`d${a}`);
+const CALL_CLOBBERS: string[] = [];
+for (let a = 9; a <= 17; a++) CALL_CLOBBERS.push(`x${a}`);
+CALL_CLOBBERS.push("x30");
 
 /** Writes that keep the destination's other bits (the old value flows
  *  through), so they don't end a sibling view's liveness. */

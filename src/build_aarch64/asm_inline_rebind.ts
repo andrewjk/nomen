@@ -213,15 +213,21 @@ function parts(line: string): string[] {
 	return line.split("\n").map(code_of);
 }
 
-/** Adds a save of an unused callee-saved register to the function around
- *  line `at` (first push after `stp x29, x30`, its restore right before
- *  every `ldp x29, x30`) and returns it; null when the function's frame
- *  isn't the standard shape or no register is free. */
-function add_function_save(lines: string[], start: number, at: number): string | null {
-	// Every epilogue gets the restore, those past a mid-body `.p2align`
-	// included: the function runs to its real end.
-	const end = extents_of(lines).end(start);
-	if (end <= at) return null;
+/** What add_function_save needs of a function's frame: where its
+ *  prologue push is, its frame restores and its `ret`s. */
+interface FrameShape {
+	entry: number;
+	restores: number[];
+	rets: number[];
+}
+
+/** Function entry line → its frame shape, or null when the frame isn't the
+ *  standard one. Held for the whole pass: the pass blanks pushes, moves and
+ *  restores of x19–x28, renames registers and appends to the entry and
+ *  restore lines, none of which changes what frame_shape looks at. */
+let shapes = new Map<number, FrameShape | null>();
+
+function frame_shape(lines: string[], start: number, end: number): FrameShape | null {
 	let entry = start + 1;
 	while (entry < end) {
 		const t = code_of(lines[entry]);
@@ -243,22 +249,50 @@ function add_function_save(lines: string[], start: number, at: number): string |
 		if (LABEL_RE.test(t) || /^(b|b\.\w+|cbn?z|tbn?z|ret|bl)\b/.test(t)) return null;
 	}
 	if (frame < 0) return null;
-	const used = new Set<string>();
 	const restores: number[] = [];
+	const rets: number[] = [];
 	for (let q = start; q < end; q++) {
 		const t = code_of(lines[q]);
-		for (const m of t.matchAll(/\b[xw](\d+)\b/g)) used.add(`x${m[1]}`);
 		for (const m of t.matchAll(/\[x29, #(\d+)\]/g)) if (Number(m[1]) + 16 > frame) return null;
 		if (/\[x29\]/.test(t) && frame < 16) return null;
 		if (parts(lines[q]).includes("ldp x29, x30, [sp], #16")) restores.push(q);
+		if (t === "ret") rets.push(q);
 	}
 	if (restores.length === 0) return null;
+	return { entry, restores, rets };
+}
+
+/** A line that may name one of CALLEE_SAVED (a cheap first look). */
+const CANDIDATE_RE = /[xw]2[1-8]/;
+
+/** Adds a save of an unused callee-saved register to the function around
+ *  line `at` (first push after `stp x29, x30`, its restore right before
+ *  every `ldp x29, x30`) and returns it; null when the function's frame
+ *  isn't the standard shape or no register is free. */
+function add_function_save(lines: string[], start: number, at: number): string | null {
+	// Every epilogue gets the restore, those past a mid-body `.p2align`
+	// included: the function runs to its real end.
+	const end = extents_of(lines).end(start);
+	if (end <= at) return null;
+	let shape = shapes.get(start);
+	if (shape === undefined) {
+		shape = frame_shape(lines, start, end);
+		shapes.set(start, shape);
+	}
+	if (!shape) return null;
+	const { entry, restores } = shape;
 	// Every `ret` must follow a frame restore, or the save would leak.
-	for (let q = start; q < end; q++) {
-		if (code_of(lines[q]) !== "ret") continue;
+	// (Checked each time: blanking a restore of x19–x28 can uncover one.)
+	for (const q of shape.rets) {
 		let p = q - 1;
 		while (p > start && code_of(lines[p]) === "") p--;
 		if (parts(lines[p]).at(-1) !== "ldp x29, x30, [sp], #16") return null;
+	}
+	// The registers it names now (renames move them during the pass).
+	const used = new Set<string>();
+	for (let q = start; q < end; q++) {
+		if (!CANDIDATE_RE.test(lines[q])) continue;
+		for (const m of code_of(lines[q]).matchAll(/\b[xw](2[1-8])\b/g)) used.add(`x${m[1]}`);
 	}
 	const fresh = CALLEE_SAVED.find((r) => !used.has(r));
 	if (!fresh) return null;
@@ -271,6 +305,7 @@ function add_function_save(lines: string[], start: number, at: number): string |
 export function remove_inline_rebinds_lines(input: string[]): string[] {
 	if (!enabled) return input;
 	added = new Map();
+	shapes = new Map();
 	names = null;
 	extents = null;
 	let lines: string[] | null = null;
