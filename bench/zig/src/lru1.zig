@@ -147,7 +147,7 @@ fn LRU(
 ) type {
     const PairType = Pair(K, V);
     const ListType = LinkedList(PairType);
-    const MapType = HashMap(K, *ListType.Node, AutoContext(K), 1.0);
+    const MapType = HashMap(K, *ListType.Node, AutoContext(K), 5);
     return struct {
         allocator: Allocator,
         size: u32,

@@ -1305,7 +1305,7 @@ Compare is the slower of Nomen's two backends divided by each other language, sl
 | binarytrees       |  1379ms |  1336ms | 1798ms | 1340ms | 1292ms | 0.8 1.0 1.1 |
 | merkletrees       |   649ms |   662ms | 1403ms |  653ms |  648ms | 0.5 1.0 1.0 |
 | nsieve            |   349ms |   305ms |  305ms |  302ms |  361ms | 1.0 1.1 1.2 |
-| lru               |  1231ms |   918ms | 1747ms |  458ms | 1079ms | 0.7 1.1 2.7 |
+| lru               |  1231ms |   918ms | 1747ms |  830ms | 1079ms | 0.7 1.1 1.5 |
 | knucleotide       |     8ms |     7ms |   13ms |    6ms |    8ms | 0.6 1.0 1.3 |
 | json-serde        |    90ms |    71ms |  302ms |  122ms |   72ms | 0.3 0.7 1.2 |
 | json-serde-typed  |    58ms |    51ms |  244ms |   78ms |   49ms | 0.2 0.7 1.2 |
@@ -1332,7 +1332,7 @@ Compare is the slower of Nomen's two backends divided by each other language, sl
 | binarytrees       |    33.8 |    33.8 | 51.7 | 33.9 | 17.8 | 0.7 1.0 1.9 |
 | merkletrees       |    25.8 |    25.8 | 64.9 | 33.9 | 25.9 | 0.4 0.8 1.0 |
 | nsieve            |    50.5 |    50.5 | 72.6 | 70.1 | 70.1 | 0.7 0.7 0.7 |
-| lru               |     1.8 |     1.8 |  3.8 |  3.4 |  1.9 | 0.5 0.5 0.9 |
+| lru               |     1.8 |     1.8 |  3.8 |  2.2 |  1.9 | 0.5 0.8 0.9 |
 | knucleotide       |     4.2 |     4.2 |  5.3 |  2.5 |  2.1 | 0.8 1.7 2.0 |
 | json-serde        |     1.8 |     1.8 |  9.1 |  2.0 |  2.0 | 0.2 0.9 0.9 |
 | json-serde-typed  |     2.0 |     2.1 |  9.1 |  2.0 |  2.0 | 0.2 1.1 1.1 |

@@ -53,6 +53,14 @@ spawns threads, Go runs under `GOMAXPROCS=1` and Rust under
 - **knucleotide**: a hash map of every k-mer for each k (Nomen `Map<int, int>` with
   `Map.add`);
   Go counts on one goroutine.
+- **lru**: a hash map from key to list node and a doubly linked list. Zig's
+  `std.HashMap` deletes by leaving a marker in the slot, and this benchmark
+  evicts on almost every step, so at a normal load the markers fill the
+  table: at 25% or more it runs for minutes. It is set to a 5% maximum load
+  (a table of about 32,768 slots for 1,000 entries). It used to be `1.0`,
+  meant as 100% but read as 1%, which ran faster but held a 131,072-slot
+  table (3.4 MB peak, against 2.2 MB now). Nomen's `Map`, Go's map and Rust's
+  `hashbrown` run at their default loads.
 - **json-serde / json-serde-typed**: see the note above.
 
 ## Concurrent (-mt) benchmarks
