@@ -345,6 +345,28 @@ pub struct Array<T>: Viewable {
 			str x19, [x20]              // [ptr] = count
 
 			cbz x19, .Larray_with_end
+
+			// A scalar seed (thin, T_SIZE <= 8) that is zero, or any one-byte
+			// seed, fills with one memset instead of a store per slot (the C
+			// backend's compiler turns its loop into the same call): an
+			// `Array.with(0 as uint8, n)` sieve or a zeroed counts array.
+			mov x7, #T_FAT
+			cmp x7, #1
+			b.eq .Larray_with_fill
+			mov x3, #T_SIZE
+			cmp x3, #8
+			b.gt .Larray_with_fill
+			ldr x1, [sp, #8]
+			cmp x3, #1
+			b.eq .Larray_with_memset
+			cbnz x1, .Larray_with_fill
+			.Larray_with_memset:
+			add x0, x20, #8
+			mul x2, x19, x3
+			bl _memset
+			b .Larray_with_end
+
+			.Larray_with_fill:
 			mov x2, #0                  // i = 0
 			.Larray_with_loop:
 			mov x3, #T_SIZE
