@@ -817,9 +817,14 @@ export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 			continue;
 		}
 		let chunk_changed = false;
+		/** Whether the last round found nothing to do (not the round cap). */
+		let converged = false;
 		for (let round = 0; round < 8; round++) {
 			const a = analyze(chunk_text);
-			if (!a) break;
+			if (!a) {
+				converged = true;
+				break;
+			}
 			const in_cycle: boolean[] = Array.from({ length: a.lines.length }, () => false);
 			for (const { head, end: cyc_end } of a.cycles) {
 				for (let i = head + 1; i < cyc_end; i++) in_cycle[i] = true;
@@ -870,13 +875,21 @@ export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 					transfer_mask(instr, live);
 				}
 			}
-			if (deleted === 0) break;
+			if (deleted === 0) {
+				converged = true;
+				break;
+			}
 			chunk_text = join_lines(out);
 			chunk_changed = true;
 		}
 		// The hoist inserts lines, so chunks are reassembled by text.
 		// (Flat: each chunk's own lines, as the old join + re-split produced.)
 		memo.set(key, chunk_changed ? chunk_text : null);
+		// Its last round found nothing in the result: a later run that meets
+		// the result unchanged leaves it alone.
+		if (chunk_changed && converged) {
+			memo.set((function_dead_moves_on ? "1" : "0") + chunk_text, null);
+		}
 		if (chunk_changed) for (const l of chunk_text.split("\n")) chunks.push(l);
 		else if (start === end) chunks.push("");
 		else for (let k = start; k < end; k++) chunks.push(lines[k]);
