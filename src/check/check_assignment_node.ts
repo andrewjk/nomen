@@ -16,6 +16,7 @@ import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import type { Operator } from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
+import { demand_body } from "../nodes/set_resolved_function.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
@@ -1156,6 +1157,7 @@ export default function check_assignment_node(
 							resolved_function?: FunctionNode;
 						}
 					).resolved_function = rhs_fn;
+					demand_body(rhs_fn);
 				}
 			}
 		}

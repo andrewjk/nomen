@@ -10,6 +10,7 @@ import type FunctionNode from "../nodes/FunctionNode.ts";
 import type RangeNode from "../nodes/RangeNode.ts";
 import type ReturningNode from "../nodes/ReturningNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
+import { demand_body } from "../nodes/set_resolved_function.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_node from "./check_node.ts";
@@ -671,6 +672,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 					const fn = status.functions.findLast((f) => f.name === name);
 					if (fn) {
 						(ret.value as unknown as { resolved_function?: FunctionNode }).resolved_function = fn;
+						demand_body(fn);
 					}
 				}
 			}

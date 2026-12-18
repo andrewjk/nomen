@@ -6,6 +6,7 @@ import build from "../src/build.ts";
 import compile_program, { build_program, parse_program } from "../src/compile_program.ts";
 import { get_library } from "../src/lib.ts";
 import type BaseNode from "../src/nodes/BaseNode.ts";
+import { child_nodes } from "../src/nodes/child_nodes.ts";
 import type FunctionNode from "../src/nodes/FunctionNode.ts";
 
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
@@ -86,4 +87,87 @@ test("the JS backend never skips", () => {
 	const parsed = parse_program(PROGRAM, system, undefined, { arch: "js" });
 	expect(parsed.errors).toEqual([]);
 	expect(functions_of(parsed.root).some((f) => f.body_skipped)).toBe(false);
+});
+
+/** The instance `name` of a checked program (`List_int`). */
+function instance(root: BaseNode, name: string): { functions: FunctionNode[] } {
+	const found = (root as unknown as { statements: BaseNode[] }).statements.find(
+		(st) => st.node_type === "struct" && (st as unknown as { name: string }).name === name,
+	);
+	expect(found).toBeDefined();
+	return found as unknown as { functions: FunctionNode[] };
+}
+
+const INSTANCES = `import System
+
+struct First {
+	func check = (self, List<string> xs, out bool) {
+		return xs.contains("b")
+	}
+}
+
+struct Second {
+	func check = (self, List<string> xs, out bool) {
+		return xs.contains("c")
+	}
+}
+
+pub func main = () {
+	var ints = List<int>()
+	ints.push(1)
+	var words = List<string>()
+	words.push("a")
+	Console.write_line(ints.contains(1).to_string())
+	Console.write_line(First().check(words).to_string())
+	Console.write_line(Second().check(words).to_string())
+}
+`;
+
+test("a library instance's methods are checked once something calls them", () => {
+	for (const arch of ["c", "aarch64"]) {
+		const parsed = parse_program(INSTANCES, system, undefined, { arch });
+		expect(parsed.errors).toEqual([]);
+		const method = (struct: string, name: string) =>
+			instance(parsed.root, struct).functions.find((f) => f.name === name)!;
+		// `contains` is called on both instances; `to_array` on neither.
+		for (const struct of ["List_int", "List_string"]) {
+			expect(method(struct, "contains").checked_on_demand).toBe(true);
+			expect(method(struct, "contains").body_skipped).toBeFalsy();
+		}
+		const unused = method("List_int", "to_array");
+		expect(unused.checked_on_demand).toBe(true);
+		expect(unused.body_skipped).toBe(true);
+		const { result } = compile_program(INSTANCES, system, undefined, {}, { arch });
+		expect(result?.skipped_reached).toBe(false);
+	}
+});
+
+test("calls into an instance land in the instance the program emits", () => {
+	// System's own methods name `Buffer<string>` in several scopes, and the
+	// instance is shared between them (RootNode.mono_structs).
+	const source = `import System
+
+pub func main = () {
+	const words = "a b c".split(" ")
+	Console.write_line(words.length.to_string())
+	Console.write_line(words.contains("b").to_string())
+}
+`;
+	const parsed = parse_program(source, system, undefined, { arch: "c" });
+	expect(parsed.errors).toEqual([]);
+	const statements = (parsed.root as unknown as { statements: BaseNode[] }).statements;
+	const emitted = new Set(statements.filter((st) => st.node_type === "struct"));
+	// Every call into an instance resolves to the instance the program emits.
+	let calls = 0;
+	const visit = (node: BaseNode): void => {
+		const resolved = (node as { resolved_function?: FunctionNode }).resolved_function;
+		const owner = resolved?.scope as (BaseNode & { generic_name?: string }) | undefined;
+		if (owner?.node_type === "struct" && owner.generic_name) {
+			calls++;
+			expect(emitted.has(owner)).toBe(true);
+		}
+		for (const child of child_nodes(node)) visit(child);
+	};
+	for (const st of statements) visit(st);
+	expect(calls).toBeGreaterThan(0);
 });

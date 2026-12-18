@@ -21,10 +21,19 @@ export function set_resolved_function(
 	node: WithResolvedFunction,
 	func: FunctionNode | undefined,
 ): void {
+	demand_body(func);
 	Object.defineProperty(node, "resolved_function", {
 		value: func,
 		enumerable: false,
 		writable: true,
 		configurable: true,
 	});
+}
+
+/**
+ * A call or function value names `func`: a library instance method checked
+ * on demand (FunctionNode.checked_on_demand) now needs its body checked.
+ */
+export function demand_body(func: FunctionNode | undefined): void {
+	if (func?.checked_on_demand) func.body_demanded = true;
 }

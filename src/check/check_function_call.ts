@@ -24,7 +24,7 @@ import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
-import { set_resolved_function } from "../nodes/set_resolved_function.ts";
+import { demand_body, set_resolved_function } from "../nodes/set_resolved_function.ts";
 import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -1723,6 +1723,7 @@ export default function check_function_call(
 			const named = status.functions.findLast((f) => f.name === param_value);
 			if (named) {
 				(param as unknown as { resolved_function?: unknown }).resolved_function = named;
+				demand_body(named);
 			}
 		}
 

@@ -12,6 +12,7 @@ import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
+import { demand_body } from "../nodes/set_resolved_function.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
@@ -413,6 +414,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					// Stamp the resolution: the build materializes the closure
 					// descriptor at this value site (CLOSURE.md).
 					(decl.value as unknown as { resolved_function?: FunctionNode }).resolved_function = fn;
+					demand_body(fn);
 				}
 				// Arity + parameter types + result must match the declared
 				// signature (named function, or a func-typed value — whose

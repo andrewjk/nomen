@@ -42,6 +42,7 @@ import {
 } from "./utils/comptime.ts";
 import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
 import { synthesize_copy_method } from "./utils/copy_synthesis.ts";
+import { check_on_demand, raw_names_in } from "./utils/dead_library.ts";
 import { DERIVED_BOUNDS } from "./utils/derived_bounds.ts";
 import {
 	monomorphize_enum,
@@ -538,19 +539,19 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 			// (A plain value reference goes through check_value_node's gate;
 			// a call's callee name never does, so it is checked here.)
 			if (param_value.is_null && !status.allow_null_value) {
-				add_error(status, "variable_may_be_null", `Variable '${node.name}' may be null`, node.start);
+				add_error(
+					status,
+					"variable_may_be_null",
+					`Variable '${node.name}' may be null`,
+					node.start,
+				);
 				return false;
 			}
 			// A moved func value (its descriptor was transferred to another
 			// owner) cannot be called — same use-after-mv rule as a plain
 			// value read (check_value_node).
 			if (status.moved_variables?.has(node.name)) {
-				add_error(
-					status,
-					"use_after_mv",
-					`Variable '${node.name}' used after mv`,
-					node.start,
-				);
+				add_error(status, "use_after_mv", `Variable '${node.name}' used after mv`, node.start);
 				return false;
 			}
 			// Calling a CAPTURED func value from inside a lambda is itself a
@@ -764,6 +765,13 @@ export function monomorphize(
 
 	const existing = status.structs.find((s) => s.name === mono_name);
 	if (existing) return existing;
+	// Made in a scope that has since ended: this scope gets the same one.
+	const root_node = status.stack[0] as RootNode | undefined;
+	const made = root_node?.mono_structs?.get(mono_name);
+	if (made) {
+		status.structs.push(made);
+		return made;
+	}
 
 	const substitution = new Map<string, string>();
 	for (let i = 0; i < generic_struct.type_params.length; i++) {
@@ -954,6 +962,9 @@ export function monomorphize(
 	// accesses against it.
 	status.structs.push(mono_struct);
 	status.types.push(mono_name);
+	if (root_node?.node_type === "root") {
+		(root_node.mono_structs ??= new Map()).set(mono_name, mono_struct);
+	}
 
 	const cloned_methods: FunctionNode[] = [];
 	// An instantiation whose stored values can't be copied (an owning class
@@ -1060,6 +1071,24 @@ export function monomorphize(
 		if (self_param) self_param.type = new Type(mono_name);
 		cloned_methods.push(cloned);
 		mono_struct.functions.push(cloned);
+	}
+
+	// A library instance's methods wait for a call (check.ts drains only the
+	// demanded ones), marked before the constructors below are checked, so
+	// their calls demand too. What the checker can't see calling a method
+	// runs anyway: the compiler's own calls (trait tables, the backends'
+	// lowerings), raw bodies' calls, and a static called on the bare generic
+	// (`Task.set_pool_size`, which the backends bind to any instance). Only
+	// with the dead-library skip, which collects the raw names.
+	const program_raw_names = root_node?.raw_names;
+	if (mono_struct.is_library && program_raw_names && root_node?.pending_mono_methods) {
+		const trait_members = new Set(status.traits.flatMap((t) => t.functions.map((f) => f.name)));
+		const raw_names = [raw_names_in(cloned_methods), program_raw_names];
+		for (const cloned of cloned_methods) {
+			cloned.checked_on_demand =
+				cloned.params.some((p) => p.is_self_param) &&
+				check_on_demand(cloned, trait_members, raw_names);
+		}
 	}
 
 	const init_return_type = new Type(generic_struct.name);
@@ -2110,12 +2139,7 @@ function check_magic_ctor_fn_value(
 				return false;
 			}
 			if (status.moved_variables?.has(value.value)) {
-				add_error(
-					status,
-					"use_after_mv",
-					`Variable '${value.value}' used after mv`,
-					first.start,
-				);
+				add_error(status, "use_after_mv", `Variable '${value.value}' used after mv`, first.start);
 				return false;
 			}
 			// The construction MOVES the closure out of the local: the task's

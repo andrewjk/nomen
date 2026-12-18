@@ -57,6 +57,20 @@ const PROTOCOL_NAMES = new Set([
 	"write",
 ]);
 
+/** Instance methods the backends call on their own (lowering a push in
+ *  place, boxing, destroying an element): no checked call names them. */
+const BACKEND_CALLS = new Set([
+	"box_clone",
+	"free_payloads",
+	"has",
+	"init_take",
+	"owning_destroy",
+	"pop",
+	"reclaim",
+	"release",
+	"set_slot_ptr",
+]);
+
 const IDENT = /^[A-Za-z_]\w*$/;
 const RAW_IDENT = /[A-Za-z_]\w*/g;
 
@@ -70,8 +84,11 @@ interface LibraryStruct {
 	functions: FunctionNode[];
 }
 
-/** Mark dead library bodies (`body_skipped`); returns how many. */
-export function mark_dead_library_bodies(root: BaseNode): number {
+/**
+ * Mark dead library bodies (`body_skipped`); returns how many. `raw_names`,
+ * if given, collects the names the live raw blocks use (add_raw_names).
+ */
+export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>): number {
 	const statements = (root as unknown as { statements?: BaseNode[] }).statements ?? [];
 	const units: Unit[] = [];
 	const used = new Set<string>();
@@ -178,7 +195,7 @@ export function mark_dead_library_bodies(root: BaseNode): number {
 		}
 	}
 
-	while (queue.length) collect_names(queue.pop()!, add_name, method_nodes);
+	while (queue.length) collect_names(queue.pop()!, add_name, method_nodes, raw_names);
 
 	let count = 0;
 	const mark = (func: FunctionNode): void => {
@@ -195,15 +212,50 @@ export function mark_dead_library_bodies(root: BaseNode): number {
 }
 
 /** Whether a library function's body may be skipped when unnamed. */
-function skippable(func: FunctionNode): boolean {
+/**
+ * Whether a library generic's instance method can wait for a call before
+ * its body is checked (monomorphize): only a resolved call or function
+ * value reaches it, and its signature doesn't need its body. Raw code
+ * calls methods by label, unseen by the checker: `raw_names` are the
+ * names raw blocks use (raw_names_in, mark_dead_library_bodies).
+ */
+export function check_on_demand(
+	func: FunctionNode,
+	trait_members: ReadonlySet<string>,
+	raw_names: ReadonlySet<string>[],
+): boolean {
+	const name = func.name;
+	if (PROTOCOL_NAMES.has(name) || BACKEND_CALLS.has(name) || trait_members.has(name)) return false;
+	return skippable(func, true) && !raw_names.some((names) => names.has(name));
+}
+
+/** The names the raw blocks in `funcs` use (see add_raw_names). */
+export function raw_names_in(funcs: FunctionNode[]): Set<string> {
+	const names = new Set<string>();
+	const add = (name: string): void => {
+		names.add(name);
+	};
+	const stack: BaseNode[] = funcs.flatMap((f) => f.statements ?? []);
+	while (stack.length) {
+		const node = stack.pop()!;
+		if (node.node_type === "raw") {
+			const text = (node as unknown as { value?: unknown }).value;
+			if (typeof text === "string") add_raw_names(text, add);
+		}
+		for (const child of child_nodes(node)) stack.push(child);
+	}
+	return names;
+}
+
+function skippable(func: FunctionNode, raw_ok = false): boolean {
 	const name = func.name;
 	if (!name || !IDENT.test(name)) return false; // `#init`, operators
 	if (func.is_generic || func.type_params?.length) return false;
-	if (func.is_foreign || func.is_inline || func.is_closure) return false;
+	if (func.is_foreign || (func.is_inline && !raw_ok) || func.is_closure) return false;
 	if (!func.has_body || !func.statements?.length) return false;
 	// A raw body is cheap to check and build, and its presence decides the
 	// owning struct's layout (struct_packing).
-	if (func.statements.some((s) => s.node_type === "raw")) return false;
+	if (!raw_ok && func.statements.some((s) => s.node_type === "raw")) return false;
 	// A body-inferred return type needs the body checked to be known.
 	if (!func.return_type?.name && returns_value(func.statements)) return false;
 	return true;
@@ -231,7 +283,12 @@ function add_type_names(type: Type, add: (name: string) => void): void {
  * Every identifier-shaped string and type name under `node`, to `add`.
  * `skip` holds nodes not to enter below `node`.
  */
-function collect_names(node: BaseNode, add: (name: string) => void, skip: Set<BaseNode>): void {
+function collect_names(
+	node: BaseNode,
+	add: (name: string) => void,
+	skip: Set<BaseNode>,
+	raw_names?: Set<string>,
+): void {
 	const stack: BaseNode[] = [node];
 	const seen = new Set<BaseNode>();
 	while (stack.length) {
@@ -258,7 +315,10 @@ function collect_names(node: BaseNode, add: (name: string) => void, skip: Set<Ba
 			}
 			if (typeof value !== "string") continue;
 			if (n.node_type === "raw" && key === "value") {
-				add_raw_names(value, add);
+				add_raw_names(value, (name) => {
+					raw_names?.add(name);
+					add(name);
+				});
 			} else if (IDENT.test(value)) {
 				add(value);
 			}

@@ -70,6 +70,15 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 */
 	body_skipped?: boolean;
 	/**
+	 * A System library generic's instance method (`List_int.push`) that is
+	 * checked only once something calls it (monomorphize): most of an
+	 * instance's methods are never called. Never demanded by the end of the
+	 * check, it is skipped like a dead body (`body_skipped`).
+	 */
+	checked_on_demand?: boolean;
+	/** A call or function value resolved to this `checked_on_demand` method. */
+	body_demanded?: boolean;
+	/**
 	 * COMPTIME.md stage 5: how many raw statements were folded away from
 	 * this function's body because their `#if` arm did not hold for the
 	 * target (stamped by fold_pragma_ifs). With `has_body` and an empty

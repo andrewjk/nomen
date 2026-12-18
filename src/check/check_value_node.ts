@@ -1,6 +1,6 @@
 import add_error from "../add_error.ts";
 import { scan_string_escapes } from "../build_common/string_escapes.ts";
-import { set_resolved_function } from "../nodes/set_resolved_function.ts";
+import { demand_body, set_resolved_function } from "../nodes/set_resolved_function.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
@@ -94,6 +94,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	if (node.type.name === "func") {
 		const fn = status.functions.findLast((f) => f.name === node.value);
 		if (fn?.label_name) set_resolved_function(node, fn);
+		else demand_body(fn);
 	}
 
 	if (status.moved_variables?.has(node.value)) {

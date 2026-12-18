@@ -136,7 +136,11 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 	}
 	// Library bodies nothing live names are skipped (after the `#if` fold,
 	// so a raw arm is visible as raw; see dead_library.ts).
-	if (options?.skip_dead_library) mark_dead_library_bodies(root);
+	if (options?.skip_dead_library) {
+		const raw_names = new Set<string>();
+		mark_dead_library_bodies(root, raw_names);
+		if (root.node_type === "root") root_node.raw_names = raw_names;
+	}
 	status.root_type_namespaces = root_type_namespaces(root);
 	// A type named like a generic's type parameter (`struct T`) is labelled
 	// apart too, so raw-name lookups inside a generic body (where `T` is the
@@ -147,10 +151,13 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 	}
 
 	const pending_mono_methods: NonNullable<RootNode["pending_mono_methods"]> = [];
-	if (root.node_type === "root") root_node.pending_mono_methods = pending_mono_methods;
+	if (root.node_type === "root") {
+		root_node.pending_mono_methods = pending_mono_methods;
+		root_node.mono_structs = new Map();
+	}
 
 	check_node(root, status);
-	check_pending_mono_methods(pending_mono_methods, status);
+	check_pending_mono_methods(pending_mono_methods, status, false);
 
 	// Handler hosts (docs/HANDLERS.md): check every synthesized
 	// `handle_clicks` now that the whole tree — user code and the appended
@@ -175,8 +182,12 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 	//
 	// Both happen in one walk (flatten_checked_statements).
 	materialize_static_monos(status);
-	check_pending_mono_methods(pending_mono_methods, status);
-	if (root.node_type === "root") root_node.pending_mono_methods = undefined;
+	check_pending_mono_methods(pending_mono_methods, status, true);
+	if (root.node_type === "root") {
+		root_node.pending_mono_methods = undefined;
+		root_node.mono_structs = undefined;
+		root_node.raw_names = undefined;
+	}
 	flatten_checked_statements(root);
 
 	// Enum method calls inside monomorphized generic bodies (checked with
@@ -312,10 +323,22 @@ function count_declared_type_names(
 function check_pending_mono_methods(
 	pending: NonNullable<RootNode["pending_mono_methods"]>,
 	status: CheckStatus,
+	last: boolean,
 ): void {
-	while (pending.length) {
-		const { func, struct, bindings, scope } = pending.shift()!;
+	// A library instance's method may wait for a call to it (monomorphize):
+	// check the rest, and whatever their checks demand, until nothing more is.
+	const waits = (func: FunctionNode) => func.checked_on_demand && !func.body_demanded;
+	for (;;) {
+		const ready = pending.findIndex(({ func }) => !waits(func));
+		if (ready < 0) break;
+		const { func, struct, bindings, scope } = pending.splice(ready, 1)[0];
 		func.checked = false;
 		check_mono_method(func, struct, status, bindings, scope);
 	}
+	if (!last) return;
+	// Never called: skipped like a dead library body (neither checked nor
+	// built). A miss leaves its label in the output, and compile_program
+	// compiles again without skipping.
+	for (const { func } of pending) func.body_skipped = true;
+	pending.length = 0;
 }

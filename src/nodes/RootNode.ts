@@ -46,6 +46,21 @@ export default class RootNode extends BaseNode implements BlockNode {
 		 * inside a block) is gone from the root's tables by drain time. */
 		scope?: MonoMethodScope;
 	}[];
+	/**
+	 * Every generic struct instance made in this check, by name
+	 * (monomorphize). A scope's struct table is a copy that ends with the
+	 * scope, so without this the next scope to name `List<int>` would make
+	 * and check the instance again. Names are unique per instance: a type
+	 * declared in a body has a scope-unique label (assign_type_label).
+	 */
+	mono_structs?: Map<string, StructNode>;
+	/**
+	 * With the dead-library skip: the names the program's live raw blocks
+	 * use (mark_dead_library_bodies). A library instance's method checked on
+	 * demand must not be one of them: raw code calls it by label, unseen by
+	 * the checker. Undefined: instance methods are all checked.
+	 */
+	raw_names?: Set<string>;
 
 	constructor(imports?: ImportNode[], statements?: BaseNode[]) {
 		super("root", 0);

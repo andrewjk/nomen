@@ -75,6 +75,51 @@ Left:
   remaining big lever.
 - The C prune (`build_c/prune_c_functions.ts`) itself still costs ~30 ms per
   build.
+- Where a debug aarch64 build's time goes (regex-redux, 2026-12-18): parsing
+  the linked library ~0.1 s, checking ~0.6 s, codegen ~0.35 s, asm passes
+  ~1.5 s, clang ~0.4 s. The asm passes already run only on functions
+  reachable from `main` (the prune is their first step), and most of them run
+  in debug builds too, on purpose, so every test binary exercises them.
+  Gating the non-required ones on `--release` is the remaining big lever for
+  debug builds.
+- Rejected: demand-driven checking of library bodies (a body checked only
+  once a resolved call reaches it, on top of dead_library.ts's name skip).
+  Built and measured: no gain (helloworld check 118 → 110 ms, regex-redux and
+  pidigits unchanged), because the name skip already drops most unused
+  bodies and what stays (protocol methods, raw `Buffer` primitives) is cheap
+  to check. Linking the library per declaration instead of per file has the
+  same ceiling: parsing is ~0.1 s.
+- Generic instances (scoped 2026-12-18). Every method of every instance is
+  cloned from the template and run through the whole checker
+  (`monomorphize` → `check_pending_mono_methods`). Measured per program:
+  regex-redux checks 399 instance methods in 67 ms, and 11 of them reach the
+  output; helloworld checks 89 in 13 ms, and none reach it. Two wastes, in
+  order of payoff:
+  Both done (RootNode.mono_structs; FunctionNode.checked_on_demand):
+  regex-redux's instance checks fell from ~72 to ~19 ms a compile, and
+  `monomorphize` from ~30 to ~17 ms.
+  1. Repeated instances: `monomorphize` registers the instance in the
+     current scope's `structs` (a `clone_status` copy), so when the scope
+     ends it is forgotten, and the next function naming `Buffer<string>`
+     builds it and queues all its methods again. regex-redux builds
+     `Buffer_string` 5 times: 236 of its 399 method checks (41 of 67 ms)
+     are repeats. Fix: register instances program-wide (the root's
+     tables), except instances over a body-local type.
+  2. Methods nothing calls: check an instance method only once a call
+     resolves to it, the deferral `demand_bodies` tried for library bodies
+     (rejected above) applied to instances alone, where nearly every
+     method is unused.
+  A substitution-based monomorphizer (specialise the checked template
+  instead of re-checking a clone) would make each remaining instance
+  check cheaper, but after 1 and 2 only the few methods a program calls
+  remain, so it isn't worth its risk (ownership, `T_SIZE`/`T_FAT` folds,
+  calls on `T` all differ per instance).
+  Also measured: checking the library's generic templates themselves costs
+  14 ms (helloworld) to 22 ms (regex-redux).
+- Rejected: linking debug builds against a precompiled System object (as
+  `nomen test` does). Halves large programs' debug builds, but makes small
+  ones ~10% slower and every aarch64 debug binary ~1.5 MB (the System `.s`
+  is one atom the linker can't strip).
 
 ## Rejected — don't re-suggest
 
