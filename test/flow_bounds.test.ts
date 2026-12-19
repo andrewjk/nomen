@@ -672,3 +672,43 @@ pub func main = (Init init) {
 		);
 	});
 });
+
+// A counter stepped by exactly 1 once per iteration can't pass its loop's
+// bound by more than one step: after `while j < 3; j += 1`, j <= 3.
+describe("unit-step counter after a loop", () => {
+	const errors = (fn: string) =>
+		parse_program(`import System\n${fn}\npub func main = () {}\n`).errors.map(
+			(e) => e.message.split("\n")[0],
+		);
+	const counter = (loop: string) => `
+func f = (ref int[4] ps, out int) {
+	var j = 0
+	var n = 3
+${loop}
+	return ps.at(j)
+}`;
+
+	test("the exit value indexes a one-larger array", () => {
+		expect(errors(counter(`\twhile j < 3; j += 1 {\n\t}`))).toEqual([]);
+		// A break leaves earlier, never later.
+		expect(
+			errors(
+				counter(`\twhile j < 3 {\n\t\tif ps.at(j) == 2 {\n\t\t\tbreak\n\t\t}\n\t\tj += 1\n\t}`),
+			),
+		).toEqual([]);
+	});
+
+	test("no bound when the step or the limit isn't fixed", () => {
+		for (const loop of [
+			// the bound changes in the loop
+			`\twhile j < n; j += 1 {\n\t\tn = 9\n\t}`,
+			// two steps per iteration
+			`\twhile j < 3; j += 1 {\n\t\tj += 1\n\t}`,
+			// `<=` lets it reach 4
+			`\twhile j <= 3; j += 1 {\n\t}`,
+		]) {
+			expect(errors(counter(loop))).toHaveLength(1);
+		}
+	});
+});
+

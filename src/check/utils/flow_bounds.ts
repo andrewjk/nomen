@@ -2481,19 +2481,26 @@ export function keep_loop_invariant_paths(
  * preserves: `start += 1` keeps `start >= 0`, `end -= 1` keeps
  * `end <= self.length`.
  */
-export function forget_loop_assigned_bounds(loop: BaseNode, status: CheckStatus) {
+export function forget_loop_assigned_bounds(
+	loop: BaseNode,
+	status: CheckStatus,
+	condition?: BaseNode,
+) {
 	// name -> "up" (only increases), "down" (only decreases) or "any"
 	const moves = new Map<string, "up" | "down" | "any">();
+	// name -> its assignments: how many, and whether every one is a unit
+	// step (`+= 1`) outside any nested loop (one runs per iteration at most).
+	const sites = new Map<string, { count: number; unit_step: boolean }>();
 	const note = (name: string, dir: "up" | "down" | "any") => {
 		const prev = moves.get(name);
 		moves.set(name, prev === undefined || prev === dir ? dir : "any");
 	};
 	const seen = new Set<object>();
-	const walk = (node: unknown) => {
+	const walk = (node: unknown, nested: boolean) => {
 		if (!node || typeof node !== "object" || seen.has(node)) return;
 		seen.add(node);
 		if (Array.isArray(node)) {
-			for (const child of node) walk(child);
+			for (const child of node) walk(child, nested);
 			return;
 		}
 		const n = node as BaseNode;
@@ -2507,19 +2514,38 @@ export function forget_loop_assigned_bounds(loop: BaseNode, status: CheckStatus)
 			if (assign.left_value?.node_type === "value") {
 				const name = (assign.left_value as ValueNode).value;
 				note(name, assignment_direction(name, assign.operator, assign.right_value));
+				const site = sites.get(name) ?? { count: 0, unit_step: true };
+				site.count++;
+				site.unit_step &&= !nested && is_unit_step(name, assign.operator, assign.right_value);
+				sites.set(name, site);
 			}
 		}
+		const inner = nested || (n !== loop && (n.node_type === "for" || n.node_type === "while"));
 		for (const [key, child] of Object.entries(n)) {
 			if (key === "type" || key === "scope" || key === "parent") continue;
-			if (child && typeof child === "object") walk(child);
+			if (child && typeof child === "object") walk(child, inner || n.node_type === "func");
 		}
 	};
-	walk(loop);
+	walk(loop, false);
 	for (const [name, dir] of moves) {
 		const decl = status.values.findLast((v) => v.name === name);
 		if (!decl || decl.declaration !== "var") continue;
 		// A known start value becomes the preserved bound of a one-way mover.
 		const start = typeof decl.const_value === "number" ? decl.const_value : undefined;
+		// A counter stepped once per iteration (`while j < 3; j += 1`) by
+		// exactly 1 while the condition bounds it from above can't pass the
+		// bound by more than one step: `j <= max(start, N)` after the loop
+		// (with `j < N`; `j <= N` allows N + 1), whichever way it exits.
+		const site = sites.get(name);
+		const start_point =
+			start ??
+			(decl.range_lower !== undefined && decl.range_upper === decl.range_lower + 1
+				? decl.range_lower
+				: undefined);
+		const step_bound =
+			start_point !== undefined && site?.count === 1 && site.unit_step && condition
+				? counter_bound(name, condition, status, moves)
+				: undefined;
 		if (start !== undefined && dir === "up") {
 			decl.range_lower = decl.range_lower === undefined ? start : Math.max(decl.range_lower, start);
 		}
@@ -2542,12 +2568,73 @@ export function forget_loop_assigned_bounds(loop: BaseNode, status: CheckStatus)
 		}
 		// The interval stays usable with its open side unbounded (the prover's
 		// numeric interval needs both ends).
-		if (dir === "up" && decl.range_lower !== undefined) decl.range_upper = Infinity;
+		if (dir === "up" && decl.range_lower !== undefined) {
+			decl.range_upper =
+				step_bound === undefined ? Infinity : Math.max(start_point!, step_bound) + 1;
+		}
 		if (dir === "down" && decl.range_upper !== undefined) decl.range_lower = -Infinity;
 		if (!(dir === "up" && (decl.range_lower ?? 0) > 0)) decl.nonzero_exprs = undefined;
 		invalidate_token_facts(name, status);
 	}
 }
+
+/** `name += 1` / `name = name + 1`. */
+function is_unit_step(name: string, operator: string | undefined, right: BaseNode): boolean {
+	const one = (n: BaseNode) => n?.node_type === "value" && (n as ValueNode).value === "1";
+	if (operator === "+=") return one(right);
+	if (operator || right?.node_type !== "op") return false;
+	const op = right as OperationNode;
+	return (
+		op.op === "+" &&
+		op.left_value?.node_type === "value" &&
+		(op.left_value as ValueNode).value === name &&
+		one(op.right_value)
+	);
+}
+
+/**
+ * The largest value `name` can hold while the loop condition still lets the
+ * body run, from a `name < N` / `name <= N` conjunct with N a compile-time
+ * number: N - 1 / N. Stepping once past it leaves at most N / N + 1.
+ */
+function counter_bound(
+	name: string,
+	condition: BaseNode,
+	status: CheckStatus,
+	assigned: Map<string, unknown>,
+): number | undefined {
+	if (condition.node_type === "grouped") {
+		return counter_bound(name, (condition as GroupedNodeLike).value, status, assigned);
+	}
+	if (condition.node_type !== "op") return undefined;
+	const op = condition as OperationNode;
+	if (op.op === "&&") {
+		const l = counter_bound(name, op.left_value, status, assigned);
+		const r = counter_bound(name, op.right_value, status, assigned);
+		return l === undefined ? r : r === undefined ? l : Math.min(l, r);
+	}
+	const is_name = (n: BaseNode) => n?.node_type === "value" && (n as ValueNode).value === name;
+	let rel: string | undefined;
+	let bound: BaseNode | undefined;
+	if (is_name(op.left_value)) {
+		rel = op.op;
+		bound = op.right_value;
+	} else if (is_name(op.right_value)) {
+		rel = op.op === ">" ? "<" : op.op === ">=" ? "<=" : undefined;
+		bound = op.left_value;
+	}
+	if (!bound || (rel !== "<" && rel !== "<=")) return undefined;
+	// A bound the loop changes isn't its pre-loop value on later iterations.
+	const names = (expr_to_string(bound, status) ?? "").match(/[A-Za-z_]\w*/g) ?? [];
+	if (names.some((n) => assigned.has(n))) return undefined;
+	const iv = numeric_interval(bound, status);
+	if (!iv || !Number.isFinite(iv.upper)) return undefined;
+	// The largest N the bound can be (upper is exclusive).
+	const n = iv.upper - 1;
+	return rel === "<" ? n : n + 1;
+}
+
+type GroupedNodeLike = BaseNode & { value: BaseNode };
 
 /** How one assignment moves `name`: `x += k` / `x = x + k` (k a non-negative
  *  literal) is "up", the `-` forms "down", anything else "any". */

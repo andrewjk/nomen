@@ -79,7 +79,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	// Variables the body (or update) assigns may hold any iteration's value
 	// after the loop. (The body itself is still checked from the pre-loop
 	// facts — see FOLLOWUP.md, "Loop bodies see first-iteration facts".)
-	forget_loop_assigned_bounds(while_loop, status);
+	forget_loop_assigned_bounds(while_loop, status, while_loop.condition);
 	forget_loop_changed_paths(while_loop, status);
 	keep_loop_invariant_paths(while_loop, exact_before, while_status, status);
 

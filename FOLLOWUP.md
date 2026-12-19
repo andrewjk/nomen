@@ -726,13 +726,6 @@ it needs a real design: widening the assigned vars at loop entry, plus a
 story for the counters those library loops rely on (an explicit guard, or
 induction over the loop condition).
 
-Also lost with the post-loop forgetting: the exact exit value of a unit
-counter. `while j < 3; j += 1 { … }` leaves `j == 3`, but the prover now
-only knows `j >= 3`, so `ps.at(j)` on a `P[4]` after the loop needs an
-explicit `if j < 4` guard (see test/array_2.test.ts). Deriving
-`j <= max(start, N)` when the step is the only `+= 1` assignment would
-restore it.
-
 ## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 
 `is_headerless` drops the vtable word from non-owning nullable wrappers whose
