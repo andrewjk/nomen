@@ -73,6 +73,7 @@ import {
 } from "./utils/trait_slot.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
 	ctor_call_view_borrow,
@@ -826,6 +827,20 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 						const constructed = new Type(call.name);
 						constructed.type_args = call.type_args;
 						decl.type = constructed;
+					}
+				}
+				// `const m = xs.at_or_null(i)` over a data enum: the slot would
+				// need a null flag a data enum doesn't have (check_type_exists
+				// rejects the spelled `Maybe?`). `xs.at_or_null(i) ?? …` is fine.
+				if (decl.type.is_nullable && !decl.type.is_array && !status.is_library_instance) {
+					const name = decl.type.name;
+					if (status.enums.findLast((e) => e.name === name)?.has_associated_data) {
+						add_error(
+							status,
+							"nullable_type_not_supported",
+							`Nullable type '${type_name(decl.type)}' is not supported: enums with associated data have no separate null flag — give a fallback value ('… ?? .some_case')`,
+							decl.value.start,
+						);
 					}
 				}
 			} else if (decl.type.is_array && decl.value.node_type === "array") {

@@ -255,4 +255,11 @@ describe("System generics check for every element type", () => {
 	test("an undeclared type argument is an error at its line", () => {
 		expect(errors("\tconst a = List<Nope>()")).toEqual(["28: Unknown type: Nope"]);
 	});
+
+	test("binding a nullable data enum needs a fallback", () => {
+		expect(errors("\tconst a = List<Maybe>()\n\tconst m = a.at_or_null(0)")).toEqual([
+			"29: Nullable type 'Maybe?' is not supported: enums with associated data have no separate null flag — give a fallback value ('… ?? .some_case')",
+		]);
+		expect(errors("\tconst a = List<Maybe>()\n\tconst m = a.at_or_null(0) ?? .none")).toEqual([]);
+	});
 });
