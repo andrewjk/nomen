@@ -2,6 +2,7 @@ import { mono_type_name } from "../../build_common/mono_name.ts";
 import { is_int_type } from "../../built_in_types.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
+import type AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
@@ -2156,7 +2157,13 @@ export function apply_length_effects(
 		if (effect.operator === undefined) {
 			const expr = lit === undefined ? expr_to_string(amount, status) : undefined;
 			change_field(path, field, undefined, status, { literal: lit, expr });
-			changes.push({ path: len_path, set: lit !== undefined ? String(lit) : expr });
+			changes.push({
+				path: len_path,
+				set: lit !== undefined ? String(lit) : expr,
+				// A literal argument, not a value read from the (possibly
+				// first-iteration) facts: a loop invariant may rest on it.
+				literal: int_literal(amount) !== undefined || undefined,
+			});
 		} else if (lit === undefined) {
 			change_field(path, field, undefined, status);
 			changes.push({ path: len_path });
@@ -2197,6 +2204,8 @@ export type LengthChange = {
 	path: string;
 	k?: number;
 	set?: string;
+	/** For `set`: the new value is a literal in the source. */
+	literal?: boolean;
 	under?: boolean;
 	/** For `under`: the paths the call provably leaves alone. */
 	kept?: string[];
@@ -2375,6 +2384,87 @@ export function forget_loop_changed_paths(loop: BaseNode, status: CheckStatus) {
 	for (const f of fields) {
 		const dot = f.lastIndexOf(".");
 		if (dot > 0) change_field(f.slice(0, dot), f.slice(dot + 1), undefined, status);
+	}
+}
+
+/** An exact field-path value held before a loop (see keep_loop_invariant_paths). */
+export type ExactPath = { decl: StackValue; path: string; value: number };
+
+/** The exact field-path values (`buf.cap == 8`) known before a loop. */
+export function exact_paths_before_loop(status: CheckStatus): ExactPath[] {
+	const out: ExactPath[] = [];
+	for (const decl of status.values) {
+		for (const path of decl.path_bounds?.keys() ?? []) {
+			const value = known_path_value(path, status);
+			if (value !== undefined && status.values.findLast((v) => v.name === decl.name) === decl) {
+				out.push({ decl, path, value });
+			}
+		}
+	}
+	return out;
+}
+
+/**
+ * After a loop's forgetting: restore an exact field-path value the loop
+ * provably keeps. `before` holds at loop entry; when the body's end
+ * (`body_status`) holds the same value again, it holds at every iteration's
+ * head, so after the loop — by induction, as long as every write to the
+ * path in the loop sets it from a literal (a value computed from the
+ * body's first-iteration facts would not hold on later iterations; see
+ * FOLLOWUP.md, "Loop bodies see first-iteration facts") and nothing leaves
+ * the body early (`break` / `continue` skip the body's end). So a Buffer
+ * the loop re-allocates to the same size keeps its capacity.
+ */
+export function keep_loop_invariant_paths(
+	loop: BaseNode,
+	before: ExactPath[],
+	body_status: CheckStatus,
+	status: CheckStatus,
+) {
+	const lost = before.filter((e) => known_path_value(e.path, status) !== e.value);
+	if (!lost.length) return;
+	const changes: LengthChange[] = [];
+	const assigns: AssignmentNode[] = [];
+	let leaves = false;
+	const visit = (node: BaseNode, depth: number) => {
+		if (node.node_type === "func") return;
+		if (node.node_type === "break" || node.node_type === "continue") {
+			// One in a nested loop leaves that loop, not this one.
+			if (depth === 0) leaves = true;
+		}
+		changes.push(...((node as { length_changes?: LengthChange[] }).length_changes ?? []));
+		if (node.node_type === "assign") {
+			assigns.push(node as AssignmentNode);
+		}
+		const nested = node.node_type === "for" || node.node_type === "while";
+		for (const child of child_nodes(node)) visit(child, nested ? depth + 1 : depth);
+	};
+	for (const child of child_nodes(loop)) visit(child, 0);
+	if (leaves) return;
+	const literal_call = (node: BaseNode): boolean =>
+		node.node_type === "func_call" &&
+		((node as FunctionCallNode).params ?? []).every((p) => int_literal(p) !== undefined);
+	for (const e of lost) {
+		const root = e.path.split(".")[0];
+		// The body's view of the same variable (not a body-local shadow).
+		const body_decl = body_status.values
+			.slice(0, status.values.length)
+			.findLast((v) => v.name === root);
+		const at_end = body_decl?.path_bounds?.get(e.path);
+		if (at_end?.range_lower !== e.value || at_end.range_upper !== e.value + 1) continue;
+		const tainted =
+			changes.some((c) => c.path === e.path && c.set !== undefined && !c.literal) ||
+			assigns.some((a) => {
+				const lhs = expr_to_string(a.left_value);
+				if (!lhs) return true;
+				if (lhs === root) return !literal_call(a.right_value);
+				if (lhs === e.path)
+					return a.operator !== undefined || int_literal(a.right_value) === undefined;
+				return e.path.startsWith(lhs + ".");
+			});
+		if (tainted) continue;
+		const decl = status.values.findLast((v) => v.name === root);
+		if (decl === e.decl) set_known_path_value(decl, e.path, e.value);
 	}
 }
 

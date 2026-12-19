@@ -205,4 +205,59 @@ if n <= flags.cap {
 		const parsed = parse_with_imports(input);
 		expect(parsed.errors).toEqual([]);
 	});
+
+	// A loop that re-allocates the buffer to the same size on every path
+	// keeps its capacity: the value holds on entry and at the body's end.
+	test("capacity re-established by the loop body survives the loop", () => {
+		const input = `
+var buf = Buffer<uint64>()
+buf.alloc_int(8)
+var i = 0
+while i < 4; i += 1 {
+	if i == 2 {
+		buf = Buffer<uint64>()
+		buf.alloc_int(8)
+	}
+}
+Console.write("\\{buf.load_int(7)}")
+`;
+		const parsed = parse_with_imports(input);
+		expect(parsed.errors).toEqual([]);
+	});
+
+	test("capacity is forgotten when a loop path leaves it unknown", () => {
+		const cases = [
+			// a size read from a var the loop changes
+			`var n = 8
+while i < 4; i += 1 {
+	buf = Buffer<uint64>()
+	buf.alloc_int(n)
+	n = 2
+}`,
+			// a path that skips the re-allocation
+			`while i < 4; i += 1 {
+	buf = Buffer<uint64>()
+	if i == 2 {
+		continue
+	}
+	buf.alloc_int(8)
+}`,
+			// a different size
+			`while i < 4; i += 1 {
+	buf.alloc_int(4)
+}`,
+		];
+		for (const loop of cases) {
+			const parsed = parse_with_imports(`
+var buf = Buffer<uint64>()
+buf.alloc_int(8)
+var i = 0
+${loop}
+Console.write("\\{buf.load_int(7)}")
+`);
+			expect(parsed.errors.map((e) => e.message.split("\n")[0])).toEqual([
+				"Parameter constraint cannot be verified: i",
+			]);
+		}
+	});
 });

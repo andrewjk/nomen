@@ -9,8 +9,10 @@ import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
 import {
 	apply_negated_bounds,
+	exact_paths_before_loop,
 	forget_loop_assigned_bounds,
 	forget_loop_changed_paths,
+	keep_loop_invariant_paths,
 } from "./utils/flow_bounds.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
@@ -22,6 +24,8 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	// moved names whose innermost declaration sits at or beyond this index
 	// are body-local (a fresh local or a shadow) and must not persist.
 	const body_base = status.values.length;
+	// Exact field-path values on entry, for the post-loop invariant check.
+	const exact_before = exact_paths_before_loop(status);
 	let while_status = clone_status(status);
 	while_status.loop_exit_moves = { base: body_base, broke: new Set(), continued: new Set() };
 
@@ -77,6 +81,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	// facts — see FOLLOWUP.md, "Loop bodies see first-iteration facts".)
 	forget_loop_assigned_bounds(while_loop, status);
 	forget_loop_changed_paths(while_loop, status);
+	keep_loop_invariant_paths(while_loop, exact_before, while_status, status);
 
 	// A loop that ends because its condition failed leaves the negation
 	// true (e.g. `while idx >= cap` → after: idx < cap). A `break` leaves

@@ -983,13 +983,6 @@ fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
 
-## Bounds checking: Buffer capacity after a loop
-
-A Buffer reassigned inside a loop loses its known capacity after the loop even
-when every path re-allocates it to the same size (test/region_pool.test.ts now
-guards its read with `if buf.cap > 0`). Keeping it needs the loop exit to merge
-path facts like an `if` does.
-
 ## A task calling a function named like a C library function fails to link (aarch64)
 
 Found while checking the 0.18 announcement's samples. On aarch64, a user

@@ -28,8 +28,10 @@ import { evaluate_numeric_or_bool } from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
 import {
 	expr_to_string,
+	exact_paths_before_loop,
 	forget_loop_assigned_bounds,
 	forget_loop_changed_paths,
+	keep_loop_invariant_paths,
 } from "./utils/flow_bounds.ts";
 import { nullable_slot_element, wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
@@ -343,6 +345,8 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 	// including the loop item binding itself — are body-local and must not
 	// persist.
 	const body_base = status.values.length;
+	// Exact field-path values on entry, for the post-loop invariant check.
+	const exact_before = exact_paths_before_loop(status);
 	let for_status = clone_status(status);
 	for_status.loop_exit_moves = { base: body_base, broke: new Set(), continued: new Set() };
 
@@ -573,6 +577,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 	// loop (see check_while_loop_node).
 	forget_loop_assigned_bounds(for_loop, status);
 	forget_loop_changed_paths(for_loop, status);
+	keep_loop_invariant_paths(for_loop, exact_before, for_status, status);
 }
 
 /**
