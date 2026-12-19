@@ -420,6 +420,29 @@ pub func main = () {
 			{ raw: true },
 		);
 
+		// A generic method on a non-generic System struct: its specialization
+		// is per-program code, emitted into the user TU while ChannelSet
+		// itself stays in the precompiled system object.
+		batch.test(
+			"set.add takes channels of any element type",
+			`import System
+
+pub func main = () {
+	var a = Channel<int>(1)
+	var b = Channel<string>(1)
+	var ready = ChannelSet()
+	const ia = ready.add(a)
+	const ib = ready.add(b)
+	b.send("hi")
+	const i = ready.wait() !! -1
+	Console.write_line("\\{ia} \\{ib} \\{i}")
+}
+`,
+			"channel_set_add",
+			"0 1 1\n",
+			{ raw: true },
+		);
+
 		batch.test(
 			"waits on channels fed by threads",
 			`import System

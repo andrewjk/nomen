@@ -832,19 +832,6 @@ open questions are `+`-joined multiple bounds (as on structs), bounds on
 bound (strict, like Rust, is the point). Needs parser, checker, SPEC and
 tree-sitter coverage.
 
-## Generic methods on System structs don't link in split builds
-
-A generic method on a non-generic System struct (`func add<T> = (self,
-Channel<T> ch, out int)` on `ChannelSet`) specializes onto the library
-struct (`ChannelSet_add_int`, check_function_call_node.ts's generic-method
-specializer), but struct methods follow their struct's TU classification
-(`is_system_definition`): the precompiled `system.o` can't hold a
-per-program specialization and the user TU skips the System struct, so the
-aarch64 link fails with an undefined `ChannelSet_add_int`. That is why the
-API is `ch.add_to(set)` (a method on the generic `Channel<T>`) rather than
-`set.add(ch)`. Fix direction: emit a System struct's specialized generic
-methods (and only those) into the user TU on both backends.
-
 ## errno read across a park on Linux release builds
 
 Recorded 2026-12-08; fixed 2026-12-09 without a Linux machine to run it on.

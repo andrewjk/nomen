@@ -6090,7 +6090,8 @@ ch.send("hello")   // error: type mismatch (expected int)
 ### ChannelSet
 
 A `ChannelSet` waits on several channels at once, whatever their element
-types. `ch.add_to(set)` adds a channel and returns its index (the first is 0).
+types. `ch.add_to(set)` (or `set.add(ch)`) adds a channel and returns its index
+(the first is 0).
 `set.wait()` waits until one of them holds a message and returns its index as
 an `int ! ChannelError`, and the caller then receives from that channel.
 Channels that are ready together take turns, so a busy one can't starve the

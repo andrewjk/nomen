@@ -4378,8 +4378,10 @@ export function specialize_method(
 	const existing =
 		owner.functions.find((f) => f.name === specialized_name && !f.is_generic) ??
 		canonical?.functions.find((f) => f.name === specialized_name && !f.is_generic);
+	const from_library = !!status.current_function?.is_library;
 	if (existing) {
 		if (!owner.functions.includes(existing)) owner.functions.push(existing);
+		if (from_library) existing.method_specialization = "library";
 		return existing;
 	}
 
@@ -4391,6 +4393,7 @@ export function specialize_method(
 	for (const [k, v] of substitution) full_substitution.set(k, v);
 	const cloned = clone_node(template?.func ?? generic_method) as FunctionNode;
 	cloned.method_template = undefined;
+	cloned.method_specialization = from_library ? "library" : "user";
 	cloned.name = specialized_name;
 	cloned.label_name = undefined;
 	cloned.is_generic = false;

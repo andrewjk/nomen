@@ -469,7 +469,7 @@ CPU-bound work or calls that block without parking (foreign functions).
 queued values still arrive, then `.closed`. `for v of ch { … }` drains until
 closed. `Channel<T>(n)` is bounded: `send` waits while `n` messages are queued.
 To wait on several channels: `var set = ChannelSet()`, `const i = ch.add_to(set)`
-per channel, then `set.wait()` returns the index of one holding a message
+(or `set.add(ch)`) per channel, then `set.wait()` returns the index of one holding a message
 (`int ! ChannelError`, `.closed` once all are closed and drained).
 
 ### Shared state: Locked and with

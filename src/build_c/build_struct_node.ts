@@ -888,11 +888,29 @@ function c_param_decl(
 	return out;
 }
 
-function build_struct_functions(node: StructNode, status: BuildStatus, skip_init = false) {
+/**
+ * A System struct's generic-method specializations only the program calls
+ * (`set.add(ch)` → `ChannelSet_add_int`): the struct and its other methods
+ * live in the precompiled system object, which can't hold a per-program
+ * specialization, so the user TU emits just these.
+ */
+export function build_struct_user_specializations(node: StructNode, status: BuildStatus) {
+	const funcs = node.functions.filter((f) => f.method_specialization === "user");
+	if (!funcs.length) return;
+	for (const func of funcs) ensure_runtime_for_method(func, status);
+	build_struct_functions(node, status, false, funcs);
+}
+
+function build_struct_functions(
+	node: StructNode,
+	status: BuildStatus,
+	skip_init = false,
+	only?: FunctionNode[],
+) {
 	// Build the struct's functions
 	const old_current_struct = status.current_struct;
 	status.current_struct = node;
-	for (let func of node.functions) {
+	for (let func of only ?? node.functions) {
 		if (func.name === "#init" && !func.has_body) {
 			continue;
 		}

@@ -57,6 +57,14 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 */
 	is_specialization?: boolean;
 	/**
+	 * For a generic METHOD's specialization (specialize_method): whether any
+	 * System library code calls it ("library") or only the program does
+	 * ("user"). The precompiled system.o holds the library's; a System
+	 * struct's "user" ones are per-program code, emitted into the user TU
+	 * (the struct itself and its other methods stay in system.o).
+	 */
+	method_specialization?: "library" | "user";
+	/**
 	 * For a specialization: its generic's `name@start`, so a backend can emit
 	 * the clone in the generic's own scope (the JS backend nests a function's
 	 * local structs and functions inside it).

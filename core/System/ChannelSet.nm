@@ -86,6 +86,14 @@ pub mv struct ChannelSet {
 	}
 
 	/**
+	 * Add `ch` to this set and return its index there (the first channel added is 0); the same
+	 * as `ch.add_to(set)`. The channel must outlive the set's waits.
+	 **/
+	pub func add<T> = (self, Channel<T> ch, out int) {
+		return ch.add_to(self)
+	}
+
+	/**
 	 * Wait until a watched channel holds a message, and return its index. Inside a coroutine
 	 * this parks rather than blocking. Returns `.fail(.closed)` once every watched channel is
 	 * closed and drained (closed channels are skipped until then), and `.fail(.cancelled)` if

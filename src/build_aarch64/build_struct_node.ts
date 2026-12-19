@@ -2098,8 +2098,23 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	status.stack_offsets = old_stack_offsets;
 }
 
-function build_struct_functions(node: StructNode, status: BuildStatus) {
-	for (const func of node.functions) {
+/**
+ * A System struct's generic-method specializations only the program calls
+ * (`set.add(ch)` → `ChannelSet_add_int`): the struct and its other methods
+ * live in the precompiled system object, which can't hold a per-program
+ * specialization, so the user TU emits just these.
+ */
+export function build_struct_user_specializations(node: StructNode, status: BuildStatus) {
+	const funcs = node.functions.filter((f) => f.method_specialization === "user");
+	if (!funcs.length) return;
+	for (const func of funcs) ensure_runtime_for_method_a64(func, status);
+	status.current_struct = node;
+	build_struct_functions(node, status, funcs);
+	status.current_struct = undefined;
+}
+
+function build_struct_functions(node: StructNode, status: BuildStatus, only?: FunctionNode[]) {
+	for (const func of only ?? node.functions) {
 		// Each method builds into a fresh buffer, rejoined with one append (as
 		// build_function_node does for free functions): the exit passes —
 		// placeholder patching, peephole, prologue splices — then scan only this

@@ -15,7 +15,7 @@ import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import { emit_daemon_exit_a64 } from "./build_async_block_node.ts";
 import build_function_node from "./build_function_node.ts";
-import build_struct_node from "./build_struct_node.ts";
+import build_struct_node, { build_struct_user_specializations } from "./build_struct_node.ts";
 import { emit_stmt_from_nir } from "./emit_nir.ts";
 import { emit_destroy_for_scope, mark_heap_string } from "./utils/auto_destroy.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
@@ -180,8 +180,12 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 		if (is_struct_node(child)) {
 			if (
 				!should_emit_definition(child, status.emit_mode, status.structs, status.system_struct_names)
-			)
+			) {
+				if (status.emit_mode === "user") {
+					build_struct_user_specializations(child as StructNode, status);
+				}
 				continue;
+			}
 			build_struct_node(child as StructNode, status);
 		}
 	}

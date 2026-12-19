@@ -18,7 +18,7 @@ import {
 	build_struct_body_to_header,
 	emit_by_value_return_type_headers,
 } from "./build_struct_body.ts";
-import build_struct_node from "./build_struct_node.ts";
+import build_struct_node, { build_struct_user_specializations } from "./build_struct_node.ts";
 import build_trait_node from "./build_trait_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_stmt_from_nir } from "./emit_nir.ts";
@@ -306,8 +306,10 @@ export default function build_block_node(
 						status.structs,
 						status.system_struct_names,
 					)
-				)
+				) {
+					if (status.emit_mode === "user") build_struct_user_specializations(child, status);
 					continue;
+				}
 				build_struct_node(child, status);
 			}
 		}
