@@ -70,6 +70,25 @@ pub func main = () {
 		expect(result.errors.some((e) => e.message.includes("unsafe context"))).toBe(true);
 	});
 
+	test("bracket indexing a container in safe code points to .at()", () => {
+		const result = parse(
+			`
+import System
+pub func main = () {
+	const words = ["a", "b", "c"]
+	for i of 0 .. 3 {
+		const a = words[i & 7]
+		Console.write_line(a)
+	}
+}
+`,
+			core,
+		);
+		expect(result.errors.map((e) => e.code)).toEqual(["bracket_index_needs_at"]);
+		expect(result.errors[0].message).toContain("Cannot index Array<string> with '[i]'");
+		expect(result.errors[0].message).toContain(".at_or_panic(i)");
+	});
+
 	test("user pub unsafe func is rejected", () => {
 		const result = parse(
 			`

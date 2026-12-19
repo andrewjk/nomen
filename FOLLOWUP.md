@@ -983,16 +983,6 @@ fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
 
-## Indexing a `string` array with an unproven index: misleading error
-
-`const a = words[i & 7]` (an `Array<string>` element bound to a local, or
-used directly as `words[i] == words[j]`) fails with "Pointer indexing
-requires an unsafe context" and "Cannot index Array<string>: only a 'ptr T'
-value or an Array can be indexed (in unsafe code)". The index simply isn't
-proven in range; `words.at_or_panic(i & 7)` works. The error should say
-that (and `words[i] < words[j]` compiles, so the two paths disagree about
-when the proof is needed). Seen while writing string benchmarks.
-
 ## `sb.append(int expression)` picks the `char` overload
 
 `sb.append(i * 7919 - k * 104729)` and

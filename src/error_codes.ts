@@ -41,6 +41,7 @@ export const ERROR_CODES = {
 	box_trait_cannot_hold: "error",
 	box_trait_not_generic: "error",
 	boxing_owns_instance: "error",
+	bracket_index_needs_at: "error",
 	break_outside_loop: "error",
 	c_raw_block_in_nomen_body: "error",
 	c_style_for_is_not_nomen: "error",

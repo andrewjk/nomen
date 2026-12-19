@@ -18,7 +18,35 @@ import type_name from "./utils/type_name.ts";
  * type_from_value_node → this node's stamped `type`).
  */
 export default function check_index_node(node: IndexNode, status: CheckStatus): boolean {
+	check_node(node.target, status);
+	check_node(node.index, status);
+
+	const target_type = type_from_value_node(node.target, status);
+
 	if (!status.in_unsafe) {
+		// `[i]` is raw-pointer indexing only. On a container (an Array, a
+		// string, a List, …) the user wants an element access, which safe
+		// code spells `.at(i)` — say that instead of the pointer errors.
+		if (target_type?.name && !target_type.is_pointer) {
+			add_error(
+				status,
+				"bracket_index_needs_at",
+				`Cannot index ${type_name(target_type)} with '[i]' outside unsafe code — use '.at(i)' (needs a guard proving the index is in range), or '.at_or_panic(i)', '.at_or(i, fallback)' or '.at_or_null(i)'`,
+				node.start,
+			);
+			// Type the access as `.at(i)` would, so a binding of it doesn't
+			// add an "Unknown value" error on top.
+			if (target_type.is_array) {
+				const row = array_row_type(target_type.name);
+				node.type = row ? clone_type(row) : new Type(target_type.name);
+				return true;
+			}
+			if (target_type.name === "string") {
+				node.type = new Type("char");
+				return true;
+			}
+			return false;
+		}
 		add_error(
 			status,
 			"pointer_index_needs_unsafe",
@@ -26,11 +54,6 @@ export default function check_index_node(node: IndexNode, status: CheckStatus): 
 			node.start,
 		);
 	}
-
-	check_node(node.target, status);
-	check_node(node.index, status);
-
-	const target_type = type_from_value_node(node.target, status);
 
 	// Array indexing: `arr[i]` on a heap `Array<T>` receiver inside unsafe
 	// code (the Array methods themselves). The element base is the Array
