@@ -1194,6 +1194,13 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				// The data is already in the caller's buffer; the trailing
 				// nullable-flag / payload work below still applies where the
 				// shapes demand it (the NRVO gate excludes nullable returns).
+			} else if (node.value.node_type === "value" && (node.value as ValueNode).value === "0") {
+				// A System template's zero value (`return 0` for `T`: Map.get's
+				// miss) over a struct or data enum: zeroed, as the C backend
+				// returns it. `0` names no variable to copy from.
+				for (let offset = 0; offset < struct_size; offset += 8) {
+					emit_asm(status, `str xzr, [x8, #${offset}]\n`);
+				}
 			} else if (node.value.node_type === "value" && !(node.value as ValueNode).is_enum_shorthand) {
 				const var_name = (node.value as ValueNode).value;
 				const paramReg = status.function_param_regs?.get(var_name);
