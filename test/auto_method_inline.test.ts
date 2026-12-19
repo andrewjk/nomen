@@ -120,8 +120,12 @@ test("generic-callee user-inline splices (JsonTree receipt class)", () => {
 	const src = `
 import System
 
+struct TreeNode {
+	var n = 0
+}
+
 mv struct Keeper {
-	mv Buffer<JsonNode> nodes = Buffer<JsonNode>()
+	mv Buffer<TreeNode> nodes = Buffer<TreeNode>()
 
 	pub func #init = (ref self) {
 		self.nodes.grow(4)

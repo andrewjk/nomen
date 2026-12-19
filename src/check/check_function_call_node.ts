@@ -1512,11 +1512,10 @@ export function check_mono_method(
 		allocations: [],
 		var_name_counter: status.var_name_counter,
 		type_params: [],
-		// The System library's templates are checked against their type
-		// params; what an instantiation's check finds in them (ownership
-		// spellings a concrete owning T would demand) is not the user's to
-		// fix, so it is not reported. A user template's errors are.
-		errors: struct.is_library ? [] : status.errors,
+		// A System template's errors are kept apart: check.ts reports them
+		// only when the program has none of its own.
+		errors: struct.is_library ? (root.library_instance_errors ??= []) : status.errors,
+		is_library_instance: struct.is_library || undefined,
 		function_emission_names: status.function_emission_names,
 		allow_internal: status.allow_internal,
 		library_boundary: status.library_boundary,

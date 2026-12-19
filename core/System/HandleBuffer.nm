@@ -155,7 +155,7 @@ pub mv struct HandleBuffer<T>: Copyable {
 	// slot's previous occupant, so a second `store` at an occupied index
 	// leaks that instance. Use replace (or replace_int) to overwrite a live
 	// slot.
-	internal inline func store = (ref self {}, int i: i >= 0 && i < self.cap, mv T val: val != 0) {
+	internal inline func store = (ref self {}, int i: i >= 0 && i < self.cap, mv T val) {
 		#if META.arch == "c" {
 			#raw {
 				((long long*)(unsigned long long)self->data)[i] = (long long)val;
@@ -460,7 +460,7 @@ pub mv struct HandleBuffer<T>: Copyable {
 	// preserves ownership for class elements.
 	// Overwrite a live slot: destroy + free the displaced instance, then take
 	// OWNERSHIP of `val` (`mv`) — same transfer rule as store.
-	func replace = (ref self {}, int i: i >= 0 && i < self.cap, mv T val: val != 0) {
+	func replace = (ref self {}, int i: i >= 0 && i < self.cap, mv T val) {
 		#if META.arch == "c" {
 			#raw {
 				long long *slots = (long long*)(unsigned long long)self->data;

@@ -188,6 +188,15 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 		root_node.mono_structs = undefined;
 		root_node.raw_names = undefined;
 	}
+	// A System generic's errors for one instantiation (check_mono_method):
+	// with the program otherwise clean, they are the only sign that this
+	// type argument doesn't work, so report them.
+	if (root.node_type === "root") {
+		if (!has_located_errors(status)) {
+			status.errors.push(...(root_node.library_instance_errors ?? []));
+		}
+		root_node.library_instance_errors = undefined;
+	}
 	flatten_checked_statements(root);
 
 	// Enum method calls inside monomorphized generic bodies (checked with
@@ -209,14 +218,18 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 	// `#init`, `#destroy` shapes) carry `start: -1`, so their internal
 	// complaints have no source location, are filtered from the report, and
 	// must not suppress the lint pass for a user file that checked cleanly.
-	const has_user_errors = status.errors.some((e) => Number.isFinite(e.start) && e.start >= 0);
-	if (!has_user_errors) emit_warnings(root, status);
+	if (!has_located_errors(status)) emit_warnings(root, status);
 
 	return {
 		ok: !status.errors.length,
 		errors: status.errors,
 		warnings: status.warnings ?? [],
 	};
+}
+
+/** Whether a check found an error the report will show (one with a source position). */
+function has_located_errors(status: CheckStatus): boolean {
+	return status.errors.some((e) => Number.isFinite(e.start) && e.start >= 0);
 }
 
 /**

@@ -1607,6 +1607,7 @@ export default function check_assignment_node(
 		assign.right_value.node_type === "value" &&
 		!assign.right_value.is_moved &&
 		!assign.swap &&
+		!lhs_is_raw_store &&
 		is_box_type(rhs_type.name, status.structs)
 	) {
 		add_error(

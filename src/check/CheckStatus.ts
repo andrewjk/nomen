@@ -389,6 +389,16 @@ export default interface CheckStatus {
 	is_mono_body_recheck?: boolean;
 
 	/**
+	 * True while checking a System generic struct's method for one
+	 * instantiation (check_mono_method). The template is trusted about its
+	 * signatures: rules on how a declaration must be SPELLED (a Box
+	 * parameter needs `mv`, a struct with `view` fields can't cross a call,
+	 * a data enum has no `?`) stand down, since one spelling serves every
+	 * `T`. The rules apply at the user's calls instead.
+	 */
+	is_library_instance?: boolean;
+
+	/**
 	 * True while checking an argument to a VARIADIC-TUPLE parameter
 	 * (`...[T1, T2] pairs`) — the variadic packing owns the argument's
 	 * element records, so construction gates that assume a plain declared

@@ -1,4 +1,5 @@
 import type CheckStatus from "../check/CheckStatus.ts";
+import type CompileError from "../types/CompileError.ts";
 import BaseNode from "./BaseNode.ts";
 import type BlockNode from "./BlockNode.ts";
 import type FunctionNode from "./FunctionNode.ts";
@@ -54,6 +55,13 @@ export default class RootNode extends BaseNode implements BlockNode {
 	 * declared in a body has a scope-unique label (assign_type_label).
 	 */
 	mono_structs?: Map<string, StructNode>;
+	/**
+	 * Errors found in System generic struct methods checked for one
+	 * instantiation (check_mono_method). Reported only when the program has
+	 * no errors of its own (check.ts): otherwise they are usually fallout
+	 * from a type argument already rejected at the user's line.
+	 */
+	library_instance_errors?: CompileError[];
 	/**
 	 * With the dead-library skip: the names the program's live raw blocks
 	 * use (mark_dead_library_bodies). A library instance's method checked on

@@ -55,7 +55,11 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 		// `?` on a payload-carrying anon enum: the tag word conflates null
 		// with the first case, and a flag slot would need full data-enum
 		// nullable support. Rejected up front.
-		if (type.is_nullable && type.enum_cases.some((c) => c.types.length > 0)) {
+		if (
+			type.is_nullable &&
+			!status.is_library_instance &&
+			type.enum_cases.some((c) => c.types.length > 0)
+		) {
 			add_error(
 				status,
 				"nullable_type_not_supported",
@@ -145,7 +149,7 @@ export default function check_type_exists(type: Type, status: CheckStatus, start
 		// first case, and a companion flag would need full data-enum nullable
 		// support (payload ownership on top of the flag). Rejected up front;
 		// simple enums and bitsets ARE nullable (a `<slot>_has` flag).
-		if (type.is_nullable) {
+		if (type.is_nullable && !status.is_library_instance) {
 			const enum_node = status.enums.findLast(
 				(e) => (e.name === declared.name || e.source_name === declared.name) && !e.is_generic,
 			);

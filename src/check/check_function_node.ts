@@ -340,6 +340,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 			func.name !== "#init" &&
 			!func.return_type.is_view &&
 			!func.return_type.is_ref &&
+			!function_status.is_library_instance &&
 			struct_has_view_fields(func.return_type.name, function_status)
 		) {
 			add_error(

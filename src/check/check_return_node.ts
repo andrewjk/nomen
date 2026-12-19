@@ -183,6 +183,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		func?.return_type &&
 		!func.return_type.is_view &&
 		func.return_type.name &&
+		!status.is_library_instance &&
 		struct_has_view_fields(func.return_type.name, status) &&
 		!(func as { view_bundle_return_rejected?: boolean }).view_bundle_return_rejected
 	) {
@@ -329,7 +330,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		}
 	}
 
-	if (func && ret.type && is_class_type(ret.type.name, status)) {
+	if (func && ret.type && !lends_return && is_class_type(ret.type.name, status)) {
 		const value_node = get_inner_value_node(ret.value);
 		if (value_node) {
 			const param = (func as import("../nodes/FunctionNode.ts").default).params.find(

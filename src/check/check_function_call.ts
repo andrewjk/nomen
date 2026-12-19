@@ -934,6 +934,7 @@ export default function check_function_call(
 			!param_type.is_view &&
 			!param_type.is_ref &&
 			param_type.name &&
+			!status.is_library_instance &&
 			struct_has_view_fields(param_type.name, status)
 		) {
 			add_error(

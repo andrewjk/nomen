@@ -3,7 +3,8 @@ import { describe, expect, test } from "vite-plus/test";
 import { output_batch } from "./output_batch";
 import { parse_program } from "./parse_with_imports";
 
-// System generic structs over the element types they own.
+// System generic structs checked for one instantiation (check_mono_method):
+// their errors are reported, so every method must check for every T.
 
 const batch = output_batch("library_instances");
 
@@ -228,7 +229,29 @@ function errors(body: string): string[] {
 	);
 }
 
-describe("type arguments of System generics", () => {
+describe("System generics check for every element type", () => {
+	for (const type of [
+		"List<Deep>",
+		"List<NoCopy>",
+		"List<Animal>",
+		"List<Box<Pt>>",
+		"List<Maybe>",
+		"List<Line>",
+		"List<Task<int>>",
+		"StableList<Deep>",
+		"StableList<NoCopy>",
+		"StableList<Animal>",
+		"StableList<Box<Pt>>",
+		"Tree<Box<Pt>>",
+		"Map<string, Box<Pt>>",
+		"Map<string, Animal>",
+		"Map<string, NoCopy>",
+	]) {
+		test(type, () => {
+			expect(errors(`\tconst a = ${type}()`)).toEqual([]);
+		});
+	}
+
 	test("an undeclared type argument is an error at its line", () => {
 		expect(errors("\tconst a = List<Nope>()")).toEqual(["28: Unknown type: Nope"]);
 	});

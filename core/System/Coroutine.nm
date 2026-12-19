@@ -165,7 +165,7 @@ pub mv struct Coroutine<T> : Spawnable<T> {
 	// immediately: the future's refs are released as the discarded Task is
 	// reclaimed, and the coroutine completes into the void — nothing joins it.
 	pub func detach = (ref self {}) {
-		self.start()
+		var _ = self.start()
 	}
 
 	/**

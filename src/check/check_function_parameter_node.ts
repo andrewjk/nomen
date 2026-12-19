@@ -29,7 +29,8 @@ export default function check_function_parameter_node(
 		// (An `Array<Box<T>>` is named by its element: it's an array param.)
 		!param.type.is_array &&
 		is_box_type(param.type.name, status.structs) &&
-		!param.is_moved
+		!param.is_moved &&
+		!status.is_library_instance
 	) {
 		add_error(
 			status,
