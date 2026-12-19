@@ -983,14 +983,6 @@ fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
 
-## `sb.append(int expression)` picks the `char` overload
-
-`sb.append(i * 7919 - k * 104729)` and
-`sb.append(-9223372036854775807 - 1)` fail with "Type mismatch in param:
-int (expected char)": overload resolution of `StringBuilder.append`
-(`view string` / `int` / `float` / `char`) chooses `char` for a subtraction
-expression. `sb.append(-42)` and `sb.append(n)` resolve to `int`.
-
 ## Bounds checking: Buffer capacity after a loop
 
 A Buffer reassigned inside a loop loses its known capacity after the loop even

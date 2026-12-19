@@ -1214,6 +1214,26 @@ Console.write(sb.to_string())
 		{ js: true },
 	);
 
+	// An unchecked operation argument (`i - k`) was untyped too, and fell to
+	// `append(char)`: "Type mismatch in param: int (expected char)".
+	batch.test(
+		"append picks the int overload for an arithmetic argument",
+		`
+const i = 3
+const k = 2
+var sb = StringBuilder()
+sb.append(i * 7919 - k * 104729)
+sb.append(",")
+sb.append(-9223372036854775807 - 1)
+sb.append(",")
+sb.append((i + k) * 2)
+Console.write(sb.to_string())
+`,
+		"append_operation_overload",
+		"-185701,-9223372036854775808,10",
+		{ js: true },
+	);
+
 	// A var assigned in a loop body kept its pre-loop facts after the loop
 	// (the body is checked in a clone), so `best` stayed pinned at -1 and the
 	// guarded `defs.at(best)` was "not satisfied".

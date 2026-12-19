@@ -2,6 +2,8 @@ import type AccessNode from "../../nodes/AccessNode.ts";
 import type ArrayValuesNode from "../../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
+import type GroupedNode from "../../nodes/GroupedNode.ts";
+import type OperationNode from "../../nodes/OperationNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
@@ -18,6 +20,9 @@ export function overload_arg_types(args: BaseNode[], status: CheckStatus): Type[
 	return args.map((arg) => {
 		const type = type_from_value_node(arg, status);
 		if (arg.node_type === "access" && !type?.name) return peek_access_type(arg, status) ?? type;
+		if ((arg.node_type === "op" || arg.node_type === "grouped") && !type?.name) {
+			return peek_operation_type(arg, status) ?? type;
+		}
 		if (arg.node_type !== "array" || type?.name) return type;
 		const first = (arg as ArrayValuesNode).values[0];
 		const elem = first ? type_from_value_node(first, status) : undefined;
@@ -54,6 +59,35 @@ function peek_access_type(node: BaseNode, status: CheckStatus): Type | undefined
 	if (!returns.length || !returns[0]?.name) return;
 	if (returns.some((r) => r?.name !== returns[0].name || !!r.type_args?.length)) return;
 	return returns[0];
+}
+
+const ARITHMETIC_OPS = new Set(["+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^"]);
+const BOOL_OPS = new Set(["==", "!=", ">", ">=", "<", "<=", "&&", "||", "!"]);
+
+/**
+ * The type of a not-yet-checked operation argument (an operation node is
+ * only typed once checked, after the overload is chosen), read from its
+ * operands: arithmetic takes its operands' type, a comparison is a `bool`.
+ * Without it `sb.append(i - k)` fell to the last overload (`char`).
+ */
+function peek_operation_type(node: BaseNode, status: CheckStatus): Type | undefined {
+	const peek = (n: BaseNode): Type | undefined => {
+		const t = type_from_value_node(n, status);
+		if (t?.name) return t;
+		if (n.node_type === "access") return peek_access_type(n, status);
+		if (n.node_type === "op" || n.node_type === "grouped") return peek_operation_type(n, status);
+		return undefined;
+	};
+	if (node.node_type === "grouped") return peek((node as GroupedNode).value);
+	const op = node as OperationNode;
+	if (BOOL_OPS.has(op.op)) return new Type("bool");
+	if (op.op === "u-") return peek(op.left_value);
+	if (!ARITHMETIC_OPS.has(op.op)) return undefined;
+	const left = peek(op.left_value);
+	const right = peek(op.right_value);
+	if (left?.name && right?.name && left.name !== right.name) return undefined;
+	const t = left?.name ? left : right;
+	return t?.name && !t.is_array && !t.is_nullable ? t : undefined;
 }
 
 export function find_function_by_params(
