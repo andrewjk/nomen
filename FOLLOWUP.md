@@ -982,26 +982,3 @@ program races a TLS handshake against a coroutine serving plain text on a
 fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
-
-## A task calling a function named like a C library function fails to link (aarch64)
-
-Found while checking the 0.18 announcement's samples. On aarch64, a user
-function named `log` or `sqrt` (names the C library also defines) that is
-started as a task fails to link:
-
-```
-func log = (string line) {
-	Console.write_line(line)
-}
-
-pub func main = () {
-	async {
-		Thread(log("in block")).start()
-	}
-}
-```
-
-`Undefined symbols: "__nomen_log", referenced from ___nomen_spawn_2_trampoline
-in main_companion.o`. The companion's spawn trampoline calls a renamed
-`_nomen_log`, which the assembly never defines. The C backend runs it, and so
-does the same program with the function named `note` or `print`.

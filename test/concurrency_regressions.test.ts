@@ -14,6 +14,40 @@ import { postprocess_macos } from "./postprocess";
 
 const batch = output_batch("concurrency_regressions");
 
+describe("spawned function named like a C library function", () => {
+	// The aarch64 companion renames `log` / `sqrt` (names libc defines) to
+	// `_nomen_log` for its C declaration, but the assembly defines the plain
+	// symbol: the trampoline's call failed to link.
+	batch.test(
+		"Thread and Coroutine of functions named log and sqrt",
+		`import System
+
+func log = (string line) {
+	Console.write_line(line)
+}
+
+func sqrt = (int n, out int) {
+	return n * n
+}
+
+pub func main = () {
+	async {
+		Thread(log("in block")).start()
+	}
+	async {
+		var t = Coroutine(sqrt(6)).start()
+		Console.write_line((t.result() !! 0).to_string())
+	}
+}
+`,
+		"libc_named_spawn",
+		"in block\n36\n",
+		// The shared program renames each test's functions, so `log` would
+		// no longer be `log` there.
+		{ raw: true, alone: true },
+	);
+});
+
 describe("zero_arg_spawn", () => {
 	// `Thread(fn())` / `Coroutine(fn())` where the wrapped function takes no
 	// arguments. The aarch64 ctor helper's C signature used to emit a leading

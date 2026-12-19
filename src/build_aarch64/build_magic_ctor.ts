@@ -137,7 +137,12 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		return;
 	}
 
-	const func_name = c_function_name(emission_label(call.resolved_function ?? call));
+	const label = emission_label(call.resolved_function ?? call);
+	// A name the C library also defines (`log`, `sqrt`) gets a distinct C
+	// identifier, so the companion's declaration doesn't clash with libc's;
+	// an asm label binds it to the assembly's own (unrenamed) symbol.
+	const func_name = c_function_name(label);
+	const func_asm_label = func_name === label ? "" : ` __asm__("${label}")`;
 
 	const helper_name = `nomen_spawn_${id}_ctor`;
 	const tramp_name = `__nomen_spawn_${id}_trampoline`;
@@ -323,7 +328,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		if (i > 0) c += ", ";
 		c += `${arg_c_types[i]}`;
 	}
-	c += `);\n`;
+	c += `)${func_asm_label};\n`;
 	c += `struct ${struct_name} {\n`;
 	for (let i = 0; i < arg_c_types.length; i++) {
 		c += `\t${arg_c_types[i]} arg${i};\n`;
