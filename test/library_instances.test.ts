@@ -1,6 +1,7 @@
-import { describe } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import { output_batch } from "./output_batch";
+import { parse_program } from "./parse_with_imports";
 
 // System generic structs over the element types they own.
 
@@ -193,4 +194,42 @@ pub func main = () {
 		"0 0\n0 0 3\n0\n0 1 [] deep\ncircle 0\n",
 		{ raw: true },
 	);
+});
+
+const DECLS = `
+mv struct Deep {
+	mv items = List<int>()
+}
+mv struct NoCopy {
+	var fd = 0
+
+	func #destroy = (self) {
+		Console.write("")
+	}
+}
+trait Animal {
+	func speak = (self, out string)
+}
+struct Pt {
+	var x = 0
+}
+struct Line {
+	view text = ""
+}
+enum Maybe {
+	case some(int n)
+	case none
+}
+`;
+
+function errors(body: string): string[] {
+	return parse_program(`import System\n${DECLS}\npub func main = () {\n${body}\n}\n`).errors.map(
+		(e) => `${e.line}: ${e.message.split("\n")[0]}`,
+	);
+}
+
+describe("type arguments of System generics", () => {
+	test("an undeclared type argument is an error at its line", () => {
+		expect(errors("\tconst a = List<Nope>()")).toEqual(["28: Unknown type: Nope"]);
+	});
 });

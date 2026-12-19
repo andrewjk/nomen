@@ -34,6 +34,7 @@ import { maybe_record_capture } from "./utils/captures.ts";
 import { resolve_case_enum_type } from "./utils/case_enum.ts";
 import { arg_signature } from "./utils/check_func_argument_signature.ts";
 import check_init_assigns_all_fields from "./utils/check_init_fields.ts";
+import check_type_exists from "./utils/check_type_exists.ts";
 import {
 	expand_pragma_fors_in_list,
 	rewrite_meta_name_chains,
@@ -347,6 +348,15 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 						const type = new Type(struct.name);
 						type.type_args = node.type_args;
 						node.type = type;
+					}
+				}
+				// `List<Nope>()`: an undeclared argument would otherwise only
+				// surface inside the instance, far from this line.
+				// (Visibility was settled when the argument's name resolved.)
+				if (!deferred && !status.current_function?.is_library) {
+					const trusted = { ...status, allow_internal: true };
+					for (const arg of node.type_args) {
+						if (!check_type_exists(arg, trusted, arg.start ?? node.start)) return false;
 					}
 				}
 				const mono = deferred ? undefined : monomorphize(struct, node.type_args, status);
