@@ -1302,19 +1302,108 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 			dst.alloc(self.cap)
 			var i = 0
 			while i < self.cap {
-				// Bind the loaded element and hand it to `set` (mv): for a
-				// string element load returns a BORROW of the source slot, and
-				// the mv transfers it into the write without a scope-exit
-				// reclaim (which would free the source's buffer); for a mv
-				// struct element load returns an owned copy that transfers the
-				// same way. Mirrors List.copy's `var T v = self.at(i)` +
-				// `dst.push(v)`.
-				var T v = self.load(i)
-				dst.set(i, v)
+				switch {
+					case T_BOX_OWNS {
+						var T c = self.box_clone_at(i)
+						dst.set(i, mv c)
+					}
+					case T_HAS_COPY {
+						// The copy moves into its fresh slot: `set` would copy it
+						// again, sharing what a load can't privatize.
+						var T copied = self.copy_at(i)
+						dst.store_take(i, copied)
+					}
+					case T_COPY_SHARES {
+						// Never called: the checker rejects copy() for such an element.
+						panic("copy() would share the elements")
+					}
+					case _ {
+						// Bind the loaded element and hand it to `set` (mv): for a
+						// string element load returns a BORROW of the source slot, and
+						// the mv transfers it into the write without a scope-exit
+						// reclaim (which would free the source's buffer).
+						var T v = self.load(i)
+						dst.set(i, v)
+					}
+				}
 				i += 1
 			}
 		}
 		return dst
+	}
+
+	// An independent copy of the struct in slot `i` through its own `copy()` (T_HAS_COPY
+	// only): a load shares whatever it can't privatize (an array field, say). An empty slot
+	// (all zero bytes: a Map's unused ones) holds no value to copy, and stays empty.
+	internal func copy_at = (self, int i: i >= 0 && i < self.cap, out T) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_HAS_COPY
+					T* _slot = &((T*)(unsigned long long)self->data)[i];
+					size_t _n = 0;
+					while (_n < T_SIZE && ((unsigned char*)_slot)[_n] == 0) _n++;
+					if (_n == T_SIZE) return *_slot;
+					return T_copy(_slot);
+				#else
+					// Never called (copy() folds the call away).
+					__builtin_trap();
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = i, x8 = the return buffer (a struct always
+				// returns through it). T_copy takes x0 = &slot, x8 = &result.
+				mov x7, #T_HAS_COPY
+				cbz x7, .Lbuffer_copy_at_done
+				ldr x9, [x19, #8]
+				mov x10, #T_SIZE
+				madd x0, x1, x10, x9
+				mov x11, #0
+				.Lbuffer_copy_at_scan:
+				ldrb w12, [x0, x11]
+				cbnz w12, .Lbuffer_copy_at_value
+				add x11, x11, #1
+				cmp x11, x10
+				b.lt .Lbuffer_copy_at_scan
+				.Lbuffer_copy_at_empty:
+				sub x11, x11, #1
+				strb wzr, [x8, x11]
+				cbnz x11, .Lbuffer_copy_at_empty
+				b .Lbuffer_copy_at_done
+				.Lbuffer_copy_at_value:
+				bl T_copy
+				.Lbuffer_copy_at_done:
+			}
+		}
+	}
+
+	// An independent clone of the `Box<T>` wrapper in slot `i` (T_BOX_OWNS only); an empty
+	// slot stays empty.
+	internal func box_clone_at = (self, int i: i >= 0 && i < self.cap, mv out T) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_BOX_OWNS
+					T _wrapper = ((T*)(unsigned long long)self->data)[i];
+					return _wrapper ? T_box_clone(_wrapper) : 0;
+				#else
+					// Never called (copy() folds the call away).
+					__builtin_trap();
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = i. Returns x0 = the clone.
+				mov x7, #T_BOX_OWNS
+				cbz x7, .Lbuffer_box_clone_at_done
+				ldr x9, [x19, #8]
+				ldr x0, [x9, x1, lsl #3]
+				cbz x0, .Lbuffer_box_clone_at_done
+				bl T_box_clone
+				.Lbuffer_box_clone_at_done:
+			}
+		}
 	}
 
 	internal inline func store_or_int = (ref self {}, int i: i >= 0 && i < self.cap, int val) {

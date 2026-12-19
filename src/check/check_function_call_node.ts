@@ -1015,6 +1015,8 @@ export function monomorphize(
 			mono_struct.functions.push(cloned);
 			continue;
 		}
+		const queued = !!root_node?.pending_mono_methods;
+		keep_ownership_constants = queued;
 		substitute_raw_types(
 			cloned,
 			substitution,
@@ -1026,6 +1028,8 @@ export function monomorphize(
 			},
 			status.arch,
 		);
+		keep_ownership_constants = false;
+		if (queued) unsettled_clones.set(cloned, substitution);
 		fold_substituted_constant_ifs(cloned.statements);
 		// Compile-time `#for` loops and `T()` constructions in the body
 		// resolve during the clone's check (empty type_params stack) — once
@@ -1514,6 +1518,7 @@ export function check_mono_method(
 		arch: status.arch,
 		comptime_type_bindings: mono_type_bindings,
 	};
+	settle_ownership_constants(func, method_status);
 	// An instantiation on a wrapped argument (`List<int?>`): T is the
 	// wrapper throughout the body, never wrapped or unwrapped again.
 	with_bound_wrappers(mono_type_bindings?.values() ?? [], () =>
@@ -2466,6 +2471,34 @@ function fold_substituted_constant_ifs(statements: BaseNode[]) {
 	}
 }
 
+/**
+ * The constants that depend on what a type argument owns (whether it has a
+ * deep copy, needs a destroy): an instance made before that type is checked
+ * (`mv struct Value { mv items = List<Value>() }`) would settle them too
+ * early, with the type's `copy` not synthesized yet. A queued method clone
+ * leaves them in place and settles them when it is checked
+ * (settle_ownership_constants), once the whole tree is.
+ */
+const OWNERSHIP_CONSTANTS = /_(?:HAS_COPY|COPY_SHARES|TAKES_OWNERSHIP)$/;
+let keep_ownership_constants = false;
+const unsettled_clones = new WeakMap<FunctionNode, Map<string, string>>();
+
+/** Fold the ownership constants a queued clone still names (see OWNERSHIP_CONSTANTS). */
+function settle_ownership_constants(func: FunctionNode, status: CheckStatus): void {
+	const substitution = unsettled_clones.get(func);
+	if (!substitution) return;
+	unsettled_clones.delete(func);
+	substitute_raw_types(
+		func,
+		substitution,
+		status.structs,
+		status.traits,
+		{ enums: status.enums, bitsets: status.bitsets },
+		status.arch,
+	);
+	fold_substituted_constant_ifs(func.statements);
+}
+
 function substitute_raw_types(
 	func: FunctionNode,
 	substitution: Map<string, string>,
@@ -2604,6 +2637,17 @@ function substitute_raw_in_node(
 	// the representation-independent statements.
 	if (node.node_type === "value") {
 		const vn = node as ValueNode;
+		const takes_ownership = (type: string): boolean => {
+			const st = structs.find((s) => s.name === type);
+			return (
+				!!st &&
+				!st.is_class &&
+				!st.is_simple_type &&
+				!st.is_generic &&
+				struct_needs_destroy(st, { structs, ...tables } as StructTable)
+			);
+		};
+		if (keep_ownership_constants && OWNERSHIP_CONSTANTS.test(vn.value)) return;
 		for (const [param, type] of substitution) {
 			if (vn.value === `${param}_SIZE`) {
 				vn.value = String(raw_type_size(type, structs, tables, traits));
@@ -2682,14 +2726,24 @@ function substitute_raw_in_node(
 				return;
 			}
 			if (vn.value === `${param}_TAKES_OWNERSHIP`) {
-				const st = structs.find((s) => s.name === type);
-				const takes =
-					!!st &&
-					!st.is_class &&
-					!st.is_simple_type &&
-					!st.is_generic &&
-					struct_needs_destroy(st, { structs, ...tables } as StructTable);
-				vn.value = takes ? "true" : "false";
+				vn.value = takes_ownership(type) ? "true" : "false";
+				vn.type = new Type("bool", true);
+				return;
+			}
+			// T_COPY_SHARES: true when the element is move-only (a declared
+			// `mv struct`, or anything that owns something) and has no deep
+			// copy, so a container's `copy()` would share it. Calling one is
+			// an error (type_arg_blocks_copy, the same rule at the call); the
+			// container bodies fold that instance's copying arm away.
+			if (vn.value === `${param}_COPY_SHARES`) {
+				const shares =
+					type !== "string" &&
+					!is_box_type(type, structs) &&
+					!element_copy_struct(type, structs) &&
+					(is_reference_type_arg(new Type(type), structs, traits) ||
+						takes_ownership(type) ||
+						structs.find((st) => st.name === type)?.is_owning === true);
+				vn.value = shares ? "true" : "false";
 				vn.type = new Type("bool", true);
 				return;
 			}
@@ -2770,10 +2824,12 @@ function substitute_raw_in_node(
 				!struct_node.is_class &&
 				!struct_node.is_generic &&
 				struct_needs_destroy(struct_node, { structs, ...tables } as StructTable);
-			value = value.replace(
-				new RegExp(`\\b${param}_TAKES_OWNERSHIP\\b`, "g"),
-				owning_struct ? "1" : "0",
-			);
+			if (!keep_ownership_constants) {
+				value = value.replace(
+					new RegExp(`\\b${param}_TAKES_OWNERSHIP\\b`, "g"),
+					owning_struct ? "1" : "0",
+				);
+			}
 			// T_ENUM_OWNS / T_enum_copy / T_enum_free: a `mv enum` with payloads
 			// keeps the enum copy convention (the callee deep-copies; the caller
 			// frees its own), so a raw body deep-copies its payloads in and frees
@@ -2837,17 +2893,19 @@ function substitute_raw_in_node(
 				new RegExp(`\\b${param}_box_destroy\\b`, "g"),
 				box_elem ? `${type}_destroy` : dead_symbol,
 			);
-			value = value.replace(
-				new RegExp(`\\b${param}_drop\\b`, "g"),
-				owning_struct
-					? // C: a user `#destroy` is the body alone; `_drop` adds the walk.
-						arch === "c" && struct_node.functions.some((f) => f.name === "#destroy")
-						? `${type}_drop`
-						: `${type}_destroy`
-					: pure_asm
-						? "_free"
-						: "free",
-			);
+			if (!keep_ownership_constants) {
+				value = value.replace(
+					new RegExp(`\\b${param}_drop\\b`, "g"),
+					owning_struct
+						? // C: a user `#destroy` is the body alone; `_drop` adds the walk.
+							arch === "c" && struct_node.functions.some((f) => f.name === "#destroy")
+							? `${type}_drop`
+							: `${type}_destroy`
+						: pure_asm
+							? "_free"
+							: "free",
+				);
+			}
 			// Delegated-callee tokens: raw bodies in chunked containers
 			// (StableList's directory chunks) reach the element buffer's mono'd
 			// methods through a stack view. The glued symbol
@@ -2908,7 +2966,9 @@ function substitute_raw_in_node(
 			// (element_copy_struct) — `Array.copy()` calls `T_copy` per
 			// element so the copy owns its own heap state.
 			const copy_struct = element_copy_struct(type, structs);
-			value = value.replace(new RegExp(`\\b${param}_HAS_COPY\\b`, "g"), copy_struct ? "1" : "0");
+			if (!keep_ownership_constants) {
+				value = value.replace(new RegExp(`\\b${param}_HAS_COPY\\b`, "g"), copy_struct ? "1" : "0");
+			}
 			// T_UNWRAP: 1 when T is a generic-argument wrapper whose `value`
 			// is laid out like an array element (an `int[]` row):
 			// `List.to_array()` packs the copied slots down to their values.
@@ -2919,10 +2979,12 @@ function substitute_raw_in_node(
 			// Without one the call sits in a dead arm (C `#if 0`, an asm
 			// branch fold_asm_constants skips but leaves in place), so it
 			// names a symbol that always links.
-			value = value.replace(
-				new RegExp(`\\b${param}_copy\\b`, "g"),
-				copy_struct ? `${type}_copy` : pure_asm ? "_memcpy" : "memcpy",
-			);
+			if (!keep_ownership_constants) {
+				value = value.replace(
+					new RegExp(`\\b${param}_copy\\b`, "g"),
+					copy_struct ? `${type}_copy` : pure_asm ? "_memcpy" : "memcpy",
+				);
+			}
 			// T_IS_VALUE_STRUCT: 1 for a concrete non-class value struct (the
 			// by-reference parameter convention store_take's body relies on),
 			// 0 otherwise. Raw C bodies guard on it via `#if` so the emitted

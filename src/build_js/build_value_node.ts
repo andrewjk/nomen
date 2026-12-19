@@ -87,7 +87,7 @@ export default function build_value_node(node: ValueNode, status: BuildStatus): 
 	// destroying) arms are correct, and the size constants are only read
 	// inside raw bodies (never lowered).
 	if (
-		/^(?:T|TK|TV)_(?:TAKES_OWNERSHIP|ENUM_OWNS|BOX_OWNS|HAS_COPY|IS_VALUE_STRUCT|NEEDS_STRDUP|FAT|IS_PLAIN)$/.test(
+		/^(?:T|TK|TV)_(?:TAKES_OWNERSHIP|ENUM_OWNS|BOX_OWNS|HAS_COPY|COPY_SHARES|IS_VALUE_STRUCT|NEEDS_STRDUP|FAT|IS_PLAIN)$/.test(
 			value,
 		)
 	)

@@ -7,6 +7,135 @@ import { output_batch } from "./output_batch";
 const batch = output_batch("library_instances");
 
 describe("System generics over owning elements", () => {
+	batch.test(
+		"StableList.copy clones Box elements",
+		`import System
+
+struct Pt {
+	var x = 0
+}
+
+pub func main = () {
+	var a = StableList<Box<Pt>>()
+	a.push(Box(Pt()))
+	{
+		const b = a.copy()
+		Console.write("\\{b.length}")
+	}
+	Console.write_line("\\{a.length}")
+}
+`,
+		"stable_list_box_copy",
+		"11\n",
+		{ raw: true, alone: true },
+	);
+
+	batch.test(
+		"StableList.copy deep-copies nested lists",
+		`import System
+
+mv struct Feature {
+	mv tags = StableList<string>()
+	mv kids = StableList<Leaf>()
+}
+
+mv struct Leaf {
+	mv name = ""
+}
+
+pub func main = () {
+	var a = StableList<Feature>()
+	var f = Feature()
+	f.tags.push("t".copy())
+	var l = Leaf()
+	l.name = "leaf".copy()
+	f.kids.push(mv l)
+	a.push(mv f)
+	var b = a.copy()
+	b.push(mv Feature())
+	var c = b.copy()
+	if c.length > 0 {
+		ref e = c.at(0)
+		e.tags.push("u".copy())
+		Console.write_line("\\{e.tags.length} \\{e.kids.length}")
+	}
+	if a.length > 0 {
+		ref e = a.at(0)
+		Console.write_line("\\{e.tags.length} \\{e.kids.at_or_panic(0).name}")
+	}
+	Console.write_line("\\{a.length} \\{b.length} \\{c.length}")
+}
+`,
+		"stable_list_nested_copy",
+		"2 1\n1 leaf\n1 2 2\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"Map.copy deep-copies array, Box and struct values",
+		`import System
+
+mv struct Named {
+	mv string name
+	mv List<string> tags
+}
+
+pub func main = () {
+	var l = Map<string, string[]>()
+	l.set("a", ["q".copy(), "r".copy()])
+	var c = l.copy()
+	c.set("a", ["z".copy()])
+	c.set("b", ["y".copy()])
+	const v = l.get_or_panic("a")
+	Console.write_line("\\{l.length} \\{c.length} \\{v.at_or(1, "")}")
+
+	var o = Map<int, Box<Named>>()
+	o.set(1, Box(Named("x".copy(), List<string>())))
+	{
+		const n = o.copy()
+		Console.write("\\{n.length}")
+	}
+	var q = Map<int, Named>()
+	q.set(1, Named("y".copy(), List<string>()))
+	{
+		const n = q.copy()
+		Console.write("\\{n.length}")
+	}
+	Console.write_line("\\{o.length}\\{q.length}")
+}
+`,
+		"map_copy_owning_values",
+		"1 2 r\n1111\n",
+		{ raw: true },
+	);
+
+	// The element's copy isn't synthesized yet when its List is made.
+	batch.test(
+		"a List of the struct that holds it copies",
+		`import System
+
+mv struct Value {
+	mv name = ""
+	mv items = List<Value>()
+}
+
+pub func main = () {
+	var v = Value()
+	var c = Value()
+	c.name = "child".copy()
+	v.items.push(mv c)
+	{
+		const other = v.items.copy()
+		Console.write_line("\\{other.length} \\{other.at_or_panic(0).name}")
+	}
+	Console.write_line("\\{v.items.length} \\{v.items.at_or_panic(0).name}")
+}
+`,
+		"recursive_list_copy",
+		"1 child\n1 child\n",
+		{ raw: true },
+	);
+
 	// aarch64 copied its own code bytes into the result.
 	batch.test(
 		"Map.get returns a zero struct or data enum for a missing key",

@@ -518,11 +518,76 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		var dst = StableList<T>()
 		var i = 0
 		while i < self.length {
-			var T v = self.at(i)
-			dst.push(v)
+			switch {
+				case T_BOX_OWNS {
+					var T c = self.box_clone_of(self.at(i))
+					dst.push(mv c)
+				}
+				case T_HAS_COPY {
+					var T copied = self.copy_of(self.at(i))
+					dst.push(copied)
+				}
+				case T_COPY_SHARES {
+					// Never called: the checker rejects copy() for such an element.
+					panic("copy() would share the elements")
+				}
+				case _ {
+					var T v = self.at(i)
+					dst.push(v)
+				}
+			}
 			i += 1
 		}
 		return dst
+	}
+
+	// An independent copy of the struct `value` through its own `copy()` (T_HAS_COPY only).
+	internal func copy_of = (self, T value, out T) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_HAS_COPY
+					return T_copy(&(value));
+				#else
+					// Never called (copy() folds the call away).
+					__builtin_trap();
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x1 = &value, x8 = the return buffer (a struct always returns
+				// through it). T_copy takes x0 = &value, x8 = &result.
+				mov x7, #T_HAS_COPY
+				cbz x7, .Lstable_list_copy_of_done
+				mov x0, x1
+				bl T_copy
+				.Lstable_list_copy_of_done:
+			}
+		}
+	}
+
+	// An independent clone of the `Box<T>` wrapper `value` (T_BOX_OWNS only).
+	internal func box_clone_of = (self, T value, mv out T) {
+		#if META.arch == "c" {
+			#raw {
+				#if T_BOX_OWNS
+					return T_box_clone(value);
+				#else
+					// Never called (copy() folds the call away).
+					__builtin_trap();
+				#endif
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x1 = value (the wrapper). Returns x0 = the clone.
+				mov x0, x1
+				mov x7, #T_BOX_OWNS
+				cbz x7, .Lstable_list_box_clone_of_done
+				bl T_box_clone
+				.Lstable_list_box_clone_of_done:
+			}
+		}
 	}
 
 	/**

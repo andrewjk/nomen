@@ -561,8 +561,17 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	// in check_access_node.
 	pub func copy = (self, out Map<TK, TV>) {
 		var dst = Map<TK, TV>()
-		dst.keys = self.keys.copy()
-		dst.values = self.values.copy()
+		// A map whose keys or values can't be copied is never copied: the checker rejects the call.
+		if TK_COPY_SHARES {
+			panic("copy() would share the keys")
+		} else {
+			dst.keys = self.keys.copy()
+		}
+		if TV_COPY_SHARES {
+			panic("copy() would share the values")
+		} else {
+			dst.values = self.values.copy()
+		}
 		dst.used.alloc_u32(self.keys.cap)
 		var i = 0
 		while i < self.keys.cap; i += 1 {

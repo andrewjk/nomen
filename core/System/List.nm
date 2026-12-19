@@ -441,6 +441,10 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 					var T copied = self.copy_at(i)
 					dst.push(copied)
 				}
+				case T_COPY_SHARES {
+					// Never called: the checker rejects copy() for such an element.
+					panic("copy() would share the elements")
+				}
 				case _ {
 					var T v = self.at(i)
 					dst.push(v)
@@ -482,7 +486,7 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	// An independent clone of the `Box<T>` wrapper in slot `i` (T_BOX_OWNS only): a fresh
 	// wrapper with its own copies of the pointee's owned fields (`<Box_T>_box_clone`, the
 	// helper `Array.copy()` uses). Offsets mirror the mono layout (items.data @24).
-	internal func box_clone_at = (self, int i: i >= 0 && i < self.length, out T) {
+	internal func box_clone_at = (self, int i: i >= 0 && i < self.length, mv out T) {
 		#if META.arch == "c" {
 			#raw {
 				#if T_BOX_OWNS

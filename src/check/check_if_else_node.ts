@@ -339,6 +339,7 @@ function is_unchecked_constant_condition(cond: BaseNode | undefined, status: Che
 			value === `${tp}_ENUM_OWNS` ||
 			value === `${tp}_BOX_OWNS` ||
 			value === `${tp}_HAS_COPY` ||
+			value === `${tp}_COPY_SHARES` ||
 			value === `${tp}_HAS_EQ`
 		)
 			return true;
