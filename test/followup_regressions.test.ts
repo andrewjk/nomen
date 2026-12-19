@@ -1234,6 +1234,42 @@ Console.write(sb.to_string())
 		{ js: true },
 	);
 
+	// A generic struct's method checked per instantiation: `ref out T`
+	// returns lend (no element copy, no parameter transfer).
+	batch.test(
+		"ref out returns in a generic struct over an owning type",
+		`
+mv struct Name {
+	mv text = ""
+}
+
+mv struct Holder<T> {
+	mv items = List<T>()
+
+	func first = (self, ref out T) {
+		return self.items.at_or_panic(0)
+	}
+
+	func pick = (self, T fallback, ref out T) {
+		if self.items.length > 0 {
+			return self.items.at_or_panic(0)
+		}
+		return fallback
+	}
+}
+
+var h = Holder<Name>()
+var n = Name()
+n.text = "a".copy()
+h.items.push(mv n)
+var other = Name()
+other.text = "b".copy()
+Console.write(h.first().text + h.pick(other).text)
+`,
+		"generic_ref_out",
+		"aa",
+	);
+
 	// A var assigned in a loop body kept its pre-loop facts after the loop
 	// (the body is checked in a clone), so `best` stayed pinned at -1 and the
 	// guarded `defs.at(best)` was "not satisfied".

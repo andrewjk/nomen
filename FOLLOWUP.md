@@ -955,12 +955,36 @@ Two things were left:
   `check/utils/comptime.ts`). They should now be dead; remove each one
   with a test run on both backends.
 - A System library template's clone is checked but its diagnostics are
-  dropped (`errors: struct.is_library ? [] : …`). Under an owning `T`
-  (`BigInt`, `HttpHeader`, tuples of strings) the check rejects spellings in
-  `List.nm`/`Array.nm`/`Buffer.nm`/`StableList.nm` (`dst.push(v)` without
-  `mv`, `return fallback` from a `ref out T`, `self.at(i)` read as a copy)
-  and `Map.get`'s `return 0` for a string `TV`. Fix the spellings (or the
-  checker rules for `ref out` returns) and then report library errors too.
+  still dropped (`errors: struct.is_library ? [] : …` in
+  check_mono_method). The cases this note first listed are fixed: a
+  `ref out T` return lends (no element-read copy or parameter-transfer
+  error), an unsafe `p[i] = v` store is a byte store, and a System
+  template's `return 0` for a `T` return is T's zero value. A full-suite
+  survey (2026-12-19, counting each instantiation) still found about 1,800
+  errors of these kinds, so reporting can't be switched on yet:
+  - `copy()` of `List`/`StableList`/`Buffer`/`Map` over owning elements:
+    `mv` of a borrowed element, element reads as copies, and Map.copy's
+    "would share the stored instances" on struct/trait elements.
+  - `Box<T>` and trait elements: "Box parameter must be declared `mv` or
+    `ref`" on `Array.set`/`with`/`set_owned`, `List.contains`,
+    `Map.add`/`get_or`, and `at_or`'s "cannot return heap-instance
+    parameter"; HandleBuffer.store/replace's `!=` on a box and its type
+    mismatches.
+  - Elements holding views: "structs with view fields are scope-local" on
+    nearly every List/Buffer accessor (`at`, `push`, `pop`, `set`, …).
+  - Nullable data enums: `at_or_null` over an enum with payloads.
+  - Missing members on some instantiations: `Set<int[]>`'s `hash`/`==`
+    (`_Wrap_Arr_int`), Buffer methods naming `JsonNode` out of scope.
+  - `Coroutine.detach` warning about the discarded `Result`.
+
+  Some may be real bugs on those instantiations (Set over arrays, Map.copy
+  over owning structs), others rules the library is meant to be exempt
+  from. Instrument check_mono_method to print `method_status.errors` and run
+  the suite to get the current list.
+- A System template's `return 0` for a `string` T returns a NULL string
+  (printed as `(null)`), and for a struct T crashed on aarch64 when tried
+  from a user template (`Holder<Name>.zero().text`), so user templates are
+  not given that zero. Map.get/Set.get on a miss return it today.
 
 ## Flaky: https loopback failure test leaks under load
 

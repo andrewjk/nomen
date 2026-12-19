@@ -140,6 +140,13 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 * always an owned value (a borrowed return path is copied).
 	 */
 	returns_borrow?: boolean;
+	/**
+	 * On a System generic struct method's mono clone: the template's return
+	 * type is one of the struct's type parameters, so a `return 0` in the
+	 * body is that type's zero value (Map.get's miss), whatever the
+	 * instantiation.
+	 */
+	returns_type_param_zero?: boolean;
 	/** Source offset of the return slot's `out` keyword (quick fixes). */
 	out_start?: number;
 	/** Source offset of the return slot's first token (`mv`/`ref`/`out`). */

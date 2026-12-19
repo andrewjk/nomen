@@ -1278,10 +1278,14 @@ export default function check_assignment_node(
 		assign.left_value.node_type === "access" &&
 		(assign.left_value as AccessNode).access.node_type === "access_field" &&
 		lhs_field_access_owning(assign.left_value as AccessNode, status);
+	// A raw pointer store (`p[i] = v`, unsafe code only) writes the value's
+	// bytes: who owns them afterwards is the unsafe code's own bookkeeping.
+	const lhs_is_raw_store = assign.left_value.node_type === "index" && !!status.in_unsafe;
 	if (
 		!is_compound &&
 		!assign.swap &&
 		!lhs_is_owning_field_store &&
+		!lhs_is_raw_store &&
 		assign.right_value.node_type === "value" &&
 		!assign.right_value.is_moved
 	) {

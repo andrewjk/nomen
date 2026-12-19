@@ -995,6 +995,14 @@ export function monomorphize(
 		const source = generic_struct.pristine_functions?.get(func) ?? func;
 		const cloned = clone_node(source) as FunctionNode;
 		cloned.checked = false;
+		// The System templates' `return 0` zero value (Map.get's miss). User
+		// templates don't get it: a zero string or struct isn't a usable value.
+		if (
+			generic_struct.is_library &&
+			generic_struct.type_params.includes(source.return_type?.name)
+		) {
+			cloned.returns_type_param_zero = true;
+		}
 		if (func.type_params.length > 0) {
 			// A generic METHOD stays a template on the mono struct: each call
 			// specializes it over its own parameters (specialize_method).

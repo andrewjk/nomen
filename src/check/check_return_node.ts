@@ -265,8 +265,12 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		);
 	}
 	// `return xs.at(0)` of a `mv` struct array element: the read aliases the
-	// slot, so the copy must be spelled.
-	const element_message = element_read_owner_error(ret.value, ret.type, status);
+	// slot, so the copy must be spelled — unless the function returns
+	// `ref out`, which lends the slot to its caller instead of copying it.
+	const lends_return = func?.node_type === "func" && !!(func as FunctionNode).returns_borrow;
+	const element_message = lends_return
+		? undefined
+		: element_read_owner_error(ret.value, ret.type, status);
 	if (element_message)
 		add_error(status, "element_read_needs_copy", element_message, ret.value.start);
 
@@ -374,9 +378,15 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	// local would both destroy the same heap. Same rule family as the
 	// 'ref'-param return above — declare the parameter `mv` (the call site
 	// then transfers with `mv` and the donor is invalidated) or return a
-	// `.copy()`. A `view`/`ref` return re-roots a borrow instead of
+	// `.copy()`. A `view`/`ref`/`ref out` return re-roots a borrow instead of
 	// transferring, so it is exempt.
-	if (func && ret.type.name && !func.return_type.is_view && !func.return_type.is_ref) {
+	if (
+		func &&
+		ret.type.name &&
+		!func.return_type.is_view &&
+		!func.return_type.is_ref &&
+		!lends_return
+	) {
 		const value_node = get_inner_value_node(ret.value);
 		if (value_node?.node_type === "value") {
 			const param = (func as import("../nodes/FunctionNode.ts").default).params.find(
@@ -706,6 +716,14 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 			if (ret.unit_discard) {
 				// `return <value>` in a unit-result function: the value was
 				// evaluated for effect (stamped above) — no type comparison.
+			} else if (
+				(func as FunctionNode).returns_type_param_zero &&
+				ret.value.node_type === "value" &&
+				(ret.value as ValueNode).value === "0"
+			) {
+				// The template's `return 0` for its type parameter: the zero
+				// value of whatever that parameter is here (both backends build
+				// it: a zeroed struct, an empty string, a zeroed enum).
 			} else if (func.return_type.name !== "?") {
 				const return_type = type_from_value_node(ret.value, status);
 				const return_value = coercion_value(ret.value, status, func.return_type);
