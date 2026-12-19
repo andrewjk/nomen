@@ -188,19 +188,21 @@ func sc_romix = (
 
 // Copy x into v at base.
 func sc_save = (ref List<uint32> v { items }, List<uint32> x, int base) {
+	if base < 0 || base + x.length > v.length {
+		return
+	}
 	for k of 0 .. x.length {
-		if base + k >= 0 && base + k < v.length {
-			v.set(base + k, x.at(k))
-		}
+		v.set(base + k, x.at(k))
 	}
 }
 
 // XOR the copy in v at base into x.
 func sc_mix_in = (ref List<uint32> x { items }, List<uint32> v, int base) {
+	if base < 0 || base + x.length > v.length {
+		return
+	}
 	for k of 0 .. x.length {
-		if base + k >= 0 && base + k < v.length {
-			x.set(k, x.at(k) ^ v.at(base + k))
-		}
+		x.set(k, x.at(k) ^ v.at(base + k))
 	}
 }
 

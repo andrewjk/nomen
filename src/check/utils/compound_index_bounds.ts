@@ -1,3 +1,5 @@
+import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
+import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
@@ -29,6 +31,8 @@ export interface CompoundBounds {
  *   upper bound of a non-negative `e`.
  * - `lo + (hi - lo) / c`: in `[lo, hi]` when `hi >= lo`, so `>= 0` when
  *   `lo >= 0` and below every strict upper bound of `hi`.
+ * - `a + k` with a guard fact `a <= L - c` and `k < c`: `< L`; `>= 0`
+ *   when both operands are.
  * - `n - c - i` (or `n - i - c`) with a literal `c >= 1`: `< n` when
  *   `i >= 0`; `>= 0` when `i <= n - c`. The reverse index `xs.length - 1 - i`.
  */
@@ -47,7 +51,7 @@ export default function compound_index_bounds(
 		case "/":
 			return quotient_bounds(op, status);
 		case "+":
-			return midpoint_bounds(op, status);
+			return midpoint_bounds(op, status) ?? sum_bounds(op, status);
 		case "-":
 			return reverse_bounds(op, status);
 	}
@@ -102,6 +106,38 @@ function midpoint_bounds(op: OperationNode, status: CheckStatus): CompoundBounds
 	};
 }
 
+function sum_bounds(op: OperationNode, status: CheckStatus): CompoundBounds | undefined {
+	// a + k, where a guard left `a <= L - c` (or `a < L - c`) and `k < c`
+	// (or `k <= c`, for the strict form): then `a + k < L`. Either operand
+	// may carry the fact.
+	const a = ungroup(op.left_value);
+	const b = ungroup(op.right_value);
+	if (a.node_type !== "value" || b.node_type !== "value") return undefined;
+	const upper: string[] = [];
+	for (const [x, k] of [
+		[a, b],
+		[b, a],
+	] as const) {
+		const decl = status.values.findLast((v) => v.name === (x as ValueNode).value);
+		const forms: [string[] | undefined, "<" | "<="][] = [
+			[decl?.upper_bound_inclusive_exprs, "<"],
+			[decl?.upper_bound_exprs, "<="],
+		];
+		for (const [exprs, k_rel] of forms) {
+			for (const e of exprs ?? []) {
+				const m = e.match(/^(.+) - ([A-Za-z_][\w.]*)$/);
+				if (!m || upper.includes(m[1])) continue;
+				if (proves(k, k_rel, path_node(m[2]), status)) upper.push(m[1]);
+			}
+		}
+	}
+	if (!upper.length) return undefined;
+	return {
+		nonnegative: proves(a, ">=", zero(), status) && proves(b, ">=", zero(), status),
+		upper,
+	};
+}
+
 function reverse_bounds(op: OperationNode, status: CheckStatus): CompoundBounds | undefined {
 	// n - c - i  or  n - i - c
 	const left = ungroup(op.left_value);
@@ -153,6 +189,16 @@ function proves(
 /** Strip parentheses: `(hi - lo)` parses as a `grouped` node. */
 function ungroup(node: BaseNode): BaseNode {
 	while (node.node_type === "grouped") node = (node as unknown as { value: BaseNode }).value;
+	return node;
+}
+
+/** `x.length` as the access chain the prover reads (a bare name stays a value). */
+function path_node(path: string): BaseNode {
+	const parts = path.split(".");
+	let node: BaseNode = new ValueNode(0, parts[0]);
+	for (const field of parts.slice(1)) {
+		node = new AccessNode(0, node, new AccessFieldNode(0, field));
+	}
 	return node;
 }
 

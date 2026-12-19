@@ -712,3 +712,43 @@ ${loop}
 	});
 });
 
+// A guard over a sum (`base + words > v.length` returning) bounds an index
+// `base + k` in a loop with `k < words` (Scrypt's copy loops).
+describe("sum guard before a loop", () => {
+	const errors = (guard: string, between: string, hi: string) =>
+		parse_program(`import System
+func save = (ref List<uint32> v, List<uint32> x, int base, int words) {
+	var w = words
+	if ${guard} {
+		return
+	}
+${between}
+	for k of 0 .. ${hi} {
+		v.set(base + k, x.at_or(k, 0))
+	}
+}
+pub func main = () {}
+`).errors.map((e) => e.message.split("\n")[0]);
+
+	test("proves the shifted index", () => {
+		expect(errors("base < 0 || base + w > v.length", "", "w")).toEqual([]);
+		expect(errors("base < 0 || base + x.length > v.length", "", "x.length")).toEqual([]);
+		// Growing v keeps the bound.
+		expect(errors("base < 0 || base + w > v.length", "\tv.push(1)", "w")).toEqual([]);
+	});
+
+	test("doesn't prove it when a fact is missing or stale", () => {
+		for (const [guard, between, hi] of [
+			// k can reach w
+			["base < 0 || base + w > v.length", "", "w + 1"],
+			// base may be negative
+			["base + w > v.length", "", "w"],
+			// w changed after the guard
+			["base < 0 || base + w > v.length", "\tw = w + 5", "w"],
+			// v shrank after the guard
+			["base < 0 || base + w > v.length", "\tv.clear()", "w"],
+		]) {
+			expect(errors(guard, between, hi)).toHaveLength(1);
+		}
+	});
+});

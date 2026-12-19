@@ -928,10 +928,6 @@ Recorded 2026-12-12, when `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Scrypt`,
 - **`inline` made `sc_rotl` slower** (284 ms vs 113 ms for 512k Salsa calls),
   and the calls stayed: the inline splice doesn't seem to apply to a small
   pure `uint32` helper.
-- **Bounds facts don't follow a hoisted check into a loop**:
-  `if base + words > v.length { return }` before `for k of 0 .. words` does
-  not prove `v.set(base + k, …)`, so the scrypt copy loops keep a per-word
-  guard.
 
 ## `Init.args` holds at most 16 arguments
 

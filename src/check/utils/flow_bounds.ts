@@ -432,6 +432,66 @@ function extract_equality_length(
 }
 
 /**
+ * A guard over a sum of two names against a limit (`base + words <= v.length`,
+ * or `base + words > v.length` failing): record each name's inclusive upper
+ * bound as the limit minus the other (`base <= v.length - words`). An index
+ * `base + k` with `k < words` then proves `< v.length` (compound_index_bounds).
+ * The facts mention `words` and `v.length`, so a change to either sweeps them
+ * (invalidate_token_facts).
+ */
+function record_sum_bound(
+	rel: "<" | "<=" | ">" | ">=",
+	left: BaseNode,
+	right: BaseNode,
+	status: CheckStatus,
+): boolean {
+	// Orient as `sum REL limit` with REL an upper bound on the sum.
+	let sum: BaseNode = left;
+	let limit: BaseNode = right;
+	let upper: "<" | "<=" | undefined = rel === "<" || rel === "<=" ? rel : undefined;
+	if (!upper) {
+		sum = right;
+		limit = left;
+		upper = rel === ">" ? "<" : "<=";
+	}
+	while (sum.node_type === "grouped") sum = (sum as unknown as { value: BaseNode }).value;
+	if (sum.node_type !== "op" || (sum as OperationNode).op !== "+") return false;
+	const add = sum as OperationNode;
+	const name = (n: BaseNode) =>
+		n.node_type === "value" && /^[A-Za-z_]\w*$/.test((n as ValueNode).value)
+			? (n as ValueNode).value
+			: undefined;
+	// Each side as a plain name (which can carry the fact) or a field path
+	// (`x.length`, which can only be the subtracted operand).
+	const path = (n: BaseNode) => (n.node_type === "access" ? expr_to_string(n, status) : undefined);
+	const a = name(add.left_value) ?? path(add.left_value);
+	const b = name(add.right_value) ?? path(add.right_value);
+	const lim = expr_to_string(limit, status);
+	if (!a || !b || !lim || a === b || !/^[A-Za-z_][\w.]*$/.test(a + b)) return false;
+	let recorded = false;
+	for (const [x, other] of [
+		[a, b],
+		[b, a],
+	]) {
+		if (x.includes(".")) continue;
+		const decl = status.values.findLast((v) => v.name === x);
+		if (!decl) continue;
+		recorded = true;
+		// `x + other < L` is `x <= L - other - 1`; keep the inclusive form
+		// only for `<=` and the strict form otherwise.
+		const expr = `${lim} - ${other}`;
+		const add_to = (arr: string[] | undefined) =>
+			arr?.includes(expr) ? arr : [...(arr ?? []), expr];
+		if (upper === "<=") {
+			decl.upper_bound_inclusive_exprs = add_to(decl.upper_bound_inclusive_exprs);
+		} else {
+			decl.upper_bound_exprs = add_to(decl.upper_bound_exprs);
+		}
+	}
+	return recorded;
+}
+
+/**
  * Apply extracted bounds to the status's values.
  * Call this when entering an if/while body where the condition establishes bounds.
  */
@@ -474,6 +534,14 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 				}
 			}
 			return;
+		}
+	}
+
+	// A sum against a limit (`base + words <= v.length`).
+	if (condition.node_type === "op") {
+		const cmp = condition as OperationNode;
+		if (cmp.op === "<" || cmp.op === "<=" || cmp.op === ">" || cmp.op === ">=") {
+			record_sum_bound(cmp.op, cmp.left_value, cmp.right_value, status);
 		}
 	}
 
@@ -1747,6 +1815,10 @@ export function apply_negated_bounds(
 		const swapped = new OperationNode(op.start, flipped, op.right_value, op.left_value, op.type);
 		apply_negated_bounds(swapped, status, refine_numeric, true);
 	}
+
+	// A sum against a limit (`base + words > v.length` failing).
+	const negated = op.op === "<" ? ">=" : op.op === "<=" ? ">" : op.op === ">" ? "<=" : "<";
+	if (record_sum_bound(negated, op.left_value, op.right_value, status)) return;
 
 	// Determine the variable and the expression it's compared against
 	let var_name: string | undefined;
