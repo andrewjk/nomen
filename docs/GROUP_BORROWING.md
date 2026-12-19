@@ -81,7 +81,9 @@ paths:
   ownership (`var`/`mv`) parameter always rejects — it frees the shared
   object, which no field precision makes safe. Aliasing freedom is a
   local-alias affair, and now a declared-effect affair, not a signature
-  affair.
+  affair. The rule (`src/check/utils/param_aliasing.ts`) covers any pair
+  where one side can free: a plain borrow beside a `ref`, the receiver, and
+  a field of the same object (`f(ref b, b.items)`), in either order.
 - **Box-field reads are borrows** rooted at the owner variable
   (`borrow_owner_of`); any `ref self` call on the owner invalidates them
   (`invalidate_borrows_of`, `src/check/utils/borrow.ts`, called at

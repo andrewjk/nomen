@@ -686,6 +686,42 @@ pub func main = () {
 	});
 });
 
+describe("spec: one object, two parameters", () => {
+	const PROGRAM = `
+mv struct Stats {
+    var int hits
+}
+
+mv struct Item {
+    var int weight
+    mv Box<Stats> stats
+}
+
+func move_in = (ref Item item { stats }, Item from) {
+    item.stats = mv Box<Stats>(mv Stats(from.weight))
+}
+
+pub func main = () {
+    var item = Item(1, mv Box<Stats>(mv Stats(2)))
+    var other = Item(5, mv Box<Stats>(mv Stats(6)))
+    move_in(ref item, other)
+}
+`;
+
+	test("two objects are fine", () => {
+		expect(compile_module(PROGRAM)).toEqual([]);
+	});
+
+	test("one object for both is an error", () => {
+		const errors = compile_module(
+			PROGRAM.replace("move_in(ref item, other)", "move_in(ref item, item)"),
+		);
+		expect(errors.map((e) => e.message)).toEqual([
+			"Aliasing: 'item' passed as both 'item' and 'from' — mutable parameter aliasing can cause use-after-free",
+		]);
+	});
+});
+
 describe("tuples", () => {
 	describe("spec: tuples", () => {
 		test("tuple type declaration", () => {

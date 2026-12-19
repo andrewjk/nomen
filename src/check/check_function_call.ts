@@ -59,11 +59,7 @@ import evaluate_const_condition, {
 	evaluate_numeric_or_bool,
 	NON_NEGATIVE_FIELDS,
 } from "./utils/evaluate_const_condition.ts";
-import {
-	declared_sets_disjoint,
-	root_and_path_of,
-	verify_field_effects_at_ref_arg,
-} from "./utils/field_effects.ts";
+import { root_and_path_of, verify_field_effects_at_ref_arg } from "./utils/field_effects.ts";
 import {
 	apply_bounds,
 	collect_return_bounds,
@@ -111,6 +107,7 @@ import {
 	is_pass_by_value_owning_struct,
 	type_owns_heap,
 } from "./utils/ownership.ts";
+import { check_param_aliasing, place_of } from "./utils/param_aliasing.ts";
 import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
 import { enforce_not_iterated, enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -371,6 +368,8 @@ export default function check_function_call(
 	// before anything reads the arguments by position.
 	if (!bind_named_args(node, func, status)) return false;
 	set_resolved_function(node, func);
+	// Read before the checks below move arguments to temporaries.
+	const places = node.params.map(place_of);
 	// A `ref out T` callee lends its result: the one signal every backend's
 	// ownership classification reads (never the method's name or body).
 	if (func.returns_borrow) node.borrow_return = true;
@@ -2742,94 +2741,7 @@ export default function check_function_call(
 		}
 	}
 	enforce_async_scoped_receiver(node, func, self_offset, self_target, status);
-	// Check for parameter aliasing: struct params are passed by pointer.
-	// Track all struct params; when a mutable param (var/mv/ref) shares the
-	// same variable as any previously-seen struct param (const or mutable),
-	// flag aliasing — mutation can cause use-after-free or corrupted reads.
-	const self_param = func.params[0];
-	const self_is_struct =
-		self_param?.is_self_param &&
-		status.structs.find((s) => s.name === self_param.type.name && !s.is_simple_type);
-	const self_is_mutable =
-		self_is_struct && (self_param.type?.is_ref || self_param.declaration === "var");
-
-	const struct_param_seen: Map<
-		string,
-		{ name: string; field_set?: string[]; is_borrow: boolean }[]
-	> = new Map();
-
-	// Track self separately — we check it against mutable params,
-	// but don't add it to the general map (avoids false positives on
-	// patterns like a.add_to(a, b) where self aliases with a const param).
-	let self_tracked_value: string | null = null;
-	if (self_value && self_value !== "?" && self_is_mutable) {
-		self_tracked_value = self_value;
-	}
-
-	for (let i = 0; i < node.params.length; i++) {
-		const param = node.params[i];
-		const func_param = func.params[i + self_offset];
-		if (!func_param) continue;
-
-		const is_struct = !!status.structs.find(
-			(s) => s.name === func_param.type.name && !s.is_simple_type,
-		);
-		if (!is_struct) continue;
-
-		const val = value_from_value_node(param);
-		if (val === "?") continue;
-
-		const is_mutable =
-			func_param.declaration === "var" || func_param.is_moved || func_param.type?.is_ref;
-
-		if (is_mutable) {
-			// Aliasing relaxation (the precision piece of GROUP_BORROWING.md
-			// shortfall 5): two pure `ref` borrows of one object are allowed
-			// when both declare field sets and the sets are PROVABLY
-			// DISJOINT — displacing `items` cannot dangle anything borrowed
-			// through `other`, so the use-after-free shape is unspellable.
-			// Everything else keeps the rejection: a wildcard set may
-			// displace anything; an ownership param (`var`/`mv`) frees the
-			// shared object, which no field precision makes safe; a const
-			// param reads the whole object, so any mutation can tear it.
-			const cur = {
-				name: func_param.name,
-				field_set: func_param.field_set,
-				is_borrow: !!(func_param.is_ref || func_param.type?.is_ref),
-			};
-			const seen: { name: string; field_set?: string[]; is_borrow: boolean }[] = [];
-			if (self_tracked_value === val && self_param) {
-				seen.push({
-					name: "self",
-					field_set: self_param.field_set,
-					// `ref self` carries its ref-ness on the PARAM (parse sets
-					// `is_ref`, the Type is the struct name).
-					is_borrow: !!(self_param.is_ref || self_param.type?.is_ref),
-				});
-			}
-			seen.push(...(struct_param_seen.get(val) ?? []));
-			const blocking = seen.find(
-				(p) =>
-					!(p.is_borrow && cur.is_borrow && declared_sets_disjoint(p.field_set, cur.field_set)),
-			);
-			if (blocking) {
-				add_error(
-					status,
-					"mutable_parameter_aliasing",
-					`Aliasing: '${val}' passed as both '${blocking.name}' and '${func_param.name}' — mutable parameter aliasing can cause use-after-free`,
-					param.start,
-				);
-			}
-		}
-
-		const seen_list = struct_param_seen.get(val) ?? [];
-		seen_list.push({
-			name: func_param.name,
-			field_set: func_param.field_set,
-			is_borrow: !!(func_param.is_ref || func_param.type?.is_ref),
-		});
-		struct_param_seen.set(val, seen_list);
-	}
+	check_param_aliasing(node, func, places, self_target, status);
 
 	// Record known minimum capacity for Buffer after grow/alloc calls.
 	// This lets subsequent `buf.store_int(0, …)` verify `0 < buf.cap`, and

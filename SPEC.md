@@ -922,6 +922,31 @@ A trait's method declaration carries the set, and calls through the trait type
 use it. A conforming method must declare a subset of the trait's set — a
 conformer that widens the set is rejected at the declaration.
 
+#### One Object, Two Parameters
+
+A call can't pass one object to two parameters when the callee could free
+something through one of them while it reads through the other. The order of
+the arguments doesn't matter, the receiver of a method counts as an argument,
+and so does a field of the same object:
+
+```
+func move_in = (ref Item item { stats }, Item from) {
+    item.stats = mv Box<Stats>(mv Stats(from.weight))
+}
+
+var item = Item(1, mv Box<Stats>(mv Stats(2)))
+var other = Item(5, mv Box<Stats>(mv Stats(6)))
+move_in(ref item, other)
+move_in(ref item, item)
+// Error: Aliasing: 'item' passed as both 'item' and 'from'
+```
+
+Declared field sets narrow the rule. A `ref` parameter with an empty set
+displaces nothing, so it may share its object; a part of the object may be
+passed beside it when the set doesn't name that part; and two `ref`
+parameters may share an object when their sets are disjoint. A System method
+may be given its own receiver as a plain argument (`x.add_to(x, y)`).
+
 ### Range Types
 
 Ranges produce an array of integers from `start` to `end` (exclusive):
