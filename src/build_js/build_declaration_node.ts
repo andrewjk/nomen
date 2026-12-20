@@ -17,7 +17,8 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 	// A redeclared name no longer aliases an earlier slot.
 	status.slot_aliases?.delete(node.name);
 	if (emit_value_slot_alias(node, status)) return;
-	const keyword = node.declaration === "const" ? "const" : "let";
+	// `const int x` is assigned later, once on each path.
+	const keyword = node.declaration === "const" && node.value ? "const" : "let";
 	const name = js_name(node.name);
 	const raw = node.value ? expr(node.value, status) : zero_value(node.type, status);
 	// An owning binding of a `mv` struct array element (checker-stamped
