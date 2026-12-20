@@ -509,6 +509,8 @@ export async function run_test_file(
 		if (system.companion) link_args.push(system.companion);
 	}
 	link_args.push(...apple_link_flags(platform, buildResult));
+	// System::Math calls libm, a library of its own on Linux.
+	if (platform === "linux") link_args.push("-lm");
 	try {
 		await execFile_async("clang", link_args, { encoding: "utf8" });
 	} catch (err: any) {

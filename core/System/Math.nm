@@ -1,10 +1,133 @@
 /**
- * Mathematical helper functions
+ * Mathematical functions. All members are static; angles are in radians.
+ *
+ * `abs`, `sign`, `min`, `max` and `clamp` take ints or floats. A `float` result that has no
+ * answer (`Math.sqrt(-1.0)`, `Math.log(-1.0)`) is NaN.
  **/
 pub struct Math {
 	/**
+	 * The ratio of a circle's circumference to its diameter, 3.14159…
+	 **/
+	pub inline func pi = (out float) {
+		return 3.141592653589793
+	}
+
+	/**
+	 * The base of natural logarithms, 2.71828…
+	 **/
+	pub inline func e = (out float) {
+		return 2.718281828459045
+	}
+
+	/**
+	 * The distance of `x` from zero. The smallest int has no positive counterpart, so it
+	 * gives itself.
+	 **/
+	pub func abs = (int x, out int) {
+		if x < 0 {
+			return 0 - x
+		}
+		return x
+	}
+
+	/**
+	 * The distance of `x` from zero.
+	 **/
+	pub func abs = (float x, out float) {
+		return Math.fabs(x)
+	}
+
+	/**
+	 * -1, 0 or 1 as `x` is negative, zero or positive.
+	 **/
+	pub func sign = (int x, out int) {
+		if x < 0 {
+			return -1
+		}
+		if x > 0 {
+			return 1
+		}
+		return 0
+	}
+
+	/**
+	 * -1, 0 or 1 as `x` is negative, zero or positive. NaN gives 0.
+	 **/
+	pub func sign = (float x, out int) {
+		if x < 0.0 {
+			return -1
+		}
+		if x > 0.0 {
+			return 1
+		}
+		return 0
+	}
+
+	/**
+	 * The smaller of `a` and `b`.
+	 **/
+	pub func min = (int a, int b, out int) {
+		if b < a {
+			return b
+		}
+		return a
+	}
+
+	/**
+	 * The smaller of `a` and `b`. When one of them is NaN, the other.
+	 **/
+	pub func min = (float a, float b, out float) {
+		return Math.fmin(a, b)
+	}
+
+	/**
+	 * The larger of `a` and `b`.
+	 **/
+	pub func max = (int a, int b, out int) {
+		if b > a {
+			return b
+		}
+		return a
+	}
+
+	/**
+	 * The larger of `a` and `b`. When one of them is NaN, the other.
+	 **/
+	pub func max = (float a, float b, out float) {
+		return Math.fmax(a, b)
+	}
+
+	/**
+	 * `x` limited to the range from `lo` to `hi`, both included. `lo` must not be above
+	 * `hi`.
+	 **/
+	pub func clamp = (int x, int lo, int hi, out int) {
+		if x < lo {
+			return lo
+		}
+		if x > hi {
+			return hi
+		}
+		return x
+	}
+
+	/**
+	 * `x` limited to the range from `lo` to `hi`, both included. `lo` must not be above
+	 * `hi`. NaN gives NaN.
+	 **/
+	pub func clamp = (float x, float lo, float hi, out float) {
+		if x < lo {
+			return lo
+		}
+		if x > hi {
+			return hi
+		}
+		return x
+	}
+
+	/**
 	 * `base` raised to the power `exp` by repeated multiplication. An `exp` of 0 or less
-	 * gives 1.
+	 * gives 1. `pow` raises a float.
 	 **/
 	pub func power = (int base, int exp, out int) {
 		var result = 1
@@ -21,7 +144,7 @@ pub struct Math {
 	// Square root — stays an inline raw body for speed (see CORE_RAW.md):
 	// the single-fsqrt splice keeps `advance`'s inner loop call-free so it
 	// holds the SLP vector shapes; a real call scalarizes the loop.
-	inline func sqrt = (float x, out float) {
+	pub inline func sqrt = (float x, out float) {
 		#if META.arch == "c" {
 			#raw {
 				return sqrt(x);
@@ -37,7 +160,118 @@ pub struct Math {
 	}
 
 	/**
+	 * The cube root of `x`.
+	 **/
+	foreign func cbrt = (float x, out float)
+
+	/**
+	 * e raised to the power `x`.
+	 **/
+	foreign func exp = (float x, out float)
+
+	/**
 	 * The natural logarithm of `x`.
 	 **/
 	foreign func log = (float x, out float)
+
+	/**
+	 * The base-2 logarithm of `x`.
+	 **/
+	foreign func log2 = (float x, out float)
+
+	/**
+	 * The base-10 logarithm of `x`.
+	 **/
+	foreign func log10 = (float x, out float)
+
+	/**
+	 * The sine of `x` radians.
+	 **/
+	foreign func sin = (float x, out float)
+
+	/**
+	 * The cosine of `x` radians.
+	 **/
+	foreign func cos = (float x, out float)
+
+	/**
+	 * The tangent of `x` radians.
+	 **/
+	foreign func tan = (float x, out float)
+
+	/**
+	 * The angle in radians whose sine is `x`, from -pi/2 to pi/2.
+	 **/
+	foreign func asin = (float x, out float)
+
+	/**
+	 * The angle in radians whose cosine is `x`, from 0 to pi.
+	 **/
+	foreign func acos = (float x, out float)
+
+	/**
+	 * The angle in radians whose tangent is `x`, from -pi/2 to pi/2.
+	 **/
+	foreign func atan = (float x, out float)
+
+	/**
+	 * The nearest whole number at or below `x`: `floor(-1.5)` is -2.0.
+	 **/
+	foreign func floor = (float x, out float)
+
+	/**
+	 * The nearest whole number at or above `x`: `ceil(-1.5)` is -1.0.
+	 **/
+	foreign func ceil = (float x, out float)
+
+	/**
+	 * The nearest whole number to `x`. A half rounds away from zero: `round(2.5)` is 3.0.
+	 **/
+	foreign func round = (float x, out float)
+
+	/**
+	 * `x` without its fraction: `trunc(-1.5)` is -1.0.
+	 **/
+	foreign func trunc = (float x, out float)
+
+	/**
+	 * `x` raised to the power `y`. `power` raises an int.
+	 **/
+	foreign func pow = (float x, float y, out float)
+
+	/**
+	 * The angle in radians, from -pi to pi, of the point `(x, y)` around the origin. Note
+	 * the order: `y` comes first.
+	 **/
+	foreign func atan2 = (float y, float x, out float)
+
+	/**
+	 * The length of the hypotenuse, `sqrt(x * x + y * y)`, without overflowing on the way.
+	 **/
+	foreign func hypot = (float x, float y, out float)
+
+	/**
+	 * Whether `x` is NaN, the result of an operation with no answer. NaN isn't equal to
+	 * anything, itself included, so `==` can't find it.
+	 **/
+	pub func is_nan = (float x, out bool) {
+		return Math.magnitude_bits(x) > 0x7FF0000000000000
+	}
+
+	/**
+	 * Whether `x` is an ordinary number: not NaN and not an infinity.
+	 **/
+	pub func is_finite = (float x, out bool) {
+		return Math.magnitude_bits(x) < 0x7FF0000000000000
+	}
+
+	// The bits of `x` without its sign: above an infinity's they are a NaN's. Tested on
+	// bits because the release C build may assume floats compare as finite numbers.
+	internal func magnitude_bits = (float x, out int) {
+		return ((x.to_bits() << 1) >> 1) as int
+	}
+
+	foreign func fabs = (float x, out float)
+	foreign func fmin = (float a, float b, out float)
+	foreign func fmax = (float a, float b, out float)
 }
