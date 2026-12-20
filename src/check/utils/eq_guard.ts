@@ -3,7 +3,10 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type StructNode from "../../nodes/StructNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 
-const cache = new WeakMap<FunctionNode, number[]>();
+const caches = {
+	EQ: new WeakMap<FunctionNode, number[]>(),
+	ORDER: new WeakMap<FunctionNode, number[]>(),
+};
 
 /**
  * The type-parameter indexes a generic method's body guards with
@@ -11,12 +14,18 @@ const cache = new WeakMap<FunctionNode, number[]>();
  * `false` when the argument has no `==`, so the body still compiles for
  * every instantiation — but the method then silently does nothing, so a
  * call needs `==` on those arguments. This is what makes a method an
- * equality search, whatever it's called.
+ * equality search, whatever it's called. `ORDER` finds `<P>_HAS_ORDER`
+ * guards (`List.sort`) the same way, for `<`.
  */
-export default function eq_guarded_params(generic: StructNode, func: FunctionNode): number[] {
+export default function eq_guarded_params(
+	generic: StructNode,
+	func: FunctionNode,
+	guard: "EQ" | "ORDER" = "EQ",
+): number[] {
+	const cache = caches[guard];
 	const cached = cache.get(func);
 	if (cached) return cached;
-	const names = new Map(generic.type_params.map((p, i) => [`${p}_HAS_EQ`, i]));
+	const names = new Map(generic.type_params.map((p, i) => [`${p}_HAS_${guard}`, i]));
 	const found = new Set<number>();
 	const seen = new Set<object>();
 	const visit = (node: unknown): void => {

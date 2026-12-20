@@ -95,7 +95,7 @@ export default function build_value_node(node: ValueNode, status: BuildStatus): 
 	if (/^(?:T|TK|TV)_SIZE$/.test(value)) return "0n";
 	// An equality guard (`List.contains`): the call site already rejected an
 	// element without `==`, so the searching arm is the live one.
-	if (/^(?:T|TK|TV)_HAS_EQ$/.test(value)) return "true";
+	if (/^(?:T|TK|TV)_HAS_(?:EQ|ORDER)$/.test(value)) return "true";
 	// A reference to a nested function as a VALUE (`apply(plus1, 4)`): the
 	// checker stamps the resolved FunctionNode so the reference uses the
 	// unique emission label, not the bare source name.

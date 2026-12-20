@@ -216,6 +216,282 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	}
 
 	/**
+	 * The index of the first element equal (`==`) to `value`, or -1 when there is none. The
+	 * element type must define `==`, as for `contains`.
+	 **/
+	pub func index_of = (self, T value, out int: out >= -1 && out < self.length) {
+		if T_HAS_EQ {
+			var i = 0
+			while i < self.length; i += 1 {
+				if self.items.load(i) == value {
+					return i
+				}
+			}
+		}
+		return -1
+	}
+
+	/**
+	 * Insert `value` before the element at index `i`, shifting that element and the later ones
+	 * up by one; an index of `length` appends. The value moves into the list. The index must
+	 * be provably within `[0, length]`; use `insert_or_panic` otherwise.
+	 **/
+	pub func insert = (
+		ref self { items },
+		int i: i >= 0 && i <= self.length,
+		mv T value,
+		out: self.length += 1
+	) {
+		self.reserve(1)
+		self.items.shift_up(i, self.length - i)
+		if T_TAKES_OWNERSHIP {
+			self.items.store_take(i, value)
+		} else {
+			self.items.store(i, value)
+		}
+		self.length += 1
+	}
+
+	/**
+	 * Insert `value` before the element at index `i`, as `insert` does. Panics with "index out
+	 * of range" when `i` is outside `[0, length]`.
+	 **/
+	pub func insert_or_panic = (ref self { items }, int i, mv T value, out: self.length += 1) {
+		if i < 0 || i > self.length {
+			panic("index out of range")
+		}
+		self.reserve(1)
+		self.items.shift_up(i, self.length - i)
+		if T_TAKES_OWNERSHIP {
+			self.items.store_take(i, value)
+		} else {
+			self.items.store(i, value)
+		}
+		self.length += 1
+	}
+
+	/**
+	 * Remove every element. The storage is kept, so refilling the list allocates nothing.
+	 **/
+	pub func clear = (ref self { items }, out: self.length = 0) {
+		if T_IS_PLAIN {
+			self.items.zero_range(0, self.length)
+		} else {
+			var i = 0
+			while i < self.length; i += 1 {
+				self.items.destroy_at(i)
+			}
+		}
+		self.length = 0
+	}
+
+	/**
+	 * Reverse the order of the elements, in place.
+	 **/
+	pub func reverse = (ref self { items }, out: self.length += 0) {
+		if self.length < 2 {
+			return
+		}
+		var scratch = List<T>()
+		scratch.borrow_slots(1)
+		var i = 0
+		var j = self.length - 1
+		while i < j; i += 1 {
+			scratch.items.put_slot(0, self.items.data, i)
+			self.items.put_slot(i, self.items.data, j)
+			self.items.put_slot(j, scratch.items.data, 0)
+			j -= 1
+		}
+		scratch.return_slots()
+	}
+
+	/**
+	 * Sort the elements from smallest to largest, in place. Equal elements keep their order.
+	 * The element type must define `<`: numbers, `char`, `string`, and structs with `#op_cmp`.
+	 * Use `sort_by` for any other type or order.
+	 **/
+	// `T_HAS_ORDER` folds the body away for an element without `<`, like `T_HAS_EQ` in
+	// `contains`. The elements only ever move as raw bytes (`put_slot`), so an owning element
+	// keeps its one owner throughout, and the scratch slab owns nothing (`borrow_slots`).
+	pub func sort = (ref self { items }, out: self.length += 0) {
+		if T_HAS_ORDER {
+			if T_IS_VALUE_STRUCT {
+				// Compares its elements in their slots: see `comes_before`.
+				self.sort_by((a, b) => a < b)
+				return
+			}
+			const count = self.length
+			if count < 2 {
+				return
+			}
+			// Runs of 8 by insertion, in place; slot 0 of the scratch slab holds the moving element.
+			var scratch = List<T>()
+			scratch.borrow_slots(count)
+			var start = 0
+			while start < count; start += 8 {
+				var stop = start + 8
+				if stop > count {
+					stop = count
+				}
+				var i = start + 1
+				while i < stop; i += 1 {
+					if self.items.load(i) < self.items.load(i - 1) {
+						scratch.items.put_slot(0, self.items.data, i)
+						var j = i - 1
+						while j > start && scratch.items.load(0) < self.items.load(j - 1) {
+							j -= 1
+						}
+						self.items.shift_up(j, i - j)
+						self.items.put_slot(j, scratch.items.data, 0)
+					}
+				}
+			}
+			// Then merge neighboring runs, each pair's left half through the scratch slab. A pair
+			// already in order is left alone, so sorting a sorted list is one pass.
+			var width = 8
+			while width < count; width *= 2 {
+				var lo = 0
+				while lo + width < count; lo += width * 2 {
+					const mid = lo + width
+					var hi = mid + width
+					if hi > count {
+						hi = count
+					}
+					if self.items.load(mid) < self.items.load(mid - 1) {
+						memcpy(scratch.items.data, self.items.data + (lo * T_SIZE) as uint64, width * T_SIZE)
+						var left = 0
+						var right = mid
+						var to = lo
+						while left < width && right < hi; to += 1 {
+							if self.items.load(right) < scratch.items.load(left) {
+								self.items.put_slot(to, self.items.data, right)
+								right += 1
+							} else {
+								self.items.put_slot(to, scratch.items.data, left)
+								left += 1
+							}
+						}
+						// What is left of the right half is already in place.
+						memcpy(self.items.data + (to * T_SIZE) as uint64, scratch.items.data + (left * T_SIZE) as uint64, (width - left) * T_SIZE)
+					}
+				}
+			}
+			scratch.return_slots()
+		}
+	}
+
+	/**
+	 * Sort the elements in place so that `before(a, b)` is true whenever `a` must come before
+	 * `b`. Elements that neither comes before keep their order.
+	 *
+	 * ```
+	 * people.sort_by((a, b) => a.age < b.age)
+	 * names.sort_by((a, b) => a > b) // largest first
+	 * ```
+	 **/
+	// The same sort as `sort`, spelled twice so that `sort` compares numbers and strings
+	// without a closure call.
+	pub func sort_by = (ref self { items }, func (T a, T b, out bool) before, out: self.length += 0) {
+		const count = self.length
+		if count < 2 {
+			return
+		}
+		// Runs of 8 by insertion, in place; slot 0 of the scratch slab holds the moving element.
+		var scratch = List<T>()
+		scratch.borrow_slots(count)
+		var start = 0
+		while start < count; start += 8 {
+			var stop = start + 8
+			if stop > count {
+				stop = count
+			}
+			var i = start + 1
+			while i < stop; i += 1 {
+				if self.comes_before(i, self, i - 1, before) {
+					scratch.items.put_slot(0, self.items.data, i)
+					var j = i - 1
+					while j > start && scratch.comes_before(0, self, j - 1, before) {
+						j -= 1
+					}
+					self.items.shift_up(j, i - j)
+					self.items.put_slot(j, scratch.items.data, 0)
+				}
+			}
+		}
+		// Then merge neighboring runs, each pair's left half through the scratch slab. A pair
+		// already in order is left alone, so sorting a sorted list is one pass.
+		var width = 8
+		while width < count; width *= 2 {
+			var lo = 0
+			while lo + width < count; lo += width * 2 {
+				const mid = lo + width
+				var hi = mid + width
+				if hi > count {
+					hi = count
+				}
+				if self.comes_before(mid, self, mid - 1, before) {
+					memcpy(scratch.items.data, self.items.data + (lo * T_SIZE) as uint64, width * T_SIZE)
+					var left = 0
+					var right = mid
+					var to = lo
+					while left < width && right < hi; to += 1 {
+						if self.comes_before(right, scratch, left, before) {
+							self.items.put_slot(to, self.items.data, right)
+							right += 1
+						} else {
+							self.items.put_slot(to, scratch.items.data, left)
+							left += 1
+						}
+					}
+					// What is left of the right half is already in place.
+					memcpy(self.items.data + (to * T_SIZE) as uint64, scratch.items.data + (left * T_SIZE) as uint64, (width - left) * T_SIZE)
+				}
+			}
+		}
+		scratch.return_slots()
+	}
+
+	// Whether `before` puts element `i` ahead of element `j` of `other`. A struct element is
+	// borrowed in its slot: `load` would copy it, strings and all, for every comparison.
+	internal func comes_before = (self, int i, List<T> other, int j, func (T a, T b, out bool) before, out bool) {
+		if T_IS_VALUE_STRUCT {
+			ref a = self.at(i)
+			ref b = other.at(j)
+			return before(a, b)
+		} else {
+			return before(self.items.load(i), other.items.load(j))
+		}
+	}
+
+	// `Map.keys`, `Map.values` and `Set.to_list` (INTERNAL): `items` holds a copy of a hash
+	// table's slab, whose filled slots are the nonzero words of `used`. Close the gaps.
+	internal func pack = (ref self { items }, Buffer<int> used) {
+		var count = 0
+		var i = 0
+		while i < self.items.cap; i += 1 {
+			if used.load_u32(i) != 0 {
+				self.items.put_slot(count, self.items.data, i)
+				count += 1
+			}
+		}
+		memset(self.items.data + (count * T_SIZE) as uint64, 0, (self.items.cap - count) * T_SIZE)
+		self.length = count
+	}
+
+	// Scratch slots for `sort` and `reverse` (INTERNAL): elements pass through them as raw
+	// bytes that the sorted list still owns, so `return_slots` frees the slab without
+	// destroying what it last held.
+	internal func borrow_slots = (ref self { items }, int count) {
+		self.items.init_view(calloc(count, T_SIZE), count)
+		self.length = count
+	}
+	internal func return_slots = (ref self { items }) {
+		free(self.items.data)
+		self.items.clear_view()
+		self.length = 0
+	}
+
+	/**
 	 * A new array holding a copy of every element, in order — for APIs that take an
 	 * `Array<T>` (`Process` arguments, say). Elements are copied like `copy()`: strings get
 	 * their own bytes, and a struct with a `copy()` goes through it.

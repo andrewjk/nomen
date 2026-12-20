@@ -172,6 +172,7 @@ export const ERROR_CODES = {
 	duplicate_type_parameter: "error",
 	element_read_needs_copy: "error",
 	elements_not_equatable: "error",
+	elements_not_ordered: "error",
 	else_if_not_supported: "error",
 	else_in_match: "error",
 	else_in_switch: "error",

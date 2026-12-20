@@ -603,6 +603,32 @@ pub mv struct HandleBuffer<T>: Copyable {
 		}
 	}
 
+	// Copy the raw word of slot `src` of the slab at `from` into slot `dst`: the instance
+	// MOVES, nothing is destroyed or zeroed (the counterpart of `Buffer.put_slot`, with the
+	// same duties for the caller).
+	internal inline func put_slot = (ref self {}, int dst, uint64 from, int src) {
+		#if META.arch == "c" {
+			#raw {
+				((long long *)(unsigned long long)self->data)[dst] = ((long long *)(unsigned long long)from)[src];
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = dst, x2 = from, x3 = src
+				ldr x0, [x19, #8]
+				ldr x9, [x2, x3, lsl #3]
+				str x9, [x0, x1, lsl #3]
+			}
+		}
+	}
+
+	// Move the raw words of `count` slots from `src` to `src + 1`, which must be dead (the
+	// counterpart of `Buffer.shift_up`). The caller overwrites slot `src` without freeing it.
+	internal func shift_up = (ref self {}, int src, int count) {
+		const from = self.data + (src * 8) as uint64
+		memmove(from + 8 as uint64, from, count * 8)
+	}
+
 	/**
 	 * A borrowed view of the slots in `[start, end)`. Invalidated if the buffer is
 	 * reassigned.

@@ -97,6 +97,7 @@ import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value from "./utils/type_from_value.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
+import type_has_ordering from "./utils/type_has_ordering.ts";
 import type_name from "./utils/type_name.ts";
 import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.ts";
 import { with_bound_wrappers } from "./utils/wrapped_args.ts";
@@ -2753,6 +2754,12 @@ function substitute_raw_in_node(
 			// other instantiation folds that arm away.
 			if (vn.value === `${param}_HAS_EQ`) {
 				vn.value = type_has_equality(type, structs, tables) ? "true" : "false";
+				vn.type = new Type("bool", true);
+				return;
+			}
+			// T_HAS_ORDER: the same for `<`, guarding `List.sort`.
+			if (vn.value === `${param}_HAS_ORDER`) {
+				vn.value = type_has_ordering(type, structs, tables) ? "true" : "false";
 				vn.type = new Type("bool", true);
 				return;
 			}

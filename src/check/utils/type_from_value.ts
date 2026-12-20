@@ -35,7 +35,8 @@ export default function type_from_value(
 			value === `${tp}_BOX_OWNS` ||
 			value === `${tp}_HAS_COPY` ||
 			value === `${tp}_COPY_SHARES` ||
-			value === `${tp}_HAS_EQ`
+			value === `${tp}_HAS_EQ` ||
+			value === `${tp}_HAS_ORDER`
 		) {
 			const in_library = status.stack.some(
 				(n) => n.node_type === "func" && (n as { is_library?: boolean }).is_library,

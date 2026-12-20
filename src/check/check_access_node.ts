@@ -97,6 +97,7 @@ import { hoist_viewed_struct } from "./utils/take_owned.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
+import type_has_ordering from "./utils/type_has_ordering.ts";
 import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import { view_fields_invalidated } from "./utils/view_fields.ts";
@@ -1844,6 +1845,19 @@ export function check_access_function_node(
 					status,
 					"elements_not_equatable",
 					`${eq_generic.name}<${elem_name}>.${node.name}() compares elements with '==', which '${elem_name}' doesn't define — declare '#op_eq' on it or conform it to 'Equatable'`,
+					node.start,
+				);
+				return false;
+			}
+		}
+		// The same for `<` (`List.sort`, guarded with `T_HAS_ORDER`).
+		for (const index of eq_guarded_params(eq_generic, eq_func, "ORDER")) {
+			const elem_name = eq_args[index]?.name;
+			if (elem_name && !type_has_ordering(elem_name, status.structs, status)) {
+				add_error(
+					status,
+					"elements_not_ordered",
+					`${eq_generic.name}<${elem_name}>.${node.name}() compares elements with '<', which '${elem_name}' doesn't define — declare '#op_cmp' on it, or pass an ordering to 'sort_by'`,
 					node.start,
 				);
 				return false;

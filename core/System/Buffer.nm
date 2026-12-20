@@ -1347,6 +1347,69 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 		}
 	}
 
+	// Copy the raw bytes of slot `src` of the slab at `from` into slot `dst`: the element MOVES,
+	// nothing is copied deeply, freed or zeroed. The caller keeps track of which slot owns it
+	// (`List.sort` permutes its elements through a scratch slab with this), and that both
+	// indices are in range: a sort's scan index is more than the prover follows.
+	internal inline func put_slot = (ref self {}, int dst, uint64 from, int src) {
+		#if META.arch == "c" {
+			#raw {
+				((T*)(unsigned long long)self->data)[dst] = ((T*)(unsigned long long)from)[src];
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = dst, x2 = from, x3 = src
+				ldr x0, [x19, #8]
+				mov x4, #T_SIZE
+				madd x0, x1, x4, x0
+				madd x1, x3, x4, x2
+				cmp x4, #16
+				b.gt .Lbuffer_put_slot_T_copy
+				cmp x4, #8
+				b.gt .Lbuffer_put_slot_T_pair
+				cmp x4, #1
+				b.eq .Lbuffer_put_slot_T_1
+				cmp x4, #2
+				b.eq .Lbuffer_put_slot_T_2
+				cmp x4, #4
+				b.eq .Lbuffer_put_slot_T_4
+				ldr x9, [x1]
+				str x9, [x0]
+				b .Lbuffer_put_slot_T_end
+				.Lbuffer_put_slot_T_1:
+				ldrb w9, [x1]
+				strb w9, [x0]
+				b .Lbuffer_put_slot_T_end
+				.Lbuffer_put_slot_T_2:
+				ldrh w9, [x1]
+				strh w9, [x0]
+				b .Lbuffer_put_slot_T_end
+				.Lbuffer_put_slot_T_4:
+				ldr w9, [x1]
+				str w9, [x0]
+				b .Lbuffer_put_slot_T_end
+				.Lbuffer_put_slot_T_pair:
+				ldp x9, x10, [x1]
+				stp x9, x10, [x0]
+				b .Lbuffer_put_slot_T_end
+				.Lbuffer_put_slot_T_copy:
+				mov x2, x4
+				bl _memcpy
+				.Lbuffer_put_slot_T_end:
+			}
+		}
+	}
+
+	// Move the raw bytes of `count` slots from `src` to `src + 1`, which must be dead (the
+	// insertion counterpart of `move_range`). Slot `src` still holds its old bytes: the
+	// caller overwrites it without freeing them. In range is the caller's job, as for
+	// `put_slot`.
+	internal func shift_up = (ref self {}, int src, int count) {
+		const from = self.data + (src * T_SIZE) as uint64
+		memmove(from + T_SIZE as uint64, from, count * T_SIZE)
+	}
+
 	// Internal: zeroes slots without reclaiming mv elements.
 	internal inline func zero = (ref self {}, int len) {
 		memset(self.data, 0, len * T_SIZE)
