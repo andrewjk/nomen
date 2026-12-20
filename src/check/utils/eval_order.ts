@@ -196,8 +196,6 @@ export function keep_receiver_first(
 	at: number,
 	status: CheckStatus,
 ): BaseNode {
-	// A loop's update builds its temporaries too early (FOLLOWUP.md).
-	if (status.in_loop_update) return target;
 	const later = [...call.params, ...status.allocations.slice(at)];
 	if (!later.some(calls)) return target;
 	const self = call.resolved_function?.params[0];

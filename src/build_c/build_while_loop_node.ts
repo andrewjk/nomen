@@ -238,6 +238,12 @@ export default function build_while_loop_node(
 	// cannot run here — the update must re-evaluate every iteration).
 	const build_update_expr = (): void => {
 		if (!node.update) return;
+		if (node.update.node_type === "block") {
+			status.code += `({ `;
+			build_node(node.update, status);
+			status.code += ` })`;
+			return;
+		}
 		const owned = discarded_owned_result_type(node.update, status);
 		if (!owned) {
 			build_node(node.update, status);

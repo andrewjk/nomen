@@ -962,18 +962,6 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
 
-## A loop's update clause reads its arguments too early
-
-`while x < 100; x = dbl(x + 1) { x += 10 }` passes `dbl` the value `x` had
-before the body, on both native backends (11 14 20 … instead of 11 34 80).
-The update's hoisted arguments (`node.update.allocations`) are collected with
-the condition's and built at the loop head (`build_while_loop_node.ts` in both
-backends). They need to be built where the update runs, and `nir/cfg.ts` needs
-their reads moved from the header block to the update. Until then a receiver
-in an update stays inline (`in_loop_update` in `check/utils/eval_order.ts`),
-so it still runs after its arguments, and an owning struct temp there leaks on
-aarch64.
-
 ## `?.` runs a call's arguments when the target is null
 
 `mk(2)?.add(say(3)) ?? -1` runs `say(3)` on both native backends even when

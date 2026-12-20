@@ -385,8 +385,6 @@ export default function build_while_loop_node(
 /** The condition's temps that hold a struct by value (`nm(i).tag(2)`). */
 function condition_struct_temps(node: WhileLoopNode, status: BuildStatus): DeclarationNode[] {
 	const temps = new Set(collect_allocations(node));
-	// The update reads its own temps after the body.
-	if (node.update) for (const temp of collect_allocations(node.update)) temps.delete(temp);
 	return status.scoped_declarations.filter((decl) => {
 		if (!temps.has(decl) || decl.is_ref_binding || decl.type.is_array) return false;
 		const name = resolve_struct_name(decl.type.name, decl.type.type_args, status);

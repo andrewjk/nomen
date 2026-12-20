@@ -546,7 +546,7 @@ function infer_const_expr_type(
  * return — a borrowed return (e.g. `list.at(0)`) is owned by its receiver and
  * must NOT be freed here.
  */
-function hoist_discarded_class_results(block: BlockNode, status: CheckStatus) {
+export function hoist_discarded_class_results(block: BlockNode, status: CheckStatus) {
 	for (let i = 0; i < block.statements.length; i++) {
 		const child = block.statements[i];
 		const result_type = discarded_class_result_type(child, status);

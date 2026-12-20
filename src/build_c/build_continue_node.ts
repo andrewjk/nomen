@@ -11,7 +11,10 @@ export default function build_continue_node(node: ContinueNode, status: BuildSta
 	// iteration. Mirrors aarch64's emit_cleanup_to_loop_depth.
 	const update = status.loop_updates?.[status.loop_updates.length - 1];
 	if (update) {
+		// Each copy of the update declares its own temporaries.
+		const emitted = status.emitted_allocations && new Set(status.emitted_allocations);
 		build_node(update, status);
+		status.emitted_allocations = emitted;
 		status.code += ";\n";
 	}
 	// An `async` block between here and the loop is left early: cancel and

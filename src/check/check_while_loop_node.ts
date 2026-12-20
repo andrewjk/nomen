@@ -16,6 +16,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
+import scope_loop_update from "./utils/scope_loop_update.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { bool_condition_error } from "./utils/type_name.ts";
 
@@ -59,9 +60,8 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	check_block_node(while_loop, while_status);
 
 	if (while_loop.update) {
-		while_status.in_loop_update = true;
 		check_node(while_loop.update, while_status);
-		while_status.in_loop_update = false;
+		while_loop.update = scope_loop_update(while_loop.update, while_status);
 	}
 
 	// The body may have executed before the post-loop code, so invalidations

@@ -35,6 +35,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import { nullable_slot_element, wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
+import scope_loop_update from "./utils/scope_loop_update.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
@@ -559,6 +560,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 
 	if (for_loop.update) {
 		check_node(for_loop.update, for_status);
+		for_loop.update = scope_loop_update(for_loop.update, for_status);
 	}
 
 	// The body may have executed before the post-loop code, so invalidations

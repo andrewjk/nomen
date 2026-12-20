@@ -1262,7 +1262,7 @@ function walk_stmt_inner(walk: Walk, node: BaseNode): void {
 			walk.loop(() => {
 				walk_expr(walk, wh.condition);
 				for (const s of wh.statements) walk_stmt(walk, s);
-				if (wh.update) walk_expr(walk, wh.update);
+				if (wh.update) walk_update(walk, wh.update);
 			});
 			return;
 		}
@@ -1278,7 +1278,7 @@ function walk_stmt_inner(walk: Walk, node: BaseNode): void {
 				walk_expr(walk, fl.list);
 				walk_expr(walk, fl.item);
 				for (const s of fl.statements) walk_stmt(walk, s);
-				if (fl.update) walk_expr(walk, fl.update);
+				if (fl.update) walk_update(walk, fl.update);
 				if (fl.index) walk_expr(walk, fl.index);
 			});
 			return;
@@ -1298,6 +1298,11 @@ function walk_stmt_inner(walk: Walk, node: BaseNode): void {
 		case "let": {
 			const value = (node as unknown as { value?: BaseNode }).value;
 			if (value) walk.interval(() => walk_expr(walk, value));
+			return;
+		}
+		case "block": {
+			for (const s of (node as unknown as { statements: BaseNode[] }).statements)
+				walk_stmt(walk, s);
 			return;
 		}
 		case "switch": {
@@ -1352,6 +1357,12 @@ function walk_stmt_inner(walk: Walk, node: BaseNode): void {
 			return;
 		}
 	}
+}
+
+/** A loop's update: an expression, or the block scope_loop_update.ts made. */
+function walk_update(walk: Walk, node: BaseNode): void {
+	if (node.node_type === "block") walk_stmt(walk, node);
+	else walk_expr(walk, node);
 }
 
 /** A call nested inside a larger expression (`acc = acc + f(x.copy())`)

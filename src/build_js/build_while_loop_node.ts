@@ -1,4 +1,6 @@
 import type BaseNode from "../nodes/BaseNode.ts";
+import type DeclarationNode from "../nodes/DeclarationNode.ts";
+import type NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import type WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import { emit, emit_loop_body, expr, stmt } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -32,6 +34,12 @@ export default function build_while_loop_node(node: WhileLoopNode, status: Build
 /** The `; update` clause as a JS expression (no trailing semicolon). */
 export function update_expression(node: BaseNode | undefined, status: BuildStatus): string {
 	if (!node) return "";
+	if (node.node_type === "block") {
+		// Temporaries are inlined here, so the block holds just the update.
+		const inner = (node as NestedBlockNode).statements[0];
+		const discarded = inner.node_type === "declare" ? (inner as DeclarationNode).value : inner;
+		return update_expression(discarded, status);
+	}
 	if (node.node_type === "assign") {
 		const assign = node as unknown as {
 			left_value: Parameters<typeof expr>[0];
