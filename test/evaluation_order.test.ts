@@ -387,3 +387,15 @@ order(
 		"10 11 11",
 	],
 );
+
+// `s + "x"` is folded at compile time only while `s` is never written.
+order(
+	"a concat after its string was written",
+	"eval_order_11",
+	[
+		`var s = "a"\ns = s + "b"\nconst r = s + "x"\nConsole.write("\\{r}")`,
+		`var s = "a"\nconst q = add_s(ref s)\nconst r = s + "x"\nConsole.write("\\{r} \\{q}")`,
+		`async {\nvar s = "a"\ns = s + "b"\nconst r = s + "x"\nConsole.write("\\{r}")\n}`,
+	],
+	["abx", "a!x a!", "abx"],
+);
