@@ -472,14 +472,17 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	if (return_type_top?.is_array && node.value.node_type === "array") {
 		const arr = node.value as ArrayValuesNode;
 		array_literal_len = arr.values.length;
-		const struct_element = status.structs.find(
-			(s) => s.name === return_type_top.name && !s.is_simple_type,
-		);
-		const element_size = struct_element
-			? struct_element.is_class
-				? 8
-				: get_struct_size(return_type_top.name, status)
-			: aarch64_size(return_type_top.name);
+		const struct_element = return_type_top.elem
+			? undefined
+			: status.structs.find((s) => s.name === return_type_top.name && !s.is_simple_type);
+		// A nested literal's slots are row pointers.
+		const element_size = return_type_top.elem
+			? 8
+			: struct_element
+				? struct_element.is_class
+					? 8
+					: get_struct_size(return_type_top.name, status)
+				: aarch64_size(return_type_top.name);
 		const start = allocate_stack_space(status, 8 + array_literal_len * element_size, element_size);
 		emit_asm(status, `mov x0, #${array_literal_len}\n`);
 		emit_asm(status, `str x0, [x29, #${start}]\n`);
@@ -1458,7 +1461,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			const struct_element = return_type.elem
 				? undefined
 				: status.structs.find((s) => s.name === return_type.name && !s.is_simple_type);
-			const element_size = nested_return
+			const element_size = return_type.elem
 				? 8
 				: struct_element
 					? struct_element.is_class

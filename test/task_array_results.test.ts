@@ -208,3 +208,55 @@ async {
 		);
 	});
 });
+
+describe("nested array ownership", () => {
+	// aarch64 freed a nested array twice when it was read from a field, which
+	// is also how `!!` reads one out of a Result, and returned a nested string
+	// literal's rows at the wrong offsets.
+	batch.test(
+		"nested arrays read through !! and from a field",
+		`import System
+
+error Bad {
+	case bad
+}
+
+mv struct Board {
+	pub var Array<Array<int>> rows
+}
+
+func grid = (int n, out Array<Array<int>>) {
+	return [[n, 1], [2, 3, 4]]
+}
+
+func names = (int n, out Array<Array<string>>) {
+	return [["a\\{n}", "b\\{n}"], ["c\\{n}"]]
+}
+
+func get = (int n, out Array<Array<int>> ! Bad) {
+	return grid(n)
+}
+
+func get_names = (int n, out Array<Array<string>> ! Bad) {
+	return names(n)
+}
+
+pub func main = () {
+	const a = get(1) !! return
+	Console.write("\\{a.length} ")
+	const b = get_names(7) !! return
+	for row of b {
+		for x of row {
+			Console.write("\\{x} ")
+		}
+	}
+	const g = Board(grid(5))
+	const r = g.rows
+	Console.write("\\{r.length} \\{g.rows.length}")
+}
+`,
+		"nested_array_field_reads",
+		"2 a7 b7 c7 2 2",
+		{ raw: true },
+	);
+});

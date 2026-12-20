@@ -3022,6 +3022,9 @@ function build_declaration(
 					(node.value as AccessNode).access.node_type === "access_func");
 			if (!is_call_init) {
 				if (!status.heap_array_vars) status.heap_array_vars = new Set();
+				// A plain field read (`const r = g.rows`, a generic's unwrapped
+				// `T`) borrows the field's buffer: its owner frees it.
+				if (is_field_struct_borrow(node)) node.moved_to_owner = true;
 				if (!node.transferred_to_outer) {
 					status.heap_array_vars.add(node.name);
 					if (!status.heap_nested_array_types) status.heap_nested_array_types = new Map();
