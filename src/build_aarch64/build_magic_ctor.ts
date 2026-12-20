@@ -9,12 +9,13 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import c_function_name from "../build_c/utils/c_function_name.ts";
 import c_type from "../build_c/utils/c_type.ts";
 import { c_env_field_type, emit_closure_env_type } from "../build_c/utils/closure_env.ts";
+import { should_emit_definition } from "../build_c/utils/is_system_definition.ts";
 import { task_label_c } from "../build_common/cancel_watch_runtime.ts";
 import { has_destroy } from "../build_common/destroy_analysis.ts";
 import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
-import { result_slot_free_c } from "../build_common/result_slot_free.ts";
+import { is_wrapped_array_result, result_slot_free_c } from "../build_common/result_slot_free.ts";
 import { spawn_env_destroys_moved_arg } from "../build_common/spawn_moved_arg.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -43,6 +44,28 @@ function result_cell_c(slot_c_type: string, returns_value: boolean): string {
 
 // Destroy symbols already exported for env destructors, per build.
 const exported_destroys = new WeakMap<BuildStatus, Set<string>>();
+
+/** Mono struct methods are file-local asm labels: export an underscored
+ *  global alias (once per program) so the companion's C call links. One that
+ *  lives in the prebuilt System object is already exported there. */
+function export_destroy(status: BuildStatus, fn: string): void {
+	const struct = status.structs.find((s) => `${s.name}_destroy` === fn);
+	if (
+		struct &&
+		!should_emit_definition(struct, status.emit_mode, status.structs, status.system_struct_names)
+	) {
+		return;
+	}
+	let exported = exported_destroys.get(status);
+	if (!exported) {
+		exported = new Set();
+		exported_destroys.set(status, exported);
+	}
+	if (exported.has(fn)) return;
+	exported.add(fn);
+	emit_asm(status, `.globl _${fn}\n_${fn} = ${fn}\n`);
+}
+
 /**
  * The `Spawnable` construction (the deferred-call special form — the library
  * `Thread(fn(args))` / `Coroutine(fn(args))`, or any other `Spawnable`
@@ -308,6 +331,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 		node.function_return_type,
 		status,
 		`__nomen_spawn_${id}_slot_free`,
+		(fn) => export_destroy(status, fn),
 	);
 	if (slot_free) c += slot_free;
 	// The generalized Awaitable instance is trait-dispatchable: the helper
@@ -347,18 +371,7 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 			if (moved_struct_arg[i] && env_destroys_moved[i]) {
 				const fn = `${struct_mono_names[i]}_destroy`;
 				c += `void ${fn}(struct ${struct_mono_names[i]} *);\n`;
-				// Mono struct methods are file-local asm labels: export an
-				// underscored global alias (once per program) so the
-				// companion's C call links.
-				let exported = exported_destroys.get(status);
-				if (!exported) {
-					exported = new Set();
-					exported_destroys.set(status, exported);
-				}
-				if (!exported.has(fn)) {
-					exported.add(fn);
-					emit_asm(status, `.globl _${fn}\n_${fn} = ${fn}\n`);
-				}
+				export_destroy(status, fn);
 			}
 		}
 		c += `static void __nomen_spawn_${id}_env_destroy(void *_p) {\n`;
@@ -708,7 +721,10 @@ function build_fn_value_ctor_a64(
 		result_store = `*(a->result_slot) = nomen_str_dup(_r);`;
 	}
 	const dispose_fn =
-		!returns_value || dup_result || (!is_class_ret && !is_trait_ret && !is_struct_ret);
+		!returns_value ||
+		dup_result ||
+		is_wrapped_array_result(node.function_return_type) ||
+		(!is_class_ret && !is_trait_ret && !is_struct_ret);
 
 	let c = `// --- function-value spawn construction site ${id} (${kind}) ---\n`;
 	// Trait vtable for the generalized Awaitable flavor (see the call form).
@@ -720,6 +736,7 @@ function build_fn_value_ctor_a64(
 		node.function_return_type,
 		status,
 		`__nomen_spawn_${id}_slot_free`,
+		(fn) => export_destroy(status, fn),
 	);
 	if (slot_free) c += slot_free;
 	if (env_def) c += env_def;

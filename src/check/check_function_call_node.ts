@@ -83,6 +83,11 @@ import {
 	resolve_declared_struct,
 	resolve_type_arg_names,
 } from "./utils/resolve_declared_type.ts";
+import {
+	adapt_spawned_call,
+	adapt_spawned_lambda,
+	spawn_result_wrapper,
+} from "./utils/spawn_adapter.ts";
 import { spawn_arg_root_name } from "./utils/spawn_region.ts";
 import is_spawnable_construction from "./utils/spawnable.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
@@ -1966,7 +1971,10 @@ function check_magic_ctor(node: FunctionCallNode, status: CheckStatus, name: str
 	if (spawned) spawned.address_escaped = true;
 	validate_spawn_args_sendable(call, status);
 	stamp_spawn_ctor(node, name);
-	const return_type = call.type;
+	// An array or nullable result travels through the task in its wrapper.
+	const wrapper = spawn_result_wrapper(name, call.type, status);
+	if (wrapper) adapt_spawned_call(node, call, wrapper, status);
+	const return_type = wrapper ?? call.type;
 	// Monomorphize the class for T so its body (fields, #destroy) is
 	// emitted for this instantiation; a non-generic class is stamped bare.
 	const result_type_arg = spawn_result_type_arg(return_type);
@@ -2147,6 +2155,8 @@ function check_magic_ctor_fn_value(
 		// captures are recorded during the body check (CLOSURE.md
 		// Phase 2).
 		if (!lambda.name) synthesize_lambda_name(lambda, status);
+		const wrapper = spawn_result_wrapper(name, lambda.return_type, status);
+		if (wrapper) adapt_spawned_lambda(lambda, wrapper);
 		if (!check_node(lambda, status)) return false;
 		return_type = lambda.return_type;
 	} else {
@@ -2162,6 +2172,15 @@ function check_magic_ctor_fn_value(
 			}
 			if (status.moved_variables?.has(value.value)) {
 				add_error(status, "use_after_mv", `Variable '${value.value}' used after mv`, first.start);
+				return false;
+			}
+			if (spawn_result_wrapper(name, decl.func_return_type, status)) {
+				add_error(
+					status,
+					"expects_unevaluated_call",
+					`${name}(${value.value}) can't run a stored function whose result is an array or nullable: write the lambda in ${name}(...) itself, or pass a call`,
+					first.start,
+				);
 				return false;
 			}
 			// The construction MOVES the closure out of the local: the task's
@@ -2189,6 +2208,15 @@ function check_magic_ctor_fn_value(
 			if (fn.params.filter((p) => !p.is_self_param).length > 0) {
 				zero_arg_error();
 				return false;
+			}
+			// An array or nullable result needs its wrapper, which the call form
+			// handles.
+			if (spawn_result_wrapper(name, fn.return_type, status)) {
+				const call = new FunctionCallNode(first.start, value.value);
+				call.file_id = node.file_id;
+				call.namespace = node.namespace;
+				node.params[0] = call;
+				return check_magic_ctor(node, status, name);
 			}
 			// Stamp the resolution exactly as check_value_node does for a
 			// function referenced as a VALUE, so the build materializes the
@@ -3790,7 +3818,8 @@ function spawn_ctor_arg_type(
 	}
 	if (return_type?.name && type_contains_unresolved_param(return_type, status)) return undefined;
 	const t = new Type(ctor_struct.name);
-	t.type_args = [spawn_result_type_arg(return_type)];
+	const wrapper = spawn_result_wrapper(ctor_struct.name, return_type, status);
+	t.type_args = [wrapper ?? spawn_result_type_arg(return_type)];
 	return t;
 }
 

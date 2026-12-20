@@ -1,5 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import { wrapped_type_arg } from "../check/utils/wrapped_args.ts";
 import type Type from "../nodes/Type.ts";
+import { has_destroy } from "./destroy_analysis.ts";
 import { mono_type_name } from "./mono_name.ts";
 
 /**
@@ -16,8 +18,11 @@ import { mono_type_name } from "./mono_name.ts";
  * is zero too.
  *
  * Walked: strings, value structs and tuples (field by field), and enums with
- * data such as `Result` (the active case's payload). Classes, arrays,
- * containers and nullable fields are left alone.
+ * data such as `Result` (the active case's payload). A struct with its own
+ * `#destroy` (`List<int>`, a file handle) and the wrapper an array or nullable
+ * result travels in (check/utils/spawn_adapter.ts) are destroyed whole, unless
+ * the cell was zeroed: their first word is non-zero once constructed. Classes
+ * and bare array and nullable fields are left alone.
  */
 
 /** The field appended to `struct nomen_future` (after the race fields). */
@@ -39,19 +44,33 @@ export function result_slot_free_c(
 	type: Type | undefined,
 	status: BuildStatus,
 	name: string,
+	on_destroy?: (destroy_name: string) => void,
 ): string | undefined {
 	if (!type?.name || type.name === "string") return undefined;
 	if (type.is_array || type.is_view || type.is_nullable || type.is_ref) return undefined;
 	const tag = mono_type_name(type);
 	if (!owning_enum(tag, status) && !value_struct(tag, status)) return undefined;
-	const body = free_stmts(type, status, "(*v)", 0);
+	const destroyed = new Set<string>();
+	const body = free_stmts(type, status, "(*v)", 0, destroyed);
 	if (!body.length) return undefined;
+	for (const s of destroyed) on_destroy?.(`${s}_destroy`);
 	return (
+		[...destroyed].map((s) => `void ${s}_destroy(struct ${s} *self);\n`).join("") +
 		`static void ${name}(void *_p) {\n` +
 		`\tstruct ${tag} *v = (struct ${tag} *)_p;\n` +
 		body.map((s) => `\t${s}\n`).join("") +
 		`}\n`
 	);
+}
+
+/**
+ * Whether a lambda's result is an array in its wrapper. An array never shares
+ * memory with the lambda's captures (arrays can't be captured, and their
+ * elements are copies), so the closure can be freed once it has returned.
+ */
+export function is_wrapped_array_result(type: Type | undefined): boolean {
+	const wrapped = type?.name ? wrapped_type_arg(type.name) : undefined;
+	return !!wrapped?.is_array;
 }
 
 function owning_enum(tag: string, status: BuildStatus) {
@@ -64,7 +83,13 @@ function value_struct(tag: string, status: BuildStatus) {
 	);
 }
 
-function free_stmts(type: Type, status: BuildStatus, expr: string, depth: number): string[] {
+function free_stmts(
+	type: Type,
+	status: BuildStatus,
+	expr: string,
+	depth: number,
+	destroyed: Set<string>,
+): string[] {
 	if (!type?.name || depth > 8) return [];
 	if (type.is_array || type.is_view || type.is_nullable || type.is_ref) return [];
 	if (type.name === "string") return [`free((void *)${expr}.ptr);`];
@@ -75,7 +100,8 @@ function free_stmts(type: Type, status: BuildStatus, expr: string, depth: number
 		for (const c of en.cases) {
 			const inner: string[] = [];
 			for (const p of c.params) {
-				inner.push(...free_stmts(p.type, status, `${expr}._data._${c.name}.${p.name}`, depth + 1));
+				const payload = `${expr}._data._${c.name}.${p.name}`;
+				inner.push(...free_stmts(p.type, status, payload, depth + 1, destroyed));
 			}
 			if (inner.length) {
 				out.push(`if (${expr}.tag == ${tag}_${c.name}) {`, ...inner.map((s) => `\t${s}`), `}`);
@@ -85,9 +111,13 @@ function free_stmts(type: Type, status: BuildStatus, expr: string, depth: number
 	}
 	const st = value_struct(tag, status);
 	if (!st) return [];
+	if (has_destroy(st) || (st.is_synthetic && st.is_owning && wrapped_type_arg(st.name))) {
+		destroyed.add(tag);
+		return [`if (*(void **)&${expr}) ${tag}_destroy(&${expr});`];
+	}
 	const out: string[] = [];
 	for (const f of st.fields) {
-		out.push(...free_stmts(f.type, status, `${expr}.${f.name}`, depth + 1));
+		out.push(...free_stmts(f.type, status, `${expr}.${f.name}`, depth + 1, destroyed));
 	}
 	return out;
 }

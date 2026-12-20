@@ -963,9 +963,12 @@ one `ror`. Using `w` registers for `uint32` arithmetic would remove both
 costs. `asm_narrow.ts` does something like it for `int32` in loops. The
 `System::Crypto` code that works on 32-bit words would gain too.
 
-## A task can't return an array
+## A tuple can't hold an array or a nullable type argument
 
-`List<Task<Array<int>>>` doesn't accept `Thread(f()).start()` when `f` returns
-an `Array<int>`: "Type mismatch in param: Task<int> (expected
-Task__Wrap_Arr_int)". The started task's type drops the array. Returning a
-`string` or a struct works, which is what bench's `-mt` programs do.
+`func f = (out [Array<int>, int])` is rejected ("'_Tuple_Arr_int_int' cannot be
+copyable"), and a generic returning `[A, B]` fails when `A` is a nullable or an
+array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
+`Task.all(a, b)` doesn't work when either task returns one (`Task.race` and
+`Task.any` do). A plain `[int?, int]` tuple is fine. Tuples holding a heap array
+would have to own it, like a `mv struct`; for nullables, substituting the
+tuple's type arguments should use the wrapped type.

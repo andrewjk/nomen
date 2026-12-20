@@ -2,7 +2,7 @@ import { task_label_c } from "../build_common/cancel_watch_runtime.ts";
 import { has_destroy, struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
-import { result_slot_free_c } from "../build_common/result_slot_free.ts";
+import { is_wrapped_array_result, result_slot_free_c } from "../build_common/result_slot_free.ts";
 import { spawn_env_destroys_moved_arg } from "../build_common/spawn_moved_arg.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { is_built_in_type } from "../built_in_types.ts";
@@ -663,6 +663,7 @@ function build_fn_value_ctor(
 	if (
 		!returns_value ||
 		dup_result ||
+		is_wrapped_array_result(node.function_return_type) ||
 		(!is_class_or_trait_ret(node, status) && !is_struct_ret(node, status))
 	) {
 		header += `\t__nomen_closure_dispose(a->fn);\n`;

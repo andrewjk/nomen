@@ -52,6 +52,9 @@ export { wrapped_type_arg };
 /** Wrapper struct names whose field owns heap memory (an `mv` wrapper). */
 const OWNING = new Set<string>();
 
+/** The wrapper structs generated for each program, by name. */
+const CREATED = new WeakMap<RootNode, Map<string, StructNode>>();
+
 /**
  * The type a generic is instantiated on for argument `arg`: the wrapper
  * struct's type for a nullable or array argument, `arg` itself otherwise.
@@ -88,6 +91,15 @@ function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructN
 	const name = type_arg_wrapper_name(inner);
 	const existing = status.structs.find((s) => s.name === name);
 	if (existing) return existing;
+	// Each function body checks with its own struct table, so one made for
+	// another body isn't in this one.
+	const root = status.stack[0] as RootNode | undefined;
+	const made = root && CREATED.get(root)?.get(name);
+	if (made) {
+		status.structs.push(made);
+		status.types.push(name);
+		return made;
+	}
 	// A dynamic array owns its buffer too (check_struct_node's Copyable
 	// verifier counts a heap-array field as owning).
 	const is_heap_array = inner.storage_kind === "heap_array";
@@ -109,6 +121,10 @@ function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructN
 	struct.functions.push(init);
 	status.structs.push(struct);
 	status.types.push(name);
+	if (root) {
+		if (!CREATED.has(root)) CREATED.set(root, new Map());
+		CREATED.get(root)!.set(name, struct);
+	}
 	// A non-owning wrapper around a nullable scalar/simple enum is never a
 	// trait object (the user cannot name it) and has no destroy pass that
 	// reads the constructed-stamp word: drop the leading vtable word so an
@@ -119,7 +135,6 @@ function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructN
 		struct.is_headerless = true;
 		if (layout_struct_size(name, status) <= 8) struct.is_headerless = false;
 	}
-	const root = status.stack[0] as RootNode | undefined;
 	if (root) place_wrapper(root, struct, inner, status);
 	// A nullable key (`Set<int?>`, `Map<string?, V>`) needs the wrapper to
 	// hash and compare: it conforms to Hashable/Equatable exactly when the
