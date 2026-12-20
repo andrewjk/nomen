@@ -570,3 +570,62 @@ run(
 	Console.write("\\{i}\\n")`,
 	"0 1 2 3 4 5 5\n",
 );
+
+// A lowered `&&` used as a receiver.
+run(
+	"lowered && as a receiver (a5)",
+	`	const c = size("ab") == 2
+	const z = opta(2)
+	Console.write("\\{z == null} \\{(opta(2) == null) && opta(1) != null}\\n")`,
+	"true true\n",
+);
+run(
+	"lowered && as a receiver (b1)",
+	`	const c = size("ab") == 2
+	Console.write("\\{c && opta(1) != null}\\n")`,
+	"true\n",
+);
+run(
+	"lowered && as a receiver (b3)",
+	`	const c = size("ab") == 2
+	Console.write("\\{(c == true) && mkp(say(1)) != null}\\n")`,
+	"1 true\n",
+);
+run(
+	"lowered && as a receiver (b4)",
+	`	const c = size("ab") == 2
+	Console.write("\\{c && yes(size(word(1)))}\\n")`,
+	"true\n",
+);
+run(
+	"lowered && as a receiver (c1)",
+	`	const c = size("ab") == 2
+	Console.write("\\{(if c -> 1 else -> 2)} \\{(if c -> 1.5 else -> 2.5)} \\{c && yes(size(word(1))) || yes(say(2))}\\n")`,
+	"1 1.5 true\n",
+);
+run(
+	"lowered && as a receiver (c2)",
+	`	const c = size("ab") == 2
+	const d = !(c && yes(size(word(1))))
+	const e = (c && yes(size(word(1)))) == (c || yes(say(1)))
+	Console.write("\\{d} \\{e} \\{!(c && yes(say(0)))}\\n")`,
+	"0 false true true\n",
+);
+run(
+	"lowered && as a receiver (d1)",
+	`	const c = size("ab") == 2
+	var r0 = say(3)
+	var int[8] a5 = [1, 2, 3, 4, 5, 6, 7, 8]
+	const v = (switch { case ((a5.at(r0 & 7) as int32) <= (5 as int32)) && ((switch { case r0 != 1 -> 1 case _ -> 2 }) >= 1) -> 7 case _ -> 8 })
+	Console.write("\\{v}\\n")`,
+	"3 7\n",
+);
+run(
+	"lowered && as a receiver (d2)",
+	`	const c = size("ab") == 2
+	var r0 = say(3)
+	var int[8] a5 = [1, 2, 3, 4, 5, 6, 7, 8]
+	const v = (a5.at(r0 & 7) <= 5) && ((if r0 != 1 -> 1 else -> 2) >= 1)
+	Console.write("\\{v}\\n")`,
+	"3 true\n",
+);

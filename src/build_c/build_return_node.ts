@@ -388,7 +388,9 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	{
 		const ret_type_here = status.function_return_type || node.type;
 		const ret_trait_here = status.traits.find((t) => t.name === ret_type_here?.name);
-		const val_t = type_from_value_node(node.value);
+		// (A branch value joins through the return's own path, arm by arm.)
+		const is_flow = ["if", "match", "switch"].includes(node.value.node_type);
+		const val_t = is_flow ? undefined : type_from_value_node(node.value);
 		const val_struct =
 			ret_trait_here && val_t?.name
 				? status.structs.find(

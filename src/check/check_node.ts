@@ -150,6 +150,12 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 		}
 		case "access": {
 			result = check_access_node(node as AccessNode, status);
+			// `"\{a && f(g())}"`: an operator the check lowered to an `if` is
+			// still one operand, which the backends join in parentheses.
+			const access = node as AccessNode;
+			if (access.target?.node_type === "if" && (access.target as IfElseNode).short_circuit) {
+				access.target = new GroupedNode(access.target.start, access.target);
+			}
 			break;
 		}
 		case "if": {

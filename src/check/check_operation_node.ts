@@ -308,8 +308,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		const saved_bounds = snapshot_all_bounds(status);
 		const saved_null = snapshot_null_state(status);
 		narrow_condition(op.left_value, status, true);
-		const temps_at = status.allocations.length;
-		const right_ok = check_node(op.right_value, status);
+		const [right_ok, temps_at] = check_right_operand(op, status);
 		restore_all_bounds(status, saved_bounds);
 		restore_null_state(status, saved_null);
 		if (!right_ok) return false;
@@ -330,8 +329,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		const saved_bounds = snapshot_all_bounds(status);
 		const saved_null = snapshot_null_state(status);
 		narrow_condition(op.left_value, status, false, { refine: true });
-		const temps_at = status.allocations.length;
-		const right_ok = check_node(op.right_value, status);
+		const [right_ok, temps_at] = check_right_operand(op, status);
 		restore_all_bounds(status, saved_bounds);
 		restore_null_state(status, saved_null);
 		if (!right_ok) return false;
@@ -1851,6 +1849,24 @@ function short_circuit_if(op: OperationNode): IfElseNode {
 	);
 	iff.short_circuit = is_and ? "&&" : "||";
 	return iff;
+}
+
+/**
+ * Check the right operand of `a && b` / `a || b` with the temps still pending
+ * (the left's) parked, as an `if` parks its condition's: a nested `switch`
+ * would otherwise take them into one of its cases. Returns where its own
+ * temps start.
+ */
+function check_right_operand(op: OperationNode, status: CheckStatus): [boolean, number] {
+	const pending = status.allocations;
+	status.allocations = [];
+	let ok: boolean;
+	try {
+		ok = check_node(op.right_value, status);
+	} finally {
+		status.allocations = pending.concat(status.allocations);
+	}
+	return [ok, pending.length];
 }
 
 /**
