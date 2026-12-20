@@ -157,7 +157,7 @@ and pidigits. Level with C on levenshtein. The gaps of 10% and more:
 | mandelbrot       | 52      | 44  | 44   |
 | lru              | 562     | 467 | 552  |
 
-The C backend trails Rust by more than 3% on components only (merkletrees
+The C backend trails Rust by more than 5% on components only (merkletrees
 240 / 231, binarytrees 428 / 417 are the next closest). The json gap is
 spread over `float.to_decimal`, `json_ser_value` and `float.parse_at`.
 
