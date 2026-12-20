@@ -2263,7 +2263,7 @@ pub func main = (Init init) {
 				// Every return of `build` is a bare `return items` and items is read
 				// nowhere else — the pure-transfer shape: the binding constructs in
 				// the caller's variable and the returns copy nothing.
-				 default_platform;
+				default_platform;
 				// C shape: the binding IS `_return_val` (constructed once, no local
 				// `items`, no copy at the return).
 				const parsed = parse_raw(input);
@@ -2814,9 +2814,10 @@ pub func main = (Init init) {
 			// copy coalescer reads it from there.
 			expect(seq).toMatch(/add x0, (x19|x0), #8\n+mov x1, #1\nbl _List_Node_reserve/);
 			expect(seq).toContain("add x0, x19, #8\nbl _List_Node_append_slot_ptr");
-			// The slot pointer goes straight to the init's result register (the
-			// frame spill and its reload are dead and dropped).
-			expect(seq).toContain("mov x8, x0\nbl Node_init");
+			// The slot pointer stays in x0, where the init takes it: the frame
+			// spill and its reload are dead and dropped, and so is the copy to x8,
+			// which Node_init never reads.
+			expect(seq).toMatch(/bl _List_Node_append_slot_ptr\n+\.Lipp_slot_\d+:\n+bl Node_init/);
 			expect(seq).toContain("add x9, x19, #8");
 			expect(seq).toContain("str x10, [x9, #8]");
 			expect(seq).toContain("bl Node_init");

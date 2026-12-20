@@ -10,6 +10,7 @@ import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
 import { eliminate_dead_cycle_moves_lines } from "./build_aarch64/asm_cycle_dead_moves.ts";
 import { drop_dead_frames_lines } from "./build_aarch64/asm_dead_frame.ts";
 import { drop_dead_labels_lines } from "./build_aarch64/asm_dead_labels.ts";
+import { element_forward_lines } from "./build_aarch64/asm_element_forward.ts";
 import { element_promote_lines } from "./build_aarch64/asm_element_promote.ts";
 import { duplicate_epilogues_lines } from "./build_aarch64/asm_epilogue_dup.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
@@ -27,6 +28,7 @@ import { convert_loop_invariant_branches_lines } from "./build_aarch64/asm_if_co
 import { remove_inline_rebinds_lines } from "./build_aarch64/asm_inline_rebind.ts";
 import { thread_jumps_lines } from "./build_aarch64/asm_jump_thread.ts";
 import { rewrite_large_frame_offsets_lines } from "./build_aarch64/asm_large_frame.ts";
+import { late_dce_lines } from "./build_aarch64/asm_late_dce.ts";
 import { inline_tiny_leaf_calls_lines } from "./build_aarch64/asm_leaf_call_inline.ts";
 import {
 	drop_leaf_frames_lines,
@@ -40,6 +42,7 @@ import {
 } from "./build_aarch64/asm_load_cse.ts";
 import { localize_labels_lines } from "./build_aarch64/asm_local_labels.ts";
 import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.ts";
+import { loop_bounds_lines } from "./build_aarch64/asm_loop_bounds.ts";
 import { loop_carry_lines } from "./build_aarch64/asm_loop_carry.ts";
 import {
 	promote_loop_slots_late_lines,
@@ -1100,6 +1103,13 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(coalesce_copies_lines);
 		step(forward_stores_to_loads_lines);
 		step(eliminate_dead_cycle_moves_lines);
+		// With the lengths in registers, a chain of bounds tests becomes one
+		// (see asm_loop_bounds.ts), and with the data pointers in registers,
+		// elements indexed again in the same iteration stay in registers (see
+		// asm_element_forward.ts).
+		step(loop_bounds_lines);
+		step(element_forward_lines);
+		step(eliminate_dead_cycle_moves_lines);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the
@@ -1175,6 +1185,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// instead and drop the copy (see asm_vector_copies.ts).
 		step(propagate_vector_copies_lines);
 		step(forward_fp_reloads_lines);
+		// What all the folds above left computed and unread (see
+		// asm_late_dce.ts).
+		step(late_dce_lines);
 		step(drop_leaf_frames_lines);
 		// A calling function's local area that the slot passes emptied (no
 		// x29- or sp-relative access left) drops its `sub`/`add sp` (see

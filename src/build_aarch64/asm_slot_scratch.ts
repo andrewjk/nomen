@@ -1,5 +1,5 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
-import { frame_is_private, local_slots } from "./asm_call_slot_regs.ts";
+import { local_slots, private_frame_top } from "./asm_call_slot_regs.ts";
 import { analyze_cfg, function_chunk_bounds } from "./asm_cycle_dead_moves.ts";
 import { defs_mask, MASK_WORDS, type RegMask, transfer_mask, xw_live } from "./asm_liveness.ts";
 
@@ -23,8 +23,8 @@ import { defs_mask, MASK_WORDS, type RegMask, transfer_mask, xw_live } from "./a
  * written anywhere on that range can carry it:
  *
  * - every access to the slot is a whole 64-bit `str xA|xzr` / `ldr xD`
- *   (local_slots) and the frame is reachable only as `[x29, #k]`
- *   (frame_is_private);
+ *   (local_slots) and the slot is reachable only as `[x29, #k]`
+ *   (private_frame_top);
  * - the slot is never read before a store on any path (not live at
  *   entry);
  * - no call (`bl`/`blr`/`svc`) and no unparsed line sits on the range;
@@ -75,8 +75,9 @@ function rewrite_chunk(lines: string[]): boolean {
 		}
 	}
 	if (body < 0) return false;
-	if (!frame_is_private(lines, 0, body, lines.length)) return false;
-	const slots = local_slots(lines, body, lines.length);
+	const top = private_frame_top(lines, 0, body, lines.length);
+	if (top === null) return false;
+	const slots = local_slots(lines, body, lines.length).filter((s) => s.off + 8 <= top);
 	if (slots.length === 0) return false;
 	const a = analyze_cfg(lines.join("\n"));
 	if (!a || a.blocks.length === 0 || a.lines.length !== lines.length) return false;

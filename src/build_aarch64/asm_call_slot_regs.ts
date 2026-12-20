@@ -142,24 +142,34 @@ export function local_slots(lines: string[], body: number, end: number): Local[]
 }
 
 /**
- * Whether the frame slots are reachable only as `[x29, #k]`: x29 appears
- * nowhere else in the body, and no sp-relative access or address reaches
- * up into the frame (sp sits below x29 by whatever the code has pushed or
- * reserved, tracked along the text).
+ * The frame offset below which slots are reachable only as `[x29, #k]`:
+ * Infinity when the whole frame is, null when nothing is known. An address
+ * taken with `add xK, x29, #k` reaches its object at k and up (and the
+ * length word an array keeps just below its data), never a slot under it —
+ * the rule asm_frame_escape.ts uses. x29 must appear in no other form, and
+ * no sp-relative access or address may reach up into the frame (sp sits
+ * below x29 by whatever the code has pushed or reserved, tracked along the
+ * text).
  */
-export function frame_is_private(
+export function private_frame_top(
 	lines: string[],
 	start: number,
 	body: number,
 	end: number,
-): boolean {
+): number | null {
+	let top = Infinity;
 	let depth = 0;
 	for (let i = body; i < end; i++) {
 		const t = lines[i].trim();
 		if (t === "" || t.startsWith("//")) continue;
 		const code = t.replace(/\s*\/\/.*$/, "");
 		if (code === LDP_FRAME) continue;
-		if (/\bx29\b/.test(code.replace(/\[x29(?:, #\d+)?\]/g, ""))) return false;
+		const address = /^add x\d+, x29, #(\d+)$/.exec(code);
+		if (address) {
+			top = Math.min(top, Number(address[1]) - 8);
+			continue;
+		}
+		if (/\bx29\b/.test(code.replace(/\[x29(?:, #\d+)?\]/g, ""))) return null;
 		if (!/\bw?sp\b/.test(code)) continue;
 		let m: RegExpExecArray | null;
 		if ((m = /^sub sp, sp, #(\d+)$/.exec(code))) {
@@ -175,15 +185,15 @@ export function frame_is_private(
 			if (depth < 0) depth = 0;
 		} else if ((m = /\[sp(?:, #(\d+))?\]$/.exec(code))) {
 			const k = m[1] === undefined ? 0 : Number(m[1]);
-			if (k + 16 > depth) return false;
+			if (k + 16 > depth) return null;
 		} else if ((m = /^add x\d+, sp, #(\d+)$/.exec(code))) {
 			// An address into the pushed area: assume it spans to its top.
-			if (Number(m[1]) >= depth) return false;
+			if (Number(m[1]) >= depth) return null;
 		} else {
-			return false;
+			return null;
 		}
 	}
-	return true;
+	return top;
 }
 
 function rewrite_function(lines: string[], start: number, end: number): boolean {
@@ -340,9 +350,12 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 	// Written locals: a slot whose every access is a whole 64-bit
 	// `str`/`ldr` lives in the register outright (no store kept).
 	const locals: Local[] = [];
-	if (mutable_slots_on && frame_is_private(lines, start, body, end)) {
+	const top = mutable_slots_on ? private_frame_top(lines, start, body, end) : null;
+	if (top !== null) {
 		const taken = new Set(chosen.map((c) => c.off));
-		const found = local_slots(lines, body, end).filter((l) => !taken.has(l.off));
+		const found = local_slots(lines, body, end).filter(
+			(l) => !taken.has(l.off) && l.off + 8 <= top,
+		);
 		// One save and one restore per call of the function: worth it only
 		// for a slot a loop keeps coming back to (accesses on a straight
 		// path are often a rarely-run arm, such as a buffer's grow path).

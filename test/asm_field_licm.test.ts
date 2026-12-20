@@ -29,7 +29,6 @@ test("field licm -- header fields load once when the loop stores elements", () =
 	const out = run(loop("ldr d0, [x3, x12, lsl #3]", "str d0, [x3, x12, lsl #3]"));
 	expect(before_loop(out)).toEqual(["ldr x16, [x15, #16]", "ldr x17, [x15, #32]"]);
 	expect(out.slice(out.indexOf("L.top:")).join("\n")).not.toContain("[x15,");
-	expect(out.join("\n")).not.toContain("param_fields");
 });
 
 test("field licm -- an element address computed above its store counts", () => {

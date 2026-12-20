@@ -4,6 +4,7 @@ import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
 import type Type from "../nodes/Type.ts";
+import { mask_from_names } from "./asm_liveness.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
 import { NUM_REG_ARGS } from "./utils/stack_args.ts";
 import { get_type_size, layout_fields, layout_header_size } from "./utils/struct_layout.ts";
@@ -12,25 +13,49 @@ import { get_type_size, layout_fields, layout_header_size } from "./utils/struct
  * The line a function carries after its label for each parameter that points
  * at a struct:
  *
- *     // param_fields step x0 16 32 56 72
+ *     // param_fields step x0 16 32* 56 72*
  *
  * x0 points at a struct whose words at those byte offsets are plain fields
  * (nested value structs included): a list's length and data pointer, an int,
- * a string's two halves. asm_field_licm.ts reads it, then drops it.
+ * a string's two halves. A `*` marks the data pointer of a Buffer. Each
+ * Buffer owns its allocation, so two starred fields of one parameter never
+ * point into the same memory. (Buffer.init_view borrows a slab, but only as
+ * a StableList's staging field, whose slab no sibling field points at.)
+ *
+ * Read by asm_field_licm.ts and the passes after it; asm_late_dce.ts drops
+ * the fact lines.
  */
 export const PARAM_FIELDS = "// param_fields ";
+
+/**
+ * The line a function carries when it returns at most one word, in x0 (or
+ * d0): nothing it leaves in x1 is read by its caller.
+ *
+ *     // one_word_return step
+ */
+export const ONE_WORD_RETURN = "// one_word_return ";
 
 /** Enough for any struct a hot loop reads; keeps a huge one's line short. */
 const MAX_FIELDS = 64;
 
 /** Emit the function's fact lines. The slots are the ABI's, as in the
  *  prologue: a pair (string, view, nullable scalar, variadic) takes two. */
-export function emit_param_fields(
+export function emit_function_facts(
 	params: ParameterNode[],
+	returns: Type,
 	label: string,
 	first_slot: number,
 	status: BuildStatus,
 ): void {
+	const plain =
+		!returns.is_array &&
+		!returns.is_view &&
+		!returns.is_ref &&
+		!returns.is_pointer &&
+		!returns.is_nullable;
+	if (plain && (returns.name === "" || ONE_WORD_TYPES.has(returns.name))) {
+		emit_asm(status, `${ONE_WORD_RETURN}${label}\n`);
+	}
 	let slot = first_slot;
 	for (const param of params) {
 		const type = param.type;
@@ -53,14 +78,29 @@ export function emit_param_fields(
 
 /** The word offsets of `type`'s plain 8-byte fields, or none when the
  *  parameter isn't a plain pointer to a struct with a header word. */
-function param_field_offsets(type: Type, status: BuildStatus): number[] {
-	const out: number[] = [];
+const ONE_WORD_TYPES = new Set([
+	"bool",
+	"char",
+	"float",
+	"int",
+	"int8",
+	"int16",
+	"int32",
+	"int64",
+	"uint8",
+	"uint16",
+	"uint32",
+	"uint64",
+]);
+
+function param_field_offsets(type: Type, status: BuildStatus): string[] {
+	const out: string[] = [];
 	if (type.is_array || type.is_view || type.is_pointer || type.is_nullable) return out;
 	collect(type.name, 0, status, out);
 	return out;
 }
 
-function collect(name: string, base: number, status: BuildStatus, out: number[]): void {
+function collect(name: string, base: number, status: BuildStatus, out: string[]): void {
 	const struct = status.structs.find((s) => s.name === name && !s.is_simple_type);
 	// A struct without its header word can be as small as one field, and then
 	// storing a list element may overwrite the field.
@@ -78,11 +118,67 @@ function collect(name: string, base: number, status: BuildStatus, out: number[])
 		if (out.length >= MAX_FIELDS) return;
 		if (value_struct) collect(type.name, offset, status, out);
 		else if (!is_fixed_array(type) && !payload_enum) {
-			if (size === 8 || size === 16) out.push(offset);
-			if (size === 16) out.push(offset + 8);
+			const owned = field.name === "data" && /^(?:Handle)?Buffer(?:_|$)/.test(name);
+			if (size === 8 || size === 16) out.push(`${offset}${owned && struct.is_library ? "*" : ""}`);
+			if (size === 16) out.push(`${offset + 8}`);
 		}
 		offset += size;
 		if (is_nullable_struct_type(type, status)) offset += 8;
 		else if (is_nullable_scalar_type(type, status)) offset += 1;
 	}
+}
+
+/** Whether `line` states a fact about its function rather than doing
+ *  anything. */
+export function is_fact_line(line: string): boolean {
+	return line.startsWith(PARAM_FIELDS) || line.startsWith(ONE_WORD_RETURN);
+}
+
+export interface ParamFields {
+	/** Offsets of plain 8-byte fields. */
+	words: Set<number>;
+	/** Those that hold a Buffer's data pointer. */
+	owned: Set<number>;
+}
+
+/** A function's `// param_fields` lines, by parameter register. */
+export function read_param_fields(chunk: string[]): Map<string, ParamFields> {
+	const out = new Map<string, ParamFields>();
+	let label = "";
+	for (const line of chunk) {
+		const l = /^([\w.$]+):$/.exec(line);
+		// A body copied into another function leaves its label behind, so a
+		// line under any other label says nothing about this function.
+		if (l) {
+			if (label) break;
+			label = l[1];
+		} else if (line.startsWith(PARAM_FIELDS)) {
+			const [name, reg, ...offsets] = line.slice(PARAM_FIELDS.length).split(" ");
+			if (name !== label) continue;
+			out.set(reg, {
+				words: new Set(offsets.map((o) => parseInt(o))),
+				owned: new Set(offsets.filter((o) => o.endsWith("*")).map((o) => parseInt(o))),
+			});
+		}
+	}
+	return out;
+}
+
+/** Whether the chunk's function returns at most one word, for the passes
+ *  that ask what is live at `ret`. The line must sit under the function's own
+ *  label: a body copied elsewhere says nothing about its new home. */
+export function returns_one_word(chunk: string[]): boolean {
+	const at = chunk.findIndex((l) => l.startsWith(ONE_WORD_RETURN));
+	if (at < 0) return false;
+	const label = chunk.findIndex((l) => /^[\w.$]+:$/.test(l));
+	return label >= 0 && label < at && chunk[label] === `${chunk[at].slice(ONE_WORD_RETURN.length)}:`;
+}
+
+const X1 = mask_from_names(["x1", "w1"]);
+
+/** Registers the caller ignores at this function's `ret`s, for
+ *  transfer_mask's exclude_reads. */
+export function unread_at_return(chunk: string[]): Uint32Array | undefined {
+	// A system call reads x1 as an argument, which the exclusion would hide.
+	return returns_one_word(chunk) && !chunk.some((l) => l.startsWith("svc")) ? X1 : undefined;
 }

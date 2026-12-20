@@ -11,6 +11,7 @@ import {
 	tail_targets,
 	xw_live,
 } from "./asm_liveness.ts";
+import { unread_at_return } from "./param_fields.ts";
 /**
  * Leaf read-only slot registers.
  *
@@ -114,7 +115,7 @@ const arg_reads_cache = new WeakMap<string[], Map<string, string[]>>();
 function module_arg_reads(lines: string[]): Map<string, string[]> {
 	const cached = arg_reads_cache.get(lines);
 	if (cached) return cached;
-	const funcs: { name: string; a: ReturnType<typeof analyze_cfg> }[] = [];
+	const funcs: { name: string; a: ReturnType<typeof analyze_cfg>; unread?: RegMask }[] = [];
 	let names: Set<string> | null = null;
 	for (let i = 1; i < lines.length; i++) {
 		const m = /^([\w.$]+):$/.exec(lines[i].trim());
@@ -127,7 +128,12 @@ function module_arg_reads(lines: string[]): Map<string, string[]> {
 		// argument reads there count too.
 		names ??= function_names(lines);
 		const end = function_end(lines, i, names);
-		funcs.push({ name: m[1], a: analyze_cfg(lines.slice(i, end).join("\n")) });
+		const chunk = lines.slice(i, end);
+		funcs.push({
+			name: m[1],
+			a: analyze_cfg(chunk.join("\n")),
+			unread: unread_at_return(chunk),
+		});
 	}
 	const masks = new Map<string, RegMask>();
 	for (const f of funcs) {
@@ -152,7 +158,7 @@ function module_arg_reads(lines: string[]): Map<string, string[]> {
 			changed = false;
 			for (const f of funcs) {
 				if (!f.a || f.a.blocks.length === 0) continue;
-				const li = compute_live_in(f.a)[0];
+				const li = compute_live_in(f.a, undefined, f.unread)[0];
 				const m = masks.get(f.name)!;
 				const x = (li[0] | li[1]) & ALL_ARGS[0];
 				if ((m[0] | x) !== m[0]) {
@@ -173,6 +179,24 @@ function module_arg_reads(lines: string[]): Map<string, string[]> {
 	arg_reads_cache.set(lines, out);
 	return out;
 }
+
+/** Run `body` with each call's liveness reading only the argument registers
+ *  its callee may read. */
+export function with_call_reads<T>(lines: string[], body: () => T): T {
+	const masks = new Map<string, RegMask>();
+	for (const [name, regs] of module_arg_reads(lines)) {
+		const m = mask_from_names(regs);
+		m[2] |= FP_ARGS[2];
+		masks.set(name, m);
+	}
+	set_call_reads(masks);
+	try {
+		return body();
+	} finally {
+		set_call_reads(null);
+	}
+}
+
 const MEM_RE = /\[x29(?:, #(-?\d+))?\]/;
 
 /** Byte width of a memory access through its first register operand. */

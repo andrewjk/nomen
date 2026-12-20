@@ -28,7 +28,7 @@ import { check_c_fallback } from "./build_raw_node.ts";
 import { nir_emission_enabled } from "./emit_nir.ts";
 import { prepare_nir_forwarding } from "./forward.ts";
 import { collect_vector_scratch_loops } from "./neon_plan.ts";
-import { emit_param_fields } from "./param_fields.ts";
+import { emit_function_facts } from "./param_fields.ts";
 import { publish_slp_pairs } from "./slp_pair.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_free } from "./utils/audit.ts";
@@ -475,7 +475,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			emit_asm(status, `.globl _${label_name}\n`);
 			emit_asm(status, `_${label_name} = ${label_name}\n`);
 		}
-		if (has_body) emit_param_fields(node.params, label_name, closure_slot_offset, status);
+		if (has_body)
+			emit_function_facts(node.params, node.return_type, label_name, closure_slot_offset, status);
 	}
 	emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);
 

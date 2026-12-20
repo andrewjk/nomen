@@ -130,11 +130,17 @@ stop the straight-line passes: `bench/nomen/particles.nm` went 810 → 420 ms
 C 176).
 
 List lengths, data pointers and float literals now load once before a
-call-free loop (`asm_field_licm.ts`): particles 382 → 214 Mcycles (C 126,
-Rust 182), components 957 → 860 (C 629, Rust 567).
+call-free loop (`asm_field_licm.ts`), the length tests merge into one compare
+(`asm_loop_bounds.ts`) and an element indexed again in the same iteration
+stays in a register (`asm_element_forward.ts`). In Mcycles:
 
-Left on particles: the four `.length` tests each iteration, and stored
-floats loaded again in the same iteration.
+| bench           | before | now | C   | Rust |
+| --------------- | ------ | --- | --- | ---- |
+| `particles.nm`  | 410    | 163 | 115 | 172  |
+| `components.nm` | 1057   | 692 | 611 | 567  |
+
+C's remaining lead on particles is vectorization: clang runs its loop two
+elements at a time. A hand-forwarded scalar loop measured 138.
 
 ## Rejected — don't re-suggest
 

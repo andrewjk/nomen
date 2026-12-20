@@ -1,8 +1,13 @@
-import { analyze_cfg, function_chunk_bounds, live_after_lines } from "./asm_cycle_dead_moves.ts";
-import { exact_defs, live_before, xw_live } from "./asm_liveness.ts";
+import {
+	type Analysis,
+	analyze_cfg,
+	function_chunk_bounds,
+	live_after_lines,
+} from "./asm_cycle_dead_moves.ts";
+import { compute_live_in, exact_defs, live_before, xw_live } from "./asm_liveness.ts";
 import { CANDIDATES, code } from "./asm_loop_carry.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
-import { PARAM_FIELDS } from "./param_fields.ts";
+import { type ParamFields, read_param_fields, unread_at_return } from "./param_fields.ts";
 
 /**
  * Loop-invariant loads: struct fields read through a parameter, and float
@@ -79,13 +84,13 @@ const FP_SPARES = [...Array.from({ length: 16 }, (_, i) => 31 - i), 7, 6, 5, 4, 
 /** How far above a store its address may be computed. */
 const ADDRESS_LINES = 8;
 
-interface Range {
+export interface Range {
 	head: number;
 	back: number;
 }
 
 /** The loops of `t` (stripped lines), outermost first. */
-function call_free_loops(t: string[]): Range[] {
+export function call_free_loops(t: string[]): Range[] {
 	const at = new Map<string, number>();
 	const refs = new Map<string, number[]>();
 	const jumps: number[] = [];
@@ -125,8 +130,11 @@ function call_free_loops(t: string[]): Range[] {
 }
 
 /** Registers that hold a parameter for the whole function → its fields. */
-function field_bases(t: string[], facts: Map<string, Set<number>>): Map<string, Set<number>> {
-	const out = new Map<string, Set<number>>();
+export function field_bases(
+	t: string[],
+	facts: Map<string, ParamFields>,
+): Map<string, ParamFields> {
+	const out = new Map<string, ParamFields>();
 	// Copies made at the entry: above every other label, jump and call.
 	let first_label = true;
 	const written = new Set<string>();
@@ -219,15 +227,35 @@ function stores_spare_fields(t: string[], loop: Range): boolean {
 	return true;
 }
 
+/** Caller-saved registers the loop never names and that hold nothing at its
+ *  entry: free for a value computed before it and read inside. */
+export function spare_registers(a: Analysis, t: string[], loop: Range): string[] {
+	if (a.line_block[loop.head] < 0) return [];
+	const entry = live_before(a, a.live_in, loop.head);
+	const named = new Set<string>();
+	for (let i = loop.head; i <= loop.back; i++) {
+		for (const m of t[i].matchAll(/\b[xw](\d+)\b/g)) named.add(`x${m[1]}`);
+	}
+	return CANDIDATES.filter((r) => !named.has(r) && !xw_live(entry, r));
+}
+
+/** Caller-saved FP registers the function never names. */
+export function unnamed_fp(t: string[]): number[] {
+	const named = new Set<number>();
+	for (const l of t) for (const m of l.matchAll(FP_NAME_RE)) named.add(Number(m[1]));
+	return FP_SPARES.filter((n) => !named.has(n));
+}
+
 /** One loop's rewrite, or null when nothing moves. */
-function hoist(lines: string[], loop: Range, facts: Map<string, Set<number>>): string[] | null {
+function hoist(lines: string[], loop: Range, facts: Map<string, ParamFields>): string[] | null {
 	const t = lines.map(code);
 	const fields = new Map<string, { reg: string; off: number; at: number[] }>();
 	const literals = new Map<string, number[]>();
-	const bases = facts.size && stores_spare_fields(t, loop) ? field_bases(t, facts) : new Map();
+	const bases: Map<string, ParamFields> =
+		facts.size && stores_spare_fields(t, loop) ? field_bases(t, facts) : new Map();
 	for (let i = loop.head + 1; i < loop.back; i++) {
 		const f = FIELD_LOAD_RE.exec(t[i]);
-		if (f && bases.get(f[2])?.has(Number(f[3]))) {
+		if (f && bases.get(f[2])?.words.has(Number(f[3]))) {
 			const key = `${f[2]},${f[3]}`;
 			const hit = fields.get(key);
 			if (hit) hit.at.push(i);
@@ -241,16 +269,8 @@ function hoist(lines: string[], loop: Range, facts: Map<string, Set<number>>): s
 	if (fields.size === 0 && literals.size === 0) return null;
 	const a = analyze_cfg(lines.join("\n"));
 	if (!a) return null;
-	const entry = live_before(a, a.live_in, loop.head);
-	if (a.line_block[loop.head] < 0) return null;
-	const named = new Set<string>();
-	for (let i = loop.head; i <= loop.back; i++) {
-		for (const m of t[i].matchAll(/\b[xw](\d+)\b/g)) named.add(`x${m[1]}`);
-	}
-	const spare = CANDIDATES.filter((r) => !named.has(r) && !xw_live(entry, r));
-	const fp_named = new Set<number>();
-	for (const l of t) for (const m of l.matchAll(FP_NAME_RE)) fp_named.add(Number(m[1]));
-	const fp_spare = FP_SPARES.filter((n) => !fp_named.has(n));
+	const spare = spare_registers(a, t, loop);
+	const fp_spare = unnamed_fp(t);
 
 	const out = lines.slice();
 	const before: string[] = [];
@@ -284,7 +304,7 @@ const FP_OP_RE = /^(fadd|fsub|fmul|fdiv|fnmul|fmadd|fmsub|fnmadd|fnmsub|fmax|fmi
 
 /** Read d<to> for d<from> from `start` on, up to the arithmetic that
  *  overwrites d<from>; false (nothing changed) when there is none. */
-function replace_reads(lines: string[], start: number, from: string, to: number): boolean {
+export function replace_reads(lines: string[], start: number, from: string, to: number): boolean {
 	const edits: [number, string][] = [];
 	const name = new RegExp(`\\b[bhsdqv]${from}\\b`);
 	for (let i = start; i < lines.length; i++) {
@@ -311,10 +331,11 @@ function replace_reads(lines: string[], start: number, from: string, to: number)
 /** Drop the register moves nothing reads from the loops headed by `labels`:
  *  the staging moves of the compares and loads that changed. */
 function drop_dead_moves(chunk: string[], labels: string[]): string[] {
+	const unread = unread_at_return(chunk);
 	for (;;) {
 		const a = analyze_cfg(chunk.join("\n"));
 		if (!a) return chunk;
-		const after = live_after_lines(a);
+		const after = live_after_lines(a, compute_live_in(a, undefined, unread), unread);
 		const dead = new Set<number>();
 		for (const l of call_free_loops(chunk.map(code))) {
 			if (!labels.includes(code(chunk[l.head]))) continue;
@@ -329,38 +350,15 @@ function drop_dead_moves(chunk: string[], labels: string[]): string[] {
 	}
 }
 
-/** A function's `// param_fields` lines, as parameter register → offsets. */
-function read_facts(chunk: string[]): Map<string, Set<number>> {
-	const out = new Map<string, Set<number>>();
-	let label = "";
-	for (const line of chunk) {
-		const l = LABEL_RE.exec(line);
-		// A body copied into another function leaves its label behind, so a
-		// line under any other label says nothing about this function.
-		if (l) {
-			if (label) break;
-			label = l[1];
-		} else if (line.startsWith(PARAM_FIELDS)) {
-			const [name, reg, ...offsets] = line.slice(PARAM_FIELDS.length).split(" ");
-			if (name === label) out.set(reg, new Set(offsets.map(Number)));
-		}
-	}
-	return out;
-}
-
 /** field_licm over lines: returns `input` itself when nothing changed. */
 export function field_licm_lines(input: string[]): string[] {
+	if (!field_licm_on) return input;
 	const out: string[] = [];
 	let changed = false;
 	for (const [start, end] of function_chunk_bounds(input)) {
 		let chunk = input.slice(start, end);
-		const facts = read_facts(chunk);
-		const bare = chunk.filter((l) => !l.startsWith(PARAM_FIELDS));
-		if (bare.length !== chunk.length) {
-			chunk = bare;
-			changed = true;
-		}
-		if (field_licm_on && chunk.some((l) => JUMP_RE.test(code(l)))) {
+		const facts = read_param_fields(chunk);
+		if (chunk.some((l) => JUMP_RE.test(code(l)))) {
 			// Each round moves what one loop allows; the next sees its result.
 			const tried = new Set<string>();
 			const moved_loops: string[] = [];
