@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import collect_allocations from "../build_common/collect_allocations.ts";
+import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import discarded_owned_result_type from "../build_common/discarded_update_result.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -13,9 +14,13 @@ import type { NeonPlan } from "./neon_plan.ts";
 import type { UnrollPlan } from "./unroll.ts";
 import { emit_free } from "./utils/audit.ts";
 import {
+	emit_destroy_for_scope,
 	emit_discarded_owned_result_free,
 	enter_scope_frame,
 	exit_scope_frame,
+	is_struct_type,
+	mark_local_moved_flag,
+	resolve_struct_name,
 } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
@@ -310,12 +315,17 @@ export default function build_while_loop_node(
 			const is_always_true =
 				node.condition.node_type === "value" && (node.condition as any).value === "true";
 
+			// Struct temps can't be nulled like the strings, so the check that
+			// fails destroys them at a label of its own, which a `break` skips.
+			const struct_temps = is_always_true ? [] : condition_struct_temps(node, status);
+			const fail_label = struct_temps.length ? `.while_fail_${label}` : end_label;
 			if (!is_always_true) {
 				// Branch-aware condition lowering: comparisons branch directly off
 				// the operand `cmp` instead of materializing a 0/1 into x0 first.
-				emit_cond_branch(node.condition, end_label, false, status);
+				emit_cond_branch(node.condition, fail_label, false, status);
 				ensure_newline(status);
 				free_condition_strings(node, status);
+				free_condition_structs(struct_temps, status);
 			}
 
 			build_block_with_cursor(node, nir?.body, status);
@@ -337,6 +347,10 @@ export default function build_while_loop_node(
 			}
 
 			emit_asm(status, `b ${start_label}\n`);
+			if (struct_temps.length) {
+				emit_asm(status, `${fail_label}:\n`);
+				free_condition_structs(struct_temps, status);
+			}
 			emit_asm(status, `${end_label}:\n`);
 			// The check the loop exited on left its temps live (a `break`
 			// arrives with them already freed and nulled).
@@ -366,6 +380,46 @@ export default function build_while_loop_node(
 
 	if (pushed_labels) status.loop_labels?.pop();
 	exit_scope_frame(status, old_scoped_declarations);
+}
+
+/** The condition's temps that hold a struct by value (`nm(i).tag(2)`). */
+function condition_struct_temps(node: WhileLoopNode, status: BuildStatus): DeclarationNode[] {
+	const temps = new Set(collect_allocations(node));
+	// The update reads its own temps after the body.
+	if (node.update) for (const temp of collect_allocations(node.update)) temps.delete(temp);
+	return status.scoped_declarations.filter((decl) => {
+		if (!temps.has(decl) || decl.is_ref_binding || decl.type.is_array) return false;
+		const name = resolve_struct_name(decl.type.name, decl.type.type_args, status);
+		const struct = is_struct_type(name, status);
+		return !!struct && !struct.is_class && struct_needs_destroy(struct, status);
+	});
+}
+
+/**
+ * Destroy the condition's struct temps once the check is done with them, and
+ * mark them gone: a `return` in the body must not destroy them again.
+ */
+function free_condition_structs(temps: DeclarationNode[], status: BuildStatus): void {
+	if (!temps.length) return;
+	status.moved ??= new Set();
+	for (const temp of temps) status.moved.delete(temp.name);
+	const scoped = status.scoped_declarations;
+	const cleanup_stack = status.heap_cleanup_stack;
+	status.scoped_declarations = temps;
+	status.heap_cleanup_stack = undefined;
+	emit_destroy_for_scope(status, 0);
+	status.scoped_declarations = scoped;
+	status.heap_cleanup_stack = cleanup_stack;
+	for (const temp of temps) {
+		status.moved.add(temp.name);
+		mark_local_moved_flag(status, temp.name);
+	}
+	// Nor does the enclosing block own them: a `break` after this loop would
+	// destroy them by name.
+	const frame = status.heap_cleanup_stack?.at(-1);
+	if (frame) {
+		frame.struct_decls = frame.struct_decls.filter((d) => !temps.some((t) => t.name === d.name));
+	}
 }
 
 /**

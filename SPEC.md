@@ -4212,9 +4212,9 @@ Console.write("\{y}")   // 2 — 33 modulo 32 is 1
 
 ### Evaluation Order
 
-Operands are evaluated left to right. Call arguments are evaluated left to
-right, and each argument's side effects complete before the next argument
-begins. `&&` and `||` short-circuit (the right operand runs only when the
+Operands are evaluated left to right. A method call's receiver is evaluated
+before its arguments. Call arguments are evaluated left to right, and each
+argument's side effects complete before the next argument begins. `&&` and `||` short-circuit (the right operand runs only when the
 left does not decide the result); `?.` and `??` evaluate the left operand
 once and the right only when the left is null; `!!` mirrors `??` for
 results.

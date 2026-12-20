@@ -417,6 +417,8 @@ export default interface CheckStatus {
 	/** Set while the guarded member read of a `?.` hop is checked: its base
 	 *  may be null by construction (the hop tests it first). */
 	in_null_chain_guard?: boolean;
+	/** Set while a loop's `; update` clause is being checked. */
+	in_loop_update?: boolean;
 
 	/**
 	 * The struct/trait/enum/bitset whose members are currently being checked

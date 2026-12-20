@@ -145,6 +145,14 @@ export default function build_while_loop_node(
 	// ASSIGNMENT inside the condition's statement expression, so the value —
 	// and every side effect feeding it — re-evaluates on every check.
 	const reeval_allocs: DeclarationNode[] = [];
+	/** The struct a temp holds by value (a slot alias holds a pointer). */
+	const value_struct_of = (decl: DeclarationNode) => {
+		if (!decl.type?.name || decl.type.is_ref || decl.type.is_view || decl.is_ref_binding) return;
+		const name = mono_type_name(decl.type);
+		return status.structs.find(
+			(s) => s.name === name && !s.is_class && !s.is_simple_type && !s.is_generic,
+		);
+	};
 	{
 		if (!status.emitted_allocations) status.emitted_allocations = new Set();
 		// The checker promotes the loop's hoisted condition (and update)
@@ -159,7 +167,12 @@ export default function build_while_loop_node(
 				reeval_allocs.push(decl);
 				// Bare declaration; mv shapes null-initialize so the
 				// per-iteration displaced free below is a no-op on entry.
-				build_parameter_node(new ParameterNode(decl.start, decl.name, decl.type), status);
+				const value_struct = value_struct_of(decl);
+				if (value_struct) {
+					status.code += `struct ${value_struct.name} ${decl.name}; int ${decl.name}_set = 0`;
+				} else {
+					build_parameter_node(new ParameterNode(decl.start, decl.name, decl.type), status);
+				}
 				if (decl.type?.name === "string" && !decl.type?.is_view) {
 					status.code += ` = (nomen_string){0, 0}`;
 				} else if (
@@ -198,7 +211,14 @@ export default function build_while_loop_node(
 				status.structs.find((s) => s.name === decl.type?.name && s.is_class) ||
 				status.traits.find((t) => t.name === decl.type?.name)
 			) {
-				status.code += `if (${decl.name}) { ${decl.type?.name}_destroy(${decl.name}); free(${decl.name}); } `;
+				status.code += `if (${decl.name}) { ${mono_type_name(decl.type!)}_destroy(${decl.name}); free(${decl.name}); } `;
+			} else {
+				const value_struct = value_struct_of(decl);
+				if (value_struct) {
+					status.code += `if (${decl.name}_set) { `;
+					emit_struct_destroys(status, value_struct, decl.name);
+					status.code += `} ${decl.name}_set = 1; `;
+				}
 			}
 			status.code += `${decl.name} = `;
 			build_node(decl.value!, status);

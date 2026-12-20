@@ -59,7 +59,9 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	check_block_node(while_loop, while_status);
 
 	if (while_loop.update) {
+		while_status.in_loop_update = true;
 		check_node(while_loop.update, while_status);
+		while_status.in_loop_update = false;
 	}
 
 	// The body may have executed before the post-loop code, so invalidations

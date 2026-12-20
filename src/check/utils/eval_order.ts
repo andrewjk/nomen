@@ -1,4 +1,7 @@
-import { is_string_borrow } from "../../build_common/string_return_analysis.ts";
+import {
+	call_returns_borrow,
+	is_string_borrow,
+} from "../../build_common/string_return_analysis.ts";
 import { is_scalar_type } from "../../built_in_types.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -179,6 +182,58 @@ function calls(node: BaseNode): boolean {
 	if (node.node_type === "func") return false;
 	if (node.node_type === "func_call" || node.node_type === "access_func") return true;
 	return child_nodes(node).some(calls);
+}
+
+/**
+ * The receiver of a method call to use once its arguments have been checked.
+ * A receiver that is a place (`b`, `b.x`) or a borrow of one is what the
+ * method works on, so a struct or class is saved only when a call made it.
+ */
+export function keep_receiver_first(
+	target: BaseNode,
+	type: Type,
+	call: AccessFunctionCallNode,
+	at: number,
+	status: CheckStatus,
+): BaseNode {
+	// A loop's update builds its temporaries too early (FOLLOWUP.md).
+	if (status.in_loop_update) return target;
+	const later = [...call.params, ...status.allocations.slice(at)];
+	if (!later.some(calls)) return target;
+	const self = call.resolved_function?.params[0];
+	// A static call (`float.max(…)`) has no receiver.
+	if (call.resolved_function && !self?.is_self_param) return target;
+	if (self?.is_self_param && (self.is_ref || self.type?.is_ref) && !calls(target)) return target;
+	// The library's accessors only read, so nothing can tell when they ran.
+	const source = ungroup(target);
+	const borrows =
+		source.node_type === "access" &&
+		(source as AccessNode).access.node_type === "access_func" &&
+		call_returns_borrow((source as AccessNode).access as AccessFunctionCallNode);
+	const accessor =
+		borrows &&
+		!!((source as AccessNode).access as AccessFunctionCallNode).resolved_function?.is_library &&
+		!calls((source as AccessNode).target);
+	const savable: boolean = can_save(type);
+	if (savable) {
+		const writes = reads_variable(target) ? writes_of(later, status) : undefined;
+		if ((writes && reads_written(target, writes, status)) || (!accessor && calls(target))) {
+			return save(target, type, at, status);
+		}
+		return target;
+	}
+	if (
+		!type.name ||
+		type.is_array ||
+		type.is_view ||
+		type.is_nullable ||
+		accessor ||
+		!calls(source) ||
+		place_of(source)
+	) {
+		return target;
+	}
+	return save(target, type, at, status);
 }
 
 /** Run every call in `values` now, in this order: they are about to be reordered. */

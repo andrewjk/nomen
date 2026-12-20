@@ -962,14 +962,30 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
 
-## Evaluation order: a method's receiver runs after its arguments
+## A loop's update clause reads its arguments too early
 
-`mk(1).add(say(3))` runs `say(3)` first, then `mk(1)`, on both native
-backends, as does `word(1).contains(word(2))`. The checker hoists the
-argument's call into a temporary built before the statement, and nothing saves
-the receiver ahead of it. Operands, arguments, literal values, named arguments
-and spread bases are in order (`check/utils/eval_order.ts`,
-`test/evaluation_order.test.ts`, `test/argument_order.test.ts`).
+`while x < 100; x = dbl(x + 1) { x += 10 }` passes `dbl` the value `x` had
+before the body, on both native backends (11 14 20 … instead of 11 34 80).
+The update's hoisted arguments (`node.update.allocations`) are collected with
+the condition's and built at the loop head (`build_while_loop_node.ts` in both
+backends). They need to be built where the update runs, and `nir/cfg.ts` needs
+their reads moved from the header block to the update. Until then a receiver
+in an update stays inline (`in_loop_update` in `check/utils/eval_order.ts`),
+so it still runs after its arguments, and an owning struct temp there leaks on
+aarch64.
+
+## `?.` runs a call's arguments when the target is null
+
+`mk(2)?.add(say(3)) ?? -1` runs `say(3)` on both native backends even when
+`mk(2)` is null: the argument is hoisted out of the guarded access, ahead of
+the target. JS skips it, but evaluates a target that calls something twice.
+
+## A `Box` receiver in a condition (aarch64)
+
+With `kl` returning a `Box<Kl>`, `if a && kl(1).add(2) > 0` calls `kl` even
+when `a` is false if the conditions before it hoist a temporary
+(`i.to_string() != "1"`), and `while kl(i).add(1) != 201` leaks the box on
+every check but the last. C is right in both.
 
 ## Leak from a branch string inside a concat
 

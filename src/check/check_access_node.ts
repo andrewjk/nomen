@@ -8,6 +8,7 @@ import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import { is_block_node } from "../nodes/check_node_type.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
@@ -50,6 +51,7 @@ import {
 	stamp_in_place_enum_payloads,
 } from "./utils/enum_mono.ts";
 import eq_guarded_params from "./utils/eq_guard.ts";
+import { keep_receiver_first } from "./utils/eval_order.ts";
 import { root_and_path_of, verify_field_effects_at_receiver_call } from "./utils/field_effects.ts";
 import { expr_to_string } from "./utils/flow_bounds.ts";
 import {
@@ -174,6 +176,12 @@ function restore_wrapped_type_args(node: AccessNode): void {
 function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean {
 	if (!check_node(node.target, status)) {
 		return false;
+	}
+	// In a statement of its own, the target's temporaries were attached to the
+	// target: they go on the access, ahead of the arguments'.
+	if (node.target.allocations?.length && is_block_node(status.stack.at(-1))) {
+		status.allocations.push(...(node.target.allocations as DeclarationNode[]));
+		node.target.allocations = undefined;
 	}
 
 	const target_type = type_from_value_node(node.target, status);
@@ -599,12 +607,13 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 					status,
 				);
 			}
-			return check_access_function_node(
-				target_type,
-				node.target,
-				node.access as AccessFunctionCallNode,
-				status,
-			);
+			const call = node.access as AccessFunctionCallNode;
+			const at = status.allocations.length;
+			if (!check_access_function_node(target_type, node.target, call, status)) return false;
+			// The arguments' calls now run before the statement: so must the
+			// receiver's (SPEC, "Evaluation Order").
+			node.target = keep_receiver_first(node.target, target_type, call, at, status);
+			return true;
 		}
 	}
 
