@@ -14,7 +14,10 @@ import type { NeonPlan } from "./neon_plan.ts";
 import type { UnrollPlan } from "./unroll.ts";
 import { emit_free } from "./utils/audit.ts";
 import {
+	consume_anchor_slot,
+	emit_destroy_for_anchor_slot,
 	emit_destroy_for_scope,
+	find_anchor_slot,
 	emit_discarded_owned_result_free,
 	enter_scope_frame,
 	exit_scope_frame,
@@ -317,8 +320,13 @@ export default function build_while_loop_node(
 
 			// Struct temps can't be nulled like the strings, so the check that
 			// fails destroys them at a label of its own, which a `break` skips.
-			const struct_temps = is_always_true ? [] : condition_struct_temps(node, status);
-			const fail_label = struct_temps.length ? `.while_fail_${label}` : end_label;
+			const struct_temps = is_always_true
+				? { values: [], boxes: [] }
+				: condition_struct_temps(node, status);
+			const fail_label =
+				struct_temps.values.length || struct_temps.boxes.length
+					? `.while_fail_${label}`
+					: end_label;
 			if (!is_always_true) {
 				// Branch-aware condition lowering: comparisons branch directly off
 				// the operand `cmp` instead of materializing a 0/1 into x0 first.
@@ -347,7 +355,7 @@ export default function build_while_loop_node(
 			}
 
 			emit_asm(status, `b ${start_label}\n`);
-			if (struct_temps.length) {
+			if (struct_temps.values.length || struct_temps.boxes.length) {
 				emit_asm(status, `${fail_label}:\n`);
 				free_condition_structs(struct_temps, status);
 			}
@@ -382,33 +390,58 @@ export default function build_while_loop_node(
 	exit_scope_frame(status, old_scoped_declarations);
 }
 
-/** The condition's temps that hold a struct by value (`nm(i).tag(2)`). */
-function condition_struct_temps(node: WhileLoopNode, status: BuildStatus): DeclarationNode[] {
+interface ConditionTemps {
+	/** Structs held by value (`nm(i).tag(2)`). */
+	values: DeclarationNode[];
+	/** Boxes (`boxed(i).tag(2)`): the frame slot anchoring each instance. */
+	boxes: { decl: DeclarationNode; anchor: number }[];
+}
+
+/** The condition's temps that own a struct. */
+function condition_struct_temps(node: WhileLoopNode, status: BuildStatus): ConditionTemps {
 	const temps = new Set(collect_allocations(node));
-	return status.scoped_declarations.filter((decl) => {
-		if (!temps.has(decl) || decl.is_ref_binding || decl.type.is_array) return false;
+	const found: ConditionTemps = { values: [], boxes: [] };
+	for (const decl of status.scoped_declarations) {
+		if (!temps.has(decl) || decl.is_ref_binding || decl.type.is_array) continue;
 		const name = resolve_struct_name(decl.type.name, decl.type.type_args, status);
 		const struct = is_struct_type(name, status);
-		return !!struct && !struct.is_class && struct_needs_destroy(struct, status);
-	});
+		if (!struct) continue;
+		if (struct.is_class) {
+			const anchor = find_anchor_slot(status, decl.name);
+			if (anchor !== undefined) found.boxes.push({ decl, anchor });
+		} else if (struct_needs_destroy(struct, status)) {
+			found.values.push(decl);
+		}
+	}
+	return found;
 }
 
 /**
  * Destroy the condition's struct temps once the check is done with them, and
  * mark them gone: a `return` in the body must not destroy them again.
  */
-function free_condition_structs(temps: DeclarationNode[], status: BuildStatus): void {
-	if (!temps.length) return;
+function free_condition_structs(temps: ConditionTemps, status: BuildStatus): void {
+	const decls = [...temps.values, ...temps.boxes.map((b) => b.decl)];
+	if (!decls.length) return;
 	status.moved ??= new Set();
-	for (const temp of temps) status.moved.delete(temp.name);
-	const scoped = status.scoped_declarations;
-	const cleanup_stack = status.heap_cleanup_stack;
-	status.scoped_declarations = temps;
-	status.heap_cleanup_stack = undefined;
-	emit_destroy_for_scope(status, 0);
-	status.scoped_declarations = scoped;
-	status.heap_cleanup_stack = cleanup_stack;
-	for (const temp of temps) {
+	for (const temp of decls) status.moved.delete(temp.name);
+	if (temps.values.length) {
+		const scoped = status.scoped_declarations;
+		const cleanup_stack = status.heap_cleanup_stack;
+		status.scoped_declarations = temps.values;
+		status.heap_cleanup_stack = undefined;
+		emit_destroy_for_scope(status, 0);
+		status.scoped_declarations = scoped;
+		status.heap_cleanup_stack = cleanup_stack;
+	}
+	for (const { decl, anchor } of temps.boxes) {
+		const { name, type_args, is_nullable } = decl.type;
+		emit_destroy_for_anchor_slot(status, anchor, name, type_args, is_nullable);
+		emit_asm(status, `ldr x0, [x29, #${anchor}]\n`);
+		emit_free(status);
+		consume_anchor_slot(status, decl.name);
+	}
+	for (const temp of decls) {
 		status.moved.add(temp.name);
 		mark_local_moved_flag(status, temp.name);
 	}
@@ -416,7 +449,7 @@ function free_condition_structs(temps: DeclarationNode[], status: BuildStatus): 
 	// destroy them by name.
 	const frame = status.heap_cleanup_stack?.at(-1);
 	if (frame) {
-		frame.struct_decls = frame.struct_decls.filter((d) => !temps.some((t) => t.name === d.name));
+		frame.struct_decls = frame.struct_decls.filter((d) => !decls.some((t) => t.name === d.name));
 	}
 }
 

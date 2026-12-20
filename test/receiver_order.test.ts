@@ -270,3 +270,38 @@ pub func main = () {
 `,
 	options,
 );
+
+batch.test(
+	"a box receiver in a loop condition is freed on every check",
+	`${helpers}func find = (int n, out int) {
+	var i = 0
+	while kl(i).add(1) < 501 {
+		if i == n {
+			return i
+		}
+		i += 1
+	}
+	return -1
+}
+pub func main = () {
+	var i = 0
+	while kl(i).add(1) < 301 {
+		i += 1
+		if i == 2 {
+			continue
+		}
+		var j = 0
+		while kl(j).add(0) != 200 {
+			j += 1
+			if j == i {
+				break
+			}
+		}
+	}
+	Console.write("| \\{find(3)} \\{find(99)}\\n")
+}
+`,
+	"receiver_order_box_loop",
+	"0 0 1 2 0 1 2 3 0 1 2 3 0 1 2 3 4 5 | 3 -1\n",
+	options,
+);
