@@ -14,6 +14,7 @@ import { element_promote_lines } from "./build_aarch64/asm_element_promote.ts";
 import { duplicate_epilogues_lines } from "./build_aarch64/asm_epilogue_dup.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
+import { float_staging_lines } from "./build_aarch64/asm_float_staging.ts";
 import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
 import {
 	foreign_direct_calls_lines,
@@ -1081,6 +1082,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(eliminate_dead_cycle_moves_lines);
 		step(fold_address_arithmetic_lines);
 		step(eliminate_dead_cycle_moves_lines);
+		// Float values staged through x0 or the stack stay in d registers
+		// (see asm_float_staging.ts).
+		step(float_staging_lines);
 		// Float results the late passes stage through x0 for a store.
 		step(run_float_forwarding_lines);
 		step(eliminate_dead_cycle_moves_lines);

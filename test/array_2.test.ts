@@ -207,10 +207,10 @@ pub func main = () {}
 			const code = compile(READ_SHAPE);
 			const fn = code.slice(code.indexOf("\nsum_pairs:"), code.indexOf("\n_main:"));
 			// No pinned address, no direct d0 field hop: both accesses derive
-			// the address and load through x0.
+			// the address in x0 (the float loads straight into a d register).
 			expect(fn).not.toMatch(/add x\d+, x9, x1, lsl #\d+/);
-			expect(fn.match(/ldr x0, \[x0, #8\]/g) ?? []).toHaveLength(1);
-			expect(fn.match(/ldr x0, \[x0, #16\]/g) ?? []).toHaveLength(1);
+			expect(fn.match(/ldr d\d+, \[x0, #8\]/g) ?? []).toHaveLength(1);
+			expect(fn.match(/ldr d\d+, \[x0, #16\]/g) ?? []).toHaveLength(1);
 		} finally {
 			set_array_licm_enabled(true);
 		}

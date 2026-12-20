@@ -121,6 +121,18 @@ Left:
   ones ~10% slower and every aarch64 debug binary ~1.5 MB (the System `.s`
   is one atom the linker can't strip).
 
+### Loops over several Lists on aarch64
+
+`List.set` now inlines there, float elements load straight into d registers
+(`asm_float_staging.ts`) and unreferenced `.inline_ret_N` labels no longer
+stop the straight-line passes: `bench/nomen/particles.nm` went 810 → 420 ms
+(C 148, Go 370, Rust 205, Zig 618). `components.nm` didn't move (280 ms,
+C 176).
+
+Left on particles: the four `.length` tests each iteration, float literals
+loaded from memory inside the loop, and stored floats loaded again, because
+the list header is reloaded after every store.
+
 ## Rejected — don't re-suggest
 
 - Keeping a container's length and data pointer in registers through a loop

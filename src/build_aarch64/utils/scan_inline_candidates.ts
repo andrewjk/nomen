@@ -3,6 +3,7 @@ import { is_int_type, SIMPLE_TYPES } from "../../built_in_types.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
+import type ParameterNode from "../../nodes/ParameterNode.ts";
 import type StructNode from "../../nodes/StructNode.ts";
 
 const MAX_STATEMENTS = 15;
@@ -239,8 +240,12 @@ function is_auto_inline_method_uncached(func: FunctionNode, depth: number): bool
 			continue;
 		}
 		if (param.is_variadic || param.is_variadic_tuple) return false;
-		if (param.is_moved) return false;
-		if (param.declaration === "var") return false;
+		// A `mv T value` param bound to a plain scalar (`List<int>.set`) is an
+		// ordinary by-value param: the splice homes it in a frame slot
+		// (is_by_value_var_param).
+		if ((param.is_moved || param.declaration === "var") && !is_by_value_scalar(param.type)) {
+			return false;
+		}
 		// A borrowed `string` / `view string` (the append_string_view shape):
 		// the splice homes its (ptr, len) pair in a frame slot, as the
 		// standalone prologue does. A raw statement would read the pair
@@ -331,6 +336,12 @@ function is_borrowed_string_param(type: {
 	is_nullable?: boolean;
 }): boolean {
 	return type.name === "string" && !type.is_ref && !type.is_array && !type.is_nullable;
+}
+
+/** A plain scalar passed by value in one register. */
+function is_by_value_scalar(type: ParameterNode["type"]): boolean {
+	if (type.is_ref || type.is_array || type.is_view || type.is_nullable) return false;
+	return type.name !== "string" && SIMPLE_TYPES.includes(type.name);
 }
 
 function contains_raw(node: BaseNode | BaseNode[] | null | undefined): boolean {

@@ -1313,6 +1313,15 @@ function forward_copies(m: ChunkModel, deleted: boolean[]): Map<number, string> 
 					ok = false;
 					break;
 				}
+				const op = m.parsed[k]?.op;
+				if (op === "bl" || op === "blr" || op === "svc") {
+					// The call may read A as an argument and write it as the
+					// result: what follows no longer reads the copy. Above the
+					// argument and callee-saved registers, A just dies here.
+					if (A >= 16) ended = true;
+					else ok = false;
+					break;
+				}
 				const rA = e.use_fp.includes(A);
 				const wA = writes_unit(m, k, A);
 				if (rA) {

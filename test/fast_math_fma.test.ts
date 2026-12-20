@@ -56,16 +56,16 @@ pub func main = () {}
 `,
 		true,
 	);
-	expect(code).toContain("fmadd d0, d0, d1, d2");
+	expect(code).toMatch(/\bfmadd d0, d\d+, d\d+, d\d+/);
 });
 
 test("fast_math contracts the subtract family (fnmsub, fmsub)", () => {
 	const code = compile(FORMS, true);
 	// a*b - c → fnmsub (n*m - a); c - a*b → fmsub (a - n*m); c + a*b → fmadd
-	expect(code).toContain("fnmsub d0, d0, d1, d2");
-	expect(code).toContain("fmsub d0, d0, d1, d2");
+	expect(code).toMatch(/\bfnmsub d0, d\d+, d\d+, d\d+/);
+	expect(code).toMatch(/\bfmsub d0, d\d+, d\d+, d\d+/);
 	expect(code).not.toContain("fnmadd");
-	expect(code).toContain("fmadd d0, d0, d1, d2");
+	expect(code).toMatch(/\bfmadd d0, d\d+, d\d+, d\d+/);
 });
 
 test("mandelbrot-shape x*x - y*y + c contracts the sub to fnmsub", () => {
@@ -84,7 +84,7 @@ pub func main = () {}
 		true,
 	);
 	// (Copy forwarding may hand the multiply its source register directly.)
-	expect(code).toMatch(/fnmsub d0, d0, d\d+, d2/);
+	expect(code).toMatch(/\bfnmsub d\d+, d\d+, d\d+, d\d+/);
 	expect(code).toContain("fadd d0, d0, d1");
 });
 

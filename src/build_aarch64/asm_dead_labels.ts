@@ -11,7 +11,8 @@
  *
  * A pure label line (`Lname:` alone on its line) whose name starts with `L`
  * (an assembler-local symbol: never exported, never reached from another
- * object) and appears nowhere else in the text as a token is removed.
+ * object), or an inlined method's `.inline_ret_N` (asm_local_labels renames
+ * it only later), and appears nowhere else in the text as a token is removed.
  * "Nowhere else" is a token scan over every other line — branches, `adr`,
  * `.quad`, raw blocks — so anything that names the label keeps it. A label
  * right after a directive (`.p2align` / `.globl`) is a function entry
@@ -31,7 +32,7 @@ export function set_dead_labels_enabled(enabled: boolean): void {
 	dead_labels_on = enabled;
 }
 
-const LABEL_RE = /^(L[\w.$]*):$/;
+const LABEL_RE = /^(L[\w.$]*|\.inline_ret_\d+):$/;
 const TOKEN_RE = /[A-Za-z_.$][\w.$]*/g;
 
 export function drop_dead_labels_lines(input: string[]): string[] {
