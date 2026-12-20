@@ -150,15 +150,21 @@ and pidigits. Level with C on levenshtein. The gaps of 10% and more:
 
 | bench            | aarch64 | C   | Rust |
 | ---------------- | ------- | --- | ---- |
-| components       | 701     | 618 | 556  |
+| components       | 661     | 555 | 575  |
 | json-serde       | 65      | 52  | 53   |
 | json-serde-typed | 43      | 36  | 36   |
 | nbody            | 102     | 91  | 89   |
 | mandelbrot       | 52      | 44  | 44   |
 | lru              | 562     | 467 | 552  |
 
-The C backend trails Rust by more than 5% on components only (merkletrees
-240 / 231, binarytrees 428 / 417 are the next closest). The json gap is
+The C backend is level with or ahead of Rust on all of these but nbody,
+binarytrees and merkletrees, which trail by 2–4%. On components a loop's
+several bounds now join into one test (`join_loop_bounds` in
+`build_condition.ts`), and on aarch64 the rare update of a running minimum
+moved out of the loop (`asm_cold_blocks.ts`). What's left there is partly
+`List.push`, whose fast path still runs a full prologue and epilogue.
+
+The json gap is
 spread over `float.to_decimal`, `json_ser_value` and `float.parse_at`.
 
 ## Rejected — don't re-suggest

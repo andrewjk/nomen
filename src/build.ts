@@ -4,6 +4,7 @@ import { branch_cinc_lines } from "./build_aarch64/asm_branch_cinc.ts";
 import { invert_branch_over_branch_lines } from "./build_aarch64/asm_branch_invert.ts";
 import { keep_call_slots_in_registers_lines } from "./build_aarch64/asm_call_slot_regs.ts";
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
+import { cold_blocks_lines } from "./build_aarch64/asm_cold_blocks.ts";
 import { fold_constant_indexes_lines } from "./build_aarch64/asm_const_index.ts";
 import { copy_fold_lines } from "./build_aarch64/asm_copy_fold.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
@@ -1210,6 +1211,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// final.
 		step(shrink_wrap_lines);
 		step(duplicate_epilogues_lines);
+		// Rare updates of a running minimum or maximum move out of their loop
+		// (see asm_cold_blocks.ts). Last: every pass above reads blocks in
+		// place.
+		step(cold_blocks_lines);
 		if (options.audit) {
 			// The main-function audit_check + pool shutdown hook is emitted
 			// directly by build_function_node (it knows main's return label).

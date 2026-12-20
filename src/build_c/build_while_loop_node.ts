@@ -276,7 +276,7 @@ export default function build_while_loop_node(
 		else if (is_variable_stride_loop(node)) status.code += `NOMEN_NO_INTERLEAVE\n`;
 		status.code += `for (; `;
 		const has_reeval = emit_condition_reeval();
-		build_condition(node.condition, status);
+		build_condition(node.condition, status, { is_loop: true });
 		if (has_reeval) status.code += `; })`;
 		status.code += `; `;
 		build_update_expr();
@@ -284,7 +284,7 @@ export default function build_while_loop_node(
 	} else {
 		status.code += `while (`;
 		const has_reeval = emit_condition_reeval();
-		build_condition(node.condition, status);
+		build_condition(node.condition, status, { is_loop: true });
 		if (has_reeval) status.code += `; })`;
 		status.code += `) {\n`;
 	}
