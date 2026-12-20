@@ -67,3 +67,51 @@ test("narrow -- frame addresses stay 64-bit", () => {
 	const lines = wrap(["add x0, x29, #48", "str w0, [x3]", "mov x0, #0"]);
 	expect(narrow_dead_upper_lines(lines)).toBe(lines);
 });
+
+test("narrow -- an MD5 round loses its uint32 masks and rotates with ror", () => {
+	const out = code(
+		narrow_dead_upper_lines(
+			wrap([
+				"ldr w0, [x3]",
+				"movz x2, #42104",
+				"movk x2, #55146, lsl #16",
+				"add x12, x0, x2",
+				"and x12, x12, #0xFFFFFFFF",
+				"lsl x0, x12, #7",
+				"and x1, x0, #0xFFFFFFFF",
+				"lsr x0, x12, #25",
+				"orr x0, x1, x0",
+				"add x0, x24, x0",
+				"and x0, x0, #0xFFFFFFFF",
+				"mov x1, #0",
+			]),
+		),
+	);
+	expect(out.slice(out.indexOf("movk x2, #55146, lsl #16") + 1, -2)).toEqual([
+		"add w12, w0, w2",
+		"ror w0, w12, #25",
+		"add w0, w24, w0",
+	]);
+});
+
+test("narrow -- a mask whose source has upper bits stays a w write", () => {
+	const out = code(narrow_dead_upper_lines(wrap(["and x0, x1, #0xFFFFFFFF", "str x1, [x3]"])));
+	expect(out).toContain("mov w0, w1");
+});
+
+test("narrow -- a right shift of a value with upper bits stays 64-bit", () => {
+	const body = ["lsl x1, x2, #7", "lsr x0, x2, #25", "orr x0, x1, x0", "mov x1, #0"];
+	expect(code(narrow_dead_upper_lines(wrap(body)))).toEqual(wrap(body));
+});
+
+test("narrow -- 64-bit shifts by n and 64-n rotate, unless the source changes between", () => {
+	const rot = ["lsl x1, x2, #40", "lsr x0, x2, #24", "eor x0, x1, x0", "mov x1, #0"];
+	expect(code(narrow_dead_upper_lines(wrap(rot)))).toContain("ror x0, x2, #24");
+	const moved = ["lsl x1, x2, #40", "add x2, x2, #1", ...rot.slice(1)];
+	expect(code(narrow_dead_upper_lines(wrap(moved)))).toEqual(wrap(moved));
+});
+
+test("narrow -- a shifted operand can refill the upper half", () => {
+	const body = ["ldr w1, [x3]", "ldr w2, [x3]", "orr x0, x1, x2, lsl #32", "lsr x0, x0, #8"];
+	expect(code(narrow_dead_upper_lines(wrap(body)))).toEqual(wrap(body));
+});

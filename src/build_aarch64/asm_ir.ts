@@ -283,6 +283,13 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 			["r", "r", "r"],
 		],
 	},
+	// Rotates (asm_narrow.ts joins a shift pair into one).
+	ror: {
+		shapes: [
+			["r", "r", "i"],
+			["r", "r", "r"],
+		],
+	},
 	neg: { shapes: [["r", "r"]] },
 	fneg: { shapes: [["f", "f"]] },
 	fadd: { shapes: [["f", "f", "f"]] },

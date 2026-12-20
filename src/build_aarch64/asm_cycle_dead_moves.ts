@@ -105,6 +105,7 @@ const PURE_DEF_OPS = new Set([
 	"lsl",
 	"lsr",
 	"asr",
+	"ror",
 	"mul",
 	"madd",
 	"msub",

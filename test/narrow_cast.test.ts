@@ -99,10 +99,10 @@ describe("narrowing cast codegen", () => {
 		expect(function_body(code, "to_i32")).toContain("sxtw x0, w0");
 		expect(function_body(code, "to_i16")).toContain("sxth x0, w0");
 		expect(function_body(code, "to_i8")).toContain("sxtb x0, w0");
-		expect(function_body(code, "to_u32")).toContain("and x0, x0, #0xFFFFFFFF");
+		expect(function_body(code, "to_u32")).toContain("mov w0, w0");
 		expect(function_body(code, "to_i32")).not.toContain("and x0, x0, #0xFFFFFFFF");
 		// Same-width signedness flips re-canonicalize too.
-		expect(function_body(code, "flip_u32")).toContain("and x0, x0, #0xFFFFFFFF");
+		expect(function_body(code, "flip_u32")).toContain("mov w0, w0");
 		expect(function_body(code, "flip_i32")).toContain("sxtw x0, w0");
 	});
 
