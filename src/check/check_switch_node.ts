@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import collect_allocations from "../build_common/collect_allocations.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
 import LetNode from "../nodes/LetNode.ts";
@@ -234,4 +235,31 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 			}
 		}
 	}
+
+	nest_cases_with_temps(switch_node);
+}
+
+/**
+ * Cases are tested in order, so a later condition's temporaries (a call's
+ * hoisted arguments, `case id(bump(ref u)) == 2`) must be built only once the
+ * cases before it have failed. A statement's temporaries are all built ahead
+ * of it, so such a case starts a nested switch in the `else`:
+ * `switch { case a {…} case f(g()) {…} }` becomes
+ * `switch { case a {…} } else { switch { case f(g()) {…} } }`.
+ */
+function nest_cases_with_temps(node: SwitchNode): void {
+	const at = node.cases.findIndex(
+		(c, i) => i > 0 && collect_allocations(c.condition, { let_values: true }).length > 0,
+	);
+	if (at === -1) return;
+	const rest = new SwitchNode(node.cases[at].condition.start, node.cases.splice(at));
+	rest.else_branch = node.else_branch;
+	rest.return_type = node.return_type;
+	rest.has_return = node.has_return;
+	rest.is_statement = node.is_statement;
+	// `->` arms make the switch a value, which the nested one hands on.
+	const is_value =
+		!node.is_statement && node.cases.some((c) => c.branch.statements[0]?.node_type === "let");
+	node.else_branch = new BranchNode(rest.start, [is_value ? new LetNode(rest.start, rest) : rest]);
+	nest_cases_with_temps(rest);
 }

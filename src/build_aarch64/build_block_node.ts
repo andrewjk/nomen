@@ -4,6 +4,7 @@ import emission_label from "../build_common/emission_label.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { SIMPLE_TYPES } from "../built_in_types.ts";
+import { ungroup } from "../check/utils/hoist_array_temp.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import BitsetNode from "../nodes/BitsetNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
@@ -11,6 +12,7 @@ import { is_function_node, is_struct_node, is_trait_node } from "../nodes/check_
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import EnumNode from "../nodes/EnumNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import type LetNode from "../nodes/LetNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import { emit_daemon_exit_a64 } from "./build_async_block_node.ts";
@@ -246,7 +248,12 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 			// while builder itself, at the loop head — a pre-loop evaluation
 			// would freeze any temp capturing a loop-mutated variable.
 			if (child.node_type !== "while") {
-				emit_allocations(child, status);
+				// An arm's nested `if`/`switch` value (`-> if f(g()) -> a else ->
+				// b`) has its condition's temporaries built here, in the arm's
+				// own scope, which frees them.
+				const value = child.node_type === "let" ? ungroup((child as LetNode).value) : undefined;
+				const branches = value && ["if", "match", "switch"].includes(value.node_type);
+				emit_allocations(branches ? value : child, status);
 			}
 			// Statement-boundary flag reset (defense in depth for the
 			// `last_result_is_heap` contract): the flag is only meaningful
