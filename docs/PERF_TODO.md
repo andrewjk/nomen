@@ -142,6 +142,25 @@ stays in a register (`asm_element_forward.ts`). In Mcycles:
 C's remaining lead on particles is vectorization: clang runs its loop two
 elements at a time. A hand-forwarded scalar loop measured 138.
 
+### Where aarch64 stands against C and Rust (2026-12-21)
+
+Mcycles, lowest of 4 runs. At or ahead of Rust: particles (166 / 178),
+spectral-norm (64 / 92), fannkuch-redux (352 / 372), knucleotide, edigits
+and pidigits. Level with C on levenshtein. The gaps of 10% and more:
+
+| bench            | aarch64 | C   | Rust |
+| ---------------- | ------- | --- | ---- |
+| components       | 701     | 618 | 556  |
+| json-serde       | 65      | 52  | 53   |
+| json-serde-typed | 43      | 36  | 36   |
+| nbody            | 102     | 91  | 89   |
+| mandelbrot       | 52      | 44  | 44   |
+| lru              | 562     | 467 | 552  |
+
+The C backend trails Rust by more than 3% on components only (merkletrees
+240 / 231, binarytrees 428 / 417 are the next closest). The json gap is
+spread over `float.to_decimal`, `json_ser_value` and `float.parse_at`.
+
 ## Rejected — don't re-suggest
 
 - Keeping a container's length and data pointer in registers through a loop
@@ -150,6 +169,13 @@ elements at a time. A hand-forwarded scalar loop measured 138.
   aarch64 measured the same then, but does it now (`asm_field_licm.ts`): it
   pays on loops over several lists, which only `particles` and `components`
   have.
+- Late copy propagation and constant-to-immediate folding over straight lines
+  on aarch64 (2026-12-21): 1–5% fewer instructions (json-serde 334 → 327M,
+  levenshtein 8371 → 7912M) and no change in cycles on any bench. Register
+  moves are free on M-series cores.
+- Selecting between the two candidates in `float.to_decimal` instead of
+  branching to two `append_decimal` calls (2026-12-21): no change on either
+  backend, though the profile shows the branch's target as a hot spot.
 - A faster allocator (slab/bump): built, measured neutral on performance cores
   on every bench, reverted ([scratch/ALLOCATOR_PLAN.md](scratch/ALLOCATOR_PLAN.md)).
 - Map/Set `remove` bulk `move_range` (−52% on its shape, but lru pays +2–6%)
