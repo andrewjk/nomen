@@ -36,7 +36,15 @@ export default function build_switch_node(
 		// historical substring-and-truncate capture flattened the accumulated
 		// code rope per case (an O(code) copy, quadratic in memory).
 		const saved_code = begin_code_scratch(status);
+		// Never the enclosing join's target, and a `&&` lowered to a value
+		// `if` needs a join of its own (see build_condition).
+		const old_in_condition = status.in_condition;
+		const old_return_assign = status.return_assign;
+		status.in_condition = true;
+		status.return_assign = undefined;
 		build_node(c.condition, status);
+		status.return_assign = old_return_assign;
+		status.in_condition = old_in_condition;
 		let cond_code = end_code_scratch(status, saved_code);
 
 		// Pull any statements (e.g. param allocations) out of the condition.

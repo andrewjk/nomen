@@ -394,6 +394,12 @@ export function value_use_count(name: string, root: BaseNode | undefined): numbe
 	return count;
 }
 
+/** An array element a tree walk must visit: a node, or a match/switch arm
+ *  record. A walk that takes only nodes never sees what the arms do. */
+export function is_child(item: unknown): boolean {
+	return (!!item && typeof item === "object" && "node_type" in item) || is_arm_record(item);
+}
+
 /** A match/switch arm record: a plain object (no `node_type`) holding nodes. */
 export function is_arm_record(item: unknown): item is Record<string, unknown> {
 	return (

@@ -18,6 +18,7 @@ import {
 	set_trait_class_local,
 } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
+import emit_allocations from "./utils/emit_allocations.ts";
 import { promote_loop_locals, type PromotedVar } from "./utils/loop_promotion.ts";
 import {
 	allocate_stack_space,
@@ -40,6 +41,13 @@ export default function build_for_loop_node(
 	nir?: NirStmt & { kind: "for" },
 	vector?: NeonPlan | null,
 ) {
+	if (node.list?.node_type === "range") {
+		// Temporaries the bounds need (`0..size(a + b)`) are built and freed by
+		// the enclosing scope: the loop's own frame is freed on every pass.
+		const range = node.list as RangeNode;
+		emit_allocations(range.left_value, status);
+		emit_allocations(range.right_value, status);
+	}
 	const old_scoped_declarations = enter_scope_frame(status);
 
 	const label = label_counter++;

@@ -1,6 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import { enum_with_data_side, static_enum_case } from "../build_c/utils/enum_eq.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
+import { is_child } from "../build_common/in_place_push.ts";
 import flatten_null_chain, {
 	chain_value_type,
 	has_null_chain,
@@ -245,7 +246,7 @@ export function tree_is_call_free(
 		const v = n[key];
 		if (Array.isArray(v)) {
 			for (const item of v) {
-				if (item && typeof item === "object" && "node_type" in (item as object)) {
+				if (is_child(item)) {
 					if (!tree_is_call_free(item as BaseNode, status, seen)) return false;
 				}
 			}

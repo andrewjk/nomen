@@ -1,4 +1,5 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
+import { is_child } from "../../build_common/in_place_push.ts";
 import { ALL_FLOAT_TYPES, SCALAR_TYPES } from "../../built_in_types.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
@@ -290,7 +291,7 @@ export function promote_loop_locals(
 				const v = n[key];
 				if (Array.isArray(v)) {
 					for (const item of v) {
-						if (item && typeof item === "object" && "node_type" in (item as object)) {
+						if (is_child(item)) {
 							count_declares(item as BaseNode);
 						}
 					}

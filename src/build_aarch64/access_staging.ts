@@ -1,4 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import { is_child } from "../build_common/in_place_push.ts";
 import { is_float_type, is_scalar_type } from "../built_in_types.ts";
 import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import type AssignmentNode from "../nodes/AssignmentNode.ts";
@@ -332,7 +333,7 @@ function count_name_reads(root: BaseNode, name: string, seen: Set<unknown>): num
 		const v = n[key];
 		if (Array.isArray(v)) {
 			for (const item of v) {
-				if (item && typeof item === "object" && "node_type" in (item as object)) {
+				if (is_child(item)) {
 					count += count_name_reads(item as BaseNode, name, seen);
 				}
 			}
@@ -469,7 +470,7 @@ function window_safe_tree(node: BaseNode, seen: Set<unknown>): boolean {
 		const v = n[key];
 		if (Array.isArray(v)) {
 			for (const item of v) {
-				if (item && typeof item === "object" && "node_type" in (item as object)) {
+				if (is_child(item)) {
 					if (!window_safe_tree(item as BaseNode, seen)) return false;
 				}
 			}

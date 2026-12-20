@@ -15,6 +15,7 @@ import {
 	push_c_loop_frame,
 } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
+import emit_allocations from "./utils/emit_allocations.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 
 export default function build_for_loop_node(
@@ -22,6 +23,13 @@ export default function build_for_loop_node(
 	status: BuildStatus,
 	nir?: NirStmt & { kind: "for" },
 ) {
+	if (node.list?.node_type === "range") {
+		// Temporaries the bounds need (`0..size(a + b)`) are built and freed by
+		// the enclosing scope: the loop's own frame is freed on every pass.
+		const range = node.list as RangeNode;
+		emit_allocations(range.left_value, status);
+		emit_allocations(range.right_value, status);
+	}
 	const old_scoped_declarations = status.scoped_declarations;
 	status.scoped_declarations = enter_c_scope(status);
 	const old_deferred_frees = status.deferred_frees;
@@ -44,11 +52,11 @@ export default function build_for_loop_node(
 			// The bound is read once, after the start and before the first
 			// pass (every backend agrees): a body that changes what the bound
 			// reads (`0..xs.length` with a push) doesn't change the count.
+			const range = node.list as RangeNode;
 			status.code += "{\n";
 			status.code += `${c_type("int")} `;
 			build_node(node.item, status);
 			status.code += " = ";
-			const range = node.list as RangeNode;
 			if (range.left_value) {
 				build_node(range.left_value, status);
 			}
