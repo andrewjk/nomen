@@ -246,13 +246,8 @@ constants and shifts (444 → 403 instructions) saves 1.
   its cross-pair vectorising, 237 instructions a call against 319.
 - mandelbrot on aarch64 (2026-12-21): `mbrot8`'s block loop stores `zr`,
   `zi` and `d` (twelve q slots) at the bottom and reloads them at the top.
-  A hand edit keeping all twelve in registers ran 736 → 667 Mcycles (C 617);
-  only `zr`/`zi` gave 716, only `d` nothing. A late pass can only pick
-  carriers the function never names (four here: v26–v29), so it needs
-  vector-register liveness, or temp renaming, to reach twelve. Prototype
-  in the session scratchpad (`vsp.keep.ts.bak`): loop shape, frame-base
-  tracking and carrier rewrite all work.
-  With carriers also taken from registers the function uses only after
-  the loop (written before read on each exit), it found six and ran
-  768 → 754; the hand edit with the same six reached 739 (its copies
-  folded). Nine slots (needs callee-saved v10–v12) measured 722.
+  asm_vector_slot_promote.ts now carries six of them in registers (all
+  the v16–v31 the loop leaves free): 737 → 706 Mcycles. A hand edit with
+  nine (adding callee-saved v10–v12) measured 722 on a busier machine,
+  against 760; all twelve, which needs the min check's temps renamed,
+  667 (C 617).
