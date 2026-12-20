@@ -791,6 +791,16 @@ export default function check_assignment_node(
 		// — unlike a plain `ref` re-point below. The ordinary assignment
 		// path still checks the right side (a bare variable needs 'mv' or
 		// '.copy()').
+	} else if (left_value.read_only_borrow && assign.left_value!.node_type === "value") {
+		// A loop's item is const; a borrowed one names the container's own
+		// slot, so a store would also replace the element (or a map's key).
+		add_error(
+			status,
+			"assign_to_const",
+			`Assignment to const: ${left_value_name}`,
+			assign.left_value!.start,
+		);
+		return false;
 	} else if (left_value.is_ref_binding && assign.left_value!.node_type === "value") {
 		// Re-pointing a `ref` alias adopts the assignment into the alias's
 		// OWN slot. The alias model is instance-alias, not variable-alias:

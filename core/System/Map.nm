@@ -26,7 +26,7 @@
 // The table grows when it would pass 3/4 full. Linear probing degrades with
 // clustering, so the tag mixes the key's hash first (`hash_tag`, Hashable.nm):
 // int keys hash to themselves, and dense ones would fill neighbouring slots.
-pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV> {
+pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>, SlotWalkable {
 	/**
 	 * The number of entries in the map.
 	 **/
@@ -560,6 +560,67 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		}
 		dst.length = self.length
 		return dst
+	}
+
+	/**
+	 * A list holding a copy of every key, in no particular order (`sort` it for one).
+	 **/
+	pub func keys = (self, out List<TK>) {
+		var dst = List<TK>()
+		// Never called for an element that can't be copied: the checker rejects it.
+		if TK_COPY_SHARES {
+			panic("keys() would share the elements")
+		} else {
+			dst.items = self.keys.copy()
+			dst.pack(self.used)
+		}
+		return dst
+	}
+
+	/**
+	 * A list holding a copy of every value, in the order `keys` lists their keys.
+	 **/
+	pub func values = (self, out List<TV>) {
+		var dst = List<TV>()
+		// Never called for an element that can't be copied: the checker rejects it.
+		if TV_COPY_SHARES {
+			panic("values() would share the elements")
+		} else {
+			dst.items = self.values.copy()
+			dst.pack(self.used)
+		}
+		return dst
+	}
+
+	// The walk `for … of` takes (`SlotWalkable`): the first filled slot after `slot`.
+	internal func next_slot = (self, int slot, out int) {
+		var i = slot + 1
+		while i < self.keys.cap; i += 1 {
+			if self.used.load_u32(i) != 0 {
+				return i
+			}
+		}
+		return i
+	}
+
+	// The key in slot `slot`, which `next_slot` returned, and its address.
+	internal func key_at = (self, int slot, ref out TK) {
+		return self.keys.load(slot)
+	}
+	internal func key_ptr = (self, int slot, out ptr TK) {
+		unsafe {
+			return self.keys.slot_ptr(slot)
+		}
+	}
+
+	// The value in slot `slot`, which `next_slot` returned, and its address.
+	internal func value_at = (self, int slot, ref out TV) {
+		return self.values.load(slot)
+	}
+	internal func value_ptr = (self, int slot, out ptr TV) {
+		unsafe {
+			return self.values.slot_ptr(slot)
+		}
 	}
 
 	/**

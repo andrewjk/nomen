@@ -11,9 +11,13 @@ export default class ForLoopNode extends BaseNode implements BlockNode {
 	/** `for ref x of arr` — the user wants mutable element access. For arrays
 	 *  this desugars to copy-out / mutate / copy-back via .at()/.set(). */
 	item_is_ref?: boolean;
+	/** `for [a, b] of pairs` — the names bound from each element (`_` skips
+	 *  one). The checker lowers it: to the key and value of a `Map`, else to a
+	 *  destructuring of the element at the top of the body. */
+	pattern?: ValueNode[];
 	/** The List-shaped container a desugared for-of iterates (the body may
-	 *  not change it). */
-	iterated_container?: { root: string; path: string[] };
+	 *  not change it), and what to loop over instead when not its indices. */
+	iterated_container?: { root: string; path: string[]; advice?: string };
 	/** A range bound that can't change while the loop runs (a literal or a
 	 *  `const` name) — the native backends may re-read it instead of
 	 *  snapshotting it. Every other bound is read once, before the loop. */

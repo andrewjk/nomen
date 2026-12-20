@@ -1704,12 +1704,19 @@ export function check_access_function_node(
 	// method's name.
 	const ret = func.return_type;
 	const ret_is_array = !!ret?.is_array || ret?.storage_kind === "heap_array";
+	// `Map.keys()` / `values()` and `Set.to_list()` copy one type argument's
+	// elements into a fresh list.
+	const listed_arg =
+		func.is_library && struct?.traits.includes("SlotWalkable")
+			? listed_type_param(struct, func.name, status)
+			: undefined;
 	const copies_elements =
 		!!func.is_library &&
 		!!ret &&
 		!ret.is_ref &&
 		!ret.is_view &&
 		(ret_is_array ||
+			listed_arg !== undefined ||
 			(!!struct && (ret.type_args?.length ? mono_type_name(ret) : ret.name) === struct.name));
 	if (copies_elements) {
 		// Any one-element container (`List`, `StableList`, `Set`): the element
@@ -1733,7 +1740,8 @@ export function check_access_function_node(
 				? target_type.name
 				: (struct?.generic_name ?? "");
 		if (!ret_is_array && all_args && all_args.length > 1 && container_name) {
-			const blocked = all_args.find((a) => {
+			const copied_args = listed_arg === undefined ? all_args : [all_args[listed_arg]];
+			const blocked = copied_args.find((a) => {
 				const stored =
 					a.name && type_arg_needs_wrapper(container_name, a)
 						? wrap_type_arg(container_name, a, status).name
@@ -2811,3 +2819,19 @@ function bind_generic_trait_method(
 }
 
 const bound_trait_methods = new WeakMap<FunctionNode, Map<string, FunctionNode>>();
+
+/** The type parameter a hash table's method lists (`keys` on `Map<TK, TV>`
+ *  returns `List<TK>`: 0), or undefined when it returns no such list. */
+function listed_type_param(
+	struct: StructNode,
+	name: string,
+	status: CheckStatus,
+): number | undefined {
+	const generic = struct.generic_name
+		? status.structs.find((s) => s.name === struct.generic_name && s.is_generic)
+		: struct;
+	const ret = generic?.functions.find((f) => f.name === name)?.return_type;
+	if (ret?.name !== "List") return undefined;
+	const index = generic!.type_params.indexOf(ret.type_args?.[0]?.name ?? "");
+	return index >= 0 ? index : undefined;
+}

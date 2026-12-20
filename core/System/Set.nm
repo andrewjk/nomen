@@ -20,7 +20,7 @@
 // match still falls through to `==`, so the truncation costs nothing). The
 // tag's low bits give the home slot, so rehash and deletion never call
 // `value.hash()` again.
-pub mv struct Set<T: Hashable + Equatable>: Copyable {
+pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	/**
 	 * The number of values in the set.
 	 **/
@@ -265,6 +265,42 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable {
 		}
 		dst.length = self.length
 		return dst
+	}
+
+	/**
+	 * A list holding a copy of every value, in no particular order (`sort` it for one).
+	 **/
+	pub func to_list = (self, out List<T>) {
+		var dst = List<T>()
+		// Never called for an element that can't be copied: the checker rejects it.
+		if T_COPY_SHARES {
+			panic("to_list() would share the elements")
+		} else {
+			dst.items = self.slots.copy()
+			dst.pack(self.used)
+		}
+		return dst
+	}
+
+	// The walk `for … of` takes (`SlotWalkable`): the first filled slot after `slot`.
+	internal func next_slot = (self, int slot, out int) {
+		var i = slot + 1
+		while i < self.slots.cap; i += 1 {
+			if self.used.load_u32(i) != 0 {
+				return i
+			}
+		}
+		return i
+	}
+
+	// The value in slot `slot`, which `next_slot` returned, and its address.
+	internal func value_at = (self, int slot, ref out T) {
+		return self.slots.load(slot)
+	}
+	internal func value_ptr = (self, int slot, out ptr T) {
+		unsafe {
+			return self.slots.slot_ptr(slot)
+		}
 	}
 
 	/**

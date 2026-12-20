@@ -355,7 +355,7 @@ export function enforce_not_iterated(
 	add_error(
 		status,
 		"mutated_while_iterating",
-		`cannot change '${shown}' while a for-of loop iterates it — loop over its indices instead (for i of 0..${shown}.length)`,
+		`cannot change '${shown}' while a for-of loop iterates it — ${entry.advice ?? `loop over its indices instead (for i of 0..${shown}.length)`}`,
 		start,
 	);
 	return true;

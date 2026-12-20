@@ -2036,6 +2036,8 @@ export function element_slot_load(
 	// The `with` binding (`ref q = jobs.slot()`, synthesized by parse_with):
 	// Locked<T>'s slot address, bound in place like an element borrow.
 	if (call.is_with_slot) return call;
+	// A hash table's filled slot (`for [k, v] of m`, desugar_slot_walk).
+	if (call.is_slot_walk) return call;
 	if (call.params.length !== (call.name === "get_or_insert" ? 2 : 1)) return undefined;
 	if (call.name !== "at" && call.name !== "get_or_panic" && call.name !== "get_or_insert") {
 		return undefined;
@@ -2062,6 +2064,10 @@ export function slot_load_primitive(call: AccessFunctionCallNode): string {
 			return "slot_ptr";
 		case "get_or_insert":
 			return "insert_ptr";
+		case "key_at":
+			return "key_ptr";
+		case "value_at":
+			return "value_ptr";
 		default:
 			return "get_ptr";
 	}

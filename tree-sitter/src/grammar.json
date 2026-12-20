@@ -3705,7 +3705,7 @@
                         "members": [
                           {
                             "type": "SYMBOL",
-                            "name": "_type"
+                            "name": "_function_type_parameter"
                           },
                           {
                             "type": "REPEAT",
@@ -3718,7 +3718,7 @@
                                 },
                                 {
                                   "type": "SYMBOL",
-                                  "name": "_type"
+                                  "name": "_function_type_parameter"
                                 }
                               ]
                             }
@@ -3753,7 +3753,7 @@
                                 "members": [
                                   {
                                     "type": "SYMBOL",
-                                    "name": "_type"
+                                    "name": "_function_type_parameter"
                                   },
                                   {
                                     "type": "REPEAT",
@@ -3766,7 +3766,7 @@
                                         },
                                         {
                                           "type": "SYMBOL",
-                                          "name": "_type"
+                                          "name": "_function_type_parameter"
                                         }
                                       ]
                                     }
@@ -3815,6 +3815,31 @@
           }
         ]
       }
+    },
+    "_function_type_parameter": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_type"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "name",
+              "content": {
+                "type": "SYMBOL",
+                "name": "identifier"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
     },
     "_expression": {
       "type": "CHOICE",
@@ -6068,6 +6093,10 @@
     }
   ],
   "conflicts": [
+    [
+      "parameter",
+      "_function_type_parameter"
+    ],
     [
       "_expression",
       "lambda_parameter"

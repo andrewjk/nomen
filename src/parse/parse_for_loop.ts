@@ -25,7 +25,22 @@ export default function parse_for_loop(status: ParseStatus) {
 	// A bare `for of arr` means the loop variable is missing: consume the
 	// `of` raw so the usual `Expected of` error fires below instead of a
 	// misleading reserved-word error.
-	const value = peek_current(status) === "of" ? consume(status) : consume_name(status);
+	// `for [a, b] of pairs` destructures each element.
+	const pattern = peek_current(status) === "[" ? parse_pattern(status) : undefined;
+	const value =
+		pattern !== undefined
+			? "_pair"
+			: peek_current(status) === "of"
+				? consume(status)
+				: consume_name(status);
+	if (pattern && item_is_ref) {
+		add_error(
+			status,
+			"ref_pattern_not_supported",
+			"'ref' can't bind a '[a, b]' pattern: its names are read-only borrows",
+			start,
+		);
+	}
 	const item = new ValueNode(start, value);
 	// TODO: index option?
 	// `in` is THE muscle-memory typo (Python/JS/Rust all iterate with it):
@@ -50,7 +65,8 @@ export default function parse_for_loop(status: ParseStatus) {
 
 	if (expect("{", status)) {
 		const for_loop = new ForLoopNode(for_start, item, list, undefined, update);
-		for_loop.item_is_ref = item_is_ref;
+		for_loop.item_is_ref = item_is_ref && !pattern;
+		for_loop.pattern = pattern;
 
 		status.stack.push(for_loop);
 		parse_statement(status);
@@ -59,4 +75,15 @@ export default function parse_for_loop(status: ParseStatus) {
 
 		add_to_parent(for_loop, "For loop", status);
 	}
+}
+
+function parse_pattern(status: ParseStatus): ValueNode[] {
+	const names: ValueNode[] = [];
+	expect("[", status);
+	while (peek_current(status) !== "]" && status.i < status.tokens.length) {
+		names.push(new ValueNode(get_index(status), consume_name(status)));
+		if (!accept(",", status)) break;
+	}
+	expect("]", status);
+	return names;
 }

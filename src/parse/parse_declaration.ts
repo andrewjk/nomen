@@ -721,13 +721,7 @@ function parse_destructuring(
 		if (binding.name === "_") {
 			continue;
 		}
-		const access_field = new AccessFieldNode(start, binding.field);
-		// Marker resolved by check_access_node from the RHS type:
-		//   tuple  -> `._i`      (field rewrite)
-		//   array  -> `.at(i)`   (rewrite to access_func)
-		//   struct -> `.field`   (as-is)
-		access_field.is_destructure = true;
-		access_field.destructure_index = i;
+		const access_field = destructure_field(start, binding.field, i);
 		access_field.is_destructure_rename = binding.rename;
 		access_field.destructure_move = binding.mv;
 		const access = new AccessNode(start, base_node, access_field);
@@ -742,4 +736,18 @@ function parse_destructuring(
 		);
 		push_to_parent(name_decl);
 	}
+}
+
+/**
+ * The read of one destructured name. check_access_node resolves the marker
+ * from the source's type:
+ *   tuple  -> `._i`      (field rewrite)
+ *   array  -> `.at(i)`   (rewrite to access_func)
+ *   struct -> `.field`   (as-is)
+ */
+export function destructure_field(start: number, field: string, index: number): AccessFieldNode {
+	const access_field = new AccessFieldNode(start, field);
+	access_field.is_destructure = true;
+	access_field.destructure_index = index;
+	return access_field;
 }

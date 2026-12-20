@@ -457,3 +457,32 @@ const final = 3
     (declaration_kind)
     (identifier)
     (number)))
+
+================================================================================
+Function types with named parameters
+================================================================================
+
+func pick = (List<int> l, func (int a, int b, out bool) before) { }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))
+        (identifier))
+      (parameter
+        (function_type
+          (type_identifier)
+          (identifier)
+          (type_identifier)
+          (identifier)
+          (return_parameter
+            (type_identifier)))
+        (identifier)))
+    (block)))

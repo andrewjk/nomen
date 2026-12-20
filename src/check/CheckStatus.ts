@@ -57,7 +57,7 @@ export default interface CheckStatus {
 	 * self.items` → `self` + `["items"]`). The loop body may read them but
 	 * not change them — enforce_root_not_frozen rejects every mutation path.
 	 */
-	iterated_containers?: { root: string; path: string[] }[];
+	iterated_containers?: { root: string; path: string[]; advice?: string }[];
 	/**
 	 * Types (values, structs and traits) in scope
 	 */

@@ -3,6 +3,7 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
+import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
@@ -10,13 +11,16 @@ import BreakNode from "../nodes/BreakNode.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
+import type FunctionNode from "../nodes/FunctionNode.ts";
 import MatchNode from "../nodes/MatchNode.ts";
 import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
+import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
+import { destructure_field } from "../parse/parse_declaration.ts";
 import check_block_node from "./check_block_node.ts";
 import { element_slot_load } from "./check_declaration_node.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
@@ -24,7 +28,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
-import { enumerable_shape, enumerable_shape_of } from "./utils/enumerable.ts";
+import { enumerable_shape_of } from "./utils/enumerable.ts";
 import { evaluate_numeric_or_bool } from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
 import {
@@ -66,7 +70,17 @@ import value_from_value_node from "./utils/value_from_value_node.ts";
 function list_element_type(t: Type, status: CheckStatus): Type | undefined {
 	const shape = enumerable_shape_of(t, status);
 	if (!shape?.at.return_type?.name) return undefined;
-	const struct = shape.struct;
+	return returned_element(t, shape.struct, shape.at, status);
+}
+
+/** The element type `func`, a method of the container `struct`, returns for
+ *  the instantiation `t`. */
+function returned_element(
+	t: Type,
+	struct: StructNode,
+	func: FunctionNode,
+	status: CheckStatus,
+): Type | undefined {
 	// A generic (`List<int>`) or one of its monos (`List_int`): the element is
 	// the type argument `at` returns.
 	const generic = struct.is_generic
@@ -76,11 +90,11 @@ function list_element_type(t: Type, status: CheckStatus): Type | undefined {
 			: undefined;
 	const args = struct.is_generic ? t.type_args : struct.source_type_args;
 	if (generic) {
-		const generic_at = enumerable_shape(generic)?.at;
-		const index = generic.type_params.indexOf(generic_at?.return_type?.name ?? "");
+		const declared = generic.functions.find((f) => f.name === func.name);
+		const index = generic.type_params.indexOf(declared?.return_type?.name ?? "");
 		return index >= 0 ? unwrap_element(args?.[index]) : undefined;
 	}
-	const elem = clone_type(shape.at.return_type);
+	const elem = clone_type(func.return_type);
 	elem.is_ref = false;
 	return elem;
 }
@@ -241,7 +255,156 @@ function hoist_list(for_loop: ForLoopNode, status: CheckStatus): boolean {
 	return true;
 }
 
+/** The struct of a hash table (`Map`, `Set`, or a mono of one), whose filled
+ *  slots a loop walks. */
+function slot_walk_struct(t: Type, status: CheckStatus): StructNode | undefined {
+	if (!t.name || t.is_array || t.is_nullable || t.is_view) return undefined;
+	const struct =
+		status.structs.find((s) => s.name === mono_type_name(t)) ??
+		status.structs.find((s) => s.name === t.name);
+	return struct?.traits.includes("SlotWalkable") ? struct : undefined;
+}
+
+/**
+ * `for x of set` and `for [k, v] of map` (SlotWalkable.nm):
+ *
+ *   { var __slot_N = -1
+ *     for __for_idx_N of 0..m.length {
+ *         __slot_N = m.next_slot(__slot_N)
+ *         const k = m.key_at(__slot_N)
+ *         const v = m.value_at(__slot_N)
+ *         <body>
+ *     } }
+ *
+ * The entries are counted, so the loop has no pass without one and an update
+ * clause and `continue` work as over a list. A string or struct binds its
+ * slot, as a `List` loop's item does. The body can't change the table
+ * (iterated_container), so every step finds a slot.
+ */
+function desugar_slot_walk(
+	for_loop: ForLoopNode,
+	list_type: Type,
+	struct: StructNode,
+	status: CheckStatus,
+): void {
+	const start = for_loop.list.start;
+	const is_map = struct.functions.some((f) => f.name === "key_at");
+	const name = iterated_container_name(list_type, status);
+	if (for_loop.item_is_ref) {
+		const how = is_map
+			? "look its values up by key ('for k of m.keys()', then 'ref v = m.get_or_panic(k)')"
+			: "a changed value would be in the wrong slot";
+		add_error(
+			status,
+			"ref_iteration_not_available",
+			`'ref' iteration isn't available for ${name}: ${how}`,
+			for_loop.item.start,
+		);
+		return;
+	}
+	if (is_map && for_loop.pattern?.length !== 2) {
+		add_error(
+			status,
+			"map_loop_needs_pair",
+			`A loop over ${name} binds each key and value: write 'for [key, value] of …' ('_' skips one)`,
+			for_loop.item.start,
+		);
+		return;
+	}
+	const parent = status.stack.at(-1) as BlockNode | undefined;
+	const index =
+		parent && Array.isArray(parent.statements) ? parent.statements.indexOf(for_loop) : -1;
+	if (index === -1) return;
+	// A pattern over a set destructures the element, as over a list.
+	if (!is_map && for_loop.pattern) lower_pattern(for_loop, status);
+
+	const id = status.var_name_counter.value++;
+	const slot_name = `__slot_${id}`;
+	const call = (method: string): AccessNode => {
+		const access = new AccessFunctionCallNode(start, method, new Type(""), [
+			new ValueNode(start, slot_name),
+		]);
+		access.synthesized_access = true;
+		access.is_slot_walk = method !== "next_slot";
+		return new AccessNode(start, clone_node(for_loop.list), access);
+	};
+	const statements: BaseNode[] = [
+		new AssignmentNode(start, new ValueNode(start, slot_name), call("next_slot")),
+	];
+	const bindings = is_map
+		? [
+				{ item: for_loop.pattern![0], method: "key_at" },
+				{ item: for_loop.pattern![1], method: "value_at" },
+			]
+		: [{ item: for_loop.item, method: "value_at" }];
+	const can_borrow =
+		value_from_value_node(for_loop.list) !== "?" && !body_nests_funcs(for_loop.statements);
+	for (const { item, method } of bindings) {
+		if (item.value === "_") continue;
+		const func = struct.functions.find((f) => f.name === method)!;
+		const elem = returned_element(list_type, struct, func, status);
+		const decl = new DeclarationNode(
+			item.start,
+			"private",
+			"const",
+			item.value,
+			elem ?? new Type(""),
+			call(method),
+		);
+		decl.is_loop_iterator = true;
+		if (can_borrow && elem && element_type_is_borrowable(elem, status)) decl.is_ref_binding = true;
+		statements.push(decl);
+	}
+	const iterated = root_and_path_of(for_loop.list);
+	if (iterated) {
+		const shown = [iterated.root, ...iterated.path].join(".");
+		const copied = is_map ? "keys" : "to_list";
+		for_loop.iterated_container = {
+			...iterated,
+			advice: `loop over a copy instead (${shown}.${copied}())`,
+		};
+	}
+	const length = new AccessNode(
+		start,
+		clone_node(for_loop.list),
+		new AccessFieldNode(start, "length"),
+	);
+	for_loop.pattern = undefined;
+	for_loop.item = new ValueNode(for_loop.item.start, `__for_idx_${id}`);
+	for_loop.list = new RangeNode(start, new ValueNode(start, "0"), length);
+	for_loop.statements.unshift(...statements);
+	const slot = new DeclarationNode(
+		start,
+		"private",
+		"var",
+		slot_name,
+		undefined,
+		new ValueNode(start, "-1"),
+	);
+	const block = new NestedBlockNode(for_loop.start, [slot, for_loop]);
+	parent!.statements[index] = block;
+	check_node(block, status);
+}
+
+/** `for [a, b] of pairs` over anything but a map: the loop binds the element
+ *  under a hidden name, which the top of the body destructures. */
+function lower_pattern(for_loop: ForLoopNode, status: CheckStatus): void {
+	const pattern = for_loop.pattern!;
+	for_loop.pattern = undefined;
+	const element = `_pair_${status.var_name_counter.value++}`;
+	for_loop.item = new ValueNode(for_loop.item.start, element);
+	const reads: BaseNode[] = [];
+	pattern.forEach((name, i) => {
+		if (name.value === "_") return;
+		const field = destructure_field(name.start, name.value, i);
+		const read = new AccessNode(name.start, new ValueNode(name.start, element), field);
+		reads.push(new DeclarationNode(name.start, "private", "const", name.value, undefined, read));
+	});
+	for_loop.statements.unshift(...reads);
+}
+
 export default function check_for_loop_node(for_loop: ForLoopNode, status: CheckStatus) {
+	if (for_loop.list.node_type === "array" && for_loop.pattern) lower_pattern(for_loop, status);
 	if (hoist_literal_list(for_loop, status)) return;
 	// Desugar array value-iteration:
 	//   for x of arr        (arr is an Array<T>)
@@ -263,6 +426,14 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		// type_from_value_node is read-only (no error side effects); the list is
 		// checked normally below (or by the recursive call after desugaring).
 		const list_type = type_from_value_node(for_loop.list, status);
+		const walked = slot_walk_struct(list_type, status);
+		if (walked) {
+			desugar_slot_walk(for_loop, list_type, walked, status);
+			return;
+		}
+		if (for_loop.pattern && (list_type.name || list_type.is_array)) {
+			lower_pattern(for_loop, status);
+		}
 		// Only desugar when the monomorphized Array struct (providing `.at`) is
 		// in scope — otherwise the generated `arr.at(i)` would be unresolved
 		// (e.g. bare parse without the System library) — AND when the list's
@@ -409,6 +580,23 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		) {
 			desugar_array_for_loop(for_loop, list_type, list_type.elem, for_status);
 			check_for_loop_node(for_loop, for_status);
+			return;
+		}
+		// A hash table reached through a field chain or returned by a call, or
+		// a pattern over one of the shapes below: handled as at the top, with
+		// the diagnostics of this first look at the list dropped.
+		const walked = slot_walk_struct(list_type, for_status);
+		if (walked || for_loop.pattern) {
+			for_status.errors.splice(errors_before);
+			for_status.warnings?.splice(warnings_before);
+			if (!walked) {
+				lower_pattern(for_loop, status);
+				check_for_loop_node(for_loop, status);
+			} else if (is_call_result(for_loop.list)) {
+				hoist_list(for_loop, status);
+			} else {
+				desugar_slot_walk(for_loop, list_type, walked, status);
+			}
 			return;
 		}
 		if (is_channel_type(list_type, for_status)) {

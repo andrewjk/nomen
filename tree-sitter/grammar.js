@@ -93,6 +93,8 @@ module.exports = grammar({
 	inline: ($) => [$._name, $._decl_name, $._branch],
 
 	conflicts: ($) => [
+		// `(func (int a, …`: a function type, or a lambda until its body
+		[$.parameter, $._function_type_parameter],
 		// `(x)` — a parenthesized expression or a lambda's parameter list,
 		// decided at `=>`.
 		[$._expression, $.lambda_parameter],
@@ -638,13 +640,20 @@ module.exports = grammar({
 					"(",
 					optional(
 						choice(
-							seq(sepBy1($._type), optional(",")),
-							seq(optional(seq(sepBy1($._type), ",")), $.return_parameter, optional(",")),
+							seq(sepBy1($._function_type_parameter), optional(",")),
+							seq(
+								optional(seq(sepBy1($._function_type_parameter), ",")),
+								$.return_parameter,
+								optional(","),
+							),
 						),
 					),
 					")",
 				),
 			),
+
+		// `func (T a, T b, out bool)`: a parameter's name documents it
+		_function_type_parameter: ($) => seq($._type, optional(field("name", $.identifier))),
 
 		// ------------------------------------------------------------------
 		// Expressions

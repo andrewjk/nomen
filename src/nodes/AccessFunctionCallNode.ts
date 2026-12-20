@@ -208,6 +208,9 @@ export default class AccessFunctionCallNode extends BaseNode {
 	 * it may name the library's internal methods from user code.
 	 */
 	synthesized_access?: boolean;
+	/** A read of a hash table's filled slot that `for [k, v] of m` binds
+	 *  (`key_at` / `value_at`, SlotWalkable.nm). */
+	is_slot_walk?: boolean;
 	/**
 	 * The `with` binding's `target.slot()` — a slot-address primitive bound
 	 * by `ref` exactly like the element borrow (`is_element_slot_load`).

@@ -258,6 +258,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			// and double-free shapes).
 			c.is_element_slot_load = n.is_element_slot_load;
 			c.synthesized_access = n.synthesized_access;
+			c.is_slot_walk = n.is_slot_walk;
 			c.is_with_slot = n.is_with_slot;
 			c.in_place_push_index = n.in_place_push_index;
 			c.function_return_type = n.function_return_type
@@ -421,6 +422,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.index = n.index ? clone_node(n.index) : undefined;
 			c.allocations = n.allocations?.map(clone_node);
 			c.item_is_ref = n.item_is_ref;
+			c.pattern = n.pattern?.map((name) => clone_node(name) as ValueNode);
 			return c;
 		}
 		case "async_block": {
