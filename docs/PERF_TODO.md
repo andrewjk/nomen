@@ -246,8 +246,7 @@ constants and shifts (444 → 403 instructions) saves 1.
   its cross-pair vectorising, 237 instructions a call against 319.
 - mandelbrot on aarch64 (2026-12-21): `mbrot8`'s block loop stores `zr`,
   `zi` and `d` (twelve q slots) at the bottom and reloads them at the top.
-  asm_vector_slot_promote.ts now carries six of them in registers (all
-  the v16–v31 the loop leaves free): 737 → 706 Mcycles. A hand edit with
-  nine (adding callee-saved v10–v12) measured 722 on a busier machine,
-  against 760; all twelve, which needs the min check's temps renamed,
-  667 (C 617).
+  asm_vector_slot_promote.ts now carries nine of them in registers (the
+  six v16–v31 the loop leaves free, then callee-saved v10–v12 the
+  function saves for it): 737 → 693 Mcycles. All twelve, which needs the
+  min check's temps renamed, measured 667 by hand (C 617).

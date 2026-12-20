@@ -50,8 +50,8 @@ describe("vector slot promotion", () => {
 		same(["str q1, [x3, #0]"]);
 		// A narrower store to the slot.
 		same(["str d1, [x9, #8]"]);
-		// Every carrier is in use in the loop.
-		same(Array.from({ length: 16 }, (_, k) => `fmov d${16 + k}, d2`));
+		// Every carrier is in use in the function.
+		same(Array.from({ length: 24 }, (_, k) => `fmov d${8 + k}, d2`));
 	});
 
 	test("a register read after the loop isn't a carrier", () => {
@@ -62,6 +62,18 @@ describe("vector slot promotion", () => {
 		const free = vector_slot_promote_lines(fn([], ["ldr q16, [x29, #32]"]));
 		expect(free).toContain("ldur q16, [x29, #32]");
 	});
+});
+
+test("past v16–v31, a callee-saved register carries, saved by the function", () => {
+	// Every v16–v31 is taken in the loop.
+	const busy = Array.from({ length: 16 }, (_, k) => `fmov d${16 + k}, d2`);
+	const out = vector_slot_promote_lines(fn(busy));
+	expect(out).toContain("ldur q8, [x29, #32]");
+	expect(out[out.indexOf("stp x29, x30, [sp, #-16]!") + 1]).toBe("str d8, [sp, #-16]!");
+	expect(out[out.indexOf("ldp x29, x30, [sp], #16") - 1]).toBe("ldr d8, [sp], #16");
+	// Not when something reads past the frame, where the push would land.
+	const lines = fn([...busy, "ldr x3, [x29, #64]"]);
+	expect(vector_slot_promote_lines(lines)).toEqual(lines);
 });
 
 describe("vector slot promotion output", () => {

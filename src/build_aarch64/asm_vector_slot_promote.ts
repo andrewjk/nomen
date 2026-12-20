@@ -40,6 +40,10 @@ import { function_end, function_names } from "./asm_function_extent.ts";
  *   writes it whole before reading it, so the value it held before the
  *   loop is never read.
  *
+ * When those run out, a callee-saved v8–v15 the function never names
+ * carries too: its low half is pushed after the frame record and popped
+ * before each frame pop (see callee_frame_ok for when that is safe).
+ *
  * Slots are promoted while carriers last, those stored latest in the loop
  * first: their reload is the nearest the back-edge.
  *
@@ -151,6 +155,12 @@ function promote_function(
 		vector_names(t, used);
 	}
 	const taken = new Set<number>();
+	// Callee-saved registers the function never names, usable once it saves
+	// them (see callee_frame_ok).
+	const callee = callee_frame_ok(code)
+		? [8, 9, 10, 11, 12, 13, 14, 15].filter((r) => !used.has(r))
+		: [];
+	const saved: number[] = [];
 	const labels = new Map<string, number>();
 	const jumps: [number, string][] = [];
 	for (let i = 0; i < code.length; i++) {
@@ -168,7 +178,9 @@ function promote_function(
 		const slots = loop_slots(code, h, e);
 		if (!slots || slots.length === 0) continue;
 		slots.sort((a, b) => Math.max(...b.stores) - Math.max(...a.stores));
-		const free = carriers(code, h, e, used, labels, jumps).filter((r) => !taken.has(r));
+		const free = [...carriers(code, h, e, used, labels, jumps), ...callee].filter(
+			(r) => !taken.has(r),
+		);
 		const pre: string[] = [];
 		for (const s of slots) {
 			if (free.length === 0) break;
@@ -178,6 +190,7 @@ function promote_function(
 			if (!ld) continue;
 			const c = free.shift()!;
 			taken.add(c);
+			if (c < 16) saved.push(c);
 			pre.push(ld.replace("#", `q${c}, [x29, #`) + "]");
 			for (const i of s.loads) {
 				const m = Q_ACCESS_RE.exec(code[i])!;
@@ -199,6 +212,10 @@ function promote_function(
 			out.push(...pre);
 			added += pre.length;
 		}
+		if (saved.length && code[i] === "ldp x29, x30, [sp], #16") {
+			for (const c of [...saved].reverse()) out.push(`ldr d${c}, [sp], #16`);
+			added += saved.length;
+		}
 		const r = replace.get(i);
 		if (r === undefined) out.push(lines[start + i]);
 		else if (r.includes("\n__AFTER__")) {
@@ -206,9 +223,46 @@ function promote_function(
 			out.push(a, b);
 			added += 1;
 		} else out.push(r);
+		if (i === 0 && saved.length) {
+			for (const c of saved) out.push(`str d${c}, [sp, #-16]!`);
+			added += saved.length;
+		}
 	}
 	out.push(...lines.slice(end));
 	return { lines: out, added };
+}
+
+/**
+ * Whether pushes can go right after the frame record: every frame pop is
+ * followed by a `ret` or a jump (it ends the function's way out, so the
+ * restores before it run on every exit), the frame is the `sub sp` and
+ * `mov x29, sp` the prologue ends with, and nothing reaches past it into
+ * the save area or the caller's arguments, which the pushes move.
+ */
+function callee_frame_ok(code: string[]): boolean {
+	if (code[0] !== STP_FRAME) return false;
+	let frame = -1;
+	for (let i = 1; i < code.length; i++) {
+		const sub = /^sub sp, sp, #(\d+)$/.exec(code[i]);
+		if (sub && code[i + 1] === "mov x29, sp") {
+			frame = Number(sub[1]);
+			break;
+		}
+		if (
+			!/^(?:str [dx]\d+, \[sp, #-16\]!|stp [dx]\d+, [dx]\d+, \[sp, #-(?:16|32)\]!|mov x\d+, x\d+)$/.test(
+				code[i],
+			)
+		) {
+			return false;
+		}
+	}
+	if (frame < 0) return false;
+	for (let i = 0; i < code.length; i++) {
+		const t = code[i];
+		if (t === "ldp x29, x30, [sp], #16" && !/^(?:ret|b\s)/.test(code[i + 1] ?? "")) return false;
+		for (const m of t.matchAll(/\[(?:x29|sp), #(\d+)\]/g)) if (Number(m[1]) >= frame) return false;
+	}
+	return true;
 }
 
 /** v16–v31 registers loop [h, e] can carry a slot in: never named in the
