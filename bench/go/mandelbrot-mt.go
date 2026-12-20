@@ -22,8 +22,10 @@ func main() {
 	chunk_size := size / 8
 	inv := 2.0 / float64(size)
 	xloc := make([][8]float64, chunk_size)
+	// float64(...) rounds each product: without it Go fuses the multiply and
+	// the subtraction on arm64, and some pixels differ from the other versions.
 	for i := 0; i < size; i++ {
-		xloc[i/8][i%8] = float64(i)*inv - 1.5
+		xloc[i/8][i%8] = float64(float64(i)*inv) - 1.5
 	}
 	fmt.Printf("P4\n%d %d\n", size, size)
 
@@ -41,7 +43,7 @@ func main() {
 		go func(y0, y1 int) {
 			defer wg.Done()
 			for chunk_id := y0; chunk_id < y1; chunk_id++ {
-				ci := float64(chunk_id)*inv - 1.0
+				ci := float64(float64(chunk_id)*inv) - 1.0
 				offset := chunk_id * chunk_size
 				for i := 0; i < chunk_size; i++ {
 					r := mbrot8(&xloc[i], ci)

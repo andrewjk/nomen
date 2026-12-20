@@ -1312,7 +1312,7 @@ Compare is the slower of Nomen's two backends divided by each other language, sl
 | regex-redux       |     2ms |     2ms |   14ms |   17ms |    3ms | 0.1 0.2 0.8 |
 | nbody             |   145ms |   128ms |  327ms |  178ms |  124ms | 0.4 0.8 1.2 |
 | spectral-norm     |    43ms |    34ms |   81ms |   81ms |   59ms | 0.5 0.5 0.7 |
-| mandelbrot        |    55ms |    46ms |  370ms |   46ms |   45ms | 0.1 1.2 1.2 |
+| mandelbrot        |    57ms |    49ms |  393ms |   47ms |   46ms | 0.1 1.2 1.2 |
 | edigits           |    11ms |    10ms |    9ms |   85ms |   11ms | 0.1 1.0 1.1 |
 | components        |   283ms |   180ms |  217ms |  137ms |  162ms | 1.3 1.7 2.1 |
 | particles         |   423ms |   150ms |  373ms |  620ms |  207ms | 0.7 1.1 2.0 |
@@ -1321,7 +1321,7 @@ Compare is the slower of Nomen's two backends divided by each other language, sl
 | levenshtein       |   447ms |   394ms | 1084ms |  508ms |  516ms | 0.4 0.9 0.9 |
 | fannkuch-redux-mt |   213ms |   211ms |  222ms |  214ms |  217ms | 1.0 1.0 1.0 |
 | binarytrees-mt    |   909ms |   849ms |  886ms |  707ms |  909ms | 1.0 1.0 1.3 |
-| mandelbrot-mt     |   615ms |   567ms | 3853ms |  542ms |  601ms | 0.2 1.0 1.1 |
+| mandelbrot-mt     |   683ms |   576ms | 4149ms |  570ms |  626ms | 0.2 1.1 1.2 |
 | spectral-norm-mt  |   267ms |   197ms |  412ms |  400ms |  327ms | 0.6 0.7 0.8 |
 
 ### Peak memory (MB)
@@ -1341,7 +1341,7 @@ Compare is the slower of Nomen's two backends divided by each other language, sl
 | regex-redux       |     2.1 |     2.1 |  4.9 |  2.2 |  3.9 | 0.4 0.5 0.9 |
 | nbody             |     1.6 |     1.6 |  3.8 |  1.7 |  1.7 | 0.4 0.9 1.0 |
 | spectral-norm     |     1.6 |     1.6 |  4.1 |  1.8 |  1.7 | 0.4 0.9 1.0 |
-| mandelbrot        |     2.1 |     2.1 |  4.4 |  2.2 |  2.2 | 0.5 1.0 1.0 |
+| mandelbrot        |     2.2 |     2.2 |  4.4 |  2.2 |  2.2 | 0.5 1.0 1.0 |
 | edigits           |     3.5 |     3.2 |  8.2 |  2.8 |  3.0 | 0.4 1.2 1.2 |
 | components        |    37.8 |    37.9 | 71.3 | 31.2 | 29.8 | 0.5 1.2 1.3 |
 | particles         |     7.3 |     7.3 | 11.8 |  6.6 |  6.7 | 0.6 1.1 1.1 |
@@ -1350,7 +1350,7 @@ Compare is the slower of Nomen's two backends divided by each other language, sl
 | levenshtein       |     2.2 |     2.7 |  8.7 |  1.9 |  2.3 | 0.3 1.2 1.4 |
 | fannkuch-redux-mt |     2.3 |     2.3 |  4.8 |  1.9 |  2.1 | 0.5 1.1 1.2 |
 | binarytrees-mt    |    66.2 |    66.2 | 86.4 | 66.2 | 34.2 | 0.8 1.0 1.9 |
-| mandelbrot-mt     |    10.8 |    10.6 | 36.0 | 32.5 | 32.8 | 0.3 0.3 0.3 |
+| mandelbrot-mt     |    13.7 |    12.4 | 36.0 | 32.5 | 32.7 | 0.4 0.4 0.4 |
 | spectral-norm-mt  |     2.4 |     2.4 |  7.3 |  2.1 |  2.3 | 0.3 1.0 1.1 |
 
 ### Compile times
@@ -1370,7 +1370,7 @@ Compare is the slower of Nomen's two backends divided by each other language, sl
 | regex-redux       |  3205ms |  1679ms | 384ms | 5449ms | 7162ms |  0.4 0.6 8.3 |
 | nbody             |   952ms |   571ms | 367ms | 4812ms | 2194ms |  0.2 0.4 2.6 |
 | spectral-norm     |   718ms |   535ms | 118ms | 4786ms | 2255ms |  0.1 0.3 6.1 |
-| mandelbrot        |   828ms |   561ms | 148ms | 4730ms | 2066ms |  0.2 0.4 5.6 |
+| mandelbrot        |  1364ms |   826ms | 138ms | 5330ms | 2657ms |  0.3 0.5 9.9 |
 | edigits           |  2183ms |  1116ms | 260ms | 5138ms | 2447ms |  0.4 0.9 8.4 |
 | components        |   787ms |   550ms | 116ms | 4691ms | 1964ms |  0.2 0.4 6.8 |
 | particles         |   810ms |   577ms | 114ms | 4668ms | 1943ms |  0.2 0.4 7.1 |
@@ -1379,5 +1379,5 @@ Compare is the slower of Nomen's two backends divided by each other language, sl
 | levenshtein       |  1160ms |   764ms |  94ms | 4739ms | 2036ms | 0.2 0.6 12.4 |
 | fannkuch-redux-mt |  1138ms |   808ms | 128ms | 4681ms | 3376ms |  0.2 0.3 8.9 |
 | binarytrees-mt    |  1263ms |   825ms | 225ms | 4761ms | 2452ms |  0.3 0.5 5.6 |
-| mandelbrot-mt     |  1210ms |   816ms | 147ms | 4952ms | 2481ms |  0.2 0.5 8.2 |
+| mandelbrot-mt     |  1647ms |  1216ms | 156ms | 5095ms | 2978ms | 0.3 0.6 10.5 |
 | spectral-norm-mt  |  1417ms |   830ms | 132ms | 4830ms | 2691ms | 0.3 0.5 10.7 |

@@ -209,7 +209,7 @@ describe("bench/nomen/mandelbrot.nm", () => {
 	});
 
 	test("produces correct output on both backends", async () => {
-		await build_and_check_bench("mandelbrot", "checksum 506926\n");
+		await build_and_check_bench("mandelbrot", "P4\n200 200\nb824dffc8980089e4fe9f8e95ff460e5\n");
 	});
 });
 

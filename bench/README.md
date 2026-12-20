@@ -127,6 +127,14 @@ each band back over a `Channel` as a struct holding a fixed `float[128]`:
 a task can't return a `Buffer<float>` yet (FOLLOWUP.md). Zig spawns one
 thread per core for each product instead of keeping a pool.
 
+mandelbrot prints the MD5 of its image. System has no MD5, so the Nomen
+versions carry their own, where the others call a library. In mandelbrot-mt
+each Nomen task returns its rows as a string, and the main thread hashes the
+bands in order as they arrive; the others fill one shared buffer and hash it
+at the end, which is why they use more memory. The Go versions round two
+products explicitly, because Go's arm64 compiler otherwise fuses them into
+the next subtraction and a few pixels change.
+
 There is no `-mt` row for knucleotide or regex-redux (runs of 3–17 ms) or for
 nbody (5 bodies, inherently sequential).
 
@@ -160,10 +168,6 @@ checked. The languages must agree after differences in formatting are dropped,
 with these exceptions (`groups` in `benchmark.ts`):
 
 - json-serde and json-serde-typed leave Rust out (see the note above).
-- mandelbrot: Nomen prints a checksum of the image where the others print its
-  MD5, so the two Nomen backends are compared with each other, and Zig with
-  Rust. Nothing checks Go, whose arm64 compiler fuses multiply-adds and so
-  changes a few pixels.
 - fibonacci, loops and levenshtein use upstream's `check.sh`. loops prints a
   random number, so that one is a range check.
 
@@ -212,7 +216,7 @@ rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
 | regex-redux       |    3205 |    1679 | 384 | 5449 | 7162 |  0.4 0.6 8.3 |
 | nbody             |     952 |     571 | 367 | 4812 | 2194 |  0.2 0.4 2.6 |
 | spectral-norm     |     718 |     535 | 118 | 4786 | 2255 |  0.1 0.3 6.1 |
-| mandelbrot        |     828 |     561 | 148 | 4730 | 2066 |  0.2 0.4 5.6 |
+| mandelbrot        |    1364 |     826 | 138 | 5330 | 2657 |  0.3 0.5 9.9 |
 | edigits           |    2183 |    1116 | 260 | 5138 | 2447 |  0.4 0.9 8.4 |
 | components        |     787 |     550 | 116 | 4691 | 1964 |  0.2 0.4 6.8 |
 | particles         |     810 |     577 | 114 | 4668 | 1943 |  0.2 0.4 7.1 |
@@ -221,37 +225,37 @@ rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
 | levenshtein       |    1160 |     764 |  94 | 4739 | 2036 | 0.2 0.6 12.4 |
 | fannkuch-redux-mt |    1138 |     808 | 128 | 4681 | 3376 |  0.2 0.3 8.9 |
 | binarytrees-mt    |    1263 |     825 | 225 | 4761 | 2452 |  0.3 0.5 5.6 |
-| mandelbrot-mt     |    1210 |     816 | 147 | 4952 | 2481 |  0.2 0.5 8.2 |
+| mandelbrot-mt     |    1647 |    1216 | 156 | 5095 | 2978 | 0.3 0.6 10.5 |
 | spectral-norm-mt  |    1417 |     830 | 132 | 4830 | 2691 | 0.3 0.5 10.7 |
 
 ### Run times (ms, mean ± stddev)
 
-| Benchmark         |       Nomen/A |      Nomen/C |            Go |           Zig |          Rust |     Compare |
-| ----------------- | ------------: | -----------: | ------------: | ------------: | ------------: | ----------: |
-| pidigits          |    87.6 ± 0.6 |   98.2 ± 0.5 |   176.1 ± 0.4 |   558.8 ± 4.9 |  310.8 ± 10.4 | 0.2 0.3 0.6 |
-| helloworld        |     1.4 ± 0.0 |    1.3 ± 0.0 |     2.0 ± 0.0 |     1.7 ± 0.0 |     1.5 ± 0.0 | 0.7 0.8 0.9 |
-| fannkuch-redux    | 1275.0 ± 89.9 | 1229.1 ± 5.3 | 1268.2 ± 12.1 |  1305.4 ± 2.9 |  1295.8 ± 1.7 | 1.0 1.0 1.0 |
-| binarytrees       | 1353.7 ± 10.0 | 1311.6 ± 6.8 | 1779.5 ± 20.1 | 1338.2 ± 11.2 | 1328.6 ± 22.0 | 0.8 1.0 1.0 |
-| merkletrees       |  652.2 ± 10.6 |  646.2 ± 3.2 |  1349.6 ± 4.9 |   653.3 ± 9.8 |   633.0 ± 6.9 | 0.5 1.0 1.0 |
-| nsieve            |   293.7 ± 8.3 |  284.8 ± 6.7 |   281.5 ± 6.4 |   279.7 ± 6.4 |   285.6 ± 6.7 | 1.0 1.0 1.1 |
-| lru               |  1220.4 ± 5.6 |  900.1 ± 1.4 | 1770.8 ± 11.0 |   836.9 ± 3.0 |  1074.4 ± 2.2 | 0.7 1.1 1.5 |
-| knucleotide       |     6.5 ± 0.1 |    6.0 ± 0.1 |    11.6 ± 0.1 |     5.6 ± 0.1 |     6.5 ± 0.0 | 0.6 1.0 1.2 |
-| json-serde        |    87.4 ± 0.8 |   70.8 ± 1.6 |   298.1 ± 1.0 |   123.6 ± 7.5 |    71.4 ± 0.5 | 0.3 0.7 1.2 |
-| json-serde-typed  |    57.4 ± 0.3 |   46.0 ± 0.5 |   239.5 ± 0.8 |    77.8 ± 1.9 |    47.3 ± 0.6 | 0.2 0.7 1.2 |
-| regex-redux       |     2.2 ± 0.0 |    2.0 ± 0.0 |    14.0 ± 0.1 |    16.9 ± 0.1 |     2.8 ± 0.0 | 0.1 0.2 0.8 |
-| nbody             |   145.3 ± 0.8 |  127.5 ± 0.2 |   327.0 ± 3.0 |   178.4 ± 4.2 |   123.6 ± 0.2 | 0.4 0.8 1.2 |
-| spectral-norm     |    43.2 ± 0.0 |   33.9 ± 0.1 |    80.7 ± 0.7 |    80.8 ± 0.1 |    59.4 ± 3.2 | 0.5 0.5 0.7 |
-| mandelbrot        |    55.1 ± 0.1 |   46.1 ± 0.5 |   369.8 ± 1.6 |    46.5 ± 0.1 |    45.2 ± 0.6 | 0.1 1.2 1.2 |
-| edigits           |    10.7 ± 0.0 |   10.0 ± 0.0 |     9.3 ± 0.2 |    85.1 ± 0.3 |    10.7 ± 0.1 | 0.1 1.0 1.1 |
-| components        |   283.1 ± 0.5 |  179.8 ± 0.8 |   217.2 ± 1.5 |   136.8 ± 0.2 |   162.0 ± 0.6 | 1.3 1.7 2.1 |
-| particles         |   423.3 ± 1.7 |  150.1 ± 0.3 |   373.4 ± 1.6 |   620.2 ± 0.8 |   207.0 ± 1.2 | 0.7 1.1 2.0 |
-| fibonacci         |   448.1 ± 2.4 |  446.5 ± 0.7 |   684.4 ± 1.3 |   462.9 ± 0.6 |   447.9 ± 0.4 | 0.7 1.0 1.0 |
-| loops             |  602.9 ± 28.1 |  583.6 ± 2.4 |  1929.6 ± 4.7 |  599.0 ± 16.1 |  585.9 ± 14.1 | 0.3 1.0 1.0 |
-| levenshtein       |   447.1 ± 0.8 |  393.9 ± 1.3 |  1083.9 ± 3.7 |   507.8 ± 1.1 |  516.0 ± 10.7 | 0.4 0.9 0.9 |
-| fannkuch-redux-mt |   213.2 ± 6.2 |  211.3 ± 2.2 |   221.7 ± 3.5 |   214.3 ± 3.0 |   217.4 ± 6.2 | 1.0 1.0 1.0 |
-| binarytrees-mt    |  909.2 ± 56.3 | 848.9 ± 37.5 |  885.7 ± 16.1 | 707.1 ± 118.3 |  909.4 ± 41.1 | 1.0 1.0 1.3 |
-| mandelbrot-mt     |  615.2 ± 10.8 | 566.7 ± 35.2 | 3852.9 ± 49.5 |   541.8 ± 4.7 |  600.6 ± 22.3 | 0.2 1.0 1.1 |
-| spectral-norm-mt  |   267.1 ± 5.9 |  196.9 ± 1.9 |   412.4 ± 5.2 |   400.2 ± 3.7 |   327.1 ± 2.9 | 0.6 0.7 0.8 |
+| Benchmark         |       Nomen/A |      Nomen/C |             Go |           Zig |          Rust |     Compare |
+| ----------------- | ------------: | -----------: | -------------: | ------------: | ------------: | ----------: |
+| pidigits          |    87.6 ± 0.6 |   98.2 ± 0.5 |    176.1 ± 0.4 |   558.8 ± 4.9 |  310.8 ± 10.4 | 0.2 0.3 0.6 |
+| helloworld        |     1.4 ± 0.0 |    1.3 ± 0.0 |      2.0 ± 0.0 |     1.7 ± 0.0 |     1.5 ± 0.0 | 0.7 0.8 0.9 |
+| fannkuch-redux    | 1275.0 ± 89.9 | 1229.1 ± 5.3 |  1268.2 ± 12.1 |  1305.4 ± 2.9 |  1295.8 ± 1.7 | 1.0 1.0 1.0 |
+| binarytrees       | 1353.7 ± 10.0 | 1311.6 ± 6.8 |  1779.5 ± 20.1 | 1338.2 ± 11.2 | 1328.6 ± 22.0 | 0.8 1.0 1.0 |
+| merkletrees       |  652.2 ± 10.6 |  646.2 ± 3.2 |   1349.6 ± 4.9 |   653.3 ± 9.8 |   633.0 ± 6.9 | 0.5 1.0 1.0 |
+| nsieve            |   293.7 ± 8.3 |  284.8 ± 6.7 |    281.5 ± 6.4 |   279.7 ± 6.4 |   285.6 ± 6.7 | 1.0 1.0 1.1 |
+| lru               |  1220.4 ± 5.6 |  900.1 ± 1.4 |  1770.8 ± 11.0 |   836.9 ± 3.0 |  1074.4 ± 2.2 | 0.7 1.1 1.5 |
+| knucleotide       |     6.5 ± 0.1 |    6.0 ± 0.1 |     11.6 ± 0.1 |     5.6 ± 0.1 |     6.5 ± 0.0 | 0.6 1.0 1.2 |
+| json-serde        |    87.4 ± 0.8 |   70.8 ± 1.6 |    298.1 ± 1.0 |   123.6 ± 7.5 |    71.4 ± 0.5 | 0.3 0.7 1.2 |
+| json-serde-typed  |    57.4 ± 0.3 |   46.0 ± 0.5 |    239.5 ± 0.8 |    77.8 ± 1.9 |    47.3 ± 0.6 | 0.2 0.7 1.2 |
+| regex-redux       |     2.2 ± 0.0 |    2.0 ± 0.0 |     14.0 ± 0.1 |    16.9 ± 0.1 |     2.8 ± 0.0 | 0.1 0.2 0.8 |
+| nbody             |   145.3 ± 0.8 |  127.5 ± 0.2 |    327.0 ± 3.0 |   178.4 ± 4.2 |   123.6 ± 0.2 | 0.4 0.8 1.2 |
+| spectral-norm     |    43.2 ± 0.0 |   33.9 ± 0.1 |     80.7 ± 0.7 |    80.8 ± 0.1 |    59.4 ± 3.2 | 0.5 0.5 0.7 |
+| mandelbrot        |    56.7 ± 0.1 |   49.2 ± 1.7 |   393.4 ± 11.9 |    46.9 ± 0.4 |    46.4 ± 0.4 | 0.1 1.2 1.2 |
+| edigits           |    10.7 ± 0.0 |   10.0 ± 0.0 |      9.3 ± 0.2 |    85.1 ± 0.3 |    10.7 ± 0.1 | 0.1 1.0 1.1 |
+| components        |   283.1 ± 0.5 |  179.8 ± 0.8 |    217.2 ± 1.5 |   136.8 ± 0.2 |   162.0 ± 0.6 | 1.3 1.7 2.1 |
+| particles         |   423.3 ± 1.7 |  150.1 ± 0.3 |    373.4 ± 1.6 |   620.2 ± 0.8 |   207.0 ± 1.2 | 0.7 1.1 2.0 |
+| fibonacci         |   448.1 ± 2.4 |  446.5 ± 0.7 |    684.4 ± 1.3 |   462.9 ± 0.6 |   447.9 ± 0.4 | 0.7 1.0 1.0 |
+| loops             |  602.9 ± 28.1 |  583.6 ± 2.4 |   1929.6 ± 4.7 |  599.0 ± 16.1 |  585.9 ± 14.1 | 0.3 1.0 1.0 |
+| levenshtein       |   447.1 ± 0.8 |  393.9 ± 1.3 |   1083.9 ± 3.7 |   507.8 ± 1.1 |  516.0 ± 10.7 | 0.4 0.9 0.9 |
+| fannkuch-redux-mt |   213.2 ± 6.2 |  211.3 ± 2.2 |    221.7 ± 3.5 |   214.3 ± 3.0 |   217.4 ± 6.2 | 1.0 1.0 1.0 |
+| binarytrees-mt    |  909.2 ± 56.3 | 848.9 ± 37.5 |   885.7 ± 16.1 | 707.1 ± 118.3 |  909.4 ± 41.1 | 1.0 1.0 1.3 |
+| mandelbrot-mt     |  683.1 ± 63.3 | 575.5 ± 14.4 | 4149.2 ± 126.4 |  569.6 ± 23.1 |  626.3 ± 37.4 | 0.2 1.1 1.2 |
+| spectral-norm-mt  |   267.1 ± 5.9 |  196.9 ± 1.9 |    412.4 ± 5.2 |   400.2 ± 3.7 |   327.1 ± 2.9 | 0.6 0.7 0.8 |
 
 ### Peak memory (MB)
 
@@ -270,7 +274,7 @@ rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
 | regex-redux       |     2.1 |     2.1 |  4.9 |  2.2 |  3.9 | 0.4 0.5 0.9 |
 | nbody             |     1.6 |     1.6 |  3.8 |  1.7 |  1.7 | 0.4 0.9 1.0 |
 | spectral-norm     |     1.6 |     1.6 |  4.1 |  1.8 |  1.7 | 0.4 0.9 1.0 |
-| mandelbrot        |     2.1 |     2.1 |  4.4 |  2.2 |  2.2 | 0.5 1.0 1.0 |
+| mandelbrot        |     2.2 |     2.2 |  4.4 |  2.2 |  2.2 | 0.5 1.0 1.0 |
 | edigits           |     3.5 |     3.2 |  8.2 |  2.8 |  3.0 | 0.4 1.2 1.2 |
 | components        |    37.8 |    37.9 | 71.3 | 31.2 | 29.8 | 0.5 1.2 1.3 |
 | particles         |     7.3 |     7.3 | 11.8 |  6.6 |  6.7 | 0.6 1.1 1.1 |
@@ -279,5 +283,5 @@ rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
 | levenshtein       |     2.2 |     2.7 |  8.7 |  1.9 |  2.3 | 0.3 1.2 1.4 |
 | fannkuch-redux-mt |     2.3 |     2.3 |  4.8 |  1.9 |  2.1 | 0.5 1.1 1.2 |
 | binarytrees-mt    |    66.2 |    66.2 | 86.4 | 66.2 | 34.2 | 0.8 1.0 1.9 |
-| mandelbrot-mt     |    10.8 |    10.6 | 36.0 | 32.5 | 32.8 | 0.3 0.3 0.3 |
+| mandelbrot-mt     |    13.7 |    12.4 | 36.0 | 32.5 | 32.7 | 0.4 0.4 0.4 |
 | spectral-norm-mt  |     2.4 |     2.4 |  7.3 |  2.1 |  2.3 | 0.3 1.0 1.1 |

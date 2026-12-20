@@ -1,8 +1,9 @@
 import System
+import System::Text
 
 // mandelbrot-mt: the concurrent variant of mandelbrot.nm. The image splits
 // into 64 row bands, each a task on a worker pool of `workers` threads
-// (argument 2, default 8); the checksum is the same byte sum.
+// (argument 2, default 8) that returns its rows, hashed in order as they arrive.
 
 // 8 pixels per group, mirroring the reference implementations' [8]float64
 // lane vectors (Go/Zig/Rust): 10 blocks of 5 iterations each, with an
@@ -61,14 +62,233 @@ func mbrot8 = (float[8] cr, float ci, out int) {
 	return accu
 }
 
-// Rows [y0, y1) of the image: each band has its own scratch rows and pixel
-// buffer, and returns the byte sum of its pixels (the checksum is additive).
-func band = (int size, int y0, int y1, out int) {
+// MD5 (RFC 1321) of the image, like the references: they use a library's, and
+// System has none (MD5 is broken for anything but a checksum).
+mv struct Md5 {
+	var a0 = 0x67452301
+	var b0 = 0xefcdab89
+	var c0 = 0x98badcfe
+	var d0 = 0x10325476
+	// The partial block (0..63 bytes) between updates.
+	mv pending = StringBuilder()
+	var total = 0
+
+	func update = (ref self { pending }, view string data) {
+		const len = data.length
+		var i = 0
+		if self.pending.length() > 0 {
+			while i < len && self.pending.length() < 64; i += 1 {
+				self.pending.append_char(data.at(i))
+			}
+			if self.pending.length() == 64 {
+				const block = self.pending.to_string()
+				self.compress(block, 0)
+			}
+		}
+		// Whole blocks compress straight from the input.
+		while len - i >= 64; i += 64 {
+			self.compress(data, i)
+		}
+		while i < len; i += 1 {
+			self.pending.append_char(data.at(i))
+		}
+		self.total += len
+	}
+
+	// Pad the message and return its digest in hex.
+	func finish = (ref self { pending }, mv out string) {
+		const bit_len = self.total * 8
+		var pad = StringBuilder()
+		pad.append_char(0x80 as char)
+		var used = (self.total + 1) % 64
+		while used != 56; used = (used + 1) % 64 {
+			pad.append_char(0 as char)
+		}
+		var shift = 0
+		while shift < 64; shift += 8 {
+			pad.append_char(((bit_len >> shift) & 0xFF) as char)
+		}
+		const tail = pad.to_string()
+		self.update(tail)
+		var sb = StringBuilder()
+		append_word(ref sb, self.a0)
+		append_word(ref sb, self.b0)
+		append_word(ref sb, self.c0)
+		append_word(ref sb, self.d0)
+		const digest = sb.to_string()
+		return Hex.encode(digest)
+	}
+
+	// Run the compression function over the 64-byte block at data[offset].
+	func compress = (ref self {}, view string data, int offset) {
+		var int[16] w = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+		for i of 0 .. 16 {
+			const p = offset + i * 4
+			if p >= 0 && p + 3 < data.length {
+				const b0 = data.at(p) as int
+				const b1 = data.at(p + 1) as int
+				const b2 = data.at(p + 2) as int
+				const b3 = data.at(p + 3) as int
+				w.set(i, b0 | (b1 << 8) | (b2 << 16) | (b3 << 24))
+			}
+		}
+		var a = self.a0
+		var b = self.b0
+		var c = self.c0
+		var d = self.d0
+		var t = 0
+		// Round 1.
+		t = (a + (d ^ (b & (c ^ d))) + w.at(0) + 0xd76aa478) & 0xFFFFFFFF
+		a = (b + ((t << 7) | (t >> 25))) & 0xFFFFFFFF
+		t = (d + (c ^ (a & (b ^ c))) + w.at(1) + 0xe8c7b756) & 0xFFFFFFFF
+		d = (a + ((t << 12) | (t >> 20))) & 0xFFFFFFFF
+		t = (c + (b ^ (d & (a ^ b))) + w.at(2) + 0x242070db) & 0xFFFFFFFF
+		c = (d + ((t << 17) | (t >> 15))) & 0xFFFFFFFF
+		t = (b + (a ^ (c & (d ^ a))) + w.at(3) + 0xc1bdceee) & 0xFFFFFFFF
+		b = (c + ((t << 22) | (t >> 10))) & 0xFFFFFFFF
+		t = (a + (d ^ (b & (c ^ d))) + w.at(4) + 0xf57c0faf) & 0xFFFFFFFF
+		a = (b + ((t << 7) | (t >> 25))) & 0xFFFFFFFF
+		t = (d + (c ^ (a & (b ^ c))) + w.at(5) + 0x4787c62a) & 0xFFFFFFFF
+		d = (a + ((t << 12) | (t >> 20))) & 0xFFFFFFFF
+		t = (c + (b ^ (d & (a ^ b))) + w.at(6) + 0xa8304613) & 0xFFFFFFFF
+		c = (d + ((t << 17) | (t >> 15))) & 0xFFFFFFFF
+		t = (b + (a ^ (c & (d ^ a))) + w.at(7) + 0xfd469501) & 0xFFFFFFFF
+		b = (c + ((t << 22) | (t >> 10))) & 0xFFFFFFFF
+		t = (a + (d ^ (b & (c ^ d))) + w.at(8) + 0x698098d8) & 0xFFFFFFFF
+		a = (b + ((t << 7) | (t >> 25))) & 0xFFFFFFFF
+		t = (d + (c ^ (a & (b ^ c))) + w.at(9) + 0x8b44f7af) & 0xFFFFFFFF
+		d = (a + ((t << 12) | (t >> 20))) & 0xFFFFFFFF
+		t = (c + (b ^ (d & (a ^ b))) + w.at(10) + 0xffff5bb1) & 0xFFFFFFFF
+		c = (d + ((t << 17) | (t >> 15))) & 0xFFFFFFFF
+		t = (b + (a ^ (c & (d ^ a))) + w.at(11) + 0x895cd7be) & 0xFFFFFFFF
+		b = (c + ((t << 22) | (t >> 10))) & 0xFFFFFFFF
+		t = (a + (d ^ (b & (c ^ d))) + w.at(12) + 0x6b901122) & 0xFFFFFFFF
+		a = (b + ((t << 7) | (t >> 25))) & 0xFFFFFFFF
+		t = (d + (c ^ (a & (b ^ c))) + w.at(13) + 0xfd987193) & 0xFFFFFFFF
+		d = (a + ((t << 12) | (t >> 20))) & 0xFFFFFFFF
+		t = (c + (b ^ (d & (a ^ b))) + w.at(14) + 0xa679438e) & 0xFFFFFFFF
+		c = (d + ((t << 17) | (t >> 15))) & 0xFFFFFFFF
+		t = (b + (a ^ (c & (d ^ a))) + w.at(15) + 0x49b40821) & 0xFFFFFFFF
+		b = (c + ((t << 22) | (t >> 10))) & 0xFFFFFFFF
+		// Round 2.
+		t = (a + (c ^ (d & (b ^ c))) + w.at(1) + 0xf61e2562) & 0xFFFFFFFF
+		a = (b + ((t << 5) | (t >> 27))) & 0xFFFFFFFF
+		t = (d + (b ^ (c & (a ^ b))) + w.at(6) + 0xc040b340) & 0xFFFFFFFF
+		d = (a + ((t << 9) | (t >> 23))) & 0xFFFFFFFF
+		t = (c + (a ^ (b & (d ^ a))) + w.at(11) + 0x265e5a51) & 0xFFFFFFFF
+		c = (d + ((t << 14) | (t >> 18))) & 0xFFFFFFFF
+		t = (b + (d ^ (a & (c ^ d))) + w.at(0) + 0xe9b6c7aa) & 0xFFFFFFFF
+		b = (c + ((t << 20) | (t >> 12))) & 0xFFFFFFFF
+		t = (a + (c ^ (d & (b ^ c))) + w.at(5) + 0xd62f105d) & 0xFFFFFFFF
+		a = (b + ((t << 5) | (t >> 27))) & 0xFFFFFFFF
+		t = (d + (b ^ (c & (a ^ b))) + w.at(10) + 0x02441453) & 0xFFFFFFFF
+		d = (a + ((t << 9) | (t >> 23))) & 0xFFFFFFFF
+		t = (c + (a ^ (b & (d ^ a))) + w.at(15) + 0xd8a1e681) & 0xFFFFFFFF
+		c = (d + ((t << 14) | (t >> 18))) & 0xFFFFFFFF
+		t = (b + (d ^ (a & (c ^ d))) + w.at(4) + 0xe7d3fbc8) & 0xFFFFFFFF
+		b = (c + ((t << 20) | (t >> 12))) & 0xFFFFFFFF
+		t = (a + (c ^ (d & (b ^ c))) + w.at(9) + 0x21e1cde6) & 0xFFFFFFFF
+		a = (b + ((t << 5) | (t >> 27))) & 0xFFFFFFFF
+		t = (d + (b ^ (c & (a ^ b))) + w.at(14) + 0xc33707d6) & 0xFFFFFFFF
+		d = (a + ((t << 9) | (t >> 23))) & 0xFFFFFFFF
+		t = (c + (a ^ (b & (d ^ a))) + w.at(3) + 0xf4d50d87) & 0xFFFFFFFF
+		c = (d + ((t << 14) | (t >> 18))) & 0xFFFFFFFF
+		t = (b + (d ^ (a & (c ^ d))) + w.at(8) + 0x455a14ed) & 0xFFFFFFFF
+		b = (c + ((t << 20) | (t >> 12))) & 0xFFFFFFFF
+		t = (a + (c ^ (d & (b ^ c))) + w.at(13) + 0xa9e3e905) & 0xFFFFFFFF
+		a = (b + ((t << 5) | (t >> 27))) & 0xFFFFFFFF
+		t = (d + (b ^ (c & (a ^ b))) + w.at(2) + 0xfcefa3f8) & 0xFFFFFFFF
+		d = (a + ((t << 9) | (t >> 23))) & 0xFFFFFFFF
+		t = (c + (a ^ (b & (d ^ a))) + w.at(7) + 0x676f02d9) & 0xFFFFFFFF
+		c = (d + ((t << 14) | (t >> 18))) & 0xFFFFFFFF
+		t = (b + (d ^ (a & (c ^ d))) + w.at(12) + 0x8d2a4c8a) & 0xFFFFFFFF
+		b = (c + ((t << 20) | (t >> 12))) & 0xFFFFFFFF
+		// Round 3.
+		t = (a + (b ^ c ^ d) + w.at(5) + 0xfffa3942) & 0xFFFFFFFF
+		a = (b + ((t << 4) | (t >> 28))) & 0xFFFFFFFF
+		t = (d + (a ^ b ^ c) + w.at(8) + 0x8771f681) & 0xFFFFFFFF
+		d = (a + ((t << 11) | (t >> 21))) & 0xFFFFFFFF
+		t = (c + (d ^ a ^ b) + w.at(11) + 0x6d9d6122) & 0xFFFFFFFF
+		c = (d + ((t << 16) | (t >> 16))) & 0xFFFFFFFF
+		t = (b + (c ^ d ^ a) + w.at(14) + 0xfde5380c) & 0xFFFFFFFF
+		b = (c + ((t << 23) | (t >> 9))) & 0xFFFFFFFF
+		t = (a + (b ^ c ^ d) + w.at(1) + 0xa4beea44) & 0xFFFFFFFF
+		a = (b + ((t << 4) | (t >> 28))) & 0xFFFFFFFF
+		t = (d + (a ^ b ^ c) + w.at(4) + 0x4bdecfa9) & 0xFFFFFFFF
+		d = (a + ((t << 11) | (t >> 21))) & 0xFFFFFFFF
+		t = (c + (d ^ a ^ b) + w.at(7) + 0xf6bb4b60) & 0xFFFFFFFF
+		c = (d + ((t << 16) | (t >> 16))) & 0xFFFFFFFF
+		t = (b + (c ^ d ^ a) + w.at(10) + 0xbebfbc70) & 0xFFFFFFFF
+		b = (c + ((t << 23) | (t >> 9))) & 0xFFFFFFFF
+		t = (a + (b ^ c ^ d) + w.at(13) + 0x289b7ec6) & 0xFFFFFFFF
+		a = (b + ((t << 4) | (t >> 28))) & 0xFFFFFFFF
+		t = (d + (a ^ b ^ c) + w.at(0) + 0xeaa127fa) & 0xFFFFFFFF
+		d = (a + ((t << 11) | (t >> 21))) & 0xFFFFFFFF
+		t = (c + (d ^ a ^ b) + w.at(3) + 0xd4ef3085) & 0xFFFFFFFF
+		c = (d + ((t << 16) | (t >> 16))) & 0xFFFFFFFF
+		t = (b + (c ^ d ^ a) + w.at(6) + 0x04881d05) & 0xFFFFFFFF
+		b = (c + ((t << 23) | (t >> 9))) & 0xFFFFFFFF
+		t = (a + (b ^ c ^ d) + w.at(9) + 0xd9d4d039) & 0xFFFFFFFF
+		a = (b + ((t << 4) | (t >> 28))) & 0xFFFFFFFF
+		t = (d + (a ^ b ^ c) + w.at(12) + 0xe6db99e5) & 0xFFFFFFFF
+		d = (a + ((t << 11) | (t >> 21))) & 0xFFFFFFFF
+		t = (c + (d ^ a ^ b) + w.at(15) + 0x1fa27cf8) & 0xFFFFFFFF
+		c = (d + ((t << 16) | (t >> 16))) & 0xFFFFFFFF
+		t = (b + (c ^ d ^ a) + w.at(2) + 0xc4ac5665) & 0xFFFFFFFF
+		b = (c + ((t << 23) | (t >> 9))) & 0xFFFFFFFF
+		// Round 4.
+		t = (a + (c ^ (b | (d ^ 0xFFFFFFFF))) + w.at(0) + 0xf4292244) & 0xFFFFFFFF
+		a = (b + ((t << 6) | (t >> 26))) & 0xFFFFFFFF
+		t = (d + (b ^ (a | (c ^ 0xFFFFFFFF))) + w.at(7) + 0x432aff97) & 0xFFFFFFFF
+		d = (a + ((t << 10) | (t >> 22))) & 0xFFFFFFFF
+		t = (c + (a ^ (d | (b ^ 0xFFFFFFFF))) + w.at(14) + 0xab9423a7) & 0xFFFFFFFF
+		c = (d + ((t << 15) | (t >> 17))) & 0xFFFFFFFF
+		t = (b + (d ^ (c | (a ^ 0xFFFFFFFF))) + w.at(5) + 0xfc93a039) & 0xFFFFFFFF
+		b = (c + ((t << 21) | (t >> 11))) & 0xFFFFFFFF
+		t = (a + (c ^ (b | (d ^ 0xFFFFFFFF))) + w.at(12) + 0x655b59c3) & 0xFFFFFFFF
+		a = (b + ((t << 6) | (t >> 26))) & 0xFFFFFFFF
+		t = (d + (b ^ (a | (c ^ 0xFFFFFFFF))) + w.at(3) + 0x8f0ccc92) & 0xFFFFFFFF
+		d = (a + ((t << 10) | (t >> 22))) & 0xFFFFFFFF
+		t = (c + (a ^ (d | (b ^ 0xFFFFFFFF))) + w.at(10) + 0xffeff47d) & 0xFFFFFFFF
+		c = (d + ((t << 15) | (t >> 17))) & 0xFFFFFFFF
+		t = (b + (d ^ (c | (a ^ 0xFFFFFFFF))) + w.at(1) + 0x85845dd1) & 0xFFFFFFFF
+		b = (c + ((t << 21) | (t >> 11))) & 0xFFFFFFFF
+		t = (a + (c ^ (b | (d ^ 0xFFFFFFFF))) + w.at(8) + 0x6fa87e4f) & 0xFFFFFFFF
+		a = (b + ((t << 6) | (t >> 26))) & 0xFFFFFFFF
+		t = (d + (b ^ (a | (c ^ 0xFFFFFFFF))) + w.at(15) + 0xfe2ce6e0) & 0xFFFFFFFF
+		d = (a + ((t << 10) | (t >> 22))) & 0xFFFFFFFF
+		t = (c + (a ^ (d | (b ^ 0xFFFFFFFF))) + w.at(6) + 0xa3014314) & 0xFFFFFFFF
+		c = (d + ((t << 15) | (t >> 17))) & 0xFFFFFFFF
+		t = (b + (d ^ (c | (a ^ 0xFFFFFFFF))) + w.at(13) + 0x4e0811a1) & 0xFFFFFFFF
+		b = (c + ((t << 21) | (t >> 11))) & 0xFFFFFFFF
+		t = (a + (c ^ (b | (d ^ 0xFFFFFFFF))) + w.at(4) + 0xf7537e82) & 0xFFFFFFFF
+		a = (b + ((t << 6) | (t >> 26))) & 0xFFFFFFFF
+		t = (d + (b ^ (a | (c ^ 0xFFFFFFFF))) + w.at(11) + 0xbd3af235) & 0xFFFFFFFF
+		d = (a + ((t << 10) | (t >> 22))) & 0xFFFFFFFF
+		t = (c + (a ^ (d | (b ^ 0xFFFFFFFF))) + w.at(2) + 0x2ad7d2bb) & 0xFFFFFFFF
+		c = (d + ((t << 15) | (t >> 17))) & 0xFFFFFFFF
+		t = (b + (d ^ (c | (a ^ 0xFFFFFFFF))) + w.at(9) + 0xeb86d391) & 0xFFFFFFFF
+		b = (c + ((t << 21) | (t >> 11))) & 0xFFFFFFFF
+		self.a0 = (self.a0 + a) & 0xFFFFFFFF
+		self.b0 = (self.b0 + b) & 0xFFFFFFFF
+		self.c0 = (self.c0 + c) & 0xFFFFFFFF
+		self.d0 = (self.d0 + d) & 0xFFFFFFFF
+	}
+}
+
+// Append a 32-bit word to sb as four little-endian bytes.
+func append_word = (ref StringBuilder sb {}, int w) {
+	sb.append_char((w & 0xFF) as char)
+	sb.append_char(((w >> 8) & 0xFF) as char)
+	sb.append_char(((w >> 16) & 0xFF) as char)
+	sb.append_char(((w >> 24) & 0xFF) as char)
+}
+
+// The pixel bytes of rows [y0, y1) of the image.
+func band = (int size, int y0, int y1, out string) {
 	const int chunk_size = size / 8
 	const float inv = 2.0 / (size as float)
-	const int pixel_count = (y1 - y0) * chunk_size
-	var pixels = Buffer<uint8>()
-	pixels.alloc(pixel_count)
+	var pixels = StringBuilder()
 	var float[8] cr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 	// Each column's cr, computed once like the references' `xloc`.
 	var xloc = Buffer<float>()
@@ -80,36 +300,22 @@ func band = (int size, int y0, int y1, out int) {
 		}
 	}
 
-	var checksum = 0
-	if pixel_count <= pixels.cap {
-		var y = y0
-		while y < y1; y += 1 {
-			const float ci = (y as float) * inv - 1.0
-			var x = 0
-			while x < chunk_size; x += 1 {
-				var l = 0
-				while l < 8; l += 1 {
-					const int xl = x * 8 + l
-					if xl >= 0 && xl < xloc.cap {
-						cr.set(l, xloc.load(xl))
-					}
-				}
-				const r = mbrot8(cr, ci)
-				const int off = (y - y0) * chunk_size + x
-				if off >= 0 && off < pixels.cap {
-					pixels.set(off, r as uint8)
+	var y = y0
+	while y < y1; y += 1 {
+		const float ci = (y as float) * inv - 1.0
+		var x = 0
+		while x < chunk_size; x += 1 {
+			var l = 0
+			while l < 8; l += 1 {
+				const int xl = x * 8 + l
+				if xl >= 0 && xl < xloc.cap {
+					cr.set(l, xloc.load(xl))
 				}
 			}
-		}
-
-		var i = 0
-		while i < pixel_count; i += 1 {
-			if i >= 0 && i < pixels.cap {
-				checksum = checksum + (pixels.load(i) as int)
-			}
+			pixels.append_char(mbrot8(cr, ci) as char)
 		}
 	}
-	return checksum
+	return pixels.to_string()
 }
 
 pub func main = (Init init) {
@@ -124,11 +330,13 @@ pub func main = (Init init) {
 	var _ = Task.set_pool_size(workers)
 	const int size = (n + 7) / 8 * 8
 
+	Console.write("P4\n\{size} \{size}\n")
+
 	// 64 row bands (like the Go/Rust/Zig -mt versions), each a task.
 	const nbands = 64
 	const int band_rows = (size + nbands - 1) / nbands
 	async {
-		var tasks = List<Task<int>>()
+		var tasks = List<Task<string>>()
 		var y0 = 0
 		while y0 < size; y0 += band_rows {
 			var y1 = y0 + band_rows
@@ -137,11 +345,12 @@ pub func main = (Init init) {
 			}
 			tasks.push(Thread(band(size, y0, y1)).start())
 		}
-		var checksum = 0
+		var hasher = Md5()
 		var t = 0
 		while t < tasks.length; t += 1 {
-			checksum = checksum + (tasks.at(t).result() !! 0)
+			const rows = tasks.at(t).result() !! return
+			hasher.update(rows)
 		}
-		Console.write("checksum \{checksum}\n")
+		Console.write("\{hasher.finish()}\n")
 	}
 }

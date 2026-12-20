@@ -951,3 +951,21 @@ program races a TLS handshake against a coroutine serving plain text on a
 fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
+
+## `uint32` arithmetic is slow on aarch64
+
+Found writing MD5 for bench's mandelbrot: the same code took 243 ms for 32 MB
+with `uint32` words, 97 ms with `int` words masked by hand, and 52 ms with
+`uint32` on the C backend. The aarch64 backend follows every `uint32` add and
+shift with `and x, x, #0xffffffff`, even when the next operation ignores the
+upper bits, and `(x << n) | (x >> (32 - n))` stays `lsl`/`lsr`/`orr` instead of
+one `ror`. Using `w` registers for `uint32` arithmetic would remove both
+costs. `asm_narrow.ts` does something like it for `int32` in loops. The
+`System::Crypto` code that works on 32-bit words would gain too.
+
+## A task can't return an array
+
+`List<Task<Array<int>>>` doesn't accept `Thread(f()).start()` when `f` returns
+an `Array<int>`: "Type mismatch in param: Task<int> (expected
+Task__Wrap_Arr_int)". The started task's type drops the array. Returning a
+`string` or a struct works, which is what bench's `-mt` programs do.

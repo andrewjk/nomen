@@ -77,12 +77,6 @@ interface Bench {
 // serde_json parses two of the sample's numbers to a neighbouring float,
 // which prints one digit longer, so Rust's lengths differ.
 const JSON_GROUPS: Lang[][] = [["nomen", "nomen_c", "go", "zig"]];
-// Nomen prints a checksum of the image, not its MD5. Go's arm64 compiler
-// fuses multiply-adds, which changes a few pixels, so nothing checks Go.
-const IMAGE_GROUPS: Lang[][] = [
-	["nomen", "nomen_c"],
-	["zig", "rust"],
-];
 
 const here = (file: string): string => path.join(BENCH, file);
 
@@ -149,7 +143,6 @@ const BENCHES: Bench[] = [
 		args: ["2000"],
 		zig: "mandelbrot1.zig",
 		rust: "mandelbrot8.rs",
-		groups: IMAGE_GROUPS,
 	},
 	{
 		name: "edigits",
@@ -189,7 +182,6 @@ const BENCHES: Bench[] = [
 		args: ["16000", `${NCPU}`],
 		zig: "mandelbrot-mt.zig",
 		rust: "mandelbrot-mt.rs",
-		groups: IMAGE_GROUPS,
 	},
 	{
 		name: "spectral-norm-mt",
