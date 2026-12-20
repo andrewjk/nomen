@@ -4,6 +4,7 @@ import { is_box_type } from "../check/utils/box.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import { expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -18,6 +19,7 @@ import {
 	is_class_buffer_type,
 	library_base_name,
 	list_method,
+	math_method,
 	map_method,
 	set_method,
 	stable_list_method,
@@ -139,11 +141,20 @@ function build_method_call(
 	if (access.is_static) {
 		if (target_type === "Console") return `Console_${name}(${args.join(", ")})`;
 		if (target_type === "Format") return `Format_${name}(${args.join(", ")})`;
-		if (target_type === "Math" && name === "power") return `__math_power(${args.join(", ")})`;
+		if (target_type === "Math") {
+			const mapped = math_method(name, args);
+			if (mapped !== undefined) return mapped;
+		}
 		if (target_type === "Array" && name === "with") return `__array_with(${args.join(", ")})`;
 		if (target_type === "int" && name === "parse") return `__parse_int(${args[0]})`;
 		if (name === "parse" && (target_type === "float" || target_type === "float64")) {
 			return `__parse_float(${args[0]})`;
+		}
+		if (name === "parse_or_null" && target_type === "int") {
+			return `__parse_int_or_null(${args[0]})`;
+		}
+		if (name === "parse_or_null" && (target_type === "float" || target_type === "float64")) {
+			return `__parse_float_or_null(${args[0]})`;
 		}
 		if (target_type === "Time") return time_call(name, args);
 		if (name === "from_bits" && (target_type === "float" || target_type === "float64")) {
@@ -327,7 +338,17 @@ function build_method_call(
 			return `${expr(target, status)}.map((w) => __copy(w.value))`;
 		}
 		if (name === "contains" && access.params.length === 1) {
-			return list_contains(target_stamp, expr(target, status), access.params[0], status);
+			return list_search("some", target_stamp, expr(target, status), access.params[0], status);
+		}
+		if (name === "index_of" && access.params.length === 1) {
+			const list = expr(target, status);
+			return `BigInt(${list_search("findIndex", target_stamp, list, access.params[0], status)})`;
+		}
+		if (name === "sort") {
+			const struct = list_element_struct(target_stamp, status);
+			const cmp = struct?.functions.find((f) => f.name === "cmp");
+			const before = cmp ? `${user_method_label(struct!, cmp)}(__a, __b) < 0n` : "__a < __b";
+			return `__list_sort_by(${expr(target, status)}, (__a, __b) => ${before})`;
 		}
 		const mapped = list_method(name, expr(target, status), stored_args(access.params, status));
 		if (mapped !== undefined) return mapped;
@@ -526,42 +547,55 @@ function unsupported(what: string): string {
 	return `__skip(${JSON.stringify(what)})`;
 }
 
-/** Whether a `List<T>` receiver's elements are `Box<T>`s (the stamped
- *  type args, or the List mono's source args). */
+/** The element type of a `List<T>` receiver: the stamped type argument, or
+ *  the List mono's source argument. */
+function list_element_name(list_type: Type | undefined, status: BuildStatus): string {
+	const mono = list_type?.type_args?.length
+		? undefined
+		: [...status.structs, ...status.library_structs].find((s) => s.name === list_type?.name);
+	return (list_type?.type_args?.[0] ?? mono?.source_type_args?.[0])?.name ?? "";
+}
+
+function list_element_struct(
+	list_type: Type | undefined,
+	status: BuildStatus,
+): StructNode | undefined {
+	const elem = list_element_name(list_type, status);
+	return [...status.structs, ...status.library_structs].find(
+		(s) => s.name === elem && !s.is_simple_type,
+	);
+}
+
 /**
- * `List<T>.contains(v)`: a search with the element's `==` — the struct's own
- * `eq`/`ne` (`#op_eq`, `Equatable`), tag + payload for an enum, and strict
- * equality for the built-ins (bigint, string, bool).
+ * `List<T>.contains(v)` and `index_of(v)`: a search with the element's `==` —
+ * the struct's own `eq`/`ne` (`#op_eq`, `Equatable`), tag + payload for an
+ * enum, and strict equality for the built-ins (bigint, string, bool).
  */
-function list_contains(
+function list_search(
+	method: "some" | "findIndex",
 	list_type: Type | undefined,
 	list: string,
 	value: BaseNode,
 	status: BuildStatus,
 ): string {
-	const structs = [...status.structs, ...status.library_structs];
-	const mono = list_type?.type_args?.length
-		? undefined
-		: structs.find((s) => s.name === list_type?.name);
-	const elem = (list_type?.type_args?.[0] ?? mono?.source_type_args?.[0])?.name ?? "";
+	const elem = list_element_name(list_type, status);
 	const v = expr(value, status);
-	const struct = structs.find((s) => s.name === elem && !s.is_simple_type);
+	const struct = list_element_struct(list_type, status);
 	const eq = struct?.functions.find((f) => f.name === "eq");
 	const ne = struct?.functions.find((f) => f.name === "ne");
 	let test = "(__x === __v)";
 	if (eq) test = `${user_method_label(struct!, eq)}(__x, __v)`;
 	if (!eq && ne) test = `(!${user_method_label(struct!, ne)}(__x, __v))`;
 	if (status.enums.some((e) => e.name === elem)) test = "__enum_eq(__x, __v)";
-	return `((__v) => ${list}.some((__x) => ${test}))(${v})`;
+	return `((__v) => ${list}.${method}((__x) => ${test}))(${v})`;
 }
 
+/** Whether a `List<T>` receiver's elements are `Box<T>`s. */
 function list_elements_are_boxes(list_type: Type | undefined, status: BuildStatus): boolean {
-	const structs = [...status.structs, ...status.library_structs];
-	const mono = list_type?.type_args?.length
-		? undefined
-		: structs.find((s) => s.name === list_type?.name);
-	const elem = list_type?.type_args?.[0] ?? mono?.source_type_args?.[0];
-	return is_box_type(elem?.name, structs);
+	return is_box_type(list_element_name(list_type, status), [
+		...status.structs,
+		...status.library_structs,
+	]);
 }
 
 /** `t.result()` on the JS backend — see the call site. */

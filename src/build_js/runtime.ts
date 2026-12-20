@@ -195,6 +195,42 @@ function __math_power(base, exp) {
 	return result;
 }
 
+function __math_abs(x) {
+	if (typeof x === "bigint") return BigInt.asIntN(64, x < 0n ? -x : x);
+	return Math.abs(x);
+}
+
+function __math_sign(x) {
+	return x < 0 ? -1n : x > 0 ? 1n : 0n;
+}
+
+// C's fmin and fmax: a NaN loses to the other argument.
+function __math_min(a, b) {
+	if (typeof a === "bigint") return b < a ? b : a;
+	return Number.isNaN(a) ? b : Number.isNaN(b) ? a : Math.min(a, b);
+}
+
+function __math_max(a, b) {
+	if (typeof a === "bigint") return b > a ? b : a;
+	return Number.isNaN(a) ? b : Number.isNaN(b) ? a : Math.max(a, b);
+}
+
+function __math_clamp(x, lo, hi) {
+	return x < lo ? lo : x > hi ? hi : x;
+}
+
+// C's round: a half goes away from zero (JS's goes up).
+function __math_round(x) {
+	const t = Math.trunc(x);
+	return Math.abs(x - t) >= 0.5 ? t + Math.sign(x) : t;
+}
+
+// C's pow gives 1 for these, JS's NaN.
+function __math_pow(x, y) {
+	if (x === 1 || (x === -1 && Math.abs(y) === Infinity)) return 1;
+	return Math.pow(x, y);
+}
+
 // The deadlines of the \`async(timeout = N)\` blocks running now, innermost
 // last. Everything runs inline, so the code inside a block (its tasks
 // included) is cancelled once any of them has passed, as on the native
@@ -294,6 +330,22 @@ function __parse_float(text) {
 	if (m) return m[2].toLowerCase() === "nan" ? NaN : m[1] === "-" ? -Infinity : Infinity;
 	const v = parseFloat(text);
 	return Number.isNaN(v) ? 0 : v;
+}
+
+// int.parse_or_null and float.parse_or_null: the whole text is the number.
+function __parse_int_or_null(text) {
+	if (!/^[+-]?[0-9]+$/.test(text)) return null;
+	const n = BigInt(text.replace(/^[+]/, ""));
+	return BigInt.asIntN(64, n) === n ? n : null;
+}
+
+function __parse_float_or_null(text) {
+	if (text === "nan") return NaN;
+	if (text === "inf") return Infinity;
+	if (text === "-inf") return -Infinity;
+	if (!/^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/.test(text)) return null;
+	const v = Number(text);
+	return Number.isFinite(v) ? v : null;
 }
 
 function __dispatch(self, name, ...args) {
@@ -543,6 +595,24 @@ function __list_at_or(list, i, fallback) {
 	const index = Number(i);
 	if (index < 0 || index >= list.length) return fallback;
 	return list[index];
+}
+
+function __list_insert(list, i, value) {
+	const index = Number(i);
+	if (index < 0 || index > list.length) __panic("index out of range");
+	list.splice(index, 0, value);
+}
+
+// JS's sort is stable, as List.sort is.
+function __list_sort_by(list, before) {
+	list.sort((a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0));
+}
+
+// The step of a loop over a Map or Set, whose "slots" are positions in a
+// snapshot taken as the loop starts (its body can't change the container).
+function __next_slot(table, slot) {
+	if (slot < 0n) table.$walk = [...table];
+	return slot + 1n;
 }
 
 // Nullable checked access — the JS side of the at_or_null escape hatch

@@ -127,6 +127,57 @@ export function list_method(name: string, list: string, args: string[]): string 
 			return `${list}.slice()`;
 		case "clear":
 			return `(${list}.length = 0)`;
+		case "insert":
+			return `${list}.splice(Number(${args[0]}), 0, ${args[1]})`;
+		case "insert_or_panic":
+			return `__list_insert(${list}, ${args[0]}, ${args[1]})`;
+		case "reverse":
+			return `${list}.reverse()`;
+		case "sort_by":
+			return `__list_sort_by(${list}, ${args[0]})`;
+	}
+	return undefined;
+}
+
+/** `Math`'s statics. `abs`, `sign`, `min`, `max` and `clamp` are overloaded:
+ *  an int is a bigint and a float a number, so the helper looks. */
+export function math_method(name: string, args: string[]): string | undefined {
+	switch (name) {
+		case "pi":
+			return "Math.PI";
+		case "e":
+			return "Math.E";
+		case "power":
+		case "abs":
+		case "sign":
+		case "min":
+		case "max":
+		case "clamp":
+		case "round":
+		case "pow":
+			return `__math_${name}(${args.join(", ")})`;
+		case "sqrt":
+		case "cbrt":
+		case "exp":
+		case "log":
+		case "log2":
+		case "log10":
+		case "sin":
+		case "cos":
+		case "tan":
+		case "asin":
+		case "acos":
+		case "atan":
+		case "atan2":
+		case "floor":
+		case "ceil":
+		case "trunc":
+		case "hypot":
+			return `Math.${name}(${args.join(", ")})`;
+		case "is_nan":
+			return `Number.isNaN(${args[0]})`;
+		case "is_finite":
+			return `Number.isFinite(${args[0]})`;
 	}
 	return undefined;
 }
@@ -147,6 +198,14 @@ export function set_method(name: string, set: string, args: string[]): string | 
 			return `${set}.delete(${args[0]})`;
 		case "copy":
 			return `__copy(${set})`;
+		case "to_list":
+			return `[...${set}].map(__copy)`;
+		// `for x of set` (check_for_loop_node's desugar_slot_walk).
+		case "next_slot":
+			return `__next_slot(${set}, ${args[0]})`;
+		case "value_at":
+		case "value_ptr":
+			return `${set}.$walk[Number(${args[0]})]`;
 		case "length":
 			return `BigInt(${set}.size)`;
 	}
@@ -181,6 +240,18 @@ export function map_method(name: string, map: string, args: string[]): string | 
 		// object, which `new __VMap(map)` would share).
 		case "copy":
 			return `__copy(${map})`;
+		case "keys":
+		case "values":
+			return `[...${map}.${name}()].map(__copy)`;
+		// `for [k, v] of map` (check_for_loop_node's desugar_slot_walk).
+		case "next_slot":
+			return `__next_slot(${map}, ${args[0]})`;
+		case "key_at":
+		case "key_ptr":
+			return `${map}.$walk[Number(${args[0]})][0]`;
+		case "value_at":
+		case "value_ptr":
+			return `${map}.$walk[Number(${args[0]})][1]`;
 		case "length":
 			return `BigInt(${map}.size)`;
 	}
