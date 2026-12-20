@@ -1177,8 +1177,8 @@ export function set_widen_mask_elimination_enabled(enabled: boolean): void {
  * an identity. Track per-register known zero-extension widths through
  * the linear stream (labels/branches/ret and any unparseable line
  * invalidate; bl invalidates caller-saved; defs invalidate; reads
- * preserve) and drop `and xN, xN, #imm` when the known width already
- * covers imm's set bits. Same shape as the float-forwarding held-map.
+ * preserve) and drop `and xN, xN, #imm` when imm keeps every bit of the
+ * known width. Same shape as the float-forwarding held-map.
  */
 export function eliminate_redundant_widen_masks(code: string): string {
 	return join_lines(eliminate_redundant_widen_masks_lines(split_lines(code)));
@@ -1237,8 +1237,7 @@ export function eliminate_redundant_widen_masks_lines(input: string[]): string[]
 			const imm = instr.operands[2].value;
 			if (
 				known !== undefined &&
-				imm >= 0n &&
-				imm < 1n << BigInt(known) && // every set bit is below the known-zero boundary
+				imm >= (1n << BigInt(known)) - 1n && // keeps every bit that may be set
 				(imm & (imm + 1n)) === 0n // low bits all set (a real mask)
 			) {
 				continue; // identity — drop
@@ -1284,6 +1283,7 @@ export function eliminate_redundant_widen_masks_lines(input: string[]): string[]
 			for (const o of instr.operands) {
 				if (o.kind === "reg") {
 					kill(o.name);
+					if (op.startsWith("ldp")) continue; // two destinations
 					break; // only the leading (destination) register
 				}
 				if (o.kind === "mem" || o.kind === "cond") break;
