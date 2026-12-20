@@ -2,6 +2,8 @@ import add_error from "../add_error.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
+import type GroupedNode from "../nodes/GroupedNode.ts";
+import type IfElseNode from "../nodes/IfElseNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -9,6 +11,7 @@ import check_access_node from "./check_access_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { is_owned_array_call } from "./utils/hoist_array_temp.ts";
+import scope_lazy_value, { take_allocations } from "./utils/scope_lazy_value.ts";
 import { clone_type as full_clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
@@ -58,6 +61,7 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 		const guarded = new AccessNode(node.start, node.target, node.access);
 		status.allow_null_value = true;
 		status.in_null_chain_guard = true;
+		const pending = detach_pending(node.target, status);
 		const ok = check_access_node(guarded, status);
 		status.in_null_chain_guard = false;
 		status.allow_null_value = old_allow_null;
@@ -73,6 +77,7 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 			return false;
 		}
 		node.call = guarded;
+		scope_call(node, pending, member_type, status);
 		if (member_type.is_array || member_type.is_view) {
 			return yield_nullable_array(node, member_type, status);
 		}
@@ -98,6 +103,7 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 	if (node.access.node_type === "access_func") {
 		const guarded = new AccessNode(node.start, node.target, node.access);
 		status.allow_null_value = true;
+		const pending = detach_pending(node.target, status);
 		const call_ok = check_access_node(guarded, status);
 		status.allow_null_value = old_allow_null;
 		if (!call_ok) return false;
@@ -111,6 +117,7 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 			);
 			return false;
 		}
+		scope_call(node, pending, node.access.type, status);
 		if (node.access.type.is_array || node.access.type.is_view) {
 			return yield_nullable_array(node, node.access.type, status);
 		}
@@ -138,6 +145,21 @@ export default function check_null_access_node(node: NullAccessNode, status: Che
 	node.type.is_nullable = true;
 
 	return true;
+}
+
+/** Set aside the temporaries the target needs (its `_chain_N` base): they run
+ *  first, whether or not the call does. */
+function detach_pending(target: BaseNode, status: CheckStatus): BaseNode[] {
+	return take_allocations(target, 0, status);
+}
+
+/** Move the temporaries the checked call hoisted into a scope around it: its
+ *  arguments run only when the target isn't null. */
+function scope_call(node: NullAccessNode, pending: BaseNode[], type: Type, status: CheckStatus) {
+	const temps = take_allocations(node.call!, 0, status);
+	status.allocations.push(...(pending as DeclarationNode[]));
+	if (!temps.length) return;
+	node.scoped_call = scope_lazy_value(node.call!, temps, full_clone_type(type)) as IfElseNode;
 }
 
 /**
@@ -230,7 +252,6 @@ function hoist_single_evaluation_bases(node: NullAccessNode, status: CheckStatus
 		);
 		status.allocations.push(decl);
 		replace_chain_base(node, new ValueNode(base.start, decl.name, t));
-		return;
 	}
 	// (2) The target is itself a chain containing a call hop (`a?.m()?.x`):
 	// hoist the CHECKED sub-chain into a nullable temp — the outer hop tests
@@ -254,6 +275,22 @@ function hoist_single_evaluation_bases(node: NullAccessNode, status: CheckStatus
 		status.allocations.push(decl);
 		node.target = new ValueNode(sub.start, decl.name, t);
 	}
+}
+
+/**
+ * `a?.m() != null` as `_chain_N != null`: whether the last call of a chain
+ * runs doesn't depend on its result being used, so a null test can't be just
+ * the hops. Returns the operand to compare.
+ */
+export function hoist_compared_chain(side: BaseNode, status: CheckStatus): BaseNode {
+	let chain = side;
+	while (chain.node_type === "grouped") chain = (chain as GroupedNode).value;
+	if (chain.node_type !== "null_access" || !chain_contains_call(chain)) return side;
+	const type = (chain as NullAccessNode).type;
+	if (type.is_array || type.is_view) return side;
+	const name = `_chain_${status.var_name_counter.value++}`;
+	status.allocations.push(new DeclarationNode(side.start, "private", "const", name, type, chain));
+	return new ValueNode(side.start, name, type);
 }
 
 /** The base expression of a chain: everything left of its first `?.`. */

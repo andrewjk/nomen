@@ -27,6 +27,8 @@ export interface CollectAllocationsOptions {
 	 * this off (byte-stable with the pre-extraction walks).
 	 */
 	let_values?: boolean;
+	/** Detach what is collected, for a caller that moves it elsewhere. */
+	take?: boolean;
 }
 
 /**
@@ -47,6 +49,7 @@ export default function collect_allocations(
 	// Collect this node's own allocations (without clearing — see header).
 	if (node.allocations && node.allocations.length > 0) {
 		result.push(...node.allocations);
+		if (options?.take) node.allocations = undefined;
 	}
 
 	// Recurse into children

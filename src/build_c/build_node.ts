@@ -371,6 +371,7 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
  * statement expression. Only the taken arm runs, temps and all.
  */
 function is_condition_value_flow(node: BaseNode, status: BuildStatus): boolean {
+	if ((node as IfElseNode).lazy_scope) return true;
 	if (!status.in_condition || status.return_assign) return false;
 	const n = node as { in_statement_position?: boolean; is_statement?: boolean };
 	return !n.in_statement_position && !n.is_statement;
@@ -380,13 +381,34 @@ function build_flow_value_expr(node: BaseNode, status: BuildStatus): void {
 	const type = (node as IfElseNode | MatchNode | SwitchNode).return_type;
 	const temp = `_flow_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 	status.code += "({ ";
-	build_parameter_node(new ParameterNode(node.start, temp, type), status);
+	// An `mv struct` parameter is a pointer; a value of one isn't.
+	const by_value =
+		!type.is_array && !type.is_ref && !type.is_view && !type.is_pointer
+			? status.structs.find(
+					(s) => s.name === type.name && !s.is_simple_type && !s.is_generic && !s.is_class,
+				)
+			: undefined;
+	if (by_value) status.code += `struct ${by_value.name} ${temp}`;
+	else build_parameter_node(new ParameterNode(node.start, temp, type), status);
 	status.code += ";\n";
 	const old_in_condition = status.in_condition;
 	const old_return_assign = status.return_assign;
 	status.in_condition = false;
 	status.return_assign = temp;
-	build_node(node, status);
+	const lazy = (node as IfElseNode).lazy_scope;
+	const old_flag = status.return_assign_flag;
+	const old_owned = status.join_needs_owned_string;
+	const old_tuple = status.tuple_join_owned;
+	if (lazy) {
+		status.return_assign_flag = undefined;
+		status.join_needs_owned_string = type.name === "string" && !type.is_array;
+		status.tuple_join_owned = undefined;
+	}
+	if (lazy) build_if_else_node(node as IfElseNode, status);
+	else build_node(node, status);
+	status.return_assign_flag = old_flag;
+	status.join_needs_owned_string = old_owned;
+	status.tuple_join_owned = old_tuple;
 	status.return_assign = old_return_assign;
 	status.in_condition = old_in_condition;
 	status.code += ` ${temp}; })`;

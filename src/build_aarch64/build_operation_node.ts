@@ -13,7 +13,11 @@ import {
 	is_nullable_struct_type,
 } from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
-import { is_call_expression, is_producer_call } from "../build_common/string_return_analysis.ts";
+import {
+	is_call_expression,
+	is_producer_call,
+	lazy_scope_value,
+} from "../build_common/string_return_analysis.ts";
 import {
 	tuple_join_arm_copies,
 	tuple_join_string_fields,
@@ -34,6 +38,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import EnumNode from "../nodes/EnumNode.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
+import type IfElseNode from "../nodes/IfElseNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -45,6 +50,7 @@ import {
 } from "./build_access_node.ts";
 import { get_source_address } from "./build_assignment_node.ts";
 import { emit_nursery_joins_on_return_a64 } from "./build_async_block_node.ts";
+import build_if_else_node from "./build_if_else_node.ts";
 import build_node from "./build_node.ts";
 import { slp_pair_enabled } from "./slp_pair.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
@@ -2130,14 +2136,20 @@ function build_operation_node_root(
 		const left_is_nullable_enum =
 			!!left_t?.is_nullable && get_enum_sret_size(left_t.name, status) !== undefined;
 		const left_is_nullable_call =
-			(left_is_nullable_scalar || left_is_nullable_enum) && is_call_expression(node.left_value);
+			(left_is_nullable_struct || left_is_nullable_scalar || left_is_nullable_enum) &&
+			is_call_expression(node.left_value);
 		if (left_is_nullable_call) {
-			// A nullable scalar/enum CALL result (free call or method call)
+			// A nullable scalar/enum/struct CALL result (free call or method call)
 			// lives in a temp: x0 = temp address, the value blob at +0, and
-			// the flag word after the blob (+8 for scalars, +blob for enums).
+			// the flag word after the blob (+8 for scalars).
 			// Spill the whole value and build the call once only.
-			const blob = left_is_nullable_enum && left_t ? get_enum_sret_size(left_t.name, status)! : 8;
-			const flag_offset = left_is_nullable_enum ? blob : 8;
+			const by_address = left_is_nullable_enum || left_is_nullable_struct;
+			const blob = left_is_nullable_enum
+				? get_enum_sret_size(left_t!.name, status)!
+				: left_is_nullable_struct
+					? get_struct_size(left_t!.name, status)
+					: 8;
+			const flag_offset = blob;
 			build_operand(node.left_value, "x0", status);
 			ensure_newline(status);
 			const spill = allocate_stack_space(status, blob);
@@ -2156,7 +2168,7 @@ function build_operation_node_root(
 			emit_asm(status, `${have_label}:\n`);
 			// Yield the value: scalars as the word itself; enum/struct blobs
 			// as the ADDRESS of the spilled blob (structs build to addresses).
-			if (left_is_nullable_enum) {
+			if (by_address) {
 				emit_asm(status, `add x0, x29, #${spill}\n`);
 			} else {
 				emit_asm(status, `ldr x0, [x29, #${spill}]\n`);
@@ -3119,6 +3131,7 @@ function build_operation_node_root(
 // Variables, literals, and arbitrary function calls are NOT freed here because
 // they may be static or owned elsewhere.
 export function is_owned_heap_temp(node: BaseNode, status?: BuildStatus): boolean {
+	if (lazy_scope_value(node) && (node as IfElseNode).return_type?.name === "string") return true;
 	// Method calls land in an `access` node wrapping an `access_func` (e.g.
 	// `Ansi.green(...)`). Unwrap and check the mangled `StructName_func` label,
 	// and pull the result type off the access_func since the wrapping access
@@ -3427,20 +3440,71 @@ let cond_join_counter = 0;
  * computed and would clobber a value left in x0.
  */
 function build_value_flow_in_x0(node: BaseNode, status: BuildStatus): void {
+	join_value_flow(node, 8, undefined, false, status);
+}
+
+/** Build a value-position branch through a join slot of `size` bytes, leaving
+ *  the value in x0 (a struct's address, a string's x0/x1 pair). */
+function join_value_flow(
+	node: BaseNode,
+	size: number,
+	struct_size: number | undefined,
+	owned_string: boolean,
+	status: BuildStatus,
+): void {
 	const temp = `_cond_join_${cond_join_counter++}`;
-	status.stack_offsets!.set(temp, allocate_stack_space(status, 8));
+	status.stack_offsets!.set(temp, allocate_stack_space(status, size, struct_size ? 16 : 8));
 	const old_return_assign = status.return_assign;
 	const old_size = status.return_assign_size;
 	const old_struct_size = status.return_assign_struct_size;
+	const old_flag = status.return_assign_flag_offset;
+	const old_tuple = status.tuple_join_owned;
+	const old_owned = status.join_needs_owned_string;
 	status.return_assign = temp;
-	status.return_assign_size = 8;
-	status.return_assign_struct_size = undefined;
-	build_node(node, status);
+	status.return_assign_size = size;
+	status.return_assign_struct_size = struct_size;
+	status.return_assign_flag_offset = undefined;
+	status.tuple_join_owned = undefined;
+	status.join_needs_owned_string = owned_string;
+	build_if_else_or_flow(node, status);
 	status.return_assign = old_return_assign;
 	status.return_assign_size = old_size;
 	status.return_assign_struct_size = old_struct_size;
+	status.return_assign_flag_offset = old_flag;
+	status.tuple_join_owned = old_tuple;
+	status.join_needs_owned_string = old_owned;
 	ensure_newline(status);
-	emit_var_load(status, "x0", temp, 8);
+	if (struct_size) emit_var_address(status, "x0", temp);
+	else emit_var_load(status, "x0", temp, size);
+}
+
+/** The flow itself: build_node routes a lazy scope back here. */
+function build_if_else_or_flow(node: BaseNode, status: BuildStatus): void {
+	if (node.node_type === "if") build_if_else_node(node as IfElseNode, status);
+	else build_node(node, status);
+}
+
+/** A value in a scope of its own (check/utils/scope_lazy_value.ts): its
+ *  temporaries are freed in the arm, after the value reaches the join slot. */
+export function build_lazy_scope(node: IfElseNode, status: BuildStatus): void {
+	const type = node.return_type;
+	// A nullable call's value is the address of its (value, flag) temp.
+	const plain = !type.is_array && !type.is_ref && !type.is_pointer && !type.is_nullable;
+	if (type.name === "string" && !type.is_array) {
+		join_value_flow(node, 16, undefined, !type.is_view, status);
+		return;
+	}
+	const is_struct =
+		plain &&
+		status.structs.some(
+			(s) => s.name === type.name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		);
+	const struct_size = is_struct
+		? get_struct_size(type.name, status)
+		: plain
+			? get_enum_sret_size(type.name, status)
+			: undefined;
+	join_value_flow(node, struct_size ?? 8, struct_size, false, status);
 }
 
 /**

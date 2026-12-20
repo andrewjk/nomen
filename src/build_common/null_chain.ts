@@ -2,6 +2,7 @@ import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { clone_type } from "../nodes/clone_node.ts";
+import type LetNode from "../nodes/LetNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
 import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -113,15 +114,20 @@ export default function flatten_null_chain(
 				na.call.target !== base_path &&
 				(type_of(na.call.target)?.is_nullable_array || na.call.target === na.target)
 			) {
-				const rooted = new AccessNode(na.start, base_path, na.call.access);
-				return rooted;
+				return scoped(na, new AccessNode(na.start, base_path, na.call.access));
 			}
-			return na.call;
+			return scoped(na, na.call);
 		}
 		if (na.access.node_type === "access_func") {
 			return new AccessNode(na.start, base_path, na.access);
 		}
 		return step(na.start, base_path, na.access.name);
+	};
+	// The call, in the scope that holds its arguments' temporaries.
+	const scoped = (na: NullAccessNode, call: AccessNode): BaseNode => {
+		if (!na.scoped_call) return call;
+		(na.scoped_call.if_branch!.statements[0] as LetNode).value = call;
+		return na.scoped_call;
 	};
 	const result = walk(expr);
 	if (!result?.hops.length) return undefined;

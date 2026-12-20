@@ -5,7 +5,11 @@ import {
 	has_flag_name,
 	is_nullable_struct_type,
 } from "../build_common/nullable_struct.ts";
-import { is_call_expression, is_producer_call } from "../build_common/string_return_analysis.ts";
+import {
+	is_call_expression,
+	is_producer_call,
+	lazy_scope_value,
+} from "../build_common/string_return_analysis.ts";
 import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
 import {
 	tuple_join_arm_copies,
@@ -17,6 +21,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
+import type IfElseNode from "../nodes/IfElseNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { emit_nursery_joins_on_return_c } from "./build_async_block_node.ts";
@@ -771,6 +776,7 @@ export function is_owned_heap_temp(
 	node: import("../nodes/BaseNode.ts").default,
 	status: BuildStatus,
 ): boolean {
+	if (lazy_scope_value(node) && (node as IfElseNode).return_type?.name === "string") return true;
 	let check_node = node;
 	// A parenthesized operand `("a" + "b")` wraps the inner expression in a
 	// grouped node — the classification below keys on node_type, so a

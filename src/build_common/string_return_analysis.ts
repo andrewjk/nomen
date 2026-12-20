@@ -1,6 +1,8 @@
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
+import type IfElseNode from "../nodes/IfElseNode.ts";
+import type LetNode from "../nodes/LetNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type TraitNode from "../nodes/TraitNode.ts";
 
@@ -70,6 +72,16 @@ export function call_returns_borrow(node: unknown): boolean {
 	return false;
 }
 
+/** A value in a scope of its own (check/utils/scope_lazy_value.ts), or undefined. */
+export function lazy_scope_value(node: unknown): BaseNode | undefined {
+	let n = node as IfElseNode | undefined;
+	while ((n as BaseNode | undefined)?.node_type === "grouped") {
+		n = (n as unknown as { value: IfElseNode }).value;
+	}
+	if (n?.node_type !== "if" || !n.lazy_scope) return undefined;
+	return (n.if_branch!.statements[0] as LetNode).value;
+}
+
 /**
  * Whether a join arm PRODUCES its value — a call whose fresh result
  * transfers to the consumer — rather than aliasing storage (a variable or
@@ -77,12 +89,16 @@ export function call_returns_borrow(node: unknown): boolean {
  * copy to own.
  */
 export function is_producer_call(node: unknown): boolean {
+	// (A scoped value copies a borrow on its way out.)
+	if (lazy_scope_value(node)) return true;
 	return is_call_expression(node) && !call_returns_borrow(node);
 }
 
 /** Whether `node` is a call (free or method) — evaluated once, whatever it returns. */
 export function is_call_expression(node: unknown): boolean {
-	const n = node as { node_type?: string; access?: { node_type?: string } } | undefined;
+	const n = (lazy_scope_value(node) ?? node) as
+		| { node_type?: string; access?: { node_type?: string } }
+		| undefined;
 	if (!n) return false;
 	return (
 		n.node_type === "func_call" ||
@@ -354,6 +370,7 @@ export function is_owned_string_branch_value(node: any, table: StringAnalysisTab
 	}
 	if (node.node_type === "op") return true; // string concat/repeat allocate
 	if (node.node_type === "grouped") return is_owned_string_branch_value(node.value, table);
+	if (node.lazy_scope) return true;
 	if (node.node_type === "match" || node.node_type === "switch" || node.node_type === "if") {
 		// A match whose arms alias its scrutinee temp's payload normalizes its
 		// own branches (every aliased value strdup's at the arm — the blob's

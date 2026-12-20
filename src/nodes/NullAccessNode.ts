@@ -2,6 +2,7 @@ import AccessFieldNode from "./AccessFieldNode.ts";
 import type AccessFunctionCallNode from "./AccessFunctionCallNode.ts";
 import type AccessNode from "./AccessNode.ts";
 import BaseNode from "./BaseNode.ts";
+import type IfElseNode from "./IfElseNode.ts";
 import Type from "./Type.ts";
 
 /**
@@ -30,6 +31,9 @@ export default class NullAccessNode extends BaseNode {
 	 *  which prefers this node so every stamp (resolved_function, hoisted
 	 *  params, ...) survives to the backends. */
 	call?: AccessNode;
+	/** `call` in a scope holding its arguments' temporaries, so they are built
+	 *  only when the target isn't null. The builders emit this one. */
+	scoped_call?: IfElseNode;
 	/** The target of a further `?.` hop (`p?.xs` in `p?.xs?.length`): an
 	 *  array-valued member is allowed here (the outer hop tests it). */
 	is_inner_hop?: boolean;

@@ -1,4 +1,5 @@
 import { has_null_chain } from "../build_common/null_chain.ts";
+import { lazy_scope_value } from "../build_common/string_return_analysis.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type AnonStructNode from "../nodes/AnonStructNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
@@ -234,6 +235,8 @@ export function expr(node: BaseNode, status: BuildStatus): string {
 		case "op":
 			return build_operation_node(node as OperationNode, status);
 		case "if":
+			// Temporaries are built in place here: a scope for them adds nothing.
+			if ((node as IfElseNode).lazy_scope) return expr(lazy_scope_value(node)!, status);
 			return build_if_expression(node as IfElseNode, status);
 		case "switch":
 			return build_switch_expression(

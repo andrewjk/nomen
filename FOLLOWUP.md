@@ -962,18 +962,13 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
 
-## `?.` runs a call's arguments when the target is null
+## An array `??` fallback: eager temporaries, and a leak
 
-`mk(2)?.add(say(3)) ?? -1` runs `say(3)` on both native backends even when
-`mk(2)` is null: the argument is hoisted out of the guarded access, ahead of
-the target. JS skips it, but evaluates a target that calls something twice.
-
-## A `Box` receiver in a condition (aarch64)
-
-With `kl` returning a `Box<Kl>`, `if a && kl(1).add(2) > 0` calls `kl` even
-when `a` is false if the conditions before it hoist a temporary
-(`i.to_string() != "1"`), and `while kl(i).add(1) != 201` leaks the box on
-every check but the last. C is right in both.
+`(xs ?? make(say(4))).length` with `xs` an `Array<int>?` runs `say(4)` even
+when `xs` holds an array (native backends), and never frees the array `make`
+returns. Other fallbacks keep their temporaries in a scope of their own
+(`scope_lazy_value`), but an array fallback is borrowed past the operator, so
+that scope would free it too early.
 
 ## Leak from a branch string inside a concat
 

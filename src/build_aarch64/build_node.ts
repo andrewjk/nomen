@@ -49,7 +49,7 @@ import build_magic_ctor_node from "./build_magic_ctor.ts";
 import build_match_node from "./build_match_node.ts";
 import build_nested_block_node from "./build_nested_block_node.ts";
 import { emit_null_chain_value_a64 } from "./build_null_chain_value.ts";
-import build_operation_node from "./build_operation_node.ts";
+import build_operation_node, { build_lazy_scope } from "./build_operation_node.ts";
 import build_panic_node from "./build_panic_node.ts";
 import build_range_node from "./build_range_node.ts";
 import build_raw_node from "./build_raw_node.ts";
@@ -279,6 +279,10 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 			break;
 		}
 		case "if": {
+			if ((node as IfElseNode).lazy_scope) {
+				build_lazy_scope(node as IfElseNode, status);
+				break;
+			}
 			build_if_else_node(node as IfElseNode, status);
 			with_semicolon = false;
 			break;

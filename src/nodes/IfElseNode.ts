@@ -24,6 +24,12 @@ export default class IfElseNode extends BaseNode implements ReturningNode {
 	 * only when `b` does. Narrowing reads it as the operator.
 	 */
 	short_circuit?: "&&" | "||";
+	/**
+	 * Not a branch at all: a value that only runs on some paths, in a scope
+	 * holding the temporaries it needs (check/utils/scope_lazy_value.ts). A
+	 * string it yields is always owned.
+	 */
+	lazy_scope?: boolean;
 
 	constructor(
 		start: number,

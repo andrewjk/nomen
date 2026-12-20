@@ -35,6 +35,7 @@ import { expression_to_source, is_inside_core_method } from "./check_function_ca
 import { monomorphize } from "./check_function_call_node.ts";
 import check_if_else_node from "./check_if_else_node.ts";
 import check_node from "./check_node.ts";
+import { hoist_compared_chain } from "./check_null_access_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
@@ -63,6 +64,7 @@ import narrow_condition, {
 } from "./utils/narrow_condition.ts";
 import { is_owning_struct_type, type_owns_heap } from "./utils/ownership.ts";
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
+import scope_lazy_value, { lazy_arm, take_allocations } from "./utils/scope_lazy_value.ts";
 import { maybe_mark_borrow_to_string_operand } from "./utils/string_mutation_scan.ts";
 import { clone_type, get_or_create_tuple_struct, tuple_struct_name } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -306,6 +308,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		const saved_bounds = snapshot_all_bounds(status);
 		const saved_null = snapshot_null_state(status);
 		narrow_condition(op.left_value, status, true);
+		const temps_at = status.allocations.length;
 		const right_ok = check_node(op.right_value, status);
 		restore_all_bounds(status, saved_bounds);
 		restore_null_state(status, saved_null);
@@ -313,6 +316,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		if (reject_maybe_null_logic_operands(op, status)) return false;
 
 		op.type = new Type("bool");
+		scope_right_operand(op, temps_at, status);
 		return true;
 	}
 
@@ -326,6 +330,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		const saved_bounds = snapshot_all_bounds(status);
 		const saved_null = snapshot_null_state(status);
 		narrow_condition(op.left_value, status, false, { refine: true });
+		const temps_at = status.allocations.length;
 		const right_ok = check_node(op.right_value, status);
 		restore_all_bounds(status, saved_bounds);
 		restore_null_state(status, saved_null);
@@ -333,6 +338,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		if (reject_maybe_null_logic_operands(op, status)) return false;
 
 		op.type = new Type("bool");
+		scope_right_operand(op, temps_at, status);
 		return true;
 	}
 
@@ -577,7 +583,22 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		);
 	}
 
+	if (is_equality && is_null_literal(op)) {
+		op.left_value = hoist_compared_chain(op.left_value, status);
+		op.right_value = hoist_compared_chain(op.right_value, status);
+		left_type = type_from_value_node(op.left_value, status);
+	}
+
 	const right_type = type_from_value_node(op.right_value, status);
+	// The fallback's temporaries are built only when it runs. (An array or a
+	// view fallback is borrowed past the operator, so its temps must outlive it.)
+	if (op.op === "??" && !right_type.is_array && !right_type.is_view) {
+		op.right_value = scope_lazy_value(
+			op.right_value,
+			take_allocations(op.right_value, hoisted_before_right, status),
+			clone_type(right_type),
+		);
+	}
 
 	// An int literal on the left adapts to a sized int on the right, as one
 	// on the right already does (`3 * x` with `x` an `int64` is `int64`, like
@@ -1759,6 +1780,21 @@ function short_circuit_if(op: OperationNode): IfElseNode {
 	);
 	iff.short_circuit = is_and ? "&&" : "||";
 	return iff;
+}
+
+/**
+ * A checked `a && b` / `a || b` whose `b` hoisted temporaries since `at` (a
+ * receiver, `kl(i).get()`): the `if` form, with them in the arm of `b`.
+ */
+function scope_right_operand(op: OperationNode, at: number, status: CheckStatus): void {
+	const temps = take_allocations(op.right_value, at, status);
+	if (!temps.length) return;
+	const right = op.right_value;
+	const iff = short_circuit_if(op);
+	const arm = lazy_arm(right, temps, new Type("bool"));
+	if (iff.short_circuit === "&&") iff.if_branch = arm;
+	else iff.else_branch = arm;
+	replace_node(op, iff);
 }
 
 /** Whether `node` makes a call (outside any lambda it holds). */
