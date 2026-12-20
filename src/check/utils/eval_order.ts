@@ -13,6 +13,7 @@ import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import { ungroup } from "./hoist_array_temp.ts";
+import { is_owning_struct_type } from "./ownership.ts";
 import { place_of } from "./param_aliasing.ts";
 import { clone_type } from "./tuple_struct.ts";
 import type_from_value_node from "./type_from_value_node.ts";
@@ -234,6 +235,34 @@ export function keep_values_first(
 		// The literal owns its strings: it takes the saved copy.
 		if (values[i] !== value && type.name === "string") (values[i] as ValueNode).is_moved = true;
 	}
+}
+
+/**
+ * The base of `[ .. base, x = … ]` to use once the overrides have been
+ * checked: the overrides run before the base is copied to its destination, so
+ * a base that calls anything, or that an override may write, is saved first.
+ */
+export function keep_base_first(
+	base: BaseNode,
+	base_type: Type,
+	overrides: BaseNode[],
+	at: number,
+	status: CheckStatus,
+): BaseNode {
+	const parts = [...overrides, ...status.allocations.slice(at)];
+	const writes = writes_of(parts, status);
+	const base_calls = calls(base);
+	if (!(base_calls && parts.some(calls)) && !(writes && reads_written(base, writes, status))) {
+		return base;
+	}
+	const type = clone_type(base_type);
+	type.is_ref = undefined;
+	const name = `_param_${status.var_name_counter.value++}`;
+	const temp = new DeclarationNode(base.start, "private", "const", name, type, ungroup(base));
+	status.allocations.splice(at, 0, temp);
+	const saved = new ValueNode(base.start, name, type);
+	if (is_owning_struct_type(type, status)) saved.is_moved = true;
+	return saved;
 }
 
 /** Whether running `right` may change the variable or field `left`. */

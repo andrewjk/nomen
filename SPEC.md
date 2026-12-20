@@ -1458,7 +1458,7 @@ const LayoutParams TWO = [ .. DEF, grow = 2 ]
 const LayoutParams THREE = layout(7)
 ```
 
-`[ .. <base>, ... ]` is an ordinary expression and works in declarations, assignments, return values, and call arguments. Overrides may only target fields with a declared default; required fields are set positionally by the constructor call.
+`[ .. <base>, ... ]` is an ordinary expression and works in declarations, assignments, return values, and call arguments. The base runs before the overrides. Overrides may only target fields with a declared default; required fields are set positionally by the constructor call.
 
 ### Tuple Types
 

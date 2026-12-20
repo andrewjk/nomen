@@ -134,3 +134,80 @@ a!-a
 `,
 	options,
 );
+
+// `[ .. base, x = … ]` reads left to right too, so the base runs first.
+batch.test(
+	"a spread base runs before the overrides",
+	`${helpers}
+pub func main = () {
+	const p = [ .. mk(0), y = say(1), x = sub(say(2), 3) ]
+	Console.write("\\{p.x} \\{p.y}\\n")
+	var q = Pt()
+	q = [ .. mk(0), y = say(1) ]
+	Console.write("\\{q.x} \\{q.y}\\n")
+	const r = [ .. q, y = wr(ref q) ]
+	Console.write("\\{r.x} \\{r.y} \\{q.x}\\n")
+	const v = ret(5)
+	Console.write("\\{v.x} \\{v.y}\\n")
+	const n = [ .. nm(1), t = word(2) ]
+	Console.write("\\{n.x} \\{n.s} \\{n.t}\\n")
+	const n2 = [ .. nm(1), s = word(2) ]
+	Console.write("\\{n2.x} \\{n2.s} \\{n2.t}\\n")
+	const n3 = retn(3)
+	Console.write("\\{n3.x} \\{n3.s} \\{n3.t}\\n")
+	Console.write("\\{px([ .. mk(3), y = say(4) ], say(5))}\\n")
+	var n4 = nm(1)
+	n4 = [ .. nm(6), t = word(7), y = say(8) ]
+	Console.write("\\{n4.x} \\{n4.s} \\{n4.t} \\{n4.y}\\n")
+}
+`,
+	"argument_order_spread",
+	`0 1 2 203 1
+0 1 0 1
+0 4 9
+5 6 5 6
+1 1 2 1 w1 w2
+1 1 2 1 w2 tee
+3 3 4 3 w3 w4
+3 4 5 305
+1 1 6 6 7 8 6 w6 w7 8
+`,
+	options,
+);
+
+// C freed the moved base's strings again at scope exit.
+batch.test(
+	"a spread base can be moved",
+	`import System
+
+mv struct Nm {
+	pub var x = 0
+	pub mv s = "dflt"
+	pub mv t = "tee"
+}
+func word = (int n, out string) {
+	return "w" + n.to_string()
+}
+func one = (int n, out Nm) {
+	var a = Nm()
+	a.s = word(n)
+	return [ .. mv a, t = word(2) ]
+}
+pub func main = () {
+	var a = Nm()
+	a.s = word(1)
+	const b = [ .. mv a, t = word(2) ]
+	Console.write("\\{b.s} \\{b.t}\\n")
+	const c = one(3)
+	Console.write("\\{c.s} \\{c.t}\\n")
+	var d = Nm()
+	var e = Nm()
+	e.s = word(7)
+	d = [ .. mv e, x = 4 ]
+	Console.write("\\{d.s} \\{d.t}\\n")
+}
+`,
+	"argument_order_moved_base",
+	"w1 w2\nw3 w2\nw7 tee\n",
+	options,
+);

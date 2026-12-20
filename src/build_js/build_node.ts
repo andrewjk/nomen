@@ -1,5 +1,6 @@
 import { has_null_chain } from "../build_common/null_chain.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
+import type AnonStructNode from "../nodes/AnonStructNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type AssignmentNode from "../nodes/AssignmentNode.ts";
 import type AsyncBlockNode from "../nodes/AsyncBlockNode.ts";
@@ -29,7 +30,7 @@ import build_cast_node from "./build_cast_node.ts";
 import build_continue_node from "./build_continue_node.ts";
 import build_declaration_node from "./build_declaration_node.ts";
 import build_for_loop_node from "./build_for_loop_node.ts";
-import build_function_call_node from "./build_function_call_node.ts";
+import build_function_call_node, { override_fields } from "./build_function_call_node.ts";
 import build_function_node, { build_function_expression } from "./build_function_node.ts";
 import build_grouped_node from "./build_grouped_node.ts";
 import { build_if_expression } from "./build_if_else_node.ts";
@@ -268,6 +269,15 @@ export function expr(node: BaseNode, status: BuildStatus): string {
 			return build_grouped_node(node as GroupedNode, status);
 		case "func":
 			return build_function_expression(node as FunctionNode, status);
+		case "anon_struct": {
+			// `[ .. base, f = v ]`: a copy of the base, then the overrides.
+			// (A constructor base is a `func_call` with `field_overrides`.)
+			const literal = node as AnonStructNode;
+			if (literal.base) {
+				return override_fields(`__copy(${expr(literal.base, status)})`, literal.fields, status);
+			}
+			return `__skip("expression anon_struct")`;
+		}
 		default:
 			return `__skip(${JSON.stringify(`expression ${node.node_type}`)})`;
 	}

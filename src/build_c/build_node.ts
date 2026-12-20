@@ -70,6 +70,7 @@ import build_value_node from "./build_value_node.ts";
 import build_while_loop_node from "./build_while_loop_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import build_lambda_value from "./utils/build_lambda_value.ts";
+import { splice_decl_from_c_scopes } from "./utils/c_scope.ts";
 import { discard_use_suffix, statement_ends_with_block } from "./utils/statement_tail.ts";
 
 export default function build_node(node: BaseNode, status: BuildStatus, with_semicolon = false) {
@@ -300,6 +301,7 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 			// destination sites apply the field overrides afterwards.
 			if (anon.base) {
 				build_node(anon.base, status);
+				release_moved_base(anon.base, status);
 				break;
 			}
 			for (const field of anon.fields) {
@@ -388,4 +390,17 @@ function build_flow_value_expr(node: BaseNode, status: BuildStatus): void {
 	status.return_assign = old_return_assign;
 	status.in_condition = old_in_condition;
 	status.code += ` ${temp}; })`;
+}
+
+/** `[ .. mv a, … ]`: the copy owns what `a` owned, so `a`'s scope exit must not free it. */
+function release_moved_base(base: BaseNode, status: BuildStatus): void {
+	if (base.node_type !== "value" || !(base as ValueNode).is_moved) return;
+	const donor = (base as ValueNode).value;
+	const flag = status.c_mv_owns_flags?.get(donor);
+	if (flag) {
+		status.pending_mv_owns_sets ??= [];
+		status.pending_mv_owns_sets.push(`${flag} = 1;`);
+	} else {
+		splice_decl_from_c_scopes(status, donor);
+	}
 }

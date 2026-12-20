@@ -7,7 +7,7 @@ import Type from "../nodes/Type.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { get_or_create_anon_struct } from "./utils/anon_struct.ts";
-import { keep_values_first, save_calls } from "./utils/eval_order.ts";
+import { keep_base_first, keep_values_first, save_calls } from "./utils/eval_order.ts";
 import { mangled_label } from "./utils/function_overload.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
 import { is_owning_struct_type } from "./utils/ownership.ts";
@@ -163,6 +163,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 
 	const seen = new Set<string>();
 	let result = true;
+	const hoisted_before_fields = status.allocations.length;
 	for (const field of node.fields) {
 		if (seen.has(field.name)) {
 			add_error(
@@ -243,6 +244,9 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 			type: f.type,
 		}));
 		replace_in_place(node, base_call);
+	} else if (result) {
+		const values = node.fields.map((f) => f.value);
+		node.base = keep_base_first(node.base!, base_type, values, hoisted_before_fields, status);
 	}
 	return result;
 }

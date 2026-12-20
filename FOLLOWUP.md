@@ -962,15 +962,17 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
 
-## Evaluation order: the places still out of order
+## Evaluation order: a method's receiver runs after its arguments
 
-Operands, arguments and literal values run left to right
-(`check/utils/eval_order.ts`, `test/evaluation_order.test.ts`). Left over, on
-the native backends:
+`mk(1).add(say(3))` runs `say(3)` first, then `mk(1)`, on both native
+backends, as does `word(1).contains(word(2))`. The checker hoists the
+argument's call into a temporary built before the statement, and nothing saves
+the receiver ahead of it. Operands, arguments, literal values, named arguments
+and spread bases are in order (`check/utils/eval_order.ts`,
+`test/evaluation_order.test.ts`, `test/argument_order.test.ts`).
 
-- **Named arguments run in parameter order**, not the order written
-  (`sub(b = say(1), a = say(2))` runs `say(2)` first), because
-  `bind_named_args` reorders them before they are checked. SPEC doesn't say
-  which it should be.
-- **A spread base that is a plain call runs after the overrides**:
-  `[ .. mk(0), y = say(1) ]` runs `say(1)`, then `mk(0)`.
+## Leak from a branch string inside a concat
+
+`"x" + (if c -> "two" else -> word(9))` leaks the branch's string on both
+native backends: the join copies or takes an owned string, and the concat
+doesn't free it.
