@@ -16,6 +16,7 @@ import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type GroupedNode from "../nodes/GroupedNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { emit_nursery_joins_on_return_c } from "./build_async_block_node.ts";
@@ -37,6 +38,25 @@ const PROMOTED_SIZED: Record<string, string> = {
 	int16: "short",
 	uint16: "unsigned short",
 };
+
+/** 32-bit integer types. C computes them in 32 bits, except that an integer
+ *  literal is emitted as a 64-bit `long` (`31L`), which widens the operation. */
+const LITERAL_WIDENED: Record<string, string> = {
+	int32: "int",
+	uint32: "unsigned int",
+};
+
+/** Whether an integer literal appears in the arithmetic `node` is built of. */
+function has_int_literal(node: BaseNode | undefined): boolean {
+	if (node?.node_type === "value") {
+		const value = (node as ValueNode).value;
+		return typeof value === "string" && is_int_literal(value);
+	}
+	if (node?.node_type === "grouped") return has_int_literal((node as GroupedNode).value);
+	if (node?.node_type !== "op") return false;
+	const op = node as OperationNode;
+	return has_int_literal(op.left_value) || has_int_literal(op.right_value);
+}
 
 /** 64-bit signed integer types: their C spelling and unsigned counterpart. */
 const WRAP_SAFE_SIGNED: Record<string, [string, string]> = {
@@ -61,7 +81,11 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 			node.op === "u-") &&
 		!node.operator_func &&
 		!node.type?.is_array
-			? PROMOTED_SIZED[node.type?.name ?? ""]
+			? (PROMOTED_SIZED[node.type?.name ?? ""] ??
+				// A shift takes its width from the left operand alone.
+				(has_int_literal(node.left_value) || (node.op !== "<<" && has_int_literal(node.right_value))
+					? LITERAL_WIDENED[node.type?.name ?? ""]
+					: undefined))
 			: undefined;
 	// A regrouped integer sum (reroot_carried_adds) may wrap where the
 	// source's did not: lower it through unsigned arithmetic, since signed

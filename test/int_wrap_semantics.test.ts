@@ -378,3 +378,56 @@ describe("integer wrap semantics in release builds", () => {
 		});
 	}
 });
+
+// Runtime operands (through `f`), inlined into main at -O3.
+const NARROW_PROGRAM = `
+func literals = (uint32 a, int32 b) {
+	Console.write_line("\\{(a * 31) >> 19} \\{(a - 1) >> 4} \\{(b * 3) >> 16} \\{((a & 0xffffffff) << 14) >> 22}")
+}
+func reassigned = (int32 a, int32 c0, out int32) {
+	var c = c0
+	c = (a * 3) + c
+	return c * 3
+}
+func times_65537 = (uint32 a, uint32 b, uint32 c, out uint32) {
+	const t = ((c * 65537) ^ (b & 0xffffffff)) + (a << 21)
+	return c ^ t
+}
+func rotates = (uint32 a, uint64 b, uint32 n, out uint32) {
+	const r = (a << 7) | (a >> 25)
+	const s = (b << 40) ^ (b >> 24)
+	const not_rotate = (a << 7) | (a >> 24)
+	return r + (s as uint32) + not_rotate + n
+}
+literals(0xffffffff, 1073741824)
+literals(0, 2147483647)
+Console.write_line("\\{reassigned(1, 41)} \\{times_65537(1, 1, 4294967295)}")
+Console.write_line("\\{rotates(0x80000001, 0x123456789abcdef, 5)}")
+`;
+const r32 = (a: number, n: number): number => ((a << n) | (a >>> (32 - n))) >>> 0;
+const rotated = (() => {
+	const a = 0x80000001;
+	const b = 0x123456789abcdefn;
+	const s = BigInt.asUintN(64, b << 40n) ^ (b >> 24n);
+	const not_rotate = ((a << 7) | (a >>> 24)) >>> 0;
+	return (r32(a, 7) + Number(s & 0xffffffffn) + not_rotate + 5) % 2 ** 32;
+})();
+const NARROW_EXPECTED = `8191 268435455 -16384 1023
+0 268435455 32767 0
+132 4292935681
+${rotated}
+`;
+
+// Three ways 32-bit arithmetic went wrong:
+// - C: a literal operand is a 64-bit `long` there, so `a * 31` kept the bits
+//   above 32 and `>>` shifted them back in.
+// - aarch64: a store read only by `ldrsw` (an int32 local) was dropped as
+//   dead, and a constant known for `x0` outlived a write to `w0`, so a
+//   multiply by another register became a shift.
+describe("32-bit arithmetic with literals and reassigned locals", () => {
+	for (const arch of ["c", "aarch64"] as const) {
+		test(`wraps before a right shift (${arch})`, async () => {
+			expect(await run_release("int_wrap_narrow", NARROW_PROGRAM, arch)).toBe(NARROW_EXPECTED);
+		});
+	}
+});

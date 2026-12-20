@@ -363,7 +363,7 @@ export default interface BuildStatus {
 	 */
 	function_param_types?: Map<string, Type>;
 	/**
-	 * Every declared local's type name for the current function (aarch64),
+	 * Every declared local's type for the current function (aarch64),
 	 * recorded by the declaration builder in build order. Loop promotion
 	 * consults it when a candidate resolves through NO scoped_declarations
 	 * frame: an `async { }` block swaps in a fresh declaration list, so an
@@ -373,7 +373,7 @@ export default interface BuildStatus {
 	 * the len half was read from an unrelated register. Reset and restored
 	 * per function/inline expansion like function_param_types.
 	 */
-	function_local_types?: Map<string, string>;
+	function_local_types?: Map<string, Type>;
 	function_ref_params?: Set<string>;
 	/**
 	 * Names of the current function's/method's `view T` parameters. On C

@@ -1,8 +1,8 @@
 /**
  * Random Nomen programs for differential testing (differential.test.ts).
  *
- * A program is a handful of functions over `int`, `int32` and `uint8`
- * locals — arithmetic, bitwise operations, shifts, casts, loops with break
+ * A program is a handful of functions over `int`, `int32`, `uint32`
+ * and `uint8` locals — arithmetic, bitwise operations, shifts, rotates, casts, loops with break
  * and continue, `if`/`switch`, fixed-size arrays and a small struct — and a
  * main that calls each function with a few argument sets and prints every
  * result. Everything it prints is defined by the language: integer
@@ -14,7 +14,9 @@
  * The same seed always gives the same program.
  */
 
-type Ty = "int" | "int32" | "uint8";
+type Ty = "int" | "int32" | "uint32" | "uint8";
+
+const WIDTH: Record<Ty, number> = { int: 64, int32: 32, uint32: 32, uint8: 8 };
 
 interface Local {
 	name: string;
@@ -52,6 +54,8 @@ export function generate_program(seed: number): string {
 				return `(${int(256)} as uint8)`;
 			case "int32":
 				return `(${pick([0, 1, 2, 3, 7, 31, 255, 1000, 65535, 2147483647, -1, -7, -1000])} as int32)`;
+			case "uint32":
+				return `(${pick([0, 1, 2, 31, 255, 65535, 65537, 2147483648, 4294967295])} as uint32)`;
 			default:
 				return String(
 					pick([0, 1, 2, 3, 5, 7, 63, 64, 255, 4096, 1000003, 2147483648, -1, -3, -100]),
@@ -74,19 +78,32 @@ export function generate_program(seed: number): string {
 			return literal(ty);
 		};
 		if (depth <= 0) return leaf();
-		const r = int(12);
+		const r = int(14);
 		if (r < 3) return leaf();
+		if (r === 12) {
+			// A bare literal operand takes the other side's type.
+			const op = pick(["+", "-", "*", "&", "|", "^"]);
+			const value = pick(ty === "uint8" ? [1, 3, 31, 200] : [1, 3, 31, 1000, 65535, 65537]);
+			return `(${gen_expr(ty, scope, arrays, depth - 1)} ${op} ${value})`;
+		}
+		if (r === 13) {
+			// A rotate (or nearly: the counts don't always add up to the width).
+			const v = leaf();
+			const n = 1 + int(WIDTH[ty] - 1);
+			const m = chance(0.8) ? WIDTH[ty] - n : 1 + int(WIDTH[ty] - 1);
+			return `((${v} << ${n}) ${pick(["|", "^", "+"])} (${v} >> ${m}))`;
+		}
 		if (r < 7) {
 			const op = pick(["+", "-", "*", "&", "|", "^"]);
 			return `(${gen_expr(ty, scope, arrays, depth - 1)} ${op} ${gen_expr(ty, scope, arrays, depth - 1)})`;
 		}
 		if (r === 7) {
 			const op = pick(["<<", ">>"]);
-			return `(${gen_expr(ty, scope, arrays, depth - 1)} ${op} ${String(int(ty === "uint8" ? 8 : ty === "int32" ? 32 : 64))})`;
+			return `(${gen_expr(ty, scope, arrays, depth - 1)} ${op} ${String(int(WIDTH[ty]))})`;
 		}
 		if (r === 8) {
 			// A cast from another width: narrowing truncates, widening extends.
-			const from = pick(["int", "int32", "uint8"] as const);
+			const from = pick(["int", "int32", "uint32", "uint8"] as const);
 			return `(${gen_expr(from, scope, arrays, depth - 1)} as ${ty})`;
 		}
 		if (r === 9 && arrays.length) {
@@ -109,7 +126,7 @@ export function generate_program(seed: number): string {
 	};
 
 	const gen_cond = (scope: Local[], arrays: string[], depth: number): string => {
-		const ty = pick(["int", "int", "int32", "uint8"] as const);
+		const ty = pick(["int", "int", "int32", "uint32", "uint8"] as const);
 		const op = pick(["<", "<=", ">", ">=", "==", "!="]);
 		const base = `${gen_expr(ty, scope, arrays, Math.min(depth, 1))} ${op} ${gen_expr(ty, scope, arrays, Math.min(depth, 1))}`;
 		if (depth > 0 && chance(0.25)) {
@@ -133,7 +150,7 @@ export function generate_program(seed: number): string {
 			const mutable = local_scope.filter((l) => l.mutable);
 			const r = int(14);
 			if (r < 3 || !mutable.length) {
-				const ty = pick(["int", "int", "int32", "uint8"] as const);
+				const ty = pick(["int", "int", "int32", "uint32", "uint8"] as const);
 				const name = fresh("v");
 				const value = gen_expr(ty, local_scope, local_arrays, 2);
 				// `int` infers; a narrow local says its type through the cast.

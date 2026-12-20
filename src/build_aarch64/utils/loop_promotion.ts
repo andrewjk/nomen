@@ -414,7 +414,23 @@ export function promote_loop_locals(
 			// int-default promotion (an 8-byte pointer/first-word cache whose
 			// slot stays authoritative at address-take and call boundaries),
 			// which existing codegen materializes and depends on.
-			if (status.function_local_types?.get(name) === "string") continue;
+			const local_type = status.function_local_types?.get(name);
+			if (local_type?.name === "string") continue;
+			// A scalar keeps its own type: an `int32` local of an outer scope
+			// promoted as an `int` read and wrote 8 bytes of its 4-byte slot,
+			// and the store-back overwrote the local next to it.
+			// (An array or raw pointer is named after its element.)
+			if (
+				local_type?.name &&
+				SCALAR_TYPES.includes(local_type.name) &&
+				!local_type.is_array &&
+				!local_type.is_view &&
+				!local_type.is_ref &&
+				!local_type.is_pointer &&
+				!local_type.is_nullable
+			) {
+				type_name = local_type.name;
+			}
 			// Genuinely unknown (""): explicit INT default — for-loop items
 			// and `while i < n` int params legitimately promote through it.
 		}

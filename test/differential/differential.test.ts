@@ -63,7 +63,12 @@ async function find_culprit(src: string, name: string, expected: string): Promis
 	return passes[hi - 1];
 }
 
-for (let seed = START; seed < START + COUNT; seed++) {
+// Seeds that miscompiled in a way no small program reproduced: 5113 promoted
+// an outer `int32` local as 8 bytes in a nested loop.
+const PINNED = [5113];
+const SEEDS = new Set([...Array.from({ length: COUNT }, (_, i) => START + i), ...PINNED]);
+
+for (const seed of SEEDS) {
 	test(`seed ${seed}: aarch64 prints what C prints`, async () => {
 		const src = generate_program(seed);
 		const name = `differential_${seed}`;

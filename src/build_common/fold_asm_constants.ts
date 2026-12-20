@@ -112,8 +112,9 @@ function cond_holds(cond: string, a: number, b: number): boolean {
 }
 
 function is_pow2(n: number): number | undefined {
-	if (n > 0 && (n & (n - 1)) === 0) return Math.log2(n);
-	return undefined;
+	// Not a bit test: `&` would truncate a constant above 32 bits.
+	const log = n > 0 ? Math.log2(n) : -1;
+	return Number.isInteger(log) && 2 ** log === n ? log : undefined;
 }
 
 export function fold_asm_constants(asm: string): string {
@@ -126,13 +127,23 @@ export function fold_asm_constants_lines(lines: string[]): string[] {
 	const defs = new Map<string, number>();
 
 	const clear = () => defs.clear();
+	/** Forget register `name` in both widths: `w0` is the low half of `x0`. */
+	const forget = (name: string) => {
+		defs.delete(`x${name.slice(1)}`);
+		defs.delete(`w${name.slice(1)}`);
+	};
 	/** Invalidate the destination register of a general instruction. */
-	const invalidate_dest = (ops: string) => {
+	const invalidate_dest = (ops: string, mn = "") => {
 		// Nothing to invalidate: skip the operand split (runs per line).
 		if (defs.size === 0) return;
 		const comma = ops.indexOf(",");
 		const first = (comma === -1 ? ops : ops.slice(0, comma)).trim();
-		if (first && REG.test(first)) defs.delete(first);
+		if (first && REG.test(first)) forget(first);
+		// A load pair and the atomics write a second register, and a
+		// writeback address is written too.
+		if (mn === "ldp" || mn === "ldaddal" || mn === "swpal" || /\](!|\s*,)/.test(ops)) {
+			for (const r of ops.match(/\b[wx]\d+\b/g) ?? []) forget(r);
+		}
 	};
 
 	let i = 0;
@@ -182,6 +193,7 @@ export function fold_asm_constants_lines(lines: string[]): string[] {
 		if (mn === "mov") {
 			const mm = /^([wx][0-9]+)\s*,\s*#(-?\d+)$/.exec(ops);
 			if (mm) {
+				forget(mm[1]);
 				defs.set(mm[1], parseInt(mm[2], 10));
 				out.push(raw_line);
 				i++;
@@ -282,7 +294,7 @@ export function fold_asm_constants_lines(lines: string[]): string[] {
 						const shift = c !== undefined ? is_pow2(c) : undefined;
 						if (shift !== undefined && REG.test(n_reg) && !defs.has(n_reg)) {
 							out.push(`lsl ${dest}, ${n_reg}, #${shift}`);
-							defs.delete(dest);
+							forget(dest);
 							i++;
 							folded = true;
 							break;
@@ -300,7 +312,11 @@ export function fold_asm_constants_lines(lines: string[]): string[] {
 		// Any other instruction: invalidate its destination if tracked
 		// (AArch64 datapath ops are dest-first; stores write memory).
 		if (!["str", "stp", "cmp", "tst", "ccmp", "ccmn", "cbz", "cbnz", "tbz", "tbnz"].includes(mn)) {
-			invalidate_dest(ops);
+			invalidate_dest(ops, mn);
+		} else if (defs.size > 0 && /\](!|\s*,)/.test(ops)) {
+			// A store's writeback address.
+			const base = /\[(x\d+)/.exec(ops);
+			if (base) forget(base[1]);
 		}
 		out.push(raw_line);
 		i++;

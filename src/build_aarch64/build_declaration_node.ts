@@ -1404,7 +1404,7 @@ function build_declaration(
 	// promotes as an 8-byte scalar (its 16-byte pair loses the len half).
 	if (node.name && node.type?.name) {
 		if (!status.function_local_types) status.function_local_types = new Map();
-		status.function_local_types.set(node.name, node.type.name);
+		status.function_local_types.set(node.name, node.type);
 	}
 	// Evaluate override values into temporaries before the base lands in the
 	// destination (see hoist_field_overrides).

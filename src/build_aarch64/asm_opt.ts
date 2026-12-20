@@ -238,14 +238,20 @@ export function optimize_frame_slots_lines(input: string[]): string[] {
 		}
 	};
 
+	// Every single-register frame access, the sign-extending loads included:
+	// one it missed (`ldrsw`) let a store it read be dropped as dead.
+	const FRAME_ACCESS =
+		/^(str|stur|strb|sturb|strh|sturh|ldr|ldur|ldrb|ldurb|ldrh|ldurh|ldrsw|ldursw|ldrsb|ldursb|ldrsh|ldursh)\s+\S+,\s*\[x29,\s*#(\d+)\]$/;
+
 	/** Whether any instruction in [from, to) READS slot `off` (or touches
 	 *  it in a way the store-store reasoning cannot see through). */
 	const no_slot_read_between = (off: number, from: number, to: number): boolean => {
 		for (let j = from; j < to && j < lines.length; j++) {
 			const t = (lines[j] ?? "").replace(/\/\/.*$/, "").trim();
 			if (!t) continue;
-			const m = t.match(/^(str|stur|ldr|ldur|strb|ldrb|strh|ldrh)\s+\S+,\s*\[x29,\s*#(\d+)\]$/);
+			const m = t.match(FRAME_ACCESS);
 			if (m && parseInt(m[2], 10) === off && m[1].startsWith("ld")) return false;
+			if (!m && /^(ld|st)\w*\b.*\[x29\b/.test(t) && !/^(ldp|stp)\b/.test(t)) return false;
 			if (/^(ldp|stp)\b/.test(t) && t.includes(`#${off}`)) return false;
 			if (/^add\b[^,]*,\s*x29\b/.test(t)) return false;
 			if (/^(bl|blr|br|svc|ret)\b/.test(t)) return false;
@@ -279,10 +285,11 @@ export function optimize_frame_slots_lines(input: string[]): string[] {
 				const pm = t.match(X29_SLOT_ANY);
 				return pm ? parseInt(pm[1], 10) === off && t.startsWith("stp") : false;
 			}
-			const m = t.match(/^(str|stur|ldr|ldur|strb|ldrb|strh|ldrh)\s+\S+,\s*\[x29,\s*#(\d+)\]$/);
+			const m = t.match(FRAME_ACCESS);
 			if (m) {
 				return parseInt(m[2], 10) === off && m[1].startsWith("str");
 			}
+			if (/^(ld|st)\w*\b.*\[x29\b/.test(t)) return false;
 		}
 		return false;
 	};
