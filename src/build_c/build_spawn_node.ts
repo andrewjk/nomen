@@ -703,28 +703,19 @@ static void __nomen_nursery_track(void **slots, int *count, int *cap, struct nom
 // never a pool worker — and nobody joins it. Process exit kills it
 // mid-execution BY DESIGN (a process-lifetime service does not block
 // shutdown); the daemon owns its own shutdown (a stop channel or flag).
-// No future, no handle, no cancellation: Task.current_cancelled() is
-// always false inside, and the pool / shutdown machinery is untouched.
-// The task closure is disposed here — by the one thread that ran it —
-// never inside the generated body (that was a double free before the
-// closure ABI: the body freed the args struct AND this runner freed it).
-struct nomen_detached_start {
-	struct nomen_closure *task;
-	// The task's cancel cell: the daemon holds its own reference, because
-	// detach releases the (unused) future, and with it the future's.
-	unsigned long long *cell;
-};
+// No handle, no cancellation: Task.current_cancelled() is always false
+// inside, and the pool / shutdown machinery is untouched. The daemon takes
+// over the construction's one reference to the future, which the
+// trampoline writes its result to: its release at the end frees the
+// future, the result nobody read, the cancel cell and the closure.
 // Daemons still running. main's exit path checks it (__nomen_daemon_exit)
 // before its scope-exit frees: a live daemon may still be reading a global
 // (or anything else main owns) that those frees would release under it.
 static long long __nomen_detached_live = 0;
 static void *__nomen_detached_run(void *p) {
-	struct nomen_detached_start *d = (struct nomen_detached_start *)p;
+	struct nomen_closure *task = (struct nomen_closure *)p;
 	__nomen_current_cancel_flag = NULL;
-	((void (*)(struct nomen_closure *))d->task->code)(d->task);
-	__nomen_closure_dispose(d->task);
-	__nomen_cancel_cell_release(d->cell);
-	free(d);
+	((void (*)(struct nomen_closure *))task->code)(task);
 	__atomic_fetch_sub(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
 	return NULL;
 }
@@ -735,24 +726,18 @@ static void *__nomen_detached_run(void *p) {
 static void __nomen_daemon_exit(void) {
 	if (__atomic_load_n(&__nomen_detached_live, __ATOMIC_SEQ_CST) > 0) exit(0);
 }
-static __attribute__((noinline)) void __nomen_task_detach(struct nomen_closure *task, unsigned long long *cell) {
-	struct nomen_detached_start *d =
-		(struct nomen_detached_start *)malloc(sizeof(struct nomen_detached_start));
-	d->task = task;
-	d->cell = cell;
-	if (cell) __atomic_fetch_add(&cell[2], 1, __ATOMIC_SEQ_CST);
+static __attribute__((noinline)) void __nomen_task_detach(struct nomen_future *f) {
+	if (!f) return;
 	pthread_attr_t attr;
 	pthread_attr_init(&attr);
 	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 	pthread_t t;
 	__atomic_fetch_add(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
-	if (pthread_create(&t, &attr, __nomen_detached_run, d) != 0) {
+	if (pthread_create(&t, &attr, __nomen_detached_run, f->owner_args) != 0) {
 		__atomic_fetch_sub(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
 		// Best effort, consistent with the pool's pthread_create handling:
 		// free what the daemon would have owned and say why it is gone.
-		__nomen_closure_dispose(task);
-		__nomen_cancel_cell_release(cell);
-		free(d);
+		__nomen_future_release(f);
 		fprintf(stderr, "warning: Thread(fn(args)).detach() could not start a thread\\n");
 	}
 	pthread_attr_destroy(&attr);

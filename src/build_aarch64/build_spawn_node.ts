@@ -516,25 +516,16 @@ void __nomen_nursery_track(void **slots, int *count, int *cap, struct nomen_futu
 // Mirror of the C backend's POOL_HEADER section — the std::thread::spawn
 // contract: the call runs on its OWN pthread, never a pool worker, and
 // nobody joins it; process exit kills it mid-execution by design. The
-// task closure is disposed by the one thread that ran it — never inside
-// the generated body (that was a double free before the closure ABI).
-struct nomen_detached_start {
-	struct nomen_closure *task;
-	// The task's cancel cell: the daemon holds its own reference, because
-	// detach releases the (unused) future, and with it the future's.
-	unsigned long long *cell;
-};
+// daemon takes over the construction's one reference to the future, and
+// the trampoline's release at the end frees everything.
 // Daemons still running. main's exit path checks it (__nomen_daemon_exit)
 // before its scope-exit frees: a live daemon may still be reading a global
 // (or anything else main owns) that those frees would release under it.
 static long __nomen_detached_live = 0;
 static void *__nomen_detached_run(void *p) {
-	struct nomen_detached_start *d = (struct nomen_detached_start *)p;
+	struct nomen_closure *task = (struct nomen_closure *)p;
 	__nomen_current_cancel_flag = NULL;
-	((void (*)(struct nomen_closure *))d->task->code)(d->task);
-	__nomen_closure_dispose(d->task);
-	__nomen_cancel_cell_release(d->cell);
-	free(d);
+	((void (*)(struct nomen_closure *))task->code)(task);
 	__atomic_fetch_sub(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
 	return NULL;
 }
@@ -546,22 +537,16 @@ void __nomen_daemon_exit(void) {
 	if (__atomic_load_n(&__nomen_detached_live, __ATOMIC_SEQ_CST) > 0) exit(0);
 }
 // Non-static: raw asm (Thread.nm's #destroy/detach bodies) branches into it.
-__attribute__((noinline)) void __nomen_task_detach(struct nomen_closure *task, unsigned long long *cell) {
-	struct nomen_detached_start *d =
-		(struct nomen_detached_start *)malloc(sizeof(struct nomen_detached_start));
-	d->task = task;
-	d->cell = cell;
-	if (cell) __atomic_fetch_add(&cell[2], 1, __ATOMIC_SEQ_CST);
+__attribute__((noinline)) void __nomen_task_detach(struct nomen_future *f) {
+	if (!f) return;
 	pthread_attr_t attr;
 	pthread_attr_init(&attr);
 	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 	pthread_t t;
 	__atomic_fetch_add(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
-	if (pthread_create(&t, &attr, __nomen_detached_run, d) != 0) {
+	if (pthread_create(&t, &attr, __nomen_detached_run, f->owner_args) != 0) {
 		__atomic_fetch_sub(&__nomen_detached_live, 1, __ATOMIC_SEQ_CST);
-		__nomen_closure_dispose(task);
-		__nomen_cancel_cell_release(cell);
-		free(d);
+		__nomen_future_release(f);
 		fprintf(stderr, "warning: Thread(fn(args)).detach() could not start a thread\\n");
 	}
 	pthread_attr_destroy(&attr);

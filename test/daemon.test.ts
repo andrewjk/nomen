@@ -17,6 +17,32 @@ const batch = output_batch("daemon");
 // by construction. Each runtime test loops over the C and aarch64 backends.
 
 describe("daemon tasks (Thread.detach)", () => {
+	// detach freed the task's future while the daemon still had its result to
+	// write: a use-after-free, and a crash once the result owned memory.
+	batch.test(
+		"daemons that finish write their unread result safely",
+		`
+
+func rows = (int n, out Array<int>) {
+	return [n, 2]
+}
+
+func name = (int n, out string) {
+	return "name \\{n}"
+}
+
+for i of 0..50 {
+	Thread(rows(i)).detach()
+	Thread(name(i)).detach()
+}
+Time.sleep_ms(20)
+Console.write("done")
+`,
+		"daemon_results",
+		"done",
+		{ audit: false },
+	);
+
 	batch.test(
 		"a daemon does not block main or process exit",
 		`
