@@ -271,7 +271,13 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 			break;
 		}
 		case "grouped": {
-			build_node((node as GroupedNode).value, status);
+			// A branching expression joins through a slot of its own, wherever
+			// the parentheses sit: its arms' cleanup would clobber x0.
+			if (joins_in_parens((node as GroupedNode).value)) {
+				build_lazy_scope((node as GroupedNode).value as IfElseNode, status);
+			} else {
+				build_node((node as GroupedNode).value, status);
+			}
 			break;
 		}
 		case "op": {
@@ -430,4 +436,12 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 	if (with_semicolon) {
 		ensure_newline(status);
 	}
+}
+
+function joins_in_parens(node: BaseNode): boolean {
+	if (node.node_type !== "if" && node.node_type !== "match" && node.node_type !== "switch") {
+		return false;
+	}
+	const type = (node as IfElseNode).return_type;
+	return !!type?.name && !type.is_nullable;
 }

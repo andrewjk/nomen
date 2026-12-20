@@ -66,6 +66,7 @@ import check_with_block from "./check_with_block.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { mark_holds_async_scoped } from "./utils/async_scoped_escape.ts";
 import { evaluate_comptime, rewrite_meta_name_chains } from "./utils/comptime.ts";
+import name_branch_string from "./utils/name_branch_string.ts";
 
 export default function check_node(node: BaseNode, status: CheckStatus): boolean {
 	let result = true;
@@ -177,6 +178,7 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 		}
 		case "grouped": {
 			result = check_node((node as GroupedNode).value, status);
+			if (result) name_branch_string(node as GroupedNode, status);
 			break;
 		}
 		case "op": {

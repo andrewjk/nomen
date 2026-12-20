@@ -312,3 +312,191 @@ run(
 	Console.write("\\n")`,
 	"5 5 5 1 1 \n",
 );
+
+// A branch string inside an expression is freed.
+run(
+	"branch string (g1)",
+	`	const c = opta(1) != null
+	const g = (if !c -> "g" else -> word(5))
+	Console.write("\\{g}\\n")`,
+	"w5\n",
+);
+run(
+	"branch string (g2)",
+	`	const c = opta(1) != null
+	const string d = (if c -> "d" else -> word(5))
+	Console.write("\\{d}\\n")`,
+	"d\n",
+);
+run(
+	"branch string (g3)",
+	`	const c = opta(1) != null
+	const e = [ .. Nm(), s = (if c -> "e" else -> word(6)) ]
+	Console.write("\\{e.s}\\n")`,
+	"e\n",
+);
+run(
+	"branch string (g4)",
+	`	const c = opta(1) != null
+	var k = "k"
+	k = (if c -> word(7) else -> "kk")
+	k = (if c -> "kkk" else -> word(8))
+	Console.write("\\{k}\\n")`,
+	"kkk\n",
+);
+run(
+	"branch string (g5)",
+	`	const c = opta(1) != null
+	const s = if c -> "x" + (if !c -> "two" else -> word(1)) else -> "no"
+	Console.write("\\{s}\\n")`,
+	"xw1\n",
+);
+run(
+	"branch string (g6)",
+	`	const c = opta(1) != null
+	const s = "<" + (if c -> (if !c -> "q" else -> word(2)) else -> "r") + ">"
+	Console.write("\\{s}\\n")`,
+	"<w2>\n",
+);
+run(
+	"branch string (g7)",
+	`	const c = opta(1) != null
+	const s = word(1)
+	const v = (if c -> s else -> word(8)) + "!"
+	Console.write("\\{v}\\n")`,
+	"w1!\n",
+);
+run(
+	"branch string (g8)",
+	`	const c = opta(1) != null
+	const s = word(1)
+	const w = (if c -> "a" else -> "b") + (if !c -> s else -> "c")
+	Console.write("\\{w}\\n")`,
+	"ac\n",
+);
+run("branch string (g9)", `	Console.write("\\{br(true)} \\{br(false)}\\n")`, "9 <lit> <w9>\n");
+run(
+	"branch string (ga)",
+	`	const c = opta(1) != null
+	if (if c -> word(1) else -> "q") == "w1" && "w1" == (if c -> word(1) else -> "q") {
+		Console.write("eq\\n")
+	}`,
+	"eq\n",
+);
+run(
+	"branch string (gb)",
+	`	const c = opta(1) != null
+	Console.write("\\{size((if c -> word(123) else -> "q"))}\\n")`,
+	"4\n",
+);
+run(
+	"branch string (gc)",
+	`	const c = opta(1) != null
+	Console.write("\\{(if c -> word(4) else -> "q")}\\n")`,
+	"w4\n",
+);
+run(
+	"branch string (gd)",
+	`	const c = opta(1) != null
+	Console.write("\\{(if c -> word(4) else -> "q").length}\\n")`,
+	"2\n",
+);
+run(
+	"branch string (ge)",
+	`	for i of 0..3 {
+		const z = "x" + (switch {
+			case i == 1 -> "one"
+			case i == 2 -> word(i)
+			case _ -> "none"
+		})
+		Console.write("\\{z} ")
+	}
+	Console.write("\\n")`,
+	"xnone xone xw2 \n",
+);
+run(
+	"branch string (cat)",
+	`	const c = opta(1) != null
+	const s = "x" + (if c -> "two" else -> word(9))
+	const u = "x" + (if !c -> "two" else -> word(say(9)))
+	const v = (if c -> s else -> word(8)) + "!"
+	const w = (if c -> "a" else -> "b") + (if !c -> s else -> "c")
+	Console.write("\\{s} \\{u} \\{v} \\{w} \\{br(true)} \\{br(false)}\\n")`,
+	"9 9 xtwo xw9 xtwo! ac <lit> <w9>\n",
+);
+run(
+	"branch string (nest)",
+	`	const c = opta(1) != null
+	const s = if c -> "x" + (if !c -> "two" else -> word(say(1))) else -> "no"
+	const u = "<" + (if c -> (if !c -> "q" else -> word(2)) else -> "r") + ">"
+	const n = 1 + (if c -> size(word(say(22))) else -> 0)
+	const m = if c -> 2 * (if c -> 3 else -> 4) else -> 9
+	const p = (if c -> pt(3) else -> pt(4)).x
+	const f = 1.5 + (if c -> 2.0 else -> 3.0)
+	const g = (if !c -> "g" else -> word(5))
+	const string d = (if c -> "d" else -> word(5))
+	const e = [ .. Nm(), s = (if c -> "e" else -> word(6)) ]
+	var k = "k"
+	k = (if c -> word(7) else -> "kk")
+	k = (if c -> "kkk" else -> word(8))
+	Console.write("\\{s} \\{u} \\{n} \\{m} \\{p} \\{f} \\{g} \\{d} \\{e.s} \\{k}\\n")`,
+	"1 22 xw1 <w2> 4 6 3 3.5 w5 d e kkk\n",
+);
+run(
+	"branch string (num)",
+	`	const c = opta(1) != null
+	const n = 1 + (if c -> size(word(22)) else -> 0)
+	const m = if c -> 2 * (if c -> 3 else -> 4) else -> 9
+	const p = (if c -> pt(3) else -> pt(4)).x
+	const f = 1.5 + (if c -> 2.0 else -> 3.0)
+	const fs = 1.5 * (switch {
+		case !c -> 2.0
+		case _ -> 3.0
+	})
+	const a = (if c -> arr(2) else -> arr(3)).length
+	const b = (if c -> 4 else -> 5)
+	const float g = (if c -> 4.5 else -> 5.5)
+	const e = nm("z").s.copy()
+	Console.write("\\{n} \\{m} \\{p} \\{f} \\{fs} \\{a} \\{b} \\{g} \\{e}\\n")`,
+	"4 6 3 3.5 4.5 3 4 4.5 z\n",
+);
+run(
+	"branch string (ord)",
+	`	const c = say(0) == 0
+	const a = say(1) + size((if c -> word(say(2)) else -> "q"))
+	const b = two(word(say(3)), (if c -> word(say(4)) else -> "q"))
+	const d = word(say(5)) + (if c -> word(say(6)) else -> "q") + word(say(7))
+	Console.write("\\{a} \\{b} \\{d}\\n")`,
+	"0 1 2 3 4 5 6 7 3 w3w4 w5w6w7\n",
+);
+run(
+	"branch string (r1)",
+	`	const c = size("ab") == 2
+	Console.write("\\{fr(true)} \\{fr(false)} \\{fb(c)} \\{fb(!c)} \\{fp(c)} \\{fp(!c)}\\n")`,
+	"a w3 a w3 a! w3!\n",
+);
+run(
+	"branch string (r2)",
+	`	const c = size("ab") == 2
+	const xs = [(if fr(true) == "a" -> "p" else -> word(1)), (if fr(false) == "a" -> "p" else -> word(1))]
+	Console.write("\\{xs.at_or(0, "")} \\{xs.at_or(1, "")}\\n")`,
+	"p w1\n",
+);
+run(
+	"branch string (lazy)",
+	`	const c = say(0) == 0
+	if c && (if c -> word(say(1)) else -> "q") == "w1" {
+		Console.write("y ")
+	}
+	if !c && (if c -> word(say(2)) else -> "q") == "w1" {
+		Console.write("n ")
+	}
+	const m = ostr(1) ?? (if c -> word(say(3)) else -> "q")
+	const n = ostr(2) ?? (if c -> word(say(4)) else -> "q")
+	for i of 0..2 {
+		const s = (if i == 0 -> "lit" else -> word(i)) + "."
+		Console.write("\\{s} ")
+	}
+	Console.write("\\{m} \\{n}\\n")`,
+	"0 1 y 4 lit. w1. w1 w4\n",
+);

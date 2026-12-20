@@ -962,8 +962,13 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
 
-## Leak from a branch string inside a concat
+## Branch values the backends still mishandle
 
-`"x" + (if c -> "two" else -> word(9))` leaks the branch's string on both
-native backends: the join copies or takes an owned string, and the concat
-doesn't free it.
+- A nullable string from a branch, `(if c -> opts(1) else -> null) ?? "none"`,
+  leaks on both native backends, and
+  `(if !c -> opts(1) else -> opts(2)) ?? word(9)` doesn't compile in C.
+- An array literal arm, `if c -> arr(2) else -> [1]` (or `[word(4)]`), is an
+  `internal_backend_error` on aarch64.
+- `(if c -> words(1) else -> words(2)).at_or(0, "")` leaks the string
+  elements of the array the arm made.
+
