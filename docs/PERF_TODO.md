@@ -129,19 +129,21 @@ stop the straight-line passes: `bench/nomen/particles.nm` went 810 → 420 ms
 (C 148, Go 370, Rust 205, Zig 618). `components.nm` didn't move (280 ms,
 C 176).
 
-Left on particles: the four `.length` tests each iteration, float literals
-loaded from memory inside the loop, and stored floats loaded again, because
-the list header is reloaded after every store.
+List lengths, data pointers and float literals now load once before a
+call-free loop (`asm_field_licm.ts`): particles 382 → 214 Mcycles (C 126,
+Rust 182), components 957 → 860 (C 629, Rust 567).
+
+Left on particles: the four `.length` tests each iteration, and stored
+floats loaded again in the same iteration.
 
 ## Rejected — don't re-suggest
 
 - Keeping a container's length and data pointer in registers through a loop
-  (2026-12-20): no win on any of the 14 single-threaded benches on either
-  backend, all within noise. Measured as a ceiling: on C the header fields
-  retyped so int stores can't alias them, on aarch64 every invariant load in
-  call-free innermost loops hoisted in the `.s`. Synthetic kernels gained up
-  to 2.7× on C, but only when not inlined, and a 17% gain on an early version
-  of `components.nm` vanished after an unrelated edit to its `main`.
+  **on C** (2026-12-20): no win on any of the 14 single-threaded benches with
+  the header fields retyped so int stores can't alias them, all within noise.
+  aarch64 measured the same then, but does it now (`asm_field_licm.ts`): it
+  pays on loops over several lists, which only `particles` and `components`
+  have.
 - A faster allocator (slab/bump): built, measured neutral on performance cores
   on every bench, reverted ([scratch/ALLOCATOR_PLAN.md](scratch/ALLOCATOR_PLAN.md)).
 - Map/Set `remove` bulk `move_range` (−52% on its shape, but lru pays +2–6%)
@@ -150,7 +152,7 @@ the list header is reloaded after every store.
 - Donors for enums with data, and a `String.replace_first` donor: by-design
   copies, nothing to win.
 - Adjacent `str`/`ldr` elimination and write-only-slot elimination (unsound at
-  text level), `Buffer.data` pointer LICM (no win), dead-move elimination
+  text level), dead-move elimination
   (measured regression, ships off), x15 reservation, d0–d7 float params,
   `append_string` naked-inline (−8% regex-redux), and node pooling in bench
   sources (excluded for fairness). Receipts in PERF.md's Rejected table and

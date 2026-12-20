@@ -14,6 +14,7 @@ import { element_promote_lines } from "./build_aarch64/asm_element_promote.ts";
 import { duplicate_epilogues_lines } from "./build_aarch64/asm_epilogue_dup.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
+import { field_licm_lines } from "./build_aarch64/asm_field_licm.ts";
 import { float_staging_lines } from "./build_aarch64/asm_float_staging.ts";
 import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
 import {
@@ -1090,6 +1091,15 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(eliminate_dead_cycle_moves_lines);
 		// The forwarding and register rounds above leave stores nothing reads.
 		step(eliminate_dead_fp_values_lines);
+		// Loop-invariant loads — list lengths and data pointers read through a
+		// parameter, and float literals, load once before the loop (see
+		// asm_field_licm.ts). Then the rounds that fold the moves it leaves and
+		// forward the element stores its fixed base registers expose.
+		step(field_licm_lines);
+		step(global_copy_prop_lines);
+		step(coalesce_copies_lines);
+		step(forward_stores_to_loads_lines);
+		step(eliminate_dead_cycle_moves_lines);
 		// Large-immediate expansion — `mov xN, #K` with |K| outside the
 		// movz/movn encoding range becomes a movz/movk chunk chain. Runs
 		// unconditionally and AFTER every optimizer (they pattern-match the

@@ -2,6 +2,7 @@ import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_access_staging_enabled } from "../src/build_aarch64/access_staging";
+import { set_field_licm_enabled } from "../src/build_aarch64/asm_field_licm";
 import { set_fp_dce_enabled } from "../src/build_aarch64/asm_fp_dce";
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch";
 import { set_region_pool_enabled } from "../src/build_aarch64/utils/nir_regalloc";
@@ -34,12 +35,15 @@ function compile(source: string): string {
 	// mv the counted fill out of the sliced body — this file asserts
 	// the staging shape, not the region composition (covered behaviorally).
 	set_region_pool_enabled(false);
+	// Field LICM hoists the same derivation, later.
+	set_field_licm_enabled(false);
 	try {
 		const result = build(parsed.root, { arch: "aarch64", optimize: true });
 		expect(result.errors ?? []).toEqual([]);
 		return result.code;
 	} finally {
 		set_region_pool_enabled(true);
+		set_field_licm_enabled(true);
 	}
 }
 

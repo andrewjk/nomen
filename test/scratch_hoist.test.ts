@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_field_licm_enabled } from "../src/build_aarch64/asm_field_licm";
 import { set_loop_rotate_enabled } from "../src/build_aarch64/asm_loop_rotate";
 import { scratch_hoist_enabled, set_scratch_hoist_enabled } from "../src/build_aarch64/region_pool";
 import { output_batch } from "./output_batch";
@@ -10,8 +11,15 @@ const batch = output_batch("scratch_hoist");
 
 // These tests slice loops by their structured labels (`.while_N:` …
 // `.end_while_N:`); loop rotation moves the header label to the bottom.
-beforeAll(() => set_loop_rotate_enabled(false));
-afterAll(() => set_loop_rotate_enabled(true));
+// Field LICM is off too: it hoists the same derivations on its own, later.
+beforeAll(() => {
+	set_loop_rotate_enabled(false);
+	set_field_licm_enabled(false);
+});
+afterAll(() => {
+	set_loop_rotate_enabled(true);
+	set_field_licm_enabled(true);
+});
 
 /**
  * Scratch-pool receiver hoists (ASM_PLAN_7 tranche 3).
