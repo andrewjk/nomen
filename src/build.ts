@@ -42,6 +42,7 @@ import {
 } from "./build_aarch64/asm_load_cse.ts";
 import { localize_labels_lines } from "./build_aarch64/asm_local_labels.ts";
 import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.ts";
+import { loop_address_lines } from "./build_aarch64/asm_loop_address.ts";
 import { loop_bounds_lines } from "./build_aarch64/asm_loop_bounds.ts";
 import { loop_carry_lines } from "./build_aarch64/asm_loop_carry.ts";
 import {
@@ -1176,6 +1177,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// writes at one fixed address lives in a register for the loop,
 		// loaded before it and stored after it (see asm_element_promote.ts).
 		step(element_promote_lines);
+		// Array addresses and constants a loop works out again each time round
+		// are computed before it (see asm_loop_address.ts). After the two
+		// passes above, which match the unhoisted addresses.
+		step(loop_address_lines);
 		step(narrow_dead_upper_lines);
 		// Vector store-to-load forwarding and dead vector stores on straight
 		// lines (see asm_vector_forward.ts): unrolled vector loops keep their

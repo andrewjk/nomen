@@ -346,11 +346,15 @@ batch.test(
 
 test("vector loop is unrolled to two groups per iteration", () => {
 	const code = compile_aarch64(INIT_LOOP);
-	// Two lane copies: the second rides x14 = x10 + 1; the counter steps 2
-	// group units per iteration.
-	expect(code).toContain("add x14, x10, #1");
-	expect(code).toContain("str q0, [x14, lsl #4]".replace("[x14, lsl", "[x11, x14, lsl"));
-	expect(code).toContain("str q0, [x12, x14, lsl #4]");
+	// Two lane copies: the second stores one group (16 bytes) past the first,
+	// off bases computed before the loop (asm_loop_address.ts); the counter
+	// steps 2 group units per iteration.
+	for (const base of ["x11", "x12"]) {
+		const second = new RegExp(`add (x\\d+), ${base}, #16\n`).exec(code);
+		expect(second).not.toBe(null);
+		expect(code).toContain(`str q0, [${base}, x10, lsl #4]`);
+		expect(code).toContain(`str q0, [${second![1]}, x10, lsl #4]`);
+	}
 	expect(code).toContain("add x10, x10, #2");
 	// limit = floor(n/2) rounded down to whole double-groups
 	// Copy coalescing substitutes n's staging mv, so the lane count

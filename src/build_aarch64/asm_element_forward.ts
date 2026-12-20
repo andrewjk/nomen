@@ -139,12 +139,27 @@ function owned_bases(
 	return out;
 }
 
+/** Whether a loop has float arithmetic, or loads an element it already
+ *  touched. */
+function has_work(t: string[], loop: Range): boolean {
+	const seen = new Set<string>();
+	for (let i = loop.head + 1; i < loop.back; i++) {
+		if (FP_OP_RE.test(t[i])) return true;
+		const e = ELEMENT_RE.exec(t[i]);
+		if (!e) continue;
+		if (e[1] === "ldr" && seen.has(`${e[4]},${e[5]}`)) return true;
+		seen.add(`${e[4]},${e[5]}`);
+	}
+	return false;
+}
+
 function rewrite_loop(
 	lines: string[],
 	loop: Range,
 	facts: Map<string, ParamFields>,
 ): string[] | null {
 	const t = lines.map(code);
+	if (!has_work(t, loop)) return null;
 	const written = written_in(t, loop);
 	if (!written || t.slice(loop.head, loop.back).some((l) => CALL_RE.test(l))) return null;
 	const private_frame = frame_is_private(t);

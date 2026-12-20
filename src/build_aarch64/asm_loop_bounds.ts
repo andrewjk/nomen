@@ -105,6 +105,9 @@ function test_at(
 
 function rewrite_loop(lines: string[], loop: Range): string[] | null {
 	const t = lines.map(code);
+	// Nothing to merge without a test that leaves on `>=`: most loops stop
+	// here, before the analysis.
+	if (!t.slice(loop.head, loop.back).some((l) => l.startsWith("b.ge "))) return null;
 	const written = written_in(t, loop);
 	if (!written) return null;
 	const out: string[] = lines.slice();
