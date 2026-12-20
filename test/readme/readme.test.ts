@@ -1043,6 +1043,25 @@ const p = Console.platform()
 		});
 	});
 
+	describe("readme: standard library — Collections", () => {
+		test("loops, keys, sorting and parsing", () => {
+			const input = `
+var ages = Map<string, int>()
+ages.set("Ada", 36)
+ages.set("Alan", 41)
+for [name, age] of ages {
+    Console.write_line("\\{name} is \\{age}")
+}
+
+var names = ages.keys()     // a List<string>
+names.sort()
+names.sort_by((a, b) => a.length < b.length)
+const n = int.parse_or_null("42") ?? 0
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
 	describe("readme: standard library — Processes", () => {
 		test("run, then a Process with cwd and environment", () => {
 			const input = `

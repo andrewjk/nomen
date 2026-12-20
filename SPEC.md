@@ -4111,6 +4111,39 @@ A struct with the same members but no `: Enumerable<T>` can't be looped over. If
 a type declares the trait and its `at` has no such bound, you get an error at
 that declaration.
 
+A `Set` loops over its values, and a `Map` over its entries, with a name for
+the key and one for the value (`_` skips one):
+
+```
+var ages = Map<string, int>()
+ages.set("Ada", 36)
+ages.set("Alan", 41)
+for [name, age] of ages {
+    Console.write_line("\{name} is \{age}")
+}
+
+var tags = Set<string>()
+tags.add("new")
+for tag of tags {
+    Console.write_line(tag)
+}
+```
+
+The order is the table's own: it isn't the order things were added in, and it
+can change when the table grows. Sort `ages.keys()` for a set order. As with a
+`List`, the names borrow what the table holds and the body can't change the
+table; loop over `ages.keys()`, a copy, to add or remove entries. One name over
+a `Map` is an error, and `for ref` isn't available for either.
+
+The same `[a, b]` form over a list or an array destructures each element, by
+position for a tuple and by field name for a struct:
+
+```
+for [width, resizable] of [[640, true], [800, false]] {
+    Console.write_line("\{width} \{resizable}")
+}
+```
+
 ### Break and Continue
 
 ```
@@ -6111,14 +6144,14 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 
 | Item                                                               | Description                                                                                            |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| [List](core/System/List.nm)                                        | growable, ordered list of values (`push`/`pop`/`at`)                                                   |
-| [Map](core/System/Map.nm)                                          | ordered key-value map; keys must be `Hashable` + `Equatable`                                           |
-| [Set](core/System/Set.nm)                                          | ordered set of unique values; elements must be `Hashable` + `Equatable`                                |
+| [List](core/System/List.nm)                                        | growable, ordered list of values (`push`/`pop`/`at`/`insert`/`sort`); see [List](#list)                |
+| [Map](core/System/Map.nm)                                          | key-value map; keys must be `Hashable` + `Equatable`; see [Map and Set](#map-and-set)                  |
+| [Set](core/System/Set.nm)                                          | set of unique values; elements `Hashable` + `Equatable`; see [Map and Set](#map-and-set)               |
 | [StableList](core/System/StableList.nm)                            | grow-only list whose element addresses stay valid across `push`                                        |
 | [StringBuilder](core/System/StringBuilder.nm)                      | growable byte buffer for building strings piece by piece                                               |
 | [Option](core/System/Option.nm)                                    | `Option<T>`: `some(T)` or `none`                                                                       |
 | [Result](core/System/Result.nm)                                    | `Result<T, E>`: the checked `ok`/`fail` enum behind `T ! E`                                            |
-| [Math](core/System/Math.nm)                                        | math helpers (`power`, `sqrt`, `log`, …); `import System::Math`                                        |
+| [Math](core/System/Math.nm)                                        | math functions (`abs`, `round`, `pow`, `sin`, …); see [Math](#math)                                    |
 | [Time](core/System/Time.nm)                                        | wall-clock time and sleeping (static members)                                                          |
 | [Random](core/System/Random.nm)                                    | fast splitmix64 pseudo-random generator (not for secrets: see `Crypto::SecureRandom`)                  |
 | [Arena](core/System/Arena.nm)                                      | generational arena: one owner, cheap copyable `ArenaRef<T>` handles                                    |
@@ -6150,9 +6183,9 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [Env](core/System/Env.nm)                                          | this program's environment variables: `get` (`string?`), `set`, `remove`, `erase` (for secrets)        |
 | [Signal](core/System/Signal.nm)                                    | notice Ctrl-C instead of being stopped by it: `catch_interrupt`, `interrupted`                         |
 
-To use names in nested folders (`Math`, `Text`, `Crypto`, `Controls`,
-`Stream`), import their namespace, such as `import System::Math` or `import
-System::Text`. `import System` only gives you `System`'s own names (see
+To use names in nested folders (`Text`, `Crypto`, `Controls`, `Stream`), import
+their namespace, such as `import System::Text`. `import System` only gives you
+`System`'s own names (see
 [Visibility Modifiers](#visibility-modifiers)).
 
 ### Console
@@ -6202,6 +6235,117 @@ Console.write_line(Ansi.bold(Ansi.green("success")))
 - Background colors: a `bg_*` for each foreground color.
 - Styles: `bold`, `dim`, `italic`, `underline`, `blink`, `reverse`, `hidden`,
   `strikethrough`.
+
+### List
+
+`List<T>` is the growable array. Beyond `push`, `pop`, `at` and `set`:
+
+```
+var names = List<string>()
+names.push("Grace")
+names.push("Ada")
+names.insert(0, "Edsger")             // before index 0; an index of `length` appends
+names.insert_or_panic(3, "Barbara")   // for an index the compiler can't prove
+
+const at = names.index_of("Ada")      // the first match, or -1
+const has = names.contains("Alan")
+
+names.sort()                          // by `<`
+names.sort_by((a, b) => a.length < b.length)   // `a` belongs before `b`
+names.reverse()
+names.clear()                         // keeps the storage for refilling
+```
+
+`sort` and `sort_by` sort the list in place and are stable: elements that
+compare equal keep their order. `sort` needs elements that `<` compares, which
+are the numbers, `char`, `string`, and a struct that declares `#op_cmp`;
+anything else is a compile error. `sort_by` takes the order as a function and
+works for any element. Give it a strict order (`<`, not `<=`), or equal elements
+lose their order.
+
+```
+mv struct Chore {
+    mv string title
+    var int priority
+}
+
+var chores = List<Chore>()
+chores.push(Chore("write", 2))
+chores.push(Chore("plan", 1))
+chores.sort_by((a, b) => a.priority < b.priority)
+```
+
+### Map and Set
+
+`Map<TK, TV>` and `Set<T>` are hash tables. Loop over one with
+`for [key, value] of map` and `for value of set` (see [For Loop](#for-loop)), or
+copy its contents into a `List`:
+
+```
+var stock = Map<string, int>()
+stock.set("pear", 3)
+stock.set("apple", 7)
+
+var fruit = stock.keys()       // List<string>
+fruit.sort()
+const counts = stock.values()  // List<int>, in the order keys() lists them
+
+var seen = Set<int>()
+seen.add(4)
+const all = seen.to_list()     // List<int>
+```
+
+The lists hold copies, so `keys`, `values` and `to_list` are errors for
+elements that can't be copied, such as trait objects. A loop borrows instead,
+and works for any element.
+
+### Parsing numbers
+
+`int.parse` and `float.parse` read a number from the start of a string and give
+0 when there isn't one. `parse_or_null` is for input that may be wrong: the whole
+string has to be the number, or the result is `null`.
+
+```
+const a = int.parse("12px")               // 12
+const b = int.parse("abc")                // 0
+
+const c = int.parse_or_null("-12") ?? 0   // -12
+const d = int.parse_or_null("12px")       // null: text after the number
+const e = int.parse_or_null("")           // null
+const f = int.parse_or_null("9999999999999999999")   // null: too large for an int
+
+const g = float.parse_or_null("2.5e3")    // 2500.0
+const h = float.parse_or_null("1e999")    // null: too large for a float
+```
+
+It accepts a leading `+` or `-` but no spaces. The `float` form also reads the
+`inf`, `-inf` and `nan` that `to_string` writes.
+
+### Math
+
+Every function is static, and angles are in radians:
+
+```
+const a = Math.abs(-3)                 // ints or floats: abs, sign, min, max, clamp
+const b = Math.clamp(1.7, 0.0, 1.0)    // 1.0
+const c = Math.round(2.5)              // 3.0: a half rounds away from zero
+const d = Math.floor(-1.5)             // -2.0
+const e = Math.pow(2.0, 0.5)           // floats; Math.power(2, 10) raises an int
+const f = Math.sin(Math.pi() / 2.0)    // 1.0
+```
+
+| Functions                                              | Description                               |
+| ------------------------------------------------------ | ----------------------------------------- |
+| `abs` `sign` `min` `max` `clamp`                       | for `int` and `float`                     |
+| `floor` `ceil` `round` `trunc`                         | to a whole number, still a `float`        |
+| `sqrt` `cbrt` `pow` `hypot` `exp` `log` `log2` `log10` | roots, powers and logarithms              |
+| `sin` `cos` `tan` `asin` `acos` `atan` `atan2`         | trigonometry; `atan2` takes `y` first     |
+| `power`                                                | an `int` raised to an `int`               |
+| `is_nan` `is_finite`                                   | tests for NaN, and for NaN or an infinity |
+| `pi` `e`                                               | the constants                             |
+
+A float result that has no answer, such as `Math.sqrt(-1.0)`, is NaN. `==` can't
+find it, since NaN isn't equal to anything; use `Math.is_nan`.
 
 ### Json (compile-time serde)
 

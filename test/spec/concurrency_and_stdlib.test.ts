@@ -1314,6 +1314,93 @@ const count = Process.shell("ls *.nm | wc -l") !! ProcessOutput()
 		});
 	});
 
+	describe("spec: list", () => {
+		test("editing, searching and sorting", () => {
+			const input = `
+var names = List<string>()
+names.push("Grace")
+names.push("Ada")
+names.insert(0, "Edsger")             // before index 0; an index of \`length\` appends
+names.insert_or_panic(3, "Barbara")   // for an index the compiler can't prove
+
+const at = names.index_of("Ada")      // the first match, or -1
+const has = names.contains("Alan")
+
+names.sort()                          // by \`<\`
+names.sort_by((a, b) => a.length < b.length)   // \`a\` belongs before \`b\`
+names.reverse()
+names.clear()                         // keeps the storage for refilling
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("sort_by on a struct", () => {
+			const input = `
+mv struct Chore {
+    mv string title
+    var int priority
+}
+
+var chores = List<Chore>()
+chores.push(Chore("write", 2))
+chores.push(Chore("plan", 1))
+chores.sort_by((a, b) => a.priority < b.priority)
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
+	describe("spec: map and set", () => {
+		test("keys, values and to_list", () => {
+			const input = `
+var stock = Map<string, int>()
+stock.set("pear", 3)
+stock.set("apple", 7)
+
+var fruit = stock.keys()       // List<string>
+fruit.sort()
+const counts = stock.values()  // List<int>, in the order keys() lists them
+
+var seen = Set<int>()
+seen.add(4)
+const all = seen.to_list()     // List<int>
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
+	describe("spec: parsing numbers", () => {
+		test("parse and parse_or_null", () => {
+			const input = `
+const a = int.parse("12px")               // 12
+const b = int.parse("abc")                // 0
+
+const c = int.parse_or_null("-12") ?? 0   // -12
+const d = int.parse_or_null("12px")       // null: text after the number
+const e = int.parse_or_null("")           // null
+const f = int.parse_or_null("9999999999999999999")   // null: too large for an int
+
+const g = float.parse_or_null("2.5e3")    // 2500.0
+const h = float.parse_or_null("1e999")    // null: too large for a float
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
+	describe("spec: math", () => {
+		test("Math functions", () => {
+			const input = `
+const a = Math.abs(-3)                 // ints or floats: abs, sign, min, max, clamp
+const b = Math.clamp(1.7, 0.0, 1.0)    // 1.0
+const c = Math.round(2.5)              // 3.0: a half rounds away from zero
+const d = Math.floor(-1.5)             // -2.0
+const e = Math.pow(2.0, 0.5)           // floats; Math.power(2, 10) raises an int
+const f = Math.sin(Math.pi() / 2.0)    // 1.0
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: json serde", () => {
 		test("json_decode_into / json_encode round-trip a typed struct", () => {
 			const input = `

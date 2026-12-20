@@ -315,6 +315,8 @@ switch {
 }
 for i of 0 .. 10 { ... }       // exclusive range
 for item of array { ... }
+for x of set { ... }           // a Set's values, in no set order
+for [key, value] of map { ... } // `_` skips one; `for x of map` is an error
 while cond { ... }
 while cond; update { ... }     // post-statement (e.g. while i < n; i += 1)
 ```

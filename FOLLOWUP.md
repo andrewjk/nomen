@@ -991,3 +991,18 @@ discards the output under extreme load (2026-12-24).
 - **JS source maps**: statements and calls are mapped; other expressions
   are not, and there are no `names` (identifiers keep their Nomen names,
   except JS reserved words, which get a `$` prefix).
+
+## JS backend: a closure with a `ref` parameter
+
+`func f = (func (ref int n) g)` works on C and aarch64. On JS the caller boxes
+the argument (`call_with_refs`), but a function LITERAL's own `ref` parameter is
+emitted as a plain name: `build_function_expression`
+(`src/build_js/build_function_node.ts`) never runs the unboxing prologue a named
+function gets, so the body reads the box (`undefined` fields) and its writes are
+lost.
+
+## `parse_or_null` only where `parse` exists
+
+`int`, `float` and `float64` have it. The other widths (`uint64`, `int32`,
+`uint8`, …) have neither form; a `uint64` above the largest `int` can't be parsed
+at all.

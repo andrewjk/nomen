@@ -1480,6 +1480,33 @@ for b of shelf {
 			expect(compile_main(input)).toEqual([]);
 		});
 
+		test("for-of over a Map and a Set", () => {
+			const input = `
+var ages = Map<string, int>()
+ages.set("Ada", 36)
+ages.set("Alan", 41)
+for [name, age] of ages {
+    Console.write_line("\\{name} is \\{age}")
+}
+
+var tags = Set<string>()
+tags.add("new")
+for tag of tags {
+    Console.write_line(tag)
+}
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("for-of with a pattern", () => {
+			const input = `
+for [width, resizable] of [[640, true], [800, false]] {
+    Console.write_line("\\{width} \\{resizable}")
+}
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
 		test("for-of with update clause", () => {
 			const input = `
 const int[] items = [1, 2, 3]

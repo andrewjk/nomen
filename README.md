@@ -1053,6 +1053,25 @@ const c = Console.read_char()
 const p = Console.platform()
 ```
 
+### Collections
+
+```nomen
+var ages = Map<string, int>()
+ages.set("Ada", 36)
+ages.set("Alan", 41)
+for [name, age] of ages {
+    Console.write_line("\{name} is \{age}")
+}
+
+var names = ages.keys()     // a List<string>
+names.sort()
+names.sort_by((a, b) => a.length < b.length)
+const n = int.parse_or_null("42") ?? 0
+```
+
+`List`, `Map`, `Set`, `Math` and number parsing are described in
+[SPEC.md](SPEC.md#list).
+
 ### Processes
 
 ```nomen
