@@ -9,6 +9,7 @@ import accept from "./utils/accept.ts";
 import consume from "./utils/consume.ts";
 import expect from "./utils/expect.ts";
 import get_index from "./utils/get_index.ts";
+import parse_arm_value from "./utils/parse_arm_value.ts";
 import peek_current from "./utils/peek_current.ts";
 
 /**
@@ -132,13 +133,7 @@ function parse_pragma_case_arm(status: ParseStatus, pragma: PragmaIfNode): Neste
 		accept("=>", status);
 	}
 	if (fat_arrow !== undefined || accept("->", status)) {
-		let value;
-		if (accept("(", status)) {
-			value = parse_expression(status);
-			expect(")", status);
-		} else {
-			value = parse_expression(status);
-		}
+		const value = parse_arm_value(status);
 
 		pragma.statements = [];
 		return new NestedBlockNode(block_start, [new LetNode(value.start, value)]);

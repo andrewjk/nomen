@@ -16,6 +16,7 @@ import consume from "./utils/consume.ts";
 import consume_name from "./utils/consume_name.ts";
 import expect from "./utils/expect.ts";
 import get_index from "./utils/get_index.ts";
+import parse_arm_value from "./utils/parse_arm_value.ts";
 import peek_current from "./utils/peek_current.ts";
 
 export default function parse_match(status: ParseStatus): MatchNode {
@@ -248,13 +249,7 @@ function parse_match_branch(status: ParseStatus): BranchNode | null {
 	}
 	if (fat_arrow !== undefined || let_start !== undefined || accept("->", status)) {
 		const branch_start = get_index(status);
-		let value;
-		if (accept("(", status)) {
-			value = parse_expression(status);
-			expect(")", status);
-		} else {
-			value = parse_expression(status);
-		}
+		const value = parse_arm_value(status);
 
 		const branch = new BranchNode(branch_start);
 		branch.statements.push(new LetNode(value.start, value));

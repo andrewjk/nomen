@@ -9,6 +9,7 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import BitsetNode from "../nodes/BitsetNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
 import { is_function_node, is_struct_node, is_trait_node } from "../nodes/check_node_type.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import EnumNode from "../nodes/EnumNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -248,12 +249,11 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 			// while builder itself, at the loop head — a pre-loop evaluation
 			// would freeze any temp capturing a loop-mutated variable.
 			if (child.node_type !== "while") {
-				// An arm's nested `if`/`switch` value (`-> if f(g()) -> a else ->
-				// b`) has its condition's temporaries built here, in the arm's
-				// own scope, which frees them.
+				// An arm's nested `if`/`switch` value (`-> 1 + (if f(g()) -> a
+				// else -> b)`) has its condition's temporaries built here, in
+				// the arm's own scope, which frees them.
 				const value = child.node_type === "let" ? ungroup((child as LetNode).value) : undefined;
-				const branches = value && ["if", "match", "switch"].includes(value.node_type);
-				emit_allocations(branches ? value : child, status);
+				emit_allocations(value && holds_branch(value) ? value : child, status);
 			}
 			// Statement-boundary flag reset (defense in depth for the
 			// `last_result_is_heap` contract): the flag is only meaningful
@@ -351,4 +351,11 @@ function gather_structs(block: BlockNode, status: BuildStatus) {
 			}
 		}
 	}
+}
+
+/** Whether `value` is a branch, or an operator (or cast) over one. */
+function holds_branch(value: BaseNode): boolean {
+	if (["if", "match", "switch"].includes(value.node_type)) return true;
+	if (!["op", "grouped", "cast"].includes(value.node_type)) return false;
+	return child_nodes(value).some(holds_branch);
 }
