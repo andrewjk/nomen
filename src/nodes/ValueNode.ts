@@ -48,6 +48,9 @@ export default class ValueNode extends BaseNode {
 	/** A hoisted `_param_N` read of an OWNED array-valued chain
 	 *  (`xs?.copy()`): a store into a heap-array slot moves it. */
 	is_owned_chain_temp?: boolean;
+	/** Reads the hidden binding of `xs ?? fallback`, which borrows whichever
+	 *  array is live: somewhere that keeps the array takes a copy. */
+	is_borrowed_coalesce?: boolean;
 	/**
 	 * Stamped by the checker's synthesized `try/catch` success arm: this bare
 	 * variable is the result's ok payload BINDING, transferred OUT as the

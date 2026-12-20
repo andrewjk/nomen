@@ -11,6 +11,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import copy_borrowed_coalesce from "./utils/copy_borrowed_coalesce.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
@@ -70,6 +71,7 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 		status.expected_type = old_expected_type;
 		return;
 	}
+	node.value = copy_borrowed_coalesce(node.value, status);
 	status.expected_type = old_expected_type;
 
 	node.type = type_from_value_node(node.value, status);

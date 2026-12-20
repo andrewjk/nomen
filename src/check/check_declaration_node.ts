@@ -1494,6 +1494,10 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			name: decl.name,
 			type: decl.type,
 			is_set: !!decl.value,
+			is_borrowed_coalesce:
+				(decl.value as OperationNode | undefined)?.null_array_coalesce ||
+				(decl.value as ValueNode | undefined)?.is_borrowed_coalesce ||
+				undefined,
 			start: decl.start,
 			is_null: decl_starts_null(decl, status),
 			const_value: declaration === "const" ? extract_const_value(decl.value) : undefined,

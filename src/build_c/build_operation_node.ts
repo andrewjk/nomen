@@ -325,6 +325,12 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			if (on_fail) status.code += `)`;
 			status.code += `; })`;
 		}
+	} else if (node.op === "??" && node.null_array_fallback) {
+		status.code += `(`;
+		build_node(node.left_value, status);
+		status.code += ` ? 0 : `;
+		build_node(node.right_value, status);
+		status.code += `)`;
 	} else if (node.op === "??" && node.null_array_coalesce) {
 		// `xs ?? fallback` on an `Array<T>?`: the left once, the fallback
 		// only when it is null (both are borrowed heap-array pointers).

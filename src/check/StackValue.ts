@@ -27,6 +27,9 @@ export default interface StackValue {
 	 * exactly once
 	 */
 	is_set?: boolean;
+	/** `const t = xs ?? fallback` on arrays: borrows whichever side is live,
+	 *  so returning or yielding it copies (copy_borrowed_coalesce). */
+	is_borrowed_coalesce?: boolean;
 	/**
 	 * A `match` case binding (`case .ok(res)`): what it borrows its payload
 	 * from — the scrutinee's name, or "the matched value" for a temporary.

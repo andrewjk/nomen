@@ -21,6 +21,7 @@ import { move_closure_source } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import copy_borrowed_coalesce from "./utils/copy_borrowed_coalesce.ts";
 import { element_read_owner_error } from "./utils/element_read_copy.ts";
 import {
 	enforce_case_payload_ownership,
@@ -242,6 +243,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	let value_ok: boolean;
 	try {
 		value_ok = check_node(ret.value, status);
+		if (value_ok) ret.value = copy_borrowed_coalesce(ret.value, status);
 	} finally {
 		status.stack.pop();
 	}

@@ -27,6 +27,8 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	// `result !! fallback` (ERRORS_PLAN): enum values are plain objects
 	// (`{ $tag, <param>: value, … }`), so the coalesce is a tag test. The
 	// left expression is evaluated once via an IIFE-local (JS evaluates
+	// Built in place, where the operator already runs it only when needed.
+	if (node.null_array_fallback) return expr(node.right_value, status);
 	// `??` operands lazily; `!!` mirrors the native backends' single
 	// evaluation discipline).
 	if (op === "!!") {

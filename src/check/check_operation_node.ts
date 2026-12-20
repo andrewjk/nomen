@@ -56,7 +56,7 @@ import {
 	mangled_label,
 } from "./utils/function_overload.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
-import { hoist_array_temp, is_owned_array_call } from "./utils/hoist_array_temp.ts";
+import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
 import narrow_condition, {
 	restore_null_state,
@@ -661,7 +661,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 
 	// `xs ?? fallback` on a nullable heap array (`Array<int>?`).
 	if (op.op === "??" && left_type.is_nullable_array) {
-		return check_null_array_coalesce(op, left_type, right_type, status);
+		return check_null_array_coalesce(op, left_type, right_type, hoisted_before_right, status);
 	}
 
 	// `xs == null` / `xs != null` on a nullable heap array (`Array<int>?`):
@@ -671,6 +671,12 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		((left_type.is_nullable_array && right_type.name === "null") ||
 			(right_type.is_nullable_array && left_type.name === "null"))
 	) {
+		// `find(n) != null` makes an array just to test it: name it, so it is freed.
+		if (is_owned_array_call(op.left_value)) {
+			op.left_value = hoist_array_temp(op.left_value, left_type, status);
+		} else if (is_owned_array_call(op.right_value)) {
+			op.right_value = hoist_array_temp(op.right_value, right_type, status);
+		}
 		op.type = new Type("bool");
 		op.null_array_compare = true;
 		return true;
@@ -1557,6 +1563,52 @@ function heap_array_operand(value: BaseNode, type: Type, status: CheckStatus): B
 	return new ValueNode(value.start, name, heap_type);
 }
 
+/** `find(n) ?? …`: name the left, which is tested and then read (and freed, if
+ *  a call made it). It goes in at `at`, ahead of what the fallback hoisted. */
+function hoist_array_left(op: OperationNode, type: Type, at: number, status: CheckStatus): void {
+	const name = `_param_${status.var_name_counter.value++}`;
+	const left = ungroup(op.left_value);
+	const decl = new DeclarationNode(op.start, "private", "const", name, type, left);
+	if (!is_owned_array_call(left)) decl.transferred_to_outer = true;
+	status.allocations.splice(at, 0, decl);
+	op.left_value = new ValueNode(op.start, name, type);
+}
+
+/**
+ * `xs ?? make(n)`: the array `make` returns is owned, but the operator's
+ * result is a borrow of whichever side is live. Bind it first, as
+ * `_param_N = xs is null ? make(n) : null`, so it is built only when needed
+ * and freed (null-guarded) at scope exit.
+ */
+function hoist_array_fallback(
+	op: OperationNode,
+	right: BaseNode,
+	type: Type,
+	hoisted_before_right: number,
+	status: CheckStatus,
+): BaseNode {
+	const temps = take_allocations(right, hoisted_before_right, status);
+	const nullable = clone_type(type);
+	nullable.is_nullable_array = true;
+	if (op.left_value.node_type !== "value") {
+		hoist_array_left(op, nullable, hoisted_before_right, status);
+	}
+	const fallback = new OperationNode(
+		right.start,
+		"??",
+		new ValueNode(op.start, (op.left_value as ValueNode).value, nullable),
+		scope_lazy_value(ungroup(right), temps, type),
+	);
+	fallback.type = nullable;
+	fallback.null_array_coalesce = true;
+	fallback.null_array_fallback = true;
+	const name = `_param_${status.var_name_counter.value++}`;
+	status.allocations.push(
+		new DeclarationNode(right.start, "private", "const", name, nullable, fallback),
+	);
+	return new ValueNode(right.start, name, type);
+}
+
 /**
  * `xs ?? fallback` where `xs` is an `Array<T>?`. The result BORROWS
  * whichever buffer is live, so it is bound to a borrowed `_param_N` temp
@@ -1569,6 +1621,7 @@ function check_null_array_coalesce(
 	op: OperationNode,
 	left_type: Type,
 	right_type: Type,
+	hoisted_before_right: number,
 	status: CheckStatus,
 ): boolean {
 	const result_type = clone_type(left_type);
@@ -1591,8 +1644,24 @@ function check_null_array_coalesce(
 	// A literal or fixed-size fallback (a file-scope `const Array<int>` table
 	// is static storage) is copied to a heap temp, freed after use: the
 	// result is a heap-array pointer whichever side is live.
+	if (is_owned_array_call(op.left_value)) {
+		hoist_array_left(op, clone_type(left_type), hoisted_before_right, status);
+		hoisted_before_right += 1;
+	}
 	let right = op.right_value;
-	if (right.node_type === "array" || right_type.storage_kind === "stack_array") {
+	if (right.node_type === "array" && contains_call(right)) {
+		// Its elements run only when it is needed: an owned copy of it.
+		const copy = new AccessNode(
+			right.start,
+			right,
+			new AccessFunctionCallNode(right.start, "copy"),
+		);
+		if (!check_node(copy, status)) return false;
+		right = copy;
+	}
+	if (is_owned_array_call(right)) {
+		right = hoist_array_fallback(op, right, result_type, hoisted_before_right, status);
+	} else if (right.node_type === "array" || right_type.storage_kind === "stack_array") {
 		right = heap_array_operand(right, right_type, status);
 	}
 	// A declaration initializer (`const t = xs ?? fb`) IS the borrowed
@@ -1612,7 +1681,9 @@ function check_null_array_coalesce(
 	const decl = new DeclarationNode(op.start, "private", "const", name, result_type, coalesce);
 	decl.transferred_to_outer = true;
 	status.allocations.push(decl);
-	replace_node(op, new ValueNode(op.start, name, result_type));
+	const read = new ValueNode(op.start, name, result_type);
+	read.is_borrowed_coalesce = true;
+	replace_node(op, read);
 	return true;
 }
 

@@ -2067,7 +2067,15 @@ function build_operation_node_root(
 		const done_label = `.Lnac_done_${coalesce_counter++}`;
 		build_node(node.left_value, status);
 		ensure_newline(status);
-		emit_asm(status, `cbnz x0, ${done_label}\n`);
+		if (node.null_array_fallback) {
+			const build_label = `.Lnac_build_${coalesce_counter++}`;
+			emit_asm(status, `cbz x0, ${build_label}\n`);
+			emit_asm(status, `mov x0, xzr\n`);
+			emit_asm(status, `b ${done_label}\n`);
+			emit_asm(status, `${build_label}:\n`);
+		} else {
+			emit_asm(status, `cbnz x0, ${done_label}\n`);
+		}
 		build_node(node.right_value, status);
 		ensure_newline(status);
 		emit_asm(status, `${done_label}:\n`);

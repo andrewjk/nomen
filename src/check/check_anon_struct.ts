@@ -7,6 +7,7 @@ import Type from "../nodes/Type.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { get_or_create_anon_struct } from "./utils/anon_struct.ts";
+import copy_borrowed_coalesce from "./utils/copy_borrowed_coalesce.ts";
 import { keep_base_first, keep_values_first, save_calls } from "./utils/eval_order.ts";
 import { mangled_label } from "./utils/function_overload.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
@@ -60,6 +61,7 @@ export default function check_anon_struct(node: AnonStructNode, status: CheckSta
 		if (!check_node(field.value, status)) {
 			result = false;
 		} else {
+			field.value = copy_borrowed_coalesce(field.value, status);
 			keep_fields_first(node, field, hoisted_before, status);
 		}
 		const field_type = type_from_value_node(field.value, status);
@@ -205,6 +207,7 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 		if (!check_node(field.value, status)) {
 			result = false;
 		} else {
+			field.value = copy_borrowed_coalesce(field.value, status);
 			keep_fields_first(node, field, hoisted_before, status);
 		}
 		field.type = target.type;

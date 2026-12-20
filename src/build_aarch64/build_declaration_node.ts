@@ -2592,7 +2592,8 @@ function build_declaration(
 		status.function_return_label
 	) {
 		// A borrowed `xs ?? fallback` temp: the live buffer's pointer, never
-		// freed here (its owners free it).
+		// freed here (its owners free it). The owned fallback's own temp is
+		// freed null-guarded at scope exit.
 		build_node(node.value, status);
 		ensure_newline(status);
 		const offset = allocate_stack_space(status, 8);
@@ -2603,6 +2604,8 @@ function build_declaration(
 		if (node.type.elem) {
 			if (!status.heap_nested_array_types) status.heap_nested_array_types = new Map();
 			status.heap_nested_array_types.set(node.name, node.type);
+		} else if (!node.transferred_to_outer) {
+			register_owned_array_elements(node.name, node.type, status);
 		}
 		return;
 	}

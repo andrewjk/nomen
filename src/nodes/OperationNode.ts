@@ -100,6 +100,9 @@ export default class OperationNode extends BaseNode {
 	 * whichever buffer is live, stamped by the checker.
 	 */
 	null_array_coalesce?: boolean;
+	/** The fallback of one, built ahead of it (`_fb = xs ?? make()`): the
+	 *  owned fallback when the left is null, and null when it isn't. */
+	null_array_fallback?: boolean;
 	/**
 	 * Set on integer `+`/`-` synthesized by a regrouping pass
 	 * (reroot_carried_adds): the regrouped sums may wrap where the source's

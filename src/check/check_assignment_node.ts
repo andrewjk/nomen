@@ -41,6 +41,7 @@ import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import copy_borrowed_coalesce from "./utils/copy_borrowed_coalesce.ts";
 import { copy_early_exit_operand } from "./utils/early_exit_operand.ts";
 import {
 	container_accessor_call,
@@ -615,6 +616,7 @@ export default function check_assignment_node(
 	let result: boolean;
 	try {
 		result = check_node(assign.right_value, status);
+		if (result) assign.right_value = copy_borrowed_coalesce(assign.right_value, status);
 	} finally {
 		status.stack.pop();
 	}

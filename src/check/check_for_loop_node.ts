@@ -34,6 +34,7 @@ import {
 	keep_loop_invariant_paths,
 } from "./utils/flow_bounds.ts";
 import { nullable_slot_element, wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
+import { ungroup } from "./utils/hoist_array_temp.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
 import scope_loop_update from "./utils/scope_loop_update.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
@@ -100,10 +101,13 @@ function iterated_container_name(t: Type, status: CheckStatus): string {
  * `for v of [1.5, 2.5]` iterates an inline array literal: bind it to a
  * hidden stack array first (`{ const _list_N = [...]; for v of _list_N }`),
  * so the literal builds through the declaration's stack-literal path on
- * every backend instead of being materialized as a call result.
+ * every backend instead of being materialized as a call result. Likewise
+ * `for v of xs ?? make()`, whose fallback has to outlive the loop.
  */
 function hoist_literal_list(for_loop: ForLoopNode, status: CheckStatus): boolean {
-	if (for_loop.list?.node_type !== "array") return false;
+	const list = for_loop.list && ungroup(for_loop.list);
+	const is_fallback = list?.node_type === "op" && (list as OperationNode).op === "??";
+	if (list?.node_type !== "array" && !is_fallback) return false;
 	return hoist_list(for_loop, status);
 }
 

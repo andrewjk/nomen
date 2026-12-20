@@ -962,14 +962,6 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
 
-## An array `??` fallback: eager temporaries, and a leak
-
-`(xs ?? make(say(4))).length` with `xs` an `Array<int>?` runs `say(4)` even
-when `xs` holds an array (native backends), and never frees the array `make`
-returns. Other fallbacks keep their temporaries in a scope of their own
-(`scope_lazy_value`), but an array fallback is borrowed past the operator, so
-that scope would free it too early.
-
 ## Leak from a branch string inside a concat
 
 `"x" + (if c -> "two" else -> word(9))` leaks the branch's string on both
