@@ -2,8 +2,8 @@
 
 Historical record of the early codegen-optimization arc (items 1–53 below),
 from `sh benchmark.sh` (Nomen vs Go / Zig / Rust). The numbers in this file
-were measured as each item landed and are not current: see `README.md` and
-`bench2/README.md` for the current benchmark tables, `docs/PERF.md` for the
+were measured as each item landed and are not current: see
+`README.md` for the current benchmark tables, `docs/PERF.md` for the
 current optimizer, and `docs/PERF_TODO.md` / `docs/ASM_TODO.md` for the open
 work.
 
@@ -1670,5 +1670,65 @@ benchmarks (spectral-norm, pidigits, nsieve) gained another 5–25% from item
 25 (spectral-norm the most — its inner loop is the guard-heaviest). The d0
 convention is half-landed (fcmp + d0 returns, items 26–27); d0 params are
 deferred as measured-value-free. The current benchmark tables are in
-`README.md` / `bench2/README.md`; `docs/PERF.md` summarises the optimizer and
+`README.md`; `docs/PERF.md` summarises the optimizer and
 `docs/PERF_TODO.md` / `docs/ASM_TODO.md` list what remains.
+
+## fibonacci, loops and levenshtein
+
+From `bench2/README.md`, before the two benchmark folders were merged.
+
+- **levenshtein** was 2.4× behind in the first version of this port. That
+  version proved its indexes with a guard on every cell and alternated its
+  rows through a helper that took them as parameters, so clang reloaded
+  both rows' lengths and data pointers on every cell. Three compiler fixes
+  let it be written the way the other languages write it:
+  - swapping two arrays through a `mv` temporary no longer double-frees;
+  - an array's length contract proves indexes through a named length
+    (`const len = m + 1`, `Array.with(0, len)`, `for i of 1..len`);
+  - a `const` defined as `x + k` bounds a range loop by its definition, so
+    `s1.at(i - 1)` proves with `i < len`.
+- **fibonacci** gained 15% on aarch64 from accumulator tail-recursion
+  elimination (`fib(n - 1) + fib(n - 2)` makes one call per level and loops
+  on the other), and **loops** 3.5× from carrying its values in registers.
+- **levenshtein on the C backend**: `-fwrapv` cost this loop 20% until the
+  backend started applying the cell's loop-carried minimum last
+  (`src/build_common/reorder_minmax_updates.ts`).
+
+### Profile: the aarch64 levenshtein loop
+
+The inner loop is about 30 instructions per cell against clang's 13. Each
+change below was made by hand to the generated assembly, relinked and
+timed (best of 10), each building on the one before:
+
+| Change                                                                       |    Time |
+| ---------------------------------------------------------------------------- | ------: |
+| Nomen's aarch64 code as generated                                            | 1.117 s |
+| loop test in registers (it went through a stack push and pop)                | 1.087 s |
+| carry `curr[i - 1]` in a register instead of reloading what was just stored  | 0.916 s |
+| also carry `prev[i]` as the next cell's `prev[i - 1]`                        | 0.904 s |
+| also `csel`/`cset` for the minimum and the cost, instead of branches         | 0.633 s |
+| clang -O3 (C backend, before `-fwrapv`)                                      | 0.512 s |
+| Nomen's aarch64 code as generated now (the changes above as compiler passes) | 0.431 s |
+
+The cell depends on its left neighbour, so the store and reload of
+`curr[i - 1]` sat on the critical path every iteration. Branch-free
+selects made it 16% _slower_ while that reload was still there (the
+branches predict well on this input), and 30% faster once it was gone.
+The rest of clang's lead is post-increment addressing and one fewer
+compare per cell.
+
+The compiler now makes three of these changes itself (all aarch64 release
+passes):
+
+- `asm_push_pop.ts`: a value pushed and popped on a straight line becomes a
+  register move (the loop test);
+- `asm_branch_cinc.ts`: a branch around one register move becomes `csel`
+  (or `csinc` for `#1`);
+- `asm_loop_carry.ts`: in a straight-line rotated loop, a load of the
+  element the previous iteration stored reads a register instead.
+
+Carrying `prev[i]` is left out: that needs the two rows proven distinct,
+and it was worth only 1% by hand. With the three passes the generated loop
+took 0.660 s against 1.130 s for the previous compiler, timed side by side
+in one session (the C backend took 0.546 s in the same session; the
+machine was busy, so compare within the session).

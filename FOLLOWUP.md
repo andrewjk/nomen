@@ -919,7 +919,7 @@ Recorded 2026-12-12, when `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Scrypt`,
 ## `Init.args` holds at most 16 arguments
 
 `Init.args` is a `string[16]`, so a program can't see its 17th argument.
-bench2/'s levenshtein reads upstream's 88 words from a file for that reason.
+bench/'s levenshtein reads upstream's 88 words from a file for that reason.
 Turning `args` into an `Array<string>` would break every `init.args.at(1)`
 (about 40 programs under bench/ alone): the index is provable against the
 fixed length 16, but not against a run-time length. The additive fix is a

@@ -35,7 +35,7 @@ import type ValueNode from "../nodes/ValueNode.ts";
  * leaving one compare-and-select on the chain. Any dynamic-programming
  * recurrence that takes a min or max over neighbouring cells (edit
  * distance, LCS-style alignments, DTW) has this shape; clang and GCC keep
- * the source order (bench2 levenshtein: about 1.7x on the C backend).
+ * the source order (the levenshtein benchmark: about 1.7x on the C backend).
  *
  * Shape: a run of two or more consecutive top-level statement pairs of a
  * loop body, each

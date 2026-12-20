@@ -171,7 +171,7 @@ describe("asm_element_promote", () => {
 		return out.map((l) => l.trim()).filter((l) => l !== "");
 	}
 
-	/** The bench2 loops kernel's inner loop after the slot passes: a[i] (int32,
+	/** The loops benchmark's kernel's inner loop after the slot passes: a[i] (int32,
 	 *  base x9, invariant index x15) accumulates `j % u`. `body` replaces the
 	 *  default body lines. */
 	function kernel(body?: string[], back = "b.lt L.top"): string[] {
@@ -383,7 +383,7 @@ describe("asm_element_promote", () => {
 
 	test("accumulating into one element runs the same on both backends", async () => {
 		const source = `
-// The bench2 loops kernel and its variants: one element per inner loop
+// The loops benchmark's kernel and its variants: one element per inner loop
 // carried in a register, loops that run zero times (the sync store must
 // not run on the skip path), 64-bit elements, and elements whose index
 // changes (no promotion).

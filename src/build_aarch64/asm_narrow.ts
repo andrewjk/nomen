@@ -7,7 +7,7 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  * 32-bit narrowing of values whose upper half nothing reads.
  *
  * An `int32` computed through 64-bit registers carries sign-extensions and
- * full-width arithmetic whose upper bits every consumer ignores (bench2's
+ * full-width arithmetic whose upper bits every consumer ignores (the
  * loops kernel):
  *
  *     mov w1, w13                     sdiv w3, w16, w14

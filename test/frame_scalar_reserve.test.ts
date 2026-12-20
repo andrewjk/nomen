@@ -157,7 +157,7 @@ func two = (int n, out int) {
 	return sum
 }
 
-// The bench2 loops kernel: loop counters and argument temps in frame slots.
+// The loops benchmark's kernel: loop counters and argument temps in frame slots.
 func kernel = (int32 u, int r, out int32) {
 	if u == 0 || r < 0 || r >= 3000 {
 		return -1

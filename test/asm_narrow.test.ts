@@ -9,7 +9,7 @@ function wrap(body: string[]): string[] {
 	return [".p2align 2", "f:", ...body, "ret"];
 }
 
-test("narrow -- bench2 loops' int32 accumulate drops its widenings and copies", () => {
+test("narrow -- the loops bench's int32 accumulate drops its widenings and copies", () => {
 	const lines = wrap([
 		"L.top:",
 		"mov w1, w13",

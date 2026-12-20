@@ -9,7 +9,7 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  * writes at an address that does not change keeps its value in a register
  * for the whole loop, loaded once before it and stored once after it.
  *
- * The bench2 `loops` kernel accumulates into one element per inner loop:
+ * The `loops` benchmark's kernel accumulates into one element per inner loop:
  *
  *     for j of 0..100000 { a.set(i, a.at(i) + (j as int32) % u) }
  *

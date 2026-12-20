@@ -39,7 +39,7 @@ Ordered by expected win per unit of effort.
 ### Branch rewrites and peepholes (PERF_PLAN_2 item 6, mostly landed)
 
 - Membership in a small constant set → one bit test against a mask: tried
-  and removed. It fires nowhere in bench/ or bench2/ (char-literal
+  and removed. It fires nowhere in bench/ (char-literal
   sets like `c == ' ' || c == '\t'` don't qualify), only in UI code, and it
   miscompiled 63 (`cmp #63; b.hs`). Revisit only with a kernel it speeds up.
 - `&&`/`||` comparison chains → `cmp` + `ccmp`: tried and removed.
@@ -49,7 +49,7 @@ Ordered by expected win per unit of effort.
 - Frame-allocated temps (borrow-only closure locals, small array temps for
   operators and `set`/`with` rows): tried and removed. About 300
   lines across the checker and both backends; the generated code was
-  identical on every bench/ and bench2/ program, the micro benches included.
+  identical on every bench/ program, the micro benches included.
 - `match` over constant strings → switch on length, then first byte, then one
   comparison.
 

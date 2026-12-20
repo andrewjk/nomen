@@ -1565,7 +1565,7 @@ Targets are the reference to beat plus the 2% margin.
 ## 8. Reproducing
 
 ```bash
-bench/benchmark.sh            # official best-of-3 table (bench/README.md)
+bench/benchmark.sh            # the full tables (bench/README.md)
 ```
 
 The interleaved, load-gated runs behind §1 used small throwaway scripts

@@ -1291,7 +1291,7 @@ pnpm deploy  # build + wrangler deploy
 
 ## Benchmarks
 
-Adapted from [Programming Language Benchmarks](https://github.com/hanabi1224/Programming-Language-Benchmarks), plus fibonacci, loops and levenshtein from [bddicken/languages](https://github.com/bddicken/languages) (`bench2/`, mean of 10 runs). Run on my laptop. Any errors in adaptation are my fault.
+Adapted from [Programming Language Benchmarks](https://github.com/hanabi1224/Programming-Language-Benchmarks), plus fibonacci, loops and levenshtein from [bddicken/languages](https://github.com/bddicken/languages). Run with `bench/benchmark.sh` (mean of 10 runs) on my laptop. Any errors in adaptation are my fault.
 
 Compare is the slower of Nomen's two backends divided by each other language, slowest language first: above 1.0 Nomen is behind it, below 1.0 ahead of it.
 
@@ -1299,76 +1299,85 @@ Compare is the slower of Nomen's two backends divided by each other language, sl
 
 | Benchmark         | Nomen/A | Nomen/C |     Go |    Zig |   Rust |     Compare |
 | ----------------- | ------: | ------: | -----: | -----: | -----: | ----------: |
-| pidigits          |    89ms |    99ms |  180ms |  555ms |  301ms | 0.2 0.3 0.6 |
-| helloworld        |     2ms |     2ms |    3ms |    3ms |    3ms | 0.7 0.7 0.7 |
-| fannkuch-redux    |  1230ms |  1218ms | 1269ms | 1307ms | 1306ms | 0.9 0.9 1.0 |
-| binarytrees       |  1379ms |  1336ms | 1798ms | 1340ms | 1292ms | 0.8 1.0 1.1 |
-| merkletrees       |   649ms |   662ms | 1403ms |  653ms |  648ms | 0.5 1.0 1.0 |
-| nsieve            |   349ms |   305ms |  305ms |  302ms |  361ms | 1.0 1.1 1.2 |
-| lru               |  1231ms |   918ms | 1747ms |  830ms | 1079ms | 0.7 1.1 1.5 |
-| knucleotide       |     8ms |     7ms |   13ms |    6ms |    8ms | 0.6 1.0 1.3 |
-| json-serde        |    90ms |    71ms |  302ms |  122ms |   72ms | 0.3 0.7 1.2 |
-| json-serde-typed  |    58ms |    51ms |  244ms |   78ms |   49ms | 0.2 0.7 1.2 |
-| regex-redux       |     3ms |     3ms |   15ms |   18ms |    4ms | 0.2 0.2 0.8 |
-| nbody             |   146ms |   128ms |  328ms |  177ms |  125ms | 0.4 0.8 1.2 |
-| spectral-norm     |    44ms |    35ms |   81ms |   82ms |   59ms | 0.5 0.5 0.7 |
-| mandelbrot        |    59ms |    47ms |  370ms |   49ms |   47ms | 0.2 1.2 1.3 |
-| edigits           |    12ms |    11ms |   10ms |   90ms |   12ms | 0.1 1.0 1.2 |
-| fannkuch-redux-mt |   221ms |   214ms |  225ms |  219ms |  218ms | 1.0 1.0 1.0 |
-| binarytrees-mt    |   835ms |   818ms |  890ms |  664ms |  861ms | 0.9 1.0 1.3 |
-| mandelbrot-mt     |   663ms |   570ms | 4040ms |  554ms |  604ms | 0.2 1.1 1.2 |
-| spectral-norm-mt  |   285ms |   205ms |  437ms |  415ms |  334ms | 0.7 0.7 0.9 |
-| fibonacci         |   449ms |   449ms |  699ms |  488ms |  452ms | 0.6 0.9 1.0 |
-| loops             |  2062ms |   600ms | 2067ms |  612ms |  595ms | 1.0 3.4 3.5 |
-| levenshtein       |   448ms |   395ms | 1090ms |  519ms |  541ms | 0.4 0.8 0.9 |
+| pidigits          |    88ms |    98ms |  176ms |  559ms |  311ms | 0.2 0.3 0.6 |
+| helloworld        |     1ms |     1ms |    2ms |    2ms |    2ms | 0.7 0.8 0.9 |
+| fannkuch-redux    |  1275ms |  1229ms | 1268ms | 1305ms | 1296ms | 1.0 1.0 1.0 |
+| binarytrees       |  1354ms |  1312ms | 1780ms | 1338ms | 1329ms | 0.8 1.0 1.0 |
+| merkletrees       |   652ms |   646ms | 1350ms |  653ms |  633ms | 0.5 1.0 1.0 |
+| nsieve            |   294ms |   285ms |  282ms |  280ms |  286ms | 1.0 1.0 1.1 |
+| lru               |  1220ms |   900ms | 1771ms |  837ms | 1074ms | 0.7 1.1 1.5 |
+| knucleotide       |     6ms |     6ms |   12ms |    6ms |    6ms | 0.6 1.0 1.2 |
+| json-serde        |    87ms |    71ms |  298ms |  124ms |   71ms | 0.3 0.7 1.2 |
+| json-serde-typed  |    57ms |    46ms |  240ms |   78ms |   47ms | 0.2 0.7 1.2 |
+| regex-redux       |     2ms |     2ms |   14ms |   17ms |    3ms | 0.1 0.2 0.8 |
+| nbody             |   145ms |   128ms |  327ms |  178ms |  124ms | 0.4 0.8 1.2 |
+| spectral-norm     |    43ms |    34ms |   81ms |   81ms |   59ms | 0.5 0.5 0.7 |
+| mandelbrot        |    55ms |    46ms |  370ms |   46ms |   45ms | 0.1 1.2 1.2 |
+| edigits           |    11ms |    10ms |    9ms |   85ms |   11ms | 0.1 1.0 1.1 |
+| components        |   283ms |   180ms |  217ms |  137ms |  162ms | 1.3 1.7 2.1 |
+| particles         |   423ms |   150ms |  373ms |  620ms |  207ms | 0.7 1.1 2.0 |
+| fibonacci         |   448ms |   446ms |  684ms |  463ms |  448ms | 0.7 1.0 1.0 |
+| loops             |   603ms |   584ms | 1930ms |  599ms |  586ms | 0.3 1.0 1.0 |
+| levenshtein       |   447ms |   394ms | 1084ms |  508ms |  516ms | 0.4 0.9 0.9 |
+| fannkuch-redux-mt |   213ms |   211ms |  222ms |  214ms |  217ms | 1.0 1.0 1.0 |
+| binarytrees-mt    |   909ms |   849ms |  886ms |  707ms |  909ms | 1.0 1.0 1.3 |
+| mandelbrot-mt     |   615ms |   567ms | 3853ms |  542ms |  601ms | 0.2 1.0 1.1 |
+| spectral-norm-mt  |   267ms |   197ms |  412ms |  400ms |  327ms | 0.6 0.7 0.8 |
 
 ### Peak memory (MB)
 
 | Benchmark         | Nomen/A | Nomen/C |   Go |  Zig | Rust |     Compare |
 | ----------------- | ------: | ------: | ---: | ---: | ---: | ----------: |
-| pidigits          |     2.3 |     2.3 | 10.7 |  4.2 |  6.0 | 0.2 0.4 0.5 |
-| helloworld        |     1.6 |     1.6 |  3.7 |  1.7 |  1.7 | 0.4 0.9 0.9 |
-| fannkuch-redux    |     1.6 |     1.6 |  3.8 |  1.7 |  1.7 | 0.4 0.9 0.9 |
-| binarytrees       |    33.8 |    33.8 | 51.7 | 33.9 | 17.8 | 0.7 1.0 1.9 |
-| merkletrees       |    25.8 |    25.8 | 64.9 | 33.9 | 25.9 | 0.4 0.8 1.0 |
-| nsieve            |    50.5 |    50.5 | 72.6 | 70.1 | 70.1 | 0.7 0.7 0.7 |
-| lru               |     1.8 |     1.8 |  3.8 |  2.2 |  1.9 | 0.5 0.8 0.9 |
-| knucleotide       |     4.2 |     4.2 |  5.3 |  2.5 |  2.1 | 0.8 1.7 2.0 |
-| json-serde        |     1.8 |     1.8 |  9.1 |  2.0 |  2.0 | 0.2 0.9 0.9 |
-| json-serde-typed  |     2.0 |     2.1 |  9.1 |  2.0 |  2.0 | 0.2 1.1 1.1 |
-| regex-redux       |     2.1 |     2.0 |  4.9 |  2.2 |  3.8 | 0.4 0.6 1.0 |
-| nbody             |     1.6 |     1.6 |  3.8 |  1.7 |  1.7 | 0.4 0.9 0.9 |
-| spectral-norm     |     1.7 |     1.7 |  4.1 |  1.8 |  1.7 | 0.4 0.9 1.0 |
+| pidigits          |     2.3 |     2.3 | 10.9 |  4.2 |  5.9 | 0.2 0.4 0.6 |
+| helloworld        |     1.6 |     1.6 |  3.8 |  1.7 |  1.7 | 0.4 1.0 1.0 |
+| fannkuch-redux    |     1.6 |     1.6 |  3.8 |  1.7 |  1.7 | 0.4 0.9 1.0 |
+| binarytrees       |    33.8 |    33.8 | 60.0 | 33.8 | 17.8 | 0.6 1.0 1.9 |
+| merkletrees       |    25.8 |    25.8 | 43.5 | 33.9 | 25.9 | 0.6 0.8 1.0 |
+| nsieve            |    50.5 |    50.5 | 72.7 | 70.1 | 70.1 | 0.7 0.7 0.7 |
+| lru               |     1.8 |     1.8 |  3.9 |  2.2 |  1.9 | 0.5 0.8 0.9 |
+| knucleotide       |     4.3 |     4.3 |  5.4 |  2.5 |  2.1 | 0.8 1.7 2.1 |
+| json-serde        |     1.8 |     1.8 |  9.4 |  2.0 |  1.9 | 0.2 0.9 0.9 |
+| json-serde-typed  |     2.0 |     2.1 |  9.4 |  2.0 |  2.0 | 0.2 1.0 1.1 |
+| regex-redux       |     2.1 |     2.1 |  4.9 |  2.2 |  3.9 | 0.4 0.5 0.9 |
+| nbody             |     1.6 |     1.6 |  3.8 |  1.7 |  1.7 | 0.4 0.9 1.0 |
+| spectral-norm     |     1.6 |     1.6 |  4.1 |  1.8 |  1.7 | 0.4 0.9 1.0 |
 | mandelbrot        |     2.1 |     2.1 |  4.4 |  2.2 |  2.2 | 0.5 1.0 1.0 |
-| edigits           |     3.5 |     3.3 |  8.2 |  2.9 |  3.0 | 0.4 1.2 1.2 |
-| fannkuch-redux-mt |     2.3 |     2.3 |  4.8 |  1.9 |  2.2 | 0.5 1.0 1.2 |
-| binarytrees-mt    |    66.2 |    66.2 | 85.9 | 66.1 | 34.2 | 0.8 1.0 1.9 |
-| mandelbrot-mt     |    10.2 |    10.8 | 35.8 | 32.5 | 32.7 | 0.3 0.3 0.3 |
-| spectral-norm-mt  |     2.4 |     2.4 |  7.4 |  2.1 |  2.3 | 0.3 1.0 1.1 |
-| fibonacci         |     1.6 |     1.6 |  4.0 |  1.7 |  1.7 | 0.4 0.9 0.9 |
-| loops             |     1.6 |     1.6 |  4.0 |  1.7 |  1.7 | 0.4 0.9 0.9 |
-| levenshtein       |     2.1 |     2.4 |  9.1 |  1.9 |  2.2 | 0.3 1.1 1.3 |
+| edigits           |     3.5 |     3.2 |  8.2 |  2.8 |  3.0 | 0.4 1.2 1.2 |
+| components        |    37.8 |    37.9 | 71.3 | 31.2 | 29.8 | 0.5 1.2 1.3 |
+| particles         |     7.3 |     7.3 | 11.8 |  6.6 |  6.7 | 0.6 1.1 1.1 |
+| fibonacci         |     1.6 |     1.6 |  3.7 |  1.7 |  1.7 | 0.4 0.9 1.0 |
+| loops             |     1.6 |     1.6 |  3.8 |  1.7 |  1.7 | 0.4 0.9 1.0 |
+| levenshtein       |     2.2 |     2.7 |  8.7 |  1.9 |  2.3 | 0.3 1.2 1.4 |
+| fannkuch-redux-mt |     2.3 |     2.3 |  4.8 |  1.9 |  2.1 | 0.5 1.1 1.2 |
+| binarytrees-mt    |    66.2 |    66.2 | 86.4 | 66.2 | 34.2 | 0.8 1.0 1.9 |
+| mandelbrot-mt     |    10.8 |    10.6 | 36.0 | 32.5 | 32.8 | 0.3 0.3 0.3 |
+| spectral-norm-mt  |     2.4 |     2.4 |  7.3 |  2.1 |  2.3 | 0.3 1.0 1.1 |
 
 ### Compile times
 
 | Benchmark         | Nomen/A | Nomen/C |    Go |    Zig |   Rust |      Compare |
 | ----------------- | ------: | ------: | ----: | -----: | -----: | -----------: |
-| pidigits          |  3160ms |  1135ms | 135ms | 5554ms | 3167ms | 0.6 1.0 23.4 |
-| helloworld        |   640ms |   491ms | 194ms | 4790ms | 1984ms |  0.1 0.3 3.3 |
-| fannkuch-redux    |   747ms |   560ms | 126ms | 4794ms | 1979ms |  0.2 0.4 5.9 |
-| binarytrees       |   716ms |   538ms | 114ms | 4756ms | 1962ms |  0.2 0.4 6.3 |
-| merkletrees       |   695ms |   538ms | 115ms | 4753ms | 2028ms |  0.1 0.3 6.0 |
-| nsieve            |   652ms |   496ms | 119ms | 4650ms | 1957ms |  0.1 0.3 5.5 |
-| lru               |  1168ms |   726ms | 120ms | 4813ms | 2160ms |  0.2 0.5 9.7 |
-| knucleotide       |  1392ms |   957ms | 128ms | 5378ms | 2480ms | 0.3 0.6 10.9 |
-| json-serde        |  2334ms |  1241ms | 385ms | 5812ms | 2692ms |  0.4 0.9 6.1 |
-| json-serde-typed  |  3321ms |  1856ms | 360ms | 5855ms | 3681ms |  0.6 0.9 9.2 |
-| regex-redux       |  3302ms |  1785ms | 375ms | 5476ms | 7443ms |  0.4 0.6 8.8 |
-| nbody             |   979ms |   585ms | 354ms | 4855ms | 2166ms |  0.2 0.5 2.8 |
-| spectral-norm     |   755ms |   539ms | 120ms | 4866ms | 2258ms |  0.2 0.3 6.3 |
-| mandelbrot        |  1172ms |   620ms | 152ms | 4868ms | 2098ms |  0.2 0.6 7.7 |
-| edigits           |  2300ms |  1100ms | 135ms | 5170ms | 2581ms | 0.4 0.9 17.0 |
-| fannkuch-redux-mt |  1256ms |   893ms | 141ms | 4880ms | 2565ms |  0.3 0.5 8.9 |
-| binarytrees-mt    |  1093ms |   942ms | 122ms | 4780ms | 2383ms |  0.2 0.5 9.0 |
-| mandelbrot-mt     |  1270ms |   905ms | 160ms | 4767ms | 2559ms |  0.3 0.5 7.9 |
-| spectral-norm-mt  |  1551ms |   917ms | 121ms | 4864ms | 2734ms | 0.3 0.6 12.8 |
+| pidigits          |  1995ms |   984ms | 124ms | 5263ms | 2389ms | 0.4 0.8 16.1 |
+| helloworld        |   551ms |   473ms | 111ms | 4602ms | 1903ms |  0.1 0.3 5.0 |
+| fannkuch-redux    |   709ms |   641ms | 129ms | 5036ms | 1947ms |  0.1 0.4 5.5 |
+| binarytrees       |   687ms |   543ms | 114ms | 4780ms | 1920ms |  0.1 0.4 6.1 |
+| merkletrees       |   681ms |   622ms | 160ms | 5782ms | 2259ms |  0.1 0.3 4.3 |
+| nsieve            |   819ms |   487ms | 114ms | 4725ms | 1955ms |  0.2 0.4 7.2 |
+| lru               |  1105ms |   725ms | 116ms | 4959ms | 2089ms |  0.2 0.5 9.5 |
+| knucleotide       |  1325ms |   907ms | 131ms | 5357ms | 2424ms | 0.2 0.5 10.1 |
+| json-serde        |  2323ms |  1159ms | 283ms | 5742ms | 2563ms |  0.4 0.9 8.2 |
+| json-serde-typed  |  2960ms |  1756ms | 398ms | 5823ms | 3318ms |  0.5 0.9 7.4 |
+| regex-redux       |  3205ms |  1679ms | 384ms | 5449ms | 7162ms |  0.4 0.6 8.3 |
+| nbody             |   952ms |   571ms | 367ms | 4812ms | 2194ms |  0.2 0.4 2.6 |
+| spectral-norm     |   718ms |   535ms | 118ms | 4786ms | 2255ms |  0.1 0.3 6.1 |
+| mandelbrot        |   828ms |   561ms | 148ms | 4730ms | 2066ms |  0.2 0.4 5.6 |
+| edigits           |  2183ms |  1116ms | 260ms | 5138ms | 2447ms |  0.4 0.9 8.4 |
+| components        |   787ms |   550ms | 116ms | 4691ms | 1964ms |  0.2 0.4 6.8 |
+| particles         |   810ms |   577ms | 114ms | 4668ms | 1943ms |  0.2 0.4 7.1 |
+| fibonacci         |   595ms |   476ms |  92ms | 4654ms | 2022ms |  0.1 0.3 6.5 |
+| loops             |   807ms |   574ms | 217ms | 4874ms | 2342ms |  0.2 0.3 3.7 |
+| levenshtein       |  1160ms |   764ms |  94ms | 4739ms | 2036ms | 0.2 0.6 12.4 |
+| fannkuch-redux-mt |  1138ms |   808ms | 128ms | 4681ms | 3376ms |  0.2 0.3 8.9 |
+| binarytrees-mt    |  1263ms |   825ms | 225ms | 4761ms | 2452ms |  0.3 0.5 5.6 |
+| mandelbrot-mt     |  1210ms |   816ms | 147ms | 4952ms | 2481ms |  0.2 0.5 8.2 |
+| spectral-norm-mt  |  1417ms |   830ms | 132ms | 4830ms | 2691ms | 0.3 0.5 10.7 |
