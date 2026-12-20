@@ -1,24 +1,28 @@
 /**
  * Nomen (both native backends) against Go, Zig and Rust: compile time, run
- * time and peak memory, as Markdown tables on stdout (progress goes to
- * stderr). See README.md.
+ * time and peak memory, as Markdown tables on stdout, each cell written as
+ * soon as it is measured. See README.md.
  *
  *     bench/benchmark.sh                        # every benchmark
- *     bench/benchmark.sh lru levenshtein        # some of them
+ *     bench/benchmark.sh lru                    # one of them
+ *     bench/benchmark.sh json                   # every name containing "json"
  *     bench/benchmark.sh --runs 3 --no-compile  # a quick pass
  *
  * Every program's output is checked before anything is timed. A build
  * failure, a wrong output or a failed run marks its cell FAIL, is reported
- * on stderr, and makes the exit status 1; the other cells still run.
+ * on stderr after the table, and makes the exit status 1; the other cells
+ * still run.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const USAGE = `Usage: bench/benchmark.sh [options] [benchmark...]
+const USAGE = `Usage: bench/benchmark.sh [options] [filter...]
 
-  --runs N       timed runs per program (default 10)
+A filter is a benchmark's name, or part of one ("json" is both json rows).
+
+  --runs N       timed runs per program (default 5)
   --warmup N     untimed runs before them (default 2)
   --no-compile   leave out the compile-time table
   --list         print the benchmark names
@@ -194,10 +198,10 @@ const BENCHES: Bench[] = [
 
 // ── Command line ────────────────────────────────────────────────────────────
 
-let runs = 10;
+let runs = 5;
 let warmup = 2;
 let compile_table = true;
-const selected: string[] = [];
+const selected = new Set<string>();
 
 function usage_error(message: string): never {
 	console.error(`${message}\n\n${USAGE}`);
@@ -223,13 +227,20 @@ for (let i = 0; i < argv.length; i++) {
 		console.log(USAGE);
 		process.exit(0);
 	} else if (a.startsWith("-")) usage_error(`unknown option: ${a}`);
-	else if (!BENCHES.some((b) => b.name === a)) usage_error(`unknown benchmark: ${a}`);
-	else selected.push(a);
+	else {
+		// A full name is that benchmark alone (not its -mt row too).
+		const exact = BENCHES.filter((b) => b.name === a);
+		const matches = exact.length ? exact : BENCHES.filter((b) => b.name.includes(a));
+		if (a === "" || matches.length === 0) usage_error(`no benchmark matches: ${a}`);
+		for (const b of matches) selected.add(b.name);
+	}
 }
-const benches = selected.length ? BENCHES.filter((b) => selected.includes(b.name)) : BENCHES;
+const benches = selected.size ? BENCHES.filter((b) => selected.has(b.name)) : BENCHES;
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
+/** Failures since the last table ended: printed after it, not in its rows. */
+let pending: string[] = [];
 let failures = 0;
 
 function note(message: string): void {
@@ -238,7 +249,7 @@ function note(message: string): void {
 
 function fail(message: string): void {
 	failures++;
-	note(`FAIL  ${message}`);
+	pending.push(`FAIL  ${message}`);
 }
 
 interface RunOptions {
@@ -305,38 +316,48 @@ function compare(cells: Map<Lang, number>): string {
 	return others.map((v) => (nomen / v).toFixed(1)).join(" ");
 }
 
-/** A Markdown table padded to aligned columns, as the formatter lays it out. */
-function print_table(
-	title: string,
-	values: Map<string, Map<Lang, number>>,
-	show: (bench: string, lang: Lang, value: number) => string,
-): void {
-	const rows = [["Benchmark", ...LANGS.map((l) => LABELS[l]), "Compare"]];
-	for (const b of benches) {
-		const cells = values.get(b.name) ?? new Map<Lang, number>();
-		const texts = LANGS.map((l) => {
-			const v = cells.get(l);
-			return v === undefined ? "FAIL" : show(b.name, l, v);
-		});
-		rows.push([b.name, ...texts, compare(cells)]);
+type Values = Map<string, Map<Lang, number>>;
+
+const NAME_WIDTH = Math.max("Benchmark".length, ...benches.map((b) => b.name.length));
+const COMPARE_WIDTH = 14;
+
+/**
+ * A Markdown table written cell by cell, so each figure shows as soon as it
+ * is known. The columns' widths are therefore fixed up front.
+ */
+class Table {
+	constructor(
+		title: string,
+		private width: number,
+	) {
+		const widths = [NAME_WIDTH, ...LANGS.map(() => width), COMPARE_WIDTH];
+		const names = ["Benchmark", ...LANGS.map((l) => LABELS[l]), "Compare"];
+		const heads = names.map((n, i) => (i === 0 ? n.padEnd(widths[i]) : n.padStart(widths[i])));
+		const rule = widths.map((w, i) => (i === 0 ? "-".repeat(w) : `${"-".repeat(w - 1)}:`));
+		process.stdout.write(`### ${title}\n\n| ${heads.join(" | ")} |\n| ${rule.join(" | ")} |\n`);
 	}
-	const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
-	const line = (r: string[]): string =>
-		`| ${r.map((c, i) => (i === 0 ? c.padEnd(widths[i]) : c.padStart(widths[i]))).join(" | ")} |`;
-	const rule = widths.map((w, i) => (i === 0 ? "-".repeat(w) : `${"-".repeat(w - 1)}:`));
-	console.log(`### ${title}\n`);
-	console.log(line(rows[0]));
-	console.log(`| ${rule.join(" | ")} |`);
-	for (const r of rows.slice(1)) console.log(line(r));
-	console.log("");
+
+	start_row(bench: string): void {
+		process.stdout.write(`| ${bench.padEnd(NAME_WIDTH)} |`);
+	}
+
+	/** The row's next cell; undefined is a failed one. */
+	cell(text: string | undefined): void {
+		process.stdout.write(` ${(text ?? "FAIL").padStart(this.width)} |`);
+	}
+
+	end_row(cells: Map<Lang, number> | undefined): void {
+		process.stdout.write(` ${compare(cells ?? new Map()).padStart(COMPARE_WIDTH)} |\n`);
+	}
+
+	end(): void {
+		process.stdout.write("\n");
+		for (const message of pending) note(message);
+		pending = [];
+	}
 }
 
-function set(
-	values: Map<string, Map<Lang, number>>,
-	bench: string,
-	lang: Lang,
-	value: number,
-): void {
+function set(values: Values, bench: string, lang: Lang, value: number): void {
 	if (!values.has(bench)) values.set(bench, new Map());
 	values.get(bench)!.set(lang, value);
 }
@@ -379,7 +400,6 @@ if (benches.some((b) => b.upstream)) {
 // prepared first, untimed: the Nomen compiler is bundled once (go, zig and
 // cargo are prebuilt too), Rust's dependencies are compiled, and Go's
 // standard library goes into a build cache private to this run.
-note("Preparing the compilers...");
 const COMPILER = path.join(WORK, "compile_nomen.mjs");
 must(path.join(ROOT, "node_modules", ".bin", "esbuild"), [
 	path.join(BENCH, "compile_nomen.ts"),
@@ -474,27 +494,32 @@ const BUILDERS: Record<Lang, (b: Bench) => string | null> = {
 /** Programs that built and print the right thing: the ones worth timing. */
 const good = new Set<string>();
 
-const compile_ms = new Map<string, Map<Lang, number>>();
+const compile_ms: Values = new Map();
+
+function build(b: Bench, lang: Lang): void {
+	const start = process.hrtime.bigint();
+	const error = BUILDERS[lang](b);
+	const ms = Number(process.hrtime.bigint() - start) / 1e6;
+	if (error) return fail(`${b.name} / ${LABELS[lang]}: build failed: ${error}`);
+	good.add(bin(b, lang));
+	set(compile_ms, b.name, lang, ms);
+}
+
+// Without this table, each benchmark is built as its run-time row starts.
 if (compile_table) {
+	const table = new Table("Compile times (ms)", 7);
 	for (const b of benches) {
+		table.start_row(b.name);
 		run("go", ["build", "-o", "/dev/null", go_source(b)], { env: GO_ENV });
 		cargo_build(b);
-	}
-}
-for (const b of benches) {
-	note(`Building ${b.name}...`);
-	for (const lang of LANGS) {
-		const start = process.hrtime.bigint();
-		const error = BUILDERS[lang](b);
-		const ms = Number(process.hrtime.bigint() - start) / 1e6;
-		if (error) fail(`${b.name} / ${LABELS[lang]}: build failed: ${error}`);
-		else {
-			good.add(bin(b, lang));
-			set(compile_ms, b.name, lang, ms);
+		for (const lang of LANGS) {
+			build(b, lang);
+			table.cell(compile_ms.get(b.name)?.get(lang)?.toFixed(0));
 		}
+		table.end_row(compile_ms.get(b.name));
 	}
+	table.end();
 }
-if (compile_table) print_table("Compile times (ms)", compile_ms, (_b, _l, v) => v.toFixed(0));
 
 // ── Check outputs ───────────────────────────────────────────────────────────
 
@@ -549,9 +574,6 @@ function check_outputs(b: Bench): void {
 	}
 }
 
-note("Checking outputs...");
-for (const b of benches) check_outputs(b);
-
 // ── Time ────────────────────────────────────────────────────────────────────
 
 function quote(word: string): string {
@@ -570,47 +592,54 @@ function peak_bytes(exe: string, args: string[], env: Record<string, string>): n
 	return gnu ? Number(gnu[1]) * 1024 : undefined;
 }
 
-const run_ms = new Map<string, Map<Lang, number>>();
-const run_sd = new Map<string, Map<Lang, number>>();
-const memory_mb = new Map<string, Map<Lang, number>>();
+const run_ms: Values = new Map();
+const memory_mb: Values = new Map();
 
-note(`Timing (${runs} runs, ${warmup} warmups each)...`);
-for (const b of benches) {
-	const shown: string[] = [];
-	for (const lang of LANGS) {
-		const exe = bin(b, lang);
-		if (!good.has(exe)) continue;
-		const args = args_for(b, lang);
-		const env = thread_env(b);
-		const json = path.join(WORK, "hyperfine.json");
-		const command = [exe, ...args].map(quote).join(" ");
-		const counts = ["--runs", `${runs}`, "--warmup", `${warmup}`];
-		const r = run(
-			"hyperfine",
-			["-N", "--style", "none", "--output=pipe", ...counts, "--export-json", json, command],
-			{ env },
-		);
-		if (r.error) {
-			fail(`${b.name} / ${LABELS[lang]}: ${r.error}`);
-			continue;
-		}
-		// hyperfine 1.x puts mean and stddev on the result; 2.x nests them
-		// under summary.time_wall_clock and adds peak memory.
-		const result = JSON.parse(fs.readFileSync(json, "utf8")).results[0];
-		const time = result.summary?.time_wall_clock ?? result;
-		set(run_ms, b.name, lang, time.mean * 1000);
-		set(run_sd, b.name, lang, time.stddev * 1000);
-		const bytes = result.summary?.memory_peak_resident?.mean ?? peak_bytes(exe, args, env);
-		if (bytes) set(memory_mb, b.name, lang, bytes / 1048576);
-		shown.push(`${LABELS[lang]} ${(time.mean * 1000).toFixed(1)}`);
+/** Time one program: its "mean ± stddev" cell, or undefined if it failed. */
+function time(b: Bench, lang: Lang): string | undefined {
+	const exe = bin(b, lang);
+	if (!good.has(exe)) return undefined;
+	const args = args_for(b, lang);
+	const env = thread_env(b);
+	const json = path.join(WORK, "hyperfine.json");
+	const command = [exe, ...args].map(quote).join(" ");
+	const counts = ["--runs", `${runs}`, "--warmup", `${warmup}`];
+	const r = run(
+		"hyperfine",
+		["-N", "--style", "none", "--output=pipe", ...counts, "--export-json", json, command],
+		{ env },
+	);
+	if (r.error) {
+		fail(`${b.name} / ${LABELS[lang]}: ${r.error}`);
+		return undefined;
 	}
-	note(`  ${b.name}: ${shown.join(", ")} ms`);
+	// hyperfine 1.x puts mean and stddev on the result; 2.x nests them
+	// under summary.time_wall_clock and adds peak memory.
+	const result = JSON.parse(fs.readFileSync(json, "utf8")).results[0];
+	const clock = result.summary?.time_wall_clock ?? result;
+	set(run_ms, b.name, lang, clock.mean * 1000);
+	const bytes = result.summary?.memory_peak_resident?.mean ?? peak_bytes(exe, args, env);
+	if (bytes) set(memory_mb, b.name, lang, bytes / 1048576);
+	return `${(clock.mean * 1000).toFixed(1)} ± ${(clock.stddev * 1000).toFixed(1)}`;
 }
 
-print_table("Run times (ms, mean ± stddev)", run_ms, (b, l, v) => {
-	return `${v.toFixed(1)} ± ${run_sd.get(b)!.get(l)!.toFixed(1)}`;
-});
-print_table("Peak memory (MB)", memory_mb, (_b, _l, v) => v.toFixed(1));
+const run_table = new Table("Run times (ms, mean ± stddev)", 14);
+for (const b of benches) {
+	run_table.start_row(b.name);
+	if (!compile_table) for (const lang of LANGS) build(b, lang);
+	check_outputs(b);
+	for (const lang of LANGS) run_table.cell(time(b, lang));
+	run_table.end_row(run_ms.get(b.name));
+}
+run_table.end();
+
+const memory_table = new Table("Peak memory (MB)", 7);
+for (const b of benches) {
+	memory_table.start_row(b.name);
+	for (const lang of LANGS) memory_table.cell(memory_mb.get(b.name)?.get(lang)?.toFixed(1));
+	memory_table.end_row(memory_mb.get(b.name));
+}
+memory_table.end();
 
 if (failures > 0) {
 	note(`${failures} failure(s), listed above`);

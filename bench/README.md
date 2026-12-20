@@ -4,14 +4,16 @@ Nomen's two native backends (aarch64, and C through `clang -O3`) against Go,
 Zig and Rust: compile time, run time and peak memory.
 
 ```bash
-bench/benchmark.sh                        # every benchmark, 10 timed runs each
-bench/benchmark.sh lru levenshtein        # some of them
+bench/benchmark.sh                        # every benchmark, 5 timed runs each
+bench/benchmark.sh lru                    # one of them
+bench/benchmark.sh json                   # every name containing "json"
 bench/benchmark.sh --runs 3 --no-compile  # a quick pass
 bench/benchmark.sh --list                 # the names
 ```
 
 It needs `go`, `zig`, `cargo`, `clang`, `hyperfine` and `node`. The tables go
-to stdout as Markdown, progress and failures to stderr.
+to stdout as Markdown, filled in as each program is built and timed; failures
+go to stderr after the table they belong to.
 
 A program that doesn't build, prints the wrong thing or fails while being
 timed gets a `FAIL` cell and a reason on stderr; the rest still run, and the
