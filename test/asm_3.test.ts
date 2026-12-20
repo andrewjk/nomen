@@ -1459,6 +1459,124 @@ describe("asm_tail_calls", () => {
 		expect(tail_calls_lines(lines)).toBe(lines);
 	});
 
+	test("frameless leaves -- registers with no spare keep their saves, in pairs", () => {
+		const busy = [9, 10, 11, 12, 13, 14, 16, 17].map((r) => `add x0, x0, x${r}`);
+		const args = [2, 3, 4, 5, 6, 7, 8].map((r) => `add x0, x0, x${r}`);
+		const leaf = [
+			".p2align 2",
+			"f:",
+			"stp x29, x30, [sp, #-16]!",
+			"str x19, [sp, #-16]!",
+			"mov x19, x0",
+			"str x23, [sp, #-16]!",
+			"str x24, [sp, #-16]!",
+			"str x25, [sp, #-16]!",
+			"mov x29, sp",
+			...busy,
+			...args,
+			"add x23, x19, x1",
+			"add x24, x23, x0",
+			"add x25, x24, x23",
+			"cbz x0, L.other",
+			"mov x0, x25",
+			"ldr x25, [sp], #16",
+			"ldr x24, [sp], #16",
+			"ldr x23, [sp], #16",
+			"ldr x19, [sp], #16",
+			"ldp x29, x30, [sp], #16",
+			"ret",
+			"L.other:",
+			"mov x0, x24",
+			"ldr x25, [sp], #16",
+			"ldr x24, [sp], #16",
+			"ldr x23, [sp], #16",
+			"ldr x19, [sp], #16",
+			"ldp x29, x30, [sp], #16",
+			"ret",
+		];
+		const out = code(drop_leaf_frames_lines(leaf));
+		// x15 is the one spare: x19 moves there, and the other three stay put.
+		expect(out.slice(1, 5)).toEqual([
+			"f:",
+			"stp x24, x23, [sp, #-16]!",
+			"str x25, [sp, #-16]!",
+			"mov x15, x0",
+		]);
+		const pops = ["ldr x25, [sp], #16", "ldp x24, x23, [sp], #16", "ret"];
+		expect(out.slice(-3)).toEqual(pops);
+		const first = out.indexOf("ret");
+		expect(out.slice(first - 2, first + 1)).toEqual(pops);
+		expect(out.join("\n")).not.toMatch(/x29|x30|x19/);
+	});
+
+	test("frameless leaves -- a library body's paired saves go too", () => {
+		const leaf = (body: string[]): string[] => [
+			".p2align 2",
+			"f:",
+			"stp x29, x30, [sp, #-16]!",
+			"stp x19, x20, [sp, #-16]!",
+			"mov x19, x0",
+			"mov x29, sp",
+			...body,
+			"ldp x19, x20, [sp], #16",
+			"ldp x29, x30, [sp], #16",
+			"ret",
+		];
+		expect(code(drop_leaf_frames_lines(leaf(["add x0, x19, x2"])))).toEqual([
+			".p2align 2",
+			"f:",
+			"mov x15, x0",
+			"add x0, x15, x2",
+			"ret",
+		]);
+		// A body that reads the stack needs its layout.
+		const reads = leaf(["ldr x0, [sp, #8]"]);
+		expect(drop_leaf_frames_lines(reads)).toBe(reads);
+	});
+
+	batch.test(
+		"bare returns after calls, and main's exit code",
+		`
+struct Log {
+	var int text = 0
+	var int count = 0
+
+	func add = (ref self { text, count }, int what) {
+		self.text = self.text * 10 + what
+		self.count += 1
+	}
+
+	func note = (ref self { text, count }, int v) {
+		if v < 0 {
+			self.add(1)
+			return
+		}
+		if v == 0 {
+			self.add(2)
+			return
+		}
+		self.add(3)
+	}
+}
+
+var log = Log()
+for v of -2..3 {
+	log.note(v)
+}
+Console.write_line("\\{log.text} \\{log.count}")
+var sb = StringBuilder()
+for i of 0..60 {
+	sb.append_float(i as float / 8.0 - 2.0)
+	sb.append(" ")
+}
+const text = sb.to_string()
+const head = "-2.0 -1.875 -1.75"
+Console.write_line("\\{text.length} \\{text.starts_with(head)}")
+`,
+		"tail_bare_returns",
+		"11233 5\n331 true\n",
+	);
+
 	test("frameless leaves -- a slot-free leaf drops its frame and renames its park", () => {
 		const lines = code(
 			tail_calls_lines(caller(["ldr x0, [x19, #8]", "cbz x0, L.return_f", "bl g"])),

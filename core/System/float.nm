@@ -1271,6 +1271,16 @@ pub struct float: Stringable {
 	internal func append_decimal = (ref StringBuilder sb {}, uint64 digits, int e10) {
 		// The writer below stores whole 8-byte words, up to 48 bytes past the
 		// text's end, and keeps its digit scratch at 64-112: reserve it all.
+		if sb.len + 112 > sb.cap {
+			float.append_decimal_grown(ref sb, digits, e10)
+			return
+		}
+		float.write_decimal(ref sb, digits, e10)
+	}
+
+	// append_decimal's rare half, on its own so the usual one makes no call
+	// but its last and needs no stack frame.
+	internal func append_decimal_grown = (ref StringBuilder sb {}, uint64 digits, int e10) {
 		sb.ensure(sb.length() + 112)
 		float.write_decimal(ref sb, digits, e10)
 	}

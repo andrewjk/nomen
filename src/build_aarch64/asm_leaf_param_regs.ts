@@ -400,14 +400,32 @@ export function keep_leaf_slots_in_registers_lines(input: string[]): string[] {
  *     ldp x29, x30, [sp], #16
  *     ret
  *
+ * With fewer spares than saves, the registers left over keep theirs, in
+ * pairs, and the frame record still goes: nothing between the saves and the
+ * restores reads either one's place on the stack.
+ *
  * Conditions: no `bl`/`blr`/`svc`; x29, x30 and their aliases appear only
  * in the frame lines; sp appears only in the frame lines, the saves and
- * restores, and balanced 16-byte pushes/pops; every save is a single
- * `str xN, [sp, #-16]!` of x19–x28 (no FP or paired saves) and a spare that
- * the function names nowhere exists for each.
+ * restores, and balanced 16-byte pushes/pops; every save is a
+ * `str xN, [sp, #-16]!` or a library body's `stp xN, xM, [sp, #-16]!` of
+ * x19–x28 (no FP saves), and a spare is a register the function names
+ * nowhere.
  */
-const RESTORE_LINE_RE = /^ldr (x19|x2[0-8]), \[sp\], #16$/;
-const ANY_SAVE_RE = /^str (x19|x2[0-8]), \[sp, #-16\]!$/;
+const RESTORE_LINE_RE = /^(?:ldr (x19|x2[0-8])|ldp (x19|x2[0-8]), (x19|x2[0-8])), \[sp\], #16$/;
+const ANY_SAVE_RE = /^(?:str (x19|x2[0-8])|stp (x19|x2[0-8]), (x19|x2[0-8])), \[sp, #-16\]!$/;
+
+/** Pushes of `regs`, two to an instruction (16 bytes each); `pop` gives the
+ *  restores that undo them instead. */
+function paired_saves(regs: string[], pop: boolean): string[] {
+	const out: string[] = [];
+	for (let k = 0; k < regs.length; k += 2) {
+		const two = regs.slice(k, k + 2).reverse();
+		if (two.length === 2) {
+			out.push(pop ? `ldp ${two.join(", ")}, [sp], #16` : `stp ${two.join(", ")}, [sp, #-16]!`);
+		} else out.push(pop ? `ldr ${two[0]}, [sp], #16` : `str ${two[0]}, [sp, #-16]!`);
+	}
+	return pop ? out.reverse() : out;
+}
 
 function drop_frame(lines: string[], start: number, end: number): boolean {
 	if (makes_call(lines, start, end)) return false;
@@ -428,12 +446,17 @@ function drop_frame(lines: string[], start: number, end: number): boolean {
 	// Prologue: saves, `sub sp`, and moves out of argument registers.
 	const saves: string[] = [];
 	const drop = new Set<number>([start, fp]);
+	let first_save = -1;
+	const pops: number[] = [];
 	for (let i = start + 1; i < fp; i++) {
 		const t = text(i);
 		if (t === "") continue;
 		const sm = ANY_SAVE_RE.exec(t);
 		if (sm) {
-			saves.push(sm[1]);
+			const regs = sm[1] ? [sm[1]] : [sm[2], sm[3]];
+			if (regs.some((r) => saves.includes(r))) return false;
+			saves.push(...regs);
+			if (first_save < 0) first_save = i;
 			drop.add(i);
 			continue;
 		}
@@ -449,6 +472,7 @@ function drop_frame(lines: string[], start: number, end: number): boolean {
 	for (let i = fp + 1; i < end; i++) {
 		if (text(i) !== "ldp x29, x30, [sp], #16") continue;
 		epilogues++;
+		pops.push(i);
 		drop.add(i);
 		const restored: string[] = [];
 		let k = i - 1;
@@ -457,7 +481,7 @@ function drop_frame(lines: string[], start: number, end: number): boolean {
 			if (t === "") continue;
 			const rm = RESTORE_LINE_RE.exec(t);
 			if (rm) {
-				restored.push(rm[1]);
+				restored.push(...(rm[1] ? [rm[1]] : [rm[2], rm[3]]));
 				drop.add(k);
 				continue;
 			}
@@ -491,8 +515,8 @@ function drop_frame(lines: string[], start: number, end: number): boolean {
 		if (/^(bl|blr|svc)\b/.test(t)) return false;
 		if (/\b(x29|x30|w29|w30|fp|lr)\b/.test(t)) return false;
 		if (/\bsp\b/.test(t)) {
-			if (/^str x\d+, \[sp, #-16\]!$/.test(t)) depth++;
-			else if (/^ldr x\d+, \[sp\], #16$/.test(t)) depth--;
+			if (/^(?:str x\d+|stp x\d+, x\d+), \[sp, #-16\]!$/.test(t)) depth++;
+			else if (/^(?:ldr x\d+|ldp x\d+, x\d+), \[sp\], #16$/.test(t)) depth--;
 			else return false;
 		}
 		for (const m of t.matchAll(/\b[xw](\d+)\b/g)) used.add(`x${m[1]}`);
@@ -501,13 +525,17 @@ function drop_frame(lines: string[], start: number, end: number): boolean {
 	for (const r of tail_arg_reads(lines, start, end)) used.add(r);
 	// A spare for every saved register.
 	const rename = new Map<string, string>();
+	const kept: string[] = [];
 	// x16/x17 join the pool: this runs after loop promotion, the pass that
 	// takes them unchecked.
 	for (const r of saves) {
 		// A register saved but never used needs no spare.
 		if (!used.has(r)) continue;
 		const spare = [...SPARE_REGS, "x17", "x16"].find((s) => !used.has(s));
-		if (!spare) return false;
+		if (!spare) {
+			kept.push(r);
+			continue;
+		}
 		used.add(spare);
 		rename.set(r, spare);
 	}
@@ -521,6 +549,10 @@ function drop_frame(lines: string[], start: number, end: number): boolean {
 			t = t.replace(new RegExp(`\\b([xw])${r.slice(1)}\\b`, "g"), (_m, p) => `${p}${s.slice(1)}`);
 		}
 		lines[i] = t;
+	}
+	if (kept.length > 0) {
+		lines[first_save] = paired_saves(kept, false).join("\n");
+		for (const i of pops) lines[i] = paired_saves(kept, true).join("\n");
 	}
 	return true;
 }

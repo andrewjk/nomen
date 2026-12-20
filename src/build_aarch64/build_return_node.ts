@@ -456,7 +456,10 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				);
 			}
 			emit_heap_slots_cleanup_for_return(status);
-			emit_asm(status, `mov x0, #0\n`);
+			// No zero in x0: nothing reads the result of a function that returns
+			// none (running off its end leaves x0 as it was too; `main` sets
+			// its own exit code), and without one a call right before the
+			// return is a tail call (asm_tail_calls.ts).
 			emit_asm(status, `b ${status.function_return_label}\n`);
 		}
 		return;
