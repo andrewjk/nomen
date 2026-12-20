@@ -158,15 +158,17 @@ function current_return_is_string(status: BuildStatus): boolean {
  * type NAME is the pointee's) is an ADDRESS in x0, never the d0
  * convention: the pointer flag must gate this or the slot address is
  * bit-cast through d0 (and parked/restored across the return join) and
- * arrives as stale bits.
+ * arrives as stale bits. A nullable float is stored in the caller's buffer
+ * from x0, so it is left there too.
  */
 function current_return_is_float(status: BuildStatus): boolean {
 	const rt = status.function_return_type;
-	if (rt) return is_float_type(rt.name) && !rt.is_pointer;
+	if (rt) return is_float_type(rt.name) && !rt.is_pointer && !rt.is_nullable;
 	if (status.inline_return_is_float) return true;
 	if (status.current_struct && status.current_function_name) {
 		const fn = status.current_struct.functions.find((f) => f.name === status.current_function_name);
-		return !!fn?.return_type && is_float_type(fn.return_type.name) && !fn.return_type.is_pointer;
+		const t = fn?.return_type;
+		return !!t && is_float_type(t.name) && !t.is_pointer && !t.is_nullable;
 	}
 	return false;
 }

@@ -74,6 +74,7 @@ import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_constant_divide, emit_power_of_two_divide } from "./utils/constant_divide.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import { int_nonneg } from "./utils/int_ranges.ts";
+import { scalar_load_instr } from "./utils/ptr_access.ts";
 import {
 	allocate_stack_space,
 	emit_var_address,
@@ -2247,7 +2248,10 @@ function build_operation_node_root(
 			if (by_address) {
 				emit_asm(status, `add x0, x29, #${spill}\n`);
 			} else {
-				emit_asm(status, `ldr x0, [x29, #${spill}]\n`);
+				// The callee stored only the scalar's own width: the rest of
+				// the word is whatever the buffer held.
+				emit_asm(status, `add x9, x29, #${spill}\n`);
+				emit_asm(status, `${scalar_load_instr(left_t.name, aarch64_size(left_t.name))}\n`);
 			}
 			emit_asm(status, `${done_label}:\n`);
 			return;
