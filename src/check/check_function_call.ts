@@ -716,7 +716,14 @@ export default function check_function_call(
 	// was recorded.
 	const interp_kinds: string[] = [];
 
-	for (let [i, param] of node.params.entries()) {
+	// Named arguments are checked, and so run, in the order written; the
+	// trailing defaults come last.
+	const arg_order = [...(node.written_order ?? [])];
+	for (let i = 0; i < node.params.length; i++) {
+		if (!arg_order.includes(i)) arg_order.push(i);
+	}
+	for (const [position, i] of arg_order.entries()) {
+		let param = node.params[i];
 		const func_param = func.params[i + self_offset];
 
 		// Record which arguments correspond to a nullable struct value
@@ -2741,7 +2748,7 @@ export default function check_function_call(
 					(node as FunctionCallNode).move_param_indices!.push(i);
 			}
 		}
-		if (i > 0) {
+		if (position > 0) {
 			const is_borrowed = (k: number): boolean => {
 				const other = func.params[k + self_offset];
 				return (
@@ -2753,7 +2760,8 @@ export default function check_function_call(
 					!!other?.is_moved
 				);
 			};
-			keep_arguments_first(node.params, i, hoisted_before_param, is_borrowed, status);
+			const earlier = arg_order.slice(0, position);
+			keep_arguments_first(node.params, i, earlier, hoisted_before_param, is_borrowed, status);
 		}
 	}
 	enforce_async_scoped_receiver(node, func, self_offset, self_target, status);

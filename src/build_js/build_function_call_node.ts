@@ -2,12 +2,12 @@ import { is_interp_name, parse_interp_name } from "../check/utils/interp_arg_kin
 import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
-import type ValueNode from "../nodes/ValueNode.ts";
 import { expr } from "./build_node.ts";
 import { struct_init_expression, struct_zero_object } from "./build_struct_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import call_with_refs from "./call_with_refs.ts";
 import { enum_case_value, find_enum_case } from "./enums.ts";
+import in_written_order from "./in_written_order.ts";
 import { library_constructor } from "./library.ts";
 import {
 	is_native_library_type,
@@ -71,6 +71,14 @@ export default function build_function_call_node(
 		}
 	}
 
+	if (node.written_order) {
+		return in_written_order(node, undefined, status, () => build_call(node, status));
+	}
+	return build_call(node, status);
+}
+
+function build_call(node: FunctionCallNode, status: BuildStatus): string {
+	const name = node.name;
 	const struct = status.structs.find((s) => s.name === name);
 	if (struct) return with_field_overrides(node, struct_constructor(node, struct, status), status);
 
@@ -148,12 +156,6 @@ function struct_constructor(
 		}
 	}
 	const label = node.mangled_name ?? init_label(node.name);
-	if (node.written_order && !node.params.every((p) => is_plain_value(p, status))) {
-		const written = node.written_order.map((i) => args[i]);
-		const names = args.map((_, i) => `__f${i}`);
-		const params = node.written_order.map((i) => names[i]);
-		return `((${params.join(", ")}) => ${label}(${names.join(", ")}))(${written.join(", ")})`;
-	}
 	return `${label}(${args.join(", ")})`;
 }
 
@@ -188,13 +190,15 @@ function with_field_overrides(
 	status: BuildStatus,
 ): string {
 	if (!node.field_overrides?.length) return constructed;
-	const sets = node.field_overrides
-		.map((o) => `__o.${o.name} = ${expr(o.value, status)};`)
-		.join(" ");
-	return `(() => { const __o = ${constructed}; ${sets} return __o; })()`;
+	return override_fields(constructed, node.field_overrides, status);
 }
 
-/** A literal or a variable: building it runs nothing. */
-function is_plain_value(node: BaseNode, status: BuildStatus): boolean {
-	return node.node_type === "value" && !status.allocations?.has((node as ValueNode).value);
+/** The object `base` with `overrides` written over its fields. */
+export function override_fields(
+	base: string,
+	overrides: { name: string; value: BaseNode }[],
+	status: BuildStatus,
+): string {
+	const sets = overrides.map((o) => `__o.${o.name} = ${expr(o.value, status)};`).join(" ");
+	return `(() => { const __o = ${base}; ${sets} return __o; })()`;
 }

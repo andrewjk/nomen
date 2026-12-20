@@ -40,6 +40,8 @@ export default class AccessFunctionCallNode extends BaseNode {
 	 * (bind_named_args), so passes after the check never see it.
 	 */
 	param_names?: (string | undefined)[];
+	/** See FunctionCallNode.written_order. */
+	written_order?: number[];
 	ref_param_indices?: number[];
 	move_param_indices?: number[];
 	/**

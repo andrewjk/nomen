@@ -31,9 +31,10 @@ export default class FunctionCallNode extends BaseNode {
 	param_names?: (string | undefined)[];
 	/**
 	 * The argument indices in the order they were written, when that isn't
-	 * parameter order (an anonymous struct's fields are sorted by name). The
-	 * native backends don't need it: the checker saves the calls first. JS
-	 * builds those temporaries in place, so it reorders at the call.
+	 * parameter order: named arguments, or an anonymous struct's fields
+	 * (sorted by name). The checker visits the arguments in this order, so
+	 * their temporaries are built in it. JS builds those in place, so it
+	 * reorders at the call (build_js/in_written_order.ts).
 	 */
 	written_order?: number[];
 	ref_param_indices?: number[];

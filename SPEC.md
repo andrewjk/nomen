@@ -2699,6 +2699,10 @@ describe("pens", unit = "box")            // "pens: 1 box"
 describe(unit = "crate", name = "pens")   // "pens: 1 crate"
 ```
 
+Arguments run in the order they are written, not the parameters' order:
+`sub(b = first(), a = second())` calls `first` before `second`. Skipped
+defaults come last.
+
 Names work on direct calls: functions, methods and constructors (`Span(hi = 5,
 lo = 1)`). A function value's parameter names aren't part of its type, so a
 call through one — a `func` parameter or variable, or a lambda — takes its

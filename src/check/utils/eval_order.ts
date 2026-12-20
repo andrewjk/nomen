@@ -101,6 +101,19 @@ function reads_written(node: BaseNode, writes: Writes, status: CheckStatus): boo
 	return child_nodes(node).some((child) => reads_written(child, writes, status));
 }
 
+/**
+ * Whether `node` reads any variable. One that doesn't can't see a write, which
+ * saves walking the other operand for what it writes.
+ */
+function reads_variable(node: BaseNode): boolean {
+	if (node.node_type === "func") return false;
+	if (node.node_type === "value") {
+		const name = (node as ValueNode).value;
+		return typeof name === "string" && /^[A-Za-z_]/.test(name);
+	}
+	return child_nodes(node).some(reads_variable);
+}
+
 /** A value that can be saved: a plain scalar or string, not a reference. */
 function can_save(type: Type | undefined): type is Type {
 	return (
@@ -144,8 +157,8 @@ export function keep_left_first(
 ): BaseNode {
 	if (!can_save(left_type)) return left;
 	const hoisted = status.allocations.slice(at);
-	const right_parts = [right, ...hoisted];
-	const writes = writes_of(right_parts, status);
+	if (right.node_type === "value" && !hoisted.length) return left;
+	const writes = reads_variable(left) ? writes_of([right, ...hoisted], status) : undefined;
 	if (writes && reads_written(left, writes, status)) return save(left, left_type, at, status);
 	if (hoisted.length && calls(left)) {
 		const left_writes = writes_of([left], status);
@@ -178,21 +191,22 @@ export function save_calls(values: BaseNode[], status: CheckStatus): void {
 }
 
 /**
- * Save the plain-variable arguments before `index` that the argument at
+ * Save the plain-variable arguments at `earlier` that the argument at
  * `index` may write. (Any other earlier argument already has a temporary.)
  * `is_borrowed(i)` marks an argument passed as `ref` or `mv`.
  */
 export function keep_arguments_first(
 	params: BaseNode[],
 	index: number,
+	earlier: number[],
 	at: number,
 	is_borrowed: (i: number) => boolean,
 	status: CheckStatus,
 ): void {
 	let writes: Writes | undefined;
-	for (let i = index - 1; i >= 0; i--) {
+	for (const i of earlier.toReversed()) {
 		const param = params[i];
-		if (param.node_type !== "value" || is_borrowed(i)) continue;
+		if (param.node_type !== "value" || !reads_variable(param) || is_borrowed(i)) continue;
 		const type = (param as ValueNode).type ?? find_value((param as ValueNode).value, status)?.type;
 		if (!can_save(type)) continue;
 		writes ??= writes_of([params[index], ...status.allocations.slice(at)], status);
@@ -211,6 +225,8 @@ export function keep_values_first(
 	at: number,
 	status: CheckStatus,
 ): void {
+	// Most literals call nothing: don't visit every earlier value for each one.
+	if (status.allocations.length === at && !calls(values[index])) return;
 	for (let i = index - 1; i >= 0; i--) {
 		const type = type_from_value_node(values[i], status);
 		const value = values[i];

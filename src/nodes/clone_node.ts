@@ -146,6 +146,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.borrow_return = n.borrow_return;
 			c.type_args = n.type_args?.map(clone_type);
 			c.param_names = n.param_names?.slice();
+			c.written_order = n.written_order?.slice();
 			c.ref_param_indices = n.ref_param_indices?.slice();
 			c.move_param_indices = n.move_param_indices?.slice();
 			c.nullable_param_indices = n.nullable_param_indices?.slice();
@@ -216,6 +217,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 				n.is_static,
 			);
 			c.param_names = n.param_names?.slice();
+			c.written_order = n.written_order?.slice();
 			c.ref_param_indices = n.ref_param_indices?.slice();
 			c.move_param_indices = n.move_param_indices?.slice();
 			c.type_args = n.type_args?.map(clone_type);

@@ -9,6 +9,7 @@ import { expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import call_with_refs from "./call_with_refs.ts";
 import { enum_case_value } from "./enums.ts";
+import in_written_order from "./in_written_order.ts";
 import {
 	bigint_method,
 	buffer_method,
@@ -91,7 +92,11 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 		}
 		return `${expr(node.target, status)}.${access.name}`;
 	}
-	return build_method_call(node.target, access as AccessFunctionCallNode, status);
+	const call = access as AccessFunctionCallNode;
+	const receiver = call.is_static ? undefined : node.target;
+	return in_written_order(call, receiver, status, (target) =>
+		build_method_call(target ?? node.target, call, status),
+	);
 }
 
 function build_method_call(

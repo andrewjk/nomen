@@ -105,6 +105,10 @@ export default function bind_named_args(
 		const from = slots.indexOf(i);
 		args.push(from >= 0 ? node.params[from] : params[i].default_value!);
 	}
+	// They still run in the order written (SPEC, "Named Arguments").
+	const order = [...slots];
+	for (let i = 0; i < length; i++) if (!slots.includes(i)) order.push(i);
+	if (order.some((slot, i) => slot !== i)) node.written_order = order;
 	const remap = (indices: number[] | undefined) => indices?.map((i) => slots[i]);
 	node.ref_param_indices = remap(node.ref_param_indices);
 	node.move_param_indices = remap(node.move_param_indices);
