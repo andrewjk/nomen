@@ -1598,6 +1598,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 						: undefined,
 			read_only_borrow:
 				(is_ref_keyword && decl.is_loop_iterator && !decl.writable_loop_borrow) || undefined,
+			is_slot_walk_item: is_slot_walk_value(decl.value) || undefined,
 			is_writable_loop_borrow: (is_ref_keyword && decl.writable_loop_borrow) || undefined,
 			is_global: !in_function(status),
 			// Devirtualization (PERF_PLAN item 11): a trait-typed local built
@@ -2206,6 +2207,14 @@ function is_slot_load_value(value: BaseNode | undefined): boolean {
 }
 
 /** The `with` binding's initializer (`target.slot()`, parse_with). */
+function is_slot_walk_value(value: BaseNode | undefined): boolean {
+	if (value?.node_type !== "access") return false;
+	const access = (value as AccessNode).access;
+	return (
+		access.node_type === "access_func" && (access as AccessFunctionCallNode).is_slot_walk === true
+	);
+}
+
 function is_with_slot_value(value: BaseNode | undefined): boolean {
 	if (value?.node_type !== "access") return false;
 	const access = (value as AccessNode).access;

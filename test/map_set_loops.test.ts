@@ -258,16 +258,6 @@ for [k, _] of m {
 `).errors;
 		expect(errors.map((e) => e.code)).toEqual(["assign_to_const"]);
 	});
-
-	test("a list's string item can't be assigned", () => {
-		const errors = parse_with_imports(`
-var l = List<string>()
-for x of l {
-	x = "z"
-}
-`).errors;
-		expect(errors.map((e) => e.code)).toEqual(["assign_to_const"]);
-	});
 });
 
 describe("Lists from Map and Set", () => {

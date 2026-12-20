@@ -9,18 +9,19 @@ const batch = output_batch("enumerable_forof");
 // loop counts up to the field that bounds the conformer's `at` contract and
 // binds `.at(i)`. LinkedList/Tree/Graph conform alongside List/StableList
 // (they used to be rejected: the old index-yielding Enumerable arm couldn't
-// lower their `length()` method). Set/Map don't conform.
+// lower their `length()` method). Set and Map loop without conforming
+// (test/map_set_loops.test.ts).
 
-test("Set/Map keep the must-be-array-or-Enumerable rejection", () => {
+test("other structs keep the must-be-array-or-Enumerable rejection", () => {
 	const parsed = parse_with_imports(`
-var s = Set<int>()
-s.add(1)
+var s = StringBuilder()
+s.append("a")
 for x of s {
 	Console.write_line(x.to_string())
 }
 `);
 	expect(parsed.errors.map((e) => e.message)).toContain(
-		"For loop list must be an array or Enumerable, not Set",
+		"For loop list must be an array or Enumerable, not StringBuilder",
 	);
 });
 

@@ -1006,3 +1006,12 @@ lost.
 `int`, `float` and `float64` have it. The other widths (`uint64`, `int32`,
 `uint8`, …) have neither form; a `uint64` above the largest `int` can't be parsed
 at all.
+
+## Assigning to a plain `for` item writes into the list
+
+`for x of xs { x = List<int>() }` compiles and replaces the list's element, as
+`for ref x` would, when the element is a string or a struct (those items borrow
+their slot). An `int` item gives "Assignment to const", and SPEC says loop items are
+const by default. `test/in_place_store.test.ts` ("list elements, map values and
+for-ref items") relies on the write, so one of the two has to change. Loops over
+`Map` and `Set` already reject it (`is_slot_walk_item`, check_assignment_node.ts).
