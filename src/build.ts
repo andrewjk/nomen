@@ -1158,6 +1158,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(slot_copies_lines);
 		step(forward_stores_to_loads_lines);
 		step(copy_fold_lines);
+		// With its copies folded, a value staged through the stack no longer
+		// shares its register with what is read in between.
+		step(push_pop_forward_lines);
 		// The slot passes above leave frame stores nothing reads: drop them
 		// before the frame drop looks at the function.
 		step(eliminate_dead_fp_values_lines);

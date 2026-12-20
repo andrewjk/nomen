@@ -162,7 +162,7 @@ binarytrees and merkletrees, which trail by 2–4%. On components a loop's
 several bounds now join into one test (`join_loop_bounds` in
 `build_condition.ts`), and on aarch64 the rare update of a running minimum
 moved out of the loop (`asm_cold_blocks.ts`). What's left there is partly
-`List.push`, whose fast path still runs a full prologue and epilogue.
+`List.push`, a call per element with 17 instructions on its fast path.
 
 The json gap is
 spread over `float.to_decimal`, `json_ser_value` and `float.parse_at`.

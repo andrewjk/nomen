@@ -54,6 +54,11 @@ import { function_end, function_names } from "./asm_function_extent.ts";
  *   the prologue has not run and no callee-saved register was written, so
  *   the pops would only restore the values the registers still hold: `ret`
  *   returns the same x0–x7/d0–d7 to the same x30 with the same sp.
+ * - Arguments spilled to the frame right below `mov x29, sp`
+ *   (`str x1, [x29, #0]`, or a pair) are parked the same way: a scratch
+ *   register copied at entry stands for the slot in the prefix, where only
+ *   loads of exactly that slot may name x29, and the spill itself moves
+ *   below the prologue at C, storing the scratch register.
  * - Nothing enters the prefix or C except from the prefix: every label in
  *   it, C included, is defined once and referenced nowhere else in the
  *   program (no branch, no address, no data word), and the prefix holds no
@@ -336,6 +341,32 @@ export interface ShrinkWrapPlan {
 	/** Prologue parks the prefix touches (`mov xC, xA`, by line), with the
 	 *  scratch register that stands in for xC above the prologue. */
 	renames: { line: number; reg: string; src: string; temp: string }[];
+	/** Arguments spilled to frame slots at the top of the prefix, with the
+	 *  scratch registers that stand in for the slots above the prologue. */
+	spills: Spill[];
+}
+
+interface Spill {
+	line: number;
+	srcs: string[];
+	slot: string;
+	temps: string[];
+}
+
+const SPILL_RE = /^(?:str (x[0-8])|stp (x[0-8]), (x[0-8])), (\[x29(?:, #\d+)?\])$/;
+const RELOAD_RE = /^(?:ldr (x\d+)|ldp (x\d+), (x\d+)), (\[x29(?:, #\d+)?\])$/;
+
+/** `[x29]` and `[x29, #0]` are one slot. */
+const slot_name = (address: string): string => (address === "[x29]" ? "[x29, #0]" : address);
+
+/** A prefix load of a spilled argument: the spill it reads and the
+ *  registers it sets. */
+function reload_of(t: string, spills: Spill[]): { spill: Spill; into: string[] } | null {
+	const m = RELOAD_RE.exec(t);
+	if (!m) return null;
+	const into = m[1] ? [m[1]] : [m[2], m[3]];
+	const spill = spills.find((s) => s.slot === slot_name(m[4]) && s.srcs.length === into.length);
+	return spill && into.every(scratch_reg) ? { spill, into } : null;
 }
 
 const mentions = (t: string, n: string): boolean => new RegExp(`\\b[xw]${n}\\b`).test(t);
@@ -381,13 +412,26 @@ export function shrink_wrap_plan(
 	const ok: RegOk = (tok) =>
 		scratch_reg(tok) || (/^[xw]\d+$/.test(tok) && parked.has(`x${tok.slice(1)}`));
 
+	// Argument spills that open the prefix.
+	const spills: Spill[] = [];
+	let top = fp + 1;
+	for (; top < lines.length; top++) {
+		const t = code(lines[top]);
+		if (t === "") continue;
+		const m = SPILL_RE.exec(t);
+		if (!m) break;
+		const slot = slot_name(m[4]);
+		if (spills.some((s) => s.slot === slot)) return null;
+		spills.push({ line: top, srcs: m[1] ? [m[1]] : [m[2], m[3]], slot, temps: [] });
+	}
+
 	// Scan the prefix: forward branches only, every target resolved by the
 	// cut, at least one exit.
 	const unresolved = new Set<string>();
 	const prefix_labels = new Set<string>();
 	const exits: number[] = [];
 	let best: { cut: number; exits: number[] } | null = null;
-	for (let i = fp + 1; i < lines.length; i++) {
+	for (let i = top; i < lines.length; i++) {
 		const t = code(lines[i]);
 		if (t === "") continue;
 		const lm = LABEL_RE.exec(t);
@@ -404,7 +448,7 @@ export function shrink_wrap_plan(
 			prefix_labels.add(lm[1]);
 			continue;
 		}
-		if (pure_instruction(t, ok)) continue;
+		if (pure_instruction(t, ok) || reload_of(t, spills)) continue;
 		const br = branch_of(t, ok);
 		if (!br) break;
 		const at = index.label_at.get(br.label);
@@ -434,7 +478,7 @@ export function shrink_wrap_plan(
 		}
 		return false;
 	});
-	if (touched.length > 0) {
+	if (touched.length > 0 || spills.length > 0) {
 		// The whole function, past any mid-body `.p2align` too
 		// (asm_function_extent.ts), names none of the scratch registers.
 		const end = function_end(lines, p, index.names);
@@ -443,10 +487,12 @@ export function shrink_wrap_plan(
 			for (const m of code(lines[i]).matchAll(/\b[xw](\d+)\b/g)) named.add(m[1]);
 		}
 		const spare = ["9", "10", "11", "12", "13", "14", "15"].filter((n) => !named.has(n));
-		if (spare.length < touched.length) return null;
-		touched.forEach((k, j) => renames.push({ ...k, temp: `x${spare[j]}` }));
+		const wanted = touched.length + spills.reduce((n, s) => n + s.srcs.length, 0);
+		if (spare.length < wanted) return null;
+		for (const k of touched) renames.push({ ...k, temp: `x${spare.shift()}` });
+		for (const s of spills) s.temps = s.srcs.map(() => `x${spare.shift()}`);
 	}
-	return { push: p, fp, cut: best.cut, exits: best.exits, renames };
+	return { push: p, fp, cut: best.cut, exits: best.exits, renames, spills };
 }
 
 /** Lines in (fp, cut) naming `label`. */
@@ -487,8 +533,17 @@ export function shrink_wrap_lines(input: string[]): string[] {
 			.slice(plan.push, plan.fp + 1)
 			.filter((l, k) => code(l) !== "" && !renamed.has(plan.push + k));
 		for (let i = plan.push; i <= plan.fp; i++) out[i] = "";
-		out[plan.push] = plan.renames.map((r) => `mov ${r.temp}, ${r.src}`).join("\n");
+		out[plan.push] = [
+			...plan.renames.map((r) => `mov ${r.temp}, ${r.src}`),
+			...plan.spills.flatMap((s) => s.srcs.map((src, k) => `mov ${s.temps[k]}, ${src}`)),
+		].join("\n");
+		for (const s of plan.spills) out[s.line] = "";
 		for (let i = plan.fp + 1; i < plan.cut; i++) {
+			const reload = reload_of(code(input[i]), plan.spills);
+			if (reload) {
+				out[i] = reload.into.map((r, k) => `mov ${r}, ${reload.spill.temps[k]}`).join("\n");
+				continue;
+			}
 			for (const r of plan.renames) {
 				const n = r.reg.slice(1);
 				out[i] = out[i]
@@ -504,6 +559,9 @@ export function shrink_wrap_lines(input: string[]): string[] {
 			input[plan.cut],
 			...prologue,
 			...plan.renames.map((r) => `mov ${r.reg}, ${r.temp}`),
+			...plan.spills.map(
+				(s) => `${s.temps.length === 1 ? "str" : "stp"} ${s.temps.join(", ")}, ${s.slot}`,
+			),
 		].join("\n");
 		p = plan.cut;
 	}

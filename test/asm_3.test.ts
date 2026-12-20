@@ -392,7 +392,8 @@ describe("asm_shrink_wrap", () => {
 			"str x9, [x0], #8",
 			"ldr x9, [x0, #8]!",
 			"ldp x9, x10, [x0]",
-			"str x0, [x29, #16]",
+			// (A spilled argument may lead: shrink_wrap_spills.test.ts.)
+			"str xzr, [x29, #16]",
 			"mov x19, x0",
 			"add x9, sp, #8",
 			"mov x9, x29",
