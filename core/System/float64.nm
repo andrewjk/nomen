@@ -32,4 +32,11 @@ pub struct float64: Stringable {
 	pub func parse = (string s, out float64) {
 		return float.parse(s)
 	}
+
+	/**
+	 * Parse all of `s` as a decimal number, or null (see `float.parse_or_null`).
+	 **/
+	pub func parse_or_null = (string s, out float64?) {
+		return float.parse_or_null(s)
+	}
 }

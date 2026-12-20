@@ -163,6 +163,46 @@ pub struct int: Stringable, Hashable, Equatable {
 			return parse_decimal(s)
 		}
 	}
+
+	/**
+	 * Parse all of `s` as a base-10 integer: an optional sign, then digits. null when `s`
+	 * is anything else (empty, spaces, other text after the number) or the number doesn't
+	 * fit in an int.
+	 **/
+	pub func parse_or_null = (string s, out int?) {
+		const len = s.length
+		var i = 0
+		var negative = false
+		if len > 0 {
+			const sign = s.at(0) as int
+			if sign == 45 || sign == 43 {
+				negative = sign == 45
+				i = 1
+			}
+		}
+		if i == len {
+			return null
+		}
+		// Gathered as a negative number, whose range reaches one further.
+		var n = 0
+		while i < len; i += 1 {
+			const d = (s.at(i) as int) - 48
+			if d < 0 || d > 9 {
+				return null
+			}
+			if n < -922337203685477580 || (n == -922337203685477580 && d > 8) {
+				return null
+			}
+			n = n * 10 - d
+		}
+		if negative {
+			return n
+		}
+		if n < -9223372036854775807 {
+			return null
+		}
+		return 0 - n
+	}
 }
 
 // C's atoll, without its locale lookups: most numbers read are a few digits

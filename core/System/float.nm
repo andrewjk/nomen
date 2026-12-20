@@ -751,6 +751,27 @@ pub struct float: Stringable {
 	}
 
 	/**
+	 * Parse all of `s` as a decimal number: an optional sign, digits with an optional
+	 * point, and an optional exponent, or the `inf`, `-inf` and `nan` that `to_string`
+	 * writes. null when `s` is anything else (empty, spaces, hex, other text after the
+	 * number) or the number is too large for a float.
+	 **/
+	pub func parse_or_null = (string s, out float?) {
+		var end = 0
+		const value = float.parse_at(s, 0, s.length, ref end)
+		if end == 0 {
+			if s == "inf" || s == "-inf" || s == "nan" {
+				return float.strtod(s)
+			}
+			return null
+		}
+		if end != s.length || value - value != 0.0 {
+			return null
+		}
+		return value
+	}
+
+	/**
 	 * Parse the decimal number at byte `start` of `s` (bytes before `len`): an optional
 	 * sign, digits with an optional point (at least one digit), and an optional exponent,
 	 * as `strtod` reads them. `end` is set just past the number's text, or left at `start`
