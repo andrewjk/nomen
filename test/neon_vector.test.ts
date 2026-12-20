@@ -349,8 +349,9 @@ test("vector loop is unrolled to two groups per iteration", () => {
 	// Two lane copies: the second stores one group (16 bytes) past the first,
 	// off bases computed before the loop (asm_loop_address.ts); the counter
 	// steps 2 group units per iteration.
+	const setup = code.slice(code.indexOf(".Lneon_0_np:"), code.indexOf(".Lneon_0_rot:"));
 	for (const base of ["x11", "x12"]) {
-		const second = new RegExp(`add (x\\d+), ${base}, #16\n`).exec(code);
+		const second = new RegExp(`add (x\\d+), ${base}, #16\n`).exec(setup);
 		expect(second).not.toBe(null);
 		expect(code).toContain(`str q0, [${base}, x10, lsl #4]`);
 		expect(code).toContain(`str q0, [${second![1]}, x10, lsl #4]`);
