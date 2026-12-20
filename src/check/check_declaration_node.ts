@@ -1598,6 +1598,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 						: undefined,
 			read_only_borrow:
 				(is_ref_keyword && decl.is_loop_iterator && !decl.writable_loop_borrow) || undefined,
+			is_loop_item: (decl.is_loop_iterator && !decl.writable_loop_borrow) || undefined,
 			is_slot_walk_item: is_slot_walk_value(decl.value) || undefined,
 			is_writable_loop_borrow: (is_ref_keyword && decl.writable_loop_borrow) || undefined,
 			is_global: !in_function(status),

@@ -620,7 +620,7 @@ pub func main = () {
 	for ref t of tags {
 		Console.write_line("tag \\{t.name}")
 	}
-	for x of xs {
+	for ref x of xs {
 		x = List<int>()
 	}
 	var m = Map<string, List<int>>()

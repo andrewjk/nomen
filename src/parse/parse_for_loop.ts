@@ -22,6 +22,18 @@ export default function parse_for_loop(status: ParseStatus) {
 	// `for ref x of arr` — mutable element access (copy-out/copy-back for
 	// arrays). `for x of arr` is const by default.
 	const item_is_ref = accept("ref", status);
+	const modifier = peek_current(status);
+	if (!item_is_ref && (modifier === "var" || modifier === "const" || modifier === "mv")) {
+		add_error(
+			status,
+			"loop_item_modifier",
+			modifier === "const"
+				? "a loop item is already const — remove 'const'"
+				: `a loop item can't be '${modifier}' — write 'for ref x of …' to change the elements, or 'for x of …' to read them`,
+			start,
+		);
+		accept(modifier, status);
+	}
 	// A bare `for of arr` means the loop variable is missing: consume the
 	// `of` raw so the usual `Expected of` error fires below instead of a
 	// misleading reserved-word error.

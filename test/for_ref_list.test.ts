@@ -201,3 +201,37 @@ pub func main = () {
 		{ raw: true, arches: [arch], audit: true },
 	);
 }
+
+describe("a plain loop item is const", () => {
+	const setup = `
+mv struct Tag {
+	mv name = ""
+}
+var strings = List<string>()
+var tags = List<Tag>()
+var lists = List<List<int>>()
+var ints = List<int>()
+`;
+	test.each([
+		["a string", "strings", '"z"'],
+		["a struct", "tags", "Tag()"],
+		["a list", "lists", "List<int>()"],
+		["an int", "ints", "1"],
+	])("assigning %s item names 'for ref'", (_, list, value) => {
+		expect(errors_of(`${setup}for x of ${list} {\n\tx = ${value}\n}\n`)).toEqual([
+			"Assignment to const: x — write 'for ref x of …' to change the element",
+		]);
+	});
+
+	test.each(["var", "mv"])("'for %s' names the two forms", (word) => {
+		expect(errors_of(`${setup}for ${word} x of ints {\n}\n`)).toEqual([
+			`a loop item can't be '${word}' — write 'for ref x of …' to change the elements, or 'for x of …' to read them`,
+		]);
+	});
+
+	test("'for const' is redundant", () => {
+		expect(errors_of(`${setup}for const x of ints {\n}\n`)).toEqual([
+			"a loop item is already const — remove 'const'",
+		]);
+	});
+});

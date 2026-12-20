@@ -178,9 +178,10 @@ export default interface StackValue {
 	 * which sanctions writes only through user-written `ref` aliases).
 	 */
 	read_only_borrow?: boolean;
-	/** A name `for x of set` / `for [k, v] of map` binds to a filled slot of
-	 *  the table (SlotWalkable.nm): never assigned, since a new key or set
-	 *  value would sit in the wrong slot. */
+	/** The item a plain `for x of xs` binds, or a name `for [k, v] of map`
+	 *  does: never assigned (`for ref x` makes a writable one). */
+	is_loop_item?: boolean;
+	/** A loop item over a `Map` or `Set`, which have no `for ref`. */
 	is_slot_walk_item?: boolean;
 	/** The `for ref x of xs` item: a writable borrow of the element the
 	 *  loop is visiting. A write through it changes that slot, which the

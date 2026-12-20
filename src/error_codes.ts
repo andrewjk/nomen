@@ -307,6 +307,7 @@ export const ERROR_CODES = {
 	lock_borrow_escapes: "error",
 	locked_needs_binding: "error",
 	loop_ignores_cancellation: "warning",
+	loop_item_modifier: "error",
 	map_loop_needs_pair: "error",
 	match_case_type: "error",
 	match_else_outside_braces: "error",

@@ -314,7 +314,8 @@ switch {
 	case _ { ... }              // catch-all (there is no `else` arm)
 }
 for i of 0 .. 10 { ... }       // exclusive range
-for item of array { ... }
+for item of array { ... }      // item is const
+for ref item of array { ... }  // writes to item change the element
 for x of set { ... }           // a Set's values, in no set order
 for [key, value] of map { ... } // `_` skips one; `for x of map` is an error
 while cond { ... }

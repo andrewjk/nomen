@@ -791,11 +791,17 @@ export default function check_assignment_node(
 		// — unlike a plain `ref` re-point below. The ordinary assignment
 		// path still checks the right side (a bare variable needs 'mv' or
 		// '.copy()').
-	} else if (left_value.is_slot_walk_item && assign.left_value!.node_type === "value") {
+	} else if (left_value.is_loop_item && assign.left_value!.node_type === "value") {
+		// A plain loop item is const for every element type. A string or struct
+		// one borrows its slot, so a store would replace the element (or a
+		// map's key); `for ref` is how to ask for that.
+		const hint = left_value.is_slot_walk_item
+			? ""
+			: ` — write 'for ref ${left_value_name} of …' to change the element`;
 		add_error(
 			status,
 			"assign_to_const",
-			`Assignment to const: ${left_value_name}`,
+			`Assignment to const: ${left_value_name}${hint}`,
 			assign.left_value!.start,
 		);
 		return false;

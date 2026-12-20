@@ -4003,8 +4003,9 @@ the body doesn't change the number of passes. `for i of 0..xs.length` runs once
 for each element `xs` had when the loop started, even if the body pushes onto
 `xs`.
 
-Loop variables are **const by default**. Use `for ref x of arr` to change the
-elements:
+Loop variables are **const**: assigning to `x` in `for x of arr` is an error,
+whatever the element type. Use `for ref x of arr` to change the elements. There
+is no `for var`; for a copy you can change, write `var y = x` in the body:
 
 ```
 var Point[] points = [Point(0, 0), Point(0, 0)]
