@@ -1,0 +1,225 @@
+import { is_scalar_type } from "../../built_in_types.ts";
+import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
+import AccessNode from "../../nodes/AccessNode.ts";
+import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
+import DeclarationNode from "../../nodes/DeclarationNode.ts";
+import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
+import type FunctionNode from "../../nodes/FunctionNode.ts";
+import type Type from "../../nodes/Type.ts";
+import ValueNode from "../../nodes/ValueNode.ts";
+import check_node from "../check_node.ts";
+import type CheckStatus from "../CheckStatus.ts";
+import type StackValue from "../StackValue.ts";
+import { ungroup } from "./hoist_array_temp.ts";
+import { place_of } from "./param_aliasing.ts";
+import { clone_type } from "./tuple_struct.ts";
+import type_from_value_node from "./type_from_value_node.ts";
+
+/**
+ * Operands and arguments run left to right, each one's side effects complete
+ * before the next (SPEC, "Evaluation Order"). Two things break that without
+ * help: the checker hoists a later argument's call into a temporary built
+ * before the statement, and a backend may load a plain variable on the left
+ * after it has run the right. Neither matters unless one side writes what the
+ * other reads, so in that case the earlier value is saved to a temporary of
+ * its own first.
+ */
+
+/** What running an expression may write: variables by name, and globals. */
+interface Writes {
+	names: Set<string>;
+	globals: boolean;
+}
+
+/** The variable a place is reached from: `b` for `b`, `b.x` and `b.at(i).y`. */
+function root_name(node: BaseNode | undefined): string | undefined {
+	while (node) {
+		if (node.node_type === "value") return (node as ValueNode).value;
+		if (node.node_type === "grouped") node = (node as unknown as { value: BaseNode }).value;
+		else if (node.node_type === "access") node = (node as AccessNode).target;
+		else return undefined;
+	}
+	return undefined;
+}
+
+function find_value(name: string, status: CheckStatus): StackValue | undefined {
+	return status.values.findLast((v) => v.name === name);
+}
+
+function add_root(node: BaseNode | undefined, writes: Writes, status: CheckStatus): void {
+	let name = root_name(node);
+	while (name && !writes.names.has(name)) {
+		writes.names.add(name);
+		// Writing through `ref r = x` writes `x`.
+		name = find_value(name, status)?.ref_source?.split(".")[0];
+	}
+}
+
+function collect_writes(node: BaseNode, writes: Writes, status: CheckStatus): void {
+	// Creating a lambda runs nothing.
+	if (node.node_type === "func") return;
+	if (node.node_type === "func_call" || node.node_type === "access_func") {
+		const call = node as FunctionCallNode | AccessFunctionCallNode;
+		for (const i of call.ref_param_indices ?? []) add_root(call.params[i], writes, status);
+		const func: FunctionNode | undefined = call.resolved_function;
+		// A System function can't reach a program's globals. (A closure copies
+		// the locals it captures, so globals are all it can write too.)
+		if (!func?.is_library) writes.globals = true;
+	}
+	if (node.node_type === "access") {
+		const access = node as AccessNode;
+		if (access.access.node_type === "access_func") {
+			const self = (access.access as AccessFunctionCallNode).resolved_function?.params[0];
+			if (!self || !self.is_self_param || self.is_ref || self.type?.is_ref) {
+				add_root(access.target, writes, status);
+			}
+		}
+	}
+	for (const child of child_nodes(node)) collect_writes(child, writes, status);
+}
+
+/** What running `nodes` may write, or undefined when they call nothing. */
+function writes_of(nodes: BaseNode[], status: CheckStatus): Writes | undefined {
+	const writes: Writes = { names: new Set(), globals: false };
+	for (const node of nodes) collect_writes(node, writes, status);
+	return writes.names.size || writes.globals ? writes : undefined;
+}
+
+/** Whether `node` reads a variable that `writes` may change. */
+function reads_written(node: BaseNode, writes: Writes, status: CheckStatus): boolean {
+	if (node.node_type === "func") return false;
+	if (node.node_type === "value") {
+		const name = (node as ValueNode).value;
+		if (typeof name !== "string" || !/^[A-Za-z_]/.test(name)) return false;
+		if (writes.names.has(name)) return true;
+		if (!writes.globals) return false;
+		const value = find_value(name, status);
+		return !!value?.is_global && value.declaration !== "const";
+	}
+	return child_nodes(node).some((child) => reads_written(child, writes, status));
+}
+
+/** A value that can be saved: a plain scalar or string, not a reference. */
+function can_save(type: Type | undefined): type is Type {
+	return (
+		!!type?.name &&
+		(is_scalar_type(type.name) || type.name === "string") &&
+		!type.is_array &&
+		!type.is_view &&
+		!type.is_nullable &&
+		!type.is_pointer
+	);
+}
+
+/** Save `value` to a temporary built before `status.allocations[at]`. */
+function save(value: BaseNode, type: Type, at: number, status: CheckStatus): ValueNode {
+	const saved_type = clone_type(type);
+	saved_type.is_ref = undefined;
+	const name = `_param_${status.var_name_counter.value++}`;
+	let source = ungroup(value);
+	if (type.name === "string" && place_of(source)) {
+		// Reading a string only borrows its buffer, which the write frees.
+		source = new AccessNode(value.start, source, new AccessFunctionCallNode(value.start, "copy"));
+		check_node(source, status);
+	}
+	const temp = new DeclarationNode(value.start, "private", "const", name, saved_type, source);
+	status.allocations.splice(at, 0, temp);
+	return new ValueNode(value.start, name, saved_type);
+}
+
+/**
+ * The left operand to use once the right has been checked: `left` itself, or
+ * a read of its saved value. `at` is how many temporaries were hoisted before
+ * the right operand's check.
+ */
+export function keep_left_first(
+	left: BaseNode,
+	left_type: Type,
+	right: BaseNode,
+	at: number,
+	status: CheckStatus,
+): BaseNode {
+	if (!can_save(left_type)) return left;
+	const hoisted = status.allocations.slice(at);
+	const right_parts = [right, ...hoisted];
+	const writes = writes_of(right_parts, status);
+	if (writes && reads_written(left, writes, status)) return save(left, left_type, at, status);
+	if (hoisted.length && calls(left)) {
+		const left_writes = writes_of([left], status);
+		if (
+			hoisted.some(
+				(temp) => calls(temp) || (left_writes && reads_written(temp, left_writes, status)),
+			)
+		) {
+			return save(left, left_type, at, status);
+		}
+	}
+	return left;
+}
+
+/** Whether running `node` calls anything. */
+function calls(node: BaseNode): boolean {
+	if (node.node_type === "func") return false;
+	if (node.node_type === "func_call" || node.node_type === "access_func") return true;
+	return child_nodes(node).some(calls);
+}
+
+/** Run every call in `values` now, in this order: they are about to be reordered. */
+export function save_calls(values: BaseNode[], status: CheckStatus): void {
+	for (let i = 0; i < values.length; i++) {
+		const type = type_from_value_node(values[i], status);
+		if (!calls(values[i]) || !can_save(type)) continue;
+		values[i] = save(values[i], type, status.allocations.length, status);
+		if (type.name === "string") (values[i] as ValueNode).is_moved = true;
+	}
+}
+
+/**
+ * Save the plain-variable arguments before `index` that the argument at
+ * `index` may write. (Any other earlier argument already has a temporary.)
+ * `is_borrowed(i)` marks an argument passed as `ref` or `mv`.
+ */
+export function keep_arguments_first(
+	params: BaseNode[],
+	index: number,
+	at: number,
+	is_borrowed: (i: number) => boolean,
+	status: CheckStatus,
+): void {
+	let writes: Writes | undefined;
+	for (let i = index - 1; i >= 0; i--) {
+		const param = params[i];
+		if (param.node_type !== "value" || is_borrowed(i)) continue;
+		const type = (param as ValueNode).type ?? find_value((param as ValueNode).value, status)?.type;
+		if (!can_save(type)) continue;
+		writes ??= writes_of([params[index], ...status.allocations.slice(at)], status);
+		if (!writes) return;
+		if (reads_written(param, writes, status)) params[i] = save(param, type, at, status);
+	}
+}
+
+/**
+ * The same for a literal's values (`[t, bump(ref t)]`, `[ x = t, … ]`), once
+ * the one at `index` has been checked.
+ */
+export function keep_values_first(
+	values: BaseNode[],
+	index: number,
+	at: number,
+	status: CheckStatus,
+): void {
+	for (let i = index - 1; i >= 0; i--) {
+		const type = type_from_value_node(values[i], status);
+		const value = values[i];
+		values[i] = keep_left_first(value, type, values[index], at, status);
+		// The literal owns its strings: it takes the saved copy.
+		if (values[i] !== value && type.name === "string") (values[i] as ValueNode).is_moved = true;
+	}
+}
+
+/** Whether running `right` may change the variable or field `left`. */
+export function writes_place(right: BaseNode, left: BaseNode, status: CheckStatus): boolean {
+	const writes = writes_of([left], status) ? undefined : writes_of([right], status);
+	return !!writes && reads_written(left, writes, status);
+}

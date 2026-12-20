@@ -961,3 +961,22 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 `Task.any` do). A plain `[int?, int]` tuple is fine. Tuples holding a heap array
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
+
+## Evaluation order: the places still out of order
+
+Operands, arguments and literal values run left to right
+(`check/utils/eval_order.ts`, `test/evaluation_order.test.ts`). Left over, on
+the native backends:
+
+- **A `switch` runs a later case's call before the earlier cases' tests.**
+  With `u` at 1, `case u == 1 { … } case id(bump(ref u)) == 2 { … }` bumps `u`
+  first, so the wrong case can run. The call inside a case's condition is
+  hoisted to a temporary (`switch_case.condition.allocations`) that both
+  `build_switch_node.ts` files emit ahead of the chain; each case's
+  temporaries need to be built in the path where the earlier cases failed.
+- **Named arguments run in parameter order**, not the order written
+  (`sub(b = say(1), a = say(2))` runs `say(2)` first), because
+  `bind_named_args` reorders them before they are checked. SPEC doesn't say
+  which it should be.
+- **A spread base that is a plain call runs after the overrides**:
+  `[ .. mk(0), y = say(1) ]` runs `say(1)`, then `mk(0)`.

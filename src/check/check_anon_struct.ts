@@ -7,6 +7,7 @@ import Type from "../nodes/Type.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { get_or_create_anon_struct } from "./utils/anon_struct.ts";
+import { keep_values_first, save_calls } from "./utils/eval_order.ts";
 import { mangled_label } from "./utils/function_overload.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
 import { is_owning_struct_type } from "./utils/ownership.ts";
@@ -55,12 +56,14 @@ export default function check_anon_struct(node: AnonStructNode, status: CheckSta
 		}
 		seen.add(field.name);
 
+		const hoisted_before = status.allocations.length;
 		if (!check_node(field.value, status)) {
 			result = false;
+		} else {
+			keep_fields_first(node, field, hoisted_before, status);
 		}
 		const field_type = type_from_value_node(field.value, status);
 		fields.push({ name: field.name, type: field_type });
-		value_by_name.set(field.name, field.value);
 	}
 	status.expected_type = old_expected;
 
@@ -69,12 +72,18 @@ export default function check_anon_struct(node: AnonStructNode, status: CheckSta
 	// The struct's `#init` params are in name-sorted order; pass the field
 	// values in that same order.
 	const sorted_names = fields.map((f) => f.name).sort((a, b) => a.localeCompare(b));
-	const params = sorted_names.map((n) => value_by_name.get(n)!);
 
 	const constructor = new FunctionCallNode(node.start, struct.name);
-	constructor.params = params;
+	constructor.params = node.fields.map((f) => f.value);
 	constructor.type = new Type(struct.name);
+	// The values run in the order they are written, not the sorted one.
 	hoist_struct_params(constructor, status);
+	if (fields.some((f, i) => f.name !== sorted_names[i])) {
+		save_calls(constructor.params, status);
+		constructor.written_order = fields.map((f) => sorted_names.indexOf(f.name));
+	}
+	fields.forEach((f, i) => value_by_name.set(f.name, constructor.params[i]));
+	constructor.params = sorted_names.map((n) => value_by_name.get(n)!);
 
 	replace_in_place(node, constructor);
 	return result;
@@ -191,8 +200,11 @@ function check_anon_struct_with_base(node: AnonStructNode, status: CheckStatus):
 			continue;
 		}
 		status.expected_type = target.type;
+		const hoisted_before = status.allocations.length;
 		if (!check_node(field.value, status)) {
 			result = false;
+		} else {
+			keep_fields_first(node, field, hoisted_before, status);
 		}
 		field.type = target.type;
 	}
@@ -251,4 +263,16 @@ function replace_in_place(target: AnonStructNode, source: FunctionCallNode) {
 	if (source.resolved_function) {
 		set_resolved_function(target as unknown as FunctionCallNode, source.resolved_function);
 	}
+}
+
+/** Keep the fields before `field` ahead of its side effects (eval_order.ts). */
+function keep_fields_first(
+	node: AnonStructNode,
+	field: AnonStructNode["fields"][number],
+	hoisted_before: number,
+	status: CheckStatus,
+): void {
+	const values = node.fields.map((f) => f.value);
+	keep_values_first(values, node.fields.indexOf(field), hoisted_before, status);
+	node.fields.forEach((f, i) => (f.value = values[i]));
 }

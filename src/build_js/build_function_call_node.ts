@@ -1,6 +1,8 @@
 import { is_interp_name, parse_interp_name } from "../check/utils/interp_arg_kinds.ts";
+import type BaseNode from "../nodes/BaseNode.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
+import type ValueNode from "../nodes/ValueNode.ts";
 import { expr } from "./build_node.ts";
 import { struct_init_expression, struct_zero_object } from "./build_struct_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
@@ -145,7 +147,14 @@ function struct_constructor(
 			);
 		}
 	}
-	return `${node.mangled_name ?? init_label(node.name)}(${args.join(", ")})`;
+	const label = node.mangled_name ?? init_label(node.name);
+	if (node.written_order && !node.params.every((p) => is_plain_value(p, status))) {
+		const written = node.written_order.map((i) => args[i]);
+		const names = args.map((_, i) => `__f${i}`);
+		const params = node.written_order.map((i) => names[i]);
+		return `((${params.join(", ")}) => ${label}(${names.join(", ")}))(${written.join(", ")})`;
+	}
+	return `${label}(${args.join(", ")})`;
 }
 
 /** A System-library struct's constructor expression (lowered on demand). */
@@ -183,4 +192,9 @@ function with_field_overrides(
 		.map((o) => `__o.${o.name} = ${expr(o.value, status)};`)
 		.join(" ");
 	return `(() => { const __o = ${constructed}; ${sets} return __o; })()`;
+}
+
+/** A literal or a variable: building it runs nothing. */
+function is_plain_value(node: BaseNode, status: BuildStatus): boolean {
+	return node.node_type === "value" && !status.allocations?.has((node as ValueNode).value);
 }

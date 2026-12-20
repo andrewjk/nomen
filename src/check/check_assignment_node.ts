@@ -49,6 +49,7 @@ import {
 	matching_set_method,
 } from "./utils/element_copy.ts";
 import { element_read_owner_error } from "./utils/element_read_copy.ts";
+import { writes_place } from "./utils/eval_order.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of, verify_field_effects_at_assignment } from "./utils/field_effects.ts";
 import {
@@ -489,7 +490,10 @@ export default function check_assignment_node(
 		if (
 			((lhs_struct || lhs_type.is_array) && !lhs_type.is_pointer) ||
 			scalar_divmod ||
-			string_concat
+			string_concat ||
+			// `t += bump(ref t)` reads `t` before the call: the raw store
+			// reads it after.
+			(is_primitive && writes_place(assign.right_value, assign.left_value, status))
 		) {
 			// The rewritten op starts at the LEFT operand — the same position
 			// the binary spelling's op node carries — so operator errors

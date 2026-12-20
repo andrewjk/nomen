@@ -29,6 +29,13 @@ export default class FunctionCallNode extends BaseNode {
 	 * (bind_named_args), so passes after the check never see it.
 	 */
 	param_names?: (string | undefined)[];
+	/**
+	 * The argument indices in the order they were written, when that isn't
+	 * parameter order (an anonymous struct's fields are sorted by name). The
+	 * native backends don't need it: the checker saves the calls first. JS
+	 * builds those temporaries in place, so it reorders at the call.
+	 */
+	written_order?: number[];
 	ref_param_indices?: number[];
 	move_param_indices?: number[];
 	/**

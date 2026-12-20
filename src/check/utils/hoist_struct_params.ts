@@ -2,6 +2,7 @@ import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { keep_values_first } from "./eval_order.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
 /**
@@ -47,7 +48,10 @@ export default function hoist_struct_params(
 			param_type,
 			param,
 		);
+		const at = status.allocations.length;
 		status.allocations.push(hoisted);
 		constructor.params[i] = new ValueNode(param.start, declaration_name, param_type);
+		// The values before it still run first.
+		keep_values_first(constructor.params, i, at, status);
 	}
 }

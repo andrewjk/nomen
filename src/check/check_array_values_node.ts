@@ -13,6 +13,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
+import { keep_values_first } from "./utils/eval_order.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import { nullable_slot_element, wrap_slot_value } from "./utils/generic_arg_wrap.ts";
 import { is_owned_array_call } from "./utils/hoist_array_temp.ts";
@@ -249,12 +250,14 @@ function check_as_tuple(
 	for (let i = 0; i < array.values.length; i++) {
 		const value = array.values[i];
 		status.expected_type = tuple_element_types[i];
+		const hoisted_before = status.allocations.length;
 		if (!check_node(value, status)) {
 			result = false;
 			status.expected_type = old_expected;
 			continue;
 		}
 		status.expected_type = old_expected;
+		keep_values_first(array.values, i, hoisted_before, status);
 		const vt = type_from_value_node(value, status);
 		value_types.push(vt);
 		check_type_and_value_match(
@@ -659,11 +662,14 @@ function check_as_array_or_inferred_tuple(
 	let result = true;
 	const value_types: Type[] = [];
 	const errors_before = status.errors.length;
-	for (let value of array.values) {
+	for (let i = 0; i < array.values.length; i++) {
+		const value = array.values[i];
+		const hoisted_before = status.allocations.length;
 		if (!check_node(value, status)) {
 			result = false;
 			continue;
 		}
+		keep_values_first(array.values, i, hoisted_before, status);
 		value_types.push(type_from_value_node(value, status));
 	}
 

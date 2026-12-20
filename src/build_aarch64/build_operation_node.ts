@@ -2368,14 +2368,15 @@ function build_operation_node_root(
 				emit_asm(status, `mov x1, #1\n`);
 			}
 		};
-		pair(node.right_value);
-		emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
+		// Left first; the comparison itself is symmetric.
 		pair(node.left_value);
-		emit_asm(status, `ldp x3, x2, [sp], #16\n`); // right value, right flag
+		emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
+		pair(node.right_value);
+		emit_asm(status, `ldp x3, x2, [sp], #16\n`); // left value, left flag
 		emit_asm(status, `cmp x0, x3\n`);
 		emit_asm(status, `cset x4, eq\n`); // values equal
 		emit_asm(status, `cmp x1, #0\n`);
-		emit_asm(status, `cset x5, eq\n`); // left is null
+		emit_asm(status, `cset x5, eq\n`); // right is null
 		emit_asm(status, `orr x4, x4, x5\n`);
 		emit_asm(status, `cmp x1, x2\n`);
 		emit_asm(status, `cset x5, eq\n`); // same nullness
@@ -2400,11 +2401,11 @@ function build_operation_node_root(
 		const right_owned = is_owned_heap_temp(node.right_value, status);
 		if (left_owned || right_owned) {
 			// An owned temp operand (`list.at_or_panic(i) == key`) is compared
-			// and then freed: nothing else owns it. Frame: right pair at
-			// [sp], left pair at [sp, #16], result at [sp, #32].
-			emit_view_string_arg(node.right_value, status);
-			emit_asm(status, `stp x0, x1, [sp, #-48]!\n`);
+			// and then freed: nothing else owns it. Frame: left pair at
+			// [sp], right pair at [sp, #16], result at [sp, #32].
 			emit_view_string_arg(node.left_value, status);
+			emit_asm(status, `stp x0, x1, [sp, #-48]!\n`);
+			emit_view_string_arg(node.right_value, status);
 			emit_asm(status, `stp x0, x1, [sp, #16]\n`);
 			emit_asm(status, `ldr x2, [sp, #8]\n`);
 			emit_asm(status, `cmp x1, x2\n`);
@@ -2419,11 +2420,11 @@ function build_operation_node_root(
 			emit_asm(status, `mov x0, #${node.op === "!=" ? 1 : 0}\n`);
 			emit_asm(status, `${done_label}:\n`);
 			emit_asm(status, `str x0, [sp, #32]\n`);
-			if (left_owned) {
+			if (right_owned) {
 				emit_asm(status, `ldr x0, [sp, #16]\n`);
 				emit_free(status);
 			}
-			if (right_owned) {
+			if (left_owned) {
 				emit_asm(status, `ldr x0, [sp]\n`);
 				emit_free(status);
 			}
@@ -2431,15 +2432,15 @@ function build_operation_node_root(
 			emit_asm(status, `add sp, sp, #48\n`);
 			return;
 		}
-		// (ptr, len) for the right operand, spilled; then the left.
-		emit_view_string_arg(node.right_value, status);
-		emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
+		// (ptr, len) for the left operand, spilled; then the right.
 		emit_view_string_arg(node.left_value, status);
+		emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
+		emit_view_string_arg(node.right_value, status);
 		emit_asm(status, `ldr x2, [sp, #8]\n`);
 		emit_asm(status, `cmp x1, x2\n`);
 		emit_asm(status, `b.ne ${len_ne_label}\n`);
 		emit_asm(status, `mov x2, x1\n`); // size
-		emit_asm(status, `ldr x1, [sp]\n`); // right ptr
+		emit_asm(status, `ldr x1, [sp]\n`); // left ptr
 		emit_asm(status, `bl _memcmp\n`);
 		emit_asm(status, `cmp x0, #0\n`);
 		emit_asm(status, `cset x0, ${node.op === "==" ? "eq" : "ne"}\n`);
@@ -2489,19 +2490,19 @@ function build_operation_node_root(
 
 		if (node.type?.name === "string" || node.operator_func.struct_name === "string") {
 			// Fat-string operator call: each operand is a (ptr, len) pair.
-			// Evaluate right, spill its pair; evaluate left into (x0, x1);
-			// reload right's pair into (x2, x3); call. Owned-temp frees happen
+			// Evaluate left, spill its pair; evaluate right, spill its pair;
+			// reload both into (x0, x1) and (x2, x3); call. Owned-temp frees happen
 			// after the call (the callee has copied by then), and a string
 			// result's pair is spilled across the frees.
-			const right_spill_pair = allocate_stack_space(status, 16, 16);
-			build_operator_operand(node.right_value, "x0", status);
-			ensure_newline(status);
-			emit_pair_store_x29(status, right_spill_pair);
-
 			const left_spill_pair = allocate_stack_space(status, 16, 16);
 			build_operator_operand(node.left_value, "x0", status);
 			ensure_newline(status);
 			emit_pair_store_x29(status, left_spill_pair);
+
+			const right_spill_pair = allocate_stack_space(status, 16, 16);
+			build_operator_operand(node.right_value, "x0", status);
+			ensure_newline(status);
+			emit_pair_store_x29(status, right_spill_pair);
 			// Self = left pair in (x0, x1); other = right pair in (x2, x3).
 			emit_pair_load_x29(status, left_spill_pair);
 			emit_pair_load_x29(status, right_spill_pair, "x2", "x3");
@@ -2539,21 +2540,19 @@ function build_operation_node_root(
 			return;
 		}
 
-		// Evaluate right operand, spill to stack (left evaluation may clobber x1)
-		const right_spill = allocate_stack_space(status, 8);
-		build_operator_operand(node.right_value, "x0", status);
-		ensure_newline(status);
-		emit_asm(status, `str x0, [x29, #${right_spill}]\n`);
-
-		// Always spill left operand — nested ops (e.g. s * n) return in x0
-		// which we must preserve through the spill/restore sequence.
+		// Evaluate left, spill it (the right's evaluation may clobber x0),
+		// then the right, spilled for the free below.
 		const left_spill = allocate_stack_space(status, 8);
 		build_operator_operand(node.left_value, "x0", status);
 		ensure_newline(status);
 		emit_asm(status, `str x0, [x29, #${left_spill}]\n`);
 
-		// Restore right operand into x1
-		emit_asm(status, `ldr x1, [x29, #${right_spill}]\n`);
+		const right_spill = allocate_stack_space(status, 8);
+		build_operator_operand(node.right_value, "x0", status);
+		ensure_newline(status);
+		emit_asm(status, `str x0, [x29, #${right_spill}]\n`);
+		emit_asm(status, `mov x1, x0\n`);
+		emit_asm(status, `ldr x0, [x29, #${left_spill}]\n`);
 
 		// Re-establish the result sret buffer AFTER operand evaluation: a
 		// CALL operand clobbers x8 (the indirect-result register), so a

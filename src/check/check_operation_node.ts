@@ -40,6 +40,7 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import { member_case_name } from "./utils/error_member.ts";
+import { keep_left_first } from "./utils/eval_order.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import flatten_string_concat from "./utils/flatten_string_concat.ts";
 import { expr_to_string, restore_all_bounds, snapshot_all_bounds } from "./utils/flow_bounds.ts";
@@ -558,11 +559,22 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		}
 	}
 	status.expected_type = right_expected;
+	const hoisted_before_right = status.allocations.length;
 	const right_result = check_node(op.right_value, status);
 	status.expected_type = old_expected_type;
 	status.allow_null_value = old_allow_null;
 	if (!right_result) {
 		return false;
+	}
+	// (`??` runs the right side only when the left is null.)
+	if (op.op !== "??") {
+		op.left_value = keep_left_first(
+			op.left_value,
+			left_type,
+			op.right_value,
+			hoisted_before_right,
+			status,
+		);
 	}
 
 	const right_type = type_from_value_node(op.right_value, status);

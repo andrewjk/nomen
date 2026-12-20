@@ -55,6 +55,7 @@ import compound_index_bounds from "./utils/compound_index_bounds.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
 import { container_accessor_call } from "./utils/element_copy.ts";
 import { enumerable_shape_of } from "./utils/enumerable.ts";
+import { keep_arguments_first } from "./utils/eval_order.ts";
 import evaluate_const_condition, {
 	evaluate_numeric_or_bool,
 	NON_NEGATIVE_FIELDS,
@@ -812,6 +813,7 @@ export default function check_function_call(
 			}
 		}
 
+		const hoisted_before_param = status.allocations.length;
 		if (!check_node(param, status)) {
 			status.expected_type = old_expected_type;
 			status.allow_null_value = old_allow_null;
@@ -2738,6 +2740,20 @@ export default function check_function_call(
 				if (!(node as FunctionCallNode).move_param_indices!.includes(i))
 					(node as FunctionCallNode).move_param_indices!.push(i);
 			}
+		}
+		if (i > 0) {
+			const is_borrowed = (k: number): boolean => {
+				const other = func.params[k + self_offset];
+				return (
+					!!node.ref_param_indices?.includes(k) ||
+					!!node.move_param_indices?.includes(k) ||
+					!!node.swap_params?.has(k) ||
+					!!other?.is_ref ||
+					!!other?.type.is_ref ||
+					!!other?.is_moved
+				);
+			};
+			keep_arguments_first(node.params, i, hoisted_before_param, is_borrowed, status);
 		}
 	}
 	enforce_async_scoped_receiver(node, func, self_offset, self_target, status);
