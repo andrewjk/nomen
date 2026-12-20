@@ -4,6 +4,7 @@ import build from "../src/build";
 import { set_access_staging_enabled } from "../src/build_aarch64/access_staging";
 import { set_field_licm_enabled } from "../src/build_aarch64/asm_field_licm";
 import { set_fp_dce_enabled } from "../src/build_aarch64/asm_fp_dce";
+import { set_dead_slots_enabled } from "../src/build_aarch64/asm_late_dce";
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch";
 import { set_region_pool_enabled } from "../src/build_aarch64/utils/nir_regalloc";
 import { output_batch } from "./output_batch";
@@ -104,6 +105,8 @@ test("kill-switch restores the hoisted-temp slot staging", () => {
 	set_fp_dce_enabled(false);
 	// (So would slot scratch: it moves the staging slot into a register.)
 	set_slot_scratch_enabled(false);
+	// (And the dead-slot sweep: nothing reads the slot.)
+	set_dead_slots_enabled(false);
 	try {
 		const off = compile(LOAD_LOAD_STORE);
 		const body = first_loop_body(off, "f");
@@ -115,6 +118,7 @@ test("kill-switch restores the hoisted-temp slot staging", () => {
 		set_access_staging_enabled(true);
 		set_fp_dce_enabled(true);
 		set_slot_scratch_enabled(true);
+		set_dead_slots_enabled(true);
 	}
 });
 

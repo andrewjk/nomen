@@ -240,3 +240,19 @@ constants and shifts (444 → 403 instructions) saves 1.
   cycles a value on C and 102 → 120 on aarch64.
 - One append at the end of `float.to_decimal` instead of five early returns
   (2026-12-21): 93 → 87 cycles a value on aarch64, but 63 → 70 on C.
+- Dropping `advance`'s prologue and epilogue on aarch64 nbody (2026-12-21): it
+  saves seven FP registers, two x registers and an unused frame, but a hand
+  edit removing most of them ran 102 → 101 cycles a call. C's lead (90) is
+  its cross-pair vectorising, 237 instructions a call against 319.
+- mandelbrot on aarch64 (2026-12-21): `mbrot8`'s block loop stores `zr`,
+  `zi` and `d` (twelve q slots) at the bottom and reloads them at the top.
+  A hand edit keeping all twelve in registers ran 736 → 667 Mcycles (C 617);
+  only `zr`/`zi` gave 716, only `d` nothing. A late pass can only pick
+  carriers the function never names (four here: v26–v29), so it needs
+  vector-register liveness, or temp renaming, to reach twelve. Prototype
+  in the session scratchpad (`vsp.keep.ts.bak`): loop shape, frame-base
+  tracking and carrier rewrite all work.
+  With carriers also taken from registers the function uses only after
+  the loop (written before read on each exit), it found six and ran
+  768 → 754; the hand edit with the same six reached 739 (its copies
+  folded). Nine slots (needs callee-saved v10–v12) measured 722.
