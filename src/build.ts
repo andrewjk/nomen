@@ -1549,6 +1549,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// passes and validators (the helpers branch to libc).
 		status.code = join_lines(a64_lines) + A64_EMPTY_STRING_RUNTIME;
 	}
+	if (options.arch !== "aarch64" && status.emit_mode === "all" && status.weak_runtime_emitted) {
+		drop_unneeded_weak_invalidates(status, companion);
+	}
 	if (status.local_functions_used) {
 		// A companion is a second translation unit that may call any of
 		// them, so they keep external linkage when there is one.
@@ -1577,6 +1580,22 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		weak_runtime_defined: status.weak_runtime_emitted,
 		skipped_reached: !!skipped_reached,
 	};
+}
+
+/**
+ * A class destroy invalidates the WeakHandle slots that hold the object
+ * (`__nomen_weak_invalidate`), but a slot only exists once something
+ * registers one. In a whole program where nothing does, the registry is
+ * never allocated and every invalidate returns at once, so the calls go:
+ * one load and branch per destroyed object, and the inlined slot loop that
+ * made each destroy a bigger function (binarytrees -3%). A split build
+ * keeps them: the other unit may register.
+ */
+function drop_unneeded_weak_invalidates(status: BuildStatus, companion: string | undefined): void {
+	const registers = (text: string | undefined): boolean =>
+		!!text && /__nomen_weak_register\((?!void \*obj\))/.test(text);
+	if (registers(status.code) || registers(status.headers) || registers(companion)) return;
+	status.code = status.code.replaceAll("__nomen_weak_invalidate(self);\n", "");
 }
 
 /**

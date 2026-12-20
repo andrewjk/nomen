@@ -200,3 +200,25 @@ var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(a, a)
 		expect(messages.some((m) => m.includes("exactly one argument"))).toBe(true);
 	});
 });
+
+describe("WeakHandle: the destroy hook", () => {
+	const c_code = (main: string): string => {
+		const parsed = parse_raw(`import System\n${widget}\npub func main = () {\n${main}\n}\n`, {
+			arch: "c",
+		});
+		expect(parsed.errors).toEqual([]);
+		return build(parsed.root, { arch: "c" }).code;
+	};
+
+	test("a program that never makes a handle doesn't invalidate on destroy", () => {
+		const code = c_code(`	var Box<Cell> a = Box<Cell>(Cell(5))\n	Console.write_line("\\{a.id}")`);
+		expect(code).not.toContain("__nomen_weak_invalidate(self);");
+	});
+
+	test("one that makes a handle does", () => {
+		const code = c_code(
+			`	var Box<Cell> a = Box<Cell>(Cell(5))\n	var h = WeakHandle<Box<Cell>>(a)\n	Console.write_line("\\{a.id}")`,
+		);
+		expect(code).toContain("__nomen_weak_invalidate(self);");
+	});
+});
