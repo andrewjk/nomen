@@ -211,6 +211,7 @@ export function buffer_method(
 		options.copy_loads ? `__copy(${buf}[Number(${index})])` : `${buf}[Number(${index})]`;
 	switch (name) {
 		case "alloc":
+		case "alloc_unset":
 		case "alloc_int":
 		case "alloc_u32":
 		case "alloc_u8":

@@ -27,17 +27,19 @@
 // `verbatim`: its text is written back unchanged, so no digit is lost (Zig's
 // std.json keeps such numbers as text the same way); `fnum` holds its nearest
 // double for readers.
-mv struct JsonNode {
-	var kind = 0
-	var int ts = 0
-	var int tl = 0
+struct JsonNode {
+	// What the parser knows when it adds the node: constructor arguments, so a
+	// node is written once, straight into its slot.
+	var int kind
+	var int ts
+	var int tl
+	var bool integral
+	var int inum
+	var float fnum
+	var bool verbatim
 	var int child = -1
 	var int next = -1
 	var int val = -1
-	var integral = false
-	var int inum = 0
-	var float fnum = 0.0
-	var verbatim = false
 }
 
 /**
@@ -66,31 +68,23 @@ pub mv struct JsonTree {
 	 * Append a fresh null node and return its index.
 	 **/
 	func alloc_node = (ref self { nodes, arena }, out int) {
-		self.nodes.push(JsonNode())
+		self.nodes.push(JsonNode(0, 0, 0, false, 0, 0.0, false))
 		return self.nodes.length - 1
 	}
 
 	// A fresh node of `kind`: one call where the parser used to make two (alloc_node,
 	// set_kind), each with its own bounds check and slot lookup.
 	internal func alloc_kind = (ref self { nodes, arena }, int kind, out int) {
-		self.nodes.push(JsonNode())
-		const idx = self.nodes.length - 1
-		ref JsonNode n = self.nodes.at(idx)
-		n.kind = kind
-		return idx
+		self.nodes.push(JsonNode(kind, 0, 0, false, 0, 0.0, false))
+		return self.nodes.length - 1
 	}
 
 	// A fresh node of `kind` holding one exact-size copy of `text`'s bytes: the parse
 	// path's store for a number or a string with no escapes (no StringBuilder).
 	internal func alloc_text = (ref self { nodes, arena }, int kind, view string text, out int) {
-		self.nodes.push(JsonNode())
-		const idx = self.nodes.length - 1
-		ref JsonNode n = self.nodes.at(idx)
-		n.kind = kind
-		n.ts = self.arena.length()
-		n.tl = text.length
+		self.nodes.push(JsonNode(kind, self.arena.length(), text.length, false, 0, 0.0, false))
 		self.arena.append_string_view(text)
-		return idx
+		return self.nodes.length - 1
 	}
 
 	// A fresh number node: its source text, plus the value the parser read from it.
@@ -103,13 +97,19 @@ pub mv struct JsonTree {
 		bool verbatim,
 		out int,
 	) {
-		const idx = self.alloc_text(2, text)
-		ref JsonNode n = self.nodes.at(idx)
-		n.integral = integral
-		n.inum = inum
-		n.fnum = fnum
-		n.verbatim = verbatim
-		return idx
+		self.nodes.push(
+			JsonNode(
+				2,
+				self.arena.length(),
+				text.length,
+				integral,
+				inum,
+				fnum,
+				verbatim
+			)
+		)
+		self.arena.append_string_view(text)
+		return self.nodes.length - 1
 	}
 
 	/**

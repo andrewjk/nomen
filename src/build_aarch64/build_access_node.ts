@@ -3267,6 +3267,7 @@ function build_access_method(
 			"alloc_int",
 			"alloc_u32",
 			"alloc",
+			"alloc_unset",
 			"alloc_float",
 		]);
 		if (resize_methods.has(method) && status.buffer_data_cache) {

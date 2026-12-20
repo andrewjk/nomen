@@ -365,7 +365,11 @@ func json_ser_pairs = (ref JsonTree tree { nodes, arena }, int first, ref String
 }
 
 func json_ser_value = (ref JsonTree tree { nodes, arena }, int n, ref StringBuilder sb {}) {
-	var int k = tree.get_kind(n)
+	if n < 0 || n >= tree.nodes.length {
+		panic("index out of range")
+	}
+	ref JsonNode node = tree.nodes.at(n)
+	const k = node.kind
 	if k == 0 {
 		sb.append_string("null")
 		return
@@ -383,14 +387,14 @@ func json_ser_value = (ref JsonTree tree { nodes, arena }, int n, ref StringBuil
 		// float in its shortest round-trip form (as Go, serde and Zig write
 		// a parsed document back).
 		switch {
-			case tree.is_integer(n) {
-				sb.append_int(tree.get_int(n))
+			case node.integral {
+				sb.append_int(node.inum)
 			}
-			case tree.is_verbatim(n) {
+			case node.verbatim {
 				sb.append_string_view(tree.get_text_view(n))
 			}
 			case _ {
-				json_append_float(ref sb, tree.get_number(n))
+				json_append_float(ref sb, node.fnum)
 			}
 		}
 		return
@@ -401,7 +405,7 @@ func json_ser_value = (ref JsonTree tree { nodes, arena }, int n, ref StringBuil
 	}
 	if k == 4 {
 		sb.append_char('[')
-		var int child = tree.get_child(n)
+		const child = node.child
 		if child >= 0 {
 			json_ser_list(ref tree, child, ref sb)
 		}
@@ -409,7 +413,7 @@ func json_ser_value = (ref JsonTree tree { nodes, arena }, int n, ref StringBuil
 		return
 	}
 	sb.append_char('{')
-	var int child = tree.get_child(n)
+	const child = node.child
 	if child >= 0 {
 		json_ser_pairs(ref tree, child, ref sb)
 	}

@@ -151,8 +151,8 @@ and pidigits. Level with C on levenshtein. The gaps of 10% and more:
 | bench            | aarch64 | C   | Rust |
 | ---------------- | ------- | --- | ---- |
 | components       | 661     | 555 | 575  |
-| json-serde       | 65      | 52  | 53   |
-| json-serde-typed | 43      | 36  | 36   |
+| json-serde       | 54      | 46  | 53   |
+| json-serde-typed | 39      | 35  | 36   |
 | nbody            | 102     | 91  | 89   |
 | mandelbrot       | 52      | 44  | 44   |
 | lru              | 562     | 467 | 552  |

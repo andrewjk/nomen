@@ -65,7 +65,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	 **/
 	pub func push = (ref self { chunks, items, stage }, mv T value, out: self.length += 1) {
 		if self.items.cap == 0 {
-			self.items.alloc(256)
+			self.alloc_first()
 		}
 		if self.length < self.items.cap {
 			self.items.store(self.length, value)
@@ -89,6 +89,18 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		self.length += 1
 	}
 
+	// Chunk 0. An append writes its whole slot before `length` covers it, so
+	// the slots need zeroing only for the destroy walk that skips empty ones,
+	// which elements that own nothing don't have. A list of a few wide structs
+	// paid more for clearing 256 slots than for filling its own.
+	internal func alloc_first = (ref self { items }, out: self.length += 0) {
+		if T_IS_PLAIN {
+			self.items.alloc_unset(256)
+		} else {
+			self.items.alloc(256)
+		}
+	}
+
 	// Capacity for `extra` more appends: allocates chunk 0, grows the
 	// directory, and pre-callocs the target slab (the raw `ensure_chunk`'s
 	// zero-check keeps push's own calloc idempotent). Splitting it
@@ -104,7 +116,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		out int: self.length += 0
 	) {
 		if self.items.cap == 0 {
-			self.items.alloc(256)
+			self.alloc_first()
 		}
 		if self.length + extra > self.items.cap {
 			var int last = self.length + extra - 1

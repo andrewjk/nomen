@@ -435,6 +435,21 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 		return self.cap
 	}
 
+	// `alloc` without the zeroing: the slots hold whatever was there. Only for
+	// elements that own nothing (`T_IS_PLAIN`) in a container that writes every
+	// slot before reading it.
+	internal func alloc_unset = (ref self {}, int size, out int: out >= size && self.cap = size) {
+		if size < 0 {
+			panic("Buffer: negative size")
+		}
+		if self.data != 0 {
+			free(self.data)
+		}
+		self.cap = size
+		self.data = malloc(size * T_SIZE)
+		return self.cap
+	}
+
 	/**
 	 * Grow to at least `needed` slots, keeping existing slots' contents, and return the new
 	 * capacity.
