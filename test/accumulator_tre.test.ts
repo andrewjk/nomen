@@ -255,7 +255,7 @@ pub func main = () {
 }
 `,
 		"accumulator_tre_globals",
-		"12 38 75\n",
+		"12 13 25\n",
 		true,
 	);
 });

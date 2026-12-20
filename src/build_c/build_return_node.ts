@@ -1100,9 +1100,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			// literal's hoisted temp keeps (and frees) its own strings.
 			const tuple_call = node.value as FunctionCallNode;
 			const paths = tuple_string_paths(return_struct.name, status);
-			const owned = new Set(
-				tuple_owned_paths(tuple_call, paths, status.heap_strings, false, false),
-			);
+			const owned = new Set(tuple_owned_paths(tuple_call, paths, status, true, false));
 			for (const path of paths) {
 				if (owned.has(path)) continue;
 				status.code += `_return_val.${path} = nomen_str_dup(_return_val.${path});\n`;

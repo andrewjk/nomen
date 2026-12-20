@@ -231,4 +231,34 @@ pub func main = (Init init) {
 		"7 seven\n",
 		{ raw: true },
 	);
+
+	batch.test(
+		"a string built before a later element isn't copied again",
+		`
+import System
+
+struct P {
+	pub var x = 0
+}
+func word = (string s, out string) {
+	return s + "!"
+}
+func mk = (int n, out P) {
+	var p = P()
+	p.x = n
+	return p
+}
+func pair = (string s, out [string, P]) {
+	return [word(s), mk(3)]
+}
+
+pub func main = (Init init) {
+	const [s, p] = pair("a")
+	Console.write_line("\\{s} \\{p.x}")
+}
+`,
+		"tuple_string_before_struct",
+		"a! 3\n",
+		{ raw: true },
+	);
 });

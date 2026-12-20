@@ -1,3 +1,4 @@
+import { is_string_borrow } from "../../build_common/string_return_analysis.ts";
 import { is_scalar_type } from "../../built_in_types.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -118,8 +119,9 @@ function save(value: BaseNode, type: Type, at: number, status: CheckStatus): Val
 	saved_type.is_ref = undefined;
 	const name = `_param_${status.var_name_counter.value++}`;
 	let source = ungroup(value);
-	if (type.name === "string" && place_of(source)) {
-		// Reading a string only borrows its buffer, which the write frees.
+	if (type.name === "string" && (place_of(source) || is_string_borrow(source))) {
+		// A read (or a `ref out` accessor's result) only borrows the buffer,
+		// which the write frees.
 		source = new AccessNode(value.start, source, new AccessFunctionCallNode(value.start, "copy"));
 		check_node(source, status);
 	}
