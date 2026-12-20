@@ -198,4 +198,22 @@ pub func main = () {
 		"b.txt 5 -1 /tmp/a\n",
 		{ raw: true },
 	);
+
+	// Float arguments travel in d/s registers, counted apart from the int ones.
+	batch.test(
+		"float, float32 and mixed arguments reach their own registers",
+		`
+foreign func fma = (float a, float b, float c, out float)
+foreign func fmaf = (float32 a, float32 b, float32 c, out float32)
+foreign func ldexp = (float x, int32 n, out float)
+foreign func fmodf = (float32 a, float32 b, out float32)
+func two = (out float) {
+	return 2.0
+}
+const x = 3.0
+Console.write("\\{fma(two(), x, 1.0)} \\{fmaf(1.5, 2.0, 0.25)} \\{ldexp(1.5, 4)} \\{fmodf(7.5, 2.0)} \\{fma(x, fma(x, x, 1.0), two())}")
+`,
+		"foreign_float_args",
+		`7.0 3.25 24.0 1.5 32.0`,
+	);
 });
