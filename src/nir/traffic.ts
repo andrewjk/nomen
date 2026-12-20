@@ -1,3 +1,5 @@
+import hoisted_ref_names from "../build_common/hoisted_ref_names.ts";
+import type BaseNode from "../nodes/BaseNode.ts";
 import { lower_function } from "./from_ast.ts";
 import { is_identifier_like } from "./from_ast.ts";
 import type { NirExpr, NirFunction, NirStmt } from "./nir.ts";
@@ -104,7 +106,21 @@ class TrafficWalker {
 		for (const s of list) this.stmt(s, depth);
 	}
 
+	hoisted_refs(node: BaseNode | undefined, s: NirStmt): void {
+		if (!node) return;
+		const scope = (s as { hoist_scope?: ReadonlyMap<string, string> }).hoist_scope;
+		for (const name of hoisted_ref_names(node)) {
+			this.report.ref_arg_names.add(scope?.get(name) ?? name);
+		}
+	}
+
 	stmt(s: NirStmt, depth: number): void {
+		if (s.kind === "switch_match") {
+			this.hoisted_refs(s.scrutinee?.node, s);
+			for (const arm of s.arms) this.hoisted_refs(arm.condition?.node, s);
+		} else if (s.kind !== "block" && s.kind !== "async_block" && s.kind !== "nested_func") {
+			this.hoisted_refs(s.node, s);
+		}
 		switch (s.kind) {
 			case "declare": {
 				if (!s.decl.name) return;
@@ -187,7 +203,7 @@ class TrafficWalker {
 				return;
 			default: {
 				const _exhaustive: never = s;
-				void _exhaustive;
+				_exhaustive;
 				return;
 			}
 		}
@@ -237,7 +253,7 @@ class TrafficWalker {
 				return;
 			default: {
 				const _exhaustive: never = e;
-				void _exhaustive;
+				_exhaustive;
 				return;
 			}
 		}

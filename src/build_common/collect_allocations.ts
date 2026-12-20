@@ -99,7 +99,7 @@ export default function collect_allocations(
 		case "access": {
 			const access = node as AccessNode;
 			result.push(...collect_allocations(access.target, options));
-			if (access.access.node_type === "access_func") {
+			if (access.access?.node_type === "access_func") {
 				const func = access.access as AccessFunctionCallNode;
 				for (const param of func.params) {
 					result.push(...collect_allocations(param, options));

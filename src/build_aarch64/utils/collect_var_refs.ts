@@ -1,4 +1,6 @@
+import hoisted_ref_names from "../../build_common/hoisted_ref_names.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes as all_child_nodes } from "../../nodes/child_nodes.ts";
 
 export interface VarRefInfo {
 	reads: number;
@@ -72,6 +74,15 @@ export function collect_declared_names(node: BaseNode): Set<string> {
 	}
 
 	visit(node);
+	return names;
+}
+
+/** `hoisted_ref_names` of everything in the subtree, nested blocks included. */
+function hoisted_refs(node: BaseNode): string[] {
+	const names = node.allocations?.length ? hoisted_ref_names(node) : [];
+	for (const child of all_child_nodes(node)) {
+		if (child.node_type !== "func") names.push(...hoisted_refs(child));
+	}
 	return names;
 }
 
@@ -202,5 +213,6 @@ export default function collect_var_refs(node: BaseNode): Map<string, VarRefInfo
 	}
 
 	visit(node);
+	for (const name of hoisted_refs(node)) get(name).address_taken = true;
 	return info;
 }

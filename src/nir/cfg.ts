@@ -1,5 +1,8 @@
+import collect_allocations from "../build_common/collect_allocations.ts";
 import { SCALAR_TYPES } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type DeclarationNode from "../nodes/DeclarationNode.ts";
+import type Type from "../nodes/Type.ts";
 import { is_identifier_like } from "./from_ast.ts";
 import type { NirCallFacts, NirExpr, NirFunction, NirStmt } from "./nir.ts";
 
@@ -231,6 +234,11 @@ function hoisted_expr_facts(
 			out.has_call = true;
 			const params = n.params as unknown[] | undefined;
 			if (params) for (const p of params) hoisted_expr_facts(p, out, resolve);
+			// A `ref` argument may be written by the callee.
+			for (const i of (n.ref_param_indices as number[] | undefined) ?? []) {
+				const arg = params?.[i] as Record<string, unknown> | undefined;
+				if (arg?.node_type === "value") out.defs.push(res(arg.value as string));
+			}
 			return;
 		}
 		default:
@@ -368,7 +376,7 @@ function walk_expr(e: NirExpr | null | undefined, out: FactWalk): void {
 			return;
 		default: {
 			const _exhaustive: never = e;
-			void _exhaustive;
+			_exhaustive;
 			return;
 		}
 	}
@@ -435,6 +443,10 @@ class CfgBuilder {
 	/** Break → loop-exit block ids; continue → update/header block ids. */
 	private readonly break_targets: number[] = [];
 	private readonly continue_targets: number[] = [];
+	/** Per open scope, whether leaving it frees or destroys anything. */
+	private readonly freeing_scopes: boolean[] = [];
+	/** Per open loop, how many scopes were open outside its body. */
+	private readonly loop_scopes: number[] = [];
 	/** Identifiers read anywhere — names without a declare/param still join
 	 *  the liveness universe (checker-injected temps etc.). */
 	private readonly read_names = new Set<string>();
@@ -524,6 +536,31 @@ class CfgBuilder {
 
 	private emit_stmts(list: readonly NirStmt[]): void {
 		for (const s of list) this.emit_stmt(s);
+	}
+
+	/**
+	 * A braced body. Its closing brace destroys/frees its owning locals and
+	 * temporaries (a `with` block's lock guard, a string): calls the NIR
+	 * statements never show. Mark the exit as a call point, or a value live
+	 * across it could sit in a caller-saved register.
+	 */
+	private emit_scope(list: readonly NirStmt[], node: BaseNode): void {
+		const frees = list.some((s) => declares_owned_value(s) || hoists_owned_value(s));
+		this.freeing_scopes.push(frees);
+		this.emit_stmts(list);
+		this.freeing_scopes.pop();
+		if (this.cur && frees) this.push_exit_call(node);
+	}
+
+	private push_exit_call(node: BaseNode): void {
+		this.push_flat({
+			op: "opaque",
+			node,
+			reads: [],
+			defs: [],
+			barrier: false,
+			has_call: true,
+		});
 	}
 
 	private emit_stmt(s: NirStmt): void {
@@ -663,11 +700,19 @@ class CfgBuilder {
 				return;
 			}
 			case "break": {
+				// It leaves (and frees) every scope inside the loop.
+				if (this.freeing_scopes.slice(this.loop_scopes.at(-1)).includes(true)) {
+					this.push_exit_call(s.node);
+				}
 				const target = this.break_targets[this.break_targets.length - 1];
 				this.terminate(target === undefined ? { t: "unreachable" } : { t: "goto", target });
 				return;
 			}
 			case "continue": {
+				// It leaves (and frees) every scope inside the loop.
+				if (this.freeing_scopes.slice(this.loop_scopes.at(-1)).includes(true)) {
+					this.push_exit_call(s.node);
+				}
 				const target = this.continue_targets[this.continue_targets.length - 1];
 				this.terminate(target === undefined ? { t: "unreachable" } : { t: "goto", target });
 				return;
@@ -713,10 +758,10 @@ class CfgBuilder {
 					has_call: out.has_call,
 				});
 				this.cur = then_b;
-				this.emit_stmts(s.then_branch);
+				this.emit_scope(s.then_branch, s.node);
 				if (this.cur) this.terminate({ t: "goto", target: join_b.id });
 				this.cur = else_b;
-				this.emit_stmts(s.else_branch);
+				this.emit_scope(s.else_branch, s.node);
 				if (this.cur) this.terminate({ t: "goto", target: join_b.id });
 				this.cur = join_b;
 				return;
@@ -743,10 +788,12 @@ class CfgBuilder {
 				});
 				this.break_targets.push(exit_b.id);
 				this.continue_targets.push(cont.id);
+				this.loop_scopes.push(this.freeing_scopes.length);
 				this.cur = body_b;
-				this.emit_stmts(s.body);
+				this.emit_scope(s.body, s.node);
 				this.break_targets.pop();
 				this.continue_targets.pop();
+				this.loop_scopes.pop();
 				if (this.cur) this.terminate({ t: "goto", target: cont.id });
 				if (s.update) {
 					this.cur = cont;
@@ -807,10 +854,12 @@ class CfgBuilder {
 				});
 				this.break_targets.push(exit_b.id);
 				this.continue_targets.push(update_b.id);
+				this.loop_scopes.push(this.freeing_scopes.length);
 				this.cur = body_b;
-				this.emit_stmts(s.body);
+				this.emit_scope(s.body, s.node);
 				this.break_targets.pop();
 				this.continue_targets.pop();
+				this.loop_scopes.pop();
 				if (this.cur) this.terminate({ t: "goto", target: update_b.id });
 				this.cur = update_b;
 				if (s.update) this.emit_stmt(s.update);
@@ -862,39 +911,25 @@ class CfgBuilder {
 						this.terminate({ t: "goto", target: arm_blocks[i].id });
 					}
 					this.cur = arm_blocks[i];
-					this.emit_stmts(arm.branch);
+					this.emit_scope(arm.branch, s.node);
 					if (this.cur) this.terminate({ t: "goto", target: join_b.id });
 				}
 				if (s.arms.length === 0) this.terminate({ t: "goto", target: otherwise_b.id });
 				if (s.otherwise) {
 					this.cur = otherwise_b;
-					this.emit_stmts(s.otherwise);
+					this.emit_scope(s.otherwise, s.node);
 					if (this.cur) this.terminate({ t: "goto", target: join_b.id });
 				}
 				this.cur = join_b;
 				return;
 			}
 			case "async_block":
-				this.emit_stmts(s.body);
+				this.emit_scope(s.body, s.node);
 				return;
 			case "block":
 				// A bare nested block is sequential (same conservative model
 				// as async bodies): its statements inline into the flow.
-				this.emit_stmts(s.body);
-				// Its closing brace destroys/frees the block's owning locals
-				// (a `with` block's lock guard, a string): calls the NIR
-				// statements never show. Mark the exit as a call point, or a
-				// value live across it could sit in a caller-saved register.
-				if (this.cur && s.body.some(declares_owned_value)) {
-					this.push_flat({
-						op: "opaque",
-						node: s.node,
-						reads: [],
-						defs: [],
-						barrier: false,
-						has_call: true,
-					});
-				}
+				this.emit_scope(s.body, s.node);
 				return;
 			case "nested_func": {
 				const sub = new CfgBuilder(this.coverage);
@@ -910,7 +945,7 @@ class CfgBuilder {
 			}
 			default: {
 				const _exhaustive: never = s;
-				void _exhaustive;
+				_exhaustive;
 				return;
 			}
 		}
@@ -936,8 +971,21 @@ function null_chain_has_call(node: unknown): boolean {
  *  plain scalar, view or ref — an unknown type is assumed to). */
 function declares_owned_value(s: NirStmt): boolean {
 	if (s.kind !== "declare") return false;
-	const t = s.decl.type;
+	return is_owned_type(s.decl.type);
+}
+
+/** Whether `s` hoists a temporary (a string argument) its scope frees. */
+function hoists_owned_value(s: NirStmt): boolean {
+	if (s.kind === "block" || s.kind === "async_block" || s.kind === "nested_func") return false;
+	return collect_allocations(s.node, { let_values: true }).some((temp) =>
+		is_owned_type((temp as DeclarationNode).type),
+	);
+}
+
+function is_owned_type(t: Type | null | undefined): boolean {
 	if (!t?.name) return true;
 	if (t.is_view || t.is_ref || t.is_pointer) return false;
-	return !(SCALAR_TYPES.includes(t.name) && !t.is_array);
+	// A fixed-length array of scalars lives on the stack.
+	const on_stack = !!t.length && !t.elem && t.storage_kind !== "heap_array";
+	return !(SCALAR_TYPES.includes(t.name) && (!t.is_array || on_stack));
 }
