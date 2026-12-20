@@ -1,0 +1,81 @@
+import System
+
+// Connected components of a sparse graph by label propagation: every node
+// starts with its own label, and each pass gives a node the smallest label
+// among itself and its neighbours until nothing changes. The graph is in
+// compressed-sparse-row form (the neighbours of node v are
+// targets[offsets[v]..offsets[v + 1]]).
+mv struct Graph {
+	mv offsets = List<int>()
+	mv targets = List<int>()
+}
+
+// Random edges from a fixed LCG, each within its node's group of 4096.
+func build_graph = (int nodes, int degree, mv out Graph) {
+	var g = Graph()
+	var seed = 42
+	const group = 4096
+	for v of 0..nodes {
+		g.offsets.push(g.targets.length)
+		const base = v - v % group
+		for d of 0..degree {
+			seed = (seed * 1103515245 + 12345) % 2147483648
+			const t = base + (seed / 65536) % group
+			if t < nodes {
+				g.targets.push(t)
+			}
+		}
+	}
+	g.offsets.push(g.targets.length)
+	return g
+}
+
+// One pass over every node; returns how many labels changed.
+func propagate = (Graph g, ref List<int> labels { items }, out int) {
+	var changed = 0
+	var v = 0
+	while v < labels.length && v + 1 < g.offsets.length {
+		var best = labels.at(v)
+		var e = g.offsets.at(v)
+		const end = g.offsets.at(v + 1)
+		while e >= 0 && e < end && e < g.targets.length {
+			const t = g.targets.at(e)
+			if t >= 0 && t < labels.length {
+				const l = labels.at(t)
+				if l < best {
+					best = l
+					labels.set(v, best)
+					changed += 1
+				}
+			}
+			e += 1
+		}
+		v += 1
+	}
+	return changed
+}
+
+pub func main = (Init init) {
+	const nodes = parse_int(init.args.at(1))
+	const rounds = parse_int(init.args.at(2))
+	const g = build_graph(nodes, 16)
+	var total = 0
+	for _ of 0..rounds {
+		var labels = List<int>()
+		for v of 0..nodes {
+			labels.push(v)
+		}
+		var passes = 1
+		while propagate(g, ref labels) > 0 {
+			passes += 1
+		}
+		var count = 0
+		for v of 0..labels.length {
+			if labels.at(v) == v {
+				count += 1
+			}
+		}
+		total += count * 1000 + passes
+	}
+	Console.write_line("\{g.targets.length} \{total}")
+}

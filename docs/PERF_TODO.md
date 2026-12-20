@@ -109,13 +109,13 @@ Left:
      resolves to it, the deferral `demand_bodies` tried for library bodies
      (rejected above) applied to instances alone, where nearly every
      method is unused.
-  A substitution-based monomorphizer (specialise the checked template
-  instead of re-checking a clone) would make each remaining instance
-  check cheaper, but after 1 and 2 only the few methods a program calls
-  remain, so it isn't worth its risk (ownership, `T_SIZE`/`T_FAT` folds,
-  calls on `T` all differ per instance).
-  Also measured: checking the library's generic templates themselves costs
-  14 ms (helloworld) to 22 ms (regex-redux).
+     A substitution-based monomorphizer (specialise the checked template
+     instead of re-checking a clone) would make each remaining instance
+     check cheaper, but after 1 and 2 only the few methods a program calls
+     remain, so it isn't worth its risk (ownership, `T_SIZE`/`T_FAT` folds,
+     calls on `T` all differ per instance).
+     Also measured: checking the library's generic templates themselves costs
+     14 ms (helloworld) to 22 ms (regex-redux).
 - Rejected: linking debug builds against a precompiled System object (as
   `nomen test` does). Halves large programs' debug builds, but makes small
   ones ~10% slower and every aarch64 debug binary ~1.5 MB (the System `.s`
@@ -123,6 +123,13 @@ Left:
 
 ## Rejected — don't re-suggest
 
+- Keeping a container's length and data pointer in registers through a loop
+  (2026-12-20): no win on any of the 14 single-threaded benches on either
+  backend, all within noise. Measured as a ceiling: on C the header fields
+  retyped so int stores can't alias them, on aarch64 every invariant load in
+  call-free innermost loops hoisted in the `.s`. Synthetic kernels gained up
+  to 2.7× on C, but only when not inlined, and a 17% gain on an early version
+  of `components.nm` vanished after an unrelated edit to its `main`.
 - A faster allocator (slab/bump): built, measured neutral on performance cores
   on every bench, reverted ([scratch/ALLOCATOR_PLAN.md](scratch/ALLOCATOR_PLAN.md)).
 - Map/Set `remove` bulk `move_range` (−52% on its shape, but lru pays +2–6%)

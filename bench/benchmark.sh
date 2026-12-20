@@ -149,6 +149,8 @@ BENCHES=(
 	"spectral-norm|1500|spectral-norm1.zig|spectral-norm1.rs"
 	"mandelbrot|2000|mandelbrot1.zig|mandelbrot8.rs"
 	"edigits|50000|edigits1.zig|edigits1.rs"
+	"components|200000 20|components1.zig|components1.rs"
+	"particles|100000 1000|particles1.zig|particles1.rs"
 	# Concurrent variants: the same algorithm as the row without -mt, fanned
 	# out over every core (see "Concurrent (-mt) rows" below). The trailing
 	# $NCPU is Nomen's worker-pool size; the other languages ignore it.

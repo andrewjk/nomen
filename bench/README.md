@@ -17,6 +17,8 @@ These benchmarks have been converted to Nomen and are included in `benchmark.sh`
 | json-serde       | ✅    | ✅  | ✅  | GeoJSON parse + serialize via generic JSON values (untyped/DOM row)      |
 | json-serde-typed | ✅    | ✅  | ✅  | GeoJSON decode into structs + encode (typed row)                         |
 | regex-redux      | ✅    | ✅  | -   | FASTA sequence regex counting and substitution                           |
+| components       | ✅    | ✅  | ✅  | Connected components of a sparse graph: indirect int loads and stores    |
+| particles        | ✅    | ✅  | ✅  | Particle step over four parallel float lists (a struct of arrays)        |
 
 > **Note (public APIs):** `compile_nomen.ts` compiles the benchmarks as user
 > code, so they can't call System's `internal` members (such as Buffer's

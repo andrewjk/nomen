@@ -1,0 +1,57 @@
+import System
+
+// A particle system stored as parallel lists: each step applies gravity and
+// drag to the velocities, moves the particles and bounces them off the walls
+// of a unit box.
+mv struct Particles {
+	mv x = List<float>()
+	mv y = List<float>()
+	mv vx = List<float>()
+	mv vy = List<float>()
+}
+
+func make = (int count, mv out Particles) {
+	var p = Particles()
+	var seed = 42
+	for i of 0..count {
+		seed = (seed * 1103515245 + 12345) % 2147483648
+		p.x.push((seed as float) / 2147483648.0)
+		seed = (seed * 1103515245 + 12345) % 2147483648
+		p.y.push((seed as float) / 2147483648.0)
+		seed = (seed * 1103515245 + 12345) % 2147483648
+		p.vx.push((seed as float) / 2147483648.0 - 0.5)
+		p.vy.push(0.0)
+	}
+	return p
+}
+
+func step = (ref Particles p { x, y, vx, vy }, float dt) {
+	var i = 0
+	while i < p.x.length && i < p.y.length && i < p.vx.length && i < p.vy.length; i += 1 {
+		p.vx.set(i, p.vx.at(i) * 0.999)
+		p.vy.set(i, (p.vy.at(i) - 9.8 * dt) * 0.999)
+		p.x.set(i, p.x.at(i) + p.vx.at(i) * dt)
+		p.y.set(i, p.y.at(i) + p.vy.at(i) * dt)
+		if p.x.at(i) < 0.0 || p.x.at(i) > 1.0 {
+			p.vx.set(i, 0.0 - p.vx.at(i))
+		}
+		if p.y.at(i) < 0.0 {
+			p.y.set(i, 0.0)
+			p.vy.set(i, p.vy.at(i) * -0.8)
+		}
+	}
+}
+
+pub func main = (Init init) {
+	const count = parse_int(init.args.at(1))
+	const steps = parse_int(init.args.at(2))
+	var p = make(count)
+	for s of 0..steps {
+		step(ref p, 0.001)
+	}
+	var sum = 0.0
+	for i of 0..p.y.length {
+		sum += p.y.at(i)
+	}
+	Console.write_line("\{(sum * 1000.0) as int}")
+}

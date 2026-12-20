@@ -99,3 +99,11 @@ path = "mandelbrot-mt.rs"
 [[bin]]
 name = "spectral-norm-mt"
 path = "spectral-norm-mt.rs"
+
+[[bin]]
+name = "components"
+path = "components1.rs"
+
+[[bin]]
+name = "particles"
+path = "particles1.rs"
