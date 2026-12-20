@@ -395,6 +395,26 @@ export function wrap_args_for_params(
 }
 
 /**
+ * A lambda parameter that took a wrapper type from the signature it is passed
+ * to (`List<int?>.sort_by((a, b) => …)`): the parameter gets a hidden name and
+ * the body opens with `const a = <hidden>.value`, so it sees the real type.
+ */
+export function unwrap_lambda_param(func: FunctionNode, index: number, status: CheckStatus): void {
+	const param = func.params[index];
+	const inner = param.type.is_array ? undefined : wrapped_type_arg(param.type.name);
+	if (!inner) return;
+	const name = param.name;
+	param.name = `_wrapped_${status.var_name_counter.value++}`;
+	const field = new AccessFieldNode(param.start, "value", clone_type(inner));
+	field.generic_unwrap = true;
+	const slot = new ValueNode(param.start, param.name, clone_type(param.type));
+	const read = new AccessNode(param.start, slot, field);
+	func.statements.unshift(
+		new DeclarationNode(param.start, "private", "const", name, undefined, read),
+	);
+}
+
+/**
  * Unwrap a `T` read out of an instantiation on a wrapper: a method result
  * (`list.at(0)`) or a field read (`pair.first`) typed as the wrapper struct
  * becomes `<access>.value`, in place, so the expression has the real type

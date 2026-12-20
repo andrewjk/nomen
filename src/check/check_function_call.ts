@@ -83,6 +83,7 @@ import { coercion_value } from "./utils/fold_int_constant.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import {
 	stamp_null_wrapper,
+	unwrap_lambda_param,
 	wrap_generic_call_args,
 	wrap_type_arg,
 } from "./utils/generic_arg_wrap.ts";
@@ -804,6 +805,8 @@ export default function check_function_call(
 						rhs_func.params[i].type = func_param.func_params[i].type;
 						rhs_func.params[i].type_start = func_param.func_params[i].type_start;
 						rhs_func.params[i].is_moved ||= func_param.func_params[i].is_moved;
+						rhs_func.params[i].type_is_inferred = true;
+						unwrap_lambda_param(rhs_func, i, status);
 					}
 					if (func_param.func_params[i].func_params && !rhs_func.params[i].func_params) {
 						// A nested func parameter carries its own signature —

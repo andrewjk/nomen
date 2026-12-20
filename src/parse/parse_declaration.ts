@@ -7,6 +7,7 @@ import type BlockNode from "../nodes/BlockNode.ts";
 import { is_value_node } from "../nodes/check_node_type.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import type GroupedNode from "../nodes/GroupedNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import ReturnNode from "../nodes/ReturnNode.ts";
 import StructNode from "../nodes/StructNode.ts";
@@ -438,19 +439,7 @@ export function parse_anonymous_function(
 	if (expect(")", status)) {
 		if (accept("=>", status)) {
 			const next = peek_current(status);
-			if (next === "(") {
-				// Arrow with parentheses: (a, b, out int) => (a + b)
-				accept("(", status);
-				func.has_body = true;
-				func.has_return = true;
-				// An expression arrow infers its return type from the body
-				// when no `out T` was declared (check_return_node) — the
-				// same rule parse_function applies to `func f = () => e`.
-				func.is_arrow_body = true;
-				const return_expr = parse_expression(status);
-				expect(")", status);
-				func.statements.push(new ReturnNode(return_expr.start, return_expr));
-			} else if (next === "{") {
+			if (next === "{") {
 				// `=>` introduces an implicit-return expression only; a block
 				// body must drop the arrow and use the `func` keyword.
 				add_error(
@@ -468,11 +457,18 @@ export function parse_anonymous_function(
 				expect("}", status);
 				status.stack.pop();
 			} else {
-				// Direct expression: (a, b, out int) => a + b
+				// An expression: (a, b, out int) => a + b. Its return type is
+				// inferred when no `out T` was declared (check_return_node) —
+				// the same rule parse_function applies to `func f = () => e`.
 				func.has_body = true;
 				func.has_return = true;
 				func.is_arrow_body = true;
-				const return_expr = parse_expression(status);
+				let return_expr = parse_expression(status);
+				// Parentheses around the whole body, `=> (a + b)`, mean nothing;
+				// `=> (a + b) * 2` keeps its group.
+				if (return_expr.node_type === "grouped") {
+					return_expr = (return_expr as GroupedNode).value;
+				}
 				func.statements.push(new ReturnNode(return_expr.start, return_expr));
 			}
 

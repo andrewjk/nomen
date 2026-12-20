@@ -33,6 +33,9 @@ export default function check_function_parameter_node(
 		!param.type.is_array &&
 		is_box_type(param.type.name, status.structs) &&
 		!param.is_moved &&
+		// A lambda's untyped parameter (`boxes.sort_by((a, b) => …)`) takes the
+		// library signature's `T`, a borrow like any `T value` parameter.
+		!param.type_is_inferred &&
 		!status.is_library_instance
 	) {
 		add_error(

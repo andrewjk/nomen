@@ -561,4 +561,75 @@ pub func main = () {
 		"v0v0v0 v0\n",
 		{ raw: true, js: true },
 	);
+
+	// A call through a func value passes a struct, an enum or a trait object by
+	// address, and a ref argument as its slot.
+	batch.test(
+		"a closure takes structs, enums, trait objects and refs",
+		`
+mv struct Person {
+	mv string name
+	var int age
+}
+struct Cat {
+	var int age
+}
+enum Shape {
+	case circle(float r)
+	case square(int w)
+}
+trait Named {
+	func label = (self, out string)
+}
+mv struct Tag: Named {
+	mv string text
+	pub func label = (self, out string) {
+		return self.text.copy()
+	}
+}
+func call = (func (Person p, Cat c, Shape s, Named n, string t, out int) f, out int) {
+	const p = Person("x", 3)
+	const n = Tag("tag")
+	return f(p, Cat(4), Shape.square(5), n, "text")
+}
+func bump = (func (ref int n, ref string s) f, out int) {
+	var n = 1
+	var s = "a"
+	f(ref n, ref s)
+	return n * 10 + s.length
+}
+Console.write("\\{call((p, c, s, n, t) => p.age * 1000 + c.age * 100 + n.label().length * 10 + t.length)} ")
+const b = bump(func (ref int n, ref string s) {
+	n = 4
+	s = "longer"
+})
+Console.write("\\{b}")
+`,
+		"lambda_arg_kinds",
+		`3434 46`,
+	);
+
+	// The parenthesised start used to be taken for the whole body.
+	batch.test(
+		"a body that starts with a parenthesis is the whole expression",
+		`
+func count = (List<int> l, func (int a, out bool) f, out int) {
+	var n = 0
+	for x of l {
+		if f(x) {
+			n += 1
+		}
+	}
+	return n
+}
+var l = List<int>()
+for i of 0..10 {
+	l.push(i)
+}
+Console.write("\\{count(l, (a) => (a + 1) * 2 > 10)} \\{count(l, (a) => (a > 3) && (a < 6))} \\{count(l, (a) => (a == 2))}")
+`,
+		"lambda_paren_body",
+		`5 2 1`,
+		{ js: true },
+	);
 });

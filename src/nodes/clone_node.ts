@@ -650,6 +650,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 				n.is_moved ? "mv" : n.declaration,
 			);
 			c.type_start = n.type_start;
+			c.type_is_inferred = n.type_is_inferred;
 			c.name_start = n.name_start;
 			c.default_value_start = n.default_value_start;
 			c.is_variadic = n.is_variadic;

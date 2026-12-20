@@ -8,6 +8,9 @@ export default class ParameterNode extends BaseNode {
 	default_value?: BaseNode;
 	constraint?: BaseNode;
 	type_start?: number;
+	/** A lambda parameter written without a type, which took it from the
+	 *  signature it is passed to. */
+	type_is_inferred?: boolean;
 	name_start?: number;
 	default_value_start?: number;
 	is_self_param?: boolean;

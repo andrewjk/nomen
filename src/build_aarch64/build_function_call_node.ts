@@ -568,7 +568,13 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 		// for side-effect order but stores each at its positional slot.
 		const param_slots: number[] = [];
 		let total_visible_slots = 0;
-		const sig = node.resolved_function?.params?.filter((p) => !p.is_self_param);
+		// The signature's parameters, from the enclosing function's own
+		// parameter when it has one: in a generic body the synthesized callee
+		// is cloned but never re-checked, so it can still carry `T`.
+		const enclosing_param = status.current_function?.params.find((p) => p.name === node.name);
+		const sig = (
+			enclosing_param ? enclosing_param.func_params : node.resolved_function?.params
+		)?.filter((p) => !p.is_self_param);
 		const is_nullable_scalar_arg = (i: number) =>
 			!!node.nullable_param_indices?.includes(i) && is_nullable_scalar_type(sig?.[i]?.type, status);
 		// A fat string is a (ptr, len) pair, a nullable scalar a (value, flag)
@@ -587,8 +593,12 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 		let outgoing_size = 0;
 		let spill_base = 0;
 		// Handing a `mv` argument over may copy its strings, and that call
-		// clobbers the argument registers: every slot waits in the frame.
-		const spills_all = !!sig?.some((p) => p.is_moved);
+		// clobbers the argument registers: every slot waits in the frame. So
+		// does evaluating one of several arguments that isn't a plain name or
+		// literal, which can use x1..x7 as scratch.
+		const spills_all =
+			!!sig?.some((p) => p.is_moved) ||
+			(node.params.length > 1 && node.params.some((p) => p.node_type !== "value"));
 		if (spills_all) {
 			spill_base = allocate_stack_space(status, Math.max(total_visible_slots, 1) * 8, 8);
 		} else if (overflow_count > 0) {
