@@ -16,6 +16,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
+import scope_loop_condition from "./utils/scope_loop_condition.ts";
 import scope_loop_update from "./utils/scope_loop_update.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { bool_condition_error } from "./utils/type_name.ts";
@@ -92,6 +93,9 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	if (!breaks_out(while_loop.statements)) {
 		apply_negated_bounds(while_loop.condition, status);
 	}
+
+	// Last: the facts above are read off the condition as written.
+	scope_loop_condition(while_loop, status);
 }
 
 /**

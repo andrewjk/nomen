@@ -500,3 +500,73 @@ run(
 	Console.write("\\{m} \\{n}\\n")`,
 	"0 1 y 4 lit. w1. w1 w4\n",
 );
+
+// A while condition builds its temporaries on every check.
+run(
+	"while condition (wh)",
+	`	var i = 0
+	while arr(say(i)).at_or(0, 0) != 2 {
+		i += 1
+	}
+	Console.write("\\{i}\\n")`,
+	"0 1 2 2\n",
+);
+run(
+	"while condition (whs)",
+	`	var i = 0
+	while words(say(i)).at_or(0, "") != "w2" {
+		i += 1
+		if i == 7 {
+			break
+		}
+	}
+	while arr(say(i)).length == 3 {
+		break
+	}
+	Console.write("\\{i} \\{fa(1)}\\n")`,
+	"0 1 2 2 0 1 2 1\n",
+);
+run(
+	"while condition (whn)",
+	`	var i = 1
+	while [i, 9].at_or(0, 0) < 4 && mkopt(i - i) != null {
+		i += 1
+	}
+	while [1, 2, 5].at_or(1, 0) < 2 || i < 6 {
+		i += 1
+	}
+	while size("<" + (if i > 7 -> word(100) else -> "a")) < 4; i += 1 {
+		if i == 7 {
+			continue
+		}
+	}
+	Console.write("\\{i}\\n")`,
+	"8\n",
+);
+run(
+	"while condition (l1)",
+	`	const c = size("ab") == 2
+	var i = 0
+	while (if i > 2 -> word(i) else -> "q") == "q" {
+		i += 1
+	}
+	Console.write("\\{i}\\n")`,
+	"3\n",
+);
+run(
+	"while condition (cond)",
+	`	const z = opta(2)
+	const y = opta(1)
+	var i = 0
+	while i < 3 && (z ?? arr(say(i))).length == 3 {
+		i += 1
+	}
+	if y == null && (z ?? arr(say(7))).length == 3 {
+		Console.write("bad ")
+	}
+	while (z ?? arr(say(i))).at_or(0, 0) != 5 {
+		i += 1
+	}
+	Console.write("\\{i}\\n")`,
+	"0 1 2 3 4 5 5\n",
+);
