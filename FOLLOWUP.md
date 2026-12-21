@@ -961,11 +961,3 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 `Task.any` do). A plain `[int?, int]` tuple is fine. Tuples holding a heap array
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
-
-## C: an unparenthesised `match` as a binary operand
-
-`v = 1 + match w { case 1 -> 5 case _ -> 7 }` (and the `const u = ...` form)
-checks fine but the C backend emits a bare `switch (w) { ... }` statement as
-the `+` operand: "expected expression". Wrapping the match in parentheses,
-`1 + (match w { ... })`, works. Seen while writing
-`test/loop_body_temps.test.ts`.

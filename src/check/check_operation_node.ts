@@ -22,7 +22,7 @@ import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
-import type GroupedNode from "../nodes/GroupedNode.ts";
+import GroupedNode from "../nodes/GroupedNode.ts";
 import IfElseNode from "../nodes/IfElseNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import MatchNode from "../nodes/MatchNode.ts";
@@ -119,6 +119,11 @@ function reject_maybe_null_logic_operands(op: OperationNode, status: CheckStatus
 	);
 }
 
+/** An `if` / `match` / `switch` node: an operand holding one is a value. */
+function is_flow_node(node: BaseNode | undefined): node is BaseNode {
+	return node?.node_type === "if" || node?.node_type === "match" || node?.node_type === "switch";
+}
+
 export default function check_operation_node(op: OperationNode, status: CheckStatus): boolean {
 	// An early-exit coalesce the post-parse lowering could not hoist ahead
 	// of its statement (lower_early_exits.ts): it needs a binding of its own.
@@ -133,6 +138,13 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		);
 		return false;
 	}
+	// An unparenthesised `if`/`match`/`switch` operand (`1 + match w { … }`)
+	// is a value exactly as its parenthesised form is: group it, so the
+	// backends build it as one (C has no statement in expression position).
+	if (is_flow_node(op.left_value))
+		op.left_value = new GroupedNode(op.left_value.start, op.left_value);
+	if (is_flow_node(op.right_value))
+		op.right_value = new GroupedNode(op.right_value.start, op.right_value);
 	if (op.op === "!") {
 		if (!check_node(op.right_value, status)) {
 			return false;
