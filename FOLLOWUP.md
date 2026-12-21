@@ -952,17 +952,6 @@ fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
 
-## Free generic functions reject array arguments
-
-`func id<A> = (A a, out A)` can't be called with an array: `id(two())` (where
-`two` returns `Array<int>`) fails with "Unknown type: A" and "Cannot infer type
-arguments". So does passing a nullable call result straight in
-(`both(maybe(5), 2)`); binding it to a local first (`const p = maybe(5)`, then
-`both(p, 2)`) works. Generic structs and methods (`Task.all`) handle both
-through the `_Wrap_` structs; free functions apparently don't bind an array
-or call-result argument to their type parameter. Seen while writing
-`test/tuple_owned_elements.test.ts`.
-
 ## JS: `Task.all` crashes
 
 `Task.all(Coroutine(three()).start(), Thread(three()).start())` followed by

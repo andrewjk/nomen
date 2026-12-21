@@ -9,6 +9,7 @@ import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { is_box_type } from "./box.ts";
+import { is_owned_heap_array } from "./tuple_struct.ts";
 
 export function is_class_type(type_name: string, status: CheckStatus): boolean {
 	return !!status.structs.find((s) => s.name === type_name && s.is_class);
@@ -328,9 +329,13 @@ export function borrowed_param_transfer_error(
 		(st) => st.name === param.type.name && !st.is_simple_type && !st.is_class,
 	);
 	if (!s) return undefined;
-	const aliases_heap = s.is_owning
-		? struct_owns_heap(s, status, new Set())
-		: struct_owns_non_string_heap(s, status, new Set());
+	// A dynamic `Array<T>` field (a generic's `_Wrap_Arr_int`) aliases the
+	// caller's buffer too.
+	const aliases_heap =
+		s.fields.some((f) => is_owned_heap_array(f.type)) ||
+		(s.is_owning
+			? struct_owns_heap(s, status, new Set())
+			: struct_owns_non_string_heap(s, status, new Set()));
 	if (!aliases_heap) return undefined;
 	return (
 		`cannot transfer ownership out of parameter '${param.name}' — a bare parameter of ` +

@@ -3855,7 +3855,28 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 			if (spawned) return spawned;
 			return new Type(ctor_struct.name);
 		}
+		// An unchecked call of a plain function (`id(two())`): its declared
+		// return type, when every overload of the name agrees on it.
+		const callees = status.functions.filter((f) => f.name === fc.name);
+		const ret = callees[0]?.return_type;
+		if (
+			ret?.name &&
+			callees.every((f) => !f.type_params.length && same_declared_type(f.return_type, ret)) &&
+			!type_contains_unresolved_param(ret, status)
+		) {
+			return ret;
+		}
 		return fc.type;
+	}
+	// An array literal (`id([1, 2, 3])`): an array of its first element's type.
+	if (node.node_type === "array") {
+		const first = (node as import("../nodes/ArrayValuesNode.ts").default).values[0];
+		const element = first ? infer_arg_type(first, status) : undefined;
+		if (!element?.name || element.is_array || element.tuple_types?.length) return new Type("");
+		const array = clone_type(element);
+		array.is_array = true;
+		array.storage_kind = "heap_array";
+		return array;
 	}
 	if (node.node_type === "access") {
 		const access = node as import("../nodes/AccessNode.ts").default;
@@ -3887,6 +3908,15 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 			if (call.type?.name) return call.type;
 			const target_type = infer_arg_type(access.target, status);
 			if (!target_type?.name) return new Type("");
+			// An array's own copy (`id(xs.copy())`): an owned array of the same type.
+			if (target_type.is_array && call.name === "copy" && !call.params.length) {
+				const copy = clone_type(target_type);
+				copy.is_ref = false;
+				copy.is_view = false;
+				copy.storage_kind = "heap_array";
+				copy.length = undefined;
+				return copy;
+			}
 			const struct = status.structs.findLast(
 				(s) => s.name === target_type.name || s.source_name === target_type.name,
 			);
@@ -3905,6 +3935,17 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 		}
 	}
 	return new Type("");
+}
+
+/** Whether two declared types spell the same type (name, array, nullable). */
+function same_declared_type(a: Type | undefined, b: Type): boolean {
+	return (
+		!!a &&
+		a.name === b.name &&
+		!!a.is_array === !!b.is_array &&
+		!!a.is_nullable === !!b.is_nullable &&
+		!!a.is_nullable_array === !!b.is_nullable_array
+	);
 }
 
 /**
