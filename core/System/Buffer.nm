@@ -539,6 +539,45 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 				stp x9, x10, [x8]
 				b .Lbuffer_load_T_end
 				.Lbuffer_load_T_copy:
+				// 24 to 48 bytes: word pairs, no call (the size folds to one arm).
+				cmp x3, #24
+				b.eq .Lbuffer_load_T_24
+				cmp x3, #32
+				b.eq .Lbuffer_load_T_32
+				cmp x3, #40
+				b.eq .Lbuffer_load_T_40
+				cmp x3, #48
+				b.eq .Lbuffer_load_T_48
+				b .Lbuffer_load_T_memcpy
+				.Lbuffer_load_T_24:
+				ldp x9, x10, [x0, #0]
+				stp x9, x10, [x8, #0]
+				ldr x9, [x0, #16]
+				str x9, [x8, #16]
+				b .Lbuffer_load_T_end
+				.Lbuffer_load_T_32:
+				ldp x9, x10, [x0, #0]
+				stp x9, x10, [x8, #0]
+				ldp x9, x10, [x0, #16]
+				stp x9, x10, [x8, #16]
+				b .Lbuffer_load_T_end
+				.Lbuffer_load_T_40:
+				ldp x9, x10, [x0, #0]
+				stp x9, x10, [x8, #0]
+				ldp x9, x10, [x0, #16]
+				stp x9, x10, [x8, #16]
+				ldr x9, [x0, #32]
+				str x9, [x8, #32]
+				b .Lbuffer_load_T_end
+				.Lbuffer_load_T_48:
+				ldp x9, x10, [x0, #0]
+				stp x9, x10, [x8, #0]
+				ldp x9, x10, [x0, #16]
+				stp x9, x10, [x8, #16]
+				ldp x9, x10, [x0, #32]
+				stp x9, x10, [x8, #32]
+				b .Lbuffer_load_T_end
+				.Lbuffer_load_T_memcpy:
 				mov x1, x0
 				mov x0, x8
 				mov x2, x3
@@ -599,6 +638,45 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 				stp x9, x10, [x0]
 				b .Lbuffer_store_T_end
 				.Lbuffer_store_T_copy:
+				// 24 to 48 bytes: word pairs, no call (the size folds to one arm).
+				cmp x3, #24
+				b.eq .Lbuffer_store_T_24
+				cmp x3, #32
+				b.eq .Lbuffer_store_T_32
+				cmp x3, #40
+				b.eq .Lbuffer_store_T_40
+				cmp x3, #48
+				b.eq .Lbuffer_store_T_48
+				b .Lbuffer_store_T_memcpy
+				.Lbuffer_store_T_24:
+				ldp x9, x10, [x2, #0]
+				stp x9, x10, [x0, #0]
+				ldr x9, [x2, #16]
+				str x9, [x0, #16]
+				b .Lbuffer_store_T_end
+				.Lbuffer_store_T_32:
+				ldp x9, x10, [x2, #0]
+				stp x9, x10, [x0, #0]
+				ldp x9, x10, [x2, #16]
+				stp x9, x10, [x0, #16]
+				b .Lbuffer_store_T_end
+				.Lbuffer_store_T_40:
+				ldp x9, x10, [x2, #0]
+				stp x9, x10, [x0, #0]
+				ldp x9, x10, [x2, #16]
+				stp x9, x10, [x0, #16]
+				ldr x9, [x2, #32]
+				str x9, [x0, #32]
+				b .Lbuffer_store_T_end
+				.Lbuffer_store_T_48:
+				ldp x9, x10, [x2, #0]
+				stp x9, x10, [x0, #0]
+				ldp x9, x10, [x2, #16]
+				stp x9, x10, [x0, #16]
+				ldp x9, x10, [x2, #32]
+				stp x9, x10, [x0, #32]
+				b .Lbuffer_store_T_end
+				.Lbuffer_store_T_memcpy:
 				mov x1, x2
 				mov x2, x3
 				bl _memcpy
