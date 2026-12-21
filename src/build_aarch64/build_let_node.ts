@@ -11,6 +11,7 @@ import {
 	recorded_tuple_fields,
 	release_tuple_donor,
 } from "./build_assignment_node.ts";
+import { release_moved_heap_array } from "./build_assignment_node.ts";
 import build_node from "./build_node.ts";
 import { load_nullable_has } from "./build_operation_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
@@ -132,6 +133,18 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 		// string's len half would be dropped from the join slot.
 		const size = status.return_assign_size ?? find_var_size(status.return_assign, status);
 		emit_var_store(status, "x0", status.return_assign, size);
+		// An `mv xs` arm moves only on its own path: clear the donor so its
+		// (null-guarded) scope exit frees nothing.
+		const v = node.value;
+		if (
+			v.node_type === "value" &&
+			(v as ValueNode).is_moved &&
+			status.heap_array_vars?.has((v as ValueNode).value) &&
+			type_from_value_node(v)?.storage_kind === "heap_array"
+		) {
+			const cleared = release_moved_heap_array(v, status);
+			if (cleared) emit_var_store(status, "xzr", cleared, 8);
+		}
 	}
 }
 

@@ -10,8 +10,10 @@ import {
 	recorded_tuple_fields,
 	release_tuple_donor,
 } from "./build_assignment_node.ts";
+import { release_moved_heap_array } from "./build_assignment_node.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import type_from_value_node from "./utils/type_from_value_node.ts";
 
 export default function build_let_node(node: LetNode, status: BuildStatus) {
 	// Parentheses around a branching expression (`a && (b || f(x[i]))`, where
@@ -110,4 +112,17 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 		}
 	}
 	build_node(node.value, status);
+	// An `mv xs` arm moves only on its own path: clear the donor so its
+	// (null-guarded) scope exit frees nothing.
+	const v = node.value;
+	if (
+		status.return_assign &&
+		v.node_type === "value" &&
+		(v as ValueNode).is_moved &&
+		status.heap_array_vars?.has((v as ValueNode).value) &&
+		type_from_value_node(v)?.storage_kind === "heap_array"
+	) {
+		const cleared = release_moved_heap_array(v, status);
+		if (cleared) status.code += `;\n${cleared} = NULL`;
+	}
 }

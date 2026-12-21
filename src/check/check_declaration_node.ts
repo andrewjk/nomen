@@ -1,7 +1,9 @@
 import add_error from "../add_error.ts";
+import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
+import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
 import { get_built_in_type, is_int_type, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -45,6 +47,7 @@ import {
 	record_fresh_list_length,
 } from "./utils/flow_bounds.ts";
 import fold_int_constant, { coercion_value } from "./utils/fold_int_constant.ts";
+import { ungroup } from "./utils/hoist_array_temp.ts";
 import in_function from "./utils/in_function.ts";
 import is_place from "./utils/is_place.ts";
 import { const_literal } from "./utils/literal_const.ts";
@@ -2059,10 +2062,12 @@ function copy_stack_array_binding(decl: DeclarationNode, status: CheckStatus): v
  * (both owners free it), so it is rejected. `view` / `ref` bindings borrow.
  */
 function check_heap_array_binding(decl: DeclarationNode, status: CheckStatus): boolean {
-	const value = decl.value;
-	if (!value || value.node_type !== "value" || value.is_moved) return true;
 	if (decl.declaration !== "const" && decl.declaration !== "var") return true;
 	if (decl.type.is_view || decl.type.is_ref) return true;
+	// A branch's arms each bind the new name (`if c -> q else -> make()`).
+	const flow = decl.value ? ungroup(decl.value) : undefined;
+	const value = flow && is_branch_expression(flow) ? shared_array_arm(flow, status) : decl.value;
+	if (!value || value.node_type !== "value" || value.is_moved) return true;
 	const name = (value as ValueNode).value;
 	const sv = status.values.findLast((v) => v.name === name);
 	const t = sv?.type;
@@ -2143,4 +2148,21 @@ function is_with_slot_value(value: BaseNode | undefined): boolean {
 	return (
 		access.node_type === "access_func" && (access as AccessFunctionCallNode).is_with_slot === true
 	);
+}
+
+/** The first arm of a branch (nested branches included) that reads an
+ *  existing heap array without `mv`, which would share its buffer. */
+function shared_array_arm(flow: BaseNode, status: CheckStatus): BaseNode | undefined {
+	for (const arm of collect_expression_branch_values(flow) as BaseNode[]) {
+		const v = ungroup(arm);
+		if (is_branch_expression(v)) {
+			const inner = shared_array_arm(v, status);
+			if (inner) return inner;
+			continue;
+		}
+		if (v.node_type !== "value" || v.is_moved) continue;
+		const t = status.values.findLast((sv) => sv.name === (v as ValueNode).value)?.type;
+		if (t?.storage_kind === "heap_array" && !t.is_ref && !t.is_view) return v;
+	}
+	return undefined;
 }
