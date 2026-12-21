@@ -3028,6 +3028,31 @@ export function emit_destroy_for_scope(status: BuildStatus, declarations_before:
 	}
 }
 
+/**
+ * The locals a jump out of the loop leaves that the cleanup frames don't
+ * record (heap arrays, tuples' strings, closures), from every scope frame
+ * inside the loop: freed as a `return` frees them.
+ */
+function emit_loop_frame_frees(status: BuildStatus, frame_depth: number): void {
+	const moved = status.moved ?? new Set<string>();
+	for (const decl of all_scope_frames(status).slice(frame_depth).flat()) {
+		if (moved.has(decl.name) || status.in_flight_declarations?.has(decl)) continue;
+		if (decl.type.is_array) {
+			if (decl.moved_to_owner || decl.transferred_to_outer || decl.is_static_array_literal) {
+				continue;
+			}
+			// A string array registered with its frame's heap strings is
+			// freed by the frame walk below.
+			if (status.heap_string_arrays?.has(decl.name)) continue;
+			emit_heap_array_decl_destroy(status, decl.name, decl.type.name);
+		} else if (decl.type.name === "func") {
+			emit_destroy_for_decl(status, decl.name, "func");
+		} else {
+			emit_tuple_record_frees(status, decl.name);
+		}
+	}
+}
+
 export function emit_cleanup_to_loop_depth(status: BuildStatus) {
 	// Match-scrutinee temps opened inside this loop (loop_depth counts
 	// loop_labels on this backend) die with the jump out of it.
@@ -3040,16 +3065,11 @@ export function emit_cleanup_to_loop_depth(status: BuildStatus) {
 		}
 	}
 	const loop = status.loop_labels?.[status.loop_labels.length - 1];
+	if (loop?.frame_depth !== undefined) emit_loop_frame_frees(status, loop.frame_depth);
 	if (!loop?.cleanup_depth || !status.heap_cleanup_stack) return;
 	const depth = loop.cleanup_depth;
 	for (let i = status.heap_cleanup_stack.length - 1; i >= depth; i--) {
 		const scope = status.heap_cleanup_stack[i];
-		if (scope.heap_slots.length) {
-			for (const slot of scope.heap_slots) {
-				free_anchor_slot(status, slot);
-			}
-			continue;
-		}
 		const moved = status.moved ?? new Set<string>();
 		for (const entry of scope.struct_decls) {
 			if (moved.has(entry.name)) {
@@ -3115,6 +3135,8 @@ export function emit_cleanup_to_loop_depth(status: BuildStatus) {
 			emit_var_load(status, "x0", name, 8);
 			emit_free(status);
 		}
+		// Class anchors last: the destroys above may read through them.
+		for (const slot of scope.heap_slots) free_anchor_slot(status, slot);
 	}
 }
 

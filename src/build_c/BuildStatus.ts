@@ -562,7 +562,15 @@ export default interface BuildStatus {
 	/** `nursery_depth` (aarch64) is `nursery_stack.length` at the loop's
 	 *  entry: a `break`/`continue` cancels and joins every nursery opened
 	 *  since. */
-	loop_labels?: { start: string; end: string; cleanup_depth?: number; nursery_depth?: number }[];
+	loop_labels?: {
+		start: string;
+		end: string;
+		cleanup_depth?: number;
+		nursery_depth?: number;
+		/** aarch64: how many scope frames enclose the loop's own (the
+		 *  frames a `break`/`continue` leaves are the ones after them). */
+		frame_depth?: number;
+	}[];
 	heap_cleanup_stack?: {
 		heap_strings: Set<string>;
 		heap_slots: {

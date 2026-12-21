@@ -962,16 +962,6 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
 
-## aarch64: `break`/`continue` don't free a loop body's arrays
-
-On aarch64, `while c { const a = arr(3); if a.length == 3 { break } }` leaks
-`a` (and `continue` leaks it every pass). The jump's cleanup
-(`emit_cleanup_to_loop_depth` in `build_aarch64/utils/auto_destroy.ts`) walks
-each frame's struct locals, heap strings and class anchors, but not heap
-arrays, enum payloads, tuples or closures, and a frame holding a class anchor
-frees only the anchors. Running the ordinary scope-exit walk for each frame
-inside the loop would cover them all.
-
 ## Branch values the backends still mishandle
 
 - A nullable string from a branch, `(if c -> opts(1) else -> null) ?? "none"`,
@@ -981,4 +971,3 @@ inside the loop would cover them all.
   `internal_backend_error` on aarch64.
 - `(if c -> words(1) else -> words(2)).at_or(0, "")` leaks the string
   elements of the array the arm made.
-

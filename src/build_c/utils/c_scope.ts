@@ -177,8 +177,10 @@ export function reclaim_to_loop_body(status: BuildStatus): number | undefined {
 			reclaim.emit();
 		}
 	}
+	// The non-jump path still frees these, so their string-field records
+	// stay (as at a return site).
 	for (let i = stack.length - 1; i >= loopBodyIdx; i--) {
-		free_scoped_declarations(status, stack[i]);
+		free_scoped_declarations(status, stack[i], true);
 	}
 	// The innermost frame's scope-exit auto_free is unreachable after the jump
 	// (the jump exits that scope), so clear it to avoid emitting dead

@@ -283,6 +283,7 @@ export default function build_while_loop_node(
 			end: end_label,
 			cleanup_depth,
 			nursery_depth: status.nursery_stack?.length ?? 0,
+			frame_depth: status.outer_scope_declarations?.length ?? 0,
 		});
 		pushed_labels = true;
 
