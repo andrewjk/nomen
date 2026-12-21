@@ -1,5 +1,7 @@
 import add_error from "../add_error.ts";
+import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
 import { ALL_FLOAT_TYPES, ALL_INT_TYPES } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -63,7 +65,11 @@ import {
 	record_fresh_list_length,
 } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
-import { hoist_heap_array_literal, is_owned_array_call } from "./utils/hoist_array_temp.ts";
+import {
+	hoist_heap_array_literal,
+	is_owned_array_call,
+	ungroup,
+} from "./utils/hoist_array_temp.ts";
 import is_place from "./utils/is_place.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
@@ -1803,6 +1809,25 @@ export default function check_assignment_node(
 /** Is this `a.b = ...` assignment's target an OWNING-typed field (a class
  *  field or a mv-struct-typed field, B5)? Such stores TRANSFER — the
  *  copy rule does not apply; the borrow rejection governs instead. */
+/** The part of `value` an array local can't own, or undefined when it
+ *  can own all of it: `null`, an `mv` transfer, a fresh array, or a branch
+ *  whose every arm is one of those. */
+function unownable_array_part(value: BaseNode): BaseNode | undefined {
+	const v = ungroup(value);
+	if (v.node_type === "value") {
+		const ok = (v as ValueNode).value === "null" || !!(v as ValueNode).is_moved;
+		return ok ? undefined : v;
+	}
+	if (is_branch_expression(v)) {
+		for (const arm of collect_expression_branch_values(v) as BaseNode[]) {
+			const part = unownable_array_part(arm);
+			if (part) return part;
+		}
+		return undefined;
+	}
+	return is_owned_array_call(v) ? undefined : v;
+}
+
 /**
  * A store into a heap `Array<T>` slot. An array literal becomes a heap temp
  * moved into the slot (`x = mv _param_N`). For an owned LOCAL the store is
@@ -1828,20 +1853,20 @@ function check_heap_array_store(assign: AssignmentNode, status: CheckStatus): vo
 	if (!sv || sv.is_param || sv.type?.is_ref) return;
 	const value = assign.right_value;
 	const is_null = value.node_type === "value" && (value as ValueNode).value === "null";
-	const is_moved = value.node_type === "value" && !!(value as ValueNode).is_moved;
 	// A non-array RHS is the type check's to reject.
 	if (!type_from_value_node(value, status)?.is_array && !is_null) return;
-	if (!is_null && !is_moved && !is_owned_array_call(value)) {
-		const src = value_from_value_node(value) || "the value";
+	const part = unownable_array_part(value);
+	if (part) {
+		const src = value_from_value_node(part) || "the value";
 		const fix =
-			value.node_type === "value"
+			part.node_type === "value"
 				? `transfer it with \`mv ${src}\`, or store a copy (\`${src}.copy()\`)`
 				: "store a copy (`.copy()`)";
 		add_error(
 			status,
 			"array_store_shares_buffer",
 			`Storing '${src}' in the Array<T> variable '${name}' would share its buffer --> ${fix}`,
-			value.start,
+			part.start,
 		);
 		return;
 	}

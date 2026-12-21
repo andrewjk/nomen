@@ -194,9 +194,19 @@ function build_assignment_inner(
 		const cleared = release_moved_heap_array(node.right_value, status);
 		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 		const temp = `_hal_${id}`;
-		status.code += `{ __typeof__(${lhs_name}) ${temp} = `;
-		emit_rhs_value(node.right_value, nir_rhs, status);
-		status.code += `;\n`;
+		if (is_branch_expression(node.right_value)) {
+			// A branch is a C statement: its arms store into the temp.
+			status.code += `{ __typeof__(${lhs_name}) ${temp} = NULL;\n`;
+			const old_return_assign = status.return_assign;
+			status.return_assign = temp;
+			build_node(node.right_value, status);
+			status.return_assign = old_return_assign;
+			status.code += `;\n`;
+		} else {
+			status.code += `{ __typeof__(${lhs_name}) ${temp} = `;
+			emit_rhs_value(node.right_value, nir_rhs, status);
+			status.code += `;\n`;
+		}
 		if (lhs_type) emit_heap_array_field_free(status, lhs_type, lhs_name);
 		status.code += `${lhs_name} = ${temp};\n}\n`;
 		if (cleared) status.code += `${cleared} = NULL;\n`;

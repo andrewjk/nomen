@@ -1458,7 +1458,24 @@ function build_assignment_inner(
 		const name = (node.left_value as ValueNode).value;
 		const lhs_type = type_from_value_node(node.left_value);
 		const cleared = release_moved_heap_array(node.right_value, status);
-		emit_rhs_value(node.right_value, nir_rhs, status);
+		if (is_branch_expression(node.right_value)) {
+			// Each arm stores its buffer into a join temp: an arm's own
+			// cleanup (a literal's strings) clobbers x0 after the value.
+			const temp = `_array_join_${assign_join_counter++}`;
+			status.stack_offsets!.set(temp, allocate_stack_space(status, 8));
+			emit_var_store(status, "xzr", temp, 8);
+			const old_return_assign = status.return_assign;
+			const old_return_assign_size = status.return_assign_size;
+			status.return_assign = temp;
+			status.return_assign_size = 8;
+			build_node(node.right_value, status);
+			status.return_assign = old_return_assign;
+			status.return_assign_size = old_return_assign_size;
+			ensure_newline(status);
+			emit_var_load(status, "x0", temp, 8);
+		} else {
+			emit_rhs_value(node.right_value, nir_rhs, status);
+		}
 		ensure_newline(status);
 		emit_asm(status, `str x0, [sp, #-16]!\n`);
 		emit_var_load(status, "x0", name, 8);
