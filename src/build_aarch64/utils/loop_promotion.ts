@@ -163,7 +163,15 @@ export function promote_loop_locals(
 	status: BuildStatus,
 	scoped_declarations: DeclarationNode[],
 	sources: { condition?: BaseNode; statements: BaseNode[]; update?: BaseNode | null },
-	options?: { call_free?: boolean; int_ext?: boolean; exclude?: Set<string> },
+	options?: {
+		call_free?: boolean;
+		int_ext?: boolean;
+		exclude?: Set<string>;
+		/** Read on every pass by code the loop itself emits (a range loop's
+		 *  counter and bound): each counts as hot as the bar requires, read
+		 *  in the body or not. */
+		per_pass?: BaseNode[];
+	},
 ): PromotedVar[] {
 	const promoted: PromotedVar[] = [];
 	const all_refs = new Map<string, { reads: number; address_taken: boolean }>();
@@ -191,6 +199,11 @@ export function promote_loop_locals(
 	}
 	if (sources.update) {
 		merge_refs(collect_var_refs(sources.update));
+	}
+	for (const n of options?.per_pass ?? []) {
+		const refs = collect_var_refs(n);
+		for (const info of refs.values()) info.reads = Math.max(info.reads, 3);
+		merge_refs(refs);
 	}
 	// VN-rewritten positions (ASM_PLAN_5 tranche 6): the raw AST still
 	// shows the unsplit index chains, but the emitter builds the REWRITTEN

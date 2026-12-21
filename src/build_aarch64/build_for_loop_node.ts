@@ -2,6 +2,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import type { NirStmt } from "../nir/nir.ts";
+import type BaseNode from "../nodes/BaseNode.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
 import RangeNode from "../nodes/RangeNode.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
@@ -156,6 +157,17 @@ export default function build_for_loop_node(
 					// element's ADDRESS, re-stored every iteration): promoting
 					// it into a register breaks write-through semantics.
 					exclude: ref_slot ? new Set([item_name]) : undefined,
+					// A range loop compares its counter with the bound and
+					// steps it on every pass.
+					per_pass:
+						node.list?.node_type === "range" && !ref_slot
+							? [
+									node.item,
+									...(node.bound_is_stable && (node.list as RangeNode).right_value
+										? [(node.list as RangeNode).right_value!]
+										: []),
+								]
+							: undefined,
 				},
 			),
 		);
@@ -205,7 +217,12 @@ export default function build_for_loop_node(
 		if (end_offset !== undefined) {
 			emit_asm(status, `ldr x1, [x29, #${end_offset}]\n`);
 			emit_asm(status, `cmp x0, x1\n`);
-		} else if (/^-?[0-9]/.test((range.right_value as ValueNode).value)) {
+		} else if (
+			/^-?[0-9]/.test((range.right_value as ValueNode).value) ||
+			plain_local_read(range.right_value, status)
+		) {
+			// A literal, or a scalar local's read (a slot load or a register
+			// move into x0), leaves x2 alone.
 			emit_asm(status, `mov x2, x0\n`);
 			build_node(range.right_value, status);
 			emit_asm(status, `cmp x2, x0\n`);
@@ -509,4 +526,18 @@ export default function build_for_loop_node(
 	status.loop_labels.pop();
 	status.loop_writebacks?.pop();
 	exit_scope_frame(status, old_scoped_declarations);
+}
+
+/** Whether `n` is a bare read of a scalar local or parameter: its build
+ *  writes only x0. (A top-level const may inline an expression, which
+ *  builds through x1 and x2.) */
+function plain_local_read(n: BaseNode | undefined, status: BuildStatus): boolean {
+	if (!n || n.node_type !== "value") return false;
+	const name = (n as ValueNode).value;
+	if (!/^[A-Za-z_]\w*$/.test(name) || status.top_level_consts?.has(name)) return false;
+	if (status.function_ref_params?.has(name) || status.heap_strings?.has(name)) return false;
+	return (
+		!!status.register_allocations?.get(name)?.startsWith("x") ||
+		status.stack_offsets?.has(name) === true
+	);
 }
