@@ -17,7 +17,7 @@ export default function name_branch_string(node: GroupedNode, status: CheckStatu
 	const flow = node.value;
 	if (flow.node_type !== "if" && flow.node_type !== "match" && flow.node_type !== "switch") return;
 	const type = (flow as IfElseNode).return_type;
-	const is_string = type?.name === "string" && !type.is_array && !type.is_nullable;
+	const is_string = type?.name === "string" && !type.is_array;
 	const is_array = !!type?.is_array && type.storage_kind === "heap_array" && !type.is_ref;
 	if ((!is_string && !is_array) || type.is_view) return;
 	// A declaration or an assignment already owns its initializer's result.

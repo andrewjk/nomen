@@ -96,6 +96,12 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 		// branches, strdup the non-owned values so the join variable owns its
 		// result uniformly (freed once at scope exit; a literal would crash on
 		// free, a borrow would free someone else's storage).
+		// (A `null` arm of a `string?` join owns nothing: `{0}`.)
+		const is_null = node.value.node_type === "value" && (node.value as ValueNode).value === "null";
+		if (status.join_needs_owned_string && is_null) {
+			status.code += `(nomen_string){0}`;
+			return;
+		}
 		if (status.join_needs_owned_string && !is_owned_string_branch_value(node.value, status)) {
 			status.code += `nomen_str_dup(`;
 			build_node(node.value, status);

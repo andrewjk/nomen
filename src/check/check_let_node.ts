@@ -76,6 +76,13 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 
 	node.type = type_from_value_node(node.value, status);
 
+	// `if c -> null else -> s`: the first arm's `null` said only that the
+	// value is nullable; a later arm says what of.
+	const is_value = !!node.type.name && node.type.name !== "null" && !node.type.is_array;
+	if (func?.return_type.name === "null" && is_value) {
+		func.return_type = clone_type(node.type);
+		func.return_type.is_nullable = true;
+	}
 	if (func) {
 		if (func.return_type.name) {
 			if (func.return_type.name !== "?") {

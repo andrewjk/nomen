@@ -40,8 +40,10 @@ export default function branching_join(
 	status: BuildStatus,
 ): BranchingJoin | undefined {
 	if (!type?.name) return undefined;
+	// A `string?` is a `string` pair whose null has a null `ptr`.
+	const plain_string = type.name === "string" && !type.is_view && !type.is_array && !type.is_ref;
+	if (plain_string) return { kind: "string", mono_name: "string" };
 	if (type.is_nullable || type.is_view || type.is_array || type.is_ref) return undefined;
-	if (type.name === "string") return { kind: "string", mono_name: "string" };
 	// Monomized name first (`List<int>` → `List_int`): the struct table only
 	// carries the mono, a bare-name find would miss every container local.
 	const mono = type.type_args?.length ? mono_type_name(type) : type.name;
