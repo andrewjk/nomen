@@ -63,6 +63,7 @@ import narrow_condition, {
 	snapshot_null_state,
 } from "./utils/narrow_condition.ts";
 import { is_owning_struct_type, type_owns_heap } from "./utils/ownership.ts";
+import { park_allocations, restore_allocations } from "./utils/park_allocations.ts";
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
 import scope_lazy_value, { lazy_arm, take_allocations } from "./utils/scope_lazy_value.ts";
 import { maybe_mark_borrow_to_string_operand } from "./utils/string_mutation_scan.ts";
@@ -1858,13 +1859,12 @@ function short_circuit_if(op: OperationNode): IfElseNode {
  * temps start.
  */
 function check_right_operand(op: OperationNode, status: CheckStatus): [boolean, number] {
-	const pending = status.allocations;
-	status.allocations = [];
+	const pending = park_allocations(status);
 	let ok: boolean;
 	try {
 		ok = check_node(op.right_value, status);
 	} finally {
-		status.allocations = pending.concat(status.allocations);
+		restore_allocations(status, pending);
 	}
 	return [ok, pending.length];
 }

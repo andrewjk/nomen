@@ -27,6 +27,7 @@ import {
 	union_moved_variables,
 } from "./utils/moved_variables.ts";
 import { type_owns_heap } from "./utils/ownership.ts";
+import { park_allocations, restore_allocations } from "./utils/park_allocations.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
@@ -145,8 +146,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	// inside the arm while the match value still references the temp
 	// (use of undeclared identifier `_param_0`). Park them for the arms
 	// and restore afterwards.
-	const scrutinee_allocations = status.allocations;
-	status.allocations = [];
+	const scrutinee_allocations = park_allocations(status);
 
 	status.stack.push(match_node);
 
@@ -229,7 +229,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	// Restore the scrutinee's pending temps (plus anything the arms parked
 	// here): the enclosing statement's promote attaches them ahead of
 	// itself, before the match value that references them.
-	status.allocations = scrutinee_allocations.concat(status.allocations);
+	restore_allocations(status, scrutinee_allocations);
 
 	for (let [i, value] of status.values.entries()) {
 		if (value.declaration === "const" && !value.is_set) {

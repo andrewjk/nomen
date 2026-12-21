@@ -962,20 +962,10 @@ array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
 would have to own it, like a `mv struct`; for nullables, substituting the
 tuple's type arguments should use the wrapped type.
 
-## C: a loop body's call arguments hoisted out of the loop
+## C: an unparenthesised `match` as a binary operand
 
-Random seed 72213 (`NOMEN_DIFF_SEEDS=1 NOMEN_DIFF_START=72213`) doesn't
-compile in C: "use of undeclared identifier 'i77'". In
-
-```
-for i77 of 0..((r75 >> 20) & 7) {
-	v76 = (f2((switch { case i77 >= r75 -> 0 case _ -> x1 }), v76, (i77 * x1)) ^ (switch { ... }))
-	...
-}
-```
-
-the call's argument temps (`_param_23` for the `switch`, `_param_24` for
-`i77 * x1`) are declared before the `for`, where `i77` doesn't exist yet. It
-fails on main too. The parenthesised `(f2(...) ^ (switch ...))` assignment
-inside the loop body is probably the shape that sends the hoist to the wrong
-statement list.
+`v = 1 + match w { case 1 -> 5 case _ -> 7 }` (and the `const u = ...` form)
+checks fine but the C backend emits a bare `switch (w) { ... }` statement as
+the `+` operand: "expected expression". Wrapping the match in parentheses,
+`1 + (match w { ... })`, works. Seen while writing
+`test/loop_body_temps.test.ts`.

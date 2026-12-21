@@ -15,6 +15,7 @@ import {
 	union_moved_variables,
 } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
+import { park_allocations, restore_allocations } from "./utils/park_allocations.ts";
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name, { bool_condition_error } from "./utils/type_name.ts";
@@ -69,8 +70,7 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	// them. The arm clones copy status.allocations, and promote_allocations
 	// would then attach them inside an arm while the condition still
 	// references the temp. Park for the arms; restore after both check.
-	const condition_allocations = status.allocations;
-	status.allocations = [];
+	const condition_allocations = park_allocations(status);
 	let if_status = clone_status(status);
 	let else_status = clone_status(status);
 
@@ -92,7 +92,7 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	// Restore the condition's pending temps (plus anything the arms parked
 	// here): the enclosing statement's promote attaches them ahead of
 	// itself, before the condition that references them.
-	status.allocations = condition_allocations.concat(status.allocations);
+	restore_allocations(status, condition_allocations);
 
 	// Evaluate the condition at compile time if possible
 	const const_cond = evaluate_const_condition(if_else.condition, status);
