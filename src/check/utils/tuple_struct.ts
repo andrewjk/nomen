@@ -131,11 +131,13 @@ export function get_or_create_tuple_struct(tuple_types: Type[], status: CheckSta
 	// makes the generated struct mv, mirroring the enum-mono derive. The
 	// verifier would otherwise reject the generated struct outright (a
 	// generated struct cannot be spelled `mv`).
+	// A dynamic `Array<T>` element owns its buffer too (check_struct_node's
+	// Copyable verifier counts a heap-array field as owning).
 	struct.is_owning = tuple_types.some((t) => {
 		if (t.tuple_types?.length) {
 			return !!get_or_create_tuple_struct(t.tuple_types, status).is_owning;
 		}
-		return type_owns_heap(t, status);
+		return type_owns_heap(t, status) || is_owned_heap_array(t);
 	});
 
 	// Build #init params: self + one param per field, matching positions
@@ -160,6 +162,11 @@ export function get_or_create_tuple_struct(tuple_types: Type[], status: CheckSta
 	}
 
 	return struct;
+}
+
+/** A dynamic `Array<T>` held by value: its holder owns the buffer. */
+export function is_owned_heap_array(t: Type): boolean {
+	return t.storage_kind === "heap_array" && !t.is_ref;
 }
 
 /**

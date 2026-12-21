@@ -495,6 +495,20 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 				status.allow_null_value = old_allow_null;
 				return false;
 			}
+			// A tuple fallback holding a heap array (`!! [[], 0]`) moves it
+			// into the tuple, which only the fail path keeps: its temps are
+			// built in a scope of their own, only when the fallback runs.
+			if (
+				success_type.name?.startsWith("_Tuple_") &&
+				status.allocations.slice(allocations_before).some((d) => d.is_heap_array_literal)
+			) {
+				op.right_value = scope_lazy_value(
+					op.right_value,
+					take_allocations(op.right_value, allocations_before, status),
+					clone_type(success_type),
+				);
+				return true;
+			}
 			// A bare numeric literal takes the success type, as it would in a
 			// typed declaration: `ch.receive() !! 0` on a `uint64` result.
 			const fallback_literal =

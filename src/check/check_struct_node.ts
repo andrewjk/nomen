@@ -39,6 +39,7 @@ import {
 } from "./utils/ownership.ts";
 import { resolve_type_arg_names } from "./utils/resolve_declared_type.ts";
 import is_spawnable_construction from "./utils/spawnable.ts";
+import { is_owned_heap_array } from "./utils/tuple_struct.ts";
 import type_from_value from "./utils/type_from_value.ts";
 import type_name from "./utils/type_name.ts";
 
@@ -198,7 +199,9 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	// registered by now (the creation-time derive can run before a generic
 	// element monomorphizes and so under-derives).
 	if (struct.name.startsWith("_Tuple_") || struct.name.startsWith("_Anon_")) {
-		struct.is_owning = struct.fields.some((f) => type_owns_heap(f.type, status));
+		struct.is_owning = struct.fields.some(
+			(f) => type_owns_heap(f.type, status) || is_owned_heap_array(f.type),
+		);
 	}
 	// STRUCT_PLAN_3 B2 — the inline-containment cycle detector: a value
 	// struct whose fields reach themselves through NON-Box value-struct

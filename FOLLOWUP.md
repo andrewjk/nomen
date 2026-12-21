@@ -952,12 +952,21 @@ fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
 
-## A tuple can't hold an array or a nullable type argument
+## Free generic functions reject array arguments
 
-`func f = (out [Array<int>, int])` is rejected ("'_Tuple_Arr_int_int' cannot be
-copyable"), and a generic returning `[A, B]` fails when `A` is a nullable or an
-array: "Type mismatch in tuple: int? (expected _Wrap_int_opt)". So
-`Task.all(a, b)` doesn't work when either task returns one (`Task.race` and
-`Task.any` do). A plain `[int?, int]` tuple is fine. Tuples holding a heap array
-would have to own it, like a `mv struct`; for nullables, substituting the
-tuple's type arguments should use the wrapped type.
+`func id<A> = (A a, out A)` can't be called with an array: `id(two())` (where
+`two` returns `Array<int>`) fails with "Unknown type: A" and "Cannot infer type
+arguments". So does passing a nullable call result straight in
+(`both(maybe(5), 2)`); binding it to a local first (`const p = maybe(5)`, then
+`both(p, 2)`) works. Generic structs and methods (`Task.all`) handle both
+through the `_Wrap_` structs; free functions apparently don't bind an array
+or call-result argument to their type parameter. Seen while writing
+`test/tuple_owned_elements.test.ts`.
+
+## JS: `Task.all` crashes
+
+`Task.all(Coroutine(three()).start(), Thread(three()).start())` followed by
+`.result() !! [0, 0]` throws "Cannot read properties of undefined (reading
+'__consumed')" on the JS backend, for any result type. `test/task_race.test.ts`
+and `test/tuple_owned_elements.test.ts` run their `Task.all` tests on the
+native backends only.

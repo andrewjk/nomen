@@ -919,12 +919,10 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			// `*` deref that build_value_node would add for ref params — unless
 			// the arg is itself a `ref` class param (a double pointer `T **`),
 			// whose single-pointer callee param needs one deref (`(*t)`).
-			if (
-				!(
-					node.params[i].node_type === "value" &&
-					status.ref_class_params?.has((node.params[i] as ValueNode).value)
-				)
-			) {
+			if (!(
+				node.params[i].node_type === "value" &&
+				status.ref_class_params?.has((node.params[i] as ValueNode).value)
+			)) {
 				status.suppress_dereference = true;
 			}
 		}
@@ -1118,14 +1116,16 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			const temp = (param as ValueNode).value;
 			const temp_flag = temp.startsWith("_param_") ? status.c_mv_owns_flags?.get(temp) : undefined;
 			if (temp_flag === undefined) continue;
-			// Only a struct with a user `#destroy` and no owned fields: the
-			// init copies its bytes as they are. Strings (and structs that
-			// own them) are detached by the init, so their temps still free
-			// the originals.
+			// The init copies the struct's bytes as they are, so a struct
+			// with a `#destroy` or owned fields (an `mv string`, an array)
+			// moves into the tuple. A nested tuple's strings are detached by
+			// the init, so its temp still frees the originals.
 			const temp_type = (param as ValueNode).type?.name;
 			const temp_struct = status.structs.find((s) => s.name === temp_type && !s.is_class);
-			if (!temp_struct || !has_destroy(temp_struct)) continue;
-			if (direct_string_fields(temp_struct).length > 0) continue;
+			if (!temp_struct || temp_struct.is_simple_type || temp_struct.name.startsWith("_Tuple_")) {
+				continue;
+			}
+			if (!has_destroy(temp_struct) && !temp_struct.is_owning) continue;
 			if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
 			status.pending_mv_owns_sets.push(`${temp_flag} = 1;`);
 		}

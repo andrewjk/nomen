@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import type AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
@@ -15,7 +16,11 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
 import { keep_values_first } from "./utils/eval_order.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
-import { nullable_slot_element, wrap_slot_value } from "./utils/generic_arg_wrap.ts";
+import {
+	nullable_slot_element,
+	wrap_slot_value,
+	wrapped_type_arg,
+} from "./utils/generic_arg_wrap.ts";
 import { is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
 import {
@@ -24,7 +29,12 @@ import {
 	is_owning_struct_type,
 	type_owns_heap,
 } from "./utils/ownership.ts";
-import { clone_type, get_or_create_tuple_struct, tuple_struct_name } from "./utils/tuple_struct.ts";
+import {
+	clone_type,
+	get_or_create_tuple_struct,
+	is_owned_heap_array,
+	tuple_struct_name,
+} from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { default as type_name } from "./utils/type_name.ts";
 
@@ -248,22 +258,34 @@ function check_as_tuple(
 	const value_types: Type[] = [];
 	const old_expected = status.expected_type;
 	for (let i = 0; i < array.values.length; i++) {
-		const value = array.values[i];
-		status.expected_type = tuple_element_types[i];
+		const slot = tuple_element_types[i];
+		// A slot of a tuple over a generic's wrapped argument (`Task.all`'s
+		// `[A, B]` with `A` bound to `int?`) holds the wrapper. A value of the
+		// real type (`null`, an unwrapped call result) is checked as that
+		// type, then wrapped going in, as a `T` argument is.
+		const inner =
+			!slot.is_array && !slot.is_nullable && !slot.is_nullable_array
+				? wrapped_type_arg(slot.name)
+				: undefined;
+		status.expected_type = inner ?? slot;
 		const hoisted_before = status.allocations.length;
-		if (!check_node(value, status)) {
+		if (!check_node(array.values[i], status)) {
 			result = false;
 			status.expected_type = old_expected;
 			continue;
 		}
 		status.expected_type = old_expected;
 		keep_values_first(array.values, i, hoisted_before, status);
+		if (inner && type_from_value_node(array.values[i], status).name !== slot.name) {
+			array.values[i] = wrap_checked_value(array.values[i], inner, slot.name, status);
+		}
+		const value = array.values[i];
 		const vt = type_from_value_node(value, status);
 		value_types.push(vt);
 		check_type_and_value_match(
-			tuple_element_types[i],
+			slot,
 			vt,
-			coercion_value(value, status, tuple_element_types[i]),
+			coercion_value(value, status, slot),
 			status,
 			value.start,
 			"tuple",
@@ -277,12 +299,106 @@ function check_as_tuple(
 
 	const constructor = new FunctionCallNode(array.start, struct_name);
 	constructor.params = array.values.slice();
+	hoist_heap_array_literals(constructor, tuple_element_types, status);
 	hoist_struct_params(constructor, status);
 	const new_type = new Type(struct_name);
 	new_type.tuple_types = tuple_element_types;
 	constructor.type = new_type;
 	replace_in_place(array, constructor);
 	return result;
+}
+
+/** The wrapper-typed call a `<_unwrap_N>.value` read came from, with its
+ *  temp taken back out of the pending allocations. */
+function unwrapped_call(
+	value: BaseNode,
+	wrapper: string,
+	status: CheckStatus,
+): BaseNode | undefined {
+	if (value.node_type !== "access") return undefined;
+	const access = value as AccessNode;
+	if (!(access.access as AccessFieldNode).generic_unwrap) return undefined;
+	if (access.target.node_type !== "value") return undefined;
+	const name = (access.target as ValueNode).value;
+	const at = status.allocations.findIndex((d) => d.name === name);
+	const decl = status.allocations[at];
+	if (!decl?.value || decl.type?.name !== wrapper) return undefined;
+	status.allocations.splice(at, 1);
+	return decl.value;
+}
+
+/**
+ * Wrap a checked value of the real type `inner` into `wrapper` (a tuple slot
+ * over a wrapped type argument): the value goes into a temp, which moves
+ * into the wrapper's constructor, so it is checked (and evaluated) once.
+ */
+function wrap_checked_value(
+	value: BaseNode,
+	inner: Type,
+	wrapper: string,
+	status: CheckStatus,
+): BaseNode {
+	// An unwrapped call result (`a.take()` on a `Task<int[]>` inside a
+	// generic body reads `<temp>.value`): the call already returns the
+	// wrapper, so the slot takes the call itself, not a re-wrapped copy.
+	const original = unwrapped_call(value, wrapper, status);
+	if (original) return original;
+	const temp_type = clone_type(inner);
+	const decl = new DeclarationNode(
+		value.start,
+		"private",
+		"const",
+		`_param_${status.var_name_counter.value++}`,
+		temp_type,
+		value,
+	);
+	if ((value.node_type === "array" || value.node_type === "range") && is_owned_heap_array(inner)) {
+		decl.is_heap_array_literal = true;
+		temp_type.length = undefined;
+	}
+	status.allocations.push(decl);
+	const temp = new ValueNode(value.start, decl.name, clone_type(temp_type));
+	temp.is_moved = true;
+	const wrapped = wrap_slot_value(temp, wrapper);
+	const old_expected = status.expected_type;
+	status.expected_type = new Type(wrapper);
+	check_node(wrapped, status);
+	status.expected_type = old_expected;
+	return wrapped;
+}
+
+/**
+ * A literal (`[1, 2, 3]`, `0..n`) in a dynamic `Array<T>` slot of a tuple
+ * becomes a heap array the tuple owns: a temp materializes it (as a call's
+ * argument temp does for a heap `Array<T>` param) and moves into the slot.
+ */
+function hoist_heap_array_literals(
+	constructor: FunctionCallNode,
+	tuple_element_types: Type[],
+	status: CheckStatus,
+): void {
+	for (let i = 0; i < constructor.params.length; i++) {
+		const param = constructor.params[i];
+		const slot = tuple_element_types[i];
+		if (param.node_type !== "array" && param.node_type !== "range") continue;
+		if (!slot || !is_owned_heap_array(slot)) continue;
+		const temp_type = clone_type(slot);
+		temp_type.length = undefined;
+		const decl = new DeclarationNode(
+			param.start,
+			"private",
+			"const",
+			`_param_${status.var_name_counter.value++}`,
+			temp_type,
+			param,
+		);
+		decl.is_heap_array_literal = true;
+		decl.moved_to_owner = true;
+		const at = status.allocations.length;
+		status.allocations.push(decl);
+		constructor.params[i] = new ValueNode(param.start, decl.name, clone_type(temp_type));
+		keep_values_first(constructor.params, i, at, status);
+	}
 }
 
 /**

@@ -4,6 +4,7 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { keep_values_first } from "./eval_order.ts";
 import type_from_value_node from "./type_from_value_node.ts";
+import { wrapped_type_arg } from "./wrapped_args.ts";
 
 /**
  * Hoist any non-value params that produce a struct rvalue into temporary
@@ -27,9 +28,10 @@ export default function hoist_struct_params(
 		if (param.node_type === "value") continue;
 		const param_type = type_from_value_node(param, status);
 		if (!param_type.name) continue;
-		const is_struct = !!status.structs.find(
+		const struct = status.structs.find(
 			(s) => s.name === param_type.name && !s.is_simple_type && !s.is_class,
 		);
+		const is_struct = !!struct;
 		// A data-carrying enum (`[1, word()]` with `word` returning
 		// `string ! E`): `#init` copies it, so the call's own value needs a
 		// named temp that scope exit frees (as check_function_call hoists a
@@ -50,7 +52,17 @@ export default function hoist_struct_params(
 		);
 		const at = status.allocations.length;
 		status.allocations.push(hoisted);
-		constructor.params[i] = new ValueNode(param.start, declaration_name, param_type);
+		const temp = new ValueNode(param.start, declaration_name, param_type);
+		// A tuple's init stores a generic argument's wrapper (`_Wrap_Arr_int`,
+		// from `Task.all`'s `[A, B]`) as it is: the temp moves in.
+		if (
+			constructor.name.startsWith("_Tuple_") &&
+			struct?.is_owning &&
+			!!wrapped_type_arg(struct.name)
+		) {
+			temp.is_moved = true;
+		}
+		constructor.params[i] = temp;
 		// The values before it still run first.
 		keep_values_first(constructor.params, i, at, status);
 	}
