@@ -2102,6 +2102,27 @@ function generic_unwrap_source(value: BaseNode): BaseNode {
  * length.
  */
 function promote_reassigned_array(decl: DeclarationNode, status: CheckStatus): void {
+	// A `T[]` call result has no fixed length either: reassigned, it is a
+	// heap array like a declared one.
+	const value = decl.value ? ungroup(decl.value) : undefined;
+	const is_call =
+		value?.node_type === "func_call" ||
+		(value?.node_type === "access" && (value as AccessNode).access.node_type === "access_func");
+	if (
+		is_call &&
+		decl.declaration === "var" &&
+		decl.type.storage_kind === "stack_array" &&
+		!decl.type.length &&
+		!decl.type.elem &&
+		!decl.type.is_view &&
+		!decl.type.is_ref &&
+		status.current_function &&
+		reassigned_with_other_length(status.current_function, decl, true)
+	) {
+		decl.type = clone_type(decl.type);
+		decl.type.storage_kind = "heap_array";
+		return;
+	}
 	if (
 		decl.value?.node_type !== "array" ||
 		decl.type.storage_kind !== "stack_array" ||

@@ -72,6 +72,12 @@ export default function reassigned_with_other_length(
 			case "func_call":
 			case "op":
 				return true;
+			// A branch's arms may each be any length (an inferred literal's
+			// length still types the binding).
+			case "if":
+			case "match":
+			case "switch":
+				return declared_unsized || initial === undefined;
 			case "array":
 				// Only for a binding declared `T[]`: an inferred one takes
 				// its literal's length as its type, and a literal of another

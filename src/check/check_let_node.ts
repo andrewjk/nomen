@@ -100,7 +100,7 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 				func.return_type.is_static = value_type.is_static;
 			}
 		} else if (
-			(func.node_type === "match" || func.node_type === "switch") &&
+			(func.node_type === "match" || func.node_type === "switch" || func.node_type === "if") &&
 			node.type.storage_kind === "stack_array" &&
 			!node.type.elem &&
 			(node.value.node_type === "func_call" ||
