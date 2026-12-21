@@ -421,6 +421,17 @@ function __task_result(task) {
 	return task.__result === undefined ? task.__zero : task.__result;
 }
 
+// \`Task.all\`: the inputs have all finished, so it holds the tuple of
+// their results (each one consumed, as \`take\` does on the native backends).
+function __task_all(make, tasks) {
+	return {
+		__result: make(...tasks.map((t) => __task_result(t))),
+		__done: true,
+		__consumed: false,
+		$type: __task_methods,
+	};
+}
+
 function __task_result_uint64(task) {
 	const value = __task_result(task);
 	return value === undefined ? 0n : BigInt(value);

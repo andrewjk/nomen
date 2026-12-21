@@ -164,6 +164,12 @@ function build_method_call(
 		// System::Crypto's platform primitive, over node:crypto
 		// (`__crypto_*` in runtime.ts).
 		if (target_type === "CryptoOs") return `__crypto_${name}(${args.join(", ")})`;
+		// `Task.all(a, b)` (specialized as `all_<A>_<B>`): every task has already run (tasks run when
+		// started), so the result is the tuple of their results.
+		if (library_base_name(target_type) === "Task" && /^all(_|$)/.test(name)) {
+			const tuple = task_all_tuple(access.type);
+			if (tuple) return `__task_all(${tuple}_init, [${args.join(", ")}])`;
+		}
 		const static_concurrency = concurrency_method(
 			library_base_name(target_type),
 			name,
@@ -496,6 +502,16 @@ function stored_args(args: BaseNode[], status: BuildStatus): string[] {
 	return args.map((arg) =>
 		copy_if_value_struct(expr(arg, status), stamped_type(arg)?.name, status),
 	);
+}
+
+/** The tuple struct a `Task.all` call's `Task<[A, B]>` result holds. */
+function task_all_tuple(
+	type: { name: string; type_args?: { name: string }[] } | undefined,
+): string | undefined {
+	const arg = type?.type_args?.[0]?.name;
+	if (arg?.startsWith("_Tuple_")) return arg;
+	const at = type?.name.indexOf("_Tuple_") ?? -1;
+	return at >= 0 ? type!.name.slice(at) : undefined;
 }
 
 function unsupported(what: string): string {

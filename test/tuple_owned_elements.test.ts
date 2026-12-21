@@ -1,11 +1,9 @@
 import { output_batch } from "./output_batch.ts";
 
 // Tuples holding a heap array or an owning struct own it, and `Task.all`
-// works when a task returns a nullable or an array. (`Task.all` isn't run on
-// JS: it fails there for any result type, see FOLLOWUP.md.)
+// works when a task returns a nullable or an array.
 
 const batch = output_batch("tuple_owned_elements");
-const native_batch = output_batch("tuple_owned_elements_native");
 
 const options = { raw: true, js: true };
 
@@ -30,11 +28,10 @@ func three = (out int) {
 }
 `;
 
-function run(name: string, decls: string, body: string, expected: string, js = true): void {
+function run(name: string, decls: string, body: string, expected: string): void {
 	const path = "tuple_owned_elements_" + name.replaceAll(/\W+/g, "_");
 	const source = `${helpers}${decls}pub func main = () {\n${body}\n}\n`;
-	if (js) batch.test(name, source, path, expected, options);
-	else native_batch.test(name, source, path, expected, { raw: true });
+	batch.test(name, source, path, expected, options);
 }
 
 run(
@@ -93,7 +90,6 @@ run(
 		Console.write_line("\\{a ?? 0} \\{b}")
 	}`,
 	"3 6\n",
-	false,
 );
 
 run(
@@ -105,5 +101,4 @@ run(
 		Console.write_line("\\{c.length} \\{c.at_or(1, 0)} \\{d}")
 	}`,
 	"2 5 6\n",
-	false,
 );

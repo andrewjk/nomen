@@ -951,11 +951,3 @@ program races a TLS handshake against a coroutine serving plain text on a
 fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
-
-## JS: `Task.all` crashes
-
-`Task.all(Coroutine(three()).start(), Thread(three()).start())` followed by
-`.result() !! [0, 0]` throws "Cannot read properties of undefined (reading
-'__consumed')" on the JS backend, for any result type. `test/task_race.test.ts`
-and `test/tuple_owned_elements.test.ts` run their `Task.all` tests on the
-native backends only.

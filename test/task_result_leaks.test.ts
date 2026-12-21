@@ -199,6 +199,6 @@ pub func main = () {
 `,
 		"task_result_leaks_nested_all",
 		"x1 w2\nx3 w4\n",
-		{ raw: true },
+		{ raw: true, js: true },
 	);
 });

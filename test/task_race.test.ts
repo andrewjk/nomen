@@ -154,7 +154,7 @@ pub func main = () {
 `,
 		"all_settled",
 		"-1 7\n",
-		{ raw: true },
+		{ raw: true, js: true },
 	);
 
 	batch.test(
@@ -180,7 +180,7 @@ pub func main = () {
 `,
 		"all_three",
 		"1 x! 3\na!b!\n",
-		{ raw: true },
+		{ raw: true, js: true },
 	);
 
 	batch.test(
