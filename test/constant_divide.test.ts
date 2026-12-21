@@ -152,4 +152,93 @@ Console.write("\\{acc}\\n")
 -1005
 `,
 	);
+
+	const POW2 = `
+import System
+
+func halves = (int n, out int) {
+	return n / 4096 + n % 4096
+}
+
+func uhalves = (uint n, out uint) {
+	return n / 4096 + n % 4096
+}
+
+func grouped = (int n, out int) {
+	const group = 4096
+	return n / group + n % group
+}
+
+pub func main = (Init init) {
+	Console.write_line("\\{halves(init.argc) + (uhalves(init.argc as uint) + grouped(init.argc) as uint) as int}")
+}
+`;
+
+	test("a power-of-two divisor shifts, a const one too", () => {
+		const parsed = parse_raw(POW2, { arch: "aarch64" });
+		expect(parsed.errors).toEqual([]);
+		const code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
+		const body = (name: string): string =>
+			code.slice(code.indexOf(`\n${name}:`), code.indexOf("\nret", code.indexOf(`\n${name}:`)));
+		for (const name of ["halves", "grouped"]) {
+			const f = body(name);
+			expect(f).not.toMatch(/sdiv|udiv|smulh/);
+			expect(f).toMatch(/asr x\d+, x\d+, #12/);
+			expect(f).toMatch(/and x\d+, x\d+, #0xfffffffffffff000/);
+		}
+		const u = body("uhalves");
+		expect(u).not.toMatch(/sdiv|udiv/);
+		expect(u).toMatch(/lsr x\d+, x\d+, #12/);
+		expect(u).toMatch(/and x\d+, x\d+, #0xfff/);
+	});
+
+	batch.test(
+		"quotients and remainders by powers of two and consts",
+		`
+func p2_mix = (int n, out int) {
+	return n / 2 + n % 2 + n / 4096 + n % 4096 + n / 2147483648 + n % 2147483648 + n / 4611686018427387904 + n % 4611686018427387904
+}
+
+func p2_umix = (uint n, out uint) {
+	return n / 2 + n % 2 + n / 4096 + n % 4096 + n / 9223372036854775808 + n % 9223372036854775808
+}
+
+func p2_consts = (int n, out int) {
+	const group = 4096
+	const ten = 10
+	const neg = -8
+	return n / group + n % group + n / ten + n % ten + n / neg + n % neg
+}
+
+const vals = [0, 1, -1, 7, -7, 4095, -4095, 4096, -4096, 65535, -65537, 2147483647, -2147483649, 9223372036854775807, -9223372036854775807 - 1]
+for v of vals {
+	Console.write("\\{v / 4} \\{v % 4} \\{p2_mix(v)} \\{p2_umix(v as uint)} \\{p2_consts(v)}\\n")
+}
+var seed = 42
+var acc = 0
+for _ of 0..1000 {
+	seed = (seed * 1103515245 + 12345) % 2147483648
+	acc += (seed / 65536) % 4096
+}
+Console.write("\\{seed} \\{acc}\\n")
+`,
+		"constant_divide_pow2",
+		`0 0 0 0 0
+0 1 4 3 3
+0 -1 -4 4503599627374590 -3
+1 3 25 18 21
+-1 -3 -25 4503599627374575 -21
+1023 3 14333 10238 4005
+-1023 -3 -14333 4503599627364355 -4005
+1024 0 10241 6145 -96
+-1024 0 -10241 4503599627364352 96
+16383 3 167948 102413 2484
+-16384 -1 -163860 4503599627276270 1614
+536870911 3 5369237500 3221753853 -53158695
+-536870912 -1 -3221749765 4503596405624830 53162793
+2305843009213693951 3 -9221120230598635524 13837309855095853053 -228332501107680039
+-2305843009213693952 0 -4613937822536040450 4613937818241073153 228332501107684140
+1363713826 2034863
+`,
+	);
 });

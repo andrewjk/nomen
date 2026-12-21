@@ -186,6 +186,14 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		return false;
 	}
 
+	// A read of a `const` with a known integer value carries it, so a
+	// backend can treat `n % group` as `n % 4096` (aarch64 shifts a
+	// power-of-two divisor instead of dividing).
+	node.const_int =
+		decl_value?.declaration === "const" && !status.is_assignment_target
+			? decl_value.const_int
+			: undefined;
+
 	return true;
 }
 

@@ -65,7 +65,7 @@ import {
 	is_field_struct_borrow,
 } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
-import { emit_constant_divide } from "./utils/constant_divide.ts";
+import { emit_constant_divide, emit_power_of_two_divide } from "./utils/constant_divide.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import {
 	allocate_stack_space,
@@ -1209,6 +1209,8 @@ function literal_divisor(node: OperationNode): bigint | undefined {
 	if (w32_divide_type(node)) return undefined;
 	const right = node.right_value;
 	if (right?.node_type !== "value") return undefined;
+	const known = (right as ValueNode).const_int;
+	if (known !== undefined) return known;
 	const text = (right as ValueNode).value;
 	if (typeof text !== "string" || !is_int_literal(text)) return undefined;
 	return parse_int_literal_bigint(text) ?? undefined;
@@ -2994,6 +2996,16 @@ function build_operation_node_root(
 		const rs = int_source(node.right_value);
 		if (ls && rs) {
 			const dest = hint ?? "x0";
+			// A `const` divisor held in a register still divides by its
+			// known value.
+			const known = node.op === "/" ? literal_divisor(node) : undefined;
+			if (
+				known !== undefined &&
+				(emit_power_of_two_divide(false, dest, ls, "x0", known, unsigned, status) ||
+					emit_constant_divide(dest, ls, "x0", known, unsigned, status))
+			) {
+				return;
+			}
 			emit_op(dest, ls, rs);
 			return;
 		}
@@ -3001,7 +3013,8 @@ function build_operation_node_root(
 			const divisor = node.op === "/" ? literal_divisor(node) : undefined;
 			if (
 				divisor !== undefined &&
-				emit_constant_divide(hint ?? "x0", ls, "x0", divisor, unsigned, status)
+				(emit_power_of_two_divide(false, hint ?? "x0", ls, "x0", divisor, unsigned, status) ||
+					emit_constant_divide(hint ?? "x0", ls, "x0", divisor, unsigned, status))
 			) {
 				return;
 			}
@@ -3013,6 +3026,14 @@ function build_operation_node_root(
 		if (rs) {
 			build_operand(node.left_value, "x0", status);
 			ensure_newline(status);
+			const known = node.op === "/" ? literal_divisor(node) : undefined;
+			if (
+				known !== undefined &&
+				(emit_power_of_two_divide(false, hint ?? "x0", "x0", "x1", known, unsigned, status) ||
+					emit_constant_divide(hint ?? "x0", "x0", "x1", known, unsigned, status))
+			) {
+				return;
+			}
 			emit_op(hint ?? "x0", "x0", rs);
 			return;
 		}
@@ -3020,6 +3041,9 @@ function build_operation_node_root(
 		if (hint && hint_divisor !== undefined) {
 			build_operand(node.left_value, "x1", status);
 			ensure_newline(status);
+			if (emit_power_of_two_divide(false, hint, "x1", "x2", hint_divisor, unsigned, status)) {
+				return;
+			}
 			if (emit_constant_divide(hint, "x1", "x2", hint_divisor, unsigned, status)) return;
 			build_operand(node.right_value, "x2", status);
 			ensure_newline(status);
@@ -3065,6 +3089,20 @@ function build_operation_node_root(
 		build_operand(node.left_value, "x1", status);
 		ensure_newline(status);
 		const divide_unsigned = int_op_is_unsigned(node);
+		const remainder = node.op === "%";
+		if (
+			emit_power_of_two_divide(
+				remainder,
+				"x0",
+				"x1",
+				"x2",
+				generic_divisor,
+				divide_unsigned,
+				status,
+			)
+		) {
+			return;
+		}
 		const quotient = node.op === "%" ? "x3" : "x0";
 		if (emit_constant_divide(quotient, "x1", "x2", generic_divisor, divide_unsigned, status)) {
 			if (node.op === "%") {

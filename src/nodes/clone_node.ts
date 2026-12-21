@@ -118,6 +118,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			const n = node as ValueNode;
 			const c = new ValueNode(n.start, n.value, n.type ? clone_type(n.type) : undefined);
 			c.is_enum_shorthand = n.is_enum_shorthand;
+			c.const_int = n.const_int;
 			// Transfer stamps from the checker: a mono clone that drops them
 			// re-classifies the node as an ordinary literal/alias — the
 			// literal-element move stops transferring and the synthesized

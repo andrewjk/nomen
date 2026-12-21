@@ -106,3 +106,49 @@ export function emit_constant_divide(
 	emit_asm(status, `cinc ${dest}, ${t}, lt\n`);
 	return true;
 }
+
+/**
+ * Emit `dest = n / d` or `dest = n % d` for a literal power of two
+ * d = 2^k as shifts and masks instead of `sdiv`/`udiv` (what clang emits).
+ * Unsigned: `lsr #k` and `and #(d - 1)`. Signed division truncates toward
+ * zero, so a negative n is first biased by d - 1 (its sign mask shifted
+ * right logically), which is what makes `-7 / 4` -1 and `-7 % 4` -3:
+ *
+ *     asr t, n, #63               // 0 or -1
+ *     add t, n, t, lsr #(64 - k)  // n, or n + d - 1 when n < 0
+ *     asr dest, t, #k             // the quotient, or for `%`:
+ *     and t, t, #-d               // quotient * d
+ *     sub dest, n, t
+ *
+ * `t` is a scratch register other than `n`; `dest` may be any register.
+ * Returns false, emitting nothing, for any other divisor.
+ */
+export function emit_power_of_two_divide(
+	remainder: boolean,
+	dest: string,
+	n: string,
+	t: string,
+	d: bigint,
+	unsigned: boolean,
+	status: BuildStatus,
+): boolean {
+	if (!constant_divide_enabled || t === n || d < 2n || (d & (d - 1n)) !== 0n) return false;
+	if (d > (unsigned ? TWO_63 : TWO_63 >> 1n)) return false;
+	const k = d.toString(2).length - 1;
+	if (unsigned) {
+		emit_asm(
+			status,
+			remainder ? `and ${dest}, ${n}, #0x${(d - 1n).toString(16)}\n` : `lsr ${dest}, ${n}, #${k}\n`,
+		);
+		return true;
+	}
+	emit_asm(status, `asr ${t}, ${n}, #63\n`);
+	emit_asm(status, `add ${t}, ${n}, ${t}, lsr #${64 - k}\n`);
+	if (!remainder) {
+		emit_asm(status, `asr ${dest}, ${t}, #${k}\n`);
+		return true;
+	}
+	emit_asm(status, `and ${t}, ${t}, #0x${(MASK_64 - (d - 1n)).toString(16)}\n`);
+	emit_asm(status, `sub ${dest}, ${n}, ${t}\n`);
+	return true;
+}

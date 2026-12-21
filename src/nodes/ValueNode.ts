@@ -19,6 +19,9 @@ export default class ValueNode extends BaseNode {
 	 *  in `Neon::Sub::Pair`), used to pick among same-named declarations. */
 	qualifier?: string;
 	type: Type;
+	/** Stamped by the checker on a read of a `const` whose integer value is
+	 *  known (StackValue.const_int). */
+	const_int?: bigint;
 	is_enum_shorthand?: boolean;
 	type_args?: Type[];
 	/**
