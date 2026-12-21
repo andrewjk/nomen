@@ -32,6 +32,24 @@ func first<A, B> = (mv A a, B b, out A) {
 func both<A, B> = (A a, B b, out [A, B]) {
 	return [a, b]
 }
+func size<A> = (A a, out int) {
+	return a.length
+}
+func second<A> = (A a, out int) {
+	return a.at_or(1, -1)
+}
+func name_of<A> = (A a, out string) {
+	return a.at_or(0, "-")
+}
+func show<A> = (A a, out string) {
+	return a.to_string()
+}
+func zero_first<A> = (mv A a, out A) {
+	if a.length > 0 {
+		a.set(0, 0)
+	}
+	return a
+}
 `;
 
 function run(name: string, body: string, expected: string): void {
@@ -82,6 +100,29 @@ run(
 	const p = both(maybe(7), 1)
 	Console.write_line("\\{t ?? 0} \\{u ?? -1} \\{p._0 ?? 0} \\{p._1}")`,
 	"5 -1 7 1\n",
+);
+
+// The body holds an array or nullable `A` as its wrapper struct; members
+// the wrapper doesn't have are the argument's own.
+run(
+	"array members of a type parameter",
+	`	const xs = two()
+	Console.write_line("\\{size(xs.copy())} \\{size(words())} \\{second(two())} \\{name_of(words())}")`,
+	"2 2 5 a\n",
+);
+
+run(
+	"mutating an array type parameter",
+	`	const z = zero_first(two())
+	Console.write_line("\\{z.length} \\{z.at_or(0, -1)} \\{z.at_or(1, -1)}")`,
+	"2 0 5\n",
+);
+
+run(
+	"nullable members of a type parameter",
+	`	const int? n = 4
+	Console.write_line(show(n))`,
+	"4\n",
 );
 
 // Returning a bare (borrowed) parameter bound to an array hands out the

@@ -101,6 +101,7 @@ import type_has_equality from "./utils/type_has_equality.ts";
 import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import { view_fields_invalidated } from "./utils/view_fields.ts";
+import { WRAPPED } from "./utils/wrapped_args.ts";
 
 export default function check_access_node(node: AccessNode, status: CheckStatus): boolean {
 	if (!hoist_branching_target(node, status)) return false;
@@ -120,6 +121,27 @@ export default function check_access_node(node: AccessNode, status: CheckStatus)
 		unwrap_generic_access(node, status);
 	}
 	return ok;
+}
+
+/**
+ * A member of a type parameter bound to an array or nullable argument
+ * (`a.length` in `func size<A> = (A a, …)` called with an `int[]`): the
+ * body holds the wrapper struct (`_Wrap_Arr_int`), so a member the wrapper
+ * doesn't have is read off its `value`, the argument as the caller wrote it.
+ */
+function forward_wrapper_access(node: AccessNode, status: CheckStatus): void {
+	const type = type_from_value_node(node.target, status);
+	if (!type?.name || type.is_array || type.is_nullable || type.is_ref) return;
+	const inner = WRAPPED.get(type.name);
+	if (!inner) return;
+	const name = (node.access as AccessFieldNode | AccessFunctionCallNode).name;
+	const wrapper = status.structs.find((s) => s.name === type.name);
+	if (!wrapper || name === "value") return;
+	if (wrapper.fields.some((f) => f.name === name)) return;
+	if (wrapper.functions.some((f) => f.name === name)) return;
+	const value = new AccessFieldNode(node.target.start, "value", clone_type(inner));
+	value.generic_unwrap = true;
+	node.target = new AccessNode(node.target.start, node.target, value);
 }
 
 /**
@@ -183,6 +205,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		status.allocations.push(...(node.target.allocations as DeclarationNode[]));
 		node.target.allocations = undefined;
 	}
+	forward_wrapper_access(node, status);
 
 	const target_type = type_from_value_node(node.target, status);
 	if (!target_type.name) {

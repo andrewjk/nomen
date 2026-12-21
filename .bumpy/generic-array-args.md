@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: a generic function infers its type from an array or a call result argument
+Fix: generic functions take array and call-result arguments, and can use an array's methods
