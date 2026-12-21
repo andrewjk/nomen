@@ -3561,6 +3561,8 @@ function build_declaration(
 			// first (a `return` inside an arm frees it), freed at scope exit.
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
 			status.heap_array_vars.add(node.name);
+			// Each arm hands over an owned buffer, its elements included.
+			register_owned_array_elements(node.name, node.type, status);
 			const offset = allocate_stack_space(status, 8);
 			status.stack_offsets!.set(node.name, offset);
 			emit_asm(status, `str xzr, [x29, #${offset}]\n`);

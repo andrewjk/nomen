@@ -36,14 +36,14 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 		}
 	}
 
-	// A match/switch arm yielding an array literal (`case .a -> [1, 2]`)
+	// A match/switch/if arm yielding an array literal (`case .a -> [1, 2]`)
 	// yields an owned heap copy: `[1, 2].copy()`. The arms may differ in
 	// length and the value outlives the arm, so a stack literal can't be
 	// the join's storage — both backends already build `.copy()` as a fresh
 	// heap `T[]`. (Nested literals and an explicitly fixed-size join keep
 	// their stack form.)
 	if (
-		(func?.node_type === "match" || func?.node_type === "switch") &&
+		(func?.node_type === "match" || func?.node_type === "switch" || func?.node_type === "if") &&
 		node.value.node_type === "array" &&
 		!(node.value as ArrayValuesNode).values.some((v) => v.node_type === "array") &&
 		!(func.return_type?.storage_kind === "stack_array" && func.return_type.length) &&
