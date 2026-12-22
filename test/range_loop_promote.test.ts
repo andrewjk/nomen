@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_list_push_enabled } from "../src/build_aarch64/asm_list_push";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
@@ -31,7 +32,10 @@ pub func main = (Init init) {
 	test("a counter and bound stay in registers around calls", () => {
 		const parsed = parse_raw(FILL, { arch: "aarch64" });
 		expect(parsed.errors).toEqual([]);
+		// The push stays a call, which is what the counter has to survive.
+		set_list_push_enabled(false);
 		const code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
+		set_list_push_enabled(true);
 		const start = code.indexOf("\nfill:");
 		const f = code.slice(start, code.indexOf("\nret", start));
 		const inner = f.slice(f.search(/for_1_rot:/), f.search(/\.end_1:/));
