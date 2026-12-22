@@ -256,7 +256,12 @@ export interface InPlacePushFacts {
  * struct table.
  */
 export function in_place_push_facts(
-	access: { in_place_push_index?: number; in_place_push_bump_field?: string; params?: BaseNode[] },
+	access: {
+		in_place_push_index?: number;
+		in_place_push_bump_field?: string;
+		string_take_index?: number;
+		params?: BaseNode[];
+	},
 	target: BaseNode,
 	receiver_type_name: string | undefined,
 	elem_type: Type | undefined,
@@ -264,7 +269,7 @@ export function in_place_push_facts(
 	receiver_is_array = false,
 	field_path_root_struct_name?: string,
 ): InPlacePushFacts | undefined {
-	const idx = access.in_place_push_index;
+	const idx = access.in_place_push_index ?? access.string_take_index;
 	if (idx === undefined) return undefined;
 	const bump_field = access.in_place_push_bump_field;
 	const path = in_place_receiver_path(target);
@@ -285,7 +290,8 @@ export function in_place_push_facts(
 	}
 	if (!receiver_type) return undefined;
 	const arg = access.params?.[idx];
-	if (!arg || arg.node_type !== "func_call") return undefined;
+	if (!arg) return undefined;
+	if (access.in_place_push_index !== undefined && arg.node_type !== "func_call") return undefined;
 	if (!elem_type?.name || !in_place_element_ok(elem_type, structs)) return undefined;
 	return {
 		receiver: path.root,

@@ -392,6 +392,19 @@ function array_receiver_wrap(
  * (the field slot holds the instance pointer), `.` for inline value-struct
  * storage.
  */
+/** The string `name` now belongs to someone else: its scope-exit free is
+ *  skipped, through its runtime flag where it has one. */
+function mark_string_donor_moved(status: BuildStatus, name: string): void {
+	const src_flag = status.c_mv_owns_flags?.get(name);
+	if (src_flag !== undefined) {
+		if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
+		status.pending_mv_owns_sets.push(`${src_flag} = 1;`);
+	} else {
+		if (!status.moved_string_vars) status.moved_string_vars = new Set();
+		status.moved_string_vars.add(name);
+	}
+}
+
 function c_in_place_receiver(facts: InPlacePushFacts, status: BuildStatus): string {
 	const fields = facts.receiver_field_path;
 	if (!fields?.length) return facts.receiver;
@@ -1928,6 +1941,42 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 						return;
 					}
 				}
+				// A pushed string whose local owns its bytes: the slot takes the
+				// pair and the local is marked moved (string_take_index), where
+				// the push would copy the bytes and free the original.
+				if (
+					access_func.string_take_index !== undefined &&
+					!ctor_temp_free &&
+					!owned_recv_temp &&
+					!ncp_tmp &&
+					!array_wrap &&
+					lambda_arg_temps.size === 0
+				) {
+					const arg = access_func.params[access_func.string_take_index];
+					const name = arg.node_type === "value" ? (arg as ValueNode).value : undefined;
+					const recv_type = type_from_value_node(node.target);
+					const facts =
+						name && string_transfer_donor_owns_heap(status, name)
+							? in_place_push_facts(
+									access_func,
+									node.target,
+									recv_type ? mono_type_name(recv_type) : undefined,
+									type_from_value_node(arg) ?? status.variable_types?.get(name),
+									status.structs,
+									false,
+									field_path_root_struct(status, node.target),
+								)
+							: undefined;
+					if (name && facts?.bump_field && facts.elem_is_string) {
+						const recv_c = c_in_place_receiver(facts, status);
+						status.code += `${c_function_name(`${facts.list_mono}_reserve`)}(&${recv_c}, 1L);\n`;
+						status.code += `*(nomen_string*)(unsigned long long)${c_function_name(`${facts.list_mono}_append_slot_ptr`)}(&${recv_c}) = `;
+						build_node(arg, status);
+						status.code += `;\n${recv_c}.${facts.bump_field} += 1L`;
+						mark_string_donor_moved(status, name);
+						return;
+					}
+				}
 				// In-place store — the `set` siblings: `lst.set(i, f(x))` /
 				// `map.set(k, f(x))` construct the value argument straight into
 				// the destination slot instead of materializing a `_param_N`
@@ -2488,14 +2537,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 								continue;
 							}
 							if (string_transfer_donor_owns_heap(status, vname)) {
-								const src_flag = status.c_mv_owns_flags?.get(vname);
-								if (src_flag !== undefined) {
-									if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
-									status.pending_mv_owns_sets.push(`${src_flag} = 1;`);
-								} else {
-									if (!status.moved_string_vars) status.moved_string_vars = new Set();
-									status.moved_string_vars.add(vname);
-								}
+								mark_string_donor_moved(status, vname);
 							}
 							continue;
 						}

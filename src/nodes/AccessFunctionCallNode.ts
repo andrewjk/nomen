@@ -109,6 +109,15 @@ export default class AccessFunctionCallNode extends BaseNode {
 	 */
 	in_place_push_bump_field?: string;
 	/**
+	 * A string push that can hand its argument over: the index of a `mv`
+	 * name or of an argument the checker holds in a temp. When that local
+	 * owns its bytes, the backends store its (ptr, len) in the new slot and
+	 * mark it moved, instead of copying it and freeing the original. Set
+	 * with `in_place_push_bump_field`, and never with
+	 * `in_place_push_index` or `in_place_donor_name`.
+	 */
+	string_take_index?: number;
+	/**
 	 * The in-place construction guarantee, enum-payload tranche (PERF_PLAN
 	 * item 7): indices of this enum case construction's arguments that are
 	 * direct calls of the payload type — the case store builds each stamped

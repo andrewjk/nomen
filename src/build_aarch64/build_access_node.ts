@@ -51,6 +51,7 @@ import { boxable_value_struct_arg, emit_box_value_struct_arg } from "./build_fun
 import {
 	build_in_place_donor_bump,
 	build_in_place_push,
+	build_string_take_push,
 	build_in_place_store,
 } from "./build_in_place_push.ts";
 import build_inline_method, {
@@ -964,6 +965,8 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 			} else if (build_in_place_store(node, access_func, status)) {
 				return;
 			} else if (build_in_place_push(node, access_func, status)) {
+				return;
+			} else if (build_string_take_push(node, access_func, status)) {
 				return;
 			}
 			build_access_method(node, access_func, status);

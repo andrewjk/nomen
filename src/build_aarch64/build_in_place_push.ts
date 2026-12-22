@@ -18,6 +18,7 @@ import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import build_node from "./build_node.ts";
 import { emit_free } from "./utils/audit.ts";
+import { transfer_string_donor } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import {
 	allocate_stack_space,
@@ -114,6 +115,45 @@ export function build_in_place_push(
 	);
 	if (!facts?.bump_field) return false;
 	emit_in_place_push(facts, status);
+	return true;
+}
+
+/**
+ * `items.push(mv s)` and `items.push(<call held in a temp>)` for strings:
+ * the slot takes the local's (ptr, len) and the local is marked moved. The
+ * push itself would copy the bytes and leave the original to be freed. False
+ * when the local doesn't own its bytes.
+ */
+export function build_string_take_push(
+	node: { target: BaseNode },
+	access_func: AccessFunctionCallNode,
+	status: BuildStatus,
+): boolean {
+	const idx = access_func.string_take_index;
+	if (idx === undefined) return false;
+	const arg = access_func.params[idx];
+	const name = arg.node_type === "value" ? (arg as ValueNode).value : undefined;
+	if (!name || !status.heap_strings?.has(name)) return false;
+	const recv_type = type_from_value_node(node.target);
+	const facts = in_place_push_facts(
+		access_func,
+		node.target,
+		recv_type ? mono_type_name(recv_type) : undefined,
+		type_from_value_node(arg) ?? status.variable_types?.get(name),
+		status.structs as readonly StructNode[],
+		false,
+		field_path_root_struct(status, node.target),
+	);
+	if (!facts?.bump_field || !facts.elem_is_string) return false;
+	const emit_addr = (reg: string) => emit_receiver_address(facts, status, reg);
+	const slot = emit_reserve_and_slot(status, emit_addr, facts.list_mono, "string", true);
+	build_node(arg, status);
+	ensure_newline(status);
+	emit_asm(status, `ldr x10, [x29, #${slot}]\n`);
+	emit_asm(status, `stp x0, x1, [x10]\n`);
+	status.last_result_is_heap = false;
+	bump_count(status, emit_addr, facts.list_mono, facts.bump_field);
+	transfer_string_donor(status, name);
 	return true;
 }
 

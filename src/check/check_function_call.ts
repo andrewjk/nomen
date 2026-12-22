@@ -2546,6 +2546,24 @@ export default function check_function_call(
 			}
 		}
 
+		// Any other string pushed: a call the direct form doesn't take (a
+		// method, `+`, an interpolation) is about to be held in a temp, and a
+		// `mv` name gives its bytes up. Either can hand them to the slot.
+		if (
+			!in_place_push &&
+			in_place_container &&
+			(node as AccessFunctionCallNode).in_place_donor_name === undefined &&
+			func_param.type.name === "string" &&
+			in_place_element_ok(func_param.type, status.structs) &&
+			param_type.name === "string" &&
+			in_place_element_ok(param_type, status.structs) &&
+			(has_mov_keyword || param.node_type !== "value") &&
+			!node.swap_params?.has(i)
+		) {
+			(node as AccessFunctionCallNode).string_take_index = i;
+			(node as AccessFunctionCallNode).in_place_push_bump_field = push_bump_field;
+		}
+
 		// STRUCT_PLAN_3 Box elision: a `Box<T>(T(...))` argument — a direct
 		// constructor of the wrapped type — is built DIRECTLY into the freshly
 		// malloc'd box slot by both backends, so the argument needs no hoisted
