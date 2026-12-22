@@ -154,8 +154,48 @@ pub struct int: Stringable, Hashable, Equatable {
 	/**
 	 * Parse a base-10 integer from the start of `s` (leading whitespace and a sign are
 	 * allowed). Parsing stops at the first non-digit, and a string with no digits gives 0.
+	 * A number too big for an `int` gives the largest one, or the smallest.
 	 **/
 	pub func parse = (string s, out int) {
-		return NumberOs.atoll(s)
+		#if META.arch == "js" {
+			return NumberOs.atoll(s)
+		} else {
+			return parse_decimal(s)
+		}
 	}
+}
+
+// C's atoll, without its locale lookups: most numbers read are a few digits
+// long, and the call cost more than the digits.
+func parse_decimal = (string s, out int) {
+	const n = s.length
+	var i = 0
+	while i < n && s.at(i).is_ascii_space() {
+		i += 1
+	}
+	var negative = false
+	if i < n && (s.at(i) == '-' || s.at(i) == '+') {
+		negative = s.at(i) == '-'
+		i += 1
+	}
+	const most = 9223372036854775807
+	var value = 0
+	while i < n; i += 1 {
+		const digit = (s.at(i) as int) - 48
+		if digit < 0 || digit > 9 {
+			break
+		}
+		if value >= 922337203685477580 && (value > 922337203685477580 || digit > 7) {
+			// The smallest int has no positive counterpart, so it lands here too.
+			if negative {
+				return -most - 1
+			}
+			return most
+		}
+		value = value * 10 + digit
+	}
+	if negative {
+		return -value
+	}
+	return value
 }

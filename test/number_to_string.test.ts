@@ -36,7 +36,7 @@ Console.write(m.to_string() + " " + n.to_string() + " " + o.to_string() + " " + 
 		{ js: true },
 	);
 
-	// `atoll`, not `atoi`: the C `int` result wrapped at 32 bits.
+	// All 64 bits: C's `atoi` would wrap at 32.
 	batch.test(
 		"int.parse reads the whole 64-bit range",
 		`
@@ -45,6 +45,24 @@ Console.write(int.parse("3000000000").to_string() + " " + int.parse("-9223372036
 		"int_parse_64_bit",
 		"3000000000 -9223372036854775808",
 		{ js: true },
+	);
+
+	// The native backends parse in Nomen, by the C function's rules: a number
+	// out of range gives the nearest end of it.
+	batch.test(
+		"parse_int and int.parse agree up to and past the ends of the range",
+		`
+const texts = "3000000000|-9000000000|9223372036854775807|9223372036854775808|-9223372036854775807|-9223372036854775808|-9223372036854775809|99999999999999999999|922337203685477580|007|--3|- 5|-|-0".split("|")
+for t of texts {
+	const a = parse_int(t)
+	Console.write("\\{a} ")
+	if a != int.parse(t) {
+		Console.write("differs ")
+	}
+}
+`,
+		"parse_int_range",
+		"3000000000 -9000000000 9223372036854775807 9223372036854775807 -9223372036854775807 -9223372036854775808 -9223372036854775808 9223372036854775807 922337203685477580 7 0 0 0 0 ",
 	);
 
 	// atoll's rules on every backend: leading whitespace and a sign, stop at

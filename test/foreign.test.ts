@@ -5,23 +5,24 @@ import { output_batch } from "./output_batch";
 const batch = output_batch("foreign");
 
 // `foreign func` declarations map a body-less Nomen function onto a C
-// library symbol. The core library uses them for atoi (Init.parse_int) and
-// strdup (String.to_string); these tests exercise the foreign path end to
+// library symbol. The core library uses them for strdup (String.to_string),
+// among others; these tests exercise the foreign path end to
 // end on both backends.
 
 describe("foreign functions", () => {
 	{
 		const input = `import System
+foreign func atoll = (string s, out int)
 pub func main = () {
 	const string digits = "41"
-	Console.write("\\{parse_int(digits) + 1}")
+	Console.write("\\{atoll(digits) + 1}")
 }
 `;
 		const expected = "42";
 		batch.test(
-			"library foreign callable from user code (string param, int return)",
+			"a foreign declared in user code (string param, int return)",
 			input,
-			"foreign_atoi",
+			"foreign_atoll",
 			expected,
 			{ raw: true },
 		);

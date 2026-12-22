@@ -17,12 +17,9 @@ pub mv struct Init {
 	var bool is_tty
 }
 
-// FFI: the C library's decimal-string parser (stdlib.h).
-foreign func atoi = (string s, out int)
-
 /**
- * Parses a decimal string into an int
+ * Parses a decimal string into an int: the same as `int.parse`.
  **/
 pub func parse_int = (string s, out int) {
-	return atoi(s)
+	return int.parse(s)
 }
