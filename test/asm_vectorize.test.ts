@@ -1,7 +1,11 @@
 import { afterEach, expect, test } from "vite-plus/test";
 
+import build from "../src/build";
+import { MNEMONICS } from "../src/build_aarch64/asm_ir";
 import { set_vectorize_enabled, vectorize_lines } from "../src/build_aarch64/asm_vectorize";
+import { validate_asm } from "../src/build_aarch64/lift_asm";
 import { output_batch } from "./output_batch";
+import { parse_raw } from "./parse_with_imports";
 
 afterEach(() => set_vectorize_enabled(true));
 
@@ -99,9 +103,7 @@ test("vectorize -- refuses what two lanes would get wrong", () => {
 });
 
 const batch = output_batch("asm_vectorize");
-batch.test(
-	"vector loops with ifs match one element at a time",
-	`
+const IFS = `
 mv struct Cloud {
 	mv x = List<float>()
 	mv v = List<float>()
@@ -217,7 +219,52 @@ for n of 7..20 {
 	}
 	Console.write_line("\\{sum} \\{codes} \\{hash}")
 }
-`,
+`;
+
+batch.test(
+	"vector loops with ifs match one element at a time",
+	IFS,
 	"asm_vectorize_ifs",
 	"0.0 2.5 7.25 15.375 28.5625 49.34375 81.515625 130.7734375 205.66015625 318.990234375 489.9853515625 747.47802734375 1121.717041015625 1683.0755615234375 2525.1133422851562 3788.1700134277344 5682.755020141602 8524.632530212402 12787.448795318604 \n-185.3734893798828 27189.0 71158\n-562.3547554016113 81589.0 498064\n-1473.7366762161255 244775.0 3486456\n-3616.7530415058136 734349.0 24405154\n-8572.99433118105 2203069.0 170836040\n-19925.359788492322 6609215.0 1195852324\n-45747.00218157843 19827672.0 8370966324\n-104244.43215845991 59483040.0 58596764472\n-236433.13312695106 178449128.0 410177351146\n-534669.6330345946 535347411.0 2871241458074\n-1206856.8130912655 1606042255.0 20098690206652\n-2720916.932872982 4818126789.0 140690831446710\n-6129870.846999402 14454380394.0 984835820127384\n",
 );
+
+// Output tests build without `optimize`, which leaves most of these loops'
+// variables in slots, where nothing vectorises.
+test("vectorize -- a release build of those loops has no errors", () => {
+	const at = IFS.indexOf("var zero");
+	const source = `import System\n${IFS.slice(0, at)}\nfunc main = () {\n${IFS.slice(at)}}\n`;
+	const parsed = parse_raw(source, { arch: "aarch64" });
+	expect(parsed.errors).toEqual([]);
+	const result = build(parsed.root, { arch: "aarch64", optimize: true });
+	expect(result.errors ?? []).toEqual([]);
+	expect(result.code.match(/^\s*Lpairs_\d+:/gm)?.length).toBeGreaterThanOrEqual(4);
+	expect(result.code).toMatch(/\bfcmgt v/);
+	expect(result.code).toMatch(/\bcm\w\w v/);
+});
+
+test("vectorize -- the assembler check knows every instruction it emits", () => {
+	const three =
+		"fadd fsub fmul fdiv fmax fmin fmaxnm fminnm fabd fmla fmls add sub fcmeq fcmgt fcmge cmeq cmgt cmge cmhi cmhs";
+	const lines = [
+		...three.split(" ").map((op) => `${op} v0.2d, v1.2d, v2.2d`),
+		..."and orr eor bic bit bif bsl".split(" ").map((op) => `${op} v0.16b, v1.16b, v2.16b`),
+		..."fneg fabs fsqrt frintm frintp frintz frintn frinta scvtf fcvtzs neg"
+			.split(" ")
+			.map((op) => `${op} v0.2d, v1.2d`),
+		..."shl ushr sshr".split(" ").map((op) => `${op} v0.2d, v1.2d, #3`),
+		"not v0.16b, v1.16b",
+		"mov v0.16b, v1.16b",
+		"mov d0, v1.d[1]",
+		"dup v0.2d, v1.d[0]",
+		"dup v0.2d, x1",
+		"movi v0.2d, #0",
+		"fmov v0.2d, #1.0",
+		"fmov x0, d1",
+		"addp d0, v1.2d",
+		"ldr q0, [x1, x2]",
+		"ldr q0, [x1, #16]",
+		"str q0, [x1, x2]",
+	];
+	for (const l of lines) expect(MNEMONICS, l).toHaveProperty(l.split(" ")[0]);
+	expect(validate_asm([".globl _f", "_f:", ...lines, "ret"].join("\n"))).toEqual([]);
+});

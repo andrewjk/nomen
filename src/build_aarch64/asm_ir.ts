@@ -155,7 +155,12 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 			["f", "f"], // vector mov (`mov v0.16b, v4.16b`)
 		],
 	},
-	bic: { shapes: [["r", "r", "i"]] },
+	bic: {
+		shapes: [
+			["r", "r", "i"],
+			["f", "f", "f"], // vector `bic v0.16b, …`
+		],
+	},
 	dup: {
 		shapes: [
 			["f", "f"], // dup v0.2d, v0.d[0] (lane splat)
@@ -293,7 +298,12 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 			["r", "r", "r"],
 		],
 	},
-	neg: { shapes: [["r", "r"]] },
+	neg: {
+		shapes: [
+			["r", "r"],
+			["f", "f"], // vector `neg v0.2d, …`
+		],
+	},
 	fneg: { shapes: [["f", "f"]] },
 	fadd: { shapes: [["f", "f", "f"]] },
 	// Min/max reductions (the exact min/max shape's vector accumulate and
@@ -345,6 +355,7 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	// (`fcvtzu w0, d0, #24`) narrows a float cast to an 8/16-bit int.
 	fcvtzs: {
 		shapes: [
+			["f", "f"], // vector `fcvtzs v0.2d, …`
 			["r", "f"],
 			["r", "f", "i"],
 		],
@@ -466,6 +477,20 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	ret: { shapes: [[]] },
 	svc: { shapes: [["i"]] },
 };
+
+// Two-lane forms asm_vectorize.ts emits: comparisons (all ones or zeros a
+// lane), minimum/maximum and distance; the bitwise selects, which also read
+// their destination; roundings; and shifts by a constant.
+for (const op of ["fcmeq", "fcmgt", "fcmge", "cmeq", "cmgt", "cmge", "cmhi", "cmhs"]) {
+	MNEMONICS[op] = { shapes: [["f", "f", "f"]] };
+}
+for (const op of ["fmax", "fmin", "fabd", "bit", "bif", "bsl"]) {
+	MNEMONICS[op] = { shapes: [["f", "f", "f"]] };
+}
+for (const op of ["not", "fabs", "frintm", "frintp", "frintz", "frintn", "frinta"]) {
+	MNEMONICS[op] = { shapes: [["f", "f"]] };
+}
+for (const op of ["shl", "ushr", "sshr"]) MNEMONICS[op] = { shapes: [["f", "f", "i"]] };
 
 for (const cond of COND_CODES) {
 	MNEMONICS[`b.${cond}`] = { shapes: [["l"]], readsFlags: true };

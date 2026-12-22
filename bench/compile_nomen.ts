@@ -87,6 +87,10 @@ if (!built.result) {
 	process.exit(1);
 }
 const result = built.result;
+if (result.errors?.length) {
+	for (const error of result.errors) console.error(`Error: ${error.message}`);
+	process.exit(1);
+}
 
 const out = path.resolve(output_file);
 const folder = path.dirname(out);
