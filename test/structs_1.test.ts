@@ -285,10 +285,11 @@ pub func main = (Init init) {
 		test("aarch64: ctor bool stores land at the packed offsets", () => {
 			const code = build_aarch64(PADDED_PROGRAM);
 			// packed: a@8, b@16, f@24, g@25 (declaration order would be f@16, g@32)
+			// — stores through x29 are some function's own frame.
 			expect(code.match(/strb w\d+, \[x\d+, #24\]/)).not.toBeNull();
 			expect(code.match(/strb w\d+, \[x\d+, #25\]/)).not.toBeNull();
-			expect(code.match(/strb w\d+, \[x\d+, #16\]/)).toBeNull();
-			expect(code.match(/strb w\d+, \[x\d+, #32\]/)).toBeNull();
+			expect(code.match(/strb w\d+, \[x(?!29)\d+, #16\]/)).toBeNull();
+			expect(code.match(/strb w\d+, \[x(?!29)\d+, #32\]/)).toBeNull();
 		});
 	});
 

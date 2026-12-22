@@ -748,19 +748,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	 * unchanged.
 	 **/
 	pub func to_lowercase = (self, out string) {
-		// The copy's bytes are its own (never a literal's), so they can change.
-		var result = self.copy()
-		unsafe {
-			var ptr char bytes = result as ptr char
-			for i of 0..self.length {
-				var code = bytes[i] as int
-				if code > 64 && code < 91 {
-					code += 32
-				}
-				bytes[i] = code as char
-			}
-		}
-		return result
+		return flip_case(self, 'A')
 	}
 
 	/**
@@ -768,20 +756,41 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	 * unchanged.
 	 **/
 	pub func to_uppercase = (self, out string) {
-		// The copy's bytes are its own (never a literal's), so they can change.
-		var result = self.copy()
-		unsafe {
-			var ptr char bytes = result as ptr char
-			for i of 0..self.length {
-				var code = bytes[i] as int
-				if code > 96 && code < 123 {
-					code -= 32
-				}
-				bytes[i] = code as char
-			}
-		}
-		return result
+		return flip_case(self, 'a')
 	}
+}
+
+// A copy of `text` with the case bit (32) flipped in its 26 letters from
+// `first` on. Eight bytes at a time: within a byte's low seven bits, adding
+// `128 - first` carries into the top bit from `first` up, and adding
+// `102 - first` from the byte after the last letter up, so the two sums differ
+// there only for the letters. Bytes with the top bit set (UTF-8) stay as they
+// are.
+unsafe func flip_case = (string text, char first, out string) {
+	// The copy's bytes are its own (never a literal's), so they can change.
+	var result = text.copy()
+	const code = first as int
+	const uint ones = 72340172838076673
+	const uint tops = 9259542123273814144
+	const from_first = ones * ((128 - code) as uint)
+	const past_last = ones * ((102 - code) as uint)
+	var ptr char bytes = result as ptr char
+	var ptr uint words = (bytes as uint64) as ptr uint
+	const count = text.length / 8
+	for i of 0..count {
+		const word = words[i]
+		const low = word & (tops - ones)
+		const letters = ((low + from_first) ^ (low + past_last)) & (tops ^ (word & tops))
+		words[i] = word ^ (letters >> 2)
+	}
+	const done = count * 8
+	for i of done..text.length {
+		const c = bytes[i] as int
+		if c >= code && c < code + 26 {
+			bytes[i] = (c ^ 32) as char
+		}
+	}
+	return result
 }
 
 // The first byte offset at or after `from` where `needle` (at least one byte)

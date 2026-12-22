@@ -1524,6 +1524,48 @@ Console.write("\\{wrong} \\{"abc".hash()}")
 	);
 
 	batch.test(
+		"changing case touches the 26 letters and nothing else",
+		`
+func flipped = (string text, int first, out string) {
+	var result = text.copy()
+	for i of 0..text.length {
+		if i < result.length {
+			const c = text.at(i) as int
+			if c >= first && c < first + 26 {
+				result.set(i, (c ^ 32) as char)
+			}
+		}
+	}
+	return result
+}
+
+// Every byte value, at each place in a word and in the tail after the words.
+var every = ""
+for i of 0..256 {
+	every = every + "x"
+}
+for i of 0..256 {
+	if i < every.length {
+		every.set(i, i as char)
+	}
+}
+var wrong = 0
+for start of 0..9 {
+	for length of 0..(257 - start) {
+		const part = every.substring(start, start + length)
+		if part.to_lowercase() != flipped(part, 65) || part.to_uppercase() != flipped(part, 97) {
+			wrong += 1
+		}
+	}
+}
+Console.write("\\{every.length} \\{wrong}")
+`,
+		"case_every_byte",
+		"256 0",
+		{ audit: true },
+	);
+
+	batch.test(
 		"changing case leaves the receiver alone",
 		`
 const text = "aZ@[\`{ Mixed"
