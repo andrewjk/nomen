@@ -809,7 +809,10 @@ function fold_vector_copies(m: ChunkModel, deleted: boolean[]): Map<number, stri
 					b_ends = true;
 					break;
 				}
-				if (e.kill_fp.includes(a) || e.ret) a_written = true;
+				// An op that updates B in place (`add v0.2d, v0.2d, v1.2d`, an
+				// accumulator) leaves the copy in A behind: they part here.
+				if (writes_unit(m, k, b)) ok = false;
+				if (writes_unit(m, k, a) || e.ret) a_written = true;
 			}
 			if (!ok) continue;
 			if (!b_ends && after[last]!.has(b)) continue;
