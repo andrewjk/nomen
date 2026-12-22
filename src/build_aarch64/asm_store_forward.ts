@@ -257,5 +257,103 @@ export function forward_stores_to_loads_lines(input: string[]): string[] {
 			if (writes_any(ins, watched)) break;
 		}
 	}
-	return out ?? input;
+	return forward_frame_pairs(out ?? input);
+}
+
+const FRAME_STORE_RE = /^str (x\d+|xzr), \[x29(?:, #(\d+))?\]$/;
+const FRAME_PAIR_RE = /^(stp|ldp) (x\d+|xzr), (x\d+|xzr), \[x29(?:, #(\d+))?\]$/;
+const FRAME_LOAD_RE = /^ldr (x\d+), \[x29(?:, #(\d+))?\]$/;
+
+/**
+ * The same for pairs in the frame, as a string's pointer and length are kept:
+ *
+ *     stp x0, x1, [x29, #80]              // stp x0, x1, [x29, #80]
+ *     stp x21, x20, [x29, #96]            // stp x21, x20, [x29, #96]
+ *     ldp x0, x1, [x29, #80]        →
+ *     ldp x2, x3, [x29, #96]              mov x2, x21
+ *                                         mov x3, x20
+ *
+ * One walk keeps the register each 8-byte frame slot is known to equal, from
+ * the last store to it or load of it. What ends the scan above forgets them
+ * here: labels, calls and jumps, and stores that may reach the frame; a
+ * register's facts end when it is written.
+ */
+function forward_frame_pairs(input: string[]): string[] {
+	const out: string[] = [];
+	let changed = false;
+	const slots = new Map<number, string>();
+	const forget_register = (reg: string): void => {
+		for (const [k, r] of slots) if (r === reg) slots.delete(k);
+	};
+	for (let i = 0; i < input.length; i++) {
+		const at = input[i].indexOf("//");
+		const line = (at < 0 ? input[i] : input[i].slice(0, at)).trim();
+		out.push(input[i]);
+		if (line === "") continue;
+		if (LABEL_RE.test(line) || line.startsWith(".")) {
+			slots.clear();
+			continue;
+		}
+		if (slots.size === 0 && !line.includes("[x29")) continue;
+		const op = line_op(line);
+		if (op !== null && is_conditional_branch(op)) continue;
+		if (line_ends_straight_line(line) || op === "svc") {
+			slots.clear();
+			continue;
+		}
+		const pair = FRAME_PAIR_RE.exec(line);
+		const load = pair ? null : FRAME_LOAD_RE.exec(line);
+		const k = Number(pair ? (pair[4] ?? 0) : load ? (load[2] ?? 0) : 0);
+		if ((pair && pair[1] === "ldp") || load) {
+			const to = pair ? [pair[2], pair[3]] : [load![1]];
+			const from = to.map((_, n) => slots.get(k + n * 8));
+			if (from.every((r) => r !== undefined)) {
+				const moves = ordered_moves(to, from as string[]);
+				if (moves) {
+					out.pop();
+					for (const [d, r] of moves) out.push(`mov ${d}, ${r}`);
+					changed = true;
+				}
+			}
+			const kept = to.map((d, n) => (from[n] === d ? d : undefined));
+			for (const [n, d] of to.entries()) if (kept[n] === undefined) forget_register(d);
+			for (const [n, d] of to.entries()) if (!slots.has(k + n * 8)) slots.set(k + n * 8, d);
+			continue;
+		}
+		const ins = parse_asm_instruction_shared(input[i], i + 1);
+		if (!ins) {
+			slots.clear();
+			continue;
+		}
+		if (ins.operands.some((o) => o.kind === "mem") && !PLAIN_LOADS.has(ins.op)) {
+			const range = frame_store_range(ins);
+			if (range) {
+				for (const s of [...slots.keys()]) if (s < range[1] && range[0] < s + 8) slots.delete(s);
+			} else if (!pushes_below_frame(ins)) {
+				slots.clear();
+			}
+		}
+		for (const d of exact_defs(ins)) forget_register(family(d));
+		for (const o of ins.operands) {
+			if (o.kind === "mem" && o.writeback !== undefined) forget_register(o.base);
+		}
+		const store = FRAME_STORE_RE.exec(line);
+		if (store) slots.set(Number(store[2] ?? 0), store[1]);
+		if (pair) {
+			slots.set(k, pair[2]);
+			slots.set(k + 8, pair[3]);
+		}
+	}
+	return changed ? out : input;
+}
+
+/** The moves that load `to` from `from`, neither overwriting the other's
+ *  source; null for a swap. */
+function ordered_moves(to: string[], from: string[]): [string, string][] | null {
+	const moves = to.map((d, k): [string, string] => [d, from[k]]).filter(([d, r]) => d !== r);
+	if (moves.length === 2 && moves[0][0] === moves[1][1]) {
+		if (moves[1][0] === moves[0][1]) return null;
+		moves.reverse();
+	}
+	return moves;
 }

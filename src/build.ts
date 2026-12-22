@@ -90,6 +90,7 @@ import {
 	tail_calls_lines,
 	tail_frees_lines,
 } from "./build_aarch64/asm_tail_calls.ts";
+import { unread_stores_lines } from "./build_aarch64/asm_unread_stores.ts";
 import { unroll_loops_x2_lines } from "./build_aarch64/asm_unroll2.ts";
 import { elide_unused_saves_lines } from "./build_aarch64/asm_unused_saves.ts";
 import {
@@ -1245,6 +1246,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(float_slot_store_lines);
 		step(eliminate_duplicate_fpr_loads_lines);
 		step(forward_fp_reloads_lines);
+		// Stores to frame slots nothing reads (see asm_unread_stores.ts).
+		step(unread_stores_lines);
 		// What all the folds above left computed and unread (see
 		// asm_late_dce.ts).
 		step(late_dce_lines);

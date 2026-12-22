@@ -1135,6 +1135,57 @@ ldr x9, [x29, #16]
 });
 
 describe("asm_store_forward", () => {
+	describe("pairs in the frame", () => {
+		const run = (lines: string[]): string[] =>
+			forward_stores_to_loads_lines([...lines, "ret"])
+				.map((l) => l.trim())
+				.slice(0, -1);
+
+		test("a reload of a stored pair becomes moves", () => {
+			const stores = ["stp x0, x1, [x29, #80]", "stp x21, x20, [x29, #96]"];
+			expect(run([...stores, "ldp x0, x1, [x29, #80]", "ldp x2, x3, [x29, #96]"])).toEqual([
+				...stores,
+				"mov x2, x21",
+				"mov x3, x20",
+			]);
+			// Two single stores make a pair, and half a pair is a word.
+			expect(
+				run(["str x4, [x29]", "str x5, [x29, #8]", "ldp x6, x7, [x29]", "ldr x8, [x29, #8]"]),
+			).toEqual(["str x4, [x29]", "str x5, [x29, #8]", "mov x6, x4", "mov x7, x5", "mov x8, x5"]);
+		});
+
+		test("moves keep both sources, and a swap stays a load", () => {
+			const store = "stp x0, x1, [x29, #16]";
+			expect(run([store, "ldp x1, x2, [x29, #16]"])).toEqual([store, "mov x2, x1", "mov x1, x0"]);
+			expect(run([store, "ldp x1, x0, [x29, #16]"])).toEqual([store, "ldp x1, x0, [x29, #16]"]);
+		});
+
+		test("anything that may change a register or the slot ends it", () => {
+			for (const mid of [
+				"mov w0, #1",
+				"bl f",
+				"L1:",
+				"svc #0",
+				"str x9, [x2]",
+				"strb w9, [x29, #31]",
+				"stp d0, d1, [x29, #24]",
+			]) {
+				const lines = ["stp x0, x1, [x29, #16]", mid, "ldp x2, x3, [x29, #16]"];
+				expect(run(lines)).toEqual(lines);
+			}
+		});
+
+		test("a load is remembered like a store", () => {
+			const load = "ldp x4, x5, [x29, #16]";
+			expect(run([load, "str x9, [x29, #32]", "ldp x0, x1, [x29, #16]"])).toEqual([
+				load,
+				"str x9, [x29, #32]",
+				"mov x0, x4",
+				"mov x1, x5",
+			]);
+		});
+	});
+
 	function run(lines: string[]): string[] {
 		return forward_stores_to_loads_lines(lines).filter((l) => l.trim() !== "");
 	}
@@ -1250,7 +1301,7 @@ describe("asm_store_forward", () => {
 	});
 
 	test("an overlapping frame store or a non-frame store still blocks forwarding", () => {
-		for (const mid of ["stp x0, x1, [x29, #168]", "str w0, [x29, #180]", "str x0, [x9]"]) {
+		for (const mid of ["stp d0, d1, [x29, #168]", "str w0, [x29, #180]", "str x0, [x9]"]) {
 			const lines = ["str x19, [x29, #176]", mid, "ldr x4, [x29, #176]"];
 			expect(run(lines)).toEqual(lines);
 		}

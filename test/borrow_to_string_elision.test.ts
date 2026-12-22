@@ -70,6 +70,11 @@ function count(code: string, needle: string): number {
 	return code.split(needle).length - 1;
 }
 
+/** Calls of an aarch64 label; one that ends its function is a jump. */
+function calls(code: string, label: string): number {
+	return code.match(new RegExp(`\\bbl? ${label}\\b`, "g"))?.length ?? 0;
+}
+
 // ---------------------------------------------------------------------------
 // Runtime behavior (both backends, outputs pinned): the elision must be
 // observably transparent — borrows behave like copies — and the mutation
@@ -148,7 +153,7 @@ pub func main = () {
 	const a64 = build_code(input, "aarch64");
 	// +1 whole-TU `string_to_string` from the D3 `string_copy` helper body;
 	// the raw-mutating argument itself is still not elided.
-	expect(count(a64, "bl string_to_string")).toBe(3);
+	expect(calls(a64, "string_to_string")).toBe(3);
 	const c = build_code(input, "c");
 	expect(c).toContain("string_to_string(s)");
 });
@@ -253,7 +258,7 @@ test("elided call arg: one strdup total (the owned declaration)", () => {
 	const a64 = build_code(input, "aarch64");
 	// The owned declaration (1) + the D3 `string_copy` helper body (1); the
 	// call argument itself is elided.
-	expect(count(a64, "bl string_to_string")).toBe(2);
+	expect(calls(a64, "string_to_string")).toBe(2);
 	const c = build_code(input, "c");
 	expect(c).toContain("consume(s);");
 	expect(c).not.toContain("string_to_string(s)");
@@ -270,8 +275,8 @@ test("concat operand: the copy and its post-concat free disappear", () => {
 	const a64 = build_code(input, "aarch64");
 	// The owned declaration + the D3 `string_copy` helper body; the concat
 	// operand copy is elided (one `string_add` only).
-	expect(count(a64, "bl string_to_string")).toBe(2);
-	expect(count(a64, "bl string_add")).toBe(1);
+	expect(calls(a64, "string_to_string")).toBe(2);
+	expect(calls(a64, "string_add")).toBe(1);
 	const c = build_code(input, "c");
 	expect(c).toContain('string_add(nomen_str_lit("x", 1), s);');
 	expect(c).not.toContain("string_to_string(s)");
@@ -302,7 +307,7 @@ pub func main = () {
 `;
 	const a64 = build_code(input, "aarch64");
 	// +1 whole-TU `string_to_string` from the D3 `string_copy` helper body.
-	expect(count(a64, "bl string_to_string")).toBe(3);
+	expect(calls(a64, "string_to_string")).toBe(3);
 	const c = build_code(input, "c");
 	expect(c).toContain("string_to_string(s)");
 });
@@ -336,7 +341,7 @@ pub func main = () {
 `;
 	const a64 = build_code(input, "aarch64");
 	// +1 whole-TU `string_to_string` from the D3 `string_copy` helper body.
-	expect(count(a64, "bl string_to_string")).toBe(3);
+	expect(calls(a64, "string_to_string")).toBe(3);
 	const c = build_code(input, "c");
 	expect(c).toContain("string_to_string(s)");
 });
@@ -358,7 +363,7 @@ pub func main = () {
 	// The owned declaration plus the view position's copy, plus the D3
 	// `string_copy` helper body.
 	const a64 = build_code(input, "aarch64");
-	expect(count(a64, "bl string_to_string")).toBe(3);
+	expect(calls(a64, "string_to_string")).toBe(3);
 	const c = build_code(input, "c");
 	expect(count(c, "string_to_string(s)")).toBe(1);
 });
@@ -429,7 +434,7 @@ pub func main = () {
 	// live and the copy stays.
 	// Count: the declaration + the D3 `string_copy` helper (aarch64).
 	const a64 = build_code(input, "aarch64");
-	expect(count(a64, "bl string_to_string")).toBe(2);
+	expect(calls(a64, "string_to_string")).toBe(2);
 	const c = build_code(input, "c");
 	expect(count(c, "string_to_string(s)")).toBe(1);
 });
@@ -447,7 +452,7 @@ test("kill-switch off restores the pre-tranche output", () => {
 `;
 	const on_a64 = build_code(input, "aarch64");
 	// declaration + the D3 `string_copy` helper body; the argument elides.
-	expect(count(on_a64, "bl string_to_string")).toBe(2);
+	expect(calls(on_a64, "string_to_string")).toBe(2);
 
 	let off_a64 = "";
 	let off_c = "";
@@ -460,7 +465,7 @@ test("kill-switch off restores the pre-tranche output", () => {
 	}
 	// OFF adds back the argument's own copy: declaration + argument + the
 	// `string_copy` helper body.
-	expect(count(off_a64, "bl string_to_string")).toBe(3);
+	expect(calls(off_a64, "string_to_string")).toBe(3);
 	expect(off_c).toContain("string_to_string(s)");
 	expect(off_c).toContain("consume(_param_0);");
 });
@@ -491,7 +496,7 @@ test("interpolation argument: the copy and its free disappear", () => {
 	const a64_start = a64.indexOf("\ngreet:\n");
 	expect(a64_start).toBeGreaterThanOrEqual(0);
 	const a64_body = a64.slice(a64_start, a64.indexOf("\nret\n", a64_start));
-	expect(a64_body).toContain("bl _string_interpolate_1");
+	expect(a64_body).toMatch(/\bbl? _string_interpolate_1\b/);
 	expect(a64_body).not.toContain("string_to_string");
 	expect(a64_body).not.toContain("free");
 });

@@ -105,7 +105,7 @@ const PAIR_RE = /^(stp|ldp) (x\d+|xzr), (x\d+|xzr), \[x29, #(\d+)\]$/;
 type Local = { off: number; lines: number[]; reg?: string };
 
 /** Bytes a frame access covers, from its mnemonic and first register. */
-function access_bytes(op: string, reg: string): number {
+export function access_bytes(op: string, reg: string): number {
 	if (/^(ldp|stp|ldnp|stnp|ldpsw)$/.test(op)) return store_bytes("stp", reg);
 	if (/^(ldrb|ldrsb|ldurb|strb|sturb)$/.test(op)) return 1;
 	if (/^(ldrh|ldrsh|ldurh|strh|sturh)$/.test(op)) return 2;
