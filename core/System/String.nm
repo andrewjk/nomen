@@ -37,25 +37,36 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	 * A hash of the string's bytes, so strings can be `Map` keys and `Set` elements.
 	 **/
 	pub func hash = (self, out uint) {
-		// djb2 over exactly self.length bytes — matches the byte count of
-		// owned strings and literals (views hash the viewed bytes only).
-		// Four bytes a step while there are four: each pair joins on its own, so
-		// the steps don't wait for one multiply per byte. (33^2 = 1089 and
-		// 33^4 = 1185921; the result is the byte loop's.)
-		var uint h = 5381
-		var i = 0
+		// Eight bytes a step: join, multiply, and fold the high half down, so
+		// every byte reaches the bits `hash_tag` keeps. The last word overlaps
+		// the one before it, and the length keeps "aaaa" and "aaaaa" apart.
+		const uint mix = 18397679294719823053
+		const n = self.length
+		var uint h = (n as uint) * mix
 		unsafe {
 			var ptr char bytes = self as ptr char
-			while i + 4 <= self.length; i += 4 {
-				const high = (bytes[i] as uint) * 33 + (bytes[i + 1] as uint)
-				const low = (bytes[i + 2] as uint) * 33 + (bytes[i + 3] as uint)
-				h = h * 1185921 + high * 1089 + low
+			const start = bytes as uint64
+			if n >= 8 {
+				const last = n - 8
+				var i = 0
+				while i < last; i += 8 {
+					h = (h ^ ((start + i as uint64) as ptr uint)[0]) * mix
+					h = h ^ (h >> 32)
+				}
+				h = h ^ ((start + last as uint64) as ptr uint)[0]
+			}
+			if n >= 4 && n < 8 {
+				const low = (start as ptr uint32)[0] as uint
+				const high = ((start + (n - 4) as uint64) as ptr uint32)[0] as uint
+				h = h ^ (low | (high << 32))
+			}
+			if n > 0 && n < 4 {
+				const ends = (bytes[0] as uint) | ((bytes[n - 1] as uint) << 8)
+				h = h ^ (ends | ((bytes[n >> 1] as uint) << 16))
 			}
 		}
-		while i < self.length; i += 1 {
-			h = h * 33 + (self.at(i) as uint)
-		}
-		return h
+		h = h * mix
+		return h ^ (h >> 32)
 	}
 
 	/**

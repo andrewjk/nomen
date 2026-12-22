@@ -391,7 +391,7 @@ function build_method_call(
 		);
 	}
 
-	// Primitive `hash()` (djb2 for strings, identity for ints) — the integer
+	// Primitive `hash()` (string.hash for strings, identity for ints) — the integer
 	// containers hash natively in JS, so only direct user calls land here.
 	if (name === "hash" && target_kind === "int") {
 		return `BigInt.asUintN(64, ${expr(target, status)})`;

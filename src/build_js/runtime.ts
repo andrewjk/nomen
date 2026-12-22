@@ -229,10 +229,30 @@ function __task_sleep_ms(ms) {
 	return __check_cancelled();
 }
 
+// string.hash (core/System/String.nm): one char here is one byte there.
 function __string_hash(text) {
-	let h = 5381n;
-	for (const ch of text) h = BigInt.asUintN(64, h * 33n + BigInt(ch.charCodeAt(0)));
-	return h;
+	const mix = 18397679294719823053n;
+	const n = text.length;
+	const word = (at, size) => {
+		let w = 0n;
+		for (let k = size - 1; k >= 0; k--) w = (w << 8n) | BigInt(text.charCodeAt(at + k) & 0xff);
+		return w;
+	};
+	const times_mix = (h) => BigInt.asUintN(64, h * mix);
+	let h = times_mix(BigInt(n));
+	if (n >= 8) {
+		for (let i = 0; i < n - 8; i += 8) {
+			h = times_mix(h ^ word(i, 8));
+			h ^= h >> 32n;
+		}
+		h ^= word(n - 8, 8);
+	} else if (n >= 4) {
+		h ^= word(0, 4) | (word(n - 4, 4) << 32n);
+	} else if (n > 0) {
+		h ^= word(0, 1) | (word(n - 1, 1) << 8n) | (word(n >> 1, 1) << 16n);
+	}
+	h = times_mix(h);
+	return h ^ (h >> 32n);
 }
 
 function __float_to_int(value, min, max) {

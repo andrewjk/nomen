@@ -1505,27 +1505,30 @@ Console.write("\\{text.length} \\{wrong}")
 		{ audit: true },
 	);
 
+	// 0, 1-3, 4-7 and 8 or more bytes hash on their own paths, and a view at
+	// any address hashes like a copy of its bytes. All backends agree.
 	batch.test(
-		"a hash is the byte loop's at every length",
+		"the same bytes hash the same at every length and address",
 		`
-const text = "h\\xC3\\xA9llo \\xFFworld, as bytes"
-var wrong = 0
+const text = "The quick brown fox jumps over the lazy dog"
+var uint total = 0
+var differ = 0
 const lengths = text.length + 1
 for length of 0..lengths {
-	const part = text.substring(0, length)
-	var uint want = 5381
-	for i of 0..part.length {
-		want = want * 33 + (part.at(i) as uint)
-	}
-	if part.hash() != want {
-		wrong += 1
+	total = total * 31 + text.substring(0, length).hash()
+	const start = text.length - length
+	if start >= 0 && start <= text.length {
+		const tail = text.substring(start, text.length)
+		if tail.hash() != text.slice(start, text.length).hash() {
+			differ += 1
+		}
 	}
 }
-Console.write("\\{wrong} \\{"abc".hash()}")
+Console.write("\\{"".hash()} \\{"abc".hash()} \\{"hello".hash()} \\{total} \\{differ}")
 `,
 		"hash_every_length",
-		"0 193485963",
-		{ audit: true },
+		"0 6835686386461847875 13915314703840362986 8029284058142142771 0",
+		{ audit: true, js: true },
 	);
 
 	batch.test(
