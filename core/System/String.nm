@@ -794,11 +794,24 @@ unsafe func flip_case = (string text, char first, out string) {
 }
 
 // The first byte offset at or after `from` where `needle` (at least one byte)
-// occurs in `text`, or -1; `from` is in [0, text.length]. libc's memchr finds
-// each candidate for the needle's first byte (vectorized on both platforms)
-// and one memcmp checks the rest. (The JS backend maps the string search
-// methods natively, so it never calls this.)
+// occurs in `text`, or -1; `from` is in [0, text.length]. (The JS backend maps
+// the string search methods natively, so it never calls this.)
 unsafe func find_bytes = (view string text, view string needle, int from, out int) {
+	if needle.length != 1 {
+		return find_text(text, needle, from)
+	}
+	// One byte, the usual separator, takes one call.
+	const base = (text as ptr char) as uint64
+	const p = memchr(base + from as uint64, needle.at(0) as int, text.length - from)
+	if p == 0 {
+		return -1
+	}
+	return (p - base) as int
+}
+
+// find_bytes for a longer needle: libc's memchr finds each candidate for its
+// first byte (vectorized on both platforms) and one memcmp checks the rest.
+unsafe func find_text = (view string text, view string needle, int from, out int) {
 	const n = text.length
 	const m = needle.length
 	if m > n || from > n - m {
@@ -814,7 +827,7 @@ unsafe func find_bytes = (view string text, view string needle, int from, out in
 		if p == 0 {
 			return -1
 		}
-		if m == 1 || memcmp(p + 1, pat + 1, m - 1) == 0 {
+		if memcmp(p + 1, pat + 1, m - 1) == 0 {
 			return (p - base) as int
 		}
 		p += 1
