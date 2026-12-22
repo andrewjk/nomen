@@ -67,6 +67,20 @@ test("field licm -- only known offsets of a register that keeps its parameter", 
 	expect(before_loop(run(late))).toEqual([]);
 });
 
+test("field licm -- a call below the loop matters only if it can run again", () => {
+	const base = loop();
+	const end = base.length - 1;
+	const called = [...base.slice(0, end), "bl _f", "mov x15, #0", ...base.slice(end)];
+	expect(before_loop(run(called))).toHaveLength(2);
+	// Around an outer loop, it runs before the inner one's next start.
+	const outer = [...called.slice(0, -1), "cbnz x20, L.outer", "ret"];
+	outer.splice(4, 0, "L.outer:");
+	expect(before_loop(run(outer))).toEqual([]);
+	const above = base.slice();
+	above.splice(4, 0, "bl _f");
+	expect(before_loop(run(above))).toEqual([]);
+});
+
 /** A loop over two arrays: x14 and x9 end up at their elements. */
 const arrays = (body: string[], entry: string[] = []): string[] => [
 	"step:",

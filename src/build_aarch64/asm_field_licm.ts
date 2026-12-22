@@ -41,7 +41,8 @@ import { type ParamFields, read_param_fields } from "./param_fields.ts";
  *   label and call (epilogue reloads aside), and
  *   `// param_fields` (param_fields.ts) says offset k of what xA points at
  *   is a plain 8-byte field. The parameter is never null, so reading it
- *   early can't fault.
+ *   early can't fault. Writes and calls below the loop don't count when
+ *   nothing there jumps back above it.
  * - Nothing in the loop writes the field. Stores narrower than 8 bytes
  *   never write an 8-byte field. Stores to the function's own frame can't:
  *   the parameter points outside it. Other 8-byte stores must be indexed by
@@ -274,13 +275,28 @@ export function unnamed_fp(t: string[]): number[] {
 	return FP_SPARES.filter((n) => !named.has(n));
 }
 
+/** The lines that can run before `loop` ends: those down to its last one,
+ *  unless something below jumps back above it. */
+function up_to(t: string[], loop: Range): string[] {
+	const above = new Set<string>();
+	for (let i = 0; i <= loop.head; i++) {
+		const l = LABEL_RE.exec(t[i]);
+		if (l) above.add(l[1]);
+	}
+	for (let i = loop.back + 1; i < t.length; i++) {
+		const j = JUMP_RE.exec(t[i]);
+		if (j && above.has(j[1])) return t;
+	}
+	return t.slice(0, loop.back + 1);
+}
+
 /** One loop's rewrite, or null when nothing moves. */
 function hoist(lines: string[], loop: Range, facts: Map<string, ParamFields>): string[] | null {
 	const t = lines.map(code);
 	const fields = new Map<string, { reg: string; off: number; at: number[] }>();
 	const literals = new Map<string, number[]>();
 	const bases: Map<string, ParamFields> =
-		facts.size && stores_spare_fields(t, loop) ? field_bases(t, facts) : new Map();
+		facts.size && stores_spare_fields(t, loop) ? field_bases(up_to(t, loop), facts) : new Map();
 	for (let i = loop.head + 1; i < loop.back; i++) {
 		const f = FIELD_LOAD_RE.exec(t[i]);
 		if (f && bases.get(f[2])?.words.has(Number(f[3] ?? 0))) {
