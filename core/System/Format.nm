@@ -148,7 +148,9 @@ pub struct Format {
 			chars.set(0, '0')
 			count = 1
 		} else {
-			while mag > 0 {
+			// The scratch holds every digit of a 64-bit value; the bound in the
+			// condition is what proves each `set` (docs/LOOP_FACTS.md).
+			while mag > 0 && count < chars.length {
 				var uint64 d = mag % b
 				mag = mag / b
 				var int di = d as int
@@ -240,7 +242,9 @@ pub struct Format {
 			chars.set(0, '0')
 			count = 1
 		} else {
-			while mag > 0 {
+			// The scratch holds every digit of a 64-bit value; the bound in the
+			// condition is what proves each `set` (docs/LOOP_FACTS.md).
+			while mag > 0 && count < chars.length {
 				var uint64 d = mag % b
 				mag = mag / b
 				var int di = d as int
@@ -483,7 +487,8 @@ pub struct Format {
 		var int count = 0
 		var uint64 m = mag
 		var string dig = "0123456789"
-		while m > 0 {
+		// 20 slots hold every digit of a uint64; the bound proves each `set`.
+		while m > 0 && count < chars.length {
 			var uint64 d = m % 10
 			m = m / 10
 			chars.set(count, dig.at(d as int))
