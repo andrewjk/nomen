@@ -286,6 +286,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		ref_class_slots: new Map(),
 		audit: options.audit,
 		fast_math: options.fast_math,
+		optimize: options.optimize,
 		platform: options.platform ?? default_platform(),
 		emitted_struct_bodies: new Set(),
 		emitted_struct_header_bodies: new Set(),

@@ -12,6 +12,7 @@ import type GroupedNode from "../nodes/GroupedNode.ts";
 import type OperationNode from "../nodes/OperationNode.ts";
 import type RangeNode from "../nodes/RangeNode.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
+import { vectorize_enabled } from "./asm_vectorize.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 
 /**
@@ -1525,6 +1526,19 @@ function plan_common(
 		}
 	}
 	if (reductions.length > MAX_REDUCTIONS) return null;
+	// Sums of 8-byte integers alone: asm_vectorize.ts runs several pairs at a
+	// time, each with its own total, in a release build (without one they stay
+	// in stack slots, where it can't follow them). A known bound keeps its straight-line peel.
+	if (
+		status.optimize &&
+		vectorize_enabled() &&
+		want === "e8" &&
+		reductions.length > 0 &&
+		walk.lanes.every((l) => l.kind !== "store") &&
+		!/^\d/.test(String((bound_node as ValueNode).value))
+	) {
+		return null;
+	}
 
 	// Per-lane temps must not be read after the loop in the enclosing list —
 	// accumulators are the loop's OUTPUT and are exempt.

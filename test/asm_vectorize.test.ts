@@ -268,3 +268,122 @@ test("vectorize -- the assembler check knows every instruction it emits", () => 
 	for (const l of lines) expect(MNEMONICS, l).toHaveProperty(l.split(" ")[0]);
 	expect(validate_asm([".globl _f", "_f:", ...lines, "ret"].join("\n"))).toEqual([]);
 });
+
+const threes = (out: string[]): string[] => pairs(out).filter((l) => /^(?:add|sub|cmgt) v/.test(l));
+const read = "ldr x0, [x16, x6, lsl #3]";
+
+test("vectorize -- integer totals run four pairs at a time", () => {
+	const sum = vectorize_lines(loop([read, "add x12, x12, x0"], ["str x12, [x0]"]));
+	const into = threes(sum).map((l) => /^add (v\d+)\.2d, \1\.2d, v\d+\.2d$/.exec(l)?.[1]);
+	expect(new Set(into).size).toBe(4);
+	expect(into).not.toContain(undefined);
+	const most = vectorize_lines(
+		loop([read, "cmp x0, x12", "csel x12, x0, x12, gt"], ["str x12, [x0]"]),
+	);
+	expect(threes(most).filter((l) => l.startsWith("cmgt"))).toHaveLength(4);
+	// One under a condition takes the mask away.
+	const count = vectorize_lines(
+		loop([read, "cmp x0, #500", "cinc x12, x12, gt"], ["str x12, [x0]"]),
+	);
+	expect(threes(count).filter((l) => l.startsWith("sub"))).toHaveLength(4);
+});
+
+test("vectorize -- a register that is more than a total refuses the loop", () => {
+	for (const body of [
+		// Stored as it goes.
+		[read, "add x12, x12, x0", "str x12, [x17, x6, lsl #3]"],
+		// Doubled each time.
+		[read, "add x12, x12, x12", "add x12, x12, x0"],
+		// Read by another total.
+		[read, "add x12, x12, x0", "add x13, x13, x12"],
+		// Two kinds of folding.
+		[read, "add x12, x12, x0", "eor x12, x12, x0"],
+		// Decides whether to add.
+		[read, "cmp x12, #9", "b.gt L.skip", "add x12, x12, x0", "L.skip:"],
+	]) {
+		const input = loop(body, ["str x12, [x0]", "str x13, [x0]"]);
+		expect(vectorize_lines(input)).toBe(input);
+	}
+});
+
+const TOTALS = `
+func totals = (List<int> a, int k) {
+	var sum = k
+	var most = k
+	var least = k
+	var bits = 0
+	for x of a {
+		sum += x
+		if x > most {
+			most = x
+		}
+		if x < least {
+			least = x
+		}
+		bits = bits ^ x
+	}
+	Console.write("\\{sum} \\{most} \\{least} \\{bits} ")
+}
+func counts = (Array<int> a, Array<int> b, int k) {
+	var both = 0
+	var net = 0
+	var i = 0
+	while i < a.length && i < b.length; i += 1 {
+		const x = a.at(i)
+		const y = b.at(i)
+		if x > k && y != 3 {
+			both += 1
+		}
+		if x > k {
+			net += y
+		} else {
+			net -= x
+		}
+	}
+	Console.write("\\{both} \\{net} ")
+}
+func shift_sum = (ref Array<int> a, int k) {
+	var s = 0
+	for i of 0..a.length {
+		s += a.at(i)
+		a.set(i, a.at(i) + k)
+	}
+	Console.write_line("\\{s} \\{a.at_or(0, 0)}")
+}
+for n of 0..40 {
+	if n < 3 || n > 13 && n < 19 || n > 30 && n < 35 {
+		var a = List<int>()
+		var b = Array.with(0, n)
+		var c = Array.with(0, n)
+		for i of 0..n {
+			a.push((i * 37) % 23 - 11)
+			if i < b.length {
+				b.set(i, (i * 7) % 5)
+			}
+			if i < c.length {
+				c.set(i, (i * 41) % 29 - 9)
+			}
+		}
+		totals(a, 2)
+		counts(c, b, 3)
+		shift_sum(ref c, 5)
+	}
+}
+`;
+
+batch.test(
+	"totals over integers match one element at a time",
+	TOTALS,
+	"asm_vectorize_totals",
+	"2 2 2 0 0 0 0 0\n-9 2 -11 -11 0 9 -9 -4\n-6 3 -11 -10 0 6 -6 -4\n-5 10 -11 -1 5 40 67 -4\n-4 10 -11 -2 5 43 81 -4\n-12 10 -11 6 5 46 78 -4\n-6 10 -11 0 6 48 87 -4\n-9 10 -11 -3 6 56 79 -4\n-16 11 -11 6 11 85 139 -4\n-7 11 -11 15 12 87 154 -4\n-7 11 -11 15 12 89 152 -4\n-16 11 -11 -8 13 90 162 -4\n",
+);
+
+test("vectorize -- a release build of the totals has no errors", () => {
+	const at = TOTALS.indexOf("for n of 0..40");
+	const source = `import System\n${TOTALS.slice(0, at)}\nfunc main = () {\n${TOTALS.slice(at)}}\n`;
+	const parsed = parse_raw(source, { arch: "aarch64" });
+	expect(parsed.errors).toEqual([]);
+	const result = build(parsed.root, { arch: "aarch64", optimize: true });
+	expect(result.errors ?? []).toEqual([]);
+	expect(result.code.match(/^\s*Lpairs_\d+:/gm)?.length).toBeGreaterThanOrEqual(2);
+});

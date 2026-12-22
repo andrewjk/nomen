@@ -755,6 +755,8 @@ export default interface BuildStatus {
 	/** FP-reassociation opt-in (build `fast_math`): float loop reductions
 	 *  may vectorize under NEON (results may differ in the last ulp). */
 	fast_math?: boolean;
+	/** A release build (build `optimize`). */
+	optimize?: boolean;
 	/** Destination hint (ASM_PLAN_2 tranche C): when set to a promoted
 	 *  d-register, the ROOT float operation of an assignment RHS emits
 	 *  directly into it instead of d0 + writeback fmov. Consume-once: the

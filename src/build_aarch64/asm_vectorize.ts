@@ -1,4 +1,9 @@
-import { analyze_cfg, function_chunk_bounds, live_after_lines } from "./asm_cycle_dead_moves.ts";
+import {
+	type Analysis,
+	analyze_cfg,
+	function_chunk_bounds,
+	live_after_lines,
+} from "./asm_cycle_dead_moves.ts";
 import { call_free_loops, type Range, spare_registers, unnamed_fp } from "./asm_field_licm.ts";
 import { with_call_reads } from "./asm_leaf_param_regs.ts";
 import { xw_live } from "./asm_liveness.ts";
@@ -40,10 +45,16 @@ import { code } from "./asm_loop_carry.ts";
  *   refused as too slow, not as wrong. Every path must read or write every
  *   buffer, so the lanes reach no element the scalar loop wouldn't.
  * - Nothing is carried from one iteration to the next: a register the loop
- *   writes but reads first refuses it. The exceptions are the index and a
+ *   writes but reads first refuses it. The exceptions are the index, a
  *   pointer that steps with it (`[x16], #8`, once on every iteration): its
  *   buffer starts where the pointer less the index is, and it is moved on
- *   with the index after the two-lane loop.
+ *   with the index after the two-lane loop. And integer totals.
+ * - An integer total (a sum, count, `or`, `xor`, maximum or minimum) may be
+ *   carried when each iteration only folds a value into it and nothing else
+ *   reads it: these give the same bits in any order. The lanes keep totals
+ *   of their own, folded into the register before the scalar loop goes on.
+ *   A loop that stores nothing runs several pairs at a time, each with its
+ *   own totals, so no pair waits for the one before.
  * - At least one iteration is left for the scalar loop, so every register it
  *   writes on every path leaves it with the value it always had. One it
  *   writes on some paths only must be dead after it.
@@ -67,6 +78,10 @@ export function set_vectorize_enabled(enabled: boolean): void {
 
 /** A shorter run than this goes to the scalar loop alone. */
 const MIN_TRIP = 8;
+/** The same for a loop that runs several pairs at a time. */
+const MIN_PAIRS_TRIP = 16;
+/** Integer totals one loop may keep. */
+const MAX_TOTALS = 4;
 /** Conditions a body may branch on (masks are truth tables over them). */
 const MAX_CONDITIONS = 5;
 const MAX_BUFFERS = 8;
@@ -182,6 +197,8 @@ const INT_CONDITIONS: Record<string, [string, boolean, boolean]> = {
 
 const REG = /^[xd](?:\d+|zr)$/;
 
+const is_zero = (n: Node): boolean => n.op === "const" && n.of === "0";
+
 /** The body of one loop, run symbolically. */
 class Body {
 	nodes = new Map<string, Node>();
@@ -199,11 +216,16 @@ class Body {
 	path: Mask | null;
 	/** Lines the shortest way through runs. */
 	shortest = 0;
+	/** A register the loop read before writing it. */
+	carry: string | null = null;
 
 	constructor(
 		readonly written: Set<string>,
 		readonly index: string,
+		/** Registers to follow from one iteration to the next. */
+		readonly carried: string[],
 	) {
+		for (const c of carried) this.set(c, this.node("carry", [], c));
 		this.path = this.mask((1n << BigInt(1 << MAX_CONDITIONS)) - 1n, null);
 	}
 
@@ -287,7 +309,13 @@ class Body {
 	select(m: Mask, a: Node, b: Node): Node {
 		if (a === b) return a;
 		if (!m.node) return a;
-		if (m.node.op === "not") return this.node("sel", [m.node.args[0], b, a]);
+		if (m.node.op === "not") {
+			if (is_zero(a)) return this.node("and", [b, m.node.args[0]]);
+			if (is_zero(b)) return this.node("bic", [a, m.node.args[0]]);
+			return this.node("sel", [m.node.args[0], b, a]);
+		}
+		if (is_zero(b)) return this.node("and", [a, m.node]);
+		if (is_zero(a)) return this.node("bic", [b, m.node]);
 		return this.node("sel", [m.node, a, b]);
 	}
 
@@ -298,7 +326,10 @@ class Body {
 		const held = this.state.regs.get(r);
 		if (held) return held;
 		if (r === this.index) return { is: "index", by: 0, shift: 0 };
-		if (this.written.has(r)) refuse();
+		if (this.written.has(r)) {
+			this.carry = r;
+			refuse();
+		}
 		return r[0] === "x"
 			? { is: "base", reg: r, off: 0 }
 			: { is: "lane", node: this.node("reg", [], r) };
@@ -435,6 +466,23 @@ class Body {
 		if (op === "fcsel" || op === "csel") {
 			const c = this.compare(o[3]);
 			this.set(o[0], this.select(c, this.lane(o[1]), this.lane(o[2])));
+			return;
+		}
+		if (op === "cset" || op === "cinc" || op === "csinc") {
+			const c = this.compare(o[o.length - 1]);
+			const zero = this.node("const", [], "0");
+			const one = this.node("const", [], "1");
+			if (op === "cset") this.set(o[0], this.select(c, one, zero));
+			else if (op === "cinc") {
+				const a = this.lane(o[1]);
+				this.set(o[0], this.select(c, this.node("add", [a, one]), a));
+			} else {
+				const b = this.lane(o[2]);
+				this.set(
+					o[0],
+					this.select(c, this.lane(o[1]), is_zero(b) ? one : this.node("add", [b, one])),
+				);
+			}
 			return;
 		}
 		if (op === "neg" && o.length === 2) {
@@ -578,6 +626,19 @@ const WRITES_NOTHING = /^(?:str|cmp|fcmp|b|b\.\w+|cbn?z|tbn?z)$/;
 
 /** Run the loop's body, or null when it isn't one the lanes can do. */
 function run_body(t: string[], shape: Shape): Body | null {
+	const carried: string[] = [];
+	for (;;) {
+		const body = try_body(t, shape, carried);
+		if (!body || body.carry === null) return body;
+		// Start again, following the register it stopped at.
+		if (body.carry[0] !== "x" || carried.length === MAX_TOTALS) return null;
+		carried.push(body.carry);
+	}
+}
+
+/** One go at it, following the registers in `carried`: null, or a body that
+ *  stopped at another one (`carry`), or the finished one. */
+function try_body(t: string[], shape: Shape, carried: string[]): Body | null {
 	const written = new Set<string>();
 	const walks = new Set<string>();
 	for (let i = shape.from; i < shape.to; i++) {
@@ -598,7 +659,7 @@ function run_body(t: string[], shape: Shape): Body | null {
 	}
 	if (written.has(shape.index) || written.has(shape.bound)) return null;
 	for (const r of walks) if (written.has(r) || r === shape.index || r === shape.bound) return null;
-	const body = new Body(written, shape.index);
+	const body = new Body(written, shape.index, carried);
 	body.walks = walks;
 	let length = 0;
 	const reach = new Map<string, number>();
@@ -662,13 +723,84 @@ function run_body(t: string[], shape: Shape): Body | null {
 			body.run(line);
 		}
 	} catch (e) {
-		if (e instanceof Refused) return null;
+		if (e instanceof Refused) return body.carry === null ? null : body;
 		throw e;
 	}
 	// Every path reached the step, and nothing jumps past it.
 	if (pending.size > 0 || !body.path || body.path.node) return null;
 	body.shortest = length;
 	return body;
+}
+
+/** What each iteration does to a carried register. */
+interface Total {
+	reg: string;
+	/** `cm…` for the larger (or `least`, the smaller) of the two. */
+	op: string;
+	least: boolean;
+	term: Node;
+}
+
+/** What every iteration folds into the carried `reg`, or a refusal. */
+function total_of(body: Body, reg: string): Total {
+	const carry = body.node("carry", [], reg);
+	const known = new Map<Node, boolean>();
+	const has = (n: Node): boolean => {
+		let h = known.get(n);
+		if (h === undefined) known.set(n, (h = n === carry || n.args.some(has)));
+		return h;
+	};
+	const end = body.state.regs.get(reg);
+	if (end?.is !== "lane") return refuse();
+	const n = end.node;
+	if (n.op === "sel" && /^cm(?:g|h)/.test(n.args[0].op)) {
+		const [m, a, b] = n.args;
+		const [p, q] = m.args;
+		if ((a === p && b === q) || (a === q && b === p)) {
+			const term = a === carry ? b : a;
+			if ((a === carry || b === carry) && !has(term)) {
+				return { reg, op: m.op, least: a === q, term };
+			}
+		}
+	}
+	let op = "";
+	const uses = (o: string): void => {
+		if (op !== "" && op !== o) refuse();
+		op = o;
+	};
+	const split = (n: Node): Node | null => {
+		if (n === carry) return null;
+		if (n.op === "add" || n.op === "sub" || n.op === "orr" || n.op === "eor") {
+			const [a, b] = n.args;
+			uses(n.op === "sub" ? "add" : n.op);
+			if (has(a) && !has(b)) {
+				const s = split(a);
+				if (s) return body.node(n.op, [s, b]);
+				return n.op === "sub" ? body.node("neg", [b]) : b;
+			}
+			if (has(b) && !has(a) && n.op !== "sub") {
+				const s = split(b);
+				return s ? body.node(n.op, [s, a]) : a;
+			}
+		}
+		if (n.op === "sel" && !has(n.args[0])) {
+			const [m, a, b] = [n.args[0], split(n.args[1]), split(n.args[2])];
+			if (a && b) return body.node("sel", [m, a, b]);
+			if (a) return body.node("and", [a, m]);
+			if (b) return body.node("bic", [b, m]);
+			return null;
+		}
+		return refuse();
+	};
+	const term = split(n) ?? refuse();
+	return { reg, op, least: false, term };
+}
+
+/** Whether `n` reads a carried register. */
+function reads_carry(n: Node, seen = new Set<Node>()): boolean {
+	if (seen.has(n)) return false;
+	seen.add(n);
+	return n.op === "carry" || n.args.some((a) => reads_carry(a, seen));
 }
 
 /** The two-lane form of what the body stores, or null when it doesn't fit. */
@@ -685,11 +817,46 @@ class Emitter {
 		readonly body: Body,
 		readonly free: number[],
 		readonly temp: string,
+		/** Where the pair at `offset`, or at `[base, #by]` without one, is. */
 		readonly bases: Map<string, string>,
-		readonly offset: string,
+		readonly offset: string | null,
 		/** Whether a float register can be spread over its own upper half. */
 		readonly spreads: (n: number) => boolean,
 	) {}
+
+	by = 0;
+
+	address(key: string): string {
+		return `[${this.bases.get(key)}, ${this.offset ?? `#${this.by}`}]`;
+	}
+
+	/** Fold `from` into the total `into`. */
+	fold(t: Total, into: number, from: number): void {
+		if (t.op.startsWith("cm")) {
+			const m = this.take();
+			const [p, q] = t.least ? [into, from] : [from, into];
+			this.out.push(`${t.op} v${m}.2d, v${p}.2d, v${q}.2d`);
+			this.out.push(`bit v${into}.16b, v${from}.16b, v${m}.16b`);
+			this.free.unshift(m);
+			return;
+		}
+		const kind = BYTES.has(t.op) ? "16b" : "2d";
+		this.out.push(`${t.op} v${into}.${kind}, v${into}.${kind}, v${from}.${kind}`);
+	}
+
+	/** Fold this pair's term into the total `into`. */
+	total(t: Total, into: number): void {
+		// Take away the mask rather than add 1 under it.
+		const count =
+			t.op === "add" &&
+			t.term.op === "and" &&
+			t.term.args[0].op === "const" &&
+			t.term.args[0].of === "1";
+		const n = count ? t.term.args[1] : t.term;
+		const r = this.value(n);
+		this.fold(count ? { ...t, op: "sub" } : t, into, r);
+		if (this.done(n)) this.release(n);
+	}
 
 	take(): number {
 		return this.free.shift() ?? refuse();
@@ -762,7 +929,7 @@ class Emitter {
 		};
 		if (n.op === "load") {
 			r = this.take();
-			this.out.push(`ldr q${r}, [${this.bases.get(n.of)}, ${this.offset}]`);
+			this.out.push(`ldr q${r}, ${this.address(n.of)}`);
 		} else if (n.op === "sel") {
 			// mask, taken, otherwise: over whichever is no longer needed.
 			const [m, a, b] = args;
@@ -811,7 +978,17 @@ function rewrite_loop(lines: string[], loop: Range, next_id: () => number): stri
 	const body = run_body(t, shape);
 	if (!body) return null;
 	const stores = [...body.state.memory].filter(([k, n]) => n !== body.node("load", [], k));
-	if (stores.length === 0) return null;
+	if (stores.length === 0 && body.carried.length === 0) return null;
+	let totals: Total[];
+	try {
+		totals = body.carried.map((r) => total_of(body, r));
+	} catch (e) {
+		if (e instanceof Refused) return null;
+		throw e;
+	}
+	if (stores.some(([, n]) => reads_carry(n)) || totals.some((x) => reads_carry(x.term))) {
+		return null;
+	}
 	// An element only some paths reach may not be there on the others.
 	for (const k of body.buffers.keys()) if (body.reached.get(k) !== body.always) return null;
 
@@ -821,12 +998,33 @@ function rewrite_loop(lines: string[], loop: Range, next_id: () => number): stri
 	// could be one a pair of lanes made.
 	const after = live_after_lines(a)[loop.back];
 	if (!after) return null;
-	const chunk = t.join("\n");
 	for (const r of body.written) {
 		if (body.state.regs.has(r)) continue;
 		if (r[0] === "x" ? xw_live(after, r) : named_outside(t, loop, r)) return null;
 	}
 
+	const id = next_id();
+	// Pairs that store have to go one at a time.
+	for (const pairs of stores.length > 0 ? [1] : [4, 2, 1]) {
+		const out = try_pairs(lines, t, loop, shape, body, stores, totals, pairs, a, id);
+		if (out) return out;
+	}
+	return null;
+}
+
+/** The loop with a vector one above it that does `pairs` pairs at a time. */
+function try_pairs(
+	lines: string[],
+	t: string[],
+	loop: Range,
+	shape: Shape,
+	body: Body,
+	stores: [string, Node][],
+	totals: Total[],
+	pairs: number,
+	a: Analysis,
+	id: number,
+): string[] | null {
 	const spare = spare_registers(a, t, loop);
 	if (spare.length < 3) return null;
 	const [offset, last, temp] = spare.splice(0, 3);
@@ -847,11 +1045,10 @@ function rewrite_loop(lines: string[], loop: Range, next_id: () => number): stri
 		);
 		bases.set(b.key, r);
 	}
-	const id = next_id();
 	const skip = `Lscalar_${id}`;
 	const top = `Lpairs_${id}`;
 	before.push(`sub ${last}, ${shape.bound}, ${shape.index}`);
-	before.push(`cmp ${last}, #${MIN_TRIP}`, `b.lo ${skip}`, ...setup);
+	before.push(`cmp ${last}, #${pairs > 1 ? MIN_PAIRS_TRIP : MIN_TRIP}`, `b.lo ${skip}`, ...setup);
 	const keys = [...body.buffers.keys()];
 	const stored = new Set(stores.map(([k]) => k));
 	for (let i = 0; i < keys.length; i++) {
@@ -866,47 +1063,119 @@ function rewrite_loop(lines: string[], loop: Range, next_id: () => number): stri
 			before.push(`add ${temp}, ${temp}, #15`, `cmp ${temp}, #30`, `b.ls ${skip}`);
 		}
 	}
+	// Several pairs a time: a pointer steps through each buffer.
+	const pointers = new Map<string, string>();
+	if (pairs > 1) {
+		for (const k of keys) {
+			const own = bases.get(k)!;
+			const r = own === body.buffers.get(k)!.reg ? spare.shift() : own;
+			if (!r) return null;
+			pointers.set(k, r);
+		}
+	}
 
 	// Registers nothing needs across the loop's entry.
+	const chunk = t.join("\n");
 	const vector_named = new Set([...chunk.matchAll(/\b[vq](\d+)\b/g)].map((m) => Number(m[1])));
 	const free = unnamed_fp(t);
 	for (const r of body.written) {
 		if (r[0] === "d" && body.state.regs.has(r)) free.push(Number(r.slice(1)));
 	}
-	const e = new Emitter(body, free, temp, bases, offset, (n) => !vector_named.has(n));
+	const e = new Emitter(
+		body,
+		free,
+		temp,
+		pairs > 1 ? pointers : bases,
+		pairs > 1 ? null : offset,
+		(n) => !vector_named.has(n),
+	);
+	const kept: number[][] = [];
+	const after: string[] = [];
 	try {
 		for (const [, n] of stores) e.want(n);
+		for (const x of totals) e.want(x.term);
 		e.pin();
-		for (const [k, n] of stores) {
-			const r = e.value(n);
-			// The element as it was, for whatever still wants it.
-			const old = body.node("load", [], k);
-			if ((e.uses.get(old) ?? 0) > 0) e.value(old);
-			e.out.push(`str q${r}, [${bases.get(k)}, ${offset}]`);
-			if (e.done(n)) e.release(n);
+		for (const x of totals) {
+			const regs = Array.from({ length: pairs }, () => e.take());
+			kept.push(regs);
+			for (const v of regs) {
+				e.before.push(x.op.startsWith("cm") ? `dup v${v}.2d, ${x.reg}` : `movi v${v}.2d, #0`);
+			}
 		}
+		const uses = new Map(e.uses);
+		const at = new Map(e.at);
+		for (let pair = 0; pair < pairs; pair++) {
+			e.uses = new Map(uses);
+			e.at = new Map(at);
+			e.by = pair * 16;
+			for (const [k, n] of stores) {
+				const r = e.value(n);
+				// The element as it was, for whatever still wants it.
+				const old = body.node("load", [], k);
+				if ((e.uses.get(old) ?? 0) > 0) e.value(old);
+				e.out.push(`str q${r}, ${e.address(k)}`);
+				if (e.done(n)) e.release(n);
+			}
+			totals.forEach((x, i) => e.total(x, kept[i][pair]));
+		}
+		// Two lanes have to beat two trips along the shortest way through.
+		if (e.out.length > body.shortest * 2 * pairs) return null;
+		const loop_lines = e.out;
+		e.out = after;
+		totals.forEach((x, i) => {
+			const regs = kept[i];
+			for (let step = 1; step < pairs; step *= 2) {
+				for (let k = 0; k + step < pairs; k += step * 2) e.fold(x, regs[k], regs[k + step]);
+			}
+			const high = e.take();
+			e.free.unshift(high);
+			const into = (from: number): void => {
+				after.push(`fmov ${temp}, d${from}`);
+				if (!x.op.startsWith("cm")) after.push(`${x.op} ${x.reg}, ${x.reg}, ${temp}`);
+				else {
+					const signed = x.op.startsWith("cmg");
+					const cond = x.least ? (signed ? "lt" : "lo") : signed ? "gt" : "hi";
+					after.push(`cmp ${temp}, ${x.reg}`, `csel ${x.reg}, ${temp}, ${x.reg}, ${cond}`);
+				}
+			};
+			if (x.op === "add") {
+				after.push(`addp d${high}, v${regs[0]}.2d`);
+				into(high);
+			} else {
+				after.push(`mov d${high}, v${regs[0]}.d[1]`);
+				into(regs[0]);
+				into(high);
+			}
+		});
+		e.out = loop_lines;
 	} catch (err) {
 		if (err instanceof Refused) return null;
 		throw err;
 	}
-	// Two lanes have to beat two trips along the shortest way through.
-	if (e.out.length > body.shortest * 2) return null;
 
+	const shift = Math.log2(pairs) + 1;
 	before.push(
 		...e.before,
 		`sub ${last}, ${last}, #1`,
-		`lsr ${last}, ${last}, #1`,
+		`lsr ${last}, ${last}, #${shift}`,
 		`lsl ${offset}, ${shape.index}, #3`,
-		`add ${last}, ${offset}, ${last}, lsl #4`,
+		...[...pointers].map(([k, r]) => `add ${r}, ${bases.get(k)}, ${offset}`),
+		`add ${last}, ${offset}, ${last}, lsl #${shift + 3}`,
 		`${top}:`,
 		...e.out,
-		`add ${offset}, ${offset}, #16`,
+		...[...pointers.values()].map((r) => `add ${r}, ${r}, #${pairs * 16}`),
+		`add ${offset}, ${offset}, #${pairs * 16}`,
 		`cmp ${offset}, ${last}`,
 		`b.ne ${top}`,
 		`asr ${shape.index}, ${offset}, #3`,
 		...[...body.buffers.values()]
 			.filter((b) => b.walks)
-			.map((b) => `add ${b.reg}, ${bases.get(b.key)}, ${offset}`),
+			.map((b) =>
+				pairs > 1
+					? `mov ${b.reg}, ${pointers.get(b.key)}`
+					: `add ${b.reg}, ${bases.get(b.key)}, ${offset}`,
+			),
+		...after,
 		`${skip}:`,
 	);
 	const out = lines.slice();
@@ -931,14 +1200,19 @@ function is_tail(t: string[], loop: Range): boolean {
 	return false;
 }
 
-/** Whether some store in the loop is to an element at a varying index. */
+/** Whether the loop stores an element, or reads some and keeps a total. */
 function has_work(t: string[], loop: Range): boolean {
 	let store = false;
+	let load = false;
+	let total = false;
 	for (let i = loop.head + 1; i < loop.back; i++) {
 		if (/^(?:ldr|str) [bhswq]\d|^(?:ld|st)[rp]\w* .*\[(?:x29|sp)\b/.test(t[i])) return false;
 		store ||= /^str [xd]/.test(t[i]);
+		load ||= /^ldr [xd]\d+, \[x\d+(?:, x\d+, lsl #3\]|\], #8)/.test(t[i]);
+		total ||=
+			/^(?:add|sub|orr|eor|cinc|csinc|csel) (x\d+), .*\b\1\b/.test(t[i]) && i < loop.back - 2;
 	}
-	return store;
+	return store || (load && total);
 }
 
 /** vectorize over lines: returns `input` itself when nothing changed. */
