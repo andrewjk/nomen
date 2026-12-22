@@ -221,7 +221,8 @@ pub func main = () {}
 });
 
 test("bound assigned inside the loop is NOT vectorized", () => {
-	compiles_without_vector(`
+	// (Growing the bound also makes the index unprovable.)
+	compiles_lenient_without_vector(`
 import System
 
 func run = (ref Buffer<float> b, int n) {

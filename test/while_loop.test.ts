@@ -314,17 +314,19 @@ describe("while condition with hoisted view-adapter temps (C backend)", () => {
 		`
 import System
 
-func is_a = (view string s, out bool) {
-	return s.length > 0 && s.at(0) == 'a'
+func ends_in_a = (view string s, out bool) {
+	return s.length > 0 && s.at(s.length - 1) == 'a'
 }
 
 pub func main = (Init init) {
-	const string src = "aaab"
-	var int i = 0
-	while is_a(src.slice(i, src.length)) {
-		i += 1
+	const src = "baaa"
+	var n = src.length
+	while ends_in_a(src.slice(0, n)) {
+		if n > 0 {
+			n -= 1
+		}
 	}
-	Console.write("\\{i}")
+	Console.write("\\{src.length - n}")
 }
 `,
 		"while_view_adapter_reeval",

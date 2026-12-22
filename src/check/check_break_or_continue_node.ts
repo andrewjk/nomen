@@ -2,6 +2,7 @@ import add_error from "../add_error.ts";
 import BreakNode from "../nodes/BreakNode.ts";
 import ContinueNode from "../nodes/ContinueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import clone_status from "./utils/clone_status.ts";
 
 export default function check_break_or_continue_node(
 	node: BreakNode | ContinueNode,
@@ -25,4 +26,5 @@ export default function check_break_or_continue_node(
 			node.start,
 		);
 	}
+	if (node.node_type === "continue") status.loop_continues?.push(clone_status(status));
 }

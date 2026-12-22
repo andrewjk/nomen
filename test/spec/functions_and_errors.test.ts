@@ -1087,6 +1087,35 @@ run(4)
 			const errors = compile_main(input);
 			expect(errors.length).toBe(1);
 		});
+
+		test("a counter's starting value proves only the first pass", () => {
+			const input = `
+func fill = (int times) {
+    var slots = Array<int>.with(0, 4)
+    var i = 0
+    var left = times
+    while left > 0 {
+        slots.set(i, left)       // Error: Parameter constraint cannot be verified
+        i += 1
+        left -= 1
+    }
+
+    i = 0
+    left = times
+    while left > 0 && i < slots.length {
+        slots.set(i, left)       // OK — true on every pass
+        i += 1
+        left -= 1
+    }
+}
+
+fill(3)
+`;
+			const errors = compile_main(input);
+			expect(errors.length).toBe(1);
+			expect(errors[0].message).toContain("cannot be verified");
+			expect(errors[0].message).toContain("'i' changes in this loop");
+		});
 	});
 
 	describe("spec: constraints - fields", () => {

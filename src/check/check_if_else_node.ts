@@ -8,7 +8,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
-import { intersect_strs, merge_path_bounds, union_max, union_min } from "./utils/flow_bounds.ts";
+import { merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
 import {
 	outer_scope_moved,
 	record_loop_exit_moves,
@@ -156,78 +156,21 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 		if (else_falls_through && else_status.values[i]?.borrow_invalidated) {
 			value.borrow_invalidated = true;
 		}
-
-		// Bounds/range reconciliation: a `var` reassigned in any fall-through
-		// branch must not keep its pre-if bounds in the parent — otherwise
-		// `if c { i = 100 } arr.at(i)` would wrongly prove `i < arr.length`
-		// using the stale pre-if range. The sound merge is:
-		//   - ranges: union (MIN lower, MAX upper); undefined if EITHER side is
-		//     undefined (i.e. the branch cleared it via reassignment).
-		//   - bound exprs: intersection (only keep exprs that hold in BOTH
-		//     branches); undefined if either side is undefined.
-		// When only one branch falls through, copy its bounds verbatim. A
-		// missing else is its own arm: else_status carries the negated
-		// condition, so `if e > n { e = n }` keeps `e <= n` from both sides
-		// while `if c { i = 0 }` forgets i's pre-if range.
-		const if_v = if_status.values[i];
-		const else_v = else_status.values[i];
-		if (value.declaration === "var") {
-			if (if_falls_through && else_falls_through) {
-				value.range_lower = union_min(if_v?.range_lower, else_v?.range_lower);
-				value.range_upper = union_max(if_v?.range_upper, else_v?.range_upper);
-				value.upper_bound_exprs = intersect_strs(
-					if_v?.upper_bound_exprs,
-					else_v?.upper_bound_exprs,
-				);
-				value.lower_bound_exprs = intersect_strs(
-					if_v?.lower_bound_exprs,
-					else_v?.lower_bound_exprs,
-				);
-				value.upper_bound_inclusive_exprs = intersect_strs(
-					if_v?.upper_bound_inclusive_exprs,
-					else_v?.upper_bound_inclusive_exprs,
-				);
-				value.lower_bound_inclusive_exprs = intersect_strs(
-					if_v?.lower_bound_inclusive_exprs,
-					else_v?.lower_bound_inclusive_exprs,
-				);
-				value.nonzero_exprs = intersect_strs(if_v?.nonzero_exprs, else_v?.nonzero_exprs);
-				value.upper_bound_expr = same(if_v?.upper_bound_expr, else_v?.upper_bound_expr);
-				value.lower_bound_expr = same(if_v?.lower_bound_expr, else_v?.lower_bound_expr);
-				value.alias_of = same(if_v?.alias_of, else_v?.alias_of);
-			} else if (if_falls_through) {
-				value.range_lower = if_v?.range_lower;
-				value.range_upper = if_v?.range_upper;
-				value.upper_bound_exprs = if_v?.upper_bound_exprs?.slice();
-				value.lower_bound_exprs = if_v?.lower_bound_exprs?.slice();
-				value.upper_bound_inclusive_exprs = if_v?.upper_bound_inclusive_exprs?.slice();
-				value.lower_bound_inclusive_exprs = if_v?.lower_bound_inclusive_exprs?.slice();
-				value.nonzero_exprs = if_v?.nonzero_exprs?.slice();
-				value.upper_bound_expr = if_v?.upper_bound_expr;
-				value.lower_bound_expr = if_v?.lower_bound_expr;
-				value.alias_of = if_v?.alias_of;
-			} else if (else_falls_through) {
-				value.range_lower = else_v?.range_lower;
-				value.range_upper = else_v?.range_upper;
-				value.upper_bound_exprs = else_v?.upper_bound_exprs?.slice();
-				value.lower_bound_exprs = else_v?.lower_bound_exprs?.slice();
-				value.upper_bound_inclusive_exprs = else_v?.upper_bound_inclusive_exprs?.slice();
-				value.lower_bound_inclusive_exprs = else_v?.lower_bound_inclusive_exprs?.slice();
-				value.nonzero_exprs = else_v?.nonzero_exprs?.slice();
-				value.upper_bound_expr = else_v?.upper_bound_expr;
-				value.lower_bound_expr = else_v?.lower_bound_expr;
-				value.alias_of = else_v?.alias_of;
-			}
-		}
 	}
 
+	// Bounds: a `var` reassigned in an arm that falls through must not keep its
+	// pre-if bounds. A missing else is its own arm: else_status carries the
+	// negated condition, so `if e > n { e = n }` keeps `e <= n` from both sides
+	// while `if c { i = 0 }` forgets i's pre-if range.
 	// Path facts (`b.items.length > 2`) hold after the if only where every
 	// arm that falls through keeps them (the implicit else is its own arm,
 	// carrying the negated condition).
-	merge_path_bounds(status, [
+	const arms = [
 		...(if_falls_through ? [if_status] : []),
 		...(else_falls_through ? [else_status] : []),
-	]);
+	];
+	merge_scalar_bounds(status, arms);
+	merge_path_bounds(status, arms);
 
 	// May-be-null path reconciliation: a path stays "may be null" after the if
 	// if ANY reachable fall-through branch has it (the branch clones start
@@ -312,11 +255,6 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 			);
 		}
 	}
-}
-
-/** A single-valued fact holds after the if only when both arms agree on it. */
-function same(a: string | undefined, b: string | undefined): string | undefined {
-	return a === b ? a : undefined;
 }
 
 /**

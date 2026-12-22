@@ -175,7 +175,7 @@ func count_words = (string s, out int) {
 	var p = 0
 	while p < s.length {
 		skip_ws(s, ref p, s.length)
-		if p >= s.length {
+		if p < 0 || p >= s.length {
 			return n
 		}
 		n += 1

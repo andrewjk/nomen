@@ -3,7 +3,9 @@ import AccessNode from "../../nodes/AccessNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import type StackValue from "../StackValue.ts";
 import {
+	known_nonnegative,
 	expr_to_string,
 	known_path_value,
 	lookup_buffer_cap,
@@ -42,6 +44,34 @@ function upper_implies(bound_expr: string, target: string): boolean {
 }
 
 /**
+ * The largest value `decl` can hold, from literal bounds on it or on the
+ * variables it is bounded by (`i < q`, `q <= 16` gives 15).
+ */
+function literal_ceiling(decl: StackValue, status: CheckStatus, depth = 0): number | undefined {
+	let best: number | undefined;
+	const note = (n: number | undefined) => {
+		if (n !== undefined && Number.isFinite(n) && (best === undefined || n < best)) best = n;
+	};
+	if (decl.range_upper !== undefined) note(decl.range_upper - 1);
+	const follow = (exprs: string[] | undefined, step: number) => {
+		for (const e of exprs ?? []) {
+			if (/^-?\d+$/.test(e)) {
+				note(parseInt(e, 10) - step);
+				continue;
+			}
+			const bound = depth < 3 ? parse_offset_expr(e) : undefined;
+			const next = bound && status.values.findLast((v) => v.name === bound.base);
+			if (!next || next === decl) continue;
+			const top = literal_ceiling(next, status, depth + 1);
+			if (top !== undefined) note(top + bound.offset - step);
+		}
+	};
+	follow(decl.upper_bound_exprs, 1);
+	follow(decl.upper_bound_inclusive_exprs, 0);
+	return best;
+}
+
+/**
  * `E - d` where `d` is a variable known to be non-negative: returns `E`,
  * which `E - d` is at most. Undefined for any other shape.
  */
@@ -50,12 +80,7 @@ function without_nonnegative_term(expr: string, status: CheckStatus): string | u
 	if (!m) return undefined;
 	const decl = status.values.findLast((v) => v.name === m[2]);
 	if (!decl) return undefined;
-	const nonnegative =
-		(typeof decl.const_value === "number" && decl.const_value >= 0) ||
-		(decl.range_lower !== undefined && decl.range_lower >= 0) ||
-		(decl.lower_bound_inclusive_exprs ?? []).some((e) => /^\d+$/.test(e)) ||
-		(decl.lower_bound_exprs ?? []).some((e) => /^-?\d+$/.test(e) && Number(e) >= -1);
-	return nonnegative ? m[1] : undefined;
+	return known_nonnegative(decl) ? m[1] : undefined;
 }
 
 /**
@@ -920,6 +945,16 @@ function evaluate_operation(
 
 		const need_upper = op.op === "<" || op.op === "<=";
 		const have_left = need_upper ? vhi !== undefined : vlo !== undefined;
+
+		// `i < q` with `q <= 16` (a clamp) keeps `i` below 16. It only proves:
+		// the largest value may never be reached, so it can't disprove.
+		if (need_upper && rint && vdecl.name === var_name) {
+			const ceiling = literal_ceiling(vdecl, status);
+			if (ceiling !== undefined) {
+				const largest = ceiling + offset;
+				if (op.op === "<" ? largest < rint.lower : largest <= rint.lower) return true;
+			}
+		}
 
 		if (!have_left || !rint) {
 			// Alias-through-arithmetic: when the left variable and the right

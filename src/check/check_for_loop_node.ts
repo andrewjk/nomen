@@ -35,6 +35,13 @@ import {
 } from "./utils/flow_bounds.ts";
 import { nullable_slot_element, wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { ungroup } from "./utils/hoist_array_temp.ts";
+import { mark_nulled, widen_loop_entry } from "./utils/loop_facts.ts";
+import {
+	keep_reset_paths,
+	prepare_trial,
+	settle_trial,
+	snapshot_facts,
+} from "./utils/loop_induction.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
 import scope_loop_update from "./utils/scope_loop_update.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
@@ -561,12 +568,17 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			for_loop.iterated_container,
 		];
 	}
+	for_status.loop_continues = undefined;
+	const facts_before = snapshot_facts(for_status);
+	widen_loop_entry(for_loop, for_status);
+	const trial = prepare_trial(for_loop, facts_before, for_status);
 	check_block_node(for_loop, for_status);
 
 	if (for_loop.update) {
 		check_node(for_loop.update, for_status);
 		for_loop.update = scope_loop_update(for_loop.update, for_status);
 	}
+	settle_trial(trial, for_status);
 
 	// The body may have executed before the post-loop code, so invalidations
 	// performed in it persist into the enclosing scope.
@@ -584,7 +596,9 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 	// loop (see check_while_loop_node).
 	forget_loop_assigned_bounds(for_loop, status);
 	forget_loop_changed_paths(for_loop, status);
+	mark_nulled(for_loop, status);
 	keep_loop_invariant_paths(for_loop, exact_before, for_status, status);
+	keep_reset_paths(trial, exact_before, status);
 }
 
 /**

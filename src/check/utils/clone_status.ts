@@ -121,6 +121,10 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// before the branch is an error inside it too.
 		moved_variables: status.moved_variables ? new Set(status.moved_variables) : undefined,
 		loop_exit_moves: status.loop_exit_moves,
+		// A trial's `continue` records its state wherever it sits in the body;
+		// a nested loop replaces the list with its own.
+		loop_trial_depth: status.loop_trial_depth,
+		loop_continues: status.loop_continues,
 		// Deferred return-bounds: deep-copy — an entry recorded inside a
 		// branch is consumed by the declaration in that same branch; an
 		// unconsumed entry dies with the clone instead of feeding a later,

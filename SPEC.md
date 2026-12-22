@@ -603,7 +603,10 @@ The compiler can prove facts from these:
   an `&&` and any null checks. `for i of 0..n` proves `i >= 0 && i < n` in the
   body. After a `while` loop, its condition is false, unless a `break` can leave
   the loop: `while j >= n { … }` proves `j < n` afterwards only when nothing in
-  the body breaks out.
+  the body breaks out. A fact from before the loop holds in the body only if
+  every pass keeps it. A variable the loop never changes keeps all its facts, and
+  a counter that only grows stays at or above where it started. Anything else
+  must be true again each time the body starts over.
 - **Length facts.** A value read from `.length`, `.count`, `.cap`, or `.size` is
   known to be `>= 0`. So comparing a saved length against another length is
   enough to prove an index is in bounds:
@@ -615,6 +618,30 @@ func last = (string[] a, string[] b, out string) {
         return b.at(n)   // OK — n >= 0 (length fact), n < b.length (guard)
     }
     return ""
+}
+```
+
+A counter's starting value proves an index for the first pass only, so bound
+it in the loop condition or guard the access:
+
+```
+func fill = (int times) {
+    var slots = Array<int>.with(0, 4)
+    var i = 0
+    var left = times
+    while left > 0 {
+        slots.set(i, left)       // Error: Parameter constraint cannot be verified
+        i += 1
+        left -= 1
+    }
+
+    i = 0
+    left = times
+    while left > 0 && i < slots.length {
+        slots.set(i, left)       // OK — true on every pass
+        i += 1
+        left -= 1
+    }
 }
 ```
 

@@ -100,7 +100,9 @@ func run = (int n: n >= 1 && n <= 15) {
 			p.set(1, p.at(2))
 			p.set(2, tmp)
 			var k = 2
-			while true {
+			// Always true at runtime (`k` stops below `n`): bounds the
+			// `k + 1` reads and writes below.
+			while k + 1 < count.length {
 				count.set(k, count.at(k) + 1)
 				if count.at(k) <= k {
 					break

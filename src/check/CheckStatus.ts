@@ -153,6 +153,11 @@ export default interface CheckStatus {
 	/** The enclosing loop's early-exit moves (utils/moved_variables.ts). */
 	loop_exit_moves?: import("./utils/moved_variables.ts").LoopExitMoves;
 
+	/** How many loop trials (utils/loop_induction.ts) this check is inside. */
+	loop_trial_depth?: number;
+	/** In a loop trial: the state at each `continue` of the loop on trial. */
+	loop_continues?: CheckStatus[];
+
 	/**
 	 * Dotted access paths (`o.inner`, `box.next`) that MAY BE NULL in the
 	 * current flow — assigned/initialized to the `null` literal, or narrowed

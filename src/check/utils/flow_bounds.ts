@@ -1,10 +1,11 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
-import { is_int_type } from "../../built_in_types.ts";
+import { is_int_type, is_scalar_type } from "../../built_in_types.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
+import { clone_type } from "../../nodes/clone_node.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
@@ -944,6 +945,56 @@ export function merge_path_bounds(status: CheckStatus, arms: CheckStatus[]) {
 }
 
 /**
+ * Merge every `var`'s own bounds after a branch, from the arms that can reach
+ * the code after it (pass the parent for a path that skips them all): ranges
+ * take the loosest ends, and a bound expression is kept only where every arm
+ * has it.
+ */
+export function merge_scalar_bounds(status: CheckStatus, arms: CheckStatus[]) {
+	if (arms.length === 0) return;
+	for (const [i, value] of status.values.entries()) {
+		if (value.declaration !== "var") continue;
+		const [first, ...rest] = arms.map((a) => a.values[i]);
+		const merge = <T>(pick: (v: StackValue) => T, join: (a: T, b: T) => T): T =>
+			rest.reduce((acc, v) => join(acc, pick(v)), pick(first));
+		const same = <T>(a: T | undefined, b: T | undefined) => (a === b ? a : undefined);
+		// `if q > 4 { q = 4 }`: one arm knows `q <= 4`, the other `q == 4`. A
+		// literal bound any arm has is one every arm has whose range is inside it.
+		const literals = (pick: (v: StackValue) => string[] | undefined) => {
+			const all = [first, ...rest].flatMap((v) => pick(v) ?? []);
+			return [...new Set(all)].filter((e) => /^-?\d+$/.test(e));
+		};
+		const uppers = literals((v) => v.upper_bound_inclusive_exprs);
+		const lowers = literals((v) => v.lower_bound_inclusive_exprs);
+		const with_implied = (own: string[] | undefined, implied: string[]) =>
+			own || implied.length ? [...new Set([...(own ?? []), ...implied])] : undefined;
+		const ceilings = (v: StackValue) => {
+			const max = v.range_upper;
+			const implied = max === undefined ? [] : uppers.filter((e) => max - 1 <= Number(e));
+			return with_implied(v.upper_bound_inclusive_exprs, implied);
+		};
+		const floors = (v: StackValue) => {
+			const min = v.range_lower;
+			const implied = min === undefined ? [] : lowers.filter((e) => min >= Number(e));
+			return with_implied(v.lower_bound_inclusive_exprs, implied);
+		};
+		const merged = {
+			range_lower: merge((v) => v.range_lower, union_min),
+			range_upper: merge((v) => v.range_upper, union_max),
+			upper_bound_exprs: merge((v) => v.upper_bound_exprs?.slice(), intersect_strs),
+			lower_bound_exprs: merge((v) => v.lower_bound_exprs?.slice(), intersect_strs),
+			upper_bound_inclusive_exprs: merge(ceilings, intersect_strs),
+			lower_bound_inclusive_exprs: merge(floors, intersect_strs),
+			nonzero_exprs: merge((v) => v.nonzero_exprs?.slice(), intersect_strs),
+			upper_bound_expr: merge((v) => v.upper_bound_expr, same),
+			lower_bound_expr: merge((v) => v.lower_bound_expr, same),
+			alias_of: merge((v) => v.alias_of, same),
+		};
+		Object.assign(value, merged);
+	}
+}
+
+/**
  * Union of two numeric lower bounds: the LOOSEST (smallest) `>=` value that
  * holds across two branches. Returns undefined if either side is undefined
  * (one branch cleared the bound via reassignment) — losing the bound is the
@@ -1098,6 +1149,12 @@ export function invalidate_token_facts(token: string, status: CheckStatus, lower
 			v.upper_bound_expr = undefined;
 		}
 		if (v.lower_bound_expr && re.test(v.lower_bound_expr)) v.lower_bound_expr = undefined;
+		// `const n = xs.length` or `const len = m + 1` no longer stands for a
+		// path or a definition whose variable has changed.
+		if (!token.includes(".")) {
+			if (v.alias_of && re.test(v.alias_of)) v.alias_of = undefined;
+			if (v.defined_as && re.test(v.defined_as)) v.defined_as = undefined;
+		}
 		if (v.path_bounds) {
 			for (const pb of v.path_bounds.values()) {
 				pb.upper = upper(pb.upper);
@@ -1420,6 +1477,10 @@ export function track_assignment_bounds(
 ) {
 	const decl = status.values.findLast((v) => v.name === var_name);
 	if (!decl) return;
+
+	if (value.node_type === "value" && value.is_moved) {
+		carry_moved_facts((value as ValueNode).value, decl, status);
+	}
 
 	// 1) Field-access alias: `var int cap = self.keys.cap` → cap alias_of "self.keys.cap"
 	//    Lets bounds on `cap` flow through to verifications involving `self.keys.cap".
@@ -2233,7 +2294,7 @@ export function apply_length_effects(
 				path: len_path,
 				set: lit !== undefined ? String(lit) : expr,
 				// A literal argument, not a value read from the (possibly
-				// first-iteration) facts: a loop invariant may rest on it.
+				// narrower) facts: a loop invariant may rest on it.
 				literal: int_literal(amount) !== undefined || undefined,
 			});
 		} else if (lit === undefined) {
@@ -2256,6 +2317,10 @@ export function apply_length_effects(
 			.map((e) => expr_to_string(e.left_value))
 			.filter((t): t is string => !!t);
 		const kept = unchanged_fields(path, [...under, ...targets], status);
+		// `ref b.n`: the callee may set the field itself.
+		if (name !== "self" && path.includes(".") && field_kind(path, status) !== undefined) {
+			under.add(path);
+		}
 		for (const len_path of under) {
 			if (kept.has(len_path)) continue;
 			const dot = len_path.lastIndexOf(".");
@@ -2354,7 +2419,7 @@ function find_struct(
 }
 
 /** The struct a dotted path's value is an instance of. */
-function struct_at_path(path: string, status: CheckStatus): StructLike | undefined {
+export function struct_at_path(path: string, status: CheckStatus): StructLike | undefined {
 	const parts = path.split(".");
 	let type = status.values.findLast((v) => v.name === parts[0])?.type;
 	for (let i = 1; i < parts.length; i++) {
@@ -2459,6 +2524,117 @@ export function forget_loop_changed_paths(loop: BaseNode, status: CheckStatus) {
 	}
 }
 
+/**
+ * Forget every fact on `path`'s own fields and those under it. With
+ * `undeclared`, the change is by a callee that declares no length effect, so
+ * the fields it would have to declare are left alone.
+ */
+export function forget_paths_under(path: string, status: CheckStatus, undeclared = false) {
+	const fields = field_paths_under(path, status);
+	const kept = undeclared ? unchanged_fields(path, fields, status) : new Set<string>();
+	// `path` is itself a field a store replaces (`b.n = …`).
+	if (field_kind(path, status) !== undefined) fields.add(path);
+	for (const f of fields) {
+		const dot = f.lastIndexOf(".");
+		if (dot > 0 && !kept.has(f)) {
+			change_field(f.slice(0, dot), f.slice(dot + 1), undefined, status);
+		}
+	}
+}
+
+/** Whether `name` is a number, bool or string: its facts are about itself. */
+function holds_plain_value(name: string, status: CheckStatus): boolean {
+	const type = status.values.findLast((v) => v.name === name)?.type;
+	return !!type && !type.is_array && (is_scalar_type(type.name) || type.name === "string");
+}
+
+/** A callee may have set `name`, a plain value, to anything. */
+export function forget_scalar_facts(name: string, status: CheckStatus) {
+	const decl = status.values.findLast((v) => v.name === name);
+	if (!decl || !holds_plain_value(name, status)) return;
+	decl.const_value = undefined;
+	decl.range_lower = undefined;
+	decl.range_upper = undefined;
+	decl.upper_bound_expr = undefined;
+	decl.lower_bound_expr = undefined;
+	decl.upper_bound_exprs = undefined;
+	decl.lower_bound_exprs = undefined;
+	decl.upper_bound_inclusive_exprs = undefined;
+	decl.lower_bound_inclusive_exprs = undefined;
+	decl.path_bounds = undefined;
+	decl.nonzero_exprs = undefined;
+	decl.disjoint_with = undefined;
+	decl.alias_of = undefined;
+	decl.defined_as = undefined;
+	forget_type_length(decl);
+}
+
+/**
+ * `prev = mv curr`: `prev` is now the container `curr` was, so what was known
+ * of `curr.length` (and any other field) holds of `prev.length`, on both sides
+ * of a comparison.
+ */
+function carry_moved_facts(from: string, to: StackValue, status: CheckStatus) {
+	const source = status.values.findLast((v) => v.name === from);
+	if (!source || source === to || holds_plain_value(from, status)) return;
+	const re = new RegExp(`(?<![\\w.])${from}(?=\\.)`, "g");
+	const rename = (e: string) => e.replace(re, to.name);
+	const renamed = (arr?: string[]) => arr?.map(rename);
+	// Other variables' facts about the source's fields.
+	const widened = (arr?: string[]) => {
+		const extra = arr?.map(rename).filter((e) => !arr.includes(e));
+		return extra?.length ? [...arr!, ...extra] : arr;
+	};
+	for (const v of status.values) {
+		if (v === to) continue;
+		v.upper_bound_exprs = widened(v.upper_bound_exprs);
+		v.lower_bound_exprs = widened(v.lower_bound_exprs);
+		v.upper_bound_inclusive_exprs = widened(v.upper_bound_inclusive_exprs);
+		v.lower_bound_inclusive_exprs = widened(v.lower_bound_inclusive_exprs);
+	}
+	const map = new Map<string, PathBounds>();
+	for (const [key, b] of source.path_bounds ?? []) {
+		if (!key.startsWith(`${from}.`)) continue;
+		map.set(rename(key), {
+			upper: renamed(b.upper),
+			lower: renamed(b.lower),
+			upper_inclusive: renamed(b.upper_inclusive),
+			lower_inclusive: renamed(b.lower_inclusive),
+			range_lower: b.range_lower,
+			range_upper: b.range_upper,
+		});
+	}
+	if (map.size > 0) to.path_bounds = map;
+	const length = known_type_length(source);
+	if (length !== undefined) set_known_path_value(to, `${to.name}.length`, length);
+}
+
+/**
+ * The length a string or heap array was made with, from its type: true until
+ * the variable is assigned. (A fixed array's length is part of its type, and
+ * assigning to it copies that many elements.)
+ */
+export function known_type_length(decl: StackValue): number | undefined {
+	const type = decl.type;
+	if (!type?.length) return undefined;
+	const is_string = type.name === "string" && !type.is_array;
+	if (!is_string && type.storage_kind !== "heap_array") return undefined;
+	return int_literal(type.length);
+}
+
+/** Forget that length, on a type of its own: cloned statuses share the type. */
+function forget_type_length(decl: StackValue) {
+	if (known_type_length(decl) === undefined) return;
+	decl.type = clone_type(decl.type);
+	decl.type.length = undefined;
+}
+
+/** Keep only the facts on a field path that any amount of growth keeps. */
+export function grow_field(path: string, status: CheckStatus) {
+	const dot = path.lastIndexOf(".");
+	change_field(path.slice(0, dot), path.slice(dot + 1), 0, status);
+}
+
 /** An exact field-path value held before a loop (see keep_loop_invariant_paths). */
 export type ExactPath = { decl: StackValue; path: string; value: number };
 
@@ -2481,9 +2657,7 @@ export function exact_paths_before_loop(status: CheckStatus): ExactPath[] {
  * provably keeps. `before` holds at loop entry; when the body's end
  * (`body_status`) holds the same value again, it holds at every iteration's
  * head, so after the loop — by induction, as long as every write to the
- * path in the loop sets it from a literal (a value computed from the
- * body's first-iteration facts would not hold on later iterations; see
- * FOLLOWUP.md, "Loop bodies see first-iteration facts") and nothing leaves
+ * path in the loop sets it from a literal and nothing leaves
  * the body early (`break` / `continue` skip the body's end). So a Buffer
  * the loop re-allocates to the same size keeps its capacity.
  */
@@ -2567,6 +2741,8 @@ export function forget_loop_assigned_bounds(
 		const prev = moves.get(name);
 		moves.set(name, prev === undefined || prev === dir ? dir : "any");
 	};
+	/** `name += step` sites: their direction depends on what `step` is. */
+	const addends: [string, string][] = [];
 	const seen = new Set<object>();
 	const walk = (node: unknown, nested: boolean) => {
 		if (!node || typeof node !== "object" || seen.has(node)) return;
@@ -2585,12 +2761,24 @@ export function forget_loop_assigned_bounds(
 			};
 			if (assign.left_value?.node_type === "value") {
 				const name = (assign.left_value as ValueNode).value;
-				note(name, assignment_direction(name, assign.operator, assign.right_value));
+				const addend = variable_addend(assign.operator, assign.right_value);
+				if (addend) addends.push([name, addend]);
+				else note(name, assignment_direction(name, assign.operator, assign.right_value));
 				const site = sites.get(name) ?? { count: 0, unit_step: true };
 				site.count++;
 				site.unit_step &&= !nested && is_unit_step(name, assign.operator, assign.right_value);
 				sites.set(name, site);
 			}
+		}
+		// A `ref` argument may be set to anything by the callee.
+		const call = n as { ref_param_indices?: number[]; params?: BaseNode[] };
+		for (const i of call.ref_param_indices ?? []) {
+			const arg = call.params?.[i];
+			if (arg?.node_type !== "value") continue;
+			// (A container's facts are about its fields: those follow what the
+			// callee declares — forget_loop_changed_paths, widen_loop_entry.)
+			const name = (arg as ValueNode).value;
+			if (holds_plain_value(name, status)) note(name, "any");
 		}
 		const inner = nested || (n !== loop && (n.node_type === "for" || n.node_type === "while"));
 		for (const [key, child] of Object.entries(n)) {
@@ -2599,9 +2787,16 @@ export function forget_loop_assigned_bounds(
 		}
 	};
 	walk(loop, false);
+	// `j += step` only goes up when `step` is non-negative and stays put.
+	const fixed = (name: string) => !moves.has(name) && !addends.some(([n]) => n === name);
+	const steps = addends.map(([name, addend]) => {
+		const decl = status.values.findLast((v) => v.name === addend);
+		return [name, !!decl && fixed(addend) && known_nonnegative(decl) ? "up" : "any"] as const;
+	});
+	for (const [name, dir] of steps) note(name, dir);
 	for (const [name, dir] of moves) {
 		const decl = status.values.findLast((v) => v.name === name);
-		if (!decl || decl.declaration !== "var") continue;
+		if (!decl || decl.declaration === "const") continue;
 		// A known start value becomes the preserved bound of a one-way mover.
 		const start = typeof decl.const_value === "number" ? decl.const_value : undefined;
 		// A counter stepped once per iteration (`while j < 3; j += 1`) by
@@ -2646,6 +2841,15 @@ export function forget_loop_assigned_bounds(
 		}
 		if (dir === "down" && decl.range_upper !== undefined) decl.range_lower = -Infinity;
 		if (!(dir === "up" && (decl.range_lower ?? 0) > 0)) decl.nonzero_exprs = undefined;
+		decl.alias_of = undefined;
+		decl.defined_as = undefined;
+		forget_type_length(decl);
+		if (decl.disjoint_with) decl.disjoint_with = undefined;
+		for (const v of status.values) {
+			if (v.disjoint_with?.has(name)) {
+				v.disjoint_with = new Set([...v.disjoint_with].filter((d) => d !== name));
+			}
+		}
 		invalidate_token_facts(name, status);
 	}
 }
@@ -2707,6 +2911,23 @@ function counter_bound(
 }
 
 type GroupedNodeLike = BaseNode & { value: BaseNode };
+
+/** The variable in `name += variable`. */
+function variable_addend(operator: string | undefined, right: BaseNode): string | undefined {
+	if (operator !== "+=" || right?.node_type !== "value") return undefined;
+	const name = String((right as ValueNode).value);
+	return /^[A-Za-z_]\w*$/.test(name) ? name : undefined;
+}
+
+/** Whether a variable's own facts say it is at least zero. */
+export function known_nonnegative(decl: StackValue): boolean {
+	return (
+		(typeof decl.const_value === "number" && decl.const_value >= 0) ||
+		(decl.range_lower !== undefined && decl.range_lower >= 0) ||
+		(decl.lower_bound_inclusive_exprs ?? []).some((e) => /^\d+$/.test(e)) ||
+		(decl.lower_bound_exprs ?? []).some((e) => /^-?\d+$/.test(e) && Number(e) >= -1)
+	);
+}
 
 /** How one assignment moves `name`: `x += k` / `x = x + k` (k a non-negative
  *  literal) is "up", the `-` forms "down", anything else "any". */

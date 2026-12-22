@@ -711,12 +711,19 @@ reproduce under lldb (timing), and macOS wrote no crash report for it. 64
 client fibers and 64 handler fibers on few workers; suspect a fiber/netpoller
 wake race.
 
-## Loop bodies see first-iteration facts
+## A branch that nulls a variable or replaces a string leaves stale facts
 
-`check_while_loop_node` / `check_for_loop_node` check the body once from the
-pre-loop facts, so an index proof can rest on a loop-assigned variable's
-starting value (`chars.set(count, x)` proved from `count == 0`). The design,
-with measurements of what a fix breaks, is in docs/LOOP_FACTS.md.
+After an `if`, `switch` or `match`, two facts aren't merged from the arms (every
+other bound is, by `merge_scalar_bounds` / `merge_path_bounds`):
+
+- **Null state.** `var P? p = P(3)`, `if m > 1 { p = null }`, then `p.v`
+  compiles and reads through null. `check_if_else_node` keeps the original
+  `is_null` when both arms fall through; `check_switch_node` and
+  `check_match_node` don't look at it.
+- **A string literal's length.** `var s = "abc"`, `if c { s = "abcdef" }`, then
+  `s.at(5)` compiles. An assignment writes the length to the variable's `type`,
+  which the cloned branch statuses share. `forget_type_length`
+  (src/check/utils/flow_bounds.ts) already does this for loops.
 
 ## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 

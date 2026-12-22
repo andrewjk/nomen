@@ -1,7 +1,7 @@
 # Loop facts: checking a loop body for every iteration
 
-Status: design, not implemented. Tracks FOLLOWUP.md, "Loop bodies see
-first-iteration facts".
+Status: all four parts landed 2026-12-22. "The bug" and "What breaks" describe
+the compiler before them. Tests: test/loop_facts.test.ts.
 
 ## The bug
 
@@ -151,120 +151,84 @@ change: the guard never fails for a 64-bit value.
 
 ### 3. Widen at loop entry
 
-At the start of `check_while_loop_node` and `check_for_loop_node`, after
-the body's status is cloned and before the condition is checked, apply to
-that clone what is applied after the loop today:
+`widen_loop_entry` (src/check/utils/loop_facts.ts) runs on the body's status
+before the condition and body are checked, and forgets every fact the loop
+could change. The condition is then narrowed into the widened status, so
+`while j < n` still gives `j < n` inside the body, and `count += 1` from 0
+keeps `count >= 0`. Facts on anything the loop doesn't touch flow in
+unchanged.
 
-- `forget_loop_assigned_bounds(loop, body_status, condition)`, and
-- `forget_loop_changed_paths(loop, body_status)`.
+The first plan was to reuse the two post-loop functions as they were. That
+couldn't work: `forget_loop_changed_paths` reads marks that checking the body
+leaves on its calls, so before the body there is nothing to read. The widening
+reads the unchecked body instead and covers more than counters:
 
-The condition is then narrowed into the widened status as now, so
-`while j < n` still gives `j < n` inside the body. One-way movers keep
-their preserved side: `count += 1` from 0 keeps `count >= 0`.
+- assigned variables, including ones passed by `ref`;
+- field paths that are assigned, passed by `ref`, or changed by a method: a
+  receiver's method is looked up by name, one that only grows a length keeps
+  its lower bounds, and one that can't be found changes everything;
+- the length a string or heap array was made with, which sits on its type;
+- what a name stands for (`const n = xs.length`), non-zero and disjointness
+  facts;
+- null checks, for a variable or path the loop sets to `null`.
 
-Two details:
+A rejected access that the pre-loop facts would have proved says so: "'i'
+changes in this loop, so what was known before the loop may not hold here".
 
-- **Open ends are absent, not `Infinity`.** The post-loop forgetting
-  writes `Infinity`/`-Infinity` so the numeric interval keeps both ends.
-  Inside the body, write `undefined` instead (or finish part 1 first, so
-  `Infinity` is safe). Otherwise the comparison bug decides first.
-- **Only what the loop assigns is widened.** Facts on variables and paths
-  the loop doesn't touch still flow in unchanged, so the common case
-  (`for i of 0..xs.length` reading `xs`) is unaffected.
+### 4. Keep facts that hold on every pass (induction)
 
-This is the breaking change: group A code becomes an error. The message
-should say why, since "cannot be verified" alone reads like a prover
-limit. When the failing index mentions a loop-assigned variable, add:
-"`count` changes in this loop, so its value before the loop isn't known
-here; bound it in the loop condition or guard the access".
+Widening forgets too much for group D. `settle_trial`
+(src/check/utils/loop_induction.ts) recovers those facts, and only runs when
+the body's own check left an unproven access:
 
-### 4. Keep facts that hold on every iteration (induction)
+1. **Candidates:** the pre-loop facts the widened status no longer proves, each
+   as a comparison (`prev.length >= len`, `d >= 0`).
+2. **Trial:** assume them, check a copy of the body, and evaluate each at the
+   body's end and at every `continue`, after the update clause.
+3. **Repeat** with those that were proved until none drops out (at most six
+   rounds, else give up).
+4. **Drop the errors** the last trial doesn't report.
 
-Widening forgets too much for group D: a fact can hold at every loop entry
-even though the body assigns the variable. The edit distance's
-`prev.length == len` is one: each pass swaps two arrays of length `len`.
+The body's own check is never re-run: it stands, with the weaker facts, and
+only its error list changes. So the generated code doesn't depend on a trial.
+A trial works on `clone_node` copies and an isolated status, and runs after the
+real check, so whatever that declares program-wide already exists. A body that
+declares functions or types, has an `async` block, or hides an outer name gets
+no trial. Loops nested more than two deep inside a trial aren't tried again.
 
-The standard way to recover such facts is to check that each one is
-re-established by the body:
+This is sound: each kept fact holds at entry and is proved again, from the kept
+facts alone, on every path back to the top.
 
-1. **Candidates:** the pre-loop facts that widening removed (on assigned
-   variables and changed paths), each written as a condition
-   (`prev.length == len`, `count < chars.length`, …).
-2. **Trial pass:** assume every candidate at entry, check the body (and
-   the `for` update or `while` update) with diagnostics discarded, and
-   evaluate each candidate at the body's end and at every `continue`.
-3. **Keep** the candidates that evaluate to `true` at all of those points.
-   If any were dropped, repeat from step 2 with the survivors. The set
-   only shrinks, so this stops within one pass per candidate. In practice
-   it takes one or two.
-4. **Real pass:** check the body once more with the surviving candidates
-   added to the widened entry facts, keeping diagnostics.
+Two fixes it needed: `prev = mv curr` now carries what is known of
+`curr.length` to `prev`, and `match` merges its arms' bounds as `if` does
+(an arm's `i = 100` used to be lost after the match).
 
-This is sound, as each kept fact holds at entry and is preserved by
-every path back to the top. It is also precise for the swap case, provided
-the checker carries `curr`'s length fact through `prev = mv curr`. Open
-question 1 below is whether it does today.
+An exact field value a pass may break and restore (`if full { buf =
+Buffer<int>(); buf.alloc_int(8) }`) is settled the same way for the code after
+the loop (`keep_reset_paths`), unless a `break` could leave in between.
 
-**Cost.** A loop costs one pass today. With induction it costs 1 + k
-passes (k trial passes), and a nested loop's body is checked again for
-each pass of the loop around it. To keep the common case at one pass, run
-the trial passes only when the widened real pass reports a bounds error
-mentioning a candidate's variables. Most loops never trigger it: none of
-the 532 SPEC and README examples would. A depth cap (say, induction only
-on the innermost two loops of a nest) bounds the worst case.
+Some safe loops only passed because their counter started at a literal. The
+prover now covers them: `q <= 16` bounds `i < q` below 16
+(`literal_ceiling`), `if q > 16 { q = 16 }` gives `q <= 16`, and `i += step`
+only goes up when `step >= 0` and the loop doesn't change it.
 
-**Re-checking is not free in this compiler.** The check pass rewrites the
-AST as it goes: it hoists temps (`hoist_branching_target`), attaches
-allocations, desugars `for` loops and scopes conditions. Re-running
-`check_block_node` on an already-checked body is not idempotent. Each
-trial pass must therefore run on a copy, from `clone_node` (used by
-`check_mono_method` for the same reason) and a `clone_status`, with the
-real pass on the original nodes. The trial pass also must not record
-cross-function side effects (monomorphizations, library-function check
-caches, warnings). That needs a "dry" flag on the status, checked where
-those are recorded, and is the bulk of the work in this part.
+**Cost.** Checking the System library went from about 5.3 s to 5.5 s (5%), and
+with the GUI library from 9.5 s to 9.8 s (4%): medians of six runs in one
+process, where repeat runs differ by up to 2%. System has no loop that needs a
+trial, so this is the entry scan and the copy of each body kept in case one is
+needed.
 
-## Rollout
+## What the widening broke
 
-- Parts 1 and 2: one commit each, no bump file beyond a `Fix:` for part 1
-  (it changes messages and proves more).
-- Part 3: `!Fix:` with a `BREAKING:` line in the bump file: an index proved
-  only from a variable's value before a loop is now an error; guard it or
-  bound it in the loop condition. Add guards to the group A code
-  (fannkuch-redux's `while true` loop and the first `while_loop`
-  view-adapter test); the rest of the failures are fixed by parts 1
-  and 4.
-- Part 4: can land with part 3 or right after. The edit-distance tests
-  stay red between them if it lands after, so landing them together is
-  simpler.
+Only code whose proof did rest on the first pass: Format's three digit loops
+(part 2), the `while true` loop in both fannkuch-redux benchmarks, and four
+tests: a slice whose start had no bound, a step that could be negative, a
+position passed by `ref`, and a loop that raised its own limit. All but the
+last, which only checks that it isn't vectorized, got a bound.
 
-## Test plan
+## Known limits
 
-- The three programs above become errors, with the new note.
-- A `for`-loop counter, a `while` counter with `+=`, a `-=` mover, a
-  non-unit assignment (`i = n * 7`), a variable assigned only in a nested
-  loop, and one assigned only after a `continue`.
-- Facts on unassigned variables still prove (`for i of 0..xs.length` reading
-  `xs.at(i)`).
-- Induction: the swap (edit distance), a counter reset at the end of each
-  pass (`k = 0`), and a fact one path breaks (must be dropped).
-- Part 1 rules each get their own positive and negative tests in
-  test/flow_bounds.test.ts, including the `Infinity`-end comparison.
-- A cold full-suite time check: part 4 must stay within the 15-minute budget.
-- Time the System library check (the canonical program
-  `test/system_lib_worker.ts` parses and checks) before and after parts 3
-  and 4, median of five cold runs (`NOMEN_CACHE_SALT` set to something new
-  each time). Record both numbers in the commit discussion; a rise of more
-  than 5% needs a reason before it lands.
-
-## Open questions
-
-1. **Does `prev = mv curr` carry `curr`'s path facts to `prev`?** If not,
-   induction can't keep `prev.length == len`, and the edit distance needs
-   that first.
-2. **Which facts count as candidates?** Variable ranges and
-   `upper_bound_exprs` are straightforward. Path facts (`xs.length`) and
-   `disjoint_with` need a way to be written as conditions.
-3. **Should part 3 warn first?** A release where the widened check runs
-   alongside and warns where it differs would give users a cycle to add
-   guards. It costs a second body pass for every loop for that release.
+- The candidates are comparisons. A non-zero, disjointness or null fact that
+  every pass keeps is still forgotten; guard it inside the loop.
+- A fact is only a candidate if it was known before the loop. `i <= s.length`
+  isn't found when the loop starts from `i = 0`.

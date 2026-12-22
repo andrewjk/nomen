@@ -18,7 +18,7 @@ import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_error_arms.ts";
-import { merge_path_bounds } from "./utils/flow_bounds.ts";
+import { merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
 import { unwrap_case_bindings } from "./utils/generic_arg_wrap.ts";
 import lower_match_patterns, { has_rich_patterns } from "./utils/match_patterns.ts";
 import {
@@ -286,7 +286,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		}
 	}
 
-	// Path facts: kept only where every arm that falls through keeps them
+	// Bounds and path facts: kept only where every arm that falls through keeps them
 	// (and the parent's own, for a possible no-arm path).
 	{
 		const arms: CheckStatus[] = [];
@@ -296,6 +296,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 			if (branch && !block_always_returns(branch)) arms.push(bs);
 		});
 		if (!match_is_exhaustive(match_node, match_type, status)) arms.push(status);
+		merge_scalar_bounds(status, arms);
 		merge_path_bounds(status, arms);
 	}
 

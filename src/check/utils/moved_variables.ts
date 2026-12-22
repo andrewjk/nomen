@@ -100,7 +100,7 @@ export interface LoopExitMoves {
 }
 
 /** How a block that always exits leaves: its first top-level exit statement. */
-function exit_kind(block: { statements: BaseNode[] }): string | undefined {
+export function exit_kind(block: { statements: BaseNode[] }): string | undefined {
 	for (const s of block.statements) {
 		if (["return", "break", "continue", "panic", "todo"].includes(s.node_type)) {
 			return s.node_type;

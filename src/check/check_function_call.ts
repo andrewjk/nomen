@@ -74,6 +74,7 @@ import {
 	invalidate_token_facts,
 	apply_length_effects,
 	forget_known_path_value,
+	forget_scalar_facts,
 	string_to_node,
 } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
@@ -964,6 +965,9 @@ export default function check_function_call(
 		// reference — sweep it conservatively.
 		if (has_ref_keyword && param.node_type === "value") {
 			invalidate_token_facts((param as ValueNode).value, status);
+			// Its own value may be anything too. (A container's length facts
+			// are left to the callee's declared effects.)
+			forget_scalar_facts((param as ValueNode).value, status);
 		}
 		// A `ref` argument is the sanctioned callee-mutates shape: the callee
 		// may pop/push/set (or rebind) the argument through the alias, so any

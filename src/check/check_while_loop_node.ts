@@ -14,6 +14,13 @@ import {
 	forget_loop_changed_paths,
 	keep_loop_invariant_paths,
 } from "./utils/flow_bounds.ts";
+import { mark_nulled, widen_loop_entry } from "./utils/loop_facts.ts";
+import {
+	keep_reset_paths,
+	prepare_trial,
+	settle_trial,
+	snapshot_facts,
+} from "./utils/loop_induction.ts";
 import { reconcile_loop_moves } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
 import scope_loop_condition from "./utils/scope_loop_condition.ts";
@@ -30,6 +37,10 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	const exact_before = exact_paths_before_loop(status);
 	let while_status = clone_status(status);
 	while_status.loop_exit_moves = { base: body_base, broke: new Set(), continued: new Set() };
+	while_status.loop_continues = undefined;
+	const facts_before = snapshot_facts(while_status);
+	widen_loop_entry(while_loop, while_status);
+	const trial = prepare_trial(while_loop, facts_before, while_status);
 
 	check_node(while_loop.condition, while_status);
 	// Temps hoisted while checking the condition that promote_allocations
@@ -64,6 +75,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 		check_node(while_loop.update, while_status);
 		while_loop.update = scope_loop_update(while_loop.update, while_status);
 	}
+	settle_trial(trial, while_status);
 
 	// The body may have executed before the post-loop code, so invalidations
 	// performed in it persist into the enclosing scope.
@@ -80,11 +92,12 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	reconcile_loop_moves(status, while_status, while_loop, body_base);
 
 	// Variables the body (or update) assigns may hold any iteration's value
-	// after the loop. (The body itself is still checked from the pre-loop
-	// facts — see FOLLOWUP.md, "Loop bodies see first-iteration facts".)
+	// after the loop.
 	forget_loop_assigned_bounds(while_loop, status, while_loop.condition);
 	forget_loop_changed_paths(while_loop, status);
+	mark_nulled(while_loop, status);
 	keep_loop_invariant_paths(while_loop, exact_before, while_status, status);
+	keep_reset_paths(trial, exact_before, status);
 
 	// A loop that ends because its condition failed leaves the negation
 	// true (e.g. `while idx >= cap` → after: idx < cap). A `break` leaves

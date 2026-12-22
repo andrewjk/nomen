@@ -9,13 +9,7 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
-import {
-	apply_bounds,
-	intersect_strs,
-	merge_path_bounds,
-	union_max,
-	union_min,
-} from "./utils/flow_bounds.ts";
+import { apply_bounds, merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
 import {
 	outer_scope_moved,
 	record_loop_exit_moves,
@@ -105,43 +99,6 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 		if (branch_statuses.some((bs) => bs.values[i]?.borrow_invalidated)) {
 			value.borrow_invalidated = true;
 		}
-
-		// Bounds/range reconciliation: a `var` reassigned in any branch must
-		// not keep its pre-switch bounds in the parent. The sound merge across
-		// N branches: ranges take the loosest (MIN lower, MAX upper) and become
-		// undefined if ANY branch cleared them; bound exprs are intersected
-		// (only exprs holding in ALL branches survive).
-		if (value.declaration === "var" && branch_statuses.length > 0) {
-			const first = branch_statuses[0].values[i];
-			value.range_lower = branch_statuses.reduce<number | undefined>(
-				(acc, bs) => union_min(acc, bs.values[i]?.range_lower),
-				first?.range_lower,
-			);
-			value.range_upper = branch_statuses.reduce<number | undefined>(
-				(acc, bs) => union_max(acc, bs.values[i]?.range_upper),
-				first?.range_upper,
-			);
-			value.upper_bound_exprs = branch_statuses.reduce<string[] | undefined>(
-				(acc, bs) => intersect_strs(acc, bs.values[i]?.upper_bound_exprs),
-				first?.upper_bound_exprs?.slice(),
-			);
-			value.lower_bound_exprs = branch_statuses.reduce<string[] | undefined>(
-				(acc, bs) => intersect_strs(acc, bs.values[i]?.lower_bound_exprs),
-				first?.lower_bound_exprs?.slice(),
-			);
-			value.upper_bound_inclusive_exprs = branch_statuses.reduce<string[] | undefined>(
-				(acc, bs) => intersect_strs(acc, bs.values[i]?.upper_bound_inclusive_exprs),
-				first?.upper_bound_inclusive_exprs?.slice(),
-			);
-			value.lower_bound_inclusive_exprs = branch_statuses.reduce<string[] | undefined>(
-				(acc, bs) => intersect_strs(acc, bs.values[i]?.lower_bound_inclusive_exprs),
-				first?.lower_bound_inclusive_exprs?.slice(),
-			);
-			value.nonzero_exprs = branch_statuses.reduce<string[] | undefined>(
-				(acc, bs) => intersect_strs(acc, bs.values[i]?.nonzero_exprs),
-				first?.nonzero_exprs?.slice(),
-			);
-		}
 	}
 
 	// Moved-variable reconciliation across the arms (same merge as if/else):
@@ -174,7 +131,7 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 		}
 	}
 
-	// Path facts survive only where every arm that falls through keeps them;
+	// Bounds and path facts survive only where every arm that falls through keeps them;
 	// without an else, a path skipping every arm keeps the parent's.
 	{
 		const arms: CheckStatus[] = [];
@@ -187,6 +144,7 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 		} else {
 			arms.push(status);
 		}
+		merge_scalar_bounds(status, arms);
 		merge_path_bounds(status, arms);
 	}
 
