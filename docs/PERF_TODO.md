@@ -276,3 +276,10 @@ constants and shifts (444 → 403 instructions) saves 1.
   split of `StableList.push` changed nothing on json-serde-typed.
 - Forwarding integer `stp`/`ldp` frame round trips in registers (2026-12-22):
   14 sites in json-serde-typed, by hand, flat (46 → 46).
+- Moving components' running-minimum update back inside `propagate`'s loop on
+  aarch64 (2026-12-22): it takes about 20% of samples, so it looked wrongly
+  placed as a cold block, but inline by hand ran 589 → 668 Mcycles. Keep
+  `asm_cold_blocks.ts` as it is.
+- Folding `add xN, xN, sym@PAGEOFF; ldr xN, [xN]` into one load
+  (2026-12-22): one site in binarytrees, the weak-registry test on every
+  destroy, by hand 439 → 447.
