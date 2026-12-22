@@ -45,7 +45,13 @@ const SHIFT_TOKEN_RE = /^(?:lsl|lsr|asr)\s+#(\d+)$/;
 // function named like one (`hi`, `eq`, `lo`) is a label there (`bl hi`).
 // libc entry points the empty-string runtime (A64_EMPTY_STRING_RUNTIME in
 // build.ts) tail-branches to: defined at link time, never in the file.
-const LIBC_TAIL_TARGETS = new Set(["_free", "_realloc", "_malloc"]);
+const LIBC_TAIL_TARGETS = new Set([
+	"_free",
+	"_nomen_free",
+	"_nomen_free_wrap",
+	"_realloc",
+	"_malloc",
+]);
 const LABEL_OPS = new Set(["b", "bl", "cbz", "cbnz", "tbz", "tbnz", "adr", "adrp"]);
 
 export function try_parse_operands(parts: string[], op?: string): Operand[] | null {
@@ -577,7 +583,7 @@ function lift_shared_lines(lines: string[], options: ValidateAsmOptions): LiftSh
 		// flow (`b .epilogue` skipping the sibling path's `add sp`), which
 		// false-positives on ordinary two-path functions. Balance needs
 		// per-block dataflow — phase 2, on the lifted structure.
-		void delta;
+		delta;
 	};
 	for (let i = 0; i < lines.length; i++) scan_line(i);
 

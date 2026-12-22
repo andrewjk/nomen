@@ -80,7 +80,11 @@ import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.t
 import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
 import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts";
 import { forward_stores_to_loads_lines } from "./build_aarch64/asm_store_forward.ts";
-import { set_tail_targets, tail_calls_lines } from "./build_aarch64/asm_tail_calls.ts";
+import {
+	set_tail_targets,
+	tail_calls_lines,
+	tail_frees_lines,
+} from "./build_aarch64/asm_tail_calls.ts";
 import { unroll_loops_x2_lines } from "./build_aarch64/asm_unroll2.ts";
 import { elide_unused_saves_lines } from "./build_aarch64/asm_unused_saves.ts";
 import {
@@ -1286,6 +1290,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 					.replace(HEAP_FREE_CALL_RE, "$1bl _free"),
 			);
 		}
+		// A `free` that ends its function jumps instead (see asm_tail_calls.ts).
+		if (options.optimize) asm = tail_frees_lines(asm);
 		// Validate the final assembly (lift it into structured form and check
 		// mnemonic shapes, branch targets, flag discipline, stack balance).
 		// A backend emission bug fails the build here with the offending line

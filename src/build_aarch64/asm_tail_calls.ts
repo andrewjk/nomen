@@ -114,34 +114,72 @@ function rewrite_function(
 	const edits = new Map<number, string>();
 	for (const c of calls) {
 		const target = /^bl ([\w.$]+)$/.exec(code(lines[c]))![1];
-		const epi: string[] = [];
-		let i = c + 1;
-		let ok = false;
-		for (let steps = 0; steps < 64; steps++, i++) {
-			if (i >= end) break;
-			const t = code(lines[i]);
-			if (!t || LABEL_RE.test(t)) continue;
-			if (t === "ret") {
-				ok = true;
-				break;
-			}
-			if (EPILOGUE_RE.test(t)) {
-				epi.push(t);
-				continue;
-			}
-			const b = LOCAL_B_RE.exec(t);
-			if (b && labels.has(b[1])) {
-				i = labels.get(b[1])!;
-				continue;
-			}
-			break;
-		}
-		if (!ok || !epi.includes("ldp x29, x30, [sp], #16")) continue;
+		const epi = epilogue_after(lines, c + 1, end, labels);
+		if (!epi) continue;
 		edits.set(c, [...epi, `b ${target}`].join("\n"));
 		tail_targets().add(target);
 		bump_liveness_epoch();
 	}
 	return edits.size > 0 ? edits : null;
+}
+
+/** The epilogue lines from line `i` to the function's `ret`, when they are all
+ *  that runs on the way there (labels and jumps to local ones aside). */
+function epilogue_after(
+	lines: string[],
+	i: number,
+	end: number,
+	labels: Map<string, number>,
+): string[] | null {
+	const epi: string[] = [];
+	for (let steps = 0; steps < 64 && i < end; steps++, i++) {
+		const t = code(lines[i]);
+		if (!t || LABEL_RE.test(t)) continue;
+		if (t === "ret") return epi.includes("ldp x29, x30, [sp], #16") ? epi : null;
+		if (EPILOGUE_RE.test(t)) {
+			epi.push(t);
+			continue;
+		}
+		const b = LOCAL_B_RE.exec(t);
+		if (!b || !labels.has(b[1])) return null;
+		i = labels.get(b[1])!;
+	}
+	return null;
+}
+
+const FREE_RE = /^\s*bl (_free|_nomen_free|_nomen_free_wrap)\b/;
+
+/**
+ * A `free` that ends a function is a jump, by the same rewrite. Every
+ * destructor of a struct whose last field owns heap memory ends with one: a
+ * tree's saves a return per node (about 1% of binarytrees and merkletrees).
+ *
+ * None of the frame checks above apply: the argument is a heap pointer, and
+ * nothing goes on the stack. Runs after the audit rewrite has settled which
+ * `free` each call names, so no pass has to know `b _free` ends a function.
+ */
+export function tail_frees_lines(input: string[]): string[] {
+	let out: string[] | null = null;
+	let names: Set<string> | null = null;
+	let end = 0;
+	let labels = new Map<string, number>();
+	for (let i = 0; i < input.length; i++) {
+		const m = FREE_RE.exec(input[i]);
+		if (!m) continue;
+		if (i >= end) {
+			names ??= function_names(input);
+			let start = end;
+			while ((end = function_end(input, start, names)) <= i) start = end;
+			labels = new Map();
+			for (let k = start; k < end; k++) {
+				const l = LABEL_RE.exec(code(input[k]));
+				if (l) labels.set(l[1], k);
+			}
+		}
+		const epi = epilogue_after(input, i + 1, end, labels);
+		if (epi) (out ??= input.slice())[i] = [...epi, `b ${m[1]}`].join("\n");
+	}
+	return out ? out.flatMap((l) => (l.includes("\n") ? l.split("\n") : [l])) : input;
 }
 
 export { set_tail_targets };
