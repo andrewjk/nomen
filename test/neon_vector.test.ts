@@ -1360,7 +1360,7 @@ function func_body(code: string, name: string): string {
 	return code.slice(start, end === -1 ? undefined : end);
 }
 
-test("peel refuses when lane cells exceed the v0–v7 bank", () => {
+test("peel refuses when lane cells exceed its bank", () => {
 	const code = compile_aarch64(`
 import System
 
@@ -1371,18 +1371,18 @@ func wide = (ref Buffer<float> a, ref Buffer<float> b, ref Buffer<float> c, int 
 			const float x = a.load_float(l) * 2.0
 			const float y = b.load_float(l) * 3.0
 			const float z = c.load_float(l) * 4.0
-			a.store_float(l, x + y)
-			b.store_float(l, x)
-			c.store_float(l, y)
+			const float v = x * y
+			const float w = y * z
+			a.store_float(l, x + y + v)
+			b.store_float(l, x + z + w)
+			c.store_float(l, y * v - z * w)
 		}
 	}
 }
 pub func main = () {}
 `);
-	// x and y each feed two uses (the store arg + their own store), z rides
-	// two stores — three temps × 4 groups = 12 cells > 8 (only the hoisted
-	// x+y arg inlines away), so the plan keeps the counted loop alone
-	// (still vectorized).
+	// Five shared temps × 4 groups = 20 cells > 16, so the plan keeps the
+	// counted loop alone (still vectorized).
 	const body = func_body(code, "wide");
 	expect(body).not.toMatch(/\.Lneon_\d+_np:/);
 	expect(body).not.toContain("mov x10, #4");
@@ -2114,5 +2114,114 @@ pub func main = () {
 `,
 	"neon_peel_reductions",
 	"true false 0 33 435 2065\n",
+	{ raw: true },
+);
+
+// Five arrays and four shared temps, with two more expressions stored
+// directly: |z|^2 kept beside z, as the reference mandelbrots write it.
+const FIVE_ARRAYS = `
+import System
+
+func orbit = (float[8] cr, float ci, int rounds, out float) {
+	var float[8] zr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var float[8] zi = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var float[8] d = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var float[8] absz = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	for r of 0 .. rounds {
+		var l = 0
+		while l < 8; l += 1 {
+			const zi1 = (zr.at(l) + zr.at(l)) * zi.at(l) + ci
+			const zr1 = d.at(l) + cr.at(l)
+			zi.set(l, zi1)
+			zr.set(l, zr1)
+			const tr = zr1 * zr1
+			const ti = zi1 * zi1
+			d.set(l, tr - ti)
+			absz.set(l, tr + ti)
+		}
+	}
+	var sum = 0.0
+	for l of 0 .. 8 {
+		sum = sum * 2.0 + absz.at(l)
+	}
+	return sum
+}
+
+func mix = (ref Array<int> a, ref Array<int> b, ref Array<int> c, ref Array<int> d, ref Array<int> e, int n) {
+	if n <= a.length && n <= b.length && n <= c.length && n <= d.length && n <= e.length {
+		var i = 0
+		while i < n; i += 1 {
+			const p = a.at(i) + b.at(i)
+			const q = c.at(i) - d.at(i)
+			const r = p + p + q
+			const s = (q ^ p) - p
+			const t = r + s
+			a.set(i, p + t)
+			b.set(i, q + s)
+			c.set(i, r - t)
+			d.set(i, s + p)
+			e.set(i, t - q)
+		}
+	}
+}
+
+func five_shifted = (ref Array<int> a, ref Array<int> b, ref Array<int> c, ref Array<int> d, ref Array<int> e, int n) {
+	if n + 1 <= a.length && n <= b.length && n <= c.length && n <= d.length && n <= e.length {
+		var i = 0
+		while i + 1 < a.length && i < n; i += 1 {
+			e.set(i, a.at(i + 1) + b.at(i) + c.at(i) + d.at(i))
+		}
+	}
+}
+`;
+
+test("five arrays with shared temps vectorize, and peel at a literal width", () => {
+	const code = compile_aarch64(FIVE_ARRAYS + "pub func main = () {}\n");
+	const orbit = func_body(code, "orbit");
+	expect(orbit.match(/fmul v\d+\.2d/g)?.length).toBeGreaterThanOrEqual(12);
+	expect(orbit).not.toContain(".Lneon_");
+	expect(func_body(code, "mix")).toMatch(/\.Lneon_\d+:/);
+});
+
+batch.test(
+	"behavioral: five-array loops print exact results at every trip count",
+	FIVE_ARRAYS +
+		`
+func fold = (Array<int> a, out int) {
+	var h = 7
+	for i of 0 .. a.length {
+		h = (h * 31 + a.at(i)) % 1000003
+	}
+	return h
+}
+
+pub func main = () {
+	var float[8] cr = [-1.5, -1.0, -0.5, 0.0, 0.25, 0.5, -0.75, -1.25]
+	Console.write_line("\\{orbit(cr, 0.25, 0)} \\{orbit(cr, 0.25, 1)} \\{orbit(cr, 0.25, 2)}")
+	var all = 0
+	for n of 0 .. 23 {
+		var a = Array.with(1, 24)
+		var b = Array.with(2, 24)
+		var c = Array.with(3, 24)
+		var d = Array.with(4, 24)
+		var e = Array.with(5, 24)
+		for i of 0 .. 24 {
+			a.set(i, i * 7 - 11)
+			b.set(i, 5 - i)
+			c.set(i, i * i)
+			d.set(i, 3 * i + 1)
+		}
+		mix(ref a, ref b, ref c, ref d, ref e, n)
+		five_shifted(ref a, ref b, ref c, ref d, ref e, n)
+		all = (all * 131 + fold(a) + fold(b) * 3 + fold(c) * 5 + fold(d) * 7 + fold(e) * 11) % 1000003
+		if n % 11 == 0 {
+			Console.write("\\{all} ")
+		}
+	}
+	Console.write_line("")
+}
+`,
+	"neon_five_arrays",
+	"0.0 380.125 105.8125\n818670 620507 629513 \n",
 	{ raw: true },
 );

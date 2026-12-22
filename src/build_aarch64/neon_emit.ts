@@ -51,7 +51,7 @@ import { emit_var_load, emit_var_store } from "./utils/stack_var.ts";
  * the plan runs ONCE over `peel` whole groups with ZERO loop machinery —
  * the fixed-trip lane-compute shape (4 × `.2d` = the references' 8-lane
  * f64 vectors). A value-level allocation gives every lane temp one cell
- * register per group (v0–v7), ops read cells/splats directly (no staging
+ * register per group (v0–v7, v16–v23), ops read cells/splats directly (no staging
  * movs), and loads/stores address the group by immediate offset
  * (`ldr q0, [x11, #16]`). A runtime bound guards the block with one
  * compare+branch (`bound < peel*G + max_shift` skips it, x10 starts at 0
@@ -66,7 +66,7 @@ import { emit_var_load, emit_var_store } from "./utils/stack_var.ts";
  * the loop never touches callee-saved registers, promoted-variable
  * registers (x19-x28 / d8-d11 pools), or the frame-slot machinery — the
  * only frame access is the standard `emit_var_store` for the induction
- * sync. Per-lane temps live in v4–v7; nested binary operands spill to
+ * sync. Per-lane temps live in v4–v7, then v16–v19; nested binary operands spill to
  * v14→v11 by depth (max depth 4, enforced by the planner). Everything is
  * reg or reg+scaled-index addressing, so the phase-1 validator and the
  * phase-2 frame-slot optimizer see only shapes already in their contracts.
@@ -91,13 +91,14 @@ export function reset_neon_counter(): void {
 	neon_counter = 0;
 }
 
-/** Buffer data pointers are pinned here (x11..x13, x15); x9 = limit,
- *  x10 = index, x14 = second unrolled group index. */
-const BUFFER_PTR_REGS = ["x11", "x12", "x13", "x15"];
+/** Buffer data pointers are pinned here (x11..x13, x15, then x16 when no
+ *  shifted pointer wants it); x9 = limit, x10 = index, x14 = second unrolled
+ *  group index. */
+const BUFFER_PTR_REGS = ["x11", "x12", "x13", "x15", "x16"];
 /** Vector accumulator registers (planner caps at 2 reductions). */
 const REDUCTION_REGS = ["v2", "v3"];
-/** Per-lane temp result registers (planner caps at 4 temps). */
-const TEMP_REGS = ["v4", "v5", "v6", "v7"];
+/** Per-lane temp result registers (planner caps at 8 temps). */
+const TEMP_REGS = ["v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19"];
 /** Nested binary spill registers by depth (depth 1 → v14 … depth 4 → v11). */
 function spill_reg(depth: number): string {
 	return `v${15 - depth}`;
@@ -125,7 +126,7 @@ function d_of(vreg: string): string {
 // The peel runs the plan once over `peel` whole groups before the counted
 // loop, straight-line. Register file:
 //
-// - v0–v7: value CELLS — lane temp t (def order) × group g, then each
+// - v0–v7, then v16–v23: value CELLS — lane temp t (def order) × group g, then each
 //   reduction's per-group partials, take the bank's registers in order,
 //   skipping the live accumulators (v2, and v3 with two reductions). The
 //   counted loop's own temp regs (v4–v7) are dead by the time it resumes
@@ -141,12 +142,14 @@ function d_of(vreg: string): string {
 // reach an op with no staging mov, and a store whose value is already a
 // cell or splat stores straight from it.
 
+const PEEL_CELL_REGS = [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23].map((n) => `v${n}`);
+
 /** Cell registers for the peel, one per group: each lane temp's (temps
  *  the plan inlines into their single consumer get none), then each
  *  reduction's partials (keyed `%name`). The accumulators stay out. */
 function peel_cells(plan: NeonPlan, acc_regs: Map<string, string>): Map<string, string[]> {
 	const live = new Set(acc_regs.values());
-	const bank = Array.from({ length: 8 }, (_, i) => `v${i}`).filter((r) => !live.has(r));
+	const bank = PEEL_CELL_REGS.filter((r) => !live.has(r));
 	const cells = new Map<string, string[]>();
 	let next = 0;
 	const take = (key: string): void => {
@@ -360,7 +363,7 @@ function emit_lane_expr(
 		}
 	}
 	const _exhaustive: never = e;
-	void _exhaustive;
+	_exhaustive;
 }
 
 function lane_op(op: string, elem: ElemDesc): { mnemonic: string; arr: "2d" | "4s" | "16b" } {
@@ -508,7 +511,7 @@ function emit_peel_expr(
 		}
 	}
 	const _exhaustive: never = e;
-	void _exhaustive;
+	_exhaustive;
 	return target;
 }
 
@@ -841,7 +844,7 @@ export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): bool
 	// (buffer, shift > 0) read group — `buf + shift * elem_size` — so a
 	// shifted load reuses the group-indexed `[reg, idx, lsl #4]` form with
 	// zero per-iteration cost. x16–x17 are caller-saved scratch (x15 can be
-	// a 4th buffer pointer); the loop bodies are call-free by construction
+	// a 4th buffer pointer, and no plan with a 5th, in x16, has shifts); the loop bodies are call-free by construction
 	// (plan_common refuses calls).
 	const SHIFT_PTR_REGS = ["x16", "x17"];
 	const shifted_regs = new Map<string, string>();

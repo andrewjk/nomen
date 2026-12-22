@@ -262,6 +262,15 @@ constants and shifts (444 → 403 instructions) saves 1.
   constant shifts folded about 2, and the bit count as a select 6. Together
   they reach about 632. None done: each is a pass of its own for about 1–2%
   of one program.
+- Rust's mandelbrot stops its escape check at the first lane still inside;
+  ours reduces over all eight. Written the same way (2026-12-22, at 4000), C
+  gains 13 with a scan that recomputes the squares (618 → 605) and loses 29
+  keeping `absz` in an array; aarch64 loses on both (657 → 662 and 688).
+  Rust is at 594. The benchmark keeps the reduction.
+- json-serde on aarch64: a hand-written `JsonTree.alloc_number` that keeps
+  its arguments in registers past the grow check gains 1.2%, and
+  `json_float_at` without its temporary is flat on both backends. The 80
+  Mcycles behind C (497 against 416) are spread over a dozen helpers.
 - Tail recursion through a `ref` parameter on aarch64 (2026-12-22): turning
   binarytrees' `check_node(ref node.right)` into a jump with an accumulator
   register (an asm pass over `bl F; add xS, xS, x0` before the return)

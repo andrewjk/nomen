@@ -110,14 +110,17 @@ import aarch64_size from "./utils/aarch64_size.ts";
  */
 
 /** Max distinct Buffers per plan — the preheader pins each data pointer in
- *  a dedicated scratch register (x11..x13 + x15; x14 is the unroll-by-2
- *  second-group index). */
-const MAX_BUFFERS = 4;
+ *  a dedicated scratch register (x11..x13, x15, x16; x14 is the unroll-by-2
+ *  second-group index). The fifth takes x16 from the shifted pointers, so it
+ *  is refused beside a shifted read (MAX_PINNED_WITH_SHIFTS). x17 stays out:
+ *  asm_large_frame stages far slots through it. */
+const MAX_BUFFERS = 5;
+const MAX_PINNED_WITH_SHIFTS = 4;
 /** Adjusted read-pointer registers the emitter can materialize (one per
  *  distinct (buffer, shift > 0) pair -- x16/x17, call-free bodies). */
 const MAX_SHIFTED_PTRS = 2;
-/** Max per-lane temps (v4..v7). */
-const MAX_TEMPS = 4;
+/** Max per-lane temps (v4..v7, v16..v19). */
+const MAX_TEMPS = 8;
 /** Max binary-op nesting depth in lane expressions (spill regs v14→v11). */
 const MAX_OP_DEPTH = 4;
 /** Max vector accumulators per plan (v2/v3). */
@@ -132,9 +135,11 @@ const MIN_TRIP = 8;
  *  lane-compute width. 0 disables the peel. */
 const PEEL_GROUPS = 4;
 /** Peel cell budget: each lane temp occupies `peel` v-registers (one per
- *  group), all inside v0–v7 — the loop's v4–v7 temp regs are dead by the
- *  time the counted loop runs, so the peel claims the whole bank. */
-const PEEL_MAX_CELLS = 8;
+ *  group), inside v0–v7 — the loop's v4–v7 temp regs are dead by the time
+ *  the counted loop runs, so the peel claims the whole bank — and then
+ *  v16–v23, which nothing else holds across a statement (float expression
+ *  trees use them within one; promoted variables start at v24). */
+const PEEL_MAX_CELLS = 16;
 /** Max lane-op nesting in a peel: operand slots index the v15→v11 scratch
  *  bank by depth; a deeper tree would spill into the v9/v10 splat regs. */
 const PEEL_MAX_DEPTH = 3;
@@ -442,7 +447,7 @@ function expr_reads(e: NirExpr | null | undefined, out: Set<string>): void {
 			return;
 		default: {
 			const _exhaustive: never = e;
-			void _exhaustive;
+			_exhaustive;
 			return;
 		}
 	}
@@ -1413,6 +1418,11 @@ function plan_common(
 		if (!temps) {
 			return null;
 		}
+		// The temp that IS the stored value (`d.set(l, tr - ti)` hoists its
+		// argument): the last of them, read here and nowhere else, so the
+		// store takes its expression and no lane register is spent on it.
+		const stored = e.facts.args[1];
+		let stored_value: NeonLaneExpr | null = null;
 		for (const t of temps) {
 			const nir = ast_to_nir_shallow(t.value);
 			if (!nir) return null;
@@ -1447,11 +1457,15 @@ function plan_common(
 				}
 				return null;
 			}
+			if (t === temps[temps.length - 1] && stored.kind === "leaf" && stored.name === t.name) {
+				stored_value = tvalue;
+				continue;
+			}
 			walk.defed_so_far.add(t.name);
 			walk.temps.push(t.name);
 			walk.lanes.push({ kind: "temp_def", name: t.name, value: tvalue });
 		}
-		const value = lane_expr(e.facts.args[1], walk, induction, status, 0);
+		const value = stored_value ?? lane_expr(stored, walk, induction, status, 0);
 		if (!value) {
 			return null;
 		}
@@ -1475,6 +1489,7 @@ function plan_common(
 		return null;
 	}
 	if (!walk.elem) return null; // no Buffer access — nothing to vectorize
+	if (walk.buffers.length > MAX_PINNED_WITH_SHIFTS && walk.shifted.size > 0) return null;
 	// Every temp's element class must agree with the discovered descriptor
 	// (accumulators register as float, so this also pins elem to f64).
 	const want = class_of_elem(walk.elem);
