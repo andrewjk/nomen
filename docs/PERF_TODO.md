@@ -337,9 +337,8 @@ constants and shifts (444 → 403 instructions) saves 1.
   save about 9 more by hand, but needs a write-back on every way out.
 - particles on aarch64 (2026-12-22): 156 → 79 Mcycles (C 110, Rust 172) from
   running list loops two elements at a time, `if`s as masks
-  (`asm_vectorize.ts`). It takes loops whose bounds are one compare, so an
-  array passed by `ref` is refused where its length is read again each time
-  round. Sums, 4-byte elements and calls to `sqrt` under an `if` are refused
+  (`asm_vectorize.ts`). It takes loops whose bounds are one compare; array
+  lengths move out of the loop for it as list lengths do. Sums, 4-byte elements and calls to `sqrt` under an `if` are refused
   too. nbody's gap to C (101 against 90) is C pairing up separate bodies.
 - nsieve on aarch64 (2026-12-22): 141 → 132 Mcycles, past C (133) and Rust
   (136), from a copy of the loop's step above its header for the iterations

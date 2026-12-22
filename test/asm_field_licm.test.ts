@@ -67,6 +67,51 @@ test("field licm -- only known offsets of a register that keeps its parameter", 
 	expect(before_loop(run(late))).toEqual([]);
 });
 
+/** A loop over two arrays: x14 and x9 end up at their elements. */
+const arrays = (body: string[], entry: string[] = []): string[] => [
+	"step:",
+	"// param_fields step x0 0",
+	"// param_fields step x1 -8",
+	"mov x9, x0",
+	"mov x12, #0",
+	"add x14, x9, #8",
+	"mov x9, x1",
+	"add x16, x9, x12, lsl #3",
+	...entry,
+	"L.top:",
+	"ldr x2, [x14, #-8]",
+	"cmp x12, x2",
+	"b.ge L.end",
+	"ldur x3, [x9, #-8]",
+	"cmp x12, x3",
+	"b.ge L.end",
+	...body,
+	"add x12, x12, #1",
+	"b L.top",
+	"L.end:",
+	"ret",
+];
+
+test("field licm -- array lengths load once, whichever way they are addressed", () => {
+	const moved = (body: string[], entry: string[] = []): boolean => {
+		const out = run(arrays(body, entry));
+		const loop_text = out.slice(out.indexOf("L.top:")).join("\n");
+		return !loop_text.includes("#-8]");
+	};
+	expect(moved(["str d0, [x14, x12, lsl #3]"])).toBe(true);
+	// A pointer walking over the elements, and one that isn't known to.
+	expect(moved(["str d0, [x16], #8"])).toBe(true);
+	expect(moved(["str d0, [x16], #8"], ["mov x16, x9"])).toBe(false);
+	expect(moved(["str x12, [x5]"])).toBe(false);
+	// Written after the entry, once: a copy, and the parameter's own register.
+	expect(run(arrays(["add x14, x14, #8"])).join("\n")).toContain("ldr x2, [x14, #-8]");
+	const late = ["step:", "// param_fields step x1 16", "mov x12, #0", "cbz x12, L.in", "L.in:"];
+	const body = ["mov x1, x3", "L.top:", "ldr x2, [x1, #16]", "add x12, x12, #1"];
+	const lines = [...late, ...body, "cmp x12, x2", "b.lt L.top", "ret"];
+	expect(run(lines)).toEqual(lines);
+	expect(run(lines.filter((l) => l !== "mov x1, x3"))).not.toContain("ldr x2, [x1, #16]");
+});
+
 test("field licm -- a loop entered from outside stays as it is", () => {
 	const lines = loop("L.mid:");
 	lines.splice(4, 0, "cbz x1, L.mid");

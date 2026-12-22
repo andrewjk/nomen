@@ -106,7 +106,10 @@ const ONE_WORD_TYPES = new Set([
 
 function param_field_offsets(type: Type, status: BuildStatus): string[] {
 	const out: string[] = [];
-	if (type.is_array || type.is_view || type.is_pointer || type.is_nullable) return out;
+	if (type.is_view || type.is_pointer || type.is_nullable) return out;
+	// An array's length: the first word of an `Array<T>`, the word below the
+	// elements of a `T[]`.
+	if (type.is_array) return [type.is_array_heap ? "0" : "-8"];
 	collect(type.name, 0, status, out);
 	return out;
 }

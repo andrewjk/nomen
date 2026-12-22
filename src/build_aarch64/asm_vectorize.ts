@@ -40,7 +40,10 @@ import { code } from "./asm_loop_carry.ts";
  *   refused as too slow, not as wrong. Every path must read or write every
  *   buffer, so the lanes reach no element the scalar loop wouldn't.
  * - Nothing is carried from one iteration to the next: a register the loop
- *   writes but reads first refuses it.
+ *   writes but reads first refuses it. The exceptions are the index and a
+ *   pointer that steps with it (`[x16], #8`, once on every iteration): its
+ *   buffer starts where the pointer less the index is, and it is moved on
+ *   with the index after the two-lane loop.
  * - At least one iteration is left for the scalar loop, so every register it
  *   writes on every path leaves it with the value it always had. One it
  *   writes on some paths only must be dead after it.
@@ -92,6 +95,8 @@ interface Buffer {
 	reg: string;
 	off: number;
 	key: string;
+	/** `reg` steps through it (`[reg], #8`) rather than staying put. */
+	walks?: boolean;
 }
 
 type Value =
@@ -186,6 +191,8 @@ class Body {
 	reached = new Map<string, bigint>();
 	/** Registers the loop reads as they were on entry. */
 	invariants = new Set<string>();
+	/** Registers that step through a buffer. */
+	walks = new Set<string>();
 	masks = new Map<bigint, Mask>();
 	state: State = { regs: new Map(), memory: new Map(), flags: null };
 	/** The current path; null where nothing reaches. */
@@ -286,6 +293,7 @@ class Body {
 
 	/** What register `r` holds. */
 	read(r: string): Value {
+		if (this.walks.has(r)) refuse();
 		if (r.endsWith("zr")) return { is: "lane", node: this.node("const", [], "0") };
 		const held = this.state.regs.get(r);
 		if (held) return held;
@@ -357,6 +365,16 @@ class Body {
 		let m: RegExpExecArray | null;
 		if (op === "ldr" || op === "str") {
 			if (!REG.test(o[0])) refuse();
+			const walk = o.length === 3 && o[2] === "#8" ? /^\[(x\d+)\]$/.exec(o[1]) : null;
+			if (walk) {
+				// Once an iteration, on every one.
+				if (!this.walks.has(walk[1]) || this.path!.node) refuse();
+				const key = this.buffer(walk[1], 0);
+				this.buffers.get(key)!.walks = true;
+				if (op === "ldr") this.set(o[0], this.load(key));
+				else this.state.memory.set(key, this.lane(o[0]));
+				return;
+			}
 			m = /^\[(x\d+)(?:, (x\d+)(?:, lsl #(\d))?)?\]$/.exec(o[1]);
 			if (!m || o.length !== 2) refuse();
 			if (op === "ldr" && m[2] === undefined) {
@@ -561,8 +579,14 @@ const WRITES_NOTHING = /^(?:str|cmp|fcmp|b|b\.\w+|cbn?z|tbn?z)$/;
 /** Run the loop's body, or null when it isn't one the lanes can do. */
 function run_body(t: string[], shape: Shape): Body | null {
 	const written = new Set<string>();
+	const walks = new Set<string>();
 	for (let i = shape.from; i < shape.to; i++) {
 		if (t[i] === "" || LABEL_RE.test(t[i])) continue;
+		const walk = /\[(x\d+)\], #8$/.exec(t[i]);
+		if (walk) {
+			if (walks.has(walk[1])) return null;
+			walks.add(walk[1]);
+		}
 		const m = /^(\S+) ([a-z]+\d+|[xw]zr)\b/.exec(t[i]);
 		if (!m) {
 			if (/^b(?:\.\w+)? /.test(t[i])) continue;
@@ -573,7 +597,9 @@ function run_body(t: string[], shape: Shape): Body | null {
 		written.add(m[2]);
 	}
 	if (written.has(shape.index) || written.has(shape.bound)) return null;
+	for (const r of walks) if (written.has(r) || r === shape.index || r === shape.bound) return null;
 	const body = new Body(written, shape.index);
+	body.walks = walks;
 	let length = 0;
 	const reach = new Map<string, number>();
 	const pending = new Map<string, { path: Mask; state: State }[]>();
@@ -808,13 +834,17 @@ function rewrite_loop(lines: string[], loop: Range, next_id: () => number): stri
 	const bases = new Map<string, string>();
 	const setup: string[] = [];
 	for (const b of body.buffers.values()) {
-		if (b.off === 0) {
+		if (b.off === 0 && !b.walks) {
 			bases.set(b.key, b.reg);
 			continue;
 		}
 		const r = spare.shift();
 		if (!r || Math.abs(b.off) > 4095) return null;
-		setup.push(`${b.off < 0 ? "sub" : "add"} ${r}, ${b.reg}, #${Math.abs(b.off)}`);
+		setup.push(
+			b.walks
+				? `sub ${r}, ${b.reg}, ${shape.index}, lsl #3`
+				: `${b.off < 0 ? "sub" : "add"} ${r}, ${b.reg}, #${Math.abs(b.off)}`,
+		);
 		bases.set(b.key, r);
 	}
 	const id = next_id();
@@ -874,6 +904,9 @@ function rewrite_loop(lines: string[], loop: Range, next_id: () => number): stri
 		`cmp ${offset}, ${last}`,
 		`b.ne ${top}`,
 		`asr ${shape.index}, ${offset}, #3`,
+		...[...body.buffers.values()]
+			.filter((b) => b.walks)
+			.map((b) => `add ${b.reg}, ${bases.get(b.key)}, ${offset}`),
 		`${skip}:`,
 	);
 	const out = lines.slice();

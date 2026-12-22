@@ -333,8 +333,8 @@ still needs a guard (or a contract-free spelling — `at_or_panic`/`at_or`/
 - **Unknown provenance**: a container from a function return or a parameter
   has no facts UNLESS the signature carries a contract — `ships: ships.length
   > 0` on a parameter (verified at the call site, assumed in the body; the
-caller's exact length forwards through the call-site check) or a return
-constraint (`out List<T>: out.length > 0`). That is the spelled fact
+  > caller's exact length forwards through the call-site check) or a return
+  > constraint (`out List<T>: out.length > 0`). That is the spelled fact
   > source; without one, guard or use the contract-free read.
 - **Globals**: exact tracking is locals-only (`flow_bounds` bails on
   `decl.is_global`) — a global's length can change behind the caller's back
@@ -640,7 +640,7 @@ initializer, or an exit hoisted ahead of its statement (assignments,
 arguments, operands). Not done:
 
 - **Exits after an earlier call in the same statement.** `g(h(), f() ??
-return)` is refused: hoisting would run `f()` before `h()`. Lowering it
+  return)` is refused: hoisting would run `f()` before `h()`. Lowering it
   would mean hoisting every earlier operand into its own temp, in order.
   Conditional positions (`a && (f() ?? return)`, `?.`) and loop headers
   are refused for the same reason.
@@ -951,3 +951,13 @@ program races a TLS handshake against a coroutine serving plain text on a
 fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
+
+## C backend: an Array and a List of the same name in sibling scopes
+
+A block that declares `var a = Array.with(0.5, n)` followed by a sibling block
+that declares `var a = List<float>()` fails to compile on the C backend, in
+0.18.0 as well: every call on the second `a` passes the struct, not its
+address (`passing 'struct List_float' to parameter of incompatible type
+'struct List_float *'`). aarch64 is right. Something recorded about the first
+`a` by name outlives its scope. Seen with two `for` loops in `main`, one after
+the other (2026-12-22).

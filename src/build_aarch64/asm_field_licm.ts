@@ -36,8 +36,9 @@ import { type ParamFields, read_param_fields } from "./param_fields.ts";
  * that falls into it. Outermost loops first.
  *
  * Soundness of moving `ldr xD, [xB, #k]`:
- * - xB holds parameter xA for the whole function: its only write is one
- *   `mov xB, xA` above every label and call (epilogue reloads aside), and
+ * - xB holds parameter xA from the entry on: its last write is a
+ *   `mov xB, xA` (or `add xB, xA, #n`, whose offsets are n less) above every
+ *   label and call (epilogue reloads aside), and
  *   `// param_fields` (param_fields.ts) says offset k of what xA points at
  *   is a plain 8-byte field. The parameter is never null, so reading it
  *   early can't fault.
@@ -47,7 +48,8 @@ import { type ParamFields, read_param_fields } from "./param_fields.ts";
  *   8 (`[xB, xI, lsl #3]`, or the same address computed just above): they
  *   write a list or array element of at most 8 bytes, and a struct that has
  *   a field is at least 16 bytes (the header word), so no element that small
- *   contains one. Any other store (pairs, `[xN, #imm]`, vectors, atomics)
+ *   contains one. An array's length is not one of its elements either. A
+ *   pointer asm_pointer_walk.ts walks over the elements counts as indexed. Any other store (pairs, `[xN, #imm]`, vectors, atomics)
  *   leaves the loop alone.
  * - The register is caller-saved, not named in the loop and not live into
  *   it, so nothing else reads or writes it there.
@@ -72,13 +74,14 @@ const LABEL_RE = /^([A-Za-z_.$][\w.$]*):$/;
 const JUMP_RE = /^(?:b|b\.\w+|cbn?z|tbn?z)\b.*?([A-Za-z_.$][\w.$]*)$/;
 const CALL_RE = /^(?:bl|blr|svc|br)\b/;
 const ENDS_RE = /^(?:b|br|ret|brk)(?: |$)/;
-const FIELD_LOAD_RE = /^ldr (x\d+), \[(x\d+), #(\d+)\]$/;
+const FIELD_LOAD_RE = /^ldu?r (x\d+), \[(x\d+)(?:, #(-?\d+))?\]$/;
 const LITERAL_ADR_RE = /^adr (x\d+), (_float_(?:op|lit|const)_\d+)$/;
 const STORE_RE = /^(st\w+|ldaddal|swpal|cas\w*)\b/;
 const SMALL_STORE_RE = /^(?:strb|strh|sturb|sturh) |^(?:str|stur) [ws]\w+, /;
 const FRAME_STORE_RE = /^(?:str|stur|stp) [^[]*\[(?:sp|x29)[\],]/;
 const INDEXED_STORE_RE = /^str [xd]\w+, \[x\d+, x\d+, lsl #3\]$/;
 const PLAIN_STORE_RE = /^str [xd]\w+, \[(x\d+)\]$/;
+const WALKED_STORE_RE = /^str [xd]\w+, \[(x\d+)\], #8$/;
 const FP_NAME_RE = /\b[bhsdqv](\d+)\b/g;
 const FP_SPARES = [...Array.from({ length: 16 }, (_, i) => 31 - i), 7, 6, 5, 4, 3, 2];
 /** How far above a store its address may be computed. */
@@ -130,6 +133,12 @@ export function call_free_loops(t: string[], allow?: (line: string) => boolean):
 	return out.sort((a, b) => a.head - b.head || b.back - a.back);
 }
 
+/** `f`'s fields, as offsets from `by` bytes into it. */
+function moved_by(f: ParamFields, by: number): ParamFields {
+	const shift = (s: Set<number>): Set<number> => new Set([...s].map((o) => o - by));
+	return { words: shift(f.words), owned: shift(f.owned) };
+}
+
 /** Registers that hold a parameter for the whole function → its fields. */
 export function field_bases(
 	t: string[],
@@ -139,6 +148,7 @@ export function field_bases(
 	// Copies made at the entry: above every other label, jump and call.
 	let first_label = true;
 	const written = new Set<string>();
+	const at_entry = new Map<string, number>();
 	for (const line of t) {
 		if (line === "" || line.startsWith(".") || / = /.test(line)) {
 			if (!LABEL_RE.test(line)) continue;
@@ -149,12 +159,15 @@ export function field_bases(
 			continue;
 		}
 		if (JUMP_RE.test(line) || CALL_RE.test(line) || ENDS_RE.test(line)) break;
-		const mov = /^mov (x\d+), (x\d+)$/.exec(line);
-		const fields = mov && !written.has(mov[2]) ? (facts.get(mov[2]) ?? out.get(mov[2])) : undefined;
+		// `add xB, xA, #k` holds it too, k bytes on (an array's elements).
+		const mov = /^(?:mov|add) (x\d+), (x\d+)(?:, #(\d+))?$/.exec(line);
+		const from = mov && !written.has(mov[2]) ? (facts.get(mov[2]) ?? out.get(mov[2])) : undefined;
+		const fields = from && mov![3] ? moved_by(from, Number(mov![3])) : from;
 		const instr = parse_asm_instruction_shared(line, 0);
 		if (!instr) break;
 		for (const d of exact_defs(instr)) {
 			const x = d.replace(/^w/, "x");
+			at_entry.set(x, (at_entry.get(x) ?? 0) + 1);
 			written.add(x);
 			out.delete(x);
 		}
@@ -165,7 +178,7 @@ export function field_bases(
 	}
 	const calls = t.some((l) => CALL_RE.test(l));
 	for (const [reg, fields] of facts) if (!out.has(reg) && !written.has(reg)) out.set(reg, fields);
-	// One write in the whole function (none for a parameter register).
+	// No write after the entry (none at all for a parameter register).
 	const writes = new Map<string, number>();
 	for (const line of t) {
 		if (line === "" || line.startsWith(".") || LABEL_RE.test(line) || / = /.test(line)) continue;
@@ -183,7 +196,8 @@ export function field_bases(
 	for (const reg of Array.from(out.keys())) {
 		const is_param = facts.get(reg) === out.get(reg) && !writes.has(reg);
 		const caller_saved = Number(reg.slice(1)) < 19;
-		if (!(is_param || writes.get(reg) === 1) || (caller_saved && calls)) out.delete(reg);
+		if (!(is_param || writes.get(reg) === at_entry.get(reg)) || (caller_saved && calls))
+			out.delete(reg);
 	}
 	return out;
 }
@@ -215,6 +229,15 @@ function is_element_address(t: string[], store: number, address: string): boolea
 	return false;
 }
 
+/** Whether `reg` is set above the loop to an 8-byte element's address, as
+ *  asm_pointer_walk.ts does. */
+function starts_at_element(t: string[], head: number, reg: string): boolean {
+	const start = new RegExp(`^add ${reg}, x\\d+, x\\d+, lsl #3$`);
+	const names = new RegExp(`\\b[xw]${reg.slice(1)}\\b`);
+	for (let i = head - 1; i >= 0; i--) if (names.test(t[i])) return start.test(t[i]);
+	return false;
+}
+
 /** Whether no store in the loop can write a struct field the function was
  *  passed (see the soundness notes above). */
 export function stores_spare_fields(t: string[], loop: Range): boolean {
@@ -224,6 +247,8 @@ export function stores_spare_fields(t: string[], loop: Range): boolean {
 		if (SMALL_STORE_RE.test(line) || FRAME_STORE_RE.test(line) || INDEXED_STORE_RE.test(line)) {
 			continue;
 		}
+		const walked = WALKED_STORE_RE.exec(line);
+		if (walked && starts_at_element(t, loop.head, walked[1])) continue;
 		const plain = PLAIN_STORE_RE.exec(line);
 		if (!plain || !is_element_address(t, i, plain[1])) return false;
 	}
@@ -258,11 +283,11 @@ function hoist(lines: string[], loop: Range, facts: Map<string, ParamFields>): s
 		facts.size && stores_spare_fields(t, loop) ? field_bases(t, facts) : new Map();
 	for (let i = loop.head + 1; i < loop.back; i++) {
 		const f = FIELD_LOAD_RE.exec(t[i]);
-		if (f && bases.get(f[2])?.words.has(Number(f[3]))) {
-			const key = `${f[2]},${f[3]}`;
+		if (f && bases.get(f[2])?.words.has(Number(f[3] ?? 0))) {
+			const key = `${f[2]},${f[3] ?? 0}`;
 			const hit = fields.get(key);
 			if (hit) hit.at.push(i);
-			else fields.set(key, { reg: f[2], off: Number(f[3]), at: [i] });
+			else fields.set(key, { reg: f[2], off: Number(f[3] ?? 0), at: [i] });
 		}
 		const adr = LITERAL_ADR_RE.exec(t[i]);
 		if (adr && new RegExp(`^ldr d\\d+, \\[${adr[1]}\\]$`).test(t[i + 1])) {
@@ -280,7 +305,7 @@ function hoist(lines: string[], loop: Range, facts: Map<string, ParamFields>): s
 	for (const f of [...fields.values()].sort((x, y) => y.at.length - x.at.length)) {
 		const reg = spare.shift();
 		if (!reg) break;
-		before.push(`ldr ${reg}, [${f.reg}, #${f.off}]`);
+		before.push(`${f.off < 0 ? "ldur" : "ldr"} ${reg}, [${f.reg}, #${f.off}]`);
 		for (const i of f.at) out[i] = `mov ${FIELD_LOAD_RE.exec(t[i])![1]}, ${reg}`;
 	}
 	const after = literals.size ? live_after_lines(a) : [];

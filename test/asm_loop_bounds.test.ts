@@ -122,11 +122,11 @@ describe("loop bounds", () => {
 });
 
 describe("element forward", () => {
-	const facts = "// param_fields step x0 16 32* 48 72*";
+	const facts = "// param_fields step x1 16 32* 48 72*";
 	const bottom = ["cmp x6, x12", "b.lt L.top"];
 	const run = (body: string[], above: string[] = []): string[] => {
 		const lines = loop([], body, bottom);
-		lines.splice(1, 0, facts, "ldr x16, [x0, #32]", ...above, "ldr x17, [x0, #72]");
+		lines.splice(1, 0, facts, "ldr x16, [x1, #32]", ...above, "ldr x17, [x1, #72]");
 		return clean(element_forward_lines(lines));
 	};
 	const loads = (out: string[]): number => body_of(out).filter((l) => l.startsWith("ldr d")).length;
@@ -156,7 +156,7 @@ describe("element forward", () => {
 
 	test("header stores between the pointer loads leave them unrelated", () => {
 		const between = ["str d4, [x17, x6, lsl #3]"];
-		expect(loads(run([...first, ...between, ...again], ["str x9, [x0, #72]"]))).toBe(1);
+		expect(loads(run([...first, ...between, ...again], ["str x9, [x1, #72]"]))).toBe(1);
 		expect(loads(run([...first, ...between, ...again], ["bl _swap"]))).toBe(1);
 	});
 

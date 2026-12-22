@@ -64,6 +64,20 @@ test("vectorize -- two buffers are tested for overlap where one is stored", () =
 	expect(vectorize_lines(loop(scale)).filter((l) => l.startsWith("b.ls Lscalar_"))).toHaveLength(0);
 });
 
+test("vectorize -- a pointer that steps with the index is moved on with it", () => {
+	const walk = ["ldr d0, [x16], #8", "fmul d0, d0, d9", "str d0, [x17, x6, lsl #3]"];
+	const out = vectorize_lines(loop(walk));
+	const base = /^sub (x\d+), x16, x6, lsl #3$/;
+	const start = out.map((l) => base.exec(l)?.[1]).find(Boolean);
+	expect(start).toBeDefined();
+	expect(pairs(out).some((l) => l.startsWith("ldr q") && l.includes(`[${start}, `))).toBe(true);
+	expect(out.some((l) => l.startsWith(`add x16, ${start}, `))).toBe(true);
+	// Stepping twice, or on some iterations only.
+	expect(pairs(vectorize_lines(loop([...walk, "ldr d1, [x16], #8"])))).toEqual([]);
+	const some = [load, "fcmp d0, d9", "b.le L.skip", "ldr d0, [x17], #8", "L.skip:", store];
+	expect(pairs(vectorize_lines(loop(some)))).toEqual([]);
+});
+
 test("vectorize -- refuses what two lanes would get wrong", () => {
 	const refused = (body: string[], after: string[] = []): void =>
 		expect(pairs(vectorize_lines(loop(body, after)))).toEqual([]);
@@ -134,6 +148,12 @@ func masks = (ref List<int> a { items }, List<int> b, int k) {
 		}
 	}
 }
+func scaled = (ref Array<float> a, float[] b, float k) {
+	var i = 0
+	while i < a.length && i < b.length; i += 1 {
+		a.set(i, a.at(i) * k + b.at(i))
+	}
+}
 func shifted = (ref List<int> a { items }) {
 	var i = 0
 	while i + 1 < a.length; i += 1 {
@@ -145,6 +165,17 @@ for i of 0..3 {
 	zero = zero * 2.0
 }
 const nan = zero / zero
+for n of 0..19 {
+	var u = Array.with(0.5, n)
+	const float[] w = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0]
+	scaled(ref u, w, 3.0)
+	var sum = 0.0
+	for i of 0..u.length {
+		sum = sum * 1.5 + u.at(i)
+	}
+	Console.write("\\{sum} ")
+}
+Console.write_line("")
 for n of 7..20 {
 	var c = Cloud()
 	var a = List<float>()
@@ -188,5 +219,5 @@ for n of 7..20 {
 }
 `,
 	"asm_vectorize_ifs",
-	"-185.3734893798828 27189.0 71158\n-562.3547554016113 81589.0 498064\n-1473.7366762161255 244775.0 3486456\n-3616.7530415058136 734349.0 24405154\n-8572.99433118105 2203069.0 170836040\n-19925.359788492322 6609215.0 1195852324\n-45747.00218157843 19827672.0 8370966324\n-104244.43215845991 59483040.0 58596764472\n-236433.13312695106 178449128.0 410177351146\n-534669.6330345946 535347411.0 2871241458074\n-1206856.8130912655 1606042255.0 20098690206652\n-2720916.932872982 4818126789.0 140690831446710\n-6129870.846999402 14454380394.0 984835820127384\n",
+	"0.0 2.5 7.25 15.375 28.5625 49.34375 81.515625 130.7734375 205.66015625 318.990234375 489.9853515625 747.47802734375 1121.717041015625 1683.0755615234375 2525.1133422851562 3788.1700134277344 5682.755020141602 8524.632530212402 12787.448795318604 \n-185.3734893798828 27189.0 71158\n-562.3547554016113 81589.0 498064\n-1473.7366762161255 244775.0 3486456\n-3616.7530415058136 734349.0 24405154\n-8572.99433118105 2203069.0 170836040\n-19925.359788492322 6609215.0 1195852324\n-45747.00218157843 19827672.0 8370966324\n-104244.43215845991 59483040.0 58596764472\n-236433.13312695106 178449128.0 410177351146\n-534669.6330345946 535347411.0 2871241458074\n-1206856.8130912655 1606042255.0 20098690206652\n-2720916.932872982 4818126789.0 140690831446710\n-6129870.846999402 14454380394.0 984835820127384\n",
 );
