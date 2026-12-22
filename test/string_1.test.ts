@@ -1462,3 +1462,77 @@ for ref s of ss {
 		});
 	});
 });
+
+describe("short string kernels", () => {
+	const batch = output_batch("string_kernels");
+
+	// `==` compares short strings in overlapping words, `hash` takes four bytes a
+	// step and the case changes write into a copy: each checked at every length
+	// around their steps, against a byte at a time.
+	batch.test(
+		"equality sees a difference at every position of every length",
+		`
+const text = "The quick brown fox jumps over the lazy dog, and then it does so once more."
+var wrong = 0
+for length of 0..text.length {
+	const a = text.substring(0, length)
+	var b = text.substring(0, length)
+	if !(a == b) || a != b {
+		wrong += 1
+	}
+	for i of 0..length {
+		if i < b.length && i < a.length {
+			b.set(i, '~')
+			if a == b || !(b != a) {
+				wrong += 1
+			}
+			b.set(i, a.at(i))
+		}
+	}
+	if !(a == b) || a == text {
+		wrong += 1
+	}
+}
+Console.write("\\{text.length} \\{wrong}")
+`,
+		"equality_every_position",
+		"75 0",
+		{ audit: true },
+	);
+
+	batch.test(
+		"a hash is the byte loop's at every length",
+		`
+const text = "h\\xC3\\xA9llo \\xFFworld, as bytes"
+var wrong = 0
+const lengths = text.length + 1
+for length of 0..lengths {
+	const part = text.substring(0, length)
+	var uint want = 5381
+	for i of 0..part.length {
+		want = want * 33 + (part.at(i) as uint)
+	}
+	if part.hash() != want {
+		wrong += 1
+	}
+}
+Console.write("\\{wrong} \\{"abc".hash()}")
+`,
+		"hash_every_length",
+		"0 193485963",
+		{ audit: true },
+	);
+
+	batch.test(
+		"changing case leaves the receiver alone",
+		`
+const text = "aZ@[\`{ Mixed"
+const lower = text.to_lowercase()
+const upper = text.to_uppercase()
+Console.write("\\{text}|\\{lower}|\\{upper}|\\{"".to_lowercase()}|\\{"LIT".to_lowercase()}")
+`,
+		"case_copies",
+		"aZ@[`{ Mixed|az@[`{ mixed|AZ@[`{ MIXED||lit",
+		{ audit: true },
+	);
+});

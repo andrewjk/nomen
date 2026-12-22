@@ -176,8 +176,9 @@ function emit_string_length(target: BaseNode, status: BuildStatus) {
  */
 /**
  * The receiver's slot when `target.at(i)` takes the inline string path
- * (build_string_at_inline): a named, non-self string local or param with
- * its fat pair in a stack slot. Exported so the loop planner's call-free
+ * (build_string_at_inline): a named string local or param with its fat pair
+ * in a stack slot, or "self" in a string method, whose pointer rides in x19
+ * (build_struct_node's string-self prologue). Exported so the loop planner's call-free
  * scan (tree_is_call_free) agrees with the emitter exactly — an `at` it
  * counts as a call strips byte-scanning loops of their caller-saved pool.
  */
@@ -185,11 +186,16 @@ export function string_at_inline_base(
 	target: BaseNode,
 	access_func: AccessFunctionCallNode,
 	status: BuildStatus,
-): number | undefined {
+): number | "self" | undefined {
 	if (access_func.name !== "at" || access_func.params.length !== 1) return undefined;
 	if (target.node_type !== "value") return undefined;
 	const name = (target as ValueNode).value;
-	if (name === "self") return undefined; // self rides x19/x20 in string methods
+	if (name === "self") {
+		return status.current_struct?.name === "string" &&
+			status.function_param_regs?.get("self") === "x19"
+			? "self"
+			: undefined;
+	}
 	if (name.startsWith('"')) return undefined; // literal receivers keep the call path
 	let t: Type | undefined = type_from_value_node(target);
 	if (!t?.name) t = status.variable_types?.get(name);
@@ -207,6 +213,10 @@ function build_string_at_inline(
 	// index → x1, ptr → x0, zero-extended byte load (char is unsigned).
 	build_operand(access_func.params[0], "x1", status);
 	ensure_newline(status);
+	if (base === "self") {
+		emit_asm(status, `ldrb w0, [x19, x1]\n`);
+		return true;
+	}
 	emit_asm(status, `ldr x0, [x29, #${base}]\n`);
 	emit_asm(status, `ldrb w0, [x0, x1]\n`);
 	return true;
