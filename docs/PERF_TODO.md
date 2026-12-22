@@ -283,3 +283,14 @@ constants and shifts (444 → 403 instructions) saves 1.
 - Folding `add xN, xN, sym@PAGEOFF; ldr xN, [xN]` into one load
   (2026-12-22): one site in binarytrees, the weak-registry test on every
   destroy, by hand 439 → 447.
+- nbody with magnitudes computed two pairs at a time (2026-12-22): a
+  hand-written NEON version ran 97 Mcycles against 98 one pair at a time (ours
+  101, C 90, Rust 88), so pairing the square roots and divides alone does not
+  close the gap.
+- lru on aarch64 (2026-12-22), by hand, all flat or slower: reading an entry's
+  field in place instead of copying it through `LinkedList.at` (553 → 553),
+  keeping the hash tag out of its stack slot (553 → 556), `csel` for the
+  removal loop's wraps (555 → 563) and testing probe loops at the head like
+  clang (555 → 565). Samples land just after the probe loops' exit branches,
+  so mispredicts are the likely cost; why C pays less is not known. Masked
+  probing in `Map` and `Set` took C 464 → 441 and left aarch64 unchanged.
