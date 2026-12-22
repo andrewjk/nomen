@@ -38,7 +38,10 @@ pub func main = (Init init) {
 		set_list_push_enabled(true);
 		const start = code.indexOf("\nfill:");
 		const f = code.slice(start, code.indexOf("\nret", start));
-		const inner = f.slice(f.search(/for_1_rot:/), f.search(/\.end_1:/));
+		// The inner loop is the second one; the numbers depend on the loops
+		// built before it.
+		const inner_id = [...f.matchAll(/\.for_(\d+)_rot:/g)][1]?.[1];
+		const inner = f.slice(f.indexOf(`.for_${inner_id}_rot:`), f.indexOf(`.end_${inner_id}:`));
 		expect(inner).toMatch(/bl _?List_int_push/);
 		// The counter steps in a callee-saved register; no slot round trip
 		// or stack push for the bound compare.

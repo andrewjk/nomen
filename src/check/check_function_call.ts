@@ -256,6 +256,13 @@ function enclosing_function_node(status: CheckStatus): BaseNode | undefined {
 	return undefined;
 }
 
+/** Whether `name` is a `ref` binding. Its slot holds a POINTER (the backends
+ *  deref it on every use), so the slot's address isn't the receiver's. */
+function binds_ref(name: string, status: CheckStatus): boolean {
+	const value = status.values.findLast((v) => v.name === name);
+	return !!(value?.type?.is_ref || value?.is_ref_binding);
+}
+
 /**
  * The in-place lowering's receiver gate. A BARE LOCAL's name, or — the
  * field-path tranche — a `root.<field>...` chain of field hops ending at
@@ -283,7 +290,7 @@ function in_place_receiver_ok(
 		// A bare local receiver: reserve and the slot math address it by
 		// name in both backends (a param's spelling differs).
 		const vi = status.values.findIndex((v) => v.name === self_value && !v.is_param);
-		return vi >= status.function_value_base;
+		return vi >= status.function_value_base && !binds_ref(self_value, status);
 	}
 	if (!allow_field_path) return false;
 	// `root.<field>...`: the root is the method receiver or a non-param
@@ -302,10 +309,7 @@ function in_place_receiver_ok(
 	if (path.root !== "self") {
 		const vi = status.values.findIndex((v) => v.name === path.root && !v.is_param);
 		if (!(vi >= status.function_value_base)) return false;
-		// A `ref` binding's slot holds a POINTER (the backends deref it on
-		// every use) — the root's base address is not the slot's address.
-		const root_value = status.values.findLast((v) => v.name === path.root);
-		if (root_value?.type?.is_ref) return false;
+		if (binds_ref(path.root, status)) return false;
 	}
 	for (let i = 0; i < path.nodes.length - 1; i++) {
 		const hop_type = path.nodes[i].access.type;
