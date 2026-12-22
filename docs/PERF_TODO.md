@@ -311,3 +311,8 @@ constants and shifts (444 → 403 instructions) saves 1.
   433 → 431, not enough for a pass of its own), and reloading the field
   instead of pushing it around each destroy, with the last `free` as a tail
   call (by hand, another 2–5).
+- nsieve on aarch64 (2026-12-22): 141 → 132 Mcycles, past C (133) and Rust
+  (136), from a copy of the loop's step above its header for the iterations
+  that skip the body (`asm_loop_step_copy.ts`). Flat by hand: the inner loop's
+  store address, block order and alignment, and the array's fill (`bzero`,
+  `calloc`, a 16-byte aligned payload).

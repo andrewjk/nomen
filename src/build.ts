@@ -51,6 +51,7 @@ import {
 	promote_loop_slots_lines,
 } from "./build_aarch64/asm_loop_promote.ts";
 import { rotate_loops_lines } from "./build_aarch64/asm_loop_rotate.ts";
+import { loop_step_copy_lines } from "./build_aarch64/asm_loop_step_copy.ts";
 import {
 	is_macho_platform,
 	rename_macho_local_functions_lines,
@@ -1556,6 +1557,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				a64_lines = flat_lines(eliminate_dead_cycle_moves_lines(a64_lines));
 				a64_lines = flat_lines(copy_fold_lines(a64_lines));
 				a64_lines = flat_lines(drop_self_moves_lines(a64_lines));
+				a64_lines = flat_lines(loop_step_copy_lines(a64_lines));
 			}
 		}
 		// The empty-string buffer and the free/realloc helpers, after the
