@@ -1113,12 +1113,17 @@ function post_loop_uses_comparisons_only(
 				reads(e.call, false);
 				return;
 			default:
+				if (mentions(e.node, name)) ok = false;
 				return;
 		}
 	};
 	const stmts = (body: readonly NirStmt[]): void => {
 		for (const s of body) {
 			if (!ok) return;
+			// Call arguments the checker moved out of the statement, like the
+			// string an interpolation builds.
+			const hoisted = (s.node as unknown as { allocations?: BaseNode[] }).allocations;
+			if (hoisted?.some((a) => mentions(a, name))) ok = false;
 			switch (s.kind) {
 				case "declare":
 					reads(s.decl.init, false);
@@ -1163,13 +1168,27 @@ function post_loop_uses_comparisons_only(
 				case "nested_func":
 					stmts(s.body);
 					break;
+				case "anon_struct":
+				case "raw":
+				case "opaque":
+				case "spawn":
+					if (mentions(s.node, name)) ok = false;
+					break;
 				default:
 					break;
 			}
 		}
 	};
+	// Declared further out, it could be read after this list ends.
+	if (!list.slice(0, index).some((s) => s.kind === "declare" && s.decl.name === name)) return false;
 	stmts(list.slice(index + 1));
 	return ok;
+}
+
+/** Whether `name` appears anywhere under `node`. */
+function mentions(node: BaseNode, name: string): boolean {
+	if (node.node_type === "value" && (node as ValueNode).value === name) return true;
+	return child_nodes(node).some((c) => mentions(c, name));
 }
 
 function plan_common(
@@ -1379,6 +1398,9 @@ function plan_common(
 				walk.lanes.push({ kind: "reduction", name, op: cand.op, operand });
 				continue;
 			}
+			// A variable from outside the loop may be read after it, where only
+			// the last lane's value would do.
+			if (!walk.temps.includes(name)) return null;
 			const tname = type_from_value_node(s.target.node)?.name;
 			const cls = tname
 				? class_of_type_name(tname)

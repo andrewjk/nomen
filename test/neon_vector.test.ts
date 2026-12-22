@@ -2225,3 +2225,47 @@ pub func main = () {
 	"0.0 380.125 105.8125\n818670 620507 629513 \n",
 	{ raw: true },
 );
+
+// `last` is assigned in the loop but read after it, further out than the
+// loop's own block; the least of several zeros keeps the sign of the first.
+batch.test(
+	"behavioral: values read after a vector loop are the last iteration's",
+	`
+func last_of = (ref Array<int> a, int k, out int) {
+	var last = k
+	if k > 0 {
+		var i = 0
+		while i < a.length; i += 1 {
+			a.set(i, a.at(i) + k)
+			last = a.at(i)
+		}
+	}
+	return last
+}
+func least = (float[] a) {
+	var m = 1.0
+	var i = 0
+	while i < a.length; i += 1 {
+		const x = a.at(i)
+		if x < m {
+			m = x
+		}
+	}
+	Console.write_line("\\{m}")
+}
+for n of 1..9 {
+	var a = Array.with(3, n)
+	if n - 1 >= 0 && n - 1 < a.length {
+		a.set(n - 1, n * 10)
+	}
+	Console.write("\\{last_of(ref a, 2)} ")
+}
+Console.write_line("")
+const z = 0.0
+least([z, 0.0 - z, z * -1.0, z, z, z, z * -1.0, z, 0.5, 0.25])
+least([z * -1.0, z, z, z, z, z, z, z, 0.5, 0.25])
+least([z, z, z, z * -1.0, z, z, z, z, 0.5, 0.25])
+`,
+	"neon_read_after",
+	"12 22 32 42 52 62 72 82 \n0.0\n-0.0\n0.0\n",
+);
