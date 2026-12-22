@@ -37,6 +37,7 @@ import {
 	drop_self_moves_lines,
 	keep_leaf_slots_in_registers_lines,
 } from "./build_aarch64/asm_leaf_param_regs.ts";
+import { linear_sums_lines } from "./build_aarch64/asm_linear_sums.ts";
 import { list_push_lines } from "./build_aarch64/asm_list_push.ts";
 import { reset_foreign_arg_reads } from "./build_aarch64/asm_liveness.ts";
 import {
@@ -1211,6 +1212,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// are computed before it (see asm_loop_address.ts). After the two
 		// passes above, which match the unhoisted addresses.
 		step(loop_address_lines);
+		// Integer sums in a tight loop are regrouped: what doesn't change is
+		// added up before it, and each value comes from the nearest one held
+		// (see asm_linear_sums.ts).
+		step(linear_sums_lines);
 		// A list a loop pushes to keeps its length, capacity and buffer in
 		// registers, with the call left for when it has to grow (see
 		// asm_list_push.ts).

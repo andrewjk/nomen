@@ -335,6 +335,10 @@ constants and shifts (444 → 403 instructions) saves 1.
   `ref` beside another is refused (the pass can't tell they differ), and so
   are string and struct pushes. Leaving out the length store as well would
   save about 9 more by hand, but needs a write-back on every way out.
+- spectral-norm on aarch64 (2026-12-22): 64 → 47 Mcycles (C 53, Rust 91) from
+  regrouping the denominators' sums (`asm_linear_sums.ts`): the inner loop's
+  integer additions halve. It takes one-block loops only; a body with an `if`
+  in it is left alone.
 - particles on aarch64 (2026-12-22): 156 → 79 Mcycles (C 110, Rust 172) from
   running list loops two elements at a time, `if`s as masks
   (`asm_vectorize.ts`). It takes loops whose bounds are one compare; array
