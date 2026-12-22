@@ -299,3 +299,9 @@ constants and shifts (444 → 403 instructions) saves 1.
   (`asm_loop_bounds.ts`). By hand, flat or near noise: the label loop's counter
   in a register (590 → 588), `List.push` inlined at every site (590 → 587),
   and the inner loop aligned to 32 bytes on top of the hoist (578 → 574).
+- json-serde and json-serde-typed on aarch64 (2026-12-22): by function, the
+  gap to C is small amounts in many places, largest in number parsing and
+  small helpers C inlines (`json_float_at`, `float_eight_digits`,
+  `JsonTree.alloc_number`). Flat or under 1%: `json_float_at` reading its
+  local instead of `ref end`, and `float_eight_digits` inlined by hand
+  (typed 43 → 42, tree 57 → 57).
