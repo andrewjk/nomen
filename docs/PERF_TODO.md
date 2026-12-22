@@ -252,7 +252,8 @@ constants and shifts (444 → 403 instructions) saves 1.
   registers the lane loop uses only between their load and store, the
   zeroed slots start as `movi`, and the per-step `ci` splat is hoisted:
   1.12× → 1.08× C at 4000. Sinking the twelve slot stores to the loop's
-  exit measured under 1% by hand; the rest is clang inlining mbrot8.
+  exit measured under 1% by hand. The remaining gap is unexplained; clang
+  inlining `mbrot8` is a guess, not measured.
 - Tail recursion through a `ref` parameter on aarch64 (2026-12-22): turning
   binarytrees' `check_node(ref node.right)` into a jump with an accumulator
   register (an asm pass over `bl F; add xS, xS, x0` before the return)
@@ -268,3 +269,10 @@ constants and shifts (444 → 403 instructions) saves 1.
   from range analysis: it proves the LCG seed non-negative and drops the
   `% 2147483648`, so its loop-carried chain is one `madd` against our five
   instructions.
+- `List.push` with its slow path in a separate tail-called function
+  (2026-12-22): the fast path loses its frame (12 instructions), and
+  components' graph building went 37 → 36 Mcycles, but the whole run was flat
+  (587 → 589, twice). An early 4% reading was load from a test run. The same
+  split of `StableList.push` changed nothing on json-serde-typed.
+- Forwarding integer `stp`/`ldp` frame round trips in registers (2026-12-22):
+  14 sites in json-serde-typed, by hand, flat (46 → 46).
