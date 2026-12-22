@@ -386,4 +386,59 @@ test("vectorize -- a release build of the totals has no errors", () => {
 	const result = build(parsed.root, { arch: "aarch64", optimize: true });
 	expect(result.errors ?? []).toEqual([]);
 	expect(result.code.match(/^\s*Lpairs_\d+:/gm)?.length).toBeGreaterThanOrEqual(2);
+	// A count under a comparison still takes the mask away.
+	expect(result.code).toMatch(
+		/^cm\w+ v(\d+)\.2d.*\n(?:.*\n){0,8}?sub v\d+\.2d, v\d+\.2d, v\1\.2d/m,
+	);
+});
+
+// `1 & x` has the shape of "1 under a comparison's mask", which counts by
+// taking the mask away.
+const ONE_AND = `
+func odd = (ref Array<uint> a, out uint) {
+	var total = 0 as uint
+	var i = 0
+	while i < a.length; i += 1 {
+		total += (1 as uint) & a.at(i)
+	}
+	return total
+}
+func fixed = (ref Array<uint> a, out uint) {
+	var total = 0 as uint
+	var i = 0
+	while i < a.length; i += 1 {
+		total += ((1 as uint) & (3 as uint)) + a.at(i)
+		a.set(i, a.at(i) + (1 as uint))
+	}
+	return total
+}
+`;
+const ONE_AND_RUN = `
+for n of 15..19 {
+	var a = Array.with(0 as uint, n)
+	for i of 0..a.length {
+		a.set(i, i as uint)
+	}
+	Console.write("\\{odd(ref a)} \\{fixed(ref a)} ")
+}
+`;
+
+batch.test(
+	"a total of 1 & x adds the low bits",
+	`${ONE_AND}${ONE_AND_RUN}`,
+	"asm_vectorize_one_and",
+	"7 120 8 136 8 153 9 171 ",
+);
+
+test("vectorize -- only a comparison's mask is taken away from a total", () => {
+	const source = `import System\n${ONE_AND}\nfunc main = () {\n${ONE_AND_RUN}}\n`;
+	const parsed = parse_raw(source, { arch: "aarch64" });
+	expect(parsed.errors).toEqual([]);
+	const code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
+	const totals = (name: string): string[] => {
+		const f = code.slice(code.indexOf(`\n${name}:`));
+		return f.slice(0, f.indexOf("\nret")).match(/^sub v\d+\.2d/gm) ?? [];
+	};
+	expect(totals("odd")).toEqual([]);
+	expect(totals("fixed")).toEqual([]);
 });

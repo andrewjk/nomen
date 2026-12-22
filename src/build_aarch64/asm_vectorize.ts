@@ -197,6 +197,13 @@ const INT_CONDITIONS: Record<string, [string, boolean, boolean]> = {
 
 const REG = /^[xd](?:\d+|zr)$/;
 
+/** Whether each lane of `n` is all ones or all zeros: a comparison, or a
+ *  combination of them. */
+function is_compare_mask(n: Node): boolean {
+	if (/^f?cm/.test(n.op)) return true;
+	return /^(?:and|orr|bic|not)$/.test(n.op) && n.args.every(is_compare_mask);
+}
+
 const is_zero = (n: Node): boolean => n.op === "const" && n.of === "0";
 
 /** The body of one loop, run symbolically. */
@@ -851,7 +858,8 @@ class Emitter {
 			t.op === "add" &&
 			t.term.op === "and" &&
 			t.term.args[0].op === "const" &&
-			t.term.args[0].of === "1";
+			t.term.args[0].of === "1" &&
+			is_compare_mask(t.term.args[1]);
 		const n = count ? t.term.args[1] : t.term;
 		const r = this.value(n);
 		this.fold(count ? { ...t, op: "sub" } : t, into, r);
