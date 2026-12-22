@@ -26,23 +26,20 @@ pub struct Console {
 	pub func write = (string line) {
 		#if META.arch == "c" {
 			#raw {
-				// Fat-string ABI: strings pass their ptr half. printf %s stops at
-				// the first embedded NUL on both backends (known display limit).
-				printf("%s", line.ptr);
+				// Fat-string ABI: strings pass their ptr half. fputs stops at the
+				// first embedded NUL on both backends (known display limit).
+				fputs(line.ptr, stdout);
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				// Fat-string ABI: line = (x0 ptr, x1 len); printf needs the fmt in
-				// x0 and the NUL-terminated ptr half in x1.
-				mov x2, x0
-				adr x0, .Lfmt_console_s
-				mov x1, x2
-				bl _printf
-				b .Lend_Console_write
-				.Lfmt_console_s: .asciz "%s"
-				.p2align 2
-				.Lend_Console_write:
+				// Fat-string ABI: line = (x0 ptr, x1 len); fputs takes the
+				// NUL-terminated ptr half and the FILE*, loaded through the GOT
+				// (see unbuffered).
+				adrp x1, ___stdoutp@GOTPAGE
+				ldr x1, [x1, ___stdoutp@GOTPAGEOFF]
+				ldr x1, [x1]
+				bl _fputs
 			}
 		}
 	}
@@ -75,7 +72,7 @@ pub struct Console {
 				// __stdoutp (stdout itself is a macro), so the Mach-O symbol is
 				// ___stdoutp — and it must load through the GOT (@GOTPAGE), the
 				// only relocation the linker accepts for it. The aarch64 backend
-				// always emits Mach-O symbol names (see `bl _printf` above), so
+				// always emits Mach-O symbol names (see `bl _fputs` above), so
 				// this is unconditional like every other core raw body.
 				adrp x0, ___stdoutp@GOTPAGE
 				ldr x0, [x0, ___stdoutp@GOTPAGEOFF]
