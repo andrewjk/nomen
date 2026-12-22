@@ -1550,6 +1550,43 @@ Console.write("\\{text.split(",").length} \\{text.split(",,").length} \\{"é,ü"
 		{ audit: true },
 	);
 
+	// The separators are counted eight bytes at a time first: every length and
+	// position around a word, bytes one bit away from the separator, and UTF-8.
+	batch.test(
+		"split finds every separator at any length",
+		`
+var wrong = 0
+for n of 0..20 {
+	for step of 1..5 {
+		var sb = StringBuilder()
+		var expected = 1
+		for i of 0..n {
+			switch {
+				case i % step == 0 {
+					sb.append(",")
+					expected += 1
+				}
+				case i % 2 == 0 {
+					sb.append("-")
+				}
+				case _ {
+					sb.append("¬")
+				}
+			}
+		}
+		const text = sb.to_string()
+		if text.split(",").length != expected {
+			wrong += 1
+		}
+	}
+}
+Console.write("\\{wrong} \\{",,,,,,,,,,,,,,,,".split(",").length} \\{"a,b,c,d,e,f,g,h,i".split(",").at_or_panic(8)}")
+`,
+		"split_counts",
+		"0 17 i",
+		{ audit: true },
+	);
+
 	batch.test(
 		"changing case touches the 26 letters and nothing else",
 		`

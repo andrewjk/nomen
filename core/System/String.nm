@@ -526,6 +526,10 @@ pub mv struct string: Stringable, Hashable, Equatable {
 			parts.push(self.substring(0, self.length))
 			return parts
 		}
+		if separator.length == 1 {
+			// Counting is far cheaper than growing the list piece by piece.
+			parts.reserve(count_byte(self, separator.at(0)) + 1)
+		}
 		var start = 0
 		var at = self.index_of_from(separator, 0)
 		while at >= 0 {
@@ -791,6 +795,31 @@ unsafe func flip_case = (string text, char first, out string) {
 		}
 	}
 	return result
+}
+
+// How many bytes of `text` are `byte`, eight at a time: xor makes the matching
+// bytes zero, adding 127 to a byte's low seven bits carries into the top bit
+// unless they are all zero, and the multiply sums the eight flags.
+unsafe func count_byte = (string text, char byte, out int: out >= 0) {
+	const uint ones = 72340172838076673
+	const uint lows = 9187201950435737471
+	const pattern = ones * ((byte as int) as uint)
+	const ptr char bytes = text as ptr char
+	const ptr uint words = (bytes as uint64) as ptr uint
+	const count = text.length / 8
+	var total = 0
+	for i of 0..count {
+		const word = words[i] ^ pattern
+		const filled = (((word & lows) + lows) | word) >> 7
+		total += 8 - (((filled & ones) * ones) >> 56) as int
+	}
+	const done = count * 8
+	for i of done..text.length {
+		if bytes[i] == byte {
+			total += 1
+		}
+	}
+	return total
 }
 
 // The first byte offset at or after `from` where `needle` (at least one byte)
