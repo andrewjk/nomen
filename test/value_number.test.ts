@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_cycle_dead_moves_enabled } from "../src/build_aarch64/asm_cycle_dead_moves";
+import { set_linear_sums_enabled } from "../src/build_aarch64/asm_linear_sums";
 import { set_loop_unrolling_enabled } from "../src/build_aarch64/unroll";
 import { set_value_numbering_enabled, value_number_loops } from "../src/build_aarch64/value_number";
 import type BuildStatus from "../src/build_c/BuildStatus";
@@ -12,9 +13,16 @@ import { parse_raw } from "./parse_with_imports";
 
 const batch = output_batch("value_number");
 
-// These pin the rolled loop's shape; literal-bound loops would unroll.
-beforeAll(() => set_loop_unrolling_enabled(false));
-afterAll(() => set_loop_unrolling_enabled(true));
+// These pin the rolled loop's shape; literal-bound loops would unroll, and
+// linear_sums would hoist the same summands with value numbering off.
+beforeAll(() => {
+	set_loop_unrolling_enabled(false);
+	set_linear_sums_enabled(false);
+});
+afterAll(() => {
+	set_loop_unrolling_enabled(true);
+	set_linear_sums_enabled(true);
+});
 
 /**
  * Loop value numbering (ASM_PLAN_3 tranche M): the invariant summands of a
