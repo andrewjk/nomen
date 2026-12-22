@@ -202,3 +202,41 @@ pub func main = (Init init) {
 	"60",
 	{ raw: true },
 );
+
+// The checker lowers `b && x.name < y.name` to an `if` that holds the call's
+// temporary. As an operand of another operator, C got that `if` as a
+// statement inside the expression.
+batch.test(
+	"a lowered operand inside another operator",
+	`
+mv struct Row {
+	var int n
+	var int k
+	mv string name
+}
+
+func before = (Row a, Row b, out bool) {
+	return a.n > b.n || a.n == b.n && a.name < b.name
+}
+
+func deeper = (Row a, Row b, out bool) {
+	return a.n > b.n || a.n == b.n && (a.k > b.k || a.k == b.k && a.name < b.name)
+}
+
+func left = (Row a, Row b, out bool) {
+	const both = a.n == b.n && a.name < b.name && a.k == b.k
+	return both
+}
+
+const a = Row(n = 1, k = 1, name = "a")
+const b = Row(n = 1, k = 1, name = "b")
+const c = Row(n = 2, k = 0, name = "c")
+const d = Row(n = 1, k = 2, name = "d")
+Console.write("\\{before(a, b)} \\{before(b, a)} \\{before(c, a)} \\{before(a, c)}|")
+Console.write("\\{deeper(a, b)} \\{deeper(b, a)} \\{deeper(d, a)} \\{deeper(a, d)}|")
+Console.write("\\{left(a, b)} \\{left(b, a)} \\{left(a, d)}")
+`,
+	"lowered_operand",
+	"true false true false|true false true false|true false false",
+	{ audit: true },
+);

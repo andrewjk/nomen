@@ -189,6 +189,17 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 		}
 		case "op": {
 			result = check_operation_node(node as OperationNode, status);
+			// `a || b && f(g())`: likewise, an operand the check lowered to an
+			// `if` is still one operand (the node itself may now be that `if`).
+			if (node.node_type === "op") {
+				const op = node as OperationNode;
+				for (const side of ["left_value", "right_value"] as const) {
+					const operand = op[side];
+					if (operand?.node_type === "if" && (operand as IfElseNode).short_circuit) {
+						op[side] = new GroupedNode(operand.start, operand);
+					}
+				}
+			}
 			break;
 		}
 		case "array": {
