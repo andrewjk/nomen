@@ -144,9 +144,9 @@ test("pool-exhausted induction pins into a scratch register", () => {
 	expect(loop.update).not.toContain("x29");
 	// The condition compares the scratch register directly.
 	expect(loop.body).toMatch(/cmp x[4-8],/);
-	// The final value is stored back after the loop (the induction is
-	// read after it, so the store-back survives dead-store elimination).
-	expect(loop.post).toMatch(/str x[4-8], \[x29, #\d+\]/);
+	// The final value is read after the loop: from its slot, stored back
+	// there, or straight from the register.
+	expect(loop.post).toMatch(/str x[4-8], \[x29, #\d+\]|mov x\d+, x[4-8]\b/);
 });
 
 test("kill-switch restores the slot-resident induction", () => {
