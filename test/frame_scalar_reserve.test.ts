@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { set_unread_stores_enabled } from "../src/build_aarch64/asm_unread_stores";
 import {
 	allocate_stack_space,
 	large_frame_layout_enabled,
@@ -209,7 +210,13 @@ describe("large frames keep scalar slots addressable (aarch64)", () => {
 
 	test("without the reserve the kernel's loop slots sit past the array", () => {
 		set_large_frame_layout_enabled(false);
-		expect(max_slot("kernel")).toBeGreaterThan(12000);
+		// Nothing reads the slots back, so their stores would be dropped.
+		set_unread_stores_enabled(false);
+		try {
+			expect(max_slot("kernel")).toBeGreaterThan(12000);
+		} finally {
+			set_unread_stores_enabled(true);
+		}
 	});
 
 	test("programs with large arrays run the same on both backends", async () => {

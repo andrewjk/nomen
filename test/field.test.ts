@@ -1444,7 +1444,7 @@ pub func main = () {
 }
 `);
 		const body = fn_body(code, "Panel_set_text");
-		expect(body).toMatch(/stp x2, x3, \[x19, #\d+\]\n/);
+		expect(body).toMatch(/stp x\d+, x\d+, \[x(?!29)\d+, #\d+\]\n/);
 		expect(body).not.toMatch(/str x0, \[sp, #-16\]![\s\S]*ldr x0, \[sp\], #16\n/);
 	});
 

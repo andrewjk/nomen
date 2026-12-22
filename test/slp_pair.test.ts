@@ -5,6 +5,7 @@ import { expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_fp_dce_enabled } from "../src/build_aarch64/asm_fp_dce";
+import { set_unread_stores_enabled } from "../src/build_aarch64/asm_unread_stores";
 import { set_slp_pair_enabled } from "../src/build_aarch64/slp_pair";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
@@ -94,16 +95,18 @@ test("adjacent float declares fuse to an unaligned pair load and .2d op", () => 
 test("lane-1 slot syncs extract with DUP, never a merging INS into v0", () => {
 	// `mov v0.d[0], vN.d[1]` would wait on v0's previous writer (in nbody an
 	// fsqrt/fdiv chain); `mov d0, vN.d[1]` writes the whole register.
-	// The FP dead-store pass deletes nbody's syncs (their slots are never
-	// read); build without it to see what the emitter produces.
+	// The dead-store passes delete nbody's syncs (their slots are never
+	// read); build without them to see what the emitter produces.
 	const parsed = parse(read_bench_source("nbody"), system_lib, undefined, { arch: "aarch64" });
 	expect(parsed.errors).toEqual([]);
 	set_fp_dce_enabled(false);
+	set_unread_stores_enabled(false);
 	let code: string;
 	try {
 		code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
 	} finally {
 		set_fp_dce_enabled(true);
+		set_unread_stores_enabled(true);
 	}
 	const advance = code.slice(code.indexOf("\nadvance:"), code.indexOf("\noffset_momentum:"));
 	expect(advance).toMatch(/mov d0, v\d+\.d\[1\]\n+str d0, \[x29, #\d+\]/);

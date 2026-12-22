@@ -961,3 +961,11 @@ address (`passing 'struct List_float' to parameter of incompatible type
 'struct List_float *'`). aarch64 is right. Something recorded about the first
 `a` by name outlives its scope. Seen with two `for` loops in `main`, one after
 the other (2026-12-22).
+
+## aarch64: `_main` overwrites x20 without saving it
+
+The argument loop in `build_function_node.ts` starts with `mov x20, x1`, and
+`_main`'s prologue doesn't save x20, which the calling convention says it must
+(0.18.0 as well). Harmless so far: main's caller only passes its result to
+`exit`. A scratch register with a spill around the `strlen` call, or a save in
+the prologue, would fix it (2026-12-23).

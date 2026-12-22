@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
+import { set_save_free_regs_enabled } from "../src/build_aarch64/asm_save_free_regs.ts";
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch.ts";
 import { set_auto_method_inline_enabled } from "../src/build_aarch64/utils/scan_inline_candidates.ts";
 import { output_batch } from "./output_batch";
@@ -66,13 +67,17 @@ test("method call marshals a literal arg directly into its register", () => {
 
 test("receiver in a callee-saved register defers its self load past the args", () => {
 	// A real call: auto-inlining would splice `scaled`, whose param then
-	// moves to a spare register and leaves no self marshal to look at.
+	// moves to a spare register and leaves no self marshal to look at. And
+	// `self` stays in x19: nothing reads it after the call, so it would move
+	// to a register that needs no save.
 	set_auto_method_inline_enabled(false);
+	set_save_free_regs_enabled(false);
 	let code: string;
 	try {
 		code = compile(METHOD_SHAPE);
 	} finally {
 		set_auto_method_inline_enabled(true);
+		set_save_free_regs_enabled(true);
 	}
 	const body = code.slice(
 		code.indexOf("Box_twice_scaled:"),

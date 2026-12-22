@@ -644,7 +644,7 @@ pub func main = (Init init) {
 			// no indirect dispatch — the body's multiply is inline in main.
 			expect(code).not.toContain("bl Tile_area");
 			expect(code).not.toContain("blr x10");
-			expect(code).toMatch(/mul\s+x0, x1, x2/);
+			expect(code.slice(code.indexOf("\n_main:"))).toMatch(/mul\s+x0, (x\d+), \1\n/);
 		});
 
 		batch.test(
