@@ -248,8 +248,11 @@ constants and shifts (444 → 403 instructions) saves 1.
   `zi` and `d` (twelve q slots) at the bottom and reloads them at the top.
   asm_vector_slot_promote.ts now carries nine of them in registers (the
   six v16–v31 the loop leaves free, then callee-saved v10–v12 the
-  function saves for it): 737 → 693 Mcycles. All twelve, which needs the
-  min check's temps renamed, measured 667 by hand (C 617).
+  function saves for it): 737 → 693 Mcycles. The last three now ride in
+  registers the lane loop uses only between their load and store, the
+  zeroed slots start as `movi`, and the per-step `ci` splat is hoisted:
+  1.12× → 1.08× C at 4000. Sinking the twelve slot stores to the loop's
+  exit measured under 1% by hand; the rest is clang inlining mbrot8.
 - Tail recursion through a `ref` parameter on aarch64 (2026-12-22): turning
   binarytrees' `check_node(ref node.right)` into a jump with an accumulator
   register (an asm pass over `bl F; add xS, xS, x0` before the return)

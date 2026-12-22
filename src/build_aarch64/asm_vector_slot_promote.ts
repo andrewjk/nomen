@@ -44,8 +44,14 @@ import { function_end, function_names } from "./asm_function_extent.ts";
  * carries too: its low half is pushed after the frame record and popped
  * before each frame pop (see callee_frame_ok for when that is safe).
  *
+ * Past those, a v16–v31 register the loop names only between the slot's
+ * loads and its stores carries it in that gap (see gap_carrier).
+ *
  * Slots are promoted while carriers last, those stored latest in the loop
- * first: their reload is the nearest the back-edge.
+ * first: their reload is the nearest the back-edge. A slot zeroed in the
+ * straight run before the loop starts its carrier with `movi` instead of a
+ * load (see known_zero), and loop-invariant splats are made once before
+ * the loop first (see hoist_broadcasts).
  *
  * Kill-switch: `set_vector_slot_promote_enabled(false)`.
  */
@@ -122,7 +128,13 @@ export function vector_slot_promote_lines(input: string[]): string[] {
 	for (let p = 0; p < lines.length; p++) {
 		if (code_of(lines[p]) !== STP_FRAME) continue;
 		names ??= function_names(lines);
-		const end = function_end(lines, p, names);
+		let end = function_end(lines, p, names);
+		const hoisted = hoist_broadcasts(lines, p, end);
+		if (hoisted) {
+			out = hoisted.lines;
+			lines = out;
+			end += hoisted.added;
+		}
 		const next = promote_function(lines, p, end);
 		if (next) {
 			out = next.lines;
@@ -133,6 +145,122 @@ export function vector_slot_promote_lines(input: string[]): string[] {
 		}
 	}
 	return out ?? input;
+}
+
+const BROADCAST_FMOV_RE = /^fmov d(\d+), d(\d+)$/;
+
+/**
+ * Loop-invariant broadcasts hoisted out of loops. A vectorised body splats
+ * a scalar at each use, `fmov dA, dB` then `dup vA.2d, vA.d[0]`, so an
+ * unrolled body repeats it:
+ *
+ *   L.top:                              fmov d9, d16
+ *     fmov d9, d16                      dup v9.2d, v9.d[0]
+ *     dup v9.2d, v9.d[0]         →    L.top:
+ *     fadd v0.2d, v15.2d, v9.2d          fadd v0.2d, v15.2d, v9.2d
+ *     …                                  …
+ *     fmov d9, d16                       fadd v1.2d, v15.2d, v9.2d
+ *     dup v9.2d, v9.d[0]
+ *     fadd v1.2d, v15.2d, v9.2d
+ *
+ * Sound when (in a loop loop_ok accepts) every pair is the same, B is named
+ * nowhere else in the loop (so the value splatted never changes), nothing
+ * else in the loop writes A, and A is written before it is read on the
+ * first way through the loop and on every way out of it: the pairs then
+ * only ever rewrite the value A already holds.
+ */
+function hoist_broadcasts(
+	lines: string[],
+	start: number,
+	end: number,
+): { lines: string[]; added: number } | null {
+	if (!lines.slice(start, end).some((l) => l.includes("dup v"))) return null;
+	const code: string[] = [];
+	for (let i = start; i < end; i++) {
+		const t = code_of(lines[i]);
+		if (t.includes("\n")) return null;
+		code.push(t);
+	}
+	const labels = new Map<string, number>();
+	const jumps: [number, string][] = [];
+	for (let i = 0; i < code.length; i++) {
+		const l = LABEL_RE.exec(code[i]);
+		if (l) labels.set(l[1], i);
+		const b = BRANCH_RE.exec(code[i]);
+		if (b) jumps.push([i, b[1]]);
+	}
+	const drop = new Set<number>();
+	const inserts = new Map<number, string[]>();
+	for (const [e, target] of jumps) {
+		const h = labels.get(target);
+		if (h === undefined || h >= e || inserts.has(h)) continue;
+		if (!loop_ok(code, h, e, labels, jumps)) continue;
+		let pair: [number, number] | null = null;
+		const at: number[] = [];
+		let ok = true;
+		for (let i = h + 1; i < e && ok; i++) {
+			const f = BROADCAST_FMOV_RE.exec(code[i]);
+			if (!f || code[i + 1] !== `dup v${f[1]}.2d, v${f[1]}.d[0]`) continue;
+			const a = Number(f[1]);
+			const b = Number(f[2]);
+			if (a === b || (pair && (pair[0] !== a || pair[1] !== b))) ok = false;
+			pair = [a, b];
+			at.push(i);
+			i++;
+		}
+		if (!ok || !pair || at.some((i) => drop.has(i))) continue;
+		const [a, b] = pair;
+		const mine = new Set(at.flatMap((i) => [i, i + 1]));
+		for (let i = h; i <= e && ok; i++) {
+			if (mine.has(i)) continue;
+			const names = new Set<number>();
+			vector_names(code[i], names);
+			if (names.has(b)) ok = false;
+			else if (names.has(a)) {
+				// A read is fine; a write (A as the destination) is not.
+				// Any load naming it (ldp's second register, ld1's list)
+				// counts as a write too.
+				const d = /^(\S+) [bhsdqv](\d+)\b/.exec(code[i]);
+				if (code[i].startsWith("ld") || code[i].includes("{")) ok = false;
+				else if (
+					d &&
+					Number(d[2]) === a &&
+					!STORE_RE.test(code[i]) &&
+					!/^(?:fcmp|fcmpe|cmp|tst)\b/.test(code[i])
+				) {
+					ok = false;
+				}
+			}
+		}
+		if (!ok || !written_first(code, h + 1, a, labels)) continue;
+		const exits: number[] = [];
+		for (const [from, to] of jumps) {
+			if (from < h || from > e) continue;
+			const x = labels.get(to);
+			if (x !== undefined && (x < h || x > e)) exits.push(x);
+		}
+		if (!/^b\s/.test(code[e])) exits.push(e + 1);
+		if (!exits.every((x) => written_first(code, x, a, labels))) continue;
+		for (const i of mine) drop.add(i);
+		inserts.set(h, [code[at[0]], code[at[0] + 1]]);
+	}
+	if (inserts.size === 0) return null;
+	const out = lines.slice(0, start);
+	let added = 0;
+	for (let i = 0; i < code.length; i++) {
+		const pre = inserts.get(i);
+		if (pre) {
+			out.push(...pre);
+			added += pre.length;
+		}
+		if (drop.has(i)) {
+			added -= 1;
+			continue;
+		}
+		out.push(lines[start + i]);
+	}
+	out.push(...lines.slice(end));
+	return { lines: out, added };
 }
 
 interface Slot {
@@ -183,15 +311,22 @@ function promote_function(
 		);
 		const pre: string[] = [];
 		for (const s of slots) {
-			if (free.length === 0) break;
 			// An inner loop took it already.
 			if ([...s.loads, ...s.stores].some((i) => replace.has(i))) continue;
 			const ld = entry_load(s.off);
 			if (!ld) continue;
-			const c = free.shift()!;
+			let c: number | undefined = free.shift();
+			if (c === undefined) {
+				for (let r = 16; r <= 31 && c === undefined; r++) {
+					if (!taken.has(r) && gap_carrier(code, h, e, s, r, labels, jumps)) c = r;
+				}
+			}
+			if (c === undefined) continue;
 			taken.add(c);
 			if (c < 16) saved.push(c);
-			pre.push(ld.replace("#", `q${c}, [x29, #`) + "]");
+			pre.push(
+				known_zero(code, h, s.off) ? `movi v${c}.2d, #0` : ld.replace("#", `q${c}, [x29, #`) + "]",
+			);
 			for (const i of s.loads) {
 				const m = Q_ACCESS_RE.exec(code[i])!;
 				replace.set(i, `mov v${m[2]}.16b, v${c}.16b`);
@@ -293,14 +428,74 @@ function carriers(
 	return out;
 }
 
+/**
+ * Whether v16–v31 register `r`, which loop [h, e] names, can still carry
+ * slot `s`: the loop uses it only in a straight run that every load of the
+ * slot precedes and every store follows. From the run's first line (a
+ * whole write, so the value r held is never read there) to the slot's
+ * last store there is no label and no branch, so a path that reaches the
+ * run (no label a jump names) passes every store after it, and each
+ * store's copy restores r. A
+ * path that skips the run never touches r. Either way r holds the slot at
+ * each load. Every way out writes r before reading it.
+ */
+function gap_carrier(
+	code: string[],
+	h: number,
+	e: number,
+	s: Slot,
+	r: number,
+	labels: Map<string, number>,
+	jumps: [number, string][],
+): boolean {
+	let first = -1;
+	let last = -1;
+	for (let i = h; i <= e; i++) {
+		const names = new Set<number>();
+		vector_names(code[i], names);
+		if (!names.has(r)) continue;
+		if (first < 0) first = i;
+		last = i;
+	}
+	if (first < 0) return false;
+	if (s.loads.some((i) => i >= first) || s.stores.some((i) => i <= last)) return false;
+	if (!written_first(code, first, r)) return false;
+	const end = Math.max(...s.stores);
+	const targets = new Set(jumps.map(([, to]) => to));
+	for (let i = first; i <= end; i++) {
+		const t = code[i];
+		const l = LABEL_RE.exec(t);
+		// A label nothing jumps to (an unrolled loop's leftover) is no way in.
+		if ((l && targets.has(l[1])) || BRANCH_RE.test(t) || /^(?:br|ret)\b/.test(t)) return false;
+	}
+	const exits: number[] = [];
+	for (const [from, target] of jumps) {
+		if (from < h || from > e) continue;
+		const at = labels.get(target);
+		if (at !== undefined && (at < h || at > e)) exits.push(at);
+	}
+	if (!/^b\s/.test(code[e])) exits.push(e + 1);
+	return exits.every((x) => written_first(code, x, r, labels));
+}
+
 /** Ops whose vector destination is also read (lanes kept, or accumulated). */
 const DEST_READ = /^(?:fml[as]|ml[as]|bsl|bi[tf]|ins|sri|sli|[su]dot|fcmla|tbx)\b/;
 
-/** Whether the straight run from `at` fully writes vector register `r`
- *  before reading it; a branch or the end of the run is "no". */
-function written_first(code: string[], at: number, r: number): boolean {
+/** Whether every path from `at` fully writes vector register `r` before
+ *  reading it. Branches to a known label are followed (a line seen before
+ *  on the path counts as "yes": a loop back to it reads nothing new); any
+ *  other way out is "no". Without `labels`, a branch is "no". */
+function written_first(
+	code: string[],
+	at: number,
+	r: number,
+	labels?: Map<string, number>,
+	seen: Set<number> = new Set(),
+): boolean {
 	for (let i = at; i < code.length; i++) {
 		const t = code[i];
+		if (seen.has(i)) return true;
+		seen.add(i);
 		if (t === "" || LABEL_RE.test(t)) continue;
 		if (/^ret\b/.test(t) || /^bl\s/.test(t)) return true;
 		const names = new Set<number>();
@@ -313,7 +508,46 @@ function written_first(code: string[], at: number, r: number): boolean {
 			vector_names(t.slice(m[0].length), rest);
 			return !rest.has(r);
 		}
-		if (/^(?:b|br|cbn?z|tbn?z)\b|^b\./.test(t)) return false;
+		if (/^(?:b|br|cbn?z|tbn?z)\b|^b\./.test(t)) {
+			const br = BRANCH_RE.exec(t);
+			const to = br && labels ? labels.get(br[1]) : undefined;
+			if (to === undefined) return false;
+			if (!written_first(code, to, r, labels, seen)) return false;
+			if (/^b\s/.test(t)) return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Whether the 16 frame bytes at x29+`off` are known zero on the way into
+ * loop header `h`: walking back through the straight run before it
+ * (conditional branches fall through into it), the last store to each byte
+ * is of `xzr`/`wzr`. A label, a call, a store the frame can't place, or a
+ * write to x29 ends the walk; a byte it hasn't settled by then is unknown.
+ */
+function known_zero(code: string[], h: number, off: number): boolean {
+	const settled = new Set<number>();
+	for (let i = h - 1; i >= 0; i--) {
+		const t = code[i];
+		if (t === "") continue;
+		// A conditional branch's fall-through is the run's only way on; a
+		// label is another way in.
+		if (/^b\.|^(?:cbn?z|tbn?z)\b/.test(t)) continue;
+		if (LABEL_RE.test(t) || /^(?:b|bl|blr|br|ret|svc)\b/.test(t)) return false;
+		if (/^\S+ (?:x29|w29)\b/.test(t) && !STORE_RE.test(t)) return false;
+		if (!STORE_RE.test(t)) continue;
+		const mem = MEM_RE.exec(t);
+		if (!mem || mem[1] !== "x29" || /\]!|\], #/.test(t)) return false;
+		const at = Number(mem[2] ?? 0);
+		const w = store_width(t);
+		const zero = /^st(?:u?r[bh]?|p) (?:[xw]zr)(?:, [xw]zr)?, \[/.test(t);
+		for (let b = Math.max(at, off); b < Math.min(at + w, off + 16); b++) {
+			if (settled.has(b)) continue;
+			if (!zero) return false;
+			settled.add(b);
+		}
+		if (settled.size === 16) return true;
 	}
 	return false;
 }

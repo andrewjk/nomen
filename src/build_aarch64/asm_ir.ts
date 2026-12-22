@@ -162,6 +162,9 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 			["f", "r"], // dup v0.2d, x0 / dup v0.4s, w0 (gpr splat)
 		],
 	},
+	// movi v0.2d, #0 — a zeroed vector (asm_vector_slot_promote's carrier
+	// for a slot zeroed before its loop).
+	movi: { shapes: [["f", "i"]] },
 	movz: { shapes: [["r", "i"]] },
 	// movk keeps bit-position 16/32/48 — the immediate's shift qualifier is
 	// absorbed by the operand parser (a shift may follow an immediate).
