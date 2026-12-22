@@ -991,6 +991,13 @@ export function merge_scalar_bounds(status: CheckStatus, arms: CheckStatus[]) {
 			alias_of: merge((v) => v.alias_of, same),
 		};
 		Object.assign(value, merged);
+
+		const lengths = arms.map((a) => known_type_length(a.values[i]));
+		if (lengths.some((n) => n !== lengths[0])) {
+			forget_type_length(value);
+		} else if (lengths[0] !== undefined) {
+			value.type = first.type;
+		}
 	}
 }
 

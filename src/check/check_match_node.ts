@@ -21,6 +21,7 @@ import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_er
 import { merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
 import { unwrap_case_bindings } from "./utils/generic_arg_wrap.ts";
 import lower_match_patterns, { has_rich_patterns } from "./utils/match_patterns.ts";
+import { merge_null_state } from "./utils/may_be_null.ts";
 import {
 	outer_scope_moved,
 	record_loop_exit_moves,
@@ -298,6 +299,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		if (!match_is_exhaustive(match_node, match_type, status)) arms.push(status);
 		merge_scalar_bounds(status, arms);
 		merge_path_bounds(status, arms);
+		merge_null_state(status, arms);
 	}
 
 	if (!match_node.else_branch) {

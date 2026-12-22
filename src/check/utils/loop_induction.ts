@@ -24,6 +24,7 @@ import {
 	set_known_path_value,
 	string_to_node,
 } from "./flow_bounds.ts";
+import { apply_nulled, nulled_since } from "./loop_facts.ts";
 import { exit_kind } from "./moved_variables.ts";
 import narrow_condition from "./narrow_condition.ts";
 
@@ -210,6 +211,35 @@ export function keep_reset_paths(
 	}
 }
 
+/**
+ * A variable that a pass ends with null is null when the next one starts,
+ * though the body was checked as if it weren't. Check a copy that starts with
+ * it null, and report what that finds.
+ */
+export function check_null_entry(
+	trial: LoopTrial | undefined,
+	body: CheckStatus,
+	status: CheckStatus,
+): void {
+	if (!trial) return;
+	const { loop, entry } = trial;
+	const falls_through = exit_kind(loop) === undefined || !!loop.update;
+	let ends = [...(body.loop_continues ?? []), ...(falls_through ? [body] : [])];
+	let errors: CompileError[] = [];
+	for (;;) {
+		// Each round adds a name or path to `entry`, so this ends.
+		const nulled = nulled_since(entry, ends);
+		if (!nulled.names.size && !nulled.paths.size) break;
+		apply_nulled(nulled, entry);
+		({ errors, ends } = run_trial(trial, []));
+	}
+	for (const error of errors) {
+		if (error.code !== "variable_may_be_null") continue;
+		if (status.errors.some((e) => e.code === error.code && e.start === error.start)) continue;
+		status.errors.push(error);
+	}
+}
+
 /** Why an access that a first pass would prove isn't proved. */
 function loop_note(start: number, named: Map<number, Set<string>>, changed: Set<string>): string {
 	const name = [...(named.get(start) ?? [])].find((n) => changed.has(n));
@@ -240,7 +270,10 @@ function collect_names(node: BaseNode, names: Set<string>): void {
 }
 
 /** Check a copy of the loop with `facts` assumed at the top of its body. */
-function run_trial(trial: LoopTrial, facts: Fact[]): { errors: CompileError[]; kept: Fact[] } {
+function run_trial(
+	trial: LoopTrial,
+	facts: Fact[],
+): { errors: CompileError[]; kept: Fact[]; ends: CheckStatus[] } {
 	const loop = clone_node(trial.loop) as ForLoopNode | WhileLoopNode;
 	const status = isolated(trial.entry);
 	const base = status.values.length;
@@ -262,7 +295,7 @@ function run_trial(trial: LoopTrial, facts: Fact[]): { errors: CompileError[]; k
 		if (loop.update) check_node(clone_node(loop.update), end);
 		kept = kept.filter((f) => evaluate_const_condition(f.condition, end) === true);
 	}
-	return { errors: status.errors, kept };
+	return { errors: status.errors, kept, ends };
 }
 
 /**

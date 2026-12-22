@@ -1,7 +1,6 @@
 import add_error from "../add_error.ts";
 import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
-import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
 import { get_built_in_type, is_int_type, is_scalar_type } from "../built_in_types.ts";
@@ -53,6 +52,7 @@ import is_place from "./utils/is_place.ts";
 import { const_literal } from "./utils/literal_const.ts";
 import { lock_root_of } from "./utils/lock_borrow.ts";
 import materialize_type from "./utils/materialize_type.ts";
+import { value_may_be_null } from "./utils/may_be_null.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
 import {
@@ -520,7 +520,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					: decl.func_return_type || decl.type,
 			is_set: !!decl.value,
 			start: decl.start,
-			is_null: decl_starts_null(decl, status),
+			is_null: !!decl.value && value_may_be_null(decl.value, status),
 			const_value: declaration === "const" ? extract_const_value(decl.value) : undefined,
 			const_int: const_int_of(declaration, decl, status),
 			decl_key: (decl.decl_key ??= {}),
@@ -1503,7 +1503,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				(decl.value as ValueNode | undefined)?.is_borrowed_coalesce ||
 				undefined,
 			start: decl.start,
-			is_null: decl_starts_null(decl, status),
+			is_null: !!decl.value && value_may_be_null(decl.value, status),
 			const_value: declaration === "const" ? extract_const_value(decl.value) : undefined,
 			const_int: const_int_of(declaration, decl, status),
 			decl_key: (decl.decl_key ??= {}),
@@ -2002,34 +2002,6 @@ export function slot_load_primitive(call: AccessFunctionCallNode): string {
 		default:
 			return "get_ptr";
 	}
-}
-
-/**
- * Whether a declaration's binding MAY BE NULL as it starts: a `null`
- * literal, or a nullable value produced by a call (`find(id)`,
- * `grid.at_or_null(i)`) or a `?.` chain — read only after a `!= null` guard
- * or through `??` / `?.`, exactly like a nullable parameter.
- */
-function decl_starts_null(decl: DeclarationNode, status: CheckStatus): boolean {
-	const value = decl.value;
-	if (!value) return false;
-	if (value.node_type === "value") {
-		const name = (value as ValueNode).value;
-		if (name === "null") return true;
-		// A copy of a may-be-null binding may be null too.
-		return !!status.values.findLast((v) => v.name === name)?.is_null;
-	}
-	const is_call =
-		value.node_type === "func_call" ||
-		value.node_type === "null_access" ||
-		(value.node_type === "access" && (value as AccessNode).access.node_type === "access_func") ||
-		// A read after a `?.` hop (`a?.b.c`) is null whenever the chain is.
-		(value.node_type === "access" && has_null_chain((value as AccessNode).target));
-	if (!is_call) return false;
-	// The PRODUCER's type decides: `var string? s = own.copy()` never holds
-	// null, whatever the declared type allows.
-	const t = type_from_value_node(value, status);
-	return !!t && (!!t.is_nullable_array || (!!t.is_nullable && !t.is_array));
 }
 
 /**

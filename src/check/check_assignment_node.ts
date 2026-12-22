@@ -10,7 +10,7 @@ import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
-import clone_node from "../nodes/clone_node.ts";
+import clone_node, { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
@@ -72,6 +72,7 @@ import {
 } from "./utils/hoist_array_temp.ts";
 import is_place from "./utils/is_place.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
+import { value_may_be_null } from "./utils/may_be_null.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
 import {
@@ -523,9 +524,7 @@ export default function check_assignment_node(
 	if (assign.left_value.node_type === "access") {
 		const lhs_path = expr_to_string(assign.left_value);
 		if (lhs_path) {
-			const rhs_is_null =
-				assign.right_value.node_type === "value" &&
-				(assign.right_value as ValueNode).value === "null";
+			const rhs_is_null = value_may_be_null(assign.right_value, status);
 			if (!status.null_paths) status.null_paths = new Set();
 			if (rhs_is_null) status.null_paths.add(lhs_path);
 			else status.null_paths.delete(lhs_path);
@@ -1019,7 +1018,14 @@ export default function check_assignment_node(
 		// Only a WHOLE-variable reassignment can: a write through an element
 		// or field (`ns.at(0).v = 5`) leaves a fixed array's length intact,
 		// and clearing it would fail every later `ns.at(k)` bounds proof.
-		if (assign.left_value.node_type === "value") left_value.type.length = undefined;
+		if (assign.left_value.node_type === "value") {
+			// A string's goes on a type of its own: branch statuses share the
+			// variable's, and this holds only on this path.
+			if (left_value.type.name === "string" && !left_value.type.is_array) {
+				left_value.type = clone_type(left_value.type);
+			}
+			left_value.type.length = undefined;
+		}
 		// Reassigning a bare variable reclaims its old value. For a `view`
 		// borrow rooted here (a string/array slice into the old buffer), that
 		// backing storage is freed at the reassignment, so the view dangles —
@@ -1110,11 +1116,15 @@ export default function check_assignment_node(
 		mark_holds_async_scoped(left_value.name, assign.right_value, status);
 	}
 
-	// Update is_null based on the RHS value
-	if (left_value.declaration === "var") {
-		const rhs_is_null =
-			assign.right_value.node_type === "value" && (assign.right_value as any).value === "null";
+	// Update is_null based on the RHS value (a field's is tracked by path, below)
+	if (left_value.declaration === "var" && assign.left_value.node_type === "value") {
+		const rhs_is_null = value_may_be_null(assign.right_value, status);
 		left_value.is_null = rhs_is_null || undefined;
+	}
+	// The same for a field path, now that the right side's type is known.
+	if (assign.left_value.node_type === "access" && value_may_be_null(assign.right_value, status)) {
+		const path = expr_to_string(assign.left_value);
+		if (path) status.null_paths = new Set(status.null_paths).add(path);
 	}
 
 	// Make sure that the types match

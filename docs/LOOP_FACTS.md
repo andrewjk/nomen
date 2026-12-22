@@ -169,8 +169,13 @@ reads the unchecked body instead and covers more than counters:
   its lower bounds, and one that can't be found changes everything;
 - the length a string or heap array was made with, which sits on its type;
 - what a name stands for (`const n = xs.length`), non-zero and disjointness
-  facts;
-- null checks, for a variable or path the loop sets to `null`.
+  facts.
+
+Null state works the other way round, because dropping a null error would leave
+the read half-checked: the body is checked as if nothing changed, and if a pass
+can end with a variable null, `check_null_entry` checks a copy that starts with
+it null and reports what that finds. A body that can't be copied (see part 4)
+starts with every nullable it assigns possibly null.
 
 A rejected access that the pre-loop facts would have proved says so: "'i'
 changes in this loop, so what was known before the loop may not hold here".
@@ -228,7 +233,7 @@ last, which only checks that it isn't vectorized, got a bound.
 
 ## Known limits
 
-- The candidates are comparisons. A non-zero, disjointness or null fact that
+- The candidates are comparisons. A non-zero or disjointness fact that
   every pass keeps is still forgotten; guard it inside the loop.
 - A fact is only a candidate if it was known before the loop. `i <= s.length`
   isn't found when the loop starts from `i = 0`.

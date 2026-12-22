@@ -14,8 +14,9 @@ import {
 	forget_loop_changed_paths,
 	keep_loop_invariant_paths,
 } from "./utils/flow_bounds.ts";
-import { mark_nulled, widen_loop_entry } from "./utils/loop_facts.ts";
+import { mark_nullable_assigned, mark_nulled, widen_loop_entry } from "./utils/loop_facts.ts";
 import {
+	check_null_entry,
 	keep_reset_paths,
 	prepare_trial,
 	settle_trial,
@@ -37,10 +38,11 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	const exact_before = exact_paths_before_loop(status);
 	let while_status = clone_status(status);
 	while_status.loop_exit_moves = { base: body_base, broke: new Set(), continued: new Set() };
-	while_status.loop_continues = undefined;
+	while_status.loop_continues = [];
 	const facts_before = snapshot_facts(while_status);
 	widen_loop_entry(while_loop, while_status);
 	const trial = prepare_trial(while_loop, facts_before, while_status);
+	if (!trial) mark_nullable_assigned(while_loop, while_status);
 
 	check_node(while_loop.condition, while_status);
 	// Temps hoisted while checking the condition that promote_allocations
@@ -76,6 +78,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 		while_loop.update = scope_loop_update(while_loop.update, while_status);
 	}
 	settle_trial(trial, while_status);
+	check_null_entry(trial, while_status, status);
 
 	// The body may have executed before the post-loop code, so invalidations
 	// performed in it persist into the enclosing scope.
@@ -95,7 +98,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	// after the loop.
 	forget_loop_assigned_bounds(while_loop, status, while_loop.condition);
 	forget_loop_changed_paths(while_loop, status);
-	mark_nulled(while_loop, status);
+	mark_nulled(while_loop, while_status, status);
 	keep_loop_invariant_paths(while_loop, exact_before, while_status, status);
 	keep_reset_paths(trial, exact_before, status);
 

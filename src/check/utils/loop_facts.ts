@@ -15,6 +15,7 @@ import {
 	grow_field,
 	struct_at_path,
 } from "./flow_bounds.ts";
+import { value_may_be_null } from "./may_be_null.ts";
 
 /**
  * Loop entry (docs/LOOP_FACTS.md). A loop body is checked once but runs many
@@ -44,7 +45,6 @@ export function widen_loop_entry(loop: BaseNode, status: CheckStatus): void {
 		for (const child of child_nodes(node)) visit(child);
 	};
 	for (const child of child_nodes(loop)) visit(child);
-	mark_nulled(loop, status);
 }
 
 /** Whether every function a call by this name could reach declares no effect. */
@@ -99,22 +99,82 @@ function grown_fields(mutators: FunctionNode[]): string[] {
 }
 
 /**
- * A variable or field path the loop sets to `null` may be null when a pass
- * starts, whatever it held before the loop.
+ * After a loop: a variable or field path that any assignment in it may have set
+ * to `null` may be null, as may one that a pass ends with null (`body`).
  */
-export function mark_nulled(loop: BaseNode, status: CheckStatus): void {
+export function mark_nulled(loop: BaseNode, body: CheckStatus, status: CheckStatus): void {
+	const nulled = nulled_since(status, [body]);
+	each_assignment(loop, ({ left_value, right_value }) => {
+		if (value_may_be_null(right_value, status)) add_target(left_value, nulled);
+	});
+	apply_nulled(nulled, status);
+}
+
+/**
+ * At loop entry, where the body can't be tried again (see check_null_entry):
+ * anything the loop assigns may be null when a pass starts, unless every value
+ * is one that plainly isn't.
+ */
+export function mark_nullable_assigned(loop: BaseNode, status: CheckStatus): void {
+	const nulled: Nulled = { names: new Set(), paths: new Set() };
+	each_assignment(loop, ({ left_value, right_value }) => {
+		const never_null =
+			right_value.node_type === "value"
+				? /^(["'\d-]|true$|false$)/.test(String((right_value as ValueNode).value))
+				: right_value.node_type === "op" ||
+					(right_value.node_type === "func_call" &&
+						status.structs.some((s) => s.name === (right_value as FunctionCallNode).name));
+		if (!never_null) add_target(left_value, nulled);
+	});
+	for (const name of nulled.names) {
+		const type = status.values.findLast((v) => v.name === name)?.type;
+		if (!type?.is_nullable && !type?.is_nullable_array) nulled.names.delete(name);
+	}
+	apply_nulled(nulled, status);
+}
+
+/** What may be null: variables by name, field paths by path. */
+export interface Nulled {
+	names: Set<string>;
+	paths: Set<string>;
+}
+
+/** What may be null in any of `ends` that isn't in `entry`. */
+export function nulled_since(entry: CheckStatus, ends: CheckStatus[]): Nulled {
+	const out: Nulled = { names: new Set(), paths: new Set() };
+	for (const end of ends) {
+		for (const [i, value] of entry.values.entries()) {
+			if (end.values[i]?.is_null && !value.is_null) out.names.add(value.name);
+		}
+		for (const path of end.null_paths ?? []) {
+			const known = entry.values.some((v) => v.name === path.split(".")[0]);
+			if (known && !entry.null_paths?.has(path)) out.paths.add(path);
+		}
+	}
+	return out;
+}
+
+export function apply_nulled({ names, paths }: Nulled, status: CheckStatus): void {
+	for (const name of names) {
+		const decl = status.values.findLast((v) => v.name === name);
+		if (decl) decl.is_null = true;
+	}
+	if (paths.size) status.null_paths = new Set([...(status.null_paths ?? []), ...paths]);
+}
+
+function add_target(target: BaseNode, nulled: Nulled): void {
+	if (target.node_type === "value") {
+		nulled.names.add((target as ValueNode).value);
+		return;
+	}
+	const path = expr_to_string(target);
+	if (path) nulled.paths.add(path);
+}
+
+function each_assignment(loop: BaseNode, note: (assign: AssignmentNode) => void): void {
 	const visit = (node: BaseNode): void => {
-		if (node.node_type === "assign") {
-			const { left_value, right_value } = node as AssignmentNode;
-			const nulls =
-				right_value.node_type === "value" && (right_value as ValueNode).value === "null";
-			if (nulls && left_value.node_type === "value") {
-				const decl = status.values.findLast((v) => v.name === (left_value as ValueNode).value);
-				if (decl) decl.is_null = true;
-			} else if (nulls) {
-				const path = expr_to_string(left_value);
-				if (path) status.null_paths = new Set(status.null_paths).add(path);
-			}
+		if (node.node_type === "assign" && !(node as AssignmentNode).operator) {
+			note(node as AssignmentNode);
 		}
 		for (const child of child_nodes(node)) visit(child);
 	};

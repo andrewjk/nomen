@@ -711,20 +711,6 @@ reproduce under lldb (timing), and macOS wrote no crash report for it. 64
 client fibers and 64 handler fibers on few workers; suspect a fiber/netpoller
 wake race.
 
-## A branch that nulls a variable or replaces a string leaves stale facts
-
-After an `if`, `switch` or `match`, two facts aren't merged from the arms (every
-other bound is, by `merge_scalar_bounds` / `merge_path_bounds`):
-
-- **Null state.** `var P? p = P(3)`, `if m > 1 { p = null }`, then `p.v`
-  compiles and reads through null. `check_if_else_node` keeps the original
-  `is_null` when both arms fall through; `check_switch_node` and
-  `check_match_node` don't look at it.
-- **A string literal's length.** `var s = "abc"`, `if c { s = "abcdef" }`, then
-  `s.at(5)` compiles. An assignment writes the length to the variable's `type`,
-  which the cloned branch statuses share. `forget_type_length`
-  (src/check/utils/flow_bounds.ts) already does this for loops.
-
 ## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 
 `is_headerless` drops the vtable word from non-owning nullable wrappers whose

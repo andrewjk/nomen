@@ -9,6 +9,7 @@ import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
+import { merge_null_state } from "./utils/may_be_null.ts";
 import {
 	outer_scope_moved,
 	record_loop_exit_moves,
@@ -138,16 +139,6 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 			}
 		}
 
-		// is_null propagation: if only one branch falls through, inherit its null state.
-		// This handles guard clauses like: if thing == null { return } — after this,
-		// thing is known to be non-null.
-		if (if_falls_through && !else_falls_through) {
-			value.is_null = if_status.values[i].is_null;
-		} else if (else_falls_through && !if_falls_through) {
-			value.is_null = else_status.values[i].is_null;
-		}
-		// If both fall through, keep original is_null (conservative)
-
 		// Borrow invalidation: a borrow invalidated in any branch that can fall
 		// through is invalidated afterwards (either path may have executed).
 		if (if_falls_through && if_status.values[i]?.borrow_invalidated) {
@@ -172,29 +163,7 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	merge_scalar_bounds(status, arms);
 	merge_path_bounds(status, arms);
 
-	// May-be-null path reconciliation: a path stays "may be null" after the if
-	// if ANY reachable fall-through branch has it (the branch clones start
-	// from the parent's set, so untouched paths survive; this is the
-	// conservative union). Guard clauses fall out naturally: for
-	// `if x == null { return }`, only the else path reaches the code after,
-	// and its set has `x` cleared.
-	{
-		const if_nn = if_status.null_paths;
-		const else_nn = else_status.null_paths;
-		let merged: Set<string> | undefined;
-		if (if_falls_through && else_falls_through) {
-			merged = new Set<string>();
-			for (const p of if_nn ?? []) merged.add(p);
-			for (const p of else_nn ?? []) merged.add(p);
-		} else if (if_falls_through) {
-			merged = if_nn ? new Set(if_nn) : undefined;
-		} else if (else_falls_through) {
-			merged = else_nn ? new Set(else_nn) : undefined;
-		} else {
-			merged = status.null_paths;
-		}
-		status.null_paths = merged;
-	}
+	merge_null_state(status, arms);
 
 	// Moved-variable reconciliation (the dual of the null_paths merge): the
 	// arm clones start from the parent's moved set — parent facts stay

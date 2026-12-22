@@ -10,6 +10,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import { apply_bounds, merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
+import { merge_null_state } from "./utils/may_be_null.ts";
 import {
 	outer_scope_moved,
 	record_loop_exit_moves,
@@ -146,6 +147,7 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 		}
 		merge_scalar_bounds(status, arms);
 		merge_path_bounds(status, arms);
+		merge_null_state(status, arms);
 	}
 
 	if (!switch_node.else_branch) {
