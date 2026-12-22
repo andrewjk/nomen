@@ -1,5 +1,6 @@
 import { join_lines, lines_include, split_lines } from "../build_common/asm_lines.ts";
 import { analyze_function_at_lines } from "./asm_cycle_dead_moves.ts";
+import { function_entries } from "./asm_function_extent.ts";
 import { compute_live_in, live_before, mask_from_names, xw_live } from "./asm_liveness.ts";
 /**
  * Splice parameter re-homing.
@@ -26,7 +27,6 @@ import { compute_live_in, live_before, mask_from_names, xw_live } from "./asm_li
 const PUSH_RE = /^(str|stp) .*\[sp, #-16\]!$/;
 const POP_RE = /^(ldr|ldp) .*\[sp\], #16$/;
 const SAVE_RE = /^str (x(?:19|2[0-2])), \[sp, #-16\]!$/;
-const STP_FRAME = "stp x29, x30, [sp, #-16]!";
 // Caller-saved registers the splice body may take over. Not x16/x17: they
 // are the intra-statement scratch pool, which later passes (loop slot
 // promotion) take without a liveness check.
@@ -215,25 +215,16 @@ export function rehome_splice_registers_lines(input: string[]): string[] {
 	// Function entries: a frame-record push straight after a label, alias or
 	// directive (a raw block's own fp/lr push is not one), so the "named
 	// nowhere else" test covers the whole function.
-	const entries: number[] = [];
+	const entries = function_entries(lines);
 	const jumps_to = new Map<string, number[]>();
-	let prev = "";
 	for (let i = 0; i < lines.length; i++) {
 		const t = lines[i].trim();
-		if (t === "") continue;
-		if (
-			t === STP_FRAME &&
-			(prev.endsWith(":") || /^[\w.$]+ = [\w.$]+$/.test(prev) || prev.startsWith(".globl"))
-		) {
-			entries.push(i);
-		}
 		const target = branch_target(t);
 		if (target !== undefined) {
 			const list = jumps_to.get(target);
 			if (list) list.push(i);
 			else jumps_to.set(target, [i]);
 		}
-		prev = t;
 	}
 	let any = false;
 	for (let c = 0; c < entries.length; c++) {

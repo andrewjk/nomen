@@ -1,4 +1,4 @@
-import { function_end, function_names } from "./asm_function_extent.ts";
+import { function_end, function_entries, function_names } from "./asm_function_extent.ts";
 
 /**
  * Dead local areas in functions that make calls.
@@ -50,7 +50,6 @@ export function set_dead_frame_drop_enabled(enabled: boolean): void {
 	dead_frame_on = enabled;
 }
 
-const STP_FRAME = "stp x29, x30, [sp, #-16]!";
 const LDP_FRAME = "ldp x29, x30, [sp], #16";
 const CALLEE = "(?:x19|x2[0-8]|d(?:[89]|1[0-5]))";
 const PUSH_RE = new RegExp(
@@ -131,19 +130,7 @@ function drop_area(lines: string[], start: number, end: number): boolean {
 export function drop_dead_frames_lines(input: string[]): string[] {
 	if (!dead_frame_on) return input;
 	const lines = input.slice();
-	const entries: number[] = [];
-	let prev = "";
-	for (let i = 0; i < lines.length; i++) {
-		const t = lines[i].trim();
-		if (t === "") continue;
-		if (
-			t === STP_FRAME &&
-			(prev.endsWith(":") || /^[\w.$]+ = [\w.$]+$/.test(prev) || prev.startsWith(".globl"))
-		) {
-			entries.push(i);
-		}
-		prev = t;
-	}
+	const entries = function_entries(lines);
 	let any = false;
 	const names = entries.length > 0 ? function_names(lines) : new Set<string>();
 	for (let c = 0; c < entries.length; c++) {

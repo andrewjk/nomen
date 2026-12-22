@@ -1,4 +1,5 @@
 import { tail_targets } from "./asm_liveness.ts";
+import { is_fact_line } from "./param_fields.ts";
 
 /**
  * Function extents over emitted assembly.
@@ -32,6 +33,25 @@ import { tail_targets } from "./asm_liveness.ts";
 const STP_FRAME = "stp x29, x30, [sp, #-16]!";
 const FRAME_POP = "ldp x29, x30, [sp], #16";
 const NAME_RE = /[A-Za-z_.$][\w.$]*/g;
+
+/** The frame-record pushes that open a function: straight after its label,
+ *  alias or directive, fact lines aside. A raw block's own push is not one. */
+export function function_entries(lines: string[]): number[] {
+	const entries: number[] = [];
+	let prev = "";
+	for (let i = 0; i < lines.length; i++) {
+		const t = lines[i].trim();
+		if (t === "" || is_fact_line(t)) continue;
+		if (
+			t === STP_FRAME &&
+			(prev.endsWith(":") || /^[\w.$]+ = [\w.$]+$/.test(prev) || prev.startsWith(".globl"))
+		) {
+			entries.push(i);
+		}
+		prev = t;
+	}
+	return entries;
+}
 
 function code_of(line: string): string {
 	const t = line.trim();

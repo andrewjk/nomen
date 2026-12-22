@@ -17,6 +17,7 @@ import { emit_free, emit_strdup } from "./audit.ts";
 import { emit_enum_payload_frees_at, emit_enum_payload_strdups_at } from "./auto_destroy.ts";
 import { ensure_box_clone_aarch64 } from "./box_clone.ts";
 import { emit_asm } from "./code_buffer.ts";
+import { frame_reservation } from "./stack_var.ts";
 import {
 	get_enum_case_index,
 	get_enum_payload_offset,
@@ -1795,7 +1796,7 @@ export function emit_owning_buffer_destroy_aarch64(node: StructNode, status: Bui
 	const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
 	status.code = status.code.replace(
 		`sub sp, sp, #${stack_placeholder}`,
-		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
+		frame_reservation(status, total_stack),
 	);
 	if (total_stack > 0) {
 		emit_asm(status, `add sp, sp, #${total_stack}\n`);

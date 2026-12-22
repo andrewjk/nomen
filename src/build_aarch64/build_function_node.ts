@@ -55,6 +55,7 @@ import {
 	patch_overflow_placeholders,
 } from "./utils/stack_args.ts";
 import {
+	frame_reservation,
 	allocate_stack_space,
 	emit_promoted_load,
 	emit_return_pair_restore,
@@ -1684,7 +1685,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
 	status.code = status.code.replace(
 		`sub sp, sp, #${stack_placeholder}`,
-		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
+		frame_reservation(status, total_stack),
 	);
 	// Now that the local frame size is known, resolve the per-overflow-arg
 	// placeholders emitted in the second prologue pass to their concrete x29

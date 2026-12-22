@@ -794,6 +794,56 @@ describe("asm_call_slot_regs", () => {
 		"ret",
 	];
 
+	// A pair written after a call and read in the loop, with the address of
+	// another frame object taken as well.
+	const pair = (objects: string, address: number, before: string[] = []): string[] => [
+		...before,
+		"f:",
+		"// no_return_value f",
+		"stp x29, x30, [sp, #-16]!",
+		"sub sp, sp, #64",
+		objects,
+		"mov x29, sp",
+		`add x0, x29, #${address}`,
+		"bl g",
+		"stp x0, x1, [x29, #32]",
+		"L1:",
+		"ldp x0, x1, [x29, #32]",
+		"bl g",
+		"cbnz x0, L1",
+		"add sp, sp, #64",
+		"ldp x29, x30, [sp], #16",
+		"ret",
+	];
+	const in_memory = (out: string[]): number => out.filter((l) => l.includes("[x29, #32]")).length;
+
+	test("a pair written after a call moves when no address reaches its object", () => {
+		const out = run(pair("// frame_objects 0:24 32:16", 0));
+		expect(in_memory(out)).toBe(0);
+		expect(out).toContain("mov x28, x0");
+		expect(out).toContain("mov x1, x27");
+	});
+
+	test("an address that may reach the pair keeps it in memory", () => {
+		// Its own object, one that shares its space, a one-word object just
+		// below it, and an address nothing is known about.
+		for (const [objects, address] of [
+			["// frame_objects 0:24 32:16", 32],
+			["// frame_objects 0:64 32:16", 0],
+			["// frame_objects 24:8 32:16", 24],
+			["// frame_objects 32:16", 0],
+			["", 0],
+		] as const) {
+			expect(in_memory(run(pair(objects, address)))).toBe(2);
+		}
+	});
+
+	test("a fact line before the prologue doesn't hide the function or the one before it", () => {
+		const first = pair("// frame_objects 0:24 32:16", 0).map((l) => l.replace(/\b(f|L1)\b/, "$1a"));
+		const out = run(pair("// frame_objects 0:24 32:16", 0, first));
+		expect(in_memory(out)).toBe(0);
+	});
+
 	test("slots read across a call in a loop move to callee-saved registers", () => {
 		const out = run(base);
 		expect(out.slice(0, 5)).toEqual([
@@ -834,7 +884,11 @@ describe("asm_call_slot_regs", () => {
 		expect(out).toContain("mov x2, x26");
 		const escape = base.slice();
 		escape.splice(11, 0, "add x3, x29, #16");
-		expect(run(escape)).toEqual(escape);
+		// Slots the address may reach stay; the one well below it moves.
+		const kept = run(escape);
+		expect(kept).toContain("ldr x2, [x29, #16]");
+		expect(kept).toContain("ldr x1, [x29, #8]");
+		expect(kept).toContain("mov x0, x28");
 		const no_loop = base.filter((l) => l !== "L1:" && l !== "cbnz x0, L1");
 		expect(run(no_loop)).toEqual(no_loop);
 	});
@@ -909,9 +963,14 @@ describe("asm_call_slot_regs", () => {
 		const narrow = local.slice();
 		narrow.splice(13, 0, "ldr w2, [x29, #16]");
 		expect(run(narrow)).toEqual(narrow);
+		const wide = local.slice();
+		wide.splice(13, 0, "ldr q2, [x29, #16]");
+		expect(run(wide)).toEqual(wide);
 		const pair = local.slice();
 		pair.splice(13, 0, "ldp x2, x3, [x29, #8]");
-		expect(run(pair)).toEqual(pair);
+		const split = run(pair);
+		expect(split).toContain("ldr x2, [x29, #8]");
+		expect(split).toContain("mov x3, x28");
 	});
 
 	test("a frame reachable off sp or through x29 keeps its locals", () => {

@@ -16,7 +16,8 @@ import { is_fact_line } from "./param_fields.ts";
  *
  * Deletes an instruction that only computes a value (register arithmetic,
  * moves, address formation, plain loads) into x0–x17 when exact liveness
- * says no path reads it. Flag-setting ops, stores, calls, branches and
+ * says no path reads it, or only to compute values nothing reads.
+ * Flag-setting ops, stores, calls, branches and
  * writeback addresses stay. Callee-saved registers stay too: the liveness
  * model doesn't count their restore as a use of the caller's value.
  *
@@ -83,32 +84,32 @@ function sweep(input: string[]): string[] {
 		const chunk = input.slice(start, end);
 		const a = analyze_cfg(chunk.join("\n"));
 		if (!a) continue;
-		const live_in = a.live_in;
-		// Deleting an instruction can only shrink liveness: sweep bottom-up,
-		// skipping the reads of what goes, until nothing more does.
+		// Liveness solved up from nothing, where the operands of a result
+		// nobody reads don't count as read: a value that only feeds itself
+		// around a loop (`mov x4, x13` … `mov x13, x4`) never becomes live.
+		const live_in: Uint32Array[] = a.blocks.map(() => new Uint32Array(MASK_WORDS));
+		const walk = (bi: number, dead?: (line: number) => void): Uint32Array => {
+			const blk = a.blocks[bi];
+			const live = new Uint32Array(MASK_WORDS);
+			for (const s of blk.succ) mask_or(live, live_in[s]);
+			for (let i = blk.end; i >= blk.start; i--) {
+				if (a.kind[i] !== "instr") continue;
+				const instr = a.parsed[i];
+				if (!instr) live.fill(0xffffffff);
+				else if (dead_def(instr, live)) dead?.(i);
+				else transfer_mask(instr, live, undefined, a.unread);
+			}
+			return live;
+		};
 		for (let again = true; again;) {
 			again = false;
 			for (let bi = a.blocks.length - 1; bi >= 0; bi--) {
-				const blk = a.blocks[bi];
-				const live = new Uint32Array(MASK_WORDS);
-				for (const s of blk.succ) mask_or(live, live_in[s]);
-				for (let i = blk.end; i >= blk.start; i--) {
-					if (a.kind[i] !== "instr" || drop.has(start + i)) continue;
-					const instr = a.parsed[i];
-					if (!instr) {
-						live.fill(0xffffffff);
-						continue;
-					}
-					if (dead_def(instr, live)) {
-						drop.add(start + i);
-						again = true;
-						continue;
-					}
-					transfer_mask(instr, live, undefined, a.unread);
-				}
+				const live = walk(bi);
+				if (live.some((w, k) => w !== live_in[bi][k])) again = true;
 				live_in[bi] = live;
 			}
 		}
+		for (let bi = 0; bi < a.blocks.length; bi++) walk(bi, (i) => drop.add(start + i));
 	}
 	return drop.size ? input.filter((_, i) => !drop.has(i)) : input;
 }

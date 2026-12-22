@@ -59,6 +59,35 @@ export function share_scalar_reserve(
 	if (!from || !to || from === to) return;
 	const reserve = scalar_reserves.get(from);
 	if (reserve && !scalar_reserves.has(to)) scalar_reserves.set(to, reserve);
+	const objects = frame_objects.get(from);
+	if (objects && !frame_objects.has(to)) frame_objects.set(to, objects);
+}
+
+/** The line a prologue carries after its `sub sp, sp, #F`: `offset:size` of
+ *  the frame's separately allocated objects. An address taken inside one
+ *  never reaches another. Not every object is listed. */
+export const FRAME_OBJECTS = "// frame_objects ";
+
+const frame_objects = new WeakMap<Map<string, number>, [number, number][]>();
+
+function note_object(status: BuildStatus, offset: number, size: number): number {
+	const frame = status.stack_offsets;
+	if (frame && size > 0) {
+		const list = frame_objects.get(frame);
+		if (list) list.push([offset, size]);
+		else frame_objects.set(frame, [[offset, size]]);
+	}
+	return offset;
+}
+
+/** The prologue's frame reservation, with its objects. */
+export function frame_reservation(status: BuildStatus, total_stack: number): string {
+	if (total_stack <= 0) return "// no stack needed";
+	const objects = status.stack_offsets && frame_objects.get(status.stack_offsets);
+	const facts = objects?.length
+		? `\n${FRAME_OBJECTS}${objects.map(([o, s]) => `${o}:${s}`).join(" ")}`
+		: "";
+	return `sub sp, sp, #${total_stack}${facts}`;
 }
 
 function bump(status: BuildStatus, size: number, alignment: number): number {
@@ -70,18 +99,19 @@ function bump(status: BuildStatus, size: number, alignment: number): number {
 
 export function allocate_stack_space(status: BuildStatus, size: number, alignment = 8): number {
 	const frame = status.stack_offsets;
-	if (!large_frame_layout_on || !frame) return bump(status, size, alignment);
+	if (!large_frame_layout_on || !frame)
+		return note_object(status, bump(status, size, alignment), size);
 	const reserve = scalar_reserves.get(frame);
 	if (reserve && size <= RESERVE_MAX_SLOT && alignment <= 16) {
 		if (!reserve.exhausted && reserve.end <= (status.stack_size ?? 0)) {
 			const at = Math.ceil(reserve.next / alignment) * alignment;
 			if (at + size <= reserve.end) {
 				reserve.next = at + size;
-				return at;
+				return note_object(status, at, size);
 			}
 		}
 		reserve.exhausted = true;
-		return bump(status, size, alignment);
+		return note_object(status, bump(status, size, alignment), size);
 	}
 	if (!reserve && size >= LARGE_SLOT_BYTES) {
 		const start = bump(status, SCALAR_RESERVE_BYTES, 16);
@@ -91,7 +121,7 @@ export function allocate_stack_space(status: BuildStatus, size: number, alignmen
 			exhausted: false,
 		});
 	}
-	return bump(status, size, alignment);
+	return note_object(status, bump(status, size, alignment), size);
 }
 
 export function get_stack_offset(status: BuildStatus, name: string): number | undefined {

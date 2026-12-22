@@ -1,5 +1,6 @@
 import { join_lines, lines_include, split_lines } from "../build_common/asm_lines.ts";
 import { is_call, is_unconditional_exit, line_op } from "./asm_classify.ts";
+import { function_entries } from "./asm_function_extent.ts";
 /**
  * Splice frame-slot re-homing.
  *
@@ -24,7 +25,6 @@ import { is_call, is_unconditional_exit, line_op } from "./asm_classify.ts";
  */
 
 const MARKER_RE = /^\/\/ splice_slots (\S+) ([\d ]+)$/;
-const STP_FRAME = "stp x29, x30, [sp, #-16]!";
 // Same pool as asm_splice_regs.ts: not x16/x17 (the intra-statement scratch
 // pool later passes take without a liveness check).
 const SPARE_REGS = ["x15", "x14", "x13", "x12", "x7", "x6", "x5", "x4", "x3"];
@@ -235,19 +235,7 @@ export function rehome_splice_slots(code: string): string {
 export function rehome_splice_slots_lines(input: string[]): string[] {
 	if (!lines_include(input, "// splice_slots ")) return input;
 	const lines = input.slice();
-	const entries: number[] = [];
-	let prev = "";
-	for (let i = 0; i < lines.length; i++) {
-		const t = lines[i].trim();
-		if (t === "") continue;
-		if (
-			t === STP_FRAME &&
-			(prev.endsWith(":") || /^[\w.$]+ = [\w.$]+$/.test(prev) || prev.startsWith(".globl"))
-		) {
-			entries.push(i);
-		}
-		prev = t;
-	}
+	const entries = function_entries(lines);
 	for (let c = 0; c < entries.length; c++) {
 		const end = c + 1 < entries.length ? entries[c + 1] : lines.length;
 		rehome_function(lines, entries[c], end);

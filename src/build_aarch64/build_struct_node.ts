@@ -75,6 +75,7 @@ import {
 	patch_overflow_placeholders,
 } from "./utils/stack_args.ts";
 import {
+	frame_reservation,
 	allocate_stack_space,
 	emit_return_pair_restore,
 	emit_return_pair_save,
@@ -651,7 +652,7 @@ function build_destroy_function(node: StructNode, func: FunctionNode, status: Bu
 	const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
 	status.code = status.code.replace(
 		`sub sp, sp, #${stack_placeholder}`,
-		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
+		frame_reservation(status, total_stack),
 	);
 	status.code = peephole_function_body(status.code, func_label);
 	if (total_stack > 0) {
@@ -818,7 +819,7 @@ function build_auto_destroy_function(node: StructNode, status: BuildStatus) {
 	const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
 	status.code = status.code.replace(
 		`sub sp, sp, #${stack_placeholder}`,
-		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
+		frame_reservation(status, total_stack),
 	);
 	status.code = peephole_function_body(status.code, func_label);
 	if (total_stack > 0) {
@@ -1430,7 +1431,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 	const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
 	status.code = status.code.replace(
 		`sub sp, sp, #${stack_placeholder}`,
-		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
+		frame_reservation(status, total_stack),
 	);
 	// Resolve overflow-arg placeholders. The only `str xN, [sp, #-16]!`
 	// between `stp x29, x30` and `sub sp, sp, #STACK_SIZE` is the x19 push, so
@@ -2047,7 +2048,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
 	status.code = status.code.replace(
 		`sub sp, sp, #${stack_placeholder}`,
-		total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
+		frame_reservation(status, total_stack),
 	);
 	// Patch per-overflow-arg placeholders emitted in the param-loading loop
 	// above. self's x19 save plus any loop-reg saves are the
@@ -3099,7 +3100,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 			const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
 			status.code = status.code.replace(
 				`sub sp, sp, #${stack_placeholder}`,
-				total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
+				frame_reservation(status, total_stack),
 			);
 			// Resolve overflow-arg placeholders emitted in the second pass. The
 			// count of `str xN, [sp, #-16]!` pushes between `stp x29, x30` and
@@ -3521,7 +3522,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			const total_stack = Math.ceil((status.stack_size || 0) / 16) * 16;
 			status.code = status.code.replace(
 				`sub sp, sp, #${stack_placeholder}`,
-				total_stack > 0 ? `sub sp, sp, #${total_stack}` : `// no stack needed`,
+				frame_reservation(status, total_stack),
 			);
 			// Resolve this body's overflow-arg placeholders. The pushes between
 			// `stp x29, x30` and `sub sp, sp` are the x19 park + the loop-claim

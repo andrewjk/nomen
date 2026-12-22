@@ -7,6 +7,7 @@ import type Type from "../nodes/Type.ts";
 import { mask_from_names } from "./asm_liveness.ts";
 import { emit_asm } from "./utils/code_buffer.ts";
 import { NUM_REG_ARGS } from "./utils/stack_args.ts";
+import { FRAME_OBJECTS } from "./utils/stack_var.ts";
 import { get_type_size, layout_fields, layout_header_size } from "./utils/struct_layout.ts";
 
 /**
@@ -43,7 +44,7 @@ export const ONE_WORD_RETURN = "// one_word_return ";
  */
 export const NO_RETURN_VALUE = "// no_return_value ";
 
-const FACTS = [PARAM_FIELDS, ONE_WORD_RETURN, NO_RETURN_VALUE];
+const FACTS = [PARAM_FIELDS, ONE_WORD_RETURN, NO_RETURN_VALUE, FRAME_OBJECTS];
 
 /** Enough for any struct a hot loop reads; keeps a huge one's line short. */
 const MAX_FIELDS = 64;

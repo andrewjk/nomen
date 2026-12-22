@@ -1,6 +1,11 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
 import { analyze_cfg } from "./asm_cycle_dead_moves.ts";
-import { function_end, function_names, next_boundary } from "./asm_function_extent.ts";
+import {
+	function_end,
+	function_entries,
+	function_names,
+	next_boundary,
+} from "./asm_function_extent.ts";
 import {
 	compute_live_in,
 	foreign_arg_reads,
@@ -48,8 +53,6 @@ import {
  * are renamed to spares as well, leaving their prologue save and epilogue
  * restores unused for elide_unused_saves to delete.
  */
-
-const STP_FRAME = "stp x29, x30, [sp, #-16]!";
 
 // Kill-switch for slots beyond the original rule (one store, in the
 // prologue, before every load): shape tests that pin slot traffic turn it
@@ -357,19 +360,7 @@ export function keep_leaf_slots_in_registers(code: string): string {
 /** keep_leaf_slots_in_registers over lines: returns `input` itself when nothing changed. */
 export function keep_leaf_slots_in_registers_lines(input: string[]): string[] {
 	const lines = input.slice();
-	const entries: number[] = [];
-	let prev = "";
-	for (let i = 0; i < lines.length; i++) {
-		const t = lines[i].trim();
-		if (t === "") continue;
-		if (
-			t === STP_FRAME &&
-			(prev.endsWith(":") || /^[\w.$]+ = [\w.$]+$/.test(prev) || prev.startsWith(".globl"))
-		) {
-			entries.push(i);
-		}
-		prev = t;
-	}
+	const entries = function_entries(lines);
 	let any = false;
 	for (let c = 0; c < entries.length; c++) {
 		const end = c + 1 < entries.length ? entries[c + 1] : lines.length;
@@ -558,19 +549,7 @@ function drop_frame(lines: string[], start: number, end: number): boolean {
 /** drop_frame over every function entry: returns `input` when nothing changed. */
 export function drop_leaf_frames_lines(input: string[]): string[] {
 	const lines = input.slice();
-	const entries: number[] = [];
-	let prev = "";
-	for (let i = 0; i < lines.length; i++) {
-		const t = lines[i].trim();
-		if (t === "") continue;
-		if (
-			t === STP_FRAME &&
-			(prev.endsWith(":") || /^[\w.$]+ = [\w.$]+$/.test(prev) || prev.startsWith(".globl"))
-		) {
-			entries.push(i);
-		}
-		prev = t;
-	}
+	const entries = function_entries(lines);
 	let any = false;
 	let names: Set<string> | null = null;
 	for (let c = 0; c < entries.length; c++) {

@@ -1,4 +1,6 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { function_entries } from "./asm_function_extent.ts";
+import { FRAME_OBJECTS } from "./utils/stack_var.ts";
 /**
  * Read-only frame slots in callee-saved registers, for functions that call.
  *
@@ -98,6 +100,8 @@ function branch_target(t: string): string | undefined {
 	return parts[parts.length - 1].trim();
 }
 
+const PAIR_RE = /^(stp|ldp) (x\d+|xzr), (x\d+|xzr), \[x29, #(\d+)\]$/;
+
 type Local = { off: number; lines: number[]; reg?: string };
 
 /** Bytes a frame access covers, from its mnemonic and first register. */
@@ -112,8 +116,9 @@ function access_bytes(op: string, reg: string): number {
 /**
  * Slots whose every access is `str xN|xzr, [x29, #off]` or
  * `ldr xN, [x29, #off]`: no other frame access overlaps their eight bytes.
+ * With `pairs`, half of an `stp`/`ldp` of two such words counts too.
  */
-export function local_slots(lines: string[], body: number, end: number): Local[] {
+export function local_slots(lines: string[], body: number, end: number, pairs = false): Local[] {
 	const plain = new Map<number, number[]>();
 	const other: [number, number][] = [];
 	for (let i = body; i < end; i++) {
@@ -127,6 +132,14 @@ export function local_slots(lines: string[], body: number, end: number): Local[]
 			const list = plain.get(off);
 			if (list) list.push(i);
 			else plain.set(off, [i]);
+			continue;
+		}
+		if (pairs && PAIR_RE.test(t)) {
+			for (const o of [off, off + 8]) {
+				const list = plain.get(o);
+				if (list) list.push(i);
+				else plain.set(o, [i]);
+			}
 			continue;
 		}
 		other.push([off, off + access_bytes(m[1], m[2])]);
@@ -156,6 +169,7 @@ export function private_frame_top(
 	start: number,
 	body: number,
 	end: number,
+	addresses?: number[],
 ): number | null {
 	let top = Infinity;
 	let depth = 0;
@@ -167,6 +181,7 @@ export function private_frame_top(
 		const address = /^add x\d+, x29, #(\d+)$/.exec(code);
 		if (address) {
 			top = Math.min(top, Number(address[1]) - 8);
+			addresses?.push(Number(address[1]));
 			continue;
 		}
 		if (/\bx29\b/.test(code.replace(/\[x29(?:, #\d+)?\]/g, ""))) return null;
@@ -196,6 +211,56 @@ export function private_frame_top(
 	return top;
 }
 
+/** The frame's separately allocated objects as [start, end), from the
+ *  prologue's fact line. */
+function read_frame_objects(lines: string[], start: number, body: number): [number, number][] {
+	for (let i = start; i < body; i++) {
+		const t = lines[i].trim();
+		if (!t.startsWith(FRAME_OBJECTS)) continue;
+		return t
+			.slice(FRAME_OBJECTS.length)
+			.split(" ")
+			.map((o): [number, number] => {
+				const [at, size] = o.split(":").map(Number);
+				return [at, at + size];
+			});
+	}
+	return [];
+}
+
+/**
+ * Whether no address the function takes reaches the word at `off`: each lies
+ * more than a length word above it, or inside objects that don't hold it.
+ * (Codegen allocates every multi-word object whole. The word right after a
+ * one-word object still isn't trusted to be separate from it.)
+ */
+function out_of_reach(off: number, addresses: number[], objects: [number, number][]): boolean {
+	return addresses.every((k) => {
+		if (off + 8 <= k - 8) return true;
+		const homes = objects.filter(([lo, hi]) => lo <= k && k < hi);
+		if (homes.length === 0) return false;
+		return homes.every(([lo, hi]) => {
+			if (off < hi && lo - 8 < off + 8) return false;
+			return off !== hi || hi - lo > 8;
+		});
+	});
+}
+
+/** Which words of the frame no address the function takes reaches (see
+ *  private_frame_top and out_of_reach), or null when nothing is known. */
+export function unreachable_slots(
+	lines: string[],
+	start: number,
+	body: number,
+	end: number,
+): ((off: number) => boolean) | null {
+	const addresses: number[] = [];
+	const top = private_frame_top(lines, start, body, end, addresses);
+	if (top === null) return null;
+	const objects = read_frame_objects(lines, start, body);
+	return (off) => off + 8 <= top || out_of_reach(off, addresses, objects);
+}
+
 function rewrite_function(lines: string[], start: number, end: number): boolean {
 	const text = (i: number): string => lines[i].trim();
 	// Frame shape.
@@ -222,9 +287,12 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		const m = LABEL_RE.exec(text(i));
 		if (m) labels.set(m[1], i);
 	}
+	const objects = read_frame_objects(lines, start, body);
+	const taken_addresses: number[] = [];
 	let has_call = false;
 	let rets = 0;
 	const loop_ranges: [number, number][] = [];
+	const skips: [number, number][] = [];
 	let prev_code = "";
 	for (let i = start + 1; i < end; i++) {
 		const t = text(i);
@@ -242,9 +310,12 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 			const at = labels.get(target);
 			if (at === undefined) return false;
 			if (at < i) loop_ranges.push([at, i]);
+			else skips.push([i, at]);
 		}
 		if (/^(add|sub|mov)\s+[xw]\d+, x29\b/.test(t) && !dead_frame_address(lines, i, end)) {
-			return false;
+			const address = /^add x\d+, x29, #(\d+)$/.exec(t);
+			if (!address || !mutable_slots_on) return false;
+			taken_addresses.push(Number(address[1]));
 		}
 		const mm = MEM_RE.exec(t);
 		if (mm) {
@@ -315,7 +386,7 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 				break;
 			}
 		}
-		if (clobbered) continue;
+		if (clobbered || !out_of_reach(w.off, taken_addresses, objects)) continue;
 		cands.set(w.off, { off: w.off, store: w.line, src: m[1] });
 	}
 	// Profitability per slot: count its loads (an ldp over two candidates
@@ -350,19 +421,36 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 	// Written locals: a slot whose every access is a whole 64-bit
 	// `str`/`ldr` lives in the register outright (no store kept).
 	const locals: Local[] = [];
-	const top = mutable_slots_on ? private_frame_top(lines, start, body, end) : null;
-	if (top !== null) {
+	const unreachable = mutable_slots_on ? unreachable_slots(lines, start, body, end) : null;
+	if (unreachable) {
 		const taken = new Set(chosen.map((c) => c.off));
-		const found = local_slots(lines, body, end).filter(
-			(l) => !taken.has(l.off) && l.off + 8 <= top,
+		const found = local_slots(lines, body, end, true).filter(
+			(l) => !taken.has(l.off) && unreachable(l.off),
 		);
 		// One save and one restore per call of the function: worth it only
 		// for a slot a loop keeps coming back to (accesses on a straight
 		// path are often a rarely-run arm, such as a buffer's grow path).
-		const score = (l: Local): number => l.lines.filter((i) => in_loop(i)).length;
+		// An access every iteration of a calling loop reaches is worth it
+		// alone, and counts for more than any number a forward branch may
+		// skip. Without a call in the loop, a scratch register holds the
+		// slot for free (asm_slot_scratch.ts).
+		const calling = loop_ranges.filter(([a, b]) => {
+			for (let i = a; i < b; i++) if (/^bl\b/.test(text(i))) return true;
+			return false;
+		});
+		const steady = (i: number): boolean =>
+			calling.some(
+				([a, b]) => a < i && i < b && !skips.some(([s, e]) => a < s && s < i && i < e && e <= b),
+			);
+		const scores = new Map<Local, number>();
+		for (const l of found) {
+			const looped = l.lines.filter(in_loop);
+			scores.set(l, looped.length + (looped.some(steady) ? 1000 : 0));
+		}
+		const score = (l: Local): number => scores.get(l)!;
 		found.sort((a, b) => score(b) - score(a));
 		for (const l of found) {
-			if (score(l) < 2) break;
+			if (score(l) < 2) continue;
 			const reg = CALLEE_SAVED.find((r) => !used.has(r));
 			if (!reg) break;
 			used.add(reg);
@@ -371,14 +459,32 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		}
 	}
 	if (chosen.length === 0 && locals.length === 0) return false;
+	const by_off = new Map(chosen.map((c) => [c.off, c]));
+	const local_regs = new Map(locals.map((l) => [l.off, l.reg!]));
+	const word = (op: string, reg: string, off: number, line: number): string => {
+		const c = by_off.get(off);
+		// A chosen slot is only read here: its one store is in the prologue.
+		const home = local_regs.get(off) ?? (c && line > c.store ? c.reg : undefined);
+		if (!home) return `${op} ${reg}, [x29, #${off}]`;
+		if (op === "ldr") return `mov ${reg}, ${home}`;
+		return reg === "xzr" ? `mov ${home}, #0` : `mov ${home}, ${reg}`;
+	};
+	const split = new Set<number>();
 	for (const l of locals) {
 		for (const i of l.lines) {
-			const m = /^(str|ldr) (x\d+|xzr), /.exec(text(i))!;
-			if (m[1] === "ldr") lines[i] = `mov ${m[2]}, ${l.reg}`;
-			else lines[i] = m[2] === "xzr" ? `mov ${l.reg}, #0` : `mov ${l.reg}, ${m[2]}`;
+			if (split.has(i)) continue;
+			split.add(i);
+			const pair = PAIR_RE.exec(text(i));
+			if (pair) {
+				const op = pair[1] === "ldp" ? "ldr" : "str";
+				const off = Number(pair[4]);
+				lines[i] = `${word(op, pair[2], off, i)}\n${word(op, pair[3], off + 8, i)}`;
+			} else {
+				const m = /^(str|ldr) (x\d+|xzr), /.exec(text(i))!;
+				lines[i] = word(m[1], m[2], l.off, i);
+			}
 		}
 	}
-	const by_off = new Map(chosen.map((c) => [c.off, c]));
 	// Rewrite loads (they all sit after their prologue store).
 	for (const [off, list] of loads) {
 		const c = by_off.get(off);
@@ -390,6 +496,7 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		}
 	}
 	for (const p of ldps) {
+		if (split.has(p.line)) continue;
 		const ca = by_off.get(p.off);
 		const cb = by_off.get(p.off + 8);
 		if (!ca || !cb || p.line < ca.store || p.line < cb.store) continue;
@@ -420,19 +527,7 @@ export function keep_call_slots_in_registers(code: string): string {
 export function keep_call_slots_in_registers_lines(input: string[]): string[] {
 	if (!call_slot_regs_on) return input;
 	const lines = input.slice();
-	const entries: number[] = [];
-	let prev = "";
-	for (let i = 0; i < lines.length; i++) {
-		const t = lines[i].trim();
-		if (t === "") continue;
-		if (
-			t === STP_FRAME &&
-			(prev.endsWith(":") || /^[\w.$]+ = [\w.$]+$/.test(prev) || prev.startsWith(".globl"))
-		) {
-			entries.push(i);
-		}
-		prev = t;
-	}
+	const entries = function_entries(lines);
 	let any = false;
 	for (let c = 0; c < entries.length; c++) {
 		const end = c + 1 < entries.length ? entries[c + 1] : lines.length;
