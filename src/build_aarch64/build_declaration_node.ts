@@ -11,6 +11,7 @@ import {
 import { is_branch_expression, uniform_branch_conformer } from "../build_common/branching_join.ts";
 import { record_call_init_string_fields } from "../build_common/call_init_string_fields.ts";
 import record_ctor_heap_default_fields from "../build_common/ctor_heap_default_fields.ts";
+import decode_char_literal from "../build_common/decode_char_literal.ts";
 import {
 	is_pure_borrow_element_load,
 	struct_needs_destroy,
@@ -409,9 +410,8 @@ function get_raw_value(node: ValueNode, status?: BuildStatus): string {
 	let val = node.value;
 	if (val === "true") return "1";
 	if (val === "false") return "0";
-	if (val.startsWith("'") && val.endsWith("'") && val.length === 3) {
-		return val.charCodeAt(1).toString();
-	}
+	const char_code = decode_char_literal(val);
+	if (char_code !== undefined) return String(char_code);
 	if (node.is_enum_shorthand && status) {
 		const found = find_enum_for_case(val, status);
 		if (found) {

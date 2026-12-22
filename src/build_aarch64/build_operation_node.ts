@@ -1,6 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import { enum_with_data_side, static_enum_case } from "../build_c/utils/enum_eq.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
+import decode_char_literal from "../build_common/decode_char_literal.ts";
 import { is_child } from "../build_common/in_place_push.ts";
 import flatten_null_chain, {
 	chain_value_type,
@@ -66,8 +67,8 @@ import {
 } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_constant_divide, emit_power_of_two_divide } from "./utils/constant_divide.ts";
-import { int_nonneg } from "./utils/int_ranges.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
+import { int_nonneg } from "./utils/int_ranges.ts";
 import {
 	allocate_stack_space,
 	emit_var_address,
@@ -848,7 +849,15 @@ export function emit_cond_branch(
 	emit_asm(status, `${on_true ? "bne" : "beq"} ${target}\n`);
 }
 
-/** One side of a range test: a bare integer variable against an integer
+/** The value of an integer or character literal; undefined for anything else. */
+function scalar_literal(node: ValueNode): bigint | undefined {
+	const int = parse_int_literal_bigint(node.value);
+	if (int !== null) return int;
+	const char = decode_char_literal(node.value);
+	return char === undefined ? undefined : BigInt(char);
+}
+
+/** One side of a range test: a bare integer or char variable against a
  *  literal, normalized to `x op k` (op ∈ <, <=, >, >=). */
 function range_bound(
 	node: BaseNode | undefined,
@@ -862,16 +871,16 @@ function range_bound(
 	const lv = o.left_value;
 	const rv = o.right_value;
 	if (lv?.node_type !== "value" || rv?.node_type !== "value") return null;
-	const l_lit = is_int_literal((lv as ValueNode).value);
-	const r_lit = is_int_literal((rv as ValueNode).value);
+	const l_lit = scalar_literal(lv as ValueNode) !== undefined;
+	const r_lit = scalar_literal(rv as ValueNode) !== undefined;
 	if (l_lit === r_lit) return null;
 	const var_node = (l_lit ? rv : lv) as ValueNode;
 	if (!/^[A-Za-z_]\w*$/.test(var_node.value) || var_node.value === "self") return null;
 	const type = type_from_value_node(var_node);
 	if (!type || type.is_nullable || is_float_type(var_node) || !is_scalar_type(type.name))
 		return null;
-	const k = parse_int_literal_bigint(((l_lit ? lv : rv) as ValueNode).value);
-	if (k === undefined || k === null) return null;
+	const k = scalar_literal((l_lit ? lv : rv) as ValueNode);
+	if (k === undefined) return null;
 	return { name: var_node.value, node: var_node, op: l_lit ? SWAPPED_CMP[o.op] : o.op, k };
 }
 
@@ -965,7 +974,7 @@ const SWAPPED_CMP: Record<string, string> = {
 
 /**
  * Literal fast path for emit_cond_branch: a plain scalar value against an
- * integer literal (either side) branches straight off the value's register
+ * integer or char literal (either side) branches straight off the value's register
  * instead of materializing a 0/1 and testing it. The value path compares
  * `cmp x1, x2` with the literal sign-extended into x2; these forms set the
  * same flags (or test the same bit) for the condition used:
@@ -988,16 +997,15 @@ function emit_literal_cond_branch(
 	const lv = op_node.left_value;
 	const rv = op_node.right_value;
 	if (lv?.node_type !== "value" || rv?.node_type !== "value") return false;
-	const l_lit = is_int_literal((lv as ValueNode).value);
-	const r_lit = is_int_literal((rv as ValueNode).value);
+	const l_lit = scalar_literal(lv as ValueNode) !== undefined;
+	const r_lit = scalar_literal(rv as ValueNode) !== undefined;
 	if (l_lit === r_lit) return false;
 	const value_node = l_lit ? rv : lv;
-	const literal = ((l_lit ? lv : rv) as ValueNode).value;
 	if (!(l_lit ? right_scalar : left_scalar)) return false;
 	const type = type_from_value_node(value_node);
 	if (!type || type.is_nullable || is_float_type(value_node)) return false;
-	const big = parse_int_literal_bigint(literal);
-	if (big === undefined || big === null) return false;
+	const big = scalar_literal((l_lit ? lv : rv) as ValueNode);
+	if (big === undefined) return false;
 	if (big > 4095n || big < -4095n) return false;
 	const k = Number(big);
 	const op = l_lit ? SWAPPED_CMP[op_node.op] : op_node.op;
@@ -1374,8 +1382,8 @@ export function build_operand(node: BaseNode, target_reg: string, status: BuildS
 				return;
 			}
 		}
-		if (value.startsWith("'") && value.endsWith("'") && value.length === 3) {
-			const char_code = value.charCodeAt(1);
+		const char_code = decode_char_literal(value);
+		if (char_code !== undefined) {
 			if (char_code <= 65535) {
 				emit_asm(status, `mov ${target_reg}, #${char_code}\n`);
 			} else {

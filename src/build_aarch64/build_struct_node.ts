@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import array_struct_name from "../build_c/utils/array_struct.ts";
+import decode_char_literal from "../build_common/decode_char_literal.ts";
 import {
 	has_destroy,
 	owned_fixed_string_array_length,
@@ -1297,7 +1298,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 					// illegal text-relocation on macOS arm64; resolve the
 					// const's value at compile time, falling back to
 					// PC-relative adr + typed load of the stored value.
-					const resolved = resolve_global_const_value(val, status);
+					const resolved = decode_char_literal(val) ?? resolve_global_const_value(val, status);
 					if (resolved !== undefined) {
 						emit_asm(status, `ldr x1, =${resolved}\n`);
 					} else {
@@ -1889,7 +1890,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 					// illegal text-relocation on macOS arm64; resolve the
 					// const's value at compile time, falling back to
 					// PC-relative adr + typed load of the stored value.
-					const resolved = resolve_global_const_value(val, status);
+					const resolved = decode_char_literal(val) ?? resolve_global_const_value(val, status);
 					if (resolved !== undefined) {
 						emit_asm(status, `ldr x1, =${resolved}\n`);
 					} else {

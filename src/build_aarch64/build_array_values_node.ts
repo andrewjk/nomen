@@ -1,4 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import decode_char_literal from "../build_common/decode_char_literal.ts";
 import { is_int_literal, to_decimal_string } from "../int_literal.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -48,9 +49,8 @@ function resolve_static_value(
 		// A char literal ('A') resolves to its decimal code so array-element
 		// store paths can size the store by element_size (strb for char
 		// arrays) instead of falling back to a generic 8-byte str.
-		if (raw.startsWith("'") && raw.endsWith("'") && raw.length === 3) {
-			return String(raw.charCodeAt(1));
-		}
+		const char_code = decode_char_literal(raw);
+		if (char_code !== undefined) return String(char_code);
 		return null;
 	}
 	if (node.node_type === "access") {
