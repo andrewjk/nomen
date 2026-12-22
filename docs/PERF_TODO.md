@@ -305,3 +305,8 @@ constants and shifts (444 → 403 instructions) saves 1.
   `JsonTree.alloc_number`). Flat or under 1%: `json_float_at` reading its
   local instead of `ref end`, and `float_eight_digits` inlined by hand
   (typed 43 → 42, tree 57 → 57).
+- binarytrees on aarch64 (2026-12-22): 440 → 432 Mcycles from dropping the
+  weak-handle check (`asm_weak_guard.ts`). Left: `check_node` (+10 against C,
+  which turns its second recursive call into a loop), and reloading the field
+  instead of pushing it around each destroy, with the last `free` as a tail
+  call (by hand, another 2–5).

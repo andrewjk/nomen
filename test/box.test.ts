@@ -996,7 +996,7 @@ pub func main = () {
 		// through unadjusted and jump threading points the guard straight at the
 		// payload destroy.
 
-		test("Box<T> destroy is a frameless tail call into T_destroy", () => {
+		const destroy_of = (main: string): string[] => {
 			const parsed = parse_raw(
 				`
 import System
@@ -1009,6 +1009,7 @@ mv struct TreeNode {
 pub func main = () {
 	var t = TreeNode()
 	t.left = Box(TreeNode())
+${main}
 }
 `,
 				{ arch: "aarch64" },
@@ -1017,8 +1018,13 @@ pub func main = () {
 			const code = build(parsed.root, { arch: "aarch64" }).code;
 			const start = code.indexOf("\nBox_TreeNode_destroy:\n");
 			expect(start).toBeGreaterThan(-1);
-			const body = code.slice(start + 1, code.indexOf("\n.p2align", start + 1)).split("\n");
-			expect(body).toEqual([
+			return code.slice(start + 1, code.indexOf("\n.p2align", start + 1)).split("\n");
+		};
+
+		test("Box<T> destroy is a frameless tail call into T_destroy", () => {
+			const handle = `	var b = Box<TreeNode>(TreeNode())
+	var h = WeakHandle<Box<TreeNode>>(b)`;
+			expect(destroy_of(handle)).toEqual([
 				"Box_TreeNode_destroy:",
 				"adrp x9, ___nomen_weak_slots@PAGE",
 				"add x9, x9, ___nomen_weak_slots@PAGEOFF",
@@ -1032,6 +1038,10 @@ pub func main = () {
 				".Lnoweak_Box_TreeNode_destroy:",
 				"b TreeNode_destroy",
 			]);
+		});
+
+		test("without weak handles it is only the jump", () => {
+			expect(destroy_of("")).toEqual(["Box_TreeNode_destroy:", "b TreeNode_destroy"]);
 		});
 	});
 });

@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { drop_weak_guards_lines } from "../src/build_aarch64/asm_weak_guard";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import check_output from "./check_output";
@@ -202,13 +203,14 @@ var WeakHandle<Box<Cell>> h = WeakHandle<Box<Cell>>(a, a)
 });
 
 describe("WeakHandle: the destroy hook", () => {
-	const c_code = (main: string): string => {
+	const code_of = (main: string, arch: "c" | "aarch64"): string => {
 		const parsed = parse_raw(`import System\n${widget}\npub func main = () {\n${main}\n}\n`, {
-			arch: "c",
+			arch,
 		});
 		expect(parsed.errors).toEqual([]);
-		return build(parsed.root, { arch: "c" }).code;
+		return build(parsed.root, { arch, optimize: true }).code;
 	};
+	const c_code = (main: string): string => code_of(main, "c");
 
 	test("a program that never makes a handle doesn't invalidate on destroy", () => {
 		const code = c_code(`	var Box<Cell> a = Box<Cell>(Cell(5))\n	Console.write_line("\\{a.id}")`);
@@ -220,5 +222,50 @@ describe("WeakHandle: the destroy hook", () => {
 			`	var Box<Cell> a = Box<Cell>(Cell(5))\n	var h = WeakHandle<Box<Cell>>(a)\n	Console.write_line("\\{a.id}")`,
 		);
 		expect(code).toContain("__nomen_weak_invalidate(self);");
+	});
+
+	test("aarch64 destroys look for a handle only in a program that makes one", () => {
+		const own = `	var Box<Cell> a = Box<Cell>(Cell(5))\n`;
+		const show = `	Console.write_line("\\{a.id}")`;
+		expect(code_of(own + show, "aarch64")).not.toContain("___nomen_weak_slots");
+		const made = code_of(`${own}	var h = WeakHandle<Box<Cell>>(a)\n${show}`, "aarch64");
+		expect(made).toContain("___nomen_weak_slots");
+	});
+
+	test("a destroy left as a jump is called at its target", () => {
+		const guard = (name: string): string[] => [
+			"adrp x9, ___nomen_weak_slots@PAGE",
+			"add x9, x9, ___nomen_weak_slots@PAGEOFF",
+			"ldr x9, [x9]",
+			`cbz x9, .Lnoweak_${name}`,
+			"bl ___nomen_weak_invalidate",
+			`.Lnoweak_${name}:`,
+		];
+		const out = drop_weak_guards_lines([
+			"Box_A_destroy:",
+			...guard("Box_A_destroy"),
+			"b A_destroy",
+			"Box_B_destroy:",
+			...guard("Box_B_destroy"),
+			"add x0, x0, #8",
+			"b B_destroy",
+			"C_destroy:",
+			"mov x19, x0",
+			...guard("C_destroy"),
+			"b D_destroy",
+			"f:",
+			"bl Box_A_destroy",
+			"bl Box_B_destroy",
+			"bl C_destroy",
+			"ret",
+		]);
+		expect(out.join("\n")).not.toContain("weak");
+		expect(out.slice(out.indexOf("f:"))).toEqual([
+			"f:",
+			"bl A_destroy",
+			"bl Box_B_destroy",
+			"bl C_destroy",
+			"ret",
+		]);
 	});
 });

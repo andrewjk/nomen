@@ -88,6 +88,7 @@ import {
 import { propagate_vector_copies_lines } from "./build_aarch64/asm_vector_copies.ts";
 import { vector_forward_lines } from "./build_aarch64/asm_vector_forward.ts";
 import { vector_slot_promote_lines } from "./build_aarch64/asm_vector_slot_promote.ts";
+import { drop_weak_guards_lines, registers_weak_handles } from "./build_aarch64/asm_weak_guard.ts";
 import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
 import { reset_assign_join_counter } from "./build_aarch64/build_assignment_node.ts";
@@ -872,6 +873,18 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				user.names.has(label) || user.prefixes.some((p) => label.startsWith(p));
 			step(function prune_unreachable(lines: string[]): string[] {
 				return prune_unreachable_functions_lines(lines, roots, is_user);
+			});
+		}
+		// Nothing makes a weak handle: destroys needn't look for one. Whole
+		// programs only, as for C (drop_unneeded_weak_invalidates).
+		if (status.emit_mode === "all" && status.weak_runtime_emitted) {
+			const c_text =
+				(status.file_scope_c ?? "") +
+				status.headers +
+				(status.c_companion_functions ?? []).map((f) => f.raw_code).join("\n");
+			step(function drop_weak_guards(lines: string[]): string[] {
+				if (registers_weak_handles(c_text) || lines.some(registers_weak_handles)) return lines;
+				return drop_weak_guards_lines(lines);
 			});
 		}
 		// Mach-O drops `L`-prefixed symbols (`struct LRU`'s methods): give
