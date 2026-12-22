@@ -713,18 +713,10 @@ wake race.
 
 ## Loop bodies see first-iteration facts
 
-`check_while_loop_node` / `check_for_loop_node` check the body once, in a
-cloned status, starting from the pre-loop facts. A `var` the body assigns
-therefore still carries its pre-loop value inside the body: in
-`var count = 0; while m > 0 { chars.set(count, x); count += 1 }` the `set`
-"proves" `count < chars.length` from `count == 0`, though later iterations
-exceed it. After the loop the facts are now forgotten
-(`forget_loop_assigned_bounds`, keeping the bound a one-way `+= k` / `-= k`
-mover preserves), but calling that before the body as well turned 12 System
-proofs (BigInt, Format) into errors and would reject common user loops, so
-it needs a real design: widening the assigned vars at loop entry, plus a
-story for the counters those library loops rely on (an explicit guard, or
-induction over the loop condition).
+`check_while_loop_node` / `check_for_loop_node` check the body once from the
+pre-loop facts, so an index proof can rest on a loop-assigned variable's
+starting value (`chars.set(count, x)` proved from `count == 0`). The design,
+with measurements of what a fix breaks, is in docs/LOOP_FACTS.md.
 
 ## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 
