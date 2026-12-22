@@ -61,7 +61,7 @@ pub struct int: Stringable, Hashable, Equatable {
 				}
 				if (v < 0) tmp[--pos] = '-';
 				long long len = 24 - pos;
-				char* str = (char*)malloc((size_t)len + 1);
+				char* str = (char*)nomen_string_malloc((size_t)len + 1);
 				memcpy(str, tmp + pos, (size_t)len);
 				str[len] = 0;
 				return (nomen_string){ str, len };
@@ -133,7 +133,7 @@ pub struct int: Stringable, Hashable, Equatable {
 				str x12, [sp, #16]         // pos
 				str x1, [sp, #0]           // len
 				add x0, x1, #1
-				bl _malloc
+				bl _nomen_string_malloc
 				str x0, [sp, #8]           // buf
 				ldr x1, [sp, #16]          // src = pos
 				ldr x2, [sp, #0]           // len

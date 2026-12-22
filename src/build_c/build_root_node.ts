@@ -221,7 +221,7 @@ void **_get_trait_func(void **obj, int trait_index, int func_index)
     nomen_string args[${length}] = { ${arg_array} };
     long long total = pattern.len - ${2 * length};
     for (int i = 0; i < ${length}; i++) total += args[i].len;
-    char *str = (char *)malloc((size_t)total + 1);
+    char *str = (char *)nomen_string_malloc((size_t)total + 1);
     char *dst = str;
     const char *src = pattern.ptr;
     const char *end = pattern.ptr + pattern.len;
@@ -325,7 +325,7 @@ void **_get_trait_func(void **obj, int trait_index, int func_index)
 		}
 		status.code += `    long long total = pattern.len - ${2 * arity};\n`;
 		for (const n of range) status.code += `    total += lens[${n}];\n`;
-		status.code += `    char *str = (char *)malloc((size_t)total + 1);\n`;
+		status.code += `    char *str = (char *)nomen_string_malloc((size_t)total + 1);\n`;
 		status.code += `    char *dst = str;\n`;
 		status.code += `    const char *src = pattern.ptr;\n`;
 		status.code += `    const char *end = pattern.ptr + pattern.len;\n`;

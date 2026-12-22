@@ -6,6 +6,15 @@ export function emit_malloc(status: BuildStatus) {
 	emit_asm(status, status.audit ? "bl _nomen_malloc_wrap\n" : "bl _malloc\n");
 }
 
+/**
+ * Allocate a string's bytes: x0 = size. Its own helper because the bytes hold
+ * no pointers, which macOS's allocator can be told (build.ts
+ * A64_EMPTY_STRING_RUNTIME, `nomen_string_malloc`).
+ */
+export function emit_string_malloc(status: BuildStatus) {
+	emit_asm(status, status.audit ? "bl _nomen_malloc_wrap\n" : "bl _nomen_string_malloc\n");
+}
+
 export function emit_free(status: BuildStatus) {
 	emit_asm(status, status.audit ? "bl _nomen_free_wrap\n" : "bl _free\n");
 }
@@ -65,7 +74,7 @@ export function emit_strdup(status: BuildStatus) {
 	emit_asm(status, `${copy}:\n`);
 	emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
 	emit_asm(status, `add x0, x1, #1\n`);
-	emit_malloc(status);
+	emit_string_malloc(status);
 	emit_asm(status, `ldp x1, x2, [sp]\n`);
 	emit_asm(status, `bl _memcpy // str_copy\n`);
 	emit_asm(status, `ldr x1, [sp, #8]\n`);

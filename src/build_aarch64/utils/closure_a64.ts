@@ -270,7 +270,7 @@ export function materialize_func_value_a64(func: FunctionNode, status: BuildStat
 		lines.push(`cbz x0, ${skip}`);
 		lines.push(`stp x0, x1, [sp, #-16]!`);
 		lines.push(`add x0, x1, #1`);
-		lines.push(status.audit ? `bl _nomen_malloc_wrap` : `bl _malloc`);
+		lines.push(status.audit ? `bl _nomen_malloc_wrap` : `bl _nomen_string_malloc`);
 		lines.push(`ldp x1, x2, [sp]`);
 		lines.push(`bl _memcpy // str_copy`);
 		lines.push(`ldr x1, [sp, #8]`);

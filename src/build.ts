@@ -1,3 +1,5 @@
+import os from "node:os";
+
 import { fold_address_arithmetic_lines } from "./build_aarch64/asm_addr_fold.ts";
 import { arith_fuse_lines } from "./build_aarch64/asm_arith_fuse.ts";
 import { branch_cinc_lines } from "./build_aarch64/asm_branch_cinc.ts";
@@ -124,7 +126,7 @@ import { reset_label_counter as reset_while_label_counter } from "./build_aarch6
 import { lift_functions_lines, stack_balance_errors_from_lift } from "./build_aarch64/lift_asm.ts";
 import { reset_neon_counter } from "./build_aarch64/neon_emit.ts";
 import type_buffer_accesses from "./build_aarch64/typed_buffer_access.ts";
-import { emit_malloc, HEAP_FREE_SYMBOL } from "./build_aarch64/utils/audit.ts";
+import { emit_string_malloc, HEAP_FREE_SYMBOL } from "./build_aarch64/utils/audit.ts";
 import { companion_function_label, generate_companion } from "./build_aarch64/utils/c_companion.ts";
 import { install_asm_code_buffer } from "./build_aarch64/utils/code_buffer.ts";
 import { scan_heap_returning_functions } from "./build_aarch64/utils/scan_heap_returns.ts";
@@ -515,7 +517,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			}
 			status.code += `str x9, [sp, #${total_off}]\n`;
 			status.code += `add x0, x9, #1\n`;
-			emit_malloc(status);
+			emit_string_malloc(status);
 			status.code += `str x0, [sp, #${buf_off}]\n`;
 			// Copy walk: src = pattern.ptr .. +pattern.len, dst = buf,
 			// ai = next argument index.
@@ -778,7 +780,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			}
 			status.code += `ldr x0, [sp, #${total_off}]\n`;
 			status.code += `add x0, x0, #1\n`;
-			emit_malloc(status);
+			emit_string_malloc(status);
 			status.code += `str x0, [sp, #${buf_off}]\n`;
 			// Copy walk — identical to the unsuffixed helper's: every arg is
 			// a (ptr, len) pair by now.
@@ -1301,7 +1303,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			// match: `bl _malloc` requires the exact `bl _` prefix.
 			asm = split_lines(
 				join_lines(asm)
-					.replace(/^(\s*)bl _malloc\b/gm, "$1bl _nomen_malloc_wrap")
+					.replace(/^(\s*)bl (?:_nomen_string)?_malloc\b/gm, "$1bl _nomen_malloc_wrap")
 					.replace(/^(\s*)bl _calloc\b/gm, "$1bl _nomen_calloc_wrap")
 					.replace(/^(\s*)bl _realloc\b/gm, "$1bl _nomen_realloc_wrap")
 					.replace(/^(\s*)bl _strdup\b/gm, "$1bl _nomen_strdup_wrap")
@@ -1437,7 +1439,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			`\tif (s.len == 0) { nomen_string e = { nomen_empty_buf, 0 }; return e; }\n` +
 			// Length-based, not strdup: strings are byte arrays and may
 			// hold NUL bytes, which strdup would truncate at.
-			`\tnomen_string r = { malloc(s.len + 1), s.len };\n` +
+			`\tnomen_string r = { nomen_string_malloc(s.len + 1), s.len };\n` +
 			`\tmemcpy(r.ptr, s.ptr, s.len);\n` +
 			`\tr.ptr[s.len] = 0;\n` +
 			`\treturn r;\n` +
@@ -1764,7 +1766,7 @@ export { default as is_system_definition } from "./build_c/utils/is_system_defin
  */
 function wrap_c_allocators(code: string): string {
 	return code.replace(C_ALLOCATOR_CALL_RE, (match, name: string | undefined) =>
-		name ? `nomen_${name}_wrap(` : match,
+		name ? `nomen_${name === "nomen_string_malloc" ? "malloc" : name}_wrap(` : match,
 	);
 }
 
@@ -1772,7 +1774,7 @@ function wrap_c_allocators(code: string): string {
 // literals and comments match first, so their text is left alone).
 const C_LITERAL_OR_COMMENT = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/`;
 const C_ALLOCATOR_CALL_RE = new RegExp(
-	`${C_LITERAL_OR_COMMENT}|\\b(malloc|calloc|realloc|free|strdup)\\(`,
+	`${C_LITERAL_OR_COMMENT}|\\b(malloc|nomen_string_malloc|calloc|realloc|free|strdup)\\(`,
 	"g",
 );
 
@@ -1824,6 +1826,33 @@ export const C_STATIC_LIT_RUNTIME =
 	`static inline int nomen_is_static_lit(void *p) { return NOMEN_IS_STATIC_LIT(p); }\n`;
 
 /**
+ * The type id string bytes are allocated with on macOS 14 and later, in clang's
+ * encoding (what it passes for `malloc(n * sizeof(char))`): an array of plain
+ * data, no pointers.
+ *
+ * Without an id, malloc picks one of its heap buckets by the calling address.
+ * A program that makes and drops one string at a time can land in a bucket
+ * with little else in it, where a chunk keeps running empty and full again:
+ * the same code ran up to 10% slower or faster depending on where the linker
+ * put it. One id for all string bytes keeps them together, and apart from
+ * objects that hold pointers. Other allocations keep plain malloc, whose
+ * buckets keep different kinds of object apart.
+ */
+const STRING_BYTES_TYPE_ID = "0x0100004077774924";
+
+/** `_nomen_string_malloc`'s jump: typed where this system has the typed
+ *  entry point (macOS 14 is Darwin 23). */
+function a64_string_malloc(): string {
+	const typed = process.platform === "darwin" && parseInt(os.release(), 10) >= 23;
+	if (!typed) return "b _malloc\n";
+	const id = BigInt(STRING_BYTES_TYPE_ID);
+	const parts = [0n, 16n, 32n, 48n].map(
+		(at) => `mov${at ? "k" : "z"} x1, #${(id >> at) & 0xffffn}${at ? `, lsl #${at}` : ""}\n`,
+	);
+	return `${parts.join("")}b _malloc_type_malloc\n`;
+}
+
+/**
  * The shared empty-string buffer. An owned empty string (`nomen_str_dup` of a
  * length-0 string) points here instead of at a fresh 1-byte allocation: `""`
  * can't be `{ NULL, 0 }`, because a null pointer is the in-band null of
@@ -1845,6 +1874,15 @@ export const C_EMPTY_STRING_RUNTIME =
 	`void *(realloc)(void *, __SIZE_TYPE__);\n` +
 	`void *(malloc)(__SIZE_TYPE__);\n` +
 	`void *(memcpy)(void *, const void *, __SIZE_TYPE__);\n` +
+	// See STRING_BYTES_TYPE_ID. Parenthesized for wrap_c_allocators too.
+	`#if defined(__LP64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 140000\n` +
+	`void *malloc_type_malloc(__SIZE_TYPE__, unsigned long long) __attribute__((malloc, alloc_size(1)));\n` +
+	`#define NOMEN_STRING_MALLOC(n) malloc_type_malloc((n), ${STRING_BYTES_TYPE_ID}ULL)\n` +
+	`#else\n` +
+	`#define NOMEN_STRING_MALLOC(n) (malloc)(n)\n` +
+	`#endif\n` +
+	`__attribute__((malloc, alloc_size(1), unused)) static inline void *(nomen_string_malloc)(__SIZE_TYPE__ n) {\n` +
+	`\treturn NOMEN_STRING_MALLOC(n);\n}\n` +
 	`static inline void nomen_free(void *p) {\n` +
 	`\tif (p != (void *)nomen_empty_buf && !NOMEN_IS_STATIC_LIT(p)) (free)(p);\n}\n` +
 	// A returned literal grows into a fresh buffer: copy what the section
@@ -1885,6 +1923,10 @@ export const A64_EMPTY_STRING_RUNTIME =
 	`adrp x16, ${A64_LIT_END}@PAGE\nadd x16, x16, ${A64_LIT_END}@PAGEOFF\n` +
 	`cmp x0, x16\nb.lo 1f\n` +
 	`2:\nb _free\n1:\nret\n` +
+	`.p2align 2\n` +
+	`.private_extern _nomen_string_malloc\n.weak_definition _nomen_string_malloc\n` +
+	`_nomen_string_malloc:\n` +
+	a64_string_malloc() +
 	`.p2align 2\n` +
 	`.private_extern _nomen_realloc\n.weak_definition _nomen_realloc\n` +
 	`_nomen_realloc:\n` +

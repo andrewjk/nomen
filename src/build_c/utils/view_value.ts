@@ -31,5 +31,5 @@ export function c_view_string_arg(arg: BaseNode, status: BuildStatus) {
 export function c_materialize_view_string(arg: BaseNode, status: BuildStatus) {
 	status.code += `({ nomen_view _t = `;
 	build_node(arg, status);
-	status.code += `; char* _r = malloc(_t.len + 1); memcpy(_r, _t.ptr, _t.len); _r[_t.len] = 0; (nomen_string){ _r, _t.len }; })`;
+	status.code += `; char* _r = nomen_string_malloc(_t.len + 1); memcpy(_r, _t.ptr, _t.len); _r[_t.len] = 0; (nomen_string){ _r, _t.len }; })`;
 }

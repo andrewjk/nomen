@@ -843,7 +843,7 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					const tmp = `_vts_${id}`;
 					status.code += `({ nomen_view ${tmp} = `;
 					build_node(node.target, status);
-					status.code += `; char* _p = malloc(${tmp}.len + 1); memcpy(_p, ${tmp}.ptr, ${tmp}.len); _p[${tmp}.len] = 0; (nomen_string){ _p, ${tmp}.len }; })`;
+					status.code += `; char* _p = nomen_string_malloc(${tmp}.len + 1); memcpy(_p, ${tmp}.ptr, ${tmp}.len); _p[${tmp}.len] = 0; (nomen_string){ _p, ${tmp}.len }; })`;
 					return;
 				}
 			}

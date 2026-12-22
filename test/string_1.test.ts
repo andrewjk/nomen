@@ -647,7 +647,7 @@ show(1)`,
 			expect(int_to_string).not.toContain("bl _snprintf");
 			const interp = function_asm(code, "_string_interpolate_1:");
 			expect(interp).not.toContain("bl _snprintf");
-			expect(interp).toContain("bl _malloc");
+			expect(interp).toContain("bl _nomen_string_malloc");
 		});
 
 		test("append_int splices without a call to the primitive", () => {

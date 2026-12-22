@@ -90,7 +90,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 		#if META.arch == "c" {
 			#raw {
 				// Fat-string ABI: copy self.len bytes; no strlen anywhere.
-				char* buf = (char*)malloc(self.len + 1);
+				char* buf = (char*)nomen_string_malloc(self.len + 1);
 				memcpy(buf, self.ptr, self.len);
 				buf[self.len] = 0;
 				return (nomen_string){ buf, self.len };
@@ -102,7 +102,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 				// memcpy returns the dst in x0, which becomes the return ptr half.
 				str x20, [sp, #-16]!
 				add x0, x20, #1
-				bl _malloc
+				bl _nomen_string_malloc
 				mov x1, x19
 				mov x2, x20
 				bl _memcpy
@@ -382,7 +382,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 				// memcpys, NUL-terminate for libc consumers. No strlen/strcpy.
 				long long left_len = self.len;
 				long long right_len = other.len;
-				char* result = (char*)malloc(left_len + right_len + 1);
+				char* result = (char*)nomen_string_malloc(left_len + right_len + 1);
 				memcpy(result, self.ptr, left_len);
 				memcpy(result + left_len, other.ptr, right_len);
 				result[left_len + right_len] = 0;
@@ -398,7 +398,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 				stp x2, x3, [sp, #-16]!      // other (ptr, len)
 				add x0, x20, x3
 				add x0, x0, #1
-				bl _malloc
+				bl _nomen_string_malloc
 				mov x21, x0                  // buf (callee-saved across memcpys)
 				mov x0, x21
 				mov x1, x19
@@ -429,7 +429,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 				size_t str_len = self.len;
 				if (count < 0) count = 0;
 				size_t total = str_len * (size_t)count + 1;
-				char* buf = malloc(total);
+				char* buf = nomen_string_malloc(total);
 				char* p = buf;
 				for (int i = 0; i < count; i++) {
 					memcpy(p, self.ptr, str_len);
@@ -452,7 +452,7 @@ pub mv struct string: Stringable, Hashable, Equatable {
 				csel x22, x22, xzr, gt  // a count below 1 is 0
 				mul x23, x21, x22       // total bytes
 				add x0, x23, #1
-				bl _malloc
+				bl _nomen_string_malloc
 				mov x24, x0             // buf
 				mov x25, x0             // cursor
 				.Lstring_mul_loop:

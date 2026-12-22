@@ -51,6 +51,8 @@ const LIBC_TAIL_TARGETS = new Set([
 	"_nomen_free_wrap",
 	"_realloc",
 	"_malloc",
+	"_malloc_type_malloc",
+	"_nomen_string_malloc",
 ]);
 const LABEL_OPS = new Set(["b", "bl", "cbz", "cbnz", "tbz", "tbnz", "adr", "adrp"]);
 
