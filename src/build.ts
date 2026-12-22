@@ -66,11 +66,13 @@ import {
 	optimize_frame_slots_lines,
 	run_float_forwarding_lines,
 } from "./build_aarch64/asm_opt.ts";
+import { page_loops_lines } from "./build_aarch64/asm_page_loops.ts";
 import { pair_saves_lines } from "./build_aarch64/asm_pair_saves.ts";
 import { pair_stores_lines } from "./build_aarch64/asm_pair_stores.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
 import { prune_unreachable_functions_lines } from "./build_aarch64/asm_prune_functions.ts";
 import { push_pop_forward_lines } from "./build_aarch64/asm_push_pop.ts";
+import { push_scratch_lines } from "./build_aarch64/asm_push_scratch.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { save_free_regs_lines } from "./build_aarch64/asm_save_free_regs.ts";
@@ -1090,6 +1092,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// becomes a register move (see asm_push_pop.ts). After rotation,
 		// which copies the range loop's stack-staged test into the body.
 		step(push_pop_forward_lines);
+		// Pushes that only borrow a register for a few lines borrow a scratch
+		// one instead (see asm_push_scratch.ts).
+		step(push_scratch_lines);
 		// A second forwarding round: the dead-move, FP-DCE and rotation
 		// passes above leave store/reload pairs adjacent that were not when
 		// the first round ran.
@@ -1590,6 +1595,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				a64_lines = flat_lines(copy_fold_lines(a64_lines));
 				a64_lines = flat_lines(drop_self_moves_lines(a64_lines));
 				a64_lines = flat_lines(loop_step_copy_lines(a64_lines));
+				// Small loops stay clear of 4 KB boundaries (see
+				// asm_page_loops.ts). Last: every pass above reads a
+				// `.p2align` as the start of a function.
+				a64_lines = page_loops_lines(a64_lines);
 			}
 		}
 		// The empty-string buffer and the free/realloc helpers, after the
