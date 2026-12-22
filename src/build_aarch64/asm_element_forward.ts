@@ -63,7 +63,8 @@ export function set_element_forward_enabled(enabled: boolean): void {
 }
 
 const LABEL_RE = /^([A-Za-z_.$][\w.$]*):$/;
-const JUMP_RE = /^(b|b\.\w+|b[a-z]{2}|cbn?z|tbn?z)\b.*?([A-Za-z_.$][\w.$]*)$/;
+/** The op up to the space: `b\b` would match the `b` of `b.lt`. */
+const JUMP_RE = /^(b|b\.\w+|b[a-z]{2}|cbn?z|tbn?z) .*?([A-Za-z_.$][\w.$]*)$/;
 const ELEMENT_RE = /^(ldr|str) ([xd])(\d+|zr), \[(x\d+), (x\d+), lsl #3\]$/;
 const FRAME_STORE_RE = /^(?:str|stur|stp|strb|strh) [^[]*\[(?:sp|x29)[\],]/;
 const STORE_RE = /^(?:st\w+|ld(?:add|clr|eor|set|[su]m(?:ax|in))\w*|swp\w*|cas\w*|dc)\b/;

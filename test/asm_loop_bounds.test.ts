@@ -177,6 +177,20 @@ describe("element forward", () => {
 		expect(loads(run([...first, ...harmless, ...again]))).toBe(0);
 	});
 
+	test("the path after a conditional branch counts where the two meet", () => {
+		// Each side stores its own value: neither is known after.
+		const sides = [
+			"b.lt L.else",
+			"str d5, [x16, x6, lsl #3]",
+			"b L.both",
+			"L.else:",
+			"str d7, [x16, x6, lsl #3]",
+			"L.both:",
+		];
+		const cmp = ["fcmp d9, d10"];
+		expect(loads(run([...cmp, ...sides, "ldr d0, [x16, x6, lsl #3]", "str d0, [x9]"]))).toBe(1);
+	});
+
 	test("a float op on a forwarded element stays in the loop", () => {
 		const out = run([
 			...first,
@@ -314,5 +328,33 @@ Console.write_line("\\{scatter(ref t)} \\{t.b.at_or(0, -1)} \\{t.b.at_or(1, -1)}
 `,
 		"loop_bounds_lists",
 		"4 0 6\n6 6 9\n10 10 15\n14 14 21\n18 18 27\n4 4 -1\n5 -1 -1\n-324 0 0\n3 106 110 114\n",
+	);
+
+	batch.test(
+		"an element each side of an if stores is read back right",
+		`
+func sides = (ref List<float> a { items }, float k) {
+	var i = 0
+	while i < a.length; i += 1 {
+		if a.at(i) < k {
+			a.set(i, a.at(i) * 2.0)
+		} else {
+			a.set(i, k - a.at(i))
+		}
+		a.set(i, a.at(i) + 1.0)
+	}
+}
+var a = List<float>()
+for i of 0..6 {
+	a.push(i as float)
+}
+sides(ref a, 2.5)
+for i of 0..a.length {
+	Console.write("\\{a.at(i)} ")
+}
+Console.write("\\n")
+`,
+		"loop_bounds_sides",
+		"1.0 3.0 5.0 0.5 -0.5 -1.5 \n",
 	);
 });
