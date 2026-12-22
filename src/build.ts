@@ -95,6 +95,7 @@ import {
 import { propagate_vector_copies_lines } from "./build_aarch64/asm_vector_copies.ts";
 import { vector_forward_lines } from "./build_aarch64/asm_vector_forward.ts";
 import { vector_slot_promote_lines } from "./build_aarch64/asm_vector_slot_promote.ts";
+import { vectorize_lines } from "./build_aarch64/asm_vectorize.ts";
 import { drop_weak_guards_lines, registers_weak_handles } from "./build_aarch64/asm_weak_guard.ts";
 import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
@@ -1185,6 +1186,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// The slot passes above leave frame stores nothing reads: drop them
 		// before the frame drop looks at the function.
 		step(eliminate_dead_fp_values_lines);
+		// Loops over 8-byte elements run two at a time, `if`s and all (see
+		// asm_vectorize.ts). Once lengths and buffers sit in registers and
+		// before the passes below give the scalar loop its final form.
+		step(vectorize_lines);
 		// Adjacent 64-bit stores to consecutive words of one base become one
 		// `stp` (see asm_pair_stores.ts). Before the remaining peepholes,
 		// which already support `stp` as a plain store.

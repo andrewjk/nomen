@@ -1,3 +1,6 @@
+import { analyze_cfg, function_chunk_bounds } from "./asm_cycle_dead_moves.ts";
+import { xw_live } from "./asm_liveness.ts";
+
 /**
  * Two control-flow folds:
  *
@@ -114,6 +117,18 @@ function label_reads_flags(lines: string[], at: Map<string, number>, l: string):
 	return false;
 }
 
+/** Whether any of `regs` may be read from line `i` on. */
+function live_at(lines: string[], i: number | undefined, regs: string[]): boolean {
+	if (i === undefined) return true;
+	const [start, end] = function_chunk_bounds(lines).find(([s, e]) => s <= i && i < e)!;
+	const chunk = lines.slice(start, end);
+	// A chain merged above holds several instructions in one entry.
+	if (chunk.some((l) => l.includes("\n"))) return true;
+	const a = analyze_cfg(chunk.join("\n"));
+	const live = a?.live_in[a.line_block[i - start]];
+	return !live || regs.some((r) => xw_live(live, r));
+}
+
 const MOV_RR_RE = /^mov (x\d+), (x\d+)$/;
 
 interface Arm {
@@ -172,6 +187,8 @@ export function merge_value_tests_lines(input: string[]): string[] {
 			if (!mm || mm[2] !== n || mm[1] === "x0" || mm[1] === n) break;
 			pre_movs.add(t);
 		}
+		// A copy only a later test has moves above test 0.
+		const raised = new Set<string>();
 		// Each arm's body and exit, from arm 0 on.
 		let base: string | null | undefined;
 		let dest: string | undefined;
@@ -211,7 +228,13 @@ export function merge_value_tests_lines(input: string[]): string[] {
 				break;
 			}
 			let q = next_line(lines, l + 1);
-			while (q < lines.length && pre_movs.has(text(lines, q))) q = next_line(lines, q + 1);
+			for (; q < lines.length; q = next_line(lines, q + 1)) {
+				const t = text(lines, q);
+				if (pre_movs.has(t)) continue;
+				const mm = MOV_RR_RE.exec(t);
+				if (!mm || mm[2] !== n || mm[1] === n) break;
+				raised.add(t);
+			}
 			const cm = q < lines.length ? /^cmp (x\d+), #(\d+)$/.exec(text(lines, q)) : null;
 			const q2 = next_line(lines, q + 1);
 			const bn = cm && q2 < lines.length ? COND_B_RE.exec(text(lines, q2)) : null;
@@ -235,9 +258,14 @@ export function merge_value_tests_lines(input: string[]): string[] {
 		if (label_reads_flags(lines, at, next_label) || label_reads_flags(lines, at, exit)) {
 			continue;
 		}
+		const moved = [...raised].map((t) => MOV_RR_RE.exec(t)![1]);
+		if (moved.length && (moved.includes(base ?? "") || live_at(lines, at.get(exit), moved))) {
+			continue;
+		}
 		out ??= input.slice();
 		for (let q = i; q < tail; q++) out[q] = "";
 		out[i] = [
+			...raised,
 			`cmp ${n}, #${k + 1}`,
 			`b.hs ${next_label}`,
 			base === null ? `mov ${dest}, ${n}` : `add ${dest}, ${base}, ${n}`,

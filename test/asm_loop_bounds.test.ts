@@ -238,6 +238,13 @@ describe("late dce", () => {
 		expect(run("// one_word_return g", "mov x1, x2")).toEqual(["mov x1, x2"]);
 	});
 
+	test("a function that returns nothing leaves x0 unread too", () => {
+		expect(run("// one_word_return f", "mov x0, x2")).toEqual(["mov x0, x2"]);
+		expect(run("// no_return_value f", "mov x0, x2", "mov x1, x2")).toEqual([]);
+		// Another function's line, copied in.
+		expect(run("// no_return_value g", "mov x0, x2")).toEqual(["mov x0, x2"]);
+	});
+
 	test("a call reads only the arguments its callee does", () => {
 		const callee = [".p2align 2", "g:", "// one_word_return g", "add x0, x0, #1", "ret"];
 		const out = late_dce_lines([

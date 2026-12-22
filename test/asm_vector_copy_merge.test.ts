@@ -38,6 +38,22 @@ test("vector copy merge -- a copy updated in place keeps its source", () => {
 	expect(/str q(\d+), \[x1\]/.exec(out)![1]).not.toBe(/str q(\d+), \[x2\]/.exec(out)![1]);
 });
 
+test("vector copy merge -- a masked update of a copy keeps its destination", () => {
+	const lines = [
+		"f:",
+		"ldr q5, [x1]",
+		"add v5.2d, v5.2d, v5.2d",
+		"mov v4.16b, v5.16b",
+		"bit v4.16b, v6.16b, v7.16b",
+		"str q4, [x1]",
+		"str q5, [x2]",
+		"ret",
+	];
+	const out = eliminate_dead_fp_values_lines(lines).join("\n").split("\n");
+	expect(out).toContain("bit v4.16b, v6.16b, v7.16b");
+	expect(out).toContain("str q5, [x2]");
+});
+
 const batch = output_batch("asm_vector_copy_merge");
 batch.test(
 	"integer lane loops keep a temporary they read twice",

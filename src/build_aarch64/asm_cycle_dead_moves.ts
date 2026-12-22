@@ -64,6 +64,7 @@ import {
 } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 import { chunk_memo, new_chunk_memo } from "./memo.ts";
+import { unread_at_return } from "./param_fields.ts";
 
 let cycle_dead_moves_on = true;
 // Dead reg-reg moves outside validated cycles too (same exact liveness).
@@ -208,16 +209,12 @@ function writes_reg(instr: AsmInstruction, reg: string): boolean {
 
 /** Registers live just after each instruction line (exact CFG liveness),
  *  for the folds that need to know a staging register dies. */
-export function live_after_lines(
-	a: Analysis,
-	live_in: RegMask[] = a.live_in,
-	exclude_reads?: RegMask,
-): (RegMask | null)[] {
+export function live_after_lines(a: Analysis): (RegMask | null)[] {
 	const after: (RegMask | null)[] = Array.from({ length: a.lines.length }, () => null);
 	const live: RegMask = new Uint32Array(MASK_WORDS);
 	for (const blk of a.blocks) {
 		live.fill(0);
-		for (const s of blk.succ) mask_or(live, live_in[s]);
+		for (const s of blk.succ) mask_or(live, a.live_in[s]);
 		for (let i = blk.end; i >= blk.start; i--) {
 			if (a.kind[i] !== "instr") continue;
 			after[i] = live.slice();
@@ -226,7 +223,7 @@ export function live_after_lines(
 				mask_or(live, ALL_MASK);
 				continue;
 			}
-			transfer_mask(instr, live, undefined, exclude_reads);
+			transfer_mask(instr, live, undefined, a.unread);
 		}
 	}
 	return after;
@@ -413,6 +410,9 @@ export interface Analysis {
 	/** Backward liveness fixpoint over the register-universe masks
 	 *  (asm_liveness.ts) — the string-Set model's exact replacement. */
 	live_in: RegMask[];
+	/** Registers the caller ignores at `ret` (param_fields.ts), already left
+	 *  out of `live_in`: transfer_mask's exclude_reads. */
+	unread?: RegMask;
 	cycles: { head: number; end: number }[];
 }
 
@@ -714,9 +714,10 @@ function analyze(code: string): Analysis | null {
 	}
 
 	// Backward liveness fixpoint (mask-based — asm_liveness.ts).
-	const live_in = compute_live_in({ blocks, parsed, kind });
+	const unread = unread_at_return(lines);
+	const live_in = compute_live_in({ blocks, parsed, kind }, undefined, unread);
 
-	return { lines, parsed, kind, blocks, line_block, live_in, cycles };
+	return { lines, parsed, kind, blocks, line_block, live_in, unread, cycles };
 }
 
 /** Loop-invariant frame addresses: in a validated cycle (no calls, header
@@ -877,7 +878,7 @@ export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 							continue;
 						}
 					}
-					transfer_mask(instr, live);
+					transfer_mask(instr, live, undefined, a.unread);
 				}
 			}
 			if (deleted === 0) {

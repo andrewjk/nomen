@@ -1327,6 +1327,12 @@ function forward_copies(m: ChunkModel, deleted: boolean[]): Map<number, string> 
 				}
 				const rA = e.use_fp.includes(A);
 				const wA = writes_unit(m, k, A);
+				// A line the parser doesn't model (`bit`) may update A in place:
+				// its first operand can't take B's name.
+				if (wA && !m.parsed[k]) {
+					ok = false;
+					break;
+				}
 				if (rA) {
 					if (
 						sm &&

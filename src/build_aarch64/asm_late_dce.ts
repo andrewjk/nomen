@@ -3,7 +3,7 @@ import { function_end, function_names } from "./asm_function_extent.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { with_call_reads } from "./asm_leaf_param_regs.ts";
 import { exact_defs, MASK_WORDS, mask_or, transfer_mask, xw_live } from "./asm_liveness.ts";
-import { is_fact_line, unread_at_return } from "./param_fields.ts";
+import { is_fact_line } from "./param_fields.ts";
 
 /**
  * A last sweep for instructions nothing reads.
@@ -83,7 +83,6 @@ function sweep(input: string[]): string[] {
 		const chunk = input.slice(start, end);
 		const a = analyze_cfg(chunk.join("\n"));
 		if (!a) continue;
-		const unread = unread_at_return(chunk);
 		const live_in = a.live_in;
 		// Deleting an instruction can only shrink liveness: sweep bottom-up,
 		// skipping the reads of what goes, until nothing more does.
@@ -105,7 +104,7 @@ function sweep(input: string[]): string[] {
 						again = true;
 						continue;
 					}
-					transfer_mask(instr, live, undefined, unread);
+					transfer_mask(instr, live, undefined, a.unread);
 				}
 				live_in[bi] = live;
 			}
@@ -227,7 +226,6 @@ function live_slot_loads(
 		const chunk = text.slice(cs, ce);
 		const a = analyze_cfg(chunk.join("\n"));
 		if (!a) return null;
-		const unread = unread_at_return(chunk);
 		for (let bi = a.blocks.length - 1; bi >= 0; bi--) {
 			const blk = a.blocks[bi];
 			const live = new Uint32Array(MASK_WORDS);
@@ -241,7 +239,7 @@ function live_slot_loads(
 				}
 				const m = SLOT_RE.exec(code_of(chunk[i]));
 				if (m && m[1] === "ldr" && xw_live(live, m[2])) live_loads.add(lo + i);
-				transfer_mask(instr, live, undefined, unread);
+				transfer_mask(instr, live, undefined, a.unread);
 			}
 		}
 	}

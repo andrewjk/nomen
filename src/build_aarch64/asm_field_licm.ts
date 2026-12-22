@@ -4,10 +4,10 @@ import {
 	function_chunk_bounds,
 	live_after_lines,
 } from "./asm_cycle_dead_moves.ts";
-import { compute_live_in, exact_defs, live_before, xw_live } from "./asm_liveness.ts";
+import { exact_defs, live_before, xw_live } from "./asm_liveness.ts";
 import { CANDIDATES, code } from "./asm_loop_carry.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
-import { type ParamFields, read_param_fields, unread_at_return } from "./param_fields.ts";
+import { type ParamFields, read_param_fields } from "./param_fields.ts";
 
 /**
  * Loop-invariant loads: struct fields read through a parameter, and float
@@ -334,11 +334,10 @@ export function replace_reads(lines: string[], start: number, from: string, to: 
 /** Drop the register moves nothing reads from the loops headed by `labels`:
  *  the staging moves of the compares and loads that changed. */
 function drop_dead_moves(chunk: string[], labels: string[]): string[] {
-	const unread = unread_at_return(chunk);
 	for (;;) {
 		const a = analyze_cfg(chunk.join("\n"));
 		if (!a) return chunk;
-		const after = live_after_lines(a, compute_live_in(a, undefined, unread), unread);
+		const after = live_after_lines(a);
 		const dead = new Set<number>();
 		for (const l of call_free_loops(chunk.map(code))) {
 			if (!labels.includes(code(chunk[l.head]))) continue;

@@ -51,6 +51,21 @@ test("merge_value_tests -- arms returning the tested value merge into a range te
 	]);
 });
 
+test("merge_value_tests -- a copy only the later test has moves up, if the exit can spare it", () => {
+	const lines = FIB.filter((l, i) => !(l === "mov x1, x23" && FIB[i - 1] === ".while_1:"));
+	// x1 may be a second returned word, unless the function returns one.
+	expect(merge_value_tests_lines(lines)).toBe(lines);
+	const one = ["f:", "// one_word_return f", ...lines.slice(1)];
+	const out = code(merge_value_tests_lines(one));
+	expect(out.slice(out.indexOf(".while_1:") + 1, out.indexOf("end_2:"))).toEqual([
+		"mov x1, x23",
+		"cmp x23, #2",
+		"b.hs end_2",
+		"add x0, x24, x23",
+		"b .return_0",
+	]);
+});
+
 test("merge_value_tests -- an arm returning another value stays", () => {
 	const lines = FIB.map((l) => (l === "add x0, x24, #1" ? "add x0, x24, #2" : l));
 	expect(merge_value_tests_lines(lines)).toBe(lines);

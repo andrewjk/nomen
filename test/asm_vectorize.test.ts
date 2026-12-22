@@ -1,0 +1,192 @@
+import { afterEach, expect, test } from "vite-plus/test";
+
+import { set_vectorize_enabled, vectorize_lines } from "../src/build_aarch64/asm_vectorize";
+import { output_batch } from "./output_batch";
+
+afterEach(() => set_vectorize_enabled(true));
+
+/** A rotated loop over x6 below x9, with lists at x16 and x17. */
+function loop(body: string[], after: string[] = []): string[] {
+	return [
+		".p2align 2",
+		"step:",
+		"// one_word_return step",
+		"mov x6, #0",
+		"ldr x16, [x0]",
+		"ldr x17, [x1]",
+		"ldr x9, [x2]",
+		"L.top:",
+		...body,
+		"L.step:",
+		"add x6, x6, #1",
+		"cmp x6, x9",
+		"b.lt L.top",
+		...after,
+		"mov x0, #0",
+		"ret",
+	];
+}
+
+const pairs = (lines: string[]): string[] => {
+	const at = lines.findIndex((l) => /^Lpairs_\d+:$/.test(l));
+	return at < 0
+		? []
+		: lines.slice(at + 1, lines.findIndex((l) => l.startsWith("b.ne Lpairs_")) + 1);
+};
+const load = "ldr d0, [x16, x6, lsl #3]";
+const store = "str d0, [x16, x6, lsl #3]";
+const scale = [load, "fmul d0, d0, d9", store];
+
+test("vectorize -- a loop's elements go two at a time", () => {
+	const input = loop(scale);
+	const out = vectorize_lines(input);
+	expect(pairs(out).some((l) => /^fmul v\d+\.2d, v\d+\.2d, v\d+\.2d$/.test(l))).toBe(true);
+	// The scalar loop stays, whole, for what's left.
+	expect(out.slice(out.indexOf("L.top:"))).toEqual(input.slice(input.indexOf("L.top:")));
+	set_vectorize_enabled(false);
+	expect(vectorize_lines(input)).toBe(input);
+});
+
+test("vectorize -- an if becomes a mask", () => {
+	const out = pairs(
+		vectorize_lines(loop([load, "fcmp d0, d9", "b.le L.skip", "fmov d0, d9", "L.skip:", store])),
+	);
+	expect(out.some((l) => l.startsWith("fcmgt"))).toBe(true);
+	expect(out.some((l) => /^(?:bit|bif|bsl) /.test(l))).toBe(true);
+	expect(out.filter((l) => l.startsWith("b"))).toHaveLength(2);
+});
+
+test("vectorize -- two buffers are tested for overlap where one is stored", () => {
+	const copy = ["ldr d0, [x17, x6, lsl #3]", store];
+	const out = vectorize_lines(loop(copy));
+	expect(pairs(out).length).toBeGreaterThan(0);
+	expect(out.filter((l) => l.startsWith("b.ls Lscalar_"))).toHaveLength(1);
+	expect(vectorize_lines(loop(scale)).filter((l) => l.startsWith("b.ls Lscalar_"))).toHaveLength(0);
+});
+
+test("vectorize -- refuses what two lanes would get wrong", () => {
+	const refused = (body: string[], after: string[] = []): void =>
+		expect(pairs(vectorize_lines(loop(body, after)))).toEqual([]);
+	// A running sum, and the neighbour the last iteration wrote.
+	refused([load, "fadd d8, d8, d0", store]);
+	refused(["sub x3, x6, #1", "ldr d0, [x16, x3, lsl #3]", store]);
+	// A call, another kind of memory, a store at a fixed place.
+	refused([...scale, "bl _other"]);
+	refused([load, "str d0, [x17]"]);
+	refused(["ldr w3, [x16, x6, lsl #2]", ...scale]);
+	// A buffer only some iterations reach.
+	const some = ["fcmp d0, d9", "b.le L.skip", "ldr d0, [x17, x6, lsl #3]", "L.skip:"];
+	refused([load, ...some, store]);
+	// A register some iterations write, read after the loop.
+	const last = ["fcmp d0, d9", "b.le L.skip", "fmov d5, d0", "L.skip:"];
+	refused([load, ...last, store], ["str d5, [x17]"]);
+	// Leaving early.
+	refused([load, "fcmp d0, d9", "b.gt L.out", store], ["L.out:"]);
+});
+
+const batch = output_batch("asm_vectorize");
+batch.test(
+	"vector loops with ifs match one element at a time",
+	`
+mv struct Cloud {
+	mv x = List<float>()
+	mv v = List<float>()
+}
+func bounce = (ref Cloud c { x, v }, float dt) {
+	var i = 0
+	while i < c.x.length && i < c.v.length; i += 1 {
+		c.x.set(i, c.x.at(i) + c.v.at(i) * dt)
+		if c.x.at(i) < 0.0 || c.x.at(i) > 1.0 {
+			c.v.set(i, 0.0 - c.v.at(i))
+		}
+	}
+}
+func ordered = (ref List<float> a { items }, ref List<float> b { items }) {
+	var i = 0
+	while i < a.length && i < b.length; i += 1 {
+		var code = 0.0
+		if a.at(i) < b.at(i) {
+			code = 1.0
+		}
+		if a.at(i) <= b.at(i) {
+			code = code + 2.0
+		}
+		if a.at(i) == b.at(i) {
+			code = code + 4.0
+		}
+		if a.at(i) != b.at(i) {
+			code = code + 8.0
+		}
+		if !(a.at(i) > b.at(i)) {
+			code = code + 16.0
+		}
+		a.set(i, code)
+		b.set(i, b.at(i))
+	}
+}
+func masks = (ref List<int> a { items }, List<int> b, int k) {
+	var i = 0
+	while i < a.length && i < b.length; i += 1 {
+		if b.at(i) > k && a.at(i) != 3 {
+			a.set(i, a.at(i) - b.at(i))
+		} else {
+			a.set(i, a.at(i) ^ k)
+		}
+	}
+}
+func shifted = (ref List<int> a { items }) {
+	var i = 0
+	while i + 1 < a.length; i += 1 {
+		a.set(i, a.at(i + 1) - a.at(i))
+	}
+}
+var zero = 0.0
+for i of 0..3 {
+	zero = zero * 2.0
+}
+const nan = zero / zero
+for n of 7..20 {
+	var c = Cloud()
+	var a = List<float>()
+	var b = List<float>()
+	var p = List<int>()
+	var q = List<int>()
+	for i of 0..n {
+		c.x.push((i as float) / 16.0)
+		c.v.push((i as float) - 8.0)
+		p.push(i % 5)
+		q.push(i * 3 - 20)
+	}
+	for i of 0..n {
+		b.push(1.0)
+		if i % 4 == 1 {
+			a.push(nan)
+		} else {
+			a.push((i % 3) as float)
+		}
+	}
+	bounce(ref c, 0.125)
+	ordered(ref a, ref b)
+	masks(ref p, q, 2)
+	shifted(ref p)
+	var sum = 0.0
+	for i of 0..c.x.length {
+		sum = sum * 1.5 + c.x.at(i)
+	}
+	for i of 0..c.v.length {
+		sum = sum * 1.5 + c.v.at(i)
+	}
+	var codes = 0.0
+	for i of 0..a.length {
+		codes = codes * 3.0 + a.at(i)
+	}
+	var hash = 0
+	for i of 0..p.length {
+		hash = hash * 7 + p.at(i)
+	}
+	Console.write_line("\\{sum} \\{codes} \\{hash}")
+}
+`,
+	"asm_vectorize_ifs",
+	"-185.3734893798828 27189.0 71158\n-562.3547554016113 81589.0 498064\n-1473.7366762161255 244775.0 3486456\n-3616.7530415058136 734349.0 24405154\n-8572.99433118105 2203069.0 170836040\n-19925.359788492322 6609215.0 1195852324\n-45747.00218157843 19827672.0 8370966324\n-104244.43215845991 59483040.0 58596764472\n-236433.13312695106 178449128.0 410177351146\n-534669.6330345946 535347411.0 2871241458074\n-1206856.8130912655 1606042255.0 20098690206652\n-2720916.932872982 4818126789.0 140690831446710\n-6129870.846999402 14454380394.0 984835820127384\n",
+);

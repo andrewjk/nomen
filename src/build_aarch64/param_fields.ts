@@ -35,6 +35,16 @@ export const PARAM_FIELDS = "// param_fields ";
  */
 export const ONE_WORD_RETURN = "// one_word_return ";
 
+/**
+ * The line a function carries when it returns nothing: its caller reads
+ * neither x0 nor d0 either.
+ *
+ *     // no_return_value step
+ */
+export const NO_RETURN_VALUE = "// no_return_value ";
+
+const FACTS = [PARAM_FIELDS, ONE_WORD_RETURN, NO_RETURN_VALUE];
+
 /** Enough for any struct a hot loop reads; keeps a huge one's line short. */
 const MAX_FIELDS = 64;
 
@@ -56,6 +66,7 @@ export function emit_function_facts(
 	if (plain && (returns.name === "" || ONE_WORD_TYPES.has(returns.name))) {
 		emit_asm(status, `${ONE_WORD_RETURN}${label}\n`);
 	}
+	if (plain && returns.name === "") emit_asm(status, `${NO_RETURN_VALUE}${label}\n`);
 	let slot = first_slot;
 	for (const param of params) {
 		const type = param.type;
@@ -131,7 +142,7 @@ function collect(name: string, base: number, status: BuildStatus, out: string[])
 /** Whether `line` states a fact about its function rather than doing
  *  anything. */
 export function is_fact_line(line: string): boolean {
-	return line.startsWith(PARAM_FIELDS) || line.startsWith(ONE_WORD_RETURN);
+	return FACTS.some((f) => line.startsWith(f));
 }
 
 export interface ParamFields {
@@ -164,21 +175,31 @@ export function read_param_fields(chunk: string[]): Map<string, ParamFields> {
 	return out;
 }
 
-/** Whether the chunk's function returns at most one word, for the passes
- *  that ask what is live at `ret`. The line must sit under the function's own
- *  label: a body copied elsewhere says nothing about its new home. */
-export function returns_one_word(chunk: string[]): boolean {
-	const at = chunk.findIndex((l) => l.startsWith(ONE_WORD_RETURN));
-	if (at < 0) return false;
+/** Whether the chunk's function carries `fact`. The line must sit under the
+ *  function's own label: a body copied elsewhere says nothing about its new
+ *  home. */
+function has_fact(chunk: string[], fact: string): boolean {
 	const label = chunk.findIndex((l) => /^[\w.$]+:$/.test(l));
-	return label >= 0 && label < at && chunk[label] === `${chunk[at].slice(ONE_WORD_RETURN.length)}:`;
+	if (label < 0) return false;
+	const wanted = `${fact}${chunk[label].slice(0, -1)}`;
+	// Only blanks, comments and the `_f = f` alias come between.
+	for (let i = label + 1; i < chunk.length; i++) {
+		if (chunk[i] === wanted) return true;
+		if (!/^(?:\/\/.*|\..*|\S+ = \S+)?$/.test(chunk[i])) return false;
+	}
+	return false;
 }
 
-const X1 = mask_from_names(["x1", "w1"]);
+const SECOND_WORD = mask_from_names(["x1", "w1"]);
+const RESULTS = mask_from_names(["x0", "w0", "x1", "w1", "d0", "d1"]);
 
 /** Registers the caller ignores at this function's `ret`s, for
  *  transfer_mask's exclude_reads. */
 export function unread_at_return(chunk: string[]): Uint32Array | undefined {
-	// A system call reads x1 as an argument, which the exclusion would hide.
-	return returns_one_word(chunk) && !chunk.some((l) => l.startsWith("svc")) ? X1 : undefined;
+	const none = has_fact(chunk, NO_RETURN_VALUE);
+	if (!none && !has_fact(chunk, ONE_WORD_RETURN)) return undefined;
+	// A system call reads x0 and x1 as arguments, which the exclusion would
+	// hide.
+	if (chunk.some((l) => /^\s*svc\b/.test(l))) return undefined;
+	return none ? RESULTS : SECOND_WORD;
 }
