@@ -158,6 +158,8 @@ const BENCHES: Bench[] = [
 	},
 	{ name: "components", args: ["200000", "20"], zig: "components1.zig", rust: "components1.rs" },
 	{ name: "particles", args: ["100000", "1000"], zig: "particles1.zig", rust: "particles1.rs" },
+	{ name: "wordcount", args: ["200000", "20"], zig: "wordcount1.zig", rust: "wordcount1.rs" },
+	{ name: "orders", args: ["100000", "20"], zig: "orders1.zig", rust: "orders1.rs" },
 	{ name: "fibonacci", args: [], zig: "fibonacci1.zig", upstream: true },
 	{ name: "loops", args: [], zig: "loops1.zig", upstream: true },
 	{

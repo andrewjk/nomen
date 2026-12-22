@@ -1,0 +1,141 @@
+import System
+
+// A sales report: read orders from CSV text, total them for each customer,
+// sort the customers by what they spent and format the report. The text is
+// the same on every pass, and the last pass prints the top of its report.
+
+mv struct Customer {
+	mv string name
+	var orders = 0
+	var units = 0
+	var cents = 0
+	var largest = 0
+}
+
+func next = (ref int seed, int below: below > 0, out int) {
+	seed = (seed * 1103515245 + 12345) % 2147483648
+	return (seed / 65536) % below
+}
+
+func make_csv = (int count, mv out string) {
+	var sb = StringBuilder()
+	sb.append("id,customer,product,quantity,cents\n")
+	var seed = 42
+	for id of 0..count {
+		const customer = next(ref seed, 2000)
+		const product = next(ref seed, 500)
+		const quantity = next(ref seed, 9) + 1
+		const cents = next(ref seed, 20000) + 99
+		sb.append("\{id},customer-\{customer},\{product},\{quantity},\{cents}\n")
+	}
+	return sb.to_string()
+}
+
+func read_orders = (string csv, mv out List<Customer>) {
+	var customers = List<Customer>()
+	var places = Map<string, int>()
+	const lines = csv.split("\n")
+	for i of 1..lines.length {
+		const fields = lines.at(i).split(",")
+		if fields.length == 5 {
+			const name = fields.at(1)
+			const units = parse_int(fields.at(3))
+			const cents = units * parse_int(fields.at(4))
+			var place = places.get_or(name, -1)
+			if place < 0 {
+				place = customers.length
+				places.set(name.copy(), place)
+				customers.push(Customer(name = name.copy()))
+			}
+			if place >= 0 && place < customers.length {
+				ref c = customers.at(place)
+				c.orders += 1
+				c.units += units
+				c.cents += cents
+				if cents > c.largest {
+					c.largest = cents
+				}
+			}
+		}
+	}
+	return customers
+}
+
+// Whether `a` comes before `b` in the report: more spent first, then by name.
+func before = (Customer a, Customer b, out bool) {
+	return a.cents > b.cents || a.cents == b.cents && a.name < b.name
+}
+
+// Merge sort of the customers' places, by the report's order.
+func sort = (ref List<Customer> customers, mv List<int> order, mv out List<int>) {
+	if order.length < 2 {
+		return order
+	}
+	const half = order.length / 2
+	var left = List<int>()
+	var right = List<int>()
+	for i of 0..order.length {
+		if i < half {
+			left.push(order.at(i))
+		} else {
+			right.push(order.at(i))
+		}
+	}
+	const a = sort(ref customers, mv left)
+	const b = sort(ref customers, mv right)
+	var sorted = List<int>()
+	var i = 0
+	var j = 0
+	while i < a.length || j < b.length {
+		const x = a.at_or(i, -1)
+		const y = b.at_or(j, -1)
+		var take_left = y < 0
+		if x >= 0 && x < customers.length && y >= 0 && y < customers.length {
+			take_left = before(customers.at(x), customers.at(y))
+		}
+		if take_left {
+			sorted.push(x)
+			i += 1
+		} else {
+			sorted.push(y)
+			j += 1
+		}
+	}
+	return sorted
+}
+
+func report = (ref List<Customer> customers, mv out string) {
+	var sb = StringBuilder()
+	var order = List<int>()
+	for i of 0..customers.length {
+		order.push(i)
+	}
+	const sorted = sort(ref customers, mv order)
+	var rank = 0
+	for place of sorted {
+		rank += 1
+		if place >= 0 && place < customers.length {
+			ref c = customers.at(place)
+			const spent = (c.cents as float) / 100.0
+			const average = spent / (c.orders as float)
+			sb.append("\{rank:>5} \{c.name:<14} \{c.orders:>6} \{c.units:>7} \{spent:>14.2} \{average:>10.2}\n")
+		}
+	}
+	return sb.to_string()
+}
+
+pub func main = (Init init) {
+	const count = parse_int(init.args.at(1))
+	const passes = parse_int(init.args.at(2))
+	const csv = make_csv(count)
+	var bytes = 0
+	for pass of 0..passes {
+		var customers = read_orders(csv)
+		const text = report(ref customers)
+		bytes += text.length
+		if pass == passes - 1 {
+			Console.write(text.substring(0, 640))
+		}
+	}
+	Console.write_line("\{csv.length} bytes read, \{bytes} written")
+}

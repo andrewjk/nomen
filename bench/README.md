@@ -47,6 +47,8 @@ Each has a version in `nomen/`, `go/`, `zig/src/` and `rust/`; the sizes are in
 | edigits          | BigInt digits of e by binary splitting                                   |
 | components       | Connected components of a sparse graph: indirect int loads and stores    |
 | particles        | Particle step over four parallel float lists (a struct of arrays)        |
+| wordcount        | Splits a text into words, lower-cases and counts them in a hash map      |
+| orders           | CSV sales report: split lines, parse fields, group by customer, sort     |
 | fibonacci        | Naive recursion: the sum of fib(0..40)                                   |
 | loops            | A 10k × 100k nested loop with a `%`, adding into an int32 array          |
 | levenshtein      | Two-row Wagner-Fischer over every ordered pair of 88 words               |
@@ -196,10 +198,18 @@ machine code, run at either about 0.2 s or about 0.6 s, and each binary keeps
 its speed. The cause isn't known, so don't read that cell as a real
 difference.
 
+**wordcount and orders copy their strings.** Nomen's `split` and `substring`
+return owned strings, so the Rust and Zig versions copy each line, field and
+word as well. Neither language needs to: `orders` in Rust with borrowed `&str`
+fields takes a little over half the time shown here. Go's substrings share
+the original's memory, so its versions copy nothing.
+
 ## Results
 
 Apple M2 (16 GB), macOS 27.2, 10 runs after 2 warmups. Toolchains: go 1.26.3,
 rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
+The wordcount and orders rows were measured later than the rest, with a newer
+Nomen.
 
 ### Compile times (ms)
 
@@ -222,6 +232,8 @@ rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
 | edigits           |    2183 |    1116 | 260 | 5138 | 2447 |  0.4 0.9 8.4 |
 | components        |     787 |     550 | 116 | 4691 | 1964 |  0.2 0.4 6.8 |
 | particles         |     810 |     577 | 114 | 4668 | 1943 |  0.2 0.4 7.1 |
+| wordcount         |    1431 |     773 | 115 | 4806 | 2064 | 0.3 0.7 12.4 |
+| orders            |    3282 |    1515 | 117 | 5187 | 2278 | 0.6 1.4 28.0 |
 | fibonacci         |     595 |     476 |  92 | 4654 | 2022 |  0.1 0.3 6.5 |
 | loops             |     807 |     574 | 217 | 4874 | 2342 |  0.2 0.3 3.7 |
 | levenshtein       |    1160 |     764 |  94 | 4739 | 2036 | 0.2 0.6 12.4 |
@@ -251,6 +263,8 @@ rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
 | edigits           |    10.7 ± 0.0 |   10.0 ± 0.0 |      9.3 ± 0.2 |    85.1 ± 0.3 |    10.7 ± 0.1 | 0.1 1.0 1.1 |
 | components        |   283.1 ± 0.5 |  179.8 ± 0.8 |    217.2 ± 1.5 |   136.8 ± 0.2 |   162.0 ± 0.6 | 1.3 1.7 2.1 |
 | particles         |   423.3 ± 1.7 |  150.1 ± 0.3 |    373.4 ± 1.6 |   620.2 ± 0.8 |   207.0 ± 1.2 | 0.7 1.1 2.0 |
+| wordcount         |   206.4 ± 5.3 |  178.1 ± 2.5 |    168.0 ± 2.6 |   178.6 ± 0.4 |   167.4 ± 0.8 | 1.2 1.2 1.2 |
+| orders            |   636.6 ± 3.5 |  576.2 ± 1.6 |    314.1 ± 2.0 |   375.6 ± 1.8 |   545.1 ± 1.8 | 1.2 1.7 2.0 |
 | fibonacci         |   448.1 ± 2.4 |  446.5 ± 0.7 |    684.4 ± 1.3 |   462.9 ± 0.6 |   447.9 ± 0.4 | 0.7 1.0 1.0 |
 | loops             |  602.9 ± 28.1 |  583.6 ± 2.4 |   1929.6 ± 4.7 |  599.0 ± 16.1 |  585.9 ± 14.1 | 0.3 1.0 1.0 |
 | levenshtein       |   447.1 ± 0.8 |  393.9 ± 1.3 |   1083.9 ± 3.7 |   507.8 ± 1.1 |  516.0 ± 10.7 | 0.4 0.9 0.9 |
@@ -280,6 +294,8 @@ rustc 1.93.0, zig 0.16.0-dev.3061, Apple clang 21.0.0, hyperfine 2.0.0.
 | edigits           |     3.5 |     3.2 |  8.2 |  2.8 |  3.0 | 0.4 1.2 1.2 |
 | components        |    37.8 |    37.9 | 71.3 | 31.2 | 29.8 | 0.5 1.2 1.3 |
 | particles         |     7.3 |     7.3 | 11.8 |  6.6 |  6.7 | 0.6 1.1 1.1 |
+| wordcount         |     5.6 |     5.8 | 13.7 |  5.8 |  6.0 | 0.4 1.0 1.0 |
+| orders            |    14.3 |    14.4 | 28.8 | 11.8 | 12.3 | 0.5 1.2 1.2 |
 | fibonacci         |     1.6 |     1.6 |  3.7 |  1.7 |  1.7 | 0.4 0.9 1.0 |
 | loops             |     1.6 |     1.6 |  3.8 |  1.7 |  1.7 | 0.4 0.9 1.0 |
 | levenshtein       |     2.2 |     2.7 |  8.7 |  1.9 |  2.3 | 0.3 1.2 1.4 |

@@ -107,3 +107,11 @@ path = "components1.rs"
 [[bin]]
 name = "particles"
 path = "particles1.rs"
+
+[[bin]]
+name = "wordcount"
+path = "wordcount1.rs"
+
+[[bin]]
+name = "orders"
+path = "orders1.rs"

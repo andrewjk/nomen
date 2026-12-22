@@ -1,0 +1,122 @@
+import System
+import System::Text
+
+// Word frequencies: lower-case a text, split it into words and count each one
+// in a map, keeping a list of the different words. The text is the same on
+// every pass, and the last pass prints its ten most frequent words.
+
+func next = (ref int seed, int below: below > 0, out int) {
+	seed = (seed * 1103515245 + 12345) % 2147483648
+	return (seed / 65536) % below
+}
+
+// The word for a number: two letters for each digit in base 20.
+func append_word = (ref StringBuilder sb {}, int number, bool capital) {
+	const first = "bcdfghjklmnprstvwzbd"
+	const second = "aeiouaeiouaeiouaeiou"
+	var n = number
+	var upper = capital
+	while true {
+		const d = n % 20
+		const c = first.at_or(d, 'x')
+		if upper {
+			sb.append_char(((c as int) - 32) as char)
+		} else {
+			sb.append_char(c)
+		}
+		upper = false
+		sb.append_char(second.at_or(d, 'x'))
+		n = n / 20
+		if n == 0 {
+			return
+		}
+	}
+}
+
+func make_text = (int words, mv out string) {
+	var sb = StringBuilder()
+	var seed = 42
+	for i of 0..words {
+		// Low numbers are more likely, as common words are.
+		const number = next(ref seed, 8000) * next(ref seed, 8000) / 8000
+		append_word(ref sb, number, i % 12 == 0)
+		switch {
+			case i % 12 == 11 {
+				sb.append(".\n")
+			}
+			case i % 5 == 4 {
+				sb.append(", ")
+			}
+			case _ {
+				sb.append(" ")
+			}
+		}
+	}
+	return sb.to_string()
+}
+
+mv struct Counts {
+	mv words = List<string>()
+	mv counts = Map<string, int>()
+
+	func add = (ref self { words, counts }, mv string word) {
+		if !self.counts.has(word) {
+			self.words.push(word.copy())
+		}
+		self.counts.add(mv word, 1)
+	}
+}
+
+func count_words = (string text, mv out Counts) {
+	var found = Counts()
+	const lower = text.to_lowercase()
+	var start = 0
+	for i of 0..lower.length {
+		const c = lower.at(i)
+		if c < 'a' || c > 'z' {
+			if start < i {
+				found.add(lower.substring(start, i))
+			}
+			start = i + 1
+		}
+	}
+	if start < lower.length {
+		found.add(lower.substring(start, lower.length))
+	}
+	return found
+}
+
+// The most frequent words, by count and then alphabetically.
+func print_top = (Counts found, int top) {
+	var last_count = 9223372036854775807
+	var last = ""
+	for n of 0..top {
+		var best = 0
+		var best_word = ""
+		for word of found.words {
+			const count = found.counts.get_or(word, 0)
+			const after = count < last_count || count == last_count && word > last
+			if after && (count > best || count == best && word < best_word) {
+				best = count
+				best_word = word.copy()
+			}
+		}
+		Console.write_line("\{best_word} \{best}")
+		last_count = best
+		last = best_word.copy()
+	}
+}
+
+pub func main = (Init init) {
+	const words = parse_int(init.args.at(1))
+	const passes = parse_int(init.args.at(2))
+	const text = make_text(words)
+	var distinct = 0
+	for pass of 1..passes {
+		const found = count_words(text)
+		distinct += found.words.length
+	}
+	const found = count_words(text)
+	print_top(found, 10)
+	Console.write_line("\{text.length} bytes, \{distinct + found.words.length} words")
+}
