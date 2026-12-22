@@ -89,8 +89,9 @@ export interface Range {
 	back: number;
 }
 
-/** The loops of `t` (stripped lines), outermost first. */
-export function call_free_loops(t: string[]): Range[] {
+/** The loops of `t` (stripped lines), outermost first. A call is let through
+ *  when `allow` says so. */
+export function call_free_loops(t: string[], allow?: (line: string) => boolean): Range[] {
 	const at = new Map<string, number>();
 	const refs = new Map<string, number[]>();
 	const jumps: number[] = [];
@@ -122,7 +123,7 @@ export function call_free_loops(t: string[]): Range[] {
 			const l = LABEL_RE.exec(t[i]);
 			if (l) ok = at.get(l[1]) === i && !(refs.get(l[1]) ?? []).some((r) => r < head || r > back);
 			// Numeric labels, directives, calls.
-			else ok = !/^[\d.]/.test(t[i]) && !CALL_RE.test(t[i]);
+			else ok = !/^[\d.]/.test(t[i]) && (!CALL_RE.test(t[i]) || !!allow?.(t[i]));
 		}
 		if (ok) out.push({ head, back });
 	}
@@ -214,7 +215,9 @@ function is_element_address(t: string[], store: number, address: string): boolea
 	return false;
 }
 
-function stores_spare_fields(t: string[], loop: Range): boolean {
+/** Whether no store in the loop can write a struct field the function was
+ *  passed (see the soundness notes above). */
+export function stores_spare_fields(t: string[], loop: Range): boolean {
 	for (let i = loop.head + 1; i < loop.back; i++) {
 		const line = t[i];
 		if (!STORE_RE.test(line)) continue;

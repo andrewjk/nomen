@@ -37,6 +37,7 @@ import {
 	drop_self_moves_lines,
 	keep_leaf_slots_in_registers_lines,
 } from "./build_aarch64/asm_leaf_param_regs.ts";
+import { list_push_lines } from "./build_aarch64/asm_list_push.ts";
 import { reset_foreign_arg_reads } from "./build_aarch64/asm_liveness.ts";
 import {
 	convert_float_selects_lines,
@@ -1205,6 +1206,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// are computed before it (see asm_loop_address.ts). After the two
 		// passes above, which match the unhoisted addresses.
 		step(loop_address_lines);
+		// A list a loop pushes to keeps its length, capacity and buffer in
+		// registers, with the call left for when it has to grow (see
+		// asm_list_push.ts).
+		step(list_push_lines);
 		step(narrow_dead_upper_lines);
 		// Vector store-to-load forwarding and dead vector stores on straight
 		// lines (see asm_vector_forward.ts): unrolled vector loops keep their
