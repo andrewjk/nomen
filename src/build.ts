@@ -2,6 +2,7 @@ import { fold_address_arithmetic_lines } from "./build_aarch64/asm_addr_fold.ts"
 import { arith_fuse_lines } from "./build_aarch64/asm_arith_fuse.ts";
 import { branch_cinc_lines } from "./build_aarch64/asm_branch_cinc.ts";
 import { invert_branch_over_branch_lines } from "./build_aarch64/asm_branch_invert.ts";
+import { call_frame_lines } from "./build_aarch64/asm_call_frame.ts";
 import { keep_call_slots_in_registers_lines } from "./build_aarch64/asm_call_slot_regs.ts";
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
 import { cold_blocks_lines } from "./build_aarch64/asm_cold_blocks.ts";
@@ -1270,6 +1271,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// asm_shrink_wrap.ts). After the save pairing, once the prologue is
 		// final.
 		step(shrink_wrap_lines);
+		// A frame only calls off the usual path need goes around those calls
+		// (see asm_call_frame.ts).
+		step(call_frame_lines);
 		step(duplicate_epilogues_lines);
 		// Rare updates of a running minimum or maximum move out of their loop
 		// (see asm_cold_blocks.ts). Last: every pass above reads blocks in
