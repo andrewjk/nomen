@@ -17,6 +17,7 @@ import { duplicate_epilogues_lines } from "./build_aarch64/asm_epilogue_dup.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
 import { field_licm_lines } from "./build_aarch64/asm_field_licm.ts";
+import { float_slot_store_lines } from "./build_aarch64/asm_float_slot_store.ts";
 import { float_staging_lines } from "./build_aarch64/asm_float_staging.ts";
 import { fold_64bit_arithmetic_lines } from "./build_aarch64/asm_fold64.ts";
 import {
@@ -1212,6 +1213,11 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// asm_vector_slot_promote.ts); its copies then fold as above.
 		step(vector_slot_promote_lines);
 		step(propagate_vector_copies_lines);
+		// A float stored through an integer register is stored from its own
+		// (see asm_float_slot_store.ts), and the elements whose index is only
+		// now a constant load once (see asm_load_cse.ts).
+		step(float_slot_store_lines);
+		step(eliminate_duplicate_fpr_loads_lines);
 		step(forward_fp_reloads_lines);
 		// What all the folds above left computed and unread (see
 		// asm_late_dce.ts).

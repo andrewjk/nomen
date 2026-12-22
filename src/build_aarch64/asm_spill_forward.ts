@@ -71,7 +71,7 @@ function reads_fp(t: string, n: number): boolean {
 	return fp_nums(ops.slice(start).join(",")).includes(n);
 }
 
-function x_defs(t: string): number[] {
+export function x_defs(t: string): number[] {
 	const sp = t.indexOf(" ");
 	if (sp < 0) return [];
 	const op = t.slice(0, sp);
@@ -224,7 +224,7 @@ function forward_chunk(lines: string[]): boolean {
 /** Every FP register a line writes, fully or partly: the first operand of
  *  any op that defines one (lane inserts included), both of an `ldp`, all
  *  of an `ld1`-style list; unparsed shapes count every FP operand. */
-function fp_written(t: string): number[] {
+export function fp_written(t: string): number[] {
 	const sp = t.indexOf(" ");
 	if (sp < 0) return [];
 	const op = t.slice(0, sp);

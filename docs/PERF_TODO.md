@@ -254,6 +254,14 @@ constants and shifts (444 → 403 instructions) saves 1.
   1.12× → 1.08× C at 4000. Sinking the twelve slot stores to the loop's
   exit measured under 1% by hand. The remaining gap is unexplained; clang
   inlining `mbrot8` is a guess, not measured.
+- mandelbrot's remaining gap, by hand (2026-12-22, size 4000: 669 → 656 with
+  the float slot stores and late load reuse; C 617, Rust 594): sinking the
+  block loop's 12 vector stores to its exit gives another 6; reusing the last
+  iteration's eight squares in the escape check 11 (it needs four spare
+  vector registers, held across the reuse of the first products' temporaries);
+  constant shifts folded about 2, and the bit count as a select 6. Together
+  they reach about 632. None done: each is a pass of its own for about 1–2%
+  of one program.
 - Tail recursion through a `ref` parameter on aarch64 (2026-12-22): turning
   binarytrees' `check_node(ref node.right)` into a jump with an accumulator
   register (an asm pass over `bl F; add xS, xS, x0` before the return)
