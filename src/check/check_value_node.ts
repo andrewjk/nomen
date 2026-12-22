@@ -186,6 +186,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		return false;
 	}
 
+	node.decl_key = decl_value?.decl_key;
 	// A read of a `const` with a known integer value carries it, so a
 	// backend can treat `n % group` as `n % 4096` (aarch64 shifts a
 	// power-of-two divisor instead of dividing).

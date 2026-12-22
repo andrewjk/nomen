@@ -18,6 +18,8 @@ export default class ForLoopNode extends BaseNode implements BlockNode {
 	 *  `const` name) — the native backends may re-read it instead of
 	 *  snapshotting it. Every other bound is read once, before the loop. */
 	bound_is_stable?: boolean;
+	/** A range loop's item's declaration token (ValueNode.decl_key). */
+	item_key?: object;
 
 	constructor(
 		start: number,

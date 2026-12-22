@@ -22,6 +22,10 @@ export default class ValueNode extends BaseNode {
 	/** Stamped by the checker on a read of a `const` whose integer value is
 	 *  known (StackValue.const_int). */
 	const_int?: bigint;
+	/** The declaration a local's reference resolved to (StackValue.decl_key),
+	 *  for build-time analyses that must see every reference of a local
+	 *  (utils/int_ranges.ts). Unset for anything else. */
+	decl_key?: object;
 	is_enum_shorthand?: boolean;
 	type_args?: Type[];
 	/**

@@ -51,6 +51,12 @@ export default interface StackValue {
 	 */
 	const_int?: bigint;
 	/**
+	 * The declaration's identity (DeclarationNode.decl_key): an opaque token,
+	 * not the node, so generic AST walks never follow it. Copies of this
+	 * entry (clone_status) share it.
+	 */
+	decl_key?: object;
+	/**
 	 * For a `const` initialized from a literal (utils/literal_const.ts), the
 	 * literal's source text: a nested function reads it inlined, since the
 	 * value is no closure capture.

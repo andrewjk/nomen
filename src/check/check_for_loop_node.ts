@@ -550,6 +550,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 				range_upper,
 				upper_bound_exprs,
 				upper_bound_expr,
+				decl_key: for_loop.list instanceof RangeNode ? (for_loop.item_key ??= {}) : undefined,
 			});
 		}
 	}

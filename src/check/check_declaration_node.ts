@@ -523,6 +523,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			is_null: decl_starts_null(decl, status),
 			const_value: declaration === "const" ? extract_const_value(decl.value) : undefined,
 			const_int: const_int_of(declaration, decl, status),
+			decl_key: (decl.decl_key ??= {}),
 			literal: const_literal(decl),
 			constraint: decl.constraint,
 			func_params: decl.func_params?.map((p) => ({
@@ -1505,6 +1506,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			is_null: decl_starts_null(decl, status),
 			const_value: declaration === "const" ? extract_const_value(decl.value) : undefined,
 			const_int: const_int_of(declaration, decl, status),
+			decl_key: (decl.decl_key ??= {}),
 			literal: const_literal(decl),
 			constraint: decl.constraint,
 			decl_depth: status.scope_depth,

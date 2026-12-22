@@ -66,6 +66,7 @@ import {
 } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_constant_divide, emit_power_of_two_divide } from "./utils/constant_divide.ts";
+import { int_nonneg } from "./utils/int_ranges.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import {
 	allocate_stack_space,
@@ -552,7 +553,7 @@ function build_int_tree_inner(
 			ensure_newline(status);
 			const rs = src_reg(op.right_value);
 			const rreg = rs ?? `x${INT_TREE_FIRST + next.v++}`;
-			const unsigned = int_op_is_unsigned(op);
+			const unsigned = divide_is_unsigned(op, status);
 			// A literal divisor: its register holds the reciprocal instead.
 			const divisor = op.op === "/" && !rs ? literal_divisor(op) : undefined;
 			if (
@@ -1486,6 +1487,21 @@ function is_nonneg_int_literal(node: BaseNode): boolean {
  * - otherwise (uint32 vs a 32-bit-or-narrower signed type, uint64 vs any
  *   signed type) C goes unsigned, and so does this.
  */
+/**
+ * Whether a `/` or `%` may take the unsigned form: an unsigned op, or a
+ * signed 64-bit one whose dividend is known non-negative (utils/int_ranges)
+ * and whose divisor is a positive constant, where both give the same
+ * result. An `lsr` or `and` then replaces the signed fix-ups.
+ */
+function divide_is_unsigned(op: OperationNode, status: BuildStatus): boolean {
+	if (int_op_is_unsigned(op)) return true;
+	if (op.op !== "/" && op.op !== "%") return false;
+	const d = literal_divisor(op);
+	if (d === undefined || d <= 0n) return false;
+	if (type_from_value_node(op)?.name !== "int") return false;
+	return int_nonneg(op.left_value, status.current_function);
+}
+
 function int_op_is_unsigned(op: OperationNode): boolean {
 	const left_unsigned = is_unsigned_type(op.left_value);
 	if (op.op === ">>") return left_unsigned;
@@ -2980,7 +2996,7 @@ function build_operation_node_root(
 			const reg = status.register_allocations?.get(name);
 			return reg && reg.startsWith("x") ? reg : null;
 		};
-		const unsigned = int_op_is_unsigned(node);
+		const unsigned = divide_is_unsigned(node, status);
 		const mnemonic = map_op(node.op, unsigned);
 		// `/` on int32/uint32 divides in w registers (w32_divide_type).
 		const w32 = w32_divide_type(node);
@@ -3088,7 +3104,7 @@ function build_operation_node_root(
 	if (generic_divisor !== undefined) {
 		build_operand(node.left_value, "x1", status);
 		ensure_newline(status);
-		const divide_unsigned = int_op_is_unsigned(node);
+		const divide_unsigned = divide_is_unsigned(node, status);
 		const remainder = node.op === "%";
 		if (
 			emit_power_of_two_divide(

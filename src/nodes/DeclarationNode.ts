@@ -74,6 +74,9 @@ export default class DeclarationNode extends BaseNode {
 	is_trait_field?: boolean;
 	name: string;
 	type: Type;
+	/** An opaque token for this declaration, set by the checker and shared by
+	 *  every reference to it (ValueNode.decl_key). */
+	decl_key?: object;
 	value?: BaseNode;
 	constraint?: BaseNode;
 	name_start?: number;
