@@ -42,6 +42,38 @@ function upper_implies(bound_expr: string, target: string): boolean {
 }
 
 /**
+ * `E - d` where `d` is a variable known to be non-negative: returns `E`,
+ * which `E - d` is at most. Undefined for any other shape.
+ */
+function without_nonnegative_term(expr: string, status: CheckStatus): string | undefined {
+	const m = expr.match(/^(\w+(?:\.\w+)*)\s*-\s*([A-Za-z_]\w*)$/);
+	if (!m) return undefined;
+	const decl = status.values.findLast((v) => v.name === m[2]);
+	if (!decl) return undefined;
+	const nonnegative =
+		(typeof decl.const_value === "number" && decl.const_value >= 0) ||
+		(decl.range_lower !== undefined && decl.range_lower >= 0) ||
+		(decl.lower_bound_inclusive_exprs ?? []).some((e) => /^\d+$/.test(e)) ||
+		(decl.lower_bound_exprs ?? []).some((e) => /^-?\d+$/.test(e) && Number(e) >= -1);
+	return nonnegative ? m[1] : undefined;
+}
+
+/**
+ * Does a STRICT upper bound `x < bound_expr` imply `x <= target`? For
+ * integers `x < U` is `x <= U - 1`, so it does iff `U - 1 <= T`: the same
+ * base with the bound's offset at most one above the target's.
+ */
+function strict_implies_inclusive(bound_expr: string, target: string): boolean {
+	const both_int = /^-?\d+$/.test(bound_expr) && /^-?\d+$/.test(target);
+	if (both_int) return parseInt(bound_expr, 10) - 1 <= parseInt(target, 10);
+	const b = parse_offset_expr(bound_expr);
+	const t = parse_offset_expr(target);
+	if (!b || !t) return false;
+	if (b.base !== t.base) return false;
+	return b.offset <= t.offset + 1;
+}
+
+/**
  * Symbolic lower-bound implication: does `x > L` (or `x >= L`) guarantee
  * `x > target`? Same base iff L's offset >= target's offset.
  */
@@ -271,6 +303,29 @@ function evaluate_operation(
 						if (left_decl.upper_bound_exprs.some((u) => upper_implies(u, target_str!))) {
 							return true;
 						}
+						// Integers: a strict `x < U` is `x <= U - 1`, so it proves an
+						// inclusive target one lower (`q < s.length` gives
+						// `q + 1 <= s.length`, the `s.slice(q, q + 1)` end).
+						if (
+							op.op === "<=" &&
+							left_decl.upper_bound_exprs.some((u) => strict_implies_inclusive(u, target_str!))
+						) {
+							return true;
+						}
+						// A variable subtracted from the bound: `x < E - d` with
+						// `d >= 0` gives `x < E` (and so anything `x < E` proves).
+						// `d` can't change under the fact: reassigning it sweeps
+						// every fact naming it (invalidate_token_facts).
+						if (
+							left_decl.upper_bound_exprs.some((u) => {
+								const base = without_nonnegative_term(u, status);
+								return (
+									base !== undefined && (base === target_str || upper_implies(base, target_str!))
+								);
+							})
+						) {
+							return true;
+						}
 						// Transitive: a bound `x < V` plus `V < target` (where V is a
 						// variable with its own upper bound) implies `x < target`.
 						// E.g. `for i of 0 .. n` (i < n) inside `if n < arr.length`
@@ -343,6 +398,28 @@ function evaluate_operation(
 								}
 								if (vdecl?.upper_bound_exprs?.includes(target_str!)) return true;
 								if (vdecl?.upper_bound_inclusive_exprs?.includes(target_str!)) return true;
+							}
+						}
+					}
+					// Strict through an inclusive link: `x <= V` (or `x <= V - c`)
+					// and `V < target` give `x < target`, since x <= V < target.
+					if (op.op === "<" && left_decl?.upper_bound_inclusive_exprs?.length && target_str) {
+						for (const u of left_decl.upper_bound_inclusive_exprs) {
+							const v = parse_offset_expr(u);
+							if (!v || v.offset > 0 || u === target_str) continue;
+							const vdecl = status.values.findLast((vv) => vv.name === v.base);
+							const vpath = v.base.includes(".")
+								? status.values
+										.findLast((vv) => vv.name === v.base.split(".")[0])
+										?.path_bounds?.get(v.base)
+								: undefined;
+							if (vpath?.upper?.includes(target_str)) return true;
+							if (
+								vdecl?.upper_bound_exprs?.some(
+									(w) => w === target_str || upper_implies(w, target_str!),
+								)
+							) {
+								return true;
 							}
 						}
 					}
@@ -831,6 +908,12 @@ function evaluate_operation(
 				if (vhi === undefined) vhi = ni.upper;
 			}
 		}
+
+		// An infinite end is an open one (a loop-assigned counter's
+		// `[start, Infinity)` after `forget_loop_assigned_bounds`): it says
+		// nothing about the largest value, so it decides nothing.
+		if (vhi === Infinity) vhi = undefined;
+		if (vlo === -Infinity) vlo = undefined;
 
 		// Resolve the right side to a number.
 		const rint = numeric_interval(op.right_value, status);

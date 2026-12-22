@@ -114,26 +114,38 @@ fourth wins back the sound proofs the third loses.
 
 ### 1. Prover fixes (no loop changes)
 
-- **The comparison returns false only when every value fails**: `min_v >= r_upper - 1`
-  for `<`, the mirror for `>=`. "Some value might fail" returns undefined, so the
-  symbolic facts get their turn. Keep `"unsafe"` only for the exact off-by-one it
-  documents. A partly-open range with an `Infinity` end is treated as unbounded, not
-  as a number.
-- **`x < L` gives `x + 1 <= L`** for integer `x` (and `x <= L - 1`). This is the
-  `slice(q, q + 1)` case.
-- **`x < E - d` gives `x < E` when `d >= 0`**, and `x < E + d` gives nothing. This
-  needs a sign fact for `d`, which `range_lower` or a known constant already gives.
-- **One step of chaining through the loop condition**: `lo < hi` with
-  `hi <= p0 - 1` gives `lo < p0 - 1`. A full transitive closure isn't needed; one
-  hop through a fact on the other variable covers every case measured.
+Landed 2026-12-22. What it took differed from the first plan in three places,
+noted here:
 
-Each of these is an ordinary flow-bounds change with its own tests. They're
-worth landing on their own: they remove wrong "not satisfied" messages and
-prove accesses that are rejected today in non-literal code.
+- **An infinite end decides nothing.** `evaluate_numeric_comparison` now
+  treats an `Infinity`/`-Infinity` end as absent. The broader change first
+  planned ("false only when every value fails") was wrong: a `for` loop
+  variable takes every value in its range, so `for i of 0..10 { a.set(i, …) }`
+  on 4 elements really is "not satisfied". Also, a symbolic fact already
+  beats a numeric false (`evaluate_operation` defers it), so the bug only
+  affected the message, not what compiles.
+- **`x < L` proves `s.slice(x, x + 1)`.** This needed two pieces:
+  - A strict bound proves an inclusive target one lower
+    (`strict_implies_inclusive`: `end < s.length + 1` gives
+    `end <= s.length`).
+  - An offset argument keeps its link to its base. A call argument `q + 1`
+    now aliases `"q + 1"`, so `end >= start` against a sibling `start = q`
+    proves by alias arithmetic. Before, only a path base (`xs.length - 1`)
+    got an alias.
+- **`x < E - d` gives `x < E` when `d >= 0`**
+  (`without_nonnegative_term`). The sign comes from a constant, a range or a
+  numeric lower bound on `d`. `x < E + d` gives nothing. Reassigning `d`
+  sweeps the fact, as before.
+- **Chaining.** Strict chains (`x < v < E`) and the lower chain
+  (`hi > lo >= 1` gives `hi >= 0`) already worked. The missing link was an
+  inclusive one: `x <= v` and `v < E` now give `x < E`.
+
+The tests are in test/flow_bounds.test.ts, "bounds from related facts",
+and use parameters, so no starting value can stand in for a proof.
 
 ### 2. Library guards
 
-Tighten the three Format loops to `while mag > 0 && count < chars.length`
+Landed 2026-12-22. Tighten the three Format loops to `while mag > 0 && count < chars.length`
 (`while m > 0 && count < chars.length` in `pat_digits10`). No behaviour
 change: the guard never fails for a 64-bit value.
 

@@ -752,3 +752,144 @@ pub func main = () {}
 		}
 	});
 });
+
+// Rules the prover needs once a loop counter's starting value no longer
+// stands in for its real range (docs/LOOP_FACTS.md, part 1). Each is checked
+// on parameters, which carry no starting value to fall back on.
+describe("bounds from related facts", () => {
+	const messages = (params: string, body: string): string[] => {
+		const args = params
+			.split(",")
+			.map((p) => (p.trim().startsWith("string") ? '"ab"' : "3"))
+			.join(", ");
+		return parse_program(`import System
+func f = (${params}, out int) {
+${body}
+	return 0
+}
+pub func main = () {
+	Console.write_line("\\{f(${args})}")
+}
+`).errors.map((e) => e.message.split("\n")[0]);
+	};
+
+	const string_param = "string src, int q";
+	const int_params = "int d, int j";
+
+	test("x < s.length proves s.slice(x, x + 1)", () => {
+		expect(
+			messages(
+				string_param,
+				`	if q >= 0 && q < src.length {
+		Console.write_line(src.slice(q, q + 1).to_string())
+	}`,
+			),
+		).toEqual([]);
+		expect(
+			messages(
+				string_param,
+				`	for i of 0..src.length {
+		Console.write_line(src.slice(i, i + 1).to_string())
+	}`,
+			),
+		).toEqual([]);
+	});
+
+	test("x <= s.length or a wider slice is still rejected", () => {
+		for (const body of [
+			`	if q >= 0 && q <= src.length {
+		Console.write_line(src.slice(q, q + 1).to_string())
+	}`,
+			`	if q >= 0 && q < src.length {
+		Console.write_line(src.slice(q, q + 2).to_string())
+	}`,
+			`	if q >= 0 && q < src.length {
+		Console.write_line(src.slice(q + 1, q).to_string())
+	}`,
+		]) {
+			expect(messages(string_param, body)).toEqual([
+				"Parameter constraint cannot be verified: end",
+			]);
+		}
+	});
+
+	test("x < E - d with d >= 0 proves x < E", () => {
+		const body = (guard: string, use: string) => `	var buf = Buffer<int>()
+	buf.grow_int(64)
+	if ${guard} {
+		${use}
+	}`;
+		expect(
+			messages(int_params, body("d >= 0 && j >= 0 && j < buf.cap - d", "buf.store_int(j, 1)")),
+		).toEqual([]);
+		expect(
+			messages(
+				int_params,
+				body("d >= 0 && j >= 0 && j < buf.cap - d", "buf.store_int(j, buf.load_int(j + d))"),
+			),
+		).toEqual([]);
+		// An unknown sign, or an added d, proves nothing.
+		for (const guard of ["j >= 0 && j < buf.cap - d", "d >= 0 && j >= 0 && j < buf.cap + d"]) {
+			expect(messages(int_params, body(guard, "buf.store_int(j, 1)"))).toEqual([
+				"Parameter constraint cannot be verified: i",
+			]);
+		}
+	});
+
+	test("reassigning d under x < E - d drops the fact", () => {
+		expect(
+			messages(
+				int_params,
+				`	var buf = Buffer<int>()
+	buf.grow_int(64)
+	var e = d
+	if e >= 0 && j >= 0 && j < buf.cap - e {
+		e = e - 10
+		buf.store_int(j, 1)
+	}`,
+			),
+		).toEqual(["Parameter constraint cannot be verified: i"]);
+	});
+
+	test("x <= v and v < a.length prove x < a.length", () => {
+		const body = (guard: string) => `	var a = Array<int>.with(0, 8)
+	if ${guard} {
+		Console.write_line("\\{a.at(j)}")
+	}`;
+		expect(messages(int_params, body("j >= 0 && d < a.length && j <= d"))).toEqual([]);
+		for (const guard of [
+			"j >= 0 && d <= a.length && j <= d",
+			"j >= 0 && d < a.length && j <= d + 1",
+		]) {
+			expect(messages(int_params, body(guard))).toEqual([
+				"Parameter constraint cannot be verified: index",
+			]);
+		}
+	});
+
+	test("a counter with an open upper end is unknown, not out of range", () => {
+		// After the loop `j` is anywhere in [0, n]: "not satisfied" would
+		// claim every value is out of range.
+		expect(
+			messages(
+				"int n",
+				`	var a = Array<int>.with(0, 8)
+	var j = 0
+	while j < n {
+		j += 1
+	}
+	Console.write_line("\\{a.at(j)}")`,
+			),
+		).toEqual(["Parameter constraint cannot be verified: index"]);
+		// A for range takes every value in it, so this one really is.
+		expect(
+			messages(
+				"int n",
+				`	var a = Array<int>.with(0, 4)
+	for i of 0..10 {
+		a.set(i, 1)
+	}`,
+			),
+		).toEqual(["Parameter constraint not satisfied: index"]);
+	});
+});

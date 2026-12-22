@@ -2010,11 +2010,18 @@ export default function check_function_call(
 								? shift_offset_expr(decl.lower_bound_expr, c)
 								: undefined;
 						}
+						// A plain variable base aliases itself shifted (`q + 1`
+						// is "q + 1"), so a sibling argument passed `q` meets it
+						// through alias-through-arithmetic: `end >= start` in
+						// `s.slice(q, q + 1)`. A variable offset (`j + d`) has
+						// no constant shift to express.
 						alias_of = decl.alias_of
 							? shift_offset_expr(decl.alias_of, c)
 							: base_path !== undefined
 								? shift_offset_expr(base_path, c)
-								: undefined;
+								: offset_token === undefined
+									? shift_offset_expr(base_name, c)
+									: undefined;
 					}
 				}
 			}
