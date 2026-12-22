@@ -73,6 +73,7 @@ import { prune_unreachable_functions_lines } from "./build_aarch64/asm_prune_fun
 import { push_pop_forward_lines } from "./build_aarch64/asm_push_pop.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
+import { save_free_regs_lines } from "./build_aarch64/asm_save_free_regs.ts";
 import { shrink_wrap_lines } from "./build_aarch64/asm_shrink_wrap.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
 import { rewrite_slot_pushes_lines } from "./build_aarch64/asm_slot_push.ts";
@@ -1242,6 +1243,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// What all the folds above left computed and unread (see
 		// asm_late_dce.ts).
 		step(late_dce_lines);
+		// Values parked in callee-saved registers that no call crosses move
+		// to scratch ones, saves and all (see asm_save_free_regs.ts).
+		step(save_free_regs_lines);
 		step(drop_leaf_frames_lines);
 		// A calling function's local area that the slot passes emptied (no
 		// x29- or sp-relative access left) drops its `sub`/`add sp` (see

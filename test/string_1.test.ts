@@ -1303,8 +1303,13 @@ Console.write(show("a", "bb", "ccc"))
 		});
 
 		test("aarch64: a chain is one call", () => {
-			const body = asm_body(build_code(SHOW, "aarch64"), "main_show");
-			expect(body.match(/bl _string_interpolate_3/g)?.length).toBe(1);
+			// Its result is returned as it is, so the call is a jump and the
+			// function has no `ret`.
+			const code = build_code(SHOW, "aarch64");
+			const start = code.indexOf("\nmain_show:\n");
+			expect(start).toBeGreaterThanOrEqual(0);
+			const body = code.slice(start, code.indexOf("\n.p2align", start));
+			expect(body.match(/\bbl? _string_interpolate_3\b/g)).toEqual(["b _string_interpolate_3"]);
 			expect(body).not.toContain("string_add");
 			expect(body).not.toContain("free");
 		});
@@ -1520,6 +1525,28 @@ Console.write("\\{wrong} \\{"abc".hash()}")
 `,
 		"hash_every_length",
 		"0 193485963",
+		{ audit: true },
+	);
+
+	batch.test(
+		"a one-byte search looks at every position from its start",
+		`
+const text = "a,b,,cd,"
+var found = ""
+var from = 0
+while true {
+	const at = text.index_of_from(",", from)
+	if at < 0 {
+		break
+	}
+	found = found + "\\{at} "
+	from = at + 1
+}
+Console.write("\\{found}| \\{text.index_of("d")} \\{text.index_of("x")} \\{"".index_of(",")} \\{text.index_of(",,")} \\{text.index_of("d,")} \\{text.index_of("d,e")} ")
+Console.write("\\{text.split(",").length} \\{text.split(",,").length} \\{"é,ü".split(",").at_or_panic(1)}")
+`,
+		"one_byte_search",
+		"1 3 4 7 | 6 -1 -1 3 6 -1 5 2 ü",
 		{ audit: true },
 	);
 

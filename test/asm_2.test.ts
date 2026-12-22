@@ -1955,6 +1955,23 @@ describe("asm_loop_carry", () => {
 		expect(out).toEqual(["ret"]);
 	});
 
+	test("a pushed pair becomes moves, in an order that keeps both sources", () => {
+		const run = (mid: string[], pop: string): string[] =>
+			clean(push_pop_forward_lines(["stp x0, x1, [sp, #-16]!", ...mid, pop, "ret"]));
+		expect(run(["mov x3, x24"], "ldp x0, x1, [sp], #16")).toEqual(["mov x3, x24", "ret"]);
+		expect(run([], "ldp x2, x3, [sp], #16")).toEqual(["mov x2, x0", "mov x3, x1", "ret"]);
+		expect(run([], "ldp x1, x2, [sp], #16")).toEqual(["mov x2, x1", "mov x1, x0", "ret"]);
+		// A swap needs a third register; a changed half is no longer what was
+		// pushed; a single pop doesn't undo a pair.
+		for (const [mid, pop] of [
+			[[], "ldp x1, x0, [sp], #16"],
+			[["mov w1, #3"], "ldp x2, x3, [sp], #16"],
+			[[], "ldr x2, [sp], #16"],
+		] as const) {
+			expect(run([...mid], pop)).toEqual(["stp x0, x1, [sp, #-16]!", ...mid, pop, "ret"]);
+		}
+	});
+
 	test("push/pop forwarding stops at sp traffic, redefinitions and control flow", () => {
 		for (const mid of [
 			"add x0, x0, #1",

@@ -5,6 +5,7 @@ import type ValueNode from "../../nodes/ValueNode.ts";
 import build_node from "../build_node.ts";
 import { emit_malloc } from "./audit.ts";
 import { emit_asm, ensure_newline } from "./code_buffer.ts";
+import { allocate_stack_space } from "./stack_var.ts";
 
 export { is_view_value };
 
@@ -42,18 +43,12 @@ export function emit_view_string_arg(arg: BaseNode, status: BuildStatus) {
  * view `.to_string` builtin sequence.
  */
 export function emit_view_materialize_owned(status: BuildStatus) {
-	emit_asm(status, `stp x0, x1, [sp, #-16]!\n`); // [sp]=ptr, [sp+8]=len
+	const pair = allocate_stack_space(status, 16, 16);
+	emit_asm(status, `stp x0, x1, [x29, #${pair}]\n`);
 	emit_asm(status, `add x0, x1, #1\n`); // len+1
 	emit_malloc(status); // x0 = dst
-	// Second push: [sp]=dst, [sp+16]=ptr, [sp+24]=len (the first frame's
-	// slots sit 16 bytes above the new sp — NOT at [sp+8]/[sp+16]).
-	emit_asm(status, `str x0, [sp, #-16]!\n`);
-	emit_asm(status, `ldr x1, [sp, #16]\n`); // ptr
-	emit_asm(status, `ldr x2, [sp, #24]\n`); // len
-	emit_asm(status, `ldr x0, [sp]\n`); // dst
-	emit_asm(status, `bl _memcpy\n`);
-	emit_asm(status, `ldr x0, [sp]\n`); // dst (don't trust memcpy's return)
-	emit_asm(status, `ldr x1, [sp, #24]\n`); // len
+	emit_asm(status, `ldp x1, x2, [x29, #${pair}]\n`);
+	emit_asm(status, `bl _memcpy\n`); // returns dst
+	emit_asm(status, `ldr x1, [x29, #${pair + 8}]\n`); // len
 	emit_asm(status, `strb wzr, [x0, x1]\n`); // dst[len] = 0
-	emit_asm(status, `add sp, sp, #32\n`);
 }
