@@ -250,3 +250,18 @@ constants and shifts (444 → 403 instructions) saves 1.
   six v16–v31 the loop leaves free, then callee-saved v10–v12 the
   function saves for it): 737 → 693 Mcycles. All twelve, which needs the
   min check's temps renamed, measured 667 by hand (C 617).
+- Tail recursion through a `ref` parameter on aarch64 (2026-12-22): turning
+  binarytrees' `check_node(ref node.right)` into a jump with an accumulator
+  register (an asm pass over `bl F; add xS, xS, x0` before the return)
+  measured 4635 → 4556 by hand but flat from the pass, and fired in no other
+  bench. Removed.
+- Skipping aarch64's inline weak-registry test when nothing registers
+  (2026-12-22, the C backend's rule): instructions −1.4%, cycles flat; the
+  test always predicts.
+- components on aarch64 (2026-12-22): `propagate`'s inner loop already
+  matches clang's (same nine instructions; its layout and code alignment
+  measured flat). Of the 83-Mcycle gap, 35 was `build_graph`: power-of-two
+  divides and range counters (now fixed) took it 56 → 43. Clang's 23 comes
+  from range analysis: it proves the LCG seed non-negative and drops the
+  `% 2147483648`, so its loop-carried chain is one `madd` against our five
+  instructions.
