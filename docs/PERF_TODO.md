@@ -294,3 +294,8 @@ constants and shifts (444 → 403 instructions) saves 1.
   clang (555 → 565). Samples land just after the probe loops' exit branches,
   so mispredicts are the likely cost; why C pays less is not known. Masked
   probing in `Map` and `Set` took C 464 → 441 and left aarch64 unchanged.
+- components on aarch64 (2026-12-22): 597 → 584 Mcycles from leaving out a
+  needless raise-to-zero and hoisting the other out of the node loop
+  (`asm_loop_bounds.ts`). By hand, flat or near noise: the label loop's counter
+  in a register (590 → 588), `List.push` inlined at every site (590 → 587),
+  and the inner loop aligned to 32 bytes on top of the hoist (578 → 574).

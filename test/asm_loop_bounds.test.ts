@@ -45,6 +45,62 @@ describe("loop bounds", () => {
 		expect(out.slice(0, out.indexOf("L.top:"))).toContain("b.ge L.end");
 	});
 
+	test("a countdown entered at zero or above keeps its bound as it is", () => {
+		const raise = /^csel x\d+, x\d+, xzr, gt$/;
+		const entered = (above: string[]): boolean => {
+			const lines = loop(chain, [], ["cmp x6, #0", "b.ge L.top"]);
+			lines.splice(2, 0, ...above);
+			const out = run(lines);
+			expect(body_of(out)).toContain("b.lo L.top");
+			return out.some((l) => raise.test(l));
+		};
+		expect(entered(["cmp x6, #0", "b.lt L.end"])).toBe(false);
+		expect(entered(["cmp x6, #0", "b.lt L.end", "ldr x3, [x9]"])).toBe(false);
+		// Not proven: written since, another register, a way in below the test.
+		expect(entered(["cmp x6, #0", "b.lt L.end", "sub x6, x6, #1"])).toBe(true);
+		expect(entered(["cmp x3, #0", "b.lt L.end"])).toBe(true);
+		expect(entered(["cmp x6, #0", "b.lt L.end", "L.in:"])).toBe(true);
+		expect(entered(["cmp x6, #0", "b.le L.end"])).toBe(true);
+	});
+
+	test("a raised bound moves above every loop that leaves the length alone", () => {
+		const nested = (...in_outer: string[]): string[] =>
+			run([
+				"step:",
+				"mov x5, #0",
+				"L.outer:",
+				"ldr x6, [x9, x5, lsl #3]",
+				...in_outer,
+				"L.top:",
+				"ldr x1, [x9, x6, lsl #3]",
+				"cmp x1, #0",
+				"b.lt L.skip",
+				"cmp x1, x10",
+				"b.ge L.skip",
+				"str x1, [x9, x1, lsl #3]",
+				"L.skip:",
+				"add x6, x6, #1",
+				"cmp x6, x12",
+				"b.lt L.top",
+				"add x5, x5, #1",
+				"cmp x5, x13",
+				"b.lt L.outer",
+				"mov x0, #0",
+				"ret",
+			]);
+		const raise = (out: string[]): number => out.findIndex((l) => l.endsWith(", x10, xzr, gt"));
+		const free = nested();
+		expect(free).toContain("b.hs L.skip");
+		expect(raise(free)).toBeGreaterThan(0);
+		expect(raise(free)).toBeLessThan(free.indexOf("L.outer:"));
+		// The outer loop writes the length, or calls: raised just outside L.top.
+		for (const line of ["ldr x10, [x11, #8]", "bl _f"]) {
+			const out = nested(line);
+			expect(raise(out)).toBeGreaterThan(out.indexOf(line));
+			expect(raise(out)).toBeLessThan(out.indexOf("L.top:"));
+		}
+	});
+
 	test("bounds the loop writes, and other exits, stay as they are", () => {
 		const bottom = ["cmp x6, x10", "b.lt L.top"];
 		const same = (lines: string[]): void => expect(run(lines)).toEqual(lines);
