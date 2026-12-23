@@ -5919,8 +5919,9 @@ objects and arrays.
 
 A field's JSON key is its name. `@rename` uses a different key, and `@skip`
 leaves the field out in both directions. A missing key keeps the field's
-default, and an unknown key is skipped. Decoding takes a single pass and builds
-no intermediate tree.
+default, and an unknown key is skipped. So is a value the field can't hold
+(`null`, or a number for a string field), which also leaves the default. Decoding
+takes a single pass and builds no intermediate tree.
 
 ```
 mv struct Account {

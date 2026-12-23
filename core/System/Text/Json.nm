@@ -436,7 +436,8 @@ func json_ser_value = (ref JsonTree tree { nodes, arena }, int n, ref StringBuil
  * Decode the JSON object `text` into the struct `target`, field by field. A key matches a
  * field's name, or its `@rename("…")` value; `@skip` fields are ignored. Missing keys leave
  * the field as it was and unknown keys are skipped. Supports string, int, float and bool
- * fields, nested structs and `StableList<T>` arrays of those.
+ * fields, nested structs and `StableList<T>` arrays of those. A value of another kind than
+ * its field (`null`, or a number for a string) is skipped, and the field stays as it was.
  *
  * Decoding into the same value again refills it in place, reusing list storage.
  **/
@@ -510,6 +511,10 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 		p = json_ws_end(s, p, len) + 1
 		p = json_ws_end(s, p, len)
 		pos = p
+		// The value's first byte says what kind it is. One the field can't
+		// hold (`null`, a number for a string) is skipped like an unknown
+		// key's, and the field keeps what it had.
+		const kind = json_code_at(s, p, len)
 		var bool matched = false
 		#for field of META.info(T).fields {
 			var bool skip_field = false
@@ -524,6 +529,26 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 			}
 			if hit && !skip_field {
 				matched = true
+				if field.type.name == "string" {
+					matched = kind == 34
+				}
+				if field.type.name == "int" {
+					matched = json_starts_number(kind)
+				}
+				if field.type.name == "float" {
+					matched = json_starts_number(kind)
+				}
+				if field.type.name == "bool" {
+					matched = kind == 116 || kind == 102
+				}
+				if field.type.name == "StableList" {
+					matched = kind == 91
+				}
+				if field.is_struct {
+					matched = kind == 123
+				}
+			}
+			if hit && !skip_field && matched {
 				if field.type.name == "string" {
 					field.set(target, json_read_string_value(s, ref pos, len))
 				}
@@ -692,6 +717,20 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 	}
 }
 
+// The byte at `at`, or 0 past the end.
+func json_code_at = (string s, int at, int len, out int) {
+	if at < len {
+		return s.at(at) as int
+	}
+	return 0
+}
+
+// A byte that begins a number: a digit, `-`, or the `+` and `.` that the
+// readers also accept.
+func json_starts_number = (int code, out bool) {
+	return (code >= 48 && code <= 57) || code == 45 || code == 43 || code == 46
+}
+
 // The index of the quote that closes the key whose first inner byte is at
 // `start` (`len` when it never closes). Escapes are kept raw: comparisons
 // against plain names are exact for unescaped keys.
@@ -752,7 +791,13 @@ func json_read_quoted = (string s, ref int pos, int len, out string) {
 	return sb.to_string()
 }
 
+// The string at `pos`. Any other kind of value (a list element that isn't a
+// string) is skipped and reads as "".
 func json_read_string_value = (string s, ref int pos, int len, out string) {
+	if json_code_at(s, pos, len) != 34 {
+		json_skip_value(s, ref pos, len)
+		return ""
+	}
 	// Fast path: a string with no escapes is one copy of the bytes between its
 	// quotes, instead of a per-byte re-quote and a per-byte deserialize.
 	const first = pos + 1

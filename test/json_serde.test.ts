@@ -431,3 +431,41 @@ show(ref q, "{\\"ns\\":[4")
 		"",
 	].join("\n"),
 );
+
+batch.test(
+	"json serde -- a value of another kind than its field keeps the default",
+	`
+mv struct Inner {
+	var n = 7
+}
+mv struct Theme {
+	mv name = "default"
+	var size = 3
+	var on = true
+	var ratio = 1.5
+	mv inner = Inner()
+	mv names = StableList<string>()
+	var last = 0
+}
+func show = (string text) {
+	var t = Theme()
+	json_decode_into(text, ref t)
+	Console.write_line(json_encode(ref t))
+}
+show("{\\"name\\": 5, \\"last\\": 1}")
+show("{\\"name\\": null, \\"last\\": 2}")
+show("{\\"name\\": {\\"a\\": [1, \\"}\\"]}, \\"last\\": 3}")
+show("{\\"size\\": \\"9\\", \\"on\\": 4, \\"ratio\\": [2.5], \\"inner\\": 5, \\"names\\": \\"x\\", \\"last\\": 4}")
+show("{\\"names\\": [\\"a\\", 5, null, \\"b\\"], \\"last\\": 5}")
+`,
+	"json_serde_wrong_kind",
+	[
+		'"names":[],"last":1}',
+		'"names":[],"last":2}',
+		'"names":[],"last":3}',
+		'"names":[],"last":4}',
+		'"names":["a","","","b"],"last":5}',
+	]
+		.map((end) => `{"name":"default","size":3,"on":true,"ratio":1.5,"inner":{"n":7},${end}\n`)
+		.join(""),
+);
