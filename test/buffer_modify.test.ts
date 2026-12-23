@@ -362,8 +362,9 @@ Console.write("\\{lst2.at_or_panic(0).v + lst2.at_or_panic(1).v}\\n")
 			expect(code).toContain("ldp x9, x10, [x5]\nstp x9, x10, [x8]\nstp xzr, xzr, [x5]\n");
 			// The folded replace splice's taken path must not reach memcpy: the
 			// only memcpy left in the Pair bodies is the unreachable tail.
-			const pair_start = code.indexOf("_buffer_replace_T_pair");
-			const pair_end = code.indexOf("_buffer_replace_T_end", pair_start);
+			// (The pair arm returns, so its own `ret` ends it.)
+			const pair_start = code.search(/^\S*_buffer_replace_T_pair\w*:$/m);
+			const pair_end = code.indexOf("\nret\n", pair_start);
 			expect(pair_start).toBeGreaterThan(-1);
 			expect(pair_end).toBeGreaterThan(pair_start);
 			expect(code.slice(pair_start, pair_end)).not.toContain("bl _memcpy");

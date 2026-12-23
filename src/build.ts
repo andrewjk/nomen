@@ -42,7 +42,10 @@ import {
 } from "./build_aarch64/asm_leaf_param_regs.ts";
 import { linear_sums_lines } from "./build_aarch64/asm_linear_sums.ts";
 import { list_push_lines } from "./build_aarch64/asm_list_push.ts";
-import { reset_foreign_arg_reads } from "./build_aarch64/asm_liveness.ts";
+import {
+	register_foreign_arg_reads,
+	reset_foreign_arg_reads,
+} from "./build_aarch64/asm_liveness.ts";
 import {
 	convert_float_selects_lines,
 	eliminate_duplicate_fpr_loads_lines,
@@ -261,6 +264,8 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 
 function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	reset_foreign_arg_reads();
+	// The runtime's own allocator takes a size (A64_EMPTY_STRING_RUNTIME).
+	register_foreign_arg_reads("_nomen_string_malloc", ["x0"]);
 	reset_passthrough_foreign();
 	const checked_arch = (root as RootNode).checked_arch;
 	if (checked_arch && checked_arch !== (options.arch ?? "c")) {
