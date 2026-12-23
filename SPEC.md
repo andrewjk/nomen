@@ -206,7 +206,9 @@ var grid2 = grid.copy()             // new rows too
 
 Binding or storing an existing heap array creates a second owner, so you must
 say what you mean: `mv` transfers the buffer, and `.copy()` duplicates it. A
-bare binding would share the buffer, so it is an error:
+bare binding would share the buffer, so it is an error. An array a function
+returned (`var q = make()`, whether it returns `Array<T>` or `T[]`) is a heap
+array too:
 
 ```
 var Array<int> q = [1, 2]

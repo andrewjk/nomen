@@ -1167,6 +1167,15 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				// boundary instead, and its scope-exit free (null-guarded)
 				// reclaims the buffer only on the paths that kept it.
 				const hit_decl = decl_hit?.frame[decl_hit.index];
+				// A `mv T[]` parameter is the bare data pointer and its callee
+				// frees nothing: the donor keeps the buffer.
+				const callee_param = node.resolved_function?.params?.filter((p) => !p.is_self_param)[idx];
+				if (
+					hit_decl?.type?.storage_kind === "heap_array" &&
+					callee_param?.type?.storage_kind === "stack_array"
+				) {
+					continue;
+				}
 				if (
 					hit_decl?.type?.storage_kind === "heap_array" &&
 					!hit_decl.type.is_ref &&

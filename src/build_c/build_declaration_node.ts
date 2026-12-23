@@ -1897,6 +1897,7 @@ function build_declaration(
 					node.declaration === "var" &&
 					node.type.name === "string" &&
 					!node.type.is_view &&
+					!node.type.is_array &&
 					(val_is_string_literal || val_is_heap_string_var) &&
 					!is_borrow_only_string
 				) {
