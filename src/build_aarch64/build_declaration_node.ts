@@ -32,6 +32,7 @@ import {
 	is_owned_string_branch_value,
 	is_producer_call,
 	is_string_borrow,
+	takes_temp,
 	match_arms_alias_payload_yields,
 } from "../build_common/string_return_analysis.ts";
 import {
@@ -2503,7 +2504,9 @@ function build_declaration(
 				// bare var store would save the scratch pointer.
 				(node.value.node_type === "cast" && !!(node.value as CastNode).enum_case_conversion) ||
 				(node.value.node_type === "value" &&
-					(node.value as ValueNode).is_enum_shorthand &&
+					((node.value as ValueNode).is_enum_shorthand ||
+						node.value.is_moved ||
+						takes_temp(node.value)) &&
 					(node.type.is_array
 						? undefined
 						: status.enums.find((e) => e.name === node.type.name && e.has_associated_data))) ||
@@ -2520,6 +2523,10 @@ function build_declaration(
 			) {
 				emit_var_address(status, "x1", node.name);
 				emit_struct_copy("x0", "x1", 0, enum_size, status);
+				// `const z = mv r`: z's scope exit frees the payload, not r's.
+				if (node.value.node_type === "value" && (node.value.is_moved || takes_temp(node.value))) {
+					(status.moved ??= new Set()).add((node.value as ValueNode).value);
+				}
 			} else {
 				emit_var_store(status, "x0", node.name, 8);
 			}

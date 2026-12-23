@@ -10,7 +10,7 @@ import {
 	is_producer_call,
 	lazy_scope_value,
 } from "../build_common/string_return_analysis.ts";
-import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
+import { call_returns_borrow, drop_taken_temp } from "../build_common/string_return_analysis.ts";
 import {
 	tuple_join_arm_copies,
 	tuple_join_string_fields,
@@ -173,6 +173,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		const is_string = node.type?.name === "string";
 		status.code += `({ struct ${mono} _pb_${id} = `;
 		build_node(node.left_value, status);
+		drop_taken_temp(node.left_value, status);
 		const rv_mono = status.function_return_type?.name ?? mono;
 		status.code += `; if (_pb_${id}.tag != ${mono}_ok) { struct ${rv_mono} _rv_${id}; `;
 		if (node.propagate_into) {
@@ -257,6 +258,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			left_is_producer &&
 			!!result_enum &&
 			owning_payload_cases(result_enum, status).some((c) => c.name !== "ok");
+		drop_taken_temp(node.left_value, status);
 		const on_fail = reclaim_fail ? `${mono}_free_payloads(&_rco_${id}), ` : "";
 		if (node.unchecked_ok) {
 			// The lowered `!! return` unwrap: the ok case is proven, so the

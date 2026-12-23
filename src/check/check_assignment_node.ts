@@ -44,7 +44,7 @@ import check_func_argument_signature from "./utils/check_func_argument_signature
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import copy_borrowed_coalesce from "./utils/copy_borrowed_coalesce.ts";
-import { copy_early_exit_operand } from "./utils/early_exit_operand.ts";
+import { copy_early_exit_operand, mark_early_exit_transfer } from "./utils/early_exit_operand.ts";
 import {
 	container_accessor_call,
 	element_copy_accessor,
@@ -389,14 +389,7 @@ export default function check_assignment_node(
 	// `x = f() ?? return` reads the hidden binding the exit was hoisted into
 	// (lower_early_exits.ts): an owner transfers out of it, as the original
 	// rvalue would have, instead of tripping the copy rule.
-	if (
-		assign.right_value.node_type === "value" &&
-		(assign.right_value as ValueNode).early_exit_transfer
-	) {
-		const name = (assign.right_value as ValueNode).value;
-		const t = status.values.findLast((v) => v.name === name)?.type;
-		if (t?.name && !mv_type_error(t, status)) assign.right_value.is_moved = true;
-	}
+	mark_early_exit_transfer(assign.right_value, status);
 	// For compound assignment (x += 1), the left value is read, so check is_set.
 	// For regular assignment (x = 5), the left value is only written.
 	const is_compound = !!assign.operator;

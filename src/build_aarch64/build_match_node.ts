@@ -1,7 +1,12 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { is_array_element_read_value } from "../build_common/element_copy.ts";
-import { match_arms_alias_payload_yields } from "../build_common/string_return_analysis.ts";
+import {
+	drop_taken_temp,
+	is_owned_scrutinee,
+	match_arms_alias_payload_yields,
+	takes_temp,
+} from "../build_common/string_return_analysis.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -126,17 +131,19 @@ function build_match_node_inner(
 		// Only CALL-shaped scrutinees become owned temps: their result blob
 		// would otherwise point into the callee's dead frame and its string
 		// payloads would leak. A field access keeps pointing at its owner.
-		const v = node.value as unknown as { access?: { node_type: string } };
-		scrutinee_is_temp =
-			node.value.node_type === "func_call" ||
-			(node.value.node_type === "access" && v.access?.node_type === "access_func");
+		scrutinee_is_temp = is_owned_scrutinee(node.value);
 		if (scrutinee_is_temp && match_arms_alias_payload_yields(node)) {
 			status.join_needs_owned_string = true;
 		}
 		if (scrutinee_is_temp) {
 			const enum_size = get_enum_size(enum_with_data.name, status);
 			temp_blob_slot = allocate_stack_space(status, enum_size, 8);
-			build_node(node.value, status);
+			if (takes_temp(node.value)) {
+				emit_address_of(node.value, status);
+				drop_taken_temp(node.value, status);
+			} else {
+				build_node(node.value, status);
+			}
 			ensure_newline(status);
 			// Copy the returned blob (x0 = &tag+payload) into the slot.
 			for (let off = 0; off < enum_size; off += 8) {

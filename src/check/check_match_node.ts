@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { is_owned_scrutinee } from "../build_common/string_return_analysis.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
@@ -592,11 +593,7 @@ function match_case_shorthand(pattern: BaseNode): string | undefined {
  * otherwise be reclaimed under the match's value.
  */
 function scrutinee_is_owned_temp(node: { value: BaseNode }): boolean {
-	const value = node.value;
-	return (
-		value.node_type === "func_call" ||
-		(value.node_type === "access" && (value as AccessNode).access.node_type === "access_func")
-	);
+	return is_owned_scrutinee(node.value);
 }
 
 /**
@@ -796,7 +793,7 @@ function mark_moved_tuple_bindings(
 			return is_tuple && stamp_payload_moves(arm.branch, param);
 		});
 		if (!moved) continue;
-		if (match_node.value.node_type === "value") {
+		if (match_node.value.node_type === "value" && !scrutinee_is_owned_temp(match_node)) {
 			match_node.scrutinee_payload_moved = true;
 		} else {
 			if (!match_node.payload_moved_out) match_node.payload_moved_out = [];

@@ -27,7 +27,11 @@ import {
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
-import { call_returns_borrow, is_string_borrow } from "../build_common/string_return_analysis.ts";
+import {
+	call_returns_borrow,
+	drop_taken_temp,
+	is_string_borrow,
+} from "../build_common/string_return_analysis.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { tuple_local_owned_fields, tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
@@ -110,6 +114,7 @@ export default function build_assignment_node(
 	nir_rhs?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	drop_taken_temp(node.right_value, status);
 	const name =
 		node.left_value.node_type === "value" ? (node.left_value as ValueNode).value : undefined;
 	const same_source =

@@ -173,4 +173,84 @@ pub func main = () {
 		"4\n",
 		{ raw: true },
 	);
+
+	// The task's result moves out of the block's hidden temp, whatever reads
+	// it: the struct's string has one owner.
+	batch.test(
+		"a result that owns memory has one owner",
+		`import System
+
+error Bad {
+	case no
+}
+
+mv struct Out {
+	var int code
+	mv string text
+}
+
+func get = (string arg, int n, out Out ! Bad) {
+	if n < 0 {
+		return .no
+	}
+	return Out(n, "\\{arg}\\{n}")
+}
+
+func pair = (int n, out [int, string]) => [n, "p\\{n}"]
+
+func returned = (string arg, int n, out Out) {
+	return async(timeout = 5000) {
+		let Thread(get(arg, n)).start()
+	} !! Out(0, "none")
+}
+
+func matched = (string arg, int n, out Out) {
+	return match async { let Thread(get(arg, n)).start() } {
+		case .ok(v) -> v
+		case .fail(_) -> Out(0, "failed")
+	}
+}
+
+func passed_on = (string arg, int n, out Out ! Bad, Cancelled) {
+	const o = async {
+		let Thread(get(arg, n)).start()
+	}!
+	return o
+}
+
+func or_return = (string arg, int n, out Out) {
+	const o = async { let Coroutine(get(arg, n)).start() } !! return Out(0, "returned")
+	return o
+}
+
+func bound = (string arg, int n, out string) {
+	const r = async { let Thread(get(arg, n)).start() }
+	match r {
+		case .ok(v) {
+			return v.text.copy()
+		}
+		case .fail(_) {}
+	}
+	return "unbound"
+}
+
+func show = (int n) {
+	const a = returned("a", n)
+	const b = matched("b", n)
+	const c = passed_on("c", n) !! Out(0, "passed")
+	const d = or_return("d", n)
+	Console.write_line("\\{a.text} \\{b.text} \\{c.text} \\{d.text} \\{bound("e", n)}")
+}
+
+pub func main = () {
+	show(4)
+	show(-4)
+	const [n, word] = async { let Thread(pair(3)).start() } !! [0, "none"]
+	Console.write_line("\\{n} \\{word}")
+}
+`,
+		"async_value_owned_result",
+		"a4 b4 c4 d4 e4\nnone failed passed returned unbound\n3 p3\n",
+		{ raw: true },
+	);
 });

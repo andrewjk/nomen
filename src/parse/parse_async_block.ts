@@ -129,7 +129,9 @@ export function parse_async_expression(status: ParseStatus): BaseNode {
 	block.statements.push(
 		new DeclarationNode(wrapper.start, "private", "const", name, undefined, wrapper),
 	);
-	return new ValueNode(wrapper.start, name);
+	const read = new ValueNode(wrapper.start, name);
+	read.takes_temp = true;
+	return read;
 }
 
 function parse_async_wrapper(status: ParseStatus): IfElseNode {

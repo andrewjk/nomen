@@ -6,7 +6,7 @@ import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type OperationNode from "../nodes/OperationNode.ts";
 import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
-import { is_producer_call } from "./string_return_analysis.ts";
+import { is_producer_call, takes_temp } from "./string_return_analysis.ts";
 import tuple_return_owned_element from "./tuple_return_owned_element.ts";
 
 /**
@@ -96,7 +96,7 @@ function owns_path(value: BaseNode, path: string[], ctx: OwnsContext): boolean {
 			return true;
 		case "value": {
 			const named = v as ValueNode;
-			if (named.moves_payload) return true;
+			if (named.moves_payload || named.takes_temp) return true;
 			if (!named.is_moved || !ctx.recorded) return false;
 			return ctx.recorded(String(named.value)).has(path.join("."));
 		}
@@ -124,7 +124,7 @@ export function tuple_owned_paths(
 
 /**
  * The string paths `arm` of a `!!` must copy (see tuple_join_string_fields):
- * none for a call's result, the paths of a tuple literal whose element
+ * none for a call's result or a hidden temp it takes over, the paths of a tuple literal whose element
  * doesn't already own its string, and every path of a variable's value.
  * `moved_owns`: a moved string always hands over an owned buffer (the C
  * backend, where every string local owns its buffer and isn't listed in
@@ -136,6 +136,7 @@ export function tuple_join_arm_copies(
 	heap_strings: Set<string> | undefined,
 	moved_owns = false,
 ): string[] {
+	if (takes_temp(arm)) return [];
 	if (arm.node_type === "value") return fields;
 	const ctx = { heap_strings, moved_owns };
 	return fields.filter((f) => !owns_path(arm, f.split("."), ctx));

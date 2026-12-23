@@ -1,10 +1,12 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
+import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { is_owned_string_branch_value } from "../build_common/string_return_analysis.ts";
 import { tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import LetNode from "../nodes/LetNode.ts";
+import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import {
 	get_source_address,
@@ -102,7 +104,19 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 		if (tuple_join) release_tuple_donor(node.value, status);
 		return;
 	}
-	build_node(node.value, status);
+	// `return match r { case .ok(v) -> v ... }`: the join slot holds the
+	// returned value's ADDRESS (build_return_node copies through it), and
+	// build_node on a bare variable would load its first word instead.
+	if (
+		status.return_assign?.startsWith("_return_val_") &&
+		node.value.node_type === "value" &&
+		!(node.value as ValueNode).is_enum_shorthand &&
+		is_stored_by_value(type_from_value_node(node.value), status)
+	) {
+		get_source_address(node.value, status);
+	} else {
+		build_node(node.value, status);
+	}
 	// A nested if/match/switch value already stored the join slot through its
 	// own arms' lets; x0/x1 after it are whatever the last arm's cleanup left
 	// (an interpolation temp's free), so storing them again would clobber the
@@ -146,6 +160,19 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 			if (cleared) emit_var_store(status, "xzr", cleared, 8);
 		}
 	}
+}
+
+/** Whether a variable of this type holds the whole value: a value struct, or an enum with data. */
+function is_stored_by_value(type: Type | undefined, status: BuildStatus): boolean {
+	if (!type?.name || type.is_array || type.is_view || type.is_nullable || type.is_pointer) {
+		return false;
+	}
+	const name = mono_type_name(type);
+	return (
+		status.structs.some(
+			(s) => s.name === name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		) || status.enums.some((e) => e.name === name && !!e.has_associated_data)
+	);
 }
 
 /**

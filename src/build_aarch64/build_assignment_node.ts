@@ -27,7 +27,7 @@ import {
 } from "../build_common/mono_name.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
-import { is_string_borrow } from "../build_common/string_return_analysis.ts";
+import { drop_taken_temp, is_string_borrow } from "../build_common/string_return_analysis.ts";
 import {
 	tuple_local_owned_fields,
 	tuple_store_copies,
@@ -1362,6 +1362,7 @@ export default function build_assignment_node(
 	nir_rhs?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	drop_taken_temp(node.right_value, status);
 	const target = node.left_value.node_type === "value" ? (node.left_value as ValueNode) : undefined;
 	const name = target?.value;
 	const same_source =

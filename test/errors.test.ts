@@ -3073,4 +3073,83 @@ pub func main = () {
 		"2 3\n",
 		{ raw: true },
 	);
+
+	// A returned match joins its arms' addresses: a bare payload binding used
+	// to join its first word instead (aarch64).
+	batch.test(
+		"returning the unwrapped struct or enum payload directly",
+		`import System
+
+error Bad {
+	case no
+}
+
+mv struct Out {
+	var int code
+	mv string text
+}
+
+enum Shape {
+	case dot
+	case box(int w, int h)
+}
+
+func get = (int n, out Out ! Bad) {
+	if n < 0 {
+		return .no
+	}
+	return Out(n, "v\\{n}")
+}
+
+func shape = (int n, out Shape ! Bad) {
+	if n < 0 {
+		return .no
+	}
+	return Shape.box(n, 2)
+}
+
+func coalesced = (int n, out Out) => get(n) !! Out(0, "none")
+func matched = (int n, out Out) {
+	return match get(n) {
+		case .ok(v) -> v
+		case .fail(_) -> Out(0, "failed")
+	}
+}
+func shaped = (int n, out Shape) {
+	return match shape(n) {
+		case .ok(s) -> s
+		case .fail(_) -> .dot
+	}
+}
+
+// \`mv r\` hands the result over: it is read from its new name.
+func moved = (int n) {
+	const r = get(n)
+	const z = mv r
+	match z {
+		case .ok(v) -> Console.write_line(v.text)
+		case .fail(_) -> Console.write_line("bad")
+	}
+}
+
+func show = (int n) {
+	const a = coalesced(n)
+	const b = matched(n)
+	Console.write_line("\\{a.text} \\{b.text}")
+	match shaped(n) {
+		case .dot -> Console.write_line("dot")
+		case .box(w, h) -> Console.write_line("\\{w} \\{h}")
+	}
+	moved(n)
+}
+
+pub func main = () {
+	show(4)
+	show(-4)
+}
+`,
+		"errors_return_unwrapped",
+		"v4 v4\n4 2\nv4\nnone failed\ndot\nbad\n",
+		{ raw: true },
+	);
 });

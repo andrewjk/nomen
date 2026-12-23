@@ -18,6 +18,7 @@ import {
 	is_call_expression,
 	is_producer_call,
 	lazy_scope_value,
+	drop_taken_temp,
 } from "../build_common/string_return_analysis.ts";
 import {
 	tuple_join_arm_copies,
@@ -1835,6 +1836,7 @@ function build_operation_node_root(
 		const right_is_producer = is_producer_call(node.right_value);
 		const is_string = node.type?.name === "string";
 		build_operand(node.left_value, "x0", status);
+		drop_taken_temp(node.left_value, status);
 		ensure_newline(status);
 		const spill = allocate_stack_space(status, 8);
 		emit_asm(status, `str x0, [x29, #${spill}]\n`);
@@ -1951,6 +1953,7 @@ function build_operation_node_root(
 		const fail_string_payload = fail_case?.params[0]?.type.name === "string";
 
 		build_operand(node.left_value, "x0", status);
+		drop_taken_temp(node.left_value, status);
 		ensure_newline(status);
 		const spill = allocate_stack_space(status, 8);
 		emit_asm(status, `str x0, [x29, #${spill}]\n`);

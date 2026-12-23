@@ -90,8 +90,36 @@ export function lazy_scope_value(node: unknown): BaseNode | undefined {
  */
 export function is_producer_call(node: unknown): boolean {
 	// (A scoped value copies a borrow on its way out.)
-	if (lazy_scope_value(node)) return true;
+	if (lazy_scope_value(node) || takes_temp(node)) return true;
 	return is_call_expression(node) && !call_returns_borrow(node);
+}
+
+/** Whether `node` reads a hidden temp and takes its value over (ValueNode.takes_temp). */
+export function takes_temp(node: unknown): boolean {
+	const n = node as { node_type?: string; takes_temp?: boolean } | undefined;
+	return n?.node_type === "value" && !!n.takes_temp;
+}
+
+/**
+ * The reader of a hidden temp takes its value over: the temp's scope exit
+ * must not free it as well.
+ */
+export function drop_taken_temp(node: BaseNode, status: { moved?: Set<string> }): void {
+	if (!takes_temp(node)) return;
+	(status.moved ??= new Set()).add((node as BaseNode & { value: string }).value);
+}
+
+/**
+ * Whether a match owns its scrutinee: a call's result, or a hidden temp it
+ * reads. Any other variable or a field is its owner's.
+ */
+export function is_owned_scrutinee(node: BaseNode): boolean {
+	return (
+		node.node_type === "func_call" ||
+		(node.node_type === "access" &&
+			(node as BaseNode & { access?: BaseNode }).access?.node_type === "access_func") ||
+		takes_temp(node)
+	);
 }
 
 /** Whether `node` is a call (free or method) — evaluated once, whatever it returns. */
@@ -279,11 +307,7 @@ export function match_arms_alias_payload_yields(node: any): boolean {
 	// variable/field scrutinee borrows its owner's storage, which outlives
 	// the match.
 	const scrutinee = node.value;
-	const call_shaped =
-		!!scrutinee &&
-		(scrutinee.node_type === "func_call" ||
-			(scrutinee.node_type === "access" && scrutinee.access?.node_type === "access_func"));
-	if (!call_shaped) return false;
+	if (!scrutinee || !is_owned_scrutinee(scrutinee)) return false;
 
 	// Whether the expression's ROOT identifier is one of the accumulated arm
 	// bindings. Data chains only — a call result is fresh storage, not an

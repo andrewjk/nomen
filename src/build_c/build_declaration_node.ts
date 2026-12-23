@@ -28,6 +28,7 @@ import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable
 import {
 	is_borrow_accessor_carrier,
 	call_returns_borrow,
+	drop_taken_temp,
 	is_producer_call,
 	is_string_borrow,
 } from "../build_common/string_return_analysis.ts";
@@ -186,6 +187,7 @@ export default function build_declaration_node(
 		emit_string_global_store(node.name, node.value, status);
 		return;
 	}
+	if (node.value) drop_taken_temp(node.value, status);
 	// The ref sets are per function and keyed by name: a `ref def` bound in
 	// a loop body stayed in them, so a later plain `const def` was emitted as
 	// a pointer (`def->tag` on a struct value in C, a garbage deref on

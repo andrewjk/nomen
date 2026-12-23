@@ -26,10 +26,12 @@ export function copy_early_exit_operand(node: BaseNode, status: CheckStatus): Ba
 /**
  * The chain's binding reads the hidden nullable once, after the guard: an
  * owner transfers out of it (`const v = __c_N`), as the original rvalue
- * would have, instead of tripping the copy rule.
+ * would have, instead of tripping the copy rule. So does the temp an `async`
+ * value was hoisted into (`takes_temp`).
  */
 export function mark_early_exit_transfer(node: BaseNode | undefined, status: CheckStatus): void {
-	if (node?.node_type !== "value" || !(node as ValueNode).early_exit_transfer) return;
+	if (node?.node_type !== "value") return;
+	if (!(node as ValueNode).early_exit_transfer && !(node as ValueNode).takes_temp) return;
 	const name = (node as ValueNode).value;
 	const t = status.values.findLast((v) => v.name === name)?.type;
 	if (t?.name && !mv_type_error(t, status)) node.is_moved = true;

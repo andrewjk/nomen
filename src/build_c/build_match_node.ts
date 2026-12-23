@@ -1,6 +1,11 @@
 import { enum_payload_destroy_struct } from "../build_common/destroy_analysis.ts";
 import { is_array_element_read_value } from "../build_common/element_copy.ts";
-import { match_arms_alias_payload_yields } from "../build_common/string_return_analysis.ts";
+import {
+	drop_taken_temp,
+	is_owned_scrutinee,
+	match_arms_alias_payload_yields,
+	takes_temp,
+} from "../build_common/string_return_analysis.ts";
 import { tuple_join_string_fields } from "../build_common/tuple_join_copies.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -160,7 +165,7 @@ export default function build_match_node(
 	// evaluation for a two-case match), and an enum-with-string-payload call
 	// result owns heap strings that need a home for the scope-exit free.
 	let value_expr = value_expr_raw;
-	const scrutinee_is_identifier = match_type.node_type === "value";
+	const scrutinee_is_identifier = match_type.node_type === "value" && !takes_temp(match_type);
 	// An arm moved the variable scrutinee's tuple payload out
 	// (check_match_node): the variable no longer owns it.
 	if (node.scrutinee_payload_moved && node.value.node_type === "value") {
@@ -172,10 +177,8 @@ export default function build_match_node(
 	// payloads need a home). A variable/field-access scrutinee is a BORROW of
 	// its owner's storage — the temp copy shares the payload pointers, and
 	// freeing them at scope exit would dangle the owner's field.
-	const scrutinee_is_call =
-		match_type.node_type === "func_call" ||
-		(match_type.node_type === "access" &&
-			(match_type as AccessNode).access?.node_type === "access_func");
+	const scrutinee_is_call = is_owned_scrutinee(match_type);
+	drop_taken_temp(match_type, status);
 	let match_scrutinee_temps: string[] = [];
 	// An OWNED temp blob is reclaimed at match end, so arm values that ALIAS
 	// its payloads (a yield rooted at an arm binding) must strdup into the
