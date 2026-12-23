@@ -754,7 +754,7 @@ pub func main = () {}
 });
 
 // Rules the prover needs once a loop counter's starting value no longer
-// stands in for its real range (docs/LOOP_FACTS.md, part 1). Each is checked
+// stands in for its real range. Each is checked
 // on parameters, which carry no starting value to fall back on.
 describe("bounds from related facts", () => {
 	const messages = (params: string, body: string): string[] => {

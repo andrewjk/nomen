@@ -29,7 +29,7 @@ import { exit_kind } from "./moved_variables.ts";
 import narrow_condition from "./narrow_condition.ts";
 
 /**
- * Facts every pass of a loop keeps (docs/LOOP_FACTS.md, part 4).
+ * Facts every pass of a loop keeps (docs/LOOP_FACTS.md, "Induction").
  *
  * The body is checked with every fact the loop could change forgotten
  * (`widen_loop_entry`). Some of those facts do hold each time round: two arrays
