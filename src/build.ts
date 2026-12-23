@@ -86,6 +86,7 @@ import { push_scratch_lines } from "./build_aarch64/asm_push_scratch.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
 import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { save_free_regs_lines } from "./build_aarch64/asm_save_free_regs.ts";
+import { shared_constants_lines } from "./build_aarch64/asm_shared_constants.ts";
 import { shrink_wrap_lines } from "./build_aarch64/asm_shrink_wrap.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
 import { rewrite_slot_pushes_lines } from "./build_aarch64/asm_slot_push.ts";
@@ -1265,6 +1266,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(float_slot_store_lines);
 		step(eliminate_duplicate_fpr_loads_lines);
 		step(forward_fp_reloads_lines);
+		// Copies of one float constant share a register, which leaves more for
+		// the passes below (see asm_shared_constants.ts).
+		step(shared_constants_lines);
+		step(eliminate_dead_fp_values_lines);
 		// Floats in a loop body stay in registers instead of going through
 		// frame slots and copies (see asm_fp_values.ts). After the vector
 		// passes, which match the shapes it rewrites.

@@ -86,7 +86,7 @@ const NUM_TARGET_RE = /^(\d+)([fb])$/;
  *  `adr+ldr` accesses are mutable loads, not constants. */
 const POOL_LABEL_RE = /^_(?:float_op|float_const|float_lit)_\d+$/;
 
-function collect_double_labels(lines: string[]): Map<string, number> {
+export function collect_double_labels(lines: string[]): Map<string, number> {
 	const out = new Map<string, number>();
 	for (const line of lines) {
 		const t = line.trim();

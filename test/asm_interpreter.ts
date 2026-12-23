@@ -1,9 +1,9 @@
 type Lanes = [bigint, bigint];
 
 /**
- * Runs a small aarch64 program (one loop, `L:` to `b.lt L`) over 64-bit words
- * and two-lane vector registers. The memory it leaves outside its own frame is
- * the result, for comparing a program before and after a pass.
+ * Runs a small aarch64 program over 64-bit words and two-lane vector registers.
+ * The memory it leaves outside its own frame is the result, for comparing a
+ * program before and after a pass. A call only spoils the scratch FP registers.
  */
 export function interpret(lines: string[]): [number, string][] {
 	const bits = new BigUint64Array(1);
@@ -17,7 +17,16 @@ export function interpret(lines: string[]): [number, string][] {
 	const v = Array.from({ length: 32 }, (_, i): Lanes => [to_bits(1 + i / 7), 12345n]);
 	const x = Array.from({ length: 32 }, (_, i) => BigInt(1000 + i));
 	const memory = new Map<number, bigint>();
-	const read = (a: number): bigint => memory.get(a) ?? to_bits(1 + a / 1024);
+	// The literal pool: `label: .double value` lines, at addresses of their own.
+	const pool = new Map<string, bigint>();
+	const constants = new Map<number, bigint>();
+	for (const l of lines) {
+		const m = /^([\w.]+): \.double (\S+)$/.exec(l);
+		if (!m) continue;
+		pool.set(m[1], BigInt((1 << 24) + 8 * pool.size));
+		constants.set(Number(pool.get(m[1])), to_bits(Number(m[2])));
+	}
+	const read = (a: number): bigint => constants.get(a) ?? memory.get(a) ?? to_bits(1 + a / 1024);
 	x[31] = BigInt(TOP);
 	x[1] = 8192n;
 	x[2] = 16384n;
@@ -58,11 +67,18 @@ export function interpret(lines: string[]): [number, string][] {
 		if (t === "ret") break;
 		if (t === "" || t.startsWith("//") || t.startsWith(".") || t.endsWith(":") || t.includes(" = "))
 			continue;
-		if (t === "b.lt L") {
-			if (less) i = lines.indexOf("L:");
+		const op = t.slice(0, t.indexOf(" "));
+		if (op === "bl") {
+			for (let r = 0; r < 32; r++) if (r < 8 || r > 15) v[r] = [to_bits(900 + r), 0n];
 			continue;
 		}
-		const op = t.slice(0, t.indexOf(" "));
+		if (/^(?:b|b\.lt|cbn?z)$/.test(op)) {
+			const [a, b] = t.slice(op.length + 1).split(", ");
+			const zero = b !== undefined && x[number(a)] === 0n;
+			const jumps = op === "b" || (op === "b.lt" ? less : op === "cbz" ? zero : !zero);
+			if (jumps) i = lines.indexOf(`${b ?? a}:`);
+			continue;
+		}
 		const args = t.slice(op.length + 1).split(/,\s*(?![^[]*\])/);
 		const value = (a: string): bigint => (a[0] === "#" ? BigInt(a.slice(1)) : reg(a));
 		if (/^(?:ldr|str|ldp|stp)$/.test(op)) {
@@ -83,8 +99,17 @@ export function interpret(lines: string[]): [number, string][] {
 		else if (op === "mov" && args[0][0] === "d") set(args[0], lanes(args[1])[0]);
 		else if (op === "mov" && args[0][0] === "v") v[number(args[0])] = [...lanes(args[1])];
 		else if (op === "mov") set(args[0], value(args[1]));
+		else if (op === "adr" || op === "adrp") set(args[0], pool.get(args[1].split("@")[0])!);
+		else if (args[2]?.endsWith("@PAGEOFF")) continue;
 		else if (op === "fmov") {
-			set(args[0], args[1][0] === "#" ? to_bits(Number(args[1].slice(1))) : reg(args[1]));
+			set(
+				args[0],
+				args[1] === "xzr"
+					? 0n
+					: args[1][0] === "#"
+						? to_bits(Number(args[1].slice(1)))
+						: reg(args[1]),
+			);
 		} else if (op === "add") set(args[0], value(args[1]) + value(args[2]));
 		else if (op === "sub") set(args[0], value(args[1]) - value(args[2]));
 		else if (op === "faddp") set(args[0], compute("fadd", ...lanes(args[1])));
@@ -98,7 +123,8 @@ export function interpret(lines: string[]): [number, string][] {
 			else if (op === "dup") out = a;
 			else out = [compute(op, a[0], b?.[0]), compute(op, a[1], b?.[1])];
 			v[number(args[0])] = [...out];
-		} else set(args[0], compute(op, reg(args[1]), args[2] ? reg(args[2]) : undefined));
+		} else if (!args[1].startsWith("d")) throw new Error(`interpret: ${t}`);
+		else set(args[0], compute(op, reg(args[1]), args[2] ? reg(args[2]) : undefined));
 	}
 	return [...memory]
 		.filter(([a]) => a >= TOP)

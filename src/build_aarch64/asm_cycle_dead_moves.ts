@@ -479,6 +479,31 @@ export function function_chunk_bounds(lines: string[]): [number, number][] {
 	return out;
 }
 
+const JUMP_RE = /^(?:b|b\.\w+|cbn?z|tbn?z)\s(?:.*,)?\s*([A-Za-z_.$][\w.$]*)$/;
+
+/** function_chunk_bounds, with whether each chunk is only entered at its top.
+ *  A function with several `ret`s is several chunks, and one may jump into the
+ *  middle of another: following values forwards would miss that way in. */
+export function closed_chunk_bounds(lines: string[]): [number, number, boolean][] {
+	const bounds = function_chunk_bounds(lines);
+	const home = new Map<string, number>();
+	bounds.forEach(([start, end], c) => {
+		for (let i = start; i < end; i++) {
+			const label = /^([A-Za-z_.$][\w.$]*):/.exec(lines[i].trim());
+			if (label) home.set(label[1], c);
+		}
+	});
+	const open = new Set<number>();
+	bounds.forEach(([start, end], c) => {
+		for (let i = start; i < end; i++) {
+			const target = JUMP_RE.exec(lines[i].replace(/\/\/.*/, "").trim());
+			const at = target ? home.get(target[1]) : undefined;
+			if (at !== undefined && at !== c) open.add(at);
+		}
+	});
+	return bounds.map(([start, end], c) => [start, end, !open.has(c)]);
+}
+
 /** Analyze ONLY the function chunk containing `line_idx` — the same
  *  blocks/edges/liveness as a whole-text analysis restricted to that
  *  function (control flow cannot cross a `ret`), at a fraction of the

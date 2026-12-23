@@ -954,12 +954,3 @@ The argument loop in `build_function_node.ts` starts with `mov x20, x1`, and
 (0.18.0 as well). Harmless so far: main's caller only passes its result to
 `exit`. A scratch register with a spill around the `strlen` call, or a save in
 the prologue, would fix it (2026-12-23).
-
-## Repeated float constants each take a register in a loop (aarch64)
-
-A loop unrolled from `x.set(i, x.at(i) + 0.01 * vx.at(i))` keeps one copy of
-`0.01` per unrolled use: the program in `test/asm_fp_pairs.test.ts` ("separate
-arrays, end to end") holds 12 registers for two distinct constants. Each copy is
-loaded ahead of the loop on its own. `asm_fp_pairs.ts` and `asm_fp_values.ts`
-have no spilling, so a slightly larger loop gives up for want of those registers.
-One register per distinct value would do (2026-12-23).

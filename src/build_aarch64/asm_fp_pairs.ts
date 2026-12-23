@@ -1,5 +1,5 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
-import { function_chunk_bounds } from "./asm_cycle_dead_moves.ts";
+import { closed_chunk_bounds } from "./asm_cycle_dead_moves.ts";
 import { type FpModel, fp_model, fp_units_after } from "./asm_fp_dce.ts";
 import {
 	code,
@@ -744,9 +744,9 @@ export function fp_pairs_lines(input: string[]): string[] {
 	const cache = chunk_memo(memo);
 	const out: string[] = [];
 	let changed = false;
-	for (const [start, end] of function_chunk_bounds(input)) {
+	for (const [start, end, closed] of closed_chunk_bounds(input)) {
 		const lines = input.slice(start, end);
-		if (lines.some((l) => /^\s*fadd d/.test(l))) {
+		if (closed && lines.some((l) => /^\s*fadd d/.test(l))) {
 			const key = join_lines(lines);
 			let text = cache.get(key);
 			if (text === undefined) {

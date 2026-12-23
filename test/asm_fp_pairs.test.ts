@@ -4,6 +4,7 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { fp_pairs_lines, set_fp_pairs_enabled } from "../src/build_aarch64/asm_fp_pairs";
+import { set_shared_constants_enabled } from "../src/build_aarch64/asm_shared_constants";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
@@ -299,23 +300,39 @@ pub func main = (Init init) {
 }
 `;
 
+// One more body: the loop only fits when its constants share registers.
+const FOUR_BODIES = BODIES.replaceAll("float[3]", "float[4]")
+	.replaceAll("< 3;", "< 4;")
+	.replaceAll(/= \[(.*)\]/g, "= [$1, 2.5]");
+
 describe("separate arrays, end to end", () => {
+	const compile = (source: string): string => {
+		const parsed = parse(source, get_library(path.resolve("core")), undefined, {
+			arch: "aarch64",
+		});
+		expect(parsed.errors).toEqual([]);
+		const text = build(parsed.root, { arch: "aarch64", optimize: true }).code;
+		return text.slice(text.indexOf("_main:"));
+	};
+
 	test("the loop is paired", () => {
-		const compile = (on: boolean): string => {
-			const parsed = parse(BODIES, get_library(path.resolve("core")), undefined, {
-				arch: "aarch64",
-			});
-			expect(parsed.errors).toEqual([]);
-			set_fp_pairs_enabled(on);
-			try {
-				return build(parsed.root, { arch: "aarch64", optimize: true }).code;
-			} finally {
-				set_fp_pairs_enabled(true);
-			}
-		};
-		const main = (text: string): string => text.slice(text.indexOf("_main:"));
-		expect(main(compile(true))).toMatch(/faddp d\d+, v\d+\.2d/);
-		expect(main(compile(false))).not.toMatch(/faddp/);
+		expect(compile(BODIES)).toMatch(/faddp d\d+, v\d+\.2d/);
+		set_fp_pairs_enabled(false);
+		try {
+			expect(compile(BODIES)).not.toMatch(/faddp/);
+		} finally {
+			set_fp_pairs_enabled(true);
+		}
+	});
+
+	test("a bigger loop is paired once its constants share registers", () => {
+		expect(compile(FOUR_BODIES)).toMatch(/faddp d\d+, v\d+\.2d/);
+		set_shared_constants_enabled(false);
+		try {
+			expect(compile(FOUR_BODIES)).not.toMatch(/faddp/);
+		} finally {
+			set_shared_constants_enabled(true);
+		}
 	});
 
 	batch.test(
@@ -325,5 +342,16 @@ describe("separate arrays, end to end", () => {
 		"26.453993694499 0.002660893856 -0.919110039483 0.142072735259 0.130876582711\n" +
 			"21.420728548462 0.007376622480 -0.677548491103 0.318051584187 0.142706293782\n",
 		{ raw: true },
+	);
+
+	batch.test(
+		"both backends give the same four bodies",
+		FOUR_BODIES,
+		"fp_pairs_four",
+		"32.525548362745 0.020577620732 -0.900987570774 0.190992235394 0.181583048697\n" +
+			"49.452792470096 0.064571012222 -0.616390019669 0.400817523998 0.218081540720\n",
+		{
+			raw: true,
+		},
 	);
 });
