@@ -38,6 +38,113 @@
 
 
 
+
+## 0.18.1
+<sub>2026-12-23</sub>
+
+-  *(patch)* - Fix: AArch64 loop slot promotion handles interleaved large-frame staging moves
+-  *(patch)* - Fix: float compound assignments build call-free RHS in d-register temps
+-  *(patch)* - Fix: direct calls to narrow-result foreign functions on aarch64
+-  *(patch)* - Fix: string literals stored in owning slots share bytes instead of copying
+-  *(patch)* - Fix: drop the vtable word from non-owning nullable generic wrappers
+-  *(patch)* - Fix: gate enclosing loops off vector pin pool
+-  *(patch)* - Fix: zero array literals store xzr pairs
+-  *(patch)* - Fix: a while loop with a break no longer proves its negated condition after the loop
+-  *(patch)* - Feat: nomen test links one cached System object across files
+-  *(patch)* - Feat: aarch64 stp peephole for adjacent stores
+-  *(patch)* - Feat: every error and warning has a stable code, linked to its entry on nomenlang.dev/errors
+-  *(patch)* - Fix: faster compiles: generic System types are instantiated once and only called methods checked
+-  *(patch)* - Fix: on aarch64, Array.with fills a zeroed or one-byte array with one memset instead of a loop
+-  *(patch)* - Fix: sb.append(i - k) and other arithmetic arguments pick the int overload, not char
+-  *(patch)* - Fix: indexing an Array or string with [i] in safe code now says to use .at(i) or .at_or_panic(i)
+-  *(patch)* - Fix: after while j < N; j += 1, the counter is known to be at most N, so it can index after the loop
+-  *(patch)* - Fix: a Buffer every loop path re-allocates to the same size keeps its known capacity after the loop
+-  *(patch)* - Fix: a task running a function named like a C library function (log, sqrt) links on aarch64
+-  *(patch)* - Fix: a generic struct's ref out method can return an element or a parameter for an owning T
+-  *(patch)* - Fix: a guard like if base + n > xs.length { return } proves xs.at(base + k) for k < n
+-  *(patch)* - Feat: ChannelSet.add(ch), and generic methods on System structs link in split builds
+-  *(patch)* - Fix: copying a StableList of Boxes or a Map of arrays gives independent elements, not shared ones
+-  *(patch)* - Fix: Map.get for a missing key returns a zero struct on aarch64 instead of garbage
+-  *(patch)* - Fix: an undeclared type argument, as in List<Nope>(), is an error
+-  *(patch)* - Fix: binding a nullable enum with payloads without a ?? fallback is an error, not a broken build
+-  *(patch)*
+  Fix: f(ref a, a) and f(ref b, b.items) are errors when the call could free what it borrows
+  BREAKING: such calls used to compile; pass a copy, or declare the fields the ref parameter displaces
+-  *(patch)* - Feat: inline `List.set` and load float elements directly on aarch64
+-  *(patch)* - Fix: tasks can return arrays and nullables, and an unread List or array result is freed
+-  *(patch)* - Feat: faster `uint32` arithmetic and rotates on aarch64 (MD5 runs 1.8x as fast)
+-  *(patch)* - Fix: a detached task no longer writes its result to freed memory
+-  *(patch)* - Fix: calls inside `switch` expressions and range bounds could fail to build or lose a variable
+-  *(patch)* - Fix: wrong results from some 32-bit arithmetic with literals or reassigned `int32` variables
+-  *(patch)* - Fix: reading a nested array from a field or through `!!` no longer crashes on aarch64
+-  *(patch)* - Fix: `x + f(ref x)` and `g(x, f(ref x))` read `x` before the call, as left to right requires
+-  *(patch)* - Fix: `s + "x"` used the old value of a string changed inside a block or through `ref`
+-  *(patch)* - Fix: wrong values on aarch64 after a string was freed or a nested `f(g(ref x))` wrote `x`
+-  *(patch)* - Fix: a `const` assigned after its declaration crashed on the JS target
+-  *(patch)* - Fix: a `switch` ran the calls in later cases before testing the earlier ones
+-  *(patch)* - Fix: a C build leaked the string in `return [word(), make_struct()]`
+-  *(patch)* - Fix: aarch64 leaked a string used by a nested `if` inside an arm, as in `-> 1 + (if …)`
+-  *(patch)* - Fix: `x as uint8` of a wider variable could keep its high bits on aarch64
+-  *(patch)* - Fix: `-> (a + b) * c` ended the arm at the closing parenthesis
+-  *(patch)* - Fix: named arguments run in the order written
+-  *(patch)* - Fix: `[ .. variable, x = y ]` gave `undefined` on the JS target
+-  *(patch)* - Fix: a C build crashed after `[ .. mv a, x = y ]` by freeing `a` twice
+-  *(patch)* - Fix: the base of `[ .. base, x = y ]` runs before the overrides
+-  *(patch)* - Fix: struct values made in a `while` condition no longer leak or fail to build
+-  *(patch)* - Fix: a method's receiver runs before its arguments
+-  *(patch)* - Fix: a loop update's arguments (`while c; x = f(x + 1)`) are read after the body
+-  *(patch)* - Fix: aarch64 loops over several lists up to 2.5x faster (one bounds test, fewer loads)
+-  *(patch)* - Fix: aarch64 loops compute array addresses and constants once (edit distance 15% faster)
+-  *(patch)* - Fix: a `Box` made in a `while` condition no longer leaks
+-  *(patch)* - Fix: the operands `?.`, `??`, `&&` and `||` skip no longer run their arguments or receivers
+-  *(patch)* - Fix: C builds test a loop's several list bounds as one (graph walks 14% faster)
+-  *(patch)* - Fix: aarch64 list pushes with room to spare skip the stack frame
+-  *(patch)* - Fix: aarch64 functions that make no calls save fewer registers (float to text 9% faster)
+-  *(patch)* - Fix: parsing and writing a JsonTree is 10% faster, and small StableLists skip clearing unused slots
+-  *(patch)* - Fix: leaks from an array `??` fallback, and from an array call compared with `null`
+-  *(patch)* - Fix: a string made by an `if`, `match` or `switch` inside an expression leaking
+-  *(patch)* - Fix: arrays made in a `while` condition leaking, or (in C) built only once
+-  *(patch)* - Fix: aarch64 builds drop frame slots that nothing reads
+-  *(patch)* - Fix: aarch64 loops keep vector arrays they carry in registers and splat invariant scalars once
+-  *(patch)* - Fix: builds skip the weak-handle check on destroy when a program makes no weak handles
+-  *(patch)* - Fix: `break` and `continue` leaking a loop body's arrays, tuples and closures
+-  *(patch)* - Fix: a `string?` from an `if` or `match` arm leaking, or not compiling in C
+-  *(patch)* - Fix: leaks and crashes in arrays from `if`/`match` arms, and reassigning a `string[]` call result
+-  *(patch)* - Fix: C builds failing on a loop statement mixing call arguments with `||`, `if` or `match`
+-  *(patch)* - Fix: C builds failing on an unparenthesised `if`, `match` or `switch` used as an operand
+-  *(patch)* - Fix: tuples can hold arrays, and `Task.all` takes tasks that return arrays or nullables
+-  *(patch)* - Fix: generic functions take array and call-result arguments, and can use an array's methods
+-  *(patch)* - Fix: `Task.all` works on the JS backend
+-  *(patch)* - Fix: aarch64 builds divide by power-of-two and `const` divisors with shifts and multiplies
+-  *(patch)* - Fix: aarch64 range loops keep their counter and bound in registers, calls or not
+-  *(patch)* - Fix: aarch64 builds copy 24- to 48-byte list elements without calling memcpy
+-  *(patch)* - Fix: aarch64 builds divide values known to be non-negative with the cheaper unsigned shifts
+-  *(patch)* - Fix: Map and Set lookups and removals do less work per slot, about 5% faster in C lru
+-  *(patch)* - Fix: aarch64 loops that skip their body on many iterations take one jump each, not two
+-  *(patch)* - Fix: aarch64 float copies between containers skip a stack round trip
+-  *(patch)* - Fix: aarch64 functions that end by freeing jump to the free instead of calling it
+-  *(patch)* - Fix: aarch64 integer array loops that read a temporary twice could store wrong values
+-  *(patch)* - Fix: aarch64 vectorises loops over five arrays, and with up to eight temporaries
+-  *(patch)* - Fix: aarch64 loops that push to a list keep its length and buffer in registers
+-  *(patch)* - Fix: aarch64 list and array loops run several elements at a time, with `if`s and integer totals
+-  *(patch)* - Fix: aarch64 loops add up the unchanging part of an integer sum once
+-  *(patch)* - Fix: aarch64 vector loops keep variables that are read after the loop
+-  *(patch)* - Fix: C builds accept a string comparison after `&&` within `||`, as in `a || b && x.s < y.s`
+-  *(patch)* - Fix: string `==`, `hash`, `to_lowercase` and `to_uppercase` are faster, most of all on short text
+-  *(patch)* - Fix: pushing a new or moved string onto a list no longer copies it, so `split` is faster too
+-  *(patch)* - Fix: pushing a call's result through a `ref` binding no longer crashes or fails to build
+-  *(patch)* - Fix: aarch64 keeps strings and results in registers across calls in more loops
+-  *(patch)* - Fix: aarch64 functions save fewer registers, even across calls to small ones, and use less stack
+-  *(patch)* - Fix: index_of and split are faster with a one-byte needle, most of all when matches are close
+-  *(patch)* - Fix: aarch64 loops no longer slow down where they cross a 4 KB boundary
+-  *(patch)* - Fix: parse_int reads all 64 bits on the C backend, and is faster
+-  *(patch)* - Fix: split sizes its list up front, up to 12% faster on CSV text
+-  *(patch)* - Fix: char fields with a default value build on aarch64
+-  *(patch)* - Fix: Console.write is about twice as fast
+-  *(patch)* - Fix: string `hash` spreads similar keys better; its values differ from earlier releases
+-  *(patch)* - Fix: programs that make many strings are faster on macOS, and by the same amount in every build
+-  *(patch)* - Fix: aarch64 locals no longer get lost when a `return` or a loop condition calls functions
+
 ## 0.18.0
 <sub>2026-12-17</sub>
 
