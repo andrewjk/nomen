@@ -24,6 +24,11 @@ import { chunk_memo, new_chunk_memo } from "./memo.ts";
  * written least often in the function, so usually one loaded ahead of the loop.
  * asm_fp_dce.ts then drops the copies nothing reads.
  *
+ * Knowing the constants also turns a product by two into a sum, which is ready
+ * a cycle sooner and leaves the 2.0 unread:
+ *
+ *     fmul d17, d19, d8              →    fadd d17, d8, d8
+ *
  * Soundness:
  * - A register counts as holding a constant only where every path there last
  *   wrote that constant's bits to it, so reading another that also counts gives
@@ -33,6 +38,8 @@ import { chunk_memo, new_chunk_memo } from "./memo.ts";
  * - A call leaves d8–d15 alone and nothing else. A line the parser doesn't
  *   know, and one whose registers it may change in a way not listed here,
  *   forget what they might touch.
+ * - `2.0 * x` and `x + x` are the same bits for every x: both are the exact
+ *   double, rounded once, and both hand on a NaN's payload.
  * - Only reads of a whole d-register or of lane 0 are renamed.
  * - A function piece that other code jumps into the middle of is left alone.
  *
@@ -119,7 +126,7 @@ function rewrite_chunk(chunk: string, doubles: Map<string, number>): string | nu
 		m.kind[i] === "instr" ? constant_at(m, i, doubles) : null,
 	);
 	const names = constants.filter((c) => c !== null).map((c) => c[1]);
-	if (new Set(names).size === names.length) return null;
+	if (new Set(names).size === names.length && !names.includes("2")) return null;
 
 	// What every path to a block's start agrees on.
 	const at_start: (State | null)[] = m.blocks.map(() => null);
@@ -152,6 +159,20 @@ function rewrite_chunk(chunk: string, doubles: Map<string, number>): string | nu
 		(a, b) => writes[a] - writes[b] || (first[a] < first[b] ? -1 : 1),
 	);
 
+	/** A product by a register holding 2.0, as a sum; else the line itself. */
+	const doubled = (line: string, state: State): string => {
+		const t = code(line);
+		const scalar = /^fmul (d\d+), d(\d+), d(\d+)$/.exec(t);
+		if (scalar) {
+			const [, to, a, b] = scalar;
+			const x = state[Number(b)] === "2" ? a : state[Number(a)] === "2" ? b : null;
+			return x === null ? line : `fadd ${to}, d${x}, d${x}`;
+		}
+		const lanes = /^fmul (v\d+\.2d), (v\d+\.2d), v(\d+)\.d\[0\]$/.exec(t);
+		if (!lanes || state[Number(lanes[3])] !== "2") return line;
+		return `fadd ${lanes[1]}, ${lanes[2]}, ${lanes[2]}`;
+	};
+
 	const out = m.lines.slice();
 	let changed = false;
 	m.blocks.forEach((block, b) => {
@@ -160,7 +181,7 @@ function rewrite_chunk(chunk: string, doubles: Map<string, number>): string | nu
 		for (let i = block.start; i <= block.end; i++) {
 			const p = m.parsed[i];
 			if (m.kind[i] === "instr" && p && (FIRST_IS_RESULT.has(p.op) || ONLY_READS.has(p.op))) {
-				const line = m.lines[i];
+				const line = doubled(m.lines[i], state);
 				const from = ONLY_READS.has(p.op) ? 0 : line.indexOf(",");
 				const renamed = line.slice(from).replace(READ_RE, (all, d, v, lane) => {
 					const held = state[Number(d ?? v)];
@@ -168,7 +189,7 @@ function rewrite_chunk(chunk: string, doubles: Map<string, number>): string | nu
 					const r = order.find((x) => state[x] === held)!;
 					return d === undefined ? `v${r}${lane}` : `d${r}`;
 				});
-				if (renamed !== line.slice(from)) {
+				if (line !== m.lines[i] || renamed !== line.slice(from)) {
 					out[i] = line.slice(0, from) + renamed;
 					changed = true;
 				}

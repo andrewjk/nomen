@@ -114,6 +114,22 @@ describe("asm_shared_constants", () => {
 		expect(shared_constants_lines(input)).toBe(input);
 	});
 
+	test("a product by two is a sum", () => {
+		const two = ["fmov d18, #2.0"];
+		expect(run([...two, "fmul d1, d18, d3", "str d1, [x1]"])).toContain("fadd d1, d3, d3");
+		expect(run([...two, "fmul d1, d3, d18", "str d1, [x1]"])).toContain("fadd d1, d3, d3");
+		const lanes = run([...two, "fmul v1.2d, v3.2d, v18.d[0]", "str d1, [x1]"]);
+		expect(lanes).toContain("fadd v1.2d, v3.2d, v3.2d");
+		for (const other of [
+			["fmov d18, #-2.0", "fmul d1, d3, d18"],
+			["fmov d18, #2.0", "fdiv d1, d3, d18"],
+			["fmov d18, #2.0", "fadd d18, d18, d3", "fmul d1, d3, d18"],
+			["fmov d18, #2.0", "fmul v1.2d, v3.2d, v18.2d"],
+		]) {
+			expect(run([...other, "str d1, [x1]"]).at(-2)).toBe(other.at(-1));
+		}
+	});
+
 	test("a register overwritten or spoiled by a call isn't used", () => {
 		const copies = ["fmov d18, #0.5", "fmov d8, #0.5"];
 		for (const between of [
@@ -196,6 +212,8 @@ describe("asm_shared_constants", () => {
 				() => [`fmov ${d()}, #0.5`],
 				() => [`fmov ${d()}, #0.5`],
 				() => [`fmov ${d()}, #0.0`],
+				() => [`fmov ${d()}, #2.0`],
+				() => [`fmul ${d()}, ${d()}, ${d()}`],
 				() => [`fmov ${d()}, xzr`],
 				() => near(n(), 1 + pick(5)),
 				() => far(n(), 1 + pick(5)),
