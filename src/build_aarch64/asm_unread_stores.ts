@@ -42,7 +42,8 @@ const STORE_OPS = new Set(["str", "strb", "strh", "stp"]);
 
 function rewrite_function(lines: string[], start: number, end: number): boolean {
 	let body = -1;
-	for (let i = start + 1; i < end && i < start + 40; i++) {
+	// main copies its arguments before it sets up the frame.
+	for (let i = start + 1; i < end; i++) {
 		if (lines[i].trim() === "mov x29, sp") {
 			body = i + 1;
 			break;

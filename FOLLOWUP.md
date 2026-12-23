@@ -954,3 +954,13 @@ The argument loop in `build_function_node.ts` starts with `mov x20, x1`, and
 (0.18.0 as well). Harmless so far: main's caller only passes its result to
 `exit`. A scratch register with a spill around the `strlen` call, or a save in
 the prologue, would fix it (2026-12-23).
+
+## Small float arrays still go through the frame between iterations (aarch64)
+
+A struct-of-arrays nbody (seven `float[5]` locals, updated by constant index in
+an unrolled loop) runs in 186 ms on aarch64 against 143 ms on the C backend
+(5,000,000 steps). `asm_fp_values.ts` keeps the values in registers within one
+pass of the loop body, but each pass still starts by loading the arrays from
+the frame and ends by storing them: about 78 loads and 40 stores a step. Holding
+the most-used elements across the back edge would remove some of those. The
+suite's own nbody (an array of structs) isn't affected.

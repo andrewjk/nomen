@@ -31,7 +31,9 @@
  * - `bl`/`blr`/`svc` read d0–d7 and kill nothing; `ret` reads d0–d3 and
  *   d8–d15 (the HFA return registers — at most 4 members under AAPCS64 —
  *   and the callee-saved set; the epilogue's `ldr d8, [sp], #16` restores
- *   kill the callee-saved ones). d4–d7 are dead at `ret`.
+ *   kill the callee-saved ones). d4–d7 are dead at `ret`, and so are the
+ *   result registers a function's facts say it leaves empty
+ *   (param_fields.ts's fp_results).
  * - Frame slots are tracked only when the chunk sets up exactly one frame
  *   (`mov x29, sp`) before any `[x29, …]` access, and the frame address
  *   is otherwise kept in: x29 appears only as an immediate-offset memory
@@ -59,6 +61,7 @@ import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { exact_defs, reads_of } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 import { chunk_memo, new_chunk_memo } from "./memo.ts";
+import { fp_results } from "./param_fields.ts";
 
 let fp_dce_on = process.env.NOMEN_FP_DCE !== "0";
 let mem_forward_on = process.env.NOMEN_MEMFWD !== "0";
@@ -513,6 +516,14 @@ function build_model(chunk: string): ChunkModel | null {
 	const effects = a.lines.map((t, i) =>
 		a.kind[i] === "instr" ? effect_of(a.parsed[i], t) : (null as unknown as Effect),
 	);
+	// A function that returns nothing, or one word, leaves nothing in the
+	// other result registers.
+	const results = fp_results(a.lines);
+	if (results !== null) {
+		for (const e of effects) {
+			if (e?.ret) e.use_fp = RET_FP.filter((u) => u >= 8 || u < results);
+		}
+	}
 	const privacy = frame_privacy(a.lines, a.parsed);
 	const track_slots = privacy !== null;
 	const granule = new Map<number, number>();
@@ -639,6 +650,26 @@ function live_after(m: ChunkModel, deleted: boolean[]): (Live | null)[] {
 		}
 	}
 	return after;
+}
+
+export type FpModel = Pick<ChunkModel, "lines" | "parsed" | "kind" | "blocks" | "track_slots">;
+
+/** One function's model for asm_fp_values.ts, or null when the CFG can't be
+ *  followed. */
+export function fp_model(chunk: string): FpModel | null {
+	return build_model(chunk);
+}
+
+/** The FP registers live just after a line, for a model from fp_model. */
+export function fp_units_after(m: FpModel): (line: number) => Set<number> | null {
+	const after = live_after(m as ChunkModel, []);
+	return (line) => {
+		const live = after[line];
+		if (!live) return null;
+		const out = new Set<number>();
+		for (let u = 0; u < 32; u++) if (live.has(u)) out.add(u);
+		return out;
+	};
 }
 
 /** Next live instruction line in the same block, or -1. */

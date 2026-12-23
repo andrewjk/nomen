@@ -2342,6 +2342,14 @@ describe("asm_dead_labels", () => {
 		]);
 	});
 
+	test("the return label of an inlined body goes once nothing branches to it", () => {
+		for (const label of [".inline_fn_ret_92:", ".inline_ret_3:"]) {
+			expect(run(["add x0, x0, #1", label, "ret"])).toEqual(["add x0, x0, #1", "ret"]);
+		}
+		const lines = ["cbz x0, .inline_fn_ret_92", ".inline_fn_ret_92:", "ret"];
+		expect(run(lines)).toEqual(lines);
+	});
+
 	test("labels named by a branch, adr or data stay", () => {
 		const lines = [
 			"L.w:",

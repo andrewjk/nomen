@@ -477,7 +477,14 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 			emit_asm(status, `_${label_name} = ${label_name}\n`);
 		}
 		if (has_body)
-			emit_function_facts(node.params, node.return_type, label_name, closure_slot_offset, status);
+			emit_function_facts(
+				node.params,
+				node.return_type,
+				uses_sret,
+				label_name,
+				closure_slot_offset,
+				status,
+			);
 	}
 	emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);
 

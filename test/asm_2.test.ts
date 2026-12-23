@@ -1986,6 +1986,29 @@ describe("asm_loop_carry", () => {
 		}
 	});
 
+	test("a float pushed through a reused register is read from its own", () => {
+		const push = ["fmov x1, d8", "str x1, [sp, #-16]!"];
+		const run = (mid: string[]): string[] =>
+			clean(push_pop_forward_lines([...push, ...mid, "ldr x1, [sp], #16", "ret"]));
+		expect(run(["add x1, x2, x3"])).toEqual([
+			"fmov x1, d8",
+			"add x1, x2, x3",
+			"fmov x1, d8",
+			"ret",
+		]);
+		// The float changed too, before or after the register was reused.
+		for (const mid of [
+			["add x1, x2, x3", "fadd d8, d8, d0"],
+			["fadd d8, d8, d0", "add x1, x2, x3"],
+			["add x1, x2, x3", "ldr q8, [x2]"],
+		]) {
+			expect(run(mid)).toEqual([...push, ...mid, "ldr x1, [sp], #16", "ret"]);
+		}
+		// Copied from another register than the one pushed.
+		const lines = ["fmov x2, d8", push[1], "mov x1, #0", "ldr x1, [sp], #16", "ret"];
+		expect(clean(push_pop_forward_lines(lines))).toEqual(lines);
+	});
+
 	test("nested pushes forward inner first, then outer", () => {
 		const out = clean(
 			push_pop_forward_lines([

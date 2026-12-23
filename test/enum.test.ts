@@ -1593,11 +1593,11 @@ pub func main = (Init init) {
 			const body = code.slice(main_at);
 			const call_at = body.indexOf("bl make_rec");
 			expect(call_at).toBeGreaterThan(0);
-			// The payload's frame address is spilled and preset as the sret
+			// The payload's frame address is formed and preset as the sret
 			// destination before the call — the callee constructs into the
 			// payload slot, so no struct copy follows the call.
 			const seq = body.slice(call_at - 120, call_at + 40);
-			expect(seq).toContain("str x9, [x29, #");
+			expect(seq).toContain("add x9, x29, #");
 			expect(seq).toMatch(/mov x8, x[0-9]+/);
 			const after = body.slice(call_at + 12, call_at + 260);
 			expect(after).not.toContain("bl make_rec");

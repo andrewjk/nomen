@@ -137,9 +137,10 @@ test("body-declared locals promote in their own loop via pre-allocated slots", (
 	// The promoted declares initialize their d-register directly — the
 	// float declare fast path (ASM_PLAN_3) either lands the initializer's
 	// root op straight in the target register (dest hint) or moves it from
-	// d0 (call/load_float RHS rides the d0 protocol); the historical
-	// d0 → x0 → dN writeback crossing is gone.
-	expect(fn).toMatch(/fmov d\d+, d0/);
+	// d0 (call/load_float RHS rides the d0 protocol), or updates it in place
+	// (asm_fp_values.ts); the historical d0 → x0 → dN writeback crossing is
+	// gone.
+	expect(fn).toMatch(/fmov d\d+, d0|fsub (d\d+), \1, d\d+/);
 	expect(fn).not.toMatch(/fmov d\d+, x0/);
 });
 

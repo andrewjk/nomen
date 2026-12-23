@@ -44,7 +44,15 @@ export const ONE_WORD_RETURN = "// one_word_return ";
  */
 export const NO_RETURN_VALUE = "// no_return_value ";
 
-const FACTS = [PARAM_FIELDS, ONE_WORD_RETURN, NO_RETURN_VALUE, FRAME_OBJECTS];
+/**
+ * The line a function carries when it writes its result through the caller's
+ * buffer (x8): its caller reads no FP register.
+ *
+ *     // result_in_memory step
+ */
+export const RESULT_IN_MEMORY = "// result_in_memory ";
+
+const FACTS = [PARAM_FIELDS, ONE_WORD_RETURN, NO_RETURN_VALUE, RESULT_IN_MEMORY, FRAME_OBJECTS];
 
 /** Enough for any struct a hot loop reads; keeps a huge one's line short. */
 const MAX_FIELDS = 64;
@@ -54,6 +62,7 @@ const MAX_FIELDS = 64;
 export function emit_function_facts(
 	params: ParameterNode[],
 	returns: Type,
+	in_memory: boolean,
 	label: string,
 	first_slot: number,
 	status: BuildStatus,
@@ -64,10 +73,13 @@ export function emit_function_facts(
 		!returns.is_ref &&
 		!returns.is_pointer &&
 		!returns.is_nullable;
-	if (plain && (returns.name === "" || ONE_WORD_TYPES.has(returns.name))) {
+	// A bare `return` in the body makes the checker spell the type out.
+	const nothing = plain && (returns.name === "" || returns.name === "void");
+	if (nothing || (plain && ONE_WORD_TYPES.has(returns.name))) {
 		emit_asm(status, `${ONE_WORD_RETURN}${label}\n`);
 	}
-	if (plain && returns.name === "") emit_asm(status, `${NO_RETURN_VALUE}${label}\n`);
+	if (in_memory) emit_asm(status, `${RESULT_IN_MEMORY}${label}\n`);
+	if (nothing) emit_asm(status, `${NO_RETURN_VALUE}${label}\n`);
 	let slot = first_slot;
 	for (const param of params) {
 		const type = param.type;
@@ -206,4 +218,11 @@ export function unread_at_return(chunk: string[]): Uint32Array | undefined {
 	// hide.
 	if (chunk.some((l) => /^\s*svc\b/.test(l))) return undefined;
 	return none ? RESULTS : SECOND_WORD;
+}
+
+/** How many of d0–d3 the caller may read at this function's `ret`s, or null
+ *  when its facts don't say. */
+export function fp_results(chunk: string[]): number | null {
+	if (has_fact(chunk, NO_RETURN_VALUE) || has_fact(chunk, RESULT_IN_MEMORY)) return 0;
+	return has_fact(chunk, ONE_WORD_RETURN) ? 1 : null;
 }

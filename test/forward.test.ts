@@ -356,5 +356,5 @@ pub func main = () {
 	expect(result.errors ?? []).toEqual([]);
 	expect(result.code).not.toMatch(/\bslot@PAGE/);
 	// Reached through the index splice, not by keeping the slot.
-	expect(result.code).toMatch(/ldr x0, \[x\d+, #8\]|madd/);
+	expect(result.code).toMatch(/ldr x\d+, \[x\d+, #8\]|madd/);
 });

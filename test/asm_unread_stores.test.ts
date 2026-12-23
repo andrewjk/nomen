@@ -56,6 +56,12 @@ describe("asm_unread_stores", () => {
 		expect(run(["str x0, [x29]", "bl _puts"])).toEqual(["bl _puts"]);
 	});
 
+	test("a long prologue before the frame setup doesn't hide the body", () => {
+		const lines = f(["str x0, [x29, #48]"]);
+		lines.splice(2, 0, ...Array.from({ length: 60 }, () => "mov x3, x4"));
+		expect(unread_stores_lines(lines)).not.toContain("str x0, [x29, #48]");
+	});
+
 	test("the kill switch keeps every store", () => {
 		const lines = f(["str x0, [x29, #48]"]);
 		set_unread_stores_enabled(false);

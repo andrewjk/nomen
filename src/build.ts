@@ -29,6 +29,7 @@ import {
 	reset_passthrough_foreign,
 } from "./build_aarch64/asm_foreign_direct.ts";
 import { eliminate_dead_fp_values_lines } from "./build_aarch64/asm_fp_dce.ts";
+import { fp_values_lines } from "./build_aarch64/asm_fp_values.ts";
 import { global_copy_prop_lines } from "./build_aarch64/asm_global_copy_prop.ts";
 import { convert_loop_invariant_branches_lines } from "./build_aarch64/asm_if_convert.ts";
 import { remove_inline_rebinds_lines } from "./build_aarch64/asm_inline_rebind.ts";
@@ -1135,6 +1136,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Float values staged through x0 or the stack stay in d registers
 		// (see asm_float_staging.ts).
 		step(float_staging_lines);
+		// A float parked around those (`fmov x1, d8` + push … pop + `fmov d1,
+		// x1`) now has a straight line with no other stack traffic, so the
+		// forwarding below sees the plain register round trip.
+		step(push_pop_forward_lines);
 		// Float results the late passes stage through x0 for a store.
 		step(run_float_forwarding_lines);
 		step(eliminate_dead_cycle_moves_lines);
@@ -1259,6 +1264,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(float_slot_store_lines);
 		step(eliminate_duplicate_fpr_loads_lines);
 		step(forward_fp_reloads_lines);
+		// Floats in a loop body stay in registers instead of going through
+		// frame slots and copies (see asm_fp_values.ts). After the vector
+		// passes, which match the shapes it rewrites.
+		step(fp_values_lines);
 		// Stores to frame slots nothing reads (see asm_unread_stores.ts).
 		step(unread_stores_lines);
 		// What all the folds above left computed and unread (see

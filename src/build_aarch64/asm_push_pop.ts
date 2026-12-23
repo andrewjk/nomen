@@ -16,12 +16,21 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  *
  * A pair (`stp x0, x1` … `ldp x2, x3`) becomes two moves the same way.
  *
+ * A float is pushed through a general register, which the lines before the
+ * pop may reuse. Its own register still holds it, so the pop reads that:
+ *
+ *     fmov x1, d8
+ *     str x1, [sp, #-16]!                 fmov x1, d8
+ *     add x1, x13, x12             →      add x1, x13, x12
+ *     ldr x1, [sp], #16                   fmov x1, d8
+ *
  * Soundness — the popped word is the pushed register's value when, between
  * the push and the pop:
  * - nothing names sp (no other push, pop, frame-relative access or sp
  *   arithmetic), so the pop reads the slot the push wrote;
  * - no pushed register (x or w view) is redefined, so each still holds the
- *   pushed bits at the pop;
+ *   pushed bits at the pop; or, for a register copied from dN by the line
+ *   before the push, nothing names FP register N in any view;
  * - control stays on the straight line: labels, directives, branches,
  *   calls, returns and unparsed lines end the scan.
  * Dropping both halves leaves sp where it was. The word below sp that the
@@ -44,6 +53,7 @@ const PUSH_RE = /^str (x\d+), \[sp, #-16\]!$/;
 const POP_RE = /^ldr (x\d+), \[sp\], #16$/;
 const PUSH_PAIR_RE = /^stp (x\d+), (x\d+), \[sp, #-16\]!$/;
 const POP_PAIR_RE = /^ldp (x\d+), (x\d+), \[sp\], #16$/;
+const FLOAT_COPY_RE = /^fmov (x\d+), d(\d+)$/;
 const LABEL_RE = /^(?:[A-Za-z_.$][\w.$]*|\d+):/;
 const SP_RE = /\bsp\b|\bwsp\b/;
 /** Lines scanned past a push before giving up. */
@@ -89,6 +99,11 @@ function forward_round(input: string[]): string[] {
 		if (!push) continue;
 		const pushed = push.slice(1);
 		const kept = new Set(pushed.flatMap((x) => [x, `w${x.slice(1)}`]));
+		// The FP register the pushed bits were copied from, while it holds them.
+		const copy = FLOAT_COPY_RE.exec(i > 0 ? code(input[i - 1]) : "");
+		let float = copy && pushed.length === 1 && copy[1] === pushed[0] ? copy[2] : null;
+		const names_float = new RegExp(`\\b[bhsdqv]${float}\\b`);
+		let redefined = false;
 		let seen = 0;
 		for (let j = i + 1; j < input.length && seen < WINDOW; j++) {
 			const t = code(input[j]);
@@ -101,7 +116,8 @@ function forward_round(input: string[]): string[] {
 				const indent = input[j].match(/^\s*/)?.[0] ?? "";
 				out ??= input.slice();
 				out[i] = "";
-				out[j] = moves.map(([to, from]) => `${indent}mov ${to}, ${from}`).join("\n");
+				if (redefined) out[j] = `${indent}fmov ${pop[1]}, d${float}`;
+				else out[j] = moves.map(([to, from]) => `${indent}mov ${to}, ${from}`).join("\n");
 				i = j;
 				break;
 			}
@@ -110,7 +126,9 @@ function forward_round(input: string[]): string[] {
 			const instr = parse_asm_instruction_shared(input[j], j + 1);
 			if (!instr) break;
 			const defs = exact_defs(instr);
-			if (defs.some((d) => kept.has(d))) break;
+			if (float !== null && names_float.test(t)) float = null;
+			if (defs.some((d) => kept.has(d))) redefined = true;
+			if (redefined && float === null) break;
 		}
 	}
 	if (!out) return input;
