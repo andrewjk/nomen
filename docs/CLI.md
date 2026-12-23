@@ -1,10 +1,8 @@
 # Nomen CLI Reference
 
-The `nomen` command-line interface parses, type-checks, builds, links, and (optionally) runs Nomen programs. It can also reformat source and generate markdown documentation.
+The `nomen` command creates, checks, builds, runs, formats, tests and documents Nomen programs.
 
-- **Binary:** `nomen-lang` package (`bin`: `nomen`)
-- **Entry point:** [`bin/src/index.ts`](bin/src/index.ts)
-- **Backend toolchain:** links with `clang`, so a working `clang` on `PATH` is required for `run` and `build`.
+Install it with `npm i -g nomen-lang`. `run`, `build` and `test` link with `clang`, so you need `clang` on your `PATH`. The JavaScript backend needs only Node.
 
 ## Synopsis
 
@@ -13,23 +11,25 @@ nomen <command> [options]
 nomen <command> --in <file|folder> [options]
 ```
 
-When no `--in` is given, the CLI discovers what to compile from the current working folder (see [Input Resolution](#input-resolution)).
+Without `--in`, `run`, `build` and `check` work out what to compile from the current folder (see [Input Resolution](#input-resolution)).
 
 ## Commands
 
-| Command   | Description                                                                |
-| --------- | -------------------------------------------------------------------------- |
-| `run`     | Parse, check, build, link, **and execute** the program.                    |
-| `build`   | Parse, check, build, **and link** the executable, but do not run it.       |
-| `check`   | **Parse and check only** — no code generation, linking, or execution.      |
-| `format`  | Reformat every `.nm` file under `--in` (or the current folder).            |
-| `init`    | Scaffold a new project under `./<name>` with a starter layout.             |
-| `test`    | Discover and run `*.test.nm` files with the `Tester` harness.              |
-| `docs`    | Generate markdown documentation into a `docs/` folder.                     |
-| `install` | Fetch the project's [dependencies](#dependencies) at their locked commits. |
-| `update`  | Move every (or one named) dependency to its branch's latest commit.        |
+| Command    | Description                                                     |
+| ---------- | --------------------------------------------------------------- |
+| `init`     | Create a new project in `./<name>`.                             |
+| `run`      | Build the program and run it.                                   |
+| `build`    | Build the program without running it.                           |
+| `check`    | Report errors and warnings without generating code.             |
+| `format`   | Reformat every `.nm` file under `--in` (or the current folder). |
+| `test`     | Run the tests in `*.test.nm` files.                             |
+| `docs`     | Generate Markdown documentation from doc comments.              |
+| `install`  | Fetch [dependencies](#dependencies) at their locked commits.    |
+| `update`   | Move dependencies to the latest commit of their branch.         |
+| `lsp`      | Start the [language server](EDITORS.md) over stdio.             |
+| `lib-path` | Print the path of the `System` library bundled with the CLI.    |
 
-An unknown or missing command prints the help text and exits with code `1`.
+A missing or unknown command prints the help and exits with code `1`.
 
 ### `run`
 
@@ -37,15 +37,15 @@ An unknown or missing command prints the help text and exits with code `1`.
 nomen run --in app/main.nm
 ```
 
-Full pipeline: parse → check → build → link with `clang` → execute the resulting binary. The program's stdout/stderr are inherited by the terminal, and a `Completed in <ms>` line is printed afterwards.
+Checks, builds and links the program, then runs it. The program shares your terminal, and a `Completed in <ms>` line follows.
 
-**Forwarding argv to the program.** Any tokens after a bare `--` are passed to the compiled program as its own argv, so a `main` that takes `(Init init)` can read them through `init.argc` / `init.args`:
+**Passing arguments to your program.** Everything after a bare `--` goes to the program, where a `main` that takes `(Init init)` reads it through `init.argc` and `init.args`:
 
 ```bash
 nomen run --in app/main.nm -- file1 file2
 ```
 
-The tokens after `--` are forwarded verbatim — option-like spellings (`--arch`, `-x`) are **not** re-parsed by nomen, and args containing spaces stay whole (the binary is launched with `execFileSync`, not via a shell). `build` does not forward or execute (it only links); use `run` when you want argv.
+Arguments are passed through exactly, with no shell in between: `--arch` after the `--` is not read by `nomen`, and an argument containing spaces stays whole.
 
 ### `build`
 
@@ -53,7 +53,7 @@ The tokens after `--` are forwarded verbatim — option-like spellings (`--arch`
 nomen build --in app/main.nm --arch c
 ```
 
-Same as `run` but stops after linking. The executable is written to the build folder (see [Build Output](#build-output)) and a `Built <path> in <ms>` line is printed. The program is **not** executed.
+Like `run`, but stops after linking. The executable goes in the build folder (see [Build Output](#build-output)), or wherever `--out` says, and a `Built <path> in <ms>` line is printed.
 
 ### `check`
 
@@ -61,7 +61,7 @@ Same as `run` but stops after linking. The executable is written to the build fo
 nomen check --in app/main.nm
 ```
 
-Runs parsing and type-checking only. Useful for fast feedback in editors and CI: no code is emitted, nothing is linked, nothing runs. Prints `Checked in <ms>` on success.
+Parses and type checks, then stops. It's the quickest way to get feedback, in an editor or in CI. Prints `Checked in <ms>` on success.
 
 ### `format`
 
@@ -71,7 +71,7 @@ nomen format --in src              # rewrite every .nm file under src/
 nomen format --check               # report what *would* change, write nothing
 ```
 
-Re-indents and tidies every `.nm` file under the target folder. Formatting options are read from the nearest `package.jsonc`'s `format` block (see [Format Options](#format-options)). A file is **skipped** (left untouched) when formatting it would be considered unsafe — the skip reason is logged. Add `--check` for a dry-run: files are reported as changed but never written.
+Tidies every `.nm` file under the target folder, skipping fetched dependencies. It also applies the compiler's fixes for how ownership is spelled. Options come from the `format` block of the nearest `package.jsonc` (see [Format Options](#format-options)). A file that can't be formatted safely is left alone, and the reason is printed. `--check` reports what would change without writing anything.
 
 ### `docs`
 
@@ -80,15 +80,15 @@ nomen docs --in app/main.nm
 nomen docs                         # document the current package
 ```
 
-Parses every `.nm` file in scope and writes one markdown file per source file into `<root>/docs/`, mirroring the source tree. For each top-level `pub` item (struct, class, trait, enum, bitset, function) it emits its doc comment and a list of `pub` members; undocumented `pub` items produce warnings.
+Writes a Markdown file for each source file into `<root>/docs/`, mirroring the source tree. It covers each top-level `pub` item (struct, trait, enum, bitset, function or constant) with its doc comment and `pub` members, and warns about any `pub` item without a comment. `--json` also writes the same information to `docs/api.json`.
 
-The set of files documented depends on the target:
+Which files are documented depends on what you point it at:
 
 - A `package.jsonc` with an `exports` map → a **library**: every exported file is documented, using that package's resolved library.
 - A `package.jsonc` with an `entry` (a `nomen init` project, or a package used as a [dependency](#dependencies)) → the `.nm` files in the entry's folder (`src/`) are documented into `<project>/docs/`.
 - Otherwise → an **app / single-file**: the `.nm` files alongside the resolved input (or in the target folder) are documented together with their module siblings.
 
-Dependencies are not documented — only the project's own files (each is parsed on its own, so calls into a dependency don't affect the output).
+Only your own project's files are documented, not its dependencies.
 
 ### `init`
 
@@ -96,7 +96,7 @@ Dependencies are not documented — only the project's own files (each is parsed
 nomen init myapp                 # scaffold ./myapp
 ```
 
-Creates `./<name>` as a ready-to-run project:
+Creates a project that's ready to run:
 
 ```
 myapp/
@@ -108,9 +108,9 @@ myapp/
 └── AGENTS.md        # copied from the bundled Nomen agent template
 ```
 
-The project's `System` library is resolved automatically from your `nomen-lang` install; `package.jsonc` carries a commented-out `imports.System` entry if you want to pin a local checkout instead.
+The `System` library comes from your `nomen-lang` install. To use a local copy instead, uncomment `imports.System` in `package.jsonc`.
 
-The name must start with a letter and contain only letters, digits, `-` and `_`. The command exits `1` (without creating anything) when the name is missing or invalid, or when `./<name>` already exists. After scaffolding: `cd myapp && nomen run` (or `nomen test`).
+A name must start with a letter and contain only letters, digits, `-` and `_`. Nothing is created if the name is invalid or `./<name>` already exists. Once it's done, `cd myapp` and `nomen run` (or `nomen test`).
 
 ### `test`
 
@@ -122,9 +122,9 @@ nomen test --arch c                # use the C backend instead of AArch64
 nomen test --release               # optimized builds — meaningful t.bench numbers
 ```
 
-Discovers every `*.test.nm` file under `--in` (or the cwd), and for each one generates a `main` + per-benchmark timing harness, compiles and links it with `clang`, runs it, and renders vitest-style output from the records the binary streams back. See [TESTING.md](TESTING.md) for the full design.
+Finds every `*.test.nm` file under `--in` (or the current folder), builds each into its own program, runs it and reports the results. See [TESTING.md](TESTING.md).
 
-A **test function** is any `pub func <name> = (ref Tester t)`; a **benchmark** is a test function whose body calls `t.bench(...)` / `t.bench_n(...)`. Files are compiled and run serially. Unlike the other commands, `test` exits **`1`** when any test fails or any file fails to build, and **`0`** only when everything passes — so it works as a CI gate. Each file's artifacts land in `<build_root>/build/test/`.
+A test is any `pub func <name> = (ref Tester t)`. A benchmark is a test that calls `t.bench(...)` or `t.bench_n(...)`. `test` exits with `1` if any test fails or any file doesn't build, so you can use it in CI. `--jobs` limits how many files run at once, and build files go in `<build_root>/build/test/`.
 
 ```nomen
 import System
@@ -141,9 +141,9 @@ pub func test_add = (ref Tester t) {
 nomen install                      # fetch every dependency, write package.lock.jsonc
 ```
 
-Resolves the `dependencies` of the nearest `package.jsonc` (and their dependencies, transitively), fetches each one with `git` into `.nomen/packages/`, and records the resolved commits in `package.lock.jsonc`. A dependency that is already locked stays at its locked commit — `install` never moves anything forward — so it is safe to run any time. See [Dependencies](#dependencies).
+Fetches the dependencies listed in `package.jsonc`, and theirs in turn, into `.nomen/packages/`, recording each commit in `package.lock.jsonc`. Anything already locked stays where it is, so `install` is safe to run at any time. See [Dependencies](#dependencies).
 
-You rarely need to run it by hand: `run`, `build`, `check` and `test` perform the same step first, fetching only what is missing.
+You rarely need it: `run`, `build`, `check` and `test` fetch anything missing before they start.
 
 ### `update`
 
@@ -152,136 +152,75 @@ nomen update                       # every dependency → latest commit of its b
 nomen update Allmark               # just this one
 ```
 
-Like `install`, but ignores the lock for every dependency (or just the named one), re-resolving branches to their current tip and rewriting `package.lock.jsonc`. Tag and commit pins resolve to the same commit as before.
+Like `install`, but ignores the lock for every dependency, or just the one you name, moving branches to their latest commit and rewriting `package.lock.jsonc`. Tag and commit pins stay put.
 
 ## Options
 
-All options are global and accepted by every command (though only a subset are meaningful for each one).
+| Option            | Short | Commands                        | Description                                                                             |
+| ----------------- | ----- | ------------------------------- | --------------------------------------------------------------------------------------- |
+| `--in <path>`     | `-i`  | most                            | The `.nm` file or folder to work on. For `test`, the folder to search.                  |
+| `--out <path>`    | `-o`  | `run`, `build`                  | Where to write the executable. Default: `<build_root>/build/<name>`.                    |
+| `--arch <a>`      | `-a`  | `run`, `build`, `check`, `test` | `aarch64` (default), `c` or `js`.                                                       |
+| `--platform <p>`  | `-p`  | `run`, `build`, `check`         | `macos`, `ios`, `linux`, `android`, `windows` or `web`. Default: the machine you're on. |
+| `--release`       | `-r`  | `run`, `build`, `test`          | Optimize. Use it for meaningful benchmark numbers.                                      |
+| `--fast-math`     |       | `run`, `build`                  | Allow floating-point results to be reordered for speed.                                 |
+| `--watch`         | `-w`  | `run`, `build`, `check`         | Start again whenever the input changes.                                                 |
+| `--config <path>` | `-c`  | `run`, `build`, `check`         | A JSON [config file](#config-file).                                                     |
+| `--lib <path>`    | `-l`  | `run`, `build`, `check`         | The `System` library folder (the one with its `package.jsonc`).                         |
+| `--audit`         |       | `run`, `build`, `test`          | Check the running program for memory problems.                                          |
+| `--audit-runtime` |       | `run`, `build`, `test`          | Path to `audit_runtime.c`. Rarely needed: a copy ships with the CLI.                    |
+| `--filter <re>`   | `-f`  | `test`                          | Only run test files whose path matches this regular expression.                         |
+| `--jobs <n>`      | `-j`  | `test`                          | How many test files to run at once. Default: the number of CPUs.                        |
+| `--check`         |       | `format`                        | Report what would change without writing. (Not the same as the `check` command.)        |
+| `--json`          |       | `docs`                          | Also write `docs/api.json`.                                                             |
+| `--help`          | `-h`  | all                             | Show the help.                                                                          |
 
-### `--in`, `-i`
+### Targets
 
-- **Type:** string
-- **Applies to:** `run`, `build`, `check`, `format`, `docs`, `test`
-- **Description:** The input `.nm` file **or** a folder of `.nm` files to process. For `test`, the folder to search recursively for `*.test.nm` files. If omitted, the CLI tries to discover the entry from the current folder (see [Input Resolution](#input-resolution)). Only `.nm` files are processed; other extensions are skipped with an "Unsupported file type" notice.
+`--arch` picks the backend:
 
-### `--out`, `-o`
+- `aarch64` writes AArch64 assembly (`.s`). See [AARCH64.md](AARCH64.md).
+- `c` writes C (`.m` on macOS and iOS, `.c` elsewhere).
+- `js` writes a JavaScript module (`.mjs`), which `run` executes with Node. Set the `NODE` environment variable to use a different `node`. See [JS.md](JS.md).
 
-- **Type:** string
-- **Applies to:** (declared but currently unused)
-- **Description:** Declared in the option parser but **not read** by the current implementation. Build artifacts are always written under `<build_root>/build/` (see [Build Output](#build-output)). Do not rely on this flag.
+Targeting `macos` or `ios` links the Apple frameworks.
 
-### `--config`, `-c`
+### Optimization
 
-- **Type:** string
-- **Applies to:** `run`, `build`, `check`
-- **Description:** Path to a JSON config file. If the file exists, its fields seed the build config before CLI flags override them. See [Config File](#config-file).
+`--release` compiles C with `clang -O3`, and runs the compiler's own optimization passes over AArch64 assembly. See [PERF.md](PERF.md).
 
-### `--watch`, `-w`
-
-- **Type:** boolean
-- **Applies to:** `run`, `build`, `check`
-- **Description:** Watch the `--in` path for changes and re-run the pipeline on every file event. Only meaningful when `--in` points at a file or folder (it has no effect in discovery mode). Uses `chokidar`.
-
-### `--filter`, `-f`
-
-- **Type:** string (regex)
-- **Applies to:** `test`
-- **Description:** Only run `*.test.nm` files whose path matches this regex. Useful for running a single file (`--filter calc`) or a subtree (`--filter 'math/'`) during development.
-
-### `--arch`, `-a`
-
-- **Type:** string
-- **Default:** `aarch64`
-- **Applies to:** `run`, `build`, `test`
-- **Choices:** `aarch64` | `c`
-- **Description:** Target backend.
-  - `aarch64` — emit AArch64 assembly (a `.s` file). **Default.** See [AARCH64.md](AARCH64.md).
-  - `c` — emit C source. On macOS/iOS the generated file uses an `.m` extension (Objective-C runtime); elsewhere `.c`.
-
-### `--platform`, `-p`
-
-- **Type:** string
-- **Default:** derived from the host OS (`darwin` → `macos`, `linux` → `linux`, `win32` → `windows`)
-- **Applies to:** `run`, `build`
-- **Choices:** `macos`, `ios`, `linux`, `android`, `windows`, `web`
-- **Description:** Target platform. Selecting `macos` or `ios` adds Apple framework link flags (`-framework CoreGraphics -framework Foundation -framework AppKit -lobjc`) and forces the C-backend file extension to `.m`.
-
-### `--lib`, `-l`
-
-- **Type:** string
-- **Applies to:** `run`, `build`, `check`, `test`
-- **Description:** Path to the `System` library directory (the one containing a `package.jsonc`). If omitted, the CLI walks parent folders looking for either a `package.jsonc` with an `imports.System` entry or a `core/` subfolder containing a `package.jsonc`.
-
-### `--audit`
-
-- **Type:** boolean
-- **Applies to:** `run`, `build`
-- **Description:** Enable memory auditing of the generated program. When set, the audit runtime (`audit_runtime.c`) is compiled to an object file and linked into the binary. Requires a resolvable audit runtime (see `--audit-runtime`).
-
-### `--audit-runtime`
-
-- **Type:** string
-- **Applies to:** `run`, `build` (only when `--audit` is set)
-- **Description:** Explicit path to `audit_runtime.c`. If not supplied, the CLI searches each ancestor folder for `src/audit_runtime.c`. When `--audit` is set and no runtime can be resolved, the build fails with an error.
-
-### `--release`, `-r`
-
-- **Type:** boolean
-- **Applies to:** `run`, `build`, `test`
-- **Description:** Build with optimizations, matching the release builds other toolchains produce (`cargo --release`, `zig -O ReleaseFast`, `go build`):
-  - For `test`, this applies to the compiled test/bench harness — without it, `t.bench` timings reflect unoptimized builds.
-  - The generated C (and the aarch64 companion C file) is compiled with `clang -O3` instead of unoptimized.
-  - The AArch64 assembly (assembled verbatim — clang's optimizer never sees it) is run through the compiler's own optimization passes: constant folding/propagation, dead-branch folding, strength reduction (`mul` by power-of-two → `lsl`), unreachable-code elimination, and branch/peephole cleanups. See [PERF.md](PERF.md) for the pass list and measured impact.
-
-### `--fast-math`
-
-- **Type:** boolean
-- **Applies to:** `run`, `build`
-- **Description:** Opt in to floating-point reassociation and FMA contraction (the aarch64 backend's analog of clang's `-ffast-math` + its default `-ffp-contract=fast`):
-  - Float loop reductions (`acc = acc + …`, `acc += …`, `*`/`*=`) vectorize under NEON — a vector accumulator plus a horizontal combine replaces the sequential scalar sum. The pairwise summation order differs, so **results may differ in the last ulp**.
-  - Float expressions fuse `a*b ± c` into single-rounding `fmadd`/`fmsub`/`fnmadd` (scalar) and `fmla`/`fmls` (vector bodies) — the same contraction clang applies by default at `-O2`.
-  - With the flag off, every vectorized loop is bit-exact and reductions stay scalar. See [PERF.md](PERF.md).
-
-### `--check`
-
-- **Type:** boolean
-- **Applies to:** `format`
-- **Description:** Dry-run formatter mode. Files are scanned and any that _would_ be reformatted are reported as changed, but **no files are written**. (Note: this is a separate flag from the `check` _command_.)
-
-### Help
-
-`-h` / `--help` prints the full usage text (command list + options). Passing no recognized command also prints help and exits `1`.
+`--fast-math` lets float loops like `acc += …` vectorize, and fuses `a*b ± c` into one instruction. Results can differ in the last digit. Without it, vectorized code gives exactly the same results as scalar code.
 
 ## Input Resolution
 
-When `--in` is **not** supplied, `run`, `build`, and `check` resolve an entry from the current working folder in this order:
+Without `--in`, `run`, `build` and `check` look in the current folder:
 
-1. **`package.jsonc` `entry`** — if `./package.jsonc` parses and contains an `entry` field, that file is used (resolved relative to the package root). The build root is the package folder.
-2. **A single `.nm` file in the cwd** — if exactly one `.nm` file sits directly in the working folder, it is used. The build root is the cwd.
-3. **Multiple `.nm` files** — the CLI lists them and asks you to pick one with `--in`, then exits.
-4. **Nothing found** — prints `"Nothing to compile..."` guidance and exits.
+1. If `package.jsonc` has an `entry`, that file is used.
+2. Otherwise, if there's exactly one `.nm` file, it's used.
+3. If there are several, they're listed and you're asked to pick one with `--in`.
+4. If there are none, you're told there's nothing to compile.
 
-When `--in` **is** supplied, the build root is the nearest ancestor folder (or the input folder itself) containing a `package.jsonc`; without one it falls back to the input's own folder, so standalone files keep building next to their source.
+The build root is the nearest folder at or above the input that contains a `package.jsonc`. Without one, it's the input's own folder.
 
 ## Build Output
 
-All generated artifacts are written to `<build_root>/build/` (created if missing), regardless of `--out`. A `*.test.nm` file's artifacts go to `<build_root>/build/test/` instead, keeping program and test outputs separate:
+Build files go in `<build_root>/build/`, and test builds in `<build_root>/build/test/`:
 
-| Artifact                        | When emitted                                               |
-| ------------------------------- | ---------------------------------------------------------- |
-| `main.h`                        | Always (for `run` / `build`).                              |
-| `<basename>.s`                  | `--arch aarch64` (the default).                            |
-| `<basename>.m`                  | `--arch c` on `macos` / `ios`.                             |
-| `<basename>.c`                  | `--arch c` on other platforms.                             |
-| `<basename>`                    | The linked executable (`run` / `build`).                   |
-| `<basename>_companion.m` / `.c` | Only when the backend emits a companion file (UI interop). |
-| `audit_runtime.o`               | When `--audit` is set.                                     |
+| File                            | What it is                                       |
+| ------------------------------- | ------------------------------------------------ |
+| `main.h`                        | Generated header (native backends).              |
+| `<basename>.s`                  | Assembly (`--arch aarch64`).                     |
+| `<basename>.m` or `.c`          | C source (`--arch c`).                           |
+| `<basename>.mjs`                | JavaScript module (`--arch js`).                 |
+| `<basename>`                    | The executable, unless `--out` says otherwise.   |
+| `<basename>_companion.m` / `.c` | Extra C for UI and runtime support, when needed. |
+| `audit_runtime.o`               | Memory auditing support.                         |
 
-`<basename>` is the `--in` filename without its `.nm` extension.
+`<basename>` is the input file's name without `.nm`.
 
 ## Config File
 
-`--config` points to a JSON file whose fields seed the build config before CLI flags are applied. Recognized fields:
+`--config` takes a JSON file of build settings:
 
 ```json
 {
@@ -294,11 +233,11 @@ All generated artifacts are written to `<build_root>/build/` (created if missing
 }
 ```
 
-CLI flags (`--arch`, `--platform`, `--lib`, `--audit`, `--audit-runtime`, `--release`, `--fast-math`) override any corresponding config-file value. If a field is absent everywhere, its built-in default applies (`arch = aarch64`, `platform = host-derived`, `release = false`, `fast_math = false`).
+A flag on the command line overrides the same setting in the file.
 
 ## `package.jsonc`
 
-Several behaviors key off a JSON-with-comments `package.jsonc` discovered by walking up from the input file (or cwd):
+`package.jsonc` (JSON with comments) describes a project. The CLI looks for it in the input's folder and the folders above:
 
 | Field            | Used by                                  | Meaning                                                                       |
 | ---------------- | ---------------------------------------- | ----------------------------------------------------------------------------- |
@@ -310,7 +249,7 @@ Several behaviors key off a JSON-with-comments `package.jsonc` discovered by wal
 
 ### Format Options
 
-The `format` block (also readable from a `core/package.jsonc`) controls `nomen format`. Any omitted field falls back to the built-in default:
+The `format` block controls `nomen format`. Leave a setting out to get its default:
 
 | Field                   | Type    | Default | Description                                                                 |
 | ----------------------- | ------- | ------- | --------------------------------------------------------------------------- |
@@ -334,7 +273,7 @@ Example:
 
 ## Dependencies
 
-A project can depend on Nomen packages hosted in git repositories (typically on GitHub). Declare them in `package.jsonc`:
+A project can depend on Nomen packages in git repositories. List them in `package.jsonc`:
 
 ```jsonc
 {
@@ -403,7 +342,7 @@ nomen format --in src --check
 nomen format --in src
 ```
 
-Generate documentation for a library:
+Document a library:
 
 ```bash
 nomen docs --in core/System
@@ -412,7 +351,7 @@ nomen docs --in core/System
 Run with memory auditing enabled:
 
 ```bash
-nomen run --in app/main.nm --audit --audit-runtime ../src/audit_runtime.c
+nomen run --in app/main.nm --audit
 ```
 
 Let the CLI discover the entry from `package.jsonc`:
@@ -423,9 +362,9 @@ nomen run
 
 ## Exit Codes
 
-| Code | Meaning                                                                                                 |
-| ---- | ------------------------------------------------------------------------------------------------------- |
-| `0`  | Success (`docs`/`format` complete, pipeline ok, or all tests passed).                                   |
-| `1`  | Unknown/missing command, no input discovered, a dependency error, or (for `test`) a test/build failure. |
+| Code | Meaning                                                              |
+| ---- | -------------------------------------------------------------------- |
+| `0`  | Success.                                                             |
+| `1`  | A compile error, test failure, dependency error, or unknown command. |
 
-Compile/check errors do **not** set a non-zero exit code for `run`/`build`/`check` — they are rendered to the console and the file is skipped, but the process still exits `0`. Treat the presence of rendered errors in the output as the failure signal in CI. The `test` command is the exception: it exits `1` on any test failure or build error so it can gate CI.
+`run` exits with your program's own exit code, or 128 plus the signal number if a signal ended it.

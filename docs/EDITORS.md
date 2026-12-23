@@ -1,17 +1,13 @@
 # Editor Support
 
-Nomen's editor features come from a Language Server Protocol server built into
-the CLI. An installed `nomen` is all an editor needs:
+The CLI includes a language server, so any editor that speaks the Language Server Protocol can work with Nomen. All you need is the CLI:
 
 ```bash
 npm i -g nomen-lang
 nomen lsp        # speaks LSP (JSON-RPC) over stdin/stdout
 ```
 
-`nomen lsp` accepts (and ignores) `--stdio`, which some clients append.
-
-The server's source is the top-level [`lsp/`](../lsp) package; the CLI
-bundles it.
+It also accepts (and ignores) `--stdio`, which some editors add. The server's source is in [`lsp/`](../lsp).
 
 ## Features
 
@@ -27,41 +23,28 @@ bundles it.
 | Run / Audit lenses on `main` | `textDocument/codeLens` (opt-in, see below)           |
 | Force format                 | `workspace/executeCommand` `nomen.server.forceFormat` |
 
-The System library is found the same way the compiler finds it: a
-`package.jsonc` `imports.System` or a `core/` folder at or above the file, the
-workspace's `core/`, and finally the copy bundled with the CLI.
+The server finds the `System` library as the compiler does: from `imports.System` in `package.jsonc`, or a `core/` folder at or above the file or in the workspace. Failing that, it uses the copy bundled with the CLI.
 
 ## Settings
 
-The server reads the `nomen` settings section — pulled with
-`workspace/configuration`, or taken from `initializationOptions` (as
-`{ "nomen": { … } }`, `{ "settings": { … } }` or flat) for clients that don't
-support it:
+The server reads the `nomen` settings section, using `workspace/configuration`. For editors that don't support that, pass `initializationOptions` as `{ "nomen": { … } }`, `{ "settings": { … } }` or the settings themselves.
 
 | Setting        | Values                                                                                                          | Default    |
 | -------------- | --------------------------------------------------------------------------------------------------------------- | ---------- |
 | `diagnostics`  | `"onType"`, `"onSave"`, `"off"`                                                                                 | `"onType"` |
 | `format.force` | `true` / `false` — format even when the token stream would change (e.g. `a -1`); can change a program's meaning | `false`    |
 
-`initializationOptions.runCommands: true` turns on the Run/Audit code lenses.
-Their commands (`nomen.run` / `nomen.audit`, argument: the document URI) are
-implemented by the client, so only enable this if yours handles them — the
-VS Code extension does.
+Set `initializationOptions.runCommands: true` to show Run and Audit lenses on `main`. They send `nomen.run` and `nomen.audit` commands (with the document URI) that your editor has to implement, as the VS Code extension does.
 
-To force-format from any client, execute `nomen.server.forceFormat` with the
-document URI as its only argument; the server replies with a
-`workspace/applyEdit`.
+To force formatting, execute `nomen.server.forceFormat` with the document URI as its only argument.
 
 ## VS Code
 
-Install the **Nomen** extension from the marketplace. It launches `nomen lsp`
-(the `nomen.executable` setting picks a different CLI) and adds the Run/Audit
-commands, highlighting and settings.
+Install the **Nomen** extension from the marketplace. It runs `nomen lsp` for you and adds highlighting, settings and Run and Audit commands. Set `nomen.executable` to use a different CLI.
 
 ## Neovim
 
-Neovim 0.11+ with the built-in `vim.lsp.config` (nvim-lspconfig is optional —
-it has no bundled Nomen config, so you define it yourself either way):
+For Neovim 0.11 or later, use the built-in `vim.lsp.config`. nvim-lspconfig has no Nomen entry, so you define the server yourself:
 
 ```lua
 vim.filetype.add({ extension = { nm = "nomen" } })
@@ -149,7 +132,7 @@ languages = ["Nomen"]
 [grammars.nomen]
 repository = "https://github.com/andrewjk/nomen"
 rev = "<commit>"
-path = "tree-sitter-nomen"
+path = "tree-sitter"
 ```
 
 `languages/nomen/config.toml`

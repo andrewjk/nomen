@@ -2,9 +2,9 @@
 
 ## Overview
 
-Nomen is a statically-typed, compiled language that compiles to C, AArch64
-assembly, or JavaScript. It supports features from imperative,
-object-oriented, and functional paradigms.
+Nomen is a statically typed, compiled language. It compiles to C, AArch64
+assembly, or JavaScript, and supports imperative, object-oriented, and
+functional styles.
 
 ## Comments
 
@@ -15,19 +15,18 @@ object-oriented, and functional paradigms.
    /* nested comments supported */ */
 ```
 
-Because block comments nest, every `/*` inside one needs its own `*/`. A
-comment that never closes, or runs past the end of its file, is an error
-reported at the stray `/*` (`cluster/*` in a doc comment is the usual
-culprit).
+Block comments nest, so every `/*` inside one needs its own `*/`. A comment
+that never closes, or runs past the end of its file, is an error reported at
+the stray `/*`. The usual cause is something like `cluster/*` in a doc comment.
 
 A `/** ... */` block comment immediately before a declaration is a **doc
-comment**: `nomen docs` attaches it to the following struct, trait, enum,
-bitset, function, field, enum case or bitset flag and renders it into a
-markdown tree under `<root>/docs/` (one file per source file, mirroring the
-source layout). The delimiters and the conventional leading `*` are
-stripped, `@tag` lines (e.g. `@param`) are preserved verbatim, and nested
-`/* */` inside a doc comment is allowed. A top-level `pub` item with no doc
-comment produces a `nomen docs` warning.
+comment**. `nomen docs` attaches it to the following struct, trait, enum,
+bitset, function, field, enum case, or bitset flag, and renders it into a
+markdown tree under `<root>/docs/`. There is one file per source file, laid out
+like your source. The delimiters and the conventional leading `*` are stripped,
+`@tag` lines (e.g. `@param`) are kept verbatim, and you can nest `/* */` inside
+a doc comment. `nomen docs` warns about any top-level `pub` item that has no
+doc comment.
 
 ```
 /**
@@ -40,9 +39,9 @@ pub func add = (int a, int b, out int) {
 
 ## Reserved Words
 
-The following words are reserved by the language and cannot be used as
-variable, parameter, field, type, or enum case names (`class` is retired and
-kept only to reserve it — see below):
+The following words are reserved. You can't use them as variable, parameter,
+field, type, or enum case names, apart from the exceptions below. `class` is
+reserved only so the compiler can point you to its replacement.
 
 `as` `async` `bitset` `break` `case` `class` `const` `continue` `else`
 `enum` `error` `foreign` `extend` `for` `func` `if` `import` `internal` `let`
@@ -50,16 +49,16 @@ kept only to reserve it — see below):
 `return` `struct` `switch` `swap` `todo` `trait` `try` `catch` `unsafe` `var`
 `view` `while`
 
-The literals `true`, `false`, and `null`, and `self`, are reserved as well.
-Using a reserved word as a name is a compile error:
+The literals `true`, `false`, and `null`, and `self`, are reserved too. Using a
+reserved word as a name is a compile error:
 
 ```
 var out = StringBuilder()
 // Error: 'out' is a reserved word and cannot be used as a name
 ```
 
-`class` is retired: writing it produces a dedicated error directing to its
-replacement —
+There are no classes. Writing `class` produces an error that names what to use
+instead:
 
 ```
 class Box { var int value }
@@ -68,18 +67,18 @@ class Box { var int value }
 //   `WeakHandle<T>`)
 ```
 
-Function and method names are exempt: the name after `func` is unambiguous,
-and calls always go through `.name(...)` access, so library methods may use
-reserved words (e.g. `Text::Regex.match(...)`):
+Function and method names are exempt. The name after `func` is unambiguous, and
+calls always use `.name(...)`, so library methods can use reserved words (e.g.
+`Text::Regex.match(...)`):
 
 ```
 const m = Regex.match("[0-9]+", "abc123")
 Console.write("\{m}")
 ```
 
-Type names are exempt the same way: the name after `struct`, `trait`,
-`enum`, `bitset`, or `error` is unambiguous, so a GUI module can declare
-`struct view`-style types spelled with a reserved word:
+Type names are exempt the same way. The name after `struct`, `trait`, `enum`,
+`bitset`, or `error` is unambiguous, so a GUI module can declare types such as
+`struct view`:
 
 ```
 struct view {
@@ -93,8 +92,8 @@ trait view {
 var v = view(1)   // constructor calls read the name plainly
 ```
 
-Enum and bitset case names are exempt too — the name after `case` in a type
-body is unambiguous, and every use is dot-prefixed (`.todo`, `Status.todo`,
+Enum and bitset case names are exempt too. The name after `case` in a type body
+is unambiguous, and every use starts with a dot (`.todo`, `Status.todo`, the
 match arm `case .todo`, `Perm.import`):
 
 ```
@@ -107,20 +106,21 @@ var s = Status.todo
 s = .done
 ```
 
-Case payload parameters stay reserved (they are parameters, like any other),
-as do bindings, parameters, and fields. A keyword-spelled type name works
-where a bare name is expected (constructor calls, trait conformance,
-qualified enum cases) and not in modifier-ambiguous type positions — spell
-those forms in PascalCase (`View`), which was never reserved.
+Case payload parameters are still reserved, because they are parameters like any
+other. So are bindings, parameters, and fields. A type named with a keyword
+works where a bare name is expected: constructor calls, trait conformance, and
+qualified enum cases. It doesn't work in type positions where it could be read
+as a modifier. For those, spell it in PascalCase (`View`), which is never
+reserved.
 
-The System traits the compiler gives a meaning to are reserved type names:
-`Appendable`, `AsyncScoped`, `BoxReferable`, `ChannelElement`, `Copyable`,
-`Disposable`, `Drainable`, `Enumerable`, `Equatable`, `Hashable`, `Indexable`,
-`Sendable`, `SlotBorrowable`, `Spawnable`, `StableIndexable` and
-`WeakReferable`. A
-program can't declare a trait, struct or enum with one of these names, at
-file scope or inside a function: conforming to such a type would trigger the
-compiler's contract for System's trait. Conform to System's trait instead.
+The System traits that have a special meaning to the compiler are reserved type
+names: `Appendable`, `AsyncScoped`, `BoxReferable`, `ChannelElement`,
+`Copyable`, `Disposable`, `Drainable`, `Enumerable`, `Equatable`, `Hashable`,
+`Indexable`, `Sendable`, `SlotBorrowable`, `Spawnable`, `StableIndexable`, and
+`WeakReferable`. You can't declare a trait, struct, or enum with one of these
+names, at file scope or inside a function, because conforming to your type
+would trigger the compiler's rules for System's trait. Conform to System's
+trait instead.
 
 ## Types
 
@@ -128,15 +128,16 @@ compiler's contract for System's trait. Conform to System's trait instead.
 
 - **Integers**: `int`, `uint`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64` (`int` and `uint` are 64 bits wide)
 - **Floating-point**: `float`, `float32`, `float64`
-- **String**: `string` (a fat `(ptr, len)` pair pointing at a heap buffer — `.length` is the byte count)
+- **String**: `string` (a pointer to a heap buffer plus a length; `.length` is the byte count)
 - **Character**: `char` (an 8-bit character; string indexing and `.length` count bytes, not code points)
 - **Boolean**: `bool`
-- **Null**: `null` (represents the absence of a value for nullable types)
-- **Void**: `void` (used for functions with no return value)
+- **Null**: `null` (the absence of a value for nullable types)
+- **Void**: `void` (for functions that return nothing)
 
-Numeric literals coerce into sized numeric types when the value fits. Unsigned
-types (`uint*`) reject negative literals, and a signed value never converts to
-an unsigned type without `as` (see [Type Coercion](#type-coercion)):
+A numeric literal converts to a sized numeric type when the value fits.
+Unsigned types (`uint*`) reject negative literals, and a signed value never
+converts to an unsigned type without `as` (see [Type
+Coercion](#type-coercion)):
 
 ```
 const int16 small = 300
@@ -148,20 +149,20 @@ Console.write("\{doubled} \{scaled}\n")
 
 ### Array Types
 
-Arrays are declared as `T[]` where `T` is the element type:
+Arrays are declared as `T[]`, where `T` is the element type:
 
 ```
 const int[] numbers = [1, 2, 3, 4]
 const char[] letters = ['a', 'b', 'c']
 ```
 
-Arrays can optionally specify a fixed length: `T[N]`
+An array can have a fixed length, written `T[N]`:
 
 ```
 const int[10] buffer = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 ```
 
-Array length can be accessed via `.length`:
+Use `.length` to get an array's length:
 
 ```
 const len = numbers.length
@@ -169,9 +170,9 @@ const len = numbers.length
 
 ### `Array<T>` Type
 
-`Array<T>` is a generic alias for the array type `T[]`. It provides the same
-storage and operations as `T[]` but makes the element type explicit, which is
-useful for type inference and for passing arrays through generic boundaries:
+`Array<T>` is a generic name for the array type `T[]`. It has the same storage
+and operations, but spells out the element type. That helps with type inference
+and with passing arrays through generic code:
 
 ```
 const ints = Array<int>(1, 2, 3)   // equivalent to [1, 2, 3] as int[]
@@ -181,8 +182,8 @@ const Array<string> names = ["a", "b"]
 const nums = Array<int>(0, 1, 2)
 ```
 
-`Array<T>` supports static methods such as `Array.with(...)` to build an array
-from repeated or variadic elements. When the type argument is omitted, `T` is
+`Array<T>` has static methods such as `Array.with(...)`, which builds an array
+from repeated or variadic elements. If you leave out the type argument, `T` is
 inferred from the first argument:
 
 ```
@@ -191,10 +192,10 @@ const strs = Array<string>.with("x", 2)  // Array<string> of ["x", "x"]
 ```
 
 `copy()` returns a new heap array with its own storage, so changing the copy
-never touches the source. The copy is deep: string elements get their own
-bytes, nested arrays copy every row, struct elements are copied with their
-own `copy()`, a `mv enum` copies its payloads, and a `Box<T>` clones its
-pointee. Elements that can't be copied are a compile error.
+never affects the source. The copy is deep. String elements get their own
+bytes, nested arrays copy every row, struct elements are copied with their own
+`copy()`, a `mv enum` copies its payloads, and a `Box<T>` clones the value it
+holds. It's a compile error if an element can't be copied.
 
 ```
 const Array<string> names = Array.with("x", 2)
@@ -203,9 +204,9 @@ const grid = [[1, 2], [3, 4]]
 var grid2 = grid.copy()             // new rows too
 ```
 
-Binding or storing an existing heap array creates a second owner, so it must
-be spelled: `mv` transfers the buffer, and `.copy()` duplicates it. A bare
-binding would share the buffer, so it is an error:
+Binding or storing an existing heap array creates a second owner, so you must
+say what you mean: `mv` transfers the buffer, and `.copy()` duplicates it. A
+bare binding would share the buffer, so it is an error:
 
 ```
 var Array<int> q = [1, 2]
@@ -214,23 +215,29 @@ var c = q.copy()       // OK: an independent copy
 const m = mv q         // OK: q can no longer be used
 ```
 
-Internally `Array<T>` is identical to `T[]`; casts, indexing (`.at`/`.set`),
-and `.length` behave the same. `Array<T>` is the canonical spelled-out form
-used throughout this document wherever a typed array is needed (e.g. tuples
-vs. arrays).
+A fixed-size array, such as a `T[N]` or a literal bound without `Array<T>`, is
+different: binding it to a new name copies it.
 
-A dynamic `Array<T>` struct field owns its heap buffer, so only an
-`mv struct` may declare one — a plain struct is copyable, and a copy would
-share the buffer. The struct frees the buffer (and any element strings) when
-it is destroyed, and reassigning the field frees the displaced buffer. The
-stored array must be fresh or explicitly moved in with `mv`. The struct's
-`copy()` copies each `Array<T>` field with `Array.copy()`, so a field whose
-elements can't be copied leaves the struct without a `copy()`. A field
-spelled `T[]` (no length) is the same dynamic field: it can be reassigned an
-array of any length. A literal default builds a fresh buffer, copying string
-literals in so the struct owns every element. Only `T[N]` is stored inline;
-an `mv struct`'s `string[N]` field still owns its elements the same way
-(copied in, freed by `set` and destroy, copied by `copy()`):
+`Array<T>` and `T[]` are the same type. Casts, indexing (`.at`/`.set`), and
+`.length` behave identically. This document uses `Array<T>` wherever a typed
+array needs to be spelled out, such as to tell it apart from a tuple.
+
+A dynamic `Array<T>` struct field owns its heap buffer, so only an `mv struct`
+can declare one. A plain struct is copyable, and a copy would share the buffer.
+
+- The struct frees the buffer, and any element strings, when it is destroyed.
+- Reassigning the field frees the old buffer.
+- The array you store must be fresh, or moved in with `mv`.
+- The struct's `copy()` copies each `Array<T>` field with `Array.copy()`. If a
+  field's elements can't be copied, the struct has no `copy()`.
+- A field written `T[]` (no length) is the same dynamic field. You can assign it
+  an array of any length.
+- A literal default builds a fresh buffer and copies string literals into it, so
+  the struct owns every element.
+
+Only `T[N]` is stored inline. An `mv struct`'s `string[N]` field still owns its
+elements the same way: they are copied in, freed by `set` and on destroy, and
+copied by `copy()`.
 
 ```
 mv struct Blocks {
@@ -264,38 +271,38 @@ struct Plain {
 
 ### Nullable Types
 
-Any type can be made nullable by appending `?`:
+Append `?` to make any type nullable:
 
 ```
 var int? x = null
 var string? name = null
 ```
 
-Nullable variables can hold either a value of the base type or `null`. Assigning `null` to a non-nullable type is a compile error:
+A nullable variable holds either a value of the base type or `null`. Assigning `null` to a non-nullable type is a compile error:
 
 ```
 const int x = null      // Error: cannot assign null to non-nullable int
 var int? y = null        // OK
 ```
 
-The compiler tracks which nullable variables are null. Using a null variable is a compile error:
+The compiler tracks which nullable variables may be null. Using one that may be is a compile error:
 
 ```
 var int? x = null
 const y = x + 1          // Error: Variable 'x' may be null
 ```
 
-Nullable variables initialized with a non-null value can be used freely:
+A nullable variable initialized with a non-null value can be used freely:
 
 ```
 var int? x = 5
 const y = x + 1          // OK, y = 6
 ```
 
-A nullable value returned by a call (or produced by `?.`) may be null, so its
-binding must be tested with `!= null` before use, or read through `??` or
-`?.`. It can be passed to a nullable parameter or stored in a nullable
-binding unchecked:
+A nullable value returned by a call, or produced by `?.`, may be null. Before
+using the binding, test it with `!= null`, or read it through `??` or `?.`. You
+can pass it to a nullable parameter or store it in a nullable binding without
+checking:
 
 ```
 func find = (int id, out int?) {
@@ -313,9 +320,9 @@ if a != null {
 const d = a ?? 0         // OK
 ```
 
-The same holds for the call or chain itself: an operator other than `==`,
-`!=` and `??` needs a value, so coalesce first. `==` and `!=` compare
-nullness too (null equals only null):
+The same applies to the call or chain itself. Every operator except `==`, `!=`,
+and `??` needs a value, so coalesce first. `==` and `!=` compare nullness too
+(null equals only null):
 
 ```
 func find = (int id, out int?) {
@@ -330,9 +337,9 @@ const f = (find(1) ?? 0) + 1    // OK
 const g = find(2) == 10         // OK, g = false
 ```
 
-`??` groups to the right, so a chain tries each nullable in turn:
-`a ?? b ?? 0` is `a ?? (b ?? 0)`. The fallback itself must not be null
-(the result is non-null), so a chain ends in a non-null value:
+`??` groups to the right, so a chain tries each nullable in turn: `a ?? b ?? 0`
+is `a ?? (b ?? 0)`. Because the result is non-null, the final fallback can't be
+null:
 
 ```
 func find = (int id, out int?) {
@@ -346,11 +353,11 @@ const e = find(2) ?? find(1) ?? 0   // 10
 const f = find(2) ?? find(1)        // Error: the '??' fallback may be null
 ```
 
-A heap array can be nullable too: `Array<int>?` is an array that may be
-`null` (unlike `Array<int?>`, whose elements may be). It is a pointer, so
-`null` costs nothing extra. Test it with `== null` / `!= null` (which
-narrows), or coalesce it with `??` — the result borrows whichever array is
-live:
+A heap array can be nullable too. An `Array<int>?` is an array that may be
+`null`, while an `Array<int?>` is an array whose elements may be. A nullable
+array is a pointer, so `null` costs nothing extra. Test it with `== null` or
+`!= null`, which narrows the type, or coalesce it with `??`. The result borrows
+whichever array is live:
 
 ```
 var Array<int>? xs = null
@@ -362,9 +369,9 @@ if xs != null {
 }
 ```
 
-`?.` reads a member of a nullable array: `xs?.length` is an `int?`, null
-when `xs` is. A member that yields an array is an `Array<T>?`: a fresh array
-(`xs?.copy()`) is owned by its binding, while a member array or nested row
+`?.` reads a member of a nullable array. `xs?.length` is an `int?`, which is
+null when `xs` is. A member that returns an array gives an `Array<T>?`. A fresh
+array (`xs?.copy()`) is owned by its binding. A member array or nested row
 (`p?.xs`, `grid?.at(0)`) is borrowed and must be bound with `const`.
 
 ```
@@ -374,11 +381,11 @@ const first = xs?.at_or(0, -1)   // int?, null
 const c = xs?.copy()             // Array<int>?, null
 ```
 
-Array elements can be nullable too: `int?[]`, `Array<string?>` and
-`Color?[4]` hold values or `null`. Reads (`at`, `at_or`, `first`, a
-`for … of` binding) are nullable, so test or coalesce them before use. A
-literal mixing `null` with values of one type infers the nullable element
-type, and a fixed-length array with no initializer starts out all `null`:
+Array elements can be nullable too: `int?[]`, `Array<string?>`, and `Color?[4]`
+hold values or `null`. Reading an element (`at`, `at_or`, `first`, or a
+`for … of` binding) gives a nullable value, so test or coalesce it before use.
+A literal that mixes `null` with values of one type infers a nullable element
+type. A fixed-length array with no initializer starts out all `null`:
 
 ```
 var int?[] scores = [90, null, 75]
@@ -393,13 +400,12 @@ flags.set(0, false)
 const filled = Array<int?>.with(null, 4)
 ```
 
-`null` is never a stand-in for `0` or `false`: each slot stores its value
-alongside a null flag (a nullable string uses the same slot shape). Nested
-arrays may have nullable elements (`int?[][]`) or nullable rows
-(`Array<Array<int>?>`), and `copy()`, `+` and `*` copy nullable elements
-like any other. An array literal holding only `null`, or `null` beside
-values more complex than literals and names, needs the element type
-spelled:
+`null` never stands in for `0` or `false`: each slot stores a null flag next to
+its value. Nested arrays can have nullable elements (`int?[][]`) or nullable
+rows (`Array<Array<int>?>`), and `copy()`, `+`, and `*` copy nullable elements
+like any others. You must spell out the element type for an array literal that
+holds only `null`, or that puts `null` beside values more complex than literals
+and names:
 
 ```
 const a = [null, null]   // Error: Can't infer the element type of an array literal holding null
@@ -410,20 +416,19 @@ A `List` of nullable elements converts the same way:
 
 ### Nullable Chaining
 
-`a?.b` reads a member only when the nullable target holds a value: the result is
-the member's type made nullable — null when the target is null, the member
-otherwise.
+`a?.b` reads a member only when the nullable target holds a value. The result
+has the member's type, made nullable: it is null when the target is null, and
+the member's value otherwise.
 
-A chain is built from:
+You can build a chain from:
 
-- repeated hops — `a?.b?.c`
-- a plain `.` after a hop — `a?.b.c` or `a?.b.m(args)` (guarded by the `?.` hop)
-- a method call — `a?.m(args)` (runs only on the non-null path)
-- a call base — `f()?.x` (the base is evaluated once, into a hidden local)
+- repeated hops: `a?.b?.c`
+- a plain `.` after a hop: `a?.b.c` or `a?.b.m(args)` (guarded by the `?.` hop)
+- a method call: `a?.m(args)` (runs only when `a` is not null)
+- a call as the base: `f()?.x` (the call is evaluated once)
 
-A nullable chain is a nullable VALUE: it lowers anywhere a nullable value is
-consumed, in the language's per-slot carriers (in-band for strings, the
-companion `_has` flag for scalars and structs).
+A chain is a nullable value, so you can use it anywhere a nullable value is
+accepted.
 
 ```
 struct Profile {
@@ -464,32 +469,33 @@ pub func main = () {
 
 In practice:
 
-- `chain ?? fallback` picks the member or the fallback — evaluated lazily,
+- `chain ?? fallback` picks the member or the fallback. It is evaluated lazily,
   exactly once.
-- `chain != null` / `chain == null` test the whole chain — every nullable hop,
+- `chain != null` and `chain == null` test the whole chain: every nullable hop,
   including a final member that is itself a nullable field read with a plain
-  `.`, whose own flag joins the tests.
-- A plain field read on a nullable struct/scalar BASE coalesces the same way:
-  `y.v ?? fb` (`y` a `T?` local or parameter) tests the base's own nullness, so
-  it matches the `y?.v ?? fb` spelling.
+  `.`.
+- A plain field read on a nullable struct or scalar base coalesces the same way.
+  `y.v ?? fb`, where `y` is a `T?` local or parameter, tests whether `y` is
+  null, so it means the same as `y?.v ?? fb`.
 
 Edge cases:
 
-- `?.` on a non-nullable value is an error pointing at `.`.
-- `??` on a non-nullable LEFT is an error — the fallback could never run.
-- A chain whose member path contains a call hoists the base into a hidden
-  local, so every hop test reads a pure path (no double evaluation).
-- A nullable chain cannot be a `??` FALLBACK (`x ?? a?.b` is rejected —
-  coalesce the chain first, `x ?? (a?.b ?? fb)`): the fallback slot has no
-  carrier for the chain's nullness.
+- `?.` on a non-nullable value is an error that tells you to use `.`.
+- `??` with a non-nullable left side is an error, since the fallback could never
+  run.
+- A chain whose path contains a call evaluates the base only once, however many
+  hops are tested.
+- A nullable chain can't be a `??` fallback: `x ?? a?.b` is rejected, because
+  the fallback can't pass along the chain's nullness. Coalesce the chain first:
+  `x ?? (a?.b ?? fb)`.
 
 ### Constraints
 
-Constraints are compile-time assertions on parameters, fields, and variables. They use `:` after the name followed by a boolean expression. When the value is a compile-time constant, the constraint is evaluated at compile time and violations produce errors.
+Constraints are compile-time assertions on parameters, fields, and variables. Write `:` after the name, followed by a boolean expression. When the value is a compile-time constant, the compiler evaluates the constraint and reports an error if it fails.
 
 #### Parameter Constraints
 
-Function parameters can have constraints that are checked at every call site when the argument is a compile-time constant:
+A parameter constraint is checked at every call site where the argument is a compile-time constant:
 
 ```
 func restricted = (int x: x > 5) {
@@ -500,7 +506,7 @@ restricted(10)   // OK, 10 > 5
 restricted(2)    // Error: Parameter constraint not satisfied: x
 ```
 
-Constraints can reference other parameters, including array properties like `.length`:
+A constraint can refer to other parameters, including array properties like `.length`:
 
 ```
 func safe_index = (string[] source, int i: i >= 0 && i < source.length, out string) {
@@ -512,7 +518,7 @@ safe_index(items, 1)   // OK, 1 >= 0 && 1 < 3
 safe_index(items, 5)   // Error: Parameter constraint not satisfied: i
 ```
 
-Constraints also work with `const` variables passed as arguments:
+Constraints also work when you pass a `const` variable:
 
 ```
 func above_zero = (int x: x > 0) {
@@ -525,7 +531,7 @@ above_zero(threshold)   // OK, 10 > 0
 
 #### Field Constraints
 
-Struct fields can have constraints. Fields without default values that have constraints will have those constraints propagated to the auto-generated `#init` parameters:
+Struct fields can have constraints. If a constrained field has no default value, its constraint carries over to the matching parameter of the auto-generated `#init`:
 
 ```
 struct Bounded {
@@ -537,7 +543,7 @@ const b = Bounded(5, 50)     // OK
 const b2 = Bounded(-1, 50)   // Error: Parameter constraint not satisfied: x
 ```
 
-Fields with default values are checked at definition time:
+A field with a default value is checked where it is declared:
 
 ```
 struct Config {
@@ -548,7 +554,7 @@ struct Config {
 
 #### Variable Constraints
 
-Local variables can have constraints that are checked both at initialization and on reassignment:
+A local variable's constraint is checked when it is initialized and again on each reassignment:
 
 ```
 func process = () {
@@ -560,14 +566,14 @@ func process = () {
 
 #### How Constraints Are Evaluated
 
-Constraints are checked at every use. When the value is a compile-time
-constant (an integer or boolean literal, or a `const` variable with a known
-value), the constraint is evaluated at compile time and a violation is an
-error. When the value is only known at runtime (a parameter, a call result),
-the compiler must be able to PROVE the constraint from the surrounding flow —
-a guard (`if x > 0`), a range-for, or the argument's own initializer. An
-unproven runtime argument is rejected with `Parameter constraint cannot be
-verified` — spell the proof the compiler should use:
+Constraints are checked at every use. When the value is a compile-time constant
+(an integer or boolean literal, or a `const` variable with a known value), the
+compiler evaluates the constraint, and a violation is an error. When the value
+is only known at runtime (a parameter or a call result), the compiler must be
+able to prove the constraint from the surrounding code: a guard such as
+`if x > 0`, a range-for, or the argument's own initializer. Otherwise it rejects
+the argument with `Parameter constraint cannot be verified`, and you need to add
+the proof:
 
 ```
 func above_zero = (int x: x > 0) {
@@ -583,25 +589,24 @@ func run = (int n) {
 }
 ```
 
-The provable fact set:
+The compiler can prove facts from these:
 
-- **Guards.** A comparison in an `if` condition holds inside the branch —
-  each `&&` conjunct separately. A zero-guard that always exits proves the
-  negation for the code after it: `if n == 0 { return 0 }` makes `n != 0`
-  a fact for everything that follows (and `if n != 0 { return }` pins `n`
-  to `0`).
-- **Both arms.** The `else` body knows the condition was false — each `||`
-  disjunct negated (De Morgan), and `!c` flips `c` — and when exactly one arm
-  falls through (the other always exits), that arm's facts hold for the code
-  after the whole `if`, with or without an explicit `else`.
-- **Loops.** A `while` condition holds in the loop body (each `&&` conjunct,
-  null checks included), and `for i of 0..n` proves `i >= 0 && i < n` in the
-  body. After a `while` loop its condition is false, unless a `break` can
-  leave the loop: `while j >= n { … }` proves `j < n` after it only when
-  nothing in the body breaks out.
-- **Length facts.** A value read from `.length`, `.count`, `.cap`, or
-  `.size` is known `>= 0` — so a length snapshot compared against another
-  length verifies a whole index contract:
+- **Guards.** A comparison in an `if` condition holds inside the branch, and so
+  does each part of an `&&`. A zero check that always exits proves the opposite
+  for the code after it. After `if n == 0 { return 0 }`, `n != 0` holds for
+  everything that follows. After `if n != 0 { return }`, `n` is `0`.
+- **Both arms.** Inside `else`, the condition is known to be false, so each part
+  of an `||` is negated (De Morgan) and `!c` flips to `c`. When exactly one arm
+  can fall through (the other always exits), that arm's facts also hold after
+  the whole `if`, with or without an explicit `else`.
+- **Loops.** A `while` condition holds in the loop body, including each part of
+  an `&&` and any null checks. `for i of 0..n` proves `i >= 0 && i < n` in the
+  body. After a `while` loop, its condition is false, unless a `break` can leave
+  the loop: `while j >= n { … }` proves `j < n` afterwards only when nothing in
+  the body breaks out.
+- **Length facts.** A value read from `.length`, `.count`, `.cap`, or `.size` is
+  known to be `>= 0`. So comparing a saved length against another length is
+  enough to prove an index is in bounds:
 
 ```
 func last = (string[] a, string[] b, out string) {
@@ -613,24 +618,24 @@ func last = (string[] a, string[] b, out string) {
 }
 ```
 
-A few index shapes are proved from facts about their parts:
+The compiler can also prove some index expressions from facts about their parts:
 
-- **Equal lengths.** `if a.length == b.length` carries every bound on one
-  side to the other, so `i < a.length` also proves `i < b.length`.
+- **Equal lengths.** Inside `if a.length == b.length`, every bound on one length
+  applies to the other, so `i < a.length` also proves `i < b.length`.
 - **Remainder.** `x % n` is below `n` when `n > 0`, and non-negative when
   `x >= 0` too.
 - **Mask.** `x & m` with a literal `m >= 0` is in `0..m`.
-- **Division.** `e / c` with a literal `c >= 1` is non-negative when `e` is,
-  and below `e` when `e > 0` and `c >= 2`: `xs.at(xs.length / 2)` needs only
+- **Division.** `e / c` with a literal `c >= 1` is non-negative when `e` is, and
+  below `e` when `e > 0` and `c >= 2`. So `xs.at(xs.length / 2)` needs only
   `xs.length > 0`.
 - **Midpoint.** `lo + (hi - lo) / c` lies between `lo` and `hi` when
   `lo <= hi`.
-- **Reverse index.** `n - 1 - i` is below `n` when `i >= 0`, and
-  non-negative when `i < n`.
+- **Reverse index.** `n - 1 - i` is below `n` when `i >= 0`, and non-negative
+  when `i < n`.
 
-The same walk narrows nullables: `x != null` is true in the arm where it
-holds, and `x == null` false. So a single guard can cover several bindings,
-and the facts flow through either arm:
+Null checks work the same way. `x != null` narrows `x` in the arm where the
+test is true, and `x == null` narrows it in the arm where the test is false. One
+guard can cover several bindings, and the facts carry into either arm:
 
 ```
 func above_zero = (int x: x > 0) {
@@ -668,50 +673,49 @@ func run = (int n) {
 }
 ```
 
-Reassignment drops a variable's facts — the new value knows nothing. For
-indices no guard proves, the runtime-checked accessors are the escape
-hatch — see [Indexing](#indexing).
+Reassigning a variable drops everything known about it. For an index that no
+guard can prove, use the runtime-checked accessors (see
+[Indexing](#indexing)).
 
 Constraint expressions support:
 
 - Comparisons: `>`, `<`, `>=`, `<=`, `==`, `!=`
 - Logical operators: `&&`, `||`
-- Array `.length` property
-- References to other parameters/fields by name
+- The array `.length` property
+- Other parameters or fields, by name
 
 #### Length Effects
 
-A function that changes the length of its receiver (or of a `ref`
-parameter) declares the change in its `out` contract, so callers keep
-their length facts across the call. An assignment-shaped term is an
-effect; a boolean term is a condition on the result:
+A function that changes the length of its receiver, or of a `ref` parameter,
+declares the change in its `out` contract. That way callers keep what they know
+about the length across the call. A term shaped like an assignment is an effect.
+A boolean term is a condition on the result.
 
-- `out: self.length += 1` — grows by at least 1 (`push`)
-- `out T: self.length -= 1` — shrinks by at most 1 (`pop`)
-- `out: self.length += 0` — never shrinks (`set`)
-- `out: self.length = n` — becomes `n` (`truncate`)
-- `out: xs.length -= 1` — the effect on a `ref` parameter `xs`
+- `out: self.length += 1`: grows by at least 1 (`push`)
+- `out T: self.length -= 1`: shrinks by at most 1 (`pop`)
+- `out: self.length += 0`: never shrinks (`set`)
+- `out: self.length = n`: becomes `n` (`truncate`)
+- `out: xs.length -= 1`: the effect on a `ref` parameter `xs`
 
-`+= k` and `-= k` promise a floor: afterwards the length is at least
-before + k, and it may be any amount higher. At the call site every lower
-bound on the length shifts by k and every upper bound is dropped; a shrink
-also drops facts that compared other values against the old length. A
-`ref self` method or `ref` parameter that declares no effect may change
-any of its fields by any amount, so every fact on its fields is dropped.
-`out` with no return type (`out:`) carries effects only.
+With `+= k` and `-= k`, the length afterwards is at least the old length plus or
+minus `k`, and it may be any amount higher. At the call site, every lower bound
+on the length shifts by `k` and every upper bound is dropped. A shrink also
+drops facts that compared other values against the old length. A `ref self`
+method or `ref` parameter that declares no effect may change any of its fields
+by any amount, so everything known about its fields is dropped. `out` with no
+return type (`out:`) carries only effects.
 
-Effects work on any integer field, not just `length`: a container that
-counts with `self.extent` declares `out: self.extent += 1`, and its
-constraints (`i < self.extent`) keep their facts across the call.
+Effects work on any integer field, not just `length`. A container that counts
+with `self.extent` declares `out: self.extent += 1`, and facts from its
+constraints (`i < self.extent`) survive the call.
 
-A `const` field never changes after construction, so no call affects its
-facts. A `readonly` field changes only through a function that declares
-the change, so a call that declares no effect on it keeps the caller's
-facts on it (this covers the receiver's or parameter's own readonly
-fields, not ones nested deeper, like `self.items.cap`). A function that
-changes a readonly field without declaring it is an error. Making a
-counter `readonly` means only the methods that declare a change to it
-affect the caller's facts:
+A `const` field never changes after construction, so no call affects what is
+known about it. A `readonly` field changes only through a function that declares
+the change. So a call that declares no effect on it keeps the caller's facts
+about it. This covers the receiver's or parameter's own `readonly` fields, not
+ones nested deeper, like `self.items.cap`. A function that changes a `readonly`
+field without declaring it is an error. So if you make a counter `readonly`,
+only the methods that declare a change to it affect what the caller knows:
 
 ```
 mv struct Pool {
@@ -759,11 +763,11 @@ func run = () {
 }
 ```
 
-The body is checked against the declaration. Every path to a return must
-change the length by at least the declared amount; paths that panic don't
-count. Calls inside the body count their own declared effects, and a
-`ref` call that declares none may change the length by any amount. A
-`= e` effect needs every path to end with the length set to `e`:
+The compiler checks the body against the declaration. Every path to a return
+must change the length by at least the declared amount. Paths that panic don't
+count. Calls inside the body count their own declared effects, and a `ref` call
+that declares none may change the length by any amount. A `= e` effect requires
+every path to end with the length set to `e`:
 
 ```
 mv struct Bag {
@@ -781,9 +785,9 @@ mv struct Bag {
 #### Returned Fields
 
 A method that returns one of its receiver's fields can say so in its `out`
-contract: `out int: out == self.count`. A call then counts as that field
-when constraints are checked, so a guard or loop bound on the call proves
-constraints on the field. The body must return exactly that field:
+contract: `out int: out == self.count`. A call then counts as that field when
+constraints are checked, so a guard or loop bound on the call proves constraints
+on the field. The body must return exactly that field:
 
 ```
 mv struct Shelf {
@@ -805,12 +809,12 @@ func show = (Shelf s) {
 }
 ```
 
-`LinkedList.length()` and `Tree.length()` declare it, so
+`LinkedList.length()` and `Tree.length()` declare this, so
 `for i of 0..ll.length()` can read `ll.at(i)`.
 
 ### Reference Types
 
-Any type can be made a reference type by prefixing with `ref`:
+Prefix any type with `ref` to make it a reference type:
 
 ```text
 ref int       // reference to an int
@@ -818,11 +822,11 @@ ref Character // reference to a Character struct
 ref Node?     // nullable reference to a Node
 ```
 
-A `ref` type holds a pointer to a value rather than the value itself. This allows functions to modify caller variables and structs to link to other structs.
+A `ref` type holds a pointer to a value instead of the value itself. It lets functions change the caller's variables, and lets structs link to other structs.
 
 #### Reference Parameters
 
-Functions can accept parameters by reference using `ref`. The caller must also use the `ref` keyword at the call site to make the mutation explicit:
+A function can take a parameter by reference with `ref`. The caller must also write `ref` at the call site, so the change is visible there:
 
 ```
 func make_five = (ref int x) {
@@ -834,13 +838,13 @@ make_five(ref num)
 // num is now 5
 ```
 
-Calling without `ref` at the call site is a compile error:
+Leaving out `ref` at the call site is a compile error:
 
 ```
 make_five(num)  // Error: Missing 'ref' keyword for ref parameter 'x'
 ```
 
-Using `ref` for a non-ref parameter is also an error:
+So is using `ref` for a parameter that isn't `ref`:
 
 ```
 func print = (int x) {
@@ -849,8 +853,8 @@ func print = (int x) {
 print(ref 5)   // Error: Unexpected 'ref' keyword for non-ref parameter 'x'
 ```
 
-A `const` value cannot be passed to a `ref` parameter — a mutable borrow requires
-a mutable value. Declare the caller's binding as `var` first:
+You can't pass a `const` value to a `ref` parameter, because the function may
+change it. Declare the variable with `var`:
 
 ```
 const fixed = 1
@@ -862,11 +866,11 @@ make_five(ref mutable) // OK — mutable is now 5
 
 #### Declared Field Effects
 
-A `ref` parameter may declare the fields of the caller's variable it may
-displace, as a brace set after the parameter name. The declaration is the
-contract: the compiler verifies the function body against it, and a call
-invalidates borrowed values taken through exactly the declared fields —
-borrows taken through sibling fields stay live.
+A `ref` parameter can declare which fields of the caller's variable it may
+replace, as a set in braces after the parameter name. The compiler checks the
+function body against this declaration. A call then invalidates only borrowed
+values taken through the declared fields. Borrows taken through other fields
+stay valid.
 
 ```
 mv struct Stats {
@@ -893,23 +897,24 @@ rebalance(ref item)                  // declared: { stats }
 Console.write("\{s.hits}")          // Error: borrow 's' was invalidated
 ```
 
-Fields are listed inside the braces (`{ stats, cache }`); the empty set `{}`
-declares that no field is displaced — the body may still write value-type
-storage. An un-annotated `ref` parameter is a wildcard: it may displace
-anything, and every borrow rooted at the argument is invalidated. Bare `self`
-is a read-only receiver and has nothing to declare; a `ref self` method may
-carry the set exactly like a free `ref` parameter (`ref self { data }`).
+List the fields inside the braces (`{ stats, cache }`). The empty set `{}` means
+no field is replaced, though the body can still write value-type storage. A
+`ref` parameter with no set may replace anything, so every borrow taken from the
+argument is invalidated. Plain `self` is read-only and has nothing to declare. A
+`ref self` method can take a set just like a `ref` parameter
+(`ref self { data }`).
+
+The body is checked against three rules:
 
 The body is verified against the declaration by three local rules:
 
 1. A write through the parameter (`item.stats = ...`) must target a declared
-   field — unless the field is pure value storage (an `int`, or any field with
-   no heap interior).
-2. A mutating method call on a field of the parameter (`item.stats.recount()`)
-   requires that field in the declared set.
-3. Forwarding the parameter to another `ref` parameter (or calling another
-   `ref self` method on the parameter itself) requires the callee's declared
-   set to be a subset of the caller's.
+   field, unless the field is pure value storage (an `int`, or any field with no
+   heap data inside).
+2. Calling a mutating method on a field of the parameter (`item.stats.recount()`)
+   requires that field to be in the set.
+3. Passing the parameter to another `ref` parameter, or calling another
+   `ref self` method on it, requires the callee's set to be a subset of yours.
 
 ```
 func bad = (ref Item item {}) {
@@ -918,16 +923,16 @@ func bad = (ref Item item {}) {
 // Error: 'bad' declares an empty field set, but the body writes item.stats
 ```
 
-A trait's method declaration carries the set, and calls through the trait type
-use it. A conforming method must declare a subset of the trait's set — a
-conformer that widens the set is rejected at the declaration.
+A trait method's declaration carries its set, and calls through the trait type
+use it. A method that implements it must declare a subset of the trait's set. A
+wider set is rejected at the method's declaration.
 
 #### One Object, Two Parameters
 
-A call can't pass one object to two parameters when the callee could free
-something through one of them while it reads through the other. The order of
-the arguments doesn't matter, the receiver of a method counts as an argument,
-and so does a field of the same object:
+You can't pass one object to two parameters if the function could free something
+through one of them while reading through the other. The order of the arguments
+doesn't matter. A method's receiver counts as an argument, and so does a field
+of the same object:
 
 ```
 func move_in = (ref Item item { stats }, Item from) {
@@ -941,15 +946,20 @@ move_in(ref item, item)
 // Error: Aliasing: 'item' passed as both 'item' and 'from'
 ```
 
-Declared field sets narrow the rule. A `ref` parameter with an empty set
-displaces nothing, so it may share its object; a part of the object may be
-passed beside it when the set doesn't name that part; and two `ref`
-parameters may share an object when their sets are disjoint. A System method
-may be given its own receiver as a plain argument (`x.add_to(x, y)`).
+Declared field sets relax this rule:
+
+- A `ref` parameter with an empty set replaces nothing, so it can share its
+  object.
+- You can pass a part of the object alongside it if the set doesn't name that
+  part.
+- Two `ref` parameters can share an object if their sets don't overlap.
+
+You can also pass a System method its own receiver as a plain argument
+(`x.add_to(x, y)`).
 
 ### Range Types
 
-Ranges produce an array of integers from `start` to `end` (exclusive):
+A range produces an array of the integers from `start` up to, but not including, `end`:
 
 ```
 const range = 0..10     // [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -957,7 +967,7 @@ const range = 0..10     // [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 ### Struct Types
 
-User-defined types with fields and methods:
+A struct is a user-defined type with fields and methods:
 
 ```
 pub struct Point {
@@ -970,7 +980,7 @@ pub struct Point {
 }
 ```
 
-Structs are constructed by calling the struct name as a function. A `#init` function is auto-generated with parameters for every field that has no default value:
+To construct a struct, call its name like a function. The compiler generates an `#init` with a parameter for every field that has no default value:
 
 ```
 const point = Point(5, 10)
@@ -978,9 +988,8 @@ const point = Point(5, 10)
 
 #### Readonly Fields
 
-A `readonly` field is readable wherever the field is visible, but assignable
-only from within the declaring struct's own methods (including its
-`extend` blocks):
+A `readonly` field can be read wherever it is visible, but only the declaring
+struct's own methods can assign it, including methods in its `extend` blocks:
 
 ```
 struct Counter {
@@ -999,11 +1008,11 @@ Console.write("\{c.count}")   // 1
 A method that changes a `readonly` field declares the change in its `out`
 contract (`out: self.count += 1`, `out: self.count = 0`; see [Length
 Effects](#length-effects)). A function that calls such a method on a `ref`
-parameter declares it too. That way a caller can tell from a signature
-alone which calls leave the field's facts intact.
+parameter declares it too. This way a signature alone tells you which calls
+leave facts about the field intact.
 
-Writing a `readonly` field from outside its declaring type is an error, and so
-is passing it to a `ref` parameter there (the callee could write it):
+Writing a `readonly` field from outside its type is an error. So is passing it
+to a `ref` parameter there, since the function could write it:
 
 ```
 struct Counter {
@@ -1015,10 +1024,10 @@ c.count = 5
 // Error: Cannot assign to readonly field 'count' from outside Counter
 ```
 
-The restriction covers the field's whole value. From outside the declaring
-type, a field nested inside a readonly one can't be assigned
-(`s.tally.n = 0`), and a mutating (`ref self`) method can't be called on it.
-Reading it, and calling its non-mutating methods, is fine:
+This covers the field's whole value. From outside the declaring type, you can't
+assign a field nested inside a `readonly` one (`s.tally.n = 0`) or call a
+mutating (`ref self`) method on it. You can still read it and call its
+non-mutating methods:
 
 ```
 struct Tally {
@@ -1044,12 +1053,12 @@ s.tally.add()
 // Error: Cannot call mutating method 'add' on readonly field 'tally' from outside Scores
 ```
 
-A `const` field, by contrast, is immutable everywhere — even inside the
-declaring type.
+A `const` field, by contrast, can't be changed anywhere, even inside its own
+type.
 
 ### Initializers
 
-Initializer functions must set all properties that don't have default values, and can set const property values. An `#init` is an instance lifecycle method: it declares its receiver like any other method — `ref self` when it writes fields (the usual shape), bare `self` when it doesn't, and a missing receiver is an error.
+An initializer must set every field that has no default value, and it can set `const` fields. Like any method, `#init` declares its receiver: `ref self` when it writes fields (the usual case), or plain `self` when it doesn't. Leaving out the receiver is an error.
 
 ```
 pub struct Point {
@@ -1067,12 +1076,13 @@ pub struct Point {
 
 ### Destroy Functions
 
-If a struct has a `#destroy` function, it runs automatically when the struct goes out of scope. The destroy function declares only its receiver (`self`, or `ref self` when it clears fields) and cannot be called manually — like every instance method, the receiver is required.
+If a struct has a `#destroy` function, it runs automatically when the struct
+goes out of scope. `#destroy` takes only its receiver (`self`, or `ref self` if
+it clears fields), which is required. You can't call it yourself.
 
-A struct declaring `#destroy` must be `mv struct` — the type is single-owner.
-A destructor on a copyable struct would run once per copy, and every copy
-would release the same resource; the checker rejects the copyable spelling,
-naming the fix.
+A struct with `#destroy` must be an `mv struct`, so it has a single owner. On a
+copyable struct, the destructor would run once per copy and release the same
+resource each time. The compiler rejects this and tells you the fix.
 
 ```
 pub mv struct Transaction {
@@ -1090,11 +1100,11 @@ pub mv struct Transaction {
 
 ### Owning Structs
 
-An `mv struct` is the single-owner escape hatch from copyable structs: its
-bindings MOVE instead of copy, and the declaration — not a field walk — is the
-ownership contract (a `#destroy` member requires the `mv struct` form).
-Heap resources (a `Box<T>`, a `List<T>`, an OS handle) live exactly as long
-as the binding that owns them, and `#destroy` runs at scope exit.
+An `mv struct` has a single owner. Binding one moves it instead of copying it,
+and declaring it `mv` is what makes it own things, whatever its fields are. A
+struct with `#destroy` must be declared this way. Its heap resources (a
+`Box<T>`, a `List<T>`, an OS handle) live exactly as long as the binding that
+owns them, and `#destroy` runs when the scope ends.
 
 ```
 mv struct Config {
@@ -1107,17 +1117,25 @@ var c3 = c.copy()  // deep copy: c stays valid
 var c4 = c         // Error: cannot copy 'Config' by value — use .copy() or mv
 ```
 
-Construction, methods (`ref self` for mutation), and `#destroy` follow the
-struct rules. Function parameters are **read-only by default** for every
-type; `ref` is a spelled mutable borrow the caller acknowledges at the call
-site; `mv` transfers ownership. A `mv string` parameter takes ownership of
-the buffer: the callee frees it at its exit, a `field = mv p` store takes it
-without a copy, and the caller's `mv` argument is invalidated afterwards (a
-literal is materialized into an owned copy at the call; a bare `string`
-parameter is a borrow with nothing to transfer, so pass `s.copy()`).
-Constructors' `mv string` params keep the copy convention — they
-strdup into their owning fields. Sharing within a scope is spelled at the
-binding — for a heap value that means aliasing its `Box`:
+Construction, methods (`ref self` for mutation), and `#destroy` follow the usual
+struct rules.
+
+Function parameters of every type are **read-only by default**. `ref` borrows a
+value mutably, and you write it at the call site too. `mv` transfers ownership.
+
+A `mv string` parameter takes ownership of the buffer:
+
+- The function frees it on exit, and `field = mv p` stores it without copying.
+- The caller's `mv` argument can't be used afterwards.
+- A literal is copied into an owned string at the call.
+- A plain `string` parameter is only borrowed, so there is nothing to transfer
+  from it. Pass `s.copy()`.
+
+Constructors are the exception: their `mv string` parameters copy the string
+into the owning field.
+
+To share a value within a scope, say so at the binding. For a heap value, that
+means aliasing its `Box`:
 
 ```
 mv struct Node {
@@ -1129,73 +1147,72 @@ ref Box<Node> q = p    // alias: owner defers its free; both names see writes
 q.value = 99           // p.value is now also 99 — one instance, two names
 ```
 
-A `ref` binding is an alias, not an owner: mutation through it requires the
-source to be `var`, and ownership cannot be transferred through it (move the
-owner instead). Assigning to the alias re-points the alias itself — `q =
-Box<Node>(...)` stops the aliasing and adopts the fresh instance into `q` (an
-ordinary owning binding from then on); the previously-aliased instance stays
-owned by `p`. A plain `var` copy of an alias source is a compile error —
-spell what you mean: `ref` to share, `mv` to transfer, `.copy()` for an
+A `ref` binding is an alias, not an owner. To change the value through it, the
+source must be a `var`. You can't transfer ownership through it, so move the
+owner instead. Assigning to the alias re-points it: after
+`q = Box<Node>(...)`, `q` stops being an alias and owns the new value, while
+`p` still owns the old one. Making a plain `var` copy of an aliased source is a
+compile error. Use `ref` to share, `mv` to transfer, or `.copy()` for an
 independent copy.
 
-See [Move-Only Structs](#move-only-structs) for the field rules, the copyable
-verifier, `Box<T>`, and the nullable lowerings.
+See [Move-Only Structs](#move-only-structs) for the field rules, the check on
+copyable structs, `Box<T>`, and how nullable values work.
 
 ### Copies, Moves and Borrows
 
-The model is two rules. **Reads are free**: a bare argument, an element or
-field read, a capture from a temporary — none of them demand a decision, and
-the source stays valid. **Creating a new owner from an existing value is
-spelled**: a binding, an assignment, an owning-field store, or a `mv`
-parameter pass spells `mv` to transfer (the source is invalidated — using it
-again is a "used after mv" error) or `.copy()` to duplicate it. A fresh
-temporary — a constructor call, a literal, a call result — moves in
-implicitly: it exists only to initialize. An element read is not a temporary
-for an owning type: `list.at(0)` names the slot, so owning one spells
-`.copy()` (or binds the slot in place with `ref`), and a chained read
-(`list.at(0).m.copy()`) copies only what it reaches. The table is the per-type
-detail of those two rules (which types can copy at all, and what each
-operation does); the compiler's error messages name the fix whenever a silent
-copy of an owning value is rejected:
+There are two rules.
 
-| Type                                                | Binding / assignment — creates an owner                                                                            | Argument pass — a read unless the parameter spells `mv`                                                  | Lambda capture — taken once, at creation                    | Destructure / element read                                                                                                                                                                     |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scalars (`int`, `float`, `bool`, `char`)            | copy                                                                                                               | copy                                                                                                     | copied at capture — a later write to the source is not seen | copies out                                                                                                                                                                                     |
-| `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                           | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read; `.at(i)` lends the element (`ref out`)                                                                                               |
-| copyable `struct` (value-only tuples, anon structs) | copies the fields                                                                                                  | copy                                                                                                     | copied at capture                                           | binds views into the source                                                                                                                                                                    |
-| `mv struct`, `mv enum`, owning tuple                | move only: `mv`, or `.copy()` where the type has one                                                               | bare is a read-only borrow; `mv` transfers and invalidates the donor                                     | moved — the donor is invalidated                            | owning fields need `mv` (or `.copy()` the base first); a temporary right-hand side moves implicitly; an element read (`a.at(i)`, `list.at(i)`, `map.get_or_panic(k)`) needs `.copy()` or `ref` |
-| `Box<T>`                                            | move only: `mv t = b`                                                                                              | no bare form — the parameter itself spells `mv` (transfer) or `ref` (alias)                              | moved — the donor is invalidated                            | — (field access is transparent through the box)                                                                                                                                                |
-| Array (`T[]`)                                       | copy                                                                                                               | passes (the parameter is const — mutation needs `ref`); a `mv` parameter + `mv xs` hands the buffer over | banned — arrays are heap-backed                             | `.at(i)` copies the element out                                                                                                                                                                |
-| `ref` (an alias to a heap instance)                 | aliases a `Box<T>`/class held in a `var` — both names see writes; no ownership through it (`mv` the owner instead) | only into a `ref` parameter, `ref` spelled at the call site — writes land in the caller's variable       | banned — borrowed references are not owned                  | —                                                                                                                                                                                              |
-| `view` (a borrowed slice)                           | re-binds the borrow                                                                                                | only into a `view T` parameter — `.to_string()` materializes an owned copy for `T`                       | banned — views are borrowed slices                          | —                                                                                                                                                                                              |
-| Closure / func value                                | moves implicitly — the donor is invalidated; no `mv` spelling                                                      | passes (the donor keeps it)                                                                              | moved — the donor is invalidated                            | —                                                                                                                                                                                              |
+- **Reads are free.** A bare argument, an element or field read, or a capture
+  from a temporary needs no decision from you, and the source stays valid.
+- **Creating a new owner from an existing value is spelled out.** For a binding,
+  an assignment, a store into an owning field, or a `mv` parameter, write `mv`
+  to transfer or `.copy()` to duplicate. After `mv`, using the source again is a
+  "used after mv" error.
 
-- **Bare passes are reads.** A bare argument never changes the caller's
-  ownership — the donor stays valid — so the pass column only differs from
-  binding where the pass isn't an ownership change. A plain parameter is the
-  callee-side `const`: a read-only slot that never takes the caller's value,
-  which is why a bare call site has no decision to make. The ownership
-  spelling is a binding rule because a `const`/`var` binding declares an
-  owner (it frees or replaces its state); `ref`/`view` bindings are the
-  borrow spellings, mirroring the parameter forms. That is what keeps reads
-  of owning values cheap: `f(config)`, `c.name`, and `xs.at(i)` never copy
-  or invalidate. `Box<T>` is the deliberate exception — a bare `Box`
-  parameter would be ambiguous about who owns the pointee, so it must spell
-  `mv` or `ref`.
-- **Destructuring without `mv` binds views** for value fields; owning fields
-  must spell `mv` (or read from a `.copy()`) — the same rule for named
-  structs, anonymous structs, and tuples (see [Destructuring](#destructuring)
-  and [Move Destructuring](#move-destructuring-and-literal-transfers)).
-- **Closures capture once, at creation** (see
-  [Anonymous Functions (Lambdas)](#anonymous-functions-lambdas)): owning
-  values move in and the donor is invalidated; arrays and views cannot be
+A fresh temporary (a constructor call, a literal, or a call result) moves in
+automatically, since it exists only to initialize something. For an owning type,
+an element read is not a temporary: `list.at(0)` names the slot. To own it,
+write `.copy()`, or bind the slot in place with `ref`. A chained read such as
+`list.at(0).m.copy()` copies only the part it reaches.
+
+The table shows what each operation does for each kind of type, including which
+types can be copied at all. When the compiler rejects a silent copy of an owning
+value, the error message names the fix.
+
+| Type                                                | Binding / assignment — creates an owner                                                                      | Argument pass — a read unless the parameter spells `mv`                                                  | Lambda capture — taken once, at creation                    | Destructure / element read                                                                                                                                                                     |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scalars (`int`, `float`, `bool`, `char`)            | copy                                                                                                         | copy                                                                                                     | copied at capture — a later write to the source is not seen | copies out                                                                                                                                                                                     |
+| `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                     | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read; `.at(i)` lends the element (`ref out`)                                                                                               |
+| copyable `struct` (value-only tuples, anon structs) | copies the fields                                                                                            | copy                                                                                                     | copied at capture                                           | binds views into the source                                                                                                                                                                    |
+| `mv struct`, `mv enum`, owning tuple                | move only: `mv`, or `.copy()` where the type has one                                                         | bare is a read-only borrow; `mv` transfers and invalidates the donor                                     | moved — the donor is invalidated                            | owning fields need `mv` (or `.copy()` the base first); a temporary right-hand side moves implicitly; an element read (`a.at(i)`, `list.at(i)`, `map.get_or_panic(k)`) needs `.copy()` or `ref` |
+| `Box<T>`                                            | move only: `mv t = b`                                                                                        | no bare form — the parameter itself spells `mv` (transfer) or `ref` (alias)                              | moved — the donor is invalidated                            | — (field access is transparent through the box)                                                                                                                                                |
+| Array (`T[]`)                                       | fixed-size: copy; `Array<T>` or built at run time: move only, `mv b = a` or `b = a.copy()`                   | passes (the parameter is const — mutation needs `ref`); a `mv` parameter + `mv xs` hands the buffer over | banned — arrays are heap-backed                             | `.at(i)` copies the element out                                                                                                                                                                |
+| `ref` (an alias to a heap instance)                 | aliases a `Box<T>` held in a `var` — both names see writes; no ownership through it (`mv` the owner instead) | only into a `ref` parameter, `ref` spelled at the call site — writes land in the caller's variable       | banned — borrowed references are not owned                  | —                                                                                                                                                                                              |
+| `view` (a borrowed slice)                           | re-binds the borrow                                                                                          | only into a `view T` parameter — `.to_string()` materializes an owned copy for `T`                       | banned — views are borrowed slices                          | —                                                                                                                                                                                              |
+| Closure / func value                                | moves implicitly — the donor is invalidated; no `mv` spelling                                                | passes (the donor keeps it)                                                                              | moved — the donor is invalidated                            | —                                                                                                                                                                                              |
+
+- **A bare argument is a read.** It never changes who owns the value, so the
+  caller's variable stays valid. A plain parameter acts like a `const` inside
+  the function: it is read-only and never takes the caller's value. That's why
+  you have nothing to decide at a bare call site. A `const` or `var` binding, on
+  the other hand, declares an owner, which frees or replaces its value. `ref`
+  and `view` bindings borrow, just like the matching parameter forms. So
+  `f(config)`, `c.name`, and `xs.at(i)` never copy or invalidate anything.
+  `Box<T>` is the deliberate exception: a bare `Box` parameter wouldn't say who
+  owns the value inside, so you must write `mv` or `ref`.
+- **Destructuring without `mv` binds views** of value fields. Owning fields need
+  `mv`, or a read from a `.copy()`. Named structs, anonymous structs, and tuples
+  all follow this rule (see [Destructuring](#destructuring) and
+  [Move Destructuring](#move-destructuring-and-literal-transfers)).
+- **Closures capture once, when they are created** (see
+  [Anonymous Functions (Lambdas)](#anonymous-functions-lambdas)). Owning values
+  move in, and the original can't be used afterwards. Arrays and views can't be
   captured at all.
 
 #### Returned Ownership (`out`, `mv out`, `ref out`)
 
-A function's return slot says who owns what it returns, the way a
-parameter's mode does for what it receives. Callers read the signature
-only, never the body:
+A function's return slot says who owns what it returns, just as a parameter's
+mode does for what it receives. Callers only need the signature, never the body:
 
 | Return slot | The caller gets                     | The body may return                                                                                                  |
 | ----------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -1203,12 +1220,12 @@ only, never the body:
 | `mv out T`  | an owned value moved out of storage | a value it owns                                                                                                      |
 | `ref out T` | a borrow of `self` or a parameter   | storage reached from `self` or a parameter, a `ref out` call on it, or a literal                                     |
 
-The container accessors (`at`, `at_or`, `first`, `get`, `get_or`, …) are
-`ref out`: an element read lends the slot rather than copying it. A store
-through an accessor (`xs.at(i) = v`, `buf.load(i) += 1`, `m.get(k) = v`)
-goes through the container's `set`; a container with no matching `set`
-rejects it, and passing an accessor call to a `ref` parameter
-(`bump(ref xs.at(i))`) is an error, since the callee would change a copy.
+The container accessors (`at`, `at_or`, `first`, `get`, `get_or`, …) return
+`ref out`, so reading an element lends the slot instead of copying it. Storing
+through an accessor (`xs.at(i) = v`, `buf.load(i) += 1`, `m.get(k) = v`) calls
+the container's `set`. If the container has no matching `set`, it's an error.
+Passing an accessor call to a `ref` parameter (`bump(ref xs.at(i))`) is also an
+error, since the function would change a copy.
 
 ```
 mv struct Shelf {
@@ -1224,8 +1241,8 @@ mv struct Shelf {
 }
 ```
 
-A `ref out` result is tied to the storage it came from: a mutation of that
-owner invalidates it (re-fetch it, or `.copy()` it to keep it):
+A `ref out` result is tied to the storage it came from. Changing the owner
+invalidates it, so fetch it again, or `.copy()` it to keep it:
 
 ```
 func first_then_add = (ref Shelf s, out string) {
@@ -1235,8 +1252,8 @@ func first_then_add = (ref Shelf s, out string) {
 }
 ```
 
-A `ref out` body that returns a new value is an error, since nothing would
-free it:
+A `ref out` body that returns a new value is an error, since nothing would free
+it:
 
 ```
 mv struct Shelf {
@@ -1249,23 +1266,22 @@ mv struct Shelf {
 ```
 
 A `ref out` function may lend any of its arguments (`at_or` lends its
-fallback), so a temporary argument (`xs.at_or(5, a + "!")`) lives until the
-end of the block the call is in. A borrowing variable from an outer block
-can't be re-pointed at such a result (`.copy()` it), and a `ref out` body
-can't pass a temporary argument through. Assigning the result to a variable
+fallback), so a temporary argument (`xs.at_or(5, a + "!")`) lives until the end
+of the block that contains the call. You can't re-point a borrowing variable
+from an outer block at such a result (`.copy()` it instead), and a `ref out`
+body can't pass a temporary argument through. Assigning the result to a variable
 or field that owns its string copies it.
 
-A function that forwards a `ref out` call through a plain `out T` gets a
-warning (with a quick fix adding `ref`): it works, but hands back a copy of
-what it most likely meant to lend.
+If a function returns a `ref out` call through a plain `out T`, you get a
+warning with a quick fix that adds `ref`. The code works, but it returns a copy
+of what you most likely meant to lend.
 
 ### Generic Structs
 
-Structs can declare type parameters using `<T>` syntax. The compiler
-monomorphizes: each concrete instantiation becomes its own type
-(`List<int>` → `List_int`), and every value occupies a uniform 8-byte slot on
-aarch64, so generic code needs no runtime type dispatch. `T` exists for
-compile-time type checking.
+A struct can declare type parameters with `<T>`. The compiler generates a
+separate type for each set of type arguments (`List<int>` becomes `List_int`),
+so generic code needs no runtime type dispatch. `T` exists for compile-time type
+checking.
 
 ```
 pub struct List<T> {
@@ -1282,7 +1298,7 @@ pub struct List<T> {
 }
 ```
 
-Generic structs are instantiated by providing concrete type arguments in the constructor call:
+To create a generic struct, give the type arguments in the constructor call:
 
 ```
 var numbers = List<int>()
@@ -1290,11 +1306,11 @@ numbers.push(42)
 const top = numbers.pop()
 ```
 
-A type argument may be nullable or an array, and the generic keeps the `?` or
-`[]`: a `List<int?>` takes `null`, and its elements read back as `int?`. This
-works for every generic: structs, functions and enums (`Option<int?>`).
-A nullable key hashes too: in a `Set<int?>` or a `Map<string?, V>`, `null` is
-one more key, distinct from `0` or `""`.
+A type argument can be nullable or an array, and the generic keeps the `?` or
+`[]`. A `List<int?>` accepts `null`, and its elements read back as `int?`. This
+works for every generic: structs, functions, and enums (`Option<int?>`).
+Nullable keys work too: in a `Set<int?>` or a `Map<string?, V>`, `null` is one
+more key, distinct from `0` or `""`.
 
 ```
 var scores = List<int?>()
@@ -1314,18 +1330,18 @@ seen.add(null)                       // a second key, not a duplicate of 0
 Console.write_line("\{seen.length}") // 2
 ```
 
-Type parameters can be used in:
+You can use type parameters in:
 
 - Field types
 - Parameter types
 - Return types (`out T`)
 
-Within the struct body, type parameters match any concrete type during type checking. At the call site, the type argument (`<int>`) ensures the correct types are enforced.
+Inside the struct body, a type parameter matches any concrete type during type checking. At the call site, the type argument (`<int>`) ensures the correct types are used.
 
-Each instantiation is its own type: a `List<float>` can't be passed where a
-`List<int>` is expected. That holds even for a type parameter no field uses,
-so a marker type can keep values that share a layout apart, such as points in
-two coordinate spaces:
+Each instantiation is its own type, so you can't pass a `List<float>` where a
+`List<int>` is expected. This holds even for a type parameter that no field
+uses. You can use such a marker type to keep values with the same layout apart,
+such as points in two coordinate spaces:
 
 ```
 struct World { }
@@ -1346,10 +1362,9 @@ const again = to_screen(screen)
 // Error: Type mismatch in param: Point<Screen> (expected Point<World>)
 ```
 
-Inside a generic body, `T()` **constructs** the bound type. The call defers
-at declaration and rewrites at specialization: a struct becomes its default
-constructor, a scalar becomes its zero value (`int` → `0`, `float` → `0.0`,
-`bool` → `false`, `string` → `""`). It composes with `out T` returns:
+Inside a generic body, `T()` **constructs** the type bound to `T`. A struct gets
+its default constructor, and a scalar gets its zero value (`int` → `0`, `float`
+→ `0.0`, `bool` → `false`, `string` → `""`). This works with `out T` returns:
 
 ```
 mv struct Item {
@@ -1370,12 +1385,11 @@ func first_push<T> = (ref StableList<T> list, T seed) {
 
 ### Generic Methods
 
-A method may declare its own type parameters after its name, alongside the
-struct's. Each call binds them — from the written type arguments
-(`p.map<string>(f)`), else from the arguments (a lambda's parameter and return
-types count), else from the expected type — and the compiler specializes one
-copy of the method per binding (`map<U>` on `Pair<int>` called with
-`U = bool` becomes `Pair_int.map_bool`):
+A method can declare its own type parameters after its name, in addition to the
+struct's. Each call binds them from the written type arguments
+(`p.map<string>(f)`), else from the arguments (including a lambda's parameter
+and return types), else from the expected type. The compiler generates one copy
+of the method for each binding:
 
 ```
 mv struct Pair<T> {
@@ -1397,8 +1411,7 @@ const total = p.fold(0, (int acc, int x, out int) => acc + x)
 const same = p.map<int>((int x, out int) => x)
 ```
 
-A type parameter that nothing binds is an error that asks for the type
-arguments:
+If nothing binds a type parameter, you get an error asking for the type arguments:
 
 ```
 struct Maker {
@@ -1415,11 +1428,11 @@ m.make()    // Error: Cannot infer 'V' for generic method Maker.make
 
 ### Anonymous Structs
 
-An anonymous struct is an inline collection of named fields written `[ field = value, ... ]`. It has no declared name — the compiler generates one, and every literal with the same field names and types shares a single generated type, regardless of the order the fields are written in.
+An anonymous struct is an inline set of named fields written `[ field = value, ... ]`. It has no declared name; the compiler generates one. Literals with the same field names and types share that type, whatever order the fields are written in.
 
 #### As standalone values
 
-Used as a value, an anonymous struct is materialized into a generated struct so its fields can be read and destructured like any struct:
+When used as a value, an anonymous struct becomes a real struct, so you can read its fields and destructure it like any other:
 
 ```
 const p = [ name = "bob", age = 5 ]
@@ -1430,11 +1443,11 @@ var [width, height] = box                 // destructure by field name
 Console.write("\{width * height}")       // 12
 ```
 
-The type is inferred from the literal and has no source-level name, so an anonymous struct can only be used where its type can be inferred — a `const`/`var` initializer, a reassignment, or a return value. It is not implicitly coerced to a named struct; to build a named struct, call its constructor.
+Its type is inferred from the literal and has no name you can write. So you can use an anonymous struct only where the type can be inferred: a `const` or `var` initializer, a reassignment, or a return value. It doesn't convert to a named struct. To build a named struct, call its constructor.
 
 #### Overriding fields on construction
 
-A struct literal may be seeded from a base expression with `..`, then override fields by name. The base runs first (its required fields are set positionally by the constructor call); each named field must have a declared default and is applied after the base is constructed:
+A struct literal can start from a base expression with `..` and then override fields by name. The base runs first, with its required fields set positionally in the constructor call. Then the overrides are applied. Each overridden field must have a declared default:
 
 ```
 struct LayoutParams {
@@ -1446,7 +1459,7 @@ const LayoutParams DEF = [ .. LayoutParams(), grow = 2, shrink = 3 ]
 const LayoutParams ONE = [ .. LayoutParams(), grow = 7 ]
 ```
 
-The base may be any value-struct expression — a constructor call, a factory function's result, or a plain variable (a copy; a mv struct requires `mv` or `.copy()`):
+The base can be any value-struct expression: a constructor call, a factory function's result, or a plain variable. A variable is copied, and an `mv struct` requires `mv` or `.copy()`:
 
 ```
 func layout = (int grow, out LayoutParams) {
@@ -1458,11 +1471,11 @@ const LayoutParams TWO = [ .. DEF, grow = 2 ]
 const LayoutParams THREE = layout(7)
 ```
 
-`[ .. <base>, ... ]` is an ordinary expression and works in declarations, assignments, return values, and call arguments. The base runs before the overrides. Overrides may only target fields with a declared default; required fields are set positionally by the constructor call.
+`[ .. <base>, ... ]` is an ordinary expression, so it works in declarations, assignments, return values, and call arguments. The base runs before the overrides. Overrides can only target fields with a declared default. Set required fields positionally in the constructor call.
 
 ### Tuple Types
 
-Tuples are anonymous struct types with positional fields named `_0`, `_1`, `_2`, etc. They allow grouping heterogeneous values without defining a named struct.
+A tuple is an anonymous struct with positional fields named `_0`, `_1`, `_2`, and so on. Tuples group values of different types without a named struct.
 
 #### Tuple Type Declaration
 
@@ -1478,7 +1491,7 @@ const things = [1, "first"]                  // inferred as [int, string]
 const triple = [42, "hello", true]           // [int, string, bool]
 ```
 
-When no explicit type is provided, a bracket-enclosed heterogeneous list is inferred as a tuple. To create a typed array instead, use `Array<T>`:
+Without an explicit type, a bracketed list of different types is inferred as a tuple. To create a typed array instead, use `Array<T>`:
 
 ```
 const Array<int> nums = [1, 2, 3]            // typed array, not tuple
@@ -1487,7 +1500,7 @@ const mixed = [1, "hello"]                   // inferred as [int, string] tuple
 
 #### Tuple Field Access
 
-Tuple fields are accessed with underscore-prefixed indices:
+Access tuple fields by their underscore-prefixed index:
 
 ```
 const things = [42, "answer"]
@@ -1496,8 +1509,8 @@ Console.write("\{things._0} \{things._1}")  // "42 answer"
 
 #### Destructuring Tuples
 
-Tuples can be destructured into individual variables. See [Destructuring](#destructuring)
-for the full set of forms (arrays and structs are also supported):
+You can destructure a tuple into separate variables. See
+[Destructuring](#destructuring) for all the forms, including arrays and structs:
 
 ```
 func get_person = (int id, out [string, int]) {
@@ -1508,7 +1521,7 @@ var [name, age] = get_person(12)
 Console.write("\{name} \{age}")  // "Andrew 112"
 ```
 
-Destructuring also works with tuple literals:
+Tuple literals can be destructured too:
 
 ```
 var [a, b] = [11, "hello"]
@@ -1530,7 +1543,7 @@ Console.write("\{p._0} \{p._1}")  // "10 20"
 
 #### Tuples as Struct Fields
 
-Tuples can be used as struct fields:
+A struct field can be a tuple:
 
 ```
 mv struct Container {
@@ -1543,8 +1556,8 @@ Console.write("\{c.payload._0} \{c.payload._1}")  // "99 bottles"
 
 #### Tuple Concatenation
 
-`+` concatenates two tuples. The result is a wider tuple — the left operand's
-elements followed by the right operand's:
+`+` joins two tuples into a wider one, with the left operand's elements followed
+by the right operand's:
 
 ```
 const pair = [1, "a"]
@@ -1554,8 +1567,8 @@ Console.write("\{triple._2} \{triple._3}")  // "2 true"
 
 #### Arrays of Tuples
 
-An array type whose element is a tuple is written `[T1, T2][]`; the
-`Array<T>` alias accepts the same spelling:
+An array of tuples has the type `[T1, T2][]`, and `Array<T>` accepts the same
+spelling:
 
 ```
 const [int, bool][] flags = [[1, true], [2, false]]
@@ -1563,23 +1576,22 @@ const Array<[int, bool]> same = [[3, true]]
 Console.write("\{flags.at(1)._0}")  // "2"
 ```
 
-A bracket-enclosed literal whose elements are same-shaped tuples infers as
-an array of tuples (heterogeneous elements still infer a single tuple).
-The same spelling extends to anonymous enums — `[.ok(int), .error][]` is
-an array whose elements are matched with the usual `case` forms. Tuple
-elements that own heap resources (a `string` or mv-struct field) are
-supported: their fields are seeded as heap copies and the array's
-teardown frees them exactly once. Read such a field with `.copy()` when
-binding it to a local, and bind an element before destructuring it —
-`var [a, b] = pairs.at(i)` is rejected (the element copy would share the
-array's fields); use `var e = pairs.at(i)` instead.
+A bracketed literal whose elements are tuples of the same shape is inferred as
+an array of tuples. Elements of different types still infer a single tuple.
+Anonymous enums work the same way: `[.ok(int), .error][]` is an array whose
+elements you match with the usual `case` forms.
+
+Tuple elements can own heap resources (a `string` or `mv struct` field). The
+array gets its own heap copies and frees each exactly once. Use `.copy()` when
+you bind such a field to a local. Bind an element before destructuring it:
+`var [a, b] = pairs.at(i)` is rejected, because the copy would share the array's
+fields. Use `var e = pairs.at(i)` instead.
 
 #### Nested Arrays
 
-An array whose elements are arrays is written `T[][]` (or
-`Array<Array<T>>`); deeper chains (`T[][][]`, `Array<Array<Array<T>>>`) are
-supported up to five levels. Every level is a heap array with its own
-length, so inner rows may differ in length:
+An array of arrays is written `T[][]` or `Array<Array<T>>`. You can nest up to
+five levels (`T[][][]`, `Array<Array<Array<T>>>`, and so on). Every level is a
+heap array with its own length, so rows can differ in length:
 
 ```
 const int[][] grid = [[1, 2], [3, 4]]
@@ -1589,17 +1601,16 @@ Console.write("\{grid.at(1).at(0)} \{grid.at(0).length}")  // "3 2"
 Console.write("\{cube.at(0).at(1).at(1)}")                  // "3"
 ```
 
-A bracket-enclosed literal whose elements are array literals infers a
-nested array. Any element type is allowed, including owning ones —
-`string[][]`, arrays of `mv` structs — and the scope-exit destroy walks
-reclaim every row and its owned slots exactly once. A nested-array value is
-a single pointer, so it can be returned from functions, passed as a
-parameter, and stored in a struct field; `mv` transfers it between
-owners.
+A bracketed literal whose elements are array literals is inferred as a nested
+array. Elements can be of any type, including owning ones such as `string[][]`
+or arrays of `mv` structs. Every row and every owned element is freed exactly
+once when the scope ends. A nested array is a single pointer, so you can return
+it, pass it as a parameter, or store it in a struct field. Use `mv` to transfer
+it to another owner.
 
 #### Variadic Tuple Parameters
 
-Functions can accept variable numbers of tuple arguments using `...` before a tuple type:
+Put `...` before a tuple type to accept any number of tuple arguments:
 
 ```
 func sum_pairs = (...[int, int] pairs, out int) {
@@ -1616,7 +1627,7 @@ sum_pairs([1, 2], [3, 4])  // 10 (1+2 + 3+4)
 sum_pairs()                 // 0
 ```
 
-Variadic tuples can be mixed with regular parameters:
+You can mix variadic tuples with regular parameters:
 
 ```
 func sum_with_base = (int base, ...[int, int] pairs, out int) {
@@ -1632,7 +1643,7 @@ func sum_with_base = (int base, ...[int, int] pairs, out int) {
 sum_with_base(100, [1, 2], [3, 4])  // 110
 ```
 
-Variadic tuples work with mixed types:
+Variadic tuples can hold mixed types:
 
 ```
 func first_parts = (...[string, int] pairs, out string) {
@@ -1650,9 +1661,9 @@ first_parts(["count", 1], ["sum", 2])  // ">countsum"
 
 ### Anonymous Enums
 
-An anonymous enum is an inline sum type written `[.case, .case(Type, ...), ...]`. It has no declared name — the compiler generates one, and every annotation with the same case names and payload types shares a single generated type, regardless of the order the cases are written in.
+An anonymous enum is an inline sum type written `[.case, .case(Type, ...), ...]`. It has no declared name; the compiler generates one. Annotations with the same case names and payload types share that type, whatever order the cases are written in.
 
-Unlike an anonymous struct (a value whose type is inferred), an anonymous enum is written as a _type_: a single-case literal like `.error("bad")` cannot imply the full case set, so the bracketed form appears in annotations and values use the existing `.case` shorthand, resolved against the context type.
+An anonymous struct is a value whose type is inferred, but an anonymous enum is written as a _type_. A single-case literal like `.error("bad")` can't tell the compiler the full set of cases. So the bracketed form goes in annotations, and values use the `.case` shorthand, resolved against the expected type.
 
 ```
 func parse_age = (string s, out [.ok(int), .error(string)]) {
@@ -1666,7 +1677,7 @@ match result {
 }
 ```
 
-Cases may carry no payload, and the type can be used anywhere a named enum can — parameter types, return types, and declarations:
+A case can have no payload. You can use the type anywhere a named enum can go, including parameter types, return types, and declarations:
 
 ```
 func describe = ([.some(int), .none] opt, out string) {
@@ -1679,21 +1690,20 @@ func describe = ([.some(int), .none] opt, out string) {
 Console.write(describe(.none))  // "none"
 ```
 
-Like anonymous structs, anonymous enums are not implicitly coerced to or from named enums.
+Like anonymous structs, anonymous enums don't convert to or from named enums.
 
 ### Destructuring
 
-The `var [ ... ] = expr` (or `const [ ... ] = expr`) form binds one or more
-names by pulling values out of the right-hand side. The kind of value on the
-right determines how the brackets are interpreted — no extra syntax is needed
-to distinguish them:
+`var [ ... ] = expr` (or `const [ ... ] = expr`) binds one or more names to
+values pulled out of the right-hand side. The kind of value on the right decides
+how the brackets are read:
 
-- **Tuple** — bind positionally via `_0`, `_1`, ... (see [Tuple Types](#tuple-types))
-- **Array** — bind positionally by index (`.at(i)`)
-- **Struct** — bind by field name
+- **Tuple**: binds by position, using `_0`, `_1`, and so on (see [Tuple Types](#tuple-types))
+- **Array**: binds by index (`.at(i)`)
+- **Struct**: binds by field name
 
-A binding name of `_` discards that position for arrays and tuples (no
-variable is introduced):
+For arrays and tuples, the name `_` skips that position without creating a
+variable:
 
 ```
 const int[] nums = [1, 2, 3]
@@ -1703,8 +1713,7 @@ Console.write("\{first} \{last}")  // "1 3"
 
 #### Array Destructuring
 
-A bracket-enclosed list of names on the left of an array binds each element by
-position:
+A bracketed list of names on the left binds each array element by position:
 
 ```
 const int[] arr = [1, 2, 3]
@@ -1712,26 +1721,25 @@ var [a, b, c] = arr
 Console.write("\{a} \{b} \{c}")  // "1 2 3"
 ```
 
-Array destructuring is positional — the first name binds to index 0, the
-second to index 1, and so on. Renaming (`[0 = first]`) is not supported for
-arrays.
+The first name gets index 0, the second index 1, and so on. Renaming
+(`[0 = first]`) isn't supported for arrays.
 
-Because each position is a compile-time constant, arrays may only be
-destructured when their length is **known at compile time** (literals, constant
-ranges, `Array.with`, etc.). Destructuring more values than the array holds is a
+You can destructure an array only when its length is **known at compile time**
+(literals, constant ranges, `Array.with`, and so on), because each position is a
+compile-time constant. Destructuring more values than the array holds is a
 compile error:
 
 ```
 var [a, b, c] = [1, 2]  // error: cannot destructure index 2 of an array with length 2
 ```
 
-Destructuring an array whose length is not statically known (for example a
-function parameter typed `int[]`) is also a compile error.
+Destructuring an array whose length isn't known at compile time, such as an
+`int[]` function parameter, is also a compile error.
 
 #### Tuple Destructuring
 
-A tuple on the right-hand side is bound positionally — the first name binds to
-`_0`, the second to `_1`, and so on:
+A tuple binds by position: the first name gets `_0`, the second `_1`, and so
+on:
 
 ```
 var [a, b] = [11, "hello"]
@@ -1746,8 +1754,7 @@ var [a, b, c] = [1, "two"]  // error: cannot destructure index 2 of a tuple with
 
 #### Struct Destructuring
 
-A struct on the right-hand side is destructured **by field name**. A
-bare name binds a field of the same name:
+A struct is destructured **by field name**. A bare name binds the field with that name:
 
 ```
 struct Point {
@@ -1760,7 +1767,7 @@ var [x, y] = p
 Console.write("\{x} \{y}")  // "3 4"
 ```
 
-To bind a field to a differently named variable, use `[ field = name ]`:
+To give the variable a different name, use `[ field = name ]`:
 
 ```
 const p = Point(3, 4)
@@ -1768,8 +1775,7 @@ var [x = px, y = py] = p
 Console.write("\{px} \{py}")  // "3 4"
 ```
 
-Fields can be destructured partially — only the named fields are bound, in any
-order:
+You can destructure just some fields, in any order:
 
 ```
 struct Box {
@@ -1783,8 +1789,8 @@ var [width = w, depth = d] = b
 Console.write("\{w} \{d}")  // "2 6"
 ```
 
-A mv struct destructures identically — use `mv` to take ownership of a
-field instead of binding a view (see
+An `mv struct` destructures the same way. Use `mv` to take ownership of a field
+instead of binding a view (see
 [Move Destructuring](#move-destructuring-and-literal-transfers)):
 
 ```
@@ -1798,16 +1804,15 @@ var [count = mv n, total = mv t] = c
 Console.write("\{n} \{t}")  // "5 50"
 ```
 
-Referencing a field that does not exist on the struct is a compile
-error. Without `mv`, the destructured bindings are non-mv views into
-the right-hand side value, so they are not freed at scope exit (the
-right-hand side retains ownership).
+Naming a field that the struct doesn't have is a compile error. Without `mv`,
+the bindings are views into the right-hand value. The right-hand value keeps
+ownership, so the bindings are not freed when the scope ends.
 
 #### Move Destructuring and Literal Transfers
 
-A binding prefixed with `mv` takes OWNERSHIP of the destructured field
-instead of binding a view. The field's storage is revalidated (replaced with
-a fresh default of its type), so the right-hand side's cleanup stays sound:
+A binding prefixed with `mv` takes ownership of the field instead of viewing it.
+The field is replaced with a fresh default value of its type, so the right-hand
+value can still be cleaned up safely:
 
 ```
 func make = (out [List<string>, List<int>]) {
@@ -1820,9 +1825,9 @@ var [mv a, mv b] = make()
 Console.write("\{a.length} \{b.length}")   // 0 0 — a and b own their lists
 ```
 
-The explicit `mv` is only needed when the source outlives the binding.
-Because a temporary right-hand side (a call or a literal) exists only to
-feed the bindings, its fields are transferred WITHOUT `mv`:
+You need `mv` only when the source outlives the binding. A temporary right-hand
+side (a call or a literal) exists only to feed the bindings, so its fields are
+transferred without `mv`:
 
 ```
 func make = (out [List<string>, List<int>]) {
@@ -1834,20 +1839,19 @@ func make = (out [List<string>, List<int>]) {
 var [a, b] = make()      // the temp dies after the bindings: a and b own
 ```
 
-The same last-use inference applies to the literal's own elements: `[t, c]`
-transfers `t` and `c` when neither is read again afterward; if one is read
-later, that element is rejected exactly like the declaration-path copy rule
-(`use 'mv t' or 't.copy()'`). Both binding forms accept the prefix —
-positional (`[mv a]`) and renamed (`[field = mv name]`). Moved bindings
-are ordinary owned values: they are freed at scope exit, and the moved-out
-source may not be used again. Arrays cannot be move-destructured (an element
-has no field storage to revalidate).
+The same last-use rule applies to a literal's own elements. `[t, c]` transfers
+`t` and `c` if neither is read again. If one is read later, that element is
+rejected, just like a copy in a declaration (`use 'mv t' or 't.copy()'`). Both
+binding forms accept `mv`: positional (`[mv a]`) and renamed
+(`[field = mv name]`). Moved bindings are ordinary owned values. They are freed
+when the scope ends, and you can't use the moved-out source again. Arrays can't
+be move-destructured, because an element has no field to reset.
 
 ### Trait Types
 
-Interfaces that can be implemented by structs. Every trait method is an
-instance method, so its signature declares a `self` (or `ref self`)
-receiver — a trait method with no receiver is a compile error:
+A trait is an interface that structs can implement. Every trait method is an
+instance method, so its signature declares a `self` or `ref self` receiver.
+Leaving it out is a compile error:
 
 ```
 pub trait Addable {
@@ -1855,13 +1859,13 @@ pub trait Addable {
 }
 ```
 
-`#self` in a type position is the conformer's own type: `add` takes
-another instance of the same type and returns one. Inside a trait default
-body, `#self` also names the conformer in expression position (e.g.
-`META.info(#self)`), which is how the reflection defaults in the standard
-library derive methods per conforming struct.
+In a type position, `#self` means the implementing type. Here `add` takes
+another value of the same type and returns one. In a trait's default method
+body, `#self` also names that type in expressions (e.g. `META.info(#self)`).
+The standard library's reflection defaults use this to derive methods for each
+struct.
 
-Structs implement traits using `:` syntax. Multiple traits are separated by commas:
+A struct implements traits by listing them after `:`, separated by commas:
 
 ```
 trait Animal {
@@ -1878,13 +1882,13 @@ struct Dog : Animal, Named {
 }
 ```
 
-Structs implementing a trait can be assigned to trait-typed variables:
+You can assign a struct to a variable of a trait type it implements:
 
 ```
 const Named named = Dog()
 ```
 
-Trait functions without bodies are declarations (the implementing struct must provide the body):
+A trait function without a body is a declaration, so each implementing struct must provide the body:
 
 ```
 pub trait Printable {
@@ -1894,7 +1898,7 @@ pub trait Printable {
 
 ### Extension Methods
 
-Methods may be added to an existing struct outside its body with an `extend` block. Only methods may be added — fields would change the type's layout, which a value-type language cannot do out of line. Once merged, the methods are indistinguishable from ones declared in the original body: same dispatch, same visibility, same name-overloading rules.
+An `extend` block adds methods to a struct outside its body. You can add only methods, since new fields would change the type's layout. The added methods behave exactly like ones declared in the struct: same dispatch, same visibility, and same overloading rules.
 
 ```
 struct Point {
@@ -1912,9 +1916,9 @@ const p = Point(3, 4)
 const m = p.manhattan()
 ```
 
-`extend` blocks may appear before or after the type they target, and may target a type from another module (including standard-library types). A method that redeclares an existing method name with the same parameter types is a duplicate error; overloads with differing parameter types are allowed. A method declared `extend` can call an in-body method on the same type, and vice versa.
+An `extend` block can come before or after its target type, and can target a type from another module, including standard library types. Redeclaring a method name with the same parameter types is a duplicate error. Overloads with different parameter types are allowed. A method in an `extend` block can call one in the struct body, and the reverse.
 
-An `extend` may also make an existing type conform to one or more traits out of line by listing them after `:`. The required trait methods may be supplied in the same extend's body, another extend, or the original body:
+An `extend` can also make an existing type implement traits: list them after `:`. The required methods can be in this `extend` block, another one, or the struct body:
 
 ```
 trait Describable {
@@ -1934,11 +1938,11 @@ extend struct Circle : Describable {
 const Describable s = Circle(5)
 ```
 
-A trait the target already conforms to (from its body or a prior `extend`) is a duplicate error. Out-of-line conformance is indistinguishable from body-declared conformance: same vtable dispatch, same generic-trait argument handling, same auto-derived methods.
+Naming a trait the type already implements, from its body or an earlier `extend`, is a duplicate error. A trait added this way behaves exactly like one declared in the struct body: same dispatch, same generic trait arguments, and same derived methods.
 
 ## Enums
 
-Enums are used to define a restricted set of options:
+An enum defines a fixed set of options:
 
 ```
 pub enum Direction {
@@ -1951,7 +1955,7 @@ pub enum Direction {
 var direction = Direction.north
 ```
 
-Enum values can be compared and reassigned:
+You can compare and reassign enum values:
 
 ```
 if direction == Direction.north {
@@ -1962,7 +1966,7 @@ const label = if direction == Direction.north -> "N"
               else -> "S"
 ```
 
-Enum shorthand syntax (`.case_name`) can be used when the type is known from context:
+When the type is known from context, you can write just the case name (`.case_name`):
 
 ```
 var Direction dir = .east
@@ -1973,9 +1977,9 @@ if dir == .north {
 }
 ```
 
-Shorthand is resolved in declarations with explicit type, assignments (inferred from target type), and comparisons (inferred from left operand type). Cases with associated data take their payloads in the shorthand too — `.rect(10, 20)` where `Shape` is the known type — or use the full form `EnumName.case(args)`.
+The shorthand works in declarations with an explicit type, in assignments (the type comes from the target), and in comparisons (the type comes from the left operand). A case with associated data takes its values in the shorthand too: `.rect(10, 20)` where `Shape` is the known type. You can also use the full form, `EnumName.case(args)`.
 
-Enum cases can contain information:
+A case can carry data:
 
 ```
 pub enum Status {
@@ -1986,7 +1990,7 @@ pub enum Status {
 const result = Status.fail(5)
 ```
 
-Enum cases can have multiple fields:
+A case can have several fields:
 
 ```
 pub enum Shape {
@@ -1997,7 +2001,7 @@ pub enum Shape {
 const shape = Shape.rect(10, 20)
 ```
 
-A payload may be nullable or an array (an array owns heap memory, so its enum is `mv`):
+A case's data may be nullable or an array. An array owns heap memory, so an enum that holds one is `mv`:
 
 ```
 pub mv enum Reading {
@@ -2011,7 +2015,7 @@ const many = Reading.batch([20, 21, 19])
 
 ### Enum Methods and Traits
 
-An enum can declare methods after its cases and conform to traits, like a struct:
+Like a struct, an enum can declare methods after its cases and conform to traits:
 
 ```
 pub enum Shape: Stringable {
@@ -2030,14 +2034,14 @@ const shape = Shape.rect(10, 20)
 Console.write("\{shape.area()} \{shape.to_string()}")
 ```
 
-Enum methods take `self` by value — an enum is a value, so there is no `ref self`. Generic enums cannot declare methods or traits yet.
+Enum methods take `self` by value. An enum is a value, so there is no `ref self`. Generic enums can't declare methods or traits yet.
 
-Some methods are derived, so the enum doesn't have to write them. A method the enum writes itself replaces the derived one.
+The compiler derives some methods, so you don't have to write them. If you write one yourself, yours replaces the derived one.
 
-- Every enum has `copy()`. For a `mv` enum it is a deep copy: each owning payload is copied.
+- Every enum has `copy()`. On a `mv` enum it is a deep copy: each value the enum owns is copied.
 - `Stringable` derives `to_string()`, which prints the case and its named fields: `Shape.rect(width=10, height=20)`.
-- `Hashable` derives `hash()` from the case and its payloads.
-- `Equatable` derives `eq` / `ne`, so `==` and `!=` compare payloads as well as cases. Without it, `==` on an enum with data compares the case only: `Status.fail(1) == .fail(2)` is true.
+- `Hashable` derives `hash()` from the case and its data.
+- `Equatable` derives `eq` / `ne`, so `==` and `!=` compare the data as well as the case. Without it, `==` on an enum with data compares only the case: `Status.fail(1) == .fail(2)` is true.
 
 ```
 pub mv enum Event: Equatable, Hashable {
@@ -2052,11 +2056,11 @@ if e == c && e != Event.log("bye") {
 }
 ```
 
-A `mv` enum can be a `mv` parameter or field, like a `mv` struct.
+Like a `mv` struct, a `mv` enum can be a `mv` parameter or field.
 
 ### Generic Enums
 
-Enums can declare type parameters. Case payloads may use them; each concrete instantiation gets its own monomorphized type (`Result<int, string>` becomes `Result_int_string`):
+Enums can declare type parameters, and case data may use them. Each concrete set of type arguments produces its own type (`Result<int, string>` becomes `Result_int_string`):
 
 ```
 pub enum Result<T, E> {
@@ -2071,14 +2075,14 @@ match result {
 }
 ```
 
-Shorthand cases resolve against the concrete instantiation, and the full form uses the generic name (type arguments inferred from context, or written explicitly):
+A shorthand case resolves against the concrete type. The full form uses the generic name, with type arguments inferred from context or written explicitly:
 
 ```
 var Option<int> found = Option.some(4)
 found = .none
 ```
 
-The core library ships two generic enums. `Result` is declared `checked`:
+The core library has two generic enums. `Result` is declared `checked`:
 
 ```
 pub checked enum Result<T, E> {
@@ -2092,11 +2096,11 @@ pub enum Option<T> {
 }
 ```
 
-Because `Result` is checked, a fallible call's value may not be silently discarded — see [Checked Enums](#checked-enums).
+Because `Result` is checked, you can't silently discard the value of a fallible call. See [Checked Enums](#checked-enums).
 
 ### Checked Enums
 
-An enum declared with the `checked` modifier may not have its values silently discarded: a statement-position call whose result is a checked enum value is a compile error. Bind the value or match on it — ignoring is fine, it just has to be deliberate (`_` discards explicitly):
+The `checked` modifier means an enum's values can't be silently discarded. A call that stands alone as a statement and returns a checked enum is a compile error. Bind the value or match on it. You can still ignore it, but you have to do so on purpose, with `_`:
 
 ```
 pub checked enum Attempt {
@@ -2116,21 +2120,24 @@ match try_it() {
 }
 ```
 
-A bare statement call discards the value and is rejected:
+A bare call statement discards the value and is rejected:
 
 ```
 try_it()  // error: value of checked enum Attempt is discarded
 ```
 
-`checked` composes with visibility and generics (`pub checked enum Result<T, E>`), and carries across monomorphized instantiations (`Result<int, string>` stays checked).
+You can combine `checked` with visibility and generics (`pub checked enum Result<T, E>`). It applies to every concrete type made from the enum, so `Result<int, string>` is checked too.
 
 ## Errors
 
-Fallible functions declare `out T ! E`; callers handle, pass on, or discard at the point of encounter. There is no throwing and no handling "somewhere up the chain" — the semantics are exactly the checked-enum machinery: `T ! E` is the type `Result<T, E>`, and an `error` enum is an always-checked enum.
+A function that can fail declares `out T ! E`. The caller handles the error, passes it on, or discards it right at the call. Nothing is thrown, and an error can't be handled "somewhere up the chain". Errors work exactly like checked enums: `T ! E` is the type `Result<T, E>`, and an `error` enum is an enum that is always checked.
 
 ### Error Enums
 
-The `error` keyword declares an error enum — the third specialized declaration next to `enum` and `bitset`. An error enum IS an enum: cases, payloads, `match`, and `.case` shorthand all work unchanged. The keyword adds two semantics: it is always `checked` (a statement-position discard is a compile error, `var _ =` is the deliberate discard), and it is the only kind of type that may appear after `!`.
+The `error` keyword declares an error enum. It sits alongside `enum` and `bitset`. An error enum is an enum: cases, data, `match`, and `.case` shorthand all work the same way. The keyword adds two rules:
+
+- It is always `checked`. Discarding a value with a bare statement is a compile error; `var _ =` discards it on purpose.
+- It is the only kind of type that may follow `!`.
 
 ```
 error FetchError {
@@ -2144,7 +2151,7 @@ func fetch = (string url, out Result<int, FetchError>) {
 var _ = fetch("u")   // deliberate discard
 ```
 
-A case payload that owns heap memory takes the `mv` spelling, exactly like a plain enum:
+A case whose data owns heap memory needs `mv`, just as in a plain enum:
 
 ```
 mv error ParseError {
@@ -2152,7 +2159,7 @@ mv error ParseError {
 }
 ```
 
-Like any enum, an error enum can declare methods and conform to traits, with the same derived methods (see [Enum Methods and Traits](#enum-methods-and-traits)):
+Like any enum, an error enum can declare methods and conform to traits, and it gets the same derived methods (see [Enum Methods and Traits](#enum-methods-and-traits)):
 
 ```
 error ParseError: Stringable, Equatable {
@@ -2172,11 +2179,11 @@ func report = (ParseError e, out string) {
 }
 ```
 
-`error` is a reserved word. A plain enum after `!` is a compile error: declare it `error`, or spell `Result<T, Direction>` explicitly.
+`error` is a reserved word. Putting a plain enum after `!` is a compile error. Declare it with `error`, or write `Result<T, Direction>` explicitly.
 
 ### The `T ! E` Result Form
 
-In a function's `out` position, `T ! E` is sugar for `Result<T, E>`:
+In a function's `out` position, `T ! E` is short for `Result<T, E>`:
 
 ```
 error FetchError {
@@ -2191,9 +2198,15 @@ func fetch = (string url, out int ! FetchError) {
 }
 ```
 
-A function declared with `!` LIFTS bare returns: a value of `T` becomes `Result.ok(value)`, a value or `.case` shorthand of `E` becomes `Result.fail(value)`, and an explicit `Result` value passes through. Resolution order: as-is, then `T`, then `E`. An explicit `out Result<T, E>` keeps today's explicit behavior — only the `!` spelling lifts.
+A function declared with `!` wraps the values you return:
 
-Callers handle the result with the ordinary enum machinery:
+- A value of type `T` becomes `Result.ok(value)`.
+- A value or `.case` shorthand of `E` becomes `Result.fail(value)`.
+- An explicit `Result` value passes through unchanged.
+
+The compiler tries the value as it is first, then as `T`, then as `E`. Only the `!` form wraps values. A function declared with `out Result<T, E>` does not.
+
+Callers handle the result like any other enum:
 
 ```
 var result = fetch("u")
@@ -2209,7 +2222,7 @@ match result {
 
 ### Unit Results (`out ! E`)
 
-A function that returns nothing but may fail declares `out ! E` — no success type, no new keyword. It desugars to the core `UnitResult<E>` (the `Result` shape with a payload-less `ok`), so checked-discard, matching, and `error`-set composition all apply:
+A function that returns nothing but can fail declares `out ! E`, with no success type. This is shorthand for the core `UnitResult<E>`, a `Result` whose `ok` case carries no data. The same rules apply: it is checked, you can match it, and you can list several error enums.
 
 ```
 error FetchError {
@@ -2231,7 +2244,7 @@ func describe = (string path, out string) {
 }
 ```
 
-Falling off the end and a bare `return` are success; `return .case` or an error value is failure; an explicit `.ok`/`.fail` passes through. A plain value returned from a unit-result function is evaluated and discarded — the natural spelling for propagation:
+Reaching the end of the function or using a bare `return` means success. Returning `.case` or an error value means failure. An explicit `.ok` or `.fail` passes through. If you return any other value from a unit-result function, it is evaluated and discarded, which gives you a natural way to pass errors on:
 
 ```
 func cleanup = (string path, out ! FetchError) {
@@ -2239,7 +2252,7 @@ func cleanup = (string path, out ! FetchError) {
 }
 ```
 
-The `!` works the same way in a fallible function that returns a value: a failure becomes that function's failure, and success carries on to the next statement:
+`!` works the same way in a fallible function that returns a value. A failure becomes that function's failure, and on success execution continues with the next statement:
 
 ```
 func read_all = (string path, out string ! FetchError) {
@@ -2248,25 +2261,25 @@ func read_all = (string path, out string ! FetchError) {
 }
 ```
 
-`var _ = close(path)` is the deliberate discard. `!!` has no success value to coalesce, so it is rejected with the discard forms named.
+To discard the result on purpose, write `var _ = close(path)`. `!!` is rejected on a unit result because there is no success value to fall back from. The error message names the ways to discard it.
 
 ### The `!!` Result Coalesce
 
-`a !! b` is the result-flavored sibling of `??`: `a` must be a `Result<T, E>`, `b` must be `T`, and the result is `T`. Consuming the `Result` discharges the checked rule by construction:
+`a !! b` is the `Result` version of `??`. `a` must be a `Result<T, E>`, `b` must be a `T`, and the expression is a `T`. Using it counts as handling the `Result`, which satisfies the checked rule:
 
 ```
 var body = fetch("example.com") !! 0
 Console.write("\{body}")
 ```
 
-A non-result left operand, or a fallback of the wrong type, is a compile error.
+It is a compile error if the left operand isn't a result or the fallback has the wrong type.
 
 ### Early-Exit Coalesce (`?? return`, `!! return`)
 
-In place of a fallback value, `??` and `!!` take an exit: `return` (with an
-optional value, on the same line), `break`, `continue`, or `panic("…")` /
-`todo("…")`. The binding gets the value; the exit runs when there is none —
-the `guard`/`let … else` shape, with no new keyword:
+Instead of a fallback value, `??` and `!!` can take an exit: `return` (with an
+optional value on the same line), `break`, `continue`, or `panic("…")` /
+`todo("…")`. If there is a value, you get it. If there isn't, the exit runs.
+This does the job of `guard` or `let … else` in other languages:
 
 ```
 error FetchError {
@@ -2303,10 +2316,10 @@ func sum = (out int) {
 }
 ```
 
-The exit form may also sit inside a statement: an assignment, an argument,
-a return value, an operand. It runs first, as if bound just before the
-statement, and the statement reads the value (an owning value transfers into
-an assignment's target):
+The exit form can also appear inside a statement: in an assignment, an argument,
+a return value, or an operand. It runs first, as if you had bound it just before
+the statement, and the statement then reads the value. An owning value moves into
+an assignment's target.
 
 ```
 func label = (int id, out string?) {
@@ -2323,9 +2336,9 @@ func describe = (int id, out string) {
 }
 ```
 
-A binding may end a `??` chain in an exit: each nullable is tried in turn,
-and the exit runs only when all of them are null. A variable operand is read,
-not taken (a string is copied into the binding):
+A binding can end a `??` chain with an exit. Each nullable is tried in turn, and
+the exit runs only if all of them are null. A variable operand is read, not
+moved; a string is copied into the binding:
 
 ```
 func label = (int id, out string?) {
@@ -2341,16 +2354,22 @@ func pick = (int a, int b, out string) {
 }
 ```
 
-Hoisting it must not change what runs, so it stays an error, naming the
-binding spelling, after another call in the same statement (a string
-interpolation counts), in a position
-evaluated only conditionally (the right of `&&`, `||` or another `??` outside
-a binding's chain, after `?.`), and in a loop header. The left follows the operator's usual rule:
-`??` needs a nullable, `!!` a `T ! E` result with a success value. A `??`
-binding stays the nullable type, narrowed non-null for the rest of the scope
-by the guard it stands for (`if v == null { return }`).
+Running the exit first must not change what else runs. So the form inside a
+statement is an error in these places, and the message tells you to use a
+binding:
 
-A `panic` or `todo` exit stops the program instead of leaving the scope —
+- after another call in the same statement (string interpolation counts as a
+  call)
+- anywhere that is only evaluated sometimes: the right side of `&&`, `||`, or
+  another `??` outside a binding's chain, and after `?.`
+- in a loop header
+
+The left operand follows the operator's usual rule: `??` needs a nullable, and
+`!!` needs a `T ! E` result with a success value. A `??` binding keeps the
+nullable type, but it is known to be non-null for the rest of the scope, as if
+you had written `if v == null { return }`.
+
+A `panic` or `todo` exit stops the program instead of leaving the scope. Use it
 for a value that must be there:
 
 ```
@@ -2369,7 +2388,7 @@ func required = (int id, out int) {
 
 ### Postfix `!` — Propagate
 
-`expr!` evaluates `expr` (a `Result<T, E>`); on the fail case the enclosing function returns the error — the same early return a `return` emits — and on the ok case the value is `T`:
+`expr!` evaluates `expr`, which must be a `Result<T, E>`. If it failed, the enclosing function returns the error immediately. If it succeeded, the expression's value is the `T`:
 
 ```
 func load = (string path, out int ! FetchError) {
@@ -2392,11 +2411,11 @@ var doubled = load_and_double("config.txt") !! 0
 Console.write("\{doubled}")
 ```
 
-The enclosing function must itself be `!`-declared with the same error enum — `'!' propagates to the caller` is the error otherwise. In a composed set, a member error widens through its origin tag (see below).
+The enclosing function must be declared with `!` and the same error enum. Otherwise the error is `'!' propagates to the caller`. If the function lists several error enums, an error from any one of them is converted into the function's combined set (see below).
 
 ### Composed Error Sets
 
-The error side may list several error enums, comma-separated — the same shape as a trait list:
+The error side can list several error enums, separated by commas, like a list of traits:
 
 ```
 error LoadError {
@@ -2420,7 +2439,9 @@ func load = (string path, out int ! LoadError, ParseError) {
 }
 ```
 
-The set composes by origin: the result's error side is one generated enum whose cases carry the whole member enums (generated tags, never spelled in source), so identical sets are identical types regardless of order. A shorthand return resolves through the members — a case declared by several members is the force-specify error (qualify the origin). Postfix `!` widens a member's error into the enclosing set:
+The compiler combines them into one enum with a case for each listed enum, and each case holds that whole enum. You don't declare these cases. Two functions that list the same enums have the same type, whatever order they list them in.
+
+A shorthand return looks through the listed enums for the case. If more than one declares it, you get an error and must name the enum. Postfix `!` converts an error from one member enum into the enclosing function's set:
 
 ```
 func load_all = (string path, out int ! LoadError, ParseError) {
@@ -2450,11 +2471,15 @@ match result {
 }
 ```
 
-Only `error` enums may join a set. A heap-owning member (`mv error` with string payloads) transfers its ownership into the set: a bare local donor moves (it is invalid afterwards), a fresh construction is claimed, and a bare field read is rejected — construct fresh or `mv` the field out with a swap.
+Only `error` enums can be listed in a set. If a member owns heap memory (a `mv error` with string data), ownership moves into the set:
+
+- A bare local moves, and you can't use it afterwards.
+- A freshly constructed value is taken as is.
+- A bare field read is rejected. Construct a new value, or `mv` the field out with a swap.
 
 ### Anonymous Error Sets
 
-The error side may be an inline anonymous enum — cases with optional payload TYPES, exactly like the standalone anonymous-enum form:
+The error side can be an inline anonymous enum. It lists cases with optional data types, just like a standalone anonymous enum:
 
 ```
 func fetch = (string url, out int ! [.notfound, .offline]) {
@@ -2479,11 +2504,11 @@ match result {
 }
 ```
 
-The generated enum is the error enum itself, so bare returns and `try/catch` arms resolve exactly as they do for a named `error` enum. It cannot join a composed set — name the enum instead. A success-side anonymous enum (`out [.ok, .redirect] ! E`) matches through `.ok(value)` (`.ok` stays the Result's case).
+The inline enum is the function's error enum, so bare returns and `try/catch` arms work just as they do with a named `error` enum. It can't be part of a list of several error enums; declare a named enum for that. The success side can also be an anonymous enum (`out [.ok, .redirect] ! E`). You match it through `.ok(value)`, because `.ok` is still the case of the `Result`.
 
 ### Handling the Error Side: `try / catch`
 
-A result's error side is handled at the point of encounter with `try expr catch`. The catch arms address the ERROR enum directly — the success side is implicit: the ok value flows through as the expression's value, so no `.ok` arm is written:
+Use `try expr catch` to handle a result's error right where it happens. The arms match the error enum directly. You don't write an `.ok` arm: on success, the value becomes the value of the expression.
 
 ```
 error FetchError {
@@ -2506,7 +2531,9 @@ func describe = (string url, out string) {
 }
 ```
 
-The scrutinee is evaluated once, and the chosen arm produces the expression's value (the catch set must be exhaustive; a last `case _` arm catches every remaining error). In statement position a unit result (`out ! E`) is handled the same way, minus the value: the ok path falls through, and the arms are block branches or `return`s — `->` value arms are rejected, since there is no success value to produce:
+The result is evaluated once, and the chosen arm produces the expression's value. The arms must cover every case. A final `case _` arm catches all remaining errors.
+
+You can also use `try` as a statement on a unit result (`out ! E`). It works the same way without a value. On success, execution continues. The arms are blocks or `return`s. `->` value arms are rejected, because there is no value to produce:
 
 ```
 error CloseError {
@@ -2532,11 +2559,11 @@ func finish = () {
 }
 ```
 
-In either position a block arm may leave the function instead of producing a value — `case .notfound { return -1 }` returns from the enclosing function, as in any value branch (see [Branch Values](#branch-values)), and it holds even when every arm returns.
+In either form, a block arm can leave the function instead of producing a value. `case .notfound { return -1 }` returns from the enclosing function, as in any value branch (see [Branch Values](#branch-values)). This holds even when every arm returns.
 
-An expression-position `try` still requires a `T ! E` result with a success value — propagate a unit result with `!`, discard it with `var _ =`, or match the result explicitly.
+When `try` is used as an expression, it needs a `T ! E` result with a success value. For a unit result, pass it on with `!`, discard it with `var _ =`, or match on it.
 
-In a composed set, arms may name the origin: `LoadError.timeout` is one case of one member, and `LoadError(err)` binds the whole member error (the inner match then resolves its cases):
+With several error enums, an arm can name the enum. `LoadError.timeout` matches one case of one enum. `LoadError(err)` binds that enum's whole error, and an inner match then handles its cases:
 
 ```
 func describe = (string path, out int) {
@@ -2549,13 +2576,17 @@ func describe = (string path, out int) {
 }
 ```
 
-An unqualified `.timeout` resolves across the set's members when exactly one declares it; several is the force-specify error (spell the origin). The catch arms lower to ordinary matches, so the usual rules apply: the generated per-member matches must be exhaustive (cover every case, or bind the whole member with `case E(err)`), and binding a whole member (`case E(err)`) excludes per-case arms for that member. `.ok` and `.fail` arms are rejected inside `catch` — the success side is implicit.
+An unqualified `.timeout` works if exactly one of the listed enums declares it. If several do, you get an error and must name the enum. The usual `match` rules apply:
 
-`match` remains the explicit spelling for inspecting BOTH sides: its arms are the result's own cases (`.ok(value)` / `.fail(err)`), and an error-side case there is an error pointing at `try/catch`.
+- For each enum, you must cover every case or bind the whole error with `case E(err)`.
+- If you bind a whole enum with `case E(err)`, you can't also write arms for its individual cases.
+- `.ok` and `.fail` arms are rejected inside `catch`, because success is handled implicitly.
+
+To inspect both success and failure, use `match`. Its arms are the result's own cases, `.ok(value)` and `.fail(err)`. An error case written there is an error that points you to `try/catch`.
 
 ## Bitsets
 
-Bitsets are used to define a restricted set of options that can be combined using bitwise operators:
+A bitset defines a fixed set of options that you can combine with bitwise operators:
 
 ```
 pub bitset Permissions {
@@ -2567,9 +2598,9 @@ pub bitset Permissions {
 const perms = Permissions.read | Permissions.write
 ```
 
-Like enums, bitsets can be declared `checked` (`pub checked bitset Flags`), with the same discard rules — see [Checked Enums](#checked-enums).
+Like an enum, a bitset can be declared `checked` (`pub checked bitset Flags`), with the same discard rules. See [Checked Enums](#checked-enums).
 
-Bitset values can be combined, checked, and toggled:
+You can combine, test, and toggle bitset values:
 
 ```
 var flags = Permissions.read
@@ -2594,24 +2625,25 @@ var age = 30
 var uint count = 10  // explicit annotation when `int` isn't the wanted type
 ```
 
-Types are inferred from initializers when omitted:
+If you leave out the type, it is inferred from the initializer:
 
 - `true`/`false` → `bool`
 - `"..."` → `string`
 - `'h'` → `char`
 - integers → `int`
 - floats → `float`
-- `null` → `null` (requires explicit nullable type annotation)
+- `null` → `null` (you must write a nullable type)
 
-`view` declares a non-mv borrow binding (a `(ptr, len)` slice). A bare
-`view` is an immutable (const) view; `var view` is a mutable view you can
-re-point. The element type is inferred. See [Slicing](#slicing).
+`view` declares a borrowed slice that doesn't own its data. A plain `view` is
+read-only and can't be reassigned. A `var view` is mutable, and you can point it
+somewhere else. The element type is inferred. See [Slicing](#slicing).
 
 #### Global Variables
 
-A file-scope `const` or `var` declaration is a global: it is visible to every
-function in its file (subject to the visibility modifiers — `pub` exports it
-to importers), lives for the whole program, and needs no `main` to exist:
+A `const` or `var` declared at file scope is a global. Every function in the
+file can see it, and `pub` exports it to importers, following the usual
+visibility modifiers. It lives as long as the program, and the file doesn't need
+a `main`:
 
 ```
 var total = 0
@@ -2627,11 +2659,10 @@ pub func main = () {
 }
 ```
 
-Prefer passing state through parameters — globals are the escape hatch for
-process-lifetime values (an app-lifetime `Channel`, a shared registry). The
-concurrency rules treat a global as its own lifetime region: a global donor
-can cross a task boundary bare, because nothing can ever dangle it (see
-[Sendable](#sendable)).
+Prefer passing state through parameters. Use a global only for a value that
+lives as long as the process, such as an app-wide `Channel` or a shared
+registry. For concurrency, a global has its own lifetime. You can pass it across
+a task boundary as is, because it can never dangle (see [Sendable](#sendable)).
 
 ```
 const greeting = "hello world"
@@ -2654,7 +2685,7 @@ pub func add = (int a, int b, out int) {
 pub func double = (int x, out int) => x * 2
 ```
 
-The first parameter of a struct or trait function named `self` is automatically typed as the parent struct:
+In a struct or trait function, a first parameter named `self` automatically has the type of the enclosing struct:
 
 ```
 pub struct Point {
@@ -2667,7 +2698,7 @@ pub struct Point {
 }
 ```
 
-Return types are specified with `out` before the type in the parameter list.
+To declare a return type, write `out` before the type in the parameter list.
 
 #### Default Parameter Values
 
@@ -2684,10 +2715,10 @@ greet("Alice") // "Hello, Alice!"
 
 #### Named Arguments
 
-An argument can name the parameter it fills: `name = value`. Named arguments
-come after any positional ones and may be in any order, and a parameter with a
-default can be skipped while a later one is named. `ref` and `mv` go on the
-value: `bump(n = ref count)`.
+You can name the parameter an argument fills, as `name = value`. Named arguments
+come after any positional ones and can be in any order. You can skip a parameter
+that has a default and still name a later one. `ref` and `mv` go on the value:
+`bump(n = ref count)`.
 
 ```
 func describe = (string name, int count = 1, string unit = "item", out string) {
@@ -2699,21 +2730,29 @@ describe("pens", unit = "box")            // "pens: 1 box"
 describe(unit = "crate", name = "pens")   // "pens: 1 crate"
 ```
 
-Arguments run in the order they are written, not the parameters' order:
+Arguments are evaluated in the order you write them, not in parameter order.
 `sub(b = first(), a = second())` calls `first` before `second`. Skipped
-defaults come last.
+defaults are evaluated last.
 
-Names work on direct calls: functions, methods and constructors (`Span(hi = 5,
-lo = 1)`). A function value's parameter names aren't part of its type, so a
-call through one — a `func` parameter or variable, or a lambda — takes its
-arguments by position. Errors: an unknown name, a parameter given twice, a
-positional argument after a named one, a required parameter left out, and
-named arguments on a variadic function. A parameter's name is part of a `pub`
-function's interface: renaming it breaks callers that name it.
+Names work on direct calls to functions, methods, and constructors
+(`Span(hi = 5, lo = 1)`). A function value's type doesn't include parameter
+names. So a call through a `func` parameter or variable, or a lambda, takes
+arguments by position only.
+
+These are errors:
+
+- an unknown name
+- a parameter given twice
+- a positional argument after a named one
+- a missing required parameter
+- named arguments to a variadic function
+
+Parameter names are part of a `pub` function's interface. Renaming one breaks
+callers that use it.
 
 #### Variadic Parameters
 
-Functions can accept a variable number of arguments using `...` before the parameter type. Inside the function, the variadic parameter is treated as an array:
+Put `...` before a parameter's type to accept any number of arguments. Inside the function, the parameter is an array:
 
 ```
 func sum = (...int numbers, out int) {
@@ -2731,7 +2770,7 @@ sum(42)          // 42
 sum()            // 0
 ```
 
-Variadic parameters can be mixed with regular parameters. The variadic parameter must be the last parameter before any `out` return type:
+You can mix a variadic parameter with regular ones. It must be the last parameter before any `out` return type:
 
 ```
 func add_to = (int base, ...int numbers, out int) {
@@ -2747,7 +2786,7 @@ func add_to = (int base, ...int numbers, out int) {
 add_to(10, 1, 2, 3)  // 16
 ```
 
-Variadic parameters work with any type, including strings:
+A variadic parameter can have any type, including `string`:
 
 ```
 func count = (...string items, out int) => items.length
@@ -2755,15 +2794,15 @@ func count = (...string items, out int) => items.length
 count("a", "b", "c")  // 3
 ```
 
-Constraints:
+Rules:
 
-- A variadic parameter must be the last parameter in the parameter list
-- Variadic parameters cannot have default values
-- The type is required (no inference)
+- A variadic parameter must be the last parameter in the list
+- It can't have a default value
+- You must write its type; it isn't inferred
 
 #### `var` and `ref` Parameters
 
-Parameters are `const` by default. A function that needs a mutable scratch value makes a local `var` copy; use `ref` for pass-by-reference:
+Parameters are `const` by default. If you need a value you can change, copy it into a local `var`. Use `ref` to pass by reference:
 
 ```
 func increment = (int x, out int) {
@@ -2777,13 +2816,13 @@ func make_five = (ref int x) {
 }
 ```
 
-A local `var` copy — changes don't affect the caller. `ref` passes a pointer to the caller's variable — changes are visible to the caller. The `ref` keyword is required at both the definition and call site (see [Reference Types](#reference-types)).
+Changes to a local `var` copy don't affect the caller. `ref` passes a pointer to the caller's variable, so the caller sees your changes. You must write `ref` both in the definition and at the call (see [Reference Types](#reference-types)).
 
-A `ref` parameter may declare the fields it may displace as a brace set after its name (`ref Item item { stats }`), which narrows the invalidation of the caller's borrows to exactly those fields — see [Declared Field Effects](#declared-field-effects).
+A `ref` parameter can list, in braces after its name, the fields it may replace (`ref Item item { stats }`). Then only the caller's borrows of those fields are invalidated. See [Declared Field Effects](#declared-field-effects).
 
 #### Function-Typed Parameters (Higher-Order Functions)
 
-Parameters can be function types:
+A parameter can have a function type:
 
 ```
 func apply = (func (int, out int) mapper, int value, out int) {
@@ -2795,10 +2834,10 @@ var func (out int) three = () => 3
 var func (int) log = func (int x) { Console.write("\{x}") }
 ```
 
-A `func` type may itself appear inside another signature — as a parameter
-type or in the return slot. A `func`-typed return (`out func (...)`) makes
-the function a closure factory: the returned closure is OWNED by the
-caller (a capturing one is move-only, like any capturing value).
+A `func` type can also appear inside another signature, as a parameter type or a
+return type. A function that returns a `func` (`out func (...)`) builds
+closures. The caller owns the returned closure. Like any value that captures, a
+capturing closure can only be moved.
 
 ```
 func twice = (func (out int) f, out int) { return f() + f() }
@@ -2812,7 +2851,7 @@ func make_three = (out func (out int)) {
 }
 ```
 
-Higher-order signatures nest to arbitrary depth:
+Function types can nest to any depth:
 
 ```
 func run = (func (func (out int), out int) g, func (out int) v, out int) {
@@ -2820,17 +2859,16 @@ func run = (func (func (out int), out int) g, func (out int) v, out int) {
 }
 ```
 
-A func value's signature must match where it is used: an argument against
-the parameter's signature, a returned value against a `func`-typed return,
-and an initializer or assignment against the declared type. The comparison
-covers the parameter count, each parameter type (nested func parameters
-included), and the result type.
+A function value's signature must match where you use it. This applies to
+arguments (against the parameter's signature), returned values (against a
+`func` return type), and initializers and assignments (against the declared
+type). The compiler compares the number of parameters, each parameter type
+(including nested `func` parameters), and the result type.
 
 #### Nullable Function Types
 
-A func type can be made nullable with `?` — `func?` — so
-the binding may hold `null`. This is the spelling for optional callbacks:
-the callee null-checks before calling.
+Add `?` to a function type (`func?`) so it can hold `null`. Use this for
+optional callbacks, and check for `null` before you call one:
 
 ```
 func run = (func? (out int) callback) {
@@ -2849,9 +2887,9 @@ run(five)   // calls the callback
 run(null)   // prints "skipped"
 ```
 
-Assigning `null` to a non-nullable func type is a compile error, and the
-compiler rejects a call through a binding that may still be null — only a
-passed null check (`!= null`) narrows it:
+Assigning `null` to a non-nullable function type is a compile error. So is
+calling a value that might still be null. Only a `!= null` check that has passed
+lets you call it:
 
 ```
 var func? (out int) f = null
@@ -2861,22 +2899,24 @@ if f != null {
 }
 ```
 
-Nullability applies at every func-type position: parameters (including
-nested ones), `out` return slots (`out func? (...)`), locals, and
-struct fields (`var func? (int) close_node = null`).
+You can make a function type nullable anywhere it appears: parameters (including
+nested ones), `out` return types (`out func? (...)`), locals, and struct fields
+(`var func? (int) close_node = null`).
 
 #### Foreign Functions
 
-A body-less `foreign func` declaration maps a Nomen function onto a C
-library symbol named by the declared function name. Parameters and return
-types must be scalars or `string`. A `string` parameter marshals to the
-thin C `char*` (the buffer is NUL-terminated). A `string` return is
-re-wrapped as an owned string with its length: a plain `out string` is the
-C function's own memory, so it is copied, while `mv out string` takes over
-a heap string the C function allocated (as `strdup` does). A NULL result
-reads as `""`. Foreign functions run native code, outside the compiler's
-memory checks, and the `js` backend can't call them (a call fails at run
-time).
+A `foreign func` has no body. It maps to the C library symbol with the same
+name. Parameter and return types must be scalars or `string`.
+
+- A `string` parameter is passed as a C `char*`, with a NUL-terminated buffer.
+- A `string` return becomes an owned string that knows its length. With a plain
+  `out string`, the memory belongs to the C function, so it is copied. With
+  `mv out string`, you take over a heap string that the C function allocated (as
+  `strdup` does).
+- A NULL result reads as `""`.
+
+Foreign functions run native code, which the compiler's memory checks don't
+cover. The `js` backend can't call them; a call fails at run time.
 
 ```
 foreign func getenv = (string name, out string)
@@ -2889,7 +2929,7 @@ pub func main = () {
 
 #### Function Overloading
 
-Multiple struct methods can share the same name if their parameter types differ:
+Struct methods can share a name if their parameter types differ:
 
 ```
 struct Vec2 {
@@ -2909,10 +2949,10 @@ struct Vec2 {
 
 var v = Vec2(2, 3)
 v.scale(4)       // calls scale(int) -> (8, 12)
-v.scale(v)       // calls scale(Vec2) -> (16, 36)
+v.scale(v)       // calls scale(Vec2) -> (64, 144)
 ```
 
-Constructors (`#init`) overload the same way — the call's arguments select the overload:
+Constructors (`#init`) can be overloaded the same way. The arguments decide which one runs:
 
 ```
 struct Point {
@@ -2934,7 +2974,7 @@ const a = Point(2, 3)   // calls #init(int, int)
 const b = Point(5)      // calls #init(int)
 ```
 
-Overload resolution matches by the number and types of non-`self` parameters. Operators can also be overloaded:
+The compiler picks an overload by the number and types of the parameters other than `self`. You can overload operators too:
 
 ```
 struct Vec2 {
@@ -2963,26 +3003,25 @@ var func (int, out int) quadrupler = func (x, out int) {
 }
 ```
 
-`=>` is always followed by a single expression, which the lambda returns
-implicitly; a block body requires the `func` keyword and explicit `return`
-statements (`(x, out int) => { ... }` and the bare `(x, out int) { ... }`
-block are syntax errors).
+`=>` must be followed by a single expression, whose value the lambda returns. For
+a block body, use the `func` keyword and explicit `return` statements. Both
+`(x, out int) => { ... }` and a bare `(x, out int) { ... }` block are syntax
+errors.
 
-A lambda may capture locals and parameters of the enclosing function. The
-capture is taken once, when the lambda value is created:
+A lambda can capture locals and parameters of the enclosing function. It
+captures them once, when the lambda value is created:
 
-- Scalars and non-mv value structs are **copied** (a later write to the
-  source is not seen by the lambda).
-- Strings are **moved** into the closure: the lambda holds the value at
-  capture time, and the donating local is invalidated (using it again is a
-  use-after-move error). Capture a copy (`tag.copy()`) to keep using the
-  local.
-- Owning value structs, trait-typed values (boxed handles, regardless of
-  the conformer's kind), and other func-valued closures are **moved** into the
-  closure; the donating local is invalidated (using it again is a
-  use-after-move error). A capturing closure is move-only: initializing or
-  assigning a func-typed binding from one transfers it.
-- `ref`/`var` borrows, views, arrays, and raw pointers cannot be captured.
+- Scalars and value structs that aren't `mv` are **copied**. The lambda doesn't
+  see later writes to the original.
+- Strings are **moved** into the closure. The lambda holds the value from the
+  time of capture, and you can't use the original local again (that is a
+  use-after-move error). To keep using the local, capture a copy (`tag.copy()`).
+- Value structs that own memory, trait-typed values (whatever kind of type is
+  behind them), and other closures are **moved** into the closure. You can't use
+  the original local again (that is a use-after-move error). A capturing closure
+  can only be moved: initializing or assigning a function-typed variable from one
+  transfers it.
+- `ref`/`var` borrows, views, arrays, and raw pointers can't be captured.
 
 ```
 pub func main = () {
@@ -2992,15 +3031,15 @@ pub func main = () {
 }
 ```
 
-Both shapes also work INLINE as call arguments, where no target signature
-is available for inference: an arrow expression infers its return from the
-body (`apply(() => a + b)`), while a self-typed keyword block must declare
-its return (`apply(func (out int) { return a + b })`) — a block body that
-returns a value without a declared `out T` is rejected.
+You can also write both forms directly as call arguments. There is no target
+signature to infer from there. An arrow expression infers its return type from
+its body (`apply(() => a + b)`). A keyword block must declare its return type
+(`apply(func (out int) { return a + b })`). A block that returns a value without
+declaring `out T` is rejected.
 
 #### Nested Functions and Structs
 
-Functions and structs can be defined inside other functions:
+You can define functions and structs inside other functions:
 
 ```
 func process = (int value, out int) {
@@ -3017,13 +3056,13 @@ func process = (int value, out int) {
 }
 ```
 
-A nested function is not a closure: it cannot read the enclosing function's
-parameters or locals — pass them as arguments, or use a lambda, which
-captures. A `const` initialized with a literal (a number, `true`/`false`, a
-character, or a string without interpolation) is the exception: it is a
-compile-time value, not state, so a nested function — or a nested struct's
-field default — may read it, even when it is declared below the nested
-function.
+A nested function is not a closure. It can't read the enclosing function's
+parameters or locals. Pass them as arguments, or use a lambda, which captures.
+
+The exception is a `const` initialized with a literal: a number, `true`/`false`,
+a character, or a string without interpolation. Its value is fixed at compile
+time, so a nested function or a nested struct's field default can read it, even
+if it is declared below the nested function.
 
 ### Imports
 
@@ -3031,39 +3070,36 @@ function.
 import ModuleName
 ```
 
-Imports can also specify a namespace path using `::` to pull in a sub-namespace
-of a module:
+Use `::` to import a namespace inside a module:
 
 ```
 import System::Controls   // imports the Controls namespace from System
 ```
 
-An import names a **namespace** — a directory of the library. Module files
-(`Controls/Geometry.nm`) are invisible to imports: a file-segment spelling
-(`import System::Controls::Geometry`) is a compile error that names the
-namespace to import instead — `Can't import System::Controls::Geometry:
-imports name namespaces (folders), not module files or types --> use 'import
-System::Controls'`. A path that names nothing (`import System::Contrls`, note
-the typo) is `Unknown import path: System::Contrls`.
+An import names a **namespace**, which is a folder in the library. You can't
+import a module file such as `Controls/Geometry.nm`. Writing
+`import System::Controls::Geometry` is a compile error that names the namespace
+to import instead: `Can't import System::Controls::Geometry: imports name
+namespaces (folders), not module files or types --> use 'import
+System::Controls'`. A path that doesn't exist, such as `import System::Contrls`
+(note the typo), gives `Unknown import path: System::Contrls`.
 
-A namespace is a folder, so its name must be an identifier: a hyphenated
-folder (`import render-console`) is a compile error that suggests renaming the
-folder to `render_console`.
+Because a namespace is a folder, the folder name must be an identifier. A
+hyphenated name (`import render-console`) is a compile error that suggests
+renaming the folder to `render_console`.
 
-A file that uses a namespace's names without importing it gets one error per
-missing import, at the first use, naming the declaration and the fix:
-`Namespace System is not imported: List --> add 'import System' to this
-file`.
+If a file uses names from a namespace it doesn't import, you get one error per
+missing import, at the first use. It names the declaration and the fix:
+`Namespace System is not imported: List --> add 'import System' to this file`.
 
-Imports must appear at the top level (root scope) — an `import` inside a
-function, struct, or other scope is a compile error.
+Imports must be at the top level of a file. An `import` inside a function,
+struct, or other scope is a compile error.
 
 #### Qualified References
 
-Code can reference a library type, free function, or value through its
-namespace path with `::`. Qualified references resolve to the same flat names
-as their unqualified forms; the path prefix documents (and the compiler
-validates) where the name comes from:
+You can refer to a library type, free function, or value by its namespace path,
+using `::`. It means the same as the unqualified name. The path shows where the
+name comes from, and the compiler checks it:
 
 ```
 import System
@@ -3074,29 +3110,27 @@ const ok = Text::Regex.test("a+b", "aaab")
 const size = Controls::Size()
 ```
 
-A `::` path always names an entity — a type, a free function, or a value.
-Member and method access stays with `.` (`Text::Regex.test(...)`, not
-`Text::Regex::test(...)`).
+A `::` path always names a type, a free function, or a value. Use `.` for
+members and methods: `Text::Regex.test(...)`, not `Text::Regex::test(...)`.
 
-Every segment before the last is a NAMESPACE — a directory of the library.
-Module files are invisible to the path: `Geometry.nm` does not appear in
-`Size`'s spelling (`Controls::Size()`, never `Controls::Geometry::Size()`),
-and a file-segment spelling is a compile error —
-`Unknown namespace: Controls::Geometry`.
+Every part before the last is a namespace, which is a folder in the library.
+Module files never appear in the path. `Size` is declared in `Geometry.nm`, but
+you write `Controls::Size()`, never `Controls::Geometry::Size()`. Including the
+file name is a compile error: `Unknown namespace: Controls::Geometry`.
 
-A qualified reference is visible only when the referencing file can reach the
-name's namespace — its own namespace, an ancestor of it, or an import
-(see [Visibility Modifiers](#visibility-modifiers)). `import System` alone
-does not expose `Text` or `Controls` names, however the reference is spelled.
+A qualified reference works only if the file can reach the namespace: it is the
+file's own namespace, an ancestor of it, or an imported one (see
+[Visibility Modifiers](#visibility-modifiers)). `import System` alone does not
+expose names from `Text` or `Controls`, however you write them. Writing
 `Control::Button` (note the missing `s`) is a compile error:
 `Namespace Control::Button is not imported`.
 
 ### Match, Switch and If as Expressions
 
-`match`, `switch`, and `if`/`else` can all be used as expressions (assigned to
-a `const`/`var` or returned). When used as an expression, a `case _` arm is
-required for `match` (on non-exhaustive types) and `switch`, and the branch
-types must be compatible:
+You can use `match`, `switch`, and `if`/`else` as expressions, for example to
+initialize a `const` or `var` or as a return value. As expressions, `switch` and
+`match` on a non-exhaustive type need a `case _` arm, and the branch types must
+be compatible:
 
 ```
 const label = match x {
@@ -3119,19 +3153,17 @@ const verdict = if ok -> "yes"
                 else -> "no"
 ```
 
-Exhaustiveness rules (see [Match Statement](#match-statement) and
-[Switch Statement](#switch-statement)) apply identically whether the construct
-is used as a statement or as an expression. One-line arms introduce their
-value with `->`; block arms yield theirs with `let` (see
-[Branch Values](#branch-values)).
+The exhaustiveness rules are the same for statements and expressions (see
+[Match Statement](#match-statement) and [Switch Statement](#switch-statement)).
+A one-line arm gives its value with `->`. A block arm gives its value with `let`
+(see [Branch Values](#branch-values)).
 
 ### Structs
 
-Structs group related data and behavior. Fields are declared with `var` (or
-`const` for compile-time-known values) and methods are declared as functions
-whose first parameter is `self`. A `#init` function is auto-generated from the
-fields that have no default value, so a struct can be constructed by
-calling its name as a function:
+A struct groups related data and behavior. Declare fields with `var`, or with
+`const` for values known at compile time. Methods are functions whose first
+parameter is `self`. The compiler generates a `#init` from the fields that have
+no default value, so you construct a struct by calling its name:
 
 ```
 pub struct Point {
@@ -3155,12 +3187,15 @@ const d = p.distance_from_origin()   // 3*3 + 4*4 = 25
 
 #### Move-Only Structs
 
-`mv struct` declares the type MOVE-ONLY: bindings move
-instead of copy, and the declaration — not a field walk — is the ownership
-contract. A bare `struct` is copyable; the checker verifies that claim: a bare
-struct with a declared-`mv` field is rejected, naming the fix. A struct
-declaring `#destroy` must be declared `mv struct` too — a destructor cannot
-be copyable, and the checker rejects the copyable spelling.
+A `mv struct` is move-only: assigning it moves it instead of copying it.
+Ownership follows from the declaration, not from what the fields happen to
+contain. A plain `struct` is copyable, and the compiler checks that it really
+can be:
+
+- A plain struct with a field declared `mv` is rejected, and the error names the
+  fix.
+- A struct with a `#destroy` must be declared `mv struct`. A type with a
+  destructor can't be copyable.
 
 ```
 mv struct Config {
@@ -3184,17 +3219,16 @@ struct Wrapper {          // Error: 'Wrapper' cannot be copyable — field 'c'
                           //   `mv Config c`, or remove the field
 ```
 
-The same verifier applies to enums: a bare `enum` with a case payload typed a
-declared-`mv` struct must be declared `mv enum`, and bindings of
-a declared-`mv` enum move instead of copy.
+Enums follow the same rule. A plain `enum` whose case data is a `mv struct` must
+be declared `mv enum`, and `mv enum` values move instead of copying.
 
-**Deep copies: `Copyable`.** An `mv struct` whose fields can all be deep
-copied gets a synthesized `copy()`, like `c.copy()` above. A struct that
-writes its own `copy` declares the `Copyable` trait, whose one method is
-`copy = (self, out #self)`. The compiler calls that method whenever it
-copies the struct's values itself: `Array.copy()` copying each element, or
-a `List` or `Map` copying its slots. `List`, `StableList`, `Set` and `Map`
-are `Copyable`.
+**Deep copies: `Copyable`.** If all of a `mv struct`'s fields can be deep
+copied, the compiler generates a `copy()` for it, like `c.copy()` above. If you
+write your own `copy`, the struct must declare the `Copyable` trait, whose one
+method is `copy = (self, out #self)`. The compiler calls your method whenever it
+copies the struct's values itself, such as when `Array.copy()` copies each
+element or a `List` or `Map` copies its contents. `List`, `StableList`, `Set`,
+and `Map` are `Copyable`.
 
 ```
 mv struct Tag: Copyable {
@@ -3212,9 +3246,9 @@ func run = () {
 }
 ```
 
-Without the declaration those copies would share what the struct owns, so
-an `mv struct` that writes `copy` without declaring `Copyable` is an error.
-On a plain `struct`, `copy` is an ordinary method:
+Without the declaration, those copies would share what the struct owns. So a
+`mv struct` that writes `copy` without declaring `Copyable` is an error. On a
+plain `struct`, `copy` is an ordinary method:
 
 ```
 mv struct Label {
@@ -3226,20 +3260,19 @@ mv struct Label {
 }
 ```
 
-**Fields: slots that receive moves spell `mv`.** `mv` marks a slot an owned
-value can move into — it is the slot's transfer protocol, not its ownership.
+**Fields that receive moves need `mv`.** Mark a field `mv` if an owned value can
+move into it. `mv` describes how values get in, not who owns them.
 
-- Ownership is the type's business: the field is destroyed with the struct,
-  and a re-assignment reclaims the displaced value whether or not `mv` is
-  written. That is why a `const` may own and a `view` may borrow, and neither
-  spells `mv` — no move ever lands in them.
-- Owning scalar slots (`string`, a `Box<T>`, another mv struct, a mv enum, a
-  trait handle) DO receive moves — construction and stores transfer (the
-  synthesized `#init` parameter is a `mv` param), and borrow stores are
-  rejected — so they spell it. `mv` is required on the declaration:
-  "implicit with type inference, explicit with memory management".
-- A bare `struct` cannot hold these fields — the verifier above rejects it,
-  naming the fix.
+- The type decides ownership. An owning field is destroyed along with the
+  struct, and reassigning it frees the old value, with or without `mv`. That is
+  why a `const` field can own a value and a `view` field can borrow one, and
+  neither uses `mv`: nothing ever moves into them.
+- Fields that hold an owned value (a `string`, a `Box<T>`, another `mv struct`,
+  a `mv enum`, a trait value) do receive moves. Construction and assignment
+  transfer ownership into them, and storing a borrow is rejected. The generated
+  `#init` takes these as `mv` parameters. You must write `mv` on these fields.
+- A plain `struct` can't have these fields. It is rejected, and the error names
+  the fix.
 
 ```
 mv struct Dog {
@@ -3251,22 +3284,26 @@ mv struct Holder {
 }
 ```
 
-A trait-typed field is not supported yet (the concrete type or `Box<Concrete>`
-is the fix while the boxed-handle field lowering is pending).
+Trait-typed fields aren't supported yet. Use the concrete type or
+`Box<Concrete>` instead.
 
-**Nullable lowerings.** `T?` keeps one language-level semantic with two
-mechanical lowerings, chosen by shape: `Box<T>?` (and any pointer-shaped
-handle) is the null pointer — the natural null slot; an inline struct `T?`
-(mv or copyable) keeps the companion `<slot>_has` flag. Nothing boxes
-silently and no presence byte is spent on types with a natural null slot.
+**How nullable fields are stored.** `T?` behaves the same for every type, but
+is stored in one of two ways. A pointer type such as `Box<T>?` uses the null
+pointer for `null`. An inline struct `T?`, `mv` or not, carries a separate flag
+that records whether a value is present. The compiler never boxes a value behind
+your back.
 
 #### Box
 
-`Box<T>` is a mv pointer to a heap-allocated value — the cycle-breaking
-and stable-address shape. A Box is ONE POINTER at runtime: `Box<T>?` is the
-natural null slot, construction moves the value in (boxing takes ownership),
-destroy reclaims the pointee, and field/method access THROUGH the box is
-transparent — the checker rewrites `box.f` to the pointee's `f`.
+A `Box<T>` is a `mv` pointer to a value on the heap. Use it to break a cycle
+between types or to give a value a stable address.
+
+- A `Box` is one pointer at run time, so `Box<T>?` uses the null pointer for
+  `null`.
+- Creating a box moves the value into it, and the box owns it.
+- Destroying the box frees the value.
+- You access fields and methods through the box directly: `box.f` means the
+  boxed value's `f`.
 
 ```
 mv struct Node {
@@ -3280,7 +3317,8 @@ Console.write_line("\{b.value}")      // 1 — access through the box
 Console.write_line("\{b.next == null}")   // true (the pointee's next slot)
 ```
 
-An inline containment cycle is a compile error naming the fix:
+A struct that contains itself inline, directly or through other types, is a
+compile error. The error names the fix:
 
 ```
 mv struct Node {
@@ -3290,21 +3328,21 @@ mv struct Node {
 }
 ```
 
-Fields without default values that have constraints propagate those
-constraints to the generated `#init` parameters (see
-[Field Constraints](#field-constraints)). You can also define a custom `#init`
-to take full control of construction (see [Initializers](#initializers)). A
-bare struct is a value type: assigning it copies the fields. For heap
-ownership and shared-in-scope aliasing, use `mv struct` plus `Box<T>` /
-`ref` — see [Move-Only Structs](#move-only-structs).
+If a field has no default value but has constraints, the constraints also apply
+to the matching parameter of the generated `#init` (see
+[Field Constraints](#field-constraints)). To control construction fully, write
+your own `#init` (see [Initializers](#initializers)).
+
+A plain struct is a value type: assigning it copies the fields. For heap
+ownership and shared access within a scope, use `mv struct` with `Box<T>` or
+`ref` (see [Move-Only Structs](#move-only-structs)).
 
 ### Traits
 
-Traits declare a set of method signatures that implementing structs must
-provide. A trait method listed without a body is a declaration — the struct that
-implements the trait supplies the implementation. Traits enable polymorphic
-behavior: a value of a concrete struct can be assigned to a variable typed as
-the trait.
+A trait declares method signatures that a struct must provide. A trait method
+with no body is a declaration, and each struct that implements the trait
+supplies the body. Traits give you polymorphism: you can assign a struct value
+to a variable typed as the trait.
 
 ```
 pub trait Printable {
@@ -3326,21 +3364,19 @@ const Printable p = Point(1, 2)
 const s = p.to_string()   // "Point(1, 2)"
 ```
 
-A struct implements one or more traits with `:` syntax, separating multiple
-traits by commas (see [Trait Types](#trait-types)). Trait-typed variables can
-only call methods declared by the trait; fields and non-trait methods of the
-underlying struct are not accessible through the trait reference.
+A struct lists the traits it implements after `:`, separated by commas (see
+[Trait Types](#trait-types)). Through a trait-typed variable you can call only
+the trait's methods. The struct's fields and other methods aren't accessible.
 
 ### Auto-Derived Methods
 
-Conforming to `Stringable`, `Equatable`, or `Hashable` binds the trait's
-reflection default — a `#for`-based default body over
-`META.info(#self).fields` — when the struct does not supply the method
-itself, the same way a struct gets an auto-generated `#init`. A hand-written
-method always wins. The default is expanded per conformer (with `#self` as
-the conformer's type), so a field that cannot derive — a field type with no
-`to_string`, no `==`, and no `hash` for the respective trait — is a
-per-field compile error in the generated body, not a silent skip.
+If a struct conforms to `Stringable`, `Equatable`, or `Hashable` and doesn't
+write the method itself, the compiler supplies the trait's default, much as it
+generates `#init`. A method you write always wins. The default is a `#for` loop
+over `META.info(#self).fields`, expanded separately for each struct, with
+`#self` as that struct's type. So if a field can't be derived (its type has no
+`to_string`, no `==`, or no `hash`, as the trait requires), you get a compile
+error for that field. It is never silently skipped.
 
 ```
 pub struct Point: Equatable, Stringable {
@@ -3355,25 +3391,28 @@ const diff = a != b                  // false — derived from #op_eq
 const s = a.to_string()              // "Point(x=1, y=2)" — derived to_string
 ```
 
-`Stringable` derives a `to_string` that lists each field as `name=value`.
-`Equatable` derives `#op_eq` (and `!=` as its negation) by comparing fields with
-`==`. `Hashable` derives a `hash` method (returning `uint`) by combining field
-values — scalar fields (int/bool/char) cast to `uint`, other conforming fields
-call their own `hash`. A nullable field compares and hashes `null` as its own
-value: `K(null) != K(0)`. Nested structs participate as long as they conform to
-the same trait; recursion is ordinary method dispatch on the field's type.
+- `Stringable` derives a `to_string` that lists each field as `name=value`.
+- `Equatable` derives `#op_eq` by comparing fields with `==`, and `!=` as its
+  negation.
+- `Hashable` derives a `hash` method, returning `uint`, that combines the field
+  values. Scalar fields (int/bool/char) are cast to `uint`, and other conforming
+  fields call their own `hash`.
 
-The derivation is library code and attribute-configured: the `Hashable`
-default skips fields marked `@hash_ignore` (an identity-only field — a
-cache slot, a stamp — does not perturb the hash). Any conformer can write
-its own reflection default the same way.
+A nullable field compares and hashes `null` as a value of its own:
+`K(null) != K(0)`. A nested struct works as long as it conforms to the same
+trait, because the compiler simply calls the method on the field's type.
+
+The derived code is ordinary library code, and attributes configure it. The
+`Hashable` default skips fields marked `@hash_ignore`. Use it for fields that
+shouldn't affect the hash, such as a cache slot or a stamp. A trait of your own
+can provide a default built on the same reflection.
 
 ## Statements
 
 ### If/Else
 
-The condition must be a `bool`. The `else` branch is optional. Both branches may
-be a single expression (introduced with `->`) or a block (`{ }`):
+The condition must be a `bool`. The `else` branch is optional. Each branch is
+either a single expression introduced with `->`, or a block (`{ }`):
 
 ```
 if x > 0 {
@@ -3383,15 +3422,15 @@ if x > 0 {
 }
 ```
 
-An `if` used as an expression requires an `else` — without one there is no
-value for the skipped branch:
+When you use `if` as an expression, it needs an `else`. Without one, the skipped
+branch has no value:
 
 ```
 const result = if x > 0 -> "positive"
                else -> "zero"
 ```
 
-`else if` is **not** supported. Use a `switch` for chained conditions instead:
+`else if` is **not** supported. Use a `switch` to chain conditions:
 
 ```
 switch {
@@ -3410,7 +3449,7 @@ const result = if condition -> "yes"
 
 ### Match Statement
 
-Match compares a value against cases:
+`match` compares a value against cases:
 
 ```
 const result = match x {
@@ -3420,9 +3459,9 @@ const result = match x {
 }
 ```
 
-Each `case` value is type-checked against the match expression type. Branches can use `->` for expression return or `{ }` for block body. A `case _` arm is required when a match on a non-exhaustive type (`int`, and other types without a fixed case set) is used as an expression value; matches on enums and `bool` are exhaustive without one. The catch-all must be the last arm and appear at most once.
+Each `case` value is type-checked against the type of the matched value. A branch is either `->` followed by an expression, or a `{ }` block. When you use a `match` as a value and the type has no fixed set of cases (such as `int`), you need a `case _` arm. Enums and `bool` can be exhaustive without one. A `case _` arm must be the last arm, and you can have only one.
 
-Match with enums (using shorthand syntax):
+You can match enums with the shorthand syntax:
 
 ```
 enum Direction {
@@ -3441,9 +3480,9 @@ match direction {
 }
 ```
 
-Enum case values can use either shorthand (`.north`) or full form (`Direction.north`). Matches on enums without a `case _` arm must be exhaustive — all enum cases must be covered, or a compile error is produced.
+You can write an enum case as `.north` or in full as `Direction.north`. A match on an enum without a `case _` arm must cover every case, or you get a compile error.
 
-Match with bools:
+You can also match bools:
 
 ```
 match flag {
@@ -3452,9 +3491,9 @@ match flag {
 }
 ```
 
-Match on `bool` without a `case _` arm must cover both `true` and `false`. Match on `int` and other types does not require exhaustiveness — a `case _` arm is optional.
+A `bool` match without a `case _` arm must cover both `true` and `false`. A match on `int` or another such type does not have to be exhaustive, so `case _` is optional unless you use the match as a value.
 
-Match with enums and associated data:
+Enum cases can carry associated data, and `match` can bind it:
 
 ```
 enum Status {
@@ -3470,10 +3509,10 @@ const message = match result {
 
 #### Match Guards
 
-An arm may add a guard after its pattern with `&&`: the arm matches only when
-the pattern matches AND the guard holds. The guard sees the arm's bindings
-(and narrows them, like an `if` condition); when it fails, matching continues
-with the next arm:
+Add a guard after a pattern with `&&`. The arm matches only when the pattern
+matches and the guard is true. The guard can use the names the arm binds, and
+it narrows them the way an `if` condition does. If the guard is false, matching
+moves on to the next arm:
 
 ```
 enum Shape {
@@ -3499,14 +3538,14 @@ func sign = (int n, out string) {
 }
 ```
 
-A guarded arm does not count toward exhaustiveness: the cases it covers need
-an unguarded arm too (or `case _`), or the match is rejected as
+A guarded arm does not count toward exhaustiveness. Any case it covers also
+needs an unguarded arm (or `case _`). Otherwise the match is rejected as
 non-exhaustive.
 
 #### Or-Patterns
 
-An arm may list several patterns separated by `,`; it matches when any of them
-does. Every alternative must bind the same names, and a guard after the last
+One arm can list several patterns, separated by `,`. It matches when any of them
+does. Every alternative must bind the same names. A guard after the last
 alternative applies to whichever one matched:
 
 ```
@@ -3540,10 +3579,10 @@ match shape {
 
 #### Nested and Struct Patterns
 
-A payload position may hold a pattern of its own instead of a name: another
-enum case, a literal, `_`, or a struct pattern. A struct pattern lists fields
-in brackets — `[x = 0, y]` tests the field `x` against `0` and binds the field
-`y` to the name `y`. Inside a nested position a bare lowercase name always
+Where a case carries a payload, you can put another pattern in place of a name:
+an enum case, a literal, `_`, or a struct pattern. A struct pattern lists fields
+in brackets. `[x = 0, y]` checks that the field `x` is `0` and binds the field
+`y` to the name `y`. Inside a nested position, a bare lowercase name always
 binds:
 
 ```
@@ -3581,16 +3620,16 @@ func where = (Point p, out string) {
 }
 ```
 
-A refined payload (`.full(.circle(r))`) covers only part of its case, so it
-counts toward exhaustiveness only alongside an arm that covers the rest.
+A payload pattern such as `.full(.circle(r))` covers only part of its case. It
+counts toward exhaustiveness only when another arm covers the rest.
 
 #### Range Patterns
 
-`lo..hi` matches a number (or `char`) in the half-open range `lo <= v < hi` —
-the same range `for i of lo..hi` walks. `lo..=hi` is the closed range
-`lo <= v <= hi`. The endpoints are literals or names. A range may appear at
-the top level, as an or-pattern alternative, or in a payload position. For
-any other test, use a guard:
+`lo..hi` matches a number or `char` in the half-open range `lo <= v < hi`. This
+is the range that `for i of lo..hi` walks. `lo..=hi` is the closed range
+`lo <= v <= hi`. The endpoints are literals or names. You can use a range at the
+top level, as an alternative in an or-pattern, or in a payload position. For any
+other test, use a guard:
 
 ```
 func grade = (int score, out string) {
@@ -3610,12 +3649,12 @@ func is_letter = (char c, out bool) {
 }
 ```
 
-`..=` exists only in patterns; a `for` loop or slice range is always
+`..=` works only in patterns. Ranges in `for` loops and slices are always
 half-open.
 
 ### Switch Statement
 
-Switch evaluates independent boolean conditions:
+`switch` tests a series of independent boolean conditions:
 
 ```
 switch {
@@ -3631,9 +3670,9 @@ switch {
 }
 ```
 
-A `->` arm produces the switch's value — bind it (`var label = switch { ... }`) rather than letting a statement-position switch discard it.
+A `->` arm produces the value of the switch. Bind that value, as in `var label = switch { ... }`. A `switch` used as a statement discards it.
 
-Unlike `match`, each `case` has its own boolean condition. A `case _` arm is required when using `switch` as an expression value.
+Unlike `match`, each `case` has its own boolean condition. When you use a `switch` as a value, you need a `case _` arm.
 
 ### While Loop
 
@@ -3651,7 +3690,7 @@ while x < 10; x += 1 {
 
 ### For Loop
 
-For-each over arrays:
+Loop over each item in an array:
 
 ```
 const int[] items = [1, 2, 3]
@@ -3660,7 +3699,7 @@ for item of items {
 }
 ```
 
-Range iteration:
+Loop over a range:
 
 ```
 for i of 0..10 {
@@ -3668,12 +3707,13 @@ for i of 0..10 {
 }
 ```
 
-A range's end is read once, before the first pass. A body that changes what
-it reads doesn't change the count: `for i of 0..xs.length` runs as many times
-as `xs` had elements when the loop started, even if the body pushes onto `xs`.
+A range's end is read once, before the first pass. Changing what it reads inside
+the body doesn't change the number of passes. `for i of 0..xs.length` runs once
+for each element `xs` had when the loop started, even if the body pushes onto
+`xs`.
 
-Loop iterators are **const by default**. Use `for ref x of arr` to get mutable
-element access:
+Loop variables are **const by default**. Use `for ref x of arr` to change the
+elements:
 
 ```
 var Point[] points = [Point(0, 0), Point(0, 0)]
@@ -3682,19 +3722,18 @@ for ref p of points {
 }
 ```
 
-The loop variable is a **borrow of the element**, not an independent copy:
-it binds to the element's slot, so writes land in the array immediately —
-visible to later reads of the array (and to any alias) inside the same
-iteration, with no write-back step at the iteration's end. Arrays are
-fixed-length, so the slot address is stable for the loop's lifetime.
+The loop variable **borrows the element**. It is not a copy. Your writes land in
+the array immediately, so later reads of the array, or of any alias, see them
+within the same pass. Nothing is written back when the pass ends. Arrays have a
+fixed length, so the element stays in place for the whole loop.
 
-`for ref` requires a `var` array (a `const` array is rejected) and is not
-valid for ranges.
+`for ref` requires a `var` array. A `const` array is rejected. You can't use
+`for ref` with a range.
 
-`for ref` over a `List`, `StableList`, `LinkedList`, `Tree` or `Graph`
-works the same way: each element is borrowed in place, so writes land in the
-container. The body can't change the container itself (no `push`, `add` or
-`set` while it is iterated):
+`for ref` works the same way over a `List`, `StableList`, `LinkedList`, `Tree`
+or `Graph`. Each element is borrowed in place, so writes land in the container.
+The body can't change the container itself: no `push`, `add` or `set` while you
+iterate over it:
 
 ```
 var scores = List<int>()
@@ -3705,11 +3744,11 @@ for ref s of scores {
 }
 ```
 
-A user `Enumerable` type can't borrow its elements in place, so `for ref`
-over one is an error; loop over the indices and write back through its own
-methods.
+Your own `Enumerable` types can't lend their elements in place, so `for ref`
+over one is an error. Loop over the indices instead, and write back through the
+type's methods.
 
-With update clause:
+A loop can have an update clause:
 
 ```
 var total = 0
@@ -3718,9 +3757,9 @@ for item of items; total += item {
 }
 ```
 
-A `for` over a `List` borrows each element in turn. The body may read the list
-but not change it — no `push`, `pop` or `set`, no `ref` pass, no assignment.
-To change it while looping, loop over its indices:
+A `for` over a `List` borrows each element in turn. The body can read the list
+but can't change it: no `push`, `pop` or `set`, no `ref` pass, and no
+assignment. To change the list while looping, loop over its indices:
 
 ```
 var counts = List<int>()
@@ -3733,8 +3772,8 @@ for i of 0..counts.length {
 }
 ```
 
-A `for` may also loop over a `List` that a call returns. The call runs once,
-the loop owns the result, and it's freed when the loop ends:
+You can also loop over a `List` returned by a call. The call runs once. The loop
+owns the result and frees it when the loop ends:
 
 ```
 func evens = (int count, mv out List<int>) {
@@ -3754,11 +3793,11 @@ func sum_evens = (int count, out int) {
 }
 ```
 
-`for x of` loops over any type that conforms to `Enumerable<T>`: `List`,
-`StableList`, `LinkedList`, `Tree`, `Graph`, or your own. The trait asks for
-`at(self, int i, ref out T)`, and the conformer's contract bounds `i` by one
-of its own fields (or a field of one, like `self.books.length`). The loop runs
-`i` from 0 up to that bound and binds `.at(i)`:
+`for x of` works with any type that conforms to `Enumerable<T>`: `List`,
+`StableList`, `LinkedList`, `Tree`, `Graph`, or your own. The trait requires
+`at(self, int i, ref out T)`. Your `at` must bound `i` by one of the type's
+fields, or a field of one, such as `self.books.length`. The loop runs `i` from 0
+up to that bound and binds `.at(i)`:
 
 ```
 mv struct Shelf: Enumerable<string> {
@@ -3777,9 +3816,9 @@ for b of shelf {
 }
 ```
 
-A struct with the same members but no `: Enumerable<T>` doesn't loop, and a
-conformer whose `at` has no such bound is an error where it declares the
-trait.
+A struct with the same members but no `: Enumerable<T>` can't be looped over. If
+a type declares the trait and its `at` has no such bound, you get an error at
+that declaration.
 
 ### Break and Continue
 
@@ -3799,10 +3838,11 @@ while true {
 
 ### Nested Blocks
 
-A bare `{ ... }` block statement is a plain lexical scope. Declarations inside
-it die — and their deterministic destruction runs — at the closing brace: the
-one-zero-cost way to release a `mv` value before the enclosing function ends.
-A block-local is invisible after the block, and may shadow an outer binding:
+A bare `{ ... }` block is a plain lexical scope. Values declared inside it are
+destroyed at the closing brace, in a predictable order. This is a
+zero-cost way to release a `mv` value before the enclosing function ends. A
+name declared in the block is not visible after it, and can shadow an outer
+binding:
 
 ```
 const shared = "outer"
@@ -3823,9 +3863,9 @@ return value
 
 ### Branch Values
 
-One-line branches introduce their value with `->`; a block branch yields its
-value with `let` — the block twin of `return` in a lambda body (a bare
-expression in a block does not yield):
+A one-line branch gives its value with `->`. A block branch gives its value with
+`let`, which works like `return` in a lambda body. A bare expression in a block
+does not produce a value:
 
 ```
 const result = if x > 0 -> "yes"
@@ -3839,10 +3879,10 @@ const grade = if score > 90 {
 }
 ```
 
-`let` is not an implicit `return`: a function must use an explicit `return`
-to produce its value, and a `let` outside a branch (a plain function body or
-block) is a compile error. A `return` inside a value branch returns from the
-enclosing function, skipping the rest of the expression:
+`let` does not return from the function. A function must use `return` to produce
+its value. Using `let` outside a branch, such as in a plain function body or
+block, is a compile error. A `return` inside a branch of an expression returns
+from the enclosing function and skips the rest of the expression:
 
 ```
 func size = (string text, out int) {
@@ -3861,7 +3901,7 @@ func size = (string text, out int) {
 panic("something went wrong")
 ```
 
-Terminates the program with the given message.
+`panic` ends the program with your message.
 
 ### Todo
 
@@ -3869,7 +3909,7 @@ Terminates the program with the given message.
 todo("not implemented yet")
 ```
 
-Marks unimplemented code. Prints the message and exits at runtime. Satisfies return requirements so code containing `todo` type-checks correctly.
+`todo` marks code you haven't written yet. When it runs, it prints the message and exits. It also satisfies return requirements, so code containing `todo` type-checks.
 
 ## Expressions
 
@@ -3903,9 +3943,9 @@ const flag = true
 var int? nothing = null
 ```
 
-Integer literals may be written in four bases. Hexadecimal literals use a `0x`
-prefix, octal a `0o` prefix, and binary a `0b` prefix; all are case-insensitive
-and type-inferred as `int`:
+You can write integer literals in four bases. Use the `0x` prefix for
+hexadecimal, `0o` for octal and `0b` for binary. All are case-insensitive and
+are inferred as `int`:
 
 ```
 const int mask = 0xFF00FF00
@@ -3913,9 +3953,10 @@ const int perms = 0o755
 const int flags = 0b101010
 ```
 
-Underscores may be used as digit separators in any base (`1_000`, `0xCAFE_F00D`,
-`0b1010_1010`); they are ignored. Non-decimal literals coerce to any integer
-type whose range fits, just like decimal literals (see [Type Coercion](#type-coercion)):
+You can separate digits with underscores in any base (`1_000`, `0xCAFE_F00D`,
+`0b1010_1010`). The underscores are ignored. Like decimal literals, literals in
+other bases convert to any integer type whose range they fit (see
+[Type Coercion](#type-coercion)):
 
 ```
 const uint8 byte = 0xFF         // Valid: 255 fits in uint8
@@ -3924,21 +3965,19 @@ const uint8 overflow = 0x100    // Error: 256 out of range
 
 ### Compile-time Embedding
 
-`#embed_file("path")` is a string literal whose value is the contents of the
-file at `path`, read once when the program is compiled — no runtime file
-access, no path dependence in the built binary. The path resolves against the
-package root (the directory containing `package.jsonc`), or the compiled
-file's folder when no package root exists:
+`#embed_file("path")` is a string literal that holds the contents of the file at
+`path`. The file is read once, at compile time. The built program does not read
+it at run time or depend on its location. The path is relative to the package
+root (the folder containing `package.jsonc`). If there is no package root, it is
+relative to the folder of the file being compiled:
 
 ```
 const banner = #embed_file("assets/banner.txt")
 Console.write(banner)
 ```
 
-The literal participates in the type system exactly like a written string
-literal (`.length`, slicing, concatenation all work), so it is checked and
-built on both backends with no special casing. A path that cannot be read is
-a compile error.
+The result behaves like any string literal you type: `.length`, slicing and
+concatenation all work. If the file can't be read, you get a compile error.
 
 ### Arrays
 
@@ -3951,9 +3990,10 @@ const combined = [1, 2] + [3, 4]    // [1, 2, 3, 4]
 const repeated = [1, 2] * 3         // [1, 2, 1, 2, 1, 2]
 ```
 
-`+` and `*` build a fresh `Array<T>` that owns copies of the elements (strings
-get their own bytes; structs and nested rows are copied), so the result never
-shares storage with its operands. A count below 1 gives an empty array.
+`+` and `*` build a new `Array<T>` that owns copies of the elements. Strings get
+their own bytes, and structs and nested rows are copied. The result never shares
+storage with its operands. Repeating an array fewer than 1 times gives an empty
+array.
 
 ### Ranges
 
@@ -3983,33 +4023,38 @@ const range = 0..5     // [0, 1, 2, 3, 4]
 
 #### Operator Precedence (lowest to highest)
 
-| Precedence | Operators                                                                                |
-| ---------- | ---------------------------------------------------------------------------------------- |
-| 1          | `=`, `+=`, `-=`, `*=`, `/=`, `%=`                                                        |
-| 2          | `??`, `!!`                                                                               |
-| 3          | `\|\|`                                                                                   |
-| 4          | `&&`                                                                                     |
-| 5          | `==`, `!=`                                                                               |
-| 6          | `<`, `<=`, `>`, `>=`                                                                     |
-| 7          | `\|`                                                                                     |
-| 8          | `^`                                                                                      |
-| 9          | `&`                                                                                      |
-| 10         | `<<`, `>>`                                                                               |
-| 11         | `+`, `-`                                                                                 |
-| 12         | `*`, `/`, `%`                                                                            |
-| 13         | unary `-`, `!` (unary NOT)                                                               |
-| 14         | postfix `.` member, `?.`, `()` call, postfix `!` (propagate), `as`, `..`, `[i]` (unsafe) |
+| Precedence | Operators                                                                          |
+| ---------- | ---------------------------------------------------------------------------------- |
+| 1          | `=`, `+=`, `-=`, `*=`, `/=`, `%=`                                                  |
+| 2          | `??`, `!!`                                                                         |
+| 3          | `\|\|`                                                                             |
+| 4          | `&&`                                                                               |
+| 5          | `==`, `!=`                                                                         |
+| 6          | `<`, `<=`, `>`, `>=`                                                               |
+| 7          | `\|`                                                                               |
+| 8          | `^`                                                                                |
+| 9          | `&`                                                                                |
+| 10         | `<<`, `>>`                                                                         |
+| 11         | `+`, `-`                                                                           |
+| 12         | `*`, `/`, `%`                                                                      |
+| 13         | unary `-`, `!` (unary NOT)                                                         |
+| 14         | postfix `.` member, `?.`, `()` call, postfix `!` (propagate), `as`, `[i]` (unsafe) |
 
-Prefix operators bind their operand's full postfix chain (`!a.b.c()` is
-`!(a.b.c())`), and postfix operators bind tighter than any binary operator
-(`a ?? b.c` is `a ?? (b.c)`). Coalescing (`??`/`!!`) is looser than `&&`:
-`a ?? false && false` reads as `a ?? (false && false)`. The bitwise
-operators bind **tighter** than the comparisons: `flags & mask == mask`
-reads as `(flags & mask) == mask`, with no parentheses required.
+The range operator `..` isn't in the table because its two sides bind differently.
+Its end is the whole expression to the right, so `0..n + 1` is `0..(n + 1)`. Its
+start is only the term just before it, so write `(n + 1)..10` with parentheses.
+
+A prefix operator applies to the whole postfix chain after it: `!a.b.c()` is
+`!(a.b.c())`. Postfix operators bind tighter than any binary operator, so
+`a ?? b.c` is `a ?? (b.c)`. The coalescing operators `??` and `!!` bind more
+loosely than `&&`, so `a ?? false && false` is `a ?? (false && false)`. The
+bitwise operators bind **tighter** than comparisons, so `flags & mask == mask`
+is `(flags & mask) == mask` without parentheses.
 
 #### Operator Overloading
 
-Structs can define custom behavior for operators using `#`-prefixed function names:
+A struct can define how operators work on it, using functions whose names start
+with `#`:
 
 ```
 struct Vec2 {
@@ -4026,11 +4071,11 @@ struct Vec2 {
 }
 ```
 
-Supported operator functions: `#op_add` (+), `#op_sub` (-), `#op_mul` (\*), `#op_div` (/), `#op_mod` (%), `#op_eq` (==), `#op_ne` (!=), `#op_cmp` (`<`, `<=`, `>`, `>=`). The `as` cast has its own operator function, `#op_as` (see [Custom Struct Casting](#custom-struct-casting)).
+The supported operator functions are `#op_add` (+), `#op_sub` (-), `#op_mul` (\*), `#op_div` (/), `#op_mod` (%), `#op_eq` (==), `#op_ne` (!=) and `#op_cmp` (`<`, `<=`, `>`, `>=`). The `as` cast has its own function, `#op_as` (see [Custom Struct Casting](#custom-struct-casting)).
 
-`#op_eq` and `#op_ne` are duals: defining either one gives you both `==` and
-`!=`. A struct with `#op_eq` but no `#op_ne` gets `!=` as the logical negation
-of `==` (and vice versa):
+Define either `#op_eq` or `#op_ne` and you get both `==` and `!=`. A struct with
+`#op_eq` but no `#op_ne` gets `!=` as the negation of `==`, and the reverse also
+works:
 
 ```
 struct Vec2 {
@@ -4048,7 +4093,8 @@ const bool same = a == b   // true
 const bool diff = a != b   // false
 ```
 
-Each maps to the corresponding infix operator and compound-assignment form:
+Each function covers the matching infix operator and its compound assignment
+form:
 
 ```
 struct Vec2 {
@@ -4085,14 +4131,15 @@ const quot = a / b  // Vec2(4, 3)
 const rem = a % b   // Vec2(0, 0)
 ```
 
-Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) routes to the same operator
-functions when the left operand is a struct with the matching `#op_*` defined.
+When the left side of `+=`, `-=`, `*=`, `/=` or `%=` is a struct with the
+matching `#op_*` function, the assignment calls that function.
 
-`#op_cmp` is a three-way comparison: it returns a negative `int` when `self`
-orders before `other`, zero when they are equal in order, and a positive
-`int` after. One definition gives all four ordering operators — `a < b` is
-`a.cmp(b) < 0`, and likewise for `<=`, `>` and `>=` — including inside generic
-code, so a generic `larger<T>` or a sort can order any struct that declares it:
+`#op_cmp` is a three-way comparison. It returns a negative `int` when `self`
+comes before `other`, zero when they are equal in order, and a positive `int`
+when `self` comes after. This one function gives you all four ordering
+operators: `a < b` means `a.cmp(b) < 0`, and likewise for `<=`, `>` and `>=`.
+They also work in generic code, so a generic `larger<T>` or a sort can order any
+struct that declares it:
 
 ```
 struct Version {
@@ -4132,10 +4179,10 @@ const lt = Point(1) < Point(2)   // Error: No operator < defined for type Point 
 
 ### Division and Modulo by Zero
 
-Integer `/` and `%` carry a compile-time divisor contract: the right operand is
-treated as if declared `int other: other != 0`. A divisor the checker can prove
-zero is a compile error, and a runtime divisor that cannot be proven non-zero
-must be guarded — the same contract model `.at()` applies to indices:
+The right side of integer `/` and `%` has a compile-time contract, as if it were
+declared `int other: other != 0`. If the compiler can prove the divisor is zero,
+you get a compile error. If it can't prove a run-time divisor is non-zero, you
+must guard it. `.at()` treats indices the same way:
 
 ```
 struct Ratio {
@@ -4158,27 +4205,27 @@ if n != 0 {
 ```
 
 - `5 / 0` and `5 % 0` are compile errors: `Parameter constraint
-not satisfied: divisor`.
-- An unverifiable runtime divisor errors with `Parameter constraint
-cannot be verified` unless the code is inside the System library;
-  discharge it with a guard (`if n != 0`, `if n > 0`, a clamp) or a
-  provably non-zero value.
-- Float division by zero is unconstrained (IEEE ±inf / NaN).
-- The contract is declared as a parameter constraint on the built-in integer
-  types' operator functions (`#op_div = (self, int divisor: divisor != 0, out
-int)`); scalar arithmetic still lowers natively, so those declarations are
-  contract signatures. Any operator function — built-in or user-defined —
-  carries its contracts the same way, and the checker applies them at every
-  operation site.
-- A constraint declared on a user operator function's parameter
-  (`#op_div … int scale: scale != 0`) verifies at the operation site — a
-  provably violating argument is an error — and its facts discharge the
-  function body's own divisions.
+  not satisfied: divisor`.
+- A run-time divisor that can't be verified gives the error `Parameter constraint
+  cannot be verified`, except in code inside the System library. To fix it, add
+  a guard (`if n != 0`, `if n > 0`, or a clamp) or use a value that is provably
+  non-zero.
+- Float division by zero has no constraint. It gives IEEE ±inf or NaN.
+- The built-in integer types declare this contract on their operator functions
+  (`#op_div = (self, int divisor: divisor != 0, out
+  int)`). These declarations only state the contract. Arithmetic on these types
+  still compiles to native instructions. Any operator function, built-in or your
+  own, carries its contracts the same way, and they are checked everywhere the
+  operator is used.
+- If you put a constraint on a parameter of your own operator function
+  (`#op_div … int scale: scale != 0`), it is checked wherever the operator is
+  used, and an argument that provably violates it is an error. Inside the
+  function, the constraint also satisfies the checks on its own divisions.
 
 ### Integer Overflow
 
-Integer arithmetic wraps silently (two's complement) — there is no trap, no
-promotion, and no panic:
+Integer arithmetic wraps silently, using two's complement. It does not trap,
+promote to a wider type or panic:
 
 ```
 var uint8 a = 200
@@ -4190,14 +4237,14 @@ b += 120
 Console.write("\{b}")   // -16 — wrapped
 ```
 
-Only a literal that does not fit its target type is a compile error (see
-[Literal Coercion](#literal-coercion)); runtime values wrap. If wrap is not
-what you want, widen the type (`int64`, `uint64`) or constrain the operands
-before the operation.
+The only compile error is for a literal that doesn't fit its target type (see
+[Literal Coercion](#literal-coercion)). Values computed at run time wrap. If you
+don't want wrapping, use a wider type (`int64`, `uint64`) or constrain the
+operands before the operation.
 
-A shift (`<<`, `>>`) takes its count modulo the shifted value's width — 64
-for `int`, 32 for `int32`, 8 for `uint8` — and a left shift wraps the result
-to the type like any other arithmetic. The count may be any integer type,
+A shift (`<<`, `>>`) takes its count modulo the width of the value being
+shifted: 64 for `int`, 32 for `int32`, 8 for `uint8`. A left shift wraps the
+result to the type, like other arithmetic. The count can be any integer type,
 signed or unsigned (see [Shift Counts](#shift-counts)):
 
 ```
@@ -4212,17 +4259,18 @@ Console.write("\{y}")   // 2 — 33 modulo 32 is 1
 
 ### Evaluation Order
 
-Operands are evaluated left to right. A method call's receiver is evaluated
-before its arguments. Call arguments are evaluated left to right, and each
-argument's side effects complete before the next argument begins. `&&` and `||`
-short-circuit (the right operand runs only when the left does not decide the
-result). `?.` and `??` evaluate the left operand once: `a?.m(x)` runs the call,
-its arguments included, only when `a` is not null, and `a ?? b` runs `b` only
-when `a` is null. `!!` mirrors `??` for results.
+Operands are evaluated from left to right. A method call's receiver is evaluated
+before its arguments. Arguments are evaluated from left to right, and each one's
+side effects finish before the next one starts.
+
+`&&` and `||` short-circuit: the right side runs only if the left side doesn't
+decide the result. `?.` and `??` evaluate the left side once. `a?.m(x)` runs the
+call, including its arguments, only when `a` is not null. `a ?? b` runs `b` only
+when `a` is null. `!!` works like `??` for results.
 
 ### Cast Operator (`as`)
 
-Explicit type conversion using `as`:
+Use `as` to convert a value to another type:
 
 ```
 const x = 42
@@ -4230,7 +4278,7 @@ const f = x as float
 const b = x as int8
 ```
 
-Allowed casts:
+These casts are allowed:
 
 - `int` ↔ `int` (any sizes)
 - `int` ↔ `float`
@@ -4238,17 +4286,17 @@ Allowed casts:
 - `bool` ↔ `int`
 - `char` ↔ `int`
 
-`as` converts the value (`2.7 as int` is 2). A float to int cast truncates
-toward zero and saturates at the target's range: `1e30 as int` is the largest
-`int`, `300.7 as uint8` is 255, `-1.0 as uint` is 0, and NaN is 0. (An int to
-int cast wraps instead: `300 as uint8` is 44.) To reinterpret a float's IEEE 754
-bits instead, use `x.to_bits()` and `float.from_bits(bits)`: `uint64` for
-`float`/`float64`, `uint32` for `float32`.
+`as` converts the value, so `2.7 as int` is 2. A float to int cast truncates
+toward zero and saturates at the limits of the target type: `1e30 as int` is the
+largest `int`, `300.7 as uint8` is 255, `-1.0 as uint` is 0, and NaN is 0. An int
+to int cast wraps instead: `300 as uint8` is 44. To get a float's IEEE 754 bits
+instead of converting its value, use `x.to_bits()` and `float.from_bits(bits)`.
+The bits are a `uint64` for `float` and `float64`, and a `uint32` for `float32`.
 
 #### Enum Case Casts
 
-A base enum value and its case-typed (`Enum.case`) form convert explicitly
-through `as`:
+Use `as` to convert between a base enum value and its case-typed (`Enum.case`)
+form:
 
 ```
 mv enum Res {
@@ -4261,19 +4309,18 @@ var Res.ok ok = r as Res.ok
 var back = ok as Res
 ```
 
-- `r as Res.ok` is a **checked cast**: the value's tag is compared at runtime
-  and a variant mismatch panics (`base to case conversion: the value carries
-a different variant`). The check is opt-in and call-site visible — the same
-  philosophy as the `_or_panic` family; an implicit base→case conversion
-  does not exist.
-- Both directions **copy**: the result is an independent value and the source
+- `r as Res.ok` is a **checked cast**. It checks the value's case at run time and
+  panics if it doesn't match (`base to case conversion: the value carries
+  a different variant`). You have to ask for this check, like with the
+  `_or_panic` methods. A base value never converts to a case type implicitly.
+- Both directions **copy**. The result is an independent value, and the source
   keeps ownership.
-- An enum whose payloads cannot be deep-copied (a trait or `mv`-struct
-  payload) rejects the cast — use `match` to move the payload.
+- If an enum's payloads can't be deep-copied (a trait or `mv` struct payload),
+  the cast is rejected. Use `match` to move the payload out.
 
 #### Custom Struct Casting
 
-Structs can define custom cast behavior with `func #op_as`:
+A struct can define its own cast with `func #op_as`:
 
 ```
 struct Dog {
@@ -4294,13 +4341,13 @@ const cat = dog as Cat
 
 #### Implicit Casting
 
-Automatic widening is allowed without `as` — the rules are exactly
-[Type-to-Type Coercion](#type-to-type-coercion) (larger or same-size type of
-the same signedness, unsigned to signed if the target is larger, signed never
-to unsigned, and constants wherever their value fits). That includes the
-operands of arithmetic and bitwise operators: `uint + int` needs an `as`.
-Comparisons are the exception: a signed and an unsigned operand compare by
-value (see [Mixed-Sign Comparisons](#mixed-sign-comparisons)).
+Some widening happens without `as`. The rules are exactly those of
+[Type-to-Type Coercion](#type-to-type-coercion): to a type of the same
+signedness that is the same size or larger, from unsigned to a larger signed
+type, never from signed to unsigned, and constants wherever their value fits.
+This includes the operands of arithmetic and bitwise operators, so `uint + int`
+needs an `as`. Comparisons are the exception: a signed and an unsigned operand
+are compared by value (see [Mixed-Sign Comparisons](#mixed-sign-comparisons)).
 
 ### String Operations
 
@@ -4309,13 +4356,13 @@ const greeting = "Hello, " + name     // Concatenation
 const dashes = "-" * 10              // Repetition: "----------"
 ```
 
-Strings compare with `==` / `!=` and order with `<`, `<=`, `>` and `>=` (the
-library `string.#op_cmp`): byte-wise lexicographic, so a prefix sorts first
-(`"app" < "apple"`, `"ab" < "b"`).
+You can compare strings with `==` and `!=`, and order them with `<`, `<=`, `>`
+and `>=` (the library's `string.#op_cmp`). The order is lexicographic by byte, so
+a prefix sorts first (`"app" < "apple"`, `"ab" < "b"`).
 
 ### String Interpolation
 
-Expressions are embedded in strings with `\{...}`. Each expression has `.to_string()` called automatically:
+Put an expression in a string with `\{...}`. It calls `.to_string()` on the value for you:
 
 ```
 Console.write("Hello, \{name}. You are \{age} years old.")
@@ -4323,40 +4370,39 @@ const arr = [1, 2, 3]
 Console.write("\{arr}")             // Arrays stringify element-by-element
 ```
 
-A float renders as the shortest decimal text that reads back as exactly the
-same value: `0.1` is `0.1`, `3.0` is `3.0` (whole values keep a `.0`), and
-`1.0 / 3.0` is `0.3333333333333333`. Values below `1e-4`, or from `1e16`
-up, use exponent form (`1e-05`, `1.5e+20`); infinities and NaN are `inf`,
-`-inf` and `nan`. `float.to_string()` gives the same text. Use a precision
-(`\{x:.2}`, below) for a fixed number of decimals.
+A float is written as the shortest decimal text that reads back as exactly the
+same value. `0.1` is `0.1`, `3.0` is `3.0` (whole values keep a `.0`), and
+`1.0 / 3.0` is `0.3333333333333333`. Values below `1e-4`, or from `1e16` up, use
+exponent form (`1e-05`, `1.5e+20`). Infinities and NaN are `inf`, `-inf` and
+`nan`. `float.to_string()` gives the same text. For a fixed number of decimals,
+use a precision (`\{x:.2}`, below).
 
 ```
 Console.write_line("\{0.1} \{3.0} \{1.0 / 3.0} \{0.00001}")   // 0.1 3.0 0.3333333333333333 1e-05
 ```
 
-A format spec after the expression — `\{expr:spec}` — pads, aligns, or
-re-bases the rendering. The spec is checked at compile time: each part is
-validated against the expression's type, and an invalid spec or a type
-mismatch is an error, never a runtime surprise. The grammar is a fill, a
-width, a float precision, and an integer base, in that order, each part
-optional:
+A format spec after the expression, `\{expr:spec}`, pads, aligns or changes the
+base of the output. The spec is checked at compile time against the type of the
+expression. An invalid spec or a type mismatch is a compile error, never a
+run-time surprise. A spec has a fill, a width, a float precision and an integer
+base, in that order. Each part is optional:
 
-- `<N` / `>N` — left- or right-align the rendering in a field of N
-  characters, padded with spaces. A bare width pads on the left (right-align).
-- `0N` — zero-pad to width N, between the sign and the digits. Integers and
-  floats only. `0` and `<`/`>` are alternative fills and do not combine.
-- `.N` — render a float with N decimal places (fixed notation). A precision
-  on a non-float is a compile error.
-- `x` / `X` / `b` / `o` — render an integer as hexadecimal (lower/upper),
-  binary, or octal. A base on a non-integer is a compile error. A negative
-  value renders its magnitude with a leading `-` in every base.
-- `n` (or `N`) — render with thousands separators every three digits
-  (integers and floats). A float without a precision takes two decimals;
-  `.N` sets them. Width and alignment compose; zero-padding does not
-  combine with grouping. A grouped 64-bit integer is rendered exactly.
-- `e` / `E` — render a float in exponential notation (lower/upper `e`).
-  Floats only; a float without a precision takes six decimals, and `.N`
-  and width compose as usual.
+- `<N` / `>N`: left-align or right-align in a field N characters wide, padded
+  with spaces. A width on its own right-aligns (pads on the left).
+- `0N`: pad with zeros to width N, between the sign and the digits. Integers and
+  floats only. `0` and `<`/`>` are alternative fills and can't be combined.
+- `.N`: write a float with N decimal places, in fixed notation. A precision on a
+  non-float is a compile error.
+- `x` / `X` / `b` / `o`: write an integer in hexadecimal (lower or upper case),
+  binary or octal. A base on a non-integer is a compile error. In every base, a
+  negative value is written as a `-` followed by its magnitude.
+- `n` (or `N`): add a thousands separator every three digits. Integers and floats
+  only. A float without a precision gets two decimals, and `.N` changes that.
+  You can combine this with width and alignment, but not with zero padding.
+  A 64-bit integer is written exactly.
+- `e` / `E`: write a float in exponential notation (lower or upper case `e`).
+  Floats only. A float without a precision gets six decimals. `.N` and width
+  work as usual.
 
 ```
 var price = 9.5
@@ -4374,27 +4420,26 @@ Console.write("\{total:.2n} owed")
 Console.write("speed \{speed:.2e} m/s")
 ```
 
-A spec containing `#` or `,` is a custom pattern instead — a
-compile-time-validated mini-language. A pattern may carry a `<N`/`>N`
-alignment prefix; everything after it is the pattern:
+A spec that contains `#` or `,` is a custom pattern, also checked at compile
+time. A pattern can start with a `<N` or `>N` alignment. Everything after that is
+the pattern:
 
-- `0` — a digit slot that always renders (zero-pads the value out to it).
-- `#` — a digit slot that renders only when a digit exists.
-- `.` — the decimal point. Fraction slots after it render decimals; slots
-  ending in `#` trim trailing zeros (`0.00` is fixed two decimals, `0.##`
-  is up to two).
-- `,` — the group separator between digit slots. The rightmost comma's run
-  sets the group size for every group.
-- `%` — scales the value by 100 and emits `%` at its position.
-- `'...'` — a quoted literal. Any other character passes through, so
+- `0`: a digit slot that is always written, padding with zeros.
+- `#`: a digit slot that is written only when there is a digit for it.
+- `.`: the decimal point. The slots after it write decimals. Slots ending in `#`
+  trim trailing zeros, so `0.00` is exactly two decimals and `0.##` is up to two.
+- `,`: the group separator between digit slots. The digits after the rightmost
+  comma set the size of every group.
+- `%`: multiplies the value by 100 and writes `%` at that position.
+- `'...'`: quoted literal text. Any other character is copied as is, so
   `$#,##0.00` needs no quotes.
-- `;` — at most two sections (`positive;negative`). A negative value
-  renders its absolute value through the second section, sign and all —
-  `#,##0.00;(#,##0.00)` yields accounting parentheses.
+- `;`: separates at most two sections (`positive;negative`). A negative value is
+  written as its absolute value using the second section, which must supply any
+  sign. `#,##0.00;(#,##0.00)` gives accounting parentheses.
 
-Exponential patterns, the per-mille sign, trailing-comma scaling, and
-three-section forms are not in the language (use the `:e` spec for
-scientific output). Rounding is to nearest.
+Patterns don't support exponential notation, the per-mille sign, scaling by a
+trailing comma or a third section. For scientific output, use the `:e` spec.
+Values are rounded to nearest.
 
 ```
 var audience = 1234567
@@ -4408,8 +4453,8 @@ Console.write("\{debt:#,##0.00;(#,##0.00)}")
 Console.write("[\{total:>14#,##0.00}]")
 ```
 
-Anything else in a spec is a compile error — an unknown character, an empty
-width after a fill, a precision combined with a base:
+Anything else in a spec is a compile error, such as an unknown character, a fill
+with no width, or a precision combined with a base:
 
 ```
 var n = 5
@@ -4419,7 +4464,7 @@ Console.write("\{n:.2}")
 
 ### Indexing
 
-Arrays and strings are accessed via `.at()` and modified via `.set()`:
+Read elements of arrays and strings with `.at()`, and change them with `.set()`:
 
 ```
 var arr = [10, 20, 30]
@@ -4430,15 +4475,15 @@ const str = "hello"
 const second = str.at(1)  // 'e' (as char)
 ```
 
-The `.at()` method has a compile-time bounds check when the index is a constant:
+When the index is a constant, `.at()` checks the bounds at compile time:
 
 ```
 const arr = [10, 20, 30]
 const x = arr.at(5)  // Error: Parameter constraint not satisfied
 ```
 
-For indices no guard proves, runtime-checked forms turn the contract into a
-plain runtime test instead of a compile error:
+If no guard can prove an index is in range, use one of the forms that check at
+run time, so you don't get a compile error:
 
 ```
 var arr = [10, 20, 30]
@@ -4446,7 +4491,7 @@ var c = arr.at_or_null(50) ?? 0   // null when out of range → 0
 var v = arr.at_or(50, 0)          // the fallback when out of range
 ```
 
-On a nested array the element is a row, so `at_or_null` returns a nullable
+In a nested array, each element is a row. `at_or_null` then returns a nullable
 row (`Array<int>?`) that borrows from the outer array:
 
 ```
@@ -4454,28 +4499,28 @@ const grid = [[1, 2], [3]]
 const row = grid.at_or_null(1) ?? [0]   // [3]
 ```
 
-`at_or_panic(index)` traps on an out-of-range index — for the cases where
-out-of-range is a bug, not a branch. The same family exists on `string`
-(with `char` elements), `List`, `StableList`, and `LinkedList`.
+`at_or_panic(index)` traps if the index is out of range. Use it when an
+out-of-range index is a bug rather than a case to handle. `string` (with `char`
+elements), `List`, `StableList` and `LinkedList` have the same set of methods.
 
 ### Slicing
 
-`slice(start, end)` returns a non-mv `view T` — a `(ptr, len)` borrow of
-the half-open range `[start, end)` into the source's buffer. It is O(1): no
-elements are copied. The element type `T` is the container's element (`char`
-for `string`, `T` for `Array<T>` / `List<T>`). Use `.at(i)` / `.length` to read
-the slice in place, and `.to_string()` (string views only) to materialize an
+`slice(start, end)` returns a `view T`, which is not `mv`. It is a `(ptr, len)`
+borrow of the source's buffer, covering the half-open range `[start, end)`. It
+copies no elements, so it takes constant time. `T` is the container's element
+type: `char` for `string`, and `T` for `Array<T>` and `List<T>`. Read the slice
+in place with `.at(i)` and `.length`. For string views, `.to_string()` makes an
 owned copy.
 
-A `view T` is always a slice of `T` elements, even when `T` is a struct: a
-`view Point` parameter takes `points.slice(0, 2)`, not a single `Point`, and
-its fields are read through an element (`ps.at(i).x`). To borrow one struct,
-take a plain `Point` parameter.
+A `view T` is always a slice of `T` elements, even when `T` is a struct. A
+`view Point` parameter takes `points.slice(0, 2)`, not a single `Point`, and you
+read fields through an element (`ps.at(i).x`). To borrow one struct, use a plain
+`Point` parameter.
 
-A `view string` is a view of one string's chars. A view of string
-_elements_ — what slicing a `string[]` gives — is spelled `view string[]`
-(or `view Array<string>`); passing one where the other is expected is a type
-mismatch. For other element types the array spelling means the same as the
+A `view string` is a view of one string's chars. A view of string _elements_,
+which is what slicing a `string[]` gives you, is written `view string[]` (or
+`view Array<string>`). Passing one where the other is expected is a type
+mismatch. For other element types, the array spelling means the same as the
 plain one (`view int[]` is `view int`), and `view int[][]` views rows:
 
 ```
@@ -4491,10 +4536,10 @@ const words = ["a", "bb", "ccc"]
 const n = total_length(words.slice(0, 2))   // 3
 ```
 
-A view binding must be declared with the `view` keyword so the borrow
-semantics are visible at the declaration site. `view` alone is an immutable
-(const) view; `var view` is a mutable view you can re-point at another slice.
-The element type and `view` modifier are inferred, so you rarely write them:
+You must declare a view binding with the `view` keyword, so the borrow is visible
+where it is declared. `view` on its own is a const view. `var view` is a mutable
+view that you can point at another slice. The element type is inferred, so you
+rarely need to write it:
 
 ```
 const str = "hello world"
@@ -4522,9 +4567,8 @@ Binding a view without `view` is an error:
 var v = str.slice(0, 5)   // Error: binding a view requires the 'view' keyword
 ```
 
-The explicit type forms are equivalent to the inferred ones — `view string v`
-and `const view string v` are both const views, `var view string v` is a
-mutable view:
+You can also write the type out. `view string v` and `const view string v` are
+both const views, and `var view string v` is a mutable view:
 
 ```
 var view string greeting = "hello world"
@@ -4534,10 +4578,10 @@ hi = greeting.slice(6, 11)
 
 #### User-defined sliceable containers
 
-Slicing is a **convention**, not a builtin. Any struct can expose `slice` by
-conforming to the `Viewable` trait and implementing a `slice(start, end, out
-view T)` method. In practice a container just delegates to its backing
-`Buffer`'s `slice` — pure Nomen, no inline architecture code:
+Slicing is a **convention**, not a builtin. To make a struct sliceable, conform
+to the `Viewable` trait and write a `slice(start, end, out view T)` method. A
+container usually passes the call on to its `Buffer`'s `slice`, all in ordinary
+Nomen:
 
 ```
 pub mv struct UserList: Viewable {
@@ -4554,20 +4598,20 @@ pub mv struct UserList: Viewable {
 }
 ```
 
-`Buffer.slice` borrows a `view` over its slab, so its `end` constraint is
-`end <= cap` — a wrapper that delegates must carry (or prove) a bound no larger
-than the backing capacity.
+`Buffer.slice` borrows a `view` of the buffer's storage, and its `end` constraint
+is `end <= cap`. A method that delegates to it must require, or prove, a bound no
+larger than that capacity.
 
 A `view` borrows from its source, so the borrow checker enforces two rules:
 
-- **Non-escaping.** A view may not be assigned to a variable in an outer scope —
-  it must not outlive its source. A view may be _returned_ only when it borrows
-  from `self` (the receiver): that is exactly how a `slice` method hands its
-  result back to the caller, where it is re-rooted at the call-site receiver.
-  Returning a view that borrows from a plain parameter is rejected.
+- **Non-escaping.** You can't assign a view to a variable in an outer scope,
+  because it must not outlive its source. You can _return_ a view only if it
+  borrows from `self`. This is how a `slice` method hands its result to the
+  caller, where the view borrows from the value you called it on. Returning a
+  view that borrows from a plain parameter is rejected.
 - **Invalidation.** Reassigning the source (`nums = [...]`) frees the buffer the
-  view points into, so the view is invalidated; reading it afterwards is a
-  compile error. Re-fetch the slice after the source changes.
+  view points into. The view becomes invalid, and reading it is a compile error.
+  Slice again after the source changes.
 
 ```
 func bad = (int[] a: a.length >= 2, out view int) {
@@ -4582,10 +4626,10 @@ Console.write("\{v.length}")  // Error: borrow invalidated by source reassignmen
 
 #### Views in structs
 
-Structs may declare `view T` fields — a non-mv `(ptr, len)` pair stored by
-value, so copying the struct copies the borrow and nothing is freed on destroy.
-This is the zero-copy way to keep small records over a buffer owned in the
-same scope:
+A struct can have `view T` fields. Each is a non-`mv` `(ptr, len)` pair stored by
+value, so copying the struct copies the borrow, and destroying it frees nothing.
+This lets you keep small records over a buffer owned in the same scope, without
+copying:
 
 ```
 pub struct Line {
@@ -4599,14 +4643,18 @@ var first = Line(doc.slice(0, 4))
 first.text.to_string()   // "name" — no heap copy of the slice was made
 ```
 
-A struct with `view` fields is a **scope-local bundle**: its bytes borrow from
-storage in the scope that built it, so it cannot cross a call boundary in any
-direction — passing one as an argument (container stores included), returning
-one (even self-rooted from a method), and assigning one to an outer scope are
-all compile errors. Methods may still be _called on_ one (the receiver is
-checked at the call site), and its fields may be read and re-pointed freely
-while it lives. To hand a callee a piece of the bundle, pass the field — a
-plain `view T` argument, which is a call-scoped borrow:
+A struct with `view` fields is a **scope-local bundle**. It borrows storage from
+the scope that built it, so it can't cross a function call in either direction.
+These are all compile errors:
+
+- passing it as an argument, including storing it in a container
+- returning it, even from a method where the views borrow from `self`
+- assigning it to an outer scope
+
+You can still call methods _on_ it, because the receiver is checked where you
+call. You can also read its fields and point them elsewhere while it lives. To
+give a function part of the bundle, pass the field. It is a plain `view T`
+argument, borrowed for the length of the call:
 
 ```
 func render = (Line l) {
@@ -4625,10 +4673,10 @@ func make_line = (out Line) {
 }
 ```
 
-To keep many records over one long-lived buffer, store `(start, length)`
-integers and re-slice on use — the records cannot outlive the source, so the
-check is the scope itself. Mutating a source invalidates every bundle borrowing
-from it until the field is re-pointed:
+To keep many records over one long-lived buffer, store `(start, length)` integers
+and slice again when you need the data. The records can't outlive the source, so
+the scope itself provides the check. Changing a source invalidates every bundle
+that borrows from it, until you point the field somewhere valid again:
 
 ```
 var doc = "name other"
@@ -4647,11 +4695,10 @@ const x = point.x
 
 ### Method Calls
 
-A method that declares `self` (or `ref self`) is an **instance method** — it
-is called on a value. A method with no receiver is **static** — it is called
-on the type, and there is no `static` keyword to spell it otherwise. The
-receiver form must match the declaration: calling a static method on an
-instance, or an instance method on the type, is a compile error.
+A method that declares `self` or `ref self` is an **instance method**, which you
+call on a value. A method without one is **static**, which you call on the type.
+There is no `static` keyword. The call must match the declaration: calling a
+static method on a value, or an instance method on a type, is a compile error.
 
 ```
 // Instance method
@@ -4663,69 +4710,68 @@ const zeros = Array.with(0, 3)
 
 ## Visibility Modifiers
 
-- `pub`: Public (usable wherever its name is reachable, from any package)
-- `internal`: Internal (usable wherever its name is reachable, from inside
-  the declaring package only)
-- an unmarked declaration: usable only within its own namespace and its
-  descendants
+- `pub`: public. Usable from any package, wherever the name is reachable.
+- `internal`: usable wherever the name is reachable, but only inside the package
+  that declares it.
+- No modifier: usable only in the declaring namespace and its descendants.
 
-Visibility tracks **namespaces** and **packages**. A namespace is a
-`::`-joined directory path: `System`, `System::Controls` for library files;
-the entry-relative directory (`Blah`, `Blah::Sub`) for a program's own
-folders. A package is a unit of namespaces compiled together: the program,
-the System library, or one dependency. Three rules govern every access:
+Visibility depends on **namespaces** and **packages**. A namespace is a directory
+path joined with `::`. Library files have namespaces such as `System` and
+`System::Controls`. Your program's folders have namespaces relative to the entry
+file's directory (`Blah`, `Blah::Sub`). A package is a set of namespaces compiled
+together: your program, the System library, or one dependency. Three rules apply
+to every access:
 
-1. **Reachability.** A name is reachable from code in namespace `A` when the
-   name's namespace is `A` itself, an **ancestor** of `A` (parent namespaces
-   are reachable without an import: `System::Collections` uses
-   `System`'s names directly), or a namespace `A`'s file **imports**.
-   `import System` grants only `System`'s own names — never its
-   descendants': reaching `Controls` names requires `import System::Controls`.
-2. **`internal` stays inside the package.** An `internal` declaration is
-   usable from any namespace of its own package that can reach it — its
-   descendants directly, siblings through an import — and from no other
-   package. This is what keeps the System library's low-level internals
-   (`Buffer`'s slab accessors) shared across the library while every `pub`
-   surface works for consumers.
-3. **Unmarked stays inside the namespace tree.** An unmarked top-level
-   declaration is usable from its own namespace and its descendants — not
-   from its parents, not from siblings, not through imports. It is the
-   spelling for a namespace's private helpers (`fold_pattern` in
-   `Text::Regex`, a container's scratch type).
+1. **Reachability.** Code in namespace `A` can reach a name if the name's
+   namespace is `A`, an **ancestor** of `A`, or a namespace that `A`'s file
+   **imports**. Parent namespaces need no import: `System::Collections` uses
+   `System`'s names directly. `import System` gives you only `System`'s own
+   names, never those of its descendants. To use `Controls` names, you need
+   `import System::Controls`.
+2. **`internal` stays inside the package.** You can use an `internal` declaration
+   from any namespace in the same package that can reach it: descendants
+   directly, and siblings through an import. No other package can use it. This
+   lets the System library share low-level internals, such as `Buffer`'s slab
+   accessors, across the library while everything `pub` works for you.
+3. **Unmarked stays inside the namespace tree.** A top-level declaration with no
+   modifier is usable from its own namespace and its descendants. It is not
+   usable from parents or siblings, or through imports. Use this for helpers that
+   are private to a namespace, such as `fold_pattern` in `Text::Regex` or a
+   container's scratch type.
 
-Each namespace has its own table of type and free-function names, so the
-same name may be declared in several namespaces — a program's `Buffer`
-beside System's, a `Pair` in both `Neon` and `Neon::Sub`. A bare reference
-picks the **nearest** declaration it can reach: its own namespace first,
-then each parent outward, then imported namespaces. A qualified reference
-(`Neon::Pair`) picks the declaration in the namespace it names. When the
-name isn't in the own namespace or a parent and two imported namespaces both
-declare it, a bare reference is an error (`'Pair' is ambiguous`) — qualify it
-with the namespace you mean. Library code
-resolves the library's names first, so declaring a type or function that
-shares a name with a System internal never changes how System behaves.
+Each namespace has its own table of types and free functions, so several
+namespaces can declare the same name. Your program can have a `Buffer` next to
+System's, and both `Neon` and `Neon::Sub` can have a `Pair`. A bare name refers
+to the **nearest** declaration you can reach: your own namespace first, then each
+parent going outward, then imported namespaces. A qualified name (`Neon::Pair`)
+refers to the declaration in that namespace. If the name isn't in your namespace
+or a parent, and two imported namespaces both declare it, using the bare name is
+an error (`'Pair' is ambiguous`). Qualify it with the namespace you mean.
 
-The built-in scalar types — `int`, `uint`, the sized ints, floats, `char`,
-`string`, `bool`, `func` — are language surface, not library surface: their
-names, their operators, and their members (`to_string`) work in every
-namespace. Everything else in `System` (`Console`, `Buffer`, `Size`, ...)
-follows the rules above.
+Library code looks up the library's names first. Declaring a type or function
+with the same name as a System internal never changes how System behaves.
 
-Struct, enum and extend members default `pub` — value-record fields are the
-language's primary surface, and a trait member is exported with its contract
-(an `internal` trait member is rejected). `private` has retired as a keyword
-(writing it is a compile error pointing at the unmarked spelling); it
-survives only as the internal name of the unmarked visibility.
+The built-in scalar types (`int`, `uint`, the sized ints, floats, `char`,
+`string`, `bool`, `func`) are part of the language, not the library. Their names,
+operators and members such as `to_string` work in every namespace. Everything
+else in `System`, such as `Console`, `Buffer` and `Size`, follows the rules
+above.
 
-`readonly` is a separate field-write modifier, not a visibility: it leaves the
-field readable at its declared visibility but restricts assignment to the
-declaring type's own methods. See [Readonly Fields](#readonly-fields).
+Struct, enum and extend members are `pub` by default. Fields are the main way you
+use a value type, and a trait member is exported as part of the trait's contract.
+An `internal` trait member is rejected. `private` is not a keyword. Writing it is
+a compile error that points you to leaving the declaration unmarked.
+
+`readonly` is not a visibility. It is a separate modifier that controls who can
+write a field. The field can still be read at its declared visibility, but only
+the declaring type's own methods can assign it. See
+[Readonly Fields](#readonly-fields).
 
 ## Type Coercion
 
 ### Literal Coercion
 
-Numeric literals are coerced if they fit in the target type:
+A numeric literal converts to the target type if its value fits:
 
 ```
 const int8 x = 42      // Valid
@@ -4733,12 +4779,11 @@ const uint8 y = 255    // Valid
 const int8 z = 256     // Error: value out of range
 ```
 
-An integer constant expression converts the same way. A constant expression is
-built only from integer literals, parentheses, unary `-`, and the arithmetic
-and bitwise operators (`+`, `-`, `*`, `/`, `%`, `<<`, `>>`, `&`, `|`, `^`). The
-compiler folds it to its value, which then converts to any integer type it
-fits in. A reference to a `const` initialized from a constant counts as that
-constant:
+Integer constant expressions convert the same way. A constant expression uses
+only integer literals, parentheses, unary `-`, and the arithmetic and bitwise
+operators (`+`, `-`, `*`, `/`, `%`, `<<`, `>>`, `&`, `|`, `^`). The compiler
+computes its value, which then converts to any integer type it fits. A reference
+to a `const` that was initialized from a constant also counts as a constant:
 
 ```
 const uint32 limit = 4294967295 - 1000
@@ -4749,29 +4794,29 @@ var uint64 flags = 0
 flags = flags | (1 << 63)
 ```
 
-A constant whose value does not fit is an error, and a negative constant
-never fits an unsigned type:
+A constant that doesn't fit is an error. A negative constant never fits an
+unsigned type:
 
 ```
 const uint8 big = 200 + 100   // Error: 300 does not fit in uint8
 const uint64 all = -1         // Error: negative
 ```
 
-The fold follows the run-time arithmetic, which is 64-bit: every value,
-intermediate or final, must fit in `int` or `uint64`, so `(1 << 63) | 1` is a
-`uint64` constant. `/`, `%` and `>>` treat their operands as signed, so those
-must fit in `int`. A shift count must be 0 to 63, and dividing by zero is not
-a constant. An expression that names a variable, calls a function or casts is
-not a constant, even when its operands are.
+Constants are computed with the same 64-bit arithmetic used at run time. Every
+value, including intermediate ones, must fit in `int` or `uint64`, so
+`(1 << 63) | 1` is a `uint64` constant. `/`, `%` and `>>` treat their operands as
+signed, so those operands must fit in `int`. A shift count must be from 0 to 63,
+and dividing by zero is not a constant. An expression that names a variable,
+calls a function or casts is not a constant, even if its operands are.
 
-A `const` holds its value as its own type, so a reference to it converts as
-that value: after `const int c = 1 << 63`, `c` is negative and does not fit a
+A `const` holds its value in its own type, and a reference to it converts as that
+value. After `const int c = 1 << 63`, `c` is negative and does not fit a
 `uint64`.
 
 ### Type-to-Type Coercion
 
-An integer value converts implicitly only to a type that holds every value of
-its own type:
+An integer converts implicitly only to a type that can hold every value of its
+current type:
 
 ```
 const uint8 a = 255
@@ -4783,23 +4828,24 @@ const int32 f = -7
 const int64 g = f      // Valid: int32 fits in int64
 ```
 
-Rules:
+The rules are:
 
-- **Same signedness**: to a type at least as wide (`int32` to `int`, `uint8`
-  to `uint64`; `int` and `int64` are both 64 bits, as are `uint` and
-  `uint64`).
-- **Unsigned to signed**: only to a strictly wider type (`uint32` to `int`,
-  but not `uint64` to `int`).
-- **Signed to unsigned**: never. A negative value would silently become a huge
-  one, so the conversion must be written with `as`.
-- **Constants** (literals and constant expressions, above) convert to any
-  integer type their value fits in.
+- **Same signedness:** you can convert to a type that is at least as wide, such as
+  `int32` to `int` or `uint8` to `uint64`. `int` and `int64` are both 64 bits, as
+  are `uint` and `uint64`.
+- **Unsigned to signed:** only to a strictly wider type. `uint32` converts to
+  `int`, but `uint64` does not.
+- **Signed to unsigned:** never. A negative value would silently become a huge
+  one, so you must write the conversion with `as`.
+- **Constants** (literals and the constant expressions above) convert to any
+  integer type their value fits.
 
-The rules apply wherever a value meets a type: declarations, assignments,
-arguments and returns, and the operands of the arithmetic, bitwise and
-comparison operators (the right operand converts to the left operand's type;
-an integer constant on the left adapts to the right operand's type). A
-comparison of a signed with an unsigned value is the one exception, below.
+These rules apply wherever a value meets a type: declarations, assignments,
+arguments, returns, and the operands of arithmetic, bitwise and comparison
+operators. In an operation, the right operand converts to the left operand's
+type, and an integer constant on the left adapts to the type of the right
+operand. The one exception is comparing a signed value with an unsigned one,
+described below.
 
 ```
 func add_count = (uint64 total, int count, out uint64) {
@@ -4825,15 +4871,15 @@ func add_back = (int count, uint64 total, out int) {
 }
 ```
 
-`var n = 0` infers `int`, so a counter that feeds unsigned code is declared
-unsigned: `var uint64 n = 0`.
+`var n = 0` infers `int`. If a counter feeds unsigned code, declare it unsigned:
+`var uint64 n = 0`.
 
 #### Mixed-Sign Comparisons
 
-A comparison between a signed and an unsigned operand compares their values,
-in either order: a negative value is below every unsigned value. In C, `-1 <
-0u` is false, because the `-1` silently converts to the largest unsigned
-value; in Nomen it is true, with no cast:
+Comparing a signed operand with an unsigned one compares their values, in either
+order. A negative value is less than every unsigned value. In C, `-1 < 0u` is
+false, because `-1` silently becomes the largest unsigned value. In Nomen it is
+true, with no cast:
 
 ```
 func in_range = (int i, uint64 size, out bool) {
@@ -4845,10 +4891,10 @@ func past_end = (uint64 size, int i, out bool) {
 }
 ```
 
-The compiler reads one of the operands twice to get this right when the
-unsigned operand is a 64-bit `uint` or `uint64`, so one side must be free of
-calls (a variable, a field, or arithmetic on them). Comparing two call results
-is an error that asks for a variable or an `as`:
+When the unsigned operand is a 64-bit `uint` or `uint64`, the compiler has to read
+one operand twice to get this right. So one side must contain no calls: a
+variable, a field, or arithmetic on them. Comparing two call results is an error
+that asks you to use a variable or `as`:
 
 ```
 func id = (int x, out int) => x
@@ -4859,14 +4905,14 @@ func check = (out bool) {
 }
 ```
 
-A constant on either side still converts by the coercion rules above, so
-`size < -1` is an error (a negative constant never fits an unsigned type),
-not a comparison that is always false.
+A constant on either side still follows the coercion rules above. So `size < -1`
+is an error, because a negative constant never fits an unsigned type. It is not a
+comparison that is always false.
 
 #### Shift Counts
 
-The right operand of `<<` and `>>`, the count, may be any integer type, signed
-or unsigned. It is taken modulo the left operand's width (see
+The right operand of `<<` and `>>` is the count. It can be any integer type,
+signed or unsigned. It is taken modulo the width of the left operand (see
 [Integer Overflow](#integer-overflow)), and the result has the left operand's
 type:
 
@@ -4884,31 +4930,29 @@ func power_of_two = (uint8 k, out int) {
 
 At the end of each scope, the compiler automatically:
 
-- Calls `#destroy` functions on mv values going out of scope
-- Frees heap-allocated strings and owned values
-- Cleans up all intermediate scopes on `break`, `continue`, and `return`
+- calls `#destroy` on `mv` values that go out of scope
+- frees heap-allocated strings and owned values
+- cleans up every scope you leave with `break`, `continue` or `return`
 
 Auto-free applies only to types that own heap resources:
 
-- **Structs** with a `#destroy` function (see [Destroy Functions](#destroy-functions))
-- **Strings** (heap-allocated character buffers)
+- **structs** with a `#destroy` function (see [Destroy Functions](#destroy-functions))
+- **strings**, which have heap-allocated character buffers
 
-Value types with no heap ownership are not cleaned up: **enums**, **bitsets**,
-**tuples**, **arrays of value types**, integers, floats, bools, and chars hold
-no independently-owned memory, so going out of scope requires no action. An
-enum or bitset that wraps a string field still relies on the auto-free of that
-field's string value, not on any destroy logic of its own.
+Value types that own no heap memory need no cleanup: **enums**, **bitsets**,
+**tuples**, **arrays of value types**, integers, floats, bools and chars. An enum
+or bitset that holds a string still has that string freed automatically, but it
+has no destroy logic of its own.
 
-See [MEMORY.md](docs/MEMORY.md) for the full memory model description.
+See [MEMORY.md](docs/MEMORY.md) for the full memory model.
 
 ## Unsafe Code
 
-`unsafe` is a minimal typed-pointer subset reserved for the **System
-library** — it exists so the memory primitives (`Buffer`, `Array` inline
-storage, `StringBuilder`, `BigInt` limb access, …) can be written once as
-plain Nomen instead of duplicated per-target `#if META.arch` raw-block arms
-(see [CORE_RAW.md](docs/CORE_RAW.md)). Using it in user code is a compile
-error:
+`unsafe` is a small set of typed pointer features reserved for the **System
+library**. It lets the library write low-level code such as `Buffer`, inline
+`Array` storage, `StringBuilder` and `BigInt` once in plain Nomen, instead of
+writing raw blocks under `#if META.arch` for each target (see
+[CORE_RAW.md](docs/CORE_RAW.md)). Using it in your own code is a compile error:
 
 ```
 unsafe {
@@ -4918,15 +4962,14 @@ unsafe {
 // manipulation is not available to user code
 ```
 
-The lockdown is airtight by construction: `unsafe` declarations/blocks,
-`ptr` types (locals, fields, parameters, return types), pointer casts and
-indexing, the per-instantiation constants, **and raw code blocks**
-(which subsume everything `unsafe` offers) are all reserved for the System
-library source. There is no user-reachable expression whose type is a
-pointer, so user code cannot hold — let alone dereference — one.
+All of these are reserved for System library source: `unsafe` declarations and
+blocks, `ptr` types (for locals, fields, parameters and return types), pointer
+casts and indexing, the per-instantiation constants, **and raw code blocks**,
+which can do everything `unsafe` can. No expression you can write has a pointer
+type, so your code can't hold or dereference a pointer.
 
-An `unsafe func` declaration makes the whole body an unsafe context; an
-`unsafe { ... }` block scopes it to a region:
+In the library, `unsafe func` makes the whole function body an unsafe context,
+and `unsafe { ... }` limits it to one block:
 
 ```
 // In the System library:
@@ -4935,43 +4978,39 @@ unsafe func decode = (ref self, int i, out char) {
 }
 ```
 
-The two forms are interchangeable; prefer the block form. The System
-library itself uses `func` with an `unsafe { ... }` block rather than
-`unsafe func`, so unsafe-ness stays an implementation detail of the
-library's internals — callers see an ordinary function that has already
-been vetted.
+The two forms are interchangeable, but the block form is preferred. The System
+library declares a plain `func` with an `unsafe { ... }` block inside, not an
+`unsafe func`. Callers see an ordinary function that has already been vetted.
 
-Inside an unsafe context, three extra operations are available:
+An unsafe context allows three extra things:
 
-- **`ptr T` values** — a bare machine word holding the address of a `T`.
-  Declared like any other type (`var ptr uint64 p = ...`), passed as a
-  scalar, and treated as an 8-byte word by both backends.
-- **Indexing** — `p[i]` loads a `T` from `p + i * sizeof(T)`; as an
-  assignment target (`p[i] = v`) it stores. `T` may be a scalar, a `string`
-  (the fat pair), or a value struct. Indexing a heap `Array<T>` receiver
-  addresses its inline element storage.
-- **Pointer casts** — integer ↔ `ptr T` (bit-reinterpretation), `string →
-ptr char` (the fat value's backing bytes), and a struct pointer →
-  `uint64` (e.g. `self as uint64` to reach a header word).
+- **`ptr T` values:** a machine word that holds the address of a `T`. You declare
+  it like any other type (`var ptr uint64 p = ...`). It is passed as a scalar and
+  is 8 bytes on both backends.
+- **Indexing:** `p[i]` loads a `T` from `p + i * sizeof(T)`, and `p[i] = v` stores
+  one. `T` can be a scalar, a `string` (the two-word pointer and length pair) or
+  a value struct. Indexing a heap `Array<T>` reaches its inline element storage.
+- **Pointer casts:** between integers and `ptr T` (reinterpreting the bits), from
+  `string` to `ptr char` (the string's bytes), and from a struct pointer to
+  `uint64` (for example, `self as uint64` to reach a header word).
 
-Everything else is identical: bounds constraints on parameters are still
-compile-time verified, auto-free still applies to named string/struct
-locals, and the checker still rejects any pointer operation outside an
-unsafe context.
+Everything else works as usual. Parameter bounds constraints are still verified
+at compile time, named string and struct locals are still auto-freed, and pointer
+operations outside an unsafe context are still rejected.
 
-Per-instantiation constants are available inside generic bodies as plain
-expressions: `T_SIZE` (the element's byte size), `T_NEEDS_STRDUP` and
-`T_FAT` (bools, true when `T` is `string`). The monomorphizer substitutes
-them with literals and folds the dead arm of any `if` they guard.
+Generic bodies can use these per-instantiation constants as ordinary expressions:
+`T_SIZE` (the element's size in bytes), and `T_NEEDS_STRDUP` and `T_FAT` (bools
+that are true when `T` is `string`). Each specialization replaces them with
+literals and removes the dead branch of any `if` they control.
 
 ## Compile-Time Conditionals
 
-Compile-time conditionals select code per compilation target **before any
-checking happens** — the same mechanism that selects a target's raw code
-block, operating on ordinary Nomen code with the language's own keywords.
-Conditions consult the `META` namespace and
-must be compile-time constants. The multi-arm form is `#switch`, spelled
-exactly like the runtime switch:
+Compile-time conditionals choose code for each compilation target **before any
+checking happens**. They work on ordinary Nomen code, use the language's own
+keywords, and also select a target's raw code block. Conditions read the `META`
+namespace and must be compile-time constants.
+
+For several arms, use `#switch`. You write it exactly like the runtime switch:
 
 ```
 #switch {
@@ -4982,7 +5021,8 @@ exactly like the runtime switch:
 }
 ```
 
-For a single binary choice, `#if` with a bare `else` mirrors the runtime if:
+For a single either-or choice, use `#if` with a bare `else`, like the runtime
+`if`:
 
 ```
 #if META.arch == "c" {
@@ -4992,17 +5032,18 @@ For a single binary choice, `#if` with a bare `else` mirrors the runtime if:
 }
 ```
 
-`META.arch` is the compilation target — `"c"`, `"aarch64"` or `"js"`. The
-raw-block dialect is separate: `#raw` is the target's default (assembly on
-aarch64, C on the C backend), and `#raw("c")` marks companion-compiled C
-source (see "Unsafe Code"). `META.platform` is the
-target platform — `"macos"`, `"linux"` or `"windows"` by default, or
-whatever `--platform` passes.
-Conditions compose with `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`,
-arithmetic (`+ - * / %` — integers only; compile-time division by zero is
-an error) and parentheses. `META.arch`/`META.platform` are comptime
-strings; int literals are comptime ints. A bare `META` value is an error —
-conditions must be bools, so compare:
+`META.arch` is the compilation target: `"c"`, `"aarch64"` or `"js"`. The
+raw-block dialect is a separate choice. `#raw` is the target's default, which
+is assembly on aarch64 and C on the C backend. `#raw("c")` marks C source that
+is compiled as a companion file (see "Unsafe Code"). `META.platform` is the
+target platform: `"macos"`, `"linux"` or `"windows"` by default, or whatever
+`--platform` passes.
+
+Conditions combine with `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`,
+parentheses and arithmetic (`+ - * / %`). Arithmetic works on integers only,
+and dividing by zero at compile time is an error. `META.arch` and
+`META.platform` are compile-time strings, and int literals are compile-time
+ints. A bare `META` value is an error. A condition must be a bool, so compare:
 
 ```
 #if META.arch == "c" && 2 + 3 >= 4 {
@@ -5010,11 +5051,11 @@ conditions must be bools, so compare:
 }
 ```
 
-A target-exclusive **raw** arm names its target explicitly — `#if META.arch
-== "aarch64" { #raw { ... } }` — rather than using `else`: the `else` arm is
-"every other target", which includes `"js"`, and a raw body has no meaning
-there (the JS backend ignores raw blocks wholesale, so an explicit arm simply
-contributes nothing).
+When a **raw** arm is meant for one target, name that target: `#if META.arch ==
+"aarch64" { #raw { ... } }`. Don't use `else` for it. The `else` arm means
+"every other target", which includes `"js"`, and a raw body means nothing
+there. The JS backend ignores raw blocks entirely, so an explicit arm just
+adds nothing to a JS build.
 
 ```
 #if META.arch { }
@@ -5022,13 +5063,18 @@ contributes nothing).
 // == / != (e.g. META.arch == "c")
 ```
 
-Arms hold ordinary Nomen: statements inside a function body, whole
-declarations at file scope, and — struct/trait-body scope — fields and
-methods (the selected arm's members distribute into the type's body before
-it is checked; a constructor covers selected fields like any other). The
-pragma is folded before the checker runs — only the selected arm is checked
-(a dead arm may reference names that do not exist for this target), and a
-pragma with no matching arm and no `else` disappears entirely:
+Arms hold ordinary Nomen:
+
+- statements inside a function body
+- whole declarations at file scope
+- fields and methods inside a struct or trait body
+
+In a type body, the selected arm's members become part of the type before it is
+checked. The constructor covers selected fields like any other.
+
+Conditionals are resolved before the checker runs, and only the selected arm is
+checked. A dead arm may refer to names that don't exist for this target. If no
+arm matches and there is no `else`, the whole conditional disappears:
 
 ```
 #if META.platform == "macos" {
@@ -5040,7 +5086,7 @@ pragma with no matching arm and no `else` disappears entirely:
 }
 ```
 
-A type body can gate its own members per target:
+A type body can choose its own members per target:
 
 ```
 struct Config {
@@ -5053,7 +5099,7 @@ struct Config {
 }
 ```
 
-A function body may switch implementation per target:
+A function body can switch implementation per target:
 
 ```
 func clamp8 = (int v, out int) {
@@ -5069,9 +5115,9 @@ func clamp8 = (int v, out int) {
 
 ### Compile-Time Errors (`#error`)
 
-`#error "message"` fails the compile with the message. It is checked like a
-statement, so an `#if` arm that folded away never fires — the standard
-shape is a target gate:
+`#error "message"` fails the compile with that message. It is checked like a
+statement, so it never fires inside an `#if` arm that wasn't selected. The
+usual use is to reject a target:
 
 ```
 #if META.arch == "js" {
@@ -5079,16 +5125,16 @@ shape is a target gate:
 }
 ```
 
-A live `#error` always fails, wherever it appears — file scope, a function
-body, or inside a selected arm:
+A live `#error` always fails, wherever it appears: at file scope, in a function
+body or inside a selected arm.
 
 ```
 #error "Feature X requires a license header"
 ```
 
-The message can also be a comptime interpolated string — `\{...}` parts
-fold like any comptime string, which is how reflection loops point at the
-member that tripped the rule:
+The message can also be a compile-time interpolated string. The `\{...}` parts
+are folded like any compile-time string, so a reflection loop can name the
+member that broke a rule:
 
 ```
 #for field of META.info(Point).fields {
@@ -5096,14 +5142,14 @@ member that tripped the rule:
 }
 ```
 
-A message that does not fold to a comptime string (a runtime operand) is
-a compile error.
+If the message can't be folded to a compile-time string, for example because it
+uses a runtime value, that is a compile error.
 
 ### Compile-Time Reflection (`#for` over `META.info(T).fields`)
 
-`#for` unrolls a body once per field of a struct, at compile time. The
-iterable is always `META.info(T).fields`; the loop binding is a comptime
-value whose members are erased before codegen:
+`#for` repeats a body once for each field of a struct, at compile time. Here it
+loops over `META.info(T).fields`. The loop binding is a compile-time value, and
+its members are erased before code generation:
 
 ```
 func describe<T> = (T value, out string) {
@@ -5116,27 +5162,30 @@ func describe<T> = (T value, out string) {
 }
 ```
 
-- `field.name` — the field's name as a comptime string (usable in
-  expressions; comptime string `+` folds literals eagerly, and string
-  interpolation `"tag_\{field.name}"` folds the same way — every `\{...}`
-  part must itself be a comptime value, so a runtime operand keeps the
-  runtime interpolation and a format spec (`\{i:08x}`) is never folded).
-- `META.info(T).field_count` — the number of fields the loop iterates, as
-  a comptime int (usable in expressions and comptime conditions).
+- `field.name` is the field's name as a compile-time string. You can use it in
+  expressions. A `+` between compile-time strings is folded immediately, and so
+  is interpolation such as `"tag_\{field.name}"`. Every `\{...}` part must be a
+  compile-time value: with a runtime value, the interpolation happens at
+  runtime. A format spec (`\{i:08x}`) is never folded.
+- `META.info(T).field_count` is the number of fields the loop visits, as a
+  compile-time int. You can use it in expressions and compile-time conditions.
 
 ### Type-Body Loops and Generated Names (`#` splices)
 
-`#for` also runs at struct/trait-body scope, generating a member per
-reflected field. A `#`-splice in a member's name position folds a dotted
-path over the binding into the member's real name; a splice in a
-declaration's TYPE position mirrors the source field's type
-(`#{field.type.name}` — an `int` field gives an `int` member, a `string`
-field a `string`; the type is spelled by NAME, so a generic container
-resolves to its bare name). Inside a generated method's body, `#self`
-binds to the conformer the method landed on. Names are templates: a glued
-literal prefix (`get_#{field.name}`) and a braced splice with glued text on
-either side (`#{field.name}_id` — the braces stop the greedy word scan)
-compose into the final name:
+`#for` also works inside a struct or trait body, where it generates a member for
+each reflected field. A `#` splice builds names and types from the loop binding:
+
+- In a member's name, a splice such as `#{field.name}` becomes part of the real
+  name.
+- In a declaration's type position, `#{field.type.name}` copies the source
+  field's type. An `int` field gives an `int` member, and a `string` field gives
+  a `string`. The type is spelled by name, so a generic container resolves to
+  its bare name.
+- Inside a generated method's body, `#self` is the type the method landed on.
+
+Names are templates. You can put literal text before the splice
+(`get_#{field.name}`) or on either side of a braced splice (`#{field.name}_id`).
+The braces stop the splice from swallowing the text after it.
 
 ```
 pub struct Mirror {
@@ -5151,20 +5200,19 @@ pub struct Mirror {
 }
 ```
 
-A generated field participates in the struct like a hand-written one —
-the constructor covers it when it has no default. A member that is not a
-field or a method is an error, and a loop over an unbound type parameter
-is an error (struct-scope reflection cannot defer — there is no
-specialization to re-check a type body).
+A generated field behaves like one you wrote by hand, so the constructor covers
+it if it has no default. Two things are errors:
 
-A `#for` arm may itself contain a nested `#for` — a member loop inside a
-generated type's body, or a body loop inside another loop's arm. The outer
-expansion leaves the nested loop's arm for the loop's OWN expansion (its
-templates resolve against the inner binding, not the outer one) and folds
-only its iterable — which may reference the outer binding
-(`META.info(#t).fields`). Inner arms can reference outer bindings too; the
-fold resolves each dotted path against the active bindings, innermost
-first:
+- generating a member that is not a field or a method
+- looping over an unbound type parameter, because no later specialization can
+  check the type body again
+
+A `#for` body may contain another `#for`, such as a member loop inside a
+generated type, or a loop inside another loop's body. The outer loop leaves the
+inner body alone, so the inner loop's templates resolve against the inner
+binding. It folds only the inner loop's iterable, which may use the outer
+binding (`META.info(#t).fields`). Inner bodies can use outer bindings too. Each
+dotted path resolves against the active bindings, innermost first:
 
 ```
 struct Base {
@@ -5183,17 +5231,17 @@ struct Base {
 }
 ```
 
-Each generated `S_#{w.name}` mirrors `Base`'s fields, and its generated
-methods compose the outer and inner bindings (`describe_width` returns
-`"width/width"`). The same composition works for enum-body case loops and
-for body-scope loops nested in an arm (`#w` and `#i` fold per level).
+Each generated `S_#{w.name}` has the same fields as `Base`. Its methods combine
+the outer and inner bindings, so `describe_width` returns `"width/width"`. The
+same works for case loops in an enum body, and for loops nested inside a
+function-body loop (`#w` and `#i` are folded at each level).
 
 ### Compile-Time Iterables (`#for` over ranges and tables)
 
-Beyond struct fields, `#for` iterates comptime ranges — exclusive end,
-matching the runtime range-for. The binding is a comptime VALUE: `#i`
-in expressions (folds to the int literal) and `#{i}` in name templates
-(folds to the index as text):
+`#for` can also loop over a compile-time range. The end is excluded, as in a
+runtime range loop. The binding is a compile-time value. Write `#i` in
+expressions, where it becomes an int literal, and `#{i}` in name templates,
+where it becomes the number as text:
 
 ```
 #for i of 0..4 {
@@ -5203,10 +5251,10 @@ in expressions (folds to the int literal) and `#{i}` in name templates
 }
 ```
 
-Bounds must be comptime ints. An empty range (`5..5`) generates nothing.
+The bounds must be compile-time ints. An empty range (`5..5`) generates nothing.
 
-Tables iterate comptime string lists — the binding is a string VALUE
-(`#word` in expressions, `#{word}` in name templates):
+You can loop over a table, which is a list of compile-time strings. The binding
+is a string value: `#word` in expressions and `#{word}` in name templates.
 
 ```
 #for word of ["get", "post"] {
@@ -5216,19 +5264,25 @@ Tables iterate comptime string lists — the binding is a string VALUE
 }
 ```
 
-Table entries must fold to comptime strings.
+Every table entry must fold to a compile-time string.
 
-`META.info(E).cases` iterates an enum's cases — the binding exposes
-`.name` (the case name as a comptime string), `.param_count` (the case's
-payload arity, as a comptime int) and `.params[i]` — each payload param,
-with `.name` and `.type` (`.type.name` for the type's name). The same
-iterable works at file/body scope (generate per-case members) and inside
-an ENUM body, where the loop's arm holds `case` declarations whose
-payload params may splice from the binding — the whole source param
-(`#{c.params[0]}`: type and name verbatim), or its slots
-(`#{c.params[0].type}` / `#{c.params[0].type.name}` in the type slot,
-`#{c.params[0].name}` in the name slot) — so one enum becomes a
-payload-preserving alias of another:
+`META.info(E).cases` loops over an enum's cases. The binding has:
+
+- `.name`: the case name, as a compile-time string
+- `.param_count`: the number of payload parameters, as a compile-time int
+- `.params[i]`: one payload parameter, with `.name` and `.type`
+  (`.type.name` gives the type's name)
+
+You can use this loop at file or body scope to generate members for each case.
+You can also use it inside an enum body, where the loop holds `case`
+declarations. Their payload parameters can be spliced from the binding:
+
+- the whole source parameter, type and name exactly (`#{c.params[0]}`)
+- just the type, in the type position (`#{c.params[0].type}` or
+  `#{c.params[0].type.name}`)
+- just the name, in the name position (`#{c.params[0].name}`)
+
+This lets one enum mirror another and keep its payloads:
 
 ```
 mv enum Shape {
@@ -5251,10 +5305,10 @@ pub func main = () {
 }
 ```
 
-An index past the case's arity is a compile error naming the case and its
-count (`params[2] is out of range`), and payload splices over any other
-iterable (struct fields, ranges, tables) are rejected — `.params` is a
-case-binding member.
+An index past the case's last parameter is a compile error that names the case
+and its parameter count (`params[2] is out of range`). Payload splices are
+rejected in loops over struct fields, ranges or tables, because only a case
+binding has `.params`.
 
 ```
 pub enum Mirrored {
@@ -5267,15 +5321,15 @@ pub enum Mirrored {
 }
 ```
 
-An `#if`/`#switch` inside an enum body selects cases (a selected case
-needs a literal name — a `#{...}` template needs a `#for` binding).
-Generated cases append after the pragmas are processed.
+An `#if` or `#switch` inside an enum body selects cases. A selected case needs a
+literal name, because a `#{...}` template needs a `#for` binding. Generated
+cases are added after the conditionals are processed.
 
-`META.types_with("attr")` iterates every non-generic struct carrying the
-attribute (`@attr` above the declaration), in registration order. The
-binding is a TYPE: `.name` folds to the type name, `#{t.name}` splices
-it into generated names, and `META.info(#t)` reflects over the type —
-so a type set composes with field reflection:
+`META.types_with("attr")` loops over every non-generic struct that has the
+attribute (`@attr` above the declaration), in registration order. The binding is
+a type. `.name` is the type's name, `#{t.name}` splices it into generated names,
+and `META.info(#t)` reflects over the type. You can combine this with field
+reflection:
 
 ```
 @entity
@@ -5295,46 +5349,44 @@ pub mv struct User {
 }
 ```
 
-Reflection through a type binding is `META.info(#t)` — a type binding's
-only member is `.name`.
+To reflect through a type binding, use `META.info(#t)`. The only member of a
+type binding is `.name`.
 
 ### Comptime Binding Spellings
 
-Inside a `#for` arm the loop binding is an expansion-time substitute, not a
-runtime value. Three spellings cover its uses:
+Inside a `#for` body, the loop binding is substituted when the loop expands. It
+is not a runtime value. There are three ways to write it:
 
-- **A member is spelled bare** — `field.name`, `field.get(obj)`,
-  `field.set(obj, value)`, `case.name`, `t.name`. The member shape itself
-  identifies the binding, and expansion folds it: `.name` becomes a string
-  literal, `.get`/`.set` become ordinary field access/assignment, `.type.*`
-  reads the declared type. An unknown member is a loud error
-  (`field.name_id` names a member called `name_id` — there is no suffix
-  gluing in expressions).
-- **The binding's whole value needs `#`** — `#i` (a range index), `#word` (a
-  table string), `#t` (the type itself, as in `META.info(#t)`). Expansion is
-  pre-scope, so it cannot tell a binding use from a local of the same name;
-  instead of guessing, the language reserves the binding name inside its arm
-  (a bare `word` there is an error) and requires the marker. The marker folds
-  the use to its value — `"handled " + #word` becomes `"handled " + "get"`
-  (a string literal), `#i` an int literal, `#t` the type-name word.
-- **A splice inside an identifier needs `#{...}`** — `#{field.name}`,
-  `keys_#{t.name}`, `#{i}`. Names are plain strings on declarations, not
-  expressions, so the parser carries the template and expansion folds it.
-  Braces are required; every piece glued to a `#{...}` on either side is
-  literal template text (`get_#{field.name}`, `#{field.name}_id`).
+- **A member is written bare**: `field.name`, `field.get(obj)`,
+  `field.set(obj, value)`, `case.name`, `t.name`. The member access shows that
+  you mean the binding. `.name` becomes a string literal, `.get` and `.set`
+  become ordinary field access and assignment, and `.type.*` reads the declared
+  type. An unknown member is an error. `field.name_id` means a member called
+  `name_id`, because you can't glue a suffix on in an expression.
+- **The binding's whole value needs `#`**: `#i` (a range index), `#word` (a
+  table string) or `#t` (the type itself, as in `META.info(#t)`). Loops expand
+  before names are resolved, so the compiler can't tell the binding from a local
+  with the same name. The binding name is therefore reserved inside the body,
+  and a bare `word` there is an error. The `#` marker becomes the value:
+  `"handled " + #word` turns into `"handled " + "get"`, `#i` into an int literal
+  and `#t` into the type's name.
+- **A splice inside an identifier needs `#{...}`**: `#{field.name}`,
+  `keys_#{t.name}`, `#{i}`. A declaration's name is plain text, not an
+  expression, so it needs this template form. The braces are required, and any
+  text glued to either side of `#{...}` is literal (`get_#{field.name}`,
+  `#{field.name}_id`).
 
-The split follows the phase contract: expansion happens before checking, so
-expression uses resolve structurally (member shape) or by the explicit `#`
-marker, while name positions — read by the parser, before any binding exists
-— need a parse-time template.
+The reason for the difference is that loops expand before checking. In an
+expression, the compiler can recognize the binding from a member access or from
+the `#` marker. A name is read by the parser before any binding exists, so it
+needs a template.
 
 ### Declaration Generation
 
-At file scope, a `#for` generates whole declarations: one struct, trait,
-function or enum per reflected item, its name spliced from the binding,
-used by later code under the generated name. Inside a generated type's body,
-`#self` binds to the generated type's own name. Names may carry a literal
-prefix (`struct id_#{field.name}` — the prefix glues to the splice):
+At file scope, `#for` generates whole declarations: one struct, trait, function
+or enum per item, with its name spliced from the binding. Later code uses it by
+that generated name. Inside a generated type's body, `#self` is the generated
+type's name. A name can have a literal prefix, as in `struct id_#{field.name}`.
 
 ```
 pub struct Config {
@@ -5355,15 +5407,15 @@ var h = http(7)          // the generated struct, spelled by its known name
 Console.write_line(h.tag())   // "http"
 ```
 
-A file-scope arm can also add members to an existing type:
-`extend struct #{t.name} { ... }` merges the generated methods — and any
-out-of-line `: Trait` conformance — into that type before it is checked,
-so they behave exactly like methods written in its body (`self` /
-`ref self`, trait dispatch, emission under the target's name). The target
-may be declared anywhere in the file.
+A file-scope loop can also add members to an existing type.
+`extend struct #{t.name} { ... }` merges the generated methods into that type
+before it is checked, along with any `: Trait` conformance written outside the
+type. They behave exactly like methods written in the type's body, including
+`self` and `ref self`, trait dispatch and the name they are emitted under. The
+target type can be declared anywhere in the file.
 
-An enum declaration splices its name the same way; an `#if` inside its
-body still selects cases:
+A generated enum splices its name the same way, and an `#if` inside its body
+still selects cases:
 
 ```
 #for w of ["get", "post"] {
@@ -5394,17 +5446,18 @@ var u = User(1)
 Console.write_line(u.kind())   // "User"
 ```
 
-Generated declarations compose with everything comptime: generated
-members may carry `#if` member arms, derive from the marker traits (the
-derivations are reflection defaults), and reference `META.info(#self)`.
-Richer `@Type`-style construction (a type built from computed data) is
-future work — the iterable surface is the one above
-(`META.info(T).fields`, `META.info(E).cases`, ranges, string tables,
-`META.types_with(...)`).
+Generated declarations work with all the other compile-time features. Their
+members can use `#if`, derive from the marker traits (the derived methods are
+reflection-based defaults) and refer to `META.info(#self)`. Building a type from
+computed data, in the style of `@Type`, isn't supported yet. The things you can
+loop over are the ones above: `META.info(T).fields`, `META.info(E).cases`,
+ranges, string tables and `META.types_with(...)`.
 
-- `field.type.name` — the field's type name as a comptime string. An `if`
-  whose condition is comptime-constant folds to its live arm, so
-  per-field-type dispatch reads naturally:
+A field binding from `META.info(T).fields` has these members too:
+
+- `field.type.name` is the field's type name as a compile-time string. An `if`
+  with a compile-time constant condition keeps only its live arm, so you can
+  dispatch on each field's type naturally:
 
 ```
 mv struct Tagged {
@@ -5422,26 +5475,29 @@ func zero_ints = (mv Tagged c, mv out Tagged) {
 }
 ```
 
-- `field.type.args[i]` — the field type's generic arguments, recursively:
-  an indexed argument is itself a type (`args[0].name`, `.arg_count`,
-  `.args[i]` work at any depth), and used directly in a comparison it is
-  the type's name (`StableList<Feature>` -> `args[0] == "Feature"`,
-  `StableList<StableList<int>>` -> `args[0].args[0] == "int"`). With
-  `field.type.arg_count` this drives container dispatch, folded per
-  instantiation — source structs and mono instantiations alike.
-- `field.is_struct` — a comptime bool: the field is a non-builtin,
-  non-container struct (the recursive-decode predicate).
-- `field.get(obj)` — reads the field, at its concrete type.
-- `field.set(obj, value)` — assigns it; a statement, not an expression.
+- `field.type.args[i]` is one of the field type's generic arguments. Each is
+  itself a type, so `args[0].name`, `.arg_count` and `.args[i]` work at any
+  depth. Used directly in a comparison, it is the type's name: for
+  `StableList<Feature>`, `args[0] == "Feature"`, and for
+  `StableList<StableList<int>>`, `args[0].args[0] == "int"`. Together with
+  `field.type.arg_count`, this lets you dispatch on containers. It is folded for
+  each instantiation, in both source structs and generic instantiations.
+- `field.is_struct` is a compile-time bool. It is true when the field is a
+  struct that is neither built-in nor a container, which tells you to decode it
+  recursively.
+- `field.get(obj)` reads the field, with its concrete type.
+- `field.set(obj, value)` assigns it. It is a statement, not an expression.
 
-Inside a generic body (`T` unbound), the loop **defers**: it unrolls when
-the body is specialized and the parameter is bound, producing ordinary
-checked code per instantiation. That is what makes one generic function
-serve every struct — a reflection-driven `to_string`, `==` or `hash`
-matches the auto-derived versions field for field. `META` exists only in
-these compile-time positions; it is not a runtime value. Errors — an
-unknown type, a generic type (reflect over a concrete instantiation), a
-binding used without `.name`/`.get`/`.set` — are reported at the loop:
+Inside a generic body where `T` is not yet bound, the loop is **deferred**. It
+expands when the body is specialized and `T` is known, and each instantiation
+gets ordinary checked code. That is why one generic function can serve every
+struct. A `to_string`, `==` or `hash` built on reflection matches the
+auto-derived versions field for field.
+
+`META` exists only in these compile-time positions. It is not a runtime value.
+Errors are reported at the loop. Examples include an unknown type, a generic
+type (reflect over a concrete instantiation instead) or a binding used without
+`.name`, `.get` or `.set`:
 
 ```
 #for field of META.info(Nope).fields {
@@ -5452,10 +5508,10 @@ binding used without `.name`/`.get`/`.set` — are reported at the loop:
 
 ### Layout Introspection (`META.size_of` / `META.align_of` / `META.offset_of`)
 
-Sizes and offsets fold to comptime ints from the same layout the backends
-emit: every struct value starts with an 8-byte vtable word, fields follow
-in packed (alignment-descending) order at their natural alignment, and the
-total is tail-padded to 8:
+Sizes and offsets are compile-time ints, taken from the same layout the backends
+emit. Every struct value starts with an 8-byte vtable word. The fields follow,
+packed in order of descending alignment, each at its natural alignment. The
+total is padded at the end to a multiple of 8.
 
 ```
 struct Pair {
@@ -5472,16 +5528,20 @@ func probe = () {
 }
 ```
 
-`META.size_of(T)` is the byte size (a `string` is the 16-byte fat pair, an
-enum the tag word plus its widest payload, a `Box<T>` the heap pointer);
-`META.align_of(T)` is the natural alignment (`bool` 1, `int32` 4, every
-composite 8); `META.offset_of(T, "field")` is the field's byte offset from
-the value's first byte, vtable word included. Scalars and built-ins work
-like structs — `META.size_of(int)` is 8, `META.size_of(bool)` is 1.
+- `META.size_of(T)` is the size in bytes. A `string` is 16 bytes (pointer and
+  length), an enum is its tag word plus its widest payload, and a `Box<T>` is
+  the heap pointer.
+- `META.align_of(T)` is the natural alignment: 1 for `bool`, 4 for `int32` and 8
+  for every composite type.
+- `META.offset_of(T, "field")` is the field's offset in bytes from the start of
+  the value, including the vtable word.
 
-`T` is a bare type name, or a `type T` parameter (folded per
-specialization, like the predicates). The field argument is a comptime
-string, so reflection composes:
+Scalars and built-ins work like structs: `META.size_of(int)` is 8 and
+`META.size_of(bool)` is 1.
+
+`T` is a bare type name or a `type T` parameter, which is folded for each
+specialization, like the predicates. The field argument is a compile-time
+string, so you can use it with reflection:
 
 ```
 func dump = () {
@@ -5493,12 +5553,13 @@ func dump = () {
 }
 ```
 
-Sizes answer for the compile target: the one native/C divergence is a
-fixed-size stack-array field (`uint64[4] slots`) — a length header plus
-elements on the native backend, an inline C array on the C target — and
-`META.size_of` follows the target being checked. Errors point at the
-spelling that works: a generic spelling has no layout, and a missing field
-names the type:
+Sizes are for the compile target. Native and C builds differ in one case: a
+fixed-size stack-array field (`uint64[4] slots`). The native backend stores a
+length header before the elements, while the C target uses an inline C array.
+`META.size_of` follows the target being checked.
+
+Errors point you to the spelling that works. A generic type has no layout, so
+use a concrete one, and a missing field names the type:
 
 ```
 func probe = () {
@@ -5509,10 +5570,10 @@ func probe = () {
 
 ### Type Parameters (`type T`)
 
-A free function can take a **type** as a parameter. Spell it `type T` (the
-ordinary `Type name` order); the argument at the call site is
-the bare type name. The parameter exists only at compile time — it has no
-runtime slot, and each specialization's signature omits it entirely:
+A free function can take a **type** as a parameter. Write it as `type T`, in the
+usual `Type name` order, and pass a bare type name when you call it. The
+parameter exists only at compile time. It has no runtime slot, and each
+specialization's signature leaves it out:
 
 ```
 struct Point {
@@ -5529,14 +5590,16 @@ const int z = zero(int)
 const p = zero(Point)
 ```
 
-Inside the body, `T` is usable wherever a type goes — declarations (`var x
-= T()`, or an initializer-less `var T x`), construction (`T()` — the
-struct constructor, the builtin's zero value, or — when the struct's
-fields lack defaults — a zero-constructed value built field by field,
-recursively), and return types. Because
-`T` is a type, the whole reflection surface composes: `META.info(T)`,
-the comptime predicates, and `#for` all work against it, so one function
-serves every struct:
+Inside the body, you can use `T` wherever a type goes:
+
+- in declarations: `var x = T()`, or `var T x` with no initializer
+- in construction: `T()` calls the struct constructor or gives the built-in's
+  zero value. If the struct's fields have no defaults, it builds a zeroed value
+  field by field, recursively.
+- as a return type
+
+Because `T` is a type, all of reflection works with it: `META.info(T)`, the
+compile-time predicates and `#for`. One function can serve every struct:
 
 ```
 mv struct Sample {
@@ -5555,17 +5618,16 @@ func describe = (type T, out string) {
 const names = describe(Sample)
 ```
 
-Comptime predicates over the bound type (`META.is_struct(T)`,
-`META.is_container(T)`) fold per specialization, so dispatch inside the
-function eliminates its dead arms before they are ever checked. A generic
-function may forward its own parameter as a `type` argument (`inner(T)`),
-binding at the outer specialization.
+Compile-time predicates on the bound type, such as `META.is_struct(T)` and
+`META.is_container(T)`, are folded for each specialization. Dead arms are
+removed before they are ever checked. A generic function can pass its own type
+parameter on as a `type` argument (`inner(T)`), which is bound when the outer
+function is specialized.
 
-A `type` argument is a bare name denoting a concrete struct or builtin
-type, or a generic instantiation — `List<int>` names the monomorphized
-struct directly (materialized on the spot if no other use site exists
-yet). Enums, traits, bitsets, and bare generic names are rejected, as is
-anything that is not a type name at all:
+A `type` argument is a bare name for a concrete struct or built-in type, or a
+generic instantiation. `List<int>` names the specialized struct directly, and it
+is created on the spot if nothing else has used it yet. Enums, traits, bitsets
+and bare generic names are rejected, and so is anything that isn't a type name:
 
 ```
 func f = (type T, out int) {
@@ -5575,8 +5637,8 @@ const int bad = f("Point")
 // Error: a 'type' parameter takes a bare type name — f(type T)
 ```
 
-An instantiation argument flattens to the mono name, so it composes with
-reflection like any concrete type:
+An instantiation argument becomes the specialized type's name, so reflection
+works on it like on any concrete type:
 
 ```
 func name_of = (type T, out string) {
@@ -5586,18 +5648,18 @@ func name_of = (type T, out string) {
 const s = name_of(List<int>)
 ```
 
-`type` parameters are free-function only (a generic method takes ordinary
-`<U>` type parameters instead — see [Generic Methods](#generic-methods)),
-and take no declaration keyword, constraint, or default value.
+Only free functions can have `type` parameters. A generic method takes ordinary
+`<U>` type parameters instead (see [Generic Methods](#generic-methods)). A
+`type` parameter takes no declaration keyword, constraint or default value.
 
 ### Attributes
 
-Attributes attach compile-time metadata to structs and fields — the input
-to reflection-driven code. Each is `@name` (a flag) or `@name(args)` with
-comptime literal arguments (string, int, float, bool); a comma-separated
-list sits on the line(s) above the declaration. One value per attribute,
-and names are snake_case: they are lookup keys for `attr` / `has_attr`,
-not symbols — nothing resolves them as types or functions.
+Attributes attach compile-time metadata to structs and fields, for reflection
+code to read. Write `@name` for a flag, or `@name(args)` with compile-time
+literal arguments (string, int, float or bool). Put them on the line or lines
+above the declaration, separated by commas. Each attribute holds one value.
+Names are snake_case. They are just keys for `attr` and `has_attr`, not symbols,
+so they never resolve to types or functions.
 
 ```
 @sql_table("users")
@@ -5610,11 +5672,14 @@ pub mv struct User {
 }
 ```
 
-The compiler assigns no meaning to attribute names — they surface through
-META for generic code to consume: `META.info(T).attr("sql_table")` /
-`.has_attr("sql_table")` at the struct level, `field.attr("rename")` /
-`field.has_attr("rename")` per field. `has_attr` is a comptime bool, so an
-`if` over it folds and the untaken branch is never checked:
+The compiler gives attribute names no meaning. Your generic code reads them
+through `META`:
+
+- on a struct: `META.info(T).attr("sql_table")` and `.has_attr("sql_table")`
+- on a field: `field.attr("rename")` and `field.has_attr("rename")`
+
+`has_attr` is a compile-time bool, so an `if` on it is folded and the branch not
+taken is never checked:
 
 ```
 func keys<T> = (T value, out string) {
@@ -5631,19 +5696,18 @@ func keys<T> = (T value, out string) {
 }
 ```
 
-`attr` errors when the attribute is absent — gate with `has_attr`. A
-missing attribute read is a compile error, never a silent empty string,
-and one attribute carries one value (repeat the attribute — not the
-arguments — if you ever find yourself packing several). Attribute names
-are ordinary identifiers but never symbols: one that matches a library
-type's name does not link that type — the library type-link scan skips
-attribute-name tokens, so `@Table("users")` does not drag
-`Controls::Table` into the program.
+Reading a missing attribute with `attr` is a compile error, never an empty
+string, so check `has_attr` first. An attribute carries one value. If you want
+to pack several into it, repeat the attribute instead of adding arguments.
+
+Attribute names are ordinary identifiers, but never symbols. A name that matches
+a library type does not link that type. For example, `@Table("users")` does not
+pull `Controls::Table` into your program.
 
 ## Programs
 
-A program's entry point is `pub func main`. It takes either no parameters or
-a single `Init` — the argument count, the argument list, and whether stdout
+A program starts at `pub func main`. It takes either no parameters or a single
+`Init`, which gives you the argument count, the argument list and whether stdout
 is a terminal:
 
 ```
@@ -5654,16 +5718,15 @@ pub func main = (Init init) {
 }
 ```
 
-A normal return exits the program with status 0. `panic("message")` prints
-the message and terminates the program with a non-zero status; `todo("...")`
-behaves the same way. A test file (below) needs no `main` — the harness
-supplies one.
+A normal return exits with status 0. `panic("message")` prints the message and
+ends the program with a non-zero status, and `todo("...")` does the same. A test
+file (below) needs no `main`, because the test harness supplies one.
 
 ## Testing
 
 A test is any `pub func <name> = (ref Tester t)` in a `*.test.nm` file. `nomen
-test` discovers every such file under the current folder, generates a harness
-that calls each test function in order, and reports pass/fail per test:
+test` finds every such file under the current folder, builds a harness that
+calls each test function in order, and reports pass or fail for each test:
 
 ```
 import System
@@ -5676,73 +5739,72 @@ pub func test_add = (ref Tester t) {
 }
 ```
 
-- `t.expect(condition, "message")` — records a pass, or a failure with the message.
-- `t.fail("message")` — fails the test unconditionally.
-- `t.assert(nullable, "message")` — fails when the nullable value is null
-  (overloads for `int?`, `uint?`, `int64?`, `uint64?`).
-- `t.bench("label", fn)` — benchmarks `fn` (a zero-argument function);
-  `t.bench_n("label", fn, n)` pins the sample count. Run with `--release`
-  for numbers worth comparing.
+- `t.expect(condition, "message")` records a pass, or a failure with the message.
+- `t.fail("message")` always fails the test.
+- `t.assert(nullable, "message")` fails when the nullable value is null. It has
+  overloads for `int?`, `uint?`, `int64?` and `uint64?`.
+- `t.bench("label", fn)` benchmarks `fn`, a function with no arguments.
+  `t.bench_n("label", fn, n)` fixes the sample count. Run with `--release` to
+  get numbers worth comparing.
 
-See [TESTING.md](docs/TESTING.md) for the harness design. `-f <regex>`
-filters which test files run, and anything a test prints is shown beneath
-the file when it fails.
+See [TESTING.md](docs/TESTING.md) for how the test harness is designed. Use
+`-f <regex>` to choose which test files run. If a file fails, anything its tests
+printed is shown beneath it.
 
 ## Standard Library
 
-The `System` library (in `core/System/`) is imported with `import System`. The
-most useful entry points are documented below; the rest of the library is a
-collection of small, focused modules — one line each, with a link to the
-source (the source files carry doc comments, so `nomen docs` renders the full
-reference):
+Import the `System` library (in `core/System/`) with `import System`. The main
+entry points are documented below. The rest of the library is a set of small,
+focused modules. The table gives one line for each, with a link to its source.
+The source files have doc comments, so `nomen docs` renders the full reference.
 
-| Item                                                               | Description                                                                                                |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| [List](core/System/List.nm)                                        | growable, ordered list of values (`push`/`pop`/`at`)                                                       |
-| [Map](core/System/Map.nm)                                          | ordered key-value map; keys must be `Hashable` + `Equatable`                                               |
-| [Set](core/System/Set.nm)                                          | ordered set of unique values; elements `Hashable` + `Equatable`                                            |
-| [StableList](core/System/StableList.nm)                            | grow-only list whose element addresses survive `push`                                                      |
-| [StringBuilder](core/System/StringBuilder.nm)                      | growable byte buffer for building strings incrementally                                                    |
-| [Option](core/System/Option.nm)                                    | `Option<T>` — `some(T)` or `none`                                                                          |
-| [Result](core/System/Result.nm)                                    | `Result<T, E>` — the checked `ok`/`fail` enum behind `T ! E`                                               |
-| [Math](core/System/Math.nm)                                        | math helpers (`power`, `sqrt`, `log`, …) — `import System::Math`                                           |
-| [Time](core/System/Time.nm)                                        | wall-clock time and sleeping (static members)                                                              |
-| [Random](core/System/Random.nm)                                    | fast splitmix64 pseudo-random generator (not for secrets: see `Crypto::SecureRandom`)                      |
-| [Arena](core/System/Arena.nm)                                      | generational arena — one owner, cheap copyable `ArenaRef<T>` handles                                       |
-| [LinkedList](core/System/LinkedList.nm)                            | arena-backed doubly-linked list (stable int node ids)                                                      |
-| [Tree](core/System/Tree.nm)                                        | arena-backed binary tree (stable int node ids)                                                             |
-| [Graph](core/System/Graph.nm)                                      | arena-backed directed graph (stable int node/edge ids)                                                     |
-| [BigInt](core/System/BigInt.nm)                                    | arbitrary-precision integer (sign-magnitude)                                                               |
-| [Text::Regex](core/System/Text/Regex.nm)                           | regular-expression `test`/`match`/`replace_all`; `compile` once to reuse a pattern — `import System::Text` |
-| [Text::Json](core/System/Text/Json.nm)                             | the `json_decode_into` / `json_encode` implementation                                                      |
-| [Text::Base64](core/System/Text/Base64.nm)                         | RFC 4648 base64, standard and URL-safe — `encode`/`decode` (`T ! E`)                                       |
-| [Text::Hex](core/System/Text/Hex.nm)                               | hex (base16) `encode`/`decode` of bytes, e.g. digests                                                      |
-| [Crypto::Sha256](core/System/Crypto/Sha256.nm)                     | SHA-256 digests — incremental `update`/`finish` or one-shot `hash`                                         |
-| [Crypto::Sha512](core/System/Crypto/Sha512.nm)                     | SHA-512 digests — incremental `update`/`finish` or one-shot `hash`                                         |
-| [Crypto::HmacSha256](core/System/Crypto/HmacSha256.nm)             | HMAC-SHA256 tags — one-shot `sign`/`verify`, or `update`/`finish`                                          |
-| [Crypto::EcdsaP256](core/System/Crypto/EcdsaP256.nm)               | ECDSA P-256 / SHA-256 (ES256) — `sign` with a PEM private key, `verify`                                    |
-| [Crypto::Ed25519](core/System/Crypto/Ed25519.nm)                   | Ed25519 (EdDSA) — `sign` with a seed or PEM private key, `verify`                                          |
-| [Crypto::ChaCha20Poly1305](core/System/Crypto/ChaCha20Poly1305.nm) | authenticated encryption (RFC 8439) — `seal`/`open` (`T ! E`); `XChaCha20Poly1305` takes 24-byte nonces    |
-| [Crypto::Scrypt](core/System/Crypto/Scrypt.nm)                     | scrypt password key derivation (RFC 7914) — `derive`; also `Pbkdf2HmacSha256`                              |
-| [Crypto::SecureRandom](core/System/Crypto/SecureRandom.nm)         | the OS's secure random source — `bytes(n)` for keys, salts and nonces                                      |
-| [Buffer](core/System/Buffer.nm)                                    | internal growable slab — the backing store containers delegate to                                          |
-| [File](core/System/Stream/File.nm)                                 | file handle for reading and writing, plus static one-shot helpers                                          |
-| [Directory](core/System/Stream/Directory.nm)                       | helpers for working with filesystem directories                                                            |
-| [Tcp](core/System/Stream/Tcp.nm)                                   | non-blocking sockets that park coroutines while they wait                                                  |
-| [Tls](core/System/Stream/Tls.nm)                                   | TLS connections over the platform's TLS (certificate-checked clients)                                      |
-| [Http](core/System/Stream/Http.nm)                                 | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`                                         |
-| [HttpServer](core/System/Stream/HttpServer.nm)                     | HTTP/1.1 server (HTTPS via `listen_tls`): accepts `HttpConnection`s                                        |
-| [Process](core/System/Process.nm)                                  | run programs: capture output, pipe stdin, spawn and kill children                                          |
-| [Env](core/System/Env.nm)                                          | this program's environment variables: `get` (`string?`), `set`, `remove`                                   |
+| Item                                                               | Description                                                                                            |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| [List](core/System/List.nm)                                        | growable, ordered list of values (`push`/`pop`/`at`)                                                   |
+| [Map](core/System/Map.nm)                                          | ordered key-value map; keys must be `Hashable` + `Equatable`                                           |
+| [Set](core/System/Set.nm)                                          | ordered set of unique values; elements must be `Hashable` + `Equatable`                                |
+| [StableList](core/System/StableList.nm)                            | grow-only list whose element addresses stay valid across `push`                                        |
+| [StringBuilder](core/System/StringBuilder.nm)                      | growable byte buffer for building strings piece by piece                                               |
+| [Option](core/System/Option.nm)                                    | `Option<T>`: `some(T)` or `none`                                                                       |
+| [Result](core/System/Result.nm)                                    | `Result<T, E>`: the checked `ok`/`fail` enum behind `T ! E`                                            |
+| [Math](core/System/Math.nm)                                        | math helpers (`power`, `sqrt`, `log`, …); `import System::Math`                                        |
+| [Time](core/System/Time.nm)                                        | wall-clock time and sleeping (static members)                                                          |
+| [Random](core/System/Random.nm)                                    | fast splitmix64 pseudo-random generator (not for secrets: see `Crypto::SecureRandom`)                  |
+| [Arena](core/System/Arena.nm)                                      | generational arena: one owner, cheap copyable `ArenaRef<T>` handles                                    |
+| [LinkedList](core/System/LinkedList.nm)                            | arena-backed doubly-linked list (stable int node ids)                                                  |
+| [Tree](core/System/Tree.nm)                                        | arena-backed binary tree (stable int node ids)                                                         |
+| [Graph](core/System/Graph.nm)                                      | arena-backed directed graph (stable int node and edge ids)                                             |
+| [BigInt](core/System/BigInt.nm)                                    | arbitrary-precision integer (sign-magnitude)                                                           |
+| [Text::Regex](core/System/Text/Regex.nm)                           | regular expressions: `test`/`match`/`replace_all`; `compile` once to reuse; `import System::Text`      |
+| [Text::Json](core/System/Text/Json.nm)                             | the implementation of `json_decode_into` / `json_encode`                                               |
+| [Text::Base64](core/System/Text/Base64.nm)                         | RFC 4648 base64, standard and URL-safe: `encode`/`decode` (`T ! E`)                                    |
+| [Text::Hex](core/System/Text/Hex.nm)                               | hex (base16) `encode`/`decode` of bytes, such as digests                                               |
+| [Crypto::Sha256](core/System/Crypto/Sha256.nm)                     | SHA-256 digests: incremental `update`/`finish` or one-shot `hash`                                      |
+| [Crypto::Sha512](core/System/Crypto/Sha512.nm)                     | SHA-512 digests: incremental `update`/`finish` or one-shot `hash`                                      |
+| [Crypto::HmacSha256](core/System/Crypto/HmacSha256.nm)             | HMAC-SHA256 tags: one-shot `sign`/`verify`, or `update`/`finish`                                       |
+| [Crypto::EcdsaP256](core/System/Crypto/EcdsaP256.nm)               | ECDSA P-256 / SHA-256 (ES256): `sign` with a PEM private key, `verify`                                 |
+| [Crypto::Ed25519](core/System/Crypto/Ed25519.nm)                   | Ed25519 (EdDSA): `sign` with a seed or PEM private key, `verify`                                       |
+| [Crypto::ChaCha20Poly1305](core/System/Crypto/ChaCha20Poly1305.nm) | authenticated encryption (RFC 8439): `seal`/`open` (`T ! E`); `XChaCha20Poly1305` takes 24-byte nonces |
+| [Crypto::Scrypt](core/System/Crypto/Scrypt.nm)                     | scrypt password key derivation (RFC 7914): `derive`; also `Pbkdf2HmacSha256`                           |
+| [Crypto::SecureRandom](core/System/Crypto/SecureRandom.nm)         | the OS's secure random source: `bytes(n)` for keys, salts and nonces                                   |
+| [Buffer](core/System/Buffer.nm)                                    | internal growable slab that the containers use for storage                                             |
+| [File](core/System/Stream/File.nm)                                 | file handle for reading and writing, plus static one-shot helpers                                      |
+| [Directory](core/System/Stream/Directory.nm)                       | helpers for working with directories                                                                   |
+| [Tcp](core/System/Stream/Tcp.nm)                                   | non-blocking sockets that park coroutines while they wait                                              |
+| [Tls](core/System/Stream/Tls.nm)                                   | TLS connections using the platform's TLS (clients check certificates)                                  |
+| [Http](core/System/Stream/Http.nm)                                 | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`                                     |
+| [HttpServer](core/System/Stream/HttpServer.nm)                     | HTTP/1.1 server (HTTPS via `listen_tls`) that accepts `HttpConnection`s                                |
+| [Process](core/System/Process.nm)                                  | run programs: capture output, pipe stdin, spawn and kill children                                      |
+| [Env](core/System/Env.nm)                                          | this program's environment variables: `get` (`string?`), `set`, `remove`                               |
 
-Names in nested folders (`Math`, `Text`, `Crypto`, `Controls`, `Stream`) need
-their namespace imported: `import System::Math`, `import System::Text`, and so
-on — `import System` grants only `System`'s own names (see
+To use names in nested folders (`Math`, `Text`, `Crypto`, `Controls`,
+`Stream`), import their namespace, such as `import System::Math` or `import
+System::Text`. `import System` only gives you `System`'s own names (see
 [Visibility Modifiers](#visibility-modifiers)).
 
 ### Console
 
-Output and input on `stdin` / `stdout`:
+Read from `stdin` and write to `stdout`:
 
 ```
 Console.write("no newline")           // write a string
@@ -5756,32 +5818,37 @@ const p   = Console.platform()     // current target platform, e.g. "macos"
 
 ### Ansi
 
-ANSI escape helpers for styling terminal output. Each function wraps a string
-with the relevant SGR sequence and a trailing reset (`ESC[0m`), so styles never
-leak past the wrapped text:
+`Ansi` helpers style terminal output with ANSI escapes. Each function wraps a
+string in the matching SGR sequence and adds a reset (`ESC[0m`) at the end, so a
+style never leaks past the text it wraps:
 
 ```
 Console.write("\{Ansi.bg_red("ERROR")}: it didn't work")
 Console.write_line(Ansi.bold(Ansi.green("success")))
 ```
 
-Foreground colours: `black`, `red`, `green`, `yellow`, `blue`, `magenta`,
-`cyan`, `white`, plus `bright_*` variants. Background colours: `bg_*` for each
-foreground colour. Styles: `bold`, `dim`, `italic`, `underline`, `blink`,
-`reverse`, `hidden`, `strikethrough`.
+- Foreground colors: `black`, `red`, `green`, `yellow`, `blue`, `magenta`,
+  `cyan`, `white`, plus `bright_*` variants.
+- Background colors: a `bg_*` for each foreground color.
+- Styles: `bold`, `dim`, `italic`, `underline`, `blink`, `reverse`, `hidden`,
+  `strikethrough`.
 
 ### Json (compile-time serde)
 
-`json_decode_into` and `json_encode` decode/encode **typed structs directly**
-— the per-field dispatch is generated by compile-time reflection (see
-"Compile-Time Reflection"), so there is no DOM and no runtime key→field map.
-String, int, float and bool fields are supported, plus nested value structs
-and `StableList<T>` containers — of scalars, structs, strings, or further
-`StableList`s, all decoded recursively — with the matching object/array
-shapes on encode. Field keys default to the field name; `@rename` maps a
-different JSON key and `@skip` omits a field from both directions. Missing
-keys keep their defaults; unknown keys are skipped. Decoding is single-pass
-and builds no intermediate tree.
+`json_decode_into` and `json_encode` convert JSON directly to and from **typed
+structs**. Compile-time reflection generates the code for each field (see
+"Compile-Time Reflection"), so there is no document tree and no runtime map from
+keys to fields.
+
+Supported fields are strings, ints, floats, bools, nested value structs and
+`StableList<T>` containers. A `StableList` can hold scalars, structs, strings or
+more `StableList`s, all decoded recursively, and encoding writes the matching
+objects and arrays.
+
+A field's JSON key is its name. `@rename` uses a different key, and `@skip`
+leaves the field out in both directions. A missing key keeps the field's
+default, and an unknown key is skipped. Decoding takes a single pass and builds
+no intermediate tree.
 
 ```
 mv struct Account {
@@ -5799,19 +5866,21 @@ func round_trip = (string text, out string) {
 }
 ```
 
-`json_decode_into(text, ref value)` infers the struct type from the `ref`
-argument — the value is filled in through the pointer; `json_encode(ref value)`
-infers it from the value. A float field encodes as its shortest round-trip text
-(`0.1`, `1e-07`, as `float.to_string` writes it), so decoding it gives back exactly
-the same value; infinities and NaN encode as `null`. `@rename` and `@skip` are
-read from FIELDS — a struct-level attribute with those names has no effect on the
-JSON shape.
+`json_decode_into(text, ref value)` takes the struct type from the `ref`
+argument and fills in the value through the pointer. `json_encode(ref value)`
+takes the type from the value.
+
+A float field is written as the shortest text that round-trips (`0.1`, `1e-07`,
+the same as `float.to_string`), so decoding it gives back exactly the same
+value. Infinities and NaN are written as `null`.
+
+`@rename` and `@skip` are read only from fields. An attribute with either name
+on a struct has no effect on the JSON.
 
 ### Task
 
-A handle to a spawned unit of work running on a separate thread. `Task` is
-generic — `Thread(...).start()` infers the type parameter from the function's
-return type:
+A `Task` is a handle to work started with `Thread` or `Coroutine`. `Task` is generic:
+`Thread(...).start()` infers the type parameter from the function's return type.
 
 ```
 async {
@@ -5820,8 +5889,8 @@ async {
 }
 ```
 
-`wait()` blocks the caller until the task finishes. Idempotent — calling twice
-is safe. No-op if the task was never spawned or already joined.
+`wait()` blocks the caller until the task finishes. Calling it twice is safe. It
+does nothing if the task was never spawned or has already been joined.
 
 ```
 async {
@@ -5830,20 +5899,18 @@ async {
 }
 ```
 
-`is_done()` is the non-blocking poll: it returns whether the task has
-finished without waiting, so an event loop can notice completion without
-parking the caller (`demos/async` uses it). `result()` waits and moves the
-value out — call it once. It returns `T ! Cancelled`: the task's value, or
-`.cancelled` when the task calling `result()` is cancelled before the task it
-waits on finishes (see Fallible Tasks for how a fallible task's errors join
-`Cancelled`).
+`is_done()` returns whether the task has finished, without waiting. An event
+loop can use it to notice completion without parking the caller (`demos/async`
+does). `result()` waits and moves the value out, so call it only once. It
+returns `T ! Cancelled`: the task's value, or `.cancelled` if the task calling
+`result()` is cancelled before the awaited task finishes. See Fallible Tasks for
+how a fallible task's errors combine with `Cancelled`.
 
 ### Mutex
 
-pthread-backed lock for shared mutable state. The default stance in Nomen is
-"no shared mutable state" — communicate by moving Sendable values (directly
-or via `Channel`). `Mutex` exists for when you genuinely need shared
-mutability:
+`Mutex` is a pthread-backed lock for shared mutable state. Nomen's default is no
+shared mutable state: tasks communicate by moving Sendable values, directly or
+through a `Channel`. Use `Mutex` when you really do need shared mutability:
 
 ```
 var mu = Mutex()
@@ -5859,16 +5926,17 @@ async {
 }
 ```
 
-`Mutex` is an **mv struct**:
-its single field is an opaque handle, the value moves, and `#destroy`
-releases the pthread resource automatically at scope exit. Sharing one
-across tasks rides the checked region borrows — the example above passes
-`mu` bare inside the `async` block (the join bounds the borrow), and
-`lock`/`unlock` mutate the kernel object the handle names, never the
-binding.
+`Mutex` is an **mv struct** whose only field is an opaque handle. The value
+moves, and `#destroy` releases the pthread resource automatically at the end of
+its scope.
 
-A `with` block holds the lock for its body and releases it on every exit —
-falling off the end, `return`, `break`, `continue`, or a propagated error:
+Sharing a `Mutex` across tasks uses checked region borrows. The example above
+passes `mu` bare inside the `async` block, and the join at the end of the block
+limits how long the borrow lasts. `lock` and `unlock` change the lock itself,
+never your variable.
+
+A `with` block holds the lock while its body runs and releases it however you
+leave: reaching the end, `return`, `break`, `continue` or a propagated error.
 
 ```
 func worker = (Mutex m) {
@@ -5880,9 +5948,9 @@ func worker = (Mutex m) {
 
 ### Locked
 
-`Locked<T>` is a lock that holds the value it guards, so the value can only
-be reached while the lock is held. Construct it around the value, and reach
-the value with a `with` block that binds it:
+`Locked<T>` is a lock that holds the value it protects, so you can only reach
+the value while you hold the lock. Construct it around the value, and get at the
+value with a `with` block that binds it:
 
 ```
 const jobs = Locked(List<int>())
@@ -5903,13 +5971,14 @@ with(jobs) (ref q) {
 }
 ```
 
-The binding is a `ref` to the value inside the lock, not a copy, so it works
-for any `T` — a number, a `string`, or an owning struct like a `List`. Its
-type is `T`; write it to say so: `with(jobs) (ref List<int> q)`. Inside the
-block, change the value through the binding: call its methods, set its
-fields, or assign a new value. Assigning replaces the value inside the lock
-(the old one is destroyed). The binding can't be moved out, because that
-would leave the lock empty:
+The binding is a `ref` to the value inside the lock, not a copy, so it works for
+any `T`: a number, a `string` or an owning struct such as a `List`. Its type is
+`T`, and you can write it: `with(jobs) (ref List<int> q)`.
+
+Inside the block, change the value through the binding. You can call its
+methods, set its fields or assign a new value. Assigning replaces the value
+inside the lock and destroys the old one. You can't move the binding out,
+because that would leave the lock empty:
 
 ```
 with(jobs) (ref q) {
@@ -5919,33 +5988,39 @@ with(jobs) (ref q) {
 }
 ```
 
-`Locked<T>` is an **mv struct** and shares across tasks the same way a
-`Mutex` does. A struct can hold one as a field and lock it from its methods
-(`with(self.balance) (ref b) { … }`). The `with` target must be a variable
-or a field. Taking a lock that an enclosing `with` already holds is a
-compile error, because it would deadlock. Waiting inside a `with` body — a
-channel `receive`, a task's `result` or `wait`, a `sleep_ms` — is a
-warning: the lock stays held while the task waits, so every other task that
-needs it waits too.
+`Locked<T>` is an **mv struct**, and you share it across tasks the same way as a
+`Mutex`. A struct can hold one as a field and lock it from its methods
+(`with(self.balance) (ref b) { … }`). The target of `with` must be a variable or
+a field.
 
-Anything that points into the value — the binding, an element borrowed from
-it, a `view` of its text — stays inside the block: it can't be returned
-from a function that returns a `ref` or `view`, kept in a `view` declared
-outside the block, or captured by a closure. Copy what you need out
+Two mistakes are caught for you:
+
+- Taking a lock that an enclosing `with` already holds is a compile error,
+  because it would deadlock.
+- Waiting inside a `with` body (a channel `receive`, a task's `result` or
+  `wait`, or a `sleep_ms`) is a warning. The lock stays held while the task
+  waits, so every other task that needs it waits too.
+
+Anything that points into the value must stay inside the block. That includes
+the binding, an element borrowed from it and a `view` of its text. You can't
+return it from a function that returns a `ref` or `view`, keep it in a `view`
+declared outside the block, or capture it in a closure. Copy what you need out
 instead (`kept = q.at(0).copy()`).
 
 ### Channel
 
-`Channel<T>` is a typed, thread-safe FIFO queue for passing values
-between tasks. `send` and `receive` are checked against `T`, so a channel
-carries one kind of message. Receiving blocks: `receive()` blocks the caller
-until a value is available. Inside a `Coroutine`, an empty `receive()` **parks**
-instead, freeing its worker. `send` wakes the parked receivers.
+`Channel<T>` is a typed, thread-safe, first-in first-out queue for passing
+values between tasks. `send` and `receive` are checked against `T`, so a channel
+carries one kind of message.
 
-`receive()` returns `T ! ChannelError`: the message, or `.closed` once the
-channel is closed and drained, or `.cancelled` when the waiting task is
-cancelled. Handle it like any result — `!!` supplies a fallback, `!`
-propagates it, `match` tells the cases apart.
+`receive()` blocks the caller until a value is available. Inside a `Coroutine`,
+a `receive()` on an empty channel **parks** instead, which frees its worker.
+`send` wakes the parked receivers.
+
+`receive()` returns `T ! ChannelError`: the message, `.closed` once the channel
+is closed and drained, or `.cancelled` if the waiting task is cancelled. Handle
+it like any result: `!!` supplies a fallback, `!` passes the error up and
+`match` tells the cases apart.
 
 ```
 var ch = Channel<int>()
@@ -5962,19 +6037,24 @@ async {
 var v = ch.receive() !! 0   // blocks until ready; v is an int
 ```
 
-`Channel` is an **mv struct**. Every field is an opaque handle or counter
-word, the value moves, and `#destroy` drains the queue and releases the mutex
-and condition variable. Sharing a channel across tasks uses checked region
-borrows: the example passes `ch` bare inside the `async` block, and the join
-bounds the borrow. An app-lifetime channel is a global. A transfer (`mv ch`)
-hands the whole queue to the receiver.
+`Channel` is an **mv struct**. Its fields are all opaque handles and counters.
+The value moves, and `#destroy` drains the queue and releases the mutex and
+condition variable.
 
-`T` is a number type, `bool`, `char`, an enum, `string`, a struct, an array, a
-nullable or a `Box<T>`. A plain struct or an enum is copied into the queue
-whole, so the sender keeps its own value; a `mv` struct (a `List`, a `Map`, a
-struct that owns one) or a `Box` moves in with `send(mv x)` and out to the
-receiver. A trait type is a compile error; send an index or id and keep the
-value elsewhere.
+Sharing a channel across tasks uses checked region borrows. The example passes
+`ch` bare inside the `async` block, and the join limits how long the borrow
+lasts. For a channel that lives as long as the app, use a global. Transferring a
+channel (`mv ch`) hands the whole queue to the receiver.
+
+`T` can be a number type, `bool`, `char`, an enum, `string`, a struct, an array,
+a nullable or a `Box<T>`. What happens on `send` depends on the type:
+
+- A plain struct or an enum is copied into the queue whole, so the sender keeps
+  its own value.
+- A `mv` struct (a `List`, a `Map`, or a struct that owns one) or a `Box` moves
+  in with `send(mv x)` and moves out to the receiver.
+- A trait type is a compile error. Send an index or id and keep the value
+  elsewhere.
 
 ```
 struct Reading {
@@ -5995,9 +6075,9 @@ async {
 var r = readings.receive() !! Reading(0, 0.0)   // a copy: r.sensor, r.value
 ```
 
-A `mv` struct moves through the channel instead: `send` takes it with `mv`
-(the sender gives it up), `receive` hands the receiver ownership, and a
-message that is never received is destroyed with the channel.
+A `mv` struct moves through the channel. You give it to `send` with `mv`, and the
+sender gives it up. `receive` hands ownership to the receiver. A message that is
+never received is destroyed with the channel.
 
 ```
 mv struct Job {
@@ -6013,10 +6093,10 @@ jobs.send(Job("crop", 1))      // a temporary needs no `mv`
 var next = jobs.receive() !! Job("", 0)   // the receiver owns next.label
 ```
 
-A `mv enum` owns its payloads, so sending a named one spells what happens to
-it, like a `mv` struct: `mv` moves it in, `.copy()` sends a copy and keeps the
-original. Its payloads must be copyable — a `mv` struct payload needs a `copy`
-— or the channel is a compile error.
+A `mv enum` owns its payloads, so when you send a named one, you say what happens
+to it, as with a `mv` struct: `mv` moves it in, and `.copy()` sends a copy and
+keeps the original. Its payloads must be copyable, or the channel is a compile
+error. A `mv` struct payload needs a `copy`.
 
 ```
 mv enum Event {
@@ -6033,12 +6113,12 @@ events.send(Event.tick(1))     // a temporary needs no `mv`
 var first = events.receive() !! Event.tick(0)   // the receiver owns its own "hello"
 ```
 
-A `string` moves through the channel like a `mv` struct: sending a named one
-spells what happens to it (`mv` moves it in, `.copy()` sends a copy and keeps
-the original), and a literal or temporary needs neither, as with `List.push`.
-It moves out to the receiver as an owned value, so the message survives the
-sender's scope exit with its true length intact. Messages that are never
-received are freed when the channel is destroyed.
+A `string` moves through the channel like a `mv` struct. When you send a named
+one, `mv` moves it in, and `.copy()` sends a copy and keeps the original. A
+literal or temporary needs neither, as with `List.push`. The receiver gets an
+owned value, so the message outlives the sender's scope with its full length
+intact. Messages that are never received are freed when the channel is
+destroyed.
 
 ```
 var ch = Channel<string>()
@@ -6057,15 +6137,19 @@ async {
 var s = ch.receive() !! ""   // blocks until ready; s is an owned string
 ```
 
-`close()` says no more messages are coming. Messages already queued are still
-received; after that `receive()` returns `.closed`, and every task waiting on
-an empty channel wakes with it. Closing twice is harmless; sending on a
-closed channel aborts.
+`close()` says that no more messages are coming:
 
-`for v of ch` receives until the channel is closed (or the waiting task is
-cancelled), so a consumer drains until the producer is done. The body takes
-`break`, `continue` and an update clause like any loop; `for ref` is an error,
-and so is a call in place of the channel, since it would run every pass.
+- Messages already queued are still received.
+- After that, `receive()` returns `.closed`.
+- Every task waiting on an empty channel wakes with `.closed`.
+- Closing twice is harmless.
+- Sending on a closed channel aborts.
+
+`for v of ch` receives until the channel is closed or the waiting task is
+cancelled, so a consumer keeps draining until the producer is done. The body can
+use `break`, `continue` and an update clause, like any loop. `for ref` is an
+error. So is a function call in place of the channel, because it would run on
+every pass.
 
 ```
 func total = (Channel<int> c, out int) {
@@ -6086,12 +6170,14 @@ async {
 }
 ```
 
-`Channel<T>()` is unbounded: `send` never waits. `Channel<T>(capacity)` holds
-at most `capacity` messages (at least 1, or it panics), and a `send` to a full
-channel waits until a receive makes room — a coroutine parks, a thread blocks.
-That keeps a fast producer from running ahead of its consumer. A sender waiting
-on a full channel that is closed aborts, like any send on a closed channel; a
-sender cancelled while it waits stops waiting and queues its message anyway.
+`Channel<T>()` is unbounded, so `send` never waits. `Channel<T>(capacity)` holds
+at most `capacity` messages, which must be at least 1 or it panics. A `send` to
+a full channel waits until a receive makes room. A coroutine parks, and a thread
+blocks. This stops a fast producer from running ahead of its consumer.
+
+If a full channel is closed while a sender is waiting on it, the sender aborts,
+like any send on a closed channel. A sender that is cancelled while waiting
+stops waiting and queues its message anyway.
 
 ```
 func produce = (Channel<int> c) {
@@ -6119,15 +6205,19 @@ ch.send("hello")   // error: type mismatch (expected int)
 
 ### ChannelSet
 
-A `ChannelSet` waits on several channels at once, whatever their element
-types. `ch.add_to(set)` (or `set.add(ch)`) adds a channel and returns its index
-(the first is 0).
-`set.wait()` waits until one of them holds a message and returns its index as
-an `int ! ChannelError`, and the caller then receives from that channel.
-Channels that are ready together take turns, so a busy one can't starve the
-others. A closed, drained channel is skipped. Once every channel is closed and
-drained, `wait` returns `.closed`; a cancelled waiter gets `.cancelled`. Inside
-a `Coroutine`, `wait` parks instead of blocking.
+A `ChannelSet` waits on several channels at once, even if their element types
+differ.
+
+- `ch.add_to(set)` or `set.add(ch)` adds a channel and returns its index. The
+  first is 0.
+- `set.wait()` waits until one of the channels holds a message and returns that
+  channel's index as an `int ! ChannelError`. You then receive from it.
+- Channels that are ready at the same time take turns, so a busy one can't starve
+  the others.
+- A closed, drained channel is skipped. Once every channel is closed and
+  drained, `wait` returns `.closed`.
+- A cancelled waiter gets `.cancelled`.
+- Inside a `Coroutine`, `wait` parks instead of blocking.
 
 ```
 func count_up = (Channel<int> c) {
@@ -6161,10 +6251,11 @@ async {
 }
 ```
 
-`wait` says a message was ready. If other tasks receive from the same channel,
-it may be gone by the time this task receives, and that receive then waits.
+`wait` only tells you that a message was ready. If other tasks receive from the
+same channel, the message may be gone by the time you receive, and your receive
+then waits.
 
-`set.wait_for(ms)` is `wait` with a deadline: it returns
+`set.wait_for(ms)` is `wait` with a deadline. It returns
 `int ! ChannelTimeoutError`, whose cases are `timeout` (no message within `ms`
 milliseconds), `closed` and `cancelled`. A negative `ms` checks once without
 waiting.
@@ -6179,8 +6270,8 @@ match ready.wait_for(50) {
 }
 ```
 
-For a single channel, `ch.receive_for(ms)` is `receive` with the same deadline:
-it returns `T ! ChannelTimeoutError`.
+For a single channel, `ch.receive_for(ms)` is `receive` with the same kind of
+deadline. It returns `T ! ChannelTimeoutError`.
 
 ```
 var jobs = Channel<int>()
@@ -6192,9 +6283,10 @@ match jobs.receive_for(50) {
 
 ### Process
 
-`Process` runs other programs. Arguments are a list handed straight to the
-program — no shell parses them, so there is nothing to quote and nothing to
-inject. The program is looked up on `PATH` unless its name contains a `/`.
+`Process` runs other programs. You pass arguments as a list that goes straight to
+the program. No shell parses them, so you never need to quote them and there is
+no risk of injection. The program is looked up on `PATH` unless its name contains
+a `/`.
 
 ```
 match Process.run("git", ["status", "--short"]) {
@@ -6204,19 +6296,27 @@ match Process.run("git", ["status", "--short"]) {
 ```
 
 `run` waits for the program and returns `ProcessOutput ! ProcessError`. A
-`ProcessOutput` holds `exit_code`, `stdout` and `stderr`, and `success()` is
-`exit_code == 0`. A program that starts and then fails is still `.ok`, with
-a non-zero exit code; a signal that ends it gives 128 plus the signal number
-(137 for a kill). `.fail` means it never ran: `ProcessError` is `not_found`,
-`access_denied`, `invalid_directory` (a bad `cwd`), `closed` (a pipe that is
-already closed), `not_running` (a child already waited on), `unsupported`
-(no processes on this target), `cancelled` (the waiting task was cancelled)
-or `other(code)` with the OS error number.
+`ProcessOutput` holds `exit_code`, `stdout` and `stderr`, and `success()` means
+`exit_code == 0`.
 
-Build a `Process` (`Process(program, args)`, or `Process(program)` with no
-arguments) to set the working directory and the environment, then start it. `output` waits and captures stdout and stderr (an `output(input)`
-overload feeds `input` to stdin), and `status` waits while the child shares
-this program's terminal:
+A program that starts and then fails is still `.ok`, with a non-zero exit code.
+If a signal ends it, the exit code is 128 plus the signal number (137 for a
+kill). `.fail` means the operation itself failed, for example because the program
+couldn't be started or a wait was cancelled. The `ProcessError` cases are:
+
+- `not_found`
+- `access_denied`
+- `invalid_directory`: a bad `cwd`
+- `closed`: a pipe that is already closed
+- `not_running`: a child you have already waited on
+- `unsupported`: this target has no processes
+- `cancelled`: the waiting task was cancelled
+- `other(code)`: any other error, with the OS error number
+
+To set the working directory or environment, build a `Process` first, with
+`Process(program, args)` or `Process(program)` for no arguments, then start it.
+`output` waits and captures stdout and stderr. Its `output(input)` overload feeds
+`input` to stdin. `status` waits while the child shares this program's terminal.
 
 ```
 var p = Process("make", ["test"])
@@ -6230,17 +6330,25 @@ const code = p.status() !! -1
 const sorted = Process("sort").output("pear\napple\n") !! ProcessOutput()
 ```
 
-A child inherits this program's environment, changed by `set_env` and
-`remove_env`; `clear_env()` starts it from an empty one instead.
+A child inherits this program's environment, with your `set_env` and
+`remove_env` changes. `clear_env()` starts the child with an empty environment
+instead.
 
-`spawn` starts the child with pipes on its stdin, stdout and stderr and
-returns a `ChildProcess` while it runs. `write` sends input, `close_stdin`
-ends it, `read_stdout` and `read_stderr` return the next chunk of output
-("" once the stream ends), `wait` returns the exit code, `is_running` checks
-without blocking, and `kill` stops the child. `wait_output` closes stdin,
-reads both streams until the child exits and returns its `ProcessOutput`;
-use it rather than `wait` when the child writes a lot, because a child
-blocked on a full pipe never exits.
+`spawn` starts the child with pipes on its stdin, stdout and stderr, and returns
+a `ChildProcess` while the child runs. On it:
+
+- `write` sends input.
+- `close_stdin` ends the input.
+- `read_stdout` and `read_stderr` return the next chunk of output, or `""` once
+  the stream ends.
+- `wait` returns the exit code.
+- `is_running` checks without blocking.
+- `kill` stops the child.
+- `wait_output` closes stdin, reads both streams until the child exits and
+  returns its `ProcessOutput`.
+
+If the child writes a lot, use `wait_output` rather than `wait`. A child blocked
+on a full pipe never exits.
 
 ```
 match Process("cat").spawn() {
@@ -6255,40 +6363,44 @@ match Process("cat").spawn() {
 }
 ```
 
-`Process.shell(command)` runs `command` with `/bin/sh -c`, for pipes, globs
-and redirection. The shell interprets all of `command`, so never build it
-from untrusted text; `run` is the safe form.
+`Process.shell(command)` runs `command` with `/bin/sh -c`, which gives you pipes,
+globs and redirection. The shell interprets all of `command`, so never build it
+from untrusted text. `run` is the safe choice.
 
 ```
 const count = Process.shell("ls *.nm | wc -l") !! ProcessOutput()
 ```
 
 Inside a `Coroutine`, writes, reads and waits park the coroutine instead of
-blocking its worker, so many coroutines can each run a child at once; on a
-thread they block. If the task is cancelled while waiting, the call fails with
-`cancelled`: `output` and `status` kill and reap their child first, and a
-`spawn`ed child keeps running. On the JS
-backend, processes run through Node's `child_process`: a child runs when its
-output or exit code is first needed, with everything written to it so far as
-its stdin, so writing and then reading works but a back-and-forth
-conversation does not. In a browser every start fails with `unsupported`.
+blocking its worker, so many coroutines can each run a child at once. On a
+thread, they block. If the task is cancelled while waiting, the call fails with
+`cancelled`. `output` and `status` kill and reap their child first, but a child
+started with `spawn` keeps running.
+
+On the JS backend, processes run through Node's `child_process`. A child runs
+when you first need its output or exit code, and everything written to it up to
+then becomes its stdin. Writing and then reading works, but a back-and-forth
+conversation does not. In a browser, every start fails with `unsupported`.
 
 ## Concurrency
 
-Nomen's concurrency model is **structured concurrency via nurseries**: every
-concurrent split must rejoin before its lexical scope exits. See
+Nomen uses **structured concurrency** built on nurseries: every concurrent
+split must rejoin before its lexical scope exits. See
 [ASYNC.md](docs/ASYNC.md) for the full design and rationale.
 
-**Choosing a spawn.** Use `Coroutine(...)` for work that waits — on I/O,
-channels, locks or other tasks. A waiting coroutine parks and frees its
-worker, so thousands of them are cheap. Use `Thread(...)` for long CPU-bound
-work, or for a call that blocks without parking (a foreign function, a
-blocking system call): it gets its own OS thread, so it never holds up the
-coroutines. Both take the same deferred call and return the same `Task<T>`.
+**Choosing a spawn.** Use `Coroutine(...)` for work that waits on I/O, channels,
+locks or other tasks. A waiting coroutine parks and frees its worker, so you can
+have thousands of them cheaply. Use `Thread(...)` for long CPU-bound work, or
+for a call that blocks without parking, such as a foreign function or a blocking
+system call. It runs on the same worker pool as coroutines and holds its worker
+until it finishes. The pool adds workers when all are busy, up to 64. Past that,
+long or blocking calls can delay coroutines. See [Worker pool](#worker-pool).
+Both take the same deferred call and return the same `Task<T>`.
 
 ### Sendable
 
-Marker trait for types whose values are safe to move across a task boundary:
+`Sendable` is a marker trait for types whose values are safe to move across a
+task boundary:
 
 ```
 pub trait Sendable {
@@ -6297,8 +6409,8 @@ pub trait Sendable {
 
 - Primitives (`int`, `uint`, `float`, `bool`, `char`, `string`, etc.) are
   always Sendable.
-- Structs are Sendable if all their fields are Sendable (auto-derive,
-  recursive), or if explicitly marked `: Sendable`.
+- A struct is Sendable if all its fields are Sendable (derived automatically,
+  recursively), or if you mark it `: Sendable`.
 
 ```
 pub struct Point {          // auto-Sendable: two int fields
@@ -6313,65 +6425,66 @@ pub struct Stamp : Sendable {   // explicit marker
 
 What crosses a task boundary:
 
-- **Moved** arguments — a `mv T` capture or argument takes exclusive
-  ownership; a mv struct moves and the donor is invalidated (the caller
-  gives up its access). Ownership crossings are always spelled `mv`, like
-  every transfer.
-- **Copied** arguments — the default flavor for value types: primitives,
-  strings, and plain-data (non-mv) structs passed bare are copied at the
-  boundary, so the task and the caller hold independent values. (A `mv s`
-  argument to a `mv string` parameter transfers instead.)
-- **Borrowed** arguments — the default flavor for owning types, the same
-  read-only borrow an ordinary call takes: a mv struct passed bare inside
-  an `async` block, or a `view`-typed argument, aliases the donor, and
-  the lifetime rules below bound the alias. What is task-specific is not
-  the spelling but the region — the join bounds the alias, and the donor
-  is frozen (read-only) until the block exits; a write that conflicts
-  names the spawn that lent it.
-- **Trait handles cannot cross.** A trait-typed value is not Sendable — move
-  the concrete struct instead, or mediate the share through `Mutex` /
-  `Channel` / `Atomic<T>`.
+- **Moved** arguments. A `mv T` capture or argument takes exclusive ownership. A
+  mv struct moves and the original is invalidated: the caller gives up its
+  access. As with every transfer, you always write `mv` to hand over ownership.
+- **Copied** arguments. This is the default for value types. Primitives,
+  strings and plain-data (non-mv) structs passed bare are copied at the
+  boundary, so the task and the caller hold independent values. A `mv s`
+  argument to a `mv string` parameter transfers instead.
+- **Borrowed** arguments. This is the default for owning types: the same
+  read-only borrow an ordinary call takes. A mv struct passed bare inside an
+  `async` block, or a `view`-typed argument, aliases the original, and the
+  lifetime rules below limit that alias. You write it the same way as in any
+  call. What differs for a task is how long the borrow lasts: until the block's
+  join. The original is frozen (read-only) until the block exits, and a
+  conflicting write reports which spawn borrowed it.
+- **Trait handles cannot cross.** A trait-typed value is not Sendable. Move the
+  concrete struct instead, or share it through `Mutex`, `Channel` or
+  `Atomic<T>`.
 
-The same rules gate a lambda's captures (every capture is an eager argument).
+The same rules apply to a lambda's captures, since every capture is an argument
+evaluated immediately.
 
-Four lifetime rules apply on top of Sendable (which gates what may cross, not
-how long an alias stays valid):
+Sendable controls what may cross a boundary, not how long an alias stays valid.
+Four lifetime rules apply on top of it:
 
-- **Inside an `async` block, a borrowed argument must outlive the join.**
-  Two argument shapes BORROW: a mv struct passed bare (the env takes
-  the donor's pointer — no deep copy), and a `view`-typed argument. Their
-  ROOT variable must be declared in the block's own scope or outside it — a
-  local declared in a nested block (an `if` body, a loop iteration) dies
-  before the join and dangles the task's alias. A fresh temporary (a call
-  result) must be constructed in the block's own scope. Moved and copied
-  arguments are exempt — ownership has no region.
-- **Outside a nursery, a mv struct cannot cross bare.** There is no
-  join to bound a borrow, and the env cannot deep-copy mv state soundly,
-  so the bare-mv shape is a compile error — spawn inside an `async`
-  block (a borrowed read), or move it in. Exemption: a process-lifetime
-  GLOBAL donor is its own region proof (nothing can dangle because nothing
-  ever ends) — the app-lifetime `Channel`/`Mutex` share rides it.
+- **Inside an `async` block, a borrowed argument must outlive the join.** Two
+  argument shapes borrow: a mv struct passed bare (the task gets a pointer to
+  the original, with no deep copy), and a `view`-typed argument. The root
+  variable of either must be declared in the block's own scope or outside it. A
+  local declared in a nested block, such as an `if` body or a loop iteration,
+  dies before the join and leaves the task with a dangling alias. A fresh
+  temporary (a call result) must be constructed in the block's own scope. Moved
+  and copied arguments are exempt, because an owned value has no borrow to
+  outlive.
+- **Outside a nursery, a mv struct cannot cross bare.** There is no join to
+  limit a borrow, and the task cannot safely deep-copy the struct, so passing it
+  bare is a compile error. Spawn inside an `async` block (a borrowed read), or
+  move it in. The exception is a global: it lives for the whole process, so
+  nothing can dangle. This is how you share an app-lifetime `Channel` or
+  `Mutex`.
 - **The freeze: a borrowed root is const until the block exits.** From the
-  construction to the `async` block's closing brace, the donor cannot be
-  written, moved out, mutable-passed, or mutated through a `ref self`
-  method — the task is reading it. `Task` handles are exempt: sharing a
-  handle and then cancelling it is the coordination protocol.
-- **Detach owns its captures.** A detached daemon has no join anywhere, so
-  `.detach()` rejects every shared (non-`mv`) capture. App-lifetime state
-  is shared by declaring it at the root scope (globals are exempt: process
-  lifetime).
+  construction to the closing brace of the `async` block, you cannot write the
+  original, move it out, pass it as mutable or mutate it through a `ref self`
+  method, because the task is reading it. `Task` handles are exempt: sharing a
+  handle and then cancelling it is how you coordinate.
+- **Detach owns its captures.** A detached daemon is never joined, so
+  `.detach()` rejects every shared (non-`mv`) capture. To share app-lifetime
+  state, declare it at the root scope. Globals are exempt because they live as
+  long as the process.
 
 Moved and copied arguments (scalars, strings, `mv T`) are exempt from the
-freeze — ownership has no region.
+freeze, because nothing is borrowed.
 
 ### WeakHandle
 
-`WeakHandle<T>` is a checked handle to a possibly-gone object — the sanctioned
-child→parent / OS-retained / delegate shape (back-pointers that would
-otherwise be mv cycles). No refcounts: one process-wide
-(pointer, generation) slot table; the tracked type's `#destroy` invalidates
-every slot holding the pointer; `get` compares generations and returns the
-live pointer or `null`.
+`WeakHandle<T>` is a checked handle to an object that may be gone. Use it for
+back-pointers that would otherwise form mv cycles, such as child to parent, an
+object retained by the OS, or a delegate. There are no reference counts. A
+process-wide table holds (pointer, generation) slots. The tracked type's
+`#destroy` invalidates every slot holding its pointer, and `get` compares
+generations and returns the live pointer or `null`.
 
 ```
 mv struct Widget {
@@ -6387,26 +6500,25 @@ if live != null {
 }
 ```
 
-- **The creation is the marker**: `WeakHandle<T>(obj)` registers `obj` in the
-  registry — nothing aliases without one. The tracked type must be a
-  heap-resident instance (`Box<T>`, or any `mv struct`), and the object must
-  be owned ELSEWHERE (a fresh temporary is rejected — a handle owns nothing,
-  so the instance needs a real owner).
-- **A handle binds once, at its declaration** — it is not re-pointed (the
-  same const-pointer discipline as `ref`).
-- **`.get()` forces the nil check at the use site**: the race is inherently
-  dynamic (the owner may have torn the object down), so the runtime check is
-  the only truthful one. Bind to `T?` and nil-check.
-- Handles are move-safe by construction: they own nothing, so moves never
-  invalidate them.
+- **Creating the handle registers the object.** `WeakHandle<T>(obj)` adds `obj`
+  to the registry, and nothing can alias it without one. The tracked type must
+  be a heap-resident instance (`Box<T>`, or any `mv struct`). The object must be
+  owned elsewhere: a fresh temporary is rejected, because a handle owns nothing
+  and the instance needs a real owner.
+- **A handle binds once, at its declaration.** You cannot re-point it, the same
+  const-pointer rule as `ref`.
+- **`.get()` makes you check for nil where you use the value.** The owner may
+  have destroyed the object at any time, so only a runtime check can be correct.
+  Bind the result to `T?` and check it.
+- Moves never invalidate a handle, since handles own nothing.
 
 ### Atomic
 
 `Atomic<T>` is a lock-free protected slot for 64-bit integer state shared
-across tasks. A type may be mutated through a cross-worker borrowed capture
-iff the mutated slot is protected — an `Atomic<T>` field is the lock-free
-protected slot, and the Atomic's methods are the sanctioned mutation path
-(the freeze on borrowed roots deliberately exempts them).
+across tasks. A task can mutate something it borrowed from another worker only
+if the mutated slot is protected. An `Atomic<T>` field is such a slot, and you
+mutate it through its methods. The freeze on borrowed roots deliberately exempts
+them.
 
 ```
 var counter = Atomic<int>()
@@ -6422,21 +6534,21 @@ async {
 Console.write_line("\{counter.load()}")
 ```
 
-- `load()`, `store(v)`, `fetch_add(v)` (returns the previous value),
-  `swap(v)` — all sequentially consistent.
-- `T` must be a 64-bit integer type — the slot is one machine word.
-- A `ref Atomic<T>` argument inside an `async` block is a region-checked
-  mutable borrow: the task's mutations reach the donor, and the donor cannot
-  REPLACE the atomic while it is borrowed (the freeze).
+- `load()`, `store(v)`, `fetch_add(v)` (returns the previous value) and
+  `swap(v)` are all sequentially consistent.
+- `T` must be a 64-bit integer type, because the slot is one machine word.
+- A `ref Atomic<T>` argument inside an `async` block is a mutable borrow, checked
+  against the block's lifetime. The task's mutations reach the original, and the
+  original cannot replace the atomic while it is borrowed (the freeze).
 
 ### Thread
 
 `Thread(fn(args))` constructs a deferred call: the arguments are evaluated
-eagerly and packed into the task. `.start()` runs it on a separate thread. It
-can be used as a statement (the block waits for it) or an expression (capture
-the resulting `Task`). A task belongs to the `async` block it starts in (see
-[AsyncScoped](#asyncscoped)), so `.start()` needs one — `main` is not
-implicitly async:
+immediately and packed into the task. `.start()` runs it on the worker pool.
+You can use `.start()` as a statement (the block waits for it) or as an
+expression (to capture the resulting `Task`). A task belongs to the `async`
+block it starts in (see [AsyncScoped](#asyncscoped)), so `.start()` needs one.
+`main` is not implicitly async:
 
 ```
 func bg = (uint64 arg) {
@@ -6451,26 +6563,24 @@ async {
 }
 ```
 
-The construction is a **special form keyed on `Spawnable<T>` conformance**:
-a type that conforms to `Spawnable<T>` and writes no `#init` of its own
-constructs through it.
+The construction is a **special form keyed on `Spawnable<T>` conformance**. A
+type that conforms to `Spawnable<T>` and writes no `#init` of its own is
+constructed this way.
 
-- `Thread` and `Coroutine` conform to `Spawnable<T>`; the compiler treats
-  `X(...)` on a conforming type as the deferred-call construction, and a type
-  that merely shares the name does not gain it. A conformer that writes an
-  `#init` (a wrapper over a `Thread`, say) constructs ordinarily.
+- `Thread` and `Coroutine` conform to `Spawnable<T>`. The compiler treats
+  `X(...)` on a conforming type as the deferred-call construction. A type that
+  only shares the name does not get it. A conformer that writes an `#init` (a
+  wrapper around a `Thread`, say) is constructed the ordinary way.
 - `Thread` and `Coroutine` are **mv structs**: every field is an opaque handle
-  (uint64/bool), so the construction yields an inline value that moves, and
+  (uint64/bool). The construction yields an inline value that moves, and
   `#destroy` enforces must-start.
-- Any mv struct conforming to `Spawnable<T>` constructs through the same special form:
-  the construction yields the inline value, with the handle fields written
-  directly.
-- The construction's single argument is either a deferred call or a
-  zero-arg function value; anything else is an error anchored at the
-  argument.
+- Any mv struct that conforms to `Spawnable<T>` uses the same special form: the
+  construction yields the inline value, with the handle fields written directly.
+- The construction takes a single argument: a deferred call or a zero-argument
+  function value. Anything else is an error reported at the argument.
 
-Because the construction is a real value, it can be stored and started later —
-the arguments are bound at construction, the call happens at `start()`:
+Because the construction is a real value, you can store it and start it later.
+The arguments are bound at construction, and the call happens at `start()`:
 
 ```
 var job = Thread(bg(0))
@@ -6480,12 +6590,12 @@ async {
 }
 ```
 
-A construction can also take a zero-argument FUNCTION VALUE — a lambda whose
-CAPTURES are the eager arguments (every capture must be Sendable, and mv
-captures move into the task). A func-typed binding handed to a construction
-is moved: the task owns and frees the closure, and using the binding
-afterwards is a use-after-move error. `.detach()` and a nursery's
-`.start(...)` accept the form too:
+A construction can also take a zero-argument function value. This is a lambda
+whose captures are the arguments, evaluated immediately. Every capture must be
+Sendable, and mv captures move into the task. If you pass a func-typed binding
+to a construction, it is moved: the task owns and frees the closure, and using
+the binding afterwards is a use-after-move error. `.detach()` and a nursery's
+`.start(...)` accept this form too:
 
 ```
 var uint64 base = 20
@@ -6495,15 +6605,14 @@ async {
 }
 ```
 
-**Must-start**: a `Thread` (or `Coroutine`) value that is destroyed without ever
-being started is a programming error — its `#destroy` reports it and aborts.
-Every construction must reach `.start()`, `.detach()`, or a nursery's
-`.start(...)`.
+**Must-start**: destroying a `Thread` or `Coroutine` value that was never
+started is a programming error. Its `#destroy` reports it and aborts. Every
+construction must reach `.start()`, `.detach()` or a nursery's `.start(...)`.
 
-The `start()` call yields a `Task` handle. Waiting is idempotent (join-once),
-and the nursery's implicit join at block exit shares the same underlying
-future. So a Task can be waited on explicitly, and the nursery's join at
-block exit simply observes the task is already done:
+`start()` returns a `Task` handle. You can wait on it more than once, and the
+task is only joined once. The nursery's implicit join at block exit shares the
+same result, so you can wait on a `Task` explicitly and the nursery's join then
+just sees that it is already done:
 
 ```
 async {
@@ -6513,35 +6622,38 @@ async {
 }
 ```
 
-The nursery's join runs before block-scoped locals are destroyed, so a
-running task can safely hold pointers to values declared in the nursery
-(e.g. a `Channel`).
+The nursery's join runs before block-scoped locals are destroyed, so a running
+task can safely hold pointers to values declared in the nursery, such as a
+`Channel`.
 
-Arguments to a spawned call must be `Sendable`. The spawned function's
-arguments are type-erased to `uint64` for the thread boundary, then cast back
-at the call site — primitives by value, pointers by pointer.
+Arguments to a spawned call must be `Sendable`. To cross the thread boundary,
+they are type-erased to `uint64` and cast back at the call site: primitives by
+value, pointers by pointer.
 
 ### Coroutine
 
-`Coroutine(fn(args)).start()` is the lightweight sibling of `Thread(...).start()`:
-a `Thread` is an OS thread, a `Coroutine` is not. Same call shape, same
-`Task<T>` handle, but the wrapped call runs on a _stackful coroutine_ — a
-heap-allocated stack multiplexed over the worker pool. A coroutine
-that waits (`Task.result`, `Task.wait`, `Channel.receive`) **parks**: it frees
-its worker to run other coroutines instead of blocking the thread. Thousands
-of waiting coroutines therefore cost stacks, not threads. The stack has a
-fixed size: 1 MB by default, of which only the pages a coroutine touches use
-memory. `Coroutine.set_stack_size(kb)`, called before the first coroutine
-starts, changes it for every coroutine (it returns 0 once one has run); very
-deep recursion still belongs on a `Thread`. A coroutine
-that overflows its stack stops the program with "coroutine stack overflow". A
-guard region below each stack makes the overflow fault at once; on Linux,
-where each guard costs a kernel mapping and `vm.max_map_count` caps them,
-coroutines beyond roughly 28,000 run without one and the overflow is caught
-the next time the coroutine waits or finishes (the environment variable
-`NOMEN_GUARDED_STACKS` sets how many stacks get a guard).
-Like `Thread`, the construction is a storable value — and an unstarted one
-aborts at destroy (must-start).
+`Coroutine(fn(args)).start()` is the lightweight version of
+`Thread(...).start()`. It has the same call shape and returns the same `Task<T>`
+handle, but a `Coroutine` is not an OS thread. The call runs on a _stackful
+coroutine_: a heap-allocated stack that shares the worker pool. A coroutine that
+waits (`Task.result`, `Task.wait`, `Channel.receive`) **parks**. It frees its
+worker to run other coroutines instead of blocking the thread, so thousands of
+waiting coroutines cost stacks, not threads.
+
+The stack has a fixed size: 1 MB by default, and only the pages a coroutine
+touches use memory. `Coroutine.set_stack_size(kb)`, called before the first
+coroutine starts, changes it for every coroutine (it returns 0 once one has
+run). Very deep recursion still belongs on a `Thread`.
+
+A coroutine that overflows its stack stops the program with "coroutine stack
+overflow". A guard region below each stack makes the overflow fault at once. On
+Linux, each guard costs a kernel mapping and `vm.max_map_count` caps them, so
+coroutines beyond roughly 28,000 run without one. Their overflow is caught the
+next time the coroutine waits or finishes. The environment variable
+`NOMEN_GUARDED_STACKS` sets how many stacks get a guard.
+
+Like `Thread`, the construction is a value you can store, and destroying an
+unstarted one aborts (must-start).
 
 ```
 import System
@@ -6559,8 +6671,9 @@ pub func main = () {
 }
 ```
 
-`Coroutine.yield()` cooperatively hands the worker to the next runnable coroutine.
-`Coroutine.is_coroutine()` reports whether the calling code is running inside a coroutine:
+`Coroutine.yield()` hands the worker to the next runnable coroutine.
+`Coroutine.is_coroutine()` reports whether the calling code is running inside a
+coroutine:
 
 ```
 import System
@@ -6586,15 +6699,15 @@ pub func main = () {
 }
 ```
 
-The spawns ride the `async` nursery: `ch` crosses as a checked region
-borrow (the join at the closing brace bounds it), and the block joins
-both coroutines before `main` continues.
+The spawns here are inside an `async` block, so `ch` can cross as a checked
+borrow: the join at the closing brace limits it. The block joins both coroutines
+before `main` continues.
 
-`Coroutine.set_cooperative(true)` (before the first coroutine spawn) runs coroutines on
-the calling thread and never starts worker threads: coroutines execute when the
-main thread would block on a task (an `async` block's join is one). This is the
-single-threaded/bare-metal mode; a coroutine parked on an event only another
-thread could fire will never resume:
+Call `Coroutine.set_cooperative(true)` before the first coroutine spawn to run
+coroutines on the calling thread with no worker threads. Coroutines then execute
+when the main thread would block on a task, such as at an `async` block's join.
+This is the single-threaded, bare-metal mode. A coroutine parked on an event that
+only another thread could fire never resumes:
 
 ```
 import System
@@ -6612,15 +6725,15 @@ pub func main = () {
 }
 ```
 
-Like a spawned call, every argument to `Coroutine(...)` must be `Sendable`, and a
-`Coroutine` used inside an `async` block is joined at block exit.
+As with any spawned call, every argument to `Coroutine(...)` must be `Sendable`,
+and a `Coroutine` used inside an `async` block is joined at block exit.
 
 ### async block (nursery)
 
-`async { ... }` defines a nursery: a scope that bounds the tasks started
-within it. The block cannot exit until all tasks spawned within it have
-finished (implicit join at scope exit). This is the structured-concurrency
-primitive.
+`async { ... }` defines a nursery: a scope that limits the lifetime of the tasks
+started inside it. The block cannot exit until all of them have finished (an
+implicit join at scope exit). This is the basic building block of structured
+concurrency.
 
 ```
 func fetch = (uint64 id) {
@@ -6635,11 +6748,11 @@ async {
 }
 ```
 
-Leaving the block early — `return`, a propagating `!`, or a `break` or
-`continue` to a loop outside the block — cancels the tasks still running in
-it, along with every task they started, then waits for them to finish. Only
-falling off the end waits for every task to complete; a fail-fast group is a
-`!` inside the block.
+If you leave the block early, with `return`, a propagating `!`, or a `break` or
+`continue` to a loop outside the block, the tasks still running in it are
+cancelled, along with every task they started. The block then waits for them to
+finish. Only falling off the end waits for every task to complete. For a
+fail-fast group, use `!` inside the block.
 
 ```
 func load = (out int ! FetchError, Cancelled) {
@@ -6652,19 +6765,19 @@ func load = (out int ! FetchError, Cancelled) {
 }
 ```
 
-Because the join is unconditional, one rule applies: code after the closing
-brace of an `async` block cannot help a task inside it finish. A task that
-waits on a channel message, a lock release, or a task result that only code
-after the block would provide results in a deadlock and should instead be
-received inside the block, or the consumer passed in.
+The join is unconditional, so code after the closing brace of an `async` block
+cannot help a task inside it finish. A task that waits for a channel message, a
+lock release or a task result that only code after the block would provide
+results in a deadlock. Receive inside the block instead, or pass the consumer
+in.
 
-A nursery can have a timeout: `async(timeout = N) { ... }` where `N` is the
-timeout in milliseconds. The deadline is computed before the nursery body
-runs. When the deadline expires, remaining tasks are cancelled cooperatively,
-along with every task they started, and the nursery waits for them to observe
-the cancellation and finish. The block's own code is past the deadline too: a
-`result()` or `wait()` it is blocked in stops waiting (`result()` fails with
-`Cancelled.cancelled`), as does `Task.sleep_ms`.
+A nursery can have a timeout: `async(timeout = N) { ... }`, where `N` is in
+milliseconds. The deadline is computed before the nursery body runs. When it
+expires, the remaining tasks are cancelled cooperatively, along with every task
+they started, and the nursery waits for them to see the cancellation and finish.
+The deadline applies to the block's own code too: a `result()` or `wait()` it is
+blocked in stops waiting (`result()` fails with `Cancelled.cancelled`), as does
+`Task.sleep_ms`.
 
 ```
 async(timeout = 500) {
@@ -6675,12 +6788,12 @@ async(timeout = 500) {
 
 ### async value
 
-`async` used as a value yields with `let`, like a branch (see [Branch
-Values](#branch-values)): the block ends in `let`, `return` or `panic`, and
-`return` leaves the enclosing function. `let` of a task waits for it inside
-the block and yields its result; any other value is yielded as it is. The
-value's type is `T ! Cancelled` (a fallible task's errors come along), so a
-timeout, or the block's own cancellation, fails it:
+When you use `async` as a value, it yields with `let`, like a branch (see
+[Branch Values](#branch-values)). The block ends in `let`, `return` or `panic`,
+and `return` leaves the enclosing function. `let` of a task waits for it inside
+the block and yields its result. Any other value is yielded as is. The value's
+type is `T ! Cancelled` (a fallible task's errors come along), so a timeout, or
+cancellation of the block itself, makes it fail:
 
 ```
 const page = async(timeout = 500) {
@@ -6688,9 +6801,9 @@ const page = async(timeout = 500) {
 } !! ""
 ```
 
-The block is still a nursery: falling off the `let` waits for its other
-tasks, and the timeout cancels everything. `Task.race`, `Task.any` and
-`Task.all` combine started tasks into one task to `let`:
+The block is still a nursery: falling off the `let` waits for its other tasks,
+and the timeout cancels everything. `Task.race`, `Task.any` and `Task.all`
+combine started tasks into one task that you can `let`:
 
 ```
 const page = async(timeout = 500) {
@@ -6703,18 +6816,18 @@ const page = async(timeout = 500) {
 
 A plain value runs inline, so the timeout can't interrupt it. A final `if`,
 `match` or `switch` yields its branch's value. Without `let`, `async` is the
-statement above.
+statement described above.
 
 ### Nursery (escape hatch)
 
-A spawn normally targets its lexically enclosing `async` block. A function that
-needs to spawn into its _caller's_ nursery takes the nursery explicitly — the
-Trio escape hatch. This is a _capability_, not a required parameter: most
-functions just `return`/compute and never need it.
+A spawn normally goes into the lexically enclosing `async` block. A function that
+needs to spawn into its _caller's_ nursery takes that nursery explicitly. This is
+the escape hatch from Trio. It is a _capability_, not a required parameter: most
+functions just compute and return, and never need it.
 
-An `async` block may name its nursery. The name binds a `Nursery`-typed variable
-in the block's scope, which can be passed to functions (with `ref`) and used as
-the receiver of `.start`:
+You can name the nursery of an `async` block. The name binds a variable of type
+`Nursery` in the block's scope. You can pass it to functions (with `ref`) and
+call `.start` on it:
 
 ```
 func handle_connection = (uint64 conn, ref Nursery pool) {
@@ -6728,10 +6841,10 @@ async pool {
 }
 ```
 
-`name.start(Thread(fn(args)))` spawns `fn(args)` into the referenced nursery —
-the same `Thread(...)` construction a bare spawn takes. The arguments must be
-`Sendable`, exactly like a direct spawn. It may be used as a statement (the
-nursery waits for it) or as an expression yielding a `Task<T>`:
+`name.start(Thread(fn(args)))` spawns `fn(args)` into that nursery, using the
+same `Thread(...)` construction as a direct spawn. The arguments must be
+`Sendable`, just like a direct spawn. You can use it as a statement (the nursery
+waits for it) or as an expression that yields a `Task<T>`:
 
 ```
 func compute = (uint64 n) => n + 1
@@ -6749,14 +6862,14 @@ pub func main = () {
 }
 ```
 
-The name is arbitrary — pick whatever reads best:
+The name can be anything you like:
 
 ```text
 async nursery { … }
 async pool { … }
 ```
 
-A named nursery may be configured with `= Nursery(...)`:
+You can configure a named nursery with `= Nursery(...)`:
 
 ```
 async pool = Nursery(timeout = 2000) {
@@ -6765,34 +6878,34 @@ async pool = Nursery(timeout = 2000) {
 }
 ```
 
-`Nursery` is a `Sendable` struct wrapping the nursery's per-invocation tracking
-state. It is only valid for the lifetime of its enclosing `async` block — the
-block cannot exit until every task spawned through a passed `Nursery` has
-finished, so a running task can safely hold the `Nursery` (and pointers into
-nursery-local values).
+`Nursery` is a `Sendable` struct that holds the block's per-invocation task
+tracking state. It is only valid for the lifetime of its `async` block. The block
+cannot exit until every task spawned through a passed `Nursery` has finished, so
+a running task can safely hold the `Nursery` and pointers into the nursery's
+local values.
 
-An unnamed `async { }` block supports only lexical `Thread(...).start()`
-(no escape hatch) — naming the nursery is what makes it referenceable.
+An unnamed `async { }` block supports only lexical `Thread(...).start()`, with no
+escape hatch. You need a name to refer to the nursery.
 
 ### AsyncScoped
 
-A started `Task` belongs to the `async` block it was started in: the block
-waits for it, or cancels it on an early exit or a timeout. `AsyncScoped` is
-the marker trait for such values. `Task<T>` declares it, a struct with an
-`AsyncScoped` field is `AsyncScoped` too, and user types may opt in with
-`: AsyncScoped`. An `AsyncScoped` value can't outlive its block:
+A started `Task` belongs to the `async` block it was started in: the block waits
+for it, or cancels it on an early exit or a timeout. `AsyncScoped` is the marker
+trait for such values. `Task<T>` declares it, a struct with an `AsyncScoped`
+field is `AsyncScoped` too, and your types can opt in with `: AsyncScoped`. An
+`AsyncScoped` value can't outlive its block:
 
 - `.start()` needs an enclosing `async` block, or a passed nursery
   (`pool.start(...)`). `main` is not implicitly async. `.detach()` is the only
-  launch outside one, and it returns nothing.
-- It can't be assigned to a variable declared outside the block, moved into
-  one by a method (`outer.push(t)`, a field's `outer.tasks.push(t)`, a `ref`
-  parameter's `list.push(t)`) or by a function through a `ref` argument that
-  can hold it (`stash(ref outer, mv t)`), or returned out of it. A function's
-  body decides whether it stores: one that only reads the `ref` argument
+  way to launch outside one, and it returns nothing.
+- It can't be assigned to a variable declared outside the block, moved into one
+  by a method (`outer.push(t)`, a field's `outer.tasks.push(t)`, a `ref`
+  parameter's `list.push(t)`) or by a function through a `ref` argument that can
+  hold it (`stash(ref outer, mv t)`), or returned out of it. A function's body
+  decides whether it stores: one that only reads the `ref` argument
   (`peek(ref outer, mv t)` calling `t.result()`) is fine.
-- A closure that captures a task is held to the same rules, and so is a
-  variable bound to one. A function may return one that started in its caller's block,
+- A closure that captures a task follows the same rules, and so does a variable
+  bound to one. A function may return a task that started in its caller's block,
   as `pool.start(...)` and `Task.race` do.
 - It is never `Sendable`, and a detached task can't take or capture one, even
   with `mv`.
@@ -6814,9 +6927,9 @@ pub func main = () {
 
 ### The Task Handle
 
-The handle returned by `Thread(...).start()`. Generic — `T` is inferred from
-the spawned function's return type. An **mv struct** whose
-fields are opaque handles — it moves, and its `#destroy` releases the future
+This is the handle returned by `Thread(...).start()`. It is generic: `T` is
+inferred from the spawned function's return type. It is an **mv struct** whose
+fields are opaque handles, so it moves, and its `#destroy` releases the future
 reference it holds:
 
 ```
@@ -6830,35 +6943,35 @@ pub mv struct Task<T> : Awaitable {
 }
 ```
 
-- `wait()` blocks until the task finishes. Idempotent.
-- `result()` blocks, then moves the spawned function's return value out as
-  `T`, or fails with `Cancelled.cancelled` if the caller is cancelled first. The value transfers to the caller (`mv out`) — call it once; a
-  second call observes the zero value. The result slot is sized to the full
-  type, so a fat `string` result arrives intact, and an unconsumed result
-  is freed when the handle's `#destroy` runs.
-- `result_uint64()` is deprecated (a warning): `result()` returns the task's
-  own type, `uint64` included.
-- `cancel()` requests cooperative cancellation — sets a flag the task
-  observes at its own checkpoints.
-- `current_cancelled()` (static) returns whether the currently-running task
-  has been asked to cancel. Returns `false` when called from outside any
-  spawned task (e.g. the main thread).
-- `check_cancelled()` (static) fails with `Cancelled.cancelled` when the
-  currently-running task has been asked to cancel, and succeeds otherwise
-  (always, outside any task).
+- `wait()` blocks until the task finishes. You can call it more than once.
+- `result()` blocks, then moves the spawned function's return value out as `T`,
+  or fails with `Cancelled.cancelled` if the caller is cancelled first. The value
+  transfers to the caller (`mv out`), so call it once: a second call gets the
+  zero value. The result slot is sized to the full type, so a fat `string` result
+  arrives intact, and a result you never take is freed when the handle's
+  `#destroy` runs.
+- `result_uint64()` is deprecated (a warning): `result()` returns the task's own
+  type, `uint64` included.
+- `cancel()` requests cooperative cancellation: it sets a flag that the task
+  sees at its own checkpoints.
+- `current_cancelled()` (static) returns whether the running task has been asked
+  to cancel. It returns `false` outside any spawned task, such as on the main
+  thread.
+- `check_cancelled()` (static) fails with `Cancelled.cancelled` when the running
+  task has been asked to cancel, and succeeds otherwise (always, outside any
+  task).
 - `sleep_ms(ms)` (static) pauses like `Time.sleep_ms`, then fails with
   `Cancelled.cancelled` if the running task has been asked to cancel.
 - `Task.race(tasks...)` (static) takes started tasks of one type and returns a
-  task that finishes with whichever finishes first — its result or its error —
-  and cancels the rest. Cancelling the race cancels them all.
+  task that finishes with whichever finishes first, with its result or its
+  error, and cancels the rest. Cancelling the race cancels them all.
 - `Task.any(tasks...)` (static) is `Task.race` that waits for a success: the
-  first input to succeed wins and the rest are cancelled. If every input
-  fails, it fails with the last failure. Over results that can't fail it is
+  first input to succeed wins and the rest are cancelled. If every input fails,
+  it fails with the last failure. Over results that can't fail it is
   `Task.race`.
-- `Task.all(a, b)` and `Task.all(a, b, c)` (static) return a task that
-  finishes once every input has, with a tuple of their results, errors
-  included: a failed input doesn't stop the others. Cancelling it cancels them
-  all.
+- `Task.all(a, b)` and `Task.all(a, b, c)` (static) return a task that finishes
+  once every input has, with a tuple of their results, errors included: a failed
+  input doesn't stop the others. Cancelling it cancels them all.
 
 ```
 async {
@@ -6868,12 +6981,12 @@ async {
 ```
 
 Cancelling a task also cancels every task it started, and every task those
-started: `current_cancelled()` is true inside all of them. A cancelled task
-that waits on a task's `result()` or `wait()` stops waiting — `result()` fails
-with `Cancelled.cancelled`, so the waiter has to handle the early return — but
-its nurseries still wait for their own tasks to finish before the
-block exits. `Time.sleep_ms` in a cancelled task returns early, without
-saying so; `Task.sleep_ms` returns early and fails, so a polling loop stops:
+started: `current_cancelled()` is true inside all of them. A cancelled task that
+is waiting on a task's `result()` or `wait()` stops waiting. `result()` fails
+with `Cancelled.cancelled`, so the waiter has to handle the early return, but its
+nurseries still wait for their own tasks to finish before the block exits.
+`Time.sleep_ms` in a cancelled task returns early without saying so.
+`Task.sleep_ms` returns early and fails, so a polling loop stops:
 
 ```
 func watch = (out ! Cancelled) {
@@ -6884,8 +6997,8 @@ func watch = (out ! Cancelled) {
 }
 ```
 
-Cancellation is cooperative — the runtime never preempts. Long-running tasks
-check at their own checkpoints. `Task.check_cancelled()!` leaves through an
+Cancellation is cooperative: the runtime never preempts a task. Long-running
+tasks check at their own checkpoints. `Task.check_cancelled()!` leaves through an
 ordinary early return (running `#destroy` like any other), and the caller sees
 `Cancelled` in the function's error set:
 
@@ -6900,7 +7013,7 @@ func crunch = (int n, out int ! Cancelled) {
 }
 ```
 
-A task that has nothing to report can poll `current_cancelled()` instead:
+A task with nothing to report can poll `current_cancelled()` instead:
 
 ```
 func long_running = (uint64 arg) {
@@ -6920,38 +7033,44 @@ async {
 }
 ```
 
-The compiler warns about a `while` loop that can run in a task — a spawned
-function, or anything it calls — when nothing inside the loop checks, directly or through a function it calls.
-A call checks when its result can fail with a cancellation — its error is
-`Cancelled`, an error with a `cancelled` case (`ChannelError`,
-`ProcessError`, ...), or a set that includes one — which covers
-`check_cancelled()`, `Task.sleep_ms`, `result()`, `receive()` and your own
-`! Cancelled` functions; `current_cancelled()` counts too. The failure has to
-be acted on — `!`, a `match`, or `!! break` / `!! return`: a check thrown away
-(`var _ = …`) or swallowed by a `!!` fallback value or `!! continue` lets the
-loop go round again, so it doesn't count. I/O reports
-cancellation the same way: `Tcp.accept` and `HttpServer.accept` fail with
-`Cancelled.cancelled`, and `HttpConnection.read_request` with `.cancelled`
-(`Tcp`'s `send`/`recv` set `last_error` to 9). `wait()` and `Time.sleep_ms`
-don't count: they return early in a cancelled task without saying so, and
-the loop goes round again — poll `current_cancelled()` around them. When the loop sleeps with
-`Time.sleep_ms`, the warning suggests `Task.sleep_ms(ms)!`. Only the outermost such loop of a nest is reported, and a
-counted `while cond; update` loop is treated like a `for` loop and skipped.
+The compiler warns about a `while` loop that can run in a task (a spawned
+function, or anything it calls) when nothing inside the loop checks for
+cancellation, directly or through a function it calls.
 
-A cancelled task that never checks would keep whatever waits for it — its
-nursery's join, a `wait()` after `cancel()` — waiting forever. Instead, once
-something has waited on a cancelled task for 10 seconds without it stopping,
-the program stops with an error naming the task. The `NOMEN_CANCEL_GRACE_MS`
-environment variable sets that wait in milliseconds; `0` turns the check off.
+A call checks when its result can fail with a cancellation: its error is
+`Cancelled`, an error with a `cancelled` case (`ChannelError`, `ProcessError`,
+...), or a set that includes one. That covers `check_cancelled()`,
+`Task.sleep_ms`, `result()`, `receive()` and your own `! Cancelled` functions.
+`current_cancelled()` counts too.
+
+The failure has to be acted on: with `!`, a `match`, or `!! break` /
+`!! return`. A check that is thrown away (`var _ = …`), or swallowed by a `!!`
+fallback value or `!! continue`, lets the loop go round again, so it doesn't
+count. I/O reports cancellation the same way: `Tcp.accept` and
+`HttpServer.accept` fail with `Cancelled.cancelled`, and
+`HttpConnection.read_request` with `.cancelled` (`Tcp`'s `send`/`recv` set
+`last_error` to 9). `wait()` and `Time.sleep_ms` don't count: they return early
+in a cancelled task without saying so, and the loop goes round again, so poll
+`current_cancelled()` around them. When the loop sleeps with `Time.sleep_ms`, the
+warning suggests `Task.sleep_ms(ms)!`.
+
+Only the outermost such loop of a nest is reported, and a counted
+`while cond; update` loop is treated like a `for` loop and skipped.
+
+A cancelled task that never checks would keep whatever waits for it (its
+nursery's join, or a `wait()` after `cancel()`) waiting forever. Instead, once
+something has waited on a cancelled task for 10 seconds without it stopping, the
+program stops with an error naming the task. The `NOMEN_CANCEL_GRACE_MS`
+environment variable sets that wait in milliseconds. `0` turns the check off.
 
 ### Fallible Tasks
 
-A spawned function may be fallible (`out T ! E` or `out ! E`). Its errors
-become the task's errors, joined with `Cancelled`: a task running
+A spawned function can be fallible (`out T ! E` or `out ! E`). Its errors become
+the task's errors, joined with `Cancelled`: a task running
 `out int ! FetchError` has `result()` returning `int ! FetchError, Cancelled`,
-and one running `out ! SaveError` returns `! SaveError, Cancelled`. The caller
-handles the result where it waits, like any other `Result` — there is no
-propagation across the nursery boundary:
+and one running `out ! SaveError` returns `! SaveError, Cancelled`. You handle
+the result where you wait, like any other `Result`. Errors do not propagate
+across the nursery boundary:
 
 ```
 error FetchError {
@@ -6973,10 +7092,10 @@ func load = (int id, out int ! FetchError, Cancelled) {
 }
 ```
 
-Dropping that `Result` unseen is the checked-discard error, just as it is for
-a direct call: a statement `.start()` (including one inside an `async` block),
-a statement `pool.start(...)`, and `.detach()` on a fallible call are compile
-errors. Keep the `Task` and handle `result()`, or discard it deliberately:
+Dropping that `Result` unseen is the checked-discard error, just as for a direct
+call. A statement `.start()` (including one inside an `async` block), a statement
+`pool.start(...)` and `.detach()` on a fallible call are all compile errors. Keep
+the `Task` and handle `result()`, or discard it deliberately:
 
 ```
 error SaveError {
@@ -6997,34 +7116,34 @@ pub func main = () {
 }
 ```
 
-Keeping the `Task` and never reading its error is caught when the program
-runs: if the task failed, the last release of its `Task` stops the program
-with an error saying the error was never read (a task that succeeded, or was
-cancelled, is never reported). Read `result()`, or call `discard()` on the
-`Task` to ignore the error — `var _ = ...start()` calls it for you.
+If you keep the `Task` and never read its error, this is caught when the program
+runs. If the task failed, the last release of its `Task` stops the program with
+an error saying the error was never read. A task that succeeded, or was
+cancelled, is never reported. Read `result()`, or call `discard()` on the `Task`
+to ignore the error. `var _ = ...start()` calls it for you.
 
 ### Worker pool
 
 Spawned tasks run on a fixed-size thread pool (default: 4 workers). The pool
-grows on demand when every worker is busy — a worker blocked joining its own
-spawned children can't starve the queue, because the pool starts an extra
-worker up to a cap of 64. This prevents deadlocks from nested spawns.
+grows on demand when every worker is busy, up to a cap of 64. Because it starts
+an extra worker, a worker blocked joining its own spawned children can't starve
+the queue. This prevents deadlocks from nested spawns.
 
 ```
 Task.set_pool_size(8)  // must be called before the first Thread(...).start()
 ```
 
-The pool shuts down automatically at process exit: every queued task is
-drained and joined before the process exits. `Task.shutdown_pool()` does
-this explicitly — after it returns every task queued on the pool has
-completed. The pool re-initializes on the next spawn.
+The pool shuts down automatically when the process exits: every queued task is
+drained and joined first. `Task.shutdown_pool()` does this explicitly. When it
+returns, every task queued on the pool has completed. The pool starts up again on
+the next spawn.
 
 ## Calling Conventions
 
 ### C Backend
 
 - Standard C calling convention
-- Returns values in registers or via stack for structs
+- Values are returned in registers, or on the stack for structs
 
 ### AArch64 Backend
 
@@ -7035,7 +7154,7 @@ completed. The pool re-initializes on the next spawn.
 
 ## Code Style
 
-`nomen format` rewrites source to the canonical style: tab indentation, a
-100-character line width, imports sorted (parent directories first, then
-local), trailing commas, and redundant type annotations removed — prefer
-inference (`const p = Point(2, 3)`, not `const Point p = Point(2, 3)`).
+`nomen format` rewrites your source in the standard style: tab indentation, a
+100-character line width, sorted imports (parent directories first, then local),
+trailing commas, and no redundant type annotations. Prefer inference
+(`const p = Point(2, 3)`, not `const Point p = Point(2, 3)`).

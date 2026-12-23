@@ -1,7 +1,7 @@
 # AGENTS.md
 
-This is a [Nomen](https://github.com/andrewjk/nomen) project. This file orients
-coding agents working in this codebase.
+This is a [Nomen](https://github.com/andrewjk/nomen) project. This file is a
+guide for coding agents working in it.
 
 ## Commands
 
@@ -14,20 +14,20 @@ nomen format              # reformat every .nm file in place
 nomen docs                # generate markdown docs into docs/
 ```
 
-Flags worth knowing:
+Useful flags:
 
-- `--in <path>` override the entry file/folder
+- `--in <path>` use a different entry file or folder
 - `--arch c` emit C instead of AArch64 assembly
 - `--arch js` emit a JavaScript module and run it with Node
-- `--platform macos|ios|linux|android|windows|web` target platform
+- `--platform macos|ios|linux|android|windows|web` set the target platform
 - `--watch` rebuild on change
-- `-f <regex>` filter which test files run (matched against the project-relative path)
+- `-f <regex>` run only test files whose project-relative path matches
 
 ## Review Checklist
 
-- [ ] `nomen check` passes (fast; catches parse + type errors)
+- [ ] `nomen check` passes (fast; catches parse and type errors)
 - [ ] `nomen test` passes
-- [ ] `nomen format` produces no diffs (run it, then re-`check`)
+- [ ] `nomen format` produces no diffs (run it, then `check` again)
 
 Every error and warning ends with a `See:` link to its entry on
 <https://nomenlang.dev/errors>, named by a stable code (`#unknown_variable`).
@@ -35,14 +35,14 @@ The entry lists the forms the message takes.
 
 ## Language Directives
 
-The rules below trip up newcomers and LLMs. Follow them.
+Newcomers and LLMs often get these wrong. Follow them.
 
 ### Prefer implicit types
 
-Nomen infers types from initializers and return values. Don't spell them out
-unless the inference would be wrong or the annotation materially aids a public
-API. This includes generic instantiations — an initializer like
-`split_lines(text)` already says `List<Line>`.
+Don't write a type that Nomen can infer from an initializer or return value,
+unless inference would get it wrong or the annotation helps readers of a public
+API. This includes generic types: `split_lines(text)` already says
+`List<Line>`.
 
 ```nomen
 const x = 5                        // good — inferred int
@@ -58,34 +58,34 @@ no initializer, or on a `pub` API where the type is the contract.
 
 ### Signed never converts to unsigned implicitly
 
-A signed value (`int`, `int32`, …) needs `as` to become unsigned, in
-assignments, arguments, returns and arithmetic/bitwise operands alike.
-Comparisons are the exception: `i < size` with `int i` and `uint64 size`
-compares the values (a negative `i` is below every size), no `as` needed —
-unless both sides are calls, which needs a variable or an `as`. Literals and all-literal
-constant expressions (`1 << 40`, `4294967295 - 1000`) convert wherever their
-value fits. `var n = 0` is an `int`: declare `var uint64 n = 0` for an
-unsigned counter. A shift count may be any integer type.
+Use `as` to turn a signed value (`int`, `int32`, …) into an unsigned one. This
+applies to assignments, arguments, returns, and arithmetic and bitwise
+operands. Comparisons are the exception: `i < size` with `int i` and
+`uint64 size` compares the values without `as` (a negative `i` is below every
+size). If both sides are calls, you need a variable or an `as`. Literals and
+all-literal constant expressions (`1 << 40`, `4294967295 - 1000`) convert
+wherever their value fits. `var n = 0` is an `int`: declare `var uint64 n = 0`
+for an unsigned counter. A shift count may be any integer type.
 
 ### Loop updates go in the header
 
-`for` and `while` take a post-statement after the condition, C-`for` style.
-Don't bury the update as the last statement of the body.
+`for` and `while` take a post-statement after the condition, as in a C `for`.
+Put the update there, not at the end of the body.
 
 ```nomen
 while i < n; i += 1 { ... }   // good — update in the header
 while i < n { ...; i += 1 }   // avoid
 ```
 
-Only hoist an update that runs on every iteration — if a `continue` (or early
-`return` that isn't meant to advance) must skip it, keep it in the body.
+Move only updates that run on every iteration. If a `continue` (or an early
+`return` that shouldn't advance) must skip the update, keep it in the body.
 
 ### No `else if` — use `switch`
 
-Nomen forbids `else if` and `else { if { … } }` chains. Consecutive sibling
-`if`s on mutually exclusive conditions are the same smell (and a `did_x` flag
-set only to gate the next `if` is a giveaway): fold them into a `switch`,
-which evaluates cases in order and runs the first true one.
+Nomen forbids `else if` and `else { if { … } }` chains. Don't write consecutive
+`if`s on mutually exclusive conditions either, or a `did_x` flag set only to
+gate the next `if`. Use a `switch`, which tries cases in order and runs the
+first true one.
 
 ```nomen
 switch {
@@ -95,15 +95,15 @@ switch {
 }
 ```
 
-Independent conditions that can all fire stay as separate `if`s.
+Keep independent conditions that can all fire as separate `if`s.
 
 ### Constraints are compile-time assertions
 
-`name: <bool expr>` after a parameter, field, or variable. A compile-time
-constant is checked against the constraint at compile time; a runtime value
-must be proven (an `if` guard or a provable initializer) or the compiler
-reports `Parameter constraint cannot be verified`. Constraints on fields
-propagate to the auto-generated `#init` parameters.
+Write `name: <bool expr>` after a parameter, field or variable. The compiler
+checks a compile-time constant against it. You must prove a runtime value (with
+an `if` guard or a provable initializer), or the compiler reports
+`Parameter constraint cannot be verified`. Field constraints carry over to the
+parameters of the auto-generated `#init`.
 
 ```nomen
 func div = (int a, int b: b != 0, out int) => a / b
@@ -121,75 +121,86 @@ func safe = (string[] s, int i: i >= 0 && i < s.length, out string) {
 | `mv T`   | transfer ownership; caller writes `mv`                |
 | `out T`  | the return slot (written last in the parameter list)  |
 
-A plain `T` parameter is the read-only borrow: the callee can't change it and
+A plain `T` parameter is a read-only borrow: the callee can't change it, and
 the caller keeps it. `view T` takes a slice (`xs.slice(a, b)`) or an array of
-`T`, never a single `T`, except for `view string`, which borrows one string's chars.
-`const` values cannot be passed to `ref` — rebind the caller as `var` first.
-At local bindings the same keywords spell the binding's relationship to its
-initializer: `ref Box q = p` is a mv-struct ALIAS (a plain `var Box q = p`
-copy of a mv value — including a `string` — is an error: say `ref`, `mv`,
-or `.copy()`), `mv` transfers, `view` is a slice. Reassigning a `ref` alias
-re-points it (it stops aliasing and adopts the new value); mutation through
-it needs a `var` source, and nothing moves through it.
+`T`, never a single `T`. The exception is `view string`, which borrows one
+string's chars. You can't pass a `const` to `ref`; declare it with `var`.
+
+On a local binding, these keywords say how it relates to its initializer:
+
+- `ref Box q = p` is an alias of a mv struct. A plain `var Box q = p` copy of
+  a mv value, including a `string`, is an error: write `ref`, `mv` or
+  `.copy()`.
+- `mv` transfers ownership.
+- `view` is a slice.
+
+Reassigning a `ref` alias re-points it: it stops aliasing and takes the new
+value. Mutating through it needs a `var` source, and you can't move anything
+through it.
 
 ### Return types are `out` at the end
 
-A function's return type is written as a final, unnamed `out T` parameter:
+Write the return type as a final, unnamed `out T` parameter:
 
 ```nomen
 func add = (int a, int b, out int) => a + b
 func greet = (string name, out void) { Console.write("hi \{name}\n") }
 ```
 
-`out void` may be omitted.
+You may omit `out void`.
 
-The return slot says who owns the result: `out T` hands the caller an owned
-value (a returned field or parameter is copied), `mv out T` moves one out,
-and `ref out T` lends a borrow of `self` or a parameter (the container
-accessors `at`, `at_or`, `first`, `get`, … are `ref out`). A `ref out`
-result is invalidated by a mutation of its owner: `.copy()` it to keep it.
+The return slot says who owns the result:
+
+- `out T` gives the caller an owned value (a returned field or parameter is
+  copied).
+- `mv out T` moves one out.
+- `ref out T` lends a borrow of `self` or a parameter. The container accessors
+  `at`, `at_or`, `first`, `get`, … are `ref out`.
+
+Mutating the owner invalidates a `ref out` result; `.copy()` it to keep it.
 
 ### Nullable tracking is static
 
-`T?` is nullable. The compiler tracks nullness flow; using a variable that is
-currently `null` is a **compile error**, not a runtime one.
+`T?` is nullable. The compiler tracks nullness through your code: using a
+variable that is currently `null` is a **compile error**, not a runtime one.
 
 ```nomen
 var int? x = null
 const y = x + 1     // Error: 'x' is null
 ```
 
-A nullable value returned by a call (or `?.`) may be null too: test it with
-`!= null`, or read it through `??` / `?.`, before using it. Only `==`, `!=`
-and `??` take one directly: `(find(k) ?? 0) + 1`, not `find(k) + 1`. Arrays may hold
-nullable elements (`int?[]`, `Array<string?>`); their reads are nullable.
+A nullable value returned by a call (or `?.`) may be null too. Before using
+it, test it with `!= null` or read it through `??` / `?.`. Only `==`, `!=` and
+`??` take one directly: write `(find(k) ?? 0) + 1`, not `find(k) + 1`. Arrays
+may hold nullable elements (`int?[]`, `Array<string?>`), and reading one gives
+a nullable.
 
 ### Visibility
 
-`pub` exports. Visibility tracks **namespaces** and **packages** (the
+`pub` exports. Visibility follows **namespaces** and **packages** (your
 program, the System library, or one dependency):
 
-- A name is reachable from its own namespace, from any descendant (children
-  use their parents' names without an import), and from files that
-  import its namespace. `import System` grants only `System`'s own names —
-  `Controls` names need `import System::Controls`.
-- `pub` — usable wherever it's reachable, from any package.
-- `internal` — usable wherever it's reachable inside the declaring package
-  (siblings share internals by import); other packages see only `pub`.
-- unmarked — usable from its own namespace and its descendants only; not
-  from parents, siblings or imports. `private` retired as a keyword: writing
-  it is an error pointing at the unmarked form.
-- Each namespace has its own names: the same type or function name may be
-  declared in different namespaces. A bare name resolves nearest-first (own
-  namespace, parents, imports); `Neon::Pair` picks `Neon`'s. A name two
-  imports both declare must be qualified (ambiguous otherwise). Shadowing a
-  System name never changes System's own code.
+- A name is reachable from its own namespace, from descendants (children use
+  their parents' names without an import), and from files that import its
+  namespace. `import System` grants only `System`'s own names; `Controls` names
+  need `import System::Controls`.
+- `pub`: usable wherever reachable, from any package.
+- `internal`: usable wherever reachable inside the declaring package (siblings
+  share internals by import). Other packages see only `pub`.
+- unmarked: usable only from its own namespace and descendants, not from
+  parents, siblings or imports. `private` is not a keyword; writing it is an
+  error that points you to the unmarked form.
+- Each namespace has its own names, so different namespaces may declare the
+  same type or function name. A bare name resolves nearest-first (own
+  namespace, parents, imports); `Neon::Pair` picks `Neon`'s. Qualify a name
+  that two imports both declare, or it is ambiguous. Shadowing a System name
+  never changes System's own code.
 
-Struct members default `pub`; trait members are exported with their contract.
+Struct members default to `pub`; trait members are exported with their trait.
 
-`readonly` is a field-write modifier, not a visibility: the field reads at its
-declared visibility but can only be assigned inside its declaring struct (and
-its `extend`s). `const` fields are immutable everywhere.
+`readonly` limits writes, not visibility: the field reads at its declared
+visibility, but only its declaring struct (and its `extend`s) can assign it.
+`const` fields are immutable everywhere.
 
 ### Imports
 
@@ -199,29 +210,28 @@ import System::Test            // submodule
 import System::Controls        // a namespace (module files are invisible)
 ```
 
-An import names a namespace (a library directory) — module files are
-invisible to imports, so `import System::Controls::Geometry` is a compile
-error. A typo'd path (`import System::Contrls`) is too.
+You import a namespace (a library directory), never a module file, so
+`import System::Controls::Geometry` is a compile error. So is a mistyped path
+(`import System::Contrls`).
 
-Files in the same folder are one module — they already see each other's
-declarations, so never import a sibling. Only cross-namespace references
+Files in the same folder are one module and already see each other's
+declarations, so never import a sibling. Only references across namespaces
 (subfolders, libraries) need an import.
 
 ### No exceptions
 
-Failures are signalled via return values — nullable results, status structs,
-or boolean + out-parameter pairs. There is no `throw`/`try`/`catch`.
+There is no `throw`/`try`/`catch`. Report failures through return values:
+nullable results, status structs, or a boolean plus an out-parameter.
 
-`Result<T, E>` is declared `checked`: a call returning it must bind or match
-the value (`var _ = f.close()` to discard deliberately; a bare `f.close()`
-statement is a compile error). Any enum or bitset can opt into this with the
-`checked` modifier.
+`Result<T, E>` is declared `checked`: you must bind or match the value of a
+call that returns it. A bare `f.close()` statement is a compile error; write
+`var _ = f.close()` to discard the result on purpose. Any enum or bitset can
+opt in with the `checked` modifier.
 
 ## Tests
 
-A test is any `pub func <name> = (ref Tester t)` in a `*.test.nm` file.
-Use `t.expect(cond, "msg")` for assertions and `t.bench("label", fn)` for
-benchmarks.
+A test is any `pub func <name> = (ref Tester t)` in a `*.test.nm` file. Assert
+with `t.expect(cond, "msg")` and benchmark with `t.bench("label", fn)`.
 
 ```nomen
 import System
@@ -255,11 +265,10 @@ var int? maybe = null                // nullable — annotation required (null i
 ref Box q = p                        // mv-struct alias — must be spelled (no plain copies)
 ```
 
-Keywords (`out`, `match`, `if`, `of`, `as`, `swap`, …) are reserved and
-cannot be used as variable, parameter, field, or case-payload-parameter
-names. Function, type, and case names are exempt — the name after `func`, a
-type keyword, or `case` is unambiguous (e.g. `Regex.match`, `struct view`,
-`case todo`).
+You can't use a keyword (`out`, `match`, `if`, `of`, `as`, `swap`, …) to name a
+variable, parameter, field or case payload parameter. Functions, types and
+cases may use one, since the `func`, type keyword or `case` before the name
+removes the ambiguity (e.g. `Regex.match`, `struct view`, `case todo`).
 
 ### Functions
 
@@ -274,14 +283,14 @@ pad("x", fill = '.')                          // named args: after positional on
 pub func main = (Init init) { ... }           // program entry point
 ```
 
-Special function names: `#init` (constructor), `#destroy` (auto-raii destructor),
-and the operator functions `#op_add` (`+`), `#op_sub`, `#op_mul`, `#op_div`,
-`#op_mod`, `#op_eq` (`==`), `#op_ne` and `#op_cmp` — a three-way compare
-returning a negative, zero or positive `int`, which gives a struct all of `<`,
-`<=`, `>` and `>=` (in generic code too).
+Special function names are `#init` (constructor), `#destroy` (auto-raii
+destructor) and the operator functions `#op_add` (`+`), `#op_sub`, `#op_mul`,
+`#op_div`, `#op_mod`, `#op_eq` (`==`), `#op_ne` and `#op_cmp`. `#op_cmp` is a
+three-way compare returning a negative, zero or positive `int`; it gives a
+struct all of `<`, `<=`, `>` and `>=`, in generic code too.
 
-A method can take its own type parameters, bound per call from the
-arguments, the expected type, or written ones (`p.map<string>(f)`):
+A method can take its own type parameters. Each call binds them from the
+arguments, the expected type, or types you write (`p.map<string>(f)`):
 
 ```nomen
 mv struct Pair<T> {
@@ -310,9 +319,9 @@ while cond; update { ... }     // post-statement (e.g. while i < n; i += 1)
 ```
 
 `match` compares one value against patterns, top to bottom. `->` gives a
-one-line arm's value; `{ }` is a block arm. A match on an enum or `bool` must
-cover every case; on anything else, a `case _` arm is needed when the match
-is a value.
+one-line arm's value; `{ }` makes a block arm. A match on an enum or `bool`
+must cover every case. On anything else, a match used as a value needs a
+`case _` arm.
 
 ```nomen
 enum Shape {
@@ -351,9 +360,9 @@ func where = (Point p, out string) {
 }
 ```
 
-`??` (nullable) and `!!` (a `T ! E` result) can take an exit instead of a
-fallback value — `return`, `break`, `continue`, `panic("…")` or
-`todo("…")`. The binding gets the value; the exit runs when there is none:
+`??` (on a nullable) and `!!` (on a `T ! E` result) can take an exit instead of
+a fallback value: `return`, `break`, `continue`, `panic("…")` or `todo("…")`.
+The binding gets the value, and the exit runs when there is none:
 
 ```nomen
 func find = (int id, out int?) {
@@ -385,12 +394,11 @@ mv struct Node {            // single-owner, move-only (bindings mv)
 }
 ```
 
-Construct by calling the type name as a function: `Point(1, 2)`. A `struct`
-whose fields are not all copyable is a compile error — mark it
-`mv struct`. Declaring `#destroy` requires the single-owner form (`mv
-struct`): a destructor cannot be copyable — the copyable spelling is
-rejected, and on the mv struct copies are move errors.
-Sharing a mv instance is spelled: `ref` (alias), `Box<T>` (owned heap slot),
+Construct a value by calling the type name: `Point(1, 2)`. A `struct` with a
+field that can't be copied is a compile error; mark it `mv struct`. `#destroy`
+also requires `mv struct`, because a type with a destructor can't be copyable:
+the copyable form is rejected, and copying the mv struct is a move error.
+To share a mv instance, say how: `ref` (alias), `Box<T>` (owned heap slot) or
 `WeakHandle<T>` (checked back-pointer).
 
 ### Strings
@@ -401,19 +409,21 @@ Console.write("hello \{name}\n")   // interpolation with \{...}
 Console.write_line("with newline")
 ```
 
-`string` is **mv**: `var b = a` (two string variables) needs `mv b = a`
-or `a.copy()`; `return self.field` and `var s = obj.field` need `.copy()`;
-storing a bare `string` parameter into a string field needs `.copy()`;
-`xs.push(s)` / `m.set(k, v)` need `mv`/`.copy()`. Literals are fresh values.
-`view string` is the cheap read-only borrow.
+`string` is **mv**, so copies are explicit:
 
-Owning slots that receive moves spell `mv`: a field of `string`/`Box`/
-mv-struct type is declared `mv` (`mv string name`), a transfer into it is
-spelled on the store (`self.name = mv owned`), and fresh initializers never
-take `mv` (`self.name = "literal"`, `item = Item()`). Ownership is the
-type's business — `const` and `view` slots own or borrow without spelling
-`mv`, because no move lands in them. Type-param fields (`var T value`) stay
-implicit.
+- `var b = a` (two string variables) needs `mv b = a` or `a.copy()`.
+- `return self.field` and `var s = obj.field` need `.copy()`.
+- Storing a bare `string` parameter in a string field needs `.copy()`.
+- `xs.push(s)` / `m.set(k, v)` need `mv` or `.copy()`.
+
+Literals are fresh values. `view string` is the cheap read-only borrow.
+
+A slot that owns what moves into it is declared `mv`: a `string`, `Box` or
+mv-struct field (`mv string name`). Write `mv` on the store too
+(`self.name = mv owned`), but never on a fresh initializer
+(`self.name = "literal"`, `item = Item()`). `const` and `view` slots own or
+borrow without `mv`, since nothing moves into them. Type-parameter fields
+(`var T value`) stay implicit.
 
 ### Traits
 
@@ -442,10 +452,10 @@ for n of nums { Console.write("\{n}\n") }
 ### Channels
 
 `Channel<T>` is a typed, thread-safe FIFO queue for passing values between
-tasks: `send` and `receive` are checked against `T`, and `receive()` blocks
-until a value arrives (inside a `Coroutine` it parks instead). `T` is a number,
-`bool`, `char`, enum, `string`, struct (`mv` ones move in), array, nullable or
-`Box<T>`.
+tasks. `send` and `receive` are checked against `T`, and `receive()` blocks
+until a value arrives (inside a `Coroutine` it parks instead). `T` can be a
+number, `bool`, `char`, enum, `string`, struct (`mv` ones move in), array,
+nullable or `Box<T>`.
 
 ```nomen
 var ch = Channel<int>()
@@ -461,23 +471,25 @@ async {
 const v = ch.receive() !! 0   // an int; .closed / .cancelled fall back
 ```
 
-Spawn waiting work (I/O, channels, other tasks) with `Coroutine(...)`: it parks
+Use `Coroutine(...)` for work that waits (I/O, channels, other tasks): it parks
 instead of blocking, so thousands are cheap. Use `Thread(...)` for long
-CPU-bound work or calls that block without parking (foreign functions).
+CPU-bound work, or calls that block without parking (foreign functions).
 
 `receive()` returns `T ! ChannelError`. The sender calls `close()` when done;
 queued values still arrive, then `.closed`. `for v of ch { … }` drains until
 closed. `Channel<T>(n)` is bounded: `send` waits while `n` messages are queued.
-To wait on several channels: `var set = ChannelSet()`, `const i = ch.add_to(set)`
-(or `set.add(ch)`) per channel, then `set.wait()` returns the index of one holding a message
-(`int ! ChannelError`, `.closed` once all are closed and drained).
+
+To wait on several channels, make `var set = ChannelSet()` and add each with
+`const i = ch.add_to(set)` (or `set.add(ch)`). `set.wait()` then returns the
+index of one holding a message (`int ! ChannelError`, `.closed` once all are
+closed and drained).
 
 ### Shared state: Locked and with
 
-Prefer moving values and channels. When tasks must share a mutable value,
-wrap it in `Locked<T>` and reach it only inside a `with` block, which holds
-the lock and releases it on every exit (`return`, `break`, errors). The
-binding is a `ref` to the value in place, so it works for owning types:
+Prefer moving values and using channels. When tasks must share a mutable value,
+wrap it in `Locked<T>` and reach it only inside a `with` block. The block holds
+the lock and releases it on every exit (`return`, `break`, errors). The binding
+is a `ref` to the value in place, so it works for owning types:
 
 ```nomen
 const jobs = Locked(List<int>())
@@ -490,21 +502,21 @@ func worker = (Locked<List<int>> jobs) {
 ```
 
 Assigning to the binding (`q = List<int>()`) replaces the value inside the
-lock; moving it out (`mv q`) is an error. `with(mu) { … }` locks a bare
-`Mutex` with no value. Don't nest a `with` on a lock you already hold, and
-don't wait (channel `receive`, task `result`, `sleep_ms`) inside one.
-Nothing that points into the value (the binding, a `ref`/`view` of part of
-it) may leave the block — no returning it, storing it in an outer `view`,
-or capturing it in a closure; `.copy()` what you need out.
+lock; moving it out (`mv q`) is an error. `with(mu) { … }` locks a bare `Mutex`
+with no value. Don't nest a `with` on a lock you already hold, and don't wait
+(channel `receive`, task `result`, `sleep_ms`) inside one. Nothing that points
+into the value (the binding, or a `ref`/`view` of part of it) may leave the
+block: don't return it, store it in an outer `view` or capture it in a closure.
+`.copy()` what you need out.
 
 ### Tasks and cancellation
 
 `Thread(f(x)).start()` / `Coroutine(f(x)).start()` return a `Task<T>`.
 `.start()` needs an enclosing `async { }` block (`main` isn't implicitly
-async), which waits for its tasks; an early exit or a `timeout` cancels them.
-A task can't leave its block: don't store it in an outer variable or return
-it out of the block. To get one value with a timeout, `let` it from an
-`async` value, which waits for the task:
+async). The block waits for its tasks; an early exit or a `timeout` cancels
+them. A task can't leave its block, so don't store it in an outer variable or
+return it. To get one value with a timeout, `let` it from an `async` value,
+which waits for the task:
 
 ```nomen
 const page = async(timeout = 500) {
@@ -512,10 +524,10 @@ const page = async(timeout = 500) {
 } !! ""   // Task.race: the first to finish wins; Task.any: the first to succeed; Task.all(a, b) waits for both
 ```
 
-`t.result()` returns `T ! Cancelled` (a fallible task's errors join
-`Cancelled` in one set), so handle it like any result: `t.result() !! 0`,
-`t.result()!`, or a `match`. `t.cancel()` asks a task to stop; cancellation
-is cooperative, so task loops check:
+`t.result()` returns `T ! Cancelled` (a fallible task's errors join `Cancelled`
+in one set), so handle it like any result: `t.result() !! 0`, `t.result()!`, or
+a `match`. `t.cancel()` asks a task to stop. Cancellation is cooperative, so
+task loops must check:
 
 ```nomen
 func crunch_all = (int n, out int ! Cancelled) {
@@ -535,12 +547,12 @@ func watch = (out ! Cancelled) {
 }
 ```
 
-- In task code, sleep with `Task.sleep_ms(ms)!`, not `Time.sleep_ms(ms)`:
-  both return early on cancel, but only `Task.sleep_ms` says so.
-- `Task.current_cancelled()` is the plain `bool` poll, for a task with
-  nothing to report (or around waits that don't report, like I/O).
-- The compiler warns on a `while` loop in task code that never checks —
-  fix it with one of the above, don't silence it.
+- In task code, sleep with `Task.sleep_ms(ms)!`, not `Time.sleep_ms(ms)`. Both
+  return early on cancel, but only `Task.sleep_ms` tells you.
+- `Task.current_cancelled()` is a plain `bool` poll, for a task with nothing to
+  report, or around waits that don't report cancellation, like I/O.
+- The compiler warns on a `while` loop in task code that never checks. Fix it
+  with one of the above; don't silence it.
 
 ### Compile-time embedding
 

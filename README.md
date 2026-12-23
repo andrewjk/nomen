@@ -1,10 +1,10 @@
 # The Nomen Programming Language
 
-Nomen is a statically-typed, memory managed language that compiles to C, AArch64 assembly (macOS only for now), and JavaScript (run with Node).
+Nomen is a statically typed, memory-managed language that compiles to C, AArch64 assembly (macOS only for now), and JavaScript (run with Node).
 
-It's intended to make memory safe programming easier than it has traditionally been by making it explicit where ownership moves (and must move) and guiding you with informative error messages.
+The goal is to make memory-safe programming easier. Ownership moves only where you can see it, and the compiler's error messages tell you what to do when it has to.
 
-Most types of memory corruption (use before initialization, use after free, double free) are caught at compile time without garbage collection or reference counting, and there's a simple constraints system to ensure that array bounds are checked before their items are accessed.
+Use before initialization, use after free, double free and most other memory corruption are caught at compile time, with no garbage collector and no reference counting. A small constraint system makes sure array bounds are checked before items are read.
 
 <!-- site:hide -->
 
@@ -13,39 +13,39 @@ Try it in your browser at [nomenlang.dev](https://nomenlang.dev) — no install 
 
 ## Features
 
-- **Typed Values** - bools, ints, strings and so forth
-- **Structs** — value types with methods and auto-generated constructors
-- **Traits** — interface-based polymorphism
-- **Automatic Memory Management** — `#init` functions to allocate resources, `#destroy` functions to clear them at scope exit
-- **Ownership** — `mv` moves an instance to a new owner, and `ref` shares it
-- **Borrowed Slices** — `view` instances are zero-copy slices that can't outlive their source
-- **Enums & Bitsets** — sum types with associated data, plus composable bit flag sets
-- **Pattern Matching** — `match` with exhaustiveness checking, binding the data a case carries
-- **Null Safety** — nullable `T?` types with compile-time null tracking, `?.` chaining, and `??` coalescing
-- **Error Handling** — `error` enums, `out T ! E` result declarations, `!` propagation, `!!` coalescing, and `try … catch` at the call
-- **Generics** — type-safe generic structs, enums and functions with compile-time checking
-- **Constraints** — compile-time assertions on parameters, fields, and variables
-- **Higher-Order Functions** — first-class functions, lambdas, and closures
-- **Structured Concurrency** — nurseries, OS threads, and lightweight coroutines, with channels and cooperative cancellation
-- **Operator Overloading** — custom behavior for arithmetic operators
-- **Compile-Time Metaprogramming** — `#if` conditionals, `#for` reflection over structs and enums, `@attributes`, generated declarations, and type introspection
-- **Compile-Time JSON** — typed serialization and deserialization from and to structs with `@rename` and `@skip` attributes
-- **FFI** — body-less `foreign func` declarations call C functions directly
-- **Core System Library** - small but growing, with data structures that remove the need for you to fight with the borrow checker
-- **GUI System** - a top-down/bottom-up layout system and a few different native controls (WIP)
-- **Editor Support** - a language server (`nomen lsp`) for any LSP editor, plus a VS Code extension with syntax highlighting for `.nm` files
+- **Typed values**: booleans, integers, floats, strings and characters
+- **Structs**: value types with methods and generated constructors
+- **Traits**: interface-based polymorphism
+- **Automatic memory management**: `#init` acquires resources and `#destroy` releases them at scope exit
+- **Ownership**: `mv` hands a value to a new owner, and `ref` lends it out
+- **Borrowed slices**: a `view` is a zero-copy slice that can't outlive its source
+- **Enums and bitsets**: sum types that carry data, and combinable flag sets
+- **Pattern matching**: an exhaustive `match` that binds the data a case carries
+- **Null safety**: nullable `T?` types tracked at compile time, with `?.` and `??`
+- **Error handling**: `error` enums, `out T ! E` results, `!` to propagate, `!!` to fall back and `try … catch` to handle
+- **Generics**: type-checked generic structs, enums and functions
+- **Constraints**: compile-time assertions on parameters, fields and variables
+- **Higher-order functions**: first-class functions, lambdas and closures
+- **Structured concurrency**: nurseries, OS threads and coroutines, with channels and cooperative cancellation
+- **Operator overloading**: your own behavior for arithmetic and comparison operators
+- **Compile-time metaprogramming**: `#if`, `#for` reflection over structs and enums, attributes, generated declarations and type introspection
+- **Compile-time JSON**: typed encoding and decoding of structs, controlled with `@rename` and `@skip`
+- **FFI**: call C functions directly with `foreign func`
+- **Standard library**: small but growing, with data structures that save you from fighting the borrow checker
+- **GUI**: a constraint-based layout system and a handful of native controls (work in progress)
+- **Editor support**: a language server (`nomen lsp`) for any LSP editor, and a VS Code extension
 
 ## Quick Start
 
 ### Installation
 
-Install the Nomen CLI using npm (or your preferred package manager):
+Install the Nomen CLI with npm or your preferred package manager:
 
 ```bash
 npm i -g nomen-lang
 ```
 
-There is also a VS Code extension that you can install by searching for `Nomen`. It requires that you have the CLI installed first. Other editors (Neovim, Helix, Zed, …) can use the CLI's built-in language server, `nomen lsp` — see [docs/EDITORS.md](docs/EDITORS.md).
+For VS Code, also install the `Nomen` extension, which uses the CLI you just installed. Neovim, Helix, Zed and other editors can use the CLI's language server, `nomen lsp`; see [docs/EDITORS.md](docs/EDITORS.md).
 
 ### Run a Program
 
@@ -57,7 +57,7 @@ nomen run
 nomen run --in path/to/program.nm
 ```
 
-Target a specific backend:
+Pick a backend with `--arch`:
 
 ```bash
 nomen run --arch c         # emit C
@@ -77,7 +77,7 @@ pub func main = () {
 
 ## Command-Line Interface
 
-The `nomen` CLI has several commands: `init`, `run`, `build`, `check`, `format`, `test`, `docs`, `install`, `update` and `lib-path`.
+The `nomen` CLI creates, runs, checks, formats, tests and documents projects.
 
 | Command       | Description                                                                                          |
 | ------------- | ---------------------------------------------------------------------------------------------------- |
@@ -97,7 +97,7 @@ Options:
 | Option            | Alias | Description                                                                          |
 | ----------------- | ----- | ------------------------------------------------------------------------------------ |
 | `--in <path>`     | `-i`  | Input `.nm` file or folder (auto-discovered if omitted).                             |
-| `--out <path>`    | `-o`  | Declared but currently unused; output goes to `<root>/build/`.                       |
+| `--out <path>`    | `-o`  | Where to write the executable (default: `<root>/build/`).                            |
 | `--config <path>` | `-c`  | Path to a JSON build config file.                                                    |
 | `--watch`         | `-w`  | Re-run the pipeline on file changes.                                                 |
 | `--arch <a>`      | `-a`  | Backend: `aarch64` (default), `c`, or `js`.                                          |
@@ -108,14 +108,16 @@ Options:
 | `--release`       | `-r`  | Build with optimizations (also affects `test` benchmark numbers).                    |
 | `--fast-math`     |       | Opt in to floating-point reassociation and FMA contraction (native backends).        |
 | `--check`         |       | `format` dry-run: report changes without writing.                                    |
+| `--filter <re>`   | `-f`  | `test`: only run files whose path matches.                                           |
+| `--jobs <n>`      | `-j`  | `test`: how many files to run at once.                                               |
 
 See [CLI.md](docs/CLI.md) for the full reference (input resolution, build output, config files, and examples).
 
 ## Language Overview
 
-See [SPEC.md](SPEC.md) for the full language specification. The snippets in
-this section build on each other — a later example may use a name declared by
-an earlier one.
+This is a tour of the language. [SPEC.md](SPEC.md) is the full specification.
+The snippets build on each other, so a later one may use a name declared
+earlier.
 
 ### Value Types
 
@@ -131,7 +133,7 @@ null
 
 ### Variables
 
-Variables can be `const` or `var`, and variable types can be nullable:
+Declare variables with `const` or `var`. Add `?` to a type to make it nullable:
 
 ```nomen
 const name = "Alice"
@@ -161,7 +163,7 @@ if greeting.length >= 5 {
 
 ### Functions
 
-Note the `out` syntax for return types, which can be omitted when using the arrow form:
+`out` declares the return type. The arrow form can leave it out:
 
 ```nomen
 func add = (int a, int b, out int) {
@@ -173,7 +175,7 @@ pub func double = (int x) => x * 2
 Console.write("\{add(1, 2)}")
 ```
 
-Default parameters are supported, and arguments can be named:
+Parameters can have defaults, and arguments can be passed by name:
 
 ```nomen
 func greet = (string name = "world", string greeting = "Hello") {
@@ -184,7 +186,7 @@ greet("Alice")           // "Hello, Alice!"
 greet(greeting = "Hi")   // "Hi, world!"
 ```
 
-As are variadic parameters:
+A `...` parameter takes any number of arguments:
 
 ```nomen
 func sum = (...int numbers, out int) {
@@ -199,9 +201,8 @@ sum(1, 2, 3)    // 6
 
 ### Higher-Order Functions
 
-Functions are values. A parameter can be a function type — spelled
-`func (params)` — and a lambda is written with `=>` for an expression body or
-the `func` keyword for a block body:
+Functions are values. A function type is written `func (params)`. A lambda uses
+`=>` for an expression body, or the `func` keyword for a block body:
 
 ```nomen
 func apply = (func (int, out int) mapper, int value, out int) {
@@ -213,8 +214,9 @@ var func (int, out int) doubler = (x, out int) => x * 2
 Console.write("\{apply(doubler, 21)}")   // 42
 ```
 
-A lambda captures the locals around it. Scalars are copied at capture time;
-owning values (strings, `mv` structs) move in and the donor is invalidated:
+Lambdas capture the locals around them. Scalars are copied when the lambda is
+created. Owned values (strings, `mv` structs) move into it, and the original
+can no longer be used:
 
 ```nomen
 const base = 10
@@ -224,7 +226,7 @@ Console.write("\{add_base(1)} \{add_base(2)}")   // 11 12
 
 ### Control Flow
 
-`if` and `else`:
+`if` and `else` work as you'd expect:
 
 ```nomen
 const x = 5
@@ -235,7 +237,7 @@ if x > 0 {
 }
 ```
 
-There is no `else if`, use a `switch` instead:
+There is no `else if`. Use a `switch`:
 
 ```nomen
 const x = 5
@@ -252,12 +254,13 @@ switch {
 }
 ```
 
-`while` loops run while a condition is true and can take a post-condition that is run at the end of each loop:
+A `while` loop runs while its condition holds. It can take a step statement that runs at the end of each iteration:
 
 ```nomen
 var x = 0
 while x < 10 {
     Console.write("\{x}")
+    x += 1
 }
 
 var y = 0
@@ -266,7 +269,7 @@ while y < 10; y += 1 {
 }
 ```
 
-`for` loops run over a set of items and can also take a post-condition:
+A `for` loop visits each item in turn, and takes the same optional step statement:
 
 ```nomen
 const numbers = [1, 2, 3]
@@ -281,9 +284,9 @@ for num of numbers; i += 1 {
 }
 ```
 
-Inside a loop, `break` can be used to stop the loop and `continue` can be used to move to the next loop iteration.
+`break` leaves a loop and `continue` skips to the next iteration.
 
-You can use `let` or `->` to return a value from any control flow statement (analogous to `return` or `=>`):
+Control flow statements can produce values. Use `->`, or `let` inside a block (the counterparts of `=>` and `return`):
 
 ```nomen
 const x = 12
@@ -298,12 +301,12 @@ const z = switch {
 }
 ```
 
-There is also a `match` statement that we'll see a bit further down.
+There is also `match`, covered below.
 
 ### Structs
 
-Structs are value types — assignment copies the fields. Construction calls a
-struct's auto-generated `#init`:
+Structs are value types, so assignment copies the fields. You construct one by
+calling it by name, which runs its generated `#init`:
 
 ```nomen
 pub struct Point {
@@ -327,10 +330,9 @@ const d = p.distance_from_origin()
 
 ### Owning Structs
 
-A bare `struct` is copyable — assigning it copies the fields. `mv struct`
-is the single-owner form: bindings move instead of copy, and the type owns
-its heap resources until scope exit. Methods use `ref self` for mutable
-access:
+A plain `struct` is copyable. An `mv struct` has a single owner: assigning it
+moves it, and it releases its resources when its owner goes out of scope.
+Methods that change it take `ref self`:
 
 ```nomen
 mv struct Counter {
@@ -348,8 +350,8 @@ c2.increment()
 
 ### Traits
 
-Traits declare method signatures that implementing structs provide. A concrete
-struct assigned to a trait-typed variable is callable through the trait's interface:
+A trait lists method signatures that implementing structs must provide. A
+struct stored in a trait-typed variable is used through the trait:
 
 ```nomen
 pub trait Printable {
@@ -371,8 +373,8 @@ const s = p.to_string()
 
 ### Extension Methods
 
-Add methods to an existing struct with an `extend` block; only methods may be
-added:
+An `extend` block adds methods to an existing struct. It can't add anything
+else:
 
 ```nomen
 struct Point {
@@ -390,13 +392,12 @@ const p = Point(3, 4)
 const m = p.manhattan()
 ```
 
-Extended methods behave exactly like methods declared in the body — same
-dispatch, visibility, and overloading. `extend` blocks may sit before or after
-the type, and may target types from another module.
+These behave like methods declared in the struct body, with the same dispatch,
+visibility and overloading. An `extend` block can come before or after the
+type, and can extend a type from another module.
 
-An `extend` may also make an existing type conform to one or more traits out
-of line by listing them after `:`. The required trait methods can live in the
-same extend, another extend, or the body:
+List traits after `:` to make an existing type conform to them. The required
+methods can be in that block, another `extend`, or the body:
 
 ```nomen
 trait Describable {
@@ -418,10 +419,9 @@ const Describable s = Circle(5)
 
 ### Auto-Derived Methods
 
-Conforming to `Stringable`, `Equatable`, or `Hashable` auto-generates the
-matching method — the same way a struct gets an auto-generated `#init`. A
-hand-written method always wins, and the derivation only fires when every field
-is itself derivable:
+Declare `Stringable`, `Equatable` or `Hashable` and the matching method is
+generated for you, as long as every field supports it. A method you write
+yourself always takes precedence:
 
 ```nomen
 pub struct Point: Equatable, Stringable {
@@ -438,8 +438,8 @@ const s = a.to_string()             // "Point(x=1, y=2)" — derived to_string
 
 ### Readonly Fields
 
-A `readonly` field is readable wherever the struct is visible, but assignable
-only from the declaring struct's own methods:
+A `readonly` field can be read wherever the struct is visible, but only the
+struct's own methods can assign it:
 
 ```nomen
 struct Counter {
@@ -455,15 +455,14 @@ c.bump()
 Console.write("\{c.count}")   // 1
 ```
 
-A method that changes a `readonly` field declares it (`out: self.count += 1`),
-so callers know from the signature which calls leave it alone. Writing a
-`readonly` field from outside the struct is a compile error; a `const` field
-is immutable everywhere, even inside the struct.
+A method that changes a `readonly` field says so in its signature
+(`out: self.count += 1`), so callers can tell which calls leave the field
+alone. A `const` field, by contrast, can't be changed by anyone.
 
 ### Enums
 
-Enums are sum types. Cases can carry associated data, and shorthand `.case`
-syntax works where the type is known:
+Enums are sum types: each case can carry data. Where the type is already known,
+you can write just `.case`:
 
 ```nomen
 pub enum Direction {
@@ -483,9 +482,8 @@ pub enum Shape {
 const shape = Shape.rect(10, 20)
 ```
 
-A plain `enum` is a value type — assignment copies. An `mv enum` owns its
-payloads: bindings move instead of copy, and a transfer is spelled `mv` on
-the value:
+A plain `enum` is copied on assignment. An `mv enum` owns its payloads, so it
+moves, and you write `mv` on the value you're giving up:
 
 ```nomen
 mv enum Connection {
@@ -499,9 +497,8 @@ var c2 = mv c   // c is invalid afterwards
 
 ### Pattern Matching
 
-`match` compares a value against cases and can bind the data a case carries. A
-match on an enum is checked for exhaustiveness — cover every case, or add an
-`else`:
+`match` tests a value against cases and binds the data they carry. Matching an
+enum must be exhaustive: cover every case or add an `else`.
 
 ```nomen
 const message = match shape {
@@ -510,7 +507,7 @@ const message = match shape {
 }
 ```
 
-A guard after `&&` refines an arm — when it fails, the next arm is tried:
+A guard after `&&` narrows an arm. If it fails, the next arm is tried:
 
 ```nomen
 const label = match shape {
@@ -520,9 +517,9 @@ const label = match shape {
 }
 ```
 
-Alternatives separated by `,` share one arm, as long as they bind the same names
-(patterns also nest — `case .full(.circle(r))`, `case [x = 0, y]` — and
-`case 0..10` and `case 1..=9` match half-open and closed ranges):
+Separate alternatives with `,` to share an arm; they must bind the same names.
+Patterns nest (`case .full(.circle(r))`, `case [x = 0, y]`), and ranges work
+too: `case 0..10` excludes 10, `case 1..=9` includes 9.
 
 ```nomen
 const side = match shape {
@@ -532,9 +529,9 @@ const side = match shape {
 
 ### Null Safety
 
-Any type can be nullable with `?`, and the compiler tracks null state —
-assigning `null` to a non-nullable type is rejected, and using a variable known
-to be null is a compile error:
+Add `?` to make any type nullable. The compiler tracks which values might be
+`null`: you can't assign `null` to a non-nullable type, or use a value that
+could be `null`:
 
 ```nomen
 var int? maybe = null        // any type can be nullable
@@ -546,8 +543,8 @@ var int? n = null
 const bad = n + 1            // Error: Variable 'n' may be null
 ```
 
-`?.` chains read a member only when the target holds a value, and `??` picks a
-fallback — evaluated lazily, exactly once:
+`?.` reads a member only if there is a value, and `??` supplies a fallback,
+which is evaluated only when needed:
 
 ```nomen
 struct Profile {
@@ -567,9 +564,8 @@ func score_or = (int id, out int) {
 }
 ```
 
-Either coalesce can exit instead of falling back — `return`, `break`,
-`continue` or `panic("…")` in place of the value — so the rest of the scope
-sees the value directly:
+Instead of a fallback value, `??` can leave the scope with `return`, `break`,
+`continue` or `panic("…")`. Afterwards the value is known to be there:
 
 ```nomen
 func score_of = (int id, out int) {
@@ -578,16 +574,14 @@ func score_of = (int id, out int) {
 }
 ```
 
-`== null` / `!= null` test the whole chain. The spellings mirror the error-side
-operators below — `?.` and `??` handle absent values, `!` and `!!` handle
+`== null` and `!= null` test a whole `?.` chain. These operators mirror the
+ones for errors: `?.` and `??` deal with missing values, `!` and `!!` with
 failures.
 
 ### Error Handling
 
-Functions that can fail declare a result type with `!` — `out T ! E` is sugar
-for `Result<T, E>`. The `E` side is an `error` enum: like a plain enum, but
-always checked (discarding one is a compile error) and the only type allowed
-after `!`:
+A function that can fail returns `out T ! E`, short for `Result<T, E>`. `E`
+must be an `error` enum: an enum whose values can't be silently discarded.
 
 ```nomen
 error FetchError {
@@ -602,9 +596,9 @@ func fetch = (string url, out int ! FetchError) {
 }
 ```
 
-Bare returns lift automatically — a `T` value becomes `.ok`, an error `.case`
-becomes `.fail`. Handle the error side at the point of encounter with
-`try expr catch`; the success value flows through as the expression's value:
+Return a `T` for success or an error `.case` for failure; there's no need to
+wrap either one. `try … catch` handles the error where the call is made, and the
+success value is the value of the expression:
 
 ```nomen
 func describe = (string url, out int) {
@@ -614,8 +608,8 @@ func describe = (string url, out int) {
 }
 ```
 
-`match` inspects both sides explicitly, postfix `!` propagates a failure to the
-caller, and `!!` supplies a fallback:
+You can also `match` both sides, pass a failure up to your caller with a postfix
+`!`, or supply a fallback with `!!`:
 
 ```nomen
 var result = fetch("u")
@@ -633,7 +627,7 @@ func reload = (string url, out int ! FetchError) {
 
 ### Bitsets
 
-A `bitset` defines flags meant to be combined with bitwise operators:
+A `bitset` is a set of flags you can combine with bitwise operators:
 
 ```nomen
 pub bitset Permissions {
@@ -647,13 +641,12 @@ const can_write = flags & Permissions.write == Permissions.write
 flags = flags ^ Permissions.execute
 ```
 
-Bitwise operators bind tighter than comparisons, so
-`flags & Permissions.write == Permissions.write` reads as
-`(flags & Permissions.write) == Permissions.write` — no parentheses needed.
+Bitwise operators bind more tightly than comparisons, so
+`flags & Permissions.write == Permissions.write` needs no parentheses.
 
 ### Operator Overloading
 
-Structs define custom operator behavior with `#`-prefixed function names:
+Define an operator by giving a method its `#` name:
 
 ```nomen
 struct Vec2 {
@@ -668,8 +661,8 @@ struct Vec2 {
 const sum = Vec2(1, 2) + Vec2(3, 4)
 ```
 
-`#op_cmp` returns a negative, zero or positive `int` and gives a struct all four
-ordering operators (`<`, `<=`, `>`, `>=`):
+`#op_cmp` returns a negative, zero or positive `int`, and provides all of `<`,
+`<=`, `>` and `>=`:
 
 ```nomen
 struct Version {
@@ -689,8 +682,8 @@ const newer = Version(1, 10) > Version(1, 2)   // true
 
 ### Generics
 
-Structs, enums, and free functions can declare type parameters. Instantiate
-a generic by passing concrete type arguments in angle brackets:
+Structs, enums and functions can take type parameters. Pass the types in angle
+brackets:
 
 ```nomen
 struct Slot<T> {
@@ -701,8 +694,8 @@ const b = Slot<int>(42)
 Console.write("\{b.value}")
 ```
 
-Type parameters may carry trait bounds (`<T: Named>`, multiple with `+`);
-each concrete type argument must conform to its bound:
+A type parameter can require traits (`<T: Named>`, joined with `+` for more
+than one):
 
 ```nomen
 trait Named {
@@ -714,8 +707,7 @@ struct Holder<T: Named> {
 }
 ```
 
-Generic free functions infer their type arguments from the call site, so `T`
-is never written explicitly:
+A generic function infers its type arguments from the call, so you don't write them:
 
 ```nomen
 func unwrap<T> = (Slot<T> slot, out T) {
@@ -726,8 +718,8 @@ const b = Slot<int>(42)
 const v = unwrap(b)   // T inferred as int
 ```
 
-Methods can declare their own type parameters too — the call binds them,
-here from the lambda's return type:
+Methods can have type parameters of their own. Here the lambda's return type
+decides `U`:
 
 ```nomen
 mv struct Pair<T> {
@@ -742,14 +734,12 @@ mv struct Pair<T> {
 const sizes = Pair<int>(3, 4).map((int n, out int) => n * 10)
 ```
 
-Each concrete instantiation is monomorphized — the compiler emits one
-specialized copy (`Slot<int>` → `Slot_int`) — and every value occupies a
-uniform 8-byte slot on aarch64, so `T` exists only for compile-time checking.
-See [GENERICS.md](docs/GENERICS.md) for the full design.
+Generics are monomorphized: the compiler emits a separate copy for each set of
+types (`Slot<int>` becomes `Slot_int`). See [GENERICS.md](docs/GENERICS.md) for
+the design.
 
-A free function can also take a type itself as a parameter — spelled `type T`.
-The argument is the bare type name, the parameter has no runtime slot, and the
-whole reflection surface (`META.info(T)`, `#for`) composes with it:
+A function can also take a type as a parameter, written `type T`. You pass the
+type's name, nothing is passed at run time, and you can reflect on it:
 
 ```nomen
 struct Point {
@@ -768,16 +758,15 @@ func field_names = (type T, out string) {
 Console.write_line(field_names(Point))   // "Point: x y "
 ```
 
-See [COMPTIME.md](docs/COMPTIME.md) for the full compile-time surface
-(`#if`, `#for`, `#error`, attributes, generated declarations) and
-[COMPTIME_COMPARISON.md](docs/COMPTIME_COMPARISON.md) for how it compares
-to other languages' compile-time facilities.
+See [COMPTIME.md](docs/COMPTIME.md) for everything that works at compile time,
+and [COMPTIME_COMPARISON.md](docs/COMPTIME_COMPARISON.md) for how it compares
+with other languages.
 
 ### Box
 
-`Box<T>` is a single-owner pointer to a heap value — the shape for graphs,
-trees, and anything that needs a stable address or breaks an inline cycle.
-Boxing moves the value in, and field access through the box is transparent:
+`Box<T>` is a single-owner pointer to a value on the heap. Use it for trees,
+graphs and anything else that needs a stable address or a type that contains
+itself. Boxing moves the value in, and you access its fields through the box:
 
 ```nomen
 mv struct Node {
@@ -793,8 +782,8 @@ Console.write_line("\{b.next == null}")   // true (the pointee's next slot)
 
 ### Compile-Time Metaprogramming
 
-Code can run at compile time. `#if` selects code per compile target before
-any checking happens (`META.arch` is `"c"`, `"aarch64"` or `"js"`):
+`#if` chooses code for the target before anything is type checked. `META.arch`
+is `"c"`, `"aarch64"` or `"js"`:
 
 ```nomen
 #if META.arch == "c" {
@@ -804,8 +793,8 @@ any checking happens (`META.arch` is `"c"`, `"aarch64"` or `"js"`):
 }
 ```
 
-Attributes attach compile-time metadata to structs and fields, and `#for`
-unrolls code over them — the basis for derive-style and serialization code:
+Attributes attach metadata to structs and fields, and `#for` unrolls code over
+the fields. Together they cover most derive and serialization needs:
 
 ```nomen
 @sql_table("users")
@@ -833,9 +822,9 @@ Console.write_line(keys(User("jane", 31)))   // "users: user_name,age,"
 
 ### Compile-Time JSON
 
-Typed structs serialize to and from JSON directly — no DOM, no runtime
-key→field map. Field keys default to the field name; `@rename` maps a
-different JSON key and `@skip` omits a field in both directions:
+Structs encode to and decode from JSON directly, without building an
+intermediate tree or looking up keys at run time. Keys default to field names.
+`@rename` changes a key, and `@skip` leaves a field out both ways:
 
 ```nomen
 mv struct Account {
@@ -855,10 +844,10 @@ func round_trip = (string text, out string) {
 
 ### Constraints
 
-Constraints are compile-time assertions on parameters, fields, and variables.
-A compile-time constant is checked against the constraint at compile time; a
-runtime value must be provable — the compiler reports `Parameter constraint
-cannot be verified` unless a guard or initializer proves it:
+A constraint is a compile-time assertion on a parameter, field or variable. A
+constant is checked against it directly. A run-time value must be provably
+within it, through a guard or its initializer, or you get `Parameter constraint
+cannot be verified`:
 
 ```nomen
 func restricted = (int x: x > 5) {
@@ -869,8 +858,8 @@ restricted(10)   // OK
 restricted(2)    // Error: Parameter constraint not satisfied
 ```
 
-Indexes within a range are considered safe. A bounds read that can't be
-proven is an error, so split the unproven read out on purpose:
+The same rule makes indexing safe: a read the compiler can't prove is in bounds
+is an error.
 
 ```nomen
 func sum = (...int nums, out int) {
@@ -895,15 +884,15 @@ func first = (...int nums, out int) {
 }
 ```
 
-A guard's facts hold in both arms — the `else` sees the condition false,
-each `||` disjunct negated — and after an arm that always exits
-(`if a == null || n <= 0 { return }` leaves `a` non-null and `n > 0`).
+What a guard proves holds in both branches, since the `else` knows the condition
+was false. It also holds after a branch that always exits: following
+`if a == null || n <= 0 { return }`, `a` is non-null and `n > 0`.
 
-Indices no guard proves have runtime-checked forms — `nums.at_or(0, -1)`
-(the fallback), `nums.at_or_null(0)` (a nullable `T?`), and
-`nums.at_or_panic(0)` (trap). See the
-[spec](SPEC.md#how-constraints-are-evaluated) for the full provable fact
-set.
+When you can't prove an index, use a form that checks at run time:
+`nums.at_or(0, -1)` returns a fallback, `nums.at_or_null(0)` returns a `T?`, and
+`nums.at_or_panic(0)` traps. The
+[spec](SPEC.md#how-constraints-are-evaluated) lists everything the compiler can
+prove.
 
 ### Arrays
 
@@ -918,8 +907,7 @@ const repeated = [1, 2] * 3
 
 ### Tuples
 
-Tuples are anonymous structs with positional fields `_0`, `_1`, etc and that support
-destructuring:
+Tuples are anonymous structs with fields `_0`, `_1` and so on, and can be destructured:
 
 ```nomen
 const things = [1, "first"]
@@ -934,7 +922,7 @@ var [name2, age2] = get_person(12)
 
 ### Anonymous Structs
 
-An inline `[ field = value, ... ]` literal is an anonymous struct — a temporary collection of named values. Used as a value it is inferred as a struct, so its fields can be read and destructured:
+`[ field = value, ... ]` creates an anonymous struct, a temporary group of named values. You can read its fields or destructure it:
 
 ```nomen
 const p = [ name = "C", x = 25, y = 70 ]
@@ -942,7 +930,7 @@ Console.write("\{p.name} \{p.x} \{p.y}")
 var [x, y] = p   // destructures by field name
 ```
 
-To build a _named_ struct, call its constructor. Seed a literal from it with `..` to override fields that have declared defaults, applied after construction:
+To build a named struct, call its constructor. To also override fields that have defaults, spread the constructed value with `..` and list the overrides after it:
 
 ```nomen
 mv struct Circle {
@@ -966,13 +954,12 @@ struct Layout {
 const Layout big = [ .. Layout(), grow = 2, shrink = 3 ]
 ```
 
-The anonymous-struct type is inferred and has no source-level name, so it can only be used where its type can be inferred. Overrides may only target fields with a declared default; required fields are set positionally by the constructor call.
+An anonymous struct's type has no name, so it can only be used where it can be inferred. Only fields with a declared default can be overridden; pass the required ones to the constructor.
 
 ### Destructuring
 
-The `var [ ... ] = expr` form binds names by pulling values out of the
-right-hand side. Tuples, arrays, and structs are all supported — the
-kind of value determines how the brackets are read:
+`var [ ... ] = expr` unpacks a value into separate names. How the names match up
+depends on what's on the right:
 
 ```nomen
 // Tuples — bind positionally
@@ -998,9 +985,8 @@ var [x = px, y = py] = p
 
 ### Imports and Visibility
 
-`import` pulls in a namespace — a directory of the library. A path names
-namespaces, never module files (`import System::Controls::Geometry` is a
-compile error):
+`import` brings in a namespace, which is a directory in a library. You import
+namespaces, not files (`import System::Controls::Geometry` is an error):
 
 ```nomen
 import System
@@ -1009,17 +995,17 @@ import System::Controls
 const size = Controls::Size()
 ```
 
-A declaration is `pub` (usable wherever its namespace is reachable),
-`internal` (the same, but only from inside its own package), or unmarked
-(only within its own namespace and its descendants). Child namespaces use
-their parents' names without an import. `import System` grants `System`'s
-own names only — reaching `Controls` names requires `import System::Controls`.
-Struct members default to `pub`; see the [spec](SPEC.md#visibility-modifiers)
-for the full rules.
+A `pub` declaration can be used wherever its namespace can be reached.
+`internal` is the same, but only within its own package. With neither, it's
+visible only in its own namespace and the namespaces below it, which also see
+their parents' names without an import. `import System` brings in only
+`System`'s own names; `Controls` needs `import System::Controls`. Struct members
+are `pub` by default. The [spec](SPEC.md#visibility-modifiers) has the full
+rules.
 
 ### Dependencies
 
-A project can use Nomen packages from git repositories. Declare them in `package.jsonc` — the key is the name you import:
+A project can depend on Nomen packages in git repositories. List them in `package.jsonc`, keyed by the name you'll import:
 
 ```jsonc
 {
@@ -1031,14 +1017,13 @@ A project can use Nomen packages from git repositories. Declare them in `package
 }
 ```
 
-Then `import Allmark` in your code. `folder` (for monorepos) is optional, as is `branch` (default `main`, falling back to `master`); `tag` or `commit` pin a version. `nomen run`/`build`/`check`/`test` fetch missing dependencies into `.nomen/packages/` and record their commits in `package.lock.jsonc`; `nomen update` moves them forward. See [CLI.md](docs/CLI.md#dependencies) for details.
+Then `import Allmark`. `folder` (for monorepos) and `branch` are optional; the branch defaults to `main`, then `master`. Use `tag` or `commit` to pin a version. `nomen run`, `build`, `check` and `test` fetch anything missing into `.nomen/packages/` and record the commit in `package.lock.jsonc`; `nomen update` moves to newer commits. See [CLI.md](docs/CLI.md#dependencies).
 
 ### FFI
 
-Body-less `foreign func` declarations map a Nomen function onto a C library
-symbol. Parameters and returns are scalars or `string`; a plain `out string`
-result is copied, `mv out string` takes over a heap string the C function
-allocated:
+A `foreign func` has no body and binds to a C library function of the same name.
+It can take and return scalars and strings. A plain `out string` result is
+copied; `mv out string` takes ownership of a string the C function allocated:
 
 ```nomen
 import System
@@ -1052,7 +1037,7 @@ pub func main = () {
 
 ## Standard Library
 
-The standard `System` library is imported with `import System`.
+`import System` brings in the standard library.
 
 ### Console
 
@@ -1079,19 +1064,19 @@ p.set_env("CI", "1")
 const code = p.status() !! -1
 ```
 
-Arguments go to the program as a list, never through a shell, so there is
-nothing to quote and nothing to inject. `spawn()` returns a `ChildProcess`
-with pipes you can write to, read from, wait on and kill; `spawn_pty(cols,
-rows)` starts it on a pseudo-terminal instead, for shells and editors —
-`System::Term` makes sense of what it writes and the `TerminalView` control
-shows it. See [SPEC.md](SPEC.md#process).
+Arguments are passed as a list and never go through a shell, so there's no
+quoting to get right and no shell injection. `spawn()` returns a `ChildProcess`
+with pipes to write to and read from, which you can wait on or kill.
+`spawn_pty(cols, rows)` runs it on a pseudo-terminal instead, as shells and
+editors need; `System::Term` interprets the output and the `TerminalView`
+control displays it. See [SPEC.md](SPEC.md#process).
 
 ## Concurrency
 
-Nomen uses **structured concurrency via nurseries**: every concurrent split
-rejoins before its lexical scope exits. Functions are uncolored — you choose to
-run a call concurrently at the call site, so there is no `async`/`await` on
-function signatures.
+Nomen's concurrency is structured: everything started inside a nursery (an
+`async` block) finishes before the block does. There is no function colouring.
+You decide at the call site whether a call runs concurrently, so signatures
+never say `async`.
 
 ```nomen
 func fetch = (uint64 id) {
@@ -1108,11 +1093,10 @@ pub func main = () {
 }
 ```
 
-`Coroutine(...)` runs a call on a lightweight coroutine — the right choice for
-work that waits on I/O, channels or other tasks. A coroutine **parks** while it
-waits instead of blocking its worker, so thousands of waiting tasks cost stacks,
-not threads. `.start()` returns a `Task<T>` handle for waiting on, reading, or
-cancelling the call:
+`Coroutine(...)` runs a call on a coroutine, which suits work that waits on I/O,
+channels or other tasks. A waiting coroutine is parked rather than blocking its
+thread, so thousands of them cost only their stacks. `.start()` returns a
+`Task<T>` for waiting on the call, reading its result or cancelling it:
 
 ```nomen
 func compute = (uint64 n, out uint64) {
@@ -1128,9 +1112,10 @@ pub func main = () {
 }
 ```
 
-For long CPU-bound work, or a call that blocks without parking (a foreign
-function, a blocking system call), use `Thread(...)`: the same call shape and
-`Task<T>` handle, on its own OS thread, so it never holds up the coroutines:
+For long CPU-bound work, or calls that block without parking (foreign functions,
+blocking system calls), use `Thread(...)`. It looks the same and returns the
+same `Task<T>`, but runs as an ordinary job on the worker pool, which grows when
+all its threads are busy (up to 64):
 
 ```nomen
 func compute = (uint64 n) => n + 1
@@ -1145,11 +1130,11 @@ pub func main = () {
 }
 ```
 
-Nurseries can take a `timeout` (milliseconds). Used as a value, `async` yields
-with `let`: `const page = async(timeout = 500) { let Task.race(a.start(), b.start()) } !! ""`
-waits for the first of two tasks, or gives up after 500ms. Tasks communicate by moving `Sendable`
-values, directly or through a typed `Channel<T>`, and respond to cancellation with
-`Task.check_cancelled()!` at their checkpoints:
+A nursery can take a `timeout` in milliseconds. `async` can also produce a
+value: `const page = async(timeout = 500) { let Task.race(a.start(), b.start()) } !! ""`
+takes whichever task finishes first, or `""` after 500ms. Tasks communicate by
+moving `Sendable` values, directly or through a `Channel<T>`, and check for
+cancellation with `Task.check_cancelled()!`:
 
 ```
 func produce = (Channel<string> ch) {
@@ -1169,9 +1154,9 @@ See [ASYNC.md](docs/ASYNC.md) for the full design.
 
 ## Memory Management
 
-Nomen cleans up automatically at scope exit — no garbage collector, no reference
-counting. The compiler inserts the frees for you. Two hooks let types
-participate:
+Nomen frees memory at scope exit. The compiler inserts the frees, with no
+garbage collector or reference counting. Types can hook into construction and
+cleanup:
 
 ```nomen
 mv struct Transaction {
@@ -1187,21 +1172,19 @@ mv struct Transaction {
 }
 ```
 
-- `#init` customizes construction (an auto-generated one exists otherwise)
-- `#destroy` runs at scope exit for values that own resources — a destructor
-  requires `mv struct` (single-owner): copies are move errors and it runs
-  exactly once
-- Heap strings and owned values are freed automatically
+- `#init` customizes construction; without it, one is generated
+- `#destroy` runs once, when the value's owner goes out of scope. It requires an
+  `mv struct`, since copying would run it twice
+- Heap strings and other owned values are freed for you
 
 See [MEMORY.md](docs/MEMORY.md) for the full model.
 
 ## Ownership & Borrows
 
-As shown above, a `mv struct` is the single-owner form and a bare `struct` is
-copyable. `string` is mv too: copying one binding to another requires `mv`
-(transfer) or `.copy()` (deep copy), and `.copy()` on a struct field or
-`return self.name` is the spelled deep copy. `view string` remains the cheap
-non-mv borrow.
+An `mv struct` has one owner, and a plain `struct` is copied. Strings are owned
+too: to pass one to a second binding, either move it with `mv` or duplicate it
+with `.copy()` (including when you `return self.name.copy()`). To borrow without
+copying, use a `view string`.
 
 ```nomen
 mv struct Crate {
@@ -1223,17 +1206,17 @@ var c = Crate(42)
 take(mv c)   // c is invalid after this
 ```
 
-- `mv` transfers ownership — the source is invalid afterwards.
-- `ref` passes a value by reference so the callee can mutate it; the caller must
-  write `ref` at the call site, and a `const` value can't be borrowed mutably.
-- Plain parameters are read-only — take them by value and make a local `var`
-  copy if you need a mutable scratch value the caller never sees.
-- `swap` atomically moves a value out and replaces it with a fresh one
+- `mv` transfers ownership. The source can't be used afterwards.
+- `ref` lets the callee change a value. You write `ref` at the call site too,
+  and can't do this with a `const`.
+- Other parameters are read-only. For a scratch value the caller won't see, copy
+  it into a local `var`.
+- `swap` moves a value out and puts a new one in its place in a single step.
 
-The same borrow machinery backs **non-mv slices**. `string.slice(start, end)`
-returns a `view string` — an O(1) `(ptr, len)` borrow of the source's buffer.
-The checker guarantees a view can't outlive its source and is invalidated once
-the source is reassigned (which frees the buffer it points into):
+Slices are borrows too. `string.slice(start, end)` returns a `view string`,
+which points into the original without copying. The compiler won't let a view
+outlive its source, and rejects it once the source is reassigned, because that
+frees the memory it points to:
 
 ```nomen
 var s = "hello world"
@@ -1243,13 +1226,13 @@ s = "changed"                        // frees s's old buffer → v dangles
 Console.write("\{v.length}")         // Error: borrow invalidated
 ```
 
-See [BORROW.md](docs/BORROW.md) for the rules and the borrow-invalidation checks.
+See [BORROW.md](docs/BORROW.md) for the rules.
 
 ## GUI
 
-Nomen ships a native UI layer in `System::Controls`: windows, text,
-buttons, checkboxes, and a layout engine + compositor. The example app in
-`app/` is a small todo-list GUI built with it.
+`System::Controls` provides native windows, text, buttons and checkboxes, with a
+layout engine and compositor. [`demos/todo`](./demos/todo) is a small todo app
+built with it.
 
 ```nomen
 import System
@@ -1263,18 +1246,16 @@ pub func main = () {
 }
 ```
 
-The layout engine is constraints-down, sizes-up (like Flutter/SwiftUI): parents
-hand each child a size range, children report their intrinsic size, and the
-engine resolves it into pixel frames. See [GUI.md](docs/GUI.md) for the full
-layout and compositor design.
+Layout works as in Flutter and SwiftUI: constraints go down and sizes come up. A
+parent gives each child a size range, the child reports the size it wants, and
+the engine turns that into pixel frames. See [GUI.md](docs/GUI.md).
 
 ## Website and REPL
 
-The website lives in [`site/`](./site). It is a [Torpor](https://torpor.dev)
-app deployed to Cloudflare Workers: the REPL compiles Nomen in the Worker with
-this repository's compiler (the JavaScript backend, with the System library
-embedded at build time) and runs the emitted program in the browser. Start it
-with:
+The website in [`site/`](./site) is a [Torpor](https://torpor.dev) app on
+Cloudflare Workers. Its REPL compiles your code to JavaScript in the Worker,
+using this repository's compiler and a bundled copy of the standard library,
+then runs it in your browser. To start it:
 
 ```bash
 pnpm install
@@ -1285,15 +1266,20 @@ pnpm deploy  # build + wrangler deploy
 
 ## Questions
 
-**Why create a new language?** I'm hoping to find the sweet spot between the ease of use of garbage collected languages and the power of manual memory allocated languages, which I don't think anyone has found yet.
+**Why create a new language?** I'm looking for the sweet spot between the ease
+of garbage-collected languages and the power of manual memory management, which
+I don't think anyone has found yet.
 
-**Was AI used in the development of this programming language?** Yes, at the start of 2026 this was a much smaller hand-developed language with a half implemented C backend. Since then it has gained a fully implemented C backend, fully implemented AArch64 backend, and many features, all produced by AI under human guidance.
+**Was AI used to build it?** Yes. At the start of 2026, Nomen was a much smaller
+hand-written language with a half-finished C backend. Since then it has gained
+complete C and AArch64 backends and many features, all produced by AI under
+human guidance.
 
 ## Benchmarks
 
-Adapted from [Programming Language Benchmarks](https://github.com/hanabi1224/Programming-Language-Benchmarks), plus fibonacci, loops and levenshtein from [bddicken/languages](https://github.com/bddicken/languages). Run with `bench/benchmark.sh` (mean of 10 runs) on my laptop. Any errors in adaptation are my fault.
+These are adapted from [Programming Language Benchmarks](https://github.com/hanabi1224/Programming-Language-Benchmarks), with fibonacci, loops and levenshtein from [bddicken/languages](https://github.com/bddicken/languages). Each figure is the mean of 10 runs of `bench/benchmark.sh` on my laptop. Any mistakes in the adaptations are mine.
 
-Compare is the slower of Nomen's two backends divided by each other language, slowest language first: above 1.0 Nomen is behind it, below 1.0 ahead of it.
+The Compare column divides the slower of Nomen's two backends by each of the other languages, ordered slowest language first. Above 1.0 means Nomen is behind; below 1.0 means it's ahead.
 
 ### Run times
 
