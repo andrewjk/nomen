@@ -328,54 +328,61 @@ pub func outer = () {
 	expect(cfg.blocks.length).toBe(1);
 });
 
-test("benchmark corpus: cfg, liveness, dominance and loops stay consistent", () => {
-	const bench_dir = "bench/nomen";
-	let checked = 0;
-	const check_cfg = (cfg: FunctionCfg): void => {
-		const { liveness, dominance, loops } = analyze_cfg(cfg);
-		// Entry is block 0 and always reachable.
-		expect(cfg.entry).toBe(0);
-		expect(dominance.reachable[0]).toBe(true);
-		for (const b of cfg.blocks) {
-			if (!dominance.reachable[b.id] || b.id === cfg.entry) continue;
-			// Every reachable non-entry block has a valid immediate dominator
-			// whose dominators are a strict subset of its own.
-			const id = dominance.idom[b.id];
-			expect(id).toBeGreaterThanOrEqual(0);
-			for (const d of dominance.dom[id]) expect(dominance.dom[b.id].has(d)).toBe(true);
-			expect(dominance.dom[b.id].has(b.id)).toBe(true);
-		}
-		// Anything live at function entry comes from the name universe.
-		for (const v of liveness.live_in[0]) expect(cfg.names).toContain(v);
-		for (const loop of loops.loops) {
-			expect(dominance.reachable[loop.header]).toBe(true);
-			expect(loop.blocks).toContain(loop.header);
-			for (const latch of loop.latches) expect(loop.blocks).toContain(latch);
-		}
-		checked++;
-		for (const nested of cfg.nested) check_cfg(nested);
-	};
-	for (const file of fs.readdirSync(bench_dir)) {
-		if (!file.endsWith(".nm")) continue;
-		const path = `${bench_dir}/${file}`;
-		const source = join(path, "core");
-		const parsed = parse(source, get_library("core"));
-		const walk = (n: any): any[] => {
-			if (!n || typeof n !== "object") return [];
-			if (Array.isArray(n)) return n.flatMap(walk);
-			const found = n.node_type === "func" ? [n as FunctionNode] : [];
-			return found.concat(
-				Object.keys(n).flatMap((k) => (k === "parent" || k === "scope" ? [] : walk((n as any)[k]))),
-			);
+// Every benchmark in one test: seconds alone, over a minute on a busy machine.
+test(
+	"benchmark corpus: cfg, liveness, dominance and loops stay consistent",
+	{ timeout: 240_000 },
+	() => {
+		const bench_dir = "bench/nomen";
+		let checked = 0;
+		const check_cfg = (cfg: FunctionCfg): void => {
+			const { liveness, dominance, loops } = analyze_cfg(cfg);
+			// Entry is block 0 and always reachable.
+			expect(cfg.entry).toBe(0);
+			expect(dominance.reachable[0]).toBe(true);
+			for (const b of cfg.blocks) {
+				if (!dominance.reachable[b.id] || b.id === cfg.entry) continue;
+				// Every reachable non-entry block has a valid immediate dominator
+				// whose dominators are a strict subset of its own.
+				const id = dominance.idom[b.id];
+				expect(id).toBeGreaterThanOrEqual(0);
+				for (const d of dominance.dom[id]) expect(dominance.dom[b.id].has(d)).toBe(true);
+				expect(dominance.dom[b.id].has(b.id)).toBe(true);
+			}
+			// Anything live at function entry comes from the name universe.
+			for (const v of liveness.live_in[0]) expect(cfg.names).toContain(v);
+			for (const loop of loops.loops) {
+				expect(dominance.reachable[loop.header]).toBe(true);
+				expect(loop.blocks).toContain(loop.header);
+				for (const latch of loop.latches) expect(loop.blocks).toContain(latch);
+			}
+			checked++;
+			for (const nested of cfg.nested) check_cfg(nested);
 		};
-		for (const fn of walk(parsed.root)) {
-			const lowered = lower_function(fn);
-			expect([...lowered.unknown_kinds], `${file}:${fn.name}`).toEqual([]);
-			check_cfg(build_cfg(lowered));
+		for (const file of fs.readdirSync(bench_dir)) {
+			if (!file.endsWith(".nm")) continue;
+			const path = `${bench_dir}/${file}`;
+			const source = join(path, "core");
+			const parsed = parse(source, get_library("core"));
+			const walk = (n: any): any[] => {
+				if (!n || typeof n !== "object") return [];
+				if (Array.isArray(n)) return n.flatMap(walk);
+				const found = n.node_type === "func" ? [n as FunctionNode] : [];
+				return found.concat(
+					Object.keys(n).flatMap((k) =>
+						k === "parent" || k === "scope" ? [] : walk((n as any)[k]),
+					),
+				);
+			};
+			for (const fn of walk(parsed.root)) {
+				const lowered = lower_function(fn);
+				expect([...lowered.unknown_kinds], `${file}:${fn.name}`).toEqual([]);
+				check_cfg(build_cfg(lowered));
+			}
 		}
-	}
-	expect(checked).toBeGreaterThan(0);
-});
+		expect(checked).toBeGreaterThan(0);
+	},
+);
 
 test("swap assignments count the replacement's reads and the rhs source as a def", () => {
 	// `a = b swap Box(c)`: b's old value moves into a (read) AND the

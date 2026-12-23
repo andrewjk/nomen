@@ -234,7 +234,8 @@ pub func nir_demo_ir = (out float) {
 	}
 });
 
-test("benchmark corpus lowers fully — no unknown kinds anywhere", () => {
+// Every benchmark in one test: seconds alone, over a minute on a busy machine.
+test("benchmark corpus lowers fully — no unknown kinds anywhere", { timeout: 240_000 }, () => {
 	const bench_dir = "bench/nomen";
 	for (const file of fs.readdirSync(bench_dir)) {
 		if (!file.endsWith(".nm")) continue;
