@@ -158,6 +158,7 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	bic: {
 		shapes: [
 			["r", "r", "i"],
+			["r", "r", "r"],
 			["f", "f", "f"], // vector `bic v0.16b, …`
 		],
 	},
@@ -480,11 +481,12 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 
 // Two-lane forms asm_vectorize.ts emits: comparisons (all ones or zeros a
 // lane), minimum/maximum and distance; the bitwise selects, which also read
-// their destination; roundings; and shifts by a constant.
+// their destination; roundings; and shifts by a constant. `umaxp` is library
+// code's (String.find_byte): whether any byte of a comparison matched.
 for (const op of ["fcmeq", "fcmgt", "fcmge", "cmeq", "cmgt", "cmge", "cmhi", "cmhs"]) {
 	MNEMONICS[op] = { shapes: [["f", "f", "f"]] };
 }
-for (const op of ["fmax", "fmin", "fabd", "bit", "bif", "bsl"]) {
+for (const op of ["fmax", "fmin", "fabd", "bit", "bif", "bsl", "umaxp"]) {
 	MNEMONICS[op] = { shapes: [["f", "f", "f"]] };
 }
 for (const op of ["not", "fabs", "frintm", "frintp", "frintz", "frintn", "frinta"]) {
