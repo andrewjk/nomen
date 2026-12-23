@@ -1,9 +1,14 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import { eliminate_dead_fp_values_lines } from "../src/build_aarch64/asm_fp_dce";
-import { fp_values_lines, set_fp_values_enabled } from "../src/build_aarch64/asm_fp_values";
+import {
+	fp_values_early_lines,
+	fp_values_lines,
+	set_fp_values_enabled,
+} from "../src/build_aarch64/asm_fp_values";
 import { validate_asm } from "../src/build_aarch64/lift_asm";
 import { fp_results } from "../src/build_aarch64/param_fields";
+import { interpret } from "./asm_interpreter";
 
 // Floats in a loop body stay in registers instead of going through frame
 // slots, general registers and copies.
@@ -211,6 +216,8 @@ describe("asm_fp_values", () => {
 			if (output !== input) rewritten++;
 			if (output[output.indexOf("L:") - 1].startsWith("ldr")) carried++;
 			expect(interpret(output), input.join("\n")).toEqual(interpret(input));
+			const early = fp_values_early_lines(input);
+			expect(interpret(early), input.join("\n")).toEqual(interpret(input));
 		}
 		expect(rewritten).toBeGreaterThan(1000);
 		expect(carried).toBeGreaterThan(200);
@@ -236,72 +243,3 @@ describe("results a function doesn't return", () => {
 		expect(f("// one_word_return f")).toContain("fadd");
 	});
 });
-
-/** Runs the program over 64-bit words; memory it leaves outside its own
- *  frame is the result. */
-function interpret(lines: string[]): [number, string][] {
-	const bits = new BigUint64Array(1);
-	const float = new Float64Array(bits.buffer);
-	const to_float = (b: bigint): number => ((bits[0] = b), float[0]);
-	const to_bits = (f: number): bigint => (
-		(float[0] = f),
-		Number.isNaN(f) ? 0x7ff8n << 48n : bits[0]
-	);
-	const TOP = 4096;
-	const d = Array.from({ length: 32 }, (_, i) => to_bits(1 + i / 7));
-	const x = Array.from({ length: 32 }, (_, i) => BigInt(1000 + i));
-	const memory = new Map<number, bigint>();
-	const read = (a: number): bigint => memory.get(a) ?? to_bits(1 + a / 1024);
-	x[31] = BigInt(TOP);
-	x[1] = 8192n;
-	x[2] = 16384n;
-	const reg = (r: string): bigint =>
-		r[0] === "d" ? d[+r.slice(1)] : x[r === "sp" ? 31 : +r.slice(1)];
-	const set = (r: string, v: bigint): void => {
-		if (r[0] === "d") d[+r.slice(1)] = v;
-		else x[r === "sp" ? 31 : +r.slice(1)] = BigInt.asUintN(64, v);
-	};
-	let less = false;
-	for (let i = 0; i < lines.length; i++) {
-		const t = lines[i].trim();
-		if (t === "ret") break;
-		if (t === "" || t.startsWith("//") || t.startsWith(".") || t.endsWith(":") || t.includes(" = "))
-			continue;
-		if (t === "b.lt L") {
-			if (less) i = lines.indexOf("L:");
-			continue;
-		}
-		const op = t.slice(0, t.indexOf(" "));
-		const args = t.slice(op.length + 1).split(/,\s*(?![^[]*\])/);
-		const value = (a: string): bigint => (a[0] === "#" ? BigInt(a.slice(1)) : reg(a));
-		if (/^(?:ldr|str|ldp|stp)$/.test(op)) {
-			const at = args.findIndex((a) => a[0] === "[");
-			const [base, offset] = args[at].replace(/[[\]!]/g, "").split(/,\s*/);
-			const k = offset ? Number(offset.slice(1)) : 0;
-			let address = Number(reg(base)) + k;
-			if (args[at].endsWith("!")) set(base, BigInt(address));
-			if (args[at + 1]) {
-				address = Number(reg(base));
-				set(base, BigInt(address + Number(args[at + 1].slice(1))));
-			}
-			args.slice(0, at).forEach((r, n) => {
-				if (op[0] === "l") set(r, read(address + 8 * n));
-				else memory.set(address + 8 * n, reg(r));
-			});
-		} else if (op === "cmp") less = value(args[0]) < value(args[1]);
-		else if (op === "mov") set(args[0], value(args[1]));
-		else if (op === "fmov") {
-			set(args[0], args[1][0] === "#" ? to_bits(Number(args[1].slice(1))) : reg(args[1]));
-		} else if (op === "add") set(args[0], value(args[1]) + value(args[2]));
-		else if (op === "sub") set(args[0], value(args[1]) - value(args[2]));
-		else {
-			const [a, b] = [to_float(reg(args[1])), to_float(reg(args[2]))];
-			if (!/^f(?:add|sub|mul)$/.test(op)) throw new Error(`interpret: ${t}`);
-			set(args[0], to_bits(op === "fadd" ? a + b : op === "fsub" ? a - b : a * b));
-		}
-	}
-	return [...memory]
-		.filter(([a]) => a >= TOP)
-		.sort((p, q) => p[0] - q[0])
-		.map(([a, v]): [number, string] => [a, v.toString(16)]);
-}

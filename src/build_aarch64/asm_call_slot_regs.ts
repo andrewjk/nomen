@@ -200,7 +200,8 @@ export function private_frame_top(
 			if (depth < 0) depth = 0;
 		} else if ((m = /\[sp(?:, #(\d+))?\]$/.exec(code))) {
 			const k = m[1] === undefined ? 0 : Number(m[1]);
-			if (k + 16 > depth) return null;
+			const access = /^(\w+) (\w+)/.exec(code);
+			if (!access || k + access_bytes(access[1], access[2]) > depth) return null;
 		} else if ((m = /^add x\d+, sp, #(\d+)$/.exec(code))) {
 			// An address into the pushed area: assume it spans to its top.
 			if (Number(m[1]) >= depth) return null;

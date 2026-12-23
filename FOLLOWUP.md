@@ -955,14 +955,11 @@ The argument loop in `build_function_node.ts` starts with `mov x20, x1`, and
 `exit`. A scratch register with a spill around the `strlen` call, or a save in
 the prologue, would fix it (2026-12-23).
 
-## Scalar float code isn't paired into vectors (aarch64)
+## Repeated float constants each take a register in a loop (aarch64)
 
-A struct-of-arrays nbody (`nomen-blood`, 5,000,000 steps) runs in 177 ms on
-aarch64 against 131 ms for clang on the same C, both without fused multiply-adds.
-With clang's vectorizers off, C takes 166 ms: most of the gap is clang doing the
-same operation on two elements (x and y, or two bodies) in one instruction in
-straight-line code. `asm_vectorize.ts` only handles loops over arrays.
-
-Stack traffic is the smaller part. `asm_fp_values.ts` keeps what fits in
-registers, across iterations too, but the loop has 36 live floats for 32
-registers. By a latency model, making every reload free would save about 7%.
+A loop unrolled from `x.set(i, x.at(i) + 0.01 * vx.at(i))` keeps one copy of
+`0.01` per unrolled use: the program in `test/asm_fp_pairs.test.ts` ("separate
+arrays, end to end") holds 12 registers for two distinct constants. Each copy is
+loaded ahead of the loop on its own. `asm_fp_pairs.ts` and `asm_fp_values.ts`
+have no spilling, so a slightly larger loop gives up for want of those registers.
+One register per distinct value would do (2026-12-23).

@@ -118,7 +118,7 @@ const CONTROL_RE = /^(?:b|bl|blr|br|b\..*|cbn?z|tbn?z|ret|svc|brk)$/;
 const FP_TOKEN_RE = /\b[vqdshb](\d+)\b/;
 const D_TOKEN_RE = /\bd(\d+)\b/g;
 const OTHER_FP_RE = /\b[vqshb]\d+\b/;
-const FRAME_WORD_RE = /^(ldr|ldur|str|stur) ([dx])(\d+), \[x29(?:, #(\d+))?\]$/;
+export const FRAME_WORD_RE = /^(ldr|ldur|str|stur) ([dx])(\d+), \[x29(?:, #(\d+))?\]$/;
 /** A copy or reload into a general register: gone if nothing reads it. */
 const IDLE_RE = /^(?:fmov x\d+, d\d+|ldr x\d+, \[x29(?:, #\d+)?\])$/;
 const CALLER_SAVED = [
@@ -128,7 +128,7 @@ const FOREVER = Infinity;
 /** Attempts per region, each with one more reload left in memory. */
 const MAX_TRIES = 256;
 
-function code(line: string): string {
+export function code(line: string): string {
 	const at = line.indexOf("//");
 	return (at < 0 ? line : line.slice(0, at)).trim();
 }
@@ -143,12 +143,12 @@ function access_size(op: string, reg: Operand): number {
 	return (/^[ws]/.test(name) && name !== "sp" ? 4 : 8) * pair;
 }
 
-function mem_of(p: AsmInstruction): Extract<Operand, { kind: "mem" }> | undefined {
+export function mem_of(p: AsmInstruction): Extract<Operand, { kind: "mem" }> | undefined {
 	for (const o of p.operands) if (o.kind === "mem") return o;
 	return undefined;
 }
 
-function in_region(p: AsmInstruction | null, t: string): boolean {
+export function in_region(p: AsmInstruction | null, t: string): boolean {
 	if (!p || CONTROL_RE.test(p.op)) return false;
 	if (MEMORY_OP_RE.test(p.op) && !STORES.has(p.op) && !LOADS.has(p.op)) return false;
 	if (exact_defs(p).some((d) => d === "x29" || d === "w29")) return false;
@@ -182,18 +182,21 @@ function rewrite_region(
 	end: number,
 	live: Set<number>,
 	carry: number[],
+	early: boolean,
 ): Rewrite | null {
 	const kept_loads = new Set<number>();
 	let best: Rewrite | null = null;
 	for (let tries = 0; tries < MAX_TRIES && !best; tries++) {
-		const r = attempt(m, start, end, live, kept_loads, []);
-		if (r === null) return null;
+		const r = attempt(m, start, end, live, kept_loads, [], early);
+		// With nothing to drop yet, there may still be words to carry.
+		if (r === null) break;
 		if ("lines" in r) best = r;
 		else kept_loads.add(r.line);
 	}
+	if (!best && kept_loads.size > 0) return null;
 	const kept: number[] = [];
-	for (const off of best ? carry : []) {
-		const r = attempt(m, start, end, live, kept_loads, [...kept, off]);
+	for (const off of carry) {
+		const r = attempt(m, start, end, live, kept_loads, [...kept, off], early);
 		if (r === null || !("lines" in r)) continue;
 		best = r;
 		kept.push(off);
@@ -222,6 +225,7 @@ function attempt(
 	live: Set<number>,
 	kept_loads: Set<number>,
 	carry: number[],
+	early: boolean,
 ): Rewrite | Forward | null {
 	const items: Item[] = [];
 	const values: Value[] = [];
@@ -409,7 +413,10 @@ function attempt(
 	/** Whether a reload's value was itself loaded, not computed here. */
 	const settled = (f: Forward): boolean =>
 		f.value.def < 0 || code(items[(f.value.def - 1) / 2].text).startsWith("ld");
-	const usable = [...CALLER_SAVED, ...[...written].filter((r) => r >= 8 && r < 16)];
+	const usable = [
+		...CALLER_SAVED.filter((r) => !early || r >= 16 || written.has(r)),
+		...[...written].filter((r) => r >= 8 && r < 16),
+	];
 	// A carried word's two values share a register, one no other value has to
 	// be moved into at the end.
 	for (const { first, last } of carried) {
@@ -483,7 +490,7 @@ function attempt(
 }
 
 /** The [start, end] line ranges a backward branch closes. */
-function loop_ranges(m: FpModel): [number, number][] {
+export function loop_ranges(m: FpModel): [number, number][] {
 	const labels = new Map<string, number>();
 	const out: [number, number][] = [];
 	for (let i = 0; i < m.lines.length; i++) {
@@ -502,7 +509,7 @@ function loop_ranges(m: FpModel): [number, number][] {
  * the branch that closes it jumps there; or null. Unused labels and the
  * counter's arithmetic (no memory, no FP register) may sit before the branch.
  */
-function whole_loop(
+export function whole_loop(
 	m: FpModel,
 	loops: [number, number][],
 	start: number,
@@ -530,7 +537,7 @@ function whole_loop(
 	return label;
 }
 
-function rewrite_chunk(chunk: string): string | null {
+function rewrite_chunk(chunk: string, early: boolean): string | null {
 	const m = fp_model(chunk);
 	if (!m) return null;
 	const loops = loop_ranges(m);
@@ -547,9 +554,9 @@ function rewrite_chunk(chunk: string): string | null {
 				live_after ??= fp_units_after(m);
 				const live = live_after(last);
 				if (live) {
-					const loop = whole_loop(m, loops, start, last);
+					const loop = early ? null : whole_loop(m, loops, start, last);
 					const carry = loop === null ? [] : carry_candidates(m, start, last);
-					const r = rewrite_region(m, start, last, live, carry);
+					const r = rewrite_region(m, start, last, live, carry, early);
 					if (r) {
 						replaced.set(start, { end: last, lines: r.lines });
 						if (loop !== null && r.before.length > 0) inserted.set(loop, r.before);
@@ -581,11 +588,24 @@ function rewrite_chunk(chunk: string): string | null {
 }
 
 const memo = new_chunk_memo();
+const early_memo = new_chunk_memo();
+
+/** The first of two runs: clears the copies and round trips for
+ *  asm_fp_pairs.ts, but carries nothing between iterations and takes no
+ *  argument register the loop doesn't already use. A call after the loop
+ *  would seem to read it. */
+export function fp_values_early_lines(input: string[]): string[] {
+	return run(input, true);
+}
 
 /** fp_values over lines: returns `input` itself when nothing changed. */
 export function fp_values_lines(input: string[]): string[] {
+	return run(input, false);
+}
+
+function run(input: string[], early: boolean): string[] {
 	if (!fp_values_on) return input;
-	const cache = chunk_memo(memo);
+	const cache = chunk_memo(early ? early_memo : memo);
 	const out: string[] = [];
 	let changed = false;
 	for (const [start, end] of function_chunk_bounds(input)) {
@@ -594,7 +614,7 @@ export function fp_values_lines(input: string[]): string[] {
 			const key = join_lines(lines);
 			let text = cache.get(key);
 			if (text === undefined) {
-				text = rewrite_chunk(key);
+				text = rewrite_chunk(key, early);
 				cache.set(key, text);
 			}
 			if (text !== null) {

@@ -29,7 +29,8 @@ import {
 	reset_passthrough_foreign,
 } from "./build_aarch64/asm_foreign_direct.ts";
 import { eliminate_dead_fp_values_lines } from "./build_aarch64/asm_fp_dce.ts";
-import { fp_values_lines } from "./build_aarch64/asm_fp_values.ts";
+import { fp_pairs_lines } from "./build_aarch64/asm_fp_pairs.ts";
+import { fp_values_early_lines, fp_values_lines } from "./build_aarch64/asm_fp_values.ts";
 import { global_copy_prop_lines } from "./build_aarch64/asm_global_copy_prop.ts";
 import { convert_loop_invariant_branches_lines } from "./build_aarch64/asm_if_convert.ts";
 import { remove_inline_rebinds_lines } from "./build_aarch64/asm_inline_rebind.ts";
@@ -1267,12 +1268,19 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Floats in a loop body stay in registers instead of going through
 		// frame slots and copies (see asm_fp_values.ts). After the vector
 		// passes, which match the shapes it rewrites.
-		step(fp_values_lines);
+		step(fp_values_early_lines);
 		// Stores to frame slots nothing reads (see asm_unread_stores.ts).
 		step(unread_stores_lines);
 		// What all the folds above left computed and unread (see
 		// asm_late_dce.ts).
 		step(late_dce_lines);
+		// Matching float work in a loop body goes two lanes at a time (see
+		// asm_fp_pairs.ts). Once the passes above have cleared its copies.
+		step(fp_pairs_lines);
+		// The loops it left alone use every register that is free, which can
+		// take the last read of a slot.
+		step(fp_values_lines);
+		step(unread_stores_lines);
 		// Values parked in callee-saved registers that no call crosses move
 		// to scratch ones, saves and all (see asm_save_free_regs.ts).
 		step(save_free_regs_lines);

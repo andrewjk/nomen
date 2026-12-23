@@ -192,7 +192,8 @@ test("a string-concat loop refuses the pin (hang receipt)", () => {
 	// value) — calls no call-free model flags — so a scratch-pinned
 	// induction would be clobbered mid-iteration (observed as a hang:
 	// the step never advanced the compared value). The heap-freedom
-	// proof refuses the pin; the induction stays slot-resident.
+	// proof refuses the pin; the induction stays in its slot, or in a register
+	// that calls preserve.
 	const code = compile(
 		`
 import System
@@ -209,7 +210,7 @@ pub func main = () {
 		true,
 	);
 	const loop = hot_loop(code);
-	expect(loop.update).toContain("x29");
+	expect(loop.update).toMatch(/x29|add (x19|x2[0-8]), \1, #1/);
 	expect(loop.pre).not.toMatch(/ldr x[4-8], \[x29, #\d+\]/);
 });
 

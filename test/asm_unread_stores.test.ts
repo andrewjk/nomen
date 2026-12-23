@@ -45,6 +45,36 @@ describe("asm_unread_stores", () => {
 		}
 	});
 
+	const ROUND_TRIP = ["ldr d19, [x29, #48]", "L1:", "fadd d1, d1, d2", "cbnz x0, L1"];
+
+	test("a float slot loaded only to be stored back is dropped, loads and all", () => {
+		expect(run([...ROUND_TRIP, "str d19, [x29, #48]"])).toEqual(ROUND_TRIP.slice(1));
+	});
+
+	test("a float slot whose load is used keeps its stores", () => {
+		for (const use of ["str d19, [x1]", "fmov x3, d19", "str d19, [x29, #40]"]) {
+			const body = ["L1:", "ldr d19, [x29, #48]", use, "str d19, [x29, #48]"];
+			body.push("ldr d3, [x29, #40]", "str d3, [x1]", "cbnz x0, L1");
+			expect(run(body)).toEqual(body);
+		}
+	});
+
+	test("two float slots that only feed each other are dropped together", () => {
+		const swap = ["ldr d19, [x29, #40]", "ldr d20, [x29, #48]"];
+		const back = ["str d19, [x29, #48]", "str d20, [x29, #40]"];
+		expect(run(["L1:", ...swap, ...back, "cbnz x0, L1"])).toEqual(["L1:", "cbnz x0, L1"]);
+		const used = ["L1:", ...swap, "str d19, [x1]", ...back, "cbnz x0, L1"];
+		expect(run(used)).toEqual(used);
+	});
+
+	test("the last outgoing argument doesn't reach into the frame", () => {
+		const call = ["sub sp, sp, #16", "str x9, [sp, #8]", "bl g", "add sp, sp, #16"];
+		expect(run(["str x0, [x29, #48]", ...call])).toEqual(call);
+		const wide = ["str x0, [x29, #48]", ...call];
+		wide[2] = "str q0, [sp, #8]";
+		expect(run(wide)).toEqual(wide);
+	});
+
 	test("stores into an object whose address is taken stay", () => {
 		const body = ["str x1, [x29, #24]", "add x0, x29, #16", "bl g"];
 		expect(run(body)).toEqual(body);

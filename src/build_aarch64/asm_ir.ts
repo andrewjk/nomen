@@ -327,6 +327,11 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	// FADDP (scalar): horizontal pair-add — `faddp d0, v2.2d` (the NEON
 	// reduction's 2-lane float combine).
 	faddp: { shapes: [["f", "f"]] },
+	// Two registers' lanes as one: both first halves, both second halves, and
+	// the second half of one with the first of the other (asm_fp_pairs.ts).
+	zip1: { shapes: [["f", "f", "f"]] },
+	zip2: { shapes: [["f", "f", "f"]] },
+	ext: { shapes: [["f", "f", "f", "i"]] },
 	// ADDP (scalar) / ADDV (add-across): the integer `+` reduction's
 	// horizontal combines — wrap-exact under any association.
 	addp: { shapes: [["f", "f"]] },

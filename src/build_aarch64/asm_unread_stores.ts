@@ -1,4 +1,6 @@
+import { join_lines } from "../build_common/asm_lines.ts";
 import { access_bytes, unreachable_slots } from "./asm_call_slot_regs.ts";
+import { fp_model, fp_units_after } from "./asm_fp_dce.ts";
 import { function_end, function_entries, function_names } from "./asm_function_extent.ts";
 
 /**
@@ -17,6 +19,17 @@ import { function_end, function_entries, function_names } from "./asm_function_e
  * frame takes that struct's address. This asks less (no read anywhere in the
  * function) and so can look further: at every slot that no address taken can
  * reach (unreachable_slots, from the frame's own list of its objects).
+ *
+ * A float local that a loop keeps in a register is loaded ahead of the loop and
+ * stored after it, read or not:
+ *
+ *     ldr d11, [x29, #680]                (d11 is written before it is read)
+ *     loop: …                       →     loop: …
+ *     str d11, [x29, #680]
+ *
+ * Where that load is the slot's only read, the two keep each other alive.
+ * Such slots are dropped too, loads and all: without the stores, the register
+ * is dead after every load (asm_fp_dce.ts's liveness).
  *
  * A variadic C function reads its arguments from the stack, where the bottom of
  * the frame is when nothing has been pushed: a function that calls one is
@@ -38,42 +51,138 @@ export function set_unread_stores_enabled(enabled: boolean): void {
 const ACCESS_RE = /^(\w+) ([xwdsqbh])(?:\d+|zr)\b.*\[x29(?:, #(\d+))?\]$/;
 const VARIADIC_RE =
 	/^bl _(?:\w*printf|\w*scanf|open|openat|fcntl|ioctl|syslog|execlp?|execle|v?err\w*|v?warn\w*)\b/;
+const FLOAT_LOAD_RE = /^ldr d(\d+), /;
 const STORE_OPS = new Set(["str", "strb", "strh", "stp"]);
 
-function rewrite_function(lines: string[], start: number, end: number): boolean {
+/** The words whose loads only feed stores back to the same words: with those
+ *  stores gone, every register they load is dead. */
+function round_trips(
+	lines: string[],
+	start: number,
+	end: number,
+	stores: Map<number, number[]>,
+	loads: Map<number, { line: number; reg: number }[]>,
+): Set<number> {
+	const words = new Set([...loads.keys()].filter((w) => stores.has(w)));
+	while (words.size > 0) {
+		const chunk = lines.slice(start, end);
+		for (const w of words) for (const i of stores.get(w)!) chunk[i - start] = "";
+		const m = fp_model(join_lines(chunk));
+		if (!m) return new Set();
+		const live_after = fp_units_after(m);
+		const kept = [...words].filter((w) =>
+			loads.get(w)!.some(({ line, reg }) => live_after(line - start)?.has(reg) !== false),
+		);
+		if (kept.length === 0) break;
+		for (const w of kept) words.delete(w);
+	}
+	return words;
+}
+
+interface Access {
+	line: number;
+	op: string;
+	off: number;
+	/** The 8-byte words it touches. */
+	words: number[];
+}
+
+/** The function's frame accesses, with its first line past the frame setup;
+ *  or null when one can't be followed, or the frame may hold arguments. */
+function frame_accesses(
+	lines: string[],
+	start: number,
+	end: number,
+): { body: number; list: Access[] } | null {
 	let body = -1;
 	// main copies its arguments before it sets up the frame.
-	for (let i = start + 1; i < end; i++) {
+	for (let i = start; i < end; i++) {
 		if (lines[i].trim() === "mov x29, sp") {
 			body = i + 1;
 			break;
 		}
 	}
-	if (body < 0) return false;
-	const stores: { line: number; words: number[] }[] = [];
-	const read = new Set<number>();
+	if (body < 0) return null;
+	const list: Access[] = [];
 	for (let i = body; i < end; i++) {
-		const at = lines[i].indexOf("//");
-		const t = (at < 0 ? lines[i] : lines[i].slice(0, at)).trim();
-		if (VARIADIC_RE.test(t)) return false;
+		const t = code_of(lines[i]);
+		if (VARIADIC_RE.test(t)) return null;
 		if (!t.includes("[x29")) continue;
 		const m = ACCESS_RE.exec(t);
-		if (!m) return false;
+		if (!m) return null;
 		const off = Number(m[3] ?? 0);
 		const words: number[] = [];
 		for (let w = off - (off % 8); w < off + access_bytes(m[1], m[2]); w += 8) words.push(w);
-		if (STORE_OPS.has(m[1])) stores.push({ line: i, words });
-		else for (const w of words) read.add(w);
+		list.push({ line: i, op: m[1], off, words });
 	}
-	const unread = stores.filter((s) => s.words.every((w) => !read.has(w)));
-	if (unread.length === 0) return false;
-	const unreachable = unreachable_slots(lines, start, body, end);
+	return { body, list };
+}
+
+function code_of(line: string): string {
+	const at = line.indexOf("//");
+	return (at < 0 ? line : line.slice(0, at)).trim();
+}
+
+/** Whether nothing outside lines [from, to] can read the word at `off`, for a
+ *  whole function's lines; null when that isn't known for any word. */
+export function words_read_only_within(
+	lines: string[],
+	from: number,
+	to: number,
+): ((off: number) => boolean) | null {
+	const accesses = frame_accesses(lines, 0, lines.length);
+	const unreachable = accesses && unreachable_slots(lines, 0, accesses.body, lines.length);
+	if (!accesses || !unreachable) return null;
+	const read = new Set<number>();
+	for (const a of accesses.list) {
+		if (STORE_OPS.has(a.op) || (a.line >= from && a.line <= to)) continue;
+		for (const w of a.words) read.add(w);
+	}
+	return (off) => off % 8 === 0 && !read.has(off) && unreachable(off);
+}
+
+function rewrite_function(lines: string[], start: number, end: number): boolean {
+	const accesses = frame_accesses(lines, start, end);
+	if (!accesses) return false;
+	const stores: Access[] = [];
+	const read = new Set<number>();
+	const float_loads = new Map<number, { line: number; reg: number }[]>();
+	for (const a of accesses.list) {
+		if (STORE_OPS.has(a.op)) {
+			stores.push(a);
+			continue;
+		}
+		const load = a.off % 8 === 0 ? FLOAT_LOAD_RE.exec(code_of(lines[a.line])) : null;
+		if (load) {
+			const list = float_loads.get(a.off) ?? [];
+			list.push({ line: a.line, reg: Number(load[1]) });
+			float_loads.set(a.off, list);
+		} else for (const w of a.words) read.add(w);
+	}
+	// Words read only by float loads, each stored whole and on its own.
+	const only_floats = new Map([...float_loads].filter(([w]) => !read.has(w)));
+	const stored = new Map<number, number[]>();
+	for (const s of stores) {
+		for (const w of s.words) {
+			if (s.words.length > 1) only_floats.delete(w);
+			else stored.set(w, [...(stored.get(w) ?? []), s.line]);
+		}
+	}
+	const unloaded = (w: number): boolean => !read.has(w) && !float_loads.has(w);
+	const unread = stores.filter((s) => s.words.every(unloaded));
+	if (unread.length === 0 && only_floats.size === 0) return false;
+	const unreachable = unreachable_slots(lines, start, accesses.body, end);
 	if (!unreachable) return false;
 	let any = false;
-	for (const s of unread) {
-		if (!s.words.every(unreachable)) continue;
-		lines[s.line] = "";
+	const drop = (line: number): void => {
+		lines[line] = "";
 		any = true;
+	};
+	for (const s of unread) if (s.words.every(unreachable)) drop(s.line);
+	for (const w of only_floats.keys()) if (!unreachable(w)) only_floats.delete(w);
+	for (const w of round_trips(lines, start, end, stored, only_floats)) {
+		for (const i of stored.get(w)!) drop(i);
+		for (const { line } of only_floats.get(w)!) drop(line);
 	}
 	return any;
 }

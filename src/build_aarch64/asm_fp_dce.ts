@@ -660,15 +660,54 @@ export function fp_model(chunk: string): FpModel | null {
 	return build_model(chunk);
 }
 
-/** The FP registers live just after a line, for a model from fp_model. */
+/** The FP registers live just after a line, for a model from fp_model. A call
+ *  counts as reading d4–d7 only where one of them can hold something. */
 export function fp_units_after(m: FpModel): (line: number) => Set<number> | null {
 	const after = live_after(m as ChunkModel, []);
+	const empty = unset_args(m);
 	return (line) => {
 		const live = after[line];
 		if (!live) return null;
 		const out = new Set<number>();
-		for (let u = 0; u < 32; u++) if (live.has(u)) out.add(u);
+		for (let u = 0; u < 32; u++) if (live.has(u) && !empty(line, u)) out.add(u);
 		return out;
+	};
+}
+
+/**
+ * Whether a register in d4–d7 holds nothing just after a line: on every path
+ * there, a call came after the last line that names it. A call overwrites the
+ * scratch registers and returns nothing in these four (asm_call_clobbers.ts,
+ * which keeps values across calls, runs after every pass that asks).
+ */
+function unset_args(m: FpModel): (line: number, unit: number) => boolean {
+	const HIGH_ARGS = 0b11110000;
+	const through = (b: number, set: number, to: number): number => {
+		for (let i = m.blocks[b].start; i <= to; i++) {
+			if (m.kind[i] !== "instr") continue;
+			const op = m.parsed[i]?.op;
+			if (op === "bl" || op === "blr") set = 0;
+			for (const u of text_fp_units(m.lines[i])) set |= (1 << u) & HIGH_ARGS;
+		}
+		return set;
+	};
+	// What may be set where each block starts; all four on entry.
+	const at_start = m.blocks.map((_, b) => (b === 0 ? HIGH_ARGS : 0));
+	const reached = m.blocks.map((_, b) => b === 0);
+	const work = [0];
+	for (let b = work.pop(); b !== undefined; b = work.pop()) {
+		const set = through(b, at_start[b], m.blocks[b].end);
+		for (const next of m.blocks[b].succ) {
+			if (reached[next] && (at_start[next] | set) === at_start[next]) continue;
+			reached[next] = true;
+			at_start[next] |= set;
+			work.push(next);
+		}
+	}
+	return (line, unit) => {
+		if (unit < 4 || unit > 7) return false;
+		const b = m.blocks.findIndex((x) => x.start <= line && line <= x.end);
+		return b >= 0 && reached[b] && (through(b, at_start[b], line) & (1 << unit)) === 0;
 	};
 }
 

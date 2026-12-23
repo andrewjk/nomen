@@ -158,9 +158,11 @@ Console.write_line("\\{t} \\{sum(local)} \\{total_length([name.copy(), name + "c
 		expect(parsed.errors).toEqual([]);
 		const code = build(parsed.root, { arch: "aarch64" }).code;
 		const main = code.slice(code.indexOf("\n_main:"));
-		// Four frame blocks addressed off x29 (then stored to the temp's slot),
-		// one per borrowed temp.
-		const blocks = main.match(/add x0, x29, #\d+\n(?:mov x9, x0\n)?str x0, \[x29, #\d+\]/g);
+		// Four frame blocks addressed off x29 (then kept in the temp's slot, or
+		// in a register calls preserve), one per borrowed temp.
+		const blocks = main.match(
+			/add x0, x29, #\d+\n(?:mov x9, x0\n)?(?:str x0, \[x29, #\d+\]|mov x2\d, x0)/g,
+		);
 		expect(blocks?.length).toBe(4);
 	});
 });
