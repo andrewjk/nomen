@@ -4,6 +4,7 @@ import { fold_address_arithmetic_lines } from "./build_aarch64/asm_addr_fold.ts"
 import { arith_fuse_lines } from "./build_aarch64/asm_arith_fuse.ts";
 import { branch_cinc_lines } from "./build_aarch64/asm_branch_cinc.ts";
 import { invert_branch_over_branch_lines } from "./build_aarch64/asm_branch_invert.ts";
+import { call_clobbers_lines } from "./build_aarch64/asm_call_clobbers.ts";
 import { call_frame_lines } from "./build_aarch64/asm_call_frame.ts";
 import { keep_call_slots_in_registers_lines } from "./build_aarch64/asm_call_slot_regs.ts";
 import { coalesce_copies_lines } from "./build_aarch64/asm_coalesce.ts";
@@ -244,7 +245,7 @@ function asm_pass_skips(): ((name: string) => boolean) | undefined {
 export function asm_pass_names(): string[] {
 	return [...ASM_PASS_NAMES];
 }
-const ASM_PASS_NAMES = new Set<string>();
+const ASM_PASS_NAMES = new Set<string>(["call_clobbers_lines"]);
 
 export default function build(root: BaseNode, options: BuildOptions = {}): BuildResult {
 	// Release-mode AST pre-pass shared by both native backends: re-root
@@ -1613,6 +1614,14 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				a64_lines = flat_lines(copy_fold_lines(a64_lines));
 				a64_lines = flat_lines(drop_self_moves_lines(a64_lines));
 				a64_lines = flat_lines(loop_step_copy_lines(a64_lines));
+				// Values live across calls to functions of this program that
+				// leave scratch registers alone move to those, saves and all
+				// (see asm_call_clobbers.ts). Every pass above takes a call to
+				// overwrite all of them, so none may run after this one; and
+				// only a whole program has every callee's final body.
+				if ((options.emit_mode ?? "all") === "all" && !asm_pass_skips()?.("call_clobbers_lines")) {
+					a64_lines = flat_lines(call_clobbers_lines(a64_lines));
+				}
 				// Small loops stay clear of 4 KB boundaries (see
 				// asm_page_loops.ts). Last: every pass above reads a
 				// `.p2align` as the start of a function.

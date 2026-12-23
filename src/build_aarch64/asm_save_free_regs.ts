@@ -1,6 +1,13 @@
 import { analyze_cfg } from "./asm_cycle_dead_moves.ts";
 import { function_end, function_entries, function_names } from "./asm_function_extent.ts";
-import { defs_mask, MASK_WORDS, mask_or, transfer_mask, xw_live } from "./asm_liveness.ts";
+import {
+	defs_mask,
+	MASK_WORDS,
+	mask_or,
+	type RegMask,
+	transfer_mask,
+	xw_live,
+} from "./asm_liveness.ts";
 
 /**
  * Callee-saved registers that hold nothing across a call.
@@ -46,9 +53,9 @@ const SCRATCH = ["x9", "x10", "x11", "x12", "x13", "x14", "x15"];
 const LDP_FRAME = "ldp x29, x30, [sp], #16";
 const SAVED = "x(?:19|2[0-8])";
 const SAVE_RE = new RegExp(`^str (${SAVED}), \\[sp, #-16\\]!$`);
-const SAVE_PAIR_RE = new RegExp(`^stp (${SAVED}), (${SAVED}), \\[sp, #-16\\]!$`);
+const SAVE_PAIR_RE = new RegExp(`^stp (${SAVED}), (${SAVED}), \\[sp, #-(?:16|32)\\]!$`);
 const RESTORE_RE = new RegExp(`^ldr (${SAVED}), \\[sp\\], #16$`);
-const RESTORE_PAIR_RE = new RegExp(`^ldp (${SAVED}), (${SAVED}), \\[sp\\], #16$`);
+const RESTORE_PAIR_RE = new RegExp(`^ldp (${SAVED}), (${SAVED}), \\[sp\\], #(?:16|32)$`);
 const PARK_RE = new RegExp(`^mov ${SAVED}, x[0-7]$`);
 const OTHER_PROLOGUE_RE = /^(?:str d\d+, \[sp, #-16\]!|\/\/.*)?$/;
 const X29_OFFSET_RE = /\[x29, #(-?\d+)|\bx29, #(\d+)/;
@@ -60,7 +67,23 @@ interface Save {
 	pops: number[];
 }
 
-function rewrite_function(lines: string[], start: number, end: number): boolean {
+/** What a called function overwrites, and a note that the caller now keeps a
+ *  value in a scratch register across it (asm_call_clobbers.ts). */
+export interface CalleeClobbers {
+	/** The registers `name` may overwrite, or null when it isn't known. */
+	of(name: string): RegMask | null;
+	rely(name: string, reg: string): void;
+}
+
+/** Move the callee-saved registers of the function in [start, end) to scratch
+ *  ones where that is safe. With `callees`, one that is live across calls
+ *  moves too, if every callee is known to leave the scratch register alone. */
+export function free_saved_registers(
+	lines: string[],
+	start: number,
+	end: number,
+	callees?: CalleeClobbers,
+): boolean {
 	const saves: Save[] = [];
 	const parks: number[] = [];
 	let frame = 0;
@@ -121,7 +144,8 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 	const wanted = new Set(open.flatMap((s) => s.regs));
 	const busy = new Map<string, Uint8Array>();
 	for (const r of [...wanted, ...SCRATCH]) busy.set(r, new Uint8Array(chunk.length));
-	const crosses = new Set<string>();
+	const crosses = new Map<string, Set<string>>();
+	const clobbers = new Map<string, RegMask | null>();
 	for (let bi = 0; bi < a.blocks.length; bi++) {
 		const blk = a.blocks[bi];
 		const live = new Uint32Array(MASK_WORDS);
@@ -131,10 +155,19 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 			const p = a.parsed[i];
 			if (!p) return false;
 			const call = p.op === "bl" || p.op === "blr";
-			const defs = defs_mask(p);
+			const target = p.operands[0];
+			const callee = p.op === "bl" && target?.kind === "label" ? target.name : "";
+			if (call && !clobbers.has(callee)) {
+				clobbers.set(callee, (callee && callees?.of(callee)) || null);
+			}
+			const defs = (call && clobbers.get(callee)) || defs_mask(p);
 			for (const [r, at] of busy) {
 				const lives = xw_live(live, r);
-				if (lives && call && wanted.has(r)) crosses.add(r);
+				if (lives && call && wanted.has(r)) {
+					const over = crosses.get(r);
+					if (over) over.add(callee);
+					else crosses.set(r, new Set([callee]));
+				}
 				if (lives || xw_live(defs, r)) at[i] = 1;
 			}
 			transfer_mask(p, live);
@@ -144,14 +177,17 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 	const named = new Set<string>();
 	for (const l of chunk) for (const m of l.matchAll(/\b[xw](\d+)\b/g)) named.add(`x${m[1]}`);
 	const home = new Map<string, string>();
-	for (const save of open) {
+	// Single saves first: each takes one register to drop a push and its pops.
+	for (const save of [...open].sort((x, y) => x.regs.length - y.regs.length)) {
 		// Half a pair saves nothing.
-		if (save.regs.some((r) => crosses.has(r))) continue;
+		const crossed = save.regs.map((r) => [...(crosses.get(r) ?? [])]);
+		if (crossed.some((over) => over.some((c) => !clobbers.get(c)))) continue;
 		const picked: string[] = [];
-		for (const r of save.regs) {
+		for (const [k, r] of save.regs.entries()) {
 			const mine = busy.get(r)!;
 			const free = (s: string): boolean =>
 				!picked.includes(s) &&
+				!crossed[k].some((c) => xw_live(clobbers.get(c)!, s)) &&
 				(!named.has(s) || !busy.get(s)!.some((b, i) => b !== 0 && mine[i] !== 0));
 			const s = SCRATCH.find((c) => !named.has(c) && free(c)) ?? SCRATCH.find(free);
 			if (!s) break;
@@ -161,6 +197,7 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		save.regs.forEach((r, k) => {
 			const s = picked[k];
 			home.set(r, s);
+			for (const c of crossed[k]) callees!.rely(c, s);
 			const at = busy.get(s)!;
 			const mine = busy.get(r)!;
 			// Unnamed, it was live nowhere (a system call reads every
@@ -199,7 +236,7 @@ export function save_free_regs_lines(input: string[]): string[] {
 	let any = false;
 	for (let c = 0; c < entries.length; c++) {
 		const hard_end = c + 1 < entries.length ? entries[c + 1] : lines.length;
-		if (rewrite_function(lines, entries[c], function_end(lines, entries[c], names, hard_end))) {
+		if (free_saved_registers(lines, entries[c], function_end(lines, entries[c], names, hard_end))) {
 			any = true;
 		}
 	}
