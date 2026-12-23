@@ -682,10 +682,13 @@ function separate_namespace_function(func: FunctionNode, status: CheckStatus): b
 		const other_ns = decl_namespace(other);
 		if (other_ns === undefined || other_ns === ns) return false;
 	}
+	const library_count = [func, ...others].filter((f) => f.is_library).length;
 	for (const f of [func, ...others]) {
 		if (f.is_library && f.visibility === "pub") continue;
 		const prefix = `${namespace_label(decl_namespace(f)!)}__`;
+		if (library_count > 1) f.prebuilt_label = undefined;
 		if (f.label_name?.startsWith(prefix)) continue;
+		if (f.is_library && library_count === 1) f.prebuilt_label = f.label_name ?? f.name;
 		f.label_name = `${prefix}${f.label_name ?? f.name}`;
 	}
 	return true;

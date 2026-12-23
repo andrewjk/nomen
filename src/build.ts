@@ -164,6 +164,7 @@ import { stamp_last_use_moves } from "./check/utils/last_use.ts";
 import default_platform from "./default_platform.ts";
 import BaseNode from "./nodes/BaseNode.ts";
 import { child_nodes } from "./nodes/child_nodes.ts";
+import type FunctionNode from "./nodes/FunctionNode.ts";
 import RawNode from "./nodes/RawNode.ts";
 import type RootNode from "./nodes/RootNode.ts";
 import type BuildResult from "./types/BuildResult.ts";
@@ -280,6 +281,12 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		);
 	}
 	if (options.arch === "js") return build_js(root, { target: options.js_target });
+	if (options.emit_mode === "user" && options.system_struct_names) {
+		for (const node of (root as RootNode).statements) {
+			const func = node as FunctionNode;
+			if (node.node_type === "func" && func.prebuilt_label) func.label_name = func.prebuilt_label;
+		}
+	}
 	let status: BuildStatus = {
 		root,
 		structs: [],

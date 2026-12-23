@@ -177,4 +177,19 @@ describe("system library cache (nomen test split build)", () => {
 		expect(codes.aarch64).toContain("\nHolder_Mini_init:\n");
 		expect(codes.c).toMatch(/Holder_Mini_size\([^;]*\{/);
 	});
+
+	test("a foreign func System also declares keeps System's own label", async () => {
+		const codes = await split_code(`foreign func labs = (int n, out int)
+
+func run = () {
+	var h = Holder<Mini>(Mini(3))
+	var n = h.size() + labs(-2)
+}
+`);
+		// The library's call goes to the label the System object exports.
+		expect(codes.aarch64).toContain("bl _foreign_labs\n");
+		expect(codes.aarch64).not.toContain("System__foreign_labs");
+		expect(codes.c).toMatch(/[^_]foreign_labs\(/);
+		expect(codes.c).not.toContain("System__foreign_labs");
+	});
 });

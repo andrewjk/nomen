@@ -111,6 +111,14 @@ export function compile_test_file(request: CompileRequest): CompileResult {
 			// twin of the aarch64 postprocess's user__ rename).
 			try {
 				const system_h = fs.readFileSync(system.header, "utf8");
+				// The same for a `foreign func` both declare.
+				for (const m of headers.matchAll(/^\/\/ Extern \w+ -> \w+\n[^\n(]*\b(\w+)\(/gm)) {
+					const name = m[1];
+					if (!new RegExp(`^[^\\n(]*\\b${name}\\(`, "m").test(system_h)) continue;
+					const re = new RegExp(`\\b${name}\\b`, "g");
+					code = code.replace(re, `user__${name}`);
+					headers = headers.replace(re, `user__${name}`);
+				}
 				for (const m of code.matchAll(/^\/\/ Func (\w+)\n[^\n(]*\b(\w+)\(/gm)) {
 					const name = m[1];
 					if (m[2] !== name || !system_h.includes(`// Func ${name}\n`)) continue;
