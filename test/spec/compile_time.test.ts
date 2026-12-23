@@ -263,6 +263,39 @@ describe("compile_time_conditionals", () => {
 		).toBe(true);
 	});
 
+	test("#{...} names a type anywhere a type can go", () => {
+		const body = `
+		@soa
+		pub struct Star {
+			pub var int x
+			pub var float y
+		}
+
+		#for t of META.types_with("soa") {
+			pub mv struct #{t.name}Columns {
+				#for f of META.info(#t).fields {
+					pub mv #{f.name} = List<#{f.type}>()
+				}
+				pub func push = (ref self, #{t.name} row) {
+					#for f of META.info(#t).fields {
+						f.get(self).push(f.get(row))
+					}
+				}
+			}
+		}
+
+		func probe = () {
+			var stars = StarColumns()
+			stars.push(Star(3, 8.5))
+			stars.push(Star(6, 1.5))
+			for x of stars.x {
+				Console.write_line("\\{x}")   // 3, then 6
+			}
+		}
+	`;
+		expect(compile_main(body, { arch: "c", platform: "macos" })).toEqual([]);
+	});
+
 	test("a struct-body #for generates fields and methods via $ splices", () => {
 		const body = `
 		pub struct Base {

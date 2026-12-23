@@ -602,7 +602,7 @@ module.exports = grammar({
 			prec(
 				1,
 				seq(
-					field("name", choice($._type_identifier, $.qualified_type)),
+					field("name", choice($._type_identifier, $.qualified_type, $.template_name)),
 					field("arguments", $.type_arguments),
 				),
 			),
@@ -660,6 +660,8 @@ module.exports = grammar({
 				$.boolean,
 				$.null,
 				$.qualified_identifier,
+				// `#{t.name}Columns()`
+				$.template_name,
 				$.generic_name,
 				$.enum_shorthand,
 				$.array_literal,
@@ -735,7 +737,7 @@ module.exports = grammar({
 			prec(
 				PREC.postfix,
 				seq(
-					field("name", choice($.identifier, $.qualified_identifier)),
+					field("name", choice($.identifier, $.qualified_identifier, $.template_name)),
 					field("arguments", $.type_arguments),
 				),
 			),

@@ -136,6 +136,13 @@ file-scope declaration before check runs, so `META.info(T)` and
   plain strings on declarations, so the parser carries a template
   (literal text with `#{path}` markers) and expansion folds it. Braces are
   required; glued text on either side is literal template text.
+- **The same splice goes anywhere a type can** — `List<#{t.name}>`,
+  `(#{t.name} row, out #{f.type.name})`, `as #{f.type.name}`,
+  `#{t.name}Columns()`. The parser keeps the template as the `Type`'s name
+  (like `#self`), and `splice_types` resolves every type a rewritten node
+  carries, at any depth. `#{field.type}` on its own is the whole declared
+  type (nullability and arguments included); `#{field.type.name}` is just the
+  name.
 
 ### Phases and deferral
 

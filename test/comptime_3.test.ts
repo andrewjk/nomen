@@ -1051,3 +1051,355 @@ pub func main = () {
 		expect(compile_module(body)).toEqual([]);
 	});
 });
+
+describe("comptime_type_splices", () => {
+	const batch = output_batch("comptime_type_splices");
+
+	// `#{...}` goes anywhere a type can: field, parameter and return types,
+	// generic arguments, casts, constructor calls.
+
+	batch.test(
+		"a struct-of-arrays container is generated for each marked type",
+		`
+import System
+
+@soa
+pub struct Star {
+	pub var int x
+	pub var float y
+	pub var int? tag
+}
+
+@soa
+pub mv struct Named {
+	pub mv string name
+	pub var bool on
+}
+
+#for t of META.types_with("soa") {
+	pub mv struct #{t.name}Columns {
+		pub var length = 0
+		#for f of META.info(#t).fields {
+			pub mv #{f.name} = List<#{f.type}>()
+		}
+		pub func push = (ref self, #{t.name} row) {
+			#for f of META.info(#t).fields {
+				if f.type.name == "string" {
+					f.get(self).push(f.get(row).copy())
+				} else {
+					f.get(self).push(f.get(row))
+				}
+			}
+			self.length += 1
+		}
+	}
+
+	pub func pack_#{t.name} = (List<#{t.name}> rows, mv out #{t.name}Columns) {
+		var columns = #{t.name}Columns()
+		for row of rows {
+			columns.push(row)
+		}
+		return columns
+	}
+}
+
+pub func main = () {
+	var rows = List<Star>()
+	rows.push(Star(1, 2.5, null))
+	rows.push(Star(3, 4.5, 7))
+	const s = pack_Star(rows)
+	Console.write_line("\\{s.length}")
+	for x of s.x {
+		Console.write_line("\\{x}")
+	}
+	for y of s.y {
+		Console.write_line("\\{y}")
+	}
+	for tag of s.tag {
+		Console.write_line("\\{tag ?? -1}")
+	}
+	var n = NamedColumns()
+	n.push(Named("mimas", true))
+	for name of n.name {
+		Console.write_line(name)
+	}
+}
+`,
+		"comptime_soa",
+		"2\n1\n3\n2.5\n4.5\n-1\n7\nmimas\n",
+		{ raw: true, js: true },
+	);
+
+	batch.test(
+		"splices in every type position",
+		`
+import System
+
+pub trait Boxed<T> {
+	func unbox = (self, out T)
+}
+
+pub mv struct Pair<A, B> {
+	pub mv A first
+	pub mv B second
+}
+
+@row
+pub struct Sun: Stringable {
+	pub var int x
+	pub var int8 small
+	pub var int tag
+}
+
+#for t of META.types_with("row") {
+	pub struct #{t.name}Box: Boxed<#{t.name}> {
+		pub var #{t.name} value
+		pub func unbox = (self, out #{t.name}) {
+			return self.value
+		}
+	}
+
+	pub enum Found_#{t.name}: Stringable {
+		case none
+		case some(int at)
+		case row(#{t.name} star)
+
+		pub func at_or = (self, int other, out int) {
+			return match self {
+				case .some(at) -> at
+				case .none -> other
+				case .row(star) -> star.x
+			}
+		}
+	}
+
+	pub func maybe_#{t.name} = (#{t.name}? row, out int) {
+		if row == null {
+			return -1
+		}
+		return row.x
+	}
+
+	pub func made_#{t.name} = (func (int, out #{t.name}) make, out int) {
+		return make(5).x + make(5).tag
+	}
+
+	pub func pair_#{t.name} = (#{t.name} row, out [#{t.name}, int]) {
+		return [row, 9]
+	}
+
+	pub func nest_#{t.name} = (mv out List<Pair<#{t.name}, int>>) {
+		return List<Pair<#{t.name}, int>>()
+	}
+}
+
+pub mv struct Mirror {
+	#for f of META.info(Sun).fields {
+		pub var #{f.type} #{f.name}
+		pub var #{f.type.name}? maybe_#{f.name} = null
+		pub func as_#{f.name} = (self, int n, out #{f.type.name}) {
+			return n as #{f.type.name}
+		}
+	}
+}
+
+pub func main = () {
+	const s = Sun(4, 5 as int8, 0)
+	Console.write_line("\\{SunBox(s).unbox().x}")
+	Console.write_line("\\{Found_Sun.some(3).at_or(8)} \\{Found_Sun.none.at_or(8)} \\{Found_Sun.row(s).at_or(8)} \\{Found_Sun.some(2).to_string()}")
+	Console.write_line("\\{maybe_Sun(s)} \\{maybe_Sun(null)}")
+	Console.write_line("\\{made_Sun(func (int n, out Sun) { return Sun(n, 1 as int8, 5) })}")
+	const [a, b] = pair_Sun(s)
+	Console.write_line("\\{a.x} \\{b}")
+	Console.write_line("\\{nest_Sun().length}")
+	const m = Mirror(1, 2 as int8, 0)
+	Console.write_line("\\{m.x} \\{m.small} \\{m.tag} \\{m.maybe_x ?? -2} \\{m.as_small(300)}")
+}
+`,
+		"comptime_type_positions",
+		"4\n3 8 4 Found_Sun.some(at=2)\n4 -1\n10\n4 9\n0\n1 2 0 -2 44\n",
+		{ raw: true, js: true },
+	);
+
+	const module = (loop: string): string => `
+		@row
+		pub struct Star {
+			pub var int x
+			pub var int? tag
+		}
+		#for t of META.types_with("row") {
+			${loop}
+		}
+	`;
+	const messages = (loop: string): string[] => compile_module(module(loop)).map((e) => e.message);
+
+	test("a field's type keeps its nullability, its name drops it", () => {
+		const copy = (type: string): string => `
+			pub mv struct Copy_#{t.name} {
+				#for f of META.info(#t).fields {
+					pub var ${type} #{f.name}
+				}
+			}
+			pub func make = (mv out Copy_Star) { return Copy_Star(1, null) }
+		`;
+		expect(messages(copy("#{f.type}"))).toEqual([]);
+		expect(messages(copy("#{f.type.name}"))).not.toEqual([]);
+	});
+
+	test("a field's whole type takes no arguments of its own", () => {
+		const errors = messages(`
+			pub mv struct Copy_#{t.name} {
+				#for f of META.info(#t).fields {
+					pub mv #{f.type}<int> #{f.name}
+				}
+			}
+		`);
+		expect(errors.some((m) => m.includes("it takes no type arguments"))).toBe(true);
+	});
+
+	test("a spliced type name isn't a value", () => {
+		const errors = messages("pub func name_#{t.name} = (out string) { return #{t.name} }");
+		expect(errors.some((m) => m.includes("names a type here"))).toBe(true);
+	});
+
+	test("a splice that names no binding, or no type, is an error", () => {
+		expect(
+			messages("pub func f_#{t.name} = (#{u.name} row, out int) { return 1 }").some((m) =>
+				m.includes("must be a dotted path over the '#for' binding"),
+			),
+		).toBe(true);
+		expect(
+			messages("pub func f_#{t.name} = (#{t.name}Missing row, out int) { return 1 }").some((m) =>
+				m.includes("StarMissing"),
+			),
+		).toBe(true);
+	});
+
+	test("a splice outside a #for is an error", () => {
+		expect(compile_module("pub func f = (List<#{t.name}> rows, out int) { return 1 }")).not.toEqual(
+			[],
+		);
+	});
+
+	test("comparisons with a comptime value still parse", () => {
+		expect(
+			compile_module(`
+				pub func below = (int n, out int) {
+					var count = 0
+					#for i of 0..3 {
+						if n < #i {
+							count += 1
+						}
+					}
+					return count
+				}
+			`),
+		).toEqual([]);
+	});
+});
+
+describe("comptime_generated_self", () => {
+	const batch = output_batch("comptime_generated_self");
+
+	// A generated type's methods get their `self` whatever the loop is over.
+	const program = (loop: string, name: string): string => `
+import System
+
+@row
+pub struct Star {
+	pub var int x
+}
+
+pub enum Kind {
+	case x
+}
+
+#for v of ${loop} {
+	pub mv struct Counter_${name} {
+		pub var count = 0
+		pub func add = (ref self, int n) {
+			self.count = self.count + n
+		}
+	}
+
+	pub enum Level_${name}: Stringable {
+		case low
+		case high(int by)
+
+		pub func size = (self, out int) {
+			return match self {
+				case .low -> 0
+				case .high(by) -> by
+			}
+		}
+	}
+}
+
+pub func main = () {
+	var c = Counter_x()
+	c.add(3)
+	c.add(4)
+	const level = Level_x.high(c.count)
+	Console.write_line("\\{c.count} \\{level.size()} \\{level.to_string()}")
+}
+`;
+	const loops: [string, string, string][] = [
+		["fields", "META.info(Star).fields", "#{v.name}"],
+		["cases", "META.info(Kind).cases", "#{v.name}"],
+		["a table", '["x"]', "#{v}"],
+	];
+	loops.forEach(([title, loop, name], i) => {
+		batch.test(
+			`methods of types generated from ${title}`,
+			program(loop, name),
+			`comptime_self_${i}`,
+			"7 7 Level_x.high(by=7)\n",
+			{ raw: true, js: true },
+		);
+	});
+	batch.test(
+		"methods of types generated from types_with and a range",
+		program('META.types_with("row")', "#{v.name}")
+			.replaceAll(/(Counter|Level)_x/g, "$1_Orb")
+			.replace("struct Star", "struct Orb") +
+			`
+#for i of 0..2 {
+	pub struct Ranged_#{i} {
+		pub var int n
+		pub func twice = (self, out int) {
+			return self.n * 2
+		}
+	}
+}
+`,
+		"comptime_self_types",
+		"7 7 Level_Orb.high(by=7)\n",
+		{ raw: true, js: true },
+	);
+
+	batch.test(
+		"a struct-body loop's copied fields can be read",
+		`
+import System
+
+pub struct Star {
+	pub var int x
+	pub var float y
+}
+
+pub mv struct Mirror {
+	#for f of META.info(Star).fields {
+		pub var #{f.type.name} #{f.name}
+	}
+}
+
+pub func main = () {
+	const m = Mirror(1, 2.5)
+	Console.write_line("\\{m.x} \\{m.y}")
+}
+`,
+		"comptime_mirror_read",
+		"1 2.5\n",
+		{ raw: true, js: true },
+	);
+});

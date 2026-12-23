@@ -29,7 +29,7 @@ const NO_SPACE_BEFORE = new Set([",", ";", ")", "]", ":", "?", "::"]);
 // SPEC's spaced spelling (`T ! E`), and the operator roles stay tight (an
 // early formatter guessed by whitespace and squashed `out int ! MathError`
 // to `out int !MathError` — a role-first rule cannot repeat that).
-const NO_SPACE_AFTER = new Set(["(", "[", ".", "#", "...", "::"]);
+const NO_SPACE_AFTER = new Set(["(", "[", ".", "#", "@", "...", "::"]);
 // `<` and `>` are both generic brackets and comparisons, `>>` is both a
 // nested-generic closer (`List<List<int>>`) and a shift, and `..` is written
 // either `0..3` or `0 .. 3` — rather than guess, keep whatever was written.
@@ -113,16 +113,20 @@ function needs_space(pieces: Piece[], i: number): boolean {
 	if (KEEP_SPACING.has(current.text) || KEEP_SPACING.has(previous.text)) {
 		return current.space_before;
 	}
+	// A `#{...}` splice is tight inside, and a space beside it is meaningful:
+	// `#{t.name}Columns` is one name, `#{f.type.name} total` a type and a name.
+	if (previous.text === "{" && pieces[i - 2]?.text === "#") return false;
+	if (current.text === "}" && closes_splice(pieces, i)) return false;
 	if (NO_SPACE_BEFORE.has(current.text)) return false;
+	if (previous.text === "}" && closes_splice(pieces, i - 1)) return current.space_before;
+	if (current.text === "#" && pieces[i + 1]?.text === "{") {
+		return current.space_before && !NO_SPACE_AFTER.has(previous.text);
+	}
 	// `{}` stays tight (an empty block, or a `ref x {}` field set); a closing
 	// brace after content keeps its separating space.
 	if (current.text === "}") return previous.text !== "{";
-	// A `#` name splice binds tight to the name it splices (`# field` is a
-	// different, unparseable program). After a KEYWORD the space follows the
-	// ordinary rules (`var #{field.name}`); after a plain word the `#` is a
-	// PREFIX splice inside the name (`func get_#{field.name}`) — tight. And
-	// the name the splice reads never gains a leading space (`#` is already
-	// in NO_SPACE_AFTER).
+	// Any other `#` binds tight to the plain word before it, and to the name
+	// after it (`#` is already in NO_SPACE_AFTER).
 	const previous_is_word = /^[A-Za-z_]\w*$/.test(previous.text);
 	if (current.text === "#" && previous_is_word && !RESERVED_WORDS.has(previous.text)) {
 		return false;
@@ -142,6 +146,13 @@ function needs_space(pieces: Piece[], i: number): boolean {
 	if (current.text === "(" || current.text === "[")
 		return !is_value_end(pieces, i - 1) && !CALL_KEYWORDS.has(previous.text);
 	return true;
+}
+
+/** Is the `}` at `i` the end of a `#{dotted.path}` splice? */
+function closes_splice(pieces: Piece[], i: number): boolean {
+	let open = i - 1;
+	while (open >= 0 && pieces[open].text !== "{" && pieces[open].text !== "}") open--;
+	return pieces[open]?.text === "{" && pieces[open - 1]?.text === "#";
 }
 
 /** Is the piece at `i` a sign (`-5`) rather than an operator (`a - 5`)? */

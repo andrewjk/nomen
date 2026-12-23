@@ -16,11 +16,11 @@ import AccessNode from "../../nodes/AccessNode.ts";
 import AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { is_ast_node } from "../../nodes/child_nodes.ts";
-import clone_node from "../../nodes/clone_node.ts";
+import clone_node, { clone_type } from "../../nodes/clone_node.ts";
 import type EnumCaseDeclNode from "../../nodes/EnumCaseDeclNode.ts";
 import type EnumNode from "../../nodes/EnumNode.ts";
-import type ExtendNode from "../../nodes/ExtendNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
+import type FunctionNode from "../../nodes/FunctionNode.ts";
 import GroupedNode from "../../nodes/GroupedNode.ts";
 import IfElseNode from "../../nodes/IfElseNode.ts";
 import type IndexNode from "../../nodes/IndexNode.ts";
@@ -130,6 +130,8 @@ interface ComptimeField {
 	/** The field's declared type — the root of comptime type expressions
 	 *  (`field.type.name`, `.arg_count`, `.args[i]`, recursively). */
 	type_value?: Type;
+	/** The field's type exactly as declared — what `#{field.type}` copies. */
+	declared_type?: Type;
 	/** The folded value for value bindings (int/string kinds). */
 	int_value?: number;
 	string_value?: string;
@@ -237,7 +239,12 @@ export function resolve_comptime_name(
 		const rewritten = rewrite(expr, false, bindings, status);
 		const text = literal_string(rewritten);
 		if (text === undefined) {
-			add_error(status, "name_not_comptime_string", `'#${path}' must fold to a comptime string`, start);
+			add_error(
+				status,
+				"name_not_comptime_string",
+				`'#${path}' must fold to a comptime string`,
+				start,
+			);
 			return undefined;
 		}
 		return text;
@@ -329,26 +336,8 @@ export function expand_struct_member_pragmas(host: MemberHost, status: CheckStat
 			);
 			continue;
 		}
-		// Items for an enum-body loop: struct fields OR another enum's
-		// cases — each contributes its NAME to the generated cases.
-		const items: { name: string; attrs?: import("../../types/AttributeMeta.ts").default[] }[] =
-			"struct" in resolved
-				? resolved.struct.fields
-						.filter((f) => f.type && f.type.name)
-						.map((f) => ({ name: f.name, attrs: f.attrs }))
-				: "enum_node" in resolved
-					? resolved.enum_node.cases.map((c) => ({ name: c.name }))
-					: resolved.type_names.map((name) => ({ name }));
 		const type_argument = iterable_type_argument(loop.iterable);
-		items.forEach((item, index) => {
-			const field: ComptimeField = {
-				kind: "field",
-				name: item.name,
-				type_name: "unknown",
-				index,
-				type_argument,
-				attrs: item.attrs,
-			};
+		for (const field of reflected_items(resolved, type_argument, status)) {
 			const bindings = loop_bindings(loop, field);
 			for (const arm of loop.block.statements ?? []) {
 				const cloned = clone_node(arm);
@@ -371,7 +360,7 @@ export function expand_struct_member_pragmas(host: MemberHost, status: CheckStat
 					}
 				}
 			}
-		});
+		}
 	}
 	host.member_pragmas = kept;
 }
@@ -518,10 +507,28 @@ export function expand_pragma_for(
 	status: CheckStatus,
 	mono_context?: string,
 ): BaseNode[] | null {
-	// Range iterables: `#for i of 0..16` — bounds fold comptime (literals
-	// and comptime arithmetic), exclusive end, matching the runtime
-	// range-for semantics. The binding is an int VALUE: `#i` in
-	// expressions, `#{i}` in name templates.
+	const expand = (fields: ComptimeField[]): BaseNode[] =>
+		fields.map((field) => {
+			const bindings = loop_bindings(node, field);
+			const rewritten: BaseNode[] = [];
+			for (const stmt of node.block.statements ?? []) {
+				rewritten.push(...rewrite_statement(clone_node(stmt), bindings, status));
+			}
+			for (const s of rewritten) {
+				// R7: point diagnostics from generated code at the `#for`.
+				s.spawn_of = node.start;
+				// Stamped so the type's own check binds `#self` and types its
+				// methods' `self` with the generated name.
+				if (s.node_type === "struct" || s.node_type === "trait") {
+					(s as unknown as { is_comptime_generated?: boolean }).is_comptime_generated = true;
+				}
+			}
+			// Generated types carry member pragmas that the check()-start fold
+			// never saw — fold them now (stage 3/6).
+			fold_generated_member_pragmas(rewritten, status);
+			return new NestedBlockNode(node.block.start, rewritten);
+		});
+
 	const iterable_node = unwrap_grouped(node.iterable);
 	if (iterable_node.node_type === "array") {
 		// Table iterables: `#for w of ["get", "post", "delete"]` — every
@@ -541,31 +548,22 @@ export function expand_pragma_for(
 			}
 			entries.push(folded.value);
 		}
-		const iterations: BaseNode[] = [];
-		for (const entry of entries) {
-			const binding: ComptimeField = {
+		return expand(
+			entries.map((entry, index) => ({
 				kind: "string",
 				name: node.binding,
 				type_name: "string",
-				index: iterations.length,
+				index,
 				type_argument: "",
 				string_value: entry,
-			};
-			const bindings = loop_bindings(node, binding);
-			const body = (node.block.statements ?? []).map((s) => clone_node(s));
-			const rewritten: BaseNode[] = [];
-			for (const stmt of body) {
-				rewritten.push(...rewrite_statement(stmt, bindings, status));
-			}
-			for (const s of rewritten) {
-				s.spawn_of = node.start;
-			}
-			fold_generated_member_pragmas(rewritten, status);
-			iterations.push(new NestedBlockNode(node.block.start, rewritten));
-		}
-		return iterations;
+			})),
+		);
 	}
 	if (iterable_node.node_type === "range") {
+		// Range iterables: `#for i of 0..16` — bounds fold comptime (literals
+		// and comptime arithmetic), exclusive end, matching the runtime
+		// range-for semantics. The binding is an int VALUE: `#i` in
+		// expressions, `#{i}` in name templates.
 		const range = iterable_node as import("../../nodes/RangeNode.ts").default;
 		const start_v = evaluate_comptime(range.left_value);
 		const end_v = evaluate_comptime(range.right_value);
@@ -578,29 +576,18 @@ export function expand_pragma_for(
 			);
 			return [];
 		}
-		const iterations: BaseNode[] = [];
+		const values: ComptimeField[] = [];
 		for (let i = start_v.value; i < end_v.value; i++) {
-			const binding: ComptimeField = {
+			values.push({
 				kind: "int",
 				name: node.binding,
 				type_name: "int",
 				index: i,
 				type_argument: "",
 				int_value: i,
-			};
-			const bindings = loop_bindings(node, binding);
-			const body = (node.block.statements ?? []).map((s) => clone_node(s));
-			const rewritten: BaseNode[] = [];
-			for (const stmt of body) {
-				rewritten.push(...rewrite_statement(stmt, bindings, status));
-			}
-			for (const s of rewritten) {
-				s.spawn_of = node.start;
-			}
-			fold_generated_member_pragmas(rewritten, status);
-			iterations.push(new NestedBlockNode(node.block.start, rewritten));
+			});
 		}
-		return iterations;
+		return expand(values);
 	}
 	const resolved = resolve_meta_iterable(node.iterable, status);
 	if ("error" in resolved) {
@@ -615,68 +602,44 @@ export function expand_pragma_for(
 		return [];
 	}
 	if ("deferred" in resolved) return null;
+	return expand(reflected_items(resolved, iterable_type_argument(node.iterable), status));
+}
+
+/**
+ * The binding values of a `META` iterable, one per iteration:
+ *
+ * - `META.types_with("entity")` — a TYPE per match: `.name` folds to its name
+ *   and `META.info(#t)` reflects over it (the marker rewrites to the type-name
+ *   word before the enclosing body is checked).
+ * - `META.info(E).cases` — a CASE each, with its payload params.
+ * - `META.info(T).fields` — a FIELD each, with its attributes and type.
+ */
+function reflected_items(
+	resolved: { struct: StructNode } | { enum_node: EnumNode } | { type_names: string[] },
+	type_argument: string,
+	status: CheckStatus,
+): ComptimeField[] {
 	if ("type_names" in resolved) {
-		// `META.types_with("entity")` — one binding per matching type. The
-		// binding is a TYPE: `.name` folds to the type name, and
-		// `META.info(#t)` reflects over it (the marker rewrites to the
-		// type-name word before the enclosing body is checked).
-		const iterations: BaseNode[] = [];
-		resolved.type_names.forEach((type_name, index) => {
-			const binding: ComptimeField = {
-				kind: "type",
-				name: type_name,
-				type_name,
-				index,
-				type_argument: type_name,
-			};
-			const bindings = loop_bindings(node, binding);
-			const body = (node.block.statements ?? []).map((s) => clone_node(s));
-			const rewritten: BaseNode[] = [];
-			for (const stmt of body) {
-				rewritten.push(...rewrite_statement(stmt, bindings, status));
-			}
-			for (const s of rewritten) {
-				s.spawn_of = node.start;
-			}
-			fold_generated_member_pragmas(rewritten, status);
-			iterations.push(new NestedBlockNode(node.block.start, rewritten));
-		});
-		return iterations;
+		return resolved.type_names.map((type_name, index) => ({
+			kind: "type",
+			name: type_name,
+			type_name,
+			index,
+			type_argument: type_name,
+		}));
 	}
 	if ("enum_node" in resolved) {
-		// `META.info(E).cases` — one binding per case; `.name` is the
-		// case's name as a comptime string (`META.info(#self)` chains and
-		// name splices compose as usual).
-		const iterations: BaseNode[] = [];
-		resolved.enum_node.cases.forEach((c, index) => {
-			const binding: ComptimeField = {
-				kind: "case",
-				name: c.name,
-				type_name: "enum",
-				index,
-				type_argument: iterable_type_argument(node.iterable),
-				case_params: c.params.map((p) => ({ name: p.name, type: p.type })),
-			};
-			const bindings = loop_bindings(node, binding);
-			const body = (node.block.statements ?? []).map((s) => clone_node(s));
-			const rewritten: BaseNode[] = [];
-			for (const stmt of body) {
-				rewritten.push(...rewrite_statement(stmt, bindings, status));
-			}
-			for (const s of rewritten) {
-				s.spawn_of = node.start;
-			}
-			fold_generated_member_pragmas(rewritten, status);
-			iterations.push(new NestedBlockNode(node.block.start, rewritten));
-		});
-		return iterations;
+		return resolved.enum_node.cases.map((c, index) => ({
+			kind: "case",
+			name: c.name,
+			type_name: "enum",
+			index,
+			type_argument,
+			case_params: c.params.map((p) => ({ name: p.name, type: p.type })),
+		}));
 	}
-	const struct = resolved.struct;
-
-	const typed_fields = struct.fields.filter((f) => f.type && f.type.name);
-	const type_argument = iterable_type_argument(node.iterable);
-	const iterations: BaseNode[] = [];
-	typed_fields.forEach((f, index) => {
+	const typed_fields = resolved.struct.fields.filter((f) => f.type && f.type.name);
+	return typed_fields.map((f, index) => {
 		// A mono-NAMED field type (Buffer<T> re-routed to Buffer_Feature)
 		// carries no type_args — the backend's spelling dispatch relies on
 		// name-only monos, so the args are recovered HERE for reflection
@@ -696,7 +659,7 @@ export function expand_pragma_for(
 				reflect_type = synthesized;
 			}
 		}
-		const field: ComptimeField = {
+		return {
 			kind: "field",
 			name: f.name,
 			type_name: raw_type.name,
@@ -704,29 +667,9 @@ export function expand_pragma_for(
 			type_argument,
 			attrs: (f as unknown as { attrs?: AttributeMeta[] }).attrs,
 			type_value: reflect_type,
+			declared_type: raw_type,
 		};
-		const bindings = loop_bindings(node, field);
-		const body = (node.block.statements ?? []).map((s) => clone_node(s));
-		const rewritten: BaseNode[] = [];
-		for (const stmt of body) {
-			rewritten.push(...rewrite_statement(stmt, bindings, status));
-		}
-		for (const s of rewritten) {
-			// R7: point diagnostics from generated code at the `#for`.
-			s.spawn_of = node.start;
-		}
-		// Generated types carry member pragmas that the check()-start fold
-		// never saw — fold them now (stage 3/6) — and stamp them so their
-		// own check binds `#self` to the generated name.
-		fold_generated_member_pragmas(rewritten, status);
-		for (const s of rewritten) {
-			if (s.node_type === "struct" || s.node_type === "trait") {
-				(s as unknown as { is_comptime_generated?: boolean }).is_comptime_generated = true;
-			}
-		}
-		iterations.push(new NestedBlockNode(node.block.start, rewritten));
 	});
-	return iterations;
 }
 
 /** The type name a `#for`'s iterable reflects over, as written in source. */
@@ -968,18 +911,12 @@ function rewrite(
 	if (comptime_named.comptime_name !== undefined) {
 		const name = resolve_comptime_name(comptime_named.comptime_name, bindings, status, node.start);
 		(node as unknown as { name: string }).name = name ?? "";
-		if (node.node_type === "extend") {
-			// The body's `self` parameters were typed at parse time, before
-			// the spliced target name existed (they carry an empty type).
-			// Now that the name resolved, retype them so the merged methods
-			// check against the real receiver.
-			const ext = node as ExtendNode;
-			for (const func of ext.functions) {
-				for (const param of func.params) {
-					if (param.is_self_param && param.type && !param.type.name) {
-						param.type = new Type(ext.name);
-					}
-				}
+		// The body's `self` parameters were typed at parse time, before the
+		// spliced name existed (they carry an empty type). Retype them now, so
+		// the methods check against the real receiver.
+		for (const func of (node as unknown as { functions?: FunctionNode[] }).functions ?? []) {
+			for (const param of func.params) {
+				if (param.is_self_param && !param.type?.name) param.type = new Type(name ?? "");
 			}
 		}
 	}
@@ -992,6 +929,13 @@ function rewrite(
 			node.start,
 		);
 		comptime_typed.type = new Type(type_name ?? "");
+	}
+	splice_types(node, bindings, status);
+	if (node.node_type === "enum") {
+		// Payloads are plain records, which the generic descent passes over.
+		for (const c of (node as EnumNode).cases) {
+			for (const param of c.params) splice_types(param, bindings, status);
+		}
 	}
 	// A nested `#for` — a member loop inside a generated type's body, or a
 	// body loop inside this arm. Its ITERABLE may reference an enclosing
@@ -1114,6 +1058,10 @@ function rewrite(
 	}
 	if (node.node_type === "value") {
 		const value = (node as ValueNode).value;
+		if (is_spliced_name(value)) {
+			(node as ValueNode).value = resolve_comptime_name(value, bindings, status, node.start) ?? "";
+			return node;
+		}
 		const marked = bindings.findLast((b) => value === "#" + b.binding);
 		if (marked && marked.field.kind === "type") {
 			// `META.info(#t)` / `#t` — the type binding folds to the plain
@@ -1179,6 +1127,9 @@ function rewrite(
 	// has already-staged params to re-walk harmlessly.
 	if (node.node_type === "func_call") {
 		const call = node as FunctionCallNode;
+		if (is_spliced_name(call.name)) {
+			call.name = resolve_comptime_name(call.name, bindings, status, node.start) ?? "";
+		}
 		if (/^_string_interpolate_\d+$/.test(call.name)) {
 			for (let i = 0; i < call.params.length; i++) {
 				call.params[i] = rewrite(call.params[i], false, bindings, status);
@@ -1215,6 +1166,86 @@ function rewrite(
 		}
 	}
 	return node;
+}
+
+/** A name holding an unresolved `#{...}` splice (a string literal may contain
+ *  one as text). */
+function is_spliced_name(name: string): boolean {
+	return name.includes("#{") && !name.startsWith('"');
+}
+
+/** Resolve the `#{...}` splices in every type `node` itself carries: a
+ *  declaration's or parameter's type, a return type, a cast's target, a call's
+ *  or a trait's type arguments. The clone being rewritten owns its types. */
+function splice_types(node: BaseNode, bindings: ComptimeBinding[], status: CheckStatus): void {
+	const visit = (value: unknown): unknown => {
+		if (value instanceof Type) return splice_type(value, bindings, status, node.start);
+		return Array.isArray(value) ? value.map(visit) : value;
+	};
+	const slots = node as unknown as Record<string, unknown>;
+	for (const key in slots) {
+		if (key === "parent" || key === "scope") continue;
+		const value = slots[key];
+		if (value instanceof Type || (Array.isArray(value) && !value.some(is_ast_node))) {
+			slots[key] = visit(value);
+		}
+	}
+}
+
+/**
+ * One type with its splices resolved, at any depth (`List<#{f.type}>`,
+ * `[int, #{t.name}]`). `#{field.type.name}` — any name splice — replaces the
+ * NAME; `#{field.type}` on its own replaces the whole type, so `int?` and
+ * `List<int>` fields keep their `?` and arguments.
+ */
+function splice_type(
+	type: Type,
+	bindings: ComptimeBinding[],
+	status: CheckStatus,
+	node_start: number,
+): Type {
+	const start = type.start ?? node_start;
+	const nested = (t: Type): Type => splice_type(t, bindings, status, node_start);
+	type.type_args = type.type_args?.map(nested);
+	type.tuple_types = type.tuple_types?.map(nested);
+	if (type.elem) type.elem = nested(type.elem);
+	for (const c of type.enum_cases ?? []) c.types = c.types.map(nested);
+	if (type.func_return_type) type.func_return_type = nested(type.func_return_type);
+	type.func_params = type.func_params?.map(
+		(p) => rewrite(p, false, bindings, status) as ParameterNode,
+	);
+	if (type.case_enum && is_spliced_name(type.case_enum)) {
+		type.case_enum = resolve_comptime_name(type.case_enum, bindings, status, start) ?? "";
+	}
+	if (!is_spliced_name(type.name)) return type;
+
+	const whole = /^#\{(\w+)\.type\}$/.exec(type.name);
+	const declared = whole && bindings.findLast((b) => b.binding === whole[1])?.field.declared_type;
+	if (!declared) {
+		type.name = resolve_comptime_name(type.name, bindings, status, start) ?? "";
+		return type;
+	}
+	if (type.type_args?.length || (type.is_array && declared.is_array)) {
+		add_error(
+			status,
+			"invalid_comptime_path",
+			`'${type.name}' is the field's whole type — it takes no type arguments, and an array field can't be nested in another array this way`,
+			start,
+		);
+		type.name = "";
+		return type;
+	}
+	const copy = clone_type(declared);
+	copy.qualifier = declared.qualifier;
+	copy.is_nullable_array = declared.is_nullable_array || type.is_nullable_array;
+	copy.start = type.start;
+	copy.is_return_type = type.is_return_type;
+	if (type.is_nullable) copy.is_nullable = true;
+	if (type.is_ref) copy.is_ref = true;
+	if (type.is_pointer) copy.is_pointer = true;
+	if (type.storage_kind) copy.storage_kind = type.storage_kind;
+	if (type.length) copy.length = type.length;
+	return copy;
 }
 
 /** Classify a type name for the comptime predicates: a plain struct (not a

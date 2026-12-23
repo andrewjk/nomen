@@ -116,6 +116,10 @@
         "named": true
       },
       {
+        "type": "template_name",
+        "named": true
+      },
+      {
         "type": "try_expression",
         "named": true
       },
@@ -1358,6 +1362,10 @@
           {
             "type": "qualified_identifier",
             "named": true
+          },
+          {
+            "type": "template_name",
+            "named": true
           }
         ]
       }
@@ -1383,6 +1391,10 @@
         "types": [
           {
             "type": "qualified_type",
+            "named": true
+          },
+          {
+            "type": "template_name",
             "named": true
           },
           {

@@ -154,7 +154,9 @@ export default function parse_enum(
  * enum's `Option<int?>`.
  */
 function parse_payload_type(status: ParseStatus): Type {
-	const type = new Type(consume(status));
+	const start = get_index(status);
+	const type = new Type(consume_comptime_name(status) ?? consume(status));
+	type.start = start;
 	if (peek_current(status) === "[") {
 		accept("[", status);
 		expect("]", status);

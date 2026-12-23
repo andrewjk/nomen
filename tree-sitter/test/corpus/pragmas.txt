@@ -206,3 +206,114 @@ mv enum Mirror {
                       (identifier)
                       (field_identifier))
                     (number)))))))))))
+
+================================================================================
+Splices in type positions
+================================================================================
+
+#for t of META.types_with("soa") {
+	pub mv struct #{t.name}Columns: Boxed<#{t.name}> {
+		pub mv #{f.name} = List<#{f.type}>()
+	}
+	pub func pack_#{t.name} = (List<#{t.name}>? rows, mv out #{t.name}Columns) {
+		return #{t.name}Columns(Box_#{t.name}<int>())
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (pragma_for
+    (identifier)
+    (call_expression
+      (member_expression
+        (identifier)
+        (field_identifier))
+      (argument_list
+        (string
+          (string_content))))
+    (block
+      (struct_declaration
+        (modifier)
+        (template_name
+          (splice
+            (member_expression
+              (identifier)
+              (field_identifier)))
+          (template_text))
+        (trait_list
+          (generic_type
+            (type_identifier)
+            (type_arguments
+              (template_name
+                (splice
+                  (member_expression
+                    (identifier)
+                    (field_identifier)))))))
+        (block
+          (variable_declaration
+            (modifier)
+            (declaration_kind)
+            (template_name
+              (splice
+                (member_expression
+                  (identifier)
+                  (field_identifier))))
+            (call_expression
+              (generic_name
+                (identifier)
+                (type_arguments
+                  (template_name
+                    (splice
+                      (member_expression
+                        (identifier)
+                        (field_identifier))))))
+              (argument_list)))))
+      (function_declaration
+        (modifier)
+        (template_name
+          (template_text)
+          (splice
+            (member_expression
+              (identifier)
+              (field_identifier))))
+        (parameter_list
+          (parameter
+            (nullable_type
+              (generic_type
+                (type_identifier)
+                (type_arguments
+                  (template_name
+                    (splice
+                      (member_expression
+                        (identifier)
+                        (field_identifier)))))))
+            (identifier))
+          (return_parameter
+            (template_name
+              (splice
+                (member_expression
+                  (identifier)
+                  (field_identifier)))
+              (template_text))))
+        (block
+          (return_statement
+            (call_expression
+              (template_name
+                (splice
+                  (member_expression
+                    (identifier)
+                    (field_identifier)))
+                (template_text))
+              (argument_list
+                (call_expression
+                  (generic_name
+                    (template_name
+                      (template_text)
+                      (splice
+                        (member_expression
+                          (identifier)
+                          (field_identifier))))
+                    (type_arguments
+                      (type_identifier)))
+                  (argument_list))))))))))

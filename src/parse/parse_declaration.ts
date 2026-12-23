@@ -126,13 +126,14 @@ export default function parse_declaration(
 		//      another splice, or a plain word.
 		// No annotation was written, so the declaration carries no
 		// type_start (the redundant-annotation lint keys on it).
+		const first_i = status.i;
 		const first = consume_comptime_name(status) ?? "";
 		const after = peek_current(status) ?? "";
 		const after_is_word = /^[A-Za-z_]\w*$/.test(after);
-		if (after === "#" || after_is_word) {
+		if (after_is_word || ["#", "?", "[", "<"].includes(after)) {
 			// Shape (b): the first splice is the declaration's TYPE.
-			decl.comptime_type_template = first;
-			decl.type = new Type("");
+			status.i = first_i;
+			decl.type = parse_type(status);
 			decl.type_start = undefined;
 			decl.name_start = get_index(status);
 			const name_splice = consume_comptime_name(status);
@@ -155,14 +156,7 @@ export default function parse_declaration(
 		}
 		if (accept("=", status)) {
 			decl.value = parse_expression(status);
-			// The type splice owns the declaration's type — the literal's
-			// own inferred type must not overwrite the placeholder.
-			if (
-				decl.value &&
-				!decl.type.name &&
-				!decl.comptime_type_template &&
-				is_value_node(decl.value)
-			) {
+			if (decl.value && !decl.type.name && is_value_node(decl.value)) {
 				decl.type = decl.value.type;
 			}
 		}
@@ -282,15 +276,7 @@ export default function parse_declaration(
 	// Check type or value has been set. A function-type declaration
 	// (`var func (string) run` — a func-typed variable/field) may have no
 	// initializer and no `out` return, so func_params must count as "typed".
-	// A comptime type splice supplies the type at expansion, so it counts
-	// too.
-	if (
-		!decl.type.name &&
-		!decl.value &&
-		!decl.func_return_type &&
-		!decl.func_params &&
-		decl.comptime_type_template === undefined
-	) {
+	if (!decl.type.name && !decl.value && !decl.func_return_type && !decl.func_params) {
 		add_error(
 			status,
 			"expected_type_default",

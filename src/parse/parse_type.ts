@@ -12,6 +12,7 @@ function is_word_token(value: string): boolean {
 }
 import accept from "./utils/accept.ts";
 import consume from "./utils/consume.ts";
+import consume_comptime_name, { comptime_splice_ahead } from "./utils/consume_comptime_name.ts";
 import expect from "./utils/expect.ts";
 import expect_close_angle from "./utils/expect_close_angle.ts";
 import get_index from "./utils/get_index.ts";
@@ -24,7 +25,7 @@ function parse_type_base(status: ParseStatus): Type {
 	// internal name is substituted per conformer at binding time
 	// (utils/trait_defaults.ts) before anything checks or builds it, so no
 	// emitted type ever carries the marker.
-	if (peek_current(status) === "#") {
+	if (peek_current(status) === "#" && !comptime_splice_ahead(status)) {
 		const start = get_index(status);
 		consume(status); // #
 		const word = consume(status);
@@ -32,7 +33,7 @@ function parse_type_base(status: ParseStatus): Type {
 			add_error(
 				status,
 				"unknown_comptime_type",
-				`unknown comptime type '#${word}' — only '#self' is defined`,
+				`unknown comptime type '#${word}' — only '#self' and '#{...}' splices are defined`,
 				start,
 			);
 			return new Type("");
@@ -98,7 +99,11 @@ function parse_type_base(status: ParseStatus): Type {
 	const is_ref = accept("ref", status);
 	const start = get_index(status);
 	// `Controls::Button` — qualified references flatten to the bare name
-	const { base: base_in, qualifier } = parse_qualified_name(status, consume(status), start);
+	// A `#{...}` splice in a `#for` arm keeps its template as the type's name
+	// until the loop expands (splice_type in check/utils/comptime.ts).
+	const { base: base_in, qualifier } = comptime_splice_ahead(status)
+		? { base: consume_comptime_name(status) ?? "", qualifier: undefined }
+		: parse_qualified_name(status, consume(status), start);
 	// The unsigned float family is retired: it enforced nothing beyond its
 	// literals (a `ufloat` happily holds `2.0 - 4.0`), so the float family
 	// is the fix. Recover as the mapped float type so the rest of the

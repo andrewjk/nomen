@@ -3263,6 +3263,10 @@
                 {
                   "type": "SYMBOL",
                   "name": "qualified_type"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "template_name"
                 }
               ]
             }
@@ -3849,6 +3853,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "template_name"
+        },
+        {
+          "type": "SYMBOL",
           "name": "generic_name"
         },
         {
@@ -4221,6 +4229,10 @@
                 {
                   "type": "SYMBOL",
                   "name": "qualified_identifier"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "template_name"
                 }
               ]
             }

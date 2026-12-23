@@ -37,6 +37,7 @@ import type ParseStatus from "./ParseStatus.ts";
 import accept from "./utils/accept.ts";
 import closes_string from "./utils/closes_string.ts";
 import consume from "./utils/consume.ts";
+import consume_comptime_name, { comptime_splice_ahead } from "./utils/consume_comptime_name.ts";
 import consume_name from "./utils/consume_name.ts";
 import continue_access from "./utils/continue_access.ts";
 import expect from "./utils/expect.ts";
@@ -111,8 +112,8 @@ function restructure_op(
 //
 // A cheap lookahead gate skips the attempt entirely when the token after `<`
 // cannot open a type argument (COMPILER_PERF tranche 1): every type starts
-// word-shaped (a name, or the view/ref/ptr markers) or with `[` (a tuple /
-// anonymous enum) — parse_type's complete starter set — so a literal, `(`, or
+// word-shaped (a name, or the view/ref/ptr markers), with `[` (a tuple /
+// anonymous enum) or with a comptime `#self` / `#{...}` — parse_type's complete starter set — so a literal, `(`, or
 // operator follower can only be a comparison operand. Refusing there costs
 // nothing: no snapshot, no journal entry, no error to trim.
 const WORD_TOKEN_RE = /^[A-Za-z_]\w*$/;
@@ -145,7 +146,9 @@ export function try_parse_generic_args(
 	};
 	accept("<", status);
 	const open = peek_current(status);
-	if (open === undefined || (open !== "[" && !WORD_TOKEN_RE.test(open))) {
+	const comptime_type =
+		open === "#" && ["{", "self"].includes(status.tokens[status.i + 1]?.value ?? "");
+	if (open === undefined || (open !== "[" && !comptime_type && !WORD_TOKEN_RE.test(open))) {
 		return restore();
 	}
 	const type_args: Type[] = [];
@@ -199,6 +202,24 @@ export function anonymous_function_body_start(status: ParseStatus): string | und
 		}
 	}
 	return undefined;
+}
+
+/**
+ * A `#{...}` splice naming a type in an expression — `#{t.name}Columns()`,
+ * `Box_#{t.name}<int>()`, `#{t.name}.parse(s)`. The template is the value until
+ * the `#for` expands. A loop binding used as a value has its own spelling.
+ */
+function parse_spliced_type_name(status: ParseStatus, start: number): ValueNode {
+	const template = consume_comptime_name(status) ?? "";
+	if (template && !["(", "<", "."].includes(peek_current(status) ?? "")) {
+		add_error(
+			status,
+			"invalid_name_splice",
+			`'${template}' names a type here, so it needs a call or a member after it — a binding's value is '#i' or 'field.name'`,
+			start,
+		);
+	}
+	return new ValueNode(start, template);
 }
 
 function parse_anon_struct(start: number, status: ParseStatus, base?: BaseNode): AnonStructNode {
@@ -369,6 +390,7 @@ function parse_primary(status: ParseStatus, value: string): BaseNode {
 			// `#embed_file("path")` — a compile-time string literal of the
 			// file's contents (see parse_embed_file) — which consumes the
 			// `#` itself and validates the directive name.
+			if (comptime_splice_ahead(status)) return parse_spliced_type_name(status, start);
 			const word = status.tokens[status.i + 1]?.value;
 			if (word !== "embed_file") {
 				consume(status); // #
@@ -430,6 +452,7 @@ function parse_primary(status: ParseStatus, value: string): BaseNode {
 				const func = parse_anonymous_function("", status);
 				if (func) return func;
 			}
+			if (comptime_splice_ahead(status)) return parse_spliced_type_name(status, start);
 			if (value && value.startsWith('"') && !closes_string(value, 1)) {
 				return parse_string_interpolation(status);
 			} else {

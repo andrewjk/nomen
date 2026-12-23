@@ -75,6 +75,14 @@ export default function consume_comptime_name(status: ParseStatus): string | und
 	return template;
 }
 
+/** Whether a `#{...}` splice, or a word glued to one, starts here. */
+export function comptime_splice_ahead(status: ParseStatus): boolean {
+	const hash = status.tokens[status.i];
+	const open = status.tokens[status.i + 1];
+	if (hash?.value === "#" && open?.value === "{") return open.i === hash.i + 1;
+	return comptime_prefix_ahead(status);
+}
+
 /**
  * The dotted path inside an open `#{ ... }` — exact segments joined by
  * dots, nothing greedy. A segment may carry one literal index

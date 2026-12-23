@@ -313,3 +313,29 @@ test("a multi-line string that starts after `=` ends its statement", () => {
 		"}\n";
 	expect(format_source(source, { use_tabs: true }).code).toBe(source);
 });
+
+test("keeps `#{...}` splices glued to the text around them", () => {
+	const source = [
+		"@soa",
+		"pub struct Star {",
+		"\tpub var int x",
+		"}",
+		"",
+		'#for t of META.types_with("soa") {',
+		"\tpub mv struct #{t.name}Columns: Boxed<#{t.name}> {",
+		"\t\t#for f of META.info(#t).fields {",
+		"\t\t\tpub var #{f.name}_count = 0",
+		"\t\t\tpub var int #{f.name}",
+		"\t\t\tpub var #{f.type} old_#{f.name}_#{t.name}",
+		"\t\t}",
+		"\t\tpub func get_#{t.name} = (self, #{t.name}? row, out [#{t.name}, int]) {",
+		"\t\t\treturn [#{t.name}Columns(1), 2 as #{f.type.name}]",
+		"\t\t}",
+		"\t}",
+		"}",
+		"",
+	].join("\n");
+	expect(format(source)).toBe(source);
+	expect(format("@soa\npub struct Star {}\n")).toBe("@soa\npub struct Star {}\n");
+	expect(format("var #{ f.name }_count = 0\n")).toBe("var #{f.name}_count = 0\n");
+});

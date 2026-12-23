@@ -5204,10 +5204,10 @@ each reflected field. A `#` splice builds names and types from the loop binding:
 
 - In a member's name, a splice such as `#{field.name}` becomes part of the real
   name.
-- In a declaration's type position, `#{field.type.name}` copies the source
-  field's type. An `int` field gives an `int` member, and a `string` field gives
-  a `string`. The type is spelled by name, so a generic container resolves to
-  its bare name.
+- In a type position, `#{field.type}` copies the source field's whole type: an
+  `int?` field gives an `int?` member, and a `List<int>` field gives a
+  `List<int>`. `#{field.type.name}` is the type's name alone, without its `?`
+  or its generic arguments. See [Splices in Types](#splices-in-types).
 - Inside a generated method's body, `#self` is the type the method landed on.
 
 Names are templates. You can put literal text before the splice
@@ -5379,6 +5379,50 @@ pub mv struct User {
 To reflect through a type binding, use `META.info(#t)`. The only member of a
 type binding is `.name`.
 
+### Splices in Types
+
+Inside a `#for` body, `#{...}` can go anywhere a type can: a field, parameter or
+return type, a generic argument (`List<#{t.name}>`), a cast, a trait's
+arguments or an enum case's payload. It also names a type in an expression, to
+construct it (`#{t.name}Columns()`) or call one of its functions. This generates
+a struct of arrays for every struct marked `@soa`, with one list per field:
+
+```
+@soa
+pub struct Star {
+    pub var int x
+    pub var float y
+}
+
+#for t of META.types_with("soa") {
+    pub mv struct #{t.name}Columns {
+        #for f of META.info(#t).fields {
+            pub mv #{f.name} = List<#{f.type}>()
+        }
+        pub func push = (ref self, #{t.name} row) {
+            #for f of META.info(#t).fields {
+                f.get(self).push(f.get(row))
+            }
+        }
+    }
+}
+
+var stars = StarColumns()
+stars.push(Star(3, 8.5))
+stars.push(Star(6, 1.5))
+for x of stars.x {
+    Console.write_line("\{x}")   // 3, then 6
+}
+```
+
+`f.get(self)` works on any value with a field of that name, which is how `push`
+pairs each field with its list.
+
+`#{field.type}` copies a type exactly as the field declares it, so it takes no
+generic arguments of its own. A `?` or `[]` after it adds to the copied type. A
+splice in an expression has to be followed by a call, a member or generic
+arguments: a type isn't a value.
+
 ### Comptime Binding Spellings
 
 Inside a `#for` body, the loop binding is substituted when the loop expands. It
@@ -5482,6 +5526,7 @@ ranges, string tables and `META.types_with(...)`.
 
 A field binding from `META.info(T).fields` has these members too:
 
+- `#{field.type}`, in a type position, is the field's whole type.
 - `field.type.name` is the field's type name as a compile-time string. An `if`
   with a compile-time constant condition keeps only its live arm, so you can
   dispatch on each field's type naturally:

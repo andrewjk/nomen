@@ -308,7 +308,6 @@ export default function clone_node(node: BaseNode): BaseNode {
 			// A `#`-spliced comptime name/type rides the clone (member/type
 			// generation re-resolves it per iteration).
 			c.comptime_name = n.comptime_name;
-			c.comptime_type_template = n.comptime_type_template;
 			return c;
 		}
 		case "assign": {
@@ -672,14 +671,20 @@ export default function clone_node(node: BaseNode): BaseNode {
 		case "enum": {
 			const n = node as EnumNode;
 			const cases = n.cases.map((ec) => ({
-				name: ec.name,
+				...ec,
 				params: ec.params.map((p) => clone_node(p) as ParameterNode),
 			}));
 			const c = new EnumNode(n.start, n.visibility, n.name, cases);
 			c.type_params = n.type_params.slice();
 			c.is_generic = n.is_generic;
 			c.is_library = n.is_library;
+			c.is_owning = n.is_owning;
+			c.is_error = n.is_error;
 			c.checked = n.checked;
+			c.functions = n.functions.map((f) => clone_node(f) as FunctionNode);
+			c.traits = n.traits.slice();
+			// Already-hoisted methods are statements of the block being cloned.
+			c.methods_hoisted = n.methods_hoisted;
 			c.comptime_name = n.comptime_name;
 			c.allocations = n.allocations?.map(clone_node);
 			c.member_pragmas = n.member_pragmas?.map(clone_node) as BaseNode[] | undefined;
