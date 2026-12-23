@@ -77,15 +77,38 @@ class Versioner {
 		for (const p of params) this.scope.vars.set(p.name, p.name);
 	}
 
-	/** True when the AST node carries checker-hoisted allocation computes —
-	 *  only those statements need a scope snapshot attached. */
-	private static has_hoisted(node: unknown): boolean {
-		const allocs = (node as { allocations?: unknown } | null | undefined)?.allocations;
-		return Array.isArray(allocs) && allocs.length > 0;
+	/** True when any of the nodes carries checker-hoisted allocation computes,
+	 *  itself or in its expressions: a loop's or `switch` case's temps hang off
+	 *  its condition, and a lazy operand's off that operand. Only those
+	 *  statements need a scope snapshot attached. */
+	private static has_hoisted(nodes: readonly unknown[]): boolean {
+		const seen = new Set<unknown>();
+		const walk = (node: unknown): boolean => {
+			if (!node || typeof node !== "object" || seen.has(node)) return false;
+			seen.add(node);
+			if (Array.isArray(node)) return node.some(walk);
+			if (!("node_type" in node)) return false;
+			const allocs = (node as { allocations?: unknown[] }).allocations;
+			if (allocs && allocs.length > 0) return true;
+			for (const [key, value] of Object.entries(node)) {
+				if (key !== "parent" && key !== "scope" && walk(value)) return true;
+			}
+			return false;
+		};
+		return nodes.some(walk);
 	}
 
-	private hoist_scope(node: unknown): ReadonlyMap<string, string> | undefined {
-		return Versioner.has_hoisted(node) ? this.scope.flatten() : undefined;
+	/** `node`'s own computes, and those inside `exprs` (a control statement
+	 *  passes its conditions: its bodies' statements have their own). */
+	private hoist_scope(
+		node: unknown,
+		exprs?: readonly unknown[],
+	): ReadonlyMap<string, string> | undefined {
+		// With no ambiguous name every key is the source name.
+		if (this.multi.size === 0) return undefined;
+		const own = (node as { allocations?: unknown[] } | null | undefined)?.allocations;
+		const found = (own && own.length > 0) || Versioner.has_hoisted(exprs ?? [node]);
+		return found ? this.scope.flatten() : undefined;
 	}
 
 	private expr(e: NirExpr): NirExpr {
@@ -220,7 +243,7 @@ class Versioner {
 				return {
 					kind: "if",
 					node: s.node,
-					hoist_scope: this.hoist_scope(s.node),
+					hoist_scope: this.hoist_scope(s.node, [s.cond.node]),
 					cond: this.expr(s.cond),
 					then_branch: this.stmts(s.then_branch, new Scope(this.scope)),
 					else_branch: this.stmts(s.else_branch, new Scope(this.scope)),
@@ -231,7 +254,7 @@ class Versioner {
 				return {
 					kind: "while",
 					node: s.node,
-					hoist_scope: this.hoist_scope(s.node),
+					hoist_scope: this.hoist_scope(s.node, [s.cond.node]),
 					cond: this.expr(s.cond),
 					body: this.stmts(s.body, new Scope(this.scope)),
 					update: s.update ? this.stmt(s.update) : null,
@@ -245,7 +268,7 @@ class Versioner {
 				return {
 					kind: "for",
 					node: s.node,
-					hoist_scope: this.hoist_scope(s.node),
+					hoist_scope: this.hoist_scope(s.node, [s.list?.node]),
 					item_name,
 					list: s.list ? this.expr(s.list) : null,
 					body: this.stmts(s.body, new Scope(this.scope)),
@@ -256,7 +279,10 @@ class Versioner {
 				return {
 					kind: "switch_match",
 					node: s.node,
-					hoist_scope: this.hoist_scope(s.node),
+					hoist_scope: this.hoist_scope(s.node, [
+						s.scrutinee?.node,
+						...s.arms.map((arm) => arm.condition?.node),
+					]),
 					scrutinee: s.scrutinee ? this.expr(s.scrutinee) : null,
 					arms: s.arms.map((arm) => ({
 						condition: arm.condition ? this.expr(arm.condition) : null,
@@ -268,7 +294,7 @@ class Versioner {
 				return {
 					kind: "async_block",
 					node: s.node,
-					hoist_scope: this.hoist_scope(s.node),
+					hoist_scope: this.hoist_scope(s.node, []),
 					body: this.stmts(s.body, new Scope(this.scope)),
 				};
 			case "block":
@@ -289,7 +315,7 @@ class Versioner {
 					return {
 						kind: "nested_func",
 						node: s.node,
-						hoist_scope: this.hoist_scope(s.node),
+						hoist_scope: this.hoist_scope(s.node, []),
 						name: s.name,
 						label_name: s.label_name,
 						params: s.params,

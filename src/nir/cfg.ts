@@ -482,6 +482,45 @@ class CfgBuilder {
 		this.ensure_cur().stmts.push(stmt);
 	}
 
+	/**
+	 * The computes the checker hoisted onto a control statement itself (a
+	 * `return`, `if`, loop or `switch`; is_block_node parents get them in
+	 * check_node's promote_allocations). They run once, before the statement:
+	 * each is a declaration of its own here, so what it reads is live up to it
+	 * and what outlives it crosses its calls. Their reads also join `out`, the
+	 * statement's own facts: a plain scalar temp is not emitted but re-built
+	 * where the statement reads it (emit_allocations.ts).
+	 *
+	 * Receipt: `return "\\{year}" + pad(month) + …` hangs `_param_1 =
+	 * pad(month)` off the return, and only the returned call was looked at, so
+	 * `month` sat in x12 across `bl _string_interpolate_1_i`.
+	 */
+	private push_statement_hoists(
+		s: { node?: BaseNode; hoist_scope?: ReadonlyMap<string, string> },
+		out: FactWalk,
+	): void {
+		const resolve = hoist_resolver(s);
+		for (const alloc of s.node?.allocations ?? []) {
+			const facts = empty_walk();
+			hoisted_facts(alloc, facts, resolve);
+			fold_hoisted_allocations(alloc, new Set(), facts, resolve);
+			out.reads.push(...facts.reads);
+			const base = {
+				node: alloc,
+				reads: facts.reads,
+				defs: facts.defs,
+				barrier: facts.barrier,
+				has_call: facts.has_call,
+			};
+			const name = (alloc as { name?: unknown }).name;
+			this.push_flat(
+				alloc.node_type === "declare" && typeof name === "string"
+					? { op: "declare", name: resolve ? resolve(name) : name, ...base }
+					: { op: "opaque", ...base },
+			);
+		}
+	}
+
 	private track_name(name: string): void {
 		if (name) this.names.push(name);
 	}
@@ -683,13 +722,11 @@ class CfgBuilder {
 			}
 			case "return": {
 				const out = empty_walk();
+				this.push_statement_hoists(s, out);
 				walk_expr(s.value, out);
-				fold_hoisted_allocations(
-					s.value ? s.value.node : s.node,
-					new Set(),
-					out,
-					hoist_resolver(s),
-				);
+				if (s.value) {
+					fold_hoisted_allocations(s.value.node, new Set(), out, hoist_resolver(s));
+				}
 				this.terminate({
 					t: "return",
 					value: s.value,
@@ -746,6 +783,7 @@ class CfgBuilder {
 				const else_b = this.new_block();
 				const join_b = this.new_block();
 				const out = empty_walk();
+				this.push_statement_hoists(s, out);
 				walk_expr(s.cond, out);
 				fold_hoisted_allocations(s.cond.node, new Set(), out, hoist_resolver(s));
 				this.terminate({
@@ -772,8 +810,9 @@ class CfgBuilder {
 				const body_b = this.new_block();
 				const exit_b = this.new_block();
 				const cont = s.update ? this.new_block() : header;
-				this.terminate({ t: "goto", target: header.id });
 				const out = empty_walk();
+				this.push_statement_hoists(s, out);
+				this.terminate({ t: "goto", target: header.id });
 				walk_expr(s.cond, out);
 				fold_hoisted_allocations(s.cond.node, new Set(), out, hoist_resolver(s));
 				this.cur = header;
@@ -809,8 +848,9 @@ class CfgBuilder {
 				// so the loop header reads them too: a bound must stay live —
 				// and be seen crossing the body's calls — for the whole loop.
 				let header_reads: string[] = [];
+				const out = empty_walk();
+				this.push_statement_hoists(s, out);
 				if (s.list) {
-					const out = empty_walk();
 					walk_expr(s.list, out);
 					fold_hoisted_allocations(s.list.node, new Set(), out, hoist_resolver(s));
 					this.push_flat({
@@ -868,8 +908,11 @@ class CfgBuilder {
 				return;
 			}
 			case "switch_match": {
+				const hoist_reads = empty_walk();
+				this.push_statement_hoists(s, hoist_reads);
 				if (s.scrutinee) {
 					const out = empty_walk();
+					out.reads.push(...hoist_reads.reads);
 					walk_expr(s.scrutinee, out);
 					fold_hoisted_allocations(s.scrutinee.node, new Set(), out, hoist_resolver(s));
 					this.push_flat({
@@ -894,6 +937,7 @@ class CfgBuilder {
 					const next_b = i + 1 < s.arms.length ? chain_blocks[i + 1].id : otherwise_b.id;
 					this.cur = chain_blocks[i];
 					const out = empty_walk();
+					out.reads.push(...hoist_reads.reads);
 					if (arm.condition) {
 						walk_expr(arm.condition, out);
 						fold_hoisted_allocations(arm.condition.node, new Set(), out, hoist_resolver(s));

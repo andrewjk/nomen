@@ -151,9 +151,14 @@ export default function build_while_loop_node(
 		// cursor) must reach the SAME verdict — promotion decisions drive
 		// prologue saves and register traffic — so the AST arm scans the
 		// AST statements when no NIR body rides.
-		const call_free = nir
-			? nir.body.every((st) => tree_is_call_free(st.node, status, new Set()))
-			: node.statements.every((st) => tree_is_call_free(st, status, new Set()));
+		// The condition and update run every iteration too (receipt: `while
+		// propagate(g, ref labels) > 0` kept a word of `g` in x12).
+		const call_free =
+			tree_is_call_free(node.condition, status, new Set()) &&
+			(!node.update || tree_is_call_free(node.update, status, new Set())) &&
+			(nir
+				? nir.body.every((st) => tree_is_call_free(st.node, status, new Set()))
+				: node.statements.every((st) => tree_is_call_free(st, status, new Set())));
 		promoted.push(
 			...promote_loop_locals(
 				status,
