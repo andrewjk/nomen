@@ -43,13 +43,6 @@ function aarch64_scalar_size(name: string): number {
 }
 
 /**
- * Emit `addr = ptr + index * size` into x9, where the pointer is in x0 and
- * the index in x1. Uses `madd` (never the shifted-`add` form) so every
- * emitted instruction is covered by the asm validator's MNEMONICS table.
- * Element sizes are powers of two for every instantiated element type, but
- * `madd` is correct regardless — raw blocks use the same shape.
- */
-/**
  * A literal non-negative index whose byte offset fits an `add` immediate
  * (`word[0]`, `p[3]`): the element address folds to one `add` off the
  * pointer, with no index register or multiply.
@@ -62,9 +55,20 @@ export function constant_index_offset(index: BaseNode, size: number): number | u
 	return offset < 4096 ? offset : undefined;
 }
 
+/**
+ * Emit `addr = ptr + index * size` into x9, where the pointer is in x0 and the
+ * index in x1. A power-of-two size (every scalar) takes a shifted `add`: one
+ * cycle rather than a multiply's three, and the form the address and vector
+ * passes read.
+ */
 export function emit_index_address(size: number, status: BuildStatus) {
 	if (size === 1) {
 		emit_asm(status, `add x9, x0, x1\n`);
+		return;
+	}
+	const shift = Math.log2(size);
+	if (Number.isInteger(shift)) {
+		emit_asm(status, `add x9, x0, x1, lsl #${shift}\n`);
 		return;
 	}
 	emit_asm(status, `mov x2, #${size}\n`);

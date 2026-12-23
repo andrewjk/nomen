@@ -73,6 +73,7 @@ import {
 	run_float_forwarding_lines,
 } from "./build_aarch64/asm_opt.ts";
 import { page_loops_lines } from "./build_aarch64/asm_page_loops.ts";
+import { pair_load_rename_lines } from "./build_aarch64/asm_pair_load_rename.ts";
 import { pair_saves_lines } from "./build_aarch64/asm_pair_saves.ts";
 import { pair_stores_lines } from "./build_aarch64/asm_pair_stores.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
@@ -988,6 +989,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// re-derivations within a straight-line region (the flag-form
 		// carry `if` emits no branch, so accessor pairs share one region
 		// the statement-level pins cannot span).
+		// A pair moved right after its load is loaded there (see
+		// asm_pair_load_rename.ts).
+		step(pair_load_rename_lines);
 		step(coalesce_copies_lines);
 		// Loop-invariant branch if-conversion (ASM_PLAN_7 tranche 1) — a
 		// two-arm if-diamond inside a validated cycle whose arms differ by

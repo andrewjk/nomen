@@ -2536,8 +2536,8 @@ function build_operation_node_root(
 
 		if (node.type?.name === "string" || node.operator_func.struct_name === "string") {
 			// Fat-string operator call: each operand is a (ptr, len) pair.
-			// Evaluate left, spill its pair; evaluate right, spill its pair;
-			// reload both into (x0, x1) and (x2, x3); call. Owned-temp frees happen
+			// Evaluate left, spill its pair; evaluate right and move it to
+			// (x2, x3); reload left into (x0, x1); call. Owned-temp frees happen
 			// after the call (the callee has copied by then), and a string
 			// result's pair is spilled across the frees.
 			const left_spill_pair = allocate_stack_space(status, 16, 16);
@@ -2545,13 +2545,15 @@ function build_operation_node_root(
 			ensure_newline(status);
 			emit_pair_store_x29(status, left_spill_pair);
 
-			const right_spill_pair = allocate_stack_space(status, 16, 16);
+			// Self = left pair in (x0, x1); other = right pair in (x2, x3). The
+			// right one is only spilled when it has to be freed after the call.
+			const right_spill_pair = right_is_heap ? allocate_stack_space(status, 16, 16) : 0;
 			build_operator_operand(node.right_value, "x0", status);
 			ensure_newline(status);
-			emit_pair_store_x29(status, right_spill_pair);
-			// Self = left pair in (x0, x1); other = right pair in (x2, x3).
+			if (right_is_heap) emit_pair_store_x29(status, right_spill_pair);
+			emit_asm(status, `mov x2, x0\n`);
+			emit_asm(status, `mov x3, x1\n`);
 			emit_pair_load_x29(status, left_spill_pair);
-			emit_pair_load_x29(status, right_spill_pair, "x2", "x3");
 
 			const op_label =
 				node.operator_func.mangled_name ||
