@@ -9,7 +9,7 @@ const std = @import("std");
 const global_allocator = std.heap.c_allocator;
 
 fn eval_a(i: usize, j: usize) f64 {
-    return 1.0 / @as(f64, @floatFromInt((i + j) * (i + j + 1) / 2 + i + 1));
+    return @floatFromInt((i + j) * (i + j + 1) / 2 + i + 1);
 }
 
 const BAND = 128;
@@ -33,9 +33,9 @@ fn worker(job: *Job) void {
             var j: usize = 0;
             while (j < n) : (j += 1) {
                 if (job.transpose) {
-                    a += eval_a(j, i) * job.u[j];
+                    a += job.u[j] / eval_a(j, i);
                 } else {
-                    a += eval_a(i, j) * job.u[j];
+                    a += job.u[j] / eval_a(i, j);
                 }
             }
             job.au[i] = a;
@@ -43,14 +43,14 @@ fn worker(job: *Job) void {
     }
 }
 
-// One product: one thread per core takes 128-row bands from an atomic
-// counter; the product joins before returning.
+// One product: one thread per core, this one included, takes 128-row bands
+// from an atomic counter; the product joins before returning.
 fn eval_a_times_u(transpose: bool, au: []f64, u: []const f64) void {
     var job = Job{ .au = au, .u = u, .transpose = transpose };
     const nthreads = @min(std.Thread.getCpuCount() catch 1, 64);
     var threads: [64]std.Thread = undefined;
     var spawned: usize = 0;
-    while (spawned < nthreads) : (spawned += 1) {
+    while (spawned + 1 < nthreads) : (spawned += 1) {
         threads[spawned] = std.Thread.spawn(.{}, worker, .{&job}) catch break;
     }
     worker(&job);

@@ -6,41 +6,37 @@
 // contributed by Volodymyr M. Lisivka
 // contributed by Michael Cicotti
 // remove parallelization by hanabi1224
-
-use generic_array::typenum::consts::U8;
-use numeric_array::NumericArray as Arr;
-
-// [f64;8]
-type Vecf64 = Arr<f64, U8>;
-type Constf64 = numeric_array::NumericConstant<f64>;
+// rewritten without explicit vectors, with the same kernel as the other
+// languages
 
 const MAX_ITER: usize = 50;
 const VLEN: usize = 8;
 
 #[inline(always)]
-pub fn mbrot8(out: &mut u8, cr: Vecf64, ci: Constf64) {
-    let mut zr = Arr::splat(0f64);
-    let mut zi = Arr::splat(0f64);
-    let mut tr = Arr::splat(0f64);
-    let mut ti = Arr::splat(0f64);
-    let mut absz = Arr::splat(0f64);
+pub fn mbrot8(out: &mut u8, cr: &[f64; VLEN], ci: f64) {
+    let mut zr = [0f64; VLEN];
+    let mut zi = [0f64; VLEN];
+    let mut tr = [0f64; VLEN];
+    let mut ti = [0f64; VLEN];
 
     for _ in 0..MAX_ITER / 5 {
         for _ in 0..5 {
-            zi = (zr + zr) * zi + ci;
-            zr = tr - ti + cr;
-            tr = zr * zr;
-            ti = zi * zi;
+            for l in 0..VLEN {
+                let zi1 = (zr[l] + zr[l]) * zi[l] + ci;
+                let zr1 = tr[l] - ti[l] + cr[l];
+                zi[l] = zi1;
+                zr[l] = zr1;
+                tr[l] = zr1 * zr1;
+                ti[l] = zi1 * zi1;
+            }
         }
-
-        absz = tr + ti;
-        if absz.iter().all(|&t| t > 4.) {
+        if !(0..VLEN).any(|l| tr[l] + ti[l] <= 4.) {
             return;
         }
     }
 
-    *out = absz.iter().enumerate().fold(0, |accu, (i, &t)| {
-        accu | if t <= 4. { 0x80 >> i } else { 0 }
+    *out = (0..VLEN).fold(0, |accu, l| {
+        accu | if tr[l] + ti[l] <= 4. { 0x80 >> l } else { 0 }
     });
 }
 
@@ -54,7 +50,7 @@ fn main() {
 
     let inv = 2. / size as f64;
 
-    let mut xloc = vec![Arr::splat(0f64); size / VLEN];
+    let mut xloc = vec![[0f64; VLEN]; size / VLEN];
     for i in 0..size {
         xloc[i / VLEN][i % VLEN] = i as f64 * inv - 1.5;
     }
@@ -65,10 +61,10 @@ fn main() {
     rows.chunks_mut(size / VLEN)
         .enumerate()
         .for_each(|(y, out)| {
-            let ci = numeric_array::NumericConstant(y as f64 * inv - 1.);
+            let ci = y as f64 * inv - 1.;
             out.iter_mut()
                 .enumerate()
-                .for_each(|(i, inner_out)| mbrot8(inner_out, xloc[i], ci));
+                .for_each(|(i, inner_out)| mbrot8(inner_out, &xloc[i], ci));
         });
 
     let digest = md5::compute(&rows);

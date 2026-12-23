@@ -61,61 +61,38 @@ func main() {
 	fmt.Printf("%x\n", hasher.Sum(nil))
 }
 
-func mbrot8(cr *[8]float64, civ float64) byte {
-	ci := [8]float64{civ, civ, civ, civ, civ, civ, civ, civ}
+func mbrot8(cr *[8]float64, ci float64) byte {
 	zr := [8]float64{}
 	zi := [8]float64{}
 	tr := [8]float64{}
 	ti := [8]float64{}
-	absz := [8]float64{}
-	tmp := [8]float64{}
 	for _i := 0; _i < 10; _i++ {
 		for _j := 0; _j < 5; _j++ {
-			add(&zr, &zr, &tmp)
-			mul(&tmp, &zi, &tmp)
-			add(&tmp, &ci, &zi)
-
-			minus(&tr, &ti, &tmp)
-			add(&tmp, cr, &zr)
-
-			mul(&zr, &zr, &tr)
-			mul(&zi, &zi, &ti)
+			for l := 0; l < 8; l++ {
+				zi1 := float64((zr[l]+zr[l])*zi[l]) + ci
+				zr1 := tr[l] - ti[l] + cr[l]
+				zi[l] = zi1
+				zr[l] = zr1
+				tr[l] = zr1 * zr1
+				ti[l] = zi1 * zi1
+			}
 		}
-		add(&tr, &ti, &absz)
-		terminate := true
-		for i := 0; i < 8; i++ {
-			if absz[i] <= 4.0 {
-				terminate = false
+		inside := false
+		for l := 0; l < 8; l++ {
+			if tr[l]+ti[l] <= 4.0 {
+				inside = true
 				break
 			}
 		}
-		if terminate {
+		if !inside {
 			return 0
 		}
 	}
 	accu := byte(0)
-	for i := 0; i < 8; i++ {
-		if absz[i] <= 4.0 {
-			accu |= byte(0x80) >> i
+	for l := 0; l < 8; l++ {
+		if tr[l]+ti[l] <= 4.0 {
+			accu |= byte(0x80) >> l
 		}
 	}
 	return accu
-}
-
-func add(a, b, r *[8]float64) {
-	for i := 0; i < 8; i++ {
-		r[i] = a[i] + b[i]
-	}
-}
-
-func minus(a, b, r *[8]float64) {
-	for i := 0; i < 8; i++ {
-		r[i] = a[i] - b[i]
-	}
-}
-
-func mul(a, b, r *[8]float64) {
-	for i := 0; i < 8; i++ {
-		r[i] = a[i] * b[i]
-	}
 }

@@ -2,7 +2,7 @@ const std = @import("std");
 const md5 = std.crypto.hash.Md5;
 
 const VEC_SIZE = 8;
-const Vec = @Vector(VEC_SIZE, f64);
+const Lanes = [VEC_SIZE]f64;
 
 const global_allocator = std.heap.c_allocator;
 
@@ -11,11 +11,11 @@ pub fn main(init: std.process.Init) !void {
     const size = (n + VEC_SIZE - 1) / VEC_SIZE * VEC_SIZE;
     const chunk_size = size / VEC_SIZE;
     const inv = 2.0 / @as(f64, @floatFromInt(size));
-    const xloc = try global_allocator.alloc(Vec, chunk_size);
+    const xloc = try global_allocator.alloc(Lanes, chunk_size);
     var i: usize = 0;
     while (i < chunk_size) : (i += 1) {
         const offset = i * VEC_SIZE;
-        xloc[i] = Vec{
+        xloc[i] = Lanes{
             init_xloc(offset, inv),
             init_xloc(offset + 1, inv),
             init_xloc(offset + 2, inv),
@@ -54,45 +54,37 @@ pub fn main(init: std.process.Init) !void {
     _ = std.c.write(1, &hexbuf, 33);
 }
 
-fn mbrot8(cr: Vec, civ: f64) u8 {
-    const ci = @as(Vec, @splat(civ));
-    const zero: f64 = 0.0;
-    var zr = @as(Vec, @splat(zero));
-    var zi = @as(Vec, @splat(zero));
-    var tr = @as(Vec, @splat(zero));
-    var ti = @as(Vec, @splat(zero));
-    var absz = @as(Vec, @splat(zero));
+fn mbrot8(cr: Lanes, ci: f64) u8 {
+    var zr = [_]f64{0.0} ** VEC_SIZE;
+    var zi = [_]f64{0.0} ** VEC_SIZE;
+    var tr = [_]f64{0.0} ** VEC_SIZE;
+    var ti = [_]f64{0.0} ** VEC_SIZE;
 
-    var _i: u8 = 0;
-    while (_i < 10) : (_i += 1) {
-        var _j: u8 = 0;
-        while (_j < 5) : (_j += 1) {
-            zi = (zr + zr) * zi + ci;
-            zr = tr - ti + cr;
-            tr = zr * zr;
-            ti = zi * zi;
+    for (0..10) |_| {
+        for (0..5) |_| {
+            for (0..VEC_SIZE) |l| {
+                const zi1 = (zr[l] + zr[l]) * zi[l] + ci;
+                const zr1 = tr[l] - ti[l] + cr[l];
+                zi[l] = zi1;
+                zr[l] = zr1;
+                tr[l] = zr1 * zr1;
+                ti[l] = zi1 * zi1;
+            }
         }
-        absz = tr + ti;
-        const absz_arr: [VEC_SIZE]f64 = @bitCast(absz);
-        var terminate = true;
-        var i: u8 = 0;
-        while (i < VEC_SIZE) : (i += 1) {
-            if (absz_arr[i] <= 4.0) {
-                terminate = false;
+        var inside = false;
+        for (0..VEC_SIZE) |l| {
+            if (tr[l] + ti[l] <= 4.0) {
+                inside = true;
                 break;
             }
         }
-        if (terminate) {
-            return 0;
-        }
+        if (!inside) return 0;
     }
     var accu: u8 = 0;
-    const absz_arr2: [VEC_SIZE]f64 = @bitCast(absz);
-    var i: u8 = 0;
-    while (i < VEC_SIZE) : (i += 1) {
-        if (absz_arr2[i] <= 4.0) {
+    for (0..VEC_SIZE) |l| {
+        if (tr[l] + ti[l] <= 4.0) {
             const lhs: u8 = 0x80;
-            accu |= (lhs >> @as(u3, @intCast(i)));
+            accu |= (lhs >> @as(u3, @intCast(l)));
         }
     }
     return accu;

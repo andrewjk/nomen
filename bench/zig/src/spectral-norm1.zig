@@ -5,7 +5,7 @@ const std = @import("std");
 const global_allocator = std.heap.c_allocator;
 
 fn eval_a(i: usize, j: usize) f64 {
-    return 1.0 / @as(f64, @floatFromInt((i + j) * (i + j + 1) / 2 + i + 1));
+    return @floatFromInt((i + j) * (i + j + 1) / 2 + i + 1);
 }
 
 fn eval_a_times_u(comptime transpose: bool, au: []f64, u: []const f64) void {
@@ -19,9 +19,9 @@ fn eval_a_times_u(comptime transpose: bool, au: []f64, u: []const f64) void {
         var a: f64 = 0.0;
         while (j < au.len) : (j += 1) {
             if (transpose) {
-                a += eval_a(j, i) * u[j];
+                a += u[j] / eval_a(j, i);
             } else {
-                a += eval_a(i, j) * u[j];
+                a += u[j] / eval_a(i, j);
             }
         }
         au[i] = a;

@@ -16,8 +16,6 @@ rayon = "1"
 hashbrown = "0.14"
 ibig = "0.3"
 md5 = "0.7"
-numeric-array = "0.6"
-generic-array = "0.14"
 
 [profile.release]
 lto = true

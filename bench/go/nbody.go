@@ -32,14 +32,11 @@ func (b *Body) offsetMomentum(px, py, pz float64) {
 	b.vz = -pz / solarMass
 }
 
-type System []*Body
+type System []Body
 
 func NewSystem(body []Body) System {
 	n := make(System, len(body))
-	for i := 0; i < len(body); i++ {
-		n[i] = new(Body) // copy to avoid overwriting the inputs
-		*n[i] = body[i]
-	}
+	copy(n, body) // copy to avoid overwriting the inputs
 	var px, py, pz float64
 	for _, body := range n {
 		px += body.vx * body.mass
@@ -52,11 +49,12 @@ func NewSystem(body []Body) System {
 
 func (sys System) energy() float64 {
 	var e float64
-	for i, body := range sys {
+	for i := range sys {
+		body := &sys[i]
 		e += 0.5 * body.mass *
 			(body.vx*body.vx + body.vy*body.vy + body.vz*body.vz)
 		for j := i + 1; j < len(sys); j++ {
-			body2 := sys[j]
+			body2 := &sys[j]
 			dx := body.x - body2.x
 			dy := body.y - body2.y
 			dz := body.z - body2.z
@@ -68,12 +66,13 @@ func (sys System) energy() float64 {
 }
 
 func (sys System) advance(dt float64) {
-	for i, body := range sys {
+	for i := range sys {
+		body := &sys[i]
 		vx := body.vx
 		vy := body.vy
 		vz := body.vz
 		for j := i + 1; j < len(sys); j++ {
-			body2 := sys[j]
+			body2 := &sys[j]
 			dx := body.x - body2.x
 			dy := body.y - body2.y
 			dz := body.z - body2.z
@@ -82,13 +81,15 @@ func (sys System) advance(dt float64) {
 			distance := math.Sqrt(dSquared)
 			mag := dt / (dSquared * distance)
 
-			vx -= dx * body2.mass * mag
-			vy -= dy * body2.mass * mag
-			vz -= dz * body2.mass * mag
+			mass2Mag := body2.mass * mag
+			vx -= dx * mass2Mag
+			vy -= dy * mass2Mag
+			vz -= dz * mass2Mag
 
-			body2.vx += dx * body.mass * mag
-			body2.vy += dy * body.mass * mag
-			body2.vz += dz * body.mass * mag
+			massMag := body.mass * mag
+			body2.vx += dx * massMag
+			body2.vy += dy * massMag
+			body2.vz += dz * massMag
 		}
 		body.vx = vx
 		body.vy = vy

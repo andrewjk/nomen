@@ -58,16 +58,12 @@ pub func main = (Init init) {
 					var first = json_encode(ref first_geo)
 					Console.write_line(first.length.to_string())
 
-					// One value, decoded n times: json_decode_into REFILLS g in
-					// place (the typed counterpart of the DOM bench's pool reset
-					// above — the first decode allocates the container slabs,
-					// every later iteration truncates + refills them), and
-					// json_encode borrows g. Steady state: no per-iteration
-					// container allocation, like the DOM row.
-					var g = GeoData()
+					// A new document on every pass, dropped at its end, as in
+					// the other languages.
 					var total = 0
 					var i = 0
 					while i < n; i += 1 {
+						var g = GeoData()
 						json_decode_into(text, ref g)
 						total = total + json_encode(ref g).length
 					}

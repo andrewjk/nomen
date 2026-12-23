@@ -31,15 +31,16 @@ fn advance(bodies: []Planet, dt: f64, steps: usize) void {
                 const dsq = dx * dx + dy * dy + dz * dz;
                 const dst = math.sqrt(dsq);
                 const mag = dt / (dsq * dst);
-                const mi = bi.mass;
 
-                vx -= dx * bj.mass * mag;
-                vy -= dy * bj.mass * mag;
-                vz -= dz * bj.mass * mag;
+                const bj_mass_mag = bj.mass * mag;
+                vx -= dx * bj_mass_mag;
+                vy -= dy * bj_mass_mag;
+                vz -= dz * bj_mass_mag;
 
-                bj.vx += dx * mi * mag;
-                bj.vy += dy * mi * mag;
-                bj.vz += dz * mi * mag;
+                const bi_mass_mag = bi.mass * mag;
+                bj.vx += dx * bi_mass_mag;
+                bj.vy += dy * bi_mass_mag;
+                bj.vz += dz * bi_mass_mag;
             }
 
             bi.vx = vx;

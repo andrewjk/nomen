@@ -1,57 +1,44 @@
 import System
 import System::Text
 
-// 8 pixels per group, mirroring the reference implementations' [8]float64
-// lane vectors (Go/Zig/Rust): 10 blocks of 5 iterations each, with an
-// all-lanes escape check between blocks. The lane state lives in local
-// fixed-size arrays, which both backends vectorize: clang on the C backend,
-// and on aarch64 the NEON loop vectorizer, with the unrolled blocks kept in
-// vector registers by store-to-load forwarding. `d` carries tr - ti
-// (= zr^2 - zi^2) so the kernel touches four arrays, not five; the
-// arithmetic is bit-identical to the scalar tr/ti form (same rounded
-// products, subtracted/added in the same order).
+// 8 pixels per group, as in the other languages: 10 blocks of 5 iterations
+// each, and between blocks a check that some lane is still inside. Plain
+// arrays and loops, with the same arithmetic everywhere.
 func mbrot8 = (float[8] cr, float ci, out int) {
 	var float[8] zr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 	var float[8] zi = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-	var float[8] d = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var float[8] tr = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var float[8] ti = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 	var block = 0
 	while block < 10; block += 1 {
 		var j = 0
 		while j < 5; j += 1 {
-			// One fused lane loop, in the references' order (zi needs the
-			// pre-update zr); lanes are independent, so it is bit-identical
-			// to the split per-array loops.
 			var l = 0
 			while l < 8; l += 1 {
 				const zi1 = (zr.at(l) + zr.at(l)) * zi.at(l) + ci
-				const zr1 = d.at(l) + cr.at(l)
+				const zr1 = tr.at(l) - ti.at(l) + cr.at(l)
 				zi.set(l, zi1)
 				zr.set(l, zr1)
-				d.set(l, zr1 * zr1 - zi1 * zi1)
+				tr.set(l, zr1 * zr1)
+				ti.set(l, zi1 * zi1)
 			}
 		}
-		// Has every lane's |z|^2 escaped the radius-2 disk? A min-reduction
-		// (instead of an early-break scan) keeps the loop vectorizable. The
-		// 1e30 seed can never mask an inside lane (|z|^2 <= 4 there), and an
-		// escaped lane's |z|^2 only grows (or reaches inf/NaN, which fail the
-		// `<` compare and stay "escaped").
-		var min_s = 1000000000000000000000000000000.0
+		var inside = false
 		var l = 0
 		while l < 8; l += 1 {
-			const s = zr.at(l) * zr.at(l) + zi.at(l) * zi.at(l)
-			if s < min_s {
-				min_s = s
+			if tr.at(l) + ti.at(l) <= 4.0 {
+				inside = true
+				break
 			}
 		}
-		if min_s > 4.0 {
+		if !inside {
 			return 0
 		}
 	}
 	var accu = 0
 	var l = 0
 	while l < 8; l += 1 {
-		const z2 = zr.at(l) * zr.at(l)
-		if z2 + zi.at(l) * zi.at(l) <= 4.0 {
+		if tr.at(l) + ti.at(l) <= 4.0 {
 			accu = accu + (128 >> l)
 		}
 	}

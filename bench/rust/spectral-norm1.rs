@@ -9,114 +9,52 @@
 // contributed by Andre Bogus
 // contributed by Ryohei Machida
 // modified to single thread version by hanabi1224
-
-#[macro_use]
-extern crate numeric_array;
-
-use generic_array::typenum::consts::U4;
-use numeric_array::NumericArray;
-use std::ops::*;
-
-type F64x4 = NumericArray<f64, U4>;
-type I32x4 = NumericArray<i32, U4>;
+// rewritten without explicit vectors, with the same kernel as the other
+// languages
 
 fn main() {
     let n = std::env::args()
         .nth(1)
         .and_then(|n| n.parse().ok())
         .unwrap_or(100);
-    let answer = spectralnorm(n);
-    println!("{:.9}", answer);
+    println!("{:.9}", spectralnorm(n));
 }
 
-fn spectralnorm(mut n: usize) -> f64 {
-    // round up to multiple of 4
-    n = n.wrapping_add(3) & !3usize;
-
-    // This program overflows when n > 23170
-    assert!(n <= 23170 as usize);
-
-    let mut u = vec![F64x4::splat(1.0); n / 4];
-    let mut v = vec![F64x4::default(); n / 4];
-    let mut tmp = vec![F64x4::default(); n / 4];
+fn spectralnorm(n: usize) -> f64 {
+    let mut u = vec![1.0; n];
+    let mut v = vec![0.0; n];
+    let mut tmp = vec![0.0; n];
 
     for _ in 0..10 {
         mult_at_av(&u, &mut v, &mut tmp);
         mult_at_av(&v, &mut u, &mut tmp);
     }
 
-    (inner_product(&u, &v) / inner_product(&v, &v)).sqrt()
-}
-
-fn mult_at_av(v: &[F64x4], out: &mut [F64x4], tmp: &mut [F64x4]) {
-    dot_par(v, tmp, |i, j| inv_a(i, j));
-    dot_par(tmp, out, |i, j| inv_a(j, i));
-}
-
-fn dot_par<F>(v: &[F64x4], out: &mut [F64x4], inv_a: F)
-where
-    F: Fn(I32x4, I32x4) -> F64x4 + Sync,
-{
-    let mut i = 0;
-    for slot in out.iter_mut() {
-        *slot = dot(i, v, &inv_a);
-        i += 1;
+    let (mut vbv, mut vv) = (0.0, 0.0);
+    for (x, y) in u.iter().zip(&v) {
+        vbv += x * y;
+        vv += y * y;
     }
+    (vbv / vv).sqrt()
 }
 
-#[inline(never)]
-fn dot<F>(i: i32, v: &[F64x4], inv_a: F) -> F64x4
-where
-    F: Fn(I32x4, I32x4) -> F64x4,
-{
-    let mut result = F64x4::default();
+fn mult_at_av(v: &[f64], out: &mut [f64], tmp: &mut [f64]) {
+    times(v, tmp, |i, j| a(i, j));
+    times(tmp, out, |i, j| a(j, i));
+}
 
-    for k in 0..4 {
-        // We're computing everything in chunks of four so the indces of output
-        // are 4*i, 4*i+1, 4*i+2 and 4*i+3.
-        let ix4 = I32x4::splat(4 * i + k);
-
-        // column indices of A (equivarent to indices of v)
-        let mut jx4 = narr![0, 1, 2, 3];
-        let mut sum = F64x4::default();
-
-        // Each slot in the pair gets its own sum, which is further computed in
-        // four f64 lanes (which are summed at the end).
-        for j in 0..v.len() {
-            sum += v[j] / inv_a(ix4, jx4);
-            jx4 += nconstant!(4);
+fn times(v: &[f64], out: &mut [f64], a: impl Fn(usize, usize) -> usize) {
+    for (i, slot) in out.iter_mut().enumerate() {
+        let mut sum = 0.0;
+        for (j, x) in v.iter().enumerate() {
+            sum += x / a(i, j) as f64;
         }
-
-        // Sum the four lanes for each slot.
-        result[k as usize] = sum[0] + sum[1] + sum[2] + sum[3];
+        *slot = sum;
     }
-
-    result
 }
 
-/// Calculate 1 / A[i, j] for each element of i, j
+/// The denominator of A[i, j]
 #[inline]
-fn inv_a(i: I32x4, j: I32x4) -> F64x4 {
-    let one = nconstant!(1);
-    let two = nconstant!(2);
-    let a_ij = (i + j) * (i + j + one) / two + i + one;
-    narr![
-        a_ij[0] as f64,
-        a_ij[1] as f64,
-        a_ij[2] as f64,
-        a_ij[3] as f64
-    ]
-}
-
-/// Vectorised form of inner product
-fn inner_product(v: &[F64x4], u: &[F64x4]) -> f64 {
-    // (1) compute inner product across four lanes.
-    let r = u
-        .iter()
-        .zip(v)
-        .map(|(&x, &y)| x * y)
-        .fold(F64x4::default(), |s, x| s + x);
-
-    // (2) sum the four lanes.
-    r[0] + r[1] + r[2] + r[3]
+fn a(i: usize, j: usize) -> usize {
+    (i + j) * (i + j + 1) / 2 + i + 1
 }
