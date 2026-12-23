@@ -62,7 +62,7 @@ describe("asm_fp_values", () => {
 			],
 			["ldr d0, [x29, #16]", "str d0, [x1]"],
 		);
-		expect(out.filter((l) => l.startsWith("ldr"))).toHaveLength(1);
+		expect(out.filter((l) => l.startsWith("ldr"))).toEqual([]);
 		expect(out.filter((l) => l.startsWith("str"))).toHaveLength(1);
 	});
 
@@ -89,6 +89,53 @@ describe("asm_fp_values", () => {
 		}
 	});
 
+	// One element read, updated and stored in every iteration.
+	const UPDATE = ["ldr d1, [x29, #16]", "fadd d0, d1, d2", "str d0, [x29, #16]", "fmov d3, d0"];
+	const READ_AFTER = ["ldr d0, [x29, #16]", "str d0, [x1]", "str d3, [x1, #8]"];
+	const loads = (lines: string[]): string[] => lines.filter((l) => /^ldr d\d+, \[x29/.test(l));
+
+	test("an element stays in its register for the next iteration", () => {
+		const out = fp_values_lines(program(UPDATE, READ_AFTER));
+		const head = out.indexOf("L:");
+		const body = out.slice(head + 1, out.indexOf(EXIT[0]));
+		expect(loads(body)).toEqual([]);
+		// Its memory stays right, and the first iteration loads it.
+		expect(body.filter((l) => l.startsWith("str"))).toHaveLength(1);
+		expect(out[head - 1]).toMatch(/^ldr d\d+, \[x29, #16\]$/);
+	});
+
+	test("an unused label before the counter doesn't end the loop's body", () => {
+		const out = fp_values_lines(program([...UPDATE, ".while_update_1:"], READ_AFTER));
+		expect(loads(out.slice(out.indexOf("L:"), out.indexOf(EXIT[0])))).toEqual([]);
+	});
+
+	test("an element is loaded each time when the loop can change it elsewhere", () => {
+		const through_pointer = [...UPDATE, "str d3, [x2]"];
+		const second_entry = ["cbz x1, L", ...UPDATE];
+		const inner_branch = [...UPDATE, "cbz x1, M", "str xzr, [x29, #16]", "M:"];
+		for (const body of [through_pointer, second_entry, inner_branch]) {
+			const out = fp_values_lines(program(body, READ_AFTER));
+			expect(loads(out.slice(out.indexOf("L:"), out.indexOf(EXIT[0])))).toHaveLength(1);
+		}
+	});
+
+	test("a carried element stays out of a register the loop's exit reads", () => {
+		// d16 leaves the loop holding d5, by a move after the last store.
+		const body = [
+			"ldr d14, [x29, #8]",
+			"fadd d0, d27, d14",
+			"ldr d27, [x29, #24]",
+			"fsub d14, d19, d17",
+			"str d5, [x29, #40]",
+			"str d27, [x29, #8]",
+			"fmul d27, d30, d23",
+			"ldr d16, [x29, #40]",
+			"fmov d6, d3",
+		];
+		const input = program(body, ["str d0, [x1]", "str d16, [x1, #8]"]);
+		expect(interpret(fp_values_lines(input))).toEqual(interpret(input));
+	});
+
 	test("straight-line code outside a loop is left alone", () => {
 		const lines = program([], ["fmov d1, d2", "fadd d1, d1, d1", "str d1, [x1]"]);
 		expect(fp_values_lines(lines)).toBe(lines);
@@ -111,6 +158,7 @@ describe("asm_fp_values", () => {
 			return (seed >>> 8) % n;
 		};
 		let rewritten = 0;
+		let carried = 0;
 		for (let round = 0; round < 1500; round++) {
 			// Few registers make many copies; many make the pass run out.
 			const wide = round % 3 === 0;
@@ -135,12 +183,20 @@ describe("asm_fp_values", () => {
 				() => `str ${d()}, [sp, #-16]!`,
 				() => `add ${x()}, ${x()}, #1`,
 			];
+			// A store through x2 may hit the frame, so nothing is carried past one.
+			if (round % 4 < 2) make.splice(13, 1);
 			const body: string[] = [];
 			let pushed = 0;
 			for (let k = 0, n = wide ? 90 : 5 + pick(25); k < n; k++) {
 				const line = make[pick(make.length)]();
 				if (line.includes("[sp")) pushed++;
 				body.push(line);
+			}
+			// Elements read and written back in every iteration.
+			for (let k = round % 4 < 2 ? 1 + pick(6) : 0; k > 0; k--) {
+				const [r, word] = [d(), slot()];
+				const at = pick(body.length + 1);
+				body.splice(at, 0, `ldr ${r}, ${word}`, `fadd ${r}, ${r}, ${d()}`, `str ${r}, ${word}`);
 			}
 			while (pushed-- > 0) body.push(`ldr ${d()}, [sp], #16`);
 			// Every word and most registers are read after the loop.
@@ -153,9 +209,11 @@ describe("asm_fp_values", () => {
 			const input = program(body, after);
 			const output = fp_values_lines(input);
 			if (output !== input) rewritten++;
+			if (output[output.indexOf("L:") - 1].startsWith("ldr")) carried++;
 			expect(interpret(output), input.join("\n")).toEqual(interpret(input));
 		}
 		expect(rewritten).toBeGreaterThan(1000);
+		expect(carried).toBeGreaterThan(200);
 	});
 });
 

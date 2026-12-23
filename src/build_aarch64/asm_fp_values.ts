@@ -30,6 +30,18 @@ import { chunk_memo, new_chunk_memo } from "./memo.ts";
  * values are then given registers again over the whole region. The arithmetic
  * is untouched: the same operations, on the same operands, in the same order.
  *
+ * When a region is the whole body of a loop, a frame word it stores can also
+ * stay in its register from the end of one iteration to the first read in the
+ * next, with one load ahead of the loop for the first:
+ *
+ *     loop:                           ldr d16, [x29, #56]
+ *       ldr d16, [x29, #56]         loop:
+ *       fsub d11, d16, d18      →     fsub d11, d16, d18
+ *       …                             …
+ *       fadd d29, d16, d1             fadd d16, d16, d1
+ *       str d29, [x29, #56]           str d16, [x29, #56]
+ *       b.lt loop                     b.lt loop
+ *
  * Soundness:
  * - A region ends at a label, branch, call, line the parser doesn't know, any
  *   vector or single-precision operand, any op not listed here, and any write
@@ -46,8 +58,12 @@ import { chunk_memo, new_chunk_memo } from "./memo.ts";
  *   value there as before: assigned to it, or moved at the end. One the region
  *   doesn't name is left alone. Callee-saved registers are used only where the
  *   region already writes them, so the prologue saves them.
- * - When the registers run out, the reload wanted last stays a load, and the
- *   region is tried again.
+ * - When the registers run out, a reload stays a load, and the region is tried
+ *   again.
+ * - A word is carried round the loop only when the region knows its value at
+ *   the end, so every write to it was seen. The store stays, so memory is
+ *   right at the loop's exit. The load ahead of the loop is reached only by
+ *   falling into it: the closing branch is the only one to its label.
  *
  * Kill-switch: `set_fp_values_enabled(false)`.
  */
@@ -141,20 +157,62 @@ function in_region(p: AsmInstruction | null, t: string): boolean {
 	return FP_OPS.has(p.op) && !OTHER_FP_RE.test(t);
 }
 
-/** Lines [start, end] of the model rewritten, or null when nothing improves. */
+/** A frame word held in a register from one iteration to the next. */
+interface Carried {
+	off: number;
+	/** Its value on entry, and the one it leaves with. */
+	first: Value;
+	last: Value;
+}
+
+/** A region's new lines, and the loads its loop needs ahead of it. */
+interface Rewrite {
+	lines: string[];
+	before: string[];
+}
+
+/**
+ * Lines [start, end] of the model rewritten, or null when nothing improves.
+ * The words in `carry` are added one at a time, each kept only if it fits
+ * beside what is already in registers, so none costs a load elsewhere.
+ */
 function rewrite_region(
 	m: FpModel,
 	start: number,
 	end: number,
 	live: Set<number>,
-): string[] | null {
+	carry: number[],
+): Rewrite | null {
 	const kept_loads = new Set<number>();
-	for (let tries = 0; tries < MAX_TRIES; tries++) {
-		const r = attempt(m, start, end, live, kept_loads);
-		if (r === null || Array.isArray(r)) return r;
-		kept_loads.add(r.line);
+	let best: Rewrite | null = null;
+	for (let tries = 0; tries < MAX_TRIES && !best; tries++) {
+		const r = attempt(m, start, end, live, kept_loads, []);
+		if (r === null) return null;
+		if ("lines" in r) best = r;
+		else kept_loads.add(r.line);
 	}
-	return null;
+	const kept: number[] = [];
+	for (const off of best ? carry : []) {
+		const r = attempt(m, start, end, live, kept_loads, [...kept, off]);
+		if (r === null || !("lines" in r)) continue;
+		best = r;
+		kept.push(off);
+	}
+	return best;
+}
+
+/** The frame words a region loads as floats before it stores them, in order. */
+function carry_candidates(m: FpModel, start: number, end: number): number[] {
+	const loaded = new Set<number>();
+	const stored = new Set<number>();
+	for (let i = start; i <= end; i++) {
+		const word = m.kind[i] === "instr" ? FRAME_WORD_RE.exec(code(m.lines[i])) : null;
+		if (!word) continue;
+		const off = Number(word[4] ?? 0);
+		if (!word[1].startsWith("ld")) stored.add(off);
+		else if (!stored.has(off)) loaded.add(off);
+	}
+	return [...loaded].filter((off) => stored.has(off));
 }
 
 function attempt(
@@ -163,7 +221,8 @@ function attempt(
 	end: number,
 	live: Set<number>,
 	kept_loads: Set<number>,
-): string[] | Forward | null {
+	carry: number[],
+): Rewrite | Forward | null {
 	const items: Item[] = [];
 	const values: Value[] = [];
 	const cur = new Map<number, Value>();
@@ -176,6 +235,12 @@ function attempt(
 	/** General register → the copy or reload that set it, while unread. */
 	const idle = new Map<string, Item>();
 	const forwards: Forward[] = [];
+	const entry = new Map<number, Value>();
+	for (const off of carry) {
+		const v: Value = { def: -1, end: -1, home: -1, live_in: true, reg: -1 };
+		entry.set(off, v);
+		slots.set(off, v);
+	}
 
 	const get = (r: number): Value => {
 		let v = cur.get(r);
@@ -311,6 +376,14 @@ function attempt(
 		if (items[k].dropped) continue;
 		for (const v of items[k].srcs) v.end = Math.max(v.end, 2 * k);
 	}
+	const carried: Carried[] = [];
+	for (const [off, first] of entry) {
+		const last = slots.get(off);
+		if (!last || last.live_in || first.end < 0 || carried.some((c) => c.last === last)) {
+			return null;
+		}
+		carried.push({ off, first, last });
+	}
 	const busy: Value[][] = Array.from({ length: 32 }, () => []);
 	const fits = (v: Value, r: number): boolean =>
 		busy[r].every((o) => o.def > v.end || v.def > o.end);
@@ -333,7 +406,26 @@ function attempt(
 		const v = cur.get(r);
 		if (v && v.reg < 0 && fits(v, r)) place(v, r);
 	}
+	/** Whether a reload's value was itself loaded, not computed here. */
+	const settled = (f: Forward): boolean =>
+		f.value.def < 0 || code(items[(f.value.def - 1) / 2].text).startsWith("ld");
 	const usable = [...CALLER_SAVED, ...[...written].filter((r) => r >= 8 && r < 16)];
+	// A carried word's two values share a register, one no other value has to
+	// be moved into at the end.
+	for (const { first, last } of carried) {
+		if (first.end >= last.def) return null;
+		last.end = FOREVER;
+		const r = (last.reg >= 0 ? [last.reg] : [last.home, ...usable]).find(
+			(x) =>
+				usable.includes(x) &&
+				(!live.has(x) || cur.get(x) === last) &&
+				fits(first, x) &&
+				(last.reg === x || fits(last, x)),
+		);
+		if (r === undefined) return null;
+		place(first, r);
+		if (last.reg < 0) place(last, r);
+	}
 	for (const v of values) {
 		if (v.reg >= 0) continue;
 		const r = [v.home, ...usable].find((x) => usable.includes(x) && fits(v, x));
@@ -342,12 +434,14 @@ function attempt(
 			continue;
 		}
 		// Out of registers here: give back the reload whose value is wanted
-		// again last, of those held across this definition.
+		// again last, of those held across this definition. One that came from
+		// memory goes before one just computed: its load can start early, where
+		// a reload of the other would wait for the store.
 		let last: Forward | null = null;
 		for (const f of forwards) {
 			const time = 2 * (f.line - start);
 			if (f.value.def > v.def || time <= v.def) continue;
-			if (last && last.line >= f.line) continue;
+			if (last && (settled(last) !== settled(f) ? settled(last) : last.line >= f.line)) continue;
 			let waiting = true;
 			for (let k = (v.def + 1) >> 1; k < f.line - start && waiting; k++) {
 				waiting = items[k].dropped || !items[k].srcs.includes(f.value);
@@ -384,7 +478,8 @@ function attempt(
 		out.push(`fmov d${moves[k][0]}, d${moves[k][1]}`);
 		moves.splice(k, 1);
 	}
-	return out;
+	const before = carried.map((c) => `ldr d${c.first.reg}, [x29, #${c.off}]`);
+	return { lines: out, before };
 }
 
 /** The [start, end] line ranges a backward branch closes. */
@@ -402,6 +497,39 @@ function loop_ranges(m: FpModel): [number, number][] {
 	return out;
 }
 
+/**
+ * The label of the loop whose body is lines [start, end], when nothing but
+ * the branch that closes it jumps there; or null. Unused labels and the
+ * counter's arithmetic (no memory, no FP register) may sit before the branch.
+ */
+function whole_loop(
+	m: FpModel,
+	loops: [number, number][],
+	start: number,
+	end: number,
+): number | null {
+	const mentions = (label: number): number => {
+		const name = code(m.lines[label]).slice(0, -1);
+		return m.lines.filter((l) =>
+			code(l)
+				.split(/[\s,:]+/)
+				.includes(name),
+		).length;
+	};
+	let label = start - 1;
+	while (m.kind[label] === "skip") label--;
+	const loop = loops.find(([a, b]) => a === label && b > end);
+	if (!loop || mentions(label) !== 2) return null;
+	for (let i = end + 1; i < loop[1]; i++) {
+		if (m.kind[i] === "skip" || (m.kind[i] === "label" && mentions(i) === 1)) continue;
+		const p = m.parsed[i];
+		const t = code(m.lines[i]);
+		if (m.kind[i] !== "instr" || !p || !in_region(p, t)) return null;
+		if (mem_of(p) || FP_TOKEN_RE.test(t)) return null;
+	}
+	return label;
+}
+
 function rewrite_chunk(chunk: string): string | null {
 	const m = fp_model(chunk);
 	if (!m) return null;
@@ -409,6 +537,7 @@ function rewrite_chunk(chunk: string): string | null {
 	if (loops.length === 0) return null;
 	let live_after: ((i: number) => Set<number> | null) | null = null;
 	const replaced = new Map<number, { end: number; lines: string[] }>();
+	const inserted = new Map<number, string[]>();
 	for (const blk of m.blocks) {
 		if (!loops.some(([a, b]) => a <= blk.start && blk.end <= b)) continue;
 		let start = -1;
@@ -417,8 +546,15 @@ function rewrite_chunk(chunk: string): string | null {
 			if (start >= 0 && last > start) {
 				live_after ??= fp_units_after(m);
 				const live = live_after(last);
-				const lines = live && rewrite_region(m, start, last, live);
-				if (lines) replaced.set(start, { end: last, lines });
+				if (live) {
+					const loop = whole_loop(m, loops, start, last);
+					const carry = loop === null ? [] : carry_candidates(m, start, last);
+					const r = rewrite_region(m, start, last, live, carry);
+					if (r) {
+						replaced.set(start, { end: last, lines: r.lines });
+						if (loop !== null && r.before.length > 0) inserted.set(loop, r.before);
+					}
+				}
 			}
 			start = -1;
 		};
@@ -434,6 +570,7 @@ function rewrite_chunk(chunk: string): string | null {
 	if (replaced.size === 0) return null;
 	const out: string[] = [];
 	for (let i = 0; i < m.lines.length; i++) {
+		for (const l of inserted.get(i) ?? []) out.push(l);
 		const r = replaced.get(i);
 		if (r) {
 			for (const l of r.lines) out.push(l);
