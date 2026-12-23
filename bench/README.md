@@ -176,8 +176,8 @@ with these exceptions (`groups` in `benchmark.ts`):
   random number, so that one is a range check.
 
 **Run time.** hyperfine times whole processes, startup included, without a
-shell: 10 runs after 2 warmups (`--runs`, `--warmup`), shown as mean ± standard
-deviation.
+shell: 5 runs after 2 warmups (`--runs`, `--warmup`), shown as the mean
+(`--stddev` adds ± standard deviation).
 
 **Peak memory.** The mean peak resident memory of the same runs, from
 hyperfine 2. With an older hyperfine, which doesn't report it, each program

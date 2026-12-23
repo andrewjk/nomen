@@ -25,6 +25,7 @@ A filter is a benchmark's name, or part of one ("json" is both json rows).
   --runs N       timed runs per program (default 5)
   --warmup N     untimed runs before them (default 2)
   --no-compile   leave out the compile-time table
+  --stddev       show each run time as mean ± standard deviation
   --list         print the benchmark names
 `;
 
@@ -203,6 +204,7 @@ const BENCHES: Bench[] = [
 let runs = 5;
 let warmup = 2;
 let compile_table = true;
+let show_stddev = false;
 const selected = new Set<string>();
 
 function usage_error(message: string): never {
@@ -222,6 +224,7 @@ for (let i = 0; i < argv.length; i++) {
 	if (a === "--runs") runs = count_arg(a, argv[++i], 2);
 	else if (a === "--warmup") warmup = count_arg(a, argv[++i], 0);
 	else if (a === "--no-compile") compile_table = false;
+	else if (a === "--stddev") show_stddev = true;
 	else if (a === "--list") {
 		console.log(BENCHES.map((b) => b.name).join("\n"));
 		process.exit(0);
@@ -597,7 +600,7 @@ function peak_bytes(exe: string, args: string[], env: Record<string, string>): n
 const run_ms: Values = new Map();
 const memory_mb: Values = new Map();
 
-/** Time one program: its "mean ± stddev" cell, or undefined if it failed. */
+/** Time one program: its mean (± stddev with --stddev), or undefined if it failed. */
 function time(b: Bench, lang: Lang): string | undefined {
 	const exe = bin(b, lang);
 	if (!good.has(exe)) return undefined;
@@ -622,10 +625,13 @@ function time(b: Bench, lang: Lang): string | undefined {
 	set(run_ms, b.name, lang, clock.mean * 1000);
 	const bytes = result.summary?.memory_peak_resident?.mean ?? peak_bytes(exe, args, env);
 	if (bytes) set(memory_mb, b.name, lang, bytes / 1048576);
-	return `${(clock.mean * 1000).toFixed(1)} ± ${(clock.stddev * 1000).toFixed(1)}`;
+	const mean = (clock.mean * 1000).toFixed(1);
+	return show_stddev ? `${mean} ± ${(clock.stddev * 1000).toFixed(1)}` : mean;
 }
 
-const run_table = new Table("Run times (ms, mean ± stddev)", 14);
+const run_table = show_stddev
+	? new Table("Run times (ms, mean ± stddev)", 14)
+	: new Table("Run times (ms)", 7);
 for (const b of benches) {
 	run_table.start_row(b.name);
 	if (!compile_table) for (const lang of LANGS) build(b, lang);
