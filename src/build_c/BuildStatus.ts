@@ -64,6 +64,8 @@ export default interface BuildStatus {
 	 * instantiate is generated per-test instead of left undefined.
 	 */
 	system_struct_names?: Set<string>;
+	/** aarch64: the structs this TU emitted (BuildResult.emitted_struct_names). */
+	emitted_struct_names?: string[];
 	/**
 	 * File-scope C code emitted to the companion file before function bodies.
 	 * Used for pool infrastructure, type definitions, and `#scope: file` raw

@@ -189,6 +189,7 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 				}
 				continue;
 			}
+			(status.emitted_struct_names ??= []).push((child as StructNode).name);
 			build_struct_node(child as StructNode, status);
 		}
 	}

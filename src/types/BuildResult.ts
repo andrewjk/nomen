@@ -35,6 +35,9 @@ export default interface BuildResult {
 	 * all, so the user TU cannot assume the system object carries it.
 	 */
 	weak_runtime_defined?: boolean;
+	/** aarch64: the structs this TU emitted. A system TU's list tells the user
+	 *  TU which instantiations it must emit itself. */
+	emitted_struct_names?: string[];
 	/**
 	 * The program was checked with dead library bodies skipped
 	 * (`skip_dead_library`), and the output still references one of them:

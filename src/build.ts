@@ -1683,6 +1683,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			column: 0,
 		})),
 		weak_runtime_defined: status.weak_runtime_emitted,
+		emitted_struct_names: status.emitted_struct_names,
 		skipped_reached: !!skipped_reached,
 	};
 }

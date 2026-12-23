@@ -31,6 +31,15 @@ function make_mini_library(): { root: string; lib: string; entry: string } {
 pub func twice = (int n, out int) {
 	return n * 2
 }
+
+pub struct Holder<T> {
+	var T item
+	pub func size = (self, out int) {
+		return labs(-4)
+	}
+}
+
+foreign func labs = (int n, out int)
 `,
 	);
 	const proj = path.join(root, "proj");
@@ -128,5 +137,44 @@ describe("system library cache (nomen test split build)", () => {
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
+	});
+
+	/** Compile `body` as a split test program for each arch. */
+	async function split_code(body: string): Promise<Record<"c" | "aarch64", string>> {
+		const { root, lib, entry } = make_mini_library();
+		try {
+			const library = get_library(lib);
+			const codes = { c: "", aarch64: "" };
+			for (const arch of ["c", "aarch64"] as const) {
+				const system = await ensure_system_object({ library, arch, audit: false, release: false });
+				expect(system).toBeDefined();
+				fs.writeFileSync(entry, `import System\n${body}`);
+				const built = compile_test_file({
+					entry_path: entry,
+					lib_path: lib,
+					arch,
+					audit: false,
+					release: false,
+					harness: `\n// file://${entry}\nimport System\npub func main = () {\n\trun()\n}\n`,
+					system,
+				});
+				if (!built.ok) throw new Error(built.crashed);
+				expect(built.split).toBe(true);
+				codes[arch] = built.code;
+			}
+			return codes;
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	}
+
+	test("a library generic the System object doesn't hold is the test's own", async () => {
+		const codes = await split_code(`func run = () {
+	var h = Holder<Mini>(Mini(3))
+	var n = h.size()
+}
+`);
+		expect(codes.aarch64).toContain("\nHolder_Mini_init:\n");
+		expect(codes.c).toMatch(/Holder_Mini_size\([^;]*\{/);
 	});
 });

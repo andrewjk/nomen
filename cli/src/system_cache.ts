@@ -18,7 +18,7 @@ import parse from "../../src/parse.ts";
 const execFile_async = promisify(execFile);
 
 /** Bump when the canonical program or the cache layout changes. */
-const CACHE_VERSION = "1";
+const CACHE_VERSION = "2";
 
 /**
  * What a test compile needs from the precompiled System object (the shared
@@ -34,7 +34,8 @@ export interface SystemCompile {
 	companion?: string;
 	/** C: system.h — the typedefs/prototypes the user TU includes. */
 	header?: string;
-	/** C: typedef names system.h defines; the user TU emits every other struct. */
+	/** Structs the system object defines (C: the typedefs in system.h); the
+	 *  user TU emits every other one. */
 	struct_names?: string[];
 	/** aarch64: functions the system object exports (`_name` / `name`). */
 	fn_names?: string[];
@@ -257,6 +258,7 @@ export async function ensure_system_object(opts: {
 			state.fn_names = Array.from(built.code.matchAll(/^\.globl _([A-Za-z_]\w*)$/gm)).map(
 				(m) => m[1],
 			);
+			state.struct_names = built.emitted_struct_names;
 			const asm = postprocess_macos(built.code, opts.audit, "aarch64");
 			const asm_path = path.join(tmp, "system.s");
 			fs.writeFileSync(asm_path, asm);
