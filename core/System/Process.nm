@@ -265,6 +265,22 @@ pub mv struct Process {
 	}
 
 	/**
+	 * End this program now with exit status `code` (0 to 255; 0 means success). Text already
+	 * written with `Console.write` is flushed, but open values are not cleaned up, so close
+	 * a file or restore the terminal (`Console.set_raw(false)`) first.
+	 *
+	 * ```
+	 * if !File.exists("input.txt") {
+	 *     Console.write_line("input.txt is missing")
+	 *     Process.exit(1)
+	 * }
+	 * ```
+	 **/
+	pub func exit = (int code) {
+		ProcessOs.exit(code)
+	}
+
+	/**
 	 * This program's process id.
 	 **/
 	pub func id = (out int) {

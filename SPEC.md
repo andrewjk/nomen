@@ -5863,13 +5863,15 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [Crypto::SecureRandom](core/System/Crypto/SecureRandom.nm)         | the OS's secure random source: `bytes(n)` for keys, salts and nonces                                   |
 | [Buffer](core/System/Buffer.nm)                                    | internal growable slab that the containers use for storage                                             |
 | [File](core/System/Stream/File.nm)                                 | file handle for reading and writing, plus static one-shot helpers                                      |
+| [FileLock](core/System/Stream/FileLock.nm)                         | keep other programs out of the same work: a lock on a file or directory                                |
 | [Directory](core/System/Stream/Directory.nm)                       | helpers for working with directories                                                                   |
 | [Tcp](core/System/Stream/Tcp.nm)                                   | non-blocking sockets that park coroutines while they wait                                              |
 | [Tls](core/System/Stream/Tls.nm)                                   | TLS connections using the platform's TLS (clients check certificates)                                  |
 | [Http](core/System/Stream/Http.nm)                                 | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`                                     |
 | [HttpServer](core/System/Stream/HttpServer.nm)                     | HTTP/1.1 server (HTTPS via `listen_tls`) that accepts `HttpConnection`s                                |
 | [Process](core/System/Process.nm)                                  | run programs: capture output, pipe stdin, spawn and kill children                                      |
-| [Env](core/System/Env.nm)                                          | this program's environment variables: `get` (`string?`), `set`, `remove`                               |
+| [Env](core/System/Env.nm)                                          | this program's environment variables: `get` (`string?`), `set`, `remove`, `erase` (for secrets)        |
+| [Signal](core/System/Signal.nm)                                    | notice Ctrl-C instead of being stopped by it: `catch_interrupt`, `interrupted`                         |
 
 To use names in nested folders (`Math`, `Text`, `Crypto`, `Controls`,
 `Stream`), import their namespace, such as `import System::Math` or `import
@@ -5888,6 +5890,23 @@ const line = Console.read_line()   // read a line from stdin (no trailing '\n')
 const pw = Console.read_password("Password: ")   // a line typed without echo (`string?`)
 const c     = Console.read_char()    // read a single character from stdin
 const p   = Console.platform()     // current target platform, e.g. "macos"
+const tty = Console.output_is_terminal()   // false when stdout is a file or a pipe
+const dev = Console.terminal_name()        // stdin's terminal, e.g. "/dev/ttys003" (`string?`)
+```
+
+### Signal and exit
+
+`Signal.catch_interrupt()` records Ctrl-C instead of letting it stop the program,
+and `Signal.interrupted()` says whether it was pressed since the last call.
+`Process.exit(code)` ends the program with an exit status; it flushes output but
+doesn't clean up open values.
+
+```
+Signal.catch_interrupt()
+while !Signal.interrupted() {
+    Time.sleep_ms(50)
+}
+Process.exit(130)
 ```
 
 ### Ansi

@@ -43,6 +43,7 @@ const NATIVE_TYPES = new Set([
 	"Nursery",
 	"ProcessOs",
 	"TtyOs",
+	"SignalOs",
 	"Set",
 	"StableList",
 	"String",

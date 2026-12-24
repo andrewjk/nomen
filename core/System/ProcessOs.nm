@@ -42,6 +42,8 @@ internal struct ProcessOs {
 	foreign func kill = (int pid, int sig, out int)
 	foreign func getpid = (out int)
 	foreign func getppid = (out int)
+	foreign func exit = (int code)
+	foreign func getenv = (string name, out uint64)
 	foreign func setenv = (string name, string value, int overwrite, out int)
 	foreign func unsetenv = (string name, out int)
 	foreign func poll = (uint64 fds, int count, int timeout, out int)
@@ -139,7 +141,7 @@ internal struct ProcessOs {
 	/**
 	 * Whether errno `e` means the non-blocking descriptor isn't ready yet (EAGAIN).
 	 **/
-	func would_block = (int e, out bool) {
+	internal func would_block = (int e, out bool) {
 		var eagain = 35
 		#if META.platform == "linux" {
 			eagain = 11
@@ -256,6 +258,25 @@ internal struct ProcessOs {
 			return ProcessOs.kqueue_watch(-1, -1, pid)
 		}
 		return -1
+	}
+
+	/**
+	 * Zero the bytes of environment variable `name`'s value where the OS keeps them. False
+	 * when it isn't set.
+	 **/
+	internal func blank_env = (string name, out bool) {
+		const at = ProcessOs.getenv(name)
+		if at == 0 {
+			return false
+		}
+		unsafe {
+			var ptr char bytes = at as ptr char
+			var i = 0
+			while bytes[i] != 0 as char; i += 1 {
+				bytes[i] = 0 as char
+			}
+		}
+		return true
 	}
 
 	/**

@@ -1,0 +1,80 @@
+/**
+ * A lock on a file or directory that keeps other programs out of the same work.
+ *
+ * Only one `FileLock` can hold a path at a time, across all the programs on the machine. It
+ * is released by `release`, when the `FileLock` goes out of scope, and when the program ends,
+ * however it ends. The lock is advisory: it stops other programs that take it too, and
+ * doesn't stop anyone from reading or writing the file.
+ *
+ * ```
+ * var lock = FileLock()
+ * match lock.try_take("data") {
+ *     case .ok(taken) {
+ *         if !taken {
+ *             Console.write_line("already running")
+ *         }
+ *     }
+ *     case .fail(e) -> Console.write_line("can't open data")
+ * }
+ * ```
+ **/
+pub mv struct FileLock {
+	/**
+	 * The locked file's descriptor (internal; -1 while nothing is held).
+	 **/
+	internal var fd = -1
+
+	/**
+	 * Try to take the lock on the file or directory at `path`, which must exist, without
+	 * waiting. `.ok(true)` when this `FileLock` now holds it, `.ok(false)` when something
+	 * else does, `.fail(FileError)` when the path can't be opened. A lock this `FileLock`
+	 * already held is released first.
+	 **/
+	pub func try_take = (ref self {}, string path, out Result<bool, FileError>) {
+		self.release()
+		// O_RDONLY | O_CLOEXEC, so programs this one starts don't hold the lock too.
+		var flags = 16777216
+		#if META.platform == "linux" {
+			flags = 524288
+		}
+		const fd = FileOs.open(path, flags as int32) as int
+		if fd < 0 {
+			return Result.fail(File.error_of(ProcessOs.errno()))
+		}
+		// LOCK_EX | LOCK_NB
+		if FileOs.flock(fd as int32, 6) != 0 {
+			const err = ProcessOs.errno()
+			var _ = ProcessOs.close(fd)
+			if ProcessOs.would_block(err) {
+				return Result.ok(false)
+			}
+			return Result.fail(File.error_of(err))
+		}
+		self.fd = fd
+		return Result.ok(true)
+	}
+
+	/**
+	 * Whether this `FileLock` holds a lock.
+	 **/
+	pub func is_held = (self, out bool) {
+		return self.fd >= 0
+	}
+
+	/**
+	 * Let the lock go now rather than at the end of the scope. Does nothing when none is
+	 * held.
+	 **/
+	pub func release = (ref self {}) {
+		if self.fd >= 0 {
+			var _ = ProcessOs.close(self.fd)
+			self.fd = -1
+		}
+	}
+
+	func #destroy = (self) {
+		if self.fd >= 0 {
+			var _ = ProcessOs.close(self.fd)
+		}
+	}
+}

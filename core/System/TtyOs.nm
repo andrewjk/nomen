@@ -12,6 +12,7 @@ var uint64 tty_saved_termios = 0
 
 internal struct TtyOs {
 	foreign func isatty = (int fd, out int)
+	foreign func ttyname = (int fd, out string)
 	foreign func tcgetattr = (int fd, uint64 termios, out int)
 	foreign func tcsetattr = (int fd, int action, uint64 termios, out int)
 	foreign func cfmakeraw = (uint64 termios)
@@ -25,6 +26,23 @@ internal struct TtyOs {
 			r = r - 4294967296
 		}
 		return r
+	}
+
+	/**
+	 * Whether `fd` is a terminal.
+	 **/
+	internal func is_terminal = (int fd, out bool) {
+		return TtyOs.cint(TtyOs.isatty(fd)) != 0
+	}
+
+	/**
+	 * The device path of the terminal on `fd`, or "" when it isn't one.
+	 **/
+	internal func terminal_name = (int fd, out string) {
+		if !TtyOs.is_terminal(fd) {
+			return ""
+		}
+		return TtyOs.ttyname(fd)
 	}
 
 	/**

@@ -1028,10 +1028,40 @@ function __proc_set_raw(fd, on) {
 	return false;
 }
 
+function __proc_is_terminal(fd) {
+	if (!__node) return false;
+	return !!(fd === 0n ? process.stdin : process.stdout).isTTY;
+}
+
+function __proc_terminal_name(fd) {
+	return "";
+}
+
+function __proc_exit(code) {
+	if (!__node) throw new Error("Process.exit(" + code + ")");
+	process.exit(Number(code) & 255);
+}
+
+function __proc_blank_env(name) {
+	return !!__node && __node.env[name] !== undefined;
+}
+
+// Programs here run to completion without yielding to Node's event loop, so a
+// SIGINT listener would never run and only make Ctrl-C do nothing: leave it
+// stopping the program.
+function __proc_catch_interrupt() {}
+
+function __proc_take_interrupt() {
+	return 0n;
+}
+
 // --- Console --------------------------------------------------------------
 
 function Console_write(s) { __out(s); }
 function Console_write_line(s) { __out(s + "\\n"); }
+function Console_input_is_terminal() { return __proc_is_terminal(0n); }
+function Console_output_is_terminal() { return __proc_is_terminal(1n); }
+function Console_terminal_name() { return null; }
 
 let __stdin_lines = null;
 let __stdin_index = 0;

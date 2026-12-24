@@ -57,7 +57,7 @@ pub mv struct File {
 	/**
 	 * The `FileError` case for an errno value.
 	 **/
-	func error_of = (int err, out FileError) {
+	internal func error_of = (int err, out FileError) {
 		switch {
 			case err == 2 {
 				return FileError.not_found
@@ -370,6 +370,21 @@ pub mv struct File {
 	}
 
 	/**
+	 * Set who may read, write and run the file or directory at `path`, as Unix mode bits
+	 * (`chmod`). `.ok(true)`, or `.fail(FileError)`.
+	 *
+	 * ```
+	 * var _ = File.set_mode("secrets.txt", 0o600)   // only its owner
+	 * ```
+	 **/
+	pub func set_mode = (string path, int mode, out Result<bool, FileError>) {
+		if FileOs.chmod(path, mode as int32) != 0 {
+			return Result.fail(File.error_of(ProcessOs.errno()))
+		}
+		return Result.ok(true)
+	}
+
+	/**
 	 * Read the whole file at `path` in one call (open, read, close). `.ok(text)`, or
 	 * `.fail(FileError)`.
 	 **/
@@ -451,6 +466,9 @@ internal struct FileOs {
 	foreign func access = (string path, int32 mode, out int32)
 	foreign func mkdir = (string path, int32 mode, out int32)
 	foreign func rmdir = (string path, out int32)
+	foreign func chmod = (string path, int32 mode, out int32)
+	foreign func open = (string path, int32 flags, out int32)
+	foreign func flock = (int32 fd, int32 operation, out int32)
 	foreign func readdir = (uint64 dir, out uint64)
 	foreign func strlen = (uint64 text, out int)
 

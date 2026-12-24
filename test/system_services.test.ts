@@ -38,6 +38,75 @@ pub func main = () {
 	});
 });
 
+describe("host", () => {
+	batch.test(
+		"Env.erase, terminal checks, and Process.exit",
+		`import System
+
+pub func main = () {
+	var _ = Env.set("NOMEN_SECRET", "abc")
+	Console.write_line("\\{Env.erase("NOMEN_SECRET")} \\{Env.erase("NOMEN_SECRET")} \\{Env.has("NOMEN_SECRET")} \\{Env.erase("A=B")}")
+	Console.write_line("\\{Console.output_is_terminal()} \\{(Console.terminal_name() ?? "/dev/none").starts_with("/dev/")}")
+	Process.exit(0)
+	Console.write_line("not reached")
+}
+`,
+		"host_calls",
+		"true false false false\nfalse true\n",
+		{ raw: true, js: true },
+	);
+
+	batch.test(
+		"Signal records Ctrl-C, once per press",
+		`import System
+
+pub func main = () {
+	Console.write_line("\\{Signal.interrupted()}")
+	Signal.catch_interrupt()
+	var _ = Process.shell("kill -INT \\{Process.id()}")
+	while !Signal.interrupted() {
+		Time.sleep_ms(1)
+	}
+	Console.write_line("caught \\{Signal.interrupted()}")
+}
+`,
+		"signal_interrupt",
+		"false\ncaught false\n",
+		{ raw: true },
+	);
+
+	batch.test(
+		"FileLock holds a path once, and File.set_mode changes its mode",
+		`import System
+import System::Stream
+
+func show = (Result<bool, FileError> r, out string) {
+	return match r {
+		case .ok(v) -> "\\{v}"
+		case .fail(e) -> if e == .not_found -> "not found" else -> "other"
+	}
+}
+
+pub func main = () {
+	const path = "/tmp/nomen_lock_\\{Process.id()}"
+	var _ = File.write_all(path, "x")
+	Console.write_line("\\{show(File.set_mode(path, 0o600))} \\{show(File.set_mode("/tmp/nomen/gone", 0o600))}")
+	const ls = Process.shell("ls -l \\{path}") !! ProcessOutput()
+	Console.write_line(ls.stdout.substring(0, 10))
+	var a = FileLock()
+	var b = FileLock()
+	Console.write_line("\\{show(a.try_take(path))} \\{show(b.try_take(path))} \\{a.is_held()} \\{b.is_held()}")
+	a.release()
+	Console.write_line("\\{show(b.try_take(path))} \\{show(a.try_take("/tmp/nomen/gone"))} \\{show(a.try_take("/tmp"))}")
+	var _ = File.delete(path)
+}
+`,
+		"file_lock_mode",
+		"true not found\n-rw-------\ntrue false true false\ntrue not found true\n",
+		{ raw: true },
+	);
+});
+
 describe("time", () => {
 	describe("Time", () => {
 		batch.test(

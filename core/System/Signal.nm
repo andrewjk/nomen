@@ -1,0 +1,88 @@
+// Set to 1 by the Ctrl-C handler, and back to 0 when `Signal.interrupted` reports it.
+var signal_interrupt_seen = 0
+
+/**
+ * Lets a program notice Ctrl-C instead of being stopped by it.
+ *
+ * After `catch_interrupt`, pressing Ctrl-C (SIGINT) no longer ends the program. It is
+ * recorded, and `interrupted` reports it, so a loop can stop at a good moment and clean up.
+ *
+ * ```
+ * Signal.catch_interrupt()
+ * while !Signal.interrupted() {
+ *     Time.sleep_ms(50)
+ * }
+ * Console.write_line("stopping")
+ * ```
+ *
+ * Programs this one starts still stop on Ctrl-C.
+ **/
+pub struct Signal {
+	/**
+	 * Record Ctrl-C from now on instead of stopping the program. A read that is waiting
+	 * (`Console.read_line`) keeps waiting, so poll `interrupted` where the program can act.
+	 * On the JS target this does nothing: Ctrl-C still stops the program.
+	 **/
+	pub func catch_interrupt = () {
+		SignalOs.catch_interrupt()
+	}
+
+	/**
+	 * Whether Ctrl-C was pressed since the last call. Always false before
+	 * `catch_interrupt`.
+	 **/
+	pub func interrupted = (out bool) {
+		return SignalOs.take_interrupt() != 0
+	}
+}
+
+/**
+ * The OS layer under `Signal`.
+ **/
+internal struct SignalOs {
+	/**
+	 * The SIGINT handler: it may run between any two instructions, so it only stores a flag.
+	 **/
+	func on_interrupt = () {
+		signal_interrupt_seen = 1
+	}
+
+	internal func catch_interrupt = () {
+		#if META.arch == "c" {
+			#raw("file") {
+				#include <signal.h>
+			}
+		}
+		#if META.arch == "c" {
+			#raw {
+				signal(SIGINT, (void (*)(int))SignalOs_on_interrupt);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// signal(SIGINT, on_interrupt)
+				mov w0, #2
+				adr x1, SignalOs_on_interrupt
+				bl _signal
+			}
+		}
+	}
+
+	/**
+	 * Read the flag and clear it in one step, so a press in between isn't lost.
+	 **/
+	internal func take_interrupt = (out int) {
+		#if META.arch == "c" {
+			#raw {
+				return __atomic_exchange_n(&signal_interrupt_seen, 0, __ATOMIC_SEQ_CST);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				adrp x9, signal_interrupt_seen@PAGE
+				add x9, x9, signal_interrupt_seen@PAGEOFF
+				swpal xzr, x0, [x9]
+			}
+		}
+	}
+}

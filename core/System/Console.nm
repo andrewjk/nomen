@@ -175,6 +175,33 @@ pub struct Console {
 	}
 
 	/**
+	 * Whether standard input is a terminal, rather than a file or a pipe.
+	 **/
+	pub func input_is_terminal = (out bool) {
+		return TtyOs.is_terminal(0)
+	}
+
+	/**
+	 * Whether standard output is a terminal, rather than a file or a pipe. Check it before
+	 * writing colours or a progress bar.
+	 **/
+	pub func output_is_terminal = (out bool) {
+		return TtyOs.is_terminal(1)
+	}
+
+	/**
+	 * The device path of the terminal on standard input (such as "/dev/ttys003"), or null
+	 * when standard input isn't a terminal.
+	 **/
+	pub func terminal_name = (out string?) {
+		const name = TtyOs.terminal_name(0)
+		if name.length == 0 {
+			return null
+		}
+		return name
+	}
+
+	/**
 	 * The name of the platform the program was built for: "macos", "ios", "linux",
 	 * "android", "windows" or "web".
 	 **/

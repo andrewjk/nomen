@@ -153,7 +153,7 @@ function build_method_call(
 		if (target_type === "Utf8") return utf8_call(name, args);
 		// The OS layer under System.Process: each primitive is a runtime
 		// function over Node's child_process (`__proc_*` in runtime.ts).
-		if (target_type === "ProcessOs" || target_type === "TtyOs") {
+		if (target_type === "ProcessOs" || target_type === "TtyOs" || target_type === "SignalOs") {
 			return call_with_refs(
 				status,
 				access.params,

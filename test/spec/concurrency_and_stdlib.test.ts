@@ -1234,6 +1234,21 @@ const line = Console.read_line()
 const pw = Console.read_password("Password: ")
 const c = Console.read_char()
 const p = Console.platform()
+const tty = Console.output_is_terminal()
+const dev = Console.terminal_name()
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
+	describe("spec: signal and exit", () => {
+		test("Ctrl-C ends a loop, then the program exits with a status", () => {
+			const input = `
+Signal.catch_interrupt()
+while !Signal.interrupted() {
+    Time.sleep_ms(50)
+}
+Process.exit(130)
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
