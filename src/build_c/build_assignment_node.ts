@@ -33,6 +33,7 @@ import {
 	call_returns_borrow,
 	drop_taken_temp,
 	is_string_borrow,
+	value_is_owned_string,
 } from "../build_common/string_return_analysis.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { tuple_local_owned_fields, tuple_store_copies } from "../build_common/tuple_join_copies.ts";
@@ -48,6 +49,7 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode, { owns_its_closures } from "../nodes/DeclarationNode.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
+import type OperationNode from "../nodes/OperationNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -590,12 +592,7 @@ function build_assignment_inner(
 					// A literal or borrow rides the plain call.
 					const rhs = node.right_value;
 					const rhs_is_fresh_owned =
-						(rhs.node_type === "access" &&
-							!!((rhs as AccessNode).access as AccessFunctionCallNode).owned_return) ||
-						(rhs.node_type === "func_call" &&
-							!!status.heap_returning_functions?.has(
-								(rhs as FunctionCallNode).mangled_name ?? (rhs as FunctionCallNode).name,
-							));
+						rhs.node_type === "op" ? (rhs as OperationNode).op === "+" : value_is_owned_string(rhs);
 					if (rhs_is_fresh_owned) {
 						const saved_scratch = begin_code_scratch(status);
 						emit_rhs_value(node.right_value, nir_rhs, status);

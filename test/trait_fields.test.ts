@@ -773,4 +773,51 @@ Console.write_line("\\{l.nums.length} \\{l.words.length} \\{l.label.length}")
 		"3 4 a 2\n6 3 8\n4 5 b 3\n100 3 2\n4 3 1\n4 3 1\n",
 		{ audit: true, js: true },
 	);
+
+	batch.test(
+		"+= on a trait-declared string field through a trait value",
+		`
+trait Named {
+	mv string label
+	var int n
+}
+mv struct A : Named {
+	mv string label
+	var int n
+}
+mv struct V : Named {
+	var int pad
+	var int n
+	mv string label
+}
+mv struct K : Named {
+	var int z
+	mv string label
+	var int n
+}
+mv struct Hold {
+	mv Named it
+}
+func add = (ref Named x, string s) {
+	x.label += s
+	x.label += "\\{x.n}!"
+	x.n += 1
+	x.label += x.label
+}
+var Named a = A("a", 4)
+add(ref a, "+")
+a.label += "lit"
+Console.write_line("\\{a.label} \\{a.n}")
+var h = Hold(A("h", 1))
+h.it.label += "x"
+h.it.label += "y\\{h.it.n}"
+Console.write_line(h.it.label)
+var Named k = K(1, "k", 0)
+k.label += "z\\{k.n}"
+Console.write_line(k.label)
+`,
+		"trait_field_string_append",
+		"a+4!a+4!lit 5\nhxy1\nkz0\n",
+		{ audit: true, js: true },
+	);
 });
