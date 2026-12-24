@@ -1434,6 +1434,19 @@ export default function build_assignment_node(
 		build_assignment_node(swap_store, status);
 		return;
 	}
+	// In a function returning a struct, a call's result isn't the return value
+	// (see emit_swap_value).
+	const is_call = ["func_call", "access"].includes(node.right_value.node_type);
+	if (is_call && status.struct_return_buffer && !status.struct_return_buffer_var) {
+		const old_buffer = status.struct_return_buffer;
+		const old_offset = status.return_buffer_stack_offset;
+		status.struct_return_buffer = undefined;
+		status.return_buffer_stack_offset = undefined;
+		build_assignment_node(node, status, nir_rhs, nir_swap);
+		status.struct_return_buffer = old_buffer;
+		status.return_buffer_stack_offset = old_offset;
+		return;
+	}
 	drop_taken_temp(node.right_value, status);
 	const target = node.left_value.node_type === "value" ? (node.left_value as ValueNode) : undefined;
 	const name = target?.value;
