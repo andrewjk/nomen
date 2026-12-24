@@ -21,6 +21,8 @@ export default class AccessFieldNode extends BaseNode {
 	 *  field resolves, so the build reuses the plain
 	 *  `mv field swap <replacement>` pipeline unchanged. */
 	destructure_move?: boolean;
+	/** Set on `mv h.f` split from its swap: the next statement stores the replacement. */
+	swap_follows?: boolean;
 	/** The `.value` read that unwraps a nullable or array type argument's
 	 *  wrapper struct (check/utils/generic_arg_wrap.ts): a borrow of the
 	 *  instantiation's `T`, read exactly as the unwrapped `T` would be. */

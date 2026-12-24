@@ -399,7 +399,8 @@ function build_assignment_inner(
 		// emit_displaced_destroy is the mirror.)
 		if (
 			!rhs_is_same_var &&
-			!is_nullable_scalar_type(decl?.type ?? (node.left_value as ValueNode).type, status)
+			!node.displaced_is_alias &&
+			!is_nullable_scalar_type(slot_type, status)
 		) {
 			if (slot_struct && struct_needs_destroy(slot_struct, status)) {
 				status.code += `if (${flag}) { ${slot_struct_name}_destroy(&${lhs_expr}); }\n`;
@@ -1930,7 +1931,8 @@ function build_assignment_inner(
 						// donor's bytes while BOTH slots' scope-exit frees fire
 						// (the rodata-fold+move stale-free). The LHS takes a dup
 						// and the donor keeps its own free.
-						status.code += `${lhs_name} = nomen_str_dup(${c_function_name(src_name)});\n`;
+						const deref = status.function_ref_params?.has(src_name) ? "*" : "";
+						status.code += `${lhs_name} = nomen_str_dup(${deref}${c_function_name(src_name)});\n`;
 						if (!status.heap_strings) status.heap_strings = new Set();
 						status.heap_strings.add(lhs_name);
 						return;
@@ -1947,7 +1949,8 @@ function build_assignment_inner(
 						status.moved_string_vars.add(src_value.value);
 						status.code += `${c_function_name(src_value.value)};\n`;
 					} else {
-						status.code += `nomen_str_dup(${c_function_name(src_value.value)});\n`;
+						const deref = status.function_ref_params?.has(src_value.value) ? "*" : "";
+						status.code += `nomen_str_dup(${deref}${c_function_name(src_value.value)});\n`;
 					}
 					if (!status.heap_strings) status.heap_strings = new Set();
 					status.heap_strings.add(lhs_name);
@@ -2294,7 +2297,12 @@ function build_assignment_inner(
 	// overwrite — destroy only, no free (the storage is the caller's frame,
 	// never freed here). Mirrors the class double-pointer path above, which
 	// destroys AND frees because a class instance is its own malloc.
-	if (!node.operator && !node.swap && node.left_value.node_type === "value") {
+	if (
+		!node.operator &&
+		!node.swap &&
+		!node.displaced_is_alias &&
+		node.left_value.node_type === "value"
+	) {
 		const lhs_name = (node.left_value as ValueNode).value;
 		if (
 			status.function_ref_params?.has(lhs_name) &&
@@ -2420,13 +2428,16 @@ function build_assignment_inner(
 		const rhs_is_same_var =
 			node.right_value.node_type === "value" && (node.right_value as ValueNode).value === lhs_name;
 		const decl = status.scoped_declarations.find((d) => d.name === lhs_name);
-		const lhs_type = decl?.type || status.variable_types?.get(lhs_name);
+		const ref_param = status.function_ref_params?.has(c_function_name(lhs_name))
+			? status.current_function?.params.find((p) => p.name === lhs_name)
+			: undefined;
+		const lhs_type = decl?.type || status.variable_types?.get(lhs_name) || ref_param?.type;
 		const enum_node =
 			lhs_type && !lhs_type.is_array
-				? status.enums.find((e) => e.name === lhs_type.name)
+				? status.enums.find((e) => e.name === mono_type_name(lhs_type))
 				: undefined;
 		if (!rhs_is_same_var && enum_node?.has_associated_data) {
-			const cname = c_function_name(lhs_name);
+			const cname = ref_param ? `(*${c_function_name(lhs_name)})` : c_function_name(lhs_name);
 			for (const c of enum_node.cases) {
 				for (const p of c.params) {
 					if (p.type.name !== "string") {

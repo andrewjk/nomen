@@ -8,7 +8,7 @@ import check from "../src/check";
 import { collect_rebound_names } from "../src/check/utils/devirtualize";
 import { get_library } from "../src/lib";
 import type FunctionNode from "../src/nodes/FunctionNode";
-import parse from "../src/parse";
+import parse, { parse_only } from "../src/parse";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
 
@@ -429,7 +429,8 @@ Console.write(p.greet())`,
 
 	describe("devirtualization: rebind scan", () => {
 		function rebound(src: string): Set<string> {
-			const parsed = parse(src, system, undefined, { allow_user_raw: true });
+			// (The checker scans a function before it rewrites the body.)
+			const parsed = parse_only(src);
 			expect(parsed.errors).toEqual([]);
 			for (const stmt of parsed.root.statements) {
 				if (stmt.node_type === "func" && (stmt as { name?: string }).name === "f") {

@@ -622,6 +622,7 @@ function build_nullable_struct_assignment(
 		const displaced_needs_destroy =
 			!rhs_is_same_var &&
 			!is_scalar &&
+			!node.displaced_is_alias &&
 			(() => {
 				const st = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
 				return !!st && struct_needs_destroy(st, status);
@@ -914,7 +915,7 @@ function build_nullable_struct_assignment(
 			// drops. The scope-exit destroy only sees the field's FINAL
 			// state, so without this the old value leaks.
 			const fst = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
-			if (fst && struct_needs_destroy(fst, status)) {
+			if (fst && !node.displaced_is_alias && struct_needs_destroy(fst, status)) {
 				const destroy_name = resolve_struct_name(type_name, field_access.type?.type_args, status);
 				const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 				const skip = `.Lskip_null_displaced_${id}`;
@@ -1031,7 +1032,7 @@ function build_nullable_struct_assignment(
 			field_name,
 			status,
 		);
-		if (fst && struct_needs_destroy(fst, status) && !first_init_write) {
+		if (fst && !node.displaced_is_alias && struct_needs_destroy(fst, status) && !first_init_write) {
 			const destroy_name = resolve_struct_name(type_name, field_access.type?.type_args, status);
 			const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 			const skip = `.Lskip_field_displaced_${id}`;
@@ -1430,7 +1431,10 @@ export default function build_assignment_node(
 ) {
 	const swap_store = moved_enum_swap({ value: node.right_value, swap: node.swap }, status);
 	if (swap_store) {
-		build_assignment_node(new AssignmentNode(node.start, node.left_value, node.right_value), status);
+		build_assignment_node(
+			new AssignmentNode(node.start, node.left_value, node.right_value),
+			status,
+		);
 		build_assignment_node(swap_store, status);
 		return;
 	}
@@ -2434,6 +2438,7 @@ function build_assignment_inner(
 			const lhs_decl_type = variable_type(name, status);
 			const lhs_type_name = lhs_decl_type?.name ?? "";
 			const needs_pre_destroy =
+				!node.displaced_is_alias &&
 				rhs_is_struct &&
 				!rhs_struct &&
 				!paramReg &&
@@ -2503,8 +2508,8 @@ function build_assignment_inner(
 					);
 					if (referent_struct) {
 						if (
-							has_destroy(referent_struct) ||
-							struct_needs_auto_destroy(referent_struct, status)
+							!node.displaced_is_alias &&
+							(has_destroy(referent_struct) || struct_needs_auto_destroy(referent_struct, status))
 						) {
 							emit_asm(status, `str x0, [sp, #-16]!\n`);
 							emit_asm(status, `mov x0, ${paramReg}\n`);
@@ -2722,19 +2727,25 @@ function build_assignment_inner(
 					: undefined;
 			const layout_enum = conversion_base ?? rhs_type.name;
 			const enum_size = get_enum_size(layout_enum, status);
+			const enum_address = (reg: string) =>
+				is_local_ref_var(name, status)
+					? emit_deref_var_address(status, reg, name)
+					: emit_var_address(status, reg, name);
 			const lhs_enum = status.enums.find((e) => e.name === layout_enum);
 			if (
+				!node.displaced_is_alias &&
 				lhs_enum?.cases.some((c) =>
 					c.params.some(
 						(p) => p.type.name === "string" || !!enum_payload_destroy_struct(p, status),
 					),
 				)
 			) {
-				emit_enum_payload_frees(status, rhs_type.name, name);
+				enum_address("x0");
+				emit_enum_payload_frees_at(status, rhs_type.name, "x0");
 			}
 			emit_rhs_value(node.right_value, nir_rhs, status);
 			ensure_newline(status);
-			emit_var_address(status, "x1", name);
+			enum_address("x1");
 			emit_struct_copy("x0", "x1", 0, enum_size, status);
 			build_swap(node, status, nir_swap);
 			return;

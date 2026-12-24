@@ -88,7 +88,11 @@ function may_write(line: string, reg: string): boolean {
 	const t = line.trim();
 	if (/^(bl|blr|svc)\b/.test(t)) return true;
 	const m = /^\w[\w.]*\s+([xw]\d+)/.exec(t);
-	if (m && m[1].slice(1) === reg.slice(1) && !/^(str|strb|strh|stur|stp|cmp|cmn|tst|ccmp|ccmn)\b/.test(t)) {
+	if (
+		m &&
+		m[1].slice(1) === reg.slice(1) &&
+		!/^(str|strb|strh|stur|stp|cmp|cmn|tst|ccmp|ccmn)\b/.test(t)
+	) {
 		return true;
 	}
 	if (/^ldp\b/.test(t) && mentions(t.split("[")[0], reg)) return true;

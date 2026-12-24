@@ -1986,7 +1986,13 @@ function build_declaration(
 						node.value.node_type === "value" &&
 						!!(node.value as ValueNode).is_moved &&
 						string_var_owns_heap(status, (node.value as ValueNode).value);
-					if (explicit_move_donor_owns) {
+					// A donor assigned again later stays declared: its new value is
+					// its own (release_moved_donor).
+					const donor_stays =
+						explicit_move_donor_owns &&
+						!!(node.value as ValueNode).donor_reinit &&
+						release_moved_donor(node, status);
+					if (explicit_move_donor_owns && !donor_stays) {
 						// The transfer fires: NOW splice the donor (its free is
 						// suppressed — the pair moved).
 						splice_decl_from_c_scopes(status, (node.value as ValueNode).value);
@@ -1998,8 +2004,10 @@ function build_declaration(
 						val_is_heap_string_var &&
 						(source_is_owned || explicit_move_donor_owns)
 					) {
-						if (!status.moved_string_vars) status.moved_string_vars = new Set();
-						status.moved_string_vars.add((node.value as ValueNode).value);
+						if (!donor_stays) {
+							if (!status.moved_string_vars) status.moved_string_vars = new Set();
+							status.moved_string_vars.add((node.value as ValueNode).value);
+						}
 						emit_init_value(node.value, nir_init, status);
 					} else {
 						status.code += `nomen_str_dup(`;

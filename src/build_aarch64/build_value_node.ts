@@ -436,7 +436,11 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 			// a value reference (return, assignment RHS, argument) passes its
 			// ADDRESS so consumers struct-copy the full value. The generic
 			// scalar path below would load only the 8-byte tag word.
-			emit_asm(status, `add x0, x29, #${offset}\n`);
+			// (A `ref` parameter's slot already holds that address.)
+			emit_asm(
+				status,
+				`${is_ref ? "ldr x0, [x29" : "add x0, x29"}, #${offset}${is_ref ? "]" : ""}\n`,
+			);
 		} else if (
 			type_name === "string" &&
 			!is_ref &&

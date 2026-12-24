@@ -101,7 +101,7 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 	if (moved) {
 		const name = c_function_name(value);
 		status.code += moved.is_param
-			? `${moved.enum_node.name}_copy(${name})`
+			? `${moved.enum_node.name}_copy(${moved.is_ref ? "*" : ""}${name})`
 			: `({ __typeof__(${name}) _mv = ${name}; ${name}.tag = ${MOVED_ENUM_TAG}; _mv; })`;
 		return;
 	}

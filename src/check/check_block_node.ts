@@ -34,6 +34,7 @@ import { decl_namespace, namespace_label } from "./utils/namespaces.ts";
 import { register_foreign_for_ownership } from "./utils/ownership.ts";
 import { is_owning_struct_type_requiring_move } from "./utils/ownership.ts";
 import resolve_declared_type, { resolve_type_arg_names } from "./utils/resolve_declared_type.ts";
+import { split_swaps } from "./utils/split_swaps.ts";
 import { bind_trait_defaults_for_all } from "./utils/trait_defaults.ts";
 import type_name from "./utils/type_name.ts";
 
@@ -219,7 +220,8 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	const last = node.statements[node.statements.length - 1];
 	status.scope_depth++;
 	status.stack.push(node);
-	for (let child of node.statements) {
+	for (let i = 0; i < node.statements.length; i++) {
+		const child = node.statements[i];
 		// Hoisted ELEMENT-BORROW receiver temps registered by this statement
 		// revert on any mutation inside it (a ref-self call rooted at the
 		// temp or at its container — see revert_hoisted_element_borrows).
@@ -229,6 +231,12 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 		// promote_allocations fires mid-statement and must NOT be the
 		// cleanup point).
 		const borrows_before = status.hoisted_element_borrows?.size ?? 0;
+		const swaps = split_swaps(child, status);
+		if (swaps.length) {
+			node.statements.splice(i, 0, ...swaps);
+			i += swaps.length;
+			for (const step of swaps) check_node(step, status);
+		}
 		check_node(child, status);
 		const hoisted = status.hoisted_element_borrows;
 		if (hoisted && hoisted.size > borrows_before) {

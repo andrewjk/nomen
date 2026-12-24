@@ -164,7 +164,8 @@ export default function build_match_node(
 	// case's tag test and payload binding would re-run it per case (triple
 	// evaluation for a two-case match), and an enum-with-string-payload call
 	// result owns heap strings that need a home for the scope-exit free.
-	let value_expr = value_expr_raw;
+	// (A `ref` parameter reads as `*e`.)
+	let value_expr = value_expr_raw.startsWith("*") ? `(${value_expr_raw})` : value_expr_raw;
 	const scrutinee_is_identifier = match_type.node_type === "value" && !takes_temp(match_type);
 	// An arm moved the variable scrutinee's tuple payload out
 	// (check_match_node): the variable no longer owns it.

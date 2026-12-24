@@ -22,16 +22,15 @@ export const MOVED_ENUM_TAG = -1;
 export function moved_enum(
 	node: ValueNode,
 	status: BuildStatus,
-): { enum_node: EnumNode; is_param: boolean } | undefined {
+): { enum_node: EnumNode; is_param: boolean; is_ref: boolean } | undefined {
 	if (!node.is_moved || node.is_enum_shorthand || !node.type?.name) return undefined;
 	const t = node.type;
-	if (t.is_array || t.is_ref || t.is_view || t.is_pointer || t.is_nullable) return undefined;
+	if (t.is_array || t.is_view || t.is_pointer || t.is_nullable) return undefined;
 	const name = mono_type_name(t);
 	const enum_node = status.enums.find((e) => e.name === name && e.has_associated_data);
 	if (!enum_node) return undefined;
 	const param = status.current_function?.params.find((p) => p.name === node.value);
-	if (param?.is_ref || param?.type.is_ref) return undefined;
-	return { enum_node, is_param: !!param };
+	return { enum_node, is_param: !!param, is_ref: !!(param?.is_ref || param?.type.is_ref) };
 }
 
 /**

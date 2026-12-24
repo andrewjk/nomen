@@ -424,6 +424,7 @@ export const ERROR_CODES = {
 	struct_no_attribute: "error",
 	struct_pattern_needs_fields: "error",
 	struct_update_needs_struct: "error",
+	swap_of_ref_in_expression: "error",
 	swap_requires_mv: "error",
 	switch_condition_not_bool: "error",
 	switch_else_arms: "error",

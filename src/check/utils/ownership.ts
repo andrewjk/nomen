@@ -130,6 +130,12 @@ export function is_owning_struct_type(type: Type, status: CheckStatus): boolean 
 	return struct_owns_heap(s, status, new Set());
 }
 
+/** Whether `type` is a struct (declared `mv` or not) with nothing on the heap. */
+export function is_struct_without_heap(type: Type, status: CheckStatus): boolean {
+	const s = resolve_struct(type, status);
+	return !!s && !s.is_class && !s.is_simple_type && !struct_owns_heap(s, status, new Set());
+}
+
 /**
  * Like `is_owning_struct_type`, but only counts NON-string ownership — i.e.
  * ownership that a scope-exit destroy would actually reclaim: a

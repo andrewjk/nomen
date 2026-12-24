@@ -1261,6 +1261,8 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 						`cannot copy '${field_type.name}' out of field '${field_name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${field_type.name === "string" ? ", or .copy() for a deep copy" : ""}`,
 						decl.value.start,
 					);
+				} else if (access_field.swap_follows) {
+					// The next statement stores the replacement.
 				} else if (!decl.swap) {
 					if (!access_field.destructure_move && !temp_rhs) {
 						add_error(

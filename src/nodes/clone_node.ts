@@ -206,6 +206,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.destructure_index = n.destructure_index;
 			c.is_destructure_rename = n.is_destructure_rename;
 			c.destructure_move = n.destructure_move;
+			c.swap_follows = n.swap_follows;
 			c.allocations = n.allocations?.map(clone_node);
 			return c;
 		}

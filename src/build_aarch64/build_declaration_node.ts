@@ -4552,8 +4552,16 @@ function build_declaration(
 						// `null` is the one non-heap pair a force-heap slot may
 						// legitimately hold (the scope-exit free(NULL) is a
 						// no-op) — never strdup it.
+						// So must a `var` read from a `ref string`: a store to the
+						// `ref` frees the bytes it held.
+						const copies_ref =
+							node.declaration === "var" &&
+							!node.type.is_ref &&
+							!node.type.is_view &&
+							(status.function_ref_params?.has(raw) ?? false);
 						const force_heap_init =
-							(status.force_heap_strings?.has(node.name) ?? false) && raw !== "null";
+							copies_ref ||
+							((status.force_heap_strings?.has(node.name) ?? false) && raw !== "null");
 						if (force_heap_init) {
 							emit_strdup_string(status);
 						}

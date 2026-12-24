@@ -1,14 +1,17 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import type_from_value_node from "../../build_c/utils/type_from_value_node.ts";
+import { mono_type_name } from "../../build_common/mono_name.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
+import type BaseNode from "../../nodes/BaseNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import { emit_address_of } from "../build_access_node.ts";
 import build_node from "../build_node.ts";
-import { find_anchor_slot, is_struct_type } from "./auto_destroy.ts";
+import { find_anchor_slot, is_struct_type, mark_heap_string } from "./auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./code_buffer.ts";
-import { emit_var_address, emit_var_load } from "./stack_var.ts";
+import { emit_var_address, emit_var_load, emit_var_store } from "./stack_var.ts";
+import { emit_strdup_string } from "./string_pair.ts";
 import { get_field_offset, get_type_size } from "./struct_layout.ts";
 
 /**
@@ -31,10 +34,14 @@ import { get_field_offset, get_type_size } from "./struct_layout.ts";
 export function build_swap_params(node: FunctionCallNode, status: BuildStatus) {
 	if (!node.swap_params?.size) return;
 
+	// The call's result waits in x0/x1 (or d0).
+	emit_asm(status, `stp x0, x1, [sp, #-32]!\n`);
+	emit_asm(status, `str d0, [sp, #16]\n`);
 	for (const [idx, swap_expr] of node.swap_params) {
 		const source = node.params[idx];
 		if (!source) continue;
 
+		if (store_string_swap(source, swap_expr, status)) continue;
 		build_node(swap_expr, status);
 		ensure_newline(status);
 		// Park the replacement: an inline value-struct expression leaves its
@@ -123,4 +130,44 @@ export function build_swap_params(node: FunctionCallNode, status: BuildStatus) {
 			status.moved?.delete(src_name);
 		}
 	}
+	emit_asm(status, `ldr d0, [sp, #16]\n`);
+	emit_asm(status, `ldp x0, x1, [sp], #32\n`);
+}
+
+/**
+ * The write-back of a `string` slot, which is a (pointer, length) pair and
+ * owns its bytes. Returns false (emitting nothing) for any other source.
+ */
+function store_string_swap(source: BaseNode, swap: BaseNode, status: BuildStatus): boolean {
+	const type = type_from_value_node(source);
+	if (type?.name !== "string" || type.is_array || type.is_view || type.is_nullable) return false;
+	const field = source.node_type === "access" ? (source as AccessNode).access : undefined;
+	if (field ? field.node_type !== "access_field" : source.node_type !== "value") return false;
+	status.last_result_is_heap = false;
+	build_node(swap, status);
+	ensure_newline(status);
+	if (!status.last_result_is_heap) emit_strdup_string(status);
+	status.last_result_is_heap = false;
+	if (!field) {
+		const name = (source as ValueNode).value;
+		emit_var_store(status, "x0", name, 16);
+		const flag = status.mv_owns_flag?.get(name);
+		if (flag !== undefined) emit_asm(status, `str xzr, [x29, #${flag}]\n`);
+		mark_heap_string(status, name);
+		status.moved?.delete(name);
+		return true;
+	}
+	const { target } = source as AccessNode;
+	const offset = get_field_offset(
+		mono_type_name(type_from_value_node(target)),
+		(field as AccessFieldNode).name,
+		status,
+	);
+	emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
+	emit_address_of(target, status);
+	ensure_newline(status);
+	emit_asm(status, `ldp x2, x3, [sp], #16\n`);
+	emit_asm(status, `str x2, [x0, #${offset}]\n`);
+	emit_asm(status, `str x3, [x0, #${offset + 8}]\n`);
+	return true;
 }
