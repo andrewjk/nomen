@@ -54,14 +54,7 @@ export default function build_foreign(
 			arg_texts.push(`${pname}.ptr`);
 		} else {
 			param_texts.push(`${c_type(param.type.name)} ${pname}`);
-			if (param.type.name === "uint64") {
-				// A `uint64` foreign param is a raw address (the whole point of
-				// the memory externs): cast through size_t so the libc
-				// pointer-typed parameter accepts it without a diagnostic.
-				arg_texts.push(`(void*)(size_t)${pname}`);
-			} else {
-				arg_texts.push(pname);
-			}
+			arg_texts.push(pname);
 		}
 	}
 
@@ -78,6 +71,14 @@ export default function build_foreign(
 
 	const signature = `${ret_text} ${label}(${param_texts.join(", ")})`;
 	status.headers += `// Extern ${node.name} -> ${symbol}\n${signature};\n`;
+	// A `uint64` foreign param is a raw address or a plain number (`size_t`):
+	// only the symbol's prototype says which. It is passed as the integer it
+	// is, and C converts it to a pointer where the symbol takes one.
+	const passes_addresses = node.params.some((p) => p.type.name === "uint64");
+	if (passes_addresses) {
+		status.code += `#pragma GCC diagnostic push\n`;
+		status.code += `#pragma GCC diagnostic ignored "-Wint-conversion"\n`;
+	}
 	status.code += `${signature} {\n`;
 	const call_args = arg_texts.join(", ");
 	if (returns_string) {
@@ -102,5 +103,7 @@ export default function build_foreign(
 	} else {
 		status.code += `${symbol}(${call_args});\n`;
 	}
-	status.code += `}\n\n`;
+	status.code += `}\n`;
+	if (passes_addresses) status.code += `#pragma GCC diagnostic pop\n`;
+	status.code += `\n`;
 }
