@@ -1,6 +1,6 @@
 ---
-nomen-lang: minor
-nomen: minor
+nomen-lang: patch
+nomen: patch
 ---
 
 Fix: `null` stored through a `ref T?` parameter reaches the caller

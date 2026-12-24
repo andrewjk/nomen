@@ -1,6 +1,6 @@
 ---
-nomen-lang: minor
-nomen: minor
+nomen-lang: patch
+nomen: patch
 ---
 
 Fix: taking an owned value out of a named result no longer frees it twice

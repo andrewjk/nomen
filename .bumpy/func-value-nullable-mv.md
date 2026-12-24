@@ -1,6 +1,6 @@
 ---
-nomen-lang: minor
-nomen: minor
+nomen-lang: patch
+nomen: patch
 ---
 
 Fix: function values take nullable and `mv` parameters, and return nullables, on every backend

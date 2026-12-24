@@ -1,6 +1,6 @@
 ---
-nomen-lang: minor
-nomen: minor
+nomen-lang: patch
+nomen: patch
 ---
 
 Fix: a `mv T[]` parameter owns its array, like `mv Array<T>`, so it can be returned or moved on
