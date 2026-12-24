@@ -615,7 +615,8 @@ The compiler can prove facts from these:
 - **Guards.** A comparison in an `if` condition holds inside the branch, and so
   does each part of an `&&`. A zero check that always exits proves the opposite
   for the code after it. After `if n == 0 { return 0 }`, `n != 0` holds for
-  everything that follows. After `if n != 0 { return }`, `n` is `0`.
+  everything that follows. After `if n != 0 { return }`, `n` is `0`. Any other
+  comparison works the same way: `if xs.length < 3 { return }` proves `xs.at(2)`.
 - **Both arms.** Inside `else`, the condition is known to be false, so each part
   of an `||` is negated (De Morgan) and `!c` flips to `c`. When exactly one arm
   can fall through (the other always exits), that arm's facts also hold after
@@ -672,6 +673,8 @@ The compiler can also prove some index expressions from facts about their parts:
   applies to the other, so `i < a.length` also proves `i < b.length`.
 - **Remainder.** `x % n` is below `n` when `n > 0`, and non-negative when
   `x >= 0` too.
+- **Not zero.** An integer that is at least 0 and isn't 0 is at least 1. So
+  `i == 0 || xs.at(i - 1) == x` verifies for a counter that starts at 0.
 - **Mask.** `x & m` with a literal `m >= 0` is in `0..m`.
 - **Division.** `e / c` with a literal `c >= 1` is non-negative when `e` is, and
   below `e` when `e > 0` and `c >= 2`. So `xs.at(xs.length / 2)` needs only

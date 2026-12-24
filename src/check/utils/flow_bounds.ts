@@ -8,6 +8,7 @@ import { child_nodes } from "../../nodes/child_nodes.ts";
 import { clone_type } from "../../nodes/clone_node.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
+import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
@@ -621,6 +622,7 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 				if (decl) {
 					if (!decl.nonzero_exprs) decl.nonzero_exprs = [];
 					if (!decl.nonzero_exprs.includes(path)) decl.nonzero_exprs.push(path);
+					raise_floor_past_zero(path, decl, condition.start, status);
 					return;
 				}
 			}
@@ -822,6 +824,24 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 	// `while find < order_len` (with `find = 0`) establish `order_len >= 1`
 	// inside the body, so `arr.at(order_len - 1)` verifies.
 	apply_inverse_numeric_bound(bound, var_decl, status);
+}
+
+/**
+ * `path != 0` holds: an integer already known to be at least zero is at least
+ * one. That is what proves `s.at(i - 1)` in `i == 0 || s.at(i - 1) == c`.
+ */
+function raise_floor_past_zero(path: string, decl: StackValue, start: number, status: CheckStatus) {
+	if (path !== decl.name) {
+		// A container's own count is never negative.
+		if (!NON_NEGATIVE_FIELDS.has(path.slice(path.lastIndexOf(".") + 1))) return;
+	} else if (!decl.type || decl.type.is_array || !is_int_type(decl.type.name)) {
+		return;
+	} else if (!known_nonnegative(decl) || (decl.range_upper ?? Infinity) <= 1) {
+		// (A range of just zero makes this path unreachable: leave it be.)
+		return;
+	}
+	const zero = new ValueNode(start, "0", new Type("int"));
+	apply_bounds(new OperationNode(start, ">", path_to_node(path), zero, new Type("bool")), status);
 }
 
 /**
@@ -1796,6 +1816,24 @@ export function numeric_interval(
 	return undefined;
 }
 
+/** The comparison that holds when the keyed one fails. */
+const OPPOSITE: Partial<Record<string, OperationNode["op"]>> = {
+	"<": ">=",
+	"<=": ">",
+	">": "<=",
+	">=": "<",
+	"!=": "==",
+};
+
+/** Whether a comparison has a field path on one side and no plain variable. */
+function compares_path(op: OperationNode): boolean {
+	const sides = [op.left_value, op.right_value];
+	return (
+		sides.some((side) => side.node_type === "access") &&
+		sides.every((side) => side.node_type === "access" || int_literal(side) !== undefined)
+	);
+}
+
 /**
  * Apply the NEGATION of a comparison condition as bounds.
  *
@@ -1837,6 +1875,17 @@ export function apply_negated_bounds(
 		return;
 	}
 	if (op.op === "&&") return;
+	// A path against a literal or another path (`xs.length < 3` failing, or
+	// `xs.length != 3`): the code below keeps facts on plain variables only, so
+	// record the opposite comparison the way a guard's body would.
+	const opposite = OPPOSITE[op.op];
+	if (refine_numeric && opposite && op.op !== "==" && compares_path(op)) {
+		apply_bounds(
+			new OperationNode(op.start, opposite, op.left_value, op.right_value, op.type),
+			status,
+		);
+		return;
+	}
 	if (op.op !== "<" && op.op !== "<=" && op.op !== ">" && op.op !== ">=") {
 		// Zero-equality guards — GUARD-CLAUSE callers only (refine_numeric:
 		// the body always exits, so the fall-through path is exclusively the
@@ -1867,6 +1916,7 @@ export function apply_negated_bounds(
 		if (op.op === "==") {
 			if (!var_decl.nonzero_exprs) var_decl.nonzero_exprs = [];
 			if (!var_decl.nonzero_exprs.includes(path)) var_decl.nonzero_exprs.push(path);
+			raise_floor_past_zero(path, var_decl, op.start, status);
 		} else {
 			var_decl.range_lower = 0;
 			var_decl.range_upper = 1;

@@ -613,6 +613,148 @@ pub func main = (Init init) {
 	});
 });
 
+// `return` on a failed length test leaves the test's negation true, whether
+// the length is read off a variable, a field or a parameter.
+describe("a guard clause on a length", () => {
+	const at_errors = (body: string) =>
+		parse_program(`import System
+mv struct Holder {
+	pub var Array<string> items
+}
+func probe = (Array<int> xs, string s, Holder h, int n, out int) {
+	${body}
+}
+pub func main = () {
+	Console.write_line("\\{probe([1, 2, 3], "abc", Holder(["a"]), 1)}")
+}
+`).errors.map((e) => e.message.split("\n")[0]);
+	const guard = (cond: string, use: string) => `if ${cond} {\n\t\treturn 0\n\t}\n\treturn ${use}`;
+
+	test.each([
+		["length < k", guard("xs.length < 3", "xs.at(2)")],
+		["length <= k", guard("xs.length <= 2", "xs.at(2)")],
+		["k > length", guard("3 > xs.length", "xs.at(2)")],
+		["length == 0", guard("xs.length == 0", "xs.at(0)")],
+		["length != k", guard("xs.length != 3", "xs.at(2)")],
+		["a string", guard("s.length < 3", "s.char_code_at(2)")],
+		["a field", guard("h.items.length < 3", "h.items.at(2).length")],
+		["in a ||", guard("n > 5 || xs.length < 3", "xs.at(2)")],
+		[
+			"the else of a length test",
+			`if xs.length < 3 {\n\t\treturn 0\n\t} else {\n\t\treturn xs.at(2)\n\t}`,
+		],
+	])("verifies: %s", (_name, body) => {
+		expect(at_errors(body)).toEqual([]);
+	});
+
+	test.each([
+		["one short", guard("xs.length < 2", "xs.at(2)")],
+		["the test the other way round", guard("xs.length > 3", "xs.at(2)")],
+		["only not empty", guard("xs.length == 0", "xs.at(1)")],
+		["another array", guard("h.items.length < 3", "xs.at(2)")],
+		["in a &&", guard("n > 5 && xs.length < 3", "xs.at(2)")],
+		[
+			"an arm that doesn't exit",
+			`var k = 0\n\tif xs.length < 3 {\n\t\tk = 1\n\t}\n\treturn xs.at(2) + k`,
+		],
+	])("doesn't verify: %s", (_name, body) => {
+		expect(at_errors(body)).toContainEqual(
+			expect.stringMatching(/cannot be verified|not satisfied/),
+		);
+	});
+
+	test("shrinking the list drops the fact", () => {
+		const errors = (between: string) =>
+			parse_program(`import System
+func probe = (ref List<int> xs, out int) {
+	if xs.length < 3 {
+		return 0
+	}
+	${between}
+	return xs.at(2)
+}
+pub func main = () {
+	var xs = List<int>()
+	Console.write_line("\\{probe(ref xs)}")
+}
+`).errors.map((e) => e.message.split("\n")[0]);
+		expect(errors("")).toEqual([]);
+		expect(errors('const last = xs.pop()\n\tConsole.write_line("\\{last}")')).toContainEqual(
+			expect.stringMatching(/cannot be verified|not satisfied/),
+		);
+	});
+});
+
+// An integer that is at least zero and isn't zero is at least one.
+describe("not zero raises a floor of zero to one", () => {
+	const at_errors = (body: string) =>
+		parse_program(`import System
+func probe = (string s, int n, out int) {
+	var total = 0
+	${body}
+	return total
+}
+pub func main = () {
+	Console.write_line("\\{probe("a bc", 2)}")
+}
+`).errors.map((e) => e.message.split("\n")[0]);
+	const loop = (start: string, inner: string) =>
+		`var i = ${start}\n\twhile i < s.length; i += 1 {\n\t\t${inner}\n\t}`;
+
+	test.each([
+		[
+			"i == 0 || at(i - 1)",
+			loop("0", "if i == 0 || s.char_code_at(i - 1) == 32 {\n\t\t\ttotal += 1\n\t\t}"),
+		],
+		[
+			"i != 0 && at(i - 1)",
+			loop("0", "if i != 0 && s.char_code_at(i - 1) == 32 {\n\t\t\ttotal += 1\n\t\t}"),
+		],
+		[
+			"0 == i || at(i - 1)",
+			loop("0", "if 0 == i || s.char_code_at(i - 1) == 32 {\n\t\t\ttotal += 1\n\t\t}"),
+		],
+		[
+			"the body of if i != 0",
+			loop("0", "if i != 0 {\n\t\t\ttotal += s.char_code_at(i - 1)\n\t\t}"),
+		],
+		[
+			"the update in the body",
+			`var i = 0\n\twhile i < s.length {\n\t\tif i == 0 || s.char_code_at(i - 1) == 32 {\n\t\t\ttotal += 1\n\t\t}\n\t\ti += 1\n\t}`,
+		],
+		[
+			"a for loop",
+			`for i of 0..s.length {\n\t\tif i == 0 || s.char_code_at(i - 1) == 32 {\n\t\t\ttotal += 1\n\t\t}\n\t}`,
+		],
+		["length != 0", `if s.length != 0 {\n\t\ttotal = s.char_code_at(0)\n\t}`],
+	])("verifies: %s", (_name, body) => {
+		expect(at_errors(body)).toEqual([]);
+	});
+
+	test.each([
+		["two back", loop("0", "if i == 0 || s.char_code_at(i - 2) == 32 {\n\t\t\ttotal += 1\n\t\t}")],
+		[
+			"the wrong way round",
+			loop("0", "if i != 0 || s.char_code_at(i - 1) == 32 {\n\t\t\ttotal += 1\n\t\t}"),
+		],
+		[
+			"after the condition",
+			loop(
+				"0",
+				"if i == 0 || n > 1 {\n\t\t\ttotal += 1\n\t\t}\n\t\ttotal += s.char_code_at(i - 1)",
+			),
+		],
+		[
+			"a counter that may be negative",
+			loop("n", "if i == 0 || s.char_code_at(i - 1) == 32 {\n\t\t\ttotal += 1\n\t\t}"),
+		],
+	])("doesn't verify: %s", (_name, body) => {
+		expect(at_errors(body)).toContainEqual(
+			expect.stringMatching(/cannot be verified|not satisfied/),
+		);
+	});
+});
+
 test("an alias set before an if doesn't survive a reassignment in its arm", () => {
 	const errors = (arms: string) =>
 		parse_program(`import System
