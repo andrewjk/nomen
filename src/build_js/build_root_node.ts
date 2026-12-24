@@ -46,7 +46,7 @@ export default function build_root_node(root: RootNode, status: BuildStatus): vo
 		stmt(statement, status);
 	}
 
-	const args = main && main.params.length > 0 ? "({})" : "()";
+	const args = main && main.params.length > 0 ? "(__init())" : "()";
 	emit(status, `main${args};`);
 }
 

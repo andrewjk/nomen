@@ -1591,6 +1591,18 @@ pub func main = (Init init) {
 `;
 			expect(compile_module(input)).toEqual([]);
 		});
+
+		test("argv holds every argument, and args the first 16", () => {
+			const input = `
+pub func main = (Init init) {
+    for i of 1..init.argv.length {
+        Console.write_line(init.argv.at(i))
+    }
+    Console.write_line("first: \\\\{init.args.at(1)}")
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
 	});
 
 	describe("spec: testing", () => {

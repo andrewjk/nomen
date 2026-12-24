@@ -75,8 +75,6 @@ interface Bench {
 	/** From bddicken/languages: Go and Rust are its programs unchanged, with
 	 *  its input.txt as arguments. */
 	upstream?: boolean;
-	/** Nomen's arguments, where they differ. */
-	nomen_args?: string[];
 }
 
 // serde_json parses two of the sample's numbers to a neighbouring float,
@@ -163,15 +161,7 @@ const BENCHES: Bench[] = [
 	{ name: "orders", args: ["100000", "20"], zig: "orders1.zig", rust: "orders1.rs" },
 	{ name: "fibonacci", args: [], zig: "fibonacci1.zig", upstream: true },
 	{ name: "loops", args: [], zig: "loops1.zig", upstream: true },
-	{
-		name: "levenshtein",
-		args: [],
-		zig: "levenshtein1.zig",
-		upstream: true,
-		// `Init` holds at most 16 arguments, so Nomen reads the words from
-		// the file (inside the timed run).
-		nomen_args: [path.join(UPSTREAM, "levenshtein", "input.txt")],
-	},
+	{ name: "levenshtein", args: [], zig: "levenshtein1.zig", upstream: true },
 	{
 		name: "fannkuch-redux-mt",
 		args: ["11", `${NCPU}`],
@@ -297,9 +287,7 @@ function thread_env(b: Bench): Record<string, string> {
 	return { GOMAXPROCS: n, RAYON_NUM_THREADS: n };
 }
 
-function args_for(b: Bench, lang: Lang): string[] {
-	const nomen = lang === "nomen" || lang === "nomen_c";
-	if (nomen && b.nomen_args) return b.nomen_args;
+function args_for(b: Bench): string[] {
 	if (!b.upstream) return b.args;
 	const input = fs.readFileSync(path.join(UPSTREAM, b.name, "input.txt"), "utf8");
 	return input.split(/\s+/).filter((w) => w !== "");
@@ -547,7 +535,7 @@ function check_outputs(b: Bench): void {
 	for (const lang of LANGS) {
 		const exe = bin(b, lang);
 		if (!good.has(exe)) continue;
-		const r = run(exe, args_for(b, lang), { env: thread_env(b) });
+		const r = run(exe, args_for(b), { env: thread_env(b) });
 		const out = squeeze(r.stdout);
 		if (r.error) wrong(lang, r.error);
 		else if (out === "") wrong(lang, "printed nothing");
@@ -604,7 +592,7 @@ const memory_mb: Values = new Map();
 function time(b: Bench, lang: Lang): string | undefined {
 	const exe = bin(b, lang);
 	if (!good.has(exe)) return undefined;
-	const args = args_for(b, lang);
+	const args = args_for(b);
 	const env = thread_env(b);
 	const json = path.join(WORK, "hyperfine.json");
 	const command = [exe, ...args].map(quote).join(" ");

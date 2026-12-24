@@ -8,9 +8,14 @@ pub mv struct Init {
 	 **/
 	var int argc
 	/**
-	 * The command-line arguments (up to 16), starting with the program name.
+	 * The first 16 command-line arguments, starting with the program name. Slots past
+	 * `argc` are `""`, so a fixed index such as `init.args.at(1)` needs no guard.
 	 **/
 	var string[16] args
+	/**
+	 * All the command-line arguments, starting with the program name: `argc` of them.
+	 **/
+	var Array<string> argv
 	/**
 	 * Whether standard output is a terminal (rather than a file or pipe).
 	 **/

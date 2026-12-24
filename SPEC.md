@@ -5909,14 +5909,29 @@ pull `Controls::Table` into your program.
 ## Programs
 
 A program starts at `pub func main`. It takes either no parameters or a single
-`Init`, which gives you the argument count, the argument list and whether stdout
-is a terminal:
+`Init`, which gives you the argument count (`argc`), the arguments (`argv`,
+starting with the program name) and whether stdout is a terminal (`is_tty`):
 
 ```
 import System
 
 pub func main = (Init init) {
     Console.write_line("\\{init.argc} arguments")
+}
+```
+
+`init.args` holds the first 16 arguments in a fixed-length array whose unused
+slots are `""`. A constant index into it is always in range, so
+`init.args.at(1)` needs no guard:
+
+```
+import System
+
+pub func main = (Init init) {
+    for i of 1..init.argv.length {
+        Console.write_line(init.argv.at(i))
+    }
+    Console.write_line("first: \\{init.args.at(1)}")
 }
 ```
 

@@ -40,7 +40,7 @@ nomen run --in app/main.nm
 
 Checks, builds and links the program, then runs it. The program shares your terminal, and a `Completed in <ms>` line follows.
 
-**Passing arguments to your program.** Everything after a bare `--` goes to the program, where a `main` that takes `(Init init)` reads it through `init.argc` and `init.args`:
+**Passing arguments to your program.** Everything after a bare `--` goes to the program, where a `main` that takes `(Init init)` reads it through `init.argv` (the program name is at index 0):
 
 ```bash
 nomen run --in app/main.nm -- file1 file2

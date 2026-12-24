@@ -863,6 +863,13 @@ function __proc_resolve(program, env, cwd) {
 	return denied ? 13n : 2n;
 }
 
+/** The \`Init\` value \`main\` takes: the arguments, starting with the script. */
+function __init() {
+	const node = typeof process !== "undefined" && Array.isArray(process.argv);
+	const argv = node ? process.argv.slice(1) : [];
+	const args = Array.from({ length: 16 }, (_, i) => argv[i] ?? "");
+	return { argc: BigInt(argv.length), args, argv, is_tty: node && process.stdout?.isTTY === true };
+}
 function __proc_spawn(argv, argc, envp, envc, cwd, in_mode, out_mode, err_mode, pid, in_fd, out_fd, err_fd) {
 	pid.v = -1n;
 	in_fd.v = -1n;

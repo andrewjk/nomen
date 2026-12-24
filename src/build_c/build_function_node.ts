@@ -406,10 +406,18 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		status.code += `struct Init *${pname} = &_nomen_init_data;\n`;
 		status.code += `${pname}->_vt = 0;\n`;
 		status.code += `${pname}->argc = argc;\n`;
-		// args is a fat nomen_string[16]; argv entries are thin char* —
-		// measure each once at startup (the only strlen on this path).
-		// Slots past argc read as "" (a `for s of init.args` walks all 16).
-		status.code += `for (int _nomen_i = 0; _nomen_i < 16; _nomen_i++) ${pname}->args[_nomen_i] = _nomen_i < argc ? (nomen_string){ argv[_nomen_i], (long long)strlen(argv[_nomen_i]) } : (nomen_string){ "", 0 };\n`;
+		// `Init.argv` holds every argument in an Array<string> in main's own
+		// frame, which outlives every use, so nothing has to free it.
+		// The entries are thin char*: measure each once, here.
+		status.code += `long long _nomen_argv[(sizeof(struct Array_string) + argc * sizeof(nomen_string)) / 8];\n`;
+		status.code += `${pname}->argv = (struct Array_string *)_nomen_argv;\n`;
+		status.code += `memset(_nomen_argv, 0, sizeof(struct Array_string));\n`;
+		status.code += `*(long long *)&${pname}->argv->length = argc;\n`;
+		status.code += `nomen_string *_nomen_argv_data = (nomen_string *)((char *)_nomen_argv + sizeof(struct Array_string));\n`;
+		status.code += `for (int _nomen_i = 0; _nomen_i < argc; _nomen_i++) _nomen_argv_data[_nomen_i] = (nomen_string){ argv[_nomen_i], (long long)strlen(argv[_nomen_i]) };\n`;
+		// `Init.args` is the first 16. Slots past argc read as "" (a
+		// `for s of init.args` walks all 16).
+		status.code += `for (int _nomen_i = 0; _nomen_i < 16; _nomen_i++) ${pname}->args[_nomen_i] = _nomen_i < argc ? _nomen_argv_data[_nomen_i] : (nomen_string){ "", 0 };\n`;
 		status.code += `${pname}->is_tty = isatty(1);\n`;
 	}
 

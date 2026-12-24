@@ -19,6 +19,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import check_block_node from "./check_block_node.ts";
 import { element_slot_load } from "./check_declaration_node.ts";
+import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { persist_invalidated } from "./utils/borrow.ts";
@@ -393,6 +394,9 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		// pre-check gate above can't see a field's type, and the raw-array
 		// fallthrough has no compile-time length to bound the loop (the C
 		// build iterated zero times). Same index-loop desugar as a local.
+		// The loop may be the first use of `Array_<elem>` in the program, so
+		// instantiate it here instead of relying on an earlier one.
+		if (list_type.storage_kind === "heap_array") instantiate_generic_type(list_type, for_status);
 		if (
 			list_type.storage_kind === "heap_array" &&
 			!for_loop.item_is_ref &&

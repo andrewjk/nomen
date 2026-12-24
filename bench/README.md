@@ -181,12 +181,8 @@ into `~/.cache/nomen_bench` (override with `BENCH_CACHE`).
   installed Zig (0.16-dev) no longer has. `loops1.zig` carries upstream's
   loops kernel line for line, with the one random number from libc's
   `arc4random_uniform`.
-- **Nomen**: ports of upstream's algorithms, with two differences:
-  - `levenshtein` reads its words from upstream's `input.txt` instead of
-    taking them as arguments, because `Init` holds at most 16 arguments.
-    The read is inside the timed run.
-  - Costs are `int` (64-bit). Upstream's Rust and Zig use `u32` and Go uses
-    `int`.
+- **Nomen**: ports of upstream's algorithms, except that costs are `int`
+  (64-bit). Upstream's Rust and Zig use `u32` and Go uses `int`.
 
 ## How it measures
 

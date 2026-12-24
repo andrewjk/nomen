@@ -516,8 +516,23 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		// changes, and round the frame up to 16 for AAPCS64 alignment.
 		const is_tty_offset = get_field_offset("Init", "is_tty", status) || args_offset + 264;
 		init_struct_size = Math.ceil((get_struct_size("Init", status) || is_tty_offset + 1) / 16) * 16;
+		// `argv` (every argument, an Array<string>: a length, then the fat
+		// {ptr, len} elements) is one heap block of (argc + 1) * 16 bytes that
+		// lives as long as the process, like the strings it points at. Not in
+		// main's frame: storing a frame address would make the optimizer treat
+		// main's locals as reachable through any pointer (asm_frame_escape).
+		// aligned_alloc, because audit builds count malloc as the program's own.
+		const argv_offset = get_field_offset("Init", "argv", status);
 		emit_asm(status, `sub sp, sp, #${init_struct_size}\n`);
 		emit_asm(status, `str x0, [sp, #${argc_offset}]\n`);
+		emit_asm(status, `mov x20, x1\n`);
+		emit_asm(status, `add x1, x0, #1\n`);
+		emit_asm(status, `lsl x1, x1, #4\n`);
+		emit_asm(status, `mov x0, #16\n`);
+		emit_asm(status, `bl _aligned_alloc\n`);
+		emit_asm(status, `ldr x3, [sp, #${argc_offset}]\n`);
+		emit_asm(status, `str x3, [x0]\n`);
+		emit_asm(status, `str x0, [sp, #${argv_offset}]\n`);
 		// Every slot starts as the empty string, so the slots past argc read
 		// as "" (a `for s of init.args` walks all 16) instead of stack garbage.
 		// The "" comes from the string-literal pool (data in the function
@@ -528,18 +543,17 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		for (let k = 0; k < args_count; k++) {
 			emit_asm(status, `stp x5, xzr, [sp, #${args_offset + k * 16}]\n`);
 		}
-		emit_asm(status, `mov x20, x1\n`);
 		emit_asm(status, `mov x2, #0\n`);
 		const loop_label = `.Linit_loop_${label_counter}`;
 		const end_label = `.Linit_end_${label_counter}`;
+		const next_label = `.Linit_next_${label_counter}`;
 		label_counter++;
 		emit_asm(status, `${loop_label}:\n`);
 		emit_asm(status, `ldr x3, [sp, #${argc_offset}]\n`);
 		emit_asm(status, `cmp x2, x3\n`);
 		emit_asm(status, `b.ge ${end_label}\n`);
-		emit_asm(status, `cmp x2, #${args_count}\n`);
-		emit_asm(status, `b.ge ${end_label}\n`);
-		// Copy argv[i] into the fat-string element {ptr, len} — the len half
+		// Copy argv[i] into the fat-string element {ptr, len} of `argv`, and of
+		// `args` for the first 16 — the len half
 		// is strlen(argv[i]) (argv strings are NUL-terminated C strings).
 		// i (x2) and argv[i] are spilled across the strlen call; x20 (argv)
 		// is callee-saved and survives it.
@@ -547,11 +561,17 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		emit_asm(status, `stp x2, x0, [sp, #-16]!\n`);
 		emit_asm(status, `bl _strlen\n`);
 		emit_asm(status, `ldp x2, x1, [sp], #16\n`);
+		emit_asm(status, `ldr x4, [sp, #${argv_offset}]\n`);
+		emit_asm(status, `add x4, x4, x2, lsl #4\n`);
+		emit_asm(status, `stp x1, x0, [x4, #8]\n`);
+		emit_asm(status, `cmp x2, #${args_count}\n`);
+		emit_asm(status, `b.ge ${next_label}\n`);
 		emit_asm(status, `mov x4, #${args_offset}\n`);
 		emit_asm(status, `add x4, x4, x2, lsl #4\n`);
 		emit_asm(status, `str x1, [sp, x4]\n`);
 		emit_asm(status, `add x4, x4, #8\n`);
 		emit_asm(status, `str x0, [sp, x4]\n`);
+		emit_asm(status, `${next_label}:\n`);
 		emit_asm(status, `add x2, x2, #1\n`);
 		emit_asm(status, `b ${loop_label}\n`);
 		emit_asm(status, `${end_label}:\n`);
