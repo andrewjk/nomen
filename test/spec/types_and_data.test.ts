@@ -369,6 +369,17 @@ make_five(ref fixed)
 			expect(errors.some((e) => e.message.includes("const"))).toBe(true);
 		});
 
+		test("a ref array parameter can't be given a whole new array", () => {
+			const reset = (body: string): string => `
+func reset = (ref int[] xs) {
+    ${body}
+}
+`;
+			expect(compile_module(reset("for i of 0..xs.length { xs.set(i, 0) }"))).toEqual([]);
+			const errors = compile_module(reset("xs = [0, 0]"));
+			expect(errors[0].message).toContain("'xs' can't be given a whole new array");
+		});
+
 		test("var value can be passed to ref parameter", () => {
 			const input = `
 func make_five = (ref int x) {

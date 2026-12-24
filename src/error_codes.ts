@@ -382,6 +382,7 @@ export const ERROR_CODES = {
 	receiver_needs_empty_field_set: "warning",
 	receiver_never_mutated: "warning",
 	receiver_not_declared: "error",
+	ref_array_replaced: "error",
 	ref_field: "error",
 	ref_function_binding: "error",
 	ref_iteration_needs_array: "error",

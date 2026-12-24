@@ -84,6 +84,7 @@ import {
 	is_owning_struct_type_requiring_move,
 } from "./utils/ownership.ts";
 import { readonly_field_on_path } from "./utils/readonly_path.ts";
+import { replaces_ref_array } from "./utils/replaces_ref_array.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import {
@@ -442,6 +443,7 @@ export default function check_assignment_node(
 		}
 	}
 
+	if (!is_compound && replaces_ref_array(assign.left_value, status)) return false;
 	if (!is_compound && copy_fixed_array_assignment(assign, status)) return true;
 	if (element_set_assignment(assign, status)) return true;
 	const accessor_set = accessor_set_assignment(assign, status);

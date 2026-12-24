@@ -912,6 +912,18 @@ var mutable = 1
 make_five(ref mutable) // OK — mutable is now 5
 ```
 
+A `ref` array parameter reaches the caller's elements, not the variable holding
+the array, so it can't be given a whole new one:
+
+```
+func reset = (ref int[] xs) {
+    for i of 0..xs.length {
+        xs.set(i, 0)   // OK — the caller sees it
+    }
+    xs = [0, 0]        // Error: 'xs' can't be given a whole new array
+}
+```
+
 #### Declared Field Effects
 
 A `ref` parameter can declare which fields of the caller's variable it may
