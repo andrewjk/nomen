@@ -71,6 +71,7 @@ import { maybe_mark_borrow_to_string_operand } from "./utils/string_mutation_sca
 import {
 	is_move_only,
 	is_move_only_variable,
+	hoist_viewed_struct,
 	reject_borrowed_unwrap,
 	reject_borrowed_coalesce,
 	take_moved_operand,
@@ -635,6 +636,12 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		op.left_value = hoist_compared_chain(op.left_value, status);
 		op.right_value = hoist_compared_chain(op.right_value, status);
 		left_type = type_from_value_node(op.left_value, status);
+		op.left_value = hoist_viewed_struct(op.left_value, left_type, status);
+		op.right_value = hoist_viewed_struct(
+			op.right_value,
+			type_from_value_node(op.right_value, status),
+			status,
+		);
 	}
 
 	const right_type = type_from_value_node(op.right_value, status);

@@ -93,6 +93,7 @@ import {
 	resolve_type_arg_names,
 } from "./utils/resolve_declared_type.ts";
 import { enforce_detach_owns_captures, enforce_root_not_frozen } from "./utils/spawn_region.ts";
+import { hoist_viewed_struct } from "./utils/take_owned.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
@@ -380,6 +381,12 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		}
 		status.allocations.push(decl);
 		node.target = new ValueNode(node.target.start, decl.name, target_type);
+	}
+
+	// So does one that a `??` or an unwrap makes or passes on
+	// (`(find(n) ?? Item()).name`, `(load() !! Item()).name`, `load()!.name`).
+	if (["op", "match"].includes(ungroup(node.target).node_type)) {
+		node.target = hoist_viewed_struct(node.target, target_type, status);
 	}
 
 	// Same lifetime gap for an OWNED CLASS result used inline as the receiver
