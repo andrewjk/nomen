@@ -7,6 +7,7 @@ import accept from "./accept.ts";
 import consume from "./consume.ts";
 import expect from "./expect.ts";
 import get_index from "./get_index.ts";
+import own_array_param from "./own_array_param.ts";
 import peek_current from "./peek_current.ts";
 
 /**
@@ -146,6 +147,7 @@ export function parse_signature_params(params: ParameterNode[], status: ParseSta
 			parse_func_type_signature(param, status);
 		} else {
 			param.type = parse_type(status);
+			own_array_param(param);
 			adopt_func_param_type(param, param.type);
 		}
 		// Signature parameters are bare types; a following word is the

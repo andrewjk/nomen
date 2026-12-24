@@ -25,6 +25,7 @@ import consume_name from "./utils/consume_name.ts";
 import default_visibility from "./utils/default_visibility.ts";
 import expect from "./utils/expect.ts";
 import get_index from "./utils/get_index.ts";
+import own_array_param from "./utils/own_array_param.ts";
 import { take_attributes } from "./utils/parse_attributes.ts";
 import {
 	adopt_func_param_type,
@@ -544,6 +545,7 @@ function parse_anon_function_parameter(func: FunctionNode, status: ParseStatus) 
 		param.name = consume_name(status);
 	} else {
 		param.type = parse_type(status);
+		own_array_param(param);
 		// A func-typed lambda parameter keeps the func-param shape
 		// (signature on the ParameterNode).
 		adopt_func_param_type(param, param.type);

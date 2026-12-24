@@ -3300,6 +3300,7 @@ export function mark_moved_if_struct(
 		status.nullable_heap_array_vars.add(var_name);
 		return;
 	}
+	if (opts?.for_return && var_type.is_array && status.heap_array_vars?.has(var_name)) return;
 	const is_struct = is_struct_type(var_type.name, status);
 	// An enum-with-data value is multi-word and mv (its payloads transfer
 	// with the blob): a moved-out enum local must be skipped by the cleanup

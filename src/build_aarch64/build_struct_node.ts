@@ -2656,6 +2656,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 				if (
 					param.type.name === "string" &&
 					!param.type.is_ref &&
+					!param.type.is_array &&
 					!(param.is_self_param && param.is_ref)
 				) {
 					const offset = allocate_stack_space(status, 16, 16);

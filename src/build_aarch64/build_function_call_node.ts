@@ -11,12 +11,12 @@ import emission_label from "../build_common/emission_label.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import mark_tuple_literal_move_owners from "../build_common/mark_tuple_literal_move_owners.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { ref_string_slot_plan } from "../build_common/ref_string_slot.ts";
 import { scan_ref_string_param_writes } from "../build_common/scan_ref_string_writes.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
-import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { get_built_in_type, is_float_type } from "../built_in_types.ts";
@@ -562,9 +562,11 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			!!node.nullable_param_indices?.includes(i) && is_nullable_scalar_type(sig?.[i]?.type, status);
 		// A fat string is a (ptr, len) pair, a nullable scalar a (value, flag)
 		// one; a `ref string` is one address.
-		const is_pair_arg = (i: number) =>
-			!node.ref_param_indices?.includes(i) &&
-			(type_from_value_node(node.params[i])?.name === "string" || is_nullable_scalar_arg(i));
+		const is_pair_arg = (i: number) => {
+			if (node.ref_param_indices?.includes(i)) return false;
+			const type = type_from_value_node(node.params[i]);
+			return (type?.name === "string" && !type.is_array) || is_nullable_scalar_arg(i);
+		};
 		for (let i = 0; i < node.params.length; i++) {
 			param_slots.push(total_visible_slots);
 			total_visible_slots += is_pair_arg(i) ? 2 : 1;
@@ -1902,12 +1904,12 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				ensure_newline(status);
 				emit_asm(status, `ldr x9, [x0]\n`);
 				emit_asm(status, `ldr x0, [x29, #${offset}]\n`);
-				emit_free(status);
-			}
 				emit_asm(status, `cmp x0, x9\n`);
 				emit_asm(status, `b.eq ${kept}\n`);
-			for (const reclaim of ref_string_flag_reclaims) {
+				emit_free(status);
 				emit_asm(status, `${kept}:\n`);
+			}
+			for (const reclaim of ref_string_flag_reclaims) {
 				// Free the displaced pair only when the runtime owns-flag says
 				// the slot owned heap (iteration 1 of a loop displaces rodata).
 				const skip = `.Lskip_refown_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
@@ -2177,7 +2179,10 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				const decl = all_scope_frames(status)
 					.flat()
 					.find((d) => d.name === vname);
-				const tname = decl?.type?.name ?? (param as { type?: { name?: string } }).type?.name;
+				// (An `Array<string>` is named by its element: not a string.)
+				const tname = decl?.type?.is_array
+					? undefined
+					: (decl?.type?.name ?? (param as { type?: { name?: string } }).type?.name);
 				if (tname === "string") {
 					// The convention's exceptions (`#init`, generic monos,
 					// nullable params) keep the copy convention: their callee

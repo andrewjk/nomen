@@ -224,6 +224,7 @@ export function materialize_func_value_a64(func: FunctionNode, status: BuildStat
 	const normalizes_borrow_return =
 		func.return_type?.name === "string" &&
 		!func.return_type?.is_view &&
+		!func.return_type?.is_array &&
 		!func.returns_move &&
 		func.returns_string_borrow !== false &&
 		!(

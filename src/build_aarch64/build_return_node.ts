@@ -13,10 +13,10 @@ import {
 } from "../build_common/destroy_analysis.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { moved_enum } from "../build_common/moved_enum.ts";
-import { is_call_expression } from "../build_common/string_return_analysis.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
+import { is_call_expression } from "../build_common/string_return_analysis.ts";
 import {
 	collect_expression_branch_values,
 	current_function_returns_borrow,
@@ -1174,7 +1174,11 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		emit_typed_store(status, "x0", "x8", 0, scalar_size);
 		if (from_call) {
 			emit_asm(status, `str x9, [x8, #8]\n`);
-		} else if (node.value && value_type?.is_nullable && is_nullable_scalar_type(value_type, status)) {
+		} else if (
+			node.value &&
+			value_type?.is_nullable &&
+			is_nullable_scalar_type(value_type, status)
+		) {
 			load_nullable_has(node.value, "x9", status);
 			ensure_newline(status);
 			emit_asm(status, `str x9, [x8, #8]\n`);
@@ -1557,9 +1561,18 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			// conditional `if cond { return dst }`). Stack-array / literal
 			// returns take the heap-alloc-and-copy path above (total_size > 0)
 			// and are unaffected.
+			// A return in a branch can't drop the free statically (the paths
+			// that skip it still own the buffer): the variable is cleared
+			// instead, and its null-guarded free covers those paths.
 			if (var_name && status.heap_array_vars?.has(var_name)) {
-				if (!status.moved) status.moved = new Set();
-				status.moved.add(var_name);
+				if (returns_outer_heap_array(var_name, status)) {
+					emit_var_store(status, "xzr", var_name, 8);
+					if (!status.nullable_heap_array_vars) status.nullable_heap_array_vars = new Set();
+					status.nullable_heap_array_vars.add(var_name);
+				} else {
+					if (!status.moved) status.moved = new Set();
+					status.moved.add(var_name);
+				}
 			}
 		}
 
@@ -1640,4 +1653,19 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		}
 		emit_asm(status, `b ${status.function_return_label}\n`);
 	}
+}
+
+/** Whether a returned heap array is owned by a block around the one the return sits in. */
+function returns_outer_heap_array(name: string, status: BuildStatus): boolean {
+	if (status.scoped_declarations.some((d) => d.name === name)) return false;
+	const decl = all_scope_frames(status)
+		.flat()
+		.find((d) => d.name === name);
+	return (
+		!!decl &&
+		!decl.type.is_ref &&
+		!decl.type.is_view &&
+		!decl.transferred_to_outer &&
+		!decl.moved_to_owner
+	);
 }

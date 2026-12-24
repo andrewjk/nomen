@@ -8,9 +8,9 @@ import { find_enum_for_case } from "../build_common/find_enum.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import mark_tuple_literal_move_owners from "../build_common/mark_tuple_literal_move_owners.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
-import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { ref_string_slot_plan } from "../build_common/ref_string_slot.ts";
 import { scan_ref_string_param_writes } from "../build_common/scan_ref_string_writes.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
@@ -19,11 +19,11 @@ import { tuple_literal_payload_copies } from "../build_common/tuple_join_copies.
 import { is_box_type } from "../check/utils/box.ts";
 import { parse_interp_name } from "../check/utils/interp_arg_kinds.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
+import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
-import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
@@ -893,6 +893,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		const wants_address =
 			(!param_is_class &&
 				param_type.storage_kind !== "heap_array" &&
+				callee_params?.[i]?.type.storage_kind !== "heap_array" &&
 				!!status.structs.find((s) => s.name === param_type.name && !s.is_simple_type)) ||
 			!!status.traits.find((t) => t.name === param_type.name) ||
 			is_ref_param;
@@ -1143,7 +1144,8 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 /** Drop the caller's claim on each argument the call took with `mv`. */
 export function release_moved_args(
 	node: FunctionCallNode | AccessFunctionCallNode,
-	status: BuildStatus): void {
+	status: BuildStatus,
+): void {
 	if (node.move_param_indices) {
 		for (const idx of node.move_param_indices) {
 			const param = node.params[idx];

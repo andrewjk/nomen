@@ -20,6 +20,7 @@ import consume_name from "./utils/consume_name.ts";
 import expect from "./utils/expect.ts";
 import expect_close_angle from "./utils/expect_close_angle.ts";
 import get_index from "./utils/get_index.ts";
+import own_array_param from "./utils/own_array_param.ts";
 import { take_attributes } from "./utils/parse_attributes.ts";
 import {
 	adopt_func_param_type,
@@ -598,6 +599,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 			param.name = consume_name(status);
 		} else {
 			param.type = parse_type(status);
+			own_array_param(param);
 			// A func-typed parameter keeps the func-param shape (signature
 			// on the ParameterNode).
 			adopt_func_param_type(param, param.type);

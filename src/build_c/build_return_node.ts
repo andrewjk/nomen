@@ -311,6 +311,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	// the move is conditional (the return may sit in a branch), so sibling
 	// return paths / break paths must still see (and free) the local.
 	let moved_string_flag: string | undefined;
+	let cleared_array: string | undefined;
 	// The returned variable's RECORDED string fields (snapshot taken before the
 	// transfer-drop below): a recorded field's buffer transfers to the caller
 	// raw (owned), while an UNRECORDED field may hold rodata/borrowed bytes the
@@ -352,7 +353,23 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		// string local keeps its declaration: the flag set (below, before the
 		// reclaim) makes THIS path's cleanup skip the free while paths that
 		// skipped the return still reclaim.
-		if (!moved_string_flag) {
+		// A heap array returned from a branch: cleared below, once its pointer
+		// is in the return value, so the paths that skip the return still
+		// free it.
+		if (
+			returned_value_decl?.type?.is_array &&
+			!returned_value_decl.type.is_ref &&
+			!returned_value_decl.type.is_view &&
+			!returned_value_decl.transferred_to_outer &&
+			!returned_value_decl.moved_to_owner &&
+			status.heap_array_vars?.has(value) &&
+			!status.scoped_declarations.includes(returned_value_decl)
+		) {
+			cleared_array = c_function_name(value);
+			if (!status.c_moved_heap_arrays) status.c_moved_heap_arrays = new Set();
+			status.c_moved_heap_arrays.add(value);
+		}
+		if (!moved_string_flag && !cleared_array) {
 			const frames = [status.scoped_declarations, ...(status.c_scope_stack ?? [])];
 			for (const frame of frames) {
 				const di = frame.indexOf(returned_value_decl as DeclarationNode);
@@ -480,6 +497,9 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		status.code += `;\n`;
 		if (moved_string_flag) {
 			status.code += `${moved_string_flag} = 1;\n`;
+		}
+		if (cleared_array) {
+			status.code += `${cleared_array} = NULL;\n`;
 		}
 		reclaim_all_c_scopes(status);
 	} else if (
@@ -1110,6 +1130,9 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		}
 		if (moved_string_flag) {
 			status.code += `${moved_string_flag} = 1;\n`;
+		}
+		if (cleared_array) {
+			status.code += `${cleared_array} = NULL;\n`;
 		}
 		emit_nursery_joins_on_return_c(status);
 		reclaim_all_c_scopes(status);
