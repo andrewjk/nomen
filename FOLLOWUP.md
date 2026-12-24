@@ -927,6 +927,14 @@ fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
 System/Stream/Http.nm, not a test-harness problem.
 
+Seen again above a load average of 200 (2026-12-23). Likely cause:
+`nomen_tls_close` (core/System/Stream/Tls.nm) cancels the connection and drops
+its own reference, but the state-changed handler holds another until
+Network.framework reports `cancelled` on the connection's queue. A program that
+exits first never frees the state. The server side already waits
+(`nomen_tls_await_last_ref`); the client could do the same before its release,
+at the cost of a short wait in `close`.
+
 ## C backend: an Array and a List of the same name in sibling scopes
 
 A block that declares `var a = Array.with(0.5, n)` followed by a sibling block
@@ -944,3 +952,48 @@ The argument loop in `build_function_node.ts` starts with `mov x20, x1`, and
 (0.18.0 as well). Harmless so far: main's caller only passes its result to
 `exit`. A scratch register with a spill around the `strlen` call, or a save in
 the prologue, would fix it (2026-12-23).
+
+## A named result's owning payload is freed twice
+
+`const r = get(n)` where `get` returns `Out ! Bad` and `Out` is an `mv struct`:
+taking the payload with `r !! Out(...)`, `r!`, or `match r { case .ok(v) -> v }`
+frees it twice (both backends; also after `mv r`). `r !! return x` is refused
+with "cannot copy … mv enum". Unwrapping the call directly (`get(n) !! ...`)
+works. Reading a named result needs a move rule (2026-12-24).
+
+## Function values: nullable and `mv` parameters
+
+- Calling a `func (Pt?, out int)` or `func (int?, ...)` value fails to build on
+  both backends.
+- `mv` in a function type's parameters is a parse error.
+
+## A may-store `ref string` callee leaks when the string began as a literal
+
+`var s = "a"; apply(ref s, rename)`, where `rename` assigns through a function
+value, leaks one string on aarch64: the callee isn't proven to store, so the
+caller doesn't take ownership. A string that starts on the heap is freed
+(2026-12-24).
+
+## Returning an `mv string[]` parameter crashes (aarch64)
+
+`func keep = (mv string[] xs, out string[]) { return xs }` segfaults when
+called with `keep(mv a)`; C warns about the pointer types. `mv T[]` parameters
+get the bare data pointer, unlike `mv Array<T>` (2026-12-24).
+
+## C backend: a `uint64` foreign argument that isn't an address
+
+`foreign func memset = (uint64 at, int32 value, uint64 count, out uint64)`
+doesn't compile on C: every `uint64` argument is cast to `void *`, which
+clang refuses for a `size_t` parameter. Declare the count as `int` meanwhile.
+
+## aarch64: code after a raw block's return branch can run when inlined
+
+A System method whose raw block ends in `b .return_X_y`, followed by a Nomen
+`return 0`, ran the `return 0` when it was inlined into another method.
+`TtyOs.winsize_word` has the same shape (2026-12-24).
+
+## Flaky: `TerminalView` "runs a program on a pty" under load
+
+Failed once in a full run (the last line, `got:ok`, was missing) and passed three
+times alone. The program's final output seems to be lost when it exits before
+the view reads it (2026-12-24).

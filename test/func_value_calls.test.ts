@@ -558,4 +558,62 @@ pub func main = () {
 		"a17\n",
 		{ raw: true, js: true },
 	);
+
+	// The C call casts the code pointer to a type that has to name the concrete
+	// struct: a bare `List` isn't a C type.
+	batch.test(
+		"func value and field returning a generic struct",
+		`import System
+
+struct Dot {
+	var int x
+	var int y
+}
+
+mv struct Maker {
+	mv func (int, out List<int>) make
+	mv func (int, out Dot) dot
+}
+
+func up_to = (int n, out List<int>) {
+	var xs = List<int>()
+	for i of 0..n {
+		xs.push(i)
+	}
+	return xs
+}
+
+func dot_at = (int n, out Dot) => Dot(n, n + 1)
+
+func twice = (Dot d, out List<Dot>) {
+	var ds = List<Dot>()
+	ds.push(d)
+	ds.push(Dot(d.x * 2, d.y * 2))
+	return ds
+}
+
+func total<T> = (T start, func (T, out List<T>) next, func (T, out int) score, out int) {
+	const items = next(start)
+	var sum = 0
+	for item of items {
+		sum += score(item)
+	}
+	return sum
+}
+
+pub func main = () {
+	const func (int, out List<int>) f = up_to
+	const xs = f(3)
+	Console.write_line("\\{xs.length}")
+	const m = Maker(up_to, dot_at)
+	const ys = m.make(4)
+	const d = m.dot(5)
+	Console.write_line("\\{ys.length} \\{d.y}")
+	Console.write_line("\\{total(Dot(1, 2), twice, (Dot p, out int) => p.x + p.y)}")
+}
+`,
+		"func_value_generic_return",
+		"3\n4 6\n9\n",
+		{ raw: true, js: true },
+	);
 });

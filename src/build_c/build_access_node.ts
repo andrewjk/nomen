@@ -100,7 +100,7 @@ function build_func_field_call(
 		build_node(node.target, status);
 		return;
 	}
-	const ret = c_type(field.func_return_type?.name || "void");
+	const ret = c_return_type(field.func_return_type, status);
 	// An INLINE capturing lambda argument to the func-typed parameter is a
 	// one-shot heap descriptor the callee only borrows (CLOSURE.md) —
 	// capture each into a wrapper-declared temp at its argument position

@@ -189,19 +189,10 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		const sig_params = enclosing_param ? (enclosing_param.func_params ?? []) : func?.params;
 		// First NON-EMPTY name wins: an out-less signature may stamp an
 		// empty-named return Type, which must read as void.
-		const ret =
-			[
-				enclosing_param?.func_return_type?.name,
-				func?.return_type?.name,
-				(node.type as { name?: string } | undefined)?.name,
-			].find((n) => !!n) ?? "void";
-		const ret_c =
-			ret === "void"
-				? "void"
-				: status.structs.find((s) => s.name === ret && s.is_class) ||
-					  status.traits.find((t) => t.name === ret)
-					? `struct ${ret}*`
-					: c_type(ret);
+		const ret_c = c_return_type(
+			[enclosing_param?.func_return_type, func?.return_type, node.type].find((t) => !!t?.name),
+			status,
+		);
 		status.code += `((${ret_c} (*)(void *`;
 		if (sig_params?.length) {
 			for (const p of sig_params) {

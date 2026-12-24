@@ -1,0 +1,452 @@
+# Nomen vs. Blood
+
+What [Blood](https://blood-lang.org/) does differently from Nomen, and what is
+worth taking from it. Written 2026-12-23 against Blood 0.0.19.
+
+**Sources.** Blood's site, README, agent skill, guides, security policy and
+package READMEs. Apart from the five benchmarks at the end, Blood was not run,
+so its behaviour and speed figures below are its own claims. Statements about Nomen come from SPEC.md,
+`docs/` and `core/`; the ones marked _(ran)_ were checked by running a program
+on the current `main`.
+
+## Summary
+
+The two languages have the same base: ownership without a garbage collector or
+lifetime annotations, borrow by default, structured concurrency, errors as
+values, compile-time derives, a native UI library.
+
+They differ in what they put on top:
+
+- **Blood bets on testing and feedback speed.** Functions declare the outside
+  services they use, so tests can swap them. Tests get random input, shrinking,
+  replay and simulated time. Checks and test results are cached per definition.
+- **Nomen bets on static proof.** Index bounds, divisors and field effects are
+  proved at compile time, where Blood falls back to a runtime trap.
+
+What to take, in order:
+
+| #   | Idea                                                 | Effort | Why                                                         |
+| --- | ---------------------------------------------------- | ------ | ----------------------------------------------------------- |
+| 1   | Property tests with shrinking and replay             | M      | Mostly library work; no new syntax                          |
+| 2   | Virtual time and a deterministic scheduler for tests | M      | Makes concurrency tests exact instead of timing-based       |
+| 3   | Constraints that feed `match` exhaustiveness         | S      | We already have the facts; the match check ignores them     |
+| 4   | Named constrained types (`type Month = …`)           | M      | Stops the same constraint being repeated in every signature |
+| 5   | Capability limits on dependencies                    | M      | A dependency can do anything today, including call C        |
+| 6   | Declared services (`needs` / `provide`)              | L      | The largest idea; do a design first                         |
+| 7   | Caching checks and test results                      | L      | Biggest day-to-day gain, but a compiler architecture change |
+
+Smaller items are listed [further down](#smaller-things-worth-taking).
+
+## Status of Blood
+
+- The GitHub repository was created on 2026-12-12 and describes itself as
+  "early pre-alpha", with no backward compatibility before 1.0.
+- It is self-hosted, compiles through Clang/LLVM, and targets macOS arm64,
+  Linux x86-64 and arm64, WebAssembly, and Windows (experimental).
+- The README puts Blood's own code at 3.6 million lines. The repository holds
+  the compiler, the standard library and a large set of packages (SQL, HTTP,
+  TLS, UI, compression, PDF and more).
+- Its security policy says the ownership checker "still accepts some unsafe
+  programs". Its cryptography and TLS are unaudited.
+- It does not accept outside pull requests.
+
+So treat it as a source of ideas, not as evidence that they hold up over time.
+
+## Side by side
+
+| Area               | Blood                                                           | Nomen                                                             |
+| ------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Backends           | LLVM through Clang, its own dev backends, WebAssembly           | Own AArch64 assembly, C, JavaScript                               |
+| Default parameter  | Read borrow; `mut` and `move`                                   | Read borrow; `ref` and `mv`                                       |
+| Locals             | `let` is mutable                                                | `const` / `var`                                                   |
+| Implicit moves     | A local's last use moves it                                     | A named owner needs `mv` or `.copy()`                             |
+| Borrowed returns   | `-> view str`; sources inferred, optional `from { a, b }` limit | `out view string`, `ref out T`                                    |
+| Mutation effects   | A `mut` call conflicts only with the places the callee changes  | Declared: `ref self { data }`, checked against the body           |
+| Must-use values    | `linear` types must be consumed exactly once                    | `checked` enums can't be discarded; `#destroy` cleans up          |
+| Cleanup            | `defer` / `errdefer`                                            | `#destroy` only                                                   |
+| Index bounds       | `v[i]` traps; the compiler removes checks it can prove          | `.at(i)` must be proved at compile time                           |
+| Division by zero   | Traps                                                           | Must be proved non-zero at compile time                           |
+| Integer overflow   | Traps in every build; `@overflow(wrap)` opts out                | Wraps silently                                                    |
+| Value rules        | `type Month = u8 where …`                                       | Constraints on parameters, fields and variables                   |
+| Function contracts | `requires` / `ensures`, checked at run time                     | Parameter constraints and `out:` effects, checked at compile time |
+| Errors             | `fails { E }`, `?`, `??`, `try` / `catch`                       | `T ! E`, postfix `!`, `!!`, `try` / `catch`                       |
+| Outside effects    | `needs { Fs, Clock }`, supplied by `provide { … }`              | Not visible in signatures                                         |
+| Closures           | Can only be passed directly as an argument; can't be stored     | Can be stored and can own captures                                |
+| Concurrency        | `scope`, `fork`, `all`, `race`, `race_ok`, `max_concurrency`    | `async { }`, `Task.all`, `Task.race`, `Task.any`, `timeout`       |
+| Unsafe code        | `std`, the compiler and local packages that declare `ffi`       | System library only; any code may declare a `foreign func`        |
+| Compile-time code  | `@derive` calls a Blood function                                | `#if` / `#for` / `META`, attributes; no compile-time calls        |
+| Operator overloads | Only `==` and ordering                                          | Arithmetic as well                                                |
+| UI                 | Draws its own controls on the GPU; `draw(state)` + `on(msg)`    | Native AppKit controls                                            |
+| Tests              | `test "…" { }`, random input, fuzzing, model checking           | `pub func test_x = (ref Tester t)`, benchmarks, leak audit        |
+
+## Where Nomen is ahead
+
+Don't trade these away.
+
+- **Proof instead of traps.** `xs.at(i)`, `a / b` and user constraints are
+  settled at compile time. Blood's `requires` and `ensures` are runtime checks;
+  its security policy says "They are not proofs". A constraint in Nomen is part
+  of the signature and costs nothing at run time.
+- **Length effects.** `out: self.length += 1` lets a caller keep facts across a
+  call. Nothing in the Blood docs I read lets a signature state this.
+- **Storable closures.** Blood's can't live in a local or a field, which rules
+  out ordinary event-handler registration.
+- **Visible ownership transfer.** Blood moves on last use, and some of its
+  shortest method names (`Vec.get`, `Map.get`) clone silently; its docs have a
+  section warning about it. Nomen makes both visible.
+- **Real platform controls,** rather than redrawn ones.
+
+One idea Nomen shares with Blood already works: a function that returns a view
+of either of two inputs needs no annotation. The site's `longer(x, y)` example
+compiles and runs in Nomen _(ran)_.
+
+## Fixed: a hole on our side
+
+Comparing the two bounds-checking models turned up a memory-safety bug in
+Nomen. The checker read a loop body once, using what it knew before the first
+pass, so this compiled and read past the end of the array _(ran)_:
+
+```nomen
+import System
+
+pub func main = () {
+	const xs = [1, 2, 3]
+	var count = 0
+	var m = 10
+	while m > 0 {
+		Console.write_line("\{xs.at(count)}")   // now an error: 'count' changes in this loop
+		count += 1
+		m -= 1
+	}
+}
+```
+
+It is fixed by the commit "check loop bodies for every pass". The program above
+is now rejected, as are versions that change the index in a nested loop, through
+a `ref` call or in a struct field, and one that shrinks a list with `pop()`
+_(ran)_. `while count < xs.length` still checks.
+
+One lesson from Blood still applies to the prover: when it can't prove a check,
+the check stays in the program. Nomen has no such net, because `.at()` does no
+runtime check, so any mistake in the prover is a memory-safety bug. A debug or
+`--audit` build that keeps the bounds checks anyway would catch the next one.
+
+## 1. Property tests with shrinking and replay
+
+**Blood.** A test can take a random source. On failure the runner searches for a
+smaller failing input and prints a token that replays it:
+
+```rust
+test "all rows fit on the pages" (seed: u64, mut random: std.Tape) {
+    let rows = random.pick(1000)
+    assert page_count(rows) * 25 >= rows
+}
+```
+
+The README's example shrinks a failure from 535 rows to 1. The design that
+makes this cheap is the _tape_: every random choice is recorded as a number in
+a list, and shrinking edits the list and re-runs the test. No type needs its own
+shrinking code.
+
+**Nomen today.** `nomen test` runs plain functions. `Random` accepts a seed, but
+nothing records, shrinks or replays.
+
+**Take it.** This fits the current runner with no new syntax. A test function
+with a second parameter is a property test:
+
+```nomen
+pub func test_pages = (ref Tester t, ref Tape tape) {
+	const rows = tape.pick(1000)
+	t.expect(page_count(rows) * 25 >= rows, "all rows fit")
+}
+```
+
+- `Tape` lives in `System::Test`: `pick(n)`, `range(lo, hi)`, `bool()`, and
+  `draw<T>()` built on `META` reflection over fields and enum cases.
+- The harness runs a fixed set of seeds, then shrinks the tape on failure.
+- Print a replay token, and accept `nomen test --replay <token>`.
+- A crash ends the test process, so shrinking has to be driven from the CLI,
+  one process per attempt, or limited to `expect` failures at first.
+
+It would pay off inside this repo straight away: `BigInt`, `Json`, `Regex`,
+`Map`, `Base64` and `Utf8` all have round-trip or compare-with-a-simple-version
+properties, and the C and AArch64 backends can be compared on the same tape.
+
+## 2. Virtual time and deterministic scheduling
+
+**Blood.** `provide { std.tasks.Tasks.Deterministic }` runs tasks on a
+single-threaded scheduler with simulated time. The site's race example asserts
+that a cancelled request finished cleaning up at exactly 20 ms, and no real time
+passes.
+
+**Nomen today.** `Coroutine.set_cooperative` already gives a single-threaded
+mode, but sleeps and timeouts use the real clock. The planned `Runtime` trait
+(docs/ASYNC.md, roadmap) is not built.
+
+**Take it.** Add a test mode where the scheduler owns the clock: when every
+coroutine is parked, jump to the next timer instead of waiting. `Task.sleep_ms`,
+`async(timeout = N)` and `Time.now_ms` all read that clock. Then:
+
+- cancellation, timeout and `Task.race` tests become exact and instant;
+- a seed can choose which ready task runs next, so an ordering bug can be
+  replayed;
+- "every task is parked and no timer is pending" is a deadlock, and can be
+  reported at once.
+
+It is also a good reason to build the `Runtime` trait, and it works without
+item 6. Code on real `Thread`s stays outside it.
+
+## 3. Constraints should feed `match`
+
+**Blood.** `Month` is `u8 where self >= 1 && self <= 12`, and a match covering 1
+to 12 needs no fallback arm.
+
+**Nomen today.** The same function is rejected _(ran)_:
+
+```nomen
+func quarter = (int m: m >= 1 && m <= 12, out string) {
+	return match m {
+		case 1..=3 -> "Q1"
+		case 4..=6 -> "Q2"
+		case 7..=9 -> "Q3"
+		case 10..=12 -> "Q4"
+	}
+}
+// Error: Non-exhaustive match: the guarded or refined arms leave values unmatched
+```
+
+**Take it.** The checker already knows `1 <= m <= 12`. When matching an integer
+with known lower and upper bounds, check that the arms cover that interval. It
+works for guards as well as parameter constraints, and an arm wholly outside the
+range can be reported as unreachable. The facts must
+hold on every loop pass, or a match could be left with no arm to run.
+
+## 4. Named constrained types
+
+**Blood.** `type Month = u8 where self >= 1 && self <= 12`. A literal outside the
+range is a compile error, a guard proves a runtime value, `Month(n)` traps, and
+`Month.check(n)` returns an `Option`. The compiler also uses the spare values:
+`Option<Month>` is one byte, where `Option<u8>` is two.
+
+**Nomen today.** Constraints attach to one parameter, field or variable at a
+time, so `int port: port > 0 && port < 65536` is repeated in every signature.
+
+**Take it,** as a name for a constraint we can already check:
+
+```nomen
+type Month = uint8: self >= 1 && self <= 12     // proposed
+
+func quarter = (Month m, out string) { ... }
+const m = Month.check(n) ?? return              // the runtime path: Month?
+```
+
+- It expands to the base type plus the constraint, so the existing proof code
+  does the work.
+- A `Month` read from a field or a list carries its facts. Today those have to
+  be proved again.
+- Leave out the trapping `Month(n)`; it goes against "prove it or handle it".
+- The smaller nullable layout could come later. It relates to the FOLLOWUP entry
+  on sub-word nullable scalars.
+
+## 5. Capability limits on dependencies
+
+**Blood.** A fetched package gets no file, network, process, environment or
+clock access, and can't call C, unless the root manifest allows it:
+
+```
+Dep { name: "http", source: .Blood, caps: [.Clock, .Net] }
+Grant { via: ["http", "tls"], caps: [.Fs] }
+```
+
+`blood pkg add` prints the lines to paste. A new request in an update needs a new
+grant, so a formatting library that suddenly wants the network is caught.
+
+**Nomen today.** Raw blocks and pointers are locked to the System library, which
+is a stronger starting point than most languages have. But a `foreign func` can
+be declared anywhere, and it "run[s] native code, outside the compiler's memory
+checks" (SPEC). A function typed `(int x, out int)` can read an environment
+variable through C and write a file, with nothing in its signature or the
+manifest to say so _(ran)_.
+
+**Take it, in two steps:**
+
+1. **Foreign functions.** Reject `foreign func` in a dependency unless its entry
+   in `package.jsonc` has `"foreign": true`. This is small, and the resolver
+   already knows which package a declaration belongs to.
+2. **System access.** Tag the System entry points (`File`, `Directory`, `Tcp`,
+   `Http`, `Process`, `Env`) with a capability, work out what each dependency
+   reaches, and compare it with a `"capabilities"` list. Record the result in
+   `package.lock.jsonc` so `nomen update` can report any change.
+
+Neither step needs new syntax or signature changes. Do this while there are few
+packages; adding it later would break them.
+
+## 6. Declared services: `needs` and `provide`
+
+**Blood.** This is its central idea:
+
+```rust
+fn save_note(path: str, body: [u8]) -> u64
+    needs { std.sys.Fs, std.sys.Clock }
+    fails { std.sys.IoError } { ... }
+
+test "a failed save keeps the original note" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.write("/note", b"first")?
+        std.sim.Disk.faults(.{ eio_at: 2, space: 0 })
+        ...
+    }
+}
+```
+
+The signature says what the function touches, and a test replaces the disk with
+one that fails on the second write. The README says service calls are resolved at
+compile time, so there should be no dispatch cost.
+
+**Nomen today.** Nothing equivalent. docs/CODE_REVIEW.md lists declared
+capability effects as "to look into later", with open questions.
+
+**For it:** it suits the existing principle that the signature is the contract
+(`out:` effects, `ref self { data }`), and it gives tests a way to reach errors
+that are otherwise hard to cause.
+
+**Against it:** every caller up the chain has to list the service. That is the
+function colouring docs/ASYNC.md rejects for `async`. It also needs answers for
+closures, traits and generics. Blood's guide has long lists of rules for layers,
+forwarding, bundles and default wiring, which is a warning about where this goes.
+
+**Suggestion:** don't copy it whole. Start with what needs no new signatures:
+
+- Item 5's analysis already computes which capabilities each function reaches.
+  Show that in hover and `nomen docs`.
+- Let tests swap the implementation behind `File` and `Time` for the whole test
+  process: an in-memory file system, a fixed clock, and "fail the Nth write".
+  Each test file already runs in its own process.
+
+If that proves useful, write a design for declared effects that answers the
+CODE_REVIEW questions. Blood's answers, for reference: effects are spelled out
+rather than inferred; callbacks forward errors through a type parameter; tests
+can swap in fixed clocks and random sources; and `main` is where access is
+granted.
+
+## 7. Caching checks and test results
+
+**Blood.** Compiler results are kept per definition in a local store. Editing a
+body rechecks that function; changing a signature also rechecks direct callers.
+`blood test` skips tests whose code can't have changed. The README claims about
+0.2 seconds to check a one-line change in 3.6 million lines.
+
+**Nomen today.** The System library's object code is cached, but source is
+parsed and checked from scratch. `nomen check` on a 13-line file takes about 2
+seconds with the installed 0.17.4 _(ran)_, so nearly all of that is fixed cost.
+
+**Take it in stages,** each useful alone:
+
+1. **Skip unchanged test files.** Key each `*.test.nm` result on a hash of the
+   sources it uses, the compiler and the flags. `nomen test` already keys the
+   System object this way. A `--force` flag reruns everything.
+2. **Cache the checked System library.** Measure first how much of the 2 seconds
+   it accounts for.
+3. **Per-definition results.** Nomen is well placed: signatures are complete
+   (ownership, errors, effects, constraints), so a body change can't affect
+   callers. The exceptions are inferred facts such as the derived `{}` set, and
+   generics, which are checked per instantiation. This is a large change to a
+   checker built around mutable status objects.
+
+## Smaller things worth taking
+
+- **`defer` / `errdefer`.** Already in CODE_REVIEW Tier 2. Blood's rules are a
+  good starting point: runs in reverse order on every structured exit; `errdefer`
+  runs only on failure and can't itself fail; jumping out of one is an error.
+- **A concurrency limit on a task block.** `scope(max_concurrency = 2)` maps to
+  `async(limit = 2) { }`, next to the existing `timeout`. It replaces a
+  hand-written semaphore.
+- **Failure cancels siblings.** In Blood's `all { }`, one failure cancels the
+  rest and waits for their cleanup. docs/ASYNC.md has this as an open, opt-in
+  idea; Blood is a second data point for it.
+- **A seeded map for untrusted keys.** Nomen's string hash has no random seed, so
+  someone who chooses the keys can force collisions. `HttpServer` makes that
+  reachable. Blood keeps the fast default and offers `SecureMap`.
+- **Checked arithmetic methods.** Nomen wraps silently with no alternative. Traps
+  everywhere would cost speed and contradict the spec, but `checked_add` (returns
+  `int?`) and an explicit `wrapping_add` are cheap. Wrapping also matters to the
+  constraint system: `i + 1 > i` is false at the maximum value.
+- **Allocation budgets in tests.** `@budget(max_heap_allocs: 0)` fails a test that
+  allocates. `Tester.audit_count()` tracks the live balance, so something like
+  `t.expect_allocations(0, f)` needs a total count as well.
+- **`nomen show` for agents.** `blood map --sig` and `blood show --callers` print
+  signatures and callers without opening files. The language server has most of
+  the data.
+- **Test the agent guide.** Blood checks its skill's examples in CI and generates
+  its library signatures from source. `NOMEN_AGENTS.md` says "There is no
+  `throw`/`try`/`catch`", but SPEC documents `try / catch`: the drift this
+  prevents.
+- **`--version`.** `nomen --version` fails with a stack trace _(ran, 0.17.4)_.
+
+## Later, if at all
+
+- **Model checking.** `pkg/verify` explores every state of a small model and
+  prints the shortest path to a broken rule. It is an ordinary library, so
+  `System::Test` could have one after item 1. The best first use is our own
+  channel and scheduler protocols.
+- **WebAssembly.** Useful for the site playground and for GUI-free libraries. The
+  C backend plus Clang is the cheapest route.
+- **Safe SIMD types.** `u8x32.load(data, pos)`, with the loop condition proving
+  the bounds, fits our constraints well. A similar `while pos + 4 <= data.length`
+  loop with `data.at(pos + 3)` already checks _(ran)_. Auto-vectorization covers
+  the common cases for now.
+
+## Not worth taking
+
+- **Closures that can't be stored.** It simplifies Blood's checker, but Nomen's
+  handlers depend on storing them.
+- **`let` as mutable by default,** and moving on last use. Both hide things Nomen
+  shows on purpose.
+- **Bounds and division traps as the normal path.** Nomen's
+  compile-time proofs are the better default.
+- **Services, layers and bundles as a complete system.** See item 6.
+- **A self-drawn UI toolkit.** Different goal.
+- **Everything in one repository.** Blood ships its own PDF, TLS and SQLite
+  implementations. The agreed standard library order is a better use of time.
+
+## About the speed claims
+
+The site claims 2.37× ripgrep, 15× jq, 1.42× simdjson and more. These compare
+whole programs or libraries, so they reflect the algorithms and SIMD work at
+least as much as the language. The method is careful on paper: interleaved runs,
+and outputs must match byte for byte before a time is recorded. I did not
+reproduce any of those, and Blood's own WebAssembly README currently leaves its
+speed numbers out until they are measured again.
+
+I ported Blood's five small kernels to Nomen, Go, Zig and Rust, keeping its
+algorithms, data layouts and sizes, and timed them beside its own Blood and C
+versions. Run times in ms, on an Apple M2:
+
+| Benchmark      | Nomen/A | Nomen/C | Blood |   C |  Go | Zig | Rust |
+| -------------- | ------: | ------: | ----: | --: | --: | --: | ---: |
+| binarytrees    |     307 |     295 |   314 | 264 | 371 | 266 |  268 |
+| fannkuch-redux |     153 |     166 |   162 | 190 | 175 | 192 |  150 |
+| mandelbrot     |     892 |     842 |   846 | 849 | 853 | 831 |  842 |
+| nbody          |     129 |     139 |   131 | 136 | 217 | 130 |  130 |
+| spectral-norm  |     221 |     222 |   226 | 292 | 293 | 224 |  226 |
+
+Blood is in the same class as Zig and Rust, and it traps on integer overflow
+where the others don't check. Nomen is level with it on spectral-norm and a
+little ahead on binarytrees, though Blood uses less memory there (5.7 MB against
+9.6 MB). Nomen's C backend is within 7% of it on the other three; its native
+backend is level on nbody and 5% behind on mandelbrot. The programs, flags and
+caveats are in the separate `nomen-blood` folder, not in `bench/`.
+
+The practice is worth copying more than the numbers. `bench/` compares
+small standard programs across languages. One real tool, such as a grep built on
+`System::Text::Regex`, would exercise file reading, strings and the standard
+library together, and would show where they are slow.
+
+## Suggested order
+
+1. Item 3, then item 1. Both are contained and useful alone.
+2. The `foreign func` half of item 5, before more packages exist.
+3. Item 2, together with the `Runtime` trait.
+4. Item 7, stage 1.
+5. Item 4.
+6. A design document for item 6, using what items 2 and 5 teach.
