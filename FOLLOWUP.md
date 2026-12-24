@@ -962,3 +962,10 @@ up to 50 at once), 72 of the GUI program and 240 with the terminal resized as
 the program exits lost nothing. Untested ideas: `run_pty` takes any failed
 read as the end, so a spurious error would drop the rest; or the kernel
 discards the output under extreme load (2026-12-24).
+
+## C backend: a `foreign func` no included header declares doesn't compile
+
+`foreign func CGMainDisplayID = (out uint32)` builds on aarch64, but the C
+backend emits a wrapper that calls `CGMainDisplayID()` with no declaration, so
+clang stops with "call to undeclared function". Only functions from the headers
+the generated C already includes work there (2026-12-24).

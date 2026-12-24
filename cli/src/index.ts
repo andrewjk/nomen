@@ -19,6 +19,7 @@ import { run_docs } from "./docs.ts";
 import render_errors, { render_warnings } from "./format_errors.ts";
 import { find_bundled, find_bundled_audit_runtime, run_init } from "./init.ts";
 import { DependencyError, ensure_dependencies, install } from "./install.ts";
+import { apple_link_flags } from "./link_flags.ts";
 import { build_dir_for, outfile_for } from "./paths.ts";
 import { runTests } from "./test.ts";
 import type Config from "./types/Config.ts";
@@ -560,10 +561,9 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	let link_inputs = codefile;
 	if (companionfile) link_inputs += ` ${companionfile}`;
 	if (audit_obj) link_inputs += ` ${audit_obj}`;
-	const framework_flags =
-		platform === "macos" || platform === "ios"
-			? " -framework CoreGraphics -framework Foundation -framework AppKit -lobjc"
-			: "";
+	const framework_flags = apple_link_flags(platform, result)
+		.map((flag) => ` ${flag}`)
+		.join("");
 	// Release mode compiles the C (and aarch64 companion C) with -O3,
 	// matching the optimized builds other toolchains produce by default
 	// (cargo --release is opt-level 3).

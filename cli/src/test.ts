@@ -12,6 +12,7 @@ import join from "../../src/join.ts";
 import { get_library } from "../../src/lib.ts";
 import { strip_jsonc_comments } from "../../src/packages.ts";
 import { find_bundled, find_bundled_audit_runtime } from "./init.ts";
+import { apple_link_flags } from "./link_flags.ts";
 import { build_dir_for } from "./paths.ts";
 import { cached_system_object, ensure_system_object, type SystemCompile } from "./system_cache.ts";
 import { compile_test_file, type CompileRequest, type CompileResult } from "./test_compile.ts";
@@ -452,10 +453,7 @@ export async function run_test_file(
 		fs.writeFileSync(companionfile, buildResult.companion);
 	}
 
-	// Link the harness binary. Frameworks are passed on Apple platforms for
-	// the same reason as the run/build command: the joined source may reference
-	// ObjC runtime symbols even when the test body doesn't, and unused
-	// frameworks cost nothing at link time. Release mode compiles the C (and
+	// Link the harness binary. Release mode compiles the C (and
 	// companion C) with -O3, matching the run/build command; the aarch64 .s is
 	// assembled verbatim — its optimizations are the passes enabled via
 	// `optimize` above.
@@ -469,17 +467,7 @@ export async function run_test_file(
 		link_args.push(system.obj);
 		if (system.companion) link_args.push(system.companion);
 	}
-	if (platform === "macos" || platform === "ios") {
-		link_args.push(
-			"-framework",
-			"CoreGraphics",
-			"-framework",
-			"Foundation",
-			"-framework",
-			"AppKit",
-			"-lobjc",
-		);
-	}
+	link_args.push(...apple_link_flags(platform, buildResult));
 	try {
 		await execFile_async("clang", link_args, { encoding: "utf8" });
 	} catch (err: any) {
