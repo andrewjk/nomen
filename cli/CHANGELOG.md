@@ -39,6 +39,80 @@
 
 
 
+
+## 0.18.2
+<sub>2026-12-24</sub>
+
+-  *(patch)*
+  Fix: a `mv T[]` parameter owns its array, like `mv Array<T>`, so it can be returned or moved on
+
+  BREAKING: a fixed-size array of strings or owning structs can't be passed to one. Pass `xs.copy()`.
+-  *(patch)* - Feat: struct fields can be trait-typed (`mv Speaker pet`); `List<Trait>` fields build on C
+-  *(patch)* - Fix: aarch64 no longer frees an `mv` struct twice when moved into a task inside an `async` block
+-  *(patch)* - Fix: `s.f?.m()` no longer errors "may be null" when the field `s.f` was set to `null`
+-  *(patch)* - Fix: trait-declared fields read or written through a trait-typed value find the conformer's field
+-  *(patch)* - Fix: index proofs follow `x < s.length` to `s.slice(x, x + 1)`, `x < E - d` and `x <= v < E`
+-  *(patch)*
+  Fix: index proofs no longer use a value a match arm, a skipped switch or a ref call replaced
+  BREAKING: an index proved only by such a stale value is an error; guard the access
+-  *(patch)*
+  Fix: a loop body no longer trusts facts that only its first pass keeps
+  BREAKING: an index proved by a variable's value before the loop is an error; bound it in the loop
+-  *(patch)*
+  Fix: a variable set to null in a branch, loop pass or nullable call may be null after it
+  BREAKING: reading through it without a check is an error; test it for null, or use `?.` or `??`
+-  *(patch)* - Fix: Keep float totals and small arrays in registers in loops, and work on x and y in pairs
+-  *(patch)* - Fix: keep a field's default when the JSON value is of another kind
+-  *(patch)* - Fix: crash when an async value's result, or a returned `r !! x` or match, holds an owning struct
+-  *(patch)* - Fix: `#for`-generated types keep methods and field types, and `nomen format` keeps `#{x}_y` whole
+-  *(patch)* - Feat: `#{...}` splices go anywhere a type can, so a `#for` can generate typed containers
+-  *(patch)* - Fix: `nomen test` couldn't link a `foreign func` that System also declares
+-  *(patch)* - Fix: `nomen test` couldn't link a library generic over a System struct (aarch64)
+-  *(patch)*
+  Fix: binding a returned `T[]` to a second name is an error, like any heap array
+
+  BREAKING: `var q = make(); var w = q` no longer copies. Write `mv q` or `q.copy()`.
+-  *(patch)* - Fix: function values take structs, traits and `ref` arguments, and return generic structs
+-  *(patch)* - Fix: `META.types_with` handles same-named structs in different functions
+-  *(patch)* - Feat: `Signal`, `FileLock`, `Process.exit`, `File.set_mode`, `Env.erase` and terminal checks
+-  *(patch)* - Fix: `nomen test` could split a library variable in two when a call was inlined (aarch64)
+-  *(patch)* - Fix: a function value called with a `ref string` and more arguments read them wrong (aarch64)
+-  *(patch)*
+  Fix: taking an owned value out of a named result no longer frees it twice
+
+  BREAKING: `r !! x`, `r!` and a match arm that moves the value need `mv r` when the value is move-only.
+-  *(patch)*
+  Fix: function values take nullable and `mv` parameters, and return nullables, on every backend
+
+  BREAKING: a function value must match its type in which parameters are nullable or `mv`.
+-  *(patch)* - Fix: `+=` on a string field through a trait-typed value no longer leaks (C)
+-  *(patch)* - Fix: a `foreign func` can take a `uint64` size as well as an address (C)
+-  *(patch)* - Fix: a string replaced through a `ref` parameter is freed by every kind of call and store
+-  *(patch)* - Fix: `List<T ! E>` takes results, and an error inside another enum is copied and freed with it
+-  *(patch)* - Fix: `??` on a nullable struct variable no longer crashes; a `mv struct` one needs `mv`
+-  *(patch)* - Fix: nullable struct variables and fields keep their null when returned or copied (aarch64)
+-  *(patch)* - Fix: free a struct made only for a field read or a null test, as in `f() == null`.
+-  *(patch)* - Fix: a file-scope `var` can be nullable, start from a call, be an `int8` or have a float `+=`
+-  *(patch)* - Fix: an `if`/`switch`/`match` with a `null` arm gives a nullable value, not 0 or a type error
+-  *(patch)* - Fix: a `mv struct` moved on only some paths is freed on the others.
+-  *(patch)* - Fix: reassigning a struct in a function that returns one no longer overwrites the stack (aarch64)
+-  *(patch)*
+  Fix: giving a `ref T[]` parameter a whole new array is an error, not a silent no-op
+
+  BREAKING: `s = [9]` on such a parameter no longer compiles; use `s.set(i, value)` or return the array.
+-  *(patch)* - Fix: a `ref` argument of a constructor reaches the caller's variable (aarch64)
+-  *(patch)* - Fix: `mv s swap x` works on `ref` parameters, `T?` values and enums, without leaks or double frees
+-  *(patch)* - Fix: `(f() !! 3) ?? 7` compiles when `f` returns `int? ! E` (C)
+-  *(patch)* - Fix: passing `null` for two parameters is no longer reported as aliasing
+-  *(patch)* - Fix: `return mv x` from an `out T ! E` function no longer reads freed memory
+-  *(patch)* - Fix: `return if`, `match` and `switch` work from an `out T ! E` function, number literals included
+-  *(patch)*
+  Fix: `null` stored through a `ref T?` parameter reaches the caller
+
+  BREAKING: passing a variable not declared `T?` to one that may be set to null is an error.
+-  *(patch)* - Fix: assigning an inline `if` to an `int8`-to-`int32` variable no longer writes past it (aarch64)
+-  *(patch)* - Feat: `Window.close_pending` is public, so a hand-written event loop can handle the close button
+
 ## 0.18.1
 <sub>2026-12-23</sub>
 
