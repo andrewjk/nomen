@@ -1714,7 +1714,7 @@ export default function check_function_call(
 		if (!(expected_type.name === "func" && (param.node_type === "func" || arg_is_func_binding))) {
 			check_type_and_value_match(
 				expected_type,
-				param_type,
+				is_branch_expression(param) ? type_from_value_node(param, status) : param_type,
 				coercion_value(param, status, expected_type),
 				status,
 				param.start,

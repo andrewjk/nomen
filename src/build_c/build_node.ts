@@ -1,4 +1,6 @@
 import { has_null_chain } from "../build_common/null_chain.ts";
+import { is_nullable_flagged_type } from "../build_common/nullable_scalar.ts";
+import { is_nullable_enum_with_data } from "../build_common/nullable_struct.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
@@ -397,6 +399,16 @@ function build_flow_value_expr(node: BaseNode, status: BuildStatus): void {
 	status.return_assign = temp;
 	const lazy = (node as IfElseNode).lazy_scope;
 	const old_flag = status.return_assign_flag;
+	// Arms that can be null each set a flag: the reader's, as a nullable call
+	// does, or one nobody reads.
+	const old_call_flag = status.current_nullable_call_flag;
+	if (is_nullable_flagged_type(type, status) || is_nullable_enum_with_data(type, status)) {
+		if (!old_call_flag) {
+			status.code += `unsigned char ${temp}_has __attribute__((unused)) = 0;\n`;
+		}
+		status.return_assign_flag = old_call_flag ?? `${temp}_has`;
+		status.current_nullable_call_flag = undefined;
+	}
 	const old_owned = status.join_needs_owned_string;
 	const old_tuple = status.tuple_join_owned;
 	if (lazy) {
@@ -407,6 +419,7 @@ function build_flow_value_expr(node: BaseNode, status: BuildStatus): void {
 	if (lazy) build_if_else_node(node as IfElseNode, status);
 	else build_node(node, status);
 	status.return_assign_flag = old_flag;
+	status.current_nullable_call_flag = old_call_flag;
 	status.join_needs_owned_string = old_owned;
 	status.tuple_join_owned = old_tuple;
 	status.return_assign = old_return_assign;

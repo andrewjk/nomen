@@ -1,3 +1,4 @@
+import { has_null_chain } from "../build_common/null_chain.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import {
@@ -63,8 +64,10 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 		// the hidden out-parameter protocol — aim it at the slot's flag;
 		// anything else (a fresh non-nullable value) lands non-null.
 		const ret = call_result_type(value);
+		// (A `p?.x` arm writes it the same way, from its own null tests.)
 		const call_is_nullable =
-			!!ret && (is_nullable_struct_type(ret, status) || is_nullable_scalar_type(ret, status));
+			(!!ret && (is_nullable_struct_type(ret, status) || is_nullable_scalar_type(ret, status))) ||
+			has_null_chain(value);
 		const old_flag = status.current_nullable_call_flag;
 		if (call_is_nullable) status.current_nullable_call_flag = flag_target;
 		status.code += `${status.return_assign} = `;

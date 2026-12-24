@@ -10,6 +10,7 @@ import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
+import { nullable_branch_join, returned_nullable_join } from "../build_common/nullable_join.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import {
@@ -140,6 +141,17 @@ function build_return(node: ReturnNode, status: BuildStatus, nir_value?: NirExpr
 	status.return_assign_flag = undefined;
 	status.return_assign_flag_offset = undefined;
 	try {
+		const type = status.function_return_type;
+		const join = nullable_branch_join(type, node.value, status);
+		if (join && type) {
+			const { statements, value } = returned_nullable_join(node.start, type, join, status);
+			for (const statement of statements) {
+				build_node(statement, status);
+				status.code += ";\n";
+			}
+			node.value = value;
+			nir_value = undefined;
+		}
 		build_function_return(node, status, nir_value);
 	} finally {
 		Object.assign(status, saved);

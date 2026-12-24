@@ -22,9 +22,10 @@ import {
 	in_place_field_path_root_struct_name,
 } from "../build_common/in_place_push.ts";
 import { mono_type_name, resolve_struct_type } from "../build_common/mono_name.ts";
-import { has_null_chain } from "../build_common/null_chain.ts";
-import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { moved_enum, moved_enum_swap } from "../build_common/moved_enum.ts";
+import { has_null_chain } from "../build_common/null_chain.ts";
+import { nullable_branch_join, split_nullable_join } from "../build_common/nullable_join.ts";
+import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import {
 	is_borrow_accessor_carrier,
@@ -208,6 +209,15 @@ export default function build_declaration_node(
 	if (!node.type?.name && node.value && !node.func_params && !node.type?.is_view) {
 		const inferred = type_from_value_node(node.value);
 		if (inferred?.name) node.type = clone_type(inferred);
+	}
+	const join = node.swap ? undefined : nullable_branch_join(node.type, node.value, status);
+	if (join) {
+		const [declaration, store] = split_nullable_join(node, join);
+		build_declaration(declaration, status);
+		status.code += ";\n";
+		build_node(store, status);
+		status.code += ";\n";
+		return;
 	}
 	build_declaration(node, status, nir_init, nir_swap);
 	const swap_store = moved_enum_swap(node, status);

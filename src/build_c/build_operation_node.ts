@@ -1,3 +1,4 @@
+import { is_branch_expression } from "../build_common/branching_join.ts";
 import flatten_null_chain from "../build_common/null_chain.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import {
@@ -601,6 +602,31 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		}
 	} else if (
 		(node.op === "==" || node.op === "!=") &&
+		(null_flag_join(node.left_value, status) || null_flag_join(node.right_value, status))
+	) {
+		// An `if`/`match`/`switch` side sets its flag as it's built: read both
+		// sides into temps first.
+		const id = ns_tmp_counter++;
+		status.code += `({ `;
+		const read = (side: BaseNode, name: string) => {
+			const type = type_from_value_node(side);
+			const flagged = is_nullable_scalar_type(type, status);
+			const yields = flagged && yields_null_flag(side);
+			const has = flagged && !yields ? build_nullable_has(side, status) : flagged ? "0" : "1";
+			status.code += `unsigned char ${name}_has = ${has}; ${c_type(type.name)} ${name} = `;
+			const old = status.current_nullable_call_flag;
+			status.current_nullable_call_flag = yields ? `${name}_has` : undefined;
+			build_node(side, status);
+			status.current_nullable_call_flag = old;
+			status.code += `; `;
+		};
+		const l = `_njl_${id}`;
+		const r = `_njr_${id}`;
+		read(node.left_value, l);
+		read(node.right_value, r);
+		status.code += `${node.op === "!=" ? "!" : ""}(${l}_has == ${r}_has && (!${l}_has || ${l} == ${r})); })`;
+	} else if (
+		(node.op === "==" || node.op === "!=") &&
 		nullable_scalar_compare(node.left_value, node.right_value, status)
 	) {
 		// `a == b` with a nullable scalar side compares the null flags too:
@@ -1001,6 +1027,21 @@ function nullable_scalar_compare(l: BaseNode, r: BaseNode, status: BuildStatus):
 	const rn = nullable(r);
 	if (!ln && !rn) return false;
 	return (!ln || is_lvalue(l)) && (!rn || is_lvalue(r));
+}
+
+/** Whether `node` is an `if`/`match`/`switch` value that is a nullable scalar. */
+function null_flag_join(node: BaseNode, status: BuildStatus): boolean {
+	while (node.node_type === "grouped") node = (node as GroupedNode).value;
+	return is_branch_expression(node) && is_nullable_scalar_type(type_from_value_node(node), status);
+}
+
+/**
+ * Whether `node` writes its null flag to `current_nullable_call_flag` as it's
+ * built: a call, or an `if`/`match`/`switch` value.
+ */
+function yields_null_flag(node: BaseNode): boolean {
+	while (node.node_type === "grouped") node = (node as GroupedNode).value;
+	return is_call_expression(node) || is_branch_expression(node);
 }
 
 /**

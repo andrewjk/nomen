@@ -25,10 +25,10 @@ import {
 	resolve_mono_type,
 	resolve_struct_type,
 } from "../build_common/mono_name.ts";
+import { moved_enum, moved_enum_swap } from "../build_common/moved_enum.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { drop_taken_temp, is_string_borrow } from "../build_common/string_return_analysis.ts";
-import { moved_enum, moved_enum_swap } from "../build_common/moved_enum.ts";
 import {
 	tuple_local_owned_fields,
 	tuple_store_copies,
@@ -764,6 +764,7 @@ function build_nullable_struct_assignment(
 		// expression) → address in x0 for structs, value in x0 for scalars.
 		// A nullable RHS local/param/field forwards its own flag.
 		const rhs_is_nullable_value =
+			!is_branch_expression(node.right_value) &&
 			!!rhs_value_type?.is_nullable &&
 			(is_nullable_struct_type(rhs_value_type, status) ||
 				is_nullable_scalar_type(rhs_value_type, status));
@@ -790,6 +791,7 @@ function build_nullable_struct_assignment(
 			const join_slot = allocate_stack_space(status, join_size);
 			status.stack_offsets!.set(join_temp, join_slot);
 			branch_flag_slot = allocate_stack_space(status, 8, 8);
+			status.stack_offsets!.set(has_flag_name(join_temp), branch_flag_slot);
 			const old_return_assign = status.return_assign;
 			const old_return_assign_size = status.return_assign_size;
 			const old_return_assign_struct_size = status.return_assign_struct_size;
@@ -927,6 +929,7 @@ function build_nullable_struct_assignment(
 	// building the RHS (which clobbers x0) and park it in a frame slot.
 	const rhs_t = call_result_type(node.right_value) ?? type_from_value_node(node.right_value);
 	const rhs_is_nullable_value =
+		!is_branch_expression(node.right_value) &&
 		!!rhs_t?.is_nullable &&
 		(is_nullable_struct_type(rhs_t, status) || is_nullable_scalar_type(rhs_t, status));
 	let rhs_flag_slot: number | undefined;
@@ -953,6 +956,7 @@ function build_nullable_struct_assignment(
 		const join_slot = allocate_stack_space(status, join_size);
 		status.stack_offsets!.set(join_temp, join_slot);
 		branch_flag_slot = allocate_stack_space(status, 8, 8);
+		status.stack_offsets!.set(has_flag_name(join_temp), branch_flag_slot);
 		const old_return_assign = status.return_assign;
 		const old_return_assign_size = status.return_assign_size;
 		const old_return_assign_struct_size = status.return_assign_struct_size;

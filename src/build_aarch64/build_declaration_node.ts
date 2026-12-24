@@ -23,6 +23,8 @@ import { owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import is_compiler_temp_name from "../build_common/is_compiler_temp_name.ts";
 import mark_tuple_literal_move_owners from "../build_common/mark_tuple_literal_move_owners.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { moved_enum_swap } from "../build_common/moved_enum.ts";
+import { nullable_branch_join, split_nullable_join } from "../build_common/nullable_join.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
@@ -41,7 +43,6 @@ import {
 	tuple_string_paths,
 } from "../build_common/tuple_join_copies.ts";
 import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
-import { moved_enum_swap } from "../build_common/moved_enum.ts";
 import { is_float_type } from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
@@ -1311,6 +1312,13 @@ export default function build_declaration_node(
 			status.function_ref_params?.delete(name);
 			status.ref_local_vars?.delete(name);
 		}
+	}
+	const join = node.swap ? undefined : nullable_branch_join(node.type, node.value, status);
+	if (join) {
+		const [declaration, store] = split_nullable_join(node, join);
+		build_declaration_node(declaration, status);
+		build_node(store, status);
+		return;
 	}
 	// While the initializer builds, an exit from inside it (a `return` in a
 	// match/if arm) must not reclaim this binding: it holds nothing yet.

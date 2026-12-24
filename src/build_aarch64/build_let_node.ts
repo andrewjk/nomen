@@ -1,11 +1,17 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
-import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
+import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
-import { drop_taken_temp, takes_temp, is_owned_string_branch_value } from "../build_common/string_return_analysis.ts";
+import {
+	drop_taken_temp,
+	is_call_expression,
+	is_owned_string_branch_value,
+	takes_temp,
+} from "../build_common/string_return_analysis.ts";
 import { tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import LetNode from "../nodes/LetNode.ts";
+import type NullAccessNode from "../nodes/NullAccessNode.ts";
 import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import {
@@ -15,6 +21,7 @@ import {
 } from "./build_assignment_node.ts";
 import { release_moved_heap_array } from "./build_assignment_node.ts";
 import build_node from "./build_node.ts";
+import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
 import { load_nullable_has } from "./build_operation_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_strdup } from "./utils/audit.ts";
@@ -66,6 +73,13 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 			emit_asm(status, `str xzr, [x29, #${flag_offset}]\n`);
 			return;
 		}
+		if (has_null_chain_a64(value)) {
+			emit_null_chain_value_a64(value as NullAccessNode, status, {
+				kind: "local",
+				name: join_target,
+			});
+			return;
+		}
 		if (status.return_assign_struct_size) {
 			get_source_address(value, status);
 			ensure_newline(status);
@@ -74,6 +88,14 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 		} else {
 			build_node(value, status);
 			ensure_newline(status);
+			// A nullable call leaves the address of its (value, flag) pair.
+			if (is_call_expression(value) && is_nullable_scalar_type(call_result_type(value), status)) {
+				emit_asm(status, `ldr x9, [x0, #8]\n`);
+				emit_asm(status, `ldr x0, [x0]\n`);
+				emit_var_store(status, "x0", join_target, status.return_assign_size ?? 8);
+				emit_asm(status, `str x9, [x29, #${flag_offset}]\n`);
+				return;
+			}
 			emit_var_store(status, "x0", join_target, status.return_assign_size ?? 8);
 		}
 		store_arm_nullable_flag(value, flag_offset, status);
@@ -167,9 +189,7 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 
 /** Whether a variable of this type holds the whole value: a value struct, or an enum with data. */
 function is_stored_by_value(type: Type | undefined, status: BuildStatus): boolean {
-	if (!type?.name || type.is_array || type.is_view || type.is_nullable || type.is_pointer) {
-		return false;
-	}
+	if (!type?.name || type.is_array || type.is_view || type.is_pointer) return false;
 	const name = mono_type_name(type);
 	return (
 		status.structs.some(
@@ -197,7 +217,7 @@ function store_arm_nullable_flag(
 		emit_asm(status, `str x9, [x29, #${flag_offset}]\n`);
 		return;
 	}
-	if (value.node_type === "func_call") {
+	if (is_call_expression(value)) {
 		// The call materialized its result (value + `_has`) into a temp; x0
 		// still holds the temp's address (emit_struct_copy only uses x3).
 		const off = is_nullable_scalar_type(t, status) ? 8 : (status.return_assign_struct_size ?? 0);

@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { is_nullable_flagged_type } from "../build_common/nullable_scalar.ts";
@@ -99,8 +100,9 @@ function reject_maybe_null_operand(
 	while (node.node_type === "grouped") node = (node as GroupedNode).value;
 	const is_chain = has_null_chain(node);
 	const nullable = !!type && ((!!type.is_nullable && !type.is_array) || !!type.is_nullable_array);
-	if (!is_chain && !(nullable && is_call_expression(node))) return false;
-	const what = is_chain ? "the chain" : "the call";
+	const joins = is_branch_expression(node);
+	if (!is_chain && !(nullable && (joins || is_call_expression(node)))) return false;
+	const what = is_chain ? "the chain" : joins ? `the '${node.node_type}'` : "the call";
 	const name = op.op === "u-" ? "-" : op.op;
 	add_error(
 		status,

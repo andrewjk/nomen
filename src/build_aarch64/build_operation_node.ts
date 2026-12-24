@@ -7,6 +7,7 @@ import flatten_null_chain, {
 	chain_value_type,
 	has_null_chain,
 } from "../build_common/null_chain.ts";
+import { nullable_branch_join, returned_nullable_join } from "../build_common/nullable_join.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import {
 	has_flag_name,
@@ -1699,7 +1700,7 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	// still set as "not consumed" and emits its writeback mov.
 	const root = { hint: status.int_dest_hint, used: false };
 	status.int_dest_hint = undefined;
-	build_operation_node_root(node, status, root);
+	build_operation_node_root(join_nullable_operands(node, status), status, root);
 	if (!root.used && root.hint !== undefined) status.int_dest_hint = root.hint;
 	if (op_result_wraps(node)) {
 		// The root emits into the hint register when it took one (the same
@@ -1707,6 +1708,31 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 		const dest = root.used && root.hint && /^x(1[2-5]|2[3-8])$/.test(root.hint) ? root.hint : "x0";
 		emit_sized_wrap(dest, node.type?.name, status);
 	}
+}
+
+/**
+ * `(if c -> 0 else -> null) ?? 7`: the flag travels beside the value, so an
+ * `if`/`match`/`switch` that can be null is joined into a local first.
+ */
+function join_nullable_operands(node: OperationNode, status: BuildStatus): OperationNode {
+	if (node.op !== "??" && node.op !== "==" && node.op !== "!=") return node;
+	const hoist = (operand: BaseNode): BaseNode => {
+		const type = operand && type_from_value_node(operand);
+		const join = nullable_branch_join(type, operand, status);
+		if (!join) return operand;
+		const { statements, value } = returned_nullable_join(node.start, type, join, status);
+		for (const statement of statements) build_node(statement, status);
+		// `??` hands the local on; a test leaves it to its scope exit.
+		value.takes_temp = node.op === "??";
+		return value;
+	};
+	const left_value = hoist(node.left_value);
+	const right_value = node.op === "??" ? node.right_value : hoist(node.right_value);
+	if (left_value === node.left_value && right_value === node.right_value) return node;
+	return Object.assign(Object.create(Object.getPrototypeOf(node)), node, {
+		left_value,
+		right_value,
+	}) as OperationNode;
 }
 
 /** The ops whose result can leave a sized integer's range. */

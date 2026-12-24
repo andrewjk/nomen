@@ -7,6 +7,7 @@ import { is_returning_node } from "../nodes/check_node_type.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import type ReturningNode from "../nodes/ReturningNode.ts";
+import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
@@ -14,9 +15,12 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import copy_borrowed_coalesce from "./utils/copy_borrowed_coalesce.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
+import is_whole_value from "./utils/is_whole_value.ts";
+import { find_result_enum } from "./utils/result_display.ts";
 import { take_yielded_variable } from "./utils/take_owned.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import { wrapped_type_arg } from "./utils/wrapped_args.ts";
 
 export default function check_let_node(node: LetNode, status: CheckStatus) {
 	const parent = status.stack.at(-1);
@@ -65,7 +69,8 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 	if (!take_yielded_variable(node, status)) return;
 
 	const old_expected_type = status.expected_type;
-	if (func?.return_type?.name && func.return_type.name !== "?") {
+	// (An earlier `null` arm names no type to expect.)
+	if (func?.return_type?.name && !["?", "null"].includes(func.return_type.name)) {
 		status.expected_type = func.return_type;
 	}
 
@@ -80,10 +85,30 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 
 	// `if c -> null else -> s`: the first arm's `null` said only that the
 	// value is nullable; a later arm says what of.
-	const is_value = !!node.type.name && node.type.name !== "null" && !node.type.is_array;
+	const is_value = !!node.type.name && node.type.name !== "null";
 	if (func?.return_type.name === "null" && is_value) {
-		func.return_type = clone_type(node.type);
-		func.return_type.is_nullable = true;
+		func.return_type = as_nullable(node.type);
+	}
+	// The other way round, `if c -> s else -> null`: the earlier arms said
+	// what of, and this one that it can be null.
+	const joins =
+		func?.node_type === "if" || func?.node_type === "switch" || func?.node_type === "match";
+	// (Where a `T` is wanted, the `null` arm is the mistake.)
+	// Read directly by a `??` or a null test, it isn't: `expected_type` is the
+	// type wanted of the whole expression.
+	const wanted =
+		func && is_whole_value(func, status) ? success_type(old_expected_type, status) : undefined;
+	const wants_value =
+		!!wanted?.name && wanted.name !== "?" && !wanted.is_nullable && !wanted.is_nullable_array;
+	if (func && joins && node.type.name === "null") {
+		const t = func.return_type;
+		if (wants_value) {
+			const errors = status.errors.length;
+			check_type_and_value_match(wanted, node.type, "null", status, node.value.start, "return");
+			if (status.errors.length > errors) return;
+		} else if (t.name && t.name !== "?" && t.name !== "null" && !t.is_view && !t.is_ref) {
+			func.return_type = as_nullable(t);
+		}
 	}
 	if (func) {
 		if (func.return_type.name) {
@@ -122,6 +147,29 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 			func.return_type = node.type;
 		}
 	}
+}
+
+/** The `T` a value lifts into where a `T ! E` is expected; else `type`. */
+function success_type(type: Type | undefined, status: CheckStatus): Type | undefined {
+	const ok = find_result_enum(type?.name, status)?.cases.find((c) => c.name === "ok");
+	const payload = ok?.params[0]?.type;
+	return payload ? (wrapped_type_arg(payload.name) ?? payload) : type;
+}
+
+/** `T` as `T?` (`Array<int>` as `Array<int>?`). */
+function as_nullable(type: Type): Type {
+	const nullable = clone_type(type);
+	if (type.is_array) {
+		nullable.is_nullable_array = true;
+		// The arms' array literals are heap copies (above).
+		if (type.storage_kind === "stack_array" && !type.elem) {
+			nullable.is_array_heap = true;
+			nullable.length = undefined;
+		}
+	} else {
+		nullable.is_nullable = true;
+	}
+	return nullable;
 }
 
 /**
