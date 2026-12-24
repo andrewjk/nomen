@@ -132,6 +132,8 @@ export function parse_signature_params(params: ParameterNode[], status: ParseSta
 		params.push(param);
 	} else {
 		const param = new ParameterNode(param_start, "");
+		// `func (mv Out, out int)`: the callee takes the argument over.
+		if (accept("mv", status)) param.is_moved = true;
 		param.type_start = get_index(status);
 		if (at_func_type(status)) {
 			// A nested func parameter: consume the `func` marker word (and an

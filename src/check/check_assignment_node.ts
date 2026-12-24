@@ -531,7 +531,7 @@ export default function check_assignment_node(
 	const lhs_value_name = value_from_value_node(assign.left_value);
 	const lhs_value = status.values.findLast((v) => v.name === lhs_value_name);
 	let lambda_signature: {
-		params?: ParameterNode[] | { name: string; type: Type }[];
+		params?: ParameterNode[] | { name: string; type: Type; is_moved?: boolean }[];
 		return_type?: Type;
 	} = {};
 	if (assign.left_value.node_type === "access") {
@@ -587,6 +587,7 @@ export default function check_assignment_node(
 			for (let i = 0; i < rhs_func.params.length; i++) {
 				if (!rhs_func.params[i].type.name && lambda_signature.params[i].type.name) {
 					rhs_func.params[i].type = lambda_signature.params[i].type;
+					rhs_func.params[i].is_moved ||= lambda_signature.params[i].is_moved;
 				}
 			}
 		}

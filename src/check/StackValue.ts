@@ -323,7 +323,7 @@ export default interface StackValue {
 	 * function signature. Used to infer parameter types on a lambda assigned
 	 * later (e.g. `adder = (a, b) => a + b`).
 	 */
-	func_params?: { name: string; type: Type }[];
+	func_params?: { name: string; type: Type; is_moved?: boolean }[];
 	/**
 	 * For function-typed variables: the declared return type.
 	 */

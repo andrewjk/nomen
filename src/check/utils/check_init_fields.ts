@@ -347,6 +347,13 @@ function resolve_method(
 ): FunctionNode | undefined {
 	const stamped = (access_func as unknown as { resolved_function?: FunctionNode })
 		.resolved_function;
+	// (A call through a func-typed field is stamped with the field's signature,
+	// which has no receiver: what it runs is unknown.)
+	const is_field =
+		!stamped?.params[0]?.is_self_param &&
+		is_instance_ref(node.target, ctx) &&
+		ctx.root_struct?.fields.some((f) => f.name === access_func.name);
+	if (is_field) return undefined;
 	if (stamped) return stamped;
 	// Only a dispatch ON the instance reaches here un-resolved (the checker
 	// stamps every call it resolves, so a miss means it isn't a real method —

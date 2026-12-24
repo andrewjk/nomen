@@ -23,6 +23,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
+import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
@@ -40,6 +41,7 @@ import { find_decl_in_c_scopes, release_payload_donor } from "./utils/c_scope.ts
 import c_type from "./utils/c_type.ts";
 import {
 	closure_dispose_arm,
+	has_null_flag,
 	c_return_type,
 	materialize_func_value,
 	lambda_arg_decl,
@@ -195,32 +197,38 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			[enclosing_param?.func_return_type, func?.return_type, node.type].find((t) => !!t?.name),
 			status,
 		);
-		status.code += `((${ret_c} (*)(void *`;
-		if (sig_params?.length) {
-			for (const p of sig_params) {
-				if (p.is_self_param) continue;
-				status.code += ", ";
-				build_parameter_node(p, status);
+		build_func_value_call(func?.return_type, status, (flag) => {
+			status.code += `((${ret_c} (*)(void *`;
+			if (sig_params?.length) {
+				for (const p of sig_params) {
+					if (p.is_self_param) continue;
+					status.code += ", ";
+					build_parameter_node(p, status);
+					if (takes_has_flag(p, status)) status.code += ", unsigned char";
+				}
+			} else {
+				// No signature available (rare): derive slot shapes from the args.
+				for (const p of node.params) {
+					status.code += ", ";
+					status.code += c_cast_param_type(p, status);
+				}
 			}
-		} else {
-			// No signature available (rare): derive slot shapes from the args.
-			for (const p of node.params) {
+			if (flag) status.code += `, unsigned char *`;
+			status.code += `))${callee}->code)(${callee}->env`;
+			const visible_sig = sig_params?.filter((p) => !p.is_self_param);
+			for (let i = 0; i < node.params.length; i++) {
 				status.code += ", ";
-				status.code += c_cast_param_type(p, status);
+				build_func_value_arg(
+					node.params[i],
+					visible_sig?.[i],
+					!!node.ref_param_indices?.includes(i),
+					status,
+				);
 			}
-		}
-		status.code += `))${callee}->code)(${callee}->env`;
-		const visible_sig = sig_params?.filter((p) => !p.is_self_param);
-		for (let i = 0; i < node.params.length; i++) {
-			status.code += ", ";
-			build_func_value_arg(
-				node.params[i],
-				visible_sig?.[i],
-				!!node.ref_param_indices?.includes(i),
-				status,
-			);
-		}
-		status.code += `)`;
+			if (flag) status.code += `, &${flag}`;
+			status.code += `)`;
+		});
+		release_moved_args(node, status);
 		return;
 	}
 
@@ -1129,6 +1137,13 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			status.pending_mv_owns_sets.push(`${temp_flag} = 1;`);
 		}
 	}
+	release_moved_args(node, status);
+}
+
+/** Drop the caller's claim on each argument the call took with `mv`. */
+export function release_moved_args(
+	node: FunctionCallNode | AccessFunctionCallNode,
+	status: BuildStatus): void {
 	if (node.move_param_indices) {
 		for (const idx of node.move_param_indices) {
 			const param = node.params[idx];
@@ -1284,6 +1299,35 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 	}
 }
 
+/** Whether a parameter is two C parameters: the value and its `_has` flag. */
+export function takes_has_flag(p: ParameterNode, status: BuildStatus): boolean {
+	if (p.is_self_param || p.is_ref || p.type.is_ref) return false;
+	return has_null_flag(p.type, status);
+}
+
+/**
+ * Build a call through a func value whose result is `type`. A nullable one
+ * comes back with its `_has` flag through a hidden last argument: the
+ * consumer's flag, or a throwaway one.
+ */
+export function build_func_value_call(
+	type: Type | undefined,
+	status: BuildStatus,
+	build: (flag: string | undefined) => void,
+): void {
+	if (!has_null_flag(type, status)) {
+		build(undefined);
+		return;
+	}
+	const flag = status.current_nullable_call_flag;
+	status.current_nullable_call_flag = undefined;
+	const temp = flag ?? `_nsd_${ns_default_counter++}`;
+	if (!flag) status.code += `({ unsigned char ${temp} = 0; `;
+	build(temp);
+	if (!flag) status.code += `; })`;
+	status.current_nullable_call_flag = flag;
+}
+
 /**
  * The C type for one cast parameter of an indirect (closure-descriptor) call,
  * derived from the ARGUMENT node. A func-valued argument is a descriptor
@@ -1301,7 +1345,48 @@ export function build_func_value_arg(
 	is_ref: boolean,
 	status: BuildStatus,
 ): void {
+	if (sig_param && takes_has_flag(sig_param, status)) {
+		if (arg.node_type === "value" && (arg as ValueNode).value === "null") {
+			status.code += is_nullable_scalar_type(sig_param.type, status)
+				? `0, 0`
+				: `(void *)&(struct ${mono_type_name(sig_param.type)}){0}, 0`;
+			return;
+		}
+		build_func_value_bytes(arg, sig_param, is_ref, status);
+		status.code += `, `;
+		emit_nullable_arg_flag(arg, status);
+		return;
+	}
+	build_func_value_bytes(arg, sig_param, is_ref, status);
+}
+
+/** The value itself: what a nullable parameter's `_has` flag follows. */
+function build_func_value_bytes(
+	arg: BaseNode,
+	sig_param: ParameterNode | undefined,
+	is_ref: boolean,
+	status: BuildStatus,
+): void {
 	const type = type_from_value_node(arg);
+	if (sig_param?.type.name === "string" && !sig_param.type.is_array && !sig_param.type.is_view) {
+		const value = arg.node_type === "value" ? (arg as ValueNode).value : undefined;
+		if (value === "null") {
+			status.code += `(nomen_string){0, 0}`;
+			return;
+		}
+		// A `mv string` parameter's callee frees it: bytes that aren't the
+		// argument's own to give (a literal, a borrow) go as a copy.
+		if (
+			typeof value === "string" &&
+			param_is_string_transfer(undefined, sig_param) &&
+			!string_transfer_donor_owns_heap(status, value)
+		) {
+			status.code += `nomen_str_dup(`;
+			build_node(arg, status);
+			status.code += `)`;
+			return;
+		}
+	}
 	const struct_name = type?.name ? mono_type_name(type) : "";
 	const by_value = !!type && (type.is_array || type.is_view || type.is_pointer);
 	const is_value_struct =

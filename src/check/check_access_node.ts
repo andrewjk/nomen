@@ -37,7 +37,6 @@ import {
 } from "./utils/borrow.ts";
 import { is_box_type } from "./utils/box.ts";
 import { case_mono_for_construction } from "./utils/case_enum.ts";
-import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
 import { element_copy_accessor, element_copy_advice } from "./utils/element_copy.ts";
@@ -94,7 +93,6 @@ import {
 	resolve_type_arg_names,
 } from "./utils/resolve_declared_type.ts";
 import { enforce_detach_owns_captures, enforce_root_not_frozen } from "./utils/spawn_region.ts";
-import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
@@ -1503,22 +1501,14 @@ export function check_access_function_node(
 		const func_field = struct?.fields.find((fd) => fd.name === node.name && fd.func_params);
 		if (func_field) {
 			node.is_func_field_call = true;
-			for (let i = 0; i < node.params.length; i++) {
-				const param = node.params[i];
-				// An anonymous lambda argument needs an emission name — the
-				// same synthesis a func-typed direct-call argument gets
-				// (both backends lower it to a file-scope function).
-				if (param.node_type === "func" && !(param as FunctionNode).name) {
-					synthesize_lambda_name(param as FunctionNode, status);
-				}
-				check_node(param, status);
-				// Each argument is compared against the FIELD signature's
-				// corresponding parameter (itself a func type).
-				const field_param = func_field.func_params?.[i];
-				if (field_param) {
-					check_func_argument_signature(field_param, param, status, param.start);
-				}
-			}
+			const signature = new FunctionNode(
+				0,
+				"pub",
+				node.name,
+				func_field.func_return_type || new Type("void"),
+				func_field.func_params,
+			);
+			if (!check_function_call(node, status, signature)) return false;
 			node.type = func_field.func_return_type || new Type("void");
 			return true;
 		}

@@ -1,6 +1,7 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import { struct_needs_destroy } from "../../build_common/destroy_analysis.ts";
 import emission_label from "../../build_common/emission_label.ts";
+import { is_nullable_scalar_type } from "../../build_common/nullable_scalar.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import { emit_free } from "./audit.ts";
@@ -198,7 +199,12 @@ export function materialize_func_value_a64(func: FunctionNode, status: BuildStat
 			slots += 1;
 			continue;
 		}
-		if (p.type.is_view || p.type.name === "string") {
+		// (A nullable scalar rides a (value, flag) pair.)
+		if (
+			p.type.is_view ||
+			p.type.name === "string" ||
+			(!p.is_ref && !p.type.is_ref && is_nullable_scalar_type(p.type, status))
+		) {
 			slots += 2;
 			continue;
 		}

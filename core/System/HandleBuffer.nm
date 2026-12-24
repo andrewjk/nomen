@@ -261,7 +261,7 @@ pub mv struct HandleBuffer<T>: Copyable {
 	// free). Storing the returned instance raw is sound: the slot takes
 	// sole ownership and `f`'s return is not retained elsewhere. NOT
 	// `inline`: the body calls through the fn pointer.
-	func modify = (ref self {}, int i: i >= 0 && i < self.cap, func(T, out T) f) {
+	func modify = (ref self {}, int i: i >= 0 && i < self.cap, func(mv T, out T) f) {
 		#if META.arch == "c" {
 			#raw {
 				long long *slots = (long long*)(unsigned long long)self->data;

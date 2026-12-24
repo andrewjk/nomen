@@ -45,7 +45,10 @@ export default function build_parameter_node(node: ParameterNode, status: BuildS
 	// monomorphized struct definition.
 	if (!node.is_self_param && node.type.type_args?.length) {
 		const mono_name = mono_type_name(type_name, node.type.type_args);
-		if (status.structs.find((s) => s.name === mono_name && !s.is_generic)) {
+		if (
+			status.structs.find((s) => s.name === mono_name && !s.is_generic) ||
+			status.enums.find((e) => e.name === mono_name)
+		) {
 			type_name = mono_name;
 		}
 	}

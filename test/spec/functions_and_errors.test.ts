@@ -193,6 +193,31 @@ pub func main = () {
 			expect(compile_module(input)).toEqual([]);
 		});
 
+		test("mv and nullable parameters are part of a function type", () => {
+			const pre = `
+mv struct Job {
+    mv string name
+}
+
+func finish = (mv Job job, out string) => "done " + job.name
+
+func run_job = (mv Job job, func (mv Job, out string) f, out string) {
+    return f(mv job)
+}
+`;
+			expect(
+				compile_module(`${pre}
+Console.write(run_job(Job("build"), finish))
+`),
+			).toEqual([]);
+			expect(
+				compile_module(`${pre}
+func peek = (Job job, out string) => job.name.copy()
+Console.write(run_job(Job("build"), peek))
+`).length,
+			).toBeGreaterThan(0);
+		});
+
 		test("the Func<...> alias spelling is retired", () => {
 			// SPEC.md, "Function-Typed Parameters": the `Func<T1, ..., Tn>`
 			// alias has been removed — a parse error points at the `func (...)`

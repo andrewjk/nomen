@@ -248,6 +248,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 				if (!lambda.params[i].type.name && sig_params[i].type.name) {
 					lambda.params[i].type = sig_params[i].type;
 					lambda.params[i].type_start = sig_params[i].type_start;
+					lambda.params[i].is_moved ||= sig_params[i].is_moved;
 				}
 			}
 		}
@@ -710,6 +711,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 						if (!value_func.params[i].type.name && sig.func_params[i].type.name) {
 							value_func.params[i].type = sig.func_params[i].type;
 							value_func.params[i].type_start = sig.func_params[i].type_start;
+							value_func.params[i].is_moved ||= sig.func_params[i].is_moved;
 						}
 						if (sig.func_params[i].func_params && !value_func.params[i].func_params) {
 							// A nested func parameter carries its own signature —

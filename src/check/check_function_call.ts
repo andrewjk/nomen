@@ -790,6 +790,7 @@ export default function check_function_call(
 					if (!rhs_func.params[i].type.name && func_param.func_params[i].type.name) {
 						rhs_func.params[i].type = func_param.func_params[i].type;
 						rhs_func.params[i].type_start = func_param.func_params[i].type_start;
+						rhs_func.params[i].is_moved ||= func_param.func_params[i].is_moved;
 					}
 					if (func_param.func_params[i].func_params && !rhs_func.params[i].func_params) {
 						// A nested func parameter carries its own signature —

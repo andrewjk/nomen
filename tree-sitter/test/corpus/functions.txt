@@ -308,6 +308,29 @@ var func (func (out int), out int) g = run
     (identifier)))
 
 ================================================================================
+Function types with mv and nullable parameters
+================================================================================
+
+func apply = (func (mv Out, int?, out int) f) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (function_type
+          (move_type
+            (type_identifier))
+          (nullable_type
+            (type_identifier))
+          (return_parameter
+            (type_identifier)))
+        (identifier)))
+    (block)))
+
+================================================================================
 Lambdas
 ================================================================================
 

@@ -4,6 +4,7 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { type_owns_heap } from "./ownership.ts";
 import resolve_declared_type from "./resolve_declared_type.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
@@ -30,6 +31,7 @@ import type_from_value_node from "./type_from_value_node.ts";
 
 interface FuncParamLike {
 	type?: Type;
+	is_moved?: boolean;
 	func_params?: FuncParamLike[];
 	func_return_type?: Type;
 }
@@ -66,6 +68,14 @@ function comparable_name(type: Type | undefined, status: CheckStatus): string | 
 	// (`func (n, out Named)` inside a function whose `Named` was labelled
 	// apart from a sibling scope's as `f_Named`): compare declarations.
 	return resolve_declared_type(name, status, type.qualifier)?.name ?? name;
+}
+
+/** A parameter's type as its caller must pass it: `mv Out`, `Pt?`. */
+function passing(param: FuncParamLike, name: string, owns: boolean): string {
+	const type = param.type!;
+	const moves = param.is_moved && owns ? "mv " : "";
+	const optional = type.is_nullable && !type.is_array ? "?" : "";
+	return `${moves}${name}${optional}`;
 }
 
 /**
@@ -138,6 +148,22 @@ function mismatch(
 					status,
 					"function_signature_mismatch_parameter",
 					`Function signature mismatch: parameter ${i + 1} is ${got_name}, expected ${want_name}`,
+					start,
+				);
+				return true;
+			}
+			// Same type, passed another way: a `T?` carries a flag beside the
+			// value, and a `mv` parameter's callee frees what it is given.
+			const named = !!want_name && !!got_name;
+			const owns =
+				named && (type_owns_heap(want.type!, status) || type_owns_heap(got.type!, status));
+			const want_how = named ? passing(want, want_name, owns) : "";
+			const got_how = named ? passing(got, got_name, owns) : "";
+			if (want_how !== got_how) {
+				add_error(
+					status,
+					"function_signature_mismatch_parameter",
+					`Function signature mismatch: parameter ${i + 1} is ${got_how}, expected ${want_how}`,
 					start,
 				);
 				return true;

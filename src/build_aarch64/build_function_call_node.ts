@@ -557,10 +557,14 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		// for side-effect order but stores each at its positional slot.
 		const param_slots: number[] = [];
 		let total_visible_slots = 0;
-		// A fat string is a (ptr, len) pair; a `ref string` is one address.
+		const sig = node.resolved_function?.params?.filter((p) => !p.is_self_param);
+		const is_nullable_scalar_arg = (i: number) =>
+			!!node.nullable_param_indices?.includes(i) && is_nullable_scalar_type(sig?.[i]?.type, status);
+		// A fat string is a (ptr, len) pair, a nullable scalar a (value, flag)
+		// one; a `ref string` is one address.
 		const is_pair_arg = (i: number) =>
 			!node.ref_param_indices?.includes(i) &&
-			type_from_value_node(node.params[i])?.name === "string";
+			(type_from_value_node(node.params[i])?.name === "string" || is_nullable_scalar_arg(i));
 		for (let i = 0; i < node.params.length; i++) {
 			param_slots.push(total_visible_slots);
 			total_visible_slots += is_pair_arg(i) ? 2 : 1;
@@ -569,9 +573,16 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		const overflow_count = Math.max(0, total_visible_slots - reg_capacity);
 		let outgoing_size = 0;
 		let spill_base = 0;
-		if (overflow_count > 0) {
+		// Handing a `mv` argument over may copy its strings, and that call
+		// clobbers the argument registers: every slot waits in the frame.
+		const spills_all = !!sig?.some((p) => p.is_moved);
+		if (spills_all) {
+			spill_base = allocate_stack_space(status, Math.max(total_visible_slots, 1) * 8, 8);
+		} else if (overflow_count > 0) {
 			spill_base = allocate_stack_space(status, overflow_count * 8, 8);
 		}
+		const spill_offset = (slot: number) =>
+			spill_base + (slot - (spills_all ? start_reg + 1 : NUM_REG_ARGS)) * 8;
 		// Evaluate params right-to-left. A fat `string` (or `view T`) arg
 		// rides as a (ptr, len) register PAIR — matches the method ABI's
 		// argument-static-type pair detection (ASM gotchas) — so it consumes
@@ -584,7 +595,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		// register slot, else into the frame spill area (copied to the outgoing
 		// area after the loop, so sp is lowered only at the call).
 		const store_arg_half = (value_reg: string, slot: number) => {
-			if (slot < NUM_REG_ARGS) {
+			if (slot < NUM_REG_ARGS && !spills_all) {
 				const reg = param_regs[slot];
 				if (reg === value_reg) {
 					emit_asm(status, `\n`);
@@ -592,7 +603,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 					emit_asm(status, `\nmov ${reg}, ${value_reg}\n`);
 				}
 			} else {
-				emit_asm(status, `\nstr ${value_reg}, [x29, #${spill_base + (slot - NUM_REG_ARGS) * 8}]\n`);
+				emit_asm(status, `\nstr ${value_reg}, [x29, #${spill_offset(slot)}]\n`);
 			}
 		};
 		for (let i = node.params.length - 1; i >= 0; i--) {
@@ -613,13 +624,29 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			if (node.ref_param_indices?.includes(i)) {
 				emit_address_of(param, status);
 				ensure_newline(status);
+			} else if (is_nullable_scalar_arg(i)) {
+				emit_nullable_scalar_arg(param, sig![i].type.name, status);
+			} else if (node.nullable_param_indices?.includes(i)) {
+				emit_nullable_struct_arg(param, mono_type_name(sig![i].type), status);
 			} else if (
 				is_value_struct ||
 				(!by_value && is_enum_with_data_type(param_type_name, status))
 			) {
+				if (sig?.[i]?.is_moved && is_value_struct) {
+					own_transferred_strings(param, param_type_name, status);
+				}
 				emit_struct_address(param, status);
+			} else if (is_pair && (param as ValueNode).value === "null") {
+				emit_asm(status, `mov x0, #0\nmov x1, #0\n`);
 			} else {
 				build_node(param, status);
+				ensure_newline(status);
+				if (
+					callee_param_is_mv_string(node, i) &&
+					!status.heap_strings?.has((param as ValueNode).value)
+				) {
+					emit_strdup(status);
+				}
 			}
 			if (disposes_lambda) {
 				const dispose_slot = allocate_stack_space(status, 8);
@@ -634,13 +661,20 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			if (is_pair) store_arg_half("x1", arg_slot + 1);
 			store_arg_half("x0", arg_slot);
 		}
+		if (spills_all) {
+			for (let k = 0; k < total_visible_slots; k++) {
+				const slot = start_reg + 1 + k;
+				if (slot >= NUM_REG_ARGS) break;
+				emit_asm(status, `ldr ${param_regs[slot]}, [x29, #${spill_offset(slot)}]\n`);
+			}
+		}
 		// Lower sp and copy the spill slots into the outgoing area; the callee
 		// reads them relative to its own sp, which is this lowered sp.
 		if (overflow_count > 0) {
 			outgoing_size = Math.ceil((overflow_count * 8) / 16) * 16;
 			emit_asm(status, `sub sp, sp, #${outgoing_size}\n`);
 			for (let k = 0; k < overflow_count; k++) {
-				emit_asm(status, `ldr x9, [x29, #${spill_base + k * 8}]\n`);
+				emit_asm(status, `ldr x9, [x29, #${spill_offset(NUM_REG_ARGS + k)}]\n`);
 				emit_asm(status, `str x9, [sp, #${k * 8}]\n`);
 			}
 		}
@@ -651,6 +685,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		// goes in x10: x8 is the result address for an sret return.
 		emit_asm(status, `ldr x10, [x9]\n`);
 		emit_asm(status, `ldr x0, [x9, #8]\n`);
+		let sret_temp: number | undefined;
 		if (status.call_x8_preset && status.call_x8_slot_offset !== undefined) {
 			emit_asm(status, `ldr x8, [x29, #${status.call_x8_slot_offset}]\n`);
 		} else if (x8_park !== undefined) {
@@ -669,6 +704,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 					status.stack_offsets!.set(has_flag_name(temp_name), offset + value_size);
 				}
 				emit_asm(status, `add x8, x29, #${offset}\n`);
+				sret_temp = offset;
 			}
 		}
 		emit_asm(status, `blr x10\n`);
@@ -678,6 +714,9 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		if (outgoing_size > 0) {
 			emit_asm(status, `add sp, sp, #${outgoing_size}\n`);
 		}
+		// The result is read from x0 as its address; a nullable one's callee
+		// doesn't leave it there.
+		if (sret_temp !== undefined) emit_asm(status, `add x0, x29, #${sret_temp}\n`);
 		// A func-VALUE indirect call returning a non-view string yields an
 		// OWNED heap string: closures normalize their string returns to heap
 		// (build_return_node) and named-function thunks dup borrow returns
@@ -1454,22 +1493,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 					//     flag word (both slot-resident).
 					//   - anything else → the value and flag = 1 (assumed
 					//     non-null).
-					const arg = node.params[i];
-					if (arg.node_type === "value" && (arg as ValueNode).value === "null") {
-						emit_asm(status, `mov x0, #0\n`);
-						emit_asm(status, `mov x1, #0\n`);
-					} else if (
-						arg.node_type === "value" &&
-						is_nullable_scalar_type((arg as ValueNode).type, status)
-					) {
-						const vname = (arg as ValueNode).value;
-						emit_var_load(status, "x0", vname, aarch64_size(param_type.name));
-						emit_var_load(status, "x1", has_flag_name(vname), 8);
-					} else {
-						build_node(arg, status);
-						ensure_newline(status);
-						emit_asm(status, `mov x1, #1\n`);
-					}
+					emit_nullable_scalar_arg(node.params[i], param_type.name, status);
 					emit_asm(status, `str x0, [x29, #${args_base + arg_slot[i] * 8}]\n`);
 					emit_asm(status, `str x1, [x29, #${args_base + (arg_slot[i] + 1) * 8}]\n`);
 					continue;
@@ -1483,39 +1507,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 					//   - `null` literal: a zero'd region (flag = 0).
 					//   - non-null rvalue (constructor, call, etc.): materialise
 					//     into a combined region with value + flag = 1.
-					const arg = node.params[i];
-					const struct_size = get_struct_size(param_type, status);
-					if (arg.node_type === "value" && (arg as ValueNode).value === "null") {
-						// `null` arg: allocate combined storage and zero the
-						// FLAG slot (at `[off + struct_size]`). The struct
-						// value bytes are left uninitialised — the callee
-						// won't read them when the flag is 0.
-						const off = allocate_stack_space(status, struct_size + 8);
-						emit_asm(status, `str xzr, [x29, #${off + struct_size}]\n`);
-						emit_asm(status, `add x0, x29, #${off}\n`);
-					} else if (
-						arg.node_type === "value" &&
-						is_nullable_struct_type((arg as ValueNode).type, status)
-					) {
-						// Bare nullable variable — its storage is already
-						// combined; just take its address.
-						emit_var_address(status, "x0", (arg as ValueNode).value);
-					} else {
-						// Non-null rvalue: build the value (lands as address in
-						// x0 for a struct rvalue, since emit_struct_address /
-						// build_node for a struct leaves the temp's address).
-						emit_struct_address(arg, status);
-						ensure_newline(status);
-						const off = allocate_stack_space(status, struct_size + 8);
-						// Copy the struct value word-by-word, set flag = 1.
-						for (let b = 0; b < struct_size; b += 8) {
-							emit_asm(status, `ldr x9, [x0, #${b}]\n`);
-							emit_asm(status, `str x9, [x29, #${off + b}]\n`);
-						}
-						emit_asm(status, `mov x9, #1\n`);
-						emit_asm(status, `str x9, [x29, #${off + struct_size}]\n`);
-						emit_asm(status, `add x0, x29, #${off}\n`);
-					}
+					emit_nullable_struct_arg(node.params[i], param_type, status);
 				} else if (
 					is_struct_type(param_type, status) ||
 					is_enum_with_data_type(param_type, status)
@@ -1562,65 +1554,22 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 							(callee_param_moved && (donor_is_named || donor_is_tuple_temp))) &&
 						node.params[i].node_type === "value"
 					) {
-						const transfer_struct = status.structs.find(
-							(st) =>
-								st.name ===
-									resolve_struct_name(
-										param_type,
-										(param as { type?: { type_args?: Type[] } }).type?.type_args,
-										status,
-									) &&
-								!st.is_simple_type &&
-								!st.is_class &&
-								!st.is_generic,
+						const strdups = own_transferred_strings(
+							node.params[i],
+							resolve_struct_name(
+								param_type,
+								(param as { type?: { type_args?: Type[] } }).type?.type_args,
+								status,
+							),
+							status,
 						);
-						const transfer_var = (node.params[i] as ValueNode).value;
-						if (
-							transfer_struct &&
-							direct_string_fields(transfer_struct).length > 0 &&
-							transfer_var &&
-							// STRUCT_PLAN_3 B1 cutover: an OWNING donor's string
-							// fields are uniformly heap (the ctor strdup'd the
-							// seed, every store strdups) — the bytes transfer
-							// raw and the callee's unconditional teardown frees
-							// them; a strdup here would orphan the donor's copy.
-							// A NON-mv donor keeps the normalization: its
-							// unrecorded fields may hold rodata the B1
-							// unconditional teardown would free.
-							!owns_strings_uniformly(transfer_struct)
-						) {
-							const recorded = new Set<string>();
-							for (const key of status.heap_string_fields ?? []) {
-								if (key.startsWith(`${transfer_var}.`)) {
-									recorded.add(key.slice(transfer_var.length + 1));
-								}
-							}
-							// A tuple local records its owned string fields by
-							// offset (build_declaration_node).
-							const tuple_offsets = status.heap_string_tuple_fields?.get(transfer_var);
-							for (const f of tuple_offsets ? direct_string_fields(transfer_struct) : []) {
-								if (
-									tuple_offsets!.includes(get_field_offset(transfer_struct.name, f.name, status))
-								) {
-									recorded.add(f.name);
-								}
-							}
-							const unrecorded = direct_string_fields(transfer_struct).filter(
-								(f) => !recorded.has(f.name),
-							);
-							if (unrecorded.length > 0) {
-								emit_struct_address(node.params[i], status);
-								ensure_newline(status);
-								emit_string_field_strdups_at(status, transfer_struct.name, "x0", 0, recorded);
-								if (status.call_x8_preset) {
-									if (status.struct_return_buffer_var) {
-										emit_var_address(status, "x8", status.struct_return_buffer_var);
-									} else if (status.call_x8_slot_offset !== undefined) {
-										// The in-place push's spilled slot address (see
-										// build_in_place_push.ts) — not a nameable local.
-										emit_asm(status, `ldr x8, [x29, #${status.call_x8_slot_offset}]\n`);
-									}
-								}
+						if (strdups && status.call_x8_preset) {
+							if (status.struct_return_buffer_var) {
+								emit_var_address(status, "x8", status.struct_return_buffer_var);
+							} else if (status.call_x8_slot_offset !== undefined) {
+								// The in-place push's spilled slot address (see
+								// build_in_place_push.ts) — not a nameable local.
+								emit_asm(status, `ldr x8, [x29, #${status.call_x8_slot_offset}]\n`);
 							}
 						}
 					}
@@ -2319,6 +2268,94 @@ export function emit_box_call_in_place(
 	ensure_newline(status);
 	emit_asm(status, `ldr x0, [x29, #${slot}]\n`);
 	if (value_offset > 0) emit_asm(status, `sub x0, x0, #${value_offset}\n`);
+}
+
+/**
+ * A `mv` struct argument's callee frees every direct string field: a field
+ * the donor doesn't own (rodata, a borrow) becomes a heap copy in place first.
+ * Returns whether any did.
+ */
+function own_transferred_strings(arg: BaseNode, struct_name: string, status: BuildStatus): boolean {
+	const struct = status.structs.find(
+		(st) => st.name === struct_name && !st.is_simple_type && !st.is_class && !st.is_generic,
+	);
+	const donor = arg.node_type === "value" ? (arg as ValueNode).value : undefined;
+	// An owning donor's string fields are uniformly heap: they transfer as
+	// they are.
+	if (!struct || !donor || owns_strings_uniformly(struct)) return false;
+	const strings = direct_string_fields(struct);
+	const recorded = new Set<string>();
+	for (const key of status.heap_string_fields ?? []) {
+		if (key.startsWith(`${donor}.`)) recorded.add(key.slice(donor.length + 1));
+	}
+	// A tuple local records its owned string fields by offset
+	// (build_declaration_node).
+	const tuple_offsets = status.heap_string_tuple_fields?.get(donor);
+	for (const f of tuple_offsets ? strings : []) {
+		if (tuple_offsets!.includes(get_field_offset(struct.name, f.name, status))) {
+			recorded.add(f.name);
+		}
+	}
+	if (strings.every((f) => recorded.has(f.name))) return false;
+	emit_struct_address(arg, status);
+	ensure_newline(status);
+	emit_string_field_strdups_at(status, struct.name, "x0", 0, recorded);
+	return true;
+}
+
+/** A nullable scalar argument: the value in x0, its `_has` flag in x1. */
+function emit_nullable_scalar_arg(arg: BaseNode, type_name: string, status: BuildStatus): void {
+	if (arg.node_type === "value" && (arg as ValueNode).value === "null") {
+		emit_asm(status, `mov x0, #0\n`);
+		emit_asm(status, `mov x1, #0\n`);
+	} else if (
+		arg.node_type === "value" &&
+		is_nullable_scalar_type((arg as ValueNode).type, status)
+	) {
+		const vname = (arg as ValueNode).value;
+		emit_var_load(status, "x0", vname, aarch64_size(type_name));
+		emit_var_load(status, "x1", has_flag_name(vname), 8);
+	} else {
+		build_node(arg, status);
+		ensure_newline(status);
+		emit_asm(status, `mov x1, #1\n`);
+	}
+}
+
+/** A nullable struct argument: x0 = the address of its `[struct | flag]` storage. */
+function emit_nullable_struct_arg(arg: BaseNode, type_name: string, status: BuildStatus): void {
+	const struct_size = get_struct_size(type_name, status);
+	if (arg.node_type === "value" && (arg as ValueNode).value === "null") {
+		// `null` arg: allocate combined storage and zero the
+		// FLAG slot (at `[off + struct_size]`). The struct
+		// value bytes are left uninitialised — the callee
+		// won't read them when the flag is 0.
+		const off = allocate_stack_space(status, struct_size + 8);
+		emit_asm(status, `str xzr, [x29, #${off + struct_size}]\n`);
+		emit_asm(status, `add x0, x29, #${off}\n`);
+	} else if (
+		arg.node_type === "value" &&
+		is_nullable_struct_type((arg as ValueNode).type, status)
+	) {
+		// Bare nullable variable — its storage is already
+		// combined; just take its address.
+		emit_var_address(status, "x0", (arg as ValueNode).value);
+	} else {
+		// Non-null rvalue: build the value (lands as address in
+		// x0 for a struct rvalue, since emit_struct_address /
+		// build_node for a struct leaves the temp's address).
+		emit_struct_address(arg, status);
+		ensure_newline(status);
+		const off = allocate_stack_space(status, struct_size + 8);
+		// Copy the struct value word-by-word, set flag = 1.
+		for (let b = 0; b < struct_size; b += 8) {
+			emit_asm(status, `ldr x9, [x0, #${b}]\n`);
+			emit_asm(status, `str x9, [x29, #${off + b}]\n`);
+		}
+		emit_asm(status, `mov x9, #1\n`);
+		emit_asm(status, `str x9, [x29, #${off + struct_size}]\n`);
+		emit_asm(status, `add x0, x29, #${off}\n`);
+	}
 }
 
 /**

@@ -2921,7 +2921,25 @@ A function value's signature must match where you use it. This applies to
 arguments (against the parameter's signature), returned values (against a
 `func` return type), and initializers and assignments (against the declared
 type). The compiler compares the number of parameters, each parameter type
-(including nested `func` parameters), and the result type.
+(including nested `func` parameters), and the result type. Whether a type is
+nullable is part of the signature.
+
+A parameter that takes its argument over is written `mv` in the function type
+too, and the call passes `mv`:
+
+```
+mv struct Job {
+    mv string name
+}
+
+func finish = (mv Job job, out string) => "done " + job.name
+
+func run_job = (mv Job job, func (mv Job, out string) f, out string) {
+    return f(mv job)
+}
+
+Console.write(run_job(Job("build"), finish))
+```
 
 #### Nullable Function Types
 

@@ -511,7 +511,10 @@ function apply_result_suffix(type: Type, status: ParseStatus): Type {
  */
 export function parse_error_set(status: ParseStatus, bang_start?: number): Type {
 	const err_types: Type[] = [parse_type(status)];
-	while (accept(",", status)) {
+	// (In a function type the next parameter can follow: `func (int ! E, out int)`.)
+	const ends = () => ["out", "mv", "ref"].includes(status.tokens[status.i + 1]?.value);
+	while (peek_current(status) === "," && !ends()) {
+		consume(status);
 		const member = parse_type(status);
 		if (err_types.some((t) => t.name === member.name)) {
 			add_error(

@@ -1,5 +1,7 @@
 import emission_label from "../../build_common/emission_label.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import { is_nullable_scalar_type } from "../../build_common/nullable_scalar.ts";
+import { has_flag_name, is_nullable_struct_type } from "../../build_common/nullable_struct.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
 import build_function_node from "../build_function_node.ts";
@@ -56,6 +58,11 @@ interface ParameterLike {
 	is_self_param?: boolean;
 }
 
+/** Whether a value of `type` passes with a separate `_has` flag. */
+export function has_null_flag(type: Type | undefined, status: BuildStatus): boolean {
+	return is_nullable_struct_type(type, status) || is_nullable_scalar_type(type, status);
+}
+
 /** The C return type for a signature (a `func` return is a `void*` carrier). */
 export function c_return_type(type: Type | undefined, status: BuildStatus): string {
 	// Fold generic type args into the mono name (`Box<Counter>` →
@@ -104,6 +111,15 @@ function materialize_named_function_descriptor(func: FunctionNode, status: Build
 			sig_params.push(`long long _${c_name}_len`);
 			forwards.push(`_${c_name}_len`);
 		}
+		if (!p.is_ref && !p.type.is_ref && has_null_flag(p.type, status)) {
+			const flag = has_flag_name(c_name);
+			sig_params.push(`unsigned char ${flag}`);
+			forwards.push(flag);
+		}
+	}
+	if (has_null_flag(func.return_type, status)) {
+		sig_params.push(`unsigned char *_ret_has`);
+		forwards.push(`_ret_has`);
 	}
 	const sig = sig_params.join(", ");
 

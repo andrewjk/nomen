@@ -355,6 +355,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					if (!value_func.params[i].type.name && lhs_params[i].type.name) {
 						value_func.params[i].type = lhs_params[i].type;
 						value_func.params[i].type_start = lhs_params[i].type_start;
+						value_func.params[i].is_moved ||= lhs_params[i].is_moved;
 					}
 					if (lhs_params[i].func_params && !value_func.params[i].func_params) {
 						// A nested func parameter carries its own signature —
@@ -529,6 +530,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			func_params: decl.func_params?.map((p) => ({
 				name: p.name,
 				type: p.type,
+				is_moved: p.is_moved,
 			})),
 			func_return_type: decl.func_return_type,
 			is_global: !in_function(status),

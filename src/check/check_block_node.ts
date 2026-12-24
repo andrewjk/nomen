@@ -12,6 +12,7 @@ import ExtendNode from "../nodes/ExtendNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import LetNode from "../nodes/LetNode.ts";
+import type ParameterNode from "../nodes/ParameterNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
@@ -1216,6 +1217,18 @@ function resolve_signature_type_names(
 		for (const arg of type.type_args ?? []) resolve(arg, type_params);
 		for (const elem of type.tuple_types ?? []) resolve(elem, type_params);
 		if (type.elem) resolve(type.elem, type_params);
+		resolve_signature(type, type_params);
+	};
+	// `func (Pt, out Pt)`: the types a function type spells.
+	const resolve_signature = (
+		of: { func_params?: ParameterNode[]; func_return_type?: Type },
+		type_params: readonly string[],
+	) => {
+		for (const p of of.func_params ?? []) {
+			resolve(p.type, type_params);
+			resolve_signature(p, type_params);
+		}
+		resolve(of.func_return_type, type_params);
 	};
 	const rename = (name: string, type_params: readonly string[]): string => {
 		if (!relabelled.has(name) || type_params.includes(name)) return name;
@@ -1239,6 +1252,7 @@ function resolve_signature_type_names(
 			}
 			case "declare":
 				resolve((node as DeclarationNode).type, type_params);
+				resolve_signature(node as DeclarationNode, type_params);
 				break;
 			case "access": {
 				// A type as a receiver: `BoxError.code(i)`.
@@ -1256,7 +1270,10 @@ function resolve_signature_type_names(
 		const type_params = [...owner_params, ...(func.type_params ?? [])];
 		if (owner) status.stack.push(owner);
 		status.stack.push(func);
-		for (const param of func.params ?? []) resolve(param.type, type_params);
+		for (const param of func.params ?? []) {
+			resolve(param.type, type_params);
+			resolve_signature(param, type_params);
+		}
 		resolve(func.return_type, type_params);
 		status.stack.pop();
 		if (owner) status.stack.pop();
@@ -1292,6 +1309,9 @@ function resolve_signature_type_names(
 			const owner = child as StructNode | TraitNode;
 			const owner_params = (owner as { type_params?: string[] }).type_params ?? [];
 			for (const func of owner.functions) resolve_function(func, owner, owner_params);
+			for (const field of child.node_type === "struct" ? (owner as StructNode).fields : []) {
+				resolve_signature(field, owner_params);
+			}
 			// A local generic's fields are substituted per instantiation
 			// outside this body (`var h = Holder<T>()` in `Wrap<T>`), where
 			// a sibling's relabelled `Holder` no longer resolves: name the

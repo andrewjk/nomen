@@ -911,6 +911,10 @@ function build_func_field_call(
 	call.is_func_param = true;
 	call.params = access_func.params;
 	call.ref_param_indices = access_func.ref_param_indices;
+	call.move_param_indices = access_func.move_param_indices;
+	call.move_owned_param_indices = access_func.move_owned_param_indices;
+	call.nullable_param_indices = access_func.nullable_param_indices;
+	call.resolved_function = access_func.resolved_function;
 	call.type = access_func.type;
 	build_function_call_node(call, status);
 }

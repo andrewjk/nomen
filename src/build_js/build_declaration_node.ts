@@ -34,6 +34,8 @@ export default function build_declaration_node(node: DeclarationNode, status: Bu
 	const value =
 		node.value && node.func_params === undefined ? wrap_for_type(copied, node.type) : copied;
 	emit(status, `${keyword} ${name} = ${value};`);
+	// `const q = mv r swap x`: the source holds its replacement from here on.
+	if (node.swap && node.value) emit(status, `${raw} = ${expr(node.swap, status)};`);
 	// A declaration-lambda local to a function carries the checker's scoped
 	// label (`<parent>_<name>`), which direct calls and value references
 	// resolve to: bind it to the same function.

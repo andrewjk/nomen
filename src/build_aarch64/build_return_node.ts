@@ -13,6 +13,7 @@ import {
 } from "../build_common/destroy_analysis.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { moved_enum } from "../build_common/moved_enum.ts";
+import { is_call_expression } from "../build_common/string_return_analysis.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
@@ -1159,9 +1160,21 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			emit_asm(status, `ldr x8, [x29, #${status.return_buffer_stack_offset}]\n`);
 		}
 		const scalar_size = aarch64_size(status.function_return_type!.name);
-		emit_typed_store(status, "x0", "x8", 0, scalar_size);
 		const value_type = node.value ? type_from_value_node(node.value) : undefined;
-		if (node.value && value_type?.is_nullable && is_nullable_scalar_type(value_type, status)) {
+		// A nullable CALL's result is its own (value, flag) buffer, whose
+		// address is in x0.
+		const from_call =
+			is_call_expression(node.value) &&
+			!!value_type?.is_nullable &&
+			is_nullable_scalar_type(value_type, status);
+		if (from_call) {
+			emit_asm(status, `ldr x9, [x0, #8]\n`);
+			emit_asm(status, `ldr x0, [x0]\n`);
+		}
+		emit_typed_store(status, "x0", "x8", 0, scalar_size);
+		if (from_call) {
+			emit_asm(status, `str x9, [x8, #8]\n`);
+		} else if (node.value && value_type?.is_nullable && is_nullable_scalar_type(value_type, status)) {
 			load_nullable_has(node.value, "x9", status);
 			ensure_newline(status);
 			emit_asm(status, `str x9, [x8, #8]\n`);

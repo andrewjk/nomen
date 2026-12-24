@@ -37,8 +37,11 @@ import { emit_row_free, emit_struct_destroys } from "./build_auto_free.ts";
 import { ensure_enum_case_take_c } from "./build_enum_node.ts";
 import {
 	build_func_value_arg,
+	build_func_value_call,
 	emit_nullable_arg_flag,
 	emit_variadic_pack_c,
+	release_moved_args,
+	takes_has_flag,
 } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import build_nursery_spawn from "./build_nursery_spawn.ts";
@@ -157,25 +160,31 @@ function build_func_field_call(
 		build_node(field_access, status);
 		status.code += `)->env`;
 	});
-	status.code += `((${ret} (*)(void *`;
-	for (let i = 0; i < field.func_params.length; i++) {
-		status.code += ", ";
-		build_parameter_node(field.func_params[i], status);
-	}
-	status.code += `))${desc_code})(${desc_env}`;
-	for (let i = 0; i < access_func.params.length; i++) {
-		status.code += ", ";
-		const lambda_tmp = lambda_arg_temps.get(i);
-		if (lambda_tmp) status.code += `(${lambda_tmp} = `;
-		build_func_value_arg(
-			access_func.params[i],
-			field.func_params[i],
-			!!access_func.ref_param_indices?.includes(i),
-			status,
-		);
-		if (lambda_tmp) status.code += `)`;
-	}
-	status.code += `)`;
+	const signature = field.func_params;
+	build_func_value_call(field.func_return_type, status, (flag) => {
+		status.code += `((${ret} (*)(void *`;
+		for (let i = 0; i < signature.length; i++) {
+			status.code += ", ";
+			build_parameter_node(signature[i], status);
+			if (takes_has_flag(signature[i], status)) status.code += ", unsigned char";
+		}
+		if (flag) status.code += `, unsigned char *`;
+		status.code += `))${desc_code})(${desc_env}`;
+		for (let i = 0; i < access_func.params.length; i++) {
+			status.code += ", ";
+			const lambda_tmp = lambda_arg_temps.get(i);
+			if (lambda_tmp) status.code += `(${lambda_tmp} = `;
+			build_func_value_arg(
+				access_func.params[i],
+				signature[i],
+				!!access_func.ref_param_indices?.includes(i),
+				status,
+			);
+			if (lambda_tmp) status.code += `)`;
+		}
+		if (flag) status.code += `, &${flag}`;
+		status.code += `)`;
+	});
 	if (lambda_arg_temps.size > 0) {
 		for (const tmp of lambda_arg_temps.values()) {
 			status.code += `; ${closure_dispose_arm(tmp)}`;
@@ -183,6 +192,7 @@ function build_func_field_call(
 		if (lambda_ret_tmp) status.code += `; ${lambda_ret_tmp}`;
 		status.code += `; })`;
 	}
+	release_moved_args(access_func, status);
 }
 
 /**
