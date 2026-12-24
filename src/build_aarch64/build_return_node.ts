@@ -43,7 +43,7 @@ import { resolve_static_value } from "./build_array_values_node.ts";
 import { get_source_address, recorded_tuple_fields } from "./build_assignment_node.ts";
 import { emit_nursery_joins_on_return_a64 } from "./build_async_block_node.ts";
 import { emit_string_array_labels, resolve_array_element } from "./build_declaration_node.ts";
-import { build_constructor_params, is_magic_spawn_ctor } from "./build_declaration_node.ts";
+import { build_constructor_params, builds_as_call } from "./build_declaration_node.ts";
 import { emit_struct_address } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
@@ -587,7 +587,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			if (
 				node.value.node_type === "func_call" &&
 				(node.value as FunctionCallNode).name === val_struct.name &&
-				!is_magic_spawn_ctor(node.value as FunctionCallNode)
+				!builds_as_call(node.value as FunctionCallNode)
 			) {
 				const func_call = node.value as FunctionCallNode;
 				emit_asm(status, `mov x0, #${box_size}\n`);

@@ -47,6 +47,7 @@ import { slp_pair_enabled, try_emit_slp_pair } from "./slp_pair.ts";
 import { plan_full_unroll } from "./unroll.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
+import { begin_ref_string_entries } from "./utils/ref_string_args.ts";
 import { emit_var_load, emit_var_store } from "./utils/stack_var.ts";
 import { value_number_loops } from "./value_number.ts";
 
@@ -865,9 +866,11 @@ export function build_body_with_cursor(func: FunctionNode, status: BuildStatus):
 	// the call's own forwarded temps unresolvable (read as globals).
 	const old_forwarded = status.forwarded_param_inits;
 	status.forwarded_param_inits = undefined;
+	const end_ref_string_entries = begin_ref_string_entries(func, status);
 	try {
 		build_block_node(func, status);
 	} finally {
+		end_ref_string_entries();
 		status.nir_emit_ctx = old_ctx;
 		status.vector_scratch_loops = old_vector_scratch;
 		status.forwarded_param_inits = old_forwarded;
@@ -919,5 +922,5 @@ export function emit_expr_from_nir(expr: NirExpr, status: BuildStatus): void {
 			return;
 	}
 	const _exhaustive: never = expr;
-	void _exhaustive;
+	_exhaustive;
 }

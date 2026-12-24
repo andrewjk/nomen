@@ -58,6 +58,7 @@ static inline long long nomen_smod64(long long a, long long b) { return b == -1 
 // variable-stride walk whose interleave setup would land in the outer loop.
 #ifdef __clang__
 #pragma clang diagnostic ignored "-Wpass-failed"
+#pragma clang diagnostic ignored "-Wunused-value"
 #define NOMEN_UNROLL _Pragma("clang loop unroll(full)")
 #define NOMEN_NO_INTERLEAVE _Pragma("clang loop interleave(disable)")
 #else

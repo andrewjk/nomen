@@ -423,7 +423,13 @@ function build_method_call(
 	// A trait-typed receiver with no compile-time devirtualization (`Shape a`
 	// inside a function): dispatch on the value's runtime `$type` table.
 	if (status.traits.some((t) => t.name === target_type || t.name === receiver_class)) {
-		return `__dispatch(${[expr(target, status), JSON.stringify(name), ...args].join(", ")})`;
+		return call_with_refs(
+			status,
+			access.params,
+			access.ref_param_indices,
+			(arg_exprs) =>
+				`__dispatch(${[expr(target, status), JSON.stringify(name), ...arg_exprs].join(", ")})`,
+		);
 	}
 
 	return unsupported(`${target_type}.${name}`);

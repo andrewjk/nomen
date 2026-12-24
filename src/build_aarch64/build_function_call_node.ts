@@ -31,7 +31,7 @@ import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { emit_address_of, emit_enum_payload_arg_store } from "./build_access_node.ts";
-import { build_constructor_params, is_magic_spawn_ctor } from "./build_declaration_node.ts";
+import { build_constructor_params, builds_as_call } from "./build_declaration_node.ts";
 import { build_inline_function } from "./build_inline_method.ts";
 import build_node from "./build_node.ts";
 import { build_operand, is_owned_heap_temp, tree_is_call_free } from "./build_operation_node.ts";
@@ -55,6 +55,7 @@ import { emit_dispose_lambda_args_a64, mark_frame_closure_a64 } from "./utils/cl
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import emit_fixed_array_arg, { fixed_array_arg_kind } from "./utils/fixed_array_arg.ts";
+import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { NUM_REG_ARGS } from "./utils/stack_args.ts";
 import {
 	allocate_stack_space,
@@ -229,7 +230,7 @@ export function emit_box_value_struct_arg(
 	if (
 		arg.node_type === "func_call" &&
 		(arg as FunctionCallNode).name === struct.name &&
-		!is_magic_spawn_ctor(arg)
+		!builds_as_call(arg)
 	) {
 		const fc = arg as FunctionCallNode;
 		emit_asm(status, `mov x0, #${box_size}\n`);
@@ -318,6 +319,13 @@ function is_compiler_temp_name(name: string | undefined): boolean {
 }
 
 export default function build_function_call_node(node: FunctionCallNode, status: BuildStatus) {
+	const frees_owned = !!node.is_func_param;
+	with_ref_string_args(node.params, node.ref_param_indices, frees_owned, status, () =>
+		build_function_call(node, status),
+	);
+}
+
+export function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 	// Evaluate override values into temporaries before the base constructor
 	// runs into the temp slot (see hoist_field_overrides).
 	hoist_field_overrides(node, build_node, status);
@@ -846,7 +854,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 					emit_asm(status, `str x0, [x29, #${slot_offset}]\n`);
 					continue;
 				}
-				if (elem_struct && arg.node_type === "func_call" && !is_magic_spawn_ctor(arg)) {
+				if (elem_struct && arg.node_type === "func_call" && !builds_as_call(arg)) {
 					// Tuple constructor: evaluate params into x1..x7 (right-to-left)
 					// then set x0 to slot address and call _init. A by-value
 					// string param consumes TWO consecutive registers (ptr, len) —
@@ -1380,8 +1388,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 						if (
 							callee_param_type?.name === "string" &&
 							!callee_param_type.is_view &&
-							!callee_param_type.is_array &&
-							!callee_param_type.is_nullable
+							!callee_param_type.is_array
 						) {
 							// A literal/borrow-initialized local carries the
 							// runtime string owns-flag: its displaced pair is

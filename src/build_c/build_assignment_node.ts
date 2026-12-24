@@ -2224,8 +2224,23 @@ function build_assignment_inner(
 			!status.ref_slot_vars?.has(lhs_name);
 		if (lhs_is_ref_string_param) {
 			const fresh_heap = is_owned_heap_temp(node.right_value, status);
+			// (`s = null` for a `ref string?`.)
+			const is_null =
+				node.right_value.node_type === "value" && (node.right_value as ValueNode).value === "null";
+			const emit_value = () => {
+				if (is_null) {
+					status.code += `(nomen_string){0, 0}`;
+					return;
+				}
+				if (!fresh_heap) status.code += `nomen_str_dup(`;
+				emit_rhs_value(node.right_value, nir_rhs, status);
+				if (!fresh_heap) status.code += `)`;
+			};
 			const loop_borrowed = !!status.loop_ref_borrow_items?.has(lhs_name);
-			if (loop_borrowed) {
+			// (A parameter stored to more than once: what this function put there
+			// before is freed, the caller's own string isn't.)
+			const entry = status.ref_string_entries?.get(lhs_name);
+			if (loop_borrowed || entry) {
 				// A `for ref` item aliases an OWNED array row (the literal
 				// initializer strdup'd each row), so the store must reclaim
 				// the displaced row — but only AFTER the RHS evaluates (the
@@ -2235,14 +2250,9 @@ function build_assignment_inner(
 				// itself, the store is immediate — there is nothing deferred.
 				const tmp = `_store_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 				status.code += `nomen_string ${tmp} = `;
-				if (!fresh_heap) {
-					status.code += `nomen_str_dup(`;
-				}
-				emit_rhs_value(node.right_value, nir_rhs, status);
-				if (!fresh_heap) {
-					status.code += `)`;
-				}
+				emit_value();
 				status.code += `;\n`;
+				if (entry) status.code += `if (${lhs_name}->ptr != ${entry}) `;
 				status.code += `free((`;
 				build_node(node.left_value, status);
 				status.code += `).ptr);\n`;
@@ -2252,13 +2262,7 @@ function build_assignment_inner(
 			}
 			build_node(node.left_value, status);
 			status.code += ` = `;
-			if (!fresh_heap) {
-				status.code += `nomen_str_dup(`;
-			}
-			emit_rhs_value(node.right_value, nir_rhs, status);
-			if (!fresh_heap) {
-				status.code += `)`;
-			}
+			emit_value();
 			status.code += `;\n`;
 			return;
 		}

@@ -49,6 +49,7 @@ import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import emit_enum_in_order, { emit_enum_deps_for_struct } from "./utils/emit_enum_in_order.ts";
 import mark_unused_params from "./utils/mark_unused_params.ts";
 import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
+import { begin_ref_string_entries } from "./utils/ref_string_args.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
 import { emit_string_global_frees } from "./utils/string_global.ts";
 
@@ -786,7 +787,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// allmark port's branch-store repro D reported).
 	emit_ref_param_entry_dups(node, status);
 
+	const end_ref_string_entries = begin_ref_string_entries(node, status);
 	build_block_node(node, status, false);
+	end_ref_string_entries();
 
 	status.nir_emit_ctx = old_nir_ctx;
 

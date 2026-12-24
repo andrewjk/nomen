@@ -59,7 +59,7 @@ import {
 	emit_address_of,
 	resolve_at_element_addr,
 } from "./build_access_node.ts";
-import { build_constructor_params, is_magic_spawn_ctor } from "./build_declaration_node.ts";
+import { build_constructor_params, builds_as_call } from "./build_declaration_node.ts";
 import { boxable_value_struct_arg, emit_box_value_struct_arg } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
@@ -223,7 +223,7 @@ function field_is_struct_string(
  * allocation). Only writes `reg` — safe to run after a RHS has been built into
  * another register, since no caller-saved scratch is touched.
  */
-function load_ref_param_pointer(reg: string, name: string, status: BuildStatus) {
+export function load_ref_param_pointer(reg: string, name: string, status: BuildStatus) {
 	const alloc_reg = status.register_allocations?.get(name);
 	if (alloc_reg) {
 		emit_asm(status, `${alloc_reg.startsWith("d") ? "fmov" : "mov"} ${reg}, ${alloc_reg}\n`);
@@ -1852,7 +1852,7 @@ function build_assignment_inner(
 					const direct_ctor =
 						node.right_value.node_type === "func_call" &&
 						(node.right_value as FunctionCallNode).name === rhs_struct.name &&
-						!is_magic_spawn_ctor(node.right_value as FunctionCallNode);
+						!builds_as_call(node.right_value as FunctionCallNode);
 					const store_handle = () => {
 						emit_asm(status, `ldr x9, [x29, #${ref_trait_slot}]\n`);
 						emit_asm(status, `str x0, [x9]\n`);
@@ -2119,7 +2119,7 @@ function build_assignment_inner(
 							const direct_ctor =
 								node.right_value.node_type === "func_call" &&
 								func_call.name === rhs_value_struct.name &&
-								!is_magic_spawn_ctor(func_call);
+								!builds_as_call(func_call);
 							if (direct_ctor) {
 								emit_asm(status, `mov x0, #${box_size}\n`);
 								emit_malloc(status);
@@ -2873,12 +2873,22 @@ function build_assignment_inner(
 					// unknown, so its store leaks instead.
 					const loop_borrowed = !!status.loop_ref_borrow_items?.has(name);
 					const owned_slot_borrow = loop_borrowed || status.ref_slot_vars?.has(name) === true;
-					if (owned_slot_borrow) {
+					// A parameter stored to more than once: what this function put
+					// there before is freed, the caller's own string isn't.
+					const entry = status.ref_string_entries?.get(name);
+					if (owned_slot_borrow || entry !== undefined) {
 						emit_asm(status, `stp x0, x1, [sp, #-16]!\n`);
 						emit_asm(status, `stp x19, x20, [sp, #-16]!\n`);
 						emit_asm(status, `mov x19, x2\n`);
 						emit_asm(status, `ldr x0, [x19]\n`);
+						const kept = `.Lkept_entry_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+						if (entry !== undefined) {
+							emit_asm(status, `ldr x9, [x29, #${entry}]\n`);
+							emit_asm(status, `cmp x0, x9\n`);
+							emit_asm(status, `b.eq ${kept}\n`);
+						}
 						emit_free(status);
+						if (entry !== undefined) emit_asm(status, `${kept}:\n`);
 						emit_asm(status, `mov x2, x19\n`);
 						emit_asm(status, `ldp x19, x20, [sp], #16\n`);
 						emit_asm(status, `ldp x0, x1, [sp], #16\n`);

@@ -49,6 +49,7 @@ import {
 	raw_slot_reload_line,
 	type RawParamReloadLine,
 } from "./utils/raw_reload.ts";
+import { begin_ref_string_entries } from "./utils/ref_string_args.ts";
 import {
 	NUM_REG_ARGS,
 	overflow_placeholder,
@@ -1507,9 +1508,12 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// sound (the allmark port's branch-store repro D leak).
 	emit_ref_param_entry_dups(node, status);
 
+	const end_ref_string_entries = begin_ref_string_entries(node, status);
+
 	try {
 		build_block_node(node, status);
 	} finally {
+		end_ref_string_entries();
 		status.raw_param_reloads = old_raw_param_reloads;
 		status.nir_emit_ctx = old_nir_ctx;
 		vn?.undo();

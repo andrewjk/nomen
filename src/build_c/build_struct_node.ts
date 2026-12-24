@@ -70,6 +70,7 @@ import {
 	owning_buffer_enum_element,
 	owning_buffer_is_string_elem,
 } from "./utils/owning_buffer_specialize.ts";
+import { begin_ref_string_entries } from "./utils/ref_string_args.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import {
@@ -417,6 +418,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			// struct is being built in.
 			const old_init_scope = status.scoped_declarations;
 			status.scoped_declarations = enter_c_scope(status);
+			const end_ref_string_entries = begin_ref_string_entries(custom_init, status);
 			for (let child of custom_init.statements) {
 				// Surface the statement's nested call-argument temps first, as a
 				// block does (`self.b = Pair.twice(self.a)` otherwise declared
@@ -425,6 +427,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 				if (child.node_type !== "while") emit_allocations(child, status);
 				build_node(child, status, true);
 			}
+			end_ref_string_entries();
 			if (statements_definitely_return(custom_init.statements)) {
 				discard_string_field_records(status, status.scoped_declarations);
 			} else {

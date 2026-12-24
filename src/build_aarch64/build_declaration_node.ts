@@ -459,23 +459,31 @@ function emit_data(status: BuildStatus, data: string) {
 	}
 }
 
-/** The spawn-sugar construction (Thread/Coroutine(fn(args)), or the
+/** Whether a construction is built like any other call, not as an init into its
+ *  destination.
+ *
+ *  A `ref string` argument is one: the call frees the string it replaces.
+ *
+ *  So is the spawn-sugar construction (Thread/Coroutine(fn(args)), or the
  *  generalized user-Awaitable-class flavor): never a struct-init call —
  *  build_node's func_call intercept packs the task eagerly and yields the
  *  instance (CLOSURE.md Phase 3b, ASYNC.md "User-defined async
  *  primitives"). */
-export function is_magic_spawn_ctor(node: BaseNode): boolean {
+export function builds_as_call(node: BaseNode): boolean {
 	if (node.node_type !== "func_call") return false;
 	const fc = node as FunctionCallNode;
 	// The WeakHandle construction is a magic ctor too: it yields the
 	// 16-byte handle VALUE through the struct-return machinery (x8 sret),
 	// never as a struct-init call.
+	if (fc.ref_param_indices?.some((i) => type_from_value_node(fc.params[i])?.name === "string")) {
+		return true;
+	}
 	return !!(fc.is_thread_ctor || fc.is_fiber_ctor || fc.is_awaitable_ctor || fc.is_weak_ctor);
 }
 
 function is_struct_constructor(node: BaseNode, status: BuildStatus): boolean {
 	if (node.node_type !== "func_call") return false;
-	if (is_magic_spawn_ctor(node)) return false;
+	if (builds_as_call(node)) return false;
 	const fc = node as FunctionCallNode;
 	return !!status.structs.find((s) => s.name === fc.name && !s.is_simple_type);
 }
@@ -496,7 +504,7 @@ function arg_is_string(node: BaseNode): boolean {
 
 function is_class_constructor(node: BaseNode, status: BuildStatus): boolean {
 	if (node.node_type !== "func_call") return false;
-	if (is_magic_spawn_ctor(node)) return false;
+	if (builds_as_call(node)) return false;
 	const fc = node as FunctionCallNode;
 	const s = status.structs.find((s) => s.name === fc.name && !s.is_simple_type);
 	return !!s && !!s.is_class;
@@ -787,6 +795,9 @@ export function build_constructor_params(
 	// `view T` argument (the universal pair ABI), matching the init
 	// prologue's two-slot consumption per view field. A nullable SCALAR
 	// field argument (`int? f`) is a (value, flag) pair — also two slots.
+	const by_ref = fc.params.map(
+		(p, i) => !!fc.ref_param_indices?.includes(i) && !(p as ValueNode).type?.is_array,
+	);
 	const arg_pair: boolean[] = [];
 	const arg_is_view: boolean[] = [];
 	const arg_is_nullable_scalar: boolean[] = [];
@@ -824,7 +835,7 @@ export function build_constructor_params(
 		// A string ARRAY (`Array<string>` / `string[]`, also typed
 		// name="string") is one buffer-pointer slot, as in the callee prologue.
 		const is_string_pair = pt === "string" && !(p as any).type?.is_array;
-		const is_pair = is_string_pair || lit || is_view || nullable_scalar;
+		const is_pair = !by_ref[i] && (is_string_pair || lit || is_view || nullable_scalar);
 		arg_pair.push(is_pair);
 		arg_is_view.push(is_view);
 		arg_is_nullable_scalar.push(nullable_scalar);
@@ -845,6 +856,12 @@ export function build_constructor_params(
 	for (let i = fc.params.length - 1; i >= 0; i--) {
 		const param = fc.params[i];
 		const param_type = (param as any).type?.name || "";
+		if (by_ref[i]) {
+			emit_address_of(param, status);
+			ensure_newline(status);
+			emit_asm(status, `str x0, [x29, #${base + arg_slot_base[i] * 8}]\n`);
+			continue;
+		}
 		if (arg_is_nullable_scalar[i]) {
 			// A nullable scalar field argument is a (value, flag) pair:
 			// `null` → both zero; a bare nullable variable → its value + flag;
@@ -2111,7 +2128,7 @@ function build_declaration(
 				const struct_size = get_struct_size(concrete.name, status);
 				declare_trait_handle_storage(status, node);
 				const func_call = node.value as FunctionCallNode;
-				if (func_call.name === concrete.name && !is_magic_spawn_ctor(func_call)) {
+				if (func_call.name === concrete.name && !builds_as_call(func_call)) {
 					emit_asm(status, `mov x0, #${struct_size}\n`);
 					emit_malloc(status);
 					emit_var_store(status, "x0", node.name, 8);
@@ -2176,7 +2193,7 @@ function build_declaration(
 				!owns_strings_uniformly(concrete);
 			if (node.value.node_type === "func_call") {
 				const func_call = node.value as FunctionCallNode;
-				if (func_call.name === concrete.name && !is_magic_spawn_ctor(func_call)) {
+				if (func_call.name === concrete.name && !builds_as_call(func_call)) {
 					// Fresh temporary: malloc the box, run the constructor into
 					// it, then strdup the box's direct string fields (the
 					// box's destroy frees every string field it holds).
@@ -2223,7 +2240,7 @@ function build_declaration(
 					// the context's named destination, not x8 — with none it
 					// builds into its own temp and leaves the address in x0.
 					// Point the box copy at that temp.
-					const spawn = is_magic_spawn_ctor(func_call);
+					const spawn = builds_as_call(func_call);
 					const src_slot = spawn ? allocate_stack_space(status, 8, 8) : -1;
 					if (spawn) {
 						status.struct_return_buffer_var = undefined;
@@ -3798,7 +3815,7 @@ function build_declaration(
 			if (node.value && node.value.node_type === "func_call") {
 				const func_call = node.value as FunctionCallNode;
 				const is_constructor =
-					!is_magic_spawn_ctor(func_call) &&
+					!builds_as_call(func_call) &&
 					status.structs.find((s) => s.name === func_call.name && !s.is_simple_type);
 				if (is_constructor) {
 					// BUGS.md #10: resolve the MONO name (`Box<Node>` →
@@ -4090,7 +4107,7 @@ function build_declaration(
 			if (node.value && node.value.node_type === "func_call") {
 				const func_call = node.value as FunctionCallNode;
 				const is_constructor =
-					!is_magic_spawn_ctor(func_call) &&
+					!builds_as_call(func_call) &&
 					status.structs.find((s) => s.name === func_call.name && !s.is_simple_type);
 				if (is_constructor) {
 					// Evaluate params into x1-x7 first (before setting x0)

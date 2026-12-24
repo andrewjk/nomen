@@ -50,6 +50,7 @@ import {
 } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import is_decaying_array_arg, { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
+import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_view_string_arg } from "./utils/view_value.ts";
@@ -69,6 +70,17 @@ function is_compiler_temp_name(name: string | undefined): boolean {
 }
 
 export default function build_function_call_node(node: FunctionCallNode, status: BuildStatus) {
+	const enclosing_param = status.current_function?.params.find((p) => p.name === node.name);
+	// (A call of a function value that returns nothing has the value's own type.)
+	const return_type = node.is_func_param
+		? (enclosing_param?.func_return_type ?? node.resolved_function?.return_type)
+		: node.type;
+	with_ref_string_args(node.params, node.ref_param_indices, return_type, status, () =>
+		build_function_call(node, status),
+	);
+}
+
+function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 	// Shorthand enum-with-args constructor `.case(args)` (rewritten by the
 	// checker to `Enum_case` with is_enum_shorthand=true). Lower to the same
 	// `Enum_case_init(args)` call that `Enum.case(args)` access calls emit.
@@ -294,85 +306,51 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		!status.current_nullable_call_flag;
 	const saved_call = wrap_nullable_call ? begin_code_scratch(status) : undefined;
 	let wrap_tmp: number | undefined;
-	// A `ref string` argument: the callee may ASSIGN through the pointer
-	// (`target = ...` inside a `ref T target` body), displacing the caller
-	// slot's current pair. The callee sees only `nomen_string *` and cannot
-	// know that pair's ownership — the caller does. Slots whose ownership
-	// the caller can vouch for get the old pair captured here (before the
-	// call text — the callee may read the target first) and freed after it,
-	// inside one GNU statement-expression so the temporaries' scope covers
-	// both sides and the call's value (if any) is forwarded out of it.
-	// Slots that cannot be vouched for (a borrowed local, a nested chain)
-	// keep the status quo. Skipped when another call-level wrapper hosts
-	// the expression (lambda-arg descriptors, the nullable-result splice) —
-	// sound: the displaced pair then leaks, exactly as before.
-	interface RefStringReclaim {
-		temp: string;
-		lvalue: string;
-	}
-	const ref_string_reclaims: RefStringReclaim[] = [];
-	if (!wrap_nullable_call && lambda_arg_temps.size === 0) {
-		for (const ri of node.ref_param_indices ?? []) {
-			const arg = node.params[ri];
-			if (!arg) continue;
-			const arg_type = type_from_value_node(arg);
+	// A `ref string` argument that borrows its string (with_ref_string_args
+	// frees the ones the caller owns).
+	for (const ri of node.ref_param_indices ?? []) {
+		const arg = node.params[ri];
+		if (!arg) continue;
+		const arg_type = type_from_value_node(arg);
+		if (
+			arg_type?.name !== "string" ||
+			arg_type.is_view ||
+			arg_type.is_array ||
+			arg_type.is_nullable
+		) {
+			continue;
+		}
+		const slot_plan = ref_string_slot_plan(arg, status, true);
+		if (slot_plan?.kind !== "adopting_local") continue;
+		// The slot held borrowed bytes — nothing to free. A callee
+		// assignment makes the variable a full owner: clear the borrow
+		// record and re-register the declaration so the scope-exit
+		// auto_free releases the NEW value.
+		//
+		// Only a DEFINITE wholesale store qualifies
+		// (scan_ref_string_param_writes): a may-store callee that
+		// skips its store leaves the borrowed pair in the slot, and
+		// the re-registered scope-exit free would then reclaim foreign
+		// bytes (the audit run's stale-free). A may-store keeps the
+		// status quo — if it does store, the new value leaks (bounded,
+		// never an invalid free).
+		const callee = (node as unknown as { resolved_function?: FunctionNode }).resolved_function;
+		const callee_param = callee?.params?.filter((p) => !p.is_self_param)[ri];
+		const definite_store =
+			!!callee && !!callee_param && scan_ref_string_param_writes(callee).has(callee_param.name);
+		if (definite_store && status.string_borrow_vars?.delete(slot_plan.name)) {
 			if (
-				arg_type?.name !== "string" ||
-				arg_type.is_view ||
-				arg_type.is_array ||
-				arg_type.is_nullable
+				!find_decl_in_c_scopes(status, slot_plan.name) &&
+				!status.function_ref_params?.has(slot_plan.name)
 			) {
-				continue;
-			}
-			const slot_plan = ref_string_slot_plan(arg, status, true);
-			if (slot_plan?.kind === "owned_local" || slot_plan?.kind === "owned_field") {
-				const id = (status.label_counter = (status.label_counter ?? 0) + 1);
-				ref_string_reclaims.push({
-					temp: `_ref_old_${id}`,
-					lvalue: slot_plan.kind === "owned_local" ? slot_plan.name : slot_plan.access,
-				});
-			} else if (slot_plan?.kind === "adopting_local") {
-				// The slot held borrowed bytes — nothing to free. A callee
-				// assignment makes the variable a full owner: clear the borrow
-				// record and re-register the declaration so the scope-exit
-				// auto_free releases the NEW value.
-				//
-				// Only a DEFINITE wholesale store qualifies
-				// (scan_ref_string_param_writes): a may-store callee that
-				// skips its store leaves the borrowed pair in the slot, and
-				// the re-registered scope-exit free would then reclaim foreign
-				// bytes (the audit run's stale-free). A may-store keeps the
-				// status quo — if it does store, the new value leaks (bounded,
-				// never an invalid free).
-				const callee = (node as unknown as { resolved_function?: FunctionNode }).resolved_function;
-				const callee_param = callee?.params?.filter((p) => !p.is_self_param)[ri];
-				const definite_store =
-					!!callee && !!callee_param && scan_ref_string_param_writes(callee).has(callee_param.name);
-				if (definite_store && status.string_borrow_vars?.delete(slot_plan.name)) {
-					if (
-						!find_decl_in_c_scopes(status, slot_plan.name) &&
-						!status.function_ref_params?.has(slot_plan.name)
-					) {
-						const type = status.variable_types?.get(slot_plan.name);
-						if (type?.name === "string") {
-							status.scoped_declarations.push(
-								new DeclarationNode(arg.start, "private", "var", slot_plan.name, type),
-							);
-						}
-					}
+				const type = status.variable_types?.get(slot_plan.name);
+				if (type?.name === "string") {
+					status.scoped_declarations.push(
+						new DeclarationNode(arg.start, "private", "var", slot_plan.name, type),
+					);
 				}
 			}
 		}
-	}
-	let ref_string_reclaim_ret: string | undefined;
-	if (ref_string_reclaims.length > 0) {
-		const ret_c = c_return_type(node.type, status);
-		ref_string_reclaim_ret = ret_c && ret_c !== "void" ? next_lambda_ret_temp() : undefined;
-		status.code += `({ `;
-		for (const r of ref_string_reclaims) {
-			status.code += `nomen_string ${r.temp} = ${r.lvalue}; `;
-		}
-		if (ref_string_reclaim_ret) status.code += `${ret_c} ${ref_string_reclaim_ret} = `;
 	}
 	status.code += `${func_name}(${is_closure_callee ? "NULL" : ""}`;
 	if (is_closure_callee && node.params.length > 0) status.code += ", ";
@@ -1085,19 +1063,6 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 	// store leaves the very pair the caller captured in the slot, and the
 	// scope-exit auto_free (or the container's own reclaim) still owns it —
 	// freeing here would double-free it (the audit run's stale-free).
-	if (ref_string_reclaims.length > 0) {
-		status.code += `; `;
-		for (const r of ref_string_reclaims) {
-			status.code += `if (${r.lvalue}.ptr != ${r.temp}.ptr) { free(${r.temp}.ptr); } `;
-		}
-		if (ref_string_reclaim_ret) status.code += ref_string_reclaim_ret;
-		// The trailing semicolon is REQUIRED: a GNU statement expression's
-		// value is its final expression-STATEMENT, and clang rejects the
-		// bare-expression form ("expected ';' after expression") — the
-		// malformed-value-position shape (see test/ref_param_string_assign).
-		status.code += `; })`;
-	}
-
 	// The inline capturing lambda args' descriptors are now borrowed-dead:
 	// run the uniform free-if-owned arm (CLOSURE.md) inside the wrapper and
 	// forward the call's value out of it.

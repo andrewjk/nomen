@@ -68,6 +68,7 @@ import {
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import is_decaying_array_arg, { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import deep_array_copy_c from "./utils/deep_array_copy.ts";
+import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import { trait_array_field_lvalue, trait_field_c_type } from "./utils/trait_field_lvalue.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -457,6 +458,20 @@ function field_path_root_struct(status: BuildStatus, target: BaseNode): string |
 }
 
 export default function build_access_node(node: AccessNode, status: BuildStatus) {
+	if (node.access.node_type !== "access_func") {
+		build_access(node, status);
+		return;
+	}
+	const access = node.access as AccessFunctionCallNode;
+	const return_type = access.is_func_field_call
+		? access.resolved_function?.return_type
+		: access.type;
+	with_ref_string_args(access.params, access.ref_param_indices, return_type, status, () =>
+		build_access(node, status),
+	);
+}
+
+function build_access(node: AccessNode, status: BuildStatus) {
 	// D3 string-transfer bookkeeping: the resolved method (or trait default)
 	// is scoped to the access_func case, but the post-call move_param walk
 	// below needs the callee's param conventions — record it here.
@@ -1403,7 +1418,9 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 					const is_struct_or_trait =
 						!!status.structs.find((s) => s.name === resolved_p && !s.is_simple_type) ||
 						!!status.traits.find((t) => t.name === resolved_p);
-					cast_params.push(is_struct_or_trait ? "void *" : subst_c_type(p.type.name));
+					// (A `ref` parameter takes the address of the caller's variable.)
+					const is_pointer = is_struct_or_trait || p.is_ref || p.type.is_ref;
+					cast_params.push(is_pointer ? "void *" : subst_c_type(p.type.name));
 				}
 				const cast = `(${ret_c} (*)(${cast_params.join(", ") || "void"}))`;
 
@@ -1534,6 +1551,15 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 							} else {
 								status.suppress_dereference = true;
 							}
+						}
+						build_node(access_func.params[i], status);
+						status.suppress_dereference = false;
+					} else if (access_func.ref_param_indices?.includes(i)) {
+						const is_pointer = !!status.function_ref_params?.has(c_function_name(param_value));
+						if (is_pointer) {
+							status.suppress_dereference = true;
+						} else if (!is_decaying_array_arg(access_func.params[i], param_type, status)) {
+							status.code += "&";
 						}
 						build_node(access_func.params[i], status);
 						status.suppress_dereference = false;

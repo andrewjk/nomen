@@ -47,7 +47,7 @@ import {
 	unwrap_noop_int_cast,
 } from "./access_staging.ts";
 import { array_licm_enabled } from "./array_licm.ts";
-import build_function_call_node from "./build_function_call_node.ts";
+import build_function_call_node, { build_function_call } from "./build_function_call_node.ts";
 import { boxable_value_struct_arg, emit_box_value_struct_arg } from "./build_function_call_node.ts";
 import {
 	build_in_place_donor_bump,
@@ -89,6 +89,7 @@ import emit_fixed_array_arg, { fixed_array_arg_kind } from "./utils/fixed_array_
 import { array_length_key, array_pin_key } from "./utils/nir_regalloc.ts";
 import { owns_specialized_primitive } from "./utils/owning_buffer_specialize.ts";
 import { emit_index_address, pointer_element_size } from "./utils/ptr_access.ts";
+import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { is_auto_inline_method } from "./utils/scan_inline_candidates.ts";
 import { NUM_REG_ARGS } from "./utils/stack_args.ts";
 import {
@@ -916,10 +917,21 @@ function build_func_field_call(
 	call.nullable_param_indices = access_func.nullable_param_indices;
 	call.resolved_function = access_func.resolved_function;
 	call.type = access_func.type;
-	build_function_call_node(call, status);
+	build_function_call(call, status);
 }
 
 export default function build_access_node(node: AccessNode, status: BuildStatus) {
+	if (node.access.node_type !== "access_func") {
+		build_access(node, status);
+		return;
+	}
+	const access = node.access as AccessFunctionCallNode;
+	with_ref_string_args(access.params, access.ref_param_indices, true, status, () =>
+		build_access(node, status),
+	);
+}
+
+function build_access(node: AccessNode, status: BuildStatus) {
 	// Consume-once marker for the fixed-array pipeline: a stale value from an
 	// earlier `.at()` must never leak into an unrelated field hop.
 	status.at_addr_reg = undefined;

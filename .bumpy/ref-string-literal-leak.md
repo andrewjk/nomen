@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: a string stored through a `ref` parameter is freed when the variable began as a literal
+Fix: a string replaced through a `ref` parameter is freed by every kind of call and store

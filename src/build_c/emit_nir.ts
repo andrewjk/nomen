@@ -30,6 +30,7 @@ import build_switch_node from "./build_switch_node.ts";
 import build_while_loop_node from "./build_while_loop_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
+import { begin_ref_string_entries } from "./utils/ref_string_args.ts";
 import { discard_use_suffix, statement_ends_with_block } from "./utils/statement_tail.ts";
 
 /**
@@ -229,6 +230,7 @@ export function emit_method_body_from_nir(func: FunctionNode, status: BuildStatu
 	}
 	const old_ctx = status.nir_emit_ctx;
 	status.nir_emit_ctx = { stmts: nir.body, ast: func.statements };
+	const end_ref_string_entries = begin_ref_string_entries(func, status);
 	for (let index = 0; index < func.statements.length; index++) {
 		const child = func.statements[index];
 		if (
@@ -245,6 +247,7 @@ export function emit_method_body_from_nir(func: FunctionNode, status: BuildStatu
 			emit_stmt_from_nir(child, index, func.statements, status);
 		}
 	}
+	end_ref_string_entries();
 	status.nir_emit_ctx = old_ctx;
 }
 
@@ -318,7 +321,7 @@ export function emit_expr_from_nir(expr: NirExpr, status: BuildStatus): void {
 			return;
 	}
 	const _exhaustive: never = expr;
-	void _exhaustive;
+	_exhaustive;
 }
 
 /**

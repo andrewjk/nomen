@@ -41,6 +41,8 @@ export default function may_store_ref_args(
 }
 
 type RefCall = {
+	node_type: string;
+	is_func_param?: boolean;
 	params?: BaseNode[];
 	ref_param_indices?: number[];
 	resolved_function?: FunctionNode;
@@ -61,7 +63,9 @@ function collect(call: RefCall, own_params: Set<string>, result: Set<string>): v
 		) {
 			continue;
 		}
-		const callee = call.resolved_function;
+		// (Only a direct call of a function keeps a record of a certain store.)
+		const is_direct = call.node_type === "func_call" && !call.is_func_param;
+		const callee = is_direct ? call.resolved_function : undefined;
 		const param = callee?.params.filter((p) => !p.is_self_param)[i];
 		if (callee && param && scan_ref_string_param_writes(callee).has(param.name)) continue;
 		result.add(value);

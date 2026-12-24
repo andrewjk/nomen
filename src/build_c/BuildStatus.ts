@@ -378,6 +378,12 @@ export default interface BuildStatus {
 	function_local_types?: Map<string, Type>;
 	function_ref_params?: Set<string>;
 	/**
+	 * The `ref string` parameters the function may store to more than once, and
+	 * where it keeps the pointer it was passed (ref_string_restores): a C local,
+	 * or an aarch64 frame offset. Any other string it replaces is its own.
+	 */
+	ref_string_entries?: Map<string, string | number>;
+	/**
 	 * Names of the current function's/method's `view T` parameters. On C
 	 * these are nomen_view locals; on aarch64 they live as (ptr, len) stack
 	 * pairs. Used to recognize bare view-param names as view VALUES at call
