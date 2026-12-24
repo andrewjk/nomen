@@ -16,6 +16,7 @@ import { declared_sets_disjoint, root_and_path_of } from "./field_effects.ts";
 export function place_of(node: BaseNode | undefined): string[] | undefined {
 	if (node?.node_type === "grouped") return place_of((node as GroupedNode).value as BaseNode);
 	const located = node && root_and_path_of(node);
+	if (located?.root === "null") return undefined;
 	// A Box's transparent `__value` hop isn't written in the source.
 	return located && [located.root, ...located.path.filter((name) => name !== "__value")];
 }
