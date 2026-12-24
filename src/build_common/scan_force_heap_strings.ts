@@ -3,9 +3,11 @@ import AccessNode from "../nodes/AccessNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import IfElseNode from "../nodes/IfElseNode.ts";
+import type ParameterNode from "../nodes/ParameterNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import SwitchNode from "../nodes/SwitchNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
+import may_store_ref_args from "./may_store_ref_args.ts";
 import { call_returns_borrow } from "./string_return_analysis.ts";
 
 // Collect string variable names that are reassigned a freshly-allocated heap
@@ -25,9 +27,11 @@ import { call_returns_borrow } from "./string_return_analysis.ts";
 export default function scan_force_heap_strings(
 	statements: BaseNode[],
 	structs?: StructNode[],
+	params: ParameterNode[] = [],
 ): Set<string> {
 	const result = new Set<string>();
 	walk(statements, result, structs);
+	may_store_ref_args(statements, params, result);
 	return result;
 }
 

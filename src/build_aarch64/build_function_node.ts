@@ -1447,7 +1447,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	}
 
 	const old_force_heap = status.force_heap_strings;
-	status.force_heap_strings = scan_force_heap_strings(node.statements, status.structs);
+	status.force_heap_strings = scan_force_heap_strings(node.statements, status.structs, node.params);
 	const old_reassigned_vars = status.reassigned_vars;
 	status.reassigned_vars = scan_reassigned_vars(node.statements);
 

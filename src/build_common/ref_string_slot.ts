@@ -41,6 +41,7 @@ interface RefStringStatusShape {
 	heap_strings?: Set<string>;
 	owned_string_vars?: Set<string>;
 	variable_types?: Map<string, Type>;
+	function_ref_params?: Set<string>;
 	heap_string_fields?: Set<string>;
 	structs: StructNode[];
 	current_struct?: { name?: string };
@@ -65,6 +66,9 @@ export function ref_string_slot_plan(
 	if (arg.node_type === "value") {
 		const name = (arg as { value?: unknown }).value;
 		if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return undefined;
+		// A forwarded `ref` parameter: the string is the caller's, which frees
+		// a displaced one itself.
+		if (status.function_ref_params?.has(name)) return undefined;
 		const decl = [...status.scoped_declarations].reverse().find((d) => d.name === name);
 		const declared =
 			decl?.type ?? status.variable_types?.get(name) ?? (arg as { type?: Type }).type;

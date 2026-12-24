@@ -733,7 +733,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		const ref_class_sync_names: string[] = [];
 		// Frame offsets of captured `ref string` old pairs (see the ref-arg
 		// marshalling below) — freed right after the call returns.
-		const ref_string_reclaim_offsets: number[] = [];
+		const ref_string_reclaim_offsets: { offset: number; arg: BaseNode }[] = [];
 		// Captured `ref string` old pairs whose ownership only the runtime
 		// string owns-flag knows: a literal-initialized slot displaces RODATA
 		// on the first pass through a loop (flag 0 — no free) and the callee's
@@ -1431,7 +1431,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 									emit_asm(status, `ldr x10, [x0, #8]\n`);
 									emit_asm(status, `str x9, [x29, #${capture_offset}]\n`);
 									emit_asm(status, `str x10, [x29, #${capture_offset + 8}]\n`);
-									ref_string_reclaim_offsets.push(capture_offset);
+									ref_string_reclaim_offsets.push({ offset: capture_offset, arg });
 								} else if (slot_plan?.kind === "adopting_local" && slot_plan.mark_heap) {
 									// The slot held rodata/borrowed bytes — nothing
 									// to free. A DEFINITE store leaves an OWNED pair
@@ -1894,11 +1894,20 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		if (ref_string_reclaim_offsets.length > 0 || ref_string_flag_reclaims.length > 0) {
 			emit_asm(status, `str x0, [sp, #-16]!\n`);
 			emit_asm(status, `str x1, [sp, #-16]!\n`);
-			for (const offset of ref_string_reclaim_offsets) {
+			for (const { offset, arg } of ref_string_reclaim_offsets) {
+				// A callee that stored nothing left the pair in place: it is
+				// still the variable's.
+				const kept = `.Lkept_ref_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+				emit_address_of(arg, status);
+				ensure_newline(status);
+				emit_asm(status, `ldr x9, [x0]\n`);
 				emit_asm(status, `ldr x0, [x29, #${offset}]\n`);
 				emit_free(status);
 			}
+				emit_asm(status, `cmp x0, x9\n`);
+				emit_asm(status, `b.eq ${kept}\n`);
 			for (const reclaim of ref_string_flag_reclaims) {
+				emit_asm(status, `${kept}:\n`);
 				// Free the displaced pair only when the runtime owns-flag says
 				// the slot owned heap (iteration 1 of a loop displaces rodata).
 				const skip = `.Lskip_refown_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;

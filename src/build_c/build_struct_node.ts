@@ -1035,7 +1035,11 @@ function build_struct_functions(
 		status.pending_mv_owns_sets = undefined;
 		// Shared with the aarch64 backend (see build_function_node): force
 		// heap ownership for string vars that receive a heap value later.
-		status.force_heap_strings = scan_force_heap_strings(func.statements ?? [], status.structs);
+		status.force_heap_strings = scan_force_heap_strings(
+			func.statements ?? [],
+			status.structs,
+			func.params,
+		);
 		status.function_return_type = func.return_type;
 		// A nullable struct/scalar method return signals null-ness through
 		// the hidden `_ret_has` out-parameter (declared above), mirroring

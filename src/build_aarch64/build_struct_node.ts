@@ -2974,7 +2974,11 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 				}
 			}
 
-			status.force_heap_strings = scan_force_heap_strings(func.statements, status.structs);
+			status.force_heap_strings = scan_force_heap_strings(
+				func.statements,
+				status.structs,
+				func.params,
+			);
 			status.reassigned_vars = scan_reassigned_vars(func.statements);
 			status.buffer_data_cache = undefined;
 			status.array_ptr_cache = undefined;

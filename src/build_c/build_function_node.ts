@@ -171,7 +171,11 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// initializer is strdup'd, and borrow receptions are strdup'd), so the
 	// reassign/scope-exit frees are always valid.
 	const old_force_heap = status.force_heap_strings;
-	status.force_heap_strings = scan_force_heap_strings(node.statements ?? [], status.structs);
+	status.force_heap_strings = scan_force_heap_strings(
+		node.statements ?? [],
+		status.structs,
+		node.params,
+	);
 
 	// Emit nested struct/function definitions at file scope before the function
 	// signature, so the generated C code is valid (no nested function defs).
