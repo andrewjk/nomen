@@ -278,6 +278,8 @@ export function free_scoped_declarations(
 		}
 	}
 	for (const dec of decls) {
+		// A temp over values their owners keep (`f(a ?? b)`).
+		if (dec.transferred_to_outer && !dec.type.is_array && dec.type.name !== "string") continue;
 		// An OWNED value-struct PARAM (pass-by-value shell): the caller
 		// malloc'd the shell via nomen_malloc_wrap; the callee frees its
 		// fields above (the record loop) and the shell itself here through

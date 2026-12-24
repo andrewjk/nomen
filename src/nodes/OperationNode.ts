@@ -37,6 +37,8 @@ export type Operator =
 export default class OperationNode extends BaseNode {
 	op: Operator;
 	left_value: BaseNode;
+	/** `mv a ?? b`: the `mv` before the operator, which a struct `a` takes. */
+	moves_left?: boolean;
 	right_value: BaseNode;
 	type: Type;
 	/**

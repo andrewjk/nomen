@@ -244,6 +244,25 @@ const f = find(2) ?? find(1)
 			]);
 		});
 
+		test("a mv struct on the left of ?? needs mv", () => {
+			const source = `mv struct Name {
+    mv string text
+}
+func name_of = (int id, out Name?) {
+    if id == 1 {
+        return Name("Ann")
+    }
+    return null
+}
+const a = name_of(1)
+const b = mv a ?? Name("nobody")
+const c = name_of(2)
+const d = c ?? Name("nobody")`;
+			expect(compile_main(source).map((e) => e.message)).toEqual([
+				"cannot copy 'Name' by value — it owns heap resources; use 'mv c'",
+			]);
+		});
+
 		test("nullable arrays", () => {
 			const input = `
 var Array<int>? xs = null

@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { is_branch_expression } from "../build_common/branching_join.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import { direct_string_fields } from "../build_common/has_string_fields.ts";
 import {
@@ -22,6 +23,7 @@ import { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import type GroupedNode from "../nodes/GroupedNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import { demand_body, set_resolved_function } from "../nodes/set_resolved_function.ts";
@@ -115,6 +117,7 @@ import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
 import { enforce_not_iterated, enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import { maybe_mark_borrow_to_string_arg } from "./utils/string_mutation_scan.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
+import { borrows_coalesce, reject_borrowed_coalesce } from "./utils/take_owned.ts";
 import { is_value_struct_conformer } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
@@ -1717,6 +1720,24 @@ export default function check_function_call(
 				param.start,
 				"param",
 			);
+			if (func_param.is_moved) reject_borrowed_coalesce(param, status);
+			// `f(if c -> 1 else -> null)`: an arm can be null.
+			let value = param;
+			while (value.node_type === "grouped") value = (value as GroupedNode).value;
+			if (
+				is_branch_expression(value) &&
+				(param_type.is_nullable || param_type.is_nullable_array) &&
+				!expected_type.is_nullable &&
+				!expected_type.is_nullable_array &&
+				expected_type.name === param_type.name
+			) {
+				add_error(
+					status,
+					"type_mismatch",
+					`Type mismatch in param: ${type_name(param_type)} (expected ${type_name(expected_type)})`,
+					param.start,
+				);
+			}
 		}
 		// A func-typed parameter's signature is compared against the
 		// argument's (lambda, named function, or func-typed value) — the
@@ -2686,6 +2707,9 @@ export default function check_function_call(
 				param_type,
 				param,
 			);
+			if (!func_param?.is_moved && borrows_coalesce(param, status)) {
+				hoisted.transferred_to_outer = true;
+			}
 			// An array-literal or range-literal argument bound to a heap
 			// `Array<T>` param (mono `Array_<T>` struct exists) must be
 			// materialised as a HEAP array: the build promotes the param to

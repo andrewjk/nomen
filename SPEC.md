@@ -355,6 +355,25 @@ const e = find(2) ?? find(1) ?? 0   // 10
 const f = find(2) ?? find(1)        // Error: the '??' fallback may be null
 ```
 
+A `mv struct` has one owner, so a variable on either side of `??` needs `mv`
+when the result is kept:
+
+```
+mv struct Name {
+    mv string text
+}
+func name_of = (int id, out Name?) {
+    if id == 1 {
+        return Name("Ann")
+    }
+    return null
+}
+const a = name_of(1)
+const b = mv a ?? Name("nobody")
+const c = name_of(2)
+const d = c ?? Name("nobody")   // Error: cannot copy 'Name' by value
+```
+
 A heap array can be nullable too. An `Array<int>?` is an array that may be
 `null`, while an `Array<int?>` is an array whose elements may be. A nullable
 array is a pointer, so `null` costs nothing extra. Test it with `== null` or

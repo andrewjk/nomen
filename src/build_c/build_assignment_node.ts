@@ -2115,10 +2115,18 @@ function build_assignment_inner(
 					// scope exit) and `p = p.copy()` kept the variable without
 					// ever reclaiming the displaced value (the old state leaked).
 					const rhs_is_fresh_copy = !node.swap && is_fresh_copy_call(node.right_value);
+					// `k = ow(n) ?? Ow("d")`: a `mv` struct is handed over by
+					// whichever side is taken (the checker rejects a borrow).
+					const rhs_is_owned_choice =
+						node.right_value.node_type === "op" &&
+						["??", "!!", "p!"].includes((node.right_value as OperationNode).op) &&
+						struct_type?.is_owning === true &&
+						!rhs_references_var(node, lhs_name);
 					if (
 						is_fresh_constructor(node, status) ||
 						rhs_is_free_factory ||
 						rhs_is_owned_method_return ||
+						rhs_is_owned_choice ||
 						rhs_is_fresh_copy
 					) {
 						// A self-referencing fresh copy (`p = p.copy()`) READS the

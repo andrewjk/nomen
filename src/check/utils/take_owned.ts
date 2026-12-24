@@ -1,16 +1,24 @@
 import add_error from "../../add_error.ts";
+import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
+import type AccessNode from "../../nodes/AccessNode.ts";
 import type AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import type LetNode from "../../nodes/LetNode.ts";
+import type MatchNode from "../../nodes/MatchNode.ts";
+import type OperationNode from "../../nodes/OperationNode.ts";
 import type Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { wrapped_type_arg } from "./generic_arg_wrap.ts";
 import { ungroup } from "./hoist_array_temp.ts";
-import { is_owning_struct_type_requiring_move, type_owns_heap } from "./ownership.ts";
+import {
+	is_owning_struct_type_requiring_move,
+	struct_needs_destroy,
+	type_owns_heap,
+} from "./ownership.ts";
 import { clone_type } from "./tuple_struct.ts";
 import type_name from "./type_name.ts";
 
@@ -62,6 +70,131 @@ export function take_moved_operand(node: BaseNode, status: CheckStatus): BaseNod
 	const read = read_variable(node, status);
 	if (!read?.value.is_moved || !is_move_only(read.binding.type, status)) return node;
 	return bind_taken(read.value, status);
+}
+
+/** As `take_moved_operand`, for an operand of `??`: a `T?` moves like a `T`. */
+export function take_moved_side(node: BaseNode, moved: boolean, status: CheckStatus): BaseNode {
+	const read = read_variable(node, status);
+	if (!read || !(moved || read.value.is_moved)) return node;
+	if (read.binding.type.is_array || !is_payload_owned(read.binding.type, status)) return node;
+	read.value.is_moved = true;
+	return bind_taken(read.value, status);
+}
+
+/**
+ * `a ?? b` handing on a struct that `a` or `b` still owns would leave it with
+ * two owners. Reports it, for a `value` that is taken over.
+ */
+export function reject_borrowed_coalesce(value: BaseNode, status: CheckStatus): boolean {
+	const sides = coalesce_sides(value, status);
+	const borrowed = sides.find((side) => side.is_borrowed && !side.temp);
+	if (!borrowed) {
+		for (const { temp } of sides) if (temp) temp.transferred_to_outer = true;
+		return false;
+	}
+	const { node } = borrowed;
+	const fix =
+		node.node_type === "value"
+			? `'mv ${(node as ValueNode).value}'`
+			: `'mv ... swap <replacement>' or .copy()`;
+	add_error(
+		status,
+		"cannot_copy_string",
+		`cannot copy '${type_name((ungroup(value) as OperationNode).type)}' by value — it owns heap resources; use ${fix}`,
+		node.start,
+	);
+	return true;
+}
+
+/**
+ * Whether `value`, an argument a call borrows, is an `a ?? b` whose sides both
+ * stay with their owners, so that a temp holding it frees nothing. One side
+ * alone can't be freed or not by the same temp: reports it.
+ */
+export function borrows_coalesce(value: BaseNode, status: CheckStatus): boolean {
+	const sides = coalesce_sides(value, status);
+	if (!sides.length) return false;
+	if (sides.every((side) => side.is_borrowed)) return true;
+	reject_borrowed_coalesce(value, status);
+	return false;
+}
+
+/**
+ * `(f() ?? Ow("d")).s` or `f() == null` makes a struct just to look at it:
+ * name it, so it is freed with the statement's other temps. A value that stays
+ * with its owner is left as it is.
+ */
+export function hoist_viewed_struct(node: BaseNode, type: Type, status: CheckStatus): BaseNode {
+	const value = ungroup(node);
+	const is_choice = coalesce_sides(value, status).length > 0;
+	const call = unwrapped_result(value) ?? value;
+	// (`r !! return` is `__r_0 !! 0` by now, and nothing else frees `__r_0`.)
+	const is_guarded = !!(value as OperationNode).unchecked_ok && struct_needs_destroy(type, status);
+	if (is_choice ? borrows_coalesce(value, status) : !is_struct_call(call, type, status)) {
+		if (!is_guarded) return node;
+	}
+	const name = `_param_${status.var_name_counter.value++}`;
+	status.allocations.push(new DeclarationNode(value.start, "private", "const", name, type, value));
+	return new ValueNode(value.start, name, type);
+}
+
+/** The `r` in a `r !! x`, `r!` or `try r`, whose payload the unwrap takes. */
+function unwrapped_result(value: BaseNode): BaseNode | undefined {
+	if (value.node_type === "op" && (value as OperationNode).op === "p!") {
+		return ungroup((value as OperationNode).left_value);
+	}
+	const match = value as MatchNode;
+	return match.node_type === "match" && match.from_try ? ungroup(match.value) : undefined;
+}
+
+/** Whether `value` is a call that returns a struct its caller has to free. */
+function is_struct_call(value: BaseNode, type: Type, status: CheckStatus): boolean {
+	const access = (value as BaseNode & { access?: BaseNode }).access;
+	const is_call =
+		value.node_type === "func_call" ||
+		(value.node_type === "access" && access?.node_type === "access_func");
+	if (!is_call || type.is_array) return false;
+	return is_payload_owned(type, status) && struct_needs_destroy(type, status);
+}
+
+interface CoalesceSide {
+	node: BaseNode;
+	is_borrowed: boolean;
+	/** The temp holding the copy a container read made: it can give it up. */
+	temp?: DeclarationNode;
+}
+
+/** The values a `??` on a move-only struct chooses between. */
+function coalesce_sides(value: BaseNode, status: CheckStatus): CoalesceSide[] {
+	const op = ungroup(value) as OperationNode;
+	if (op.node_type !== "op" || op.op !== "??" || !is_move_only(op.type, status)) return [];
+	// (Two copies of a struct that holds nothing to free do no harm.)
+	if (!struct_needs_destroy(op.type, status)) return [];
+	return [op.left_value, op.right_value].flatMap((side) => {
+		const nested = coalesce_sides(side, status);
+		if (nested.length) return nested;
+		const node = ungroup(side);
+		const read = node as ValueNode;
+		const is_borrowed =
+			node.node_type === "access"
+				? (node as BaseNode & { access: BaseNode }).access.node_type === "access_field"
+				: node.node_type === "value" &&
+					!read.is_moved &&
+					!read.takes_temp &&
+					!read.is_enum_shorthand &&
+					status.values.some((v) => v.name === read.value);
+		return [{ node, is_borrowed, temp: unwrapped_temp(node, status) }];
+	});
+}
+
+/** The pending temp a `T?` element was read into (`l.at(0)` on a `List<Ow?>`). */
+function unwrapped_temp(node: BaseNode, status: CheckStatus): DeclarationNode | undefined {
+	if (node.node_type !== "access") return undefined;
+	const { target, access } = node as AccessNode;
+	if (!(access as AccessFieldNode).generic_unwrap || target.node_type !== "value") return undefined;
+	const name = (target as ValueNode).value;
+	const decl = status.allocations.find((d) => d.name === name);
+	return decl?.is_ref_binding ? undefined : decl;
 }
 
 function bind_taken(value: ValueNode, status: CheckStatus): ValueNode {
@@ -139,14 +272,11 @@ export function reject_borrowed_payload_move(value: ValueNode, status: CheckStat
  * declared itself is at its last use, so it moves (as `return w` does); any
  * other needs the `mv` spelled.
  */
-export function take_yielded_variable(
-	node: LetNode,
-	status: CheckStatus,
-): boolean {
+export function take_yielded_variable(node: LetNode, status: CheckStatus): boolean {
 	const read = read_variable(node.value, status);
 	if (!read || read.value.is_case_move) return true;
 	if (read.binding.case_binding_of) return !reject_borrowed_payload_move(read.value, status);
-	if (!is_move_only(read.binding.type, status)) return true;
+	if (read.binding.type.is_array || !is_payload_owned(read.binding.type, status)) return true;
 	let back = false;
 	if (!read.value.is_moved) {
 		// `l = match x { ... case _ -> l }` keeps what `l` holds: it moves out
@@ -156,9 +286,11 @@ export function take_yielded_variable(
 			| undefined;
 		back = (target?.left_value as ValueNode | undefined)?.value === read.value.value;
 		const block = status.stack.at(-1) as BaseNode & { statements?: BaseNode[] };
-		const own = back || block?.statements?.some(
-			(s) => s.node_type === "declare" && (s as DeclarationNode).name === read.value.value,
-		);
+		const own =
+			back ||
+			block?.statements?.some(
+				(s) => s.node_type === "declare" && (s as DeclarationNode).name === read.value.value,
+			);
 		if (!own) {
 			add_error(
 				status,

@@ -395,6 +395,8 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		}
 		// `nullable ?? fallback`. For a nullable struct, the flag is `<expr>_has`.
 		const left_type = type_from_value_node(node.left_value);
+		drop_taken_temp(node.left_value, status);
+		drop_taken_temp(node.right_value, status);
 		if (left_type?.is_nullable && left_type.name === "string") {
 			// Nullable string: null is the in-band {NULL, 0} fat zero — the
 			// null test is `left.ptr != 0`. Evaluate the left once. An ALIAS

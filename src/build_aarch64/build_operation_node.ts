@@ -20,6 +20,7 @@ import {
 	is_producer_call,
 	lazy_scope_value,
 	drop_taken_temp,
+	takes_temp,
 } from "../build_common/string_return_analysis.ts";
 import {
 	tuple_join_arm_copies,
@@ -64,6 +65,7 @@ import {
 	emit_enum_payload_frees_at,
 	emit_heap_slots_cleanup_for_return,
 	emit_moved_local_cleanup,
+	mark_local_moved_flag,
 	emit_borrow_carrier_exit_free,
 	is_field_struct_borrow,
 } from "./utils/auto_destroy.ts";
@@ -2180,6 +2182,12 @@ function build_operation_node_root(
 		const left_is_nullable_call =
 			(left_is_nullable_struct || left_is_nullable_scalar || left_is_nullable_enum) &&
 			is_call_expression(node.left_value);
+		// A struct builds to its address, whatever reads it.
+		const build_right = () => {
+			if (left_is_nullable_struct) get_source_address(node.right_value, status);
+			else build_operand(node.right_value, "x0", status);
+			drop_taken_temp(node.right_value, status);
+		};
 		if (left_is_nullable_call) {
 			// A nullable scalar/enum/struct CALL result (free call or method call)
 			// lives in a temp: x0 = temp address, the value blob at +0, and
@@ -2204,7 +2212,7 @@ function build_operation_node_root(
 			const done_label = `.Lcoalesce_done_${coalesce_counter++}`;
 			emit_asm(status, `cmp x2, #0\n`);
 			emit_asm(status, `b.ne ${have_label}\n`);
-			build_operand(node.right_value, "x0", status);
+			build_right();
 			ensure_newline(status);
 			emit_asm(status, `b ${done_label}\n`);
 			emit_asm(status, `${have_label}:\n`);
@@ -2219,17 +2227,22 @@ function build_operation_node_root(
 			return;
 		}
 		if (left_is_nullable_struct || left_is_nullable_scalar || left_is_nullable_enum) {
-			build_operand(node.left_value, "x0", status);
+			drop_taken_temp(node.left_value, status);
+			if (left_is_nullable_struct) get_source_address(node.left_value, status);
+			else build_operand(node.left_value, "x0", status);
 			ensure_newline(status);
 			const spill = allocate_stack_space(status, 8);
 			emit_asm(status, `str x0, [x29, #${spill}]\n`);
 			load_nullable_has(node.left_value, "x0", status);
 			ensure_newline(status);
+			if (takes_temp(node.left_value)) {
+				mark_local_moved_flag(status, (node.left_value as ValueNode).value);
+			}
 			const have_label = `.Lcoalesce_have_${coalesce_counter++}`;
 			const done_label = `.Lcoalesce_done_${coalesce_counter++}`;
 			emit_asm(status, `cmp x0, #0\n`);
 			emit_asm(status, `b.ne ${have_label}\n`);
-			build_operand(node.right_value, "x0", status);
+			build_right();
 			ensure_newline(status);
 			emit_asm(status, `b ${done_label}\n`);
 			emit_asm(status, `${have_label}:\n`);

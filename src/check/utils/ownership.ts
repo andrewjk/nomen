@@ -237,6 +237,13 @@ function struct_owns_heap(s: StructNode, status: CheckStatus, visited: Set<strin
 	return false;
 }
 
+/** Whether a struct has something to free: heap memory, or a `#destroy` of its own. */
+export function struct_needs_destroy(type: Type, status: CheckStatus): boolean {
+	const s = resolve_struct(type, status);
+	if (!s || s.is_class) return false;
+	return s.functions.some((f) => f.name === "#destroy") || struct_owns_heap(s, status, new Set());
+}
+
 /**
  * STRUCT_PLAN_3 B1 full cutover — the OWNING side of the Copyable predicate,
  * as it applies to a struct field's (or enum case payload's) type. Owning:

@@ -37,7 +37,6 @@ import check_if_else_node from "./check_if_else_node.ts";
 import check_node from "./check_node.ts";
 import { hoist_compared_chain } from "./check_null_access_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import { is_move_only, is_move_only_variable, reject_borrowed_unwrap, take_moved_operand } from "./utils/take_owned.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
@@ -59,6 +58,7 @@ import {
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
+import is_whole_value from "./utils/is_whole_value.ts";
 import narrow_condition, {
 	restore_null_state,
 	snapshot_null_state,
@@ -68,6 +68,14 @@ import { park_allocations, restore_allocations } from "./utils/park_allocations.
 import { find_result_enum, result_display_name } from "./utils/result_display.ts";
 import scope_lazy_value, { lazy_arm, take_allocations } from "./utils/scope_lazy_value.ts";
 import { maybe_mark_borrow_to_string_operand } from "./utils/string_mutation_scan.ts";
+import {
+	is_move_only,
+	is_move_only_variable,
+	reject_borrowed_unwrap,
+	reject_borrowed_coalesce,
+	take_moved_operand,
+	take_moved_side,
+} from "./utils/take_owned.ts";
 import { clone_type, get_or_create_tuple_struct, tuple_struct_name } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
@@ -375,6 +383,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	if (is_equality || is_null_coalesce || op.op === "!!") {
 		status.allow_null_value = true;
 	}
+	if (is_null_coalesce) op.left_value = take_moved_side(op.left_value, !!op.moves_left, status);
 
 	// Tuple concatenation under a tuple-typed context (`var [int, string, int]
 	// t = [1, "a"] + [2]`): the operands compose their own shapes — the left
@@ -604,6 +613,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	}
 	status.expected_type = right_expected;
 	const hoisted_before_right = status.allocations.length;
+	if (is_null_coalesce) op.right_value = take_moved_side(op.right_value, false, status);
 	const right_result = check_node(op.right_value, status);
 	status.expected_type = old_expected_type;
 	status.allow_null_value = old_allow_null;
@@ -1040,6 +1050,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			result_type.type_args = left_type.type_args;
 			result_type.is_ref = left_type.is_ref;
 			op.type = result_type;
+			if (is_whole_value(op, status) && reject_borrowed_coalesce(op, status)) return false;
 			break;
 		}
 		default: {
