@@ -155,6 +155,7 @@ import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
 import { reorder_minmax_updates } from "./build_common/reorder_minmax_updates.ts";
 import { reroot_carried_adds } from "./build_common/reroot_carried_adds.ts";
+import { split_computed_globals } from "./build_common/split_computed_globals.ts";
 import { A64_LIT_END, A64_LIT_SECTION, A64_LIT_START } from "./build_common/static_lit.ts";
 import { escape_asciz } from "./build_common/string_escapes.ts";
 import { gather_normalized_struct_returners } from "./build_common/struct_return_classification.ts";
@@ -273,9 +274,11 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 	// (reorder_minmax_updates.ts).
 	const undo_minmax =
 		options.optimize && options.arch !== "js" ? reorder_minmax_updates(root) : undefined;
+	const undo_globals = options.arch !== "js" ? split_computed_globals(root) : undefined;
 	try {
 		return build_impl(root, options);
 	} finally {
+		undo_globals?.();
 		undo_minmax?.();
 		undo?.();
 	}

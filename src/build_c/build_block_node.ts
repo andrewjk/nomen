@@ -1,5 +1,6 @@
 import emission_label from "../build_common/emission_label.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
 import { SIMPLE_TYPES } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -107,7 +108,9 @@ export default function build_block_node(
 					module_init_statements.push(child);
 					continue;
 				}
-				if (is_literal_init(decl.value)) continue;
+				// (A `null` struct is main's to destroy, if it's ever set.)
+				const nullable_struct = is_nullable_struct_type(decl.type, status);
+				if (is_literal_init(decl.value) && !nullable_struct) continue;
 				// A root-scope CLASS var must be a FILE-scope definition: other
 				// functions reference it, and a main-local copy shadows the
 				// global and leaves every other function's read undeclared
@@ -154,7 +157,12 @@ export default function build_block_node(
 					!cls && !owning_global && decl.type?.name && !decl.type.is_array && !decl.type.is_view
 						? status.traits.find((t) => t.name === decl.type.name)
 						: undefined;
-				if (cls && !decl.type.type_args?.length) {
+				if (nullable_struct) {
+					const name = c_function_name(decl.name);
+					status.headers += `struct ${mono_type_name(decl.type)} ${name};\n`;
+					status.headers += `unsigned char ${has_flag_name(name)} = 0;\n`;
+					decl.is_module_init = true;
+				} else if (cls && !decl.type.type_args?.length) {
 					status.headers += `struct ${cls.name} *${c_function_name(decl.name)} = (void *)0;\n`;
 					decl.is_module_init = true;
 				} else if (owning_global) {

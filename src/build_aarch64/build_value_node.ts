@@ -11,8 +11,8 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { emit_address_of } from "./build_access_node.ts";
 import build_node from "./build_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
-import { emit_descriptor_address, materialize_func_value_a64 } from "./utils/closure_a64.ts";
 import { emit_enum_payload_strdups_at } from "./utils/auto_destroy.ts";
+import { emit_descriptor_address, materialize_func_value_a64 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import { allocate_stack_space } from "./utils/stack_var.ts";
@@ -496,22 +496,8 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 			// A module-scope string global: the fat pair lives at the symbol.
 			emit_asm(status, `adr x9, ${value}\nldp x0, x1, [x9]\n`);
 		} else {
-			const size =
-				type_name === "uint8" ||
-				type_name === "int8" ||
-				type_name === "char" ||
-				type_name === "bool"
-					? 1
-					: type_name === "int16" || type_name === "uint16"
-						? 2
-						: 8;
-			if (size === 1) {
-				emit_asm(status, `adr x0, ${value}\nldrb w0, [x0]\n`);
-			} else if (size === 2) {
-				emit_asm(status, `adr x0, ${value}\nldrh w0, [x0]\n`);
-			} else {
-				emit_asm(status, `adr x0, ${value}\nldr x0, [x0]\n`);
-			}
+			emit_asm(status, `adr x0, ${value}\n`);
+			emit_asm(status, deref_load_instr("x0", type_name));
 		}
 	}
 }

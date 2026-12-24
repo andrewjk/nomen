@@ -1488,7 +1488,7 @@ function build_declaration(
 			// reads resolve — the same BUGS.md #5 shape as the class arm, with
 			// the value-struct storage. The spliced prologue emission is the
 			// initializer ASSIGNMENT (the constructor runs through `&name`).
-			if (node.is_module_init && !node.type.is_nullable) {
+			if (node.is_module_init) {
 				status.code += `${safe_name}`;
 			} else {
 				status.code += `struct ${mono_name} ${safe_name}`;
@@ -1600,7 +1600,8 @@ function build_declaration(
 			}
 			// IN FUNCTION: the flag starts 0 and the value (when present) is
 			// written with its companion flag below.
-			status.code += `;\nunsigned char ${flag} = 0`;
+			// (A file-scope one is defined there already.)
+			status.code += `;\n${node.is_module_init ? "" : "unsigned char "}${flag} = 0`;
 			if (node.value && !is_null) {
 				// A nullable function-call initializer
 				// (`var T? x = f(...)`, T a struct or scalar) writes both

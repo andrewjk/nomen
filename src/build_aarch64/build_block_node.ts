@@ -1,9 +1,10 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import { should_emit_definition } from "../build_c/utils/is_system_definition.ts";
 import emission_label from "../build_common/emission_label.ts";
+import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
-import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { takes_temp } from "../build_common/string_return_analysis.ts";
+import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { SIMPLE_TYPES } from "../built_in_types.ts";
 import { ungroup } from "../check/utils/hoist_array_temp.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -109,7 +110,9 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 				// literal one is set by the prologue.
 				const string_global =
 					decl.type?.name === "string" && !decl.type.is_array && !decl.type.is_view;
-				if (is_literal_init(decl.value) && !string_global) continue;
+				// (A `null` struct is main's to destroy, if it's ever set.)
+				const nullable_struct = is_nullable_struct_type(decl.type, status);
+				if (is_literal_init(decl.value) && !string_global && !nullable_struct) continue;
 				if (string_global) {
 					if (!status.string_globals) status.string_globals = new Set();
 					status.string_globals.add(decl.name);

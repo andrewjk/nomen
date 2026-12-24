@@ -34,7 +34,8 @@ import {
 	tuple_store_copies,
 	tuple_string_paths,
 } from "../build_common/tuple_join_copies.ts";
-import { is_float_type } from "../built_in_types.ts";
+import variable_type from "../build_common/variable_type.ts";
+import { get_built_in_type, is_float_type } from "../built_in_types.ts";
 import type { KnownNullStamp } from "../check/utils/known_null_fields.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
 import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
@@ -257,11 +258,11 @@ function find_var_size(name: string, status: BuildStatus): number {
 	// back to the checker's persistent variable types (e.g. a string concat
 	// reassignment `s = s + …` in a while loop must resolve to the 16-byte
 	// fat slot, or only the ptr half would be stored).
-	const vt = status.variable_types?.get(name);
-	if (vt) return aarch64_size(vt.name);
+	const vt = variable_type(name, status);
+	if (vt && !vt.is_array && get_built_in_type(vt.name)) return aarch64_size(vt.name);
 	// A root `var string` global (its declaration is in main's table).
 	if (status.string_globals?.has(name)) return 16;
-	return 8;
+	return vt && status.variable_types?.has(name) ? aarch64_size(vt.name) : 8;
 }
 
 function get_load_instruction(size: number): string {
@@ -474,12 +475,23 @@ function mark_init_field_write(target_var: string, field_name: string, status: B
 	}
 }
 
+/** Copy the struct at `x0` into the variable `name`, a file-scope one included. */
+function store_struct(name: string, size: number, status: BuildStatus): void {
+	const offset = status.stack_offsets?.get(name);
+	if (offset === undefined) {
+		emit_var_address(status, "x10", name);
+		ensure_newline(status);
+		emit_struct_copy("x0", "x10", 0, size, status);
+	} else {
+		emit_struct_copy("x0", "x29", offset, size, status);
+	}
+}
+
 /** Whether an assignment target is a nullable struct slot or nullable scalar slot. */
 function is_nullable_struct_assignment(node: AssignmentNode, status: BuildStatus): boolean {
 	if (node.left_value.node_type === "value") {
 		const name = (node.left_value as ValueNode).value;
-		const decl = status.scoped_declarations.find((d) => d.name === name);
-		const t = decl?.type || status.variable_types?.get(name);
+		const t = variable_type(name, status);
 		return is_nullable_struct_type(t, status) || is_nullable_scalar_type(t, status);
 	}
 	if (
@@ -620,14 +632,13 @@ function build_nullable_struct_assignment(
 		const reclaimable = has_field_records && !destroy_frees_fields;
 		const emit_displaced_destroy = () => {
 			if (!displaced_needs_destroy) return;
-			const dst_offset = status.stack_offsets?.get(name);
-			const flag_off = status.stack_offsets?.get(flag_name);
-			if (dst_offset === undefined || flag_off === undefined || flag_off < 0) return;
 			const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 			const skip = `.Lskip_displaced_${id}`;
-			emit_asm(status, `ldr x9, [x29, #${flag_off}]\n`);
+			emit_var_load(status, "x9", flag_name, 8);
+			ensure_newline(status);
 			emit_asm(status, `cbz x9, ${skip}\n`);
-			emit_asm(status, `add x0, x29, #${dst_offset}\n`);
+			emit_var_address(status, "x0", name);
+			ensure_newline(status);
 			emit_asm(
 				status,
 				`bl ${resolve_struct_name(type_name, decl_type?.type_args, status)}_destroy\n`,
@@ -701,8 +712,7 @@ function build_nullable_struct_assignment(
 				emit_var_store(status, "x9", name, scalar_size);
 			} else {
 				const struct_size = get_struct_size(type_name, status);
-				const dst_offset = status.stack_offsets?.get(name);
-				emit_struct_copy("x0", "x29", dst_offset ?? 0, struct_size, status);
+				store_struct(name, struct_size, status);
 			}
 			emit_asm(status, `ldr x9, [x0, #${is_scalar ? 8 : get_struct_size(type_name, status)}]\n`);
 			emit_var_store(status, "x9", flag_name, 8);
@@ -855,8 +865,7 @@ function build_nullable_struct_assignment(
 			emit_var_store(status, "x0", name, scalar_size);
 		} else {
 			const struct_size = get_struct_size(type_name, status);
-			const dst_offset = status.stack_offsets?.get(name);
-			emit_struct_copy("x0", "x29", dst_offset ?? 0, struct_size, status);
+			store_struct(name, struct_size, status);
 		}
 		if (rhs_flag_slot !== undefined || branch_flag_slot !== undefined) {
 			const flag_slot = rhs_flag_slot ?? branch_flag_slot!;
@@ -1579,8 +1588,7 @@ function build_assignment_inner(
 		node.left_value.node_type === "value"
 	) {
 		const name = (node.left_value as ValueNode).value;
-		const decl = status.scoped_declarations.find((d) => d.name === name);
-		const join_type = decl?.type ?? status.variable_types?.get(name);
+		const join_type = variable_type(name, status);
 		const join = branching_join(join_type, status);
 		// A word join whose struct is a Box<T>-wrapper (the stamped is_class
 		// heap-handle storage) re-runs like a struct join — a plain word store
@@ -2398,7 +2406,6 @@ function build_assignment_inner(
 					}
 				}
 			}
-			const lhs_decl = status.scoped_declarations.find((d) => d.name === name);
 			// Inside a loop body the scoped-declaration table is swapped out (see
 			// find_var_size) — fall back to the checker's persistent variable
 			// types so the displaced value is still destroyed (otherwise a value
@@ -2409,7 +2416,7 @@ function build_assignment_inner(
 			// keeps the FULL Type (type_args included). Without the args the
 			// displaced destroy of a generic-typed var emits the bare
 			// `<Struct>_destroy` (e.g. `Task_destroy`) that nothing defines.
-			const lhs_decl_type = lhs_decl?.type ?? status.variable_types?.get(name);
+			const lhs_decl_type = variable_type(name, status);
 			const lhs_type_name = lhs_decl_type?.name ?? "";
 			const needs_pre_destroy =
 				rhs_is_struct &&
@@ -2719,7 +2726,7 @@ function build_assignment_inner(
 		// Inside a loop body the scoped-declaration table is swapped out (see
 		// find_var_size) — fall back to the checker's persistent variable
 		// types so a float `x += f` in a loop still lowers to fadd.
-		const lhs_type_name = lhs_decl?.type?.name ?? status.variable_types?.get(name)?.name ?? "";
+		const lhs_type_name = lhs_decl?.type?.name ?? variable_type(name, status)?.name ?? "";
 		const store_op = get_store_instruction(size);
 		const store_reg = get_store_reg("x0", size);
 		if (paramReg) {

@@ -1976,6 +1976,9 @@ function build_declaration(
 		const global_is_null =
 			!node.value ||
 			(node.value.node_type === "value" && (node.value as ValueNode).value === "null");
+		// (Stores to the read-only stream fault: see emit_root_scalar.)
+		const writable = node.declaration !== "const";
+		if (writable) emit_data(status, ".data\n.p2align 3\n");
 		if (global_is_null) {
 			emit_data(status, `${node.name}: .space 8\n`);
 		} else {
@@ -1987,6 +1990,7 @@ function build_declaration(
 			if (aarch64_size(node.type.name) < 8) emit_data(status, `.p2align 3\n`);
 		}
 		emit_data(status, `${has_flag_name(node.name)}: .quad ${global_is_null ? 0 : 1}\n`);
+		if (writable) emit_data(status, ".text\n");
 		return;
 	}
 
@@ -4044,16 +4048,16 @@ function build_declaration(
 				// references undefined at link time. Storage follows the
 				// declaration's scope, not the prologue's build context.
 				emit_data(status, ".data\n");
-				emit_data(status, `.p2align 3\n${node.name}: .space ${total_size}\n`);
+				emit_data(status, `.p2align 3\n${node.name}: .space ${struct_size}\n`);
+				// The flag has a label of its own: any function can name it.
+				if (nullable_struct) emit_data(status, `${has_flag_name(node.name)}: .quad 0\n`);
 				emit_data(status, ".text\n");
-				if (nullable_struct) {
-					status.stack_offsets!.set(has_flag_name(node.name), -1);
-				}
 			} else {
-				emit_data(status, `${node.name}: .space ${total_size}\n`);
-				if (nullable_struct) {
-					status.stack_offsets!.set(has_flag_name(node.name), -1);
-				}
+				const writable = nullable_struct && node.declaration !== "const";
+				if (writable) emit_data(status, ".data\n.p2align 3\n");
+				emit_data(status, `${node.name}: .space ${struct_size}\n`);
+				if (nullable_struct) emit_data(status, `${has_flag_name(node.name)}: .quad 0\n`);
+				if (writable) emit_data(status, ".text\n");
 			}
 			// Initialize the companion flag for a nullable struct local:
 			// 0 for null/unset, 1 when a real value is assigned below — EXCEPT
@@ -4076,9 +4080,9 @@ function build_declaration(
 					!!node.value &&
 					node.value.node_type === "access" &&
 					is_nullable_struct_type(call_result_type(node.value), status);
-				const flag_off = status.stack_offsets!.get(has_flag_name(node.name));
-				if (status.function_return_label && flag_off !== undefined && flag_off >= 0) {
-					emit_asm(status, `str xzr, [x29, #${flag_off}]\n`);
+				const flag_name = has_flag_name(node.name);
+				if (status.function_return_label) {
+					emit_var_store(status, "xzr", flag_name, 8);
 					// Skip the hardcoded `1` for nullable-call initializers — the
 					// callee writes the real flag through the sret buffer.
 					const value_has_flag =
@@ -4094,10 +4098,10 @@ function build_declaration(
 						// `_has` word, not `1`.
 						load_nullable_has(node.value!, "x9", status);
 						ensure_newline(status);
-						emit_asm(status, `str x9, [x29, #${flag_off}]\n`);
+						emit_var_store(status, "x9", flag_name, 8);
 					} else if (!is_null_init && !value_is_nullable_call && !value_is_nullable_method_call) {
 						emit_asm(status, `mov x9, #1\n`);
-						emit_asm(status, `str x9, [x29, #${flag_off}]\n`);
+						emit_var_store(status, "x9", flag_name, 8);
 					}
 				}
 				// For a null initializer, the flag is 0 and there's no value to

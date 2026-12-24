@@ -37,6 +37,7 @@ import {
 } from "../build_common/string_return_analysis.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { tuple_local_owned_fields, tuple_store_copies } from "../build_common/tuple_join_copies.ts";
+import variable_type from "../build_common/variable_type.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
 import type { NirExpr } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -272,7 +273,7 @@ function build_assignment_inner(
 		const lhs_name = (node.left_value as ValueNode).value;
 		const lhs_hit = find_decl_in_c_scopes(status, lhs_name);
 		const join_type =
-			lhs_hit && lhs_hit.frame[lhs_hit.index] ? lhs_hit.frame[lhs_hit.index].type : undefined;
+			(lhs_hit && lhs_hit.frame[lhs_hit.index]?.type) ?? variable_type(lhs_name, status);
 		const join = join_type ? branching_join(join_type, status) : undefined;
 		if (join_type && join && join.kind !== "string") {
 			const temp = `_reassign_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
@@ -376,7 +377,7 @@ function build_assignment_inner(
 			: undefined;
 		const type_name = decl?.type?.name || "";
 		const slot_type = lhs_is_local
-			? (decl?.type ?? status.variable_types?.get(lhs_name))
+			? variable_type(lhs_name, status)
 			: (node.left_value as AccessNode).access.type;
 		const slot_struct_name = slot_type?.name
 			? slot_type.type_args?.length
@@ -2661,8 +2662,7 @@ function capture_build(node: any, status: BuildStatus): string {
 function lhs_nullable_struct_type(node: AssignmentNode, status: BuildStatus): boolean {
 	if (node.left_value.node_type === "value") {
 		const name = (node.left_value as ValueNode).value;
-		const decl = status.scoped_declarations.find((d) => d.name === name);
-		const t = decl?.type || status.variable_types?.get(name);
+		const t = variable_type(name, status);
 		return is_nullable_struct_type(t, status) || is_nullable_scalar_type(t, status);
 	}
 	if (
