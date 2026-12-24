@@ -1,10 +1,9 @@
 import {
 	box_field_mono,
 	enum_copy_is_deep as enum_copy_is_deep_shared,
+	enum_has_owned_payload,
 } from "../../build_common/box_clone.ts";
 import {
-	enum_payload_deep_copy_struct,
-	enum_payload_destroy_struct,
 	field_load_deep_copy,
 	has_destroy,
 	owned_fixed_string_array_length,
@@ -278,22 +277,7 @@ export function owning_buffer_enum_element(
 	const elem_name = node.name.substring("Buffer_".length);
 	const elem = status.enums.find((e) => e.name === elem_name && !e.is_generic);
 	if (!elem?.has_associated_data) return undefined;
-	let has_owned = false;
-	for (const c of elem.cases) {
-		for (const p of c.params) {
-			if (p.type.name === "string" && !p.type.is_array) {
-				has_owned = true;
-				continue;
-			}
-			const ps = status.structs.find((s) => s.name === p.type.name);
-			if (ps?.is_class || status.traits.find((t) => t.name === p.type.name)) return undefined;
-			if (enum_payload_destroy_struct(p, status)) {
-				if (!enum_payload_deep_copy_struct(p, status)) return undefined;
-				has_owned = true;
-			}
-		}
-	}
-	return has_owned ? elem : undefined;
+	return enum_copy_is_deep(elem, status) && enum_has_owned_payload(elem, status) ? elem : undefined;
 }
 
 /**

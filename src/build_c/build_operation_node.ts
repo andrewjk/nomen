@@ -7,6 +7,7 @@ import {
 } from "../build_common/nullable_struct.ts";
 import {
 	is_call_expression,
+	is_owned_result,
 	is_producer_call,
 	lazy_scope_value,
 } from "../build_common/string_return_analysis.ts";
@@ -170,7 +171,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		ns_tmp_counter += 1;
 		const ok_field = node.coalesce_ok_field || "value";
 		const fail_field = node.propagate_fail_field || "err";
-		const left_is_producer = is_producer_call(node.left_value);
+		const left_is_producer = is_owned_result(node.left_value);
 		const is_string = node.type?.name === "string";
 		status.code += `({ struct ${mono} _pb_${id} = `;
 		build_node(node.left_value, status);
@@ -248,7 +249,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		ns_tmp_counter += 1;
 		const field = node.coalesce_ok_field || "value";
 		const tag_const = `${mono}_ok`;
-		const left_is_producer = is_producer_call(node.left_value);
+		const left_is_producer = is_owned_result(node.left_value);
 		const right_is_producer = is_producer_call(node.right_value);
 		// A call's Result is a temp nobody else owns: when the fallback is
 		// taken, an owning error payload (an `mv error` case carrying a

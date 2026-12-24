@@ -1,5 +1,6 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import type_from_value_node from "../../build_c/utils/type_from_value_node.ts";
+import { enum_payload_enum } from "../../build_common/box_clone.ts";
 import { box_field_mono, enum_copy_is_deep } from "../../build_common/box_clone.ts";
 import {
 	enum_payload_deep_copy_struct,
@@ -1269,6 +1270,17 @@ export function emit_enum_payload_strdups_at(
 					emit_asm(status, `str x13, [${base_reg}, #${at}]\n`);
 					emit_asm(status, `${skip}:\n`);
 				}
+				continue;
+			}
+			const p_enum = enum_payload_enum(p, status);
+			if (p_enum) {
+				const skip = `.Lskip_eps_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+				emit_asm(status, `ldr x9, ${tag_addr}\n`);
+				emit_asm(status, `mov x10, #${case_index}\n`);
+				emit_asm(status, `cmp x9, x10\n`);
+				emit_asm(status, `b.ne ${skip}\n`);
+				emit_enum_payload_strdups_at(status, p_enum.name, base_reg, base_offset + payload_off);
+				emit_asm(status, `${skip}:\n`);
 				continue;
 			}
 			if ((p.type.name !== "string" || is_ref) && !p_struct) continue;

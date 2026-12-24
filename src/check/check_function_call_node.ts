@@ -1579,6 +1579,11 @@ export function type_contains_unresolved_param(type: Type, status: CheckStatus):
  */
 export function flatten_nested_generic_arg(t: Type, status: CheckStatus): Type {
 	if (!t.type_args?.length) return t;
+	if (status.enums.some((e) => e.name === t.name && e.is_generic)) {
+		const mono = clone_type(t);
+		instantiate_generic_type(mono, status);
+		return mono;
+	}
 	const inner_generic = status.structs.findLast((s) => s.name === t.name && s.is_generic);
 	if (!inner_generic || inner_generic.type_params.length !== t.type_args.length) return t;
 	if (type_contains_unresolved_param(t, status)) return t;
@@ -1615,6 +1620,9 @@ export function instantiate_generic_type(type: Type, status: CheckStatus) {
 			// Recursive: a nested arg (`Wrapper<List<T>>` inside a generic) still
 			// references T through the inner instantiation — defer the whole thing.
 			if (args.some((t) => type_contains_unresolved_param(t, status))) return;
+			// (An enum argument, `List<T ! E>`, is rewritten to its mono below:
+			// the element's cases are found by that name.)
+			for (const arg of args) instantiate_generic_type(arg, status);
 			monomorphize(generic, args, status);
 			return;
 		}

@@ -1,3 +1,4 @@
+import { enum_payload_enum } from "../build_common/box_clone.ts";
 import {
 	enum_payload_deep_copy_struct,
 	enum_payload_destroy_struct,
@@ -218,6 +219,11 @@ function build_tagged_union_enum(
 					// (enum_copy_is_deep reports false — the same posture as
 					// reference payloads) and callers transfer instead.
 					const p_struct = enum_payload_deep_copy_struct(p, status);
+					const p_enum = enum_payload_enum(p, status);
+					if (p_enum) {
+						const at = `r._data._${c.name}.${p.name}`;
+						status.code += `if (r.tag == ${node.name}_${c.name}) { ${at} = ${p_enum.name}_copy(${at}); }\n`;
+					}
 					if (!p_struct) continue;
 					status.code += `if (r.tag == ${node.name}_${c.name}) { r._data._${c.name}.${p.name} = ${p_struct.name}_copy(&r._data._${c.name}.${p.name}); }\n`;
 				}

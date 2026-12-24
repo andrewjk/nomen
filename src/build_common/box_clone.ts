@@ -48,6 +48,38 @@ export function box_pointee_type(box_mono: StructNode): Type | undefined {
 	return box_mono.fields[0]?.type;
 }
 
+/**
+ * The enum of a case payload that is itself an enum with payloads (the error
+ * of a `T ! E`). It lives inline, so copying or freeing the outer value has to
+ * copy or free it too.
+ */
+export function enum_payload_enum(
+	p: { type: Type },
+	table: { enums?: EnumNode[] },
+): EnumNode | undefined {
+	const t = p.type;
+	if (!t.name || t.is_array || t.is_ref || t.is_view || t.is_nullable) return undefined;
+	return table.enums?.find((e) => e.name === t.name && e.has_associated_data);
+}
+
+/**
+ * Whether a buffer of `elem` has to copy and free its elements' payloads: a
+ * string, or a struct or enum that owns heap memory.
+ */
+export function enum_has_owned_payload(
+	elem: EnumNode,
+	table: StructTable & { enums?: EnumNode[] },
+): boolean {
+	return elem.cases.some((c) =>
+		c.params.some((p) => {
+			if (p.type.name === "string" && !p.type.is_array) return true;
+			if (enum_payload_destroy_struct(p, table)) return true;
+			const nested = enum_payload_enum(p, table);
+			return !!nested && enum_has_owned_payload(nested, table);
+		}),
+	);
+}
+
 /** Whether `<E>_copy` yields a fully independent value: no case payload is a
  *  class/trait reference (those are shared pointers the copy cannot
  *  duplicate — a cloned blob sharing one would free it twice at teardown),
@@ -57,7 +89,7 @@ export function box_pointee_type(box_mono: StructNode): Type | undefined {
  *  non-copyable posture as reference payloads). */
 export function enum_copy_is_deep(
 	elem: EnumNode,
-	table: StructTable & { traits?: { name: string }[] },
+	table: StructTable & { traits?: { name: string }[]; enums?: EnumNode[] },
 ): boolean {
 	for (const c of elem.cases) {
 		for (const p of c.params) {
@@ -65,6 +97,8 @@ export function enum_copy_is_deep(
 			if (ps?.is_class || table.traits?.some((t) => t.name === p.type.name)) return false;
 			if (enum_payload_destroy_struct(p, table) && !enum_payload_deep_copy_struct(p, table))
 				return false;
+			const nested = enum_payload_enum(p, table);
+			if (nested && !enum_copy_is_deep(nested, table)) return false;
 		}
 	}
 	return true;

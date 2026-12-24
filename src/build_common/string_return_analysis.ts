@@ -110,6 +110,14 @@ export function drop_taken_temp(node: BaseNode, status: { moved?: Set<string> })
 }
 
 /**
+ * Whether `!!` or `!` owns the result it opens. Every call's is: a container
+ * read (`xs.at(0) !! x`) hands out a copy, though it's declared `ref out`.
+ */
+export function is_owned_result(node: BaseNode): boolean {
+	return is_producer_call(node) || is_owned_scrutinee(node);
+}
+
+/**
  * Whether a match owns its scrutinee: a call's result, or a hidden temp it
  * reads. Any other variable or a field is its owner's.
  */

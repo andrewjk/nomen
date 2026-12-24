@@ -158,7 +158,12 @@ function hoist_method(
 		return undefined;
 	}
 	if (func.name.startsWith("#")) {
-		add_error(status, "not_allowed_on_enum", `'${func.name}' is not allowed on an enum`, func.start);
+		add_error(
+			status,
+			"not_allowed_on_enum",
+			`'${func.name}' is not allowed on an enum`,
+			func.start,
+		);
 		return undefined;
 	}
 	if (self_param?.is_self_param) {

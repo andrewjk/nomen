@@ -16,6 +16,7 @@ import {
 import string_literal_length from "../build_common/string_literal_length.ts";
 import {
 	is_call_expression,
+	is_owned_result,
 	is_producer_call,
 	lazy_scope_value,
 	drop_taken_temp,
@@ -1836,7 +1837,7 @@ function build_operation_node_root(
 		// test/errors.test.ts): a PRODUCER arm (a call) transfers its fresh
 		// buffer; a variable read or a literal aliases its owner or rodata,
 		// so the pair is strdup'd into an independently owned copy.
-		const left_is_producer = is_producer_call(node.left_value);
+		const left_is_producer = is_owned_result(node.left_value);
 		const right_is_producer = is_producer_call(node.right_value);
 		const is_string = node.type?.name === "string";
 		build_operand(node.left_value, "x0", status);
@@ -1952,7 +1953,7 @@ function build_operation_node_root(
 		const fail_off = has_fail_payload
 			? get_enum_payload_offset(mono, "fail", fail_field, status)
 			: 0;
-		const left_is_producer = is_producer_call(node.left_value);
+		const left_is_producer = is_owned_result(node.left_value);
 		const is_string = node.type?.name === "string";
 		const fail_string_payload = fail_case?.params[0]?.type.name === "string";
 
