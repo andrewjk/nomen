@@ -3,7 +3,7 @@ import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
-import { is_owned_string_branch_value } from "../build_common/string_return_analysis.ts";
+import { drop_taken_temp, takes_temp, is_owned_string_branch_value } from "../build_common/string_return_analysis.ts";
 import { tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import LetNode from "../nodes/LetNode.ts";
 import type Type from "../nodes/Type.ts";
@@ -18,7 +18,7 @@ import build_node from "./build_node.ts";
 import { load_nullable_has } from "./build_operation_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_strdup } from "./utils/audit.ts";
-import { emit_string_field_strdups_at } from "./utils/auto_destroy.ts";
+import { emit_string_field_strdups_at, mark_local_moved_flag } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_var_address, emit_var_store } from "./utils/stack_var.ts";
 import { emit_struct_copy } from "./utils/struct_layout.ts";
@@ -41,6 +41,9 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 	// branching arm (`-> if c -> a else -> b`) joins through the SAME
 	// return_assign (the prefix protocol): its own lets already stored the
 	// slot, so only the nested build runs here.
+	drop_taken_temp(node.value, status);
+	// A `mv` struct's exits go by its run-time flag (the arm may not run).
+	if (takes_temp(node.value)) mark_local_moved_flag(status, (node.value as ValueNode).value);
 	const joins_through_branches =
 		node.value.node_type === "if" ||
 		node.value.node_type === "match" ||

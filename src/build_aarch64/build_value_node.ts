@@ -3,18 +3,21 @@ import decode_char_literal from "../build_common/decode_char_literal.ts";
 import emission_label from "../build_common/emission_label.ts";
 import fold_string_const from "../build_common/fold_string_const.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { MOVED_ENUM_TAG, moved_enum } from "../build_common/moved_enum.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { is_signed_int_type, is_signed_type } from "../built_in_types.ts";
 import { is_int_literal, to_decimal_string } from "../int_literal.ts";
 import ValueNode from "../nodes/ValueNode.ts";
+import { emit_address_of } from "./build_access_node.ts";
 import build_node from "./build_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_descriptor_address, materialize_func_value_a64 } from "./utils/closure_a64.ts";
-import { emit_asm } from "./utils/code_buffer.ts";
+import { emit_enum_payload_strdups_at } from "./utils/auto_destroy.ts";
+import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import { allocate_stack_space } from "./utils/stack_var.ts";
 import { emit_string_pair_load } from "./utils/string_pair.ts";
-import { get_enum_size, get_struct_size } from "./utils/struct_layout.ts";
+import { emit_struct_copy, get_enum_size, get_struct_size } from "./utils/struct_layout.ts";
 
 let string_counter = 0;
 
@@ -144,6 +147,27 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 		// A string `+` chain of literals/other consts folds to one literal
 		// (see fold_string_const) — otherwise every use rebuilds the chain.
 		build_node(fold_string_const(inlined, status.top_level_consts!) ?? inlined.value, status);
+		return;
+	}
+
+	const moved = moved_enum(node, status);
+	if (moved) {
+		const size = get_enum_size(moved.enum_node.name, status);
+		const temp = allocate_stack_space(status, size, 8);
+		const slot = new ValueNode(node.start, node.value, node.type);
+		emit_address_of(slot, status);
+		ensure_newline(status);
+		emit_asm(status, `add x1, x29, #${temp}\n`);
+		emit_struct_copy("x0", "x1", 0, size, status);
+		if (!moved.is_param) {
+			emit_asm(status, `mov x9, #${MOVED_ENUM_TAG}\n`);
+			emit_asm(status, `str x9, [x0]\n`);
+		}
+		emit_asm(status, `add x0, x29, #${temp}\n`);
+		if (moved.is_param) {
+			emit_enum_payload_strdups_at(status, moved.enum_node.name, "x0");
+			emit_asm(status, `add x0, x29, #${temp}\n`);
+		}
 		return;
 	}
 

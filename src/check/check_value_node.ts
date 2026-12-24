@@ -6,6 +6,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { find_mono_enum, monomorphize_enum } from "./utils/enum_mono.ts";
 import { const_literal, enclosing_const_declaration } from "./utils/literal_const.ts";
+import { reject_borrowed_payload_move } from "./utils/take_owned.ts";
 import type_from_value from "./utils/type_from_value.ts";
 
 // Names other languages use for values Nomen spells differently.
@@ -150,6 +151,9 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 			`'${node.value}' is borrowed from the caller and cannot be moved --> declare the parameter \`mv\``,
 			node.start,
 		);
+		return false;
+	}
+	if (node.is_moved && decl_value?.case_binding_of && reject_borrowed_payload_move(node, status)) {
 		return false;
 	}
 	if (decl_value?.borrow_invalidated && !status.is_assignment_target) {

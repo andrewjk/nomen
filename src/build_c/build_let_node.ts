@@ -1,6 +1,6 @@
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
-import { is_owned_string_branch_value } from "../build_common/string_return_analysis.ts";
+import { drop_taken_temp, is_owned_string_branch_value } from "../build_common/string_return_analysis.ts";
 import { tuple_store_copies } from "../build_common/tuple_join_copies.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
 import LetNode from "../nodes/LetNode.ts";
@@ -31,6 +31,7 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 	// here would wrap a statement in an expression (`w = if (…) {…}` is
 	// invalid C). Push the join target down instead; the nested if/match/
 	// switch builds see the same return_assign.
+	drop_taken_temp(node.value, status);
 	const joins_through_branches =
 		node.value.node_type === "if" ||
 		node.value.node_type === "match" ||

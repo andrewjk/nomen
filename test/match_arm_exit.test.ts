@@ -288,7 +288,7 @@ func call = (out Value ! CallError) {
 	var n = 0
 	while true {
 		var r = attempt(n)
-		match r {
+		match mv r {
 			case .ok(v) {
 				return v.deep_copy()
 			}

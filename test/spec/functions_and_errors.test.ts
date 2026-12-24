@@ -628,6 +628,44 @@ Console.write("\\{body}")
 			expect(compile_module(body)).toEqual([]);
 		});
 
+		test("taking an owned value out of a named result takes the result", () => {
+			const pre = `
+error LoadError {
+    case missing
+}
+
+mv struct Doc {
+    mv string text
+}
+
+func load = (int id, out Doc ! LoadError) {
+    if id < 0 {
+        return .missing
+    }
+    return Doc("doc \\{id}")
+}
+
+const r = load(1)
+`;
+			expect(
+				compile_module(`${pre}
+const doc = mv r !! Doc("")             // takes r
+
+const text = match mv load(2) {
+    case .ok(d) -> d.text.copy()
+    case .fail(_) -> "none"
+}
+Console.write("\\{doc.text} \\{text}")
+`),
+			).toEqual([]);
+			expect(
+				compile_module(`${pre}
+const doc = r !! Doc("")
+Console.write(doc.text)
+`).map((e) => e.code),
+			).toEqual(["unwrap_borrows_payload"]);
+		});
+
 		test("postfix ! propagates through statements and returns", () => {
 			const body = `
 error FetchError {

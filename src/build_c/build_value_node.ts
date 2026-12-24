@@ -1,6 +1,7 @@
 import { find_enum_for_case } from "../build_common/find_enum.ts";
 import fold_string_const from "../build_common/fold_string_const.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { MOVED_ENUM_TAG, moved_enum } from "../build_common/moved_enum.ts";
 import reencode_hex_escapes from "../build_common/string_escapes.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
@@ -95,6 +96,14 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 			}
 			return;
 		}
+	}
+	const moved = moved_enum(node, status);
+	if (moved) {
+		const name = c_function_name(value);
+		status.code += moved.is_param
+			? `${moved.enum_node.name}_copy(${name})`
+			: `({ __typeof__(${name}) _mv = ${name}; ${name}.tag = ${MOVED_ENUM_TAG}; _mv; })`;
+		return;
 	}
 	if (value === "null") value = "0";
 	else if (value === "true") value = "1";

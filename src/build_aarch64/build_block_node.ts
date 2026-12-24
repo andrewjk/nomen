@@ -3,6 +3,7 @@ import { should_emit_definition } from "../build_c/utils/is_system_definition.ts
 import emission_label from "../build_common/emission_label.ts";
 import { function_returns_owned } from "../build_common/string_return_analysis.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { takes_temp } from "../build_common/string_return_analysis.ts";
 import { SIMPLE_TYPES } from "../built_in_types.ts";
 import { ungroup } from "../check/utils/hoist_array_temp.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
@@ -254,7 +255,9 @@ export default function build_block_node(node: BlockNode, status: BuildStatus) {
 				// else -> b)`) has its condition's temporaries built here, in
 				// the arm's own scope, which frees them.
 				const value = child.node_type === "let" ? ungroup((child as LetNode).value) : undefined;
-				emit_allocations(value && holds_branch(value) ? value : child, status);
+				// (So has a `let __t_N`: the value built ahead of it.)
+				const hoisted = value && (holds_branch(value) || takes_temp(value));
+				emit_allocations(hoisted ? value : child, status);
 			}
 			// Statement-boundary flag reset (defense in depth for the
 			// `last_result_is_heap` contract): the flag is only meaningful

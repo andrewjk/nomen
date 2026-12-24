@@ -14,6 +14,7 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import copy_borrowed_coalesce from "./utils/copy_borrowed_coalesce.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
+import { take_yielded_variable } from "./utils/take_owned.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 
@@ -61,6 +62,7 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 	}
 
 	await_async_yield(node, status);
+	if (!take_yielded_variable(node, status)) return;
 
 	const old_expected_type = status.expected_type;
 	if (func?.return_type?.name && func.return_type.name !== "?") {

@@ -5,6 +5,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
 import { is_block_node } from "../nodes/check_node_type.ts";
+import DeclarationNode from "../nodes/DeclarationNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import MatchNode from "../nodes/MatchNode.ts";
@@ -30,6 +31,12 @@ import {
 } from "./utils/moved_variables.ts";
 import { type_owns_heap } from "./utils/ownership.ts";
 import { park_allocations, restore_allocations } from "./utils/park_allocations.ts";
+import {
+	is_move_only,
+	moves_binding,
+	reject_borrowed_unwrap,
+	take_moved_operand,
+} from "./utils/take_owned.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
@@ -39,6 +46,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	// is reported below as the coalesce's own error, not as a null read.
 	const saved_allow_null = status.allow_null_value;
 	if (match_node.from_early_exit) status.allow_null_value = true;
+	match_node.value = take_moved_operand(match_node.value, status);
 	check_node(match_node.value, status);
 	status.allow_null_value = saved_allow_null;
 	const match_type = type_from_value_node(match_node.value, status);
@@ -138,6 +146,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	// what gets checked (and exhaustiveness applies per level). With flat
 	// arms retired from plain `match`, this only fires for `try/catch`.
 	rewrite_flat_error_arms(match_node, match_type, status);
+	if (scrutinee_is_owned_temp(match_node)) own_moved_case_bindings(match_node, status);
 
 	// The scrutinee's pending hoisted temps (an argument hoisted out of the
 	// match value — `_param_0 = [1, 2, 3]`) belong to the STATEMENT this
@@ -212,7 +221,14 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 				// A wrapped payload (`Option<int?>.some(v)`, generic_arg_wrap)
 				// binds the wrapper under a hidden name; the arm sees the
 				// unwrapped value.
-				unwrap_case_bindings(match_case.params!, enum_case.params, match_case.branch, case_status);
+				const owned = is_owned_scrutinee(match_node.value);
+				unwrap_case_bindings(
+					match_case.params!,
+					enum_case.params,
+					match_case.branch,
+					case_status,
+					owned ? undefined : case_status.values.at(-1)?.case_binding_of,
+				);
 			}
 		}
 
@@ -508,6 +524,8 @@ function mount_try_catch(
 		return false;
 	}
 
+	reject_borrowed_unwrap(match_node.value, ok_case?.params[0]?.type, status);
+
 	for (const arm of match_node.cases) {
 		const arm_text = match_case_shorthand(arm.match_value);
 		if (arm_text === ".ok") {
@@ -669,6 +687,43 @@ function mark_moved_out_case_bindings(match_node: MatchNode, status: CheckStatus
 		if (!match_node.payload_moved_out.includes(case_name)) {
 			match_node.payload_moved_out.push(case_name);
 		}
+	}
+}
+
+/**
+ * An arm of an owned scrutinee that moves its binding out some other way
+ * (`case .ok(v) { log(v.text); return v }`, `eat(mv v)` on one path): the
+ * binding becomes a local of the arm, which owns the payload from the start
+ * (`const v = mv _payload_N`), so its moves are any local's.
+ */
+function own_moved_case_bindings(match_node: MatchNode, status: CheckStatus): void {
+	const scrutinee_enum = matched_enum(match_node, status);
+	if (!scrutinee_enum) return;
+	for (const arm of match_node.cases) {
+		const params = arm.params;
+		const case_name = match_case_shorthand(arm.match_value)?.substring(1);
+		const enum_case = scrutinee_enum.cases.find((c) => c.name === case_name);
+		if (!params?.length || !case_name || !enum_case) continue;
+		if (match_node.payload_moved_out?.includes(case_name)) continue;
+		const owned = params.map((_, i) => is_move_only(enum_case.params[i]?.type, status));
+		if (!params.some((p, i) => owned[i] && moves_binding(arm.branch, p))) continue;
+		// The reclaim is per case: every payload it would have freed moves.
+		// (A case that also holds one with rules of its own keeps them all.)
+		if (enum_case.params.some((p, i) => !owned[i] && type_owns_heap(p.type, status))) continue;
+		for (const [i, name] of params.entries()) {
+			if (!owned[i]) continue;
+			const payload = `_payload_${status.var_name_counter.value++}`;
+			const read = new ValueNode(arm.branch.start, payload);
+			read.is_moved = true;
+			read.is_case_move = true;
+			params[i] = payload;
+			if (name !== "_") {
+				arm.branch.statements.unshift(
+					new DeclarationNode(arm.branch.start, "private", "const", name, undefined, read),
+				);
+			}
+		}
+		(match_node.payload_moved_out ??= []).push(case_name);
 	}
 }
 

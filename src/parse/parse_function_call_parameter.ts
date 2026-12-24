@@ -3,6 +3,7 @@ import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import parse_expression from "./parse_expression.ts";
 import type ParseStatus from "./ParseStatus.ts";
 import accept from "./utils/accept.ts";
+import { mark_moved_unwrap } from "./utils/mark_moved.ts";
 import peek_current from "./utils/peek_current.ts";
 import peek_next from "./utils/peek_next.ts";
 
@@ -32,7 +33,7 @@ export default function parse_function_call_parameter(
 		if (!node.ref_param_indices) node.ref_param_indices = [];
 		node.ref_param_indices.push(param_index);
 	}
-	if (is_move) {
+	if (is_move && !mark_moved_unwrap(param)) {
 		if (!node.move_param_indices) node.move_param_indices = [];
 		node.move_param_indices.push(param_index);
 	}

@@ -11,6 +11,7 @@ import {
 	scan_self_string_field_writes,
 } from "../build_common/scan_self_string_writes.ts";
 import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
+import { move_enum_payload_arg, moved_enum } from "../build_common/moved_enum.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
@@ -571,6 +572,11 @@ export function emit_direct_field_load(
 }
 
 export function emit_address_of(node: BaseNode, status: BuildStatus) {
+	if (node.node_type === "value" && moved_enum(node as ValueNode, status)) {
+		build_node(node, status);
+		ensure_newline(status);
+		return;
+	}
 	if (node.node_type === "value") {
 		const name = (node as ValueNode).value;
 		// A bare enum-shorthand case value (`.refused`, rewritten to
@@ -2530,6 +2536,7 @@ function build_access_method(
 								.find((d) => d.name === vname);
 							const tname = decl?.type?.name ?? (m_arg as { type?: { name?: string } }).type?.name;
 							if (tname === "string") continue;
+							if (move_enum_payload_arg(m_arg, decl?.type, status)) continue;
 						}
 						mark_moved_if_struct(access_func.params[idx], status);
 					}

@@ -24,6 +24,7 @@ import {
 import { mono_type_name, resolve_struct_type } from "../build_common/mono_name.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
+import { moved_enum, moved_enum_swap } from "../build_common/moved_enum.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import {
 	is_borrow_accessor_carrier,
@@ -209,6 +210,11 @@ export default function build_declaration_node(
 		if (inferred?.name) node.type = clone_type(inferred);
 	}
 	build_declaration(node, status, nir_init, nir_swap);
+	const swap_store = moved_enum_swap(node, status);
+	if (swap_store) {
+		status.code += ";\n";
+		build_node(swap_store, status);
+	}
 	// An owning binding of an element read (`const s = a.at(0)` over `mv`
 	// structs, checker-stamped): the initializer left a bitwise image of the
 	// slot, which the binding must not own — replace it with a deep copy.
@@ -1263,7 +1269,10 @@ function build_declaration(
 			// pair's buffer is dropped (the new binding holds the copied
 			// pair), and a flagged mv struct sets its flag. Splicing instead
 			// made the reassignment free the buffer the new binding owns.
-			if (!(node.value as ValueNode).donor_reinit || !release_moved_donor(node, status)) {
+			// So does a move on one path only: the other paths still own it.
+			const keeps =
+				(node.value as ValueNode).donor_reinit || !!owning_flagged_donor(node.value!, status);
+			if (!keeps || !release_moved_donor(node, status)) {
 				splice_decl_from_c_scopes(status, (node.value as ValueNode).value);
 			}
 			// A moved fixed array (`const m = mv a`, a pointer alias in C)
@@ -2428,6 +2437,16 @@ function array_buffer_c(
 	return `${name} = malloc(${bytes});\n`;
 }
 
+/** Whether a moved donor is an enum (its tag records the move) or a `mv` struct with a flag. */
+function owning_flagged_donor(value: BaseNode, status: BuildStatus): boolean {
+	if (moved_enum(value as ValueNode, status)) return true;
+	const type = type_from_value_node(value);
+	if (!type?.name || type.is_array || type.is_nullable) return false;
+	const name = mono_type_name(type);
+	if (name.startsWith("_Tuple_") || name.startsWith("_Anon_")) return false;
+	return !!status.structs.find((s) => s.name === name && s.is_owning && !s.is_class);
+}
+
 /**
  * Invalidate the donor of `const t = mv x` in place instead of dropping it
  * from scope tracking. Returns false when the donor has no run-time moved
@@ -2448,6 +2467,7 @@ function release_moved_donor(node: DeclarationNode, status: BuildStatus): boolea
 		// release_moved_heap_array spliced it already.
 		return true;
 	}
+	if (moved_enum(node.value as ValueNode, status)) return true;
 	const flag = status.c_mv_owns_flags?.get(donor);
 	if (!flag) return false;
 	status.pending_mv_owns_sets ??= [];

@@ -12,6 +12,7 @@ import {
 	struct_needs_auto_destroy,
 } from "../build_common/destroy_analysis.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
+import { moved_enum } from "../build_common/moved_enum.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
@@ -1207,7 +1208,11 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				for (let offset = 0; offset < struct_size; offset += 8) {
 					emit_asm(status, `str xzr, [x8, #${offset}]\n`);
 				}
-			} else if (node.value.node_type === "value" && !(node.value as ValueNode).is_enum_shorthand) {
+			} else if (
+				node.value.node_type === "value" &&
+				!(node.value as ValueNode).is_enum_shorthand &&
+				!moved_enum(node.value as ValueNode, status)
+			) {
 				const var_name = (node.value as ValueNode).value;
 				const paramReg = status.function_param_regs?.get(var_name);
 				if (paramReg) {

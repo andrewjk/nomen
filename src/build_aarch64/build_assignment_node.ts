@@ -28,6 +28,7 @@ import {
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import { drop_taken_temp, is_string_borrow } from "../build_common/string_return_analysis.ts";
+import { moved_enum, moved_enum_swap } from "../build_common/moved_enum.ts";
 import {
 	tuple_local_owned_fields,
 	tuple_store_copies,
@@ -1266,7 +1267,7 @@ export function get_source_address(value: BaseNode, status: BuildStatus, nir?: N
 		get_source_address((value as any).base, status);
 		return;
 	}
-	if (value.node_type === "value") {
+	if (value.node_type === "value" && !moved_enum(value as ValueNode, status)) {
 		const name = (value as ValueNode).value;
 		const paramReg = status.function_param_regs?.get(name);
 		if (paramReg) {
@@ -1412,6 +1413,12 @@ export default function build_assignment_node(
 	nir_rhs?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	const swap_store = moved_enum_swap({ value: node.right_value, swap: node.swap }, status);
+	if (swap_store) {
+		build_assignment_node(new AssignmentNode(node.start, node.left_value, node.right_value), status);
+		build_assignment_node(swap_store, status);
+		return;
+	}
 	drop_taken_temp(node.right_value, status);
 	const target = node.left_value.node_type === "value" ? (node.left_value as ValueNode) : undefined;
 	const name = target?.value;

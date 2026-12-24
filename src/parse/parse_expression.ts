@@ -47,6 +47,7 @@ import get_index from "./utils/get_index.ts";
 import parse_embed_file from "./utils/parse_embed_file.ts";
 import { parse_type_argument } from "./utils/parse_func_type.ts";
 import parse_qualified_name from "./utils/parse_qualified_name.ts";
+import mark_moved from "./utils/mark_moved.ts";
 import peek_current from "./utils/peek_current.ts";
 
 function restructure_op(
@@ -528,7 +529,7 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 				// `f(a)(b)`: calling a call's result isn't supported, and
 				// used to drop the first call silently.
 				if (paren_after_call(node, status)) {
-					if (is_move) node.is_moved = true;
+					if (is_move) mark_moved(node);
 					return node;
 				}
 				accept("(", status);
@@ -696,7 +697,7 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 			case "/=":
 			case "%=": {
 				if (!allow_assignment) {
-					if (is_move) node.is_moved = true;
+					if (is_move) mark_moved(node);
 					return node;
 				}
 				const op = consume(status);
@@ -710,7 +711,7 @@ export default function parse_expression(status: ParseStatus, allow_assignment =
 				break;
 			}
 			default: {
-				if (is_move) node.is_moved = true;
+				if (is_move) mark_moved(node);
 				return node;
 			}
 		}

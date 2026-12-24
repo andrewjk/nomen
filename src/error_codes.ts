@@ -509,6 +509,7 @@ export const ERROR_CODES = {
 	unterminated_block_comment_close: "error",
 	unterminated_string_close: "error",
 	unused_function: "warning",
+	unwrap_borrows_payload: "error",
 	update_const: "error",
 	use_after_mv: "error",
 	use_c_constructor_default: "error",

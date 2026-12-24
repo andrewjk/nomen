@@ -16,6 +16,7 @@ import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable
 import { ref_string_slot_plan } from "../build_common/ref_string_slot.ts";
 import { scan_ref_string_param_writes } from "../build_common/scan_ref_string_writes.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
+import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { get_built_in_type, is_float_type } from "../built_in_types.ts";
@@ -356,6 +357,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 								.find((d) => d.name === vname);
 							const tname = decl?.type?.name ?? (m_arg as { type?: { name?: string } }).type?.name;
 							if (tname === "string") continue;
+							if (move_enum_payload_arg(m_arg, decl?.type, status)) continue;
 						}
 						mark_moved_if_struct(node.params[idx], status);
 					}

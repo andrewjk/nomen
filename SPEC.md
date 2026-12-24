@@ -2303,6 +2303,35 @@ Console.write("\{body}")
 
 It is a compile error if the left operand isn't a result or the fallback has the wrong type.
 
+If the success value owns memory it can only move (an `mv struct`, a `List<T>`), and a named result still holds it. Taking it out takes the whole result, so write `mv`. The same goes for `r!`, and for a `match` arm that returns or yields the value:
+
+```
+error LoadError {
+    case missing
+}
+
+mv struct Doc {
+    mv string text
+}
+
+func load = (int id, out Doc ! LoadError) {
+    if id < 0 {
+        return .missing
+    }
+    return Doc("doc \{id}")
+}
+
+const r = load(1)
+const doc = mv r !! Doc("")             // takes r
+
+const text = match mv load(2) {
+    case .ok(d) -> d.text.copy()
+    case .fail(_) -> "none"
+}
+```
+
+To read the value and keep the result, `match` it without `mv`: the arm borrows it.
+
 ### Early-Exit Coalesce (`?? return`, `!! return`)
 
 Instead of a fallback value, `??` and `!!` can take an exit: `return` (with an

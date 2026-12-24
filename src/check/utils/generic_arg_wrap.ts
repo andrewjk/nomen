@@ -522,6 +522,7 @@ export function unwrap_case_bindings(
 	params: ParameterNode[],
 	branch: { statements: BaseNode[]; start: number },
 	status: CheckStatus,
+	owner?: string,
 ): void {
 	for (let i = 0; i < names.length; i++) {
 		const type = params[i]?.type;
@@ -540,9 +541,9 @@ export function unwrap_case_bindings(
 			new ValueNode(branch.start, hidden, clone_type(type)),
 			field,
 		);
-		branch.statements.unshift(
-			new DeclarationNode(branch.start, "private", "const", name, undefined, read),
-		);
+		const binding = new DeclarationNode(branch.start, "private", "const", name, undefined, read);
+		binding.case_binding_of = owner;
+		branch.statements.unshift(binding);
 	}
 }
 

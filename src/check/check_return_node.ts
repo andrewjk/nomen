@@ -39,6 +39,7 @@ import {
 	is_owning_struct_type_requiring_move,
 } from "./utils/ownership.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
+import { is_move_only, reject_borrowed_payload_move } from "./utils/take_owned.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
@@ -106,6 +107,19 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 	// new resolution machinery. Non-shorthand values lift by their checked
 	// type — the post-check wrap below.
 	const fn = func as FunctionNode | null;
+	const returned = get_inner_value_node(ret.value);
+	const lends = fn?.returns_borrow || fn?.return_type?.is_view || fn?.return_type?.is_ref;
+	if (returned && !returned.is_moved && !lends && !ret.hands_over_matches?.length) {
+		if (reject_borrowed_payload_move(returned, status)) return;
+	}
+	// The caller frees the enum it passed (moved_enum), so a returned `mv`
+	// enum parameter is handed over like any other move of it.
+	const returned_param = returned && fn?.params.find((p) => p.name === returned.value);
+	if (returned && returned_param?.is_moved && !lends && is_move_only(returned_param.type, status)) {
+		if (status.enums.some((e) => e.name === mono_type_name(returned_param.type))) {
+			returned.is_moved = true;
+		}
+	}
 	const fn_members = fn?.result_error_types ?? [];
 	const fn_composed = fn_members.length > 1;
 	// `.case` shorthand and `.case(args)` payload shorthand both arrive as a

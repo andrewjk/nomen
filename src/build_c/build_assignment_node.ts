@@ -25,6 +25,7 @@ import {
 	mono_type_name,
 	resolve_struct_type,
 } from "../build_common/mono_name.ts";
+import { moved_enum_swap } from "../build_common/moved_enum.ts";
 import { has_null_chain } from "../build_common/null_chain.ts";
 import { call_result_type, is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
@@ -117,6 +118,14 @@ export default function build_assignment_node(
 	nir_rhs?: NirExpr | null,
 	nir_swap?: NirExpr | null,
 ) {
+	const swap_store = moved_enum_swap({ value: node.right_value, swap: node.swap }, status);
+	if (swap_store) {
+		build_assignment_node(new AssignmentNode(node.start, node.left_value, node.right_value), status);
+		status.code += ";\n";
+		build_assignment_node(swap_store, status);
+		status.code += ";\n";
+		return;
+	}
 	drop_taken_temp(node.right_value, status);
 	const name =
 		node.left_value.node_type === "value" ? (node.left_value as ValueNode).value : undefined;

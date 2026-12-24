@@ -189,3 +189,26 @@ export function reclaim_to_loop_body(status: BuildStatus): number | undefined {
 	stack[stack.length - 1].length = 0;
 	return loopBodyIdx;
 }
+
+/**
+ * A local moved into a case payload: the payload owns it now. A `mv` struct
+ * says so with its run-time flag, since the case may be built on one path
+ * only; any other donor leaves the frame.
+ */
+export function release_payload_donor(
+	hit: { frame: DeclarationNode[]; index: number },
+	status: BuildStatus,
+): void {
+	const decl = hit.frame[hit.index];
+	const flag = status.c_mv_owns_flags?.get(decl.name);
+	const type_name = decl.type.name ?? "";
+	const owning =
+		!type_name.startsWith("_Tuple_") &&
+		!type_name.startsWith("_Anon_") &&
+		status.structs.some((s) => s.name === type_name && s.is_owning && !s.is_class);
+	if (flag && owning && !decl.type.is_array && !decl.type.is_nullable) {
+		(status.pending_mv_owns_sets ??= []).push(`${flag} = 1;`);
+	} else {
+		hit.frame.splice(hit.index, 1);
+	}
+}

@@ -41,6 +41,7 @@ import {
 	tuple_string_paths,
 } from "../build_common/tuple_join_copies.ts";
 import tuple_return_owned_element from "../build_common/tuple_return_owned_element.ts";
+import { moved_enum_swap } from "../build_common/moved_enum.ts";
 import { is_float_type } from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
 import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
@@ -1303,6 +1304,8 @@ export default function build_declaration_node(
 	} finally {
 		status.in_flight_declarations.delete(node);
 	}
+	const swap_store = moved_enum_swap(node, status);
+	if (swap_store) build_node(swap_store, status);
 	// An owning binding of an element read (`const s = a.at(0)` over `mv`
 	// structs, checker-stamped): the slot holds a bitwise image of the
 	// element, which the binding must not own — deep-copy it in place
@@ -2556,7 +2559,8 @@ function build_declaration(
 				emit_var_address(status, "x1", node.name);
 				emit_struct_copy("x0", "x1", 0, enum_size, status);
 				// `const z = mv r`: z's scope exit frees the payload, not r's.
-				if (node.value.node_type === "value" && (node.value.is_moved || takes_temp(node.value))) {
+				// (A named donor gave its payload up as it was read: moved_enum.)
+				if (takes_temp(node.value)) {
 					(status.moved ??= new Set()).add((node.value as ValueNode).value);
 				}
 			} else {

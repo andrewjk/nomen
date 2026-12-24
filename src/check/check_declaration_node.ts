@@ -1129,7 +1129,12 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		// #destroy only resets fields (no raw block) is NOT mv and may copy.
 		// A `ref` binding is an alias, spelled (Phase A) — never a copy; the
 		// alias classification below owns it.
-		if (decl.value?.node_type === "value" && !decl.value.is_moved && !is_ref_keyword) {
+		if (
+			decl.value?.node_type === "value" &&
+			!decl.value.is_moved &&
+			!(decl.value as ValueNode).is_enum_shorthand &&
+			!is_ref_keyword
+		) {
 			// A `ref` source (`var c = p` over `ref Named p`) is copied all
 			// the same: the binding is not an alias (drop_inferred_value_ref).
 			const val_type = deref_value_struct(type_from_value_node(decl.value, status), status);
@@ -1375,6 +1380,23 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 					status.move_donor_nodes ??= new Map();
 					status.move_donor_nodes.set((decl.value as ValueNode).value, decl.value);
 				}
+			} else {
+				const donor_type = type_from_value_node(decl.value, status);
+				const old_expected_type = status.expected_type;
+				status.expected_type = donor_type;
+				const swap_ok = check_node(decl.swap, status);
+				status.expected_type = old_expected_type;
+				if (swap_ok) {
+					const swap_type = type_from_value_node(decl.swap, status);
+					check_type_and_value_match(
+						donor_type,
+						swap_type,
+						undefined,
+						status,
+						decl.swap.start,
+						"swap",
+					);
+				}
 			}
 		}
 
@@ -1511,6 +1533,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 			name: decl.name,
 			type: decl.type,
 			is_set: !!decl.value,
+			case_binding_of: decl.case_binding_of,
 			is_borrowed_coalesce:
 				(decl.value as OperationNode | undefined)?.null_array_coalesce ||
 				(decl.value as ValueNode | undefined)?.is_borrowed_coalesce ||

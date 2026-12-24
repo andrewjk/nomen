@@ -23,6 +23,7 @@ import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { is_view_value } from "../build_common/view_value.ts";
+import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { is_built_in_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -47,7 +48,11 @@ import type BuildStatus from "./BuildStatus.ts";
 import array_arg_wraps from "./utils/array_arg_wrap.ts";
 import array_elem_c_type from "./utils/array_elem_c_type.ts";
 import c_function_name from "./utils/c_function_name.ts";
-import { find_decl_in_c_scopes, splice_decl_from_c_scopes } from "./utils/c_scope.ts";
+import {
+	find_decl_in_c_scopes,
+	release_payload_donor,
+	splice_decl_from_c_scopes,
+} from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import {
 	closure_dispose_arm,
@@ -1131,7 +1136,8 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 							const donor_tname =
 								decl_hit?.frame[decl_hit.index].type?.name ?? (arg as ValueNode).type?.name;
 							if (donor_tname === "string") continue;
-							if (decl_hit) decl_hit.frame.splice(decl_hit.index, 1);
+							if (move_enum_payload_arg(arg, decl_hit?.frame[decl_hit.index].type, status)) continue;
+							if (decl_hit) release_payload_donor(decl_hit, status);
 						}
 					}
 					// The enum-payload in-place tranche (PERF_PLAN item 7): a

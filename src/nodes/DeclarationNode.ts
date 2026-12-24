@@ -32,6 +32,8 @@ export default class DeclarationNode extends BaseNode {
 	 * holds now (a C variable, or the aarch64 frame-slot name).
 	 */
 	closure_owned_flag?: string;
+	/** An unwrapped payload binding: what still owns the payload (StackValue.case_binding_of). */
+	case_binding_of?: string;
 	visibility: "pub" | "private" | "internal";
 	declaration: "const" | "var" | "mv" | "view" | "ref";
 	/**

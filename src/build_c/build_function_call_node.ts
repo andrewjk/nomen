@@ -10,6 +10,7 @@ import mark_tuple_literal_move_owners from "../build_common/mark_tuple_literal_m
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
+import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { ref_string_slot_plan } from "../build_common/ref_string_slot.ts";
 import { scan_ref_string_param_writes } from "../build_common/scan_ref_string_writes.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
@@ -35,7 +36,7 @@ import type BuildStatus from "./BuildStatus.ts";
 import array_arg_wraps from "./utils/array_arg_wrap.ts";
 import array_struct_name from "./utils/array_struct.ts";
 import c_function_name from "./utils/c_function_name.ts";
-import { find_decl_in_c_scopes } from "./utils/c_scope.ts";
+import { find_decl_in_c_scopes, release_payload_donor } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import {
 	closure_dispose_arm,
@@ -88,7 +89,8 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 				const donor_tname =
 					decl_hit?.frame[decl_hit.index].type?.name ?? (param as ValueNode).type?.name;
 				if (donor_tname === "string") continue;
-				if (decl_hit) decl_hit.frame.splice(decl_hit.index, 1);
+				if (move_enum_payload_arg(param, decl_hit?.frame[decl_hit.index].type, status)) continue;
+				if (decl_hit) release_payload_donor(decl_hit, status);
 			}
 		}
 		// A TRAIT-typed case payload rides as an owned heap handle, so a

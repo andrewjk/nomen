@@ -37,6 +37,7 @@ import check_if_else_node from "./check_if_else_node.ts";
 import check_node from "./check_node.ts";
 import { hoist_compared_chain } from "./check_null_access_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import { is_move_only, is_move_only_variable, reject_borrowed_unwrap, take_moved_operand } from "./utils/take_owned.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
@@ -161,6 +162,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	// (error-set widening is composition machinery, staged). The ok case
 	// yields T into the enclosing expression.
 	if (op.op === "p!") {
+		op.left_value = op.right_value = take_moved_operand(op.left_value, status);
 		if (!check_node(op.left_value, status)) {
 			return false;
 		}
@@ -179,6 +181,9 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			);
 			return false;
 		}
+		const ok_type = ok_case?.params[0]?.type;
+		const owned = is_move_only(ok_type, status) ? ok_type : fail_case.params[0].type;
+		reject_borrowed_unwrap(op.left_value, owned, status);
 		// A value-less result (`UnitResult`, the `out ! E` type): `close()!`
 		// propagates and yields nothing, in any fallible function — the
 		// failure becomes the enclosing result's `fail`, whatever its ok type.
@@ -285,12 +290,19 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 		return true;
 	}
 
+	// So would a variable the fallback hands over (`!! mv d`): it moves only
+	// when the fallback runs.
 	// `r !! fallback()`: the fallback's call (and any argument the checker
 	// hoists out of it, or the wrapper ctor around an array/nullable
 	// success) would be built ahead of the statement and run even when `r`
 	// is ok. Lowered to `try r catch { case _ -> fallback() }`, the
 	// fallback lives in its arm and runs only on the fail path.
-	if (op.op === "!!" && !op.unchecked_ok && contains_call(op.right_value)) {
+	if (op.op === "!!" && !op.unchecked_ok) {
+		op.left_value = take_moved_operand(op.left_value, status);
+	}
+	const lazy_fallback =
+		contains_call(op.right_value) || is_move_only_variable(op.right_value, status);
+	if (op.op === "!!" && !op.unchecked_ok && lazy_fallback) {
 		const arm = new BranchNode(op.right_value.start);
 		arm.statements.push(new LetNode(op.right_value.start, op.right_value));
 		const lowered = new MatchNode(op.start, op.left_value);
@@ -454,6 +466,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			return false;
 		}
 		const success_type = ok_case.params[0].type;
+		if (!op.unchecked_ok) reject_borrowed_unwrap(op.left_value, success_type, status);
 		// A nullable or array type argument (`Channel<int?>`) instantiates the
 		// generic on a wrapper struct, so the Result's success payload is the
 		// wrapper: the fallback is wrapped going in (`_Wrap_int_opt(null)`)
