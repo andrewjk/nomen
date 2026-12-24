@@ -75,10 +75,17 @@ export function param_signature(param: { is_self_param?: boolean; name: string }
  *  lambda): a JS function expression. Captures are lexical — JS closures give
  *  the same shape the C backend builds environment structs for. */
 export function build_function_expression(node: FunctionNode, status: BuildStatus): string {
-	const params = node.params.map(param_signature).join(", ");
+	// The enclosing `ref` parameters stay writable, unless a parameter here
+	// takes the name.
+	const old_ref_params = status.ref_params;
+	status.ref_params = new Set(old_ref_params);
+	for (const param of node.params) status.ref_params.delete(js_name(param.name));
+	const params = node.params.map((param) => boxed_param_signature(param, status)).join(", ");
 	const body = capture_body(status, () => {
+		for (const param of node.params) emit_ref_prologue(param, status);
 		emit_function_statements(node.statements, status, node);
 	});
+	status.ref_params = old_ref_params;
 	const fn = `function (${params}) {\n${body}${"\t".repeat(status.indent)}}`;
 
 	// Nomen takes a capture once, when the closure is created: a later write

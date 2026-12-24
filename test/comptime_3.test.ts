@@ -1403,3 +1403,60 @@ pub func main = () {
 		{ raw: true, js: true },
 	);
 });
+
+describe("comptime_types_with_local", () => {
+	const batch = output_batch("comptime_types_with_local");
+
+	// Each function sees its own `Star`, under the name it was written with.
+	batch.test(
+		"same-named structs in two functions",
+		`import System
+
+func first = () {
+	@row_local
+	pub struct Star {
+		pub var int x
+	}
+	#for t of META.types_with("row_local") {
+		pub func kind_#{t.name} = (List<#{t.name}> rows, out string) {
+			var text = t.name
+			#for f of META.info(#t).fields {
+				text += " " + f.name
+			}
+			return text + " \\{rows.length}"
+		}
+	}
+	var rows = List<Star>()
+	rows.push(Star(1))
+	Console.write_line(kind_Star(rows))
+}
+
+func second = () {
+	@row_local
+	pub struct Star {
+		pub var int y
+	}
+	#for t of META.types_with("row_local") {
+		pub func kind_#{t.name} = (List<#{t.name}> rows, out string) {
+			var text = t.name
+			#for f of META.info(#t).fields {
+				text += " " + f.name
+			}
+			return text + " \\{rows.length}"
+		}
+	}
+	var rows = List<Star>()
+	rows.push(Star(1))
+	Console.write_line(kind_Star(rows))
+}
+
+pub func main = () {
+	first()
+	second()
+}
+`,
+		"comptime_types_with_local",
+		"Star x 1\nStar y 1\n",
+		{ raw: true, js: true },
+	);
+});

@@ -358,4 +358,176 @@ pub func main = () {
 		"7 7 14\n",
 		{ raw: true, js: true },
 	);
+
+	// Structs, traits, payload enums and `ref`s ride as addresses through a
+	// func value, whether the argument is a local, a parameter, a temporary,
+	// a field or a list element.
+	batch.test(
+		"func value taking structs, traits, enums and refs",
+		`import System
+
+pub struct Star {
+	pub var int x
+	pub var int y
+}
+
+pub mv struct Named {
+	pub mv string name
+}
+
+pub trait Shape {
+	func area = (self, out int)
+}
+
+pub struct Square: Shape {
+	pub var int side
+	pub func area = (self, out int) {
+		return self.side * self.side
+	}
+}
+
+pub struct Holder {
+	pub var Star star
+}
+
+func with_local = (func (Star, out int) pick, out int) {
+	const s = Star(1, 2)
+	return pick(s)
+}
+
+func with_param = (Star s, func (Star, out int) pick, out int) {
+	return pick(s)
+}
+
+func with_temp = (func (Star, out int) pick, out int) {
+	return pick(Star(3, 4))
+}
+
+func with_field = (Holder h, func (Star, out int) pick, out int) {
+	return pick(h.star)
+}
+
+func with_rows = (List<Star> rows, func (Star, out int) pick, out int) {
+	var total = 0
+	for row of rows {
+		total += pick(row)
+	}
+	for i of 0..rows.length {
+		total += pick(rows.at(i))
+	}
+	return total
+}
+
+func with_named = (Named n, func (Named, out int) pick, out int) {
+	const own = Named("abc")
+	return pick(n) + pick(own)
+}
+
+func with_two = (Star a, func (Star, int, Star, out int) pick, out int) {
+	const b = Star(10, 20)
+	return pick(a, 5, b)
+}
+
+func with_ref = (func (ref Star) change, out int) {
+	var s = Star(1, 1)
+	change(ref s)
+	return s.x
+}
+
+func with_ref_param = (ref Star s, func (ref Star) change) {
+	change(ref s)
+}
+
+func with_shape = (func (Shape, out int) pick, out int) {
+	const sq = Square(3)
+	return pick(sq)
+}
+
+func generic<T> = (T value, func (T, out int) pick, out int) {
+	return pick(value)
+}
+
+func bump = (func (ref int) change, out int) {
+	var n = 1
+	change(ref n)
+	return n
+}
+
+pub enum Res {
+	case ok(int n)
+	case bad
+}
+func use_enum = (func (Res, out int) pick, out int) {
+	const r = Res.ok(5)
+	return pick(r) + pick(Res.ok(6))
+}
+
+func fwd = (Shape s, func (Shape, out int) pick, out int) {
+	return pick(s)
+}
+
+pub mv struct Op {
+	pub mv func (Star, out int) run
+}
+
+func say = (string n, func (string, Star, out int) pick, out int) {
+	const s = Star(2, 3)
+	return pick(n, s)
+}
+
+func swap = (Star s, func (Star, out Star) f, out Star) {
+	const t = f(s)
+	return f(t)
+}
+
+pub mv struct Change {
+	pub mv func (ref Star) run
+}
+
+pub func main = () {
+	const sum = (Star s, out int) => s.x * 10 + s.y
+	Console.write_line("\\{with_local(sum)}")
+	Console.write_line("\\{with_param(Star(5, 6), sum)}")
+	Console.write_line("\\{with_temp(sum)}")
+	Console.write_line("\\{with_field(Holder(Star(7, 8)), sum)}")
+	var rows = List<Star>()
+	rows.push(Star(1, 1))
+	rows.push(Star(2, 2))
+	Console.write_line("\\{with_rows(rows, sum)}")
+	Console.write_line("\\{with_named(Named("ab"), (Named n, out int) => n.name.length)}")
+	Console.write_line("\\{with_two(Star(1, 2), (Star a, int k, Star b, out int) => a.x + k + b.y)}")
+	Console.write_line("\\{with_ref(func (ref Star s) { s.x = 42 })}")
+	var held = Star(0, 0)
+	with_ref_param(ref held, func (ref Star s) { s.x = 9 })
+	Console.write_line("\\{held.x}")
+	Console.write_line("\\{with_shape((Shape s, out int) => s.area())}")
+	Console.write_line("\\{generic(Star(4, 4), (Star s, out int) => s.x)}")
+	const f = sum
+	const local = Star(6, 1)
+	Console.write_line("\\{f(local)}")
+	Console.write_line("\\{bump(func (ref int n) { n = 7 })}")
+	Console.write_line("\\{use_enum(func (Res r, out int) {
+		return match r {
+			case .ok(n) -> n
+			case .bad -> 0
+		}
+	})}")
+	Console.write_line("\\{fwd(Square(4), (Shape s, out int) => s.area())}")
+	const op = Op((Star s, out int) => s.x * 10 + s.y)
+	const st = Star(3, 9)
+	Console.write_line("\\{op.run(st)}")
+	Console.write_line("\\{op.run(Star(1, 5))}")
+	Console.write_line("\\{say("four", (string n, Star s, out int) => n.length + s.y)}")
+	const r = swap(Star(1, 2), (Star s, out Star) => Star(s.y, s.x + 10))
+	Console.write_line("\\{r.x} \\{r.y}")
+	const change = Change(func (ref Star s) { s.x = 88 })
+	var changed = Star(1, 1)
+	change.run(ref changed)
+	Console.write_line("\\{changed.x}")
+}
+`,
+		"func_value_struct_args",
+		"12\n56\n34\n78\n66\n5\n26\n42\n9\n9\n4\n61\n7\n11\n16\n39\n15\n7\n11 12\n88\n",
+		{ raw: true, js: true },
+	);
 });

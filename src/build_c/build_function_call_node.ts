@@ -217,9 +217,15 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			}
 		}
 		status.code += `))${callee}->code)(${callee}->env`;
-		for (const p of node.params) {
+		const visible_sig = sig_params?.filter((p) => !p.is_self_param);
+		for (let i = 0; i < node.params.length; i++) {
 			status.code += ", ";
-			build_node(p, status);
+			build_func_value_arg(
+				node.params[i],
+				visible_sig?.[i],
+				!!node.ref_param_indices?.includes(i),
+				status,
+			);
 		}
 		status.code += `)`;
 		return;
@@ -1282,6 +1288,59 @@ export default function build_function_call_node(node: FunctionCallNode, status:
  * pointer; everything else renders through the ordinary parameter emitter
  * (struct/class/trait/string shapes included).
  */
+/**
+ * One argument of a call through a func VALUE. A value struct, a trait object
+ * and a `ref` all ride as a pointer, as they do for a named callee; everything
+ * else is passed by value.
+ */
+export function build_func_value_arg(
+	arg: BaseNode,
+	sig_param: ParameterNode | undefined,
+	is_ref: boolean,
+	status: BuildStatus,
+): void {
+	const type = type_from_value_node(arg);
+	const struct_name = type?.name ? mono_type_name(type) : "";
+	const by_value = !!type && (type.is_array || type.is_view || type.is_pointer);
+	const is_value_struct =
+		!by_value &&
+		status.structs.some(
+			(s) => s.name === struct_name && !s.is_simple_type && !s.is_class && !s.is_generic,
+		);
+	const is_trait = !by_value && status.traits.some((t) => t.name === type?.name);
+	if (!is_ref && !is_value_struct && !is_trait) {
+		build_node(arg, status);
+		return;
+	}
+	const name = arg.node_type === "value" ? (arg as ValueNode).value : undefined;
+	// The callee's `void **` for a `ref` trait needs a slot holding the
+	// conformer's address.
+	const boxes_ref =
+		is_ref && is_value_struct && status.traits.some((t) => t.name === sig_param?.type.name);
+	if (boxes_ref) status.code += `&(void *){ `;
+	if (name !== undefined && is_trait && !is_ref && status.ref_trait_params?.has(name)) {
+		// `*name` is the boxed handle a bare trait param receives.
+		build_node(arg, status);
+	} else if (
+		name !== undefined &&
+		(status.function_ref_params?.has(c_function_name(name)) || status.class_vars?.has(name))
+	) {
+		// Already a pointer: pass it on.
+		if (is_value_struct || is_trait) status.code += `(void *)`;
+		status.suppress_dereference = true;
+		build_node(arg, status);
+		status.suppress_dereference = false;
+	} else if (arg.node_type === "func_call" && is_value_struct) {
+		status.code += `(void *)(struct ${struct_name}[1]){ `;
+		build_node(arg, status);
+		status.code += ` }`;
+	} else {
+		status.code += is_ref && !is_value_struct ? `&` : `(void *)&`;
+		build_node(arg, status);
+	}
+	if (boxes_ref) status.code += ` }`;
+}
+
 function c_cast_param_type(p: BaseNode, status: BuildStatus): string {
 	const t = type_from_value_node(p);
 	if (

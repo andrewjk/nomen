@@ -595,7 +595,26 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 			const disposes_lambda =
 				param.node_type === "func" && !!(param as FunctionNode).captures?.length;
 			if (disposes_lambda) mark_frame_closure_a64(param);
-			build_node(param, status);
+			// A value struct, a trait object, a payload enum and a `ref` all
+			// ride as an address, as they do for a named callee.
+			const param_type = type_from_value_node(param);
+			const param_type_name = param_type?.name ? mono_type_name(param_type) : "";
+			const by_value =
+				!!param_type && (param_type.is_array || param_type.is_view || param_type.is_pointer);
+			const is_value_struct =
+				!by_value &&
+				status.structs.some((s) => s.name === param_type_name && !s.is_simple_type && !s.is_class);
+			if (node.ref_param_indices?.includes(i)) {
+				emit_address_of(param, status);
+				ensure_newline(status);
+			} else if (
+				is_value_struct ||
+				(!by_value && is_enum_with_data_type(param_type_name, status))
+			) {
+				emit_struct_address(param, status);
+			} else {
+				build_node(param, status);
+			}
 			if (disposes_lambda) {
 				const dispose_slot = allocate_stack_space(status, 8);
 				emit_asm(status, `str x0, [x29, #${dispose_slot}]\n`);

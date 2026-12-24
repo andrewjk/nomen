@@ -20,7 +20,7 @@ export interface DeclaredTypeNode {
  * scope-labelled nested type (`f_Box`) would be found by name from a sibling
  * function and shadow the top-level type it collides with.
  */
-function is_visible(node: DeclaredTypeNode, status: CheckStatus): boolean {
+export function is_visible(node: DeclaredTypeNode, status: CheckStatus): boolean {
 	if (!node.emission_scope) return true;
 	for (const n of status.stack) {
 		if (n.node_type !== "func") continue;

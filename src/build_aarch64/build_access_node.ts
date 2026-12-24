@@ -898,6 +898,7 @@ function build_func_field_call(
 	const call = new FunctionCallNode(node.start, temp);
 	call.is_func_param = true;
 	call.params = access_func.params;
+	call.ref_param_indices = access_func.ref_param_indices;
 	call.type = access_func.type;
 	build_function_call_node(call, status);
 }

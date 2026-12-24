@@ -35,6 +35,8 @@ import type AttributeMeta from "../../types/AttributeMeta.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { distribute_member, fold_member_pragmas, type PragmaConsts } from "./pragma.ts";
 import resolve_declared_type, {
+	type DeclaredTypeNode,
+	is_visible,
 	resolve_declared_enum,
 	resolve_declared_struct,
 } from "./resolve_declared_type.ts";
@@ -403,14 +405,20 @@ function resolve_meta_iterable(node: BaseNode, status: CheckStatus): IterableRes
 		// `status.structs` carries each struct more than once (gather and
 		// check both register it) — dedupe by name, first occurrence wins
 		// (registration order).
+		// A struct in a function body may carry a scope-unique emission name
+		// (`f_Star`): it matches under the name it was written with, and only
+		// where that name can be used.
 		const seen = new Set<string>();
 		const matches: string[] = [];
 		for (const s of status.structs) {
 			if (s.is_generic || s.is_simple_type || s.name.startsWith("_")) continue;
-			if (seen.has(s.name)) continue;
 			if (!(s.attrs ?? []).some((a) => a.name === attr_name)) continue;
-			seen.add(s.name);
-			matches.push(s.name);
+			const local = s as DeclaredTypeNode;
+			if (!is_visible(local, status)) continue;
+			const name = local.emission_scope ? (local.source_name ?? s.name) : s.name;
+			if (seen.has(name)) continue;
+			seen.add(name);
+			matches.push(name);
 		}
 		return { type_names: matches };
 	}

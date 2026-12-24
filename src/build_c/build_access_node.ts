@@ -34,7 +34,11 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { string_transfer_donor_owns_heap } from "./build_assignment_node.ts";
 import { emit_row_free, emit_struct_destroys } from "./build_auto_free.ts";
 import { ensure_enum_case_take_c } from "./build_enum_node.ts";
-import { emit_nullable_arg_flag, emit_variadic_pack_c } from "./build_function_call_node.ts";
+import {
+	build_func_value_arg,
+	emit_nullable_arg_flag,
+	emit_variadic_pack_c,
+} from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import build_nursery_spawn from "./build_nursery_spawn.ts";
 import { is_owned_heap_temp } from "./build_operation_node.ts";
@@ -158,7 +162,12 @@ function build_func_field_call(
 		status.code += ", ";
 		const lambda_tmp = lambda_arg_temps.get(i);
 		if (lambda_tmp) status.code += `(${lambda_tmp} = `;
-		build_node(access_func.params[i], status);
+		build_func_value_arg(
+			access_func.params[i],
+			field.func_params[i],
+			!!access_func.ref_param_indices?.includes(i),
+			status,
+		);
 		if (lambda_tmp) status.code += `)`;
 	}
 	status.code += `)`;
