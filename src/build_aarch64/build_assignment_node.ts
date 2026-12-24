@@ -1761,7 +1761,9 @@ function build_assignment_inner(
 				status.heap_strings!.delete(name);
 			}
 			emit_var_load(status, "x0", temp, join_size);
-			emit_var_store(status, "x0", name, join_size);
+			// (The slot may be narrower than the temp: an `int8`.)
+			const slot_size = join.kind === "word" ? find_var_size(name, status) : join_size;
+			emit_var_store(status, "x0", name, slot_size);
 			if (join.kind === "string") {
 				if (!status.heap_strings) status.heap_strings = new Set();
 				status.heap_strings.add(name);
