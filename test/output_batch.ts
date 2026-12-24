@@ -73,6 +73,13 @@ interface Built {
 	slots: Map<number, number>;
 }
 
+/**
+ * The first test to run waits for the whole file's shared program to build,
+ * which passed the global 60s in a cold, loaded full run. (A program that hangs
+ * is still stopped after 60s, by the run's own limit.)
+ */
+const BATCH_TIMEOUT = 180_000;
+
 export interface BatchOptions {
 	/** Also run the test on the JS backend. */
 	js?: boolean;
@@ -143,7 +150,7 @@ export function output_batch(key: string) {
 				excluded.add(index);
 				intended.add(index);
 			}
-			test(title, { timeout: timeout as number | undefined }, async () => {
+			test(title, { timeout: timeout ?? BATCH_TIMEOUT }, async () => {
 				const arches = js ? [...NATIVE, "js" as Arch] : NATIVE;
 				const programs = await Promise.all(arches.map(get_built));
 				if (programs.some((p) => !p) || excluded.has(index)) {
