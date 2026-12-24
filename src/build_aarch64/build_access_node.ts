@@ -4,6 +4,7 @@ import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import find_enum, { find_enum_for_case } from "../build_common/find_enum.ts";
 import { is_fixed_array } from "../build_common/layout.ts";
 import { mono_struct_name, mono_type_name, resolve_mono_type } from "../build_common/mono_name.ts";
+import { move_enum_payload_arg, moved_enum } from "../build_common/moved_enum.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable_struct.ts";
 import {
@@ -11,7 +12,6 @@ import {
 	scan_self_string_field_writes,
 } from "../build_common/scan_self_string_writes.ts";
 import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
-import { move_enum_payload_arg, moved_enum } from "../build_common/moved_enum.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
@@ -1047,7 +1047,11 @@ function emit_inline_array_field_receiver(
 	status: BuildStatus,
 ) {
 	const base = get_base_target(target);
-	if (base.node_type === "value") {
+	const trait_hop = chain_has_trait_hop(target, status);
+	if (trait_hop) {
+		emit_address_of(target, status);
+		ensure_newline(status);
+	} else if (base.node_type === "value") {
 		const name = (base as ValueNode).value;
 		const paramReg = get_param_reg(name, status);
 		if (paramReg) {
@@ -1061,7 +1065,7 @@ function emit_inline_array_field_receiver(
 		build_node(base, status);
 		ensure_newline(status);
 	}
-	const offset = compute_field_offset(target, status);
+	const offset = trait_hop ? 0 : compute_field_offset(target, status);
 	if (offset > 0) emit_asm(status, `add x0, x0, #${offset}\n`);
 	if (method_name === "slice" || method_name === "first") return;
 
@@ -1130,6 +1134,37 @@ function chain_has_trait_hop(node: AccessNode, status: BuildStatus): boolean {
 	return (
 		node.target.node_type === "access" && chain_has_trait_hop(node.target as AccessNode, status)
 	);
+}
+
+/** Whether an inline-lowered `.at`/`.set` receiver is an array field reached through a trait. */
+function reaches_trait_field(
+	target: BaseNode,
+	nested: boolean,
+	inline_field: boolean,
+	status: BuildStatus,
+): boolean {
+	return (
+		(nested || inline_field) &&
+		target.node_type === "access" &&
+		chain_has_trait_hop(target as AccessNode, status)
+	);
+}
+
+/** `reg` = the first element of that array: the field itself, or past a heap buffer's length word. */
+function emit_trait_array_data(
+	target: BaseNode,
+	reg: string,
+	heap: boolean,
+	status: BuildStatus,
+): void {
+	emit_address_of(target, status);
+	ensure_newline(status);
+	if (heap) {
+		emit_asm(status, `ldr x0, [x0]\n`);
+		emit_asm(status, `add ${reg}, x0, #8\n`);
+	} else {
+		emit_asm(status, `mov ${reg}, x0\n`);
+	}
 }
 
 function get_base_target(node: AccessNode): ValueNode | AccessNode {
@@ -1336,6 +1371,8 @@ export function emit_buffer_struct_addr(target: BaseNode, status: BuildStatus) {
 		} else {
 			emit_var_address(status, "x9", name);
 		}
+	} else if (target.node_type === "access" && chain_has_trait_hop(target as AccessNode, status)) {
+		emit_trait_array_data(target, "x9", false, status);
 	} else if (
 		target.node_type === "access" &&
 		(target as AccessNode).access.node_type === "access_field"
@@ -1918,6 +1955,20 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 			// Global array: length prefix is at label - 8
 			emit_asm(status, `adr x0, ${name}\n`);
 			emit_asm(status, `ldr x0, [x0, #-8]\n`);
+			return;
+		}
+		// A trait-declared field's offset depends on the conformer: read the
+		// field through its vtable, as any other use does. (The trait's own
+		// declaration says how it is stored.)
+		if (
+			node.target.node_type === "access" &&
+			!target_type.length &&
+			target_type.storage_kind !== "stack_array" &&
+			chain_has_trait_hop(node.target as AccessNode, status)
+		) {
+			build_node(node.target, status);
+			ensure_newline(status);
+			emit_asm(status, `ldr x0, [x0]\n`);
 			return;
 		}
 		// Heap `Array<T>` FIELD (`obj.items.length`): the field holds a pointer
@@ -2883,6 +2934,8 @@ function build_access_method(
 					} else {
 						emit_var_address(status, "x9", name);
 					}
+				} else if (reaches_trait_field(node.target, nested_access, is_fixed_size_field, status)) {
+					emit_trait_array_data(node.target, "x9", nested_access, status);
 				} else if (
 					nested_access &&
 					(node.target as AccessNode).access.node_type === "access_field"
@@ -3101,6 +3154,8 @@ function build_access_method(
 					// Local var/const array: data is inline, emit_var_address points to first element
 					emit_var_address(status, "x19", name);
 				}
+			} else if (reaches_trait_field(node.target, nested_access, is_fixed_size_field, status)) {
+				emit_trait_array_data(node.target, "x19", nested_access, status);
 			} else if (nested_access && (node.target as AccessNode).access.node_type === "access_field") {
 				// A NESTED field receiver (`b.grid.set(0, v)`): the field
 				// holds the heap outer-buffer POINTER — load its value, then

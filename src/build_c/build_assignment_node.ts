@@ -73,7 +73,11 @@ import { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
-import { trait_field_flag_lvalues } from "./utils/trait_field_lvalue.ts";
+import {
+	trait_array_field_lvalue,
+	trait_field_c_type,
+	trait_field_flag_lvalues,
+} from "./utils/trait_field_lvalue.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, c_view_string_arg, is_view_value } from "./utils/view_value.ts";
 
@@ -120,7 +124,10 @@ export default function build_assignment_node(
 ) {
 	const swap_store = moved_enum_swap({ value: node.right_value, swap: node.swap }, status);
 	if (swap_store) {
-		build_assignment_node(new AssignmentNode(node.start, node.left_value, node.right_value), status);
+		build_assignment_node(
+			new AssignmentNode(node.start, node.left_value, node.right_value),
+			status,
+		);
 		status.code += ";\n";
 		build_assignment_node(swap_store, status);
 		status.code += ";\n";
@@ -545,21 +552,12 @@ function build_assignment_inner(
 		if (target_is_trait_chain && accessNode.access.node_type === "access_field") {
 			const traitName = type_from_value_node(accessNode.target).name;
 			const trait = status.traits.find((t) => t.name === traitName);
-			if (trait) {
+			// An array field is an lvalue (trait_array_field_lvalue): its
+			// store is the concrete one, below.
+			if (trait && !trait_array_field_lvalue(accessNode, status)) {
 				const traitField = trait.fields.find((f) => f.name == accessNode.access.name)!;
-				// Struct field types need the `struct` tag in C; scalars/strings
-				// lower via c_type directly. Multi-word struct trait fields are
-				// passed by value to the set accessor. The tag (plain name) is
-				// never mangled — only the typedef is.
-				const field_is_struct = !!status.structs.find(
-					(s) => s.name === traitField.type.name && !s.is_simple_type,
-				);
 				const field_is_trait = is_trait_field_type(traitField.type, status);
-				const type = field_is_trait
-					? `struct ${traitField.type.name} *`
-					: field_is_struct
-						? `struct ${traitField.type.name}`
-						: c_type(traitField.type.name);
+				const type = trait_field_c_type(traitField.type, status);
 				const cast = `(void (*)(void *, ${type}))`;
 				// A trait-declared `string` field whose EVERY known conformer is
 				// class/owning has dup-and-reclaim setters (see
@@ -587,12 +585,9 @@ function build_assignment_inner(
 				if (free_after_set) {
 					// Build the RHS into a scratch buffer first; only a FRESH
 					// owned result is left unowned by the dup'ing setter and
-					// needs the post-call free. The freshness signal is the
-					// checker's `owned_return` stamp (a `mv out string` method
-					// like `string.copy`/`to_string`) or a registered
-					// heap-returning call — a literal/borrow rides the plain
-					// call. (The C build does not maintain
-					// last_result_is_heap for method calls.)
+					// needs the post-call free: a call's result, or a
+					// concatenation (`x.label += s` arrives as `x.label + s`).
+					// A literal or borrow rides the plain call.
 					const rhs = node.right_value;
 					const rhs_is_fresh_owned =
 						(rhs.node_type === "access" &&

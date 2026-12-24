@@ -52,6 +52,17 @@ export default function check_trait_node(trait: TraitNode, status: CheckStatus) 
 		if (decl.declaration === "view") {
 			decl.type.is_view = true;
 		}
+		// A `T[]` without a length is the dynamic `Array<T>`, as in a struct
+		// (check_struct_node): the conformers' fields are, and code reaching
+		// one through the trait reads the same storage.
+		if (
+			decl.type.storage_kind === "stack_array" &&
+			!decl.type.length &&
+			!decl.type.elem &&
+			!decl.func_params
+		) {
+			decl.type.storage_kind = "heap_array";
+		}
 		if (decl.declaration === "var" && decl.type.name && is_class_type(decl.type.name, status)) {
 			add_error(
 				status,

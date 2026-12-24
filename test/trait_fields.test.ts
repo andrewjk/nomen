@@ -668,4 +668,109 @@ Console.write("\\{aim_x(t)};\\{t.id}")
 		"trait_decl_field_nullable_struct",
 		"-1;3;2",
 	);
+
+	batch.test(
+		"a trait-declared array field through a trait value: lengths, elements, stores",
+		`
+trait Bag {
+	var int[] nums
+	var int n
+	mv string label
+	mv string[] words
+}
+mv struct A : Bag {
+	var int[] nums
+	var int n
+	mv string label
+	mv string[] words
+}
+mv struct B : Bag {
+	var int pad
+	mv string extra
+	mv string label
+	mv string[] words
+	var int n
+	var int[] nums
+}
+mv struct Hold {
+	var int k
+	mv Bag bag
+}
+
+func g = (ref Bag b) {
+	b.nums = [6, 6]
+	b.words = ["n\\{b.n}"]
+	Console.write_line("\\{b.nums.length} \\{b.words.length}")
+}
+func f = (Bag b) {
+	Console.write_line("\\{b.nums.length} \\{b.n} \\{b.label} \\{b.words.length}")
+	var t = 0
+	for i of 0..b.nums.length {
+		t += b.nums.at(i)
+	}
+	Console.write_line("\\{t}")
+}
+f(A([1, 2, 3], 4, "a", ["x", "y"]))
+f(B(9, "ex", "b", ["p", "q", "r"], 5, [10, 20, 30, 40]))
+const h = Hold(1, B(9, "ex", "b", ["p", "q", "r"], 5, [10, 20, 30, 40]))
+Console.write_line("\\{h.bag.nums.length} \\{h.bag.words.length} \\{h.bag.label.length}")
+var Bag l = B(9, "ex", "b", ["p", "q", "r"], 5, [10, 20, 30, 40])
+g(ref l)
+Console.write_line("\\{l.nums.length} \\{l.words.length} \\{l.label.length}")
+`,
+		"trait_field_arrays",
+		"3 4 a 2\n6\n4 5 b 3\n100\n4 3 1\n2 1\n2 1 1\n",
+		{ audit: true, js: true },
+	);
+
+	batch.test(
+		"a trait-declared fixed-size array field through a trait value",
+		`
+trait Bag {
+	var int[] nums
+	var int n
+	mv string label
+	mv string[] words
+	var int[3] fix = [7, 8, 9]
+}
+mv struct A : Bag {
+	var int[] nums
+	var int n
+	mv string label
+	mv string[] words
+	var int[3] fix = [7, 8, 9]
+}
+mv struct B : Bag {
+	var int[3] fix = [1, 2, 3]
+	var int pad
+	mv string extra
+	mv string label
+	mv string[] words
+	var int n
+	var int[] nums
+}
+mv struct Hold {
+	var int k
+	mv Bag bag
+}
+
+func f = (Bag b) {
+	Console.write_line("\\{b.nums.length} \\{b.n} \\{b.label} \\{b.words.length}")
+	var t = 0
+	for i of 0..b.nums.length {
+		t += b.nums.at(i)
+	}
+	Console.write_line("\\{t} \\{b.fix.length} \\{b.fix.at(1)}")
+}
+f(A([1, 2, 3], 4, "a", ["x", "y"]))
+f(B(9, "ex", "b", ["p", "q", "r"], 5, [10, 20, 30, 40]))
+const h = Hold(1, B(9, "ex", "b", ["p", "q", "r"], 5, [10, 20, 30, 40]))
+Console.write_line("\\{h.bag.nums.length} \\{h.bag.words.length} \\{h.bag.label.length}")
+const Bag l = B(9, "ex", "b", ["p", "q", "r"], 5, [10, 20, 30, 40])
+Console.write_line("\\{l.nums.length} \\{l.words.length} \\{l.label.length}")
+`,
+		"trait_field_fixed_array",
+		"3 4 a 2\n6 3 8\n4 5 b 3\n100 3 2\n4 3 1\n4 3 1\n",
+		{ audit: true, js: true },
+	);
 });

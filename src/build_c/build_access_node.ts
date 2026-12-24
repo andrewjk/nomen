@@ -1,4 +1,4 @@
-import { is_trait_field_type, struct_needs_destroy } from "../build_common/destroy_analysis.ts";
+import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
 import { has_string_fields } from "../build_common/has_string_fields.ts";
 import {
 	c_field_path_spelling,
@@ -9,6 +9,7 @@ import {
 	type InPlacePushFacts,
 } from "../build_common/in_place_push.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import {
 	is_nullable_enum_with_data,
@@ -23,7 +24,6 @@ import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { is_view_value } from "../build_common/view_value.ts";
-import { move_enum_payload_arg } from "../build_common/moved_enum.ts";
 import { is_built_in_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
@@ -69,6 +69,7 @@ import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import is_decaying_array_arg, { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import deep_array_copy_c from "./utils/deep_array_copy.ts";
 import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
+import { trait_array_field_lvalue, trait_field_c_type } from "./utils/trait_field_lvalue.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_view_string_arg } from "./utils/view_value.ts";
 
@@ -669,18 +670,12 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 			if (trait) {
 				// If the target is a trait, we need to call the get/set method
 				const traitField = trait.fields.find((f) => f.name == access_field.name)!;
-				// Struct field types need the `struct` tag in C; scalars/strings
-				// lower via c_type directly. Multi-word struct trait fields are
-				// returned by value through the get accessor. The tag (plain
-				// name) is never mangled — only the typedef is.
-				const field_is_struct = !!status.structs.find(
-					(s) => s.name === traitField.type.name && !s.is_simple_type,
-				);
-				const type = is_trait_field_type(traitField.type, status)
-					? `struct ${traitField.type.name} *`
-					: field_is_struct
-						? `struct ${traitField.type.name}`
-						: c_type(traitField.type.name);
+				const array_lvalue = trait_array_field_lvalue(node, status);
+				if (array_lvalue) {
+					status.code += array_lvalue;
+					break;
+				}
+				const type = trait_field_c_type(traitField.type, status);
 				const cast = `(${type}(*)(void *))`;
 				status.code += `(${cast}_get_trait_func((void *)`;
 				build_vtable_target(node.target, status);
@@ -1146,7 +1141,8 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 							const donor_tname =
 								decl_hit?.frame[decl_hit.index].type?.name ?? (arg as ValueNode).type?.name;
 							if (donor_tname === "string") continue;
-							if (move_enum_payload_arg(arg, decl_hit?.frame[decl_hit.index].type, status)) continue;
+							if (move_enum_payload_arg(arg, decl_hit?.frame[decl_hit.index].type, status))
+								continue;
 							if (decl_hit) release_payload_donor(decl_hit, status);
 						}
 					}

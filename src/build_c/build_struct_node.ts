@@ -72,7 +72,11 @@ import {
 } from "./utils/owning_buffer_specialize.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
-import { trait_field_has_flag } from "./utils/trait_field_lvalue.ts";
+import {
+	is_inline_array_field,
+	trait_field_c_type,
+	trait_field_has_flag,
+} from "./utils/trait_field_lvalue.ts";
 
 export default function build_struct_node(node: StructNode, status: BuildStatus) {
 	if (node.is_generic) return;
@@ -1462,26 +1466,8 @@ function build_struct_functions(
 			// whose conformer may inherit the field.
 			const own_field = node.fields.find((nf) => nf.name === field.name);
 			const field_type = own_field ? own_field.type : field.type;
-			// A struct field type needs the `struct` tag in C (e.g. `struct Point`,
-			// not `Point`); scalar/string fields lower via c_type directly. This
-			// matters for multi-word struct trait fields, which are returned/passed
-			// by value through the get/set accessors. The tag (plain name) is never
-			// mangled — only the typedef is — so emit it directly for the struct
-			// case rather than `struct ` + c_type (which would mangle the tag).
-			const field_is_struct = !!status.structs.find(
-				(s) => s.name === field_type.name && !s.is_simple_type,
-			);
-			// A `view T` trait field accessor passes the (ptr, len) pair by
-			// value — the universal nomen_view form, not the element type.
-			// A trait-typed field is a boxed handle: `struct <Trait> *`.
 			const field_is_trait = is_trait_field_type(field_type, status);
-			const field_c_type = field_type.is_view
-				? "nomen_view"
-				: field_is_trait
-					? `struct ${field_type.name} *`
-					: field_is_struct
-						? `struct ${field_type.name}`
-						: c_type(field_type.name);
+			const field_c_type = trait_field_c_type(field_type, status);
 			const addr_signature = `void *addr_${node.name}_${field.name}(struct ${node.name} *self)`;
 			status.headers += `${addr_signature};\n`;
 			status.code += `${addr_signature} { return &self->${field.name}; }\n`;
@@ -1519,6 +1505,9 @@ function build_struct_functions(
 				status.code += `nomen_string _set = nomen_str_dup(value);\n`;
 				status.code += `free(self->${field.name}.ptr);\n`;
 				status.code += `self->${field.name} = _set;\n}\n`;
+			} else if (is_inline_array_field(field_type)) {
+				const f = `self->${field.name}`;
+				status.code += `${set_signature} { memcpy(${f}, value, sizeof ${f}); }\n`;
 			} else {
 				status.code += `${set_signature} { self->${field.name} = value; }\n`;
 			}
