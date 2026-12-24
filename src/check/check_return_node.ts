@@ -1,10 +1,11 @@
 import add_error from "../add_error.ts";
+import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
-import { is_float_type, is_int_type } from "../built_in_types.ts";
-import { is_int_literal } from "../int_literal.ts";
+import { is_int_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type RangeNode from "../nodes/RangeNode.ts";
@@ -33,6 +34,8 @@ import { member_case_name } from "./utils/error_member.ts";
 import { declared_returned_field, expr_to_string } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
+import { ungroup } from "./utils/hoist_array_temp.ts";
+import { holds_literal, lift_literal_arms, lift_literals } from "./utils/lift_literals.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import {
 	borrowed_param_transfer_error,
@@ -57,6 +60,20 @@ function get_inner_value_node(node: import("../nodes/BaseNode.ts").default): Val
 	if (node.node_type === "value") return node as ValueNode;
 	if (node.node_type === "grouped") return get_inner_value_node((node as any).value);
 	return null;
+}
+
+/**
+ * An inline `if`, `match` or `switch` about to be wrapped in a result case: it
+ * builds as statements, so it is bound first and the case takes the binding.
+ */
+function bind_choice(value: BaseNode, type: Type, status: CheckStatus): BaseNode {
+	const choice = ungroup(value);
+	if (!is_branch_expression(choice) || type.name === "string") return value;
+	const name = `_ret_${status.var_name_counter.value++}`;
+	status.allocations.push(new DeclarationNode(value.start, "private", "const", name, type, choice));
+	const read = new ValueNode(value.start, name, type);
+	if (is_move_only(type, status)) read.is_moved = true;
+	return read;
 }
 
 export default function check_return_node(ret: ReturnNode, status: CheckStatus) {
@@ -552,24 +569,29 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 				const ok_type = ok_case.params[0].type;
 				// A bare numeric literal takes the success type, as it would in
 				// a typed declaration: `return 5` from an `out uint64 ! E`.
-				const literal =
-					ret.value.node_type === "value" ? (ret.value as ValueNode).value : undefined;
-				const literal_fits =
-					typeof literal === "string" &&
-					!ok_type.is_array &&
-					!ok_type.is_nullable &&
-					((is_int_type(ok_type.name) && is_int_literal(literal)) ||
-						(is_float_type(ok_type.name) && /^[+-]?\d[\d_]*\.\d[\d_]*$/.test(literal)));
-				if (literal_fits) {
-					(ret.value as ValueNode).type = new Type(ok_type.name, true);
-					ret.type = type_from_value_node(ret.value, status);
+				// So does one in an arm of an inline `if`, `match` or `switch`.
+				if (lift_literals(ret.value, ok_type)) {
+					ret.type = new Type(ok_type.name, true);
 					value_name = ok_name!;
+				} else if (is_int_type(ok_type.name) && value_name === "int" && holds_literal(ret.value)) {
+					// A number that's out of range: the success type is the one to name.
+					check_type_and_value_match(
+						ok_type,
+						ret.type,
+						value_from_value_node(ret.value),
+						status,
+						ret.value.start,
+						"return",
+					);
+					return;
 				}
 				// An array or nullable success type rides a wrapper payload
 				// (`int[] ! E` is `Result<_Wrap_Arr_int, E>`): the value goes
 				// through the wrapper's ctor, as a `!!` fallback does.
 				const inner = wrapped_type_arg(ok_type.name);
-				if (inner && mono_type_name(inner) === value_name) {
+				const is_null =
+					ret.value.node_type === "value" && (ret.value as ValueNode).value === "null";
+				if (inner && (is_null ? inner.is_nullable : mono_type_name(inner) === value_name)) {
 					const wrapped = new FunctionCallNode(ret.value.start, ok_type.name, undefined, [
 						ret.value,
 					]);
@@ -588,6 +610,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 				args: BaseNode[],
 				start: number,
 			): FunctionCallNode => {
+				args = args.map((arg) => bind_choice(arg, ret.type!, status));
 				const call = new FunctionCallNode(
 					start,
 					`${mono}_${case_name}`,
@@ -744,6 +767,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 				// value of whatever that parameter is here (both backends build
 				// it: a zeroed struct, an empty string, a zeroed enum).
 			} else if (func.return_type.name !== "?") {
+				lift_literal_arms(ret.value, func.return_type);
 				const return_type = type_from_value_node(ret.value, status);
 				const return_value = coercion_value(ret.value, status, func.return_type);
 				const error_pos = ret.value.node_type === "grouped" ? ret.start + 2 : ret.value.start;

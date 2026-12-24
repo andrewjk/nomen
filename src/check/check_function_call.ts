@@ -92,6 +92,7 @@ import {
 	parse_interp_name,
 } from "./utils/interp_arg_kinds.ts";
 import is_visible from "./utils/is_visible.ts";
+import { lift_literal_arms } from "./utils/lift_literals.ts";
 import { literal_array_length, literal_length_of } from "./utils/literal_length.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
@@ -1712,6 +1713,7 @@ export default function check_function_call(
 			!!func_binding_name &&
 			status.values.findLast((v) => v.name === func_binding_name)?.func_params !== undefined;
 		if (!(expected_type.name === "func" && (param.node_type === "func" || arg_is_func_binding))) {
+			lift_literal_arms(param, expected_type);
 			check_type_and_value_match(
 				expected_type,
 				is_branch_expression(param) ? type_from_value_node(param, status) : param_type,

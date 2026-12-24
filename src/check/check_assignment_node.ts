@@ -71,6 +71,7 @@ import {
 	ungroup,
 } from "./utils/hoist_array_temp.ts";
 import is_place from "./utils/is_place.ts";
+import { lift_literal_arms } from "./utils/lift_literals.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import { value_may_be_null } from "./utils/may_be_null.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
@@ -1200,6 +1201,7 @@ export default function check_assignment_node(
 		// `base_to_case` adds the runtime tag check and panics on variant
 		// mismatch).
 		const assign_lhs_type = type_from_value_node(assign.left_value, status);
+		lift_literal_arms(assign.right_value, assign_lhs_type);
 		const assign_rhs_type = type_from_value_node(assign.right_value, status);
 		const conversion_direction = case_base_conversion_direction(
 			assign_lhs_type?.name,

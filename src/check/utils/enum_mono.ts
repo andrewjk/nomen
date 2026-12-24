@@ -240,6 +240,10 @@ export function enforce_case_payload_ownership(
 		if (!is_ref_payload) continue;
 		const arg = args[i];
 		if (arg.node_type === "value" && (arg as import("../../nodes/ValueNode.ts").default).is_moved) {
+			// (An enum records the move in its tag.)
+			if (!payload_enum && !node.move_param_indices?.includes(i)) {
+				(node.move_param_indices ??= []).push(i);
+			}
 			continue;
 		}
 		// A bare FIELD READ of a mv payload (`Option.some(self.item)`)

@@ -49,6 +49,7 @@ import fold_int_constant, { coercion_value } from "./utils/fold_int_constant.ts"
 import { ungroup } from "./utils/hoist_array_temp.ts";
 import in_function from "./utils/in_function.ts";
 import is_place from "./utils/is_place.ts";
+import { lift_literal_arms } from "./utils/lift_literals.ts";
 import { const_literal } from "./utils/literal_const.ts";
 import { lock_root_of } from "./utils/lock_borrow.ts";
 import materialize_type from "./utils/materialize_type.ts";
@@ -482,6 +483,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				if (conversion_direction === "case_to_base") {
 					decl.enum_case_conversion = { direction: conversion_direction };
 				} else {
+					lift_literal_arms(decl.value, decl.type);
 					check_type_and_value_match(
 						decl.type,
 						type_from_value_node(decl.value, status),
@@ -709,6 +711,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 				if (conversion_direction === "case_to_base") {
 					decl.enum_case_conversion = { direction: conversion_direction };
 				} else {
+					lift_literal_arms(decl.value, decl.type);
 					check_type_and_value_match(
 						decl.type,
 						type_from_value_node(decl.value, status),
