@@ -101,13 +101,19 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
 	}
 	if (i >= lines.length) return undefined;
 	const body: string[] = [];
+	// After a branch to the return label (a raw block's own return), the
+	// lines up to that label never run: leave them out of the copy.
+	let returned = false;
 	for (i = i + 1; i < lines.length; i++) {
 		const t = strip(lines[i]);
 		if (t === "") continue;
-		// The standalone return label, or a branch to it as the last body
-		// line: both end the body.
 		if (/^\.return_[\w.$]*:$/.test(t)) break;
-		if (/^b \.return_[\w.$]*$/.test(t)) continue;
+		if (t.endsWith(":")) return undefined;
+		if (returned) continue;
+		if (/^b \.return_[\w.$]*$/.test(t)) {
+			returned = true;
+			continue;
+		}
 		if (EPILOGUE_RE.test(t)) break;
 		if (t.endsWith(":") || t.startsWith(".")) return undefined;
 		if (line_ends_straight_line(t)) return undefined;
@@ -145,10 +151,21 @@ function leaf_body(lines: string[], p: number): string[] | undefined {
  *  rules as leaf_body; undefined when it doesn't qualify. */
 function frameless_body(lines: string[], i: number): string[] | undefined {
 	const body: string[] = [];
+	// As in leaf_body: nothing between a branch to the return label and the
+	// label runs.
+	let returned = false;
 	for (; i < lines.length; i++) {
 		const t = strip(lines[i]);
-		if (t === "" || /^\.return_[\w.$]*:$/.test(t)) continue;
-		if (/^b \.return_[\w.$]*$/.test(t)) continue;
+		if (/^\.return_[\w.$]*:$/.test(t)) {
+			returned = false;
+			continue;
+		}
+		if (t.endsWith(":")) return undefined;
+		if (t === "" || returned) continue;
+		if (/^b \.return_[\w.$]*$/.test(t)) {
+			returned = true;
+			continue;
+		}
 		if (t === "ret") {
 			const out = tidy_body(zero_stores(body));
 			return out.length <= MAX_BODY ? out : undefined;

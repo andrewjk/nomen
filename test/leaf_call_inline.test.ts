@@ -66,6 +66,19 @@ test("a parked self (x19) becomes x0 at the call site", () => {
 	expect(main.join("\n")).not.toContain("x19");
 });
 
+test("code after a branch to the return label isn't copied", () => {
+	// `#raw { … b .return_X }` followed by a Nomen `return 0`.
+	const out = lines(
+		inline_tiny_leaf_calls(
+			program(["add x0, x0, #1", "b .return_Thing_init", "mov x0, #0", "b .return_Thing_init"], []),
+		),
+	);
+	expect(out).not.toContain("bl Thing_init");
+	const main = out.slice(out.indexOf("main:"));
+	expect(main).toContain("add x0, x0, #1");
+	expect(main).not.toContain("mov x0, #0");
+});
+
 test("a parked self is refused when the body writes x0", () => {
 	const asm = program(["mov x0, #1", "str x0, [x19]"], ["str x19, [sp, #-16]!", "mov x19, x0"]);
 	expect(inline_tiny_leaf_calls(asm)).toBe(asm);
