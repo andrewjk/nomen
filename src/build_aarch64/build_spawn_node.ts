@@ -715,7 +715,11 @@ __attribute__((naked)) void ___nomen_fiber_switch(nomen_fiber_ctx *from, nomen_f
 __attribute__((naked)) void ___nomen_fiber_entry(void) {
 	__asm__ volatile(
 		"ldr x0, [sp]\\n\\t"
+#if defined(__APPLE__)
 		"bl _nomen_fiber_run_body\\n\\t"
+#else
+		"bl nomen_fiber_run_body\\n\\t"
+#endif
 		"brk #1\\n\\t"
 	);
 }

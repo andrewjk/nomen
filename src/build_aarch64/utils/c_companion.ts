@@ -21,6 +21,7 @@ import ParameterNode from "../../nodes/ParameterNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
+import { is_macho_platform } from "../asm_macho_labels.ts";
 import { FIBER_HEADER_C, POOL_HEADER_C } from "../build_spawn_node.ts";
 import { get_enum_sret_size, get_struct_size } from "./struct_layout.ts";
 
@@ -63,10 +64,11 @@ export function companion_function_label(
  * the object symbol table entirely. A struct named `LevelIndicator` (or any
  * L-leading function) with companion-C methods therefore binds its
  * companion symbols under a `_`-prefixed alias — and build.ts rewrites the
- * asm-side references to match.
+ * asm-side references to match. ELF has no such rule (its local labels start
+ * with `.L`).
  */
-export function sanitize_companion_label(label: string): string {
-	return label.startsWith("L") ? `_${label}` : label;
+export function sanitize_companion_label(label: string, platform: string | undefined): string {
+	return is_macho_platform(platform) && label.startsWith("L") ? `_${label}` : label;
 }
 
 const COMPANION_OBJC_RE = /\bobjc_msgSend\b|\bobjc_getClass\b|\bsel_registerName\b/;
@@ -442,6 +444,7 @@ function generate_c_function(
 		(return_enum_size !== undefined && return_enum_size <= 16);
 	const symbol_label = sanitize_companion_label(
 		needs_thunk || bridge_c_abi ? `${func_label}_c` : func_label,
+		status.platform,
 	);
 
 	// --- Build parameter list ---

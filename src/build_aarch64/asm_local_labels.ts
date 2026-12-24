@@ -1,4 +1,6 @@
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { is_elf_platform } from "./asm_elf.ts";
+
 /**
  * Assembler-local labels: rename the backend's internal control-flow labels
  * (`.while_N`, `end_N`, `else_N`, `.Lcb_N`, …) to the platform's
@@ -34,7 +36,7 @@ export function localize_labels(code: string, platform: string): string {
 /** localize_labels over lines: returns `lines` itself when nothing is
  *  renamed (read only otherwise — the result is a fresh array). */
 export function localize_labels_lines(lines: string[], platform: string): string[] {
-	const elf = platform === "linux";
+	const elf = is_elf_platform(platform);
 	const defined = new Set<string>();
 	for (const line of lines) {
 		const m = LABEL_DEF.exec(line);

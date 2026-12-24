@@ -17,6 +17,7 @@ import { drop_dead_frames_lines } from "./build_aarch64/asm_dead_frame.ts";
 import { drop_dead_labels_lines } from "./build_aarch64/asm_dead_labels.ts";
 import { element_forward_lines } from "./build_aarch64/asm_element_forward.ts";
 import { element_promote_lines } from "./build_aarch64/asm_element_promote.ts";
+import { elf_spellings_lines, is_elf_platform } from "./build_aarch64/asm_elf.ts";
 import { duplicate_epilogues_lines } from "./build_aarch64/asm_epilogue_dup.ts";
 import { expand_far_adr_addresses_lines } from "./build_aarch64/asm_expand_adr.ts";
 import { expand_large_mov_immediates_lines } from "./build_aarch64/asm_expand_mov.ts";
@@ -304,7 +305,7 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 
 function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	reset_foreign_arg_reads();
-	// The runtime's own allocator takes a size (A64_EMPTY_STRING_RUNTIME).
+	// The runtime's own allocator takes a size (a64_empty_string_runtime).
 	register_foreign_arg_reads("_nomen_string_malloc", ["x0"]);
 	reset_passthrough_foreign();
 	const checked_arch = (root as RootNode).checked_arch;
@@ -495,7 +496,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Every string literal's bytes live in the shared literal section:
 		// emit_strdup skips a pointer inside it (the bytes are shared, never
 		// copied), and free/realloc/String.set already treat section pointers
-		// as shared read-only data (A64_EMPTY_STRING_RUNTIME).
+		// as shared read-only data (a64_empty_string_runtime).
 		if (
 			(status.strings && status.strings.size > 0) ||
 			(status.static_literals && status.static_literals.size > 0)
@@ -1406,7 +1407,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			);
 		} else {
 			// Every free/realloc skips the shared empty-string buffer
-			// (A64_EMPTY_STRING_RUNTIME, appended at the end of the build;
+			// (a64_empty_string_runtime, appended at the end of the build;
 			// C_EMPTY_STRING_RUNTIME has the why). Same line anchoring as the
 			// audit rewrite above, so `.asciz` string data is never touched.
 			asm = split_lines(
@@ -1646,7 +1647,12 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	// text's references — call sites, thunk branches, data refs — to match.
 	// A bare `\b${label}` (no trailing boundary) covers both the plain label
 	// and its `_c`-suffixed body in one pass.
-	if (options.arch === "aarch64" && companion && status.c_companion_functions) {
+	if (
+		options.arch === "aarch64" &&
+		companion &&
+		status.c_companion_functions &&
+		is_macho_platform(status.platform)
+	) {
 		for (const entry of status.c_companion_functions) {
 			const label = companion_function_label(entry.func, entry.struct_name, status);
 			if (label.startsWith("L") && a64_lines) {
@@ -1714,7 +1720,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		}
 		// The empty-string buffer and the free/realloc helpers, after the
 		// passes and validators (the helpers branch to libc).
-		status.code = join_lines(a64_lines) + A64_EMPTY_STRING_RUNTIME;
+		status.code = join_lines(a64_lines) + a64_empty_string_runtime(status.platform);
 	}
 	if (options.arch !== "aarch64" && status.emit_mode === "all" && status.weak_runtime_emitted) {
 		drop_unneeded_weak_invalidates(status, companion);
@@ -1732,6 +1738,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		} else {
 			status.code = finalize_c_lines(status.code, debug_generated_file);
 		}
+	}
+	// Last, so the passes and the debug records above see one dialect.
+	if (options.arch === "aarch64" && is_elf_platform(status.platform)) {
+		status.code = join_lines(elf_spellings_lines(split_lines(status.code)));
 	}
 	const skipped_reached = first_skipped_reference(status.skipped_labels, [
 		status.code,
@@ -1950,10 +1960,13 @@ export const C_STATIC_LIT_RUNTIME =
  */
 const STRING_BYTES_TYPE_ID = "0x0100004077774924";
 
-/** `_nomen_string_malloc`'s jump: typed where this system has the typed
- *  entry point (macOS 14 is Darwin 23). */
-function a64_string_malloc(): string {
-	const typed = process.platform === "darwin" && parseInt(os.release(), 10) >= 23;
+/** `_nomen_string_malloc`'s jump: typed where a macOS build's own system has
+ *  the typed entry point (macOS 14 is Darwin 23). */
+function a64_string_malloc(platform: string | undefined): string {
+	const typed =
+		is_macho_platform(platform) &&
+		process.platform === "darwin" &&
+		parseInt(os.release(), 10) >= 23;
 	if (!typed) return "b _malloc\n";
 	const id = BigInt(STRING_BYTES_TYPE_ID);
 	const parts = [0n, 16n, 32n, 48n].map(
@@ -2018,7 +2031,7 @@ const HEAP_FREE_CALL_RE = new RegExp(`^(\\s*)bl ${HEAP_FREE_SYMBOL}\\b`, "gm");
  *  and the `_nomen_free` / `_nomen_realloc` helpers every `bl _free` /
  *  `bl _realloc` is rewritten to, all weak and hidden so each object's copy
  *  coalesces with the others (and with the C TUs' buffer). */
-export const A64_EMPTY_STRING_RUNTIME =
+const a64_empty_string_runtime = (platform: string | undefined): string =>
 	`\n.section __DATA,__data\n` +
 	`.private_extern _nomen_empty_buf\n.weak_definition _nomen_empty_buf\n` +
 	`_nomen_empty_buf:\n.byte 0\n` +
@@ -2036,7 +2049,7 @@ export const A64_EMPTY_STRING_RUNTIME =
 	`.p2align 2\n` +
 	`.private_extern _nomen_string_malloc\n.weak_definition _nomen_string_malloc\n` +
 	`_nomen_string_malloc:\n` +
-	a64_string_malloc() +
+	a64_string_malloc(platform) +
 	`.p2align 2\n` +
 	`.private_extern _nomen_realloc\n.weak_definition _nomen_realloc\n` +
 	`_nomen_realloc:\n` +

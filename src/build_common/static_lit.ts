@@ -1,8 +1,8 @@
 /**
  * The returned-literal section (build.ts C_STATIC_LIT_RUNTIME): a string
  * literal returned through a plain `out` keeps its bytes here instead of
- * being copied, and every free skips a pointer inside the section. Mach-O
- * only (the aarch64 backend targets macOS).
+ * being copied, and every free skips a pointer inside the section. Mach-O's
+ * spelling; asm_elf.ts translates it for Linux.
  */
 
 /** The linker's bounds of the section (Darwin's assembler takes `$` in a

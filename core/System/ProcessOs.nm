@@ -59,6 +59,8 @@ internal struct ProcessOs {
 	foreign func posix_spawn_file_actions_addopen = (uint64 actions, int fd, string path, int flags, int mode, out int)
 	foreign func posix_spawnattr_init = (uint64 attrs, out int)
 	foreign func posix_spawnattr_destroy = (uint64 attrs, out int)
+	// The aarch64 bodies build over libc what the C arms do with the platform's
+	// headers; the C arms' own spellings are beside them.
 	#if META.arch == "aarch64" {
 		foreign func openpty = (
 			uint64 master,
@@ -70,13 +72,26 @@ internal struct ProcessOs {
 		)
 		foreign func posix_spawnattr_setsigdefault = (uint64 attrs, uint64 set, out int)
 		foreign func posix_spawnattr_setsigmask = (uint64 attrs, uint64 set, out int)
+		foreign func posix_spawnattr_setflags = (uint64 attrs, int flags, out int)
+	}
+	#if META.arch == "aarch64" && META.platform == "linux" {
+		foreign func __errno_location = (out uint64)
+		foreign func pipe2 = (uint64 fds, int flags, out int)
+		foreign func epoll_create1 = (int flags, out int)
+		foreign func epoll_ctl = (int set, int op, int fd, uint64 event, out int)
+		// Variadic in C; Linux passes those arguments in registers like any others.
+		foreign func fcntl = (int fd, int command, int value, out int)
+		foreign func ioctl = (int fd, uint64 request, uint64 argument, out int)
+		foreign func syscall = (int number, int first, int second, out int)
+	}
+	#if META.arch == "aarch64" && META.platform != "linux" {
 		foreign func kqueue = (out int)
 		foreign func kevent = (int kq, uint64 changes, int nchanges, uint64 events, int nevents, uint64 timeout, out int)
 
 		/**
 		 * A kqueue watching `a` and `b` for reading and `pid` for exit (each -1 to skip),
 		 * or -1 when it can't be set up (the C arm's `readable_set` / `exit_watch`, here
-		 * built over libc: aarch64 targets macOS only).
+		 * built over libc).
 		 **/
 		func kqueue_watch = (int a, int b, int pid, out int) {
 			const q = ProcessOs.cint(ProcessOs.kqueue())
@@ -179,7 +194,11 @@ internal struct ProcessOs {
 				fcntl((int)fd, F_SETFL, fcntl((int)fd, F_GETFL, 0) | O_NONBLOCK);
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform == "linux" {
+			// F_SETFL, O_NONBLOCK: a fresh pipe end has no other status flags to keep.
+			var _ = ProcessOs.fcntl(fd, 4, 2048)
+		}
+		#if META.arch == "aarch64" && META.platform != "linux" {
 			#raw {
 				// fcntl(fd, F_SETFL, O_NONBLOCK): a fresh pipe end has no other status
 				// flags to keep. Apple's arm64 ABI passes the variadic third argument on
@@ -225,7 +244,38 @@ internal struct ProcessOs {
 				#endif
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform == "linux" {
+			// EPOLL_CLOEXEC.
+			const q = ProcessOs.cint(ProcessOs.epoll_create1(524288))
+			if q < 0 {
+				return -1
+			}
+			// struct epoll_event { uint32 events; uint64 data; }, 16 bytes on arm64.
+			const event = calloc(1, 16)
+			var ok = true
+			for fd of [a, b] {
+				if fd >= 0 {
+					unsafe {
+						// EPOLLIN.
+						var ptr uint32 events = event as ptr uint32
+						events[0] = 1 as uint32
+						var ptr uint64 words = event as ptr uint64
+						words[1] = fd as uint64
+					}
+					// EPOLL_CTL_ADD.
+					if ProcessOs.cint(ProcessOs.epoll_ctl(q, 1, fd, event)) < 0 {
+						ok = false
+					}
+				}
+			}
+			free(event)
+			if !ok {
+				var _ = ProcessOs.close(q)
+				return -1
+			}
+			return q
+		}
+		#if META.arch == "aarch64" && META.platform != "linux" {
 			return ProcessOs.kqueue_watch(a, b, -1)
 		}
 		return -1
@@ -254,7 +304,11 @@ internal struct ProcessOs {
 				#endif
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform == "linux" {
+			// pidfd_open.
+			return ProcessOs.cint(ProcessOs.syscall(434, pid, 0))
+		}
+		#if META.arch == "aarch64" && META.platform != "linux" {
 			return ProcessOs.kqueue_watch(-1, -1, pid)
 		}
 		return -1
@@ -330,7 +384,12 @@ internal struct ProcessOs {
 				return errno;
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform == "linux" {
+			unsafe {
+				return (ProcessOs.__errno_location() as ptr int32)[0] as int
+			}
+		}
+		#if META.arch == "aarch64" && META.platform != "linux" {
 			#raw {
 				bl ___error
 				ldrsw x0, [x0]
@@ -350,7 +409,15 @@ internal struct ProcessOs {
 				return (unsigned long long)environ;
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform == "linux" {
+			#raw {
+				adrp x0, _environ@GOTPAGE
+				ldr x0, [x0, _environ@GOTPAGEOFF]
+				ldr x0, [x0]
+				b .return_ProcessOs_environ_block
+			}
+		}
+		#if META.arch == "aarch64" && META.platform != "linux" {
 			#raw {
 				bl __NSGetEnviron
 				ldr x0, [x0]
@@ -372,9 +439,14 @@ internal struct ProcessOs {
 				#endif
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform != "linux" {
 			#raw {
 				bl _posix_spawn_file_actions_addinherit_np
+			}
+		}
+		#if META.arch == "aarch64" && META.platform == "linux" {
+			#raw {
+				// Nothing to do.
 			}
 		}
 	}
@@ -414,10 +486,12 @@ internal struct ProcessOs {
 				#endif
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform != "linux" {
+			var _ = ProcessOs.posix_spawnattr_setflags(attrs, 16384)
+		}
+		#if META.arch == "aarch64" && META.platform == "linux" {
 			#raw {
-				mov w1, #0x4000
-				bl _posix_spawnattr_setflags
+				// Nothing to do.
 			}
 		}
 	}
@@ -488,7 +562,13 @@ internal struct ProcessOs {
 				return rc == 0 ? 0 : errno;
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform == "linux" {
+			// O_CLOEXEC.
+			if ProcessOs.cint(ProcessOs.pipe2(fds + (slot * 4) as uint64, 524288)) != 0 {
+				return ProcessOs.errno()
+			}
+		}
+		#if META.arch == "aarch64" && META.platform != "linux" {
 			// macOS: POSIX_SPAWN_CLOEXEC_DEFAULT keeps pipes out of other children.
 			if ProcessOs.cint(ProcessOs.pipe(fds + (slot * 4) as uint64)) != 0 {
 				return ProcessOs.errno()
@@ -555,9 +635,9 @@ internal struct ProcessOs {
 			}
 			if rc == 0 {
 				// posix_spawn_file_actions_t / posix_spawnattr_t are a pointer on
-				// macOS and a small struct on Linux; 256 bytes covers both.
-				const actions = calloc(1, 256)
-				const attrs = calloc(1, 256)
+				// macOS and a struct on Linux (80 and 336 bytes); 512 covers both.
+				const actions = calloc(1, 512)
+				const attrs = calloc(1, 512)
 				var _ = ProcessOs.posix_spawn_file_actions_init(actions)
 				var _ = ProcessOs.posix_spawnattr_init(attrs)
 				ProcessOs.close_other_fds(attrs)
@@ -662,6 +742,14 @@ internal struct ProcessOs {
 			if rc != 0 {
 				return ProcessOs.errno()
 			}
+			#if META.platform == "linux" {
+				// No other child inherits either end: F_SETFD, FD_CLOEXEC.
+				unsafe {
+					var ptr int32 ends = fds as ptr int32
+					var _ = ProcessOs.fcntl(ends[0] as int, 2, 1)
+					var _ = ProcessOs.fcntl(ends[1] as int, 2, 1)
+				}
+			}
 		}
 		return 0
 	}
@@ -691,37 +779,28 @@ internal struct ProcessOs {
 			}
 		}
 		#if META.arch == "aarch64" {
-			// macOS: sigset_t is a 32-bit mask with bit n - 1 for signal n. Every signal
-			// but SIGKILL (9) and SIGSTOP (17) gets its default handler; none is masked.
-			const sets = calloc(2, 8)
+			// sigset_t is a mask with bit n - 1 for signal n: 32 bits on macOS, up to
+			// 128 bytes on Linux. Every signal but SIGKILL (9) and SIGSTOP (17, or 19 on
+			// Linux) gets its default handler, as do all but libc's own 32 and 33 on
+			// Linux; none is masked.
+			const sets = calloc(2, 128)
+			// POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK
+			// | POSIX_SPAWN_SETSIGDEF.
+			var flags = 17420
 			unsafe {
 				var ptr uint32 words = sets as ptr uint32
 				words[0] = 4294901503 as uint32
-				words[2] = 0 as uint32
+				#if META.platform == "linux" {
+					words[0] = 2147221247 as uint32
+					words[1] = 4294967294 as uint32
+					// The same without the macOS-only CLOEXEC_DEFAULT.
+					flags = 140
+				}
 			}
 			var _ = ProcessOs.posix_spawnattr_setsigdefault(attrs, sets)
-			var _ = ProcessOs.posix_spawnattr_setsigmask(attrs, sets + 8 as uint64)
+			var _ = ProcessOs.posix_spawnattr_setsigmask(attrs, sets + 128 as uint64)
 			free(sets)
-			ProcessOs.pty_flags(attrs)
-		}
-	}
-
-	/**
-	 * Set a pty child's spawn flags (aarch64; the C arm of `pty_attrs` sets them itself).
-	 **/
-	func pty_flags = (uint64 attrs) {
-		#if META.arch == "c" {
-			#raw {
-				(void)attrs;
-			}
-		}
-		#if META.arch == "aarch64" {
-			#raw {
-				// POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK
-				// | POSIX_SPAWN_SETSIGDEF.
-				mov w1, #0x440c
-				bl _posix_spawnattr_setflags
-			}
+			var _ = ProcessOs.posix_spawnattr_setflags(attrs, flags)
 		}
 	}
 
@@ -778,8 +857,8 @@ internal struct ProcessOs {
 				var ptr int32 f = fds as ptr int32
 				const master = f[0] as int
 				const slave = f[1] as int
-				const actions = calloc(1, 256)
-				const attrs = calloc(1, 256)
+				const actions = calloc(1, 512)
+				const attrs = calloc(1, 512)
 				var _ = ProcessOs.posix_spawn_file_actions_init(actions)
 				var _ = ProcessOs.posix_spawnattr_init(attrs)
 				ProcessOs.pty_attrs(attrs)
@@ -856,7 +935,18 @@ internal struct ProcessOs {
 				ioctl((int)fd, TIOCSWINSZ, &ws);
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform == "linux" {
+			const ws = calloc(1, 8)
+			unsafe {
+				var ptr uint16 halves = ws as ptr uint16
+				halves[0] = rows as uint16
+				halves[1] = cols as uint16
+			}
+			// TIOCSWINSZ.
+			var _ = ProcessOs.ioctl(fd, 21524 as uint64, ws)
+			free(ws)
+		}
+		#if META.arch == "aarch64" && META.platform != "linux" {
 			#raw {
 				// fd = x0, cols = x1, rows = x2. The struct winsize { row, col, xpixel,
 				// ypixel } sits on the stack above the variadic argument (its address),

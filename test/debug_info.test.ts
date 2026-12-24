@@ -494,19 +494,9 @@ test.skipIf(!has_elf_tools)("AArch64 debug info assembles and verifies on ELF", 
 	});
 	expect(result.code).toContain('.section .debug_info,"",@progbits');
 	expect(result.code).toMatch(/^\.Lnm_fbeg\d+:/m);
-	// The backend still spells some data references the Mach-O way on Linux
-	// (FOLLOWUP.md, "AArch64 backend on Linux"): patch those, so this checks
-	// the debug info alone.
-	const elf = result.code
-		.replace(/^(adrp [^,]+, )([\w$.]+)@PAGE$/gm, "$1$2")
-		.replace(/^(add [^,]+, [^,]+, )([\w$.]+)@PAGEOFF$/gm, "$1:lo12:$2")
-		.replace(/^\.section __DATA_CONST,__nomen_lit.*$/gm, ".section .rodata")
-		.replace(/^\.section __DATA,__data.*$/gm, ".data")
-		.replace(/^\.private_extern /gm, ".hidden ")
-		.replace(/^\.weak_definition /gm, ".weak ");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-debug-elf-"));
 	try {
-		fs.writeFileSync(path.join(dir, "main.s"), elf);
+		fs.writeFileSync(path.join(dir, "main.s"), result.code);
 		const as = spawnSync(
 			"clang",
 			["--target=aarch64-linux-gnu", "-gdwarf-4", "-c", "main.s", "-o", "main.o"],

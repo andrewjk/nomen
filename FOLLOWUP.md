@@ -982,13 +982,19 @@ discards the output under extreme load (2026-12-24).
   directive, and labels that are called (`bl`) or taken as code pointers
   (`adr`/`adrp`/`.quad`); across the benchmark corpus it misses none, but a
   routine reached some other way would lose its symbol.
-- **AArch64 backend on Linux**: the debug records assemble and pass
-  `dwarfdump --verify` as ELF (test/debug_info.test.ts), but the backend
-  itself still emits Mach-O spellings with `--platform linux`
-  (`sym@PAGE`/`@PAGEOFF`, `.section __DATA,…`, `.private_extern`,
-  `.weak_definition`, `section$start$…` symbols, underscore-prefixed C
-  symbols), here and in `core/`'s raw asm, so a Linux AArch64 build does
-  not assemble yet.
+- **AArch64 backend on Linux**: `--arch aarch64 --platform linux` builds
+  assemble and link (checked with `zig cc -target aarch64-linux-gnu.2.36`
+  over the benchmarks, about 105 library test programs and the whole
+  System object), but none has been RUN on Linux yet. Known limits:
+  - The atomics are LSE (`swpal`, `ldaddal`), so a binary that uses
+    channels or atomics needs an ARMv8.1 CPU (not a Cortex-A53/A72, e.g.
+    a Raspberry Pi 4). ARMv8.0 would need `ldxr`/`stxr` loops or
+    compiler-rt's outline atomics.
+  - `char` is unsigned in Linux AArch64 C and signed on macOS; companion
+    C bodies haven't been audited for it.
+  - The test harness (`test/system_lib.ts`, `postprocess_macos`) reads
+    Mach-O `.globl _name` exports, so the suite's AArch64 half can't run
+    on a Linux host.
 - **C column info**: C debug info is line-only (`-gno-column-info`). Clang
   records the column of each C expression, not of the statement, so
   `#line` plus indentation can't carry the Nomen column; it would need the

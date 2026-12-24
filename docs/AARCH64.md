@@ -224,11 +224,20 @@ For proper exception handling and backtraces, `.cfi` directives should be added 
 
 ### 10. Linux AARCH64 Support
 
-The current backend is tuned for macOS. A Linux port would need:
+The backend, its optimizer passes and `core/`'s raw bodies all write one dialect, Mach-O's. For `--platform linux`, `src/build_aarch64/asm_elf.ts` translates the finished program to ELF as the last step:
 
-- No `_` prefix on symbols
-- Different variadic calling convention (may not need stack save area)
-- `main` instead of `_main`
+- `sym@PAGE` / `sym@PAGEOFF` → `sym` / `:lo12:sym` (and the `@GOTPAGE` pair → `:got:` / `:got_lo12:`)
+- `__DATA,__data` → `.data`; the returned-literal section → `nomen_lit`, bounded by `__start_nomen_lit` / `__stop_nomen_lit`
+- `.private_extern` / `.weak_definition` → `.hidden` / `.weak`
+- C symbols lose the `_` prefix (`_main` → `main`)
+
+So write raw bodies in the Mach-O spelling, and use `#if META.platform == "linux"` only where the platforms really differ (constants, struct layouts, macOS-only functions). Variadic arguments go on the stack on macOS and in registers on Linux: pass them in both places, or declare the function with fixed parameters in a Linux-only `foreign func`.
+
+To link on another OS, set `NOMEN_CC` to a cross compiler:
+
+```bash
+NOMEN_CC="zig cc -target aarch64-linux-gnu.2.36" nomen build --in main.nm --arch aarch64 --platform linux
+```
 
 ---
 

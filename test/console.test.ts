@@ -93,10 +93,14 @@ Console.write(Console.platform())
 		const input = `
 Console.write(Console.platform())
 `;
-		const parsed = parse_with_imports(input, { arch: "aarch64", platform: "linux" });
+		const parsed = parse_with_imports(input, { arch: "c", platform: "linux" });
 		expect(parsed.errors).toEqual([]);
-		const result = build(parsed.root, { arch: "aarch64", platform: "linux", audit: true });
-		await check_output("console_platform_linux", result, "linux", opts);
+		// The C backend: an AArch64 Linux build is ELF and couldn't run here.
+		const result = build(parsed.root, { arch: "c", platform: "linux", audit: true });
+		await check_output("console_platform_linux", result, "linux", {
+			arch: "c",
+			audit: true,
+		});
 	});
 });
 

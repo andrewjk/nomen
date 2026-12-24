@@ -1,6 +1,6 @@
 # The Nomen Programming Language
 
-Nomen is a statically typed, memory-managed language that compiles to C, AArch64 assembly (macOS only for now), and JavaScript (run with Node).
+Nomen is a statically typed, memory-managed language that compiles to C, AArch64 assembly (macOS, with experimental Linux support), and JavaScript (run with Node).
 
 The goal is to make memory-safe programming easier. Ownership moves only where you can see it, and the compiler's error messages tell you what to do when it has to.
 

@@ -31,7 +31,8 @@ pub struct Format {
 			#raw {
 				// x0 = value (double bits — GP param), x1/x2 = the spec's (ptr, len)
 				// pair. The spec IS the directive. The variadic double rides the
-				// stack (Darwin AAPCS64 varargs); [sp] is re-armed before each call.
+				// stack (Darwin AAPCS64 varargs) and d0 (Linux); both are re-armed
+				// before each call.
 				stp x19, x20, [sp, #-16]!
 				stp x21, x22, [sp, #-16]!
 				mov x19, x0                // value bits

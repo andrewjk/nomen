@@ -409,7 +409,27 @@ function resolve_audit_runtime(config: Config, input_path: string): string | und
 	return find_bundled_audit_runtime();
 }
 
-function compile_audit_runtime(config: Config, input_path: string, buildDir: string): string {
+/**
+ * The C compiler command. `NOMEN_CC` replaces it, for cross builds
+ * (`NOMEN_CC="zig cc -target aarch64-linux-gnu.2.36"`). Without it, an AArch64
+ * Linux build on another OS at least assembles for the right target; linking
+ * needs a clang with a Linux sysroot.
+ */
+function c_compiler(arch: string, platform: string): { command: string; cross: boolean } {
+	const custom = process.env.NOMEN_CC;
+	if (custom) return { command: custom, cross: true };
+	if (arch === "aarch64" && platform === "linux" && process.platform !== "linux") {
+		return { command: "clang --target=aarch64-linux-gnu", cross: true };
+	}
+	return { command: "clang", cross: false };
+}
+
+function compile_audit_runtime(
+	config: Config,
+	input_path: string,
+	buildDir: string,
+	cc: string,
+): string {
 	const runtime_src = resolve_audit_runtime(config, input_path);
 	if (!runtime_src) {
 		throw new Error(
@@ -417,7 +437,7 @@ function compile_audit_runtime(config: Config, input_path: string, buildDir: str
 		);
 	}
 	const audit_obj = path.join(buildDir, "audit_runtime.o");
-	execSync(`clang -c ${runtime_src} -o ${audit_obj}`);
+	execSync(`${cc} -c ${runtime_src} -o ${audit_obj}`);
 	return audit_obj;
 }
 
@@ -581,13 +601,14 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// `build` links the executable but does not run it; `run` links and runs.
 	startTime = performance.now();
 
+	const { command: cc, cross } = c_compiler(arch, platform);
 	// The audit runtime is linked under --audit, and also whenever the
 	// program references it: `Tester.audit_count` (System::Test) has a raw
 	// body calling `nomen_audit_count`, so a Tester-using program run without
 	// --audit still needs the (inert) counter object at link time.
 	const needs_audit_runtime = config.audit || result.code.includes("nomen_audit_count");
 	const audit_obj = needs_audit_runtime
-		? compile_audit_runtime(config, resolved, buildDir)
+		? compile_audit_runtime(config, resolved, buildDir, cc)
 		: undefined;
 	let link_inputs = codefile;
 	if (companionfile) link_inputs += ` ${companionfile}`;
@@ -595,6 +616,8 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	const framework_flags = apple_link_flags(platform, result)
 		.map((flag) => ` ${flag}`)
 		.join("");
+	// Linux keeps the math functions, and older glibc `openpty`, outside libc.
+	const lib_flags = platform === "linux" ? " -lm -lutil" : "";
 	// Release mode compiles the C (and aarch64 companion C) with -O3,
 	// matching the optimized builds other toolchains produce by default
 	// (cargo --release is opt-level 3).
@@ -605,7 +628,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// kqueue runtime, and without stripping every binary binds its ~70 imports at
 	// launch (about 0.25 ms per process). The generated .s has no
 	// .subsections_via_symbols, so it stays one atom and is kept whole.
-	const strip_flags = process.platform === "darwin" ? " -Wl,-dead_strip" : "";
+	const strip_flags = process.platform === "darwin" && !cross ? " -Wl,-dead_strip" : "";
 	try {
 		if (debug) {
 			// Debug info (docs/DEBUGGING.md): compile each source to an object
@@ -622,7 +645,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 				const object = source.replace(/\.[^./]+$/, ".o");
 				const dwarf =
 					source !== codefile ? "" : arch === "aarch64" ? " -gdwarf-4" : " -gno-column-info";
-				execSync(`clang${C_SEMANTICS_FLAGS_STR}${opt_flags} -g${dwarf} -c ${source} -o ${object}`);
+				execSync(`${cc}${C_SEMANTICS_FLAGS_STR}${opt_flags} -g${dwarf} -c ${source} -o ${object}`);
 				objects.push(object);
 			}
 			if (audit_obj) objects.push(audit_obj);
@@ -630,11 +653,11 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 			// debug map with mismatched DWARF.
 			fs.rmSync(outfile + ".dSYM", { recursive: true, force: true });
 			execSync(
-				`clang${opt_flags}${strip_flags} -o ${outfile} ${objects.join(" ")}${framework_flags}`,
+				`${cc}${opt_flags}${strip_flags} -o ${outfile} ${objects.join(" ")}${framework_flags}${lib_flags}`,
 			);
 		} else {
 			execSync(
-				`clang${C_SEMANTICS_FLAGS_STR}${opt_flags}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`,
+				`${cc}${C_SEMANTICS_FLAGS_STR}${opt_flags}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}${lib_flags}`,
 			);
 		}
 	} catch {

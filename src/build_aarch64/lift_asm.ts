@@ -43,7 +43,7 @@ const SHIFT_TOKEN_RE = /^(?:lsl|lsr|asr)\s+#(\d+)$/;
  *  still just reads that register. Returns null on any unknown token. */
 // Ops whose bare-word operands are code labels, never condition codes: a
 // function named like one (`hi`, `eq`, `lo`) is a label there (`bl hi`).
-// libc entry points the empty-string runtime (A64_EMPTY_STRING_RUNTIME in
+// libc entry points the empty-string runtime (a64_empty_string_runtime in
 // build.ts) tail-branches to: defined at link time, never in the file.
 const LIBC_TAIL_TARGETS = new Set([
 	"_free",

@@ -56,6 +56,12 @@ nomen build --in app/main.nm --arch c
 
 Like `run`, but stops after linking. The executable goes in the build folder (see [Build Output](#build-output)), or wherever `--out` says, and a `Built <path> in <ms>` line is printed.
 
+`NOMEN_CC` replaces `clang` as the C compiler, assembler and linker. Use it to cross-compile, for example to AArch64 Linux from macOS:
+
+```bash
+NOMEN_CC="zig cc -target aarch64-linux-gnu.2.36" nomen build --in app/main.nm --arch aarch64 --platform linux
+```
+
 ### `debug`
 
 ```bash

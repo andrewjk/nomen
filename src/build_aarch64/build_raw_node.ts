@@ -206,7 +206,7 @@ function emit_c_abi_thunk(
 	struct_size: number | undefined,
 ): void {
 	const func_label = get_func_label(func, struct_name, status);
-	const c_label = sanitize_companion_label(`${func_label}_c`);
+	const c_label = sanitize_companion_label(`${func_label}_c`, status.platform);
 	const words = struct_size !== undefined ? Math.ceil(struct_size / 8) : 0;
 	const return_is_float = is_float_type_name(func.return_type?.name || "");
 

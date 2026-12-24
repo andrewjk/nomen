@@ -16,6 +16,10 @@ internal struct TtyOs {
 	foreign func tcgetattr = (int fd, uint64 termios, out int)
 	foreign func tcsetattr = (int fd, int action, uint64 termios, out int)
 	foreign func cfmakeraw = (uint64 termios)
+	#if META.arch == "aarch64" && META.platform == "linux" {
+		// Variadic in C; Linux passes those arguments in registers like any others.
+		foreign func ioctl = (int fd, uint64 request, uint64 argument, out int)
+	}
 
 	/**
 	 * A C `int` result as a signed Nomen int.
@@ -67,7 +71,20 @@ internal struct TtyOs {
 				return (long long)ws.ws_row | ((long long)ws.ws_col << 16);
 			}
 		}
-		#if META.arch == "aarch64" {
+		#if META.arch == "aarch64" && META.platform == "linux" {
+			// row | col << 16 in the low word (little-endian).
+			const ws = calloc(1, 8)
+			var word = -1
+			// TIOCGWINSZ.
+			if TtyOs.cint(TtyOs.ioctl(fd, 21523 as uint64, ws)) == 0 {
+				unsafe {
+					word = (ws as ptr uint32)[0] as int
+				}
+			}
+			free(ws)
+			return word
+		}
+		#if META.arch == "aarch64" && META.platform != "linux" {
 			#raw {
 				// fd = x0; the struct winsize goes on the stack, its address as the
 				// variadic argument below it.
