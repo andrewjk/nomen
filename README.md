@@ -95,23 +95,24 @@ The `nomen` CLI creates, runs, checks, formats, tests and documents projects.
 
 Options:
 
-| Option            | Alias | Description                                                                          |
-| ----------------- | ----- | ------------------------------------------------------------------------------------ |
-| `--in <path>`     | `-i`  | Input `.nm` file or folder (auto-discovered if omitted).                             |
-| `--out <path>`    | `-o`  | Where to write the executable (default: `<root>/build/`).                            |
-| `--config <path>` | `-c`  | Path to a JSON build config file.                                                    |
-| `--watch`         | `-w`  | Re-run the pipeline on file changes.                                                 |
-| `--arch <a>`      | `-a`  | Backend: `aarch64` (default), `c`, or `js`.                                          |
-| `--platform <p>`  | `-p`  | Target: `macos`, `ios`, `linux`, `android`, `windows`, `web` (host-derived default). |
-| `--lib <path>`    | `-l`  | Path to the `System` library directory.                                              |
-| `--audit`         |       | Enable memory auditing of the generated program.                                     |
-| `--audit-runtime` |       | Path to `audit_runtime.c` (used with `--audit`).                                     |
-| `--release`       | `-r`  | Build with optimizations (also affects `test` benchmark numbers).                    |
-| `--debug`         | `-g`  | Emit source-level debug info (on unless `--release`; `--no-debug` turns it off).     |
-| `--fast-math`     |       | Opt in to floating-point reassociation and FMA contraction (native backends).        |
-| `--check`         |       | `format` dry-run: report changes without writing.                                    |
-| `--filter <re>`   | `-f`  | `test`: only run files whose path matches.                                           |
-| `--jobs <n>`      | `-j`  | `test`: how many files to run at once.                                               |
+| Option               | Alias | Description                                                                          |
+| -------------------- | ----- | ------------------------------------------------------------------------------------ |
+| `--in <path>`        | `-i`  | Input `.nm` file or folder (auto-discovered if omitted).                             |
+| `--out <path>`       | `-o`  | Where to write the executable (default: `<root>/build/`).                            |
+| `--config <path>`    | `-c`  | Path to a JSON build config file.                                                    |
+| `--watch`            | `-w`  | Re-run the pipeline on file changes.                                                 |
+| `--arch <a>`         | `-a`  | Backend: `aarch64` (default), `c`, or `js`.                                          |
+| `--platform <p>`     | `-p`  | Target: `macos`, `ios`, `linux`, `android`, `windows`, `web` (host-derived default). |
+| `--lib <path>`       | `-l`  | Path to the `System` library directory.                                              |
+| `--audit`            |       | Enable memory auditing of the generated program.                                     |
+| `--audit-runtime`    |       | Path to `audit_runtime.c` (used with `--audit`).                                     |
+| `--trace[=<report>]` |       | Time each function and count its allocations (see `docs/CLI.md`).                    |
+| `--release`          | `-r`  | Build with optimizations (also affects `test` benchmark numbers).                    |
+| `--debug`            | `-g`  | Emit source-level debug info (on unless `--release`; `--no-debug` turns it off).     |
+| `--fast-math`        |       | Opt in to floating-point reassociation and FMA contraction (native backends).        |
+| `--check`            |       | `format` dry-run: report changes without writing.                                    |
+| `--filter <re>`      | `-f`  | `test`: only run files whose path matches.                                           |
+| `--jobs <n>`         | `-j`  | `test`: how many files to run at once.                                               |
 
 See [CLI.md](docs/CLI.md) for the full reference (input resolution, build output, config files, and examples).
 

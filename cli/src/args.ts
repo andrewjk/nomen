@@ -11,6 +11,8 @@ export interface Args {
 	lib?: string;
 	audit: boolean;
 	audit_runtime?: string;
+	/** `--trace`, or `--trace=<report>` (time, alloc, x.json, x.folded). */
+	trace: boolean | string;
 	check: boolean;
 	release: boolean;
 	/** Source-level debug info (docs/DEBUGGING.md). Undefined = the default:
@@ -71,6 +73,7 @@ const DEFAULTS: Partial<Args> = {
 	arch: "aarch64",
 	watch: false,
 	audit: false,
+	trace: false,
 	check: false,
 	release: false,
 	fast_math: false,
@@ -117,6 +120,23 @@ export function parse_args(argv: string[] = process.argv.slice(2)): Args {
 				const key = STRING_OPTIONS.get(name)!;
 				set(args, key, inline !== undefined ? inline : next_value(i, `--${name}`));
 				if (inline === undefined) i++;
+			} else if (name === "trace") {
+				// The report is optional, so only `=` can give it: `--trace main.nm`
+				// would be ambiguous.
+				if (inline === "") throw new Error("Option --trace= requires a value");
+				if (
+					inline !== undefined &&
+					!/^(true|false|summary|time|alloc|.+\.(json|folded))$/.test(inline)
+				) {
+					throw new Error(
+						`Unknown trace report: ${inline} (expected summary, time, alloc, <name>.json or <name>.folded)`,
+					);
+				}
+				set(
+					args,
+					name,
+					inline === undefined || inline === "true" ? true : inline === "false" ? false : inline,
+				);
 			} else if (BOOLEAN_OPTIONS.has(name)) {
 				const key = BOOLEAN_OPTIONS.get(name)!;
 				set(args, key, inline === undefined ? true : inline !== "false");
@@ -199,6 +219,8 @@ export function print_help(): void {
 			"  --lib, -l <path>        Path to System library directory (containing package.jsonc)",
 			"  --audit                 Audit the generated program for memory issues",
 			"  --audit-runtime <path>  Path to audit_runtime.c (default: auto-discovered — walk-up or the CLI-bundled copy)",
+			"  --trace[=<report>]      Time each function and count its allocations (run, build)",
+			"                          Reports: summary (default), time, alloc, <name>.json, <name>.folded",
 			"  --jobs, -j <n>          For `nomen test`: max test files run in parallel (default: CPU count)",
 			"  --release, -r           Build with optimizations (clang -O3; aarch64 asm cleanup passes)",
 			"  --debug, -g             Emit source-level debug info (default: on unless --release; --no-debug turns it off;",

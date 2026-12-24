@@ -102,6 +102,7 @@ import {
 	tail_calls_lines,
 	tail_frees_lines,
 } from "./build_aarch64/asm_tail_calls.ts";
+import { trace_functions_lines } from "./build_aarch64/asm_trace.ts";
 import { unread_stores_lines } from "./build_aarch64/asm_unread_stores.ts";
 import { unroll_loops_x2_lines } from "./build_aarch64/asm_unroll2.ts";
 import { elide_unused_saves_lines } from "./build_aarch64/asm_unused_saves.ts";
@@ -142,6 +143,7 @@ import { install_asm_code_buffer } from "./build_aarch64/utils/code_buffer.ts";
 import { scan_heap_returning_functions } from "./build_aarch64/utils/scan_heap_returns.ts";
 import {
 	scan_inline_candidates,
+	set_auto_inline_library_only,
 	set_split_library_globals,
 	set_inline_method_registry,
 } from "./build_aarch64/utils/scan_inline_candidates.ts";
@@ -163,6 +165,7 @@ import { split_computed_globals } from "./build_common/split_computed_globals.ts
 import { A64_LIT_END, A64_LIT_SECTION, A64_LIT_START } from "./build_common/static_lit.ts";
 import { escape_asciz } from "./build_common/string_escapes.ts";
 import { gather_normalized_struct_returners } from "./build_common/struct_return_classification.ts";
+import { C_TRACE_DECLARATIONS, trace_fiber_switches } from "./build_common/trace.ts";
 import { wrap_ref_nullables } from "./build_common/wrap_ref_nullables.ts";
 import build_js from "./build_js/build_js.ts";
 import { parse_interp_name } from "./check/utils/interp_arg_kinds.ts";
@@ -214,6 +217,10 @@ type BuildOptions = {
 	js_target?: "node" | "browser";
 	platform?: string;
 	audit?: boolean;
+	/** Time every function the program wrote and count its allocations
+	 *  (src/trace_runtime.c). Native backends, whole programs only. Implies
+	 *  `audit`, whose allocator wrappers report the allocations. */
+	trace?: boolean;
 	emit_mode?: "all" | "system" | "user";
 	system_struct_names?: Set<string>;
 	/** Release mode: run the optimization passes over the generated code.
@@ -304,6 +311,7 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 }
 
 function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
+	if (options.trace) options = { ...options, audit: true };
 	reset_foreign_arg_reads();
 	// The runtime's own allocator takes a size (a64_empty_string_runtime).
 	register_foreign_arg_reads("_nomen_string_malloc", ["x0"]);
@@ -351,6 +359,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		alias_owns_flag: new Map(),
 		ref_class_slots: new Map(),
 		audit: options.audit,
+		trace: options.trace,
 		fast_math: options.fast_math,
 		optimize: options.optimize,
 		platform: options.platform ?? default_platform(),
@@ -433,6 +442,14 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Debug builds keep every call a real call, so breakpoints inside a
 		// function hit and `bt` shows its frame (docs/DEBUGGING.md).
 		status.inline_functions = status.debug ? new Map() : scan_inline_candidates(root);
+		// A traced function keeps its calls: spliced into its caller it would
+		// be missing from the report.
+		set_auto_inline_library_only(!!options.trace);
+		if (options.trace) {
+			for (const [name, func] of status.inline_functions) {
+				if (!(func as FunctionNode).is_library) status.inline_functions.delete(name);
+			}
+		}
 		set_inline_method_registry(status.structs);
 		const untype_buffer_accesses = type_buffer_accesses(root);
 		build_aarch64_node(root, status);
@@ -1035,7 +1052,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Tiny leaf calls — a `bl` to a straight-line, register-only leaf
 		// (default constructors) becomes its body (asm_leaf_call_inline.ts).
 		// First, so the splice and leaf-slot passes see the call-free hosts.
-		step(inline_tiny_leaf_calls_lines);
+		if (!options.trace) step(inline_tiny_leaf_calls_lines);
 		// Splice frame slots — a free-function splice's frame-homed string /
 		// ref params ride spare caller-saved registers through a call-free
 		// region (asm_splice_slots.ts).
@@ -1190,7 +1207,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(remove_inline_rebinds_lines);
 		step(global_copy_prop_lines);
 		step(eliminate_dead_cycle_moves_lines);
-		step(tail_calls_lines);
+		// Not in a trace, where the callee's time belongs to its caller.
+		if (!options.trace) step(tail_calls_lines);
 		step(keep_leaf_slots_in_registers_lines);
 		step(keep_call_slots_in_registers_lines);
 		step(keep_slots_in_scratch_lines);
@@ -1376,6 +1394,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// (see asm_cold_blocks.ts). Last: every pass above reads blocks in
 		// place.
 		step(cold_blocks_lines);
+		// After every pass, so the optimizer sees the code of an ordinary build.
+		if (status.trace_functions) asm = trace_functions_lines(asm, status.trace_functions);
 		if (options.audit) {
 			// The main-function audit_check + pool shutdown hook is emitted
 			// directly by build_function_node (it knows main's return label).
@@ -1595,7 +1615,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				`void nomen_free_wrap(void *);\n` +
 				`void *nomen_strdup_wrap(const char *);\n` +
 				`void nomen_audit_check(void);\n` +
-				wrap_c_allocators(status.headers);
+				(options.trace ? C_TRACE_DECLARATIONS : "") +
+				wrap_c_allocators(options.trace ? trace_fiber_switches(status.headers) : status.headers);
 		} else {
 			// Every free/realloc skips the shared empty-string buffer (see
 			// C_EMPTY_STRING_RUNTIME). Under audit the wrappers above do it.
@@ -1668,6 +1689,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	// in status.code — it's in file_scope_c → companion).
 	if (companion && options.audit) {
 		companion = wrap_c_allocators(companion);
+		if (options.trace) companion = C_TRACE_DECLARATIONS + trace_fiber_switches(companion);
 	} else if (companion) {
 		// Its frees may receive the shared empty-string buffer too.
 		companion = C_EMPTY_STRING_RUNTIME + route_c_frees(companion);

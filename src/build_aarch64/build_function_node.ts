@@ -15,6 +15,7 @@ import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts"
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import scan_reassigned_vars from "../build_common/scan_reassigned_vars.ts";
 import { ref_param_entry_dup_fields } from "../build_common/scan_ref_string_writes.ts";
+import { trace_function } from "../build_common/trace.ts";
 import { ALL_FLOAT_TYPES } from "../built_in_types.ts";
 import { lower_function } from "../nir/from_ast.ts";
 import type { NirFunction, NirStmt } from "../nir/nir.ts";
@@ -245,7 +246,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	if (check_c_fallback(node, undefined, status)) return;
 	// Accumulator tail-recursion elimination builds a rewritten copy (the
 	// original AST is shared with the C build).
-	node = accumulator_tre(node) ?? node;
+	// A trace counts the calls that rewrite would remove.
+	if (!status.trace) node = accumulator_tre(node) ?? node;
 
 	const old_function_name = status.current_function_name;
 	status.current_function_name = emission_label(node);
@@ -469,6 +471,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	// sharing a source name, or mono clones of one generic parent, must not
 	// collide); top-level functions keep their own name.
 	const label_name = emission_label(node);
+	trace_function(status, label_name, node.name, node.is_library);
 	if (is_entry_main) {
 		emit_asm(status, `_main:\n`);
 	} else {

@@ -18,7 +18,8 @@
 		"src",
 		"core",
 		"NOMEN_AGENTS.md",
-		"audit_runtime.c"
+		"audit_runtime.c",
+		"trace_runtime.c"
 	],
 	"type": "module",
 	"scripts": {

@@ -171,25 +171,26 @@ Like `install`, but ignores the lock for every dependency, or just the one you n
 
 ## Options
 
-| Option            | Short | Commands                        | Description                                                                             |
-| ----------------- | ----- | ------------------------------- | --------------------------------------------------------------------------------------- |
-| `--in <path>`     | `-i`  | most                            | The `.nm` file or folder to work on. For `test`, the folder to search.                  |
-| `--out <path>`    | `-o`  | `run`, `build`                  | Where to write the executable. Default: `<build_root>/build/<name>`.                    |
-| `--arch <a>`      | `-a`  | `run`, `build`, `check`, `test` | `aarch64` (default), `c` or `js`.                                                       |
-| `--platform <p>`  | `-p`  | `run`, `build`, `check`         | `macos`, `ios`, `linux`, `android`, `windows` or `web`. Default: the machine you're on. |
-| `--release`       | `-r`  | `run`, `build`, `test`          | Optimize. Use it for meaningful benchmark numbers.                                      |
-| `--debug`         | `-g`  | `run`, `build`, `debug`, `test` | Emit [debug info](DEBUGGING.md). On unless `--release`, off for `test`.                 |
-| `--fast-math`     |       | `run`, `build`                  | Allow floating-point results to be reordered for speed.                                 |
-| `--watch`         | `-w`  | `run`, `build`, `check`         | Start again whenever the input changes.                                                 |
-| `--config <path>` | `-c`  | `run`, `build`, `check`         | A JSON [config file](#config-file).                                                     |
-| `--lib <path>`    | `-l`  | `run`, `build`, `check`         | The `System` library folder (the one with its `package.jsonc`).                         |
-| `--audit`         |       | `run`, `build`, `test`          | Check the running program for memory problems.                                          |
-| `--audit-runtime` |       | `run`, `build`, `test`          | Path to `audit_runtime.c`. Rarely needed: a copy ships with the CLI.                    |
-| `--filter <re>`   | `-f`  | `test`                          | Only run test files whose path matches this regular expression.                         |
-| `--jobs <n>`      | `-j`  | `test`                          | How many test files to run at once. Default: the number of CPUs.                        |
-| `--check`         |       | `format`                        | Report what would change without writing. (Not the same as the `check` command.)        |
-| `--json`          |       | `docs`                          | Also write `docs/api.json`.                                                             |
-| `--help`          | `-h`  | all                             | Show the help.                                                                          |
+| Option               | Short | Commands                        | Description                                                                             |
+| -------------------- | ----- | ------------------------------- | --------------------------------------------------------------------------------------- |
+| `--in <path>`        | `-i`  | most                            | The `.nm` file or folder to work on. For `test`, the folder to search.                  |
+| `--out <path>`       | `-o`  | `run`, `build`                  | Where to write the executable. Default: `<build_root>/build/<name>`.                    |
+| `--arch <a>`         | `-a`  | `run`, `build`, `check`, `test` | `aarch64` (default), `c` or `js`.                                                       |
+| `--platform <p>`     | `-p`  | `run`, `build`, `check`         | `macos`, `ios`, `linux`, `android`, `windows` or `web`. Default: the machine you're on. |
+| `--release`          | `-r`  | `run`, `build`, `test`          | Optimize. Use it for meaningful benchmark numbers.                                      |
+| `--debug`            | `-g`  | `run`, `build`, `debug`, `test` | Emit [debug info](DEBUGGING.md). On unless `--release`, off for `test`.                 |
+| `--fast-math`        |       | `run`, `build`                  | Allow floating-point results to be reordered for speed.                                 |
+| `--watch`            | `-w`  | `run`, `build`, `check`         | Start again whenever the input changes.                                                 |
+| `--config <path>`    | `-c`  | `run`, `build`, `check`         | A JSON [config file](#config-file).                                                     |
+| `--lib <path>`       | `-l`  | `run`, `build`, `check`         | The `System` library folder (the one with its `package.jsonc`).                         |
+| `--audit`            |       | `run`, `build`, `test`          | Check the running program for memory problems.                                          |
+| `--audit-runtime`    |       | `run`, `build`, `test`          | Path to `audit_runtime.c`. Rarely needed: a copy ships with the CLI.                    |
+| `--trace[=<report>]` |       | `run`, `build`                  | Time each function and count its allocations. See [Tracing](#tracing).                  |
+| `--filter <re>`      | `-f`  | `test`                          | Only run test files whose path matches this regular expression.                         |
+| `--jobs <n>`         | `-j`  | `test`                          | How many test files to run at once. Default: the number of CPUs.                        |
+| `--check`            |       | `format`                        | Report what would change without writing. (Not the same as the `check` command.)        |
+| `--json`             |       | `docs`                          | Also write `docs/api.json`.                                                             |
+| `--help`             | `-h`  | all                             | Show the help.                                                                          |
 
 ### Targets
 
@@ -206,6 +207,43 @@ Targeting `macos` or `ios` links the Apple frameworks.
 `--release` compiles C with `clang -O3`, and runs the compiler's own optimization passes over AArch64 assembly. See [PERF.md](PERF.md).
 
 `--fast-math` lets float loops like `acc += …` vectorize, and fuses `a*b ± c` into one instruction. Results can differ in the last digit. Without it, vectorized code gives exactly the same results as scalar code.
+
+### Tracing
+
+`--trace` shows which of your functions take the time and which make the allocations:
+
+```bash
+nomen run --in app/main.nm --release --trace
+```
+
+```
+Time by function (27.7 ms in all)
+
+ self %       self      total        calls  self/call  function
+  81.2%    22.5 ms    27.1 ms         2048    11.0 us  parse_line
+  16.6%     4.6 ms     4.6 ms        30720     149 ns  Token.kind
+   2.2%   612.0 us    27.7 ms            1   612.0 us  main
+```
+
+`self` is time in the function itself, and `total` includes what it called. The second table, of allocations, has the bytes each function allocated itself and `with callees`.
+
+`--trace=<report>` picks something else:
+
+| Report          | What you get                                                                  |
+| --------------- | ----------------------------------------------------------------------------- |
+| `summary`       | The top ten by time and by allocation. The default.                           |
+| `time`, `alloc` | One of the two tables.                                                        |
+| `<name>.json`   | A timeline to open at [ui.perfetto.dev](https://ui.perfetto.dev).             |
+| `<name>.folded` | Call stacks with their time in nanoseconds, for tools that draw flame graphs. |
+
+After `nomen build --trace`, choose the report when you run the program: `NOMEN_TRACE=trace.json ./build/main`.
+
+- Only your own functions are listed. Time and allocations in the `System` library count towards the function that called it.
+- Every thread and coroutine gets its own row on the timeline. While a coroutine is parked its functions' clocks stop, and the timeline shows the gap as `(parked)`. A thread that waits is still counted.
+- Tables go to stderr when the program exits. A program killed by a signal prints nothing.
+- Tracing costs roughly 50 ns per call, so a function that does very little looks slower than it is. Functions marked `inline` on AArch64 are counted as part of their caller.
+- The timeline keeps the last million calls. Set `NOMEN_TRACE_EVENTS` to keep more.
+- `--trace` needs a native build. For `--arch js`, run the generated module with `node --cpu-prof`.
 
 ## Input Resolution
 
@@ -230,7 +268,8 @@ Build files go in `<build_root>/build/`, and test builds in `<build_root>/build/
 | `<basename>.mjs`                | JavaScript module (`--arch js`).                 |
 | `<basename>`                    | The executable, unless `--out` says otherwise.   |
 | `<basename>_companion.m` / `.c` | Extra C for UI and runtime support, when needed. |
-| `audit_runtime.o`               | Memory auditing support.                         |
+| `audit_runtime.o`               | Memory auditing support (`--audit`, `--trace`).  |
+| `trace_runtime.o`               | Tracing support (`--trace`).                     |
 
 `<basename>` is the input file's name without `.nm`.
 
@@ -245,6 +284,7 @@ Build files go in `<build_root>/build/`, and test builds in `<build_root>/build/
 	"lib": "../core",
 	"audit": false,
 	"audit_runtime": "../src/audit_runtime.c",
+	"trace": false,
 	"release": true
 }
 ```

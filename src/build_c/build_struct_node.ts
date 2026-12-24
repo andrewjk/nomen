@@ -23,6 +23,7 @@ import { box_clone_refs } from "../build_common/raw_refs.ts";
 import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts";
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { emit_c_trace } from "../build_common/trace.ts";
 import { trait_slot_names } from "../build_common/trait_slots.ts";
 import { array_row_type } from "../check/utils/array_row_types.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
@@ -187,6 +188,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			// run the init body (which assigns fields via `self.field = ...`),
 			// then return it.
 			status.code += `${ctor_sig(custom_init)}\n{\n`;
+			emit_c_trace(status, `${node.name}_init`, `${node.name}.#init`, node.is_library);
 			if (is_class) {
 				status.code += `struct ${node.name}* self = malloc(sizeof(struct ${node.name}));\n`;
 			} else {
@@ -1356,6 +1358,7 @@ function build_struct_functions(
 
 		status.code += `\n{\n`;
 		const body_start = status.code.length;
+		emit_c_trace(status, func_label_name, `${node.name}.${func.name}`, node.is_library);
 
 		// D3 transfer: a `mv string` method parameter owns its buffer —
 		// declare its runtime owns-flag up front (mirrors build_function_node's

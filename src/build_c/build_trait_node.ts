@@ -1,3 +1,4 @@
+import { emit_c_trace } from "../build_common/trace.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import build_node from "./build_node.ts";
 import build_parameter_node from "./build_parameter_node.ts";
@@ -91,6 +92,12 @@ export default function build_trait_node(node: TraitNode, status: BuildStatus) {
 
 		status.code += `\n{\n`;
 		const body_start = status.code.length;
+		emit_c_trace(
+			status,
+			`${node.name}_${func.name.replace(/#/g, "")}`,
+			`${node.name}.${func.name}`,
+			node.is_library,
+		);
 
 		// `self` is read through the pointer (see build_value_node); the
 		// former `struct T _self = *self;` copy had no readers.

@@ -21,6 +21,7 @@ Useful flags:
 - `--arch js` emit a JavaScript module and run it with Node
 - `--platform macos|ios|linux|android|windows|web` set the target platform
 - `--watch` rebuild on change
+- `--trace` print the slowest and most allocating functions after a `run`
 - `-f <regex>` run only test files whose project-relative path matches
 
 ## Review Checklist

@@ -22,6 +22,7 @@ import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts"
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import scan_reassigned_vars from "../build_common/scan_reassigned_vars.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
+import { trace_function } from "../build_common/trace.ts";
 import { trait_slot_names } from "../build_common/trait_slots.ts";
 import { get_built_in_type } from "../built_in_types.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
@@ -1497,6 +1498,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	const func_name = is_overloaded(node, "#init")
 		? mangled_label(func, node.name)
 		: `${node.name}_init`;
+	trace_function(status, func_name, `${node.name}.${func.name}`, node.is_library);
 
 	const old_scoped_declarations = status.scoped_declarations;
 
@@ -2285,6 +2287,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 			const stack_placeholder = `STACK_SIZE_${func_label}`;
 
 			emit_asm(status, `.p2align 2\n`);
+			trace_function(status, func_label, `${node.name}.${func.name}`, node.is_library);
 			emit_asm(status, `${func_label}:\n`);
 			emit_method_export(func_label, status);
 			emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);
@@ -3315,6 +3318,7 @@ function build_trait_functions(node: StructNode, status: BuildStatus) {
 			const stack_placeholder = `STACK_SIZE_${trait_func_label}`;
 
 			emit_asm(status, `.p2align 2\n`);
+			trace_function(status, trait_func_label, `${trait.name}.${func.name}`, trait.is_library);
 			emit_asm(status, `${trait_func_label}:\n`);
 			emit_method_export(trait_func_label, status);
 			emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);

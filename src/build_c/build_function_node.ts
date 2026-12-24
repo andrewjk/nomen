@@ -19,6 +19,7 @@ import scan_force_heap_strings from "../build_common/scan_force_heap_strings.ts"
 import { moved_param_is_consumed } from "../build_common/scan_moved_param_consumed.ts";
 import { ref_param_entry_dup_fields } from "../build_common/scan_ref_string_writes.ts";
 import { param_is_string_transfer } from "../build_common/string_transfer.ts";
+import { emit_c_trace } from "../build_common/trace.ts";
 import { lower_function } from "../nir/from_ast.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import BitsetNode from "../nodes/BitsetNode.ts";
@@ -363,6 +364,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 
 	status.code += `\n{\n`;
 	const body_start = status.code.length;
+	emit_c_trace(status, emission_label(node), node.name, node.is_library);
 
 	// D3 transfer: a `mv string` parameter OWNS its buffer — declare its
 	// runtime owns-flag up front. The auto-free at exit frees the pair only

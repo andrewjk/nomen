@@ -58,6 +58,14 @@ static int audit_trace(void) {
 	return getenv("NOMEN_AUDIT_TRACE") != 0;
 }
 
+#if defined(NOMEN_TRACE_RUNTIME)
+// `--trace` allocates through these wrappers too: src/trace_runtime.c charges
+// each allocation to the function that made it.
+void nomen_trace_alloc(size_t size);
+#else
+#define nomen_trace_alloc(size) ((void)0)
+#endif
+
 static void *audit_alloc(size_t size) {
 	nomen_audit_header *header = (nomen_audit_header *)malloc(size + sizeof(nomen_audit_header));
 	if (!header) return 0;
@@ -66,6 +74,7 @@ static void *audit_alloc(size_t size) {
 	header->state = NOMEN_AUDIT_LIVE;
 	if (audit_trace()) fprintf(stderr, "ALLOC %p %llu\n", (void *)(header + 1), (unsigned long long)size);
 	__atomic_add_fetch(&nomen_malloc_count, 1, __ATOMIC_SEQ_CST);
+	nomen_trace_alloc(size);
 	return (void *)(header + 1);
 }
 
@@ -224,6 +233,10 @@ void nomen_free_wrap(void *ptr) {
 }
 
 void nomen_audit_check(void) {
+#if defined(NOMEN_AUDIT_QUIET)
+	// A `--trace` build without `--audit`: the ledger is only there to count.
+	return;
+#endif
 	long count = __atomic_load_n(&nomen_malloc_count, __ATOMIC_SEQ_CST);
 	if (count != 0) {
 		printf("LEAK: %ld allocation(s)\n", count);

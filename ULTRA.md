@@ -163,6 +163,10 @@ because it has no structs or enums good enough to hold a model. Nomen does.
 
 ## 2. Built-in tracing
 
+**Built:** `nomen run --trace` covers all three stages below (docs/CLI.md,
+"Tracing"). Coroutines show their parked time, not separate start and finish
+events.
+
 **Ultra.** Build with `--trace`, then choose the output when you run:
 
 | `ULTRA_TRACE=`  | Result                                          |

@@ -98,6 +98,14 @@ let auto_memo_leaf = new WeakMap<FunctionNode, Map<number, boolean>>();
  */
 let registry_structs: StructNode[] | undefined;
 let registry_size = -1;
+let library_only = false;
+
+/** `--trace` builds: splice only the library's methods, so the program's own
+ *  stay calls the trace can count. Set by every aarch64 build. */
+export function set_auto_inline_library_only(on: boolean): void {
+	library_only = on;
+}
+
 let methods_by_name: Map<string, FunctionNode[]> | undefined;
 let owner_of = new WeakMap<FunctionNode, StructNode>();
 let struct_by_name = new Map<string, StructNode>();
@@ -220,6 +228,7 @@ function memo_verdict(
  */
 export function is_auto_inline_method(func: FunctionNode, depth = 0): boolean {
 	if (!auto_method_inline_on) return false;
+	if (library_only && !func.is_library) return false;
 	return memo_verdict(auto_memo_leaf, func, depth, () =>
 		is_auto_inline_method_uncached(func, depth),
 	);

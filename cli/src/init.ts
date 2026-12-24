@@ -96,6 +96,11 @@ export function find_bundled_audit_runtime(): string | undefined {
 	return find_bundled("src/audit_runtime.c") ?? find_bundled("audit_runtime.c");
 }
 
+/** The runtime `--trace` builds link, found the same way. */
+export function find_bundled_trace_runtime(): string | undefined {
+	return find_bundled("src/trace_runtime.c") ?? find_bundled("trace_runtime.c");
+}
+
 /**
  * `nomen init <name>`: scaffold a new project under `./<name>` with a sensible
  * starting layout (package.jsonc, src/main.nm, a starter test, README and an

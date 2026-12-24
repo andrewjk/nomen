@@ -17,7 +17,12 @@ import { find_project_root, strip_jsonc_comments } from "../../src/packages.ts";
 import { parse_args, print_help, type Args } from "./args.ts";
 import { run_docs } from "./docs.ts";
 import render_errors, { render_warnings } from "./format_errors.ts";
-import { find_bundled, find_bundled_audit_runtime, run_init } from "./init.ts";
+import {
+	find_bundled,
+	find_bundled_audit_runtime,
+	find_bundled_trace_runtime,
+	run_init,
+} from "./init.ts";
 import { DependencyError, ensure_dependencies, install } from "./install.ts";
 import { apple_link_flags } from "./link_flags.ts";
 import { build_dir_for, outfile_for } from "./paths.ts";
@@ -152,6 +157,7 @@ try {
 	// `nomen test` discovers and runs every `*.test.nm` file under --in (or
 	// the cwd), compiling each into a Tester harness and reporting results.
 	if (command === "test") {
+		if (args.trace) throw new Error("--trace works with run and build, not test");
 		const root = args.in ?? process.cwd();
 		if (!ensure_dependencies(find_project_root(root))) process.exit(1);
 		const filter = args.filter ? new RegExp(args.filter) : undefined;
@@ -243,6 +249,7 @@ try {
 		if (args.lib) config.lib = args.lib;
 		if (args.audit) config.audit = args.audit;
 		if (args.audit_runtime) config.audit_runtime = args.audit_runtime;
+		if (args.trace) config.trace = args.trace;
 		if (args.release) config.release = args.release;
 		if (args.debug !== undefined) config.debug = args.debug;
 		// `nomen debug` always builds with debug info.
@@ -287,9 +294,9 @@ try {
  * becomes the CLI's own exit status (128 + signal number for a signal, as a
  * shell reports it). Returns whether the program succeeded.
  */
-function run_program(file: string, args: string[]): boolean {
+function run_program(file: string, args: string[], env = process.env): boolean {
 	try {
-		execFileSync(file, args, { stdio: "inherit" });
+		execFileSync(file, args, { stdio: "inherit", env });
 		return true;
 	} catch (err) {
 		const e = err as { status?: number | null; signal?: NodeJS.Signals | null };
@@ -437,8 +444,22 @@ function compile_audit_runtime(
 		);
 	}
 	const audit_obj = path.join(buildDir, "audit_runtime.o");
-	execSync(`${cc} -c ${runtime_src} -o ${audit_obj}`);
+	// Under --trace it reports allocations to the trace runtime, and keeps its
+	// own findings to itself unless --audit asked for them.
+	let defines = "";
+	if (config.trace) defines += " -DNOMEN_TRACE_RUNTIME";
+	if (config.trace && !config.audit) defines += " -DNOMEN_AUDIT_QUIET";
+	// `zig cc` (a NOMEN_CC) would add sanitizer calls that a release link lacks.
+	execSync(`${cc}${defines} -fno-sanitize=undefined -c ${runtime_src} -o ${audit_obj}`);
 	return audit_obj;
+}
+
+function compile_trace_runtime(buildDir: string, cc: string): string {
+	const runtime_src = find_bundled_trace_runtime();
+	if (!runtime_src) throw new Error("trace_runtime.c was not found alongside the CLI.");
+	const trace_obj = path.join(buildDir, "trace_runtime.o");
+	execSync(`${cc} -O2 -c "${runtime_src}" -o "${trace_obj}"`);
+	return trace_obj;
 }
 
 function watchPath(p: string, config: Config, mode: Mode, program_args: string[]) {
@@ -471,6 +492,9 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 
 	const arch = config.arch || "aarch64";
 	const platform = config.platform || default_platform();
+	if (config.trace && arch === "js") {
+		throw new Error("--trace needs a native build; for JS, use `node --cpu-prof`");
+	}
 
 	const resolved = path.resolve(filename);
 	if (!config.lib) {
@@ -529,6 +553,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 		arch,
 		platform,
 		audit: config.audit,
+		trace: !!config.trace,
 		optimize: config.release,
 		fast_math: config.fast_math,
 		local_labels: true,
@@ -606,13 +631,16 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// program references it: `Tester.audit_count` (System::Test) has a raw
 	// body calling `nomen_audit_count`, so a Tester-using program run without
 	// --audit still needs the (inert) counter object at link time.
-	const needs_audit_runtime = config.audit || result.code.includes("nomen_audit_count");
+	const needs_audit_runtime =
+		config.audit || config.trace || result.code.includes("nomen_audit_count");
 	const audit_obj = needs_audit_runtime
 		? compile_audit_runtime(config, resolved, buildDir, cc)
 		: undefined;
 	let link_inputs = codefile;
 	if (companionfile) link_inputs += ` ${companionfile}`;
 	if (audit_obj) link_inputs += ` ${audit_obj}`;
+	const trace_obj = config.trace ? compile_trace_runtime(buildDir, cc) : undefined;
+	if (trace_obj) link_inputs += ` ${trace_obj}`;
 	const framework_flags = apple_link_flags(platform, result)
 		.map((flag) => ` ${flag}`)
 		.join("");
@@ -649,6 +677,7 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 				objects.push(object);
 			}
 			if (audit_obj) objects.push(audit_obj);
+			if (trace_obj) objects.push(trace_obj);
 			// A stale bundle from an older one-step `-g` link would shadow the
 			// debug map with mismatched DWARF.
 			fs.rmSync(outfile + ".dSYM", { recursive: true, force: true });
@@ -688,7 +717,13 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	}
 
 	if (mode === "run") {
-		if (!run_program(outfile, program_args)) return;
+		// The report goes to the program as NOMEN_TRACE; without one, whatever
+		// the caller's environment says stands.
+		const env =
+			typeof config.trace === "string"
+				? { ...process.env, NOMEN_TRACE: config.trace }
+				: process.env;
+		if (!run_program(outfile, program_args, env)) return;
 
 		const runTime = performance.now();
 		console.log("");

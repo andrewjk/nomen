@@ -763,6 +763,10 @@ export default interface BuildStatus {
 	 * (the fat string's len half is a compile-time constant — no strlen). */
 	string_literal_lengths?: Map<string, number>;
 	audit?: boolean;
+	/** `--trace`: hook the program's own functions (build_common/trace.ts). */
+	trace?: boolean;
+	/** The traced functions: emitted label → the name to report. */
+	trace_functions?: Map<string, string>;
 	/** FP-reassociation opt-in (build `fast_math`): float loop reductions
 	 *  may vectorize under NEON (results may differ in the last ulp). */
 	fast_math?: boolean;

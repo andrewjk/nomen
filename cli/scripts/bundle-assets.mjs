@@ -22,6 +22,7 @@ const pairs = [
 	[path.join(repo, "core"), path.join(cli, "core")],
 	[path.join(repo, "NOMEN_AGENTS.md"), path.join(cli, "NOMEN_AGENTS.md")],
 	[path.join(repo, "src", "audit_runtime.c"), path.join(cli, "audit_runtime.c")],
+	[path.join(repo, "src", "trace_runtime.c"), path.join(cli, "trace_runtime.c")],
 ];
 
 for (const [src, dest] of pairs) {
