@@ -530,4 +530,32 @@ pub func main = () {
 		"12\n56\n34\n78\n66\n5\n26\n42\n9\n9\n4\n61\n7\n11\n16\n39\n15\n7\n11 12\n88\n",
 		{ raw: true, js: true },
 	);
+
+	// A `ref string` is one address, so the argument after it stays in place.
+	batch.test(
+		"func value taking a ref string before another argument",
+		`import System
+
+func rename = (ref string s, int k) {
+	s = "\\{s}\\{k}"
+}
+
+func apply = (ref string s, func (ref string, int) f) {
+	f(ref s, 7)
+}
+
+func word = (int n, out string) {
+	return "a\\{n}"
+}
+
+pub func main = () {
+	var s = word(1)
+	apply(ref s, rename)
+	Console.write_line(s)
+}
+`,
+		"func_value_ref_string",
+		"a17\n",
+		{ raw: true, js: true },
+	);
 });

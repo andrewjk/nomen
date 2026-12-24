@@ -555,9 +555,13 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		// for side-effect order but stores each at its positional slot.
 		const param_slots: number[] = [];
 		let total_visible_slots = 0;
-		for (const p of node.params) {
+		// A fat string is a (ptr, len) pair; a `ref string` is one address.
+		const is_pair_arg = (i: number) =>
+			!node.ref_param_indices?.includes(i) &&
+			type_from_value_node(node.params[i])?.name === "string";
+		for (let i = 0; i < node.params.length; i++) {
 			param_slots.push(total_visible_slots);
-			total_visible_slots += type_from_value_node(p)?.name === "string" ? 2 : 1;
+			total_visible_slots += is_pair_arg(i) ? 2 : 1;
 		}
 		const reg_capacity = NUM_REG_ARGS - (start_reg + 1);
 		const overflow_count = Math.max(0, total_visible_slots - reg_capacity);
@@ -591,7 +595,7 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 		};
 		for (let i = node.params.length - 1; i >= 0; i--) {
 			const param = node.params[i];
-			const is_pair = type_from_value_node(param)?.name === "string";
+			const is_pair = is_pair_arg(i);
 			const disposes_lambda =
 				param.node_type === "func" && !!(param as FunctionNode).captures?.length;
 			if (disposes_lambda) mark_frame_closure_a64(param);
