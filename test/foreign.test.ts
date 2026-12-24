@@ -146,4 +146,56 @@ Console.write("\\{n} \\{c < 0}")
 		"foreign_negative_loop_var",
 		"0 true",
 	);
+
+	// The C backend gets a libc function's prototype from its header (variadic
+	// `open` needs the real one), whether or not the program uses the System
+	// code that includes it.
+	batch.test(
+		"foreign funcs from headers the generated C doesn't include",
+		`import System
+
+foreign func kill = (int32 pid, int32 sig, out int32)
+foreign func getpid = (out int32)
+foreign func open = (string path, int32 flags, int32 mode, out int32)
+foreign func strcasecmp = (string a, string b, out int32)
+foreign func inet_addr = (string address, out uint32)
+
+pub func main = () {
+	const own = kill(getpid(), 0)
+	const missing = open("/nomen/no/such/file", 0, 0)
+	const order = strcasecmp("Apple", "BANANA") < 0
+	Console.write_line("\\{own} \\{missing} \\{order} \\{inet_addr("1.0.0.0")}")
+}
+`,
+		"foreign_other_headers",
+		"0 -1 true 1\n",
+		{ raw: true },
+	);
+
+	// Any other symbol is called as the Nomen declaration describes it.
+	batch.test(
+		"foreign funcs no known header declares",
+		`import System
+
+foreign func basename = (string path, out string)
+foreign func flock = (int32 fd, int32 operation, out int32)
+
+struct Paths {
+	var int n
+	foreign func dirname = (string path, out string)
+	pub func parent = (self, string path, out string) {
+		return Paths.dirname(path)
+	}
+}
+
+pub func main = () {
+	const base = basename("/tmp/a/b.txt")
+	const paths = Paths(1)
+	Console.write_line("\\{base} \\{base.length} \\{flock(-1, 8)} \\{paths.parent("/tmp/a/b.txt")}")
+}
+`,
+		"foreign_no_header",
+		"b.txt 5 -1 /tmp/a\n",
+		{ raw: true },
+	);
 });

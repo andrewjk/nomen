@@ -5,6 +5,7 @@ import StructNode from "../nodes/StructNode.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import c_type from "./utils/c_type.ts";
+import libc_header from "./utils/libc_header.ts";
 
 /**
  * Emit an `foreign func`: a marshalling adapter under the function's normal
@@ -29,8 +30,13 @@ import c_type from "./utils/c_type.ts";
  *   string over, plain `out string` copies it (NULL reads as "").
  * - scalars pass through 1:1 (float widens to double via c_type).
  *
- * The C symbol needs no prototype here: the prelude includes
- * stdio/stdlib/string/math, so libc declarations are already visible.
+ * The C symbol needs a prototype. A libc function gets the real one, from its
+ * header: it converts a C `int` result declared `out int`, and passes variadic
+ * arguments (`open`, `ioctl`) the way the platform wants. For any other symbol
+ * the Nomen declaration is all there is to go by, so it is turned into one,
+ * under another name (an asm label names the symbol): a header that also
+ * declares the function can't conflict with it. The System library includes the
+ * headers its own foreign funcs need.
  */
 export default function build_foreign(
 	node: FunctionNode,
@@ -43,18 +49,25 @@ export default function build_foreign(
 			: `${struct_node.name}_${node.name.replace(/#/g, "")}`
 		: undefined;
 	const label = c_function_name(method_label ?? emission_label(node));
-	const symbol = node.name.replace(/#/g, "");
+	const c_name = node.name.replace(/#/g, "");
+	const header = libc_header(c_name);
+	const is_library = !!(struct_node ?? node).is_library;
+	const needs_prototype = !is_library && !header;
+	const symbol = needs_prototype ? `__nomen_symbol_${label}` : c_name;
 
 	const param_texts: string[] = [];
 	const arg_texts: string[] = [];
+	const symbol_params: string[] = [];
 	for (const param of node.params) {
 		const pname = c_function_name(param.name);
 		if (param.type.name === "string") {
 			param_texts.push(`nomen_string ${pname}`);
 			arg_texts.push(`${pname}.ptr`);
+			symbol_params.push("const char*");
 		} else {
 			param_texts.push(`${c_type(param.type.name)} ${pname}`);
 			arg_texts.push(pname);
+			symbol_params.push(c_type(param.type.name));
 		}
 	}
 
@@ -70,7 +83,15 @@ export default function build_foreign(
 	}
 
 	const signature = `${ret_text} ${label}(${param_texts.join(", ")})`;
-	status.headers += `// Extern ${node.name} -> ${symbol}\n${signature};\n`;
+	status.headers += `// Extern ${node.name} -> ${c_name}\n${signature};\n`;
+	if (needs_prototype) {
+		// Apple's C symbols start with an underscore.
+		const prefix = status.platform === "macos" || status.platform === "ios" ? "_" : "";
+		const symbol_type = returns_string ? "char*" : ret_text;
+		status.code += `extern ${symbol_type} ${symbol}(${symbol_params.join(", ") || "void"}) __asm__("${prefix}${c_name}");\n`;
+	} else if (header && !is_library) {
+		status.code += `#include <${header}>\n`;
+	}
 	// A `uint64` foreign param is a raw address or a plain number (`size_t`):
 	// only the symbol's prototype says which. It is passed as the integer it
 	// is, and C converts it to a pointer where the symbol takes one.

@@ -41,20 +41,15 @@ describe.runIf(process.platform === "darwin").each(["aarch64", "c"])("%s", (arch
 		expect(loaded).not.toContain("libobjc");
 	});
 
-	// (The C backend can't call a function no header it includes declares.)
-	test.runIf(arch === "aarch64")(
-		"a foreign func keeps the framework it is in",
-		{ timeout: 60000 },
-		() => {
-			const loaded = libraries(
-				"foreign",
-				arch,
-				`import System\nforeign func CGMainDisplayID = (out uint32)\npub func main = () {\n\tConsole.write_line("\\{CGMainDisplayID()}")\n}\n`,
-			);
-			expect(loaded).toContain("CoreGraphics.framework");
-			expect(loaded).not.toContain("AppKit.framework");
-		},
-	);
+	test("a foreign func keeps the framework it is in", { timeout: 60000 }, () => {
+		const loaded = libraries(
+			"foreign",
+			arch,
+			`import System\nforeign func CGMainDisplayID = (out uint32)\npub func main = () {\n\tConsole.write_line("\\{CGMainDisplayID()}")\n}\n`,
+		);
+		expect(loaded).toContain("CoreGraphics.framework");
+		expect(loaded).not.toContain("AppKit.framework");
+	});
 
 	test("a program with a window loads AppKit", { timeout: 60000 }, () => {
 		const loaded = libraries(
