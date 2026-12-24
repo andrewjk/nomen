@@ -1299,10 +1299,12 @@ pub mv struct Window: Control {
 	// next frame. Programmatic `close()` is forced and bypasses this.
 
 	/**
-	 * Whether the user clicked the close button and the app hasn't answered yet (internal;
-	 * `run` asks `App.close_requested`).
+	 * Whether the user clicked the close button and the window is still open. `run` handles
+	 * this through `App.close_requested`. A loop of your own that uses
+	 * `Container.set_resize_callback` checks it each frame and calls `close()` to let the
+	 * window close.
 	 **/
-	internal func close_pending = (self, out bool) {
+	pub func close_pending = (self, out bool) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				extern int nomen_close_pending;

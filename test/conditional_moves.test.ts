@@ -709,3 +709,55 @@ h(0)
 	"o1\nk2\no1\no1\nk3\n",
 	{ audit: true, js: true },
 );
+
+// A task's packed arguments also free a moved struct its function gives away,
+// but not one the function frees through its local.
+batch.test(
+	"a moved parameter lent to a task by a spawned function",
+	`
+func send_one = (Channel<string> done, mv string s) {
+	done.send(mv s)
+}
+func work = (mv Channel<string> done, out string) {
+	async {
+		Thread(send_one(done, "a")).start()
+	}
+	return done.receive() !! "?"
+}
+
+const c = Channel<string>()
+const d = Channel<string>()
+async {
+	var f = Coroutine(work(mv c)).start()
+	Console.write_line(f.result() !! "failed")
+	var t = Thread(work(mv d)).start()
+	Console.write_line(t.result() !! "failed")
+}
+`,
+	"conditional_moves_spawn_lent",
+	"a\na\n",
+	{ audit: true },
+);
+
+batch.test(
+	"a moved parameter given away by one arm of a spawned function",
+	`
+mv struct Ow {
+	mv string s
+}
+func pick = (int n, mv Ow a, mv Ow b, out string) {
+	const p = if n > 0 -> mv a else -> mv b
+	return p.s + "!"
+}
+
+async {
+	var f = Coroutine(pick(1, Ow("a\\{1}"), Ow("b\\{1}"))).start()
+	Console.write_line(f.result() !! "failed")
+	var t = Thread(pick(0, Ow("a\\{0}"), Ow("b\\{0}"))).start()
+	Console.write_line(t.result() !! "failed")
+}
+`,
+	"conditional_moves_spawn_arm",
+	"a1!\nb0!\n",
+	{ audit: true },
+);

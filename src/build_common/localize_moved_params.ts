@@ -13,6 +13,14 @@ import { mono_type_name } from "./mono_name.ts";
 import { BACK_REFS } from "./reroot_carried_adds.ts";
 import { moved_param_is_consumed } from "./scan_moved_param_consumed.ts";
 
+/** Prefixes a parameter `localize_moved_params` moved into a local of its old name. */
+const LOCALIZED_PREFIX = "_mvp_";
+
+/** Whether `param` was moved into a local, which frees it (or tracks that it was moved on). */
+export function is_localized_param(param: ParameterNode): boolean {
+	return param.name.startsWith(LOCALIZED_PREFIX);
+}
+
 /**
  * A `mv struct` parameter belongs to the function, which frees it unless its
  * body gives it away. One given away on some paths only (`if c -> mv a else ->
@@ -58,7 +66,7 @@ function localize(
 		const consumed = moved_param_is_consumed(func, param.name, struct.name, structs, traits);
 		if (!consumed && !param.type.is_nullable) continue;
 		const name = param.name;
-		param.name = `_mvp_${name}`;
+		param.name = `${LOCALIZED_PREFIX}${name}`;
 		undo.push(() => (param.name = name));
 		// (A lambda reads the local by value, not through the parameter's pointer.)
 		for (const lambda of nested_funcs(func.statements)) {

@@ -166,4 +166,50 @@ pub func main = (Init init) {
 			);
 		},
 	);
+
+	// A resize callback installs the delegate that refuses the native close, so
+	// a hand-written loop has to answer the button through close_pending.
+	test(
+		"close_pending reports the red button to a loop of its own",
+		{ timeout: 300000 },
+		async () => {
+			const input = `
+import System
+import System::Controls
+
+func red_button = (ref Window win {}) {
+	#if META.arch == "c" && META.platform == "macos" {
+		#raw {
+			((void(*)(id, SEL, id))objc_msgSend)((id)win->handle, sel_registerName("performClose:"), (id)0);
+		}
+	}
+	#if META.arch == "aarch64" && META.platform == "macos" {
+		#raw("c") {
+			((void(*)(id, SEL, id))objc_msgSend)((id)win->handle, sel_registerName("performClose:"), (id)0);
+		}
+	}
+}
+
+pub func main = () {
+	var win = Window("manual", 200, 140)
+	const label = Text(win)
+	var Container grid = VStack(8)
+	grid.add(label.handle, 0, 30, 1)
+	grid.layout(win)
+	grid.set_resize_callback(win)
+	win.show()
+	var _ = Window.process_events()
+	Console.write_line("\\{win.close_pending()}")
+	red_button(ref win)
+	Console.write_line("\\{win.close_pending()} \\{win.is_visible()}")
+	win.close()
+	Console.write_line("\\{win.is_visible()}")
+}
+`;
+			await build_and_check_output(input, "gui_close_pending", "false\ntrue true\nfalse", true, {
+				platform: "macos",
+				audit: false,
+			});
+		},
+	);
 });

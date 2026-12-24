@@ -4,10 +4,10 @@ import System::Controls
 // One spawned task: sleep a random 1-10 s, then report its letter by sending
 // it down the channel. Sends arrive in the order the tasks finish, so the
 // channel carries the results in completion order.
-func fetch_one = (Channel<string> done, string letter) {
+func fetch_one = (Channel<string> done, mv string letter) {
 	var rng = Random()
 	Time.sleep_ms(rng.range(1000, 2000))
-	done.send(letter)
+	done.send(mv letter)
 }
 
 // The coordinator: spawns the five tasks into a nursery, waits for them to
@@ -59,45 +59,49 @@ pub func main = () {
 	// for the next fetch.
 	var done = Channel<string>()
 	var fetching = false
-	// The coordinator's handle. Main never blocks on it: the event loop
-	// polls is_done() each frame, so the window stays responsive while the
-	// five tasks sleep.
-	var fetch = Task<string>()
 
-	while win.is_visible() {
-		// Close interception: the window delegate refuses the native close
-		// and sets a pending flag — a manual loop consults and forces it
-		// itself (the App-trait run loop does this automatically).
-		if win.close_pending() {
-			win.close()
-		}
-		// The app menu's Quit item (⌘Q) sets the app-quit flag — a manual
-		// loop consults it the same way.
-		if win.quit_requested() {
-			win.close()
-		}
+	// The block a fetch belongs to: closing the window mid-fetch waits for it.
+	async {
+		// The coordinator's handle. Main never blocks on it: the event loop
+		// polls is_done() each frame, so the window stays responsive while the
+		// five tasks sleep.
+		var fetch = Task<string>()
 
-		const int had_click = Window.process_events()
-		if had_click == 1 {
-			const int cx = win.click_x()
-			const int cy = win.click_y()
-			if grid.contains(fetch_btn.handle, cx, cy) && !fetching {
-				fetching = true
-				status.set_text("Fetching...")
-				// The channel moves into the coroutine (its frame outlives the
-				// tasks — the nursery joins before the coroutine finishes); a
-				// fresh channel is bound for the next fetch.
-				fetch = Coroutine(run_fetch(mv done)).start()
-				done = Channel<string>()
+		while win.is_visible() {
+			// Close interception: the window delegate refuses the native close
+			// and sets a pending flag — a manual loop consults and forces it
+			// itself (the App-trait run loop does this automatically).
+			if win.close_pending() {
+				win.close()
 			}
-		}
+			// The app menu's Quit item (⌘Q) sets the app-quit flag — a manual
+			// loop consults it the same way.
+			if win.quit_requested() {
+				win.close()
+			}
 
-		// The coordinator coroutine parks on the channel (then on its nursery
-		// join); when it is done, collect its result — on the main thread,
-		// the only thread that touches controls.
-		if fetching && fetch.is_done() {
-			fetching = false
-			status.set_text("Done! " + (fetch.result() !! ""))
+			const int had_click = Window.process_events()
+			if had_click == 1 {
+				const int cx = win.click_x()
+				const int cy = win.click_y()
+				if grid.contains(fetch_btn.handle, cx, cy) && !fetching {
+					fetching = true
+					status.set_text("Fetching...")
+					// The channel moves into the coroutine (its frame outlives the
+					// tasks — the nursery joins before the coroutine finishes); a
+					// fresh channel is bound for the next fetch.
+					fetch = Coroutine(run_fetch(mv done)).start()
+					done = Channel<string>()
+				}
+			}
+
+			// The coordinator coroutine parks on the channel (then on its nursery
+			// join); when it is done, collect its result — on the main thread,
+			// the only thread that touches controls.
+			if fetching && fetch.is_done() {
+				fetching = false
+				status.set_text("Done! " + (fetch.result() !! ""))
+			}
 		}
 	}
 
