@@ -1520,21 +1520,12 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	status.heap_array_vars = undefined;
 	const old_function_array_params = status.function_array_params;
 	status.function_array_params = new Set();
-	// A `ref` STRUCT param arrives as an address, like in build_function_node:
-	// without the registration a `ref Value input` param was read as the
-	// value at its spill slot (`input.deep_copy()` passed the slot's
-	// address). Scalar `ref` params are already dereferenced by the init's
-	// own param handling.
+	// A `ref` param arrives as an address, like in build_function_node:
+	// without the registration it was read as the value at its spill slot.
 	const old_function_ref_params = status.function_ref_params;
 	status.function_ref_params = new Set(
 		func.params
-			.filter(
-				(p) =>
-					!p.is_self_param &&
-					p.type?.is_ref &&
-					!p.type.is_array &&
-					status.structs.some((s) => s.name === p.type.name && !s.is_simple_type),
-			)
+			.filter((p) => !p.is_self_param && p.type?.is_ref && !p.type.is_array)
 			.map((p) => p.name),
 	);
 	const old_stack_size = status.stack_size;
@@ -1708,7 +1699,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 			param_idx += 2;
 			continue;
 		}
-		const size = aarch64_size(param.type.name);
+		const size = param.type.is_ref ? 8 : aarch64_size(param.type.name);
 		const offset = allocate_stack_space(status, size, size);
 		status.stack_offsets!.set(param.name, offset);
 		// An `Array<T>` init param is a heap `struct Array_<T>*` pointer, as in
