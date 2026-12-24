@@ -1914,8 +1914,10 @@ function build_declaration(
 				(init_value as AccessNode).access.node_type === "access_func" &&
 				is_nullable_scalar_type(init_type, status);
 			const value_is_nullable_field =
-				init_value.node_type === "access" &&
-				(init_value as AccessNode).access.node_type === "access_field" &&
+				(init_value.node_type === "value"
+					? (init_value as ValueNode).value !== "null"
+					: init_value.node_type === "access" &&
+						(init_value as AccessNode).access.node_type === "access_field") &&
 				is_nullable_scalar_type(init_type, status);
 			if (value_is_nullable_method) {
 				emit_init_value(init_value, nir_init, status);
@@ -4071,14 +4073,17 @@ function build_declaration(
 					emit_asm(status, `str xzr, [x29, #${flag_off}]\n`);
 					// Skip the hardcoded `1` for nullable-call initializers — the
 					// callee writes the real flag through the sret buffer.
-					const value_is_nullable_field =
+					const value_has_flag =
 						!!node.value &&
-						node.value.node_type === "access" &&
-						(node.value as AccessNode).access.node_type === "access_field" &&
+						!is_null_init &&
+						(node.value.node_type === "value" ||
+							(node.value.node_type === "access" &&
+								(node.value as AccessNode).access.node_type === "access_field")) &&
 						is_nullable_struct_type(type_from_value_node(node.value), status);
-					if (value_is_nullable_field) {
-						// A nullable struct FIELD read (`const b = h.value`):
-						// the flag is the field's own `_has` word, not `1`.
+					if (value_has_flag) {
+						// A nullable struct FIELD or variable read (`const b =
+						// h.value`, `const b = mv a`): the flag is its own
+						// `_has` word, not `1`.
 						load_nullable_has(node.value!, "x9", status);
 						ensure_newline(status);
 						emit_asm(status, `str x9, [x29, #${flag_off}]\n`);

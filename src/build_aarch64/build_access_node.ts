@@ -549,7 +549,7 @@ export function emit_direct_field_load(
 	const field_is_struct =
 		!!resolved_field_type &&
 		!field_type_obj?.is_ref &&
-		!field_type_obj?.is_nullable &&
+		!is_nullable_word(field_type_obj, resolved_field_type, status) &&
 		is_struct_type(resolved_field_type, status);
 	if (field_is_struct || resolved_field_type === "string" || field_type_obj?.is_view) return false;
 	// An enum-with-data field is multi-word: its value is its address, which
@@ -570,6 +570,15 @@ export function emit_direct_field_load(
 		target_reg,
 		status,
 	);
+}
+
+/**
+ * Whether a nullable field is one word that is 0 for null: a box or a ref. A
+ * nullable value struct is stored inline with a flag after it, so its value is
+ * its address like any other struct field's.
+ */
+function is_nullable_word(type: Type | undefined, name: string, status: BuildStatus): boolean {
+	return !!type?.is_nullable && !!status.structs.find((s) => s.name === name)?.is_class;
 }
 
 export function emit_address_of(node: BaseNode, status: BuildStatus) {
@@ -2122,7 +2131,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		if (
 			method_field_name &&
 			!method_field_type?.is_ref &&
-			!method_field_type?.is_nullable &&
+			!is_nullable_word(method_field_type, method_field_name, status) &&
 			is_struct_type(method_field_name, status)
 		) {
 			if (final_offset > 0) {
@@ -2219,7 +2228,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		const class_access_is_struct =
 			!!field_type &&
 			!class_access_field_type?.is_ref &&
-			!class_access_field_type?.is_nullable &&
+			!is_nullable_word(class_access_field_type, field_type, status) &&
 			is_struct_type(field_type, status);
 		if (class_access_is_struct) {
 			if (final_offset > 0) {
@@ -2320,7 +2329,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		const field_is_struct =
 			!!resolved_field_type &&
 			!field_type_obj?.is_ref &&
-			!field_type_obj?.is_nullable &&
+			!is_nullable_word(field_type_obj, resolved_field_type, status) &&
 			!field_type_obj?.is_array &&
 			is_struct_type(resolved_field_type, status);
 		if (field_is_struct) {
@@ -2432,7 +2441,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 	const field_is_struct =
 		(!!resolved_field_type &&
 			!field_type_obj?.is_ref &&
-			!field_type_obj?.is_nullable &&
+			!is_nullable_word(field_type_obj, resolved_field_type, status) &&
 			!field_type_obj?.is_array &&
 			is_struct_type(resolved_field_type, status)) ||
 		field_is_enum_with_data;

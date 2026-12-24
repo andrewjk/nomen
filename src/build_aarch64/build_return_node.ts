@@ -14,7 +14,10 @@ import {
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import { moved_enum } from "../build_common/moved_enum.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
-import { is_nullable_struct_type } from "../build_common/nullable_struct.ts";
+import {
+	is_nullable_enum_with_data,
+	is_nullable_struct_type,
+} from "../build_common/nullable_struct.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
 import { is_call_expression } from "../build_common/string_return_analysis.ts";
 import {
@@ -1262,8 +1265,29 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 					(node.value.node_type === "func_call" ||
 						(node.value.node_type === "access" &&
 							(node.value as AccessNode).access?.node_type === "access_func"));
+				// A returned local, parameter or field that can be null (`var P?
+				// r = null … return r`) hands over its own flag.
+				const forwards_own_flag =
+					!forwards_call_flag &&
+					!(node as ReturnNode).nrvo_elided &&
+					(is_nullable_struct_type(value_type, status) ||
+						is_nullable_enum_with_data(value_type, status)) &&
+					((node.value.node_type === "value" && !(node.value as ValueNode).is_enum_shorthand) ||
+						(node.value.node_type === "access" &&
+							(node.value as AccessNode).access?.node_type === "access_field"));
+				const param_reg =
+					node.value.node_type === "value"
+						? status.function_param_regs?.get((node.value as ValueNode).value)
+						: undefined;
 				if (forwards_call_flag) {
 					emit_asm(status, `ldr x9, [x0, #${struct_size}]\n`);
+				} else if (forwards_own_flag && param_reg) {
+					emit_asm(status, `ldr x9, [${param_reg}, #${struct_size}]\n`);
+				} else if (forwards_own_flag) {
+					emit_asm(status, `str x8, [sp, #-16]!\n`);
+					load_nullable_has(node.value, "x9", status);
+					ensure_newline(status);
+					emit_asm(status, `ldr x8, [sp], #16\n`);
 				} else {
 					emit_asm(status, `mov x9, #1\n`);
 				}
@@ -1280,7 +1304,14 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				node.value.node_type === "access" &&
 				(node.value as AccessNode).access?.node_type === "access_field";
 			if (ret_enum_size !== undefined && ret_src_is_field_read) {
+				// (A null field has no payload to copy.)
+				const skip = `.Lret_null_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+				if (returns_nullable_enum) {
+					emit_asm(status, `ldr x9, [x8, #${struct_size}]\n`);
+					emit_asm(status, `cbz x9, ${skip}\n`);
+				}
 				emit_enum_payload_strdups_at(status, status.function_return_type!.name, "x8");
+				if (returns_nullable_enum) emit_asm(status, `${skip}:\n`);
 			} else if (ret_struct && ret_src_is_field_read) {
 				for (const field of ret_struct.fields) {
 					if (field.type.is_ref || field.type.is_view || field.type.is_array) continue;
