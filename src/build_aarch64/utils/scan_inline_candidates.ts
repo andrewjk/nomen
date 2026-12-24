@@ -48,6 +48,31 @@ export function set_auto_calling_inline_enabled(enabled: boolean): void {
 	clear_auto_memo();
 }
 
+/**
+ * The library's file-level `var`s, in a user build linked against the prebuilt
+ * System object (undefined otherwise). That object has its own copy of each, so
+ * a library method that uses one must run there: spliced into the user's code
+ * it would read and write the user object's copy.
+ */
+let split_globals: Set<string> | undefined;
+
+export function set_split_library_globals(names: Set<string> | undefined): void {
+	split_globals = names;
+	clear_auto_memo();
+}
+
+/** Whether the code names one of `names`, in Nomen or raw text. */
+function mentions_name(nodes: BaseNode[], names: Set<string>): boolean {
+	return nodes.some((node) => {
+		if (node.node_type === "value") return names.has((node as { value?: string }).value ?? "");
+		if (node.node_type === "raw") {
+			const words = (node as { value?: string }).value?.match(/\w+/g) ?? [];
+			return words.some((word) => names.has(word));
+		}
+		return mentions_name(child_nodes(node), names);
+	});
+}
+
 const MAX_AUTO_METHOD_STATEMENTS = 3;
 const MAX_AUTO_METHOD_PARAMS = 4;
 const MAX_AUTO_CALLING_STATEMENTS = 10;
@@ -215,6 +240,7 @@ function is_auto_inline_method_uncached(func: FunctionNode, depth: number): bool
 		return false;
 	}
 	if (func.returns_move) return false;
+	if (split_globals?.size && mentions_name(func.statements, split_globals)) return false;
 	if (func.statements.some((s) => s.node_type === "raw") && !is_spliceable_raw_body(func)) {
 		return false;
 	}

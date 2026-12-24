@@ -140,6 +140,7 @@ import { install_asm_code_buffer } from "./build_aarch64/utils/code_buffer.ts";
 import { scan_heap_returning_functions } from "./build_aarch64/utils/scan_heap_returns.ts";
 import {
 	scan_inline_candidates,
+	set_split_library_globals,
 	set_inline_method_registry,
 } from "./build_aarch64/utils/scan_inline_candidates.ts";
 import { reset_string_field_counter } from "./build_c/build_assignment_node.ts";
@@ -186,6 +187,18 @@ function user_symbols(root: BaseNode): { names: Set<string>; prefixes: string[] 
 		}
 	}
 	return { names, prefixes };
+}
+
+/** The names of the library's file-level `var`s. */
+function library_global_vars(root: RootNode): Set<string> {
+	const names = new Set<string>();
+	for (const node of root.statements) {
+		const decl = node as BaseNode & { name?: string; is_library?: boolean; declaration?: string };
+		if (decl.node_type === "declare" && decl.is_library && decl.declaration === "var") {
+			names.add(decl.name!);
+		}
+	}
+	return names;
 }
 
 type BuildOptions = {
@@ -376,6 +389,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		reset_decl_const_counters();
 		reset_neon_counter();
 		status.heap_returning_functions = scan_heap_returning_functions(root);
+		set_split_library_globals(
+			options.emit_mode === "user" ? library_global_vars(root as RootNode) : undefined,
+		);
 		status.inline_functions = scan_inline_candidates(root);
 		set_inline_method_registry(status.structs);
 		const untype_buffer_accesses = type_buffer_accesses(root);
