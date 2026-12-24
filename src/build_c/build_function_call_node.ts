@@ -37,7 +37,11 @@ import type BuildStatus from "./BuildStatus.ts";
 import array_arg_wraps from "./utils/array_arg_wrap.ts";
 import array_struct_name from "./utils/array_struct.ts";
 import c_function_name from "./utils/c_function_name.ts";
-import { find_decl_in_c_scopes, release_payload_donor } from "./utils/c_scope.ts";
+import {
+	find_decl_in_c_scopes,
+	mark_struct_moved,
+	release_payload_donor,
+} from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import {
 	closure_dispose_arm,
@@ -1239,7 +1243,13 @@ export function release_moved_args(
 					decl_struct?.is_owning === true &&
 					!decl_struct.name.startsWith("_Tuple_") &&
 					!decl_struct.name.startsWith("_Anon_");
-				if (decl_hit && !use_flag) decl_hit.frame.splice(decl_hit.index, 1);
+				// (A nullable one is null once moved.)
+				const mark_moved = use_flag
+					? `${owns_flag} = 1;`
+					: decl_hit && is_value_struct && transfer
+						? mark_struct_moved(decl_hit.frame[decl_hit.index], status)
+						: undefined;
+				if (decl_hit && !mark_moved) decl_hit.frame.splice(decl_hit.index, 1);
 				if (is_value_struct) {
 					for (const key of Array.from(status.heap_string_fields ?? [])) {
 						if (key.startsWith(prefix)) {
@@ -1251,9 +1261,9 @@ export function release_moved_args(
 						}
 					}
 				}
-				if (use_flag) {
+				if (mark_moved) {
 					if (!status.pending_mv_owns_sets) status.pending_mv_owns_sets = [];
-					status.pending_mv_owns_sets.push(`${owns_flag} = 1;`);
+					status.pending_mv_owns_sets.push(mark_moved);
 					continue;
 				}
 				// Record that this variable's value has been moved out. A later

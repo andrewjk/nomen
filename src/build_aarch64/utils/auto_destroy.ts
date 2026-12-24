@@ -1440,6 +1440,19 @@ export function emit_moved_local_cleanup(
 		return;
 	}
 	const resolved = resolve_decl_struct(decl, status);
+	if (resolved && nullable_struct_flag(status, decl.name) !== undefined) {
+		const had = !!status.moved?.delete(decl.name);
+		emit_destroy_for_decl(
+			status,
+			decl.name,
+			resolved.type_name,
+			undefined,
+			resolved.type_args,
+			true,
+		);
+		if (had) status.moved?.add(decl.name);
+		return;
+	}
 	if (
 		owns_flag !== undefined &&
 		resolved?.struct_type.is_owning === true &&
@@ -3224,6 +3237,10 @@ export function mark_local_moved_flag(status: BuildStatus, name: string) {
 	if (closure_flag !== undefined) {
 		emit_asm(status, `str xzr, [x29, #${closure_flag}]\n`);
 	}
+	// A nullable struct local is null once moved, so its (null-guarded) frees
+	// skip it on that path only.
+	const null_flag = nullable_struct_flag(status, name);
+	if (null_flag !== undefined) emit_asm(status, `str xzr, [x29, #${null_flag}]\n`);
 	const flag = status.mv_owns_flag?.get(name);
 	if (flag !== undefined) {
 		// x9 may be live at the call site (e.g. a `mv` field-store holds the
@@ -3233,6 +3250,18 @@ export function mark_local_moved_flag(status: BuildStatus, name: string) {
 		emit_asm(status, `str x9, [x29, #${flag}]\n`);
 		emit_asm(status, `ldr x9, [sp], #16\n`);
 	}
+}
+
+/** The frame offset of a `mv struct` local's null flag, when it's nullable. */
+export function nullable_struct_flag(status: BuildStatus, name: string): number | undefined {
+	const type = all_scope_frames(status)
+		.flat()
+		.findLast((d) => d.name === name)?.type;
+	if (!type || type.is_array || !is_nullable_struct_type(type, status)) return undefined;
+	const struct = resolve_struct_type(type, status);
+	if (!struct?.is_owning || /^_(Tuple|Anon)_/.test(struct.name)) return undefined;
+	const offset = status.stack_offsets?.get(has_flag_name(name));
+	return offset !== undefined && offset >= 0 ? offset : undefined;
 }
 
 /**

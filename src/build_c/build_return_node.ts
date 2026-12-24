@@ -43,7 +43,7 @@ import type BuildStatus from "./BuildStatus.ts";
 import { emit_expr_from_nir, nir_array_elements } from "./emit_nir.ts";
 import array_elem_c_type from "./utils/array_elem_c_type.ts";
 import c_function_name from "./utils/c_function_name.ts";
-import { reclaim_all_c_scopes } from "./utils/c_scope.ts";
+import { mark_struct_moved, reclaim_all_c_scopes } from "./utils/c_scope.ts";
 import { c_typedef_name } from "./utils/c_type.ts";
 import c_type from "./utils/c_type.ts";
 import { materialize_func_value } from "./utils/closure.ts";
@@ -322,7 +322,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 	// the transfer instead of a build-time splice — the splice is static, but
 	// the move is conditional (the return may sit in a branch), so sibling
 	// return paths / break paths must still see (and free) the local.
-	let moved_string_flag: string | undefined;
+	let mark_moved: string | undefined;
 	let cleared_array: string | undefined;
 	// The returned variable's RECORDED string fields (snapshot taken before the
 	// transfer-drop below): a recorded field's buffer transfers to the caller
@@ -354,10 +354,10 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		const struct_in_return_frame =
 			returned_value_decl?.type?.name !== "string" &&
 			status.scoped_declarations.includes(returned_value_decl as DeclarationNode);
-		moved_string_flag =
-			returns_flagged_local && !struct_in_return_frame
-				? status.c_mv_owns_flags?.get(value)
-				: undefined;
+		if (returns_flagged_local && !struct_in_return_frame) {
+			const flag = status.c_mv_owns_flags?.get(value);
+			mark_moved = flag ? `${flag} = 1;` : mark_struct_moved(returned_value_decl!, status);
+		}
 		// Splice the returned declaration from whichever scope frame holds it
 		// — a return inside an if/while body references enclosing-frame
 		// locals, and leaving it there would have the return-path reclaim
@@ -381,7 +381,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			if (!status.c_moved_heap_arrays) status.c_moved_heap_arrays = new Set();
 			status.c_moved_heap_arrays.add(value);
 		}
-		if (!moved_string_flag && !cleared_array) {
+		if (!mark_moved && !cleared_array) {
 			const frames = [status.scoped_declarations, ...(status.c_scope_stack ?? [])];
 			for (const frame of frames) {
 				const di = frame.indexOf(returned_value_decl as DeclarationNode);
@@ -507,8 +507,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		status.code += `${old_return_assign} = `;
 		emit_return_value(node.value, nir_value, status);
 		status.code += `;\n`;
-		if (moved_string_flag) {
-			status.code += `${moved_string_flag} = 1;\n`;
+		if (mark_moved) {
+			status.code += `${mark_moved}\n`;
 		}
 		if (cleared_array) {
 			status.code += `${cleared_array} = NULL;\n`;
@@ -1140,8 +1140,8 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				status.code += `_return_val.${path} = nomen_str_dup(_return_val.${path});\n`;
 			}
 		}
-		if (moved_string_flag) {
-			status.code += `${moved_string_flag} = 1;\n`;
+		if (mark_moved) {
+			status.code += `${mark_moved}\n`;
 		}
 		if (cleared_array) {
 			status.code += `${cleared_array} = NULL;\n`;

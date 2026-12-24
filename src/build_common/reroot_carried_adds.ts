@@ -122,7 +122,7 @@ interface FunctionFacts {
 
 /** Fields holding references to nodes that live elsewhere (another
  *  function's declaration, a stamped source), not children. */
-const BACK_REFS = ["parent", "scope", "resolved_function", "closure_decl", "unwrap_source"];
+export const BACK_REFS = ["parent", "scope", "resolved_function", "closure_decl", "unwrap_source"];
 
 function kids(node: BaseNode): BaseNode[] {
 	return child_nodes(node, BACK_REFS);

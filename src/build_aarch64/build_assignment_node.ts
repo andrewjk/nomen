@@ -104,6 +104,7 @@ import {
 	mark_string_owns_flag,
 	mark_moved_if_struct,
 	mark_moved_arg,
+	nullable_struct_flag,
 	record_heap_string_field,
 	resolve_struct_name,
 	trait_class_for,
@@ -588,8 +589,9 @@ function build_nullable_struct_assignment(
 	if (node.left_value.node_type === "value") {
 		const name = (node.left_value as ValueNode).value;
 		const flag_name = has_flag_name(name);
-		const decl = status.scoped_declarations.find((d) => d.name === name);
-		const decl_type = decl?.type || status.variable_types?.get(name);
+		const decl_type = variable_type(name, status);
+		// The flag says whether there is a value to destroy again.
+		status.moved?.delete(name);
 		const type_name = decl_type?.name || "";
 		// A nullable SCALAR slot stores a width-sized value + a word flag;
 		// its null/call shapes are identical to the struct's.
@@ -2439,6 +2441,10 @@ function build_assignment_inner(
 			const displaced_flag =
 				status.moved?.has(name) && lhs_decl_type ? status.mv_owns_flag?.get(name) : undefined;
 			const emit_displaced_local_destroy = () => {
+				if (status.moved?.has(name) && nullable_struct_flag(status, name) !== undefined) {
+					emit_moved_local_cleanup(status, { name, type: lhs_decl_type! });
+					return;
+				}
 				if (displaced_flag !== undefined) {
 					emit_moved_local_cleanup(status, { name, type: lhs_decl_type! });
 					emit_asm(status, `str xzr, [x29, #${displaced_flag}]\n`);

@@ -25,7 +25,11 @@ import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chai
 import { load_nullable_has } from "./build_operation_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_strdup } from "./utils/audit.ts";
-import { emit_string_field_strdups_at, mark_local_moved_flag } from "./utils/auto_destroy.ts";
+import {
+	emit_string_field_strdups_at,
+	mark_local_moved_flag,
+	mark_moved_if_struct,
+} from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { emit_var_address, emit_var_store } from "./utils/stack_var.ts";
 import { emit_struct_copy } from "./utils/struct_layout.ts";
@@ -49,8 +53,13 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 	// return_assign (the prefix protocol): its own lets already stored the
 	// slot, so only the nested build runs here.
 	drop_taken_temp(node.value, status);
-	// A `mv` struct's exits go by its run-time flag (the arm may not run).
+	build_let_value(node, status);
+	// A `mv` struct's exits go by its run-time flag (the arm may not run),
+	// cleared once the join has read whether a nullable one was null.
 	if (takes_temp(node.value)) mark_local_moved_flag(status, (node.value as ValueNode).value);
+}
+
+function build_let_value(node: LetNode, status: BuildStatus): void {
 	const joins_through_branches =
 		node.value.node_type === "if" ||
 		node.value.node_type === "match" ||
@@ -99,6 +108,10 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 			emit_var_store(status, "x0", join_target, status.return_assign_size ?? 8);
 		}
 		store_arm_nullable_flag(value, flag_offset, status);
+		// The slot owns what a `mv` arm handed over (and has read its null flag).
+		if (status.return_assign_struct_size && (value as ValueNode).is_moved) {
+			mark_moved_if_struct(value, status);
+		}
 		return;
 	}
 	if (status.return_assign && status.return_assign_struct_size) {

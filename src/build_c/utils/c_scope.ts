@@ -1,3 +1,5 @@
+import { mono_type_name } from "../../build_common/mono_name.ts";
+import { has_flag_name } from "../../build_common/nullable_struct.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import { free_scoped_declarations } from "../build_auto_free.ts";
 import type BuildStatus from "../BuildStatus.ts";
@@ -77,6 +79,14 @@ export function splice_decl_from_c_scopes(
 	if (flag) {
 		(status.pending_mv_owns_sets ??= []).push(`${flag} = 0;`);
 		return hit.frame[hit.index];
+	}
+	// So does a `mv` struct with a moved flag, when a nested block moves it.
+	const decl = hit.frame[hit.index];
+	const on_every_path = hit.frame === status.scoped_declarations && !decl.type.is_nullable;
+	const moved = on_every_path ? undefined : mark_struct_moved(decl, status);
+	if (moved) {
+		(status.pending_mv_owns_sets ??= []).push(moved);
+		return decl;
 	}
 	return hit.frame.splice(hit.index, 1)[0];
 }
@@ -199,16 +209,28 @@ export function release_payload_donor(
 	hit: { frame: DeclarationNode[]; index: number },
 	status: BuildStatus,
 ): void {
-	const decl = hit.frame[hit.index];
-	const flag = status.c_mv_owns_flags?.get(decl.name);
-	const type_name = decl.type.name ?? "";
+	const moved = mark_struct_moved(hit.frame[hit.index], status);
+	if (moved) {
+		(status.pending_mv_owns_sets ??= []).push(moved);
+	} else {
+		hit.frame.splice(hit.index, 1);
+	}
+}
+
+/**
+ * The statement recording at run time that a `mv` struct local was moved out:
+ * its flag (c_mv_owns_flags), or for a nullable one, that it's null now.
+ */
+export function mark_struct_moved(decl: DeclarationNode, status: BuildStatus): string | undefined {
+	if (decl.type.is_array) return undefined;
+	const type_name = mono_type_name(decl.type);
 	const owning =
 		!type_name.startsWith("_Tuple_") &&
 		!type_name.startsWith("_Anon_") &&
 		status.structs.some((s) => s.name === type_name && s.is_owning && !s.is_class);
-	if (flag && owning && !decl.type.is_array && !decl.type.is_nullable) {
-		(status.pending_mv_owns_sets ??= []).push(`${flag} = 1;`);
-	} else {
-		hit.frame.splice(hit.index, 1);
-	}
+	if (!owning) return undefined;
+	const flag = status.c_mv_owns_flags?.get(decl.name);
+	if (flag) return `${flag} = 1;`;
+	const is_param = status.function_ref_params?.has(decl.name);
+	return decl.type.is_nullable && !is_param ? `${has_flag_name(decl.name)} = 0;` : undefined;
 }

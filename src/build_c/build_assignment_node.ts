@@ -68,7 +68,11 @@ import { is_owned_heap_temp } from "./build_operation_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_expr_from_nir } from "./emit_nir.ts";
 import c_function_name from "./utils/c_function_name.ts";
-import { find_decl_in_c_scopes, splice_decl_from_c_scopes } from "./utils/c_scope.ts";
+import {
+	find_decl_in_c_scopes,
+	mark_struct_moved,
+	splice_decl_from_c_scopes,
+} from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { closure_dispose_arm } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
@@ -449,8 +453,14 @@ function build_assignment_inner(
 			node.right_value.node_type === "value" &&
 			(node.right_value as ValueNode).is_moved
 		) {
-			if (!status.moved) status.moved = new Set();
-			status.moved.add((node.right_value as ValueNode).value);
+			const donor = (node.right_value as ValueNode).value;
+			const hit = find_decl_in_c_scopes(status, donor);
+			const mark_moved = hit && mark_struct_moved(hit.frame[hit.index], status);
+			if (mark_moved) {
+				(status.pending_mv_owns_sets ??= []).push(mark_moved);
+			} else {
+				(status.moved ??= new Set()).add(donor);
+			}
 		}
 		if (rhs_is_null) {
 			status.code += `${flag} = 0`;

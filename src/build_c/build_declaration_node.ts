@@ -2448,13 +2448,20 @@ function array_buffer_c(
 	return `${name} = malloc(${bytes});\n`;
 }
 
-/** Whether a moved donor is an enum (its tag records the move) or a `mv` struct with a flag. */
+/**
+ * Whether a moved donor has to record the move at run time: an enum (its tag
+ * does), or a `mv` struct or string declared outside the block that moves it,
+ * which the paths around that block still own.
+ */
 function owning_flagged_donor(value: BaseNode, status: BuildStatus): boolean {
 	if (moved_enum(value as ValueNode, status)) return true;
 	const type = type_from_value_node(value);
 	if (!type?.name || type.is_array || type.is_nullable) return false;
 	const name = mono_type_name(type);
 	if (name.startsWith("_Tuple_") || name.startsWith("_Anon_")) return false;
+	const hit = find_decl_in_c_scopes(status, (value as ValueNode).value);
+	const innermost = status.c_scope_stack?.at(-1) ?? status.scoped_declarations;
+	if (hit?.frame === innermost) return false;
 	return !!status.structs.find((s) => s.name === name && s.is_owning && !s.is_class);
 }
 

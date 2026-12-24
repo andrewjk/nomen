@@ -152,6 +152,7 @@ import type BuildStatus from "./build_c/BuildStatus.ts";
 import { prune_unreachable_c_functions } from "./build_c/prune_c_functions.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
+import { localize_moved_params } from "./build_common/localize_moved_params.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
 import { reorder_minmax_updates } from "./build_common/reorder_minmax_updates.ts";
 import { reroot_carried_adds } from "./build_common/reroot_carried_adds.ts";
@@ -275,9 +276,11 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 	const undo_minmax =
 		options.optimize && options.arch !== "js" ? reorder_minmax_updates(root) : undefined;
 	const undo_globals = options.arch !== "js" ? split_computed_globals(root) : undefined;
+	const undo_params = options.arch !== "js" ? localize_moved_params(root) : undefined;
 	try {
 		return build_impl(root, options);
 	} finally {
+		undo_params?.();
 		undo_globals?.();
 		undo_minmax?.();
 		undo?.();

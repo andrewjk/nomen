@@ -53,6 +53,7 @@ import array_elem_c_type from "./utils/array_elem_c_type.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import {
 	find_decl_in_c_scopes,
+	mark_struct_moved,
 	release_payload_donor,
 	splice_decl_from_c_scopes,
 } from "./utils/c_scope.ts";
@@ -2610,7 +2611,17 @@ function build_access(node: AccessNode, status: BuildStatus) {
 						// a `mv` inside an if/loop branch must also remove an
 						// OUTER-scope variable, or that scope's exit cleanup reclaims
 						// the value the callee now owns (double-free).
-						if (decl_hit) decl_hit.frame.splice(decl_hit.index, 1);
+						// A `mv` struct records the move at run time instead, since
+						// the call may sit on one path only.
+						const mark_moved =
+							decl_hit && is_value_struct && access_func.params[idx].is_moved
+								? mark_struct_moved(decl_hit.frame[decl_hit.index], status)
+								: undefined;
+						if (mark_moved) {
+							(status.pending_mv_owns_sets ??= []).push(mark_moved);
+						} else if (decl_hit) {
+							decl_hit.frame.splice(decl_hit.index, 1);
+						}
 						// See build_function_call_node: a moved VALUE struct's
 						// recorded heap string fields are released here — the
 						// callee's store_T deep-copied them, and the splice
