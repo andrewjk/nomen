@@ -38,6 +38,8 @@ export default class FunctionCallNode extends BaseNode {
 	 */
 	written_order?: number[];
 	ref_param_indices?: number[];
+	/** The `ref T?` arguments passed as a wrapper struct (wrap_ref_nullables). */
+	ref_nullable_args?: import("../build_common/wrap_ref_nullables.ts").RefNullableArg[];
 	move_param_indices?: number[];
 	/**
 	 * Indices of arguments bound to a `mv T` parameter where T is a

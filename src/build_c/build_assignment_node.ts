@@ -1620,6 +1620,11 @@ function build_assignment_inner(
 		if (status.ref_trait_params?.has(lhs_name)) {
 			const param_trait = status.ref_trait_param_types?.get(lhs_name);
 			const rhs_type = type_from_value_node(node.right_value);
+			if (rhs_type?.name === "null" && param_trait?.name) {
+				status.code += `if (*${lhs_name}) { ${param_trait.name}_destroy(*${lhs_name}); free(*${lhs_name}); }\n`;
+				status.code += `*${lhs_name} = 0;\n`;
+				return;
+			}
 			const rhs_struct = status.structs.find(
 				(s) => s.name === mono_type_name(rhs_type) && !s.is_generic,
 			);

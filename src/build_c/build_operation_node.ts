@@ -540,10 +540,11 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			status.code += `; int _nsr_${id} = ${node.op === "==" ? "!" : ""}(_nst_${id}.ptr != 0); `;
 			status.code += `free(_nst_${id}.ptr); _nsr_${id}; })`;
 		} else if (type?.is_nullable && type.name === "string") {
-			if (node.op === "==") status.code += `(!(`;
-			else status.code += `((`;
+			// (A `ref string?` parameter builds as `*s`.)
+			if (node.op === "==") status.code += `(!((`;
+			else status.code += `(((`;
 			build_node(nullable_side, status);
-			status.code += `.ptr != 0))`;
+			status.code += `).ptr != 0))`;
 		} else if (
 			is_nullable_scalar_type(type_from_value_node(nullable_side), status) &&
 			type?.is_nullable &&

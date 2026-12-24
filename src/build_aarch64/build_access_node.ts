@@ -89,6 +89,7 @@ import emit_fixed_array_arg, { fixed_array_arg_kind } from "./utils/fixed_array_
 import { array_length_key, array_pin_key } from "./utils/nir_regalloc.ts";
 import { owns_specialized_primitive } from "./utils/owning_buffer_specialize.ts";
 import { emit_index_address, pointer_element_size } from "./utils/ptr_access.ts";
+import { with_ref_nullable_args } from "./utils/ref_nullable_args.ts";
 import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { is_auto_inline_method } from "./utils/scan_inline_candidates.ts";
 import { NUM_REG_ARGS } from "./utils/stack_args.ts";
@@ -935,8 +936,10 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 		return;
 	}
 	const access = node.access as AccessFunctionCallNode;
-	with_ref_string_args(access.params, access.ref_param_indices, true, status, () =>
-		build_access(node, status),
+	with_ref_nullable_args(access.params, access.ref_nullable_args, status, () =>
+		with_ref_string_args(access.params, access.ref_param_indices, true, status, () =>
+			build_access(node, status),
+		),
 	);
 }
 

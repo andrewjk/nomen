@@ -3525,6 +3525,10 @@ function specialize_function(
 				// (`first(xs, 0)` for `const xs = [7, 8]`), not to the array.
 				if (param.type.is_array && arg_type.is_array) {
 					arg_type = array_element_type(arg_type);
+				} else if (param.type.is_nullable && arg_type.is_nullable && !arg_type.is_array) {
+					// The `?` is the slot's: `T?` given an `int?` is a `T` of `int`.
+					arg_type = clone_type(arg_type);
+					arg_type.is_nullable = undefined;
 				}
 				if (arg_type.name && !type_contains_unresolved_param(arg_type, status)) {
 					// Flatten a container argument to its mono name

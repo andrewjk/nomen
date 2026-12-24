@@ -1,6 +1,7 @@
 import { element_copy_struct } from "../../build_common/element_copy.ts";
 import { layout_struct_size } from "../../build_common/layout.ts";
 import { type_arg_needs_wrapper, type_arg_wrapper_name } from "../../build_common/mono_name.ts";
+import { is_nullable_flagged_type } from "../../build_common/nullable_scalar.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
@@ -79,6 +80,21 @@ export function wrap_type_arg(generic_name: string, arg: Type, status: CheckStat
 	const struct = get_or_create_wrapper_struct(inner, status);
 	if (!WRAPPED.has(struct.name)) WRAPPED.set(struct.name, inner);
 	return new Type(struct.name);
+}
+
+/**
+ * Note the struct a `ref T?` parameter is passed as, if the type's null flag
+ * is kept beside its value (build_common/wrap_ref_nullables.ts).
+ */
+export function stamp_null_wrapper(param: ParameterNode, status: CheckStatus): void {
+	const type = param.type;
+	param.null_wrapper = undefined;
+	if (!type.is_ref || !type.is_nullable || type.is_array || param.is_self_param) return;
+	const inner = clone_type(type);
+	inner.is_ref = false;
+	inner.is_const_ref = false;
+	if (!is_nullable_flagged_type(inner, status)) return;
+	param.null_wrapper = get_or_create_wrapper_struct(inner, status).name;
 }
 
 /**

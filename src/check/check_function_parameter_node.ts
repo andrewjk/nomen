@@ -10,6 +10,7 @@ import check_type_exists from "./utils/check_type_exists.ts";
 import { validate_field_set } from "./utils/field_effects.ts";
 import { apply_bounds, strip_length_equalities } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
+import { stamp_null_wrapper } from "./utils/generic_arg_wrap.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import { is_pass_by_value_owning_struct } from "./utils/ownership.ts";
@@ -141,6 +142,8 @@ export default function check_function_parameter_node(
 		);
 		return;
 	}
+
+	stamp_null_wrapper(param, status);
 
 	if (param.default_value) {
 		if (!check_node(param.default_value, status)) {

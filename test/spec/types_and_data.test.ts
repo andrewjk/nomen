@@ -369,6 +369,19 @@ make_five(ref fixed)
 			expect(errors.some((e) => e.message.includes("const"))).toBe(true);
 		});
 
+		test("a ref T? parameter needs a nullable variable", () => {
+			const clear = `
+func clear = (ref int? x) {
+    x = null
+}
+`;
+			expect(compile_main(`${clear}\nvar int? maybe = 5\nclear(ref maybe)\n`)).toEqual([]);
+			const errors = compile_main(`${clear}\nvar count = 5\nclear(ref count)\n`);
+			expect(errors.map((e) => e.message)).toEqual([
+				"Cannot pass 'count' to ref parameter 'x': it can be set to null, so it needs to be declared nullable",
+			]);
+		});
+
 		test("a ref array parameter can't be given a whole new array", () => {
 			const reset = (body: string): string => `
 func reset = (ref int[] xs) {

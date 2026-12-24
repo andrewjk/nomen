@@ -160,6 +160,7 @@ import { split_computed_globals } from "./build_common/split_computed_globals.ts
 import { A64_LIT_END, A64_LIT_SECTION, A64_LIT_START } from "./build_common/static_lit.ts";
 import { escape_asciz } from "./build_common/string_escapes.ts";
 import { gather_normalized_struct_returners } from "./build_common/struct_return_classification.ts";
+import { wrap_ref_nullables } from "./build_common/wrap_ref_nullables.ts";
 import build_js from "./build_js/build_js.ts";
 import { parse_interp_name } from "./check/utils/interp_arg_kinds.ts";
 import { stamp_known_null_field_writes } from "./check/utils/known_null_fields.ts";
@@ -276,11 +277,13 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 	const undo_minmax =
 		options.optimize && options.arch !== "js" ? reorder_minmax_updates(root) : undefined;
 	const undo_globals = options.arch !== "js" ? split_computed_globals(root) : undefined;
+	const undo_refs = options.arch !== "js" ? wrap_ref_nullables(root) : undefined;
 	const undo_params = options.arch !== "js" ? localize_moved_params(root) : undefined;
 	try {
 		return build_impl(root, options);
 	} finally {
 		undo_params?.();
+		undo_refs?.();
 		undo_globals?.();
 		undo_minmax?.();
 		undo?.();

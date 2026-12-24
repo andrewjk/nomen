@@ -69,6 +69,7 @@ import {
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import is_decaying_array_arg, { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import deep_array_copy_c from "./utils/deep_array_copy.ts";
+import { with_ref_nullable_args } from "./utils/ref_nullable_args.ts";
 import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import { trait_array_field_lvalue, trait_field_c_type } from "./utils/trait_field_lvalue.ts";
@@ -467,8 +468,10 @@ export default function build_access_node(node: AccessNode, status: BuildStatus)
 	const return_type = access.is_func_field_call
 		? access.resolved_function?.return_type
 		: access.type;
-	with_ref_string_args(access.params, access.ref_param_indices, return_type, status, () =>
-		build_access(node, status),
+	with_ref_nullable_args(access.params, access.ref_nullable_args, return_type, status, () =>
+		with_ref_string_args(access.params, access.ref_param_indices, return_type, status, () =>
+			build_access(node, status),
+		),
 	);
 }
 

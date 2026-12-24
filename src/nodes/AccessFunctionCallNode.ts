@@ -43,6 +43,8 @@ export default class AccessFunctionCallNode extends BaseNode {
 	/** See FunctionCallNode.written_order. */
 	written_order?: number[];
 	ref_param_indices?: number[];
+	/** The `ref T?` arguments passed as a wrapper struct (wrap_ref_nullables). */
+	ref_nullable_args?: import("../build_common/wrap_ref_nullables.ts").RefNullableArg[];
 	move_param_indices?: number[];
 	/**
 	 * Indices of `mv` arguments whose callee parameter takes ownership of a

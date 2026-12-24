@@ -912,6 +912,21 @@ var mutable = 1
 make_five(ref mutable) // OK — mutable is now 5
 ```
 
+A `ref T?` parameter can set the caller's variable to `null`, so the variable
+has to be declared `T?`:
+
+```
+func clear = (ref int? x) {
+    x = null
+}
+
+var int? maybe = 5
+clear(ref maybe)       // OK — maybe is now null
+
+var count = 5
+clear(ref count)       // Error: Cannot pass 'count' to ref parameter 'x': it can be set to null, so it needs to be declared nullable
+```
+
 A `ref` array parameter reaches the caller's elements, not the variable holding
 the array, so it can't be given a whole new one:
 

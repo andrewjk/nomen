@@ -13,6 +13,9 @@ export default class ParameterNode extends BaseNode {
 	is_self_param?: boolean;
 	// `is_moved` is inherited from BaseNode (a mv parameter / mv expression).
 	is_ref?: boolean;
+	/** The struct a `ref T?` parameter is passed as, when `T?` keeps its null
+	 *  flag beside the value (build_common/wrap_ref_nullables.ts). */
+	null_wrapper?: string;
 	/**
 	 * An owning struct's auto-init parameter for a dynamic `Array<T>` field:
 	 * the struct takes the caller's buffer, so the argument must be a fresh

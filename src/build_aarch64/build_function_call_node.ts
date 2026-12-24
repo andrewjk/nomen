@@ -55,6 +55,7 @@ import { emit_dispose_lambda_args_a64, mark_frame_closure_a64 } from "./utils/cl
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
 import { find_enum_for_case } from "./utils/enum_case.ts";
 import emit_fixed_array_arg, { fixed_array_arg_kind } from "./utils/fixed_array_arg.ts";
+import { with_ref_nullable_args } from "./utils/ref_nullable_args.ts";
 import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { NUM_REG_ARGS } from "./utils/stack_args.ts";
 import {
@@ -320,8 +321,10 @@ function is_compiler_temp_name(name: string | undefined): boolean {
 
 export default function build_function_call_node(node: FunctionCallNode, status: BuildStatus) {
 	const frees_owned = !!node.is_func_param;
-	with_ref_string_args(node.params, node.ref_param_indices, frees_owned, status, () =>
-		build_function_call(node, status),
+	with_ref_nullable_args(node.params, node.ref_nullable_args, status, () =>
+		with_ref_string_args(node.params, node.ref_param_indices, frees_owned, status, () =>
+			build_function_call(node, status),
+		),
 	);
 }
 

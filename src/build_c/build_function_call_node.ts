@@ -54,6 +54,7 @@ import {
 } from "./utils/closure.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import is_decaying_array_arg, { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
+import { with_ref_nullable_args } from "./utils/ref_nullable_args.ts";
 import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -79,8 +80,10 @@ export default function build_function_call_node(node: FunctionCallNode, status:
 	const return_type = node.is_func_param
 		? (enclosing_param?.func_return_type ?? node.resolved_function?.return_type)
 		: node.type;
-	with_ref_string_args(node.params, node.ref_param_indices, return_type, status, () =>
-		build_function_call(node, status),
+	with_ref_nullable_args(node.params, node.ref_nullable_args, return_type, status, () =>
+		with_ref_string_args(node.params, node.ref_param_indices, return_type, status, () =>
+			build_function_call(node, status),
+		),
 	);
 }
 

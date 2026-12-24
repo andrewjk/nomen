@@ -476,6 +476,42 @@ function mark_init_field_write(target_var: string, field_name: string, status: B
 	}
 }
 
+/**
+ * `s = null` for a `ref Box<T>?` or `ref Trait?` parameter: free the caller's
+ * box and clear the caller's handle, which the parameter's own register is a
+ * copy of. Returns false for any other assignment.
+ */
+function null_ref_handle(node: AssignmentNode, status: BuildStatus): boolean {
+	if (node.left_value.node_type !== "value" || node.operator || node.swap) return false;
+	if (node.right_value.node_type !== "value") return false;
+	if ((node.right_value as ValueNode).value !== "null") return false;
+	const name = (node.left_value as ValueNode).value;
+	const slot = status.ref_class_slots?.get(name) ?? status.ref_trait_slots?.get(name);
+	if (slot === undefined) return false;
+	const type = status.variable_types?.get(name) ?? type_from_value_node(node.left_value);
+	const trait = status.ref_trait_param_traits?.get(name);
+	const skip = `.Lnull_handle_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+	emit_asm(status, `ldr x9, [x29, #${slot}]\n`);
+	emit_asm(status, `ldr x0, [x9]\n`);
+	emit_asm(status, `cbz x0, ${skip}\n`);
+	if (trait) {
+		emit_asm(status, `bl ${trait}_destroy\n`);
+	} else {
+		const box = allocate_stack_space(status, 8, 8);
+		emit_asm(status, `str x0, [x29, #${box}]\n`);
+		emit_destroy_for_anchor_slot(status, box, type.name, type.type_args, true);
+	}
+	emit_asm(status, `ldr x9, [x29, #${slot}]\n`);
+	emit_asm(status, `ldr x0, [x9]\n`);
+	emit_free(status);
+	emit_asm(status, `${skip}:\n`);
+	emit_asm(status, `ldr x9, [x29, #${slot}]\n`);
+	emit_asm(status, `str xzr, [x9]\n`);
+	const reg = status.function_param_regs?.get(name);
+	if (reg) emit_asm(status, `mov ${reg}, #0\n`);
+	return true;
+}
+
 /** Copy the struct at `x0` into the variable `name`, a file-scope one included. */
 function store_struct(name: string, size: number, status: BuildStatus): void {
 	const offset = status.stack_offsets?.get(name);
@@ -1807,6 +1843,7 @@ function build_assignment_inner(
 
 	// Assignment to a nullable struct slot (local var or struct field): copy
 	// the value in (if non-null) and set the companion `_has` flag.
+	if (null_ref_handle(node, status)) return;
 	if (!node.operator && is_nullable_struct_assignment(node, status)) {
 		build_nullable_struct_assignment(node, status, nir_rhs);
 		build_swap(node, status, nir_swap);
@@ -2271,7 +2308,8 @@ function build_assignment_inner(
 							tmp,
 							rhs_type.name,
 							rhs_type.type_args,
-							rhs_type.is_nullable,
+							rhs_type.is_nullable ||
+								!!status.current_function?.params.find((p) => p.name === name)?.type.is_nullable,
 						);
 						emit_asm(status, `ldr x0, [x29, #${tmp}]\n`);
 						emit_free(status);

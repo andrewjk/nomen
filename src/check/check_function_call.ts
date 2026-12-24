@@ -81,7 +81,11 @@ import {
 } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
-import { wrap_generic_call_args, wrap_type_arg } from "./utils/generic_arg_wrap.ts";
+import {
+	stamp_null_wrapper,
+	wrap_generic_call_args,
+	wrap_type_arg,
+} from "./utils/generic_arg_wrap.ts";
 import { is_owned_array_call, stack_array_buffer_eligible } from "./utils/hoist_array_temp.ts";
 import { bumped_count_field, conforms_to, implements_trait_method } from "./utils/indexable.ts";
 import {
@@ -94,6 +98,7 @@ import {
 import is_visible from "./utils/is_visible.ts";
 import { lift_literal_arms } from "./utils/lift_literals.ts";
 import { literal_array_length, literal_length_of } from "./utils/literal_length.ts";
+import { may_store_param } from "./utils/may_store_param.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
@@ -116,6 +121,7 @@ import { check_param_aliasing, place_of } from "./utils/param_aliasing.ts";
 import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
 import { enforce_not_iterated, enforce_root_not_frozen } from "./utils/spawn_region.ts";
+import { place_name } from "./utils/split_swaps.ts";
 import { maybe_mark_borrow_to_string_arg } from "./utils/string_mutation_scan.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { borrows_coalesce, reject_borrowed_coalesce } from "./utils/take_owned.ts";
@@ -1152,6 +1158,26 @@ export default function check_function_call(
 					`Cannot pass '.${found.call.name}(...)' to ref parameter '${func_param.name}': it returns a copy of the element; pass a 'var' holding it, then store it back with '.set(...)'`,
 					param.start,
 				);
+			}
+		}
+		if (func_param.type.is_ref && has_ref_keyword && func_param.type.is_nullable) {
+			stamp_null_wrapper(func_param, status);
+			node.ref_nullable_args = node.ref_nullable_args?.filter((a) => a.index !== i);
+			if (
+				!func_param.type.is_array &&
+				!place_holds_null(param, status) &&
+				// (A null flag is passed whatever the body does.)
+				(func_param.null_wrapper || may_store_param(func, func_param.name, status))
+			) {
+				add_error(
+					status,
+					"cannot_pass_ref",
+					`Cannot pass '${place_name(param)}' to ref parameter '${func_param.name}': it can be set to null, so it needs to be declared nullable`,
+					param.start,
+				);
+			}
+			if (func_param.null_wrapper) {
+				(node.ref_nullable_args ??= []).push({ index: i, param: func_param });
 			}
 		}
 		// A `ref` argument lets the callee write the field, so a `const` field,
@@ -3416,4 +3442,23 @@ function enforce_async_scoped_receiver(
 			arg.start,
 		);
 	}
+}
+
+/** Whether the variable or field a `ref T?` argument names is declared `T?`
+ *  (whatever it's known to hold here). */
+function place_holds_null(arg: BaseNode, status: CheckStatus): boolean {
+	if (arg.node_type === "value") {
+		const name = (arg as ValueNode).value;
+		const value = status.values.findLast((v) => v.name === name);
+		return !value || !!value.type.is_nullable;
+	}
+	if (arg.node_type !== "access") return true;
+	const access = arg as AccessNode;
+	if (access.access.node_type !== "access_field") return true;
+	const field_name = (access.access as AccessFieldNode).name;
+	const owner = mono_type_name(type_from_value_node(access.target, status));
+	const field = status.structs
+		.findLast((s) => s.name === owner)
+		?.fields.find((f) => f.name === field_name);
+	return !field || !!field.type.is_nullable;
 }
