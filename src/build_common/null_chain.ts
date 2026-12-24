@@ -69,7 +69,8 @@ export default function flatten_null_chain(
 			const inner = walk(na.target);
 			if (!inner) {
 				// The base of the chain: a value or a field path.
-				const hop = na.target;
+				let hop = na.target;
+				while (hop.node_type === "grouped") hop = (hop as unknown as { value: BaseNode }).value;
 				return {
 					hops: [hop],
 					value: chain_value_step(na, hop),

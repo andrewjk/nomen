@@ -427,12 +427,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			// nullable scalar CALL on the LHS must be materialised ONCE (the
 			// flag lives in the hidden `_ret_has` out-param) — hoist a value
 			// temp + flag temp in a statement expression.
-			if (
-				(node.left_value.node_type === "func_call" ||
-					(node.left_value.node_type === "access" &&
-						(node.left_value as AccessNode).access?.node_type === "access_func")) &&
-				is_nullable_scalar_type(left_type, status)
-			) {
+			if (yields_null_flag(node.left_value) && is_nullable_scalar_type(left_type, status)) {
 				const id = ns_tmp_counter++;
 				const flag = `_nsh_${id}`;
 				const val = `_nsv_${id}`;
@@ -465,9 +460,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			// GCC statement-expression that hoists a value temp + flag temp,
 			// then yields the chosen value.
 			if (
-				(node.left_value.node_type === "func_call" ||
-					(node.left_value.node_type === "access" &&
-						(node.left_value as AccessNode).access?.node_type === "access_func")) &&
+				yields_null_flag(node.left_value) &&
 				(is_nullable_struct_type(left_type, status) ||
 					is_nullable_enum_with_data(left_type, status))
 			) {
@@ -558,7 +551,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 		) {
 			// Nullable scalar: null is the companion `_has` flag, not a value
 			// compare (0/false are real values).
-			if (is_call_expression(nullable_side) && is_nullable_scalar_type(type, status)) {
+			if (yields_null_flag(nullable_side) && is_nullable_scalar_type(type, status)) {
 				const id = ns_tmp_counter++;
 				const flag = `_nsh_${id}`;
 				const val = `_nsv_${id}`;
@@ -579,7 +572,7 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 			// must be materialised once (calling twice would duplicate side
 			// effects). Wrap in a statement-expression that exposes the flag.
 			if (
-				is_call_expression(nullable_side) &&
+				yields_null_flag(nullable_side) &&
 				(is_nullable_struct_type(type, status) || is_nullable_enum_with_data(type, status))
 			) {
 				const id = ns_tmp_counter++;
@@ -1057,7 +1050,8 @@ function yields_null_flag(node: BaseNode): boolean {
  * emit the bare `<pname>_has` identifier — building the lvalue and appending
  * `_has` would give the syntactically wrong `(*p)_has` / `p_has` misread.
  */
-function build_nullable_has(node: any, status: BuildStatus): string {
+export function build_nullable_has(node: any, status: BuildStatus): string {
+	while (node.node_type === "grouped") node = node.value;
 	const trait_lvalues = trait_field_flag_lvalues(node, status);
 	if (trait_lvalues) return trait_lvalues.has;
 	if (node.node_type === "value") {

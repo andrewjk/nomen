@@ -43,7 +43,7 @@ export function emit_chain_tests(hops: BaseNode[], status: BuildStatus): string 
 			const saved = begin_code_scratch(status);
 			build_node(hop, status);
 			const expr = end_code_scratch(status, saved);
-			parts.push(`(${expr}.ptr != 0)`);
+			parts.push(`((${expr}).ptr != 0)`);
 		} else {
 			parts.push(`(${build_nullable_has(hop, status)})`);
 		}
@@ -57,6 +57,7 @@ export function emit_chain_tests(hops: BaseNode[], status: BuildStatus): string 
  *  build-order cycle): a nullable local/param's flag is the sibling
  *  `<name>_has` C variable; any other lvalue builds + appends `_has`. */
 function build_nullable_has(node: BaseNode, status: BuildStatus): string {
+	while (node.node_type === "grouped") node = (node as unknown as { value: BaseNode }).value;
 	const trait_lvalues = trait_field_flag_lvalues(node, status);
 	if (trait_lvalues) return trait_lvalues.has;
 	if (node.node_type === "value") {
