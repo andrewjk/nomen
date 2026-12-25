@@ -339,7 +339,7 @@ pub mv struct Node {
 pub mv struct Store {
 	mv List<Box<Node>> items = List<Box<Node>>()
 
-	pub func add = (self, mv Box<Node> n) {
+	pub func add = (ref self, mv Box<Node> n) {
 		self.items.push(mv n)
 	}
 

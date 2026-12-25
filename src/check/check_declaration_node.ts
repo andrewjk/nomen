@@ -67,6 +67,7 @@ import {
 	is_value_struct,
 } from "./utils/ownership.ts";
 import { check_partial_move } from "./utils/partial_moves.ts";
+import { read_only_root, reject_read_only_change } from "./utils/read_only.ts";
 import reassigned_with_other_length, { is_whole_assigned } from "./utils/reassigned_array.ts";
 import reject_pointer_type from "./utils/reject_pointer_type.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -1459,6 +1460,9 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				decl.value!.start,
 			);
 		}
+		if (decl.swap && decl.value?.node_type === "access") {
+			reject_read_only_change(decl.value, status, decl.value.start);
+		}
 		// Deep-const: if the initializer produces a const_ref class reference
 		// (extracted from a const source), the declared type inherits the flag
 		// even when the user wrote an explicit type annotation — you can't
@@ -1466,7 +1470,13 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		// already carry the flag). See FOLLOWUP.md "Deep-const".
 		if (decl.value && decl.type.name && is_class_type(decl.type.name, status)) {
 			const val_type = type_from_value_node(decl.value, status);
-			if (val_type?.is_const_ref) {
+			// `const r = state.root` borrows from the variable it reads.
+			// (A `ref` alias may be re-pointed at its own value: checked apart.)
+			const borrows_const =
+				!decl.value.is_moved && !is_ref_keyword && !!read_only_root(decl.value, status);
+			if (val_type?.is_const_ref || borrows_const) {
+				// The type may be the field's own: flag a copy.
+				decl.type = clone_type(decl.type);
 				decl.type.is_const_ref = true;
 			}
 		}

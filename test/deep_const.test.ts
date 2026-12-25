@@ -167,3 +167,166 @@ func change = (ref Shelf shelf) {
 		]);
 	});
 });
+
+// A plain parameter, plain `self` and a `const` local own-or-borrow a value
+// that must not change through them, however deep the change is.
+describe("read-only parameters, self and const locals", () => {
+	const TYPES = `
+import System
+
+mv struct Leaf {
+	var int v = 0
+	pub func bump = (ref self {}) {
+		self.v += 1
+	}
+}
+
+mv enum Pick {
+	case some(Leaf leaf)
+	case number(int n)
+	case none
+}
+
+func set_int = (ref int n) {
+	n = 4
+}
+
+func set_leaf = (ref Box<Leaf> leaf {}) {
+	leaf.v = 4
+}
+`;
+	const FIELDS = `
+	mv Box<Leaf> root = mv Box<Leaf>(mv Leaf())
+	mv Box<Leaf>? maybe = null
+	mv Leaf inline = mv Leaf()
+	mv nums = List<int>()
+	mv nodes = List<Box<Leaf>>()
+	mv Pick pick = Pick.none
+	var int i = 0
+`;
+	const program = {
+		param: (body: string) => `${TYPES}
+mv struct State {${FIELDS}}
+func f = (State x) {
+	${body}
+}`,
+		ref: (body: string) => `${TYPES}
+mv struct State {${FIELDS}}
+func f = (ref State x) {
+	${body}
+}`,
+		self: (body: string) => `${TYPES}
+mv struct State {${FIELDS}
+	func f = (self) {
+		${body.replaceAll(/\bx\./g, "self.")}
+	}
+}`,
+		const: (body: string) => `${TYPES}
+mv struct State {${FIELDS}}
+func f = () {
+	const x = State()
+	${body}
+}`,
+	};
+	const messages = (source: string) => parse_raw(source).errors.map((e) => e.message);
+
+	const PARAM = "Update to const: x — declare the parameter 'ref' to change the caller's value";
+	const SELF = "Cannot mutate 'self' — it is immutable; declare as 'ref self' to allow mutation";
+	const direct: [string, string][] = [
+		["a field passed to a ref parameter", "set_int(ref x.i)"],
+		["a Box field passed to a ref parameter", "set_leaf(ref x.root)"],
+		["a mutating method on a Box field", "x.root.bump()"],
+		["a mutating method on an inline field", "x.inline.bump()"],
+		["a mutating method on a collection field", "x.nums.push(1)"],
+		["a mutating method on an element", "if x.nodes.length > 0 {\n\t\tx.nodes.at(0).bump()\n\t}"],
+		["a narrowed nullable field", "if x.maybe != null {\n\t\tx.maybe.bump()\n\t}"],
+		["a mutating method through a ref alias", "ref r = x.root\n\tr.bump()"],
+		["a ref alias passed to a ref parameter", "ref r = x.root\n\tset_leaf(ref r)"],
+		["a ref alias's field passed to a ref parameter", "ref r = x.root\n\tset_int(ref r.v)"],
+		["a field moved out with swap", "mv old = x.root swap Box<Leaf>(mv Leaf())"],
+	];
+	for (const [title, body] of direct) {
+		test(`${title} is rejected`, () => {
+			expect(messages(program.param(body))).toEqual([PARAM]);
+			expect(messages(program.self(body))).toEqual([SELF]);
+			expect(messages(program.const(body))).toEqual(["Update to const: x"]);
+			expect(messages(program.ref(body))).toEqual([]);
+		});
+	}
+
+	const borrowed: [string, string, string][] = [
+		[
+			"a field write through a borrowed local",
+			"var r = x.root\n\tr.v += 10",
+			"Cannot mutate field of const reference: r",
+		],
+		[
+			"a mutating method on a match payload",
+			'match x.pick {\n\t\tcase .some(leaf) -> leaf.bump()\n\t\tcase _ -> Console.write("")\n\t}',
+			"Cannot call mutating method 'bump' on a const reference",
+		],
+		[
+			"a field write to a match payload",
+			'match x.pick {\n\t\tcase .some(leaf) {\n\t\t\tleaf.v = 1\n\t\t}\n\t\tcase _ -> Console.write("")\n\t}',
+			"Cannot mutate field of const reference: leaf",
+		],
+	];
+	for (const [title, body, message] of borrowed) {
+		test(`${title} is rejected`, () => {
+			for (const kind of ["param", "self", "const"] as const) {
+				expect(messages(program[kind](body)), kind).toEqual([message]);
+			}
+			expect(messages(program.ref(body))).toEqual([]);
+		});
+	}
+
+	test("reads, copies and scalar payload copies still compile", () => {
+		const body = `Console.write("\\{x.i} \\{x.root.v} \\{x.nums.length}")
+	for node of x.nodes {
+		Console.write("\\{node.v}")
+	}
+	var nums = x.nums.copy()
+	nums.push(1)
+	match x.pick {
+		case .some(leaf) -> Console.write("\\{leaf.v}")
+		case .number(n) {
+			n += 1
+			Console.write("\\{n}")
+		}
+		case .none -> Console.write("none")
+	}`;
+		for (const kind of ["param", "self", "const", "ref"] as const) {
+			expect(messages(program[kind](body)), kind).toEqual([]);
+		}
+	});
+
+	test("a ref alias pointed at its own value is no longer read-only", () => {
+		const body = "ref r = x.root\n\tr = Box<Leaf>(mv Leaf())\n\tr.bump()";
+		expect(messages(program.param(body))).toEqual([]);
+	});
+
+	test("destructuring takes the parts out of a const temporary", () => {
+		expect(
+			messages(`import System
+func pair = (mv out [List<int>, string]) {
+	return [List<int>(), "a".copy()]
+}
+func main = () {
+	const [mv xs, s] = pair()
+	Console.write("\\{xs.length} \\{s}")
+}`),
+		).toEqual([]);
+	});
+
+	test("an Atomic is there to be shared, so it can still change", () => {
+		expect(
+			messages(`import System
+mv struct Server {
+	var requests = Atomic<int>()
+}
+func handle = (Server server) {
+	var _ = server.requests.fetch_add(1)
+}`),
+		).toEqual([]);
+	});
+});

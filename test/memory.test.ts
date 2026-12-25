@@ -397,14 +397,14 @@ mv struct Holder {
   mv Box box
 }
 
-func get_value = (Holder h, out int) {
+func get_value = (ref Holder h, out int) {
   var Box b = mv h.box swap Box(0)
   return b.value
 }
 
 var Box box = Box(42)
 var Holder h = Holder(mv box)
-var int v = get_value(h)
+var int v = get_value(ref h)
 Console.write("\\{v}")
 `,
 			"dfree_class_field_borrowed_ref",

@@ -310,13 +310,17 @@ pub mv struct SortedMap<TK: OrderedElement, TV>: Copyable, KeyBorrowable<TK, TV>
 		return self.keys.load(slot)
 	}
 	internal func key_ptr = (self, int slot, out ptr TK) {
-		return self.keys.slot_ptr(slot)
+		unsafe {
+			return self.keys.slot_ptr(slot)
+		}
 	}
 	internal func value_at = (self, int slot, ref out TV) {
 		return self.values.load(slot)
 	}
 	internal func value_ptr = (self, int slot, out ptr TV) {
-		return self.values.slot_ptr(slot)
+		unsafe {
+			return self.values.slot_ptr(slot)
+		}
 	}
 
 	// The slot borrows `KeyBorrowable` needs; see `Map` for what each one is for.
@@ -325,7 +329,9 @@ pub mv struct SortedMap<TK: OrderedElement, TV>: Copyable, KeyBorrowable<TK, TV>
 		if place < 0 {
 			panic("key not found")
 		}
-		return self.values.slot_ptr(place)
+		unsafe {
+			return self.values.slot_ptr(place)
+		}
 	}
 	internal func set_slot_ptr = (ref self { keys, tree, values }, TK key, out ptr TV) {
 		const place = self.find_place(key)

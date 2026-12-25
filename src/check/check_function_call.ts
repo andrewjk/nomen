@@ -126,6 +126,7 @@ import {
 } from "./utils/ownership.ts";
 import { check_param_aliasing, place_of } from "./utils/param_aliasing.ts";
 import { check_partial_move } from "./utils/partial_moves.ts";
+import { reject_read_only_change } from "./utils/read_only.ts";
 import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
 import { enforce_not_iterated, enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -1098,6 +1099,9 @@ export default function check_function_call(
 					`Cannot pass const '${param_value}' to ref parameter '${func_param.name}' — declare it 'var' or pass a mutable value`,
 					param.start,
 				);
+			} else if (arg_decl?.ref_source) {
+				// A `ref` alias is as read-only as what it was taken from.
+				reject_read_only_change(param, status, param.start);
 			}
 		}
 		// A container accessor (`ref xs.at(i)`, `ref buf.load(i)`) hands its
@@ -1154,6 +1158,9 @@ export default function check_function_call(
 					);
 				}
 			}
+			// Part of a const local, a plain parameter or plain `self`.
+			// (A const reference is reported below.)
+			if (!param_type.is_const_ref) reject_read_only_change(param, status, param.start);
 			// A readonly field anywhere on the path (`ref c.count`, or
 			// `ref h.ro.inner`, which writes `ro`'s storage).
 			const readonly_segment = readonly_field_on_path(param, status);
@@ -1197,7 +1204,16 @@ export default function check_function_call(
 		// results (e.g. `f(const_list.at(0))`) that the bare-name check above
 		// misses (it only fires for `param.node_type === "value"`). See
 		// FOLLOWUP.md "Deep-const".
-		if (param_type.is_const_ref && (func_param.type.is_ref || func_param.is_moved)) {
+		// (Moving a match payload has its own error.)
+		const moves_payload =
+			!func_param.type.is_ref &&
+			param.node_type === "value" &&
+			!!status.values.findLast((v) => v.name === value_from_value_node(param))?.case_binding_of;
+		if (
+			param_type.is_const_ref &&
+			(func_param.type.is_ref || func_param.is_moved) &&
+			!moves_payload
+		) {
 			const kind = func_param.type.is_ref ? "ref" : "mv";
 			add_error(
 				status,
@@ -1668,6 +1684,7 @@ export default function check_function_call(
 				if (swap_param_error) {
 					add_error(status, "borrowed_parameter_transfer", swap_param_error, param.start);
 				}
+				if (param.node_type === "access") reject_read_only_change(param, status, param.start);
 				check_node(swap_expr, status);
 				const swap_type = type_from_value_node(swap_expr, status);
 				check_type_and_value_match(

@@ -3250,6 +3250,24 @@ func make_five = (ref int x) {
 
 Changes to a local `var` copy don't affect the caller. `ref` passes a pointer to the caller's variable, so the caller sees your changes. You must write `ref` both in the definition and at the call (see [Reference Types](#reference-types)).
 
+Read-only covers everything the parameter owns: its fields, what a `Box` field points to, the elements of its collections, and a `match` payload. You can't change any of it by assignment, with a `ref self` method, by passing it to a `ref` parameter, or through a local that borrows it. Plain `self` and `const` locals follow the same rule:
+
+```
+mv struct Hero {
+    var health = 10
+    mv items = List<string>()
+}
+
+func rest = (Hero hero) {
+    Console.write("\{hero.items.length}")  // reading is fine
+    hero.items.push("tent")
+    // Error: Update to const: hero — declare the parameter 'ref' to change
+    // the caller's value
+}
+```
+
+An `Atomic` is there to be shared, so you can still change one through a read-only parameter.
+
 A `ref` parameter can list, in braces after its name, the fields it may replace (`ref Item item { stats }`). Then only the caller's borrows of those fields are invalidated. See [Declared Field Effects](#declared-field-effects).
 
 #### Function-Typed Parameters (Higher-Order Functions)

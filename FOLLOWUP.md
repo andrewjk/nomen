@@ -1199,23 +1199,6 @@ the argument into a `_param_N` temp, and the C backend emits every temp of a
 statement (or of a `&&`/`||` operand) first (`emit_allocations.ts`). The two
 calls also have no fixed order in C.
 
-## A plain parameter isn't fully read-only
-
-SPEC says a plain parameter acts like a `const` in the function, but three
-shapes change the caller's value through one, on both backends (found
-2026-12-25). For `func f = (State state)`, where `State` is an `mv struct` with
-an `int i` and a `Box<Node> root`:
-
-- `set_four(ref state.i)`: a field passed to a `ref` parameter
-- `state.root.bump()`: a mutating method on a `Box` field
-- `var r = state.root`, then `r.n += 10`: a local borrowed from a `Box` field
-  (a `Box<Node>?` field narrowed by `!= null` too)
-
-A direct write (`state.i = 1`) and a change through a `List<Box<T>>` element
-are rejected. Besides the broken promise, callers keep borrows alive across
-such a call. `utils/plain_parameters.ts` treats all three as changes, so the
-"only read" warning never suggests a plain parameter for them.
-
 ## Named time zones
 
 `DateTime` has fixed offsets and the machine's local one. There is no `Europe/Paris`:
@@ -1271,3 +1254,17 @@ it would be a breaking change for calls that aren't guarded (2026-12).
 With stdout going to a pipe or file, `Console.write_line("before")` followed by a panic
 (`List<int>().at_or_panic(3)`) prints only the panic message on aarch64. The C and JS
 backends print both. The panic path likely exits without flushing stdout (2026-12).
+
+## Changes to a `match` payload are lost
+
+A payload binding of a mutable value is a shallow copy of the payload, so
+changes through it don't reach the matched value (found 2026-12-25). With
+`var p = Pick.some(Node())`, where `Node` is an `mv struct`:
+
+- `case .some(b) { b.bump() }` leaves `p`'s node unchanged
+- `case .some(b) { b.kids.push(1) }` also leaks the list's new buffer. If the
+  list already had one, the push may free the buffer `p` still points to.
+
+The C backend emits `Node b = p._data._some.node`; aarch64 wasn't checked
+apart. Either lend the payload in place, or reject the change and ask for
+`mv` or `.copy()`. A read-only matched value already rejects it.

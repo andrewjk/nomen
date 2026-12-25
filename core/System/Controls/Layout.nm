@@ -136,7 +136,7 @@ func next_sibling = (Layout l, int count, int after, int parent, out int) {
  * Measures node widths against the given constraints (layout measure phase)
  **/
 pub func measure_w = (
-	Layout l,
+	ref Layout l { rh },
 	int count,
 	int idx,
 	int min_w,
@@ -164,7 +164,7 @@ pub func measure_w = (
 		var n = 0
 		var int ci = first_child(l, count, idx)
 		while ci != -1 {
-			var int cw = measure_w(l, count, ci, min_w, max_w, 0, 100000)
+			var int cw = measure_w(ref l, count, ci, min_w, max_w, 0, 100000)
 			var int ch = l.rh.load_int(ci)
 			total_h = total_h + ch
 			if cw > max_child_w { max_child_w = cw }
@@ -185,7 +185,7 @@ pub func measure_w = (
 	var n = 0
 	var int ci = first_child(l, count, idx)
 	while ci != -1 {
-		var int cw = measure_w(l, count, ci, 0, 100000, min_h, max_h)
+		var int cw = measure_w(ref l, count, ci, 0, 100000, min_h, max_h)
 		var int ch = l.rh.load_int(ci)
 		total_w = total_w + cw
 		if ch > max_child_h { max_child_h = ch }
@@ -204,7 +204,15 @@ pub func measure_w = (
 /**
  * Assigns concrete frames to nodes (layout arrange phase)
  **/
-pub func arrange = (Layout l, int count, int idx, int x, int y, int w, int h) {
+pub func arrange = (
+	ref Layout l { rh, rw, rx, ry },
+	int count,
+	int idx,
+	int x,
+	int y,
+	int w,
+	int h
+) {
 	l.rx.store_int(idx, x)
 	l.ry.store_int(idx, y)
 	l.rw.store_int(idx, w)
@@ -217,9 +225,9 @@ pub func arrange = (Layout l, int count, int idx, int x, int y, int w, int h) {
 		var int running_y = y
 		var int ci = first_child(l, count, idx)
 		while ci != -1 {
-			var int child_w = measure_w(l, count, ci, w, w, 0, 100000)
+			var int child_w = measure_w(ref l, count, ci, w, w, 0, 100000)
 			var int child_h = l.rh.load_int(ci)
-			arrange(l, count, ci, x, running_y, w, child_h)
+			arrange(ref l, count, ci, x, running_y, w, child_h)
 			running_y = running_y + child_h + l.gaps.load_int(idx)
 			ci = next_sibling(l, count, ci, idx)
 		}
@@ -230,9 +238,9 @@ pub func arrange = (Layout l, int count, int idx, int x, int y, int w, int h) {
 	var int running_x = x
 	var int ci = first_child(l, count, idx)
 	while ci != -1 {
-		var int child_w = measure_w(l, count, ci, 0, 100000, h, h)
+		var int child_w = measure_w(ref l, count, ci, 0, 100000, h, h)
 		var int child_h = l.rh.load_int(ci)
-		arrange(l, count, ci, running_x, y, child_w, h)
+		arrange(ref l, count, ci, running_x, y, child_w, h)
 		running_x = running_x + child_w + l.gaps.load_int(idx)
 		ci = next_sibling(l, count, ci, idx)
 	}
@@ -241,10 +249,10 @@ pub func arrange = (Layout l, int count, int idx, int x, int y, int w, int h) {
 /**
  * Runs a full measure-then-arrange pass from `root` within the available space
  **/
-pub func run_layout = (ref Layout l {}, int count, int root, int avail_w, int avail_h) {
-	var int root_w = measure_w(l, count, root, 0, avail_w, 0, avail_h)
+pub func run_layout = (ref Layout l { rh, rw, rx, ry }, int count, int root, int avail_w, int avail_h) {
+	var int root_w = measure_w(ref l, count, root, 0, avail_w, 0, avail_h)
 	var int root_h = l.rh.load_int(root)
-	arrange(l, count, root, 0, 0, root_w, root_h)
+	arrange(ref l, count, root, 0, 0, root_w, root_h)
 }
 
 /**

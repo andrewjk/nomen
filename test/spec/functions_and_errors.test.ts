@@ -117,6 +117,24 @@ make_five(ref num)
 			expect(compile_main(input)).toEqual([]);
 		});
 
+		test("a plain parameter is read-only through its fields", () => {
+			const program = (change: string) => `
+mv struct Hero {
+    var health = 10
+    mv items = List<string>()
+}
+func rest = (Hero hero) {
+    Console.write("\\{hero.items.length}")
+    ${change}
+}
+rest(Hero())
+`;
+			expect(compile_main(program(""))).toEqual([]);
+			expect(compile_main(program(`hero.items.push("tent")`)).map((e) => e.message)).toEqual([
+				"Update to const: hero — declare the parameter 'ref' to change the caller's value",
+			]);
+		});
+
 		test("function-typed parameters", () => {
 			const input = `
 func apply = (func (int, out int) mapper, int value, out int) {

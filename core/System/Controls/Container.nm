@@ -1196,7 +1196,15 @@ pub mv struct Container: Control {
 	 **/
 	// Measure a node against box constraints. Returns the resolved width and
 	// stores the resolved height in rh[idx] (and the width in rw[idx]).
-	internal func measure_node = (self, int idx, int min_w, int max_w, int min_h, int max_h, out int) {
+	internal func measure_node = (
+		ref self { dirty, measured_count, mh, mw, rh, rw },
+		int idx,
+		int min_w,
+		int max_w,
+		int min_h,
+		int max_h,
+		out int
+	) {
 		var int kind = self.kinds.load_int(idx)
 		// Incremental relayout: a clean node's constraints are unchanged, so
 		// reuse its cached size instead of re-measuring the subtree. The cached
@@ -1424,7 +1432,7 @@ pub mv struct Container: Control {
 	/**
 	 * Place node `idx` and its children in the given rect (internal).
 	 **/
-	internal func arrange_node = (self, int idx, int x, int y, int w, int h) {
+	internal func arrange_node = (ref self { rh, rw, rx, ry }, int idx, int x, int y, int w, int h) {
 		self.rx.store_int(idx, x)
 		self.ry.store_int(idx, y)
 		self.rw.store_int(idx, w)
@@ -1782,13 +1790,18 @@ pub mv struct Container: Control {
 	 * The size the control wants, within `constraints` (`Control` conformance).
 	 **/
 	pub func measure = (self, BoxConstraints constraints, out Size) {
-		var int w = self.measure_node(
-			self.root,
-			constraints.min_width,
-			constraints.max_width,
-			constraints.min_height,
-			constraints.max_height,
-		)
+		var w = 0
+		// Measuring only refreshes the cached sizes, so the container still
+		// counts as read-only to the caller.
+		unsafe {
+			w = self.measure_node(
+				self.root,
+				constraints.min_width,
+				constraints.max_width,
+				constraints.min_height,
+				constraints.max_height,
+			)
+		}
 		var int h = self.rh.load_int(self.root)
 		var s = Size()
 		s.width = w
@@ -1800,7 +1813,7 @@ pub mv struct Container: Control {
 	 * Place the control at (`x`, `y`) with the given size, in points. Layout containers
 	 * call this for you (`Control` conformance).
 	 **/
-	pub func set_frame = (ref self {}, int x, int y, int width, int height) {
+	pub func set_frame = (ref self { rh, rw, rx, ry }, int x, int y, int width, int height) {
 		self.arrange_node(self.root, x, y, width, height)
 	}
 
@@ -1808,7 +1821,11 @@ pub mv struct Container: Control {
 	 * The control's natural size given unlimited space (`Control` conformance).
 	 **/
 	pub func intrinsic_size = (self, out Size) {
-		var int w = self.measure_node(self.root, 0, INF, 0, INF)
+		var w = 0
+		// See `measure`: this only refreshes the cached sizes.
+		unsafe {
+			w = self.measure_node(self.root, 0, INF, 0, INF)
+		}
 		var int h = self.rh.load_int(self.root)
 		var s = Size()
 		s.width = w

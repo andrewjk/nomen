@@ -126,7 +126,7 @@ pub mv struct Channel<T: ChannelElement> : Drainable {
 	// (the monomorphizer synthesizes a field-default constructor in its
 	// place), so the constructor is Nomen and the runtime setup lives in a
 	// raw method.
-	pub func #init = (self) {
+	pub func #init = (ref self {}) {
 		self.open()
 	}
 

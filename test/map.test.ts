@@ -537,7 +537,7 @@ pub mv struct Holder {
 	pub mv Map<string, int> refs = Map<string, int>()
 	pub mv List<Render> renders = List<Render>()
 
-	pub func add = (self, mv Render r) {
+	pub func add = (ref self, mv Render r) {
 		self.renders.push(mv r)
 	}
 }

@@ -1120,11 +1120,11 @@ func fill = (out Wrapper<List<int>>) {
 	xs.push(6)
 	return Wrapper<List<int>>(mv xs)
 }
-func first_of = (Wrapper<List<int>> w, out int) {
+func first_of = (ref Wrapper<List<int>> w, out int) {
 	return w.item.pop()
 }
 var Wrapper<List<int>> w = fill()
-Console.write("\\{first_of(w)}")
+Console.write("\\{first_of(ref w)}")
 `,
 			"nested_generic_param_return",
 			"6",

@@ -52,7 +52,7 @@ pub mv struct ChannelSet {
 	/**
 	 * A ChannelSet watching no channels.
 	 **/
-	pub func #init = (self) {
+	pub func #init = (ref self {}) {
 		self.open()
 	}
 

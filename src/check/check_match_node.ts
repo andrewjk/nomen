@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { is_owned_scrutinee } from "../build_common/string_return_analysis.ts";
+import { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
@@ -32,6 +33,7 @@ import {
 import { report_partially_ended } from "./utils/must_end.ts";
 import { type_owns_heap } from "./utils/ownership.ts";
 import { park_allocations, restore_allocations } from "./utils/park_allocations.ts";
+import { read_only_root } from "./utils/read_only.ts";
 import {
 	is_move_only,
 	moves_binding,
@@ -207,11 +209,21 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 					match_case.match_value.start,
 				);
 			} else {
+				// A payload is lent from the matched value, so it is as read-only.
+				const read_only =
+					!is_owned_scrutinee(match_node.value) && !!read_only_root(match_node.value, status);
 				for (let i = 0; i < match_case.params!.length; i++) {
+					let type = enum_case.params[i].type;
+					// (A scalar or string binding is a local copy.)
+					const is_copy = !type.name || is_scalar_type(type.name) || type.name === "string";
+					if (read_only && !is_copy) {
+						type = clone_type(type);
+						type.is_const_ref = true;
+					}
 					case_status.values.push({
 						declaration: "var",
 						name: match_case.params![i],
-						type: enum_case.params[i].type,
+						type,
 						is_set: true,
 						case_binding_of:
 							match_node.value.node_type === "value"

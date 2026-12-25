@@ -86,6 +86,7 @@ import {
 	is_owning_struct_type_requiring_move,
 } from "./utils/ownership.ts";
 import { check_partial_move } from "./utils/partial_moves.ts";
+import { reject_read_only_change } from "./utils/read_only.ts";
 import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import { replaces_ref_array } from "./utils/replaces_ref_array.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -915,7 +916,9 @@ export default function check_assignment_node(
 		// must be rejected — the whole point of extracting from a const
 		// collection is that the element is not mutable through the result.
 		// Only fires for field writes (AccessNode LHS), not bare rebinding.
-		assign.left_value!.node_type === "access" &&
+		// (A match payload binding is the matched value's own storage, so
+		// replacing it whole is a field write too.)
+		(assign.left_value!.node_type === "access" || left_value.case_binding_of) &&
 		left_value.type.is_const_ref
 	) {
 		add_error(
@@ -1832,6 +1835,9 @@ export default function check_assignment_node(
 	}
 
 	if (assign.swap) {
+		if (assign.right_value.node_type === "access") {
+			reject_read_only_change(assign.right_value, status, assign.right_value.start);
+		}
 		check_node(assign.swap, status);
 		const left_type = type_from_value_node(assign.left_value, status);
 		const swap_type = type_from_value_node(assign.swap, status);
