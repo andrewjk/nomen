@@ -10,42 +10,6 @@ const batch = output_batch("spec_functions_and_errors");
 
 describe("functions", () => {
 	describe("spec: functions", () => {
-		test("basic function and arrow", () => {
-			const input = `
-pub func greet = (string name) {
-    Console.write("Hello, \\{name}.\\n")
-}
-pub func add = (int a, int b, out int) {
-    return a + b
-}
-pub func double = (int x, out int) => x * 2
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("self auto-typed in struct method", () => {
-			const input = `
-pub struct Point {
-    var int x
-    pub func get_x = (self, out int) {
-        return self.x
-    }
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("default parameter values", () => {
-			const input = `
-func greet = (string name = "world") {
-    Console.write("Hello, \\{name}!")
-}
-greet()
-greet("Alice")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("named arguments", () => {
 			const input = `
 func describe = (string name, int count = 1, string unit = "item", out string) {
@@ -55,48 +19,6 @@ func describe = (string name, int count = 1, string unit = "item", out string) {
 const a = describe("pens")
 const b = describe("pens", unit = "box")
 const c = describe(unit = "crate", name = "pens")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("variadic parameters", () => {
-			const input = `
-func sum = (...int numbers, out int) {
-    var total = 0
-    var i = 0
-    while i < numbers.length {
-        total = total + numbers.at(i)
-        i = i + 1
-    }
-    return total
-}
-sum(1, 2, 3)
-sum(42)
-sum()
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("variadic with leading regular parameter", () => {
-			const input = `
-func add_to = (int base, ...int numbers, out int) {
-    var total = base
-    var i = 0
-    while i < numbers.length {
-        total = total + numbers.at(i)
-        i = i + 1
-    }
-    return total
-}
-add_to(10, 1, 2, 3)
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("variadic with string type", () => {
-			const input = `
-func count = (...string items, out int) => items.length
-count("a", "b", "c")
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
@@ -249,27 +171,6 @@ func apply = (Func<int, int> mapper, int value, out int) {
 			expect(errors.some((e: any) => e.message.includes("Func<...> has been removed"))).toBe(true);
 		});
 
-		test("function overloading", () => {
-			const input = `
-struct Vec2 {
-    var int x
-    var int y
-    pub func scale = (ref self, int s) {
-        self.x = self.x * s
-        self.y = self.y * s
-    }
-    pub func scale = (ref self, Vec2 other) {
-        self.x = self.x * other.x
-        self.y = self.y * other.y
-    }
-}
-var v = Vec2(2, 3)
-v.scale(4)
-v.scale(v)
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("constructor overloading", () => {
 			const input = `
 struct Point {
@@ -310,13 +211,6 @@ const scaled = a + 3
 			expect(compile_main(input)).toEqual([]);
 		});
 
-		test("function-typed variable (lambda)", () => {
-			const input = `
-var func (int, int, out int) adder = (a, b, out int) => a + b
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("anonymous function shapes: arrow expression and keyword block", () => {
 			// SPEC.md, "Anonymous Functions (Lambdas)": two shapes — the arrow
 			// expression form and the keyword block form — also work as inline
@@ -353,15 +247,6 @@ pub func main = () {
 			expect(errors.some((e) => e.message.includes("'=>' must be followed by an expression"))).toBe(
 				true,
 			);
-		});
-
-		test("lambda captures an enclosing local", () => {
-			const input = `
-const base = 10
-var func (int, out int) add_base = (x, out int) => x + base
-Console.write("\\{add_base(1)} \\{add_base(2)}")
-`;
-			expect(compile_main(input)).toEqual([]);
 		});
 
 		test("lambda moves a mv struct capture", () => {
@@ -458,26 +343,6 @@ const int sum = adder(5, 2)
 			expect(compile_module(input)).toEqual([]);
 		});
 
-		test("nullable func parameter with a guarded call", () => {
-			const input = `
-func run = (func? (out int) callback) {
-    if callback != null {
-        callback()
-    } else {
-        Console.write("skipped")
-    }
-}
-
-func five = (out int) {
-    return 5
-}
-
-run(five)
-run(null)
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("nullable func call requires a null check", () => {
 			const input = `
 var func? (out int) f = null
@@ -489,22 +354,6 @@ if f != null {
 			const errors = compile_main(input);
 			expect(errors.length).toBe(1);
 			expect(errors[0].message).toContain("may be null");
-		});
-
-		test("nested functions and structs", () => {
-			const input = `
-func process = (int value, out int) {
-    struct Wrapper {
-        var int inner
-    }
-    func double = (int x, out int) {
-        return x * 2
-    }
-    const w = Wrapper(value)
-    return double(w.inner)
-}
-`;
-			expect(compile_module(input)).toEqual([]);
 		});
 	});
 
@@ -565,67 +414,6 @@ describe("errors", () => {
 	// documented message.
 
 	describe("spec: errors", () => {
-		test("an error enum declares and is deliberately discarded", () => {
-			const body = `
-error FetchError {
-	case notfound
-}
-
-func fetch = (string url, out Result<int, FetchError>) {
-	return .fail(.notfound)
-}
-
-var _ = fetch("u")
-`;
-			expect(compile_module(body)).toEqual([]);
-		});
-
-		test("a heap-payload error enum takes the mv spelling", () => {
-			const body = `
-mv error ParseError {
-	case syntax(string message)
-}
-`;
-			expect(compile_module(body)).toEqual([]);
-		});
-
-		test("an error enum declares methods and traits like an enum", () => {
-			const body = `
-error ParseError: Stringable, Equatable {
-	case syntax(int line)
-	case eof
-
-	pub func describe = (self, out string) {
-		return match self {
-			case .syntax(line) -> "syntax error on line \\{line}"
-			case .eof -> "unexpected end of input"
-		}
-	}
-}
-
-func report = (ParseError e, out string) {
-	return "\\{e.describe()} (\\{e.to_string()})"
-}
-`;
-			expect(compile_module(body)).toEqual([]);
-		});
-
-		test("the T ! E form lifts bare returns", () => {
-			const body = `
-error FetchError {
-	case notfound
-}
-
-func fetch = (string url, out int ! FetchError) {
-	if url == "" {
-		return .notfound
-	}
-	return 7
-}
-`;
-			expect(compile_module(body)).toEqual([]);
-		});
-
 		test("callers handle the result with the enum machinery", () => {
 			const body = `
 error FetchError {
@@ -834,33 +622,6 @@ var label = try fetch("u") catch {
 			expect(compile_module(body)).toEqual([]);
 		});
 
-		test("a statement try handles a unit result, arms are blocks or returns", () => {
-			const body = `
-error CloseError {
-	case notfound
-	case denied
-}
-
-func close = (string path, out ! CloseError) {
-	if path == "" {
-		return .notfound
-	}
-	if path == "/private" {
-		return .denied
-	}
-}
-
-func finish = () {
-	try close("scratch/a") catch {
-		case .notfound { Console.write("gone") }
-		case .denied { Console.write("denied") }
-	}
-	Console.write("closed")
-}
-`;
-			expect(compile_module(body)).toEqual([]);
-		});
-
 		test("composed catch arms may name the origin", () => {
 			const body = `
 error LoadError {
@@ -890,55 +651,6 @@ func describe = (string path, out int) {
 		case ParseError.syntax -> -3
 		case ParseError.corrupt -> -4
 	}
-}
-`;
-			expect(compile_module(body)).toEqual([]);
-		});
-
-		test("an anonymous error set declares and lifts", () => {
-			const body = `
-func fetch = (string url, out int ! [.notfound, .offline]) {
-	if url == "" {
-		return .notfound
-	}
-	if url == "/offline" {
-		return .offline
-	}
-	return 7
-}
-
-var result = fetch("")
-match result {
-	case .ok(value) -> Console.write("\\{value}")
-	case .fail(err) {
-		match err {
-			case .notfound -> Console.write("missing")
-			case .offline -> Console.write("offline")
-		}
-	}
-}
-`;
-			expect(compile_module(body)).toEqual([]);
-		});
-
-		test("the unit result form declares, falls through, and handles with try/catch", () => {
-			const body = `
-error FetchError {
-	case notfound
-}
-
-func close = (string path, out ! FetchError) {
-	if path == "" {
-		return .notfound
-	}
-	// falls through: success
-}
-
-func describe = (string path, out string) {
-	try close(path) catch {
-		case .notfound { return "missing" }
-	}
-	return "closed"
 }
 `;
 			expect(compile_module(body)).toEqual([]);
@@ -982,98 +694,6 @@ func read_all = (string path, out string ! FetchError) {
 }
 `;
 			expect(compile_module(body)).toEqual([]);
-		});
-	});
-
-	describe("spec: errors - early-exit coalesce", () => {
-		test("?? and !! take return / continue in place of the fallback", () => {
-			const input = `
-error FetchError {
-    case notfound
-}
-
-func fetch = (string url, out string ! FetchError) {
-    if url == "" {
-        return .notfound
-    }
-    return "content:" + url
-}
-
-func find = (int id, out int?) {
-    if id == 1 {
-        return 10
-    }
-    return null
-}
-
-func total = (string url, int id, out int) {
-    const body = fetch(url) !! return -1    // the ok value, or return -1
-    const n = find(id) ?? return -2         // non-null from here on
-    return body.length + n
-}
-
-func sum = (out int) {
-    var s = 0
-    for i of 0..4 {
-        const n = find(i) ?? continue       // skip the empty slots
-        s += n
-    }
-    return s
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("an exit inside a statement hoists ahead of it", () => {
-			const input = `
-func label = (int id, out string?) {
-    if id == 1 {
-        return "one"
-    }
-    return null
-}
-
-func describe = (int id, out string) {
-    var name = "?"
-    name = label(id) ?? return "none"              // an assignment
-    return (label(id) ?? return "none") + "!"       // an operand
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("a binding may end a ?? chain in an exit", () => {
-			const input = `
-func label = (int id, out string?) {
-    if id == 1 {
-        return "one"
-    }
-    return null
-}
-
-func pick = (int a, int b, out string) {
-    const name = label(a) ?? label(b) ?? return "none"
-    return name + "!"
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("a panic or todo exit stops the program", () => {
-			const input = `
-func lookup = (int id, out int?) {
-    if id == 1 {
-        return 10
-    }
-    return null
-}
-
-func required = (int id, out int) {
-    const n = lookup(id) ?? panic("missing id")
-    return n * 2
-}
-`;
-			expect(compile_module(input)).toEqual([]);
 		});
 	});
 });
@@ -1509,22 +1129,6 @@ func process = (int n) {
 	});
 
 	describe("spec: constraints - results", () => {
-		test("every return proves the result constraint", () => {
-			const input = `
-func clamp = (int[] xs: xs.length > 0, int n, out int: out >= 0 && out < xs.length) {
-    if n >= 0 && n < xs.length {
-        return n       // OK — the guard proves it
-    }
-    return 0           // OK — xs isn't empty
-}
-
-func pick = (int[] xs: xs.length > 0, int n, out int) {
-    return xs.at(clamp(xs, n))   // OK — clamp promises an index
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
 		test("a return that can't prove it is an error", () => {
 			const input = `
 func clamp = (int[] xs, int n, out int: out >= 0 && out < xs.length) {
@@ -1566,22 +1170,6 @@ func at_sum = (int[] xs, int i, int j, out int) {
 			const errors = compile_module(input);
 			expect(errors).toHaveLength(1);
 			expect(errors[0].message).toContain("Parameter constraint cannot be verified");
-		});
-
-		test("leaving room for the other part, or checking the sum itself", () => {
-			const input = `
-func at_sum = (int[] xs, int i, int j, out int) {
-    if i >= 0 && j >= 0 && i < xs.length - j {
-        return xs.at(i + j)    // OK — i leaves room for j
-    }
-    const k = i + j
-    if k >= 0 && k < xs.length {
-        return xs.at(k)        // OK — the sum itself is checked
-    }
-    return 0
-}
-`;
-			expect(compile_module(input)).toEqual([]);
 		});
 	});
 
@@ -1763,43 +1351,7 @@ Console.write_line("\\{data.at(0) as int} \\{data.at(1) as int} \\{data.at(127) 
 describe("programs", () => {
 	// SPEC.md, "Programs" and "Testing" — one test per fenced code block.
 
-	describe("spec: programs", () => {
-		test("main takes no parameters or a single Init", () => {
-			const input = `
-pub func main = (Init init) {
-    Console.write_line("\\\\{init.argc} arguments")
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("argv holds every argument, and args the first 16", () => {
-			const input = `
-pub func main = (Init init) {
-    for i of 1..init.argv.length {
-        Console.write_line(init.argv.at(i))
-    }
-    Console.write_line("first: \\\\{init.args.at(1)}")
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
 	describe("spec: testing", () => {
-		test("a test is a pub func taking a ref Tester", () => {
-			const input = `
-import System::Test
-
-func add = (int a, int b, out int) => a + b
-
-pub func test_add = (ref Tester t) {
-    t.expect(add(1, 1) == 2, "1 + 1 should be 2")
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
 		test("a function that only looks like a test is an error", () => {
 			const input = `
 import System

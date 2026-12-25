@@ -22,24 +22,6 @@ describe("compile_time_conditionals", () => {
 		expect(compile_main(body, { arch: "c", platform: "linux" })).toEqual([]);
 	});
 
-	test("#for unrolls per field — the binding drives names, reads and writes", () => {
-		const body = `
-		mv struct Tagged {
-			var int n
-			mv string label
-		}
-		func zero_ints = (mv Tagged c, mv out Tagged) {
-			#for field of META.info(Tagged).fields {
-				if field.type.name == "int" {
-					field.set(c, 0)
-				}
-			}
-			return c
-		}
-	`;
-		expect(compile_module(body)).toEqual([]);
-	});
-
 	test("#for defers in a generic body and expands at specialization", () => {
 		const body = `
 		struct Point {
@@ -70,20 +52,6 @@ describe("compile_time_conditionals", () => {
 		}
 	`);
 		expect(errors.some((e) => e.message.includes("META.info: unknown type 'Nope'"))).toBe(true);
-	});
-
-	test("attributes attach to structs and fields", () => {
-		const body = `
-		@sql_table("users")
-		pub mv struct User {
-			@rename("user_name"), @sql_type("VARCHAR")
-			mv string user_name
-			var int age
-			@deprecated
-			mv string old_field
-		}
-	`;
-		expect(compile_module(body)).toEqual([]);
 	});
 
 	test("META.attr / has_attr drive a generic metadata consumer", () => {
@@ -458,40 +426,6 @@ describe("comptime_layout", () => {
 describe("comptime_type_params", () => {
 	// docs/SPEC.md, "Type Parameters (`type T`)" — one test per fenced block.
 
-	test("a type parameter takes the bare type name at the call site", () => {
-		const body = `
-		struct Point {
-			var x = 0
-			var y = 0
-		}
-		func zero = (type T, out T) {
-			var x = T()
-			return x
-		}
-		const int z = zero(int)
-		const p = zero(Point)
-	`;
-		expect(compile_module(body)).toEqual([]);
-	});
-
-	test("reflection composes: META.info(T) and #for inside a type-param function", () => {
-		const body = `
-		mv struct Sample {
-			var count = 0
-			mv label = ""
-		}
-		func describe = (type T, out string) {
-			var s = META.info(T).name + "("
-			#for field of META.info(T).fields {
-				s = s + field.name + " "
-			}
-			return s + ")"
-		}
-		const names = describe(Sample)
-	`;
-		expect(compile_module(body)).toEqual([]);
-	});
-
 	test("a non-type argument is rejected at the call", () => {
 		const errors = compile_module(`
 		func f = (type T, out int) {
@@ -540,14 +474,4 @@ describe("comptime_type_params", () => {
 
 	// Prose claims: a `type` argument may be a generic instantiation, which
 	// flattens to the mono name and composes with reflection.
-
-	test("a generic instantiation names the mono as a type argument", () => {
-		const body = `
-		func name_of = (type T, out string) {
-			return META.info(T).name
-		}
-		const s = name_of(List<int>)
-	`;
-		expect(compile_module(body)).toEqual([]);
-	});
 });

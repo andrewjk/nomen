@@ -8,15 +8,6 @@ import { compile_main, compile_module, core } from "./_helpers.ts";
 
 describe("expressions", () => {
 	describe("spec: variables", () => {
-		test("basic declarations", () => {
-			const input = `
-const name = "Alice"
-var age = 30
-var uint count = 10
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("view and var view declarations", () => {
 			const input = `
 const greeting = "hello"
@@ -57,27 +48,6 @@ const int grouped = 0xCAFE_F00D
 const mask = 0xFF00FF00
 const perms = 0o755
 const flags = 0b101010
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("spec: arrays", () => {
-		test("array literals and operations", () => {
-			const input = `
-const numbers = [1, 2, 3, 4, 5]
-const int[] empty = []
-const combined = [1, 2] + [3, 4]
-const repeated = [1, 2] * 3
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("spec: ranges", () => {
-		test("range expression", () => {
-			const input = `
-const range = 0..5
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
@@ -168,29 +138,6 @@ a %= b
 			expect(compile_main(input)).toEqual([]);
 		});
 
-		test("division and modulo by zero (divisor contract)", () => {
-			const input = `
-struct Ratio {
-    var int value
-
-    func #op_div = (self, int scale: scale != 0, out Ratio) {
-        return Ratio(self.value / scale)
-    }
-}
-
-var r = Ratio(100)
-var half = r / 2        // 2 is provably non-zero
-
-var n = 2
-var q = 10 / n          // n's initializer proves it non-zero
-
-if n != 0 {
-    var third = 10 / n  // the guard discharges the divisor contract
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("equality operator functions (#op_eq / #op_ne)", () => {
 			const input = `
 struct Vec2 {
@@ -205,34 +152,6 @@ const same = a == b
 const diff = a != c
 `;
 			expect(compile_main(input)).toEqual([]);
-		});
-		test("#op_cmp gives a struct the ordering operators, generic code included", () => {
-			const input = `
-struct Version {
-    var int major
-    var int minor
-
-    func #op_cmp = (self, Version other, out int) {
-        if self.major != other.major {
-            return self.major - other.major
-        }
-        return self.minor - other.minor
-    }
-}
-
-func larger<T> = (T a, T b, out T) {
-    if a > b {
-        return a
-    }
-    return b
-}
-
-const a = Version(1, 2)
-const b = Version(1, 10)
-const older = a < b
-const top = larger(a, b)
-`;
-			expect(compile_module(input)).toEqual([]);
 		});
 
 		test("a struct without #op_cmp has no ordering", () => {
@@ -258,36 +177,6 @@ const int8 b = x as int8
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
-
-		test("custom struct casting", () => {
-			const input = `
-struct Dog {
-    var int value
-    func #op_as = (self, out Cat) {
-        return Cat(self.value + 1)
-    }
-}
-struct Cat {
-    var int value
-}
-const dog = Dog(9)
-const cat = dog as Cat
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("enum case casts (checked narrow, sound widen)", () => {
-			const input = `
-mv enum Res {
-    case err(string message)
-    case ok(int count)
-}
-var r = Res.ok(42)
-var Res.ok ok = r as Res.ok
-var back = ok as Res
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
 	});
 
 	describe("spec: string operations", () => {
@@ -309,47 +198,6 @@ const age = 30
 Console.write("Hello, \\{name}. You are \\{age} years old.")
 const arr = [1, 2, 3]
 Console.write("\\{arr}")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("floats render as their shortest round-trip text", () => {
-			const input = `
-Console.write_line("\\{0.1} \\{3.0} \\{1.0 / 3.0} \\{0.00001}")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("format specs: precision, width, zero-pad, base, grouping, exponential", () => {
-			const input = `
-var price = 9.5
-var count = 3
-var flags = 255
-var label = "Go"
-var total = price * (count as float)
-var audience = 1234567
-var speed = 0.00025
-Console.write("total \\{total:.2}")
-Console.write("[\\{label:>8}] [\\{count:03}] [\\{flags:x}]")
-Console.write("[\\{label:<8}] [\\{flags:08X}] [\\{flags:b}]")
-Console.write("\\{audience:n} viewers")
-Console.write("\\{total:.2n} owed")
-Console.write("speed \\{speed:.2e} m/s")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("format specs: custom patterns", () => {
-			const input = `
-var audience = 1234567
-var total = 1234567.5
-var share = 0.125
-var debt = -9876
-Console.write("\\{audience:#,##0} viewers")
-Console.write("\\{total:#,##0.00} owed")
-Console.write("\\{share:0.0%} share")
-Console.write("\\{debt:#,##0.00;(#,##0.00)}")
-Console.write("[\\{total:>14#,##0.00}]")
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
@@ -424,23 +272,6 @@ const x = arr.at(5)
 			const errors = compile_main(input);
 			expect(errors.some((e) => e.message.includes("not satisfied"))).toBe(true);
 		});
-
-		test("runtime-checked accessors: at_or_null, at_or", () => {
-			const input = `
-var arr = [10, 20, 30]
-var c = arr.at_or_null(50) ?? 0
-var v = arr.at_or(50, 0)
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("at_or_null on a nested array returns a nullable row", () => {
-			const input = `
-const grid = [[1, 2], [3]]
-const row = grid.at_or_null(1) ?? [0]
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
 	});
 
 	describe("spec: slicing", () => {
@@ -453,40 +284,6 @@ if str.length == 11 {
 	Console.write("\\{v.length}")
 	Console.write(v.at(1).to_string())
 }
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("view string[] is a view of string elements", () => {
-			const input = `
-func total_length = (view string[] words, out int) {
-    var t = 0
-    for w of words {
-        t = t + w.length
-    }
-    return t
-}
-
-const words = ["a", "bb", "ccc"]
-const n = total_length(words.slice(0, 2))
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("array and list slices return a view of elements", () => {
-			const input = `
-const nums = [10, 20, 30, 40, 50]
-view s = nums.slice(1, 4)
-Console.write("\\{s.length}")
-Console.write("\\{s.at(0)}")
-Console.write("\\{s.at(2)}")
-
-var list = List<int>()
-list.push(1)
-list.push(2)
-list.push(3)
-view t = list.slice(0, 2)
-Console.write("\\{t.at(1)}")
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
@@ -600,21 +397,6 @@ pub func main = () {
 			expect(errors.map((e) => e.message)).toEqual([expect.stringContaining("invalidated")]);
 		});
 
-		test("a struct may declare view fields (zero-copy slices in containers)", () => {
-			const input = `
-pub struct Line {
-	var view string text
-	var start = 0
-	var len = 0
-}
-
-var doc = "name other"
-var first = Line(doc.slice(0, 4))
-first.text.to_string()
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("returning a struct whose view field borrows from this scope is an error", () => {
 			const errors = compile_module(`
 struct Line {
@@ -678,55 +460,6 @@ const summed = point.add(Point(1, 2))
 		});
 	});
 
-	describe("spec: global variables", () => {
-		test("a file-scope var is visible to every function in the file", () => {
-			const input = `
-var total = 0
-
-func bump = () {
-    total += 1
-}
-
-pub func main = () {
-    bump()
-    bump()
-    Console.write_line("\\{total}")
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
-	describe("spec: integer overflow", () => {
-		test("integer arithmetic wraps silently", () => {
-			const input = `
-var uint8 a = 200
-a += 100
-Console.write("\\{a}")
-
-var int8 b = 120
-b += 120
-Console.write("\\{b}")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("spec: integer overflow (shifts)", () => {
-		test("shift counts are taken modulo the operand width", () => {
-			const input = `
-var x = 1
-x = x << 70
-Console.write("\\{x}")
-
-var int32 y = 1
-y = y << 33
-Console.write("\\{y}")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
 	describe("spec: literal coercion", () => {
 		test("valid literal coercion", () => {
 			const input = `
@@ -757,18 +490,6 @@ const uint8 overflow = 0x100
 `;
 			const errors = compile_main(input);
 			expect(errors.length).toBeGreaterThan(0);
-		});
-
-		test("constant expressions convert where their value fits", () => {
-			const input = `
-const uint32 limit = 4294967295 - 1000
-const uint64 bit = 1 << 40
-const mask = 0xFF << 8
-const uint16 field = mask
-var uint64 flags = 0
-flags = flags | (1 << 63)
-`;
-			expect(compile_main(input)).toEqual([]);
 		});
 
 		test("a constant may reach into uint64's upper half", () => {
@@ -808,17 +529,6 @@ const uint64 all = -1
 	});
 
 	describe("spec: type-to-type coercion", () => {
-		test("unsigned to larger int", () => {
-			const input = `
-const uint8 a = 255
-const int b = a
-const uint c = a
-const uint32 d = 4000000000
-const int e = d
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("same-width signed types coerce both ways", () => {
 			// `int` is 64 bits, the same width as `int64`
 			const input = `
@@ -841,27 +551,6 @@ const int32 b = a
 `;
 			const errors = compile_main(input);
 			expect(errors.some((e) => e.message.includes("Type mismatch"))).toBe(true);
-		});
-
-		test("int32 widens to int64", () => {
-			const input = `
-const int32 f = -7
-const int64 g = f
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("signed to unsigned needs an explicit as; uint32 widens to int", () => {
-			const input = `
-func add_count = (uint64 total, int count, out uint64) {
-    return total + count as uint64   // explicit: count is signed
-}
-
-func add_small = (int count, uint32 small, out int) {
-    return count + small             // Valid: uint32 converts to int
-}
-`;
-			expect(compile_module(input)).toEqual([]);
 		});
 
 		test("implicit signed-to-unsigned and narrowing unsigned-to-signed are errors", () => {
@@ -896,19 +585,6 @@ const uint64 total = count
 			]);
 		});
 
-		test("mixed-sign comparisons compare values in either order", () => {
-			const input = `
-func in_range = (int i, uint64 size, out bool) {
-    return i >= 0 && i < size
-}
-
-func past_end = (uint64 size, int i, out bool) {
-    return size <= i
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
 		test("a mixed-sign comparison of two calls is an error", () => {
 			const input = `
 func id = (int x, out int) => x
@@ -921,41 +597,6 @@ func check = (out bool) {
 			expect(compile_module(input).map((e) => e.message)).toEqual([
 				"Comparing a signed int with an unsigned uint64: bind one side to a variable first, or use 'as'",
 			]);
-		});
-
-		test("a shift count may be any integer type", () => {
-			const input = `
-func shift = (uint32 bits, int n, out uint32) {
-    return bits << n        // a uint32, shifted by an int count
-}
-
-func power_of_two = (uint8 k, out int) {
-    return 1 << k           // an int: a literal left operand is an int
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
-	describe("spec: structs (overview)", () => {
-		test("struct with methods and usage", () => {
-			const input = `
-pub struct Point {
-    pub var int x
-    pub var int y
-    pub func translate = (ref self, int dx, int dy) {
-        self.x = self.x + dx
-        self.y = self.y + dy
-    }
-    pub func distance_from_origin = (self, out int) {
-        return (self.x * self.x + self.y * self.y)
-    }
-}
-var p = Point(3, 4)
-p.translate(1, 1)
-const d = p.distance_from_origin()
-`;
-			expect(compile_main(input)).toEqual([]);
 		});
 	});
 
@@ -1056,25 +697,6 @@ const result = match x {
 			expect(compile_main(input)).toEqual([]);
 		});
 
-		test("match enum shorthand", () => {
-			const input = `
-enum Direction {
-    case north
-    case south
-    case east
-    case west
-}
-const direction = Direction.north
-match direction {
-    case .north -> Console.write("north")
-    case .south -> Console.write("south")
-    case .east -> Console.write("east")
-    case .west -> Console.write("west")
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("match bool exhaustive", () => {
 			const input = `
 var flag = true
@@ -1084,21 +706,6 @@ match flag {
 }
 `;
 			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("match enum with associated data (single payload)", () => {
-			const input = `
-enum Status {
-    case ok
-    case fail(int code)
-}
-const result = Status.fail(10)
-const message = match result {
-    case .ok -> "it's ok"
-    case .fail(code) -> "error \\{code} encountered"
-}
-`;
-			expect(compile_module(input)).toEqual([]);
 		});
 
 		test("match enum with associated data (qualified case name)", () => {
@@ -1437,107 +1044,6 @@ while x < 10; x += 1 {
 	});
 
 	describe("spec: for loop", () => {
-		test("for-of array", () => {
-			const input = `
-const int[] items = [1, 2, 3]
-for item of items {
-    Console.write("\\{item}")
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("for-of range", () => {
-			const input = `
-for i of 0..10 {
-    Console.write("\\{i}")
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("for-of over a List reads it; an index loop changes it", () => {
-			const input = `
-var counts = List<int>()
-counts.push(1)
-for c of counts {
-    Console.write("\\{c} of \\{counts.length}")   // reading is fine
-}
-for i of 0..counts.length {
-    counts.set(i, counts.at(i) * 2)             // an index loop may change it
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("for-of over a List a call returns", () => {
-			const input = `
-func evens = (int count, mv out List<int>) {
-    var l = List<int>()
-    for i of 0..count {
-        l.push(i * 2)
-    }
-    return l
-}
-
-func sum_evens = (int count, out int) {
-    var total = 0
-    for e of evens(count) {
-        total += e
-    }
-    return total
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
-		test("for-of over an Enumerable conformer", () => {
-			const input = `
-mv struct Shelf: Enumerable<string> {
-    mv List<string> books
-    func at = (self, int i: i >= 0 && i < self.books.length, ref out string) {
-        return self.books.at(i)
-    }
-}
-
-var books = List<string>()
-books.push("Emma")
-books.push("Dune")
-const shelf = Shelf(mv books)
-for b of shelf {
-    Console.write("\\{b} ")    // Emma Dune
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("for-of over a Map and a Set", () => {
-			const input = `
-var ages = Map<string, int>()
-ages.set("Ada", 36)
-ages.set("Alan", 41)
-for [name, age] of ages {
-    Console.write_line("\\{name} is \\{age}")
-}
-
-var tags = Set<string>()
-tags.add("new")
-for tag of tags {
-    Console.write_line(tag)
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("for-of with a pattern", () => {
-			const input = `
-for [width, resizable] of [[640, true], [800, false]] {
-    Console.write_line("\\{width} \\{resizable}")
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("for-of with update clause", () => {
 			const input = `
 const int[] items = [1, 2, 3]
@@ -1553,18 +1059,6 @@ for item of items; total += item {
 var int[] nums = [1, 2, 3]
 for ref n of nums {
     n = 0
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("for ref over a List borrows each element in place", () => {
-			const input = `
-var scores = List<int>()
-scores.push(10)
-scores.push(20)
-for ref s of scores {
-    s = s + 1       // the list now holds 11, 21
 }
 `;
 			expect(compile_main(input)).toEqual([]);
@@ -1586,37 +1080,7 @@ for ref n of nums {
 		});
 	});
 
-	describe("spec: break and continue", () => {
-		test("break and continue inside while", () => {
-			const input = `
-var should_exit = false
-var should_skip = false
-while true {
-    if should_exit {
-        break
-    }
-    if should_skip {
-        continue
-    }
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
 	describe("spec: nested blocks", () => {
-		test("bare block is a lexical scope; declarations die at the closing brace", () => {
-			const input = `
-const shared = "outer"
-{
-    var temp = "heap value".to_string()
-    Console.write(temp)
-}
-Console.write(shared)
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("a block-local is invisible after the block", () => {
 			const input = `
 {
@@ -1709,30 +1173,9 @@ const b = if x > 0 {
 			const errors = compile_main(input);
 			expect(errors.some((e) => e.message.includes("'->' doesn't yield a block"))).toBe(true);
 		});
-
-		test("a return inside a value branch returns from the function", () => {
-			const input = `
-func size = (string text, out int) {
-    const n = if text == "" {
-        return -1
-    } else {
-        let text.length
-    }
-    return n * 10
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
 	});
 
 	describe("spec: panic", () => {
-		test("panic takes a parenthesized message", () => {
-			const input = `
-panic("something went wrong")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("panic without parens is an error", () => {
 			const errors = compile_main(`panic "something went wrong"`);
 			expect(errors.length).toBeGreaterThan(0);
@@ -1741,13 +1184,6 @@ panic("something went wrong")
 	});
 
 	describe("spec: todo", () => {
-		test("todo takes a parenthesized message", () => {
-			const input = `
-todo("not implemented yet")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("todo without parens is an error", () => {
 			const errors = compile_main(`todo "not implemented yet"`);
 			expect(errors.length).toBeGreaterThan(0);
@@ -1804,18 +1240,6 @@ import System::Controls::Geometry
 	});
 
 	describe("spec: qualified references", () => {
-		test("namespace-qualified type and method references", () => {
-			const input = `
-import System
-import System::Text
-import System::Controls
-
-const ok = Text::Regex.test("a+b", "aaab")
-const size = Controls::Size()
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
 		test("unknown namespace prefix is an error", () => {
 			const input = `import System
 
@@ -1876,33 +1300,6 @@ func main = () {
 	});
 
 	describe("spec: match guards", () => {
-		test("guards refine arms and fall through to the next arm", () => {
-			const input = `
-enum Shape {
-    case circle(int radius)
-    case rect(int w, int h)
-}
-
-func describe = (Shape s, out string) {
-    return match s {
-        case .rect(w, h) && w == h -> "square \\{w}"
-        case .rect(w, h) -> "rect \\{w}x\\{h}"
-        case .circle(radius) && radius > 10 -> "big circle"
-        case .circle(radius) -> "circle \\{radius}"
-    }
-}
-
-func sign = (int n, out string) {
-    return match n {
-        case 0 -> "zero"
-        case _ && n < 0 -> "negative"
-        case _ -> "positive"
-    }
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-
 		test("a guarded arm does not count toward exhaustiveness", () => {
 			const input = `
 enum Shape {
@@ -1965,69 +1362,6 @@ func f = (Shape shape, out int) {
 					(e) => e.message === "Every alternative of an or-pattern must bind the same names",
 				),
 			).toBe(true);
-		});
-	});
-
-	describe("spec: nested and struct patterns", () => {
-		test("patterns nest through payloads and struct fields", () => {
-			const input = `
-enum Shape {
-    case circle(int radius)
-    case rect(int w, int h)
-}
-
-enum Slot {
-    case empty
-    case full(Shape shape)
-}
-
-struct Point {
-    var int x
-    var int y
-}
-
-func slot = (Slot s, out string) {
-    return match s {
-        case .full(.circle(r)) -> "circle \\{r}"
-        case .full(.rect(w, 0)) -> "flat \\{w}"
-        case .full(_) -> "other shape"
-        case .empty -> "empty"
-    }
-}
-
-func where = (Point p, out string) {
-    return match p {
-        case [x = 0, y = 0] -> "origin"
-        case [x = 0, y] -> "on the y axis at \\{y}"
-        case [x, y] && x == y -> "diagonal"
-        case _ -> "elsewhere"
-    }
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
-	describe("spec: range patterns", () => {
-		test("ranges match a half-open or closed interval", () => {
-			const input = `
-func grade = (int score, out string) {
-    return match score {
-        case 90..=100 -> "A"
-        case 80..90 -> "B"
-        case _ && score >= 0 -> "C"
-        case _ -> "invalid"
-    }
-}
-
-func is_letter = (char c, out bool) {
-    return match c {
-        case 'a'..='z', 'A'..='Z' -> true
-        case _ -> false
-    }
-}
-`;
-			expect(compile_module(input)).toEqual([]);
 		});
 	});
 });

@@ -4,19 +4,6 @@ import { describe, expect, test } from "vite-plus/test";
 
 import { compile_main, compile_module } from "./_helpers.ts";
 
-describe("quickstart", () => {
-	describe("readme: quick start", () => {
-		test("hello, world", () => {
-			const input = `
-pub func main = () {
-    Console.write_line("Hello, World!")
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-});
-
 describe("types_variables", () => {
 	describe("readme: data types", () => {
 		test("basic types", () => {
@@ -69,36 +56,6 @@ if greeting.length >= 5 {
 }
 `;
 			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: arrays", () => {
-		test("literals, at/set, + and *", () => {
-			const input = `
-var numbers = [1, 2, 3, 4, 5]
-const first = numbers.at(0)
-numbers.set(1, 99)
-
-const combined = [1, 2] + [3, 4]
-const repeated = [1, 2] * 3
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: tuples", () => {
-		test("literal, field access, destructuring", () => {
-			const input = `
-const things = [1, "first"]
-Console.write("\\{things._0} \\{things._1}")
-
-func get_person = (int id, out [string, int]) {
-    return ["Andrew", id + 100]
-}
-
-var [name2, age2] = get_person(12)
-`;
-			expect(compile_module(input)).toEqual([]);
 		});
 	});
 });
@@ -182,78 +139,9 @@ sum(1, 2, 3)
 			expect(compile_main(input)).toEqual([]);
 		});
 	});
-
-	describe("readme: higher-order functions", () => {
-		test("function-typed parameters and lambdas", () => {
-			const input = `
-func apply = (func (int, out int) mapper, int value, out int) {
-    return mapper(value)
-}
-
-var func (int, out int) doubler = (x, out int) => x * 2
-
-Console.write("\\{apply(doubler, 21)}")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("lambdas capture the locals around them", () => {
-			const input = `
-const base = 10
-var func (int, out int) add_base = (x) => x + base
-Console.write("\\{add_base(1)} \\{add_base(2)}")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
 });
 
 describe("structs_classes", () => {
-	describe("readme: structs", () => {
-		test("struct with methods and auto-init", () => {
-			const input = `
-pub struct Point {
-    pub var int x
-    pub var int y
-
-    pub func translate = (ref self, int dx, int dy) {
-        self.x = self.x + dx
-        self.y = self.y + dy
-    }
-
-    pub func distance_from_origin = (self, out int) {
-        return self.x * self.x + self.y * self.y
-    }
-}
-
-var p = Point(3, 4)
-p.translate(1, 1)
-const d = p.distance_from_origin()
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: construction overrides", () => {
-		test("struct constructed and passed to a function", () => {
-			const input = `
-mv struct Circle {
-    mv string name
-    var int center_x
-    var int center_y
-    var int radius
-}
-
-func print_circle = (Circle c) {
-    Console.write("\\{c.center_x},\\{c.center_y},\\{c.radius}")
-}
-
-print_circle(Circle("C", 25, 70, 15))
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
 	describe("readme: ownership", () => {
 		test("mv struct with ref self method and mv field", () => {
 			const input = `
@@ -281,25 +169,6 @@ pub func main = () {
 	});
 
 	describe("readme: extension methods", () => {
-		test("extend struct adds a method", () => {
-			const input = `
-struct Point {
-    var int x
-    var int y
-}
-
-extend struct Point {
-    pub func manhattan = (self, out int) {
-        return self.x + self.y
-    }
-}
-
-const p = Point(3, 4)
-const m = p.manhattan()
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("extend adds out-of-line trait conformance", () => {
 			const input = `
 trait Describable {
@@ -335,42 +204,6 @@ const b = Point(1, 2)
 const same = a == b
 const diff = a != b
 const s = a.to_string()
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: readonly fields", () => {
-		test("readonly field bumped by its own method", () => {
-			const input = `
-struct Counter {
-    readonly count = 0
-
-    func bump = (ref self, out: self.count += 1) {
-        self.count = self.count + 1
-    }
-}
-
-var c = Counter()
-c.bump()
-Console.write("\\{c.count}")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: box", () => {
-		test("Box is a single-owner pointer with transparent access", () => {
-			const input = `
-mv struct Node {
-    var int value
-    mv Box<Node>? next
-}
-
-var n = Node(1, null)
-var b = Box<Node>(mv n)
-Console.write_line("\\{b.value}")
-Console.write_line("\\{b.next == null}")
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
@@ -418,21 +251,6 @@ pub struct Point : Printable {
 
 const Printable p = Point(1, 2)
 const s = p.to_string()
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: mv enum", () => {
-		test("mv enum owns its payloads; bindings move", () => {
-			const input = `
-mv enum Connection {
-    case open(string url)
-    case closed
-}
-
-var c = Connection.open("example.com")
-var c2 = mv c
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
@@ -485,23 +303,6 @@ const shape = Shape.rect(10, 20)
 const side = match shape {
     case .circle(n), .rect(n, _) -> n
 }
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: bitsets", () => {
-		test("declare, combine, mask, and toggle flags", () => {
-			const input = `
-pub bitset Permissions {
-    case read
-    case write
-    case execute
-}
-
-var flags = Permissions.read | Permissions.write
-const can_write = flags & Permissions.write == Permissions.write
-flags = flags ^ Permissions.execute
 `;
 			expect(compile_module(input)).toEqual([]);
 		});
@@ -733,69 +534,7 @@ pub func main = () {
 });
 
 describe("operators_constraints", () => {
-	describe("readme: operator overloading", () => {
-		test("struct #op_add used with +", () => {
-			const input = `
-struct Vec2 {
-    var int x
-    var int y
-
-    func #op_add = (self, Vec2 other, out Vec2) {
-        return Vec2(self.x + other.x, self.y + other.y)
-    }
-}
-
-const sum = Vec2(1, 2) + Vec2(3, 4)
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("#op_cmp gives a struct the ordering operators", () => {
-			const input = `
-struct Version {
-    var int major
-    var int minor
-
-    func #op_cmp = (self, Version other, out int) {
-        if self.major != other.major {
-            return self.major - other.major
-        }
-        return self.minor - other.minor
-    }
-}
-
-const newer = Version(1, 10) > Version(1, 2)
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
 	describe("readme: generics", () => {
-		test("generic struct instantiated with concrete type args", () => {
-			const input = `
-struct Slot<T> {
-    var T value
-}
-
-const b = Slot<int>(42)
-Console.write("\\{b.value}")
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("type param with trait bound (declaration only)", () => {
-			const input = `
-trait Named {
-    func id = (self, out int)
-}
-
-struct Holder<T: Named> {
-    var T item
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
 		test("generic free function infers T from the call site", () => {
 			const input = `
 struct Slot<T> {
@@ -808,42 +547,6 @@ func unwrap<T> = (Slot<T> slot, out T) {
 
 const b = Slot<int>(42)
 const v = unwrap(b)
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("a generic method binds its own type parameter", () => {
-			const input = `
-mv struct Pair<T> {
-    var T first
-    var T second
-
-    pub func map<U> = (self, func (T, out U) f, out Pair<U>) {
-        return Pair<U>(f(self.first), f(self.second))
-    }
-}
-
-const sizes = Pair<int>(3, 4).map((int n, out int) => n * 10)
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-
-		test("type parameter: the argument is a bare type name, reflection composes", () => {
-			const input = `
-struct Point {
-    var x = 0
-    var y = 0
-}
-
-func field_names = (type T, out string) {
-    var s = META.info(T).name + ": "
-    #for field of META.info(T).fields {
-        s = s + field.name + " "
-    }
-    return s
-}
-
-Console.write_line(field_names(Point))
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
@@ -921,93 +624,10 @@ describe("comptime", () => {
 			expect(compile_main(body, { arch: "c", platform: "macos" })).toEqual([]);
 			expect(compile_main(body, { arch: "aarch64", platform: "macos" })).toEqual([]);
 		});
-
-		test("attributes attach metadata; #for unrolls over the fields", () => {
-			const input = `
-@sql_table("users")
-pub mv struct User {
-    @rename("user_name")
-    mv string name
-    var int age
-}
-
-func keys<T> = (T value, out string) {
-    var s = META.info(T).attr("sql_table") + ": "
-    #for field of META.info(T).fields {
-        if field.has_attr("rename") {
-            s = s + field.attr("rename")
-        } else {
-            s = s + field.name
-        }
-        s = s + ","
-    }
-    return s
-}
-
-Console.write_line(keys(User("jane", 31)))
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
 	});
 });
 
 describe("concurrency", () => {
-	describe("readme: concurrency — nursery", () => {
-		test("async block spawns and joins tasks", () => {
-			const input = `
-func fetch = (uint64 id) {
-    Console.write_line("fetching \\{id}")
-}
-
-pub func main = () {
-    async {
-        Coroutine(fetch(1)).start()
-        Coroutine(fetch(2)).start()
-        Coroutine(fetch(3)).start()
-    }
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: concurrency — Coroutine", () => {
-		test("a coroutine parks while it waits", () => {
-			const input = `
-func compute = (uint64 n, out uint64) {
-    return n + 1
-}
-
-pub func main = () {
-    async {
-        var f = Coroutine(compute(41)).start()
-        const r = f.result() !! 0          // parks, not blocks
-        Console.write("\\{r}")
-    }
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: concurrency — Thread", () => {
-		test("Thread runs CPU-bound work on its own OS thread", () => {
-			const input = `
-func compute = (uint64 n) => n + 1
-
-pub func main = () {
-    async {
-        var t = Thread(compute(41)).start()
-        t.wait()
-        const r = t.result() !! 0
-        Console.write("\\{r}")
-    }
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
 	describe("readme: concurrency — Channel", () => {
 		test("a typed channel carries strings between tasks", () => {
 			const input = `
@@ -1029,78 +649,6 @@ pub func main = () {
 });
 
 describe("stdlib", () => {
-	describe("readme: standard library — Console", () => {
-		test("write, write_line, read_line, read_char, platform", () => {
-			const input = `
-Console.write("no newline")
-Console.write_line("with newline")
-
-const line = Console.read_line()
-const c = Console.read_char()
-const p = Console.platform()
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: standard library — Collections", () => {
-		test("loops, keys, sorting and parsing", () => {
-			const input = `
-var ages = Map<string, int>()
-ages.set("Ada", 36)
-ages.set("Alan", 41)
-for [name, age] of ages {
-    Console.write_line("\\{name} is \\{age}")
-}
-
-var names = ages.keys()     // a List<string>
-names.sort()
-names.sort_by((a, b) => a.length < b.length)
-const n = int.parse_or_null("42") ?? 0
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: standard library — Files", () => {
-		test("write, read, describe and walk", () => {
-			const input = `
-const path = Path.join("notes", "today.txt")
-const made = Directory.create_all("notes")
-const wrote = File.write_all(path, "Buy milk\\n")
-const text = File.read_all(path) !! ""
-
-match File.info(path) {
-    case .ok(info) -> Console.write_line("\\{info.size} bytes")
-    case .fail(e) -> Console.write_line("could not find \\{path}")
-}
-
-const found = Directory.walk("notes") !! List<string>()
-for entry of found {
-    Console.write_line(entry)
-}
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: standard library — Processes", () => {
-		test("run, then a Process with cwd and environment", () => {
-			const input = `
-match Process.run("git", ["status", "--short"]) {
-    case .ok(res) -> Console.write(res.stdout)
-    case .fail(e) -> Console.write_line("could not start git")
-}
-
-var p = Process("make", ["test"])
-p.cwd = "build"
-p.set_env("CI", "1")
-const code = p.status() !! -1
-`;
-			expect(compile_main(input)).toEqual([]);
-		});
-	});
-
 	describe("readme: standard library — Ansi", () => {
 		test("bg_red, bold, green styling helpers", () => {
 			const input = `
@@ -1111,38 +659,6 @@ Console.write_line(Ansi.bold(Ansi.green("success")))
 		});
 	});
 
-	describe("readme: compile-time json", () => {
-		test("typed structs round-trip through JSON", () => {
-			const input = `
-mv struct Account {
-    @rename("user")
-    mv id = ""
-    var active = true
-    @skip
-    mv cache = ""
-}
-
-func round_trip = (string text, out string) {
-    var a = Account()
-    json_decode_into(text, ref a)
-    return json_encode(ref a)
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
-	describe("readme: imports and visibility", () => {
-		test("imports name namespaces; qualified references resolve through them", () => {
-			const input = `
-import System::Controls
-
-const size = Controls::Size()
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-
 	describe("readme: ffi", () => {
 		test("a program declares and calls a foreign func", () => {
 			const input = `
@@ -1150,25 +666,6 @@ foreign func getenv = (string name, out string)
 
 pub func main = () {
     Console.write_line(getenv("HOME"))
-}
-`;
-			expect(compile_module(input)).toEqual([]);
-		});
-	});
-});
-
-describe("gui", () => {
-	describe("readme: GUI", () => {
-		test("window, text, and show", () => {
-			const input = `
-import System
-import System::Controls
-
-pub func main = () {
-    const win = Window("Nomen", 400, 300)
-    const title = Text(win)
-    title.set_text("Hello")
-    win.show()
 }
 `;
 			expect(compile_module(input)).toEqual([]);

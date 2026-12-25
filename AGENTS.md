@@ -276,15 +276,18 @@ tests/
 ### SPEC Coverage Tests (`test/spec/`)
 
 `test/spec/` groups SPEC.md's sections into a few files by area (one
-`describe` block per section — find a section's block by its name), with a
-test for (almost) every fenced code block in `SPEC.md`. Files are grouped
-rather than one per section because every test file pays a fixed import cost. These encode the language contract: each
-valid example must compile with **no errors**, and each error example must
-produce its documented error.
+`describe` block per section — find a section's block by its name). Files are
+grouped rather than one per section because every test file pays a fixed import
+cost. `docs_fences.test.ts` reads `SPEC.md` itself and compiles every valid
+example, so those need no test of their own. The other files hold what it can't
+check: that each error example produces its documented error, and cases the spec
+describes but doesn't show.
 
-- **Keep these in sync with `SPEC.md`.** Whenever a code block in `SPEC.md` is
-  added, changed, or removed, update the corresponding test in `test/spec/`
-  (add/modify/delete the test) so the suite continues to reflect the spec.
+- **Don't copy a valid example into a test.** An example that can't compile on
+  its own needs an entry in `CONTEXT` (the declarations it assumes) or `SKIP`
+  (with the reason) in `test/docs_fences.ts`.
+- **Keep error examples in sync with `SPEC.md`.** When one is added, changed or
+  removed, update its test in `test/spec/`.
 - **Known SPEC/impl gaps** (features the spec documents but the compiler does
   not yet implement) are written as _negative_ tests that currently **fail**:
   they assert `errors` is empty and carry a `// TODO: enabled once ... (SPEC
@@ -295,13 +298,10 @@ produce its documented error.
 
 ### README Coverage Tests (`test/readme/`)
 
-`test/readme/readme.test.ts` holds one `describe` block per README.md section,
-with a test for (almost) every fenced code block in `README.md`. These encode the language contract: each
-valid example must compile with **no errors**.
+`test/readme/` works the same way: `docs_fences.test.ts` compiles every valid
+`nomen` block in `README.md`, and `readme.test.ts` holds only error examples and
+cases the README doesn't show. Don't copy a valid example into it.
 
-- **Keep these in sync with `README.md`.** Whenever a code block in `README.md` is
-  added, changed, or removed, update the corresponding test in `test/readme/`
-  (add/modify/delete the test) so the suite continues to reflect the spec.
 - Run them with `npm test test/readme/` (or `npx vp test test/readme/`).
 
 ### Tree-sitter grammar (`tree-sitter/`)
