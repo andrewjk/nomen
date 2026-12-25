@@ -1,6 +1,7 @@
-import { describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import build_and_check_output from "../build_and_check_output";
+import { parse_program } from "../parse_with_imports";
 
 // Method handlers (docs/HANDLERS.md, "Method handlers"): `.on_click(self.m)`
 // names a method of the host; the registration is a runtime store into the
@@ -96,4 +97,35 @@ pub func main = () {
 			});
 		},
 	);
+
+	// The registration fixes the handler's `(ref self, ref Window win)`, so the
+	// "only read" warning must not say to drop the `ref`.
+	test("a handler that ignores its window isn't told to drop the ref", () => {
+		const parsed = parse_program(`
+import System
+import System::Controls
+
+mv struct QuietApp : App {
+	mv Button go
+	var int clicks = 0
+
+	pub func #init = (ref self, Window window) {
+		var go = Button(window, "Go")
+		go.on_click(self.clicked)
+		self.go = mv go
+	}
+
+	func clicked = (ref self, ref Window win {}) {
+		self.clicks += 1
+	}
+}
+
+pub func main = () {
+	var window = Window("Quiet", 200, 100)
+	window.run(mv QuietApp(window))
+}
+`);
+		expect(parsed.errors.map((e) => e.message)).toEqual([]);
+		expect(parsed.warnings.filter((w) => w.message.includes("is only read"))).toEqual([]);
+	});
 });

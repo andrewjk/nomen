@@ -1198,3 +1198,20 @@ From `nomen-language-index` (`bench.py --work`), against `clang -O3`:
 the argument into a `_param_N` temp, and the C backend emits every temp of a
 statement (or of a `&&`/`||` operand) first (`emit_allocations.ts`). The two
 calls also have no fixed order in C.
+
+## A plain parameter isn't fully read-only
+
+SPEC says a plain parameter acts like a `const` in the function, but three
+shapes change the caller's value through one, on both backends (found
+2026-12-25). For `func f = (State state)`, where `State` is an `mv struct` with
+an `int i` and a `Box<Node> root`:
+
+- `set_four(ref state.i)`: a field passed to a `ref` parameter
+- `state.root.bump()`: a mutating method on a `Box` field
+- `var r = state.root`, then `r.n += 10`: a local borrowed from a `Box` field
+  (a `Box<Node>?` field narrowed by `!= null` too)
+
+A direct write (`state.i = 1`) and a change through a `List<Box<T>>` element
+are rejected. Besides the broken promise, callers keep borrows alive across
+such a call. `utils/plain_parameters.ts` treats all three as changes, so the
+"only read" warning never suggests a plain parameter for them.

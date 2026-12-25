@@ -35,10 +35,16 @@ the edit is local:
   trait-dispatched receivers. A direct self-recursive call is not an
   unknown — it has the function's own effects;
 - an un-annotated ref that displaces nothing says `declare an empty field set
-('ref Item item {}')` — so calls
-  stop invalidating callers' borrows — unless the type is copyable and the
-  parameter is never written through, in which case taking it by value is the
-  better shape (no fix: the call sites would change too);
+  ('ref Item item {}')` — so calls
+  stop invalidating callers' borrows;
+- a ref that is only read, with `{}` or without, says to drop the `ref`: a
+  plain parameter lends the argument read-only and invalidates nothing (no
+  fix: the call sites would change too). It is held back, and the `{}` advice
+  stands, when something needs the `ref`: a borrow taken from the parameter
+  is changed (`const n = tree.nodes.at(0)`, `n.bump()`), the function lends
+  from it (`ref out T`), it is a `Box`, or the signature is fixed by a trait,
+  an event registration or use as a func value
+  (`src/check/utils/plain_parameters.ts`);
 - **a `ref self` receiver on a concrete value struct derives `{}`** (landed
   2026-11-25): every field a Copyable struct can declare is value storage
   (owning/string/view fields all force `mv struct`), so the wildcard
@@ -333,7 +339,7 @@ Decisions made 2026-10-23, with the alternatives and why they lost:
     empty case is just `{}` — no verb, no contradiction.
 - **Set delimitation — braced (final).**
   - Comma list terminated by the first non-identifier token (`mutates items,
-mv List<T> other`): rejected — needs an LL(k) rule and formatter/LSP
+    mv List<T> other`): rejected — needs an LL(k) rule and formatter/LSP
     awareness, and reads worse than a grouped set.
   - Braced set: unambiguous, visually grouped, tidy empty case (`{}`).
     `pure` was rejected — bare-`self` already _is_ the read-only case, and an

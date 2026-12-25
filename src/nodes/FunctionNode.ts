@@ -134,6 +134,8 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 * are dual-natured: called under their own name AND passed as values).
 	 */
 	is_closure?: boolean;
+	/** Registered with `.on_<event>(self.<method>)`, which fixes its signature. */
+	is_handler?: boolean;
 	/** The function's address escapes into a func-typed value (bound to a
 	 *  `var func …` variable/field, passed as a func value, …) — so it may be
 	 *  invoked through a pointer with a BORROWED argument: pass-by-value

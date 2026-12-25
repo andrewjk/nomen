@@ -13,6 +13,7 @@ import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { is_class_type } from "./ownership.ts";
+import { record_mutated_names } from "./plain_parameters.ts";
 import type QuickFix from "./QuickFix.ts";
 
 /**
@@ -453,6 +454,7 @@ export function verify_field_effects_at_assignment(
 	start: number,
 ): void {
 	const located = root_and_path_of(left_value);
+	record_mutated_names(left_value, located?.root, status);
 	if (!located) {
 		// An index/compound target (`item.list[i] = …`) — not a field-path
 		// write the set can describe, but still a write through the alias.
@@ -473,7 +475,12 @@ export function verify_field_effects_at_assignment(
 	if (!located.path.length) {
 		// A whole-value reassignment through the alias (`item = …`) writes
 		// every field; a narrowed set cannot describe it.
-		if (declared === undefined || !is_struct_type(param.type, status)) return;
+		if (!is_struct_type(param.type, status)) return;
+		if (declared === undefined) {
+			// No set covers it, so there is nothing to advise.
+			record_undeclared_write(status, param, func_name, undefined, true);
+			return;
+		}
 		add_field_effects_error(
 			status,
 			"field_set_violated",
@@ -517,6 +524,7 @@ export function verify_field_effects_at_receiver_call(
 	start: number,
 ): void {
 	const located = root_and_path_of(receiver);
+	record_mutated_names(receiver, located?.root, status);
 	if (!located) return;
 	const param = current_ref_param(status, located.root);
 	if (!param) return;
@@ -595,8 +603,9 @@ export function verify_field_effects_at_ref_arg(
 	status: CheckStatus,
 	start: number,
 ): void {
-	if (!callee_param) return;
 	const located = root_and_path_of(argument);
+	record_mutated_names(argument, located?.root, status);
+	if (!callee_param) return;
 	if (!located) return;
 	const param = current_ref_param(status, located.root);
 	if (!param) return;

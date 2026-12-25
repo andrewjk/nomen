@@ -67,6 +67,7 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// Undeclared field-effect records: shared by reference so a write
 		// inside a branch body reaches the warning pass.
 		ref_param_writes: status.ref_param_writes,
+		mutated_names: status.mutated_names,
 		// Inherited from the current function: block clones (if/else/while)
 		// stay in the same function, so they keep the enclosing base. Only
 		// `check_function_node` resets it for a freshly-entered function.

@@ -282,6 +282,7 @@ function try_check_control_drain(
 				`'${host.name}.${method_ref.method}' can't handle ${node.name} — a handler method takes (ref self, ref Window win)`,
 			);
 		}
+		target_method.is_handler = true;
 		method = method_ref.method;
 	}
 
@@ -633,6 +634,7 @@ function try_check_composite_event(
 					: `'${host.name}' has no method '${method_ref.method}'`,
 			);
 		}
+		target_method.is_handler = true;
 		method = method_ref.method;
 	} else {
 		// ── The hoist ── (identical discipline to the click desugar: checked as

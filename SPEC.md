@@ -1058,6 +1058,10 @@ argument is invalidated. Plain `self` is read-only and has nothing to declare. A
 `ref self` method can take a set just like a `ref` parameter
 (`ref self { data }`).
 
+A function that only reads its argument needs neither `ref` nor a set. A plain
+parameter lends the argument read-only, and the call invalidates nothing. The
+compiler warns about a `ref` parameter that could be a plain one.
+
 The body is checked against three rules:
 
 The body is verified against the declaration by three local rules:

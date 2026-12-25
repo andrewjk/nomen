@@ -455,6 +455,12 @@ export default interface CheckStatus {
 	 * warning carrying a field-set quick fix.
 	 */
 	ref_param_writes?: import("./utils/field_effects.ts").RefParamWrites;
+	/**
+	 * The names each user function changes through (assigns, calls a mutating
+	 * method on, or passes by `ref`), by the function's start offset. Feeds the
+	 * "only read" parameter warning (utils/plain_parameters.ts).
+	 */
+	mutated_names?: Map<number, Set<string>>;
 
 	/**
 	 * Namespace per file id (docs/SCOPING.md) — RootNode.file_namespaces,

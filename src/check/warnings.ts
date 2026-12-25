@@ -25,6 +25,7 @@ import {
 } from "./utils/field_effects.ts";
 import find_parking_under_lock from "./utils/lock_parking.ts";
 import { is_owning_struct_value_type } from "./utils/ownership.ts";
+import { find_plain_parameters } from "./utils/plain_parameters.ts";
 import type QuickFix from "./utils/QuickFix.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
@@ -105,10 +106,10 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 	// Declared field sets and idle references (FIELD_EFFECTS.md):
 	//  - a `ref` parameter that declares no heap field (an explicit `{}`, or an
 	//    un-annotated parameter whose body provably displaces none) can declare
-	//    `{}` so calls stop invalidating callers' borrows of the argument. A
-	//    copyable parameter that is never written through is better taken by
-	//    value; an owning (`mv`) struct has no by-value pass, so `{}` is the
-	//    move there;
+	//    `{}` so calls stop invalidating callers' borrows of the argument;
+	//  - one that is only read is better as a plain parameter, which lends the
+	//    argument read-only, unless something needs the `ref`
+	//    (utils/plain_parameters.ts). The calls change too, so no quick fix;
 	//  - a `ref self` receiver that never writes through itself should be a bare
 	//    `self` reader (the edit is local, so the warning carries a quick fix);
 	//  - an un-annotated parameter whose body DOES displace heap fields keeps
@@ -116,6 +117,7 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 	//    An un-annotated `ref self` mutator stays the accepted norm (zero
 	//    churn) — only its non-displacing cases are linted.
 	if (status.ref_param_writes?.size) {
+		const plain = find_plain_parameters(user, status);
 		const entries = [...status.ref_param_writes.values()].sort(
 			(a, b) => a.param.start - b.param.start,
 		);
@@ -132,10 +134,14 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 			// address — and suggesting `{}` there named a compile error.
 			if (!param.is_self_param && !param.type?.is_ref) continue;
 			const owning = is_owning_struct_value_type(param.type, status);
-			// A `Box<T>` cannot be passed by value (boxing owns its pointee), so
-			// the by-value spelling is not an alternative for it either.
+			// A `Box<T>` parameter must be `mv` or `ref`, so it can't be plain.
 			const box_param = is_box_type(param.type.name, status.structs);
-			const by_value_possible = !owning && !box_param;
+			const can_be_plain =
+				!entry.wrote &&
+				!param.is_self_param &&
+				!box_param &&
+				plain.signature_is_free(param) &&
+				plain.only_reads(param);
 			const fields = [...entry.fields].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 			// A `whole` event means a wildcard callee may change ANY field — so
 			// `{}` can never be suggested; the caller is silent only when the
@@ -154,15 +160,15 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 						param.name_start ?? param.start,
 						drop_ref_self_quick_fix(param),
 					);
-				} else if (by_value_possible) {
+				} else if (can_be_plain) {
 					add_warning(
 						status,
 						"ref_parameter_empty_set_unused",
-						`Ref parameter '${param.name}' declares the empty field set but is never written through — take it by value (or drop 'ref')`,
+						`Ref parameter '${param.name}' is only read — drop 'ref' and the field set here, and 'ref' where it is passed`,
 						param.name_start ?? param.start,
 					);
 				}
-				// An owning reader with `{}` is exactly right — silent.
+				// A reader that needs its `ref` is exactly right with `{}`.
 				continue;
 			}
 
@@ -236,22 +242,21 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 					param.start,
 					field_set_quick_fix(param, []),
 				);
-			} else if (!by_value_possible) {
-				// A pure reader of an owning struct: `ref` is its borrow spelling.
+			} else if (can_be_plain) {
+				add_warning(
+					status,
+					"ref_parameter_never_written",
+					`Ref parameter '${param.name}' is only read — drop 'ref' here and where it is passed`,
+					param.name_start ?? param.start,
+				);
+			} else if (owning || box_param) {
+				// Something needs the `ref`, but no field is replaced through it.
 				add_warning(
 					status,
 					"ref_parameter_never_written",
 					`Ref parameter '${param.name}' is never written through — declare an empty field set (${empty_field_set_spelling(param)}) so calls keep callers' borrows alive`,
 					param.start,
 					field_set_quick_fix(param, []),
-				);
-			} else {
-				// A copyable pure reader: taking it by value is the better shape.
-				add_warning(
-					status,
-					"ref_parameter_never_written",
-					`Ref parameter '${param.name}' is never written through — take it by value (or drop 'ref')`,
-					param.name_start ?? param.start,
 				);
 			}
 		}

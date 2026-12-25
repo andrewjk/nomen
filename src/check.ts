@@ -76,6 +76,7 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 		warnings: [],
 		mutated_local_names: new Set(),
 		ref_param_writes: new Map(),
+		mutated_names: new Map(),
 		function_emission_names: new Set(),
 		type_name_counts: new Map(),
 		type_emission_names: new Set(),

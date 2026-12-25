@@ -639,11 +639,11 @@ pub func main = (Init init) {
 `);
 			expect(r.errors).toEqual([]);
 			expect(r.warnings).toContain(
-				"Ref parameter 'item' declares the empty field set but is never written through — take it by value (or drop 'ref')",
+				"Ref parameter 'item' is only read — drop 'ref' and the field set here, and 'ref' where it is passed",
 			);
 		});
 
-		test("idle-ref lint skips owning (mv) structs — ref is their borrow spelling", () => {
+		test("idle-ref lint: an owning reader with {} suggests a plain parameter", () => {
 			const r = run(`
 mv struct Inner {
 	var int n = 0
@@ -663,10 +663,12 @@ pub func main = (Init init) {
 }
 `);
 			expect(r.errors).toEqual([]);
-			expect(r.warnings.some((m) => m.includes("never written through"))).toBe(false);
+			expect(r.warnings).toContain(
+				"Ref parameter 'item' is only read — drop 'ref' and the field set here, and 'ref' where it is passed",
+			);
 		});
 
-		test("un-annotated owning reader suggests {}", () => {
+		test("un-annotated owning reader suggests a plain parameter", () => {
 			const r = run(`
 mv struct Inner {
 	var int n = 0
@@ -687,11 +689,11 @@ pub func main = (Init init) {
 `);
 			expect(r.errors).toEqual([]);
 			expect(r.warnings).toContain(
-				"Ref parameter 'item' is never written through — declare an empty field set ('ref Item item {}') so calls keep callers' borrows alive",
+				"Ref parameter 'item' is only read — drop 'ref' here and where it is passed",
 			);
 		});
 
-		test("un-annotated copyable reader suggests taking it by value", () => {
+		test("un-annotated copyable reader suggests a plain parameter", () => {
 			const r = run(`
 struct Item {
 	var int n
@@ -708,7 +710,7 @@ pub func main = (Init init) {
 `);
 			expect(r.errors).toEqual([]);
 			expect(r.warnings).toContain(
-				"Ref parameter 'item' is never written through — take it by value (or drop 'ref')",
+				"Ref parameter 'item' is only read — drop 'ref' here and where it is passed",
 			);
 		});
 
@@ -807,7 +809,112 @@ pub func main = (Init init) {
 }
 `);
 			expect(r.errors).toEqual([]);
-			expect(r.warnings.some((m) => m.includes("never written through"))).toBe(false);
+			expect(r.warnings.some((m) => m.includes("is only read"))).toBe(false);
+		});
+	});
+
+	describe("the plain-parameter suggestion", () => {
+		const ONLY_READ = "is only read";
+		const NODES = `
+mv struct Node {
+	var int n = 0
+
+	pub func bump = (ref self) {
+		self.n += 1
+	}
+}
+
+mv struct Tree {
+	mv nodes = List<Box<Node>>()
+	var int size = 0
+}
+`;
+		const suggested = (functions: string, call: string, setup = "var tree = Tree()") => {
+			const r = run(`${NODES}${functions}
+
+pub func main = (Init init) {
+	${setup}
+	${call}
+}
+`);
+			expect(r.errors).toEqual([]);
+			return r.warnings.some((m) => m.includes(ONLY_READ));
+		};
+
+		test("made for a function that only reads, and valid once followed", () => {
+			const reader = (ref: string) => `func show = (${ref}Tree tree) {
+	var total = 0
+	for node of tree.nodes {
+		total += node.n
+	}
+	total += tree.size
+	Console.write("\\{total}")
+}`;
+			expect(suggested(reader("ref "), "show(ref tree)")).toBe(true);
+			expect(suggested(reader(""), "show(tree)")).toBe(false);
+		});
+
+		test("not made when something borrowed from the parameter is changed", () => {
+			for (const body of [
+				"const node = tree.nodes.at_or_panic(0)\n\tnode.bump()",
+				"var node = tree.nodes.at_or_panic(0)\n\tnode.n = 3",
+				"tree.nodes.at_or_panic(0).bump()",
+				"for node of tree.nodes {\n\t\tnode.bump()\n\t}",
+			]) {
+				const func = `func touch = (ref Tree tree) {\n\t${body}\n}`;
+				expect(suggested(func, "touch(ref tree)"), body).toBe(false);
+			}
+		});
+
+		test("made when the only changes are to locals of its own", () => {
+			const func = `func copy_sizes = (ref Tree tree, out int) {
+	var sizes = List<int>()
+	sizes.push(tree.size)
+	return sizes.length
+}`;
+			expect(suggested(func, 'Console.write("\\{copy_sizes(ref tree)}")')).toBe(true);
+		});
+
+		test("not made for a trait method or a function used as a value", () => {
+			const trait_method = `trait Visitor {
+	func visit = (self, ref Tree tree {})
+}
+
+struct Printer: Visitor {
+	pub func visit = (self, ref Tree tree {}) {
+		Console.write("\\{tree.size}")
+	}
+}`;
+			expect(suggested(trait_method, "Printer().visit(ref tree)")).toBe(false);
+			const value = `func show = (ref Tree tree) {
+	Console.write("\\{tree.size}")
+}
+
+func each = (func(ref Tree) visit, ref Tree tree) {
+	visit(ref tree)
+}`;
+			expect(suggested(value, "each(show, ref tree)")).toBe(false);
+		});
+
+		test("not made for a Box parameter, which can't be plain", () => {
+			const func = `func show = (ref Box<Node> node) {
+	Console.write("\\{node.n}")
+}`;
+			expect(suggested(func, "show(ref node)", "var node = Box<Node>(mv Node())")).toBe(false);
+		});
+
+		test("replacing the whole value gets no field-set advice", () => {
+			const r = run(`${NODES}func reset = (ref Tree tree) {
+	tree = mv Tree()
+}
+
+pub func main = (Init init) {
+	var tree = Tree()
+	reset(ref tree)
+}
+`);
+			expect(r.errors).toEqual([]);
+			expect(r.warnings.filter((m) => m.includes("Ref parameter"))).toEqual([]);
 		});
 	});
 
