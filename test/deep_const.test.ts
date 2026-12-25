@@ -139,4 +139,31 @@ func read = (List<Box<Widget>> list) {
 		const parsed = parse_raw(input);
 		expect(filter_constraint(parsed.errors)).toEqual([]);
 	});
+
+	// The reader's const once landed on the field's own type, so every later
+	// read of a `Box<Widget>`, in any function, was const as well.
+	test("a const read in one function leaves other functions alone", () => {
+		const program = (reader: string) => `
+import System
+${WIDGET}
+mv struct Shelf {
+	mv widgets = Arena<Box<Widget>>()
+	var ArenaRef<Box<Widget>> top = ArenaRef<Box<Widget>>()
+}
+
+func read = (Shelf shelf) {
+	const Box<Widget> w = shelf.widgets.get(shelf.top)
+	${reader}
+}
+
+func change = (ref Shelf shelf) {
+	const Box<Widget> w = shelf.widgets.get(shelf.top)
+	w.set_title("ok")
+}
+`;
+		expect(parse_raw(program("Console.write(w.title)")).errors).toEqual([]);
+		expect(parse_raw(program('w.set_title("no")')).errors.map((e) => e.message)).toEqual([
+			"Cannot call mutating method 'set_title' on a const reference",
+		]);
+	});
 });

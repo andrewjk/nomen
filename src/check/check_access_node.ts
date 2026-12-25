@@ -10,6 +10,7 @@ import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import { is_block_node } from "../nodes/check_node_type.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
+import { clone_type as clone_whole_type } from "../nodes/clone_node.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -1109,6 +1110,9 @@ function check_access_field_node(
 		if (!node.type.is_const_ref && target.node_type === "value") {
 			const base = status.values.findLast((v) => v.name === (target as ValueNode).value);
 			if (base?.type?.is_const_ref) {
+				// The type may be the field declaration's own: flag a copy, or
+				// every other read of the field turns const too.
+				node.type = clone_whole_type(node.type);
 				node.type.is_const_ref = true;
 			}
 		}
