@@ -1024,7 +1024,8 @@ JS `l.set_or_panic(5, 9)` on a one-element list grows it to 6, and
 ## `core/docs/System` pages are out of date
 
 The generated pages don't cover the newer library functions: `Duration`, `Instant`,
-`DateTime`, `Weekday`, `Queue`, `PriorityQueue` and `SortedMap` have no page, `List.md` has no `sort`, `Math.md` no `abs`, `Set.md` no `copy` or `to_list`. `nomen docs`
+`DateTime`, `Weekday`, `Queue`, `PriorityQueue`, `SortedMap`, `Uuid`, `Logger`, `Csv`, `Gzip`,
+`Zlib`, `Deflate`, `Url` and `QueryParams` have no page, `List.md` has no `sort`, `Math.md` no `abs`, `Set.md` no `copy` or `to_list`. `nomen docs`
 regenerates them; nothing checks that they match the source.
 
 ## `--trace` untested on Linux at run time

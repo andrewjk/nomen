@@ -1,3 +1,5 @@
+import System::Text
+
 /**
  * A minimal HTTP/1.1 client built on Tcp, with `https://` over Tls (the
  * platform's TLS, checking the server's certificate). Construct an instance,
@@ -9,7 +11,10 @@
  * the same `Http` code scales from one call to thousands of concurrent coroutines.
  *
  * URLs may carry an explicit port (`http://host:8080/path`); the default is
- * 80 (443 for `https://`) and the default path is `/`. `post` sends `body` with a
+ * 80 (443 for `https://`) and the default path is `/`. A name and password
+ * (`https://ann:secret@host/`) are sent as Basic authentication, unless an
+ * `Authorization` header has been set. Something that isn't a URL (see `Url`) fails
+ * with `HttpError.other`. `post` sends `body` with a
  * matching `Content-Length` and, unless a `Content-Type` header has been set, a
  * `Content-Type: application/x-www-form-urlencoded` header (set `default_content_type`
  * to false to send none); only the response body (after the blank header/body
@@ -51,7 +56,7 @@ pub mv struct Http {
 	 **/
 	// Internal failure code from the most recent request: 0 = success,
 	// 1 = DNS resolution, 2 = socket creation, 3 = connect, 6 = send failed,
-	// 7 = TLS handshake or certificate, 8 = timed out.
+	// 7 = TLS handshake or certificate, 8 = timed out, 9 = not a URL.
 	// Mirrors Tcp's codes on the connect path; the Result-returning wrappers
 	// map it to HttpError.
 	internal var last_error = 0
@@ -195,7 +200,7 @@ pub mv struct Http {
 	 * same name (matched without regard to case) set before. CR and LF characters are
 	 * dropped from both, so a value can't smuggle in another header.
 	 **/
-	pub func set_header = (ref self {extra_headers}, string name, string value) {
+	pub func set_header = (ref self { extra_headers }, string name, string value) {
 		const line = Http.single_line(name) + ": " + Http.single_line(value) + "\r\n"
 		self.extra_headers = Http.without_header(self.extra_headers, name) + line
 	}
@@ -203,14 +208,14 @@ pub mv struct Http {
 	/**
 	 * Stop sending the header `name` (matched without regard to case).
 	 **/
-	pub func remove_header = (ref self {extra_headers}, string name) {
+	pub func remove_header = (ref self { extra_headers }, string name) {
 		self.extra_headers = Http.without_header(self.extra_headers, name)
 	}
 
 	/**
 	 * Stop sending every header `set_header` added.
 	 **/
-	pub func clear_headers = (ref self {extra_headers}) {
+	pub func clear_headers = (ref self { extra_headers }) {
 		self.extra_headers = ""
 	}
 
@@ -277,9 +282,28 @@ pub mv struct Http {
 				return HttpError.timeout
 			}
 			case _ {
-			return HttpError.other
+				return HttpError.other
+			}
 		}
+	}
+
+	/**
+	 * `text` as an `http` or `https` URL, `http` when it doesn't say, or null when it isn't
+	 * one (internal).
+	 **/
+	internal func read_url = (string text, out Url?) {
+		// Sent as they are, these two would end the request line early or be read as `/`.
+		const safe = text.replace_all(" ", "%20").replace_all("\\", "%5C")
+		const start = safe.substring(0, 8).to_lowercase()
+		var full = safe.copy()
+		if !start.starts_with("http://") && !start.starts_with("https://") {
+			full = "http://" + safe
 		}
+		const url = Url.parse_or_null(full)
+		if url == null || url.host == "" {
+			return null
+		}
+		return url
 	}
 
 	/**
@@ -288,53 +312,46 @@ pub mv struct Http {
 	 **/
 	// `body` and its Content-* headers are sent when the body is non-empty or the
 	// method is POST, PUT or PATCH (which always carry one, if only empty).
-	internal func raw_exchange = (ref self {response_headers}, string method, string url, string body, mv out string) {
+	internal func raw_exchange = (
+		ref self { response_headers },
+		string method,
+		string url,
+		string body,
+		mv out string
+	) {
 		self.response_headers = ""
-		// Parse the URL: [http[s]://]host[:port][/path]
-		var host_start = 0
-		var secure = false
-		if url.starts_with("http://") {
-			host_start = 7
+		self.status = 0
+		self.last_error = 9
+		const parsed = Http.read_url(url)
+		if parsed == null {
+			return ""
 		}
-		if url.starts_with("https://") {
-			host_start = 8
-			secure = true
-		}
-		var int slash = url.index_of_from("/", host_start)
-		var int colon = url.index_of_from(":", host_start)
-		var int host_end = url.length
-		if slash >= 0 {
-			host_end = slash
-		}
-		var int name_end = host_end
-		if colon >= 0 {
-			if colon < host_end {
-				name_end = colon
-			}
-		}
-		var default_port = 80
-		if secure {
-			default_port = 443
-		}
-		var port = default_port
-		if name_end != host_end {
-			var string port_text = url.substring(name_end + 1, host_end)
-			port = int.parse(port_text)
-		}
-		var string host = url.substring(host_start, name_end)
+		const secure = parsed.scheme == "https"
+		const port = parsed.port_or_default() ?? 80
+		// The address alone, for connecting: an IPv6 one is in brackets in a URL.
+		const host = parsed.host.replace_first("[", "").replace_first("]", "")
 		// The Host header carries the port when it isn't the scheme's default
 		// (RFC 9110 §7.2): `http://127.0.0.1:9000/x` sends `Host: 127.0.0.1:9000`.
-		var string host_field = url.substring(host_start, name_end)
-		if port != default_port {
-			host_field = url.substring(host_start, host_end)
+		var host_field = parsed.host.copy()
+		if !(secure && port == 443) && (secure || port != 80) {
+			host_field = host_field + ":\{port}"
 		}
-		var path = "/"
-		if slash >= 0 {
-			path = url.substring(slash, url.length)
+		// The fragment stays here: it is for whoever reads the page.
+		var path = parsed.path.copy()
+		if !path.starts_with("/") {
+			path = "/" + path
+		}
+		if parsed.query != "" {
+			path = path + "?" + parsed.query
+		}
+		var login = ""
+		if parsed.user_info != "" && !self.has_header("Authorization") {
+			const text = Url.decode_or_null(parsed.user_info) ?? ""
+			login = "Authorization: Basic " + Base64.encode(text) + "\r\n"
 		}
 
 		// Build the request head.
-		var string request = method + " " + path + " HTTP/1.1\r\nHost: " + host_field + "\r\nConnection: close\r\n" + self.extra_headers
+		var string request = method + " " + path + " HTTP/1.1\r\nHost: " + host_field + "\r\nConnection: close\r\n" + login + self.extra_headers
 		const verb = method.to_uppercase()
 		if body.length > 0 || verb == "POST" || verb == "PUT" || verb == "PATCH" {
 			if self.default_content_type && !self.has_header("Content-Type") {
@@ -427,7 +444,7 @@ pub mv struct Http {
 	 * Send a GET request to `url`. `.ok(body)` with the response body (and `status` set),
 	 * or `.fail(HttpError)` (with `status` 0).
 	 **/
-	pub func get = (ref self {response_headers}, string url, out Result<string, HttpError>) {
+	pub func get = (ref self { response_headers }, string url, out Result<string, HttpError>) {
 		const string response = self.raw_exchange("GET", url, "")
 		if self.last_error == 0 {
 			return Result.ok(response)
@@ -440,7 +457,12 @@ pub mv struct Http {
 	 * `Content-Type` header has been set). `.ok(body)` with
 	 * the response body (and `status` set), or `.fail(HttpError)` (with `status` 0).
 	 **/
-	pub func post = (ref self {response_headers}, string url, string body, out Result<string, HttpError>) {
+	pub func post = (
+		ref self { response_headers },
+		string url,
+		string body,
+		out Result<string, HttpError>
+	) {
 		const string response = self.raw_exchange("POST", url, body)
 		if self.last_error == 0 {
 			return Result.ok(response)
@@ -454,7 +476,13 @@ pub mv struct Http {
 	 * `Content-Length` and the default form `Content-Type` unless one has been set).
 	 * `.ok(body)` with the response body (and `status` set), or `.fail(HttpError)`.
 	 **/
-	pub func send = (ref self {response_headers}, string method, string url, string body, out Result<string, HttpError>) {
+	pub func send = (
+		ref self { response_headers },
+		string method,
+		string url,
+		string body,
+		out Result<string, HttpError>
+	) {
 		const string response = self.raw_exchange(method, url, body)
 		if self.last_error == 0 {
 			return Result.ok(response)
@@ -465,21 +493,31 @@ pub mv struct Http {
 	/**
 	 * Send a PUT request to `url` with `body` as its payload (see `send`).
 	 **/
-	pub func put = (ref self {response_headers}, string url, string body, out Result<string, HttpError>) {
+	pub func put = (
+		ref self { response_headers },
+		string url,
+		string body,
+		out Result<string, HttpError>
+	) {
 		return self.send("PUT", url, body)
 	}
 
 	/**
 	 * Send a PATCH request to `url` with `body` as its payload (see `send`).
 	 **/
-	pub func patch = (ref self {response_headers}, string url, string body, out Result<string, HttpError>) {
+	pub func patch = (
+		ref self { response_headers },
+		string url,
+		string body,
+		out Result<string, HttpError>
+	) {
 		return self.send("PATCH", url, body)
 	}
 
 	/**
 	 * Send a DELETE request to `url` (see `send`).
 	 **/
-	pub func delete = (ref self {response_headers}, string url, out Result<string, HttpError>) {
+	pub func delete = (ref self { response_headers }, string url, out Result<string, HttpError>) {
 		return self.send("DELETE", url, "")
 	}
 }

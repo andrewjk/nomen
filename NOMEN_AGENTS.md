@@ -300,6 +300,8 @@ log.info("listening", ["port", "\{port}"])         // named values, not text glu
 const rows = Csv.parse(text) !! List<List<string>>()        // System::Text; to_text
 const packed = Gzip.compress(text)                          // System::IO; Zlib, Deflate
 const data = Gzip.decompress(upload, limit = 10000000) !! ""   // limit: untrusted data
+const url = Url.parse_or_null(link) ?? Url()                // System::Net; host, path, …
+const next = url.resolve_or_null("../c") ?? url
 ```
 
 Print errors and progress with `Console.write_error_line`, not `write_line`.

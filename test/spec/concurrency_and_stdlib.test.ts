@@ -1386,6 +1386,23 @@ match Gzip.decompress(packed, limit = 1000) {
 		});
 	});
 
+	describe("spec: url", () => {
+		test("parts, links and parameters", () => {
+			const input = `
+var url = Url.parse_or_null("https://example.com:8080/a/b?q=tea#top") ?? Url()
+Console.write_line("\\{url.host} \\{url.path}")       // example.com /a/b
+const port = url.port_or_default() ?? 0             // 8080; 443 if it weren't there
+const q = url.query_value("q") ?? ""                // tea
+const next = url.resolve_or_null("../c") ?? Url()   // https://example.com:8080/c
+
+var params = QueryParams()
+params.add("q", "tea & cake")
+url.query = params.to_string()                      // q=tea+%26+cake
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: files", () => {
 		test("File one-call functions", () => {
 			const input = `

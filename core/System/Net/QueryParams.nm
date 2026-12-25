@@ -1,0 +1,128 @@
+/**
+ * The names and values in a URL's query or a web form, in order. A name can be there more
+ * than once.
+ *
+ * ```
+ * var params = QueryParams()
+ * params.add("q", "tea & cake")
+ * params.add("page", "2")
+ * const text = params.to_string()                     // q=tea+%26+cake&page=2
+ * const page = QueryParams.parse(text).get_or_null("page") ?? "1"
+ * ```
+ **/
+pub mv struct QueryParams: Stringable {
+	/**
+	 * How many there are, counting each repeat of a name.
+	 **/
+	pub var length = 0
+	/**
+	 * The names (internal storage).
+	 **/
+	internal mv names = List<string>()
+	/**
+	 * The value of each name (internal storage).
+	 **/
+	internal mv values = List<string>()
+
+	/**
+	 * No parameters yet.
+	 **/
+	pub func #init = (ref self) {
+	}
+
+	/**
+	 * Read `text`, such as `q=tea&page=2`. A `+` is a space, and a name without `=` has the
+	 * value "". Anything can be read, so a `%` that isn't followed by two hex digits is kept.
+	 **/
+	pub func parse = (string text, out QueryParams) {
+		var params = QueryParams()
+		for part of text.split("&") {
+			if part != "" {
+				var equals = part.index_of("=")
+				if equals < 0 {
+					equals = part.length
+				}
+				const name = url_decode(part.substring(0, equals), true)
+				const value = url_decode(part.substring(equals + 1, part.length), true)
+				params.add(name, value)
+			}
+		}
+		return params
+	}
+
+	/**
+	 * Add `name` with `value` at the end, after any of the same name.
+	 **/
+	pub func add = (ref self { names, values }, string name, string value) {
+		self.names.push(name.copy())
+		self.values.push(value.copy())
+		self.length += 1
+	}
+
+	/**
+	 * Make `value` the only one for `name`.
+	 **/
+	pub func set = (ref self { names, values }, string name, string value) {
+		self.remove(name)
+		self.add(name, value)
+	}
+
+	/**
+	 * Take out every `name`.
+	 **/
+	pub func remove = (ref self { names, values }, string name) {
+		var i = self.names.length - 1
+		while i >= 0; i -= 1 {
+			if self.names.at_or_panic(i) == name {
+				var _ = self.names.remove_at_or_panic(i)
+				var _ = self.values.remove_at_or_panic(i)
+				self.length -= 1
+			}
+		}
+	}
+
+	/**
+	 * Whether `name` is there.
+	 **/
+	pub func has = (self, string name, out bool) => self.names.contains(name)
+
+	/**
+	 * The first value of `name`, or null when it isn't there.
+	 **/
+	pub func get_or_null = (self, string name, out string?) {
+		const i = self.names.index_of(name)
+		if i < 0 {
+			return null
+		}
+		return self.values.at_or_panic(i).copy()
+	}
+
+	/**
+	 * Every value of `name`, in order.
+	 **/
+	pub func get_all = (self, string name, out List<string>) {
+		var found = List<string>()
+		for i of 0..self.names.length {
+			if self.names.at(i) == name {
+				found.push(self.values.at_or_panic(i).copy())
+			}
+		}
+		return found
+	}
+
+	/**
+	 * It as text to put after the `?` of a URL, or to send as a form.
+	 **/
+	pub func to_string = (self, mv out string) {
+		var sb = StringBuilder()
+		for i of 0..self.names.length {
+			if i > 0 {
+				sb.append("&")
+			}
+			sb.append_string_view(url_encode(self.names.at(i), true))
+			sb.append("=")
+			sb.append_string_view(url_encode(self.values.at_or_panic(i), true))
+		}
+		return sb.to_string()
+	}
+}

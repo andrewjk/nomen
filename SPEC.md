@@ -6454,6 +6454,8 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [Tls](core/System/Net/Tls.nm)                                      | TLS connections using the platform's TLS (clients check certificates)                                  |
 | [Http](core/System/Net/Http.nm)                                    | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`                                     |
 | [HttpServer](core/System/Net/HttpServer.nm)                        | HTTP/1.1 server (HTTPS via `listen_tls`) that accepts `HttpConnection`s                                |
+| [Url](core/System/Net/Url.nm)                                      | take URLs apart, change them and follow links; see [Url](#url)                                         |
+| [QueryParams](core/System/Net/QueryParams.nm)                      | the names and values in a URL's query; see [Url](#url)                                                 |
 | [Process](core/System/Process.nm)                                  | run programs: capture output, pipe stdin, spawn and kill children                                      |
 | [Env](core/System/Env.nm)                                          | this program's environment variables: `get` (`string?`), `set`, `remove`, `erase` (for secrets)        |
 | [Signal](core/System/Signal.nm)                                    | notice Ctrl-C instead of being stopped by it: `catch_interrupt`, `interrupted`                         |
@@ -7581,6 +7583,29 @@ A few bytes can hold gigabytes, so give a `limit` when the data comes from someo
 else. `Gzip` and `Zlib` carry a checksum and fail with `bad_checksum` when the data was
 damaged; `Deflate` has none. The other failures are `invalid` and `truncated`. The whole
 input and output are in memory; there is no streaming yet.
+
+### Url
+
+`Url` (`import System::Net`) takes a URL apart (RFC 3986). Change a part, and
+`to_string` puts it back together:
+
+```
+var url = Url.parse_or_null("https://example.com:8080/a/b?q=tea#top") ?? Url()
+Console.write_line("\{url.host} \{url.path}")       // example.com /a/b
+const port = url.port_or_default() ?? 0             // 8080; 443 if it weren't there
+const q = url.query_value("q") ?? ""                // tea
+const next = url.resolve_or_null("../c") ?? Url()   // https://example.com:8080/c
+
+var params = QueryParams()
+params.add("q", "tea & cake")
+url.query = params.to_string()                      // q=tea+%26+cake
+```
+
+The parts are `scheme`, `user_info`, `host`, `port`, `path`, `query` and `fragment`,
+and one that isn't there is `""` (`null` for `port`). They are kept as a URL writes
+them: `Url.encode` makes any text safe to put in one, and `Url.decode_or_null` reads it
+back. `parse_or_null` takes relative URLs too, and gives `null` for text with spaces,
+control characters or `\`. It doesn't convert international host names.
 
 ## Concurrency
 

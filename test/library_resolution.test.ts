@@ -58,6 +58,23 @@ pub func main = () {
 		expect(parsed.errors).toEqual([]);
 	});
 
+	test("a library file importing System::Text does not drag Controls in either", () => {
+		// Url.nm has `import System::Text`: the folder, not Controls/Text.nm.
+		const input = `
+import System
+import System::Net
+
+pub func main = () {
+	const u = Url()
+	Console.write_line(u.to_string())
+}
+`;
+		const resolved = resolve_linked_types(input, get_library(core));
+		expect(resolved).toContain("pub mv struct Url");
+		expect(resolved).not.toContain("objc_msgSend");
+		expect(resolved).not.toContain("NSWindow");
+	});
+
 	test("types genuinely referenced by name still resolve", () => {
 		const input = `
 import System

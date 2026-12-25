@@ -415,6 +415,13 @@ function scan_file(source: string): FileScan {
 	};
 	for (let i = 0; i < tokens.length; i++) {
 		const value = tokens[i].value;
+		// A namespace path isn't a type: `import System::Text` doesn't need the
+		// `Text` control (and with it AppKit).
+		if (value === "import") {
+			while (tokens[i + 2]?.value === "::") i += 2;
+			i += 1;
+			continue;
+		}
 		// The `T ! E` / `out ! E` result forms desugar to `Result` /
 		// `UnitResult` at parse time, so the source never names them —
 		// the same rule parse.ts applies to user programs.
@@ -477,7 +484,7 @@ export function enable_library_scan_cache_for(module_url: string): void {
 	}
 }
 
-const SCAN_CACHE_VERSION = 1;
+const SCAN_CACHE_VERSION = 2;
 
 interface ScanCache {
 	/** The scan of `source`, from the cache or fresh. */

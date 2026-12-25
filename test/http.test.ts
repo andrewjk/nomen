@@ -529,6 +529,79 @@ pub func main = () {
 		{ raw: true },
 	);
 
+	batch.test(
+		"what a URL's parts become in a request",
+		`import System
+import System::Net
+
+// Answer \`count\` requests with the request line, Host and Authorization they had.
+func echo = (ref Tcp listener, int count) {
+	for _ of 0..count {
+		var conn = listener.accept() !! return
+		if conn.fd < 0 {
+			return
+		}
+		var text = ""
+		while !text.contains("\\r\\n\\r\\n") {
+			const more = conn.recv(512)
+			if more.length == 0 {
+				break
+			}
+			text = text + more
+		}
+		var reply = ""
+		for line of text.split("\\r\\n") {
+			if line.starts_with("GET") || line.starts_with("Host") || line.starts_with("Auth") {
+				reply = reply + line.to_string() + ";"
+			}
+		}
+		conn.send("HTTP/1.1 200 OK\\r\\nContent-Length: \\{reply.length}\\r\\n\\r\\n" + reply)
+		conn.close()
+	}
+}
+
+pub func main = () {
+	var listener = Tcp.listen(18191, 16)
+	if listener.fd < 0 {
+		Console.write_line("listen failed")
+		return
+	}
+	async {
+		const handler = Coroutine(echo(ref listener, 5)).start()
+		for url of ["http://127.0.0.1:18191?q=1", "127.0.0.1:18191/a b#part", "HTTP://127.0.0.1:18191/x/?next=http://h/#y", "http://ann:s%20t@127.0.0.1:18191/"] {
+			var h = Http()
+			Console.write_line(h.get(url) !! "failed")
+		}
+		var own = Http()
+		own.set_header("Authorization", "Bearer t")
+		Console.write_line(own.get("http://ann:pw@127.0.0.1:18191/") !! "failed")
+		handler.wait()
+	}
+	listener.close()
+	for bad of ["", "http://", "http://h:99999/", "http://a<b/"] {
+		var h = Http()
+		match h.get(bad) {
+			case .ok(_) -> Console.write("sent?! ")
+			case .fail(e) {
+				match e {
+					case .other -> Console.write("other ")
+					case _ -> Console.write("wrong error ")
+				}
+			}
+		}
+	}
+}
+`,
+		"http_url_parts",
+		`GET /?q=1 HTTP/1.1;Host: 127.0.0.1:18191;
+GET /a%20b HTTP/1.1;Host: 127.0.0.1:18191;
+GET /x/?next=http://h/ HTTP/1.1;Host: 127.0.0.1:18191;
+GET / HTTP/1.1;Host: 127.0.0.1:18191;Authorization: Basic YW5uOnMgdA==;
+GET / HTTP/1.1;Host: 127.0.0.1:18191;Authorization: Bearer t;
+other other other other `,
+		{ raw: true },
+	);
+
 	test.skipIf(!process.env.NOMEN_NETWORK_TESTS)(
 		"https fetches a public page, and refuses an expired certificate",
 		async () => {

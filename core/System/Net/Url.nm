@@ -1,0 +1,547 @@
+import System::Text
+
+/**
+ * A URL taken apart (RFC 3986): change a part, and `to_string` puts it back together.
+ *
+ * ```
+ * var url = Url.parse_or_null("https://example.com:8080/a/b?q=tea#top") ?? Url()
+ * Console.write_line("\{url.host} \{url.port ?? 443} \{url.path}")   // example.com 8080 /a/b
+ * const q = url.query_value("q") ?? ""                            // tea
+ * const next = url.resolve_or_null("../c") ?? Url()               // https://example.com:8080/c
+ *
+ * var params = QueryParams()
+ * params.add("q", "tea & cake")
+ * url.query = params.to_string()                                  // q=tea+%26+cake
+ * ```
+ *
+ * The parts are kept as they are written in a URL, with `%20` for a space. `Url.encode`
+ * makes any text safe to put in one, and `Url.decode_or_null` reads it back.
+ **/
+pub mv struct Url: Stringable {
+	/**
+	 * What comes before the first `:`, in lower case: `https`. "" for a relative URL.
+	 **/
+	pub mv scheme = ""
+	/**
+	 * The name, and maybe a password, before an `@`: `ann:secret`. "" for none.
+	 **/
+	pub mv user_info = ""
+	/**
+	 * The host, in lower case: a name, or an address, an IPv6 one in its brackets. "" for none.
+	 **/
+	pub mv host = ""
+	/**
+	 * The port, or null when the URL doesn't give one (see `port_or_default`).
+	 **/
+	pub var int? port = null
+	/**
+	 * The path, with its first `/`: `/a/b`. "" for none.
+	 **/
+	pub mv path = ""
+	/**
+	 * What comes after the `?`, without it (see `QueryParams`). "" for none.
+	 **/
+	pub mv query = ""
+	/**
+	 * What comes after the `#`, without it. "" for none.
+	 **/
+	pub mv fragment = ""
+	/**
+	 * Whether `//` was there with no host after it, as in `file:///etc/hosts` (internal).
+	 **/
+	internal var empty_host = false
+
+	/**
+	 * An empty URL, to fill in.
+	 **/
+	pub func #init = (ref self) {
+	}
+
+	/**
+	 * Take `text` apart, or null when it isn't a URL. A relative one, such as `/a?b=c`, is
+	 * read too, with no scheme or host. Spaces, control characters and `\` are never
+	 * accepted; write them with `Url.encode`.
+	 **/
+	pub func parse_or_null = (string text, out Url?) {
+		for i of 0..text.length {
+			const code = text.char_code_at(i)
+			if code <= 32 || code == 127 || code == 92 {
+				return null
+			}
+		}
+		var url = Url()
+		var end = text.length
+		const hash = text.index_of("#")
+		if hash >= 0 {
+			url.fragment = text.substring(hash + 1, end)
+			end = hash
+		}
+		const question = text.index_of("?")
+		if question >= 0 && question < end {
+			url.query = text.substring(question + 1, end)
+			end = question
+		}
+		var start = 0
+		const colon = text.index_of(":")
+		var slash = text.index_of("/")
+		if slash < 0 || slash > end {
+			slash = end
+		}
+		if colon >= 0 && colon < slash {
+			if !is_url_scheme(text, colon) {
+				return null
+			}
+			url.scheme = text.substring(0, colon).to_lowercase()
+			start = colon + 1
+		}
+		if start + 1 < end && text.index_of_from("//", start) == start {
+			start += 2
+			var stop = text.index_of_from("/", start)
+			if stop < 0 || stop > end {
+				stop = end
+			}
+			if !url.read_authority(text.substring(start, stop)) {
+				return null
+			}
+			start = stop
+		}
+		url.path = text.substring(start, end)
+		return url
+	}
+
+	/**
+	 * Fill in the user, host and port from what is between `//` and the path. False when
+	 * they aren't right (internal).
+	 **/
+	internal func read_authority = (ref self { host, user_info }, string text, out bool) {
+		if text == "" {
+			self.empty_host = true
+			return true
+		}
+		var start = 0
+		const at = text.index_of("@")
+		if at >= 0 {
+			// Two of them could be read either way, which is how a link is made to look
+			// as if it goes somewhere else.
+			if text.last_index_of("@") != at {
+				return false
+			}
+			self.user_info = text.substring(0, at)
+			start = at + 1
+		}
+		var stop = text.length
+		var after = text.index_of_from(":", start)
+		if text.char_code_at_or(start, 0) == 91 {
+			const close = text.index_of_from("]", start)
+			if close < 0 {
+				return false
+			}
+			after = close + 1
+			if after < stop && text.char_code_at_or(after, 0) != 58 {
+				return false
+			}
+			if after == stop {
+				after = -1
+			}
+		}
+		if after >= 0 {
+			if after + 1 < stop {
+				const port = url_port(text, after + 1)
+				if port < 0 {
+					return false
+				}
+				self.port = port
+			}
+			stop = after
+		}
+		if stop == start {
+			return false
+		}
+		self.host = text.substring(start, stop).to_lowercase()
+		return is_url_host(self.host)
+	}
+
+	/**
+	 * The URL as text.
+	 **/
+	pub func to_string = (self, mv out string) {
+		var sb = StringBuilder()
+		if self.scheme != "" {
+			sb.append(self.scheme)
+			sb.append(":")
+		}
+		const has_host = self.host != "" || self.empty_host
+		if has_host {
+			sb.append("//")
+			if self.user_info != "" {
+				sb.append(self.user_info)
+				sb.append("@")
+			}
+			sb.append(self.host)
+			const port = self.port
+			if port != null {
+				sb.append(":")
+				sb.append(port)
+			}
+			if self.path != "" && !self.path.starts_with("/") {
+				sb.append("/")
+			}
+		} else {
+			// A path that would be read back as a host, or as a scheme.
+			if self.path.starts_with("//") {
+				sb.append("/.")
+			}
+			if self.scheme == "" && url_first_part_has_colon(self.path) {
+				sb.append("./")
+			}
+		}
+		sb.append(self.path)
+		if self.query != "" {
+			sb.append("?")
+			sb.append(self.query)
+		}
+		if self.fragment != "" {
+			sb.append("#")
+			sb.append(self.fragment)
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * The port, or the usual one for the scheme: 80 for `http` and `ws`, 443 for `https` and
+	 * `wss`. Null when there is neither.
+	 **/
+	pub func port_or_default = (self, out int?) {
+		const port = self.port
+		if port != null {
+			return port
+		}
+		switch {
+			case self.scheme == "http" || self.scheme == "ws" {
+				return 80
+			}
+			case self.scheme == "https" || self.scheme == "wss" {
+				return 443
+			}
+		}
+		return null
+	}
+
+	/**
+	 * Where `link` goes from here, as a browser works it out: `../c`, `?page=2`, `/top` and
+	 * `//other.com/x` all start from this URL, and a full URL replaces it. Null when `link`
+	 * isn't a URL.
+	 **/
+	pub func resolve_or_null = (self, string link, out Url?) {
+		const found = Url.parse_or_null(link)
+		if found == null {
+			return null
+		}
+		var url = Url()
+		url.fragment = found.fragment.copy()
+		url.query = found.query.copy()
+		if found.scheme != "" || found.host != "" || found.empty_host {
+			url.scheme = found.scheme.copy()
+			if found.scheme == "" {
+				url.scheme = self.scheme.copy()
+			}
+			url.user_info = found.user_info.copy()
+			url.host = found.host.copy()
+			url.port = found.port
+			url.empty_host = found.empty_host
+			url.path = url_without_dots(found.path)
+			return url
+		}
+		url.scheme = self.scheme.copy()
+		url.user_info = self.user_info.copy()
+		url.host = self.host.copy()
+		url.port = self.port
+		url.empty_host = self.empty_host
+		switch {
+			case found.path == "" {
+				url.path = self.path.copy()
+				if !link.starts_with("?") {
+					url.query = self.query.copy()
+				}
+			}
+			case found.path.starts_with("/") {
+				url.path = url_without_dots(found.path)
+			}
+			case _ {
+				const folder = self.path.substring(0, self.path.last_index_of("/") + 1)
+				if folder == "" && (self.host != "" || self.empty_host) {
+					url.path = url_without_dots("/" + found.path)
+				} else {
+					url.path = url_without_dots(folder + found.path)
+				}
+			}
+		}
+		return url
+	}
+
+	/**
+	 * The value of the first query parameter called `name`, decoded, or null when there is
+	 * none. Use `QueryParams.parse(url.query)` to read more than one.
+	 **/
+	pub func query_value = (self, string name, out string?) {
+		return QueryParams.parse(self.query).get_or_null(name)
+	}
+
+	/**
+	 * `text` made safe to put in any part of a URL: everything but letters, digits, `-`,
+	 * `.`, `_` and `~` becomes `%` and two hex digits for each byte.
+	 **/
+	pub func encode = (string text, mv out string) => url_encode(text, false)
+
+	/**
+	 * `text` with each `%` and its two hex digits read back, or null when a `%` has no two
+	 * hex digits after it.
+	 **/
+	pub func decode_or_null = (string text, out string?) {
+		for i of 0..text.length {
+			if text.char_code_at(i) == 37 {
+				if url_digit(text.char_code_at_or(
+						i + 1,
+						0,
+					)) < 0 || url_digit(text.char_code_at_or(i + 2, 0)) < 0 {
+					return null
+				}
+			}
+		}
+		return url_decode(text, false)
+	}
+}
+
+// Whether the characters before `end` can be a scheme: a letter, then letters, digits,
+// `+`, `-` and `.`.
+func is_url_scheme = (view string text, int end, out bool) {
+	for i of 0..end {
+		const c = text.at_or(i, ' ')
+		const extra = c.is_digit() || c == '+' || c == '-' || c == '.'
+		if !c.is_alpha() && (i == 0 || !extra) {
+			return false
+		}
+	}
+	return end > 0
+}
+
+// Whether `host` has only what a host can: in brackets, an IPv6 address; else no
+// character that means something else in a URL.
+func is_url_host = (view string host, out bool) {
+	const inside = host.char_code_at_or(0, 0) == 91
+	for i of 0..host.length {
+		const c = host.at(i)
+		if inside {
+			const hex = url_digit(c as int) >= 0
+			const edge = (c == '[' && i == 0) || (c == ']' && i == host.length - 1)
+			if !hex && !edge && c != ':' && c != '.' {
+				return false
+			}
+		} else {
+			if "[]<>\"^`{|}:".index_of(c.to_string()) >= 0 {
+				return false
+			}
+		}
+	}
+	return !inside || host.length > 3
+}
+
+// The port number from `start` to the end, or -1.
+func url_port = (view string text, int start, out int) {
+	var port = 0
+	for i of start..text.length {
+		const digit = text.char_code_at_or(i, 0) - 48
+		if digit < 0 || digit > 9 {
+			return -1
+		}
+		port = port * 10 + digit
+		if port > 65535 {
+			return -1
+		}
+	}
+	return port
+}
+
+func url_first_part_has_colon = (view string path, out bool) {
+	const colon = path.index_of(":")
+	const slash = path.index_of("/")
+	return colon >= 0 && (slash < 0 || colon < slash)
+}
+
+// `path` with its `.` and `..` parts worked out (RFC 3986 section 5.2.4).
+func url_without_dots = (string path, mv out string) {
+	const rooted = path.starts_with("/")
+	const parts = path.split("/")
+	var kept = List<string>()
+	var first = 0
+	if rooted {
+		first = 1
+	}
+	for i of first..parts.length {
+		const part = parts.at_or_panic(i)
+		const last = i == parts.length - 1
+		switch {
+			case part == "." {
+				if last {
+					kept.push("")
+				}
+			}
+			case part == ".." {
+				if kept.length > 0 {
+					var _ = kept.pop()
+				}
+				if last {
+					kept.push("")
+				}
+			}
+			case _ {
+				kept.push(part.copy())
+			}
+		}
+	}
+	var sb = StringBuilder()
+	for i of 0..kept.length {
+		if rooted || i > 0 {
+			sb.append("/")
+		}
+		sb.append_string_view(kept.at(i))
+	}
+	return sb.to_string()
+}
+
+func url_encode = (string text, bool plus, mv out string) {
+	var sb = StringBuilder()
+	var i = 0
+	while i < text.length {
+		const c = text.at_or(i, ' ')
+		const code = text.char_code_at_or(i, 0)
+		switch {
+			case c.is_alphanumeric() || c == '-' || c == '.' || c == '_' || c == '~' {
+				sb.append(c)
+				i += 1
+			}
+			case plus && c == ' ' {
+				sb.append("+")
+				i += 1
+			}
+			case code < 128 {
+				url_append_byte(ref sb, code)
+				i += 1
+			}
+			case _ {
+				#if META.arch == "js" {
+					// A string here holds UTF-16, so go by whole characters.
+					const char = Utf8.decode_at(text, i)
+					url_append_utf8(ref sb, char.code_point)
+					i += char.byte_length
+				} else {
+					url_append_byte(ref sb, code)
+					i += 1
+				}
+			}
+		}
+	}
+	return sb.to_string()
+}
+
+func url_append_byte = (ref StringBuilder sb, int byte) {
+	const digits = "0123456789ABCDEF"
+	sb.append("%")
+	sb.append(digits.at_or((byte >> 4) & 15, '0'))
+	sb.append(digits.at_or(byte & 15, '0'))
+}
+
+#if META.arch == "js" {
+	func url_append_utf8 = (ref StringBuilder sb, int code) {
+		switch {
+			case code < 2048 {
+				url_append_byte(ref sb, 192 | (code >> 6))
+			}
+			case code < 65536 {
+				url_append_byte(ref sb, 224 | (code >> 12))
+				url_append_byte(ref sb, 128 | ((code >> 6) & 63))
+			}
+			case _ {
+				url_append_byte(ref sb, 240 | (code >> 18))
+				url_append_byte(ref sb, 128 | ((code >> 12) & 63))
+				url_append_byte(ref sb, 128 | ((code >> 6) & 63))
+			}
+		}
+		url_append_byte(ref sb, 128 | (code & 63))
+	}
+}
+
+// `text` with its `%XX`s read, and each `+` as a space when `plus`. A `%` without two hex
+// digits stands for itself.
+func url_decode = (string text, bool plus, mv out string) {
+	var sb = StringBuilder()
+	var i = 0
+	// On JS: the code point being put together from its bytes, and how many are to come.
+	var point = 0
+	var left = 0
+	while i < text.length {
+		const code = text.char_code_at_or(i, 0)
+		const high = url_digit(text.char_code_at_or(i + 1, 0))
+		const low = url_digit(text.char_code_at_or(i + 2, 0))
+		if code == 37 && high >= 0 && low >= 0 {
+			const byte = high * 16 + low
+			i += 3
+			#if META.arch == "js" {
+				switch {
+					case byte < 128 {
+						sb.append(byte as char)
+						left = 0
+					}
+					case byte < 192 {
+						if left > 0 {
+							point = (point << 6) | (byte & 63)
+							left -= 1
+							if left == 0 {
+								sb.append(Utf8.encode(point))
+							}
+						}
+					}
+					case byte < 224 {
+						point = byte & 31
+						left = 1
+					}
+					case byte < 240 {
+						point = byte & 15
+						left = 2
+					}
+					case _ {
+						point = byte & 7
+						left = 3
+					}
+				}
+			} else {
+				sb.append(byte as char)
+			}
+		} else {
+			if plus && code == 43 {
+				sb.append(" ")
+			} else {
+				sb.append(text.at_or(i, ' '))
+			}
+			left = 0
+			i += 1
+		}
+	}
+	return sb.to_string()
+}
+
+// The value of a hex digit's code, or -1.
+func url_digit = (int code, out int) {
+	switch {
+		case code >= 48 && code <= 57 {
+			return code - 48
+		}
+		case code >= 97 && code <= 102 {
+			return code - 87
+		}
+		case code >= 65 && code <= 70 {
+			return code - 55
+		}
+	}
+	return -1
+}

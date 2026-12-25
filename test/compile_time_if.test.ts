@@ -356,3 +356,16 @@ test("a kept #if return plus a trailing return builds on C", () => {
 	expect(body).toContain("11L");
 	expect(body).not.toContain("35L");
 });
+
+test("a function inside a file-scope #if belongs to its file's namespace", () => {
+	// Url.nm keeps a JS-only helper in one. Without a namespace, its own file couldn't call it.
+	const parsed = parse(
+		`import System\nimport System::Net\npub func main = () { Console.write(Url.encode("ü")) }`,
+		system,
+		undefined,
+		{ arch: "js" },
+	);
+	expect(parsed.errors).toEqual([]);
+	const helper = parsed.root.statements.find((s) => (s as any).name === "url_append_utf8");
+	expect((helper as any)?.namespace).toBe("System::Net");
+});

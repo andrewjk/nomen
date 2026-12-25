@@ -827,11 +827,12 @@ const BASE_TYPES = [
 // module whose name doesn't match one of its own types (e.g. `Geometry`, which
 // declares `Size`/`Frame`/…) would otherwise never be pulled in.
 function module_type_names(dep: string, library: Library): string[] | undefined {
-	const base = dep.includes("::") ? dep.split("::").pop()! : dep;
+	// The whole path has to match: `System::Text` is the folder, not the file
+	// `Controls/Text.nm` (which would bring in AppKit).
+	const suffix = `/${dep.split("::").join("/")}.nm`;
 	const found: string[] = [];
 	for (const [name, entry] of library.types) {
-		const src_base = entry.path.split("/").pop()!.replace(/\.nm$/, "");
-		if (src_base === base) found.push(name);
+		if (entry.path.split(path.sep).join("/").endsWith(suffix)) found.push(name);
 	}
 	return found.length ? found : undefined;
 }
