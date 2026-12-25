@@ -617,6 +617,23 @@ pub func main = () { Console.write("x") }
 	});
 
 	describe("spec: field access", () => {
+		test("a field is read from a value, not the type", () => {
+			const input = `
+struct Circle {
+    pub const sides = 1
+    var float radius
+
+    pub func pi = (out float) => 3.14159
+}
+
+const pi = Circle.pi()
+const sides = Circle.sides
+`;
+			const errors = compile_module(input);
+			expect(errors).toHaveLength(1);
+			expect(errors[0].message).toMatch(/^'sides' is a field of each 'Circle' value/);
+		});
+
 		test("access struct field", () => {
 			const input = `
 struct Point {

@@ -1218,6 +1218,33 @@ pub func main = () {
 			);
 		});
 
+		test("a field cannot be read from the type", () => {
+			const input = `
+struct Counter {
+	pub const step = 2
+	var count = 0
+}
+struct Slot<T> {
+	pub var size = 1
+	var T? value = null
+}
+pub func main = () {
+	const a = Counter.step
+	const b = Counter.count
+	const c = Slot<int>.size
+	const Counter = Counter()
+	const d = Counter.step
+}
+`;
+			const field = (name: string, type: string) =>
+				`'${name}' is a field of each '${type}' value — read it from one ('value.${name}'), or declare a function without 'self' to call on the type`;
+			expect(parse(input).errors.map((e) => e.message)).toEqual([
+				field("step", "Counter"),
+				field("count", "Counter"),
+				field("size", "Slot"),
+			]);
+		});
+
 		test("capital-S 'Self' is not a type — spell '#self'", () => {
 			// `Self` is reserved (and undocumented). The struct's own type in
 			// trait signatures spells the `#self` placeholder — including in a

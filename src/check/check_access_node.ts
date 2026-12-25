@@ -1036,6 +1036,16 @@ function check_access_field_node(
 			}
 		}
 	}
+	if (field && names_a_type(target, status)) {
+		// A field, `const` or not, lives in an instance: a type has none to read.
+		add_error(
+			status,
+			"instance_field_on_type",
+			`'${node.name}' is a field of each '${(target as ValueNode).value}' value — read it from one ('value.${node.name}'), or declare a function without 'self' to call on the type`,
+			node.start,
+		);
+		return false;
+	}
 	if (field) {
 		// Scope gate (docs/SCOPING.md): the accessing file must reach the
 		// field's namespace — its own, an ancestor, or an import;
@@ -1140,6 +1150,22 @@ function check_access_field_node(
 	}
 
 	return true;
+}
+
+/**
+ * Whether `target` is a type itself: a bare word that names a declared type,
+ * with no value of that name in scope (`Task`, not `task`). Hoisted receiver
+ * temps and chained receivers are instances.
+ */
+function names_a_type(target: BaseNode, status: CheckStatus): boolean {
+	if (target.node_type !== "value") return false;
+	const { value, qualifier } = target as ValueNode;
+	return (
+		!!value &&
+		value !== "self" &&
+		!status.values.some((v) => v.name === value) &&
+		!!resolve_declared_type(value, status, qualifier)
+	);
 }
 
 export function check_access_function_node(
@@ -1654,15 +1680,7 @@ export function check_access_function_node(
 	// called on the TYPE. Whether a member is static must not depend on the
 	// call's context, so the receiver form has to match the declaration —
 	// `Type.static(...)` / `instance.method(...)` are the only valid shapes.
-	// A receiver is the type itself when it is a bare word that names a
-	// declared type and no value of that name is in scope (`Task`, not
-	// `task`); hoisted receiver temps and chained receivers are instances.
-	const receiver_word = target.node_type === "value" ? (target as ValueNode).value : undefined;
-	const receiver_is_type_name =
-		!!receiver_word &&
-		receiver_word !== "self" &&
-		!status.values.some((v) => v.name === receiver_word) &&
-		!!resolve_declared_type(receiver_word, status, (target as ValueNode).qualifier);
+	const receiver_is_type_name = names_a_type(target, status);
 	if (func.params[0]?.is_self_param && receiver_is_type_name) {
 		add_error(
 			status,

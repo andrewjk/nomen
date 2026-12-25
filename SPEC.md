@@ -5018,6 +5018,23 @@ const point = Point(5, 10)
 const x = point.x
 ```
 
+A field belongs to a value, even one declared `const` with a default. Reading it
+from the type is an error. For a constant you can read from the type, declare a
+function without `self`:
+
+```
+struct Circle {
+    pub const sides = 1
+    var float radius
+
+    pub func pi = (out float) => 3.14159
+}
+
+const pi = Circle.pi()
+const sides = Circle.sides
+// Error: 'sides' is a field of each 'Circle' value
+```
+
 ### Method Calls
 
 A method that declares `self` or `ref self` is an **instance method**, which you

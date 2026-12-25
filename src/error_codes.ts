@@ -283,6 +283,7 @@ export const ERROR_CODES = {
 	in_is_not_nomen: "error",
 	increment_is_not_nomen: "error",
 	inline_containment_cycle: "error",
+	instance_field_on_type: "error",
 	instance_method_on_type: "error",
 	instantiates_owning_type: "error",
 	internal_backend_error: "error",
