@@ -249,7 +249,7 @@ sink += ops.length
 	});
 
 	test("c: push and main contain no per-element malloc/free", () => {
-		const parsed = parse_with_imports(IDIOM);
+		const parsed = parse_with_imports(IDIOM, { skip_dead_library: false });
 		expect(parsed.errors).toEqual([]);
 		const code = build(parsed.root, { arch: "c", audit: false }).code;
 		const push_start = code.indexOf("void List_Op_push(");

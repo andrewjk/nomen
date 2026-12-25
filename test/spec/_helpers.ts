@@ -1,5 +1,6 @@
 import { get_library } from "../../src/lib.ts";
 import parse from "../../src/parse.ts";
+import { skips_dead_library } from "../parse_with_imports.ts";
 
 export const core = get_library(import.meta.dirname.replace(/test\/spec$/, "core"));
 
@@ -41,7 +42,11 @@ export function compile_module(
 	// Spec snippets are trusted like the rest of the suite: the examples drive
 	// System internals (e.g. `Buffer`) that user builds keep locked down.
 	return assert_lint_clean(
-		parse(source, core, undefined, { allow_internal: true, ...options }),
+		parse(source, core, undefined, {
+			allow_internal: true,
+			skip_dead_library: skips_dead_library(options?.arch),
+			...options,
+		}),
 		source,
 	);
 }

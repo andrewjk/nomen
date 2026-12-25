@@ -257,7 +257,7 @@ export function system_lib_fresh(arch: "c" | "aarch64", audit: boolean, gui = fa
  * frameworks; it spares each GUI test the aarch64 optimizer's pass over the
  * whole Controls library (~25 s a test).
  */
-function canonical_program(gui = false): string {
+export function canonical_program(gui = false): string {
 	const lib = get_library(path.resolve("core"));
 
 	// Primitive type names can't be declared as identifiers (they'd collide

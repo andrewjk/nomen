@@ -201,6 +201,9 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 	const mark = (func: FunctionNode): void => {
 		if (!skippable(func)) return;
 		func.body_skipped = true;
+		// Nothing reads a skipped body (a skip that proves wrong starts again
+		// from the source), so no later pass should walk it either.
+		func.statements = [];
 		count++;
 	};
 	for (const unit of units) if (!unit.live) mark(unit.func);
@@ -211,7 +214,6 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 	return count;
 }
 
-/** Whether a library function's body may be skipped when unnamed. */
 /**
  * Whether a library generic's instance method can wait for a call before
  * its body is checked (monomorphize): only a resolved call or function
@@ -247,6 +249,7 @@ export function raw_names_in(funcs: FunctionNode[]): Set<string> {
 	return names;
 }
 
+/** Whether a library function's body may be skipped when unnamed. */
 function skippable(func: FunctionNode, raw_ok = false): boolean {
 	const name = func.name;
 	if (!name || !IDENT.test(name)) return false; // `#init`, operators

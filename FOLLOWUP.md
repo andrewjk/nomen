@@ -1345,3 +1345,12 @@ Each write is right, but the prover can't show it (2026-12-25):
 `var _nomen_double = 1` beside `var double = 2` is a redefinition in C, because `double` is
 written as `_nomen_double`. Escaping the first as well needs `c_function_name` to be
 applied only once per name; some callers apply it twice.
+
+## Some programs are checked and built twice
+
+A program that uses `Layout` (test/layout.test.ts) reaches the skipped
+`Duration.to_string`: nothing names `Duration`, but the build still emits its
+trait table, which points at the method. `compile_program` then starts again
+without the skip, so the output is right but the compile takes twice as long.
+`NOMEN_SKIP_DEBUG=1` names the function reached. The fix is to not emit a trait
+table for a struct `mark_dead_library_bodies` found dead (2026-12).

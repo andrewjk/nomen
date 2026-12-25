@@ -310,8 +310,8 @@ async function build_batch(
 	// System type, used or not.
 	const allow_user_raw = [...slots.keys()].some((i) => entries[i].raw);
 	const reserved_type_names = arch === "js" ? undefined : system_type_names();
-	const parse_shared = (text: string) =>
-		parse_program(text, { arch, allow_user_raw, reserved_type_names });
+	const parse_shared = (text: string, options: { skip_dead_library?: boolean } = {}) =>
+		parse_program(text, { arch, allow_user_raw, reserved_type_names, ...options });
 	let parsed = parse_shared(source);
 	for (let round = 0; parsed.errors.length; round++) {
 		const { lines } = batch_source(entries, slots);
@@ -365,13 +365,21 @@ async function build_batch(
 		!shadows_system(parsed.root, true) &&
 		system_lib_fresh(arch as "aarch64" | "c", audit);
 	const options = { arch: arch as "aarch64" | "c", audit };
-	const result = split
-		? build(parsed.root, {
-				...options,
-				emit_mode: "user",
-				system_struct_names: load_system_struct_names(),
-			})
-		: build(parsed.root, options);
+	const build_checked = () =>
+		split
+			? build(parsed.root, {
+					...options,
+					emit_mode: "user",
+					system_struct_names: load_system_struct_names(),
+				})
+			: build(parsed.root, options);
+	let result = build_checked();
+	// The build reached a library body the check skipped: start again from a
+	// full check, as compile_program does.
+	if (result.skipped_reached) {
+		parsed = parse_shared(batch_source(entries, slots).source, { skip_dead_library: false });
+		result = build_checked();
+	}
 	if (result.errors?.length) throw new Error(`build errors: ${JSON.stringify(result.errors)}`);
 
 	const system = system_paths(arch as "aarch64" | "c", audit);

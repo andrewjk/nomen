@@ -9,7 +9,7 @@ const ARCHS = ["aarch64", "c"] as const;
 async function run(name: string, input: string, expected: string) {
 	for (const arch of ARCHS) {
 		// Per-target parse (stage 5: raw arms fold at check time).
-		const parsed = parse_with_imports(input, { arch });
+		const parsed = parse_with_imports(input, { arch, skip_dead_library: false });
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, { arch, platform: "macos" });
 		await check_output(`${name}_${arch}`, result, expected, { arch, audit: false });

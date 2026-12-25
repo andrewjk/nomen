@@ -175,6 +175,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// no-op rather than an error.
 	if (
 		status.arch !== "js" &&
+		!func.body_skipped &&
 		func.folded_away_raws &&
 		func.has_body &&
 		func.statements.length === 0
@@ -378,8 +379,8 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	}
 
 	// A library body nothing live names (dead_library.ts): the signature is
-	// registered above, the body is neither checked nor built. It stays in
-	// place, so a copy that lost the mark is checked and built in full.
+	// registered above, and the body is gone, neither checked nor built. A
+	// copy of the function carries the mark too (clone_node).
 	if (func.body_skipped) return;
 
 	// Devirtualization scan (PERF_PLAN item 11): one pass over the body for

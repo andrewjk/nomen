@@ -135,9 +135,9 @@ export default async function build_and_check_output(
 		// The parse MUST check with the arch being built: stage 5 moved raw
 		// block target selection into `#if META.arch` pragmas, which fold at
 		// check time (the stage-1 contract).
-		const parsed = raw
-			? parse_raw(input, { arch }, file_path)
-			: parse_with_imports(input, { arch });
+		const check = (options: { arch: string; skip_dead_library?: boolean }) =>
+			raw ? parse_raw(input, options, file_path) : parse_with_imports(input, options);
+		let parsed = check({ arch });
 		expect(parsed.errors).toEqual([]);
 
 		// Tests link the precompiled system.o (built once in the globalSetup)
@@ -158,13 +158,22 @@ export default async function build_and_check_output(
 		// plus the Controls library, linked with the ObjC frameworks.
 		const gui = build_needs_objc(parsed.root, default_platform());
 		const split = !shadows_system(parsed.root) && system_lib_fresh(arch, options.audit, gui);
-		const result = split
-			? build(parsed.root, {
-					...options,
-					emit_mode: "user",
-					system_struct_names: gui ? load_system_struct_names(true) : system_names,
-				})
-			: build(parsed.root, options);
+		const build_checked = () =>
+			split
+				? build(parsed.root, {
+						...options,
+						emit_mode: "user",
+						system_struct_names: gui ? load_system_struct_names(true) : system_names,
+					})
+				: build(parsed.root, options);
+		let result = build_checked();
+		// The build reached a library body the check skipped: start again from a
+		// full check, as compile_program does.
+		if (result.skipped_reached) {
+			parsed = check({ arch, skip_dead_library: false });
+			expect(parsed.errors).toEqual([]);
+			result = build_checked();
+		}
 		// A backend build error must fail the test: a build that "succeeded"
 		// with an unconstructed field once produced garbage storage that
 		// passed every output assertion on the C backend (see the use_c

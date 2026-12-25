@@ -67,7 +67,7 @@ describe("residual Buffer holes", () => {
 	);
 
 	test("mv store_T reclaims the displaced slot's containers (C shape)", () => {
-		const parsed = parse_with_imports(HOLDER_PROGRAM);
+		const parsed = parse_with_imports(HOLDER_PROGRAM, { skip_dead_library: false });
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, {
 			arch: "c",
@@ -91,7 +91,7 @@ describe("residual Buffer holes", () => {
 	});
 
 	test("specialized alloc reclaims the old slab (C shape)", () => {
-		const parsed = parse_with_imports(HOLDER_PROGRAM);
+		const parsed = parse_with_imports(HOLDER_PROGRAM, { skip_dead_library: false });
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, {
 			arch: "c",
@@ -112,7 +112,7 @@ describe("residual Buffer holes", () => {
 	});
 
 	test("modify_T does NOT reclaim displaced containers (C shape)", () => {
-		const parsed = parse_with_imports(HOLDER_PROGRAM);
+		const parsed = parse_with_imports(HOLDER_PROGRAM, { skip_dead_library: false });
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, {
 			arch: "c",
@@ -133,7 +133,10 @@ describe("residual Buffer holes", () => {
 	});
 
 	test("specialized alloc + displaced reclaim emit on aarch64", () => {
-		const parsed = parse_with_imports(HOLDER_PROGRAM, { arch: "aarch64" });
+		const parsed = parse_with_imports(HOLDER_PROGRAM, {
+			arch: "aarch64",
+			skip_dead_library: false,
+		});
 		expect(parsed.errors).toEqual([]);
 		const result = build(parsed.root, {
 			arch: "aarch64",
