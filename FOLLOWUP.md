@@ -983,6 +983,12 @@ discards the output under extreme load (2026-12-24).
   - The test harness (`test/system_lib.ts`, `postprocess_macos`) reads
     Mach-O `.globl _name` exports, so the suite's AArch64 half can't run
     on a Linux host.
+  - That link check ran before the merge to `main`, on a base 175 commits
+    older. It hasn't been repeated over the newer library code (`Signal`,
+    `FileLock`, the reworked `Console`), which may hold macOS-only calls or
+    constants. `test/asm_elf.test.ts` only assembles five benchmarks, so it
+    wouldn't catch one: relink the library test programs and the System
+    object with `NOMEN_CC` (docs/AARCH64.md).
 - **C column info**: C debug info is line-only (`-gno-column-info`). Clang
   records the column of each C expression, not of the statement, so
   `#line` plus indentation can't carry the Nomen column; it would need the
@@ -1020,3 +1026,25 @@ JS `l.set_or_panic(5, 9)` on a one-element list grows it to 6, and
 The generated pages don't cover the newer library functions: `List.md` has no
 `sort`, `Math.md` no `abs`, `Set.md` no `copy` or `to_list`. `nomen docs`
 regenerates them; nothing checks that they match the source.
+
+## `--trace` untested on Linux at run time
+
+Traced programs build and link for `--arch aarch64` and `--arch c` with
+`--platform linux` (checked with `zig cc -target aarch64-linux-gnu.2.36`,
+debug and release), but have only run on macOS. Still to do: run one on
+Linux, including one with coroutines, and check the call counts and the
+reports (docs/CLI.md, "Tracing").
+
+## Values that must be finished can't be held in containers
+
+A type with a `final func` and no `#destroy` can be a local, a parameter, or a
+field of a struct whose own finishers move it out. It can't yet be a list or
+array element, nullable, or captured by a closure: nothing would make the
+holder take each value out and finish it. `report_must_end_holder`
+(`src/check/utils/must_end.ts`) rejects these; captures are checked in
+`src/check/utils/captures.ts`.
+
+Related limit: `mv x.field` (a partial move, `src/check/utils/partial_moves.ts`)
+only works in the block that declares `x`, not inside a nested `if` or loop.
+Allowing it there needs runtime flags per field, so that `x`'s teardown knows
+which fields are left.
