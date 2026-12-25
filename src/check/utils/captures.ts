@@ -177,7 +177,15 @@ export function maybe_record_capture(
 	if (decl_index >= status.function_value_base || decl_value.is_global) return false;
 	const lambda = status.enclosing_closure as FunctionNode | undefined;
 	if (!lambda) return false; // plain nested function: check_value_node errors
-	const unsupported = capture_rejection(decl_value, status);
+	// The lambdas around this one that the value also comes from outside of:
+	// each needs it to build the environment of the one inside it.
+	const outer = (status.outer_closures ?? []).filter((o) => decl_index < o.value_base);
+	const is_move = capture_is_move(decl_value, status) || undefined;
+	const unsupported =
+		capture_rejection(decl_value, status) ??
+		(outer.length && is_move
+			? "moving it through the lambda around this one comes later"
+			: undefined);
 	if (unsupported) {
 		// Report once per (lambda, name) — type_from_value may run repeatedly
 		// for the same reference.
@@ -196,16 +204,18 @@ export function maybe_record_capture(
 		}
 		return true;
 	}
-	if (!lambda.captures) lambda.captures = [];
-	if (!lambda.captures.some((c) => c.name === name)) {
-		lambda.captures.push({
+	for (const closure of [...outer.map((o) => o.closure), lambda]) {
+		closure.captures ??= [];
+		if (closure.captures.some((c) => c.name === name)) continue;
+		const from_outer = closure !== (outer[0]?.closure ?? lambda);
+		closure.captures.push({
 			name,
 			type: capture_type(decl_value),
-			is_move: capture_is_move(decl_value, status) || undefined,
+			is_move,
 			// A struct PARAMETER is passed by address (`struct T *` in C), so
 			// the C value-site copy must dereference it; a struct local is an
-			// lvalue already.
-			by_address: decl_value.is_param || undefined,
+			// lvalue already, and so is the copy an outer lambda holds.
+			by_address: (!from_outer && decl_value.is_param) || undefined,
 		});
 	}
 	return true;

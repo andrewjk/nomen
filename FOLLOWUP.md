@@ -1082,18 +1082,6 @@ fails with "Parameter constraint cannot be verified: i / i >= 0 && i <
 self.length", about the loop's own generated `at` call. Naming the list first
 works (`const paths = … !! List<string>()`), as does looping over a plain call.
 
-## A lambda inside a lambda can't capture from outside both
-
-```
-const k = 10
-const n = call((x) => call((y) => y + k))
-```
-
-checks, then fails to build: C reports `k` as undeclared in the outer lambda's
-body and the aarch64 link fails. The inner lambda records the capture, but the
-outer one, whose body builds the inner environment, doesn't record it too.
-Captures are gathered in `src/check/utils/captures.ts` (2026-12).
-
 ## Generics can't return a nullable or an array through a func parameter's result
 
 `apply<int, int?>(3, (x) => null)`, for `func apply<T, U> = (T x, func (T x, out U)
@@ -1286,3 +1274,11 @@ Let the grammar take them as names unless `func` follows, with a corpus case for
 each. Reserving the words in the compiler would also make the two agree, but
 breaks programs that use them as names. `inline` isn't affected: the compiler
 rejects it as a name too.
+
+## A lambda inside a lambda can't capture a moved value from outside both
+
+A string, owning struct or closure is moved into the lambda that captures it, and
+`maybe_record_capture` (`src/check/utils/captures.ts`) only passes copied captures
+through the outer lambda ("moving it through the lambda around this one comes
+later"). For a string, the single-lambda message about a borrowed parameter also
+calls it an "mv-struct" (2026-12).

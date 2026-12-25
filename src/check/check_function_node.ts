@@ -231,6 +231,13 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// plain nested function or a non-lambda function clears the hook so outer
 	// references keep erroring.
 	function_status.enclosing_closure = func.is_closure ? func : undefined;
+	function_status.outer_closures =
+		func.is_closure && status.enclosing_closure
+			? [
+					...(status.outer_closures ?? []),
+					{ closure: status.enclosing_closure, value_base: status.function_value_base },
+				]
+			: undefined;
 	if (func.is_closure && !func.captures) func.captures = [];
 	// Declared-effect context (FIELD_EFFECTS.md): the body's verification
 	// resolves the current `ref` parameters through the owning function.

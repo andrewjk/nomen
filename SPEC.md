@@ -3509,6 +3509,8 @@ captures them once, when the lambda value is created:
   can only be moved: initializing or assigning a function-typed variable from one
   transfers it.
 - `ref`/`var` borrows, views, arrays, and raw pointers can't be captured.
+- A lambda inside another lambda can capture copied values from outside both, but
+  not moved ones.
 
 ```
 pub func main = () {

@@ -3112,4 +3112,25 @@ Console.write(sb.to_string())
 		"AM5c",
 		{ js: true },
 	);
+
+	batch.test(
+		"a lambda in a lambda captures from outside both",
+		`
+struct Pt {
+	var int v
+}
+func call = (func (int, out int) f, out int) {
+	return f(1)
+}
+func run = (int p, out int) {
+	const k = 10
+	const pt = Pt(3)
+	return call((x) => call((y) => y + k + p + pt.v) + call((z) => call((w) => w + x + k)))
+}
+Console.write("\\{run(100)}")
+`,
+		"nested_lambda_capture",
+		"126",
+		{ js: true },
+	);
 });

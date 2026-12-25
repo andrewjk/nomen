@@ -98,6 +98,12 @@ export default interface CheckStatus {
 	 * lambdas nested in a non-closure function.
 	 */
 	enclosing_closure?: import("../nodes/FunctionNode.ts").default;
+	/** The lambdas around `enclosing_closure`, outermost first, each with its
+	 *  own `function_value_base`. */
+	outer_closures?: {
+		closure: import("../nodes/FunctionNode.ts").default;
+		value_base: number;
+	}[];
 	/** (lambda, captured-name) pairs already reported, so the funnel's
 	 *  repeated type resolution can't spam duplicate capture errors. */
 	reported_capture_errors?: Set<string>;
