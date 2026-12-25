@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import { expect, test } from "vitest";
@@ -82,6 +83,63 @@ test("a skipped body the build reaches is reported, and compiled in full", () =>
 	expect(built.result?.skipped_reached).toBe(false);
 	expect(built.result?.code).toMatch(/string_repeat\(.*\)\s*\{/);
 });
+
+/** Programs that call library functions their source doesn't name. Each used
+ *  to reach a skipped body, so it was checked and built twice. */
+const COMPILED_ONCE: Record<string, string> = {
+	"a GUI program with composite controls": fs.readFileSync(
+		path.resolve(import.meta.dirname, "../demos/controls/src/main.nm"),
+		"utf8",
+	),
+	"an operator": `import System
+
+pub func main = () {
+	const a = Uuid.v7()
+	const b = Uuid.v7()
+	Console.write_line("\\{a < b}")
+}
+`,
+	"a loop over a map's pairs": `import System
+
+pub func main = () {
+	var m = SortedMap<string, int>()
+	m.set("a", 1)
+	for [k, v] of m {
+		Console.write_line("\\{k} \\{v}")
+	}
+}
+`,
+	"a program with tasks": `import System
+import System::Net
+
+pub func main = () {
+	var h = Http()
+	match h.get("http://127.0.0.1:1/") {
+		case .ok(body) -> Console.write_line(body)
+		case .fail(e) -> Console.write_line("failed")
+	}
+}
+`,
+	"a format spec": `import System
+
+pub func main = () {
+	const n = 1234
+	const f = 1.5
+	Console.write_line("\\{"ab":>5} \\{n:>8n} \\{n:x} \\{f:.2} \\{n:#,##0}")
+}
+`,
+};
+
+for (const [title, source] of Object.entries(COMPILED_ONCE)) {
+	test(`${title} is compiled once`, () => {
+		for (const arch of ["c", "aarch64"] as const) {
+			const parsed = parse_program(source, system, undefined, { arch });
+			expect(parsed.errors).toEqual([]);
+			expect(functions_of(parsed.root).some((f) => f.body_skipped)).toBe(true);
+			expect(build(parsed.root, { arch }).skipped_reached).toBe(false);
+		}
+	});
+}
 
 test("the JS backend never skips", () => {
 	const parsed = parse_program(PROGRAM, system, undefined, { arch: "js" });

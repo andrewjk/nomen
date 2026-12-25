@@ -139,7 +139,11 @@ import { lift_functions_lines, stack_balance_errors_from_lift } from "./build_aa
 import { reset_neon_counter } from "./build_aarch64/neon_emit.ts";
 import type_buffer_accesses from "./build_aarch64/typed_buffer_access.ts";
 import { emit_string_malloc, HEAP_FREE_SYMBOL } from "./build_aarch64/utils/audit.ts";
-import { companion_function_label, generate_companion } from "./build_aarch64/utils/c_companion.ts";
+import {
+	companion_function_label,
+	companion_references,
+	generate_companion,
+} from "./build_aarch64/utils/c_companion.ts";
 import { install_asm_code_buffer } from "./build_aarch64/utils/code_buffer.ts";
 import { scan_heap_returning_functions } from "./build_aarch64/utils/scan_heap_returns.ts";
 import {
@@ -987,8 +991,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(foreign_direct_calls_lines);
 		// Drop the functions `main` can't reach before anything analyzes
 		// them (asm_prune_functions.ts). Whole programs only: a split build's
-		// halves call each other, and a GUI build's ObjC companion may call
-		// any of its functions.
+		// halves call each other. The companion's C (a GUI program's ObjC
+		// included) names each function it calls back, so its text is a root.
 		// The user half of a split build too: it calls into the system object,
 		// never the other way (the system object's only undefined symbols are
 		// libc's and its own companion's), so what the user half's roots don't
@@ -996,13 +1000,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// instance it used (a 7-test program: 46,000 lines, mostly unused Map
 		// methods) through the whole pipeline below. The system half stays
 		// whole: it is a library, and every symbol in it is a root.
-		if (
-			(status.emit_mode === "all" || status.emit_mode === "user") &&
-			!build_needs_objc(root, status.platform)
-		) {
-			const roots =
-				(status.file_scope_c ?? "") +
-				(status.c_companion_functions ?? []).map((f) => f.raw_code).join("\n");
+		if (status.emit_mode === "all" || status.emit_mode === "user") {
+			const roots = companion_references(status);
 			// The program's own functions stay whether or not main calls
 			// them; only library code is pruned.
 			const user = user_symbols(root);
@@ -1617,7 +1616,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Drop the library functions `main` can't reach before clang sees
 		// them (build_c/prune_c_functions.ts): at -O3 it optimizes every
 		// external definition. Whole programs only, as on aarch64.
-		if (status.emit_mode === "all" && !build_needs_objc(root, status.platform)) {
+		if (status.emit_mode === "all") {
 			const roots =
 				(status.file_scope_c ?? "") +
 				(status.c_companion_functions ?? []).map((f) => f.raw_code).join("\n");

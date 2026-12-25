@@ -1,7 +1,9 @@
 import BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
+import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import Type from "../../nodes/Type.ts";
+import { format_spec_names } from "./format_spec_arg.ts";
 
 /**
  * Dead library bodies: a whole-program compile checks and builds every
@@ -19,9 +21,10 @@ import Type from "../../nodes/Type.ts";
  * methods) and a library trait once their name is; a live struct's method
  * once its own name is used — or at once for a method the compiler calls
  * without the source naming it (a trait member, a protocol method such as
- * `to_string` or `hash`, a `#`-name or operator). Raw blocks name methods
- * by their labels (`String_concat`, `Buffer_int_push__int`), so every
- * `_`-prefix and `_`-suffix of a raw identifier counts as a name too.
+ * `to_string` or `hash`, a `#`-name). An operator names the method it calls,
+ * and a format spec the `Format` functions it lowers to. Raw blocks name
+ * methods by their labels (`String_concat`, `Buffer_int_push__int`), so
+ * every `_`-prefix and `_`-suffix of a raw identifier counts as a name too.
  *
  * A miss is never silent: a skipped function the build still reaches
  * leaves a reference to its label in the output, which the build reports
@@ -44,6 +47,10 @@ const PROTOCOL_NAMES = new Set([
 	"hash",
 	"init",
 	"iter",
+	// `for [k, v] of map` walks the map's slots (check_for_loop_node), and a
+	// loop item that borrows its slot takes the `_ptr` form.
+	"key_at",
+	"key_ptr",
 	"len",
 	"length",
 	"next",
@@ -54,6 +61,8 @@ const PROTOCOL_NAMES = new Set([
 	"set",
 	"slot_ptr",
 	"to_string",
+	"value_at",
+	"value_ptr",
 	"write",
 ]);
 
@@ -70,6 +79,22 @@ const BACKEND_CALLS = new Set([
 	"release",
 	"set_slot_ptr",
 ]);
+
+/** The method an operator calls (parse_function names `#op_add` `add`), for
+ *  `a + b` and `a += b` alike. */
+const OPERATOR_CALLS: Record<string, string[]> = {
+	"+": ["add"],
+	"-": ["sub"],
+	"*": ["mul"],
+	"/": ["div"],
+	"%": ["mod"],
+	"==": ["eq", "ne", "cmp"],
+	"!=": ["eq", "ne", "cmp"],
+	"<": ["cmp"],
+	"<=": ["cmp"],
+	">": ["cmp"],
+	">=": ["cmp"],
+};
 
 const IDENT = /^[A-Za-z_]\w*$/;
 const RAW_IDENT = /[A-Za-z_]\w*/g;
@@ -143,8 +168,11 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 		if (used.has(name)) return;
 		used.add(name);
 		// An `on_<event>` handler arm polls the control's `take_<event>`
-		// (check/utils/handlers.ts).
-		if (name.startsWith("on_") && name.length > 3) add_name(`take_${name.slice(3)}`);
+		// (check/utils/handlers.ts), and a composite's own `tick` forwards it.
+		if (name.startsWith("on_") && name.length > 3) {
+			add_name(`take_${name.slice(3)}`);
+			add_name("tick");
+		}
 		const units_waiting = waiting.get(name);
 		if (units_waiting) {
 			waiting.delete(name);
@@ -317,6 +345,10 @@ function collect_names(
 				continue;
 			}
 			if (typeof value !== "string") continue;
+			if (key === "op" || key === "operator") {
+				for (const name of OPERATOR_CALLS[value.replace(/(?<=^[-+*/%])=$/, "")] ?? []) add(name);
+				continue;
+			}
 			if (n.node_type === "raw" && key === "value") {
 				add_raw_names(value, (name) => {
 					raw_names?.add(name);
@@ -325,6 +357,9 @@ function collect_names(
 			} else if (IDENT.test(value)) {
 				add(value);
 			}
+		}
+		for (const spec of (n as Partial<FunctionCallNode>).format_specs ?? []) {
+			if (spec) for (const name of format_spec_names(spec)) add(name);
 		}
 		for (const child of child_nodes(n)) {
 			if (!skip.has(child)) stack.push(child);

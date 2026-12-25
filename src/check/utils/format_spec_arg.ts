@@ -210,6 +210,25 @@ export default function check_format_spec_arg(
 	]);
 }
 
+/**
+ * The names a spec's lowering may use, whatever its argument's type: `Format`
+ * and the functions called above. For the pass that runs before types are
+ * known (dead_library.ts).
+ */
+export function format_spec_names(spec: FormatSpec): string[] {
+	const names = ["Format"];
+	if (spec.width) names.push("pad");
+	if (spec.pattern !== undefined) return [...names, "float_pattern", "int_pattern", "uint_pattern"];
+	if (spec.base === "n" || spec.base === "N") names.push("float_grouped");
+	if (spec.precision !== undefined || spec.base === "e" || spec.base === "E") {
+		names.push("float_fixed");
+	}
+	if (spec.base || spec.zero) names.push("int_base", "uint_base");
+	// A float with only a zero-pad, or an empty spec, pads its `to_string`.
+	if (!names.includes("pad") && !spec.base && spec.precision === undefined) names.push("pad");
+	return names;
+}
+
 function format_call(start: number, fname: string, params: BaseNode[]): AccessNode {
 	return new AccessNode(
 		start,

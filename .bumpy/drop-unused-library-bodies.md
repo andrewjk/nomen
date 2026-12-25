@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: small programs build faster, as unused library functions are dropped before checking
+Fix: programs build faster, GUI ones most of all, as unused library functions are dropped early

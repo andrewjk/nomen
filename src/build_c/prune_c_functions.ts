@@ -56,6 +56,27 @@ function brace_delta(line: string): number {
 	return d;
 }
 
+/**
+ * Each blanked line's net braces, counting one arm of an `#if`: at `#else`
+ * the depth goes back to what it was at the `#if`. Arms that each open the
+ * same brace (`#ifdef X` / `if (a) {` / `#else` / `if (b) {` / `#endif`)
+ * would otherwise leave the rest of the text one level too deep, with every
+ * prototype in it taken for a use.
+ */
+function brace_deltas(blanked: string[]): number[] {
+	let depth = 0;
+	const at_if: number[] = [];
+	return blanked.map((line) => {
+		const directive = /^\s*#\s*(if|el|endif)/.exec(line)?.[1];
+		let delta = directive ? 0 : brace_delta(line);
+		if (directive === "if") at_if.push(depth);
+		else if (directive === "el") delta = (at_if.at(-1) ?? depth) - depth;
+		else if (directive === "endif") at_if.pop();
+		depth += delta;
+		return delta;
+	});
+}
+
 /** The function name in a definition header: the identifier right before
  *  the parameter list that closes the line. */
 function header_name(header: string): string | null {
@@ -81,13 +102,14 @@ function header_name(header: string): string | null {
 function header_roots(headers: string): string {
 	const lines = headers.split("\n");
 	const blanked = blank_literals(headers).split("\n");
+	const deltas = brace_deltas(blanked);
 	const out: string[] = [];
 	let depth = 0;
 	for (let i = 0; i < lines.length; i++) {
 		const t = blanked[i].trim();
 		const proto = depth === 0 && PROTOTYPE_RE.test(t) && !CONTROL_RE.test(t);
 		if (!proto) out.push(lines[i]);
-		depth += brace_delta(blanked[i]);
+		depth += deltas[i];
 	}
 	return out.join("\n");
 }
@@ -101,6 +123,7 @@ export function prune_unreachable_c_functions(
 	if (!enabled) return code;
 	const lines = code.split("\n");
 	const blanked = blank_literals(code).split("\n");
+	const deltas = brace_deltas(blanked);
 	const n = lines.length;
 	// unit_of[i]: the unit holding line i, or -1 for root text.
 	const unit_of = new Int32Array(n).fill(-1);
@@ -130,7 +153,7 @@ export function prune_unreachable_c_functions(
 					let d = 0;
 					let j = i + 1;
 					for (; j < n; j++) {
-						d += brace_delta(blanked[j]);
+						d += deltas[j];
 						if (d === 0) break;
 					}
 					if (j < n) {
@@ -144,7 +167,7 @@ export function prune_unreachable_c_functions(
 				}
 			}
 		}
-		depth += brace_delta(blanked[i]);
+		depth += deltas[i];
 		if (depth < 0) depth = 0;
 	}
 	if (!has_main || names.length === 0) return code;

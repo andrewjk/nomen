@@ -242,17 +242,37 @@ export function generate_companion(functions: CompanionFunction[], status: Build
 	}
 
 	// --- Function definitions ---
-	for (const entry of functions) {
-		out += generate_c_function(
-			entry.func,
-			entry.struct_name,
-			entry.raw_code,
-			status,
-			entry.bridge_c_abi,
-		);
-	}
+	out += generate_c_functions(functions, status);
 
 	return out;
+}
+
+function generate_c_functions(functions: CompanionFunction[], status: BuildStatus): string {
+	return functions
+		.map((entry) =>
+			generate_c_function(
+				entry.func,
+				entry.struct_name,
+				entry.raw_code,
+				status,
+				entry.bridge_c_abi,
+			),
+		)
+		.join("");
+}
+
+/**
+ * The companion C that may name the assembly's symbols, for the passes that
+ * drop what nothing names: the file-scope code and the functions as they will
+ * be written (a constructor installs its type's trait table, which its raw
+ * body doesn't say).
+ */
+export function companion_references(status: BuildStatus): string {
+	// Writing the companion itself reports these errors.
+	const errors = status.build_errors?.slice();
+	const text = generate_c_functions(status.c_companion_functions ?? [], status);
+	status.build_errors = errors;
+	return (status.file_scope_c ?? "") + text;
 }
 
 /**
