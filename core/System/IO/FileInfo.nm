@@ -15,10 +15,9 @@ pub struct FileInfo {
 	 **/
 	pub var size = 0
 	/**
-	 * When the contents last changed, in milliseconds since the Unix epoch, like
-	 * `Time.now_ms`.
+	 * When the contents last changed, in UTC.
 	 **/
-	pub var uint64 modified_ms = 0
+	pub var modified = DateTime()
 	/**
 	 * Who may read, write and run it, as Unix mode bits: what `File.set_mode` takes, such as
 	 * `0o644`.

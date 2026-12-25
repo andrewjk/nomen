@@ -156,7 +156,7 @@ describe("File", () => {
 		in_temp_dir(`
 	const path = Path.join(dir, "f.txt")
 	const link = Path.join(dir, "link")
-	const before = Time.now_ms()
+	const before = DateTime.now()
 	var _ = File.write_all(path, "hello")
 	var _ = File.set_mode(path, 0o640)
 	var _ = Process.shell("ln -s f.txt \\{link}")
@@ -164,7 +164,7 @@ describe("File", () => {
 		match File.info(p) {
 			case .ok(info) {
 				// Within a minute: file systems keep coarser times than the clock.
-				const recent = info.modified_ms + 60000 > before && info.modified_ms < before + 60000
+				const recent = (info.modified - before).abs() < Duration.minutes(1)
 				Console.write_line("\\{info.is_file()} \\{info.is_directory()} \\{info.is_symlink()} \\{recent}")
 				if info.is_file() {
 					Console.write_line("\\{info.size} \\{info.mode == 0o640}")
@@ -177,10 +177,9 @@ describe("File", () => {
 		case .ok(info) -> Console.write_line("\\{info.is_file()} \\{info.is_symlink()} \\{info.size}")
 		case .fail(e) -> Console.write_line("failed")
 	}
-	var _ = Process.shell("touch -t 200109090146.40 \\{path}; ln -s gone \\{dir}/dangling")
+	var _ = Process.shell("TZ=UTC0 touch -t 195001020304.05 \\{path}; ln -s gone \\{dir}/dangling")
 	match File.info(path) {
-		// 2001-09-09, give or take the time zone.
-		case .ok(info) -> Console.write_line("\\{info.modified_ms / 100000000} \\{info.modified_ms % 1000}")
+		case .ok(info) -> Console.write_line("\\{info.modified}")
 		case .fail(e) -> Console.write_line("failed")
 	}
 	match File.info(Path.join(dir, "dangling")) {
@@ -190,7 +189,7 @@ describe("File", () => {
 	Console.write_line("\\{File.exists(link)} \\{File.exists(Path.join(dir, "dangling"))}")
 `),
 		"file_info",
-		"true false false true\n5 true\ntrue false false true\n5 true\nfalse true false true\nfalse true 5\n9999 0\ntrue\ntrue false\n",
+		"true false false true\n5 true\ntrue false false true\n5 true\nfalse true false true\nfalse true 5\n1950-01-02T03:04:05Z\ntrue\ntrue false\n",
 		{ raw: true },
 	);
 

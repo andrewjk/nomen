@@ -151,11 +151,7 @@ internal struct FileOs {
 		}
 		info.mode = bits & 0o7777
 		info.type_bits = bits & 0o170000
-		info.modified_ms = 0
-		// Before 1970 there is nothing to report in a uint64.
-		if seconds >= 0 {
-			info.modified_ms = (seconds * 1000 + nanoseconds / 1000000) as uint64
-		}
+		info.modified = DateTime(seconds, nanoseconds, 0)
 	}
 
 	/**
