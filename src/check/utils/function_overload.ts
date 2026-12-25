@@ -1,10 +1,14 @@
+import { is_branch_expression } from "../../build_common/branching_join.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type ArrayValuesNode from "../../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
 import type GroupedNode from "../../nodes/GroupedNode.ts";
+import type IfElseNode from "../../nodes/IfElseNode.ts";
+import type LetNode from "../../nodes/LetNode.ts";
 import type OperationNode from "../../nodes/OperationNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
+import type SwitchNode from "../../nodes/SwitchNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { has_named_args, named_arg_slots } from "./named_args.ts";
@@ -23,12 +27,33 @@ export function overload_arg_types(args: BaseNode[], status: CheckStatus): Type[
 		if ((arg.node_type === "op" || arg.node_type === "grouped") && !type?.name) {
 			return peek_operation_type(arg, status) ?? type;
 		}
+		if (is_branch_expression(arg) && !type?.name) {
+			return peek_branch_type(arg, status) ?? type;
+		}
 		if (arg.node_type !== "array" || type?.name) return type;
 		const first = (arg as ArrayValuesNode).values[0];
 		const elem = first ? type_from_value_node(first, status) : undefined;
 		const literal = new Type(elem?.name ?? "", false, true);
 		return literal;
 	});
+}
+
+/**
+ * The type of a not-yet-checked `if`, `switch` or `match` argument, read from
+ * the first arm whose value has one. Without it `sb.append(if am -> "AM" else
+ * -> "PM")` fell to the last overload (`char`).
+ */
+function peek_branch_type(node: BaseNode, status: CheckStatus): Type | undefined {
+	const { if_branch, cases, else_branch } = node as Partial<IfElseNode & SwitchNode>;
+	const branches = [if_branch, ...(cases ?? []).map((c) => c.branch), else_branch];
+	for (const branch of branches) {
+		const last = branch?.statements.at(-1);
+		if (last?.node_type !== "let") continue;
+		const value = (last as LetNode).value;
+		const type = value && overload_arg_types([value], status)[0];
+		if (type?.name) return type;
+	}
+	return undefined;
 }
 
 /**

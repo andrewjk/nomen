@@ -51,6 +51,7 @@ import DeclarationNode, { owns_its_closures } from "../nodes/DeclarationNode.ts"
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
 import type OperationNode from "../nodes/OperationNode.ts";
+import type ReturningNode from "../nodes/ReturningNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -255,6 +256,25 @@ function build_assignment_inner(
 		";\n",
 		node.left_value.node_type === "value" ? (node.left_value as ValueNode).value : undefined,
 	);
+	// `x += if …`: the branch is a C statement, so it fills a temp first.
+	if (node.operator && is_branch_expression(node.right_value)) {
+		const type = (node.right_value as unknown as ReturningNode).return_type;
+		const join = type?.name ? branching_join(type, status) : undefined;
+		if (join && join.kind !== "string") {
+			const temp = `_compound_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+			status.code += `${c_type(join.mono_name)} ${temp};\n`;
+			const old_return_assign = status.return_assign;
+			status.return_assign = temp;
+			build_node(node.right_value, status);
+			status.return_assign = old_return_assign;
+			const value = new ValueNode(node.right_value.start, temp, type);
+			build_assignment_node(
+				new AssignmentNode(node.start, node.left_value, value, node.operator),
+				status,
+			);
+			return;
+		}
+	}
 	// Assignment-position branching RHS (`x = match/switch/if …` — try/catch
 	// desugars to a match). A branch expression lowers to a C `switch`
 	// STATEMENT — `n = switch (...) {…}` is invalid C, exactly the disease

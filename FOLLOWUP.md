@@ -1230,18 +1230,6 @@ parameter or field of that name breaks a C build with `--platform linux`. An `#u
 of each in the generated preamble (`src/build_c/build_root_node.ts`) should do it
 (2026-12).
 
-## C backend: `x.field += if … -> … else -> …`
-
-A compound assignment to a field with an `if` expression on the right emits the `if`
-statement inside the assignment ("expected expression"). `var` locals weren't tried;
-naming the value first works (2026-12).
-
-## An `if` expression as an argument of an overloaded function
-
-`sb.append(if am -> "AM" else -> "PM")` reports "Type mismatch in param: string
-(expected char)": the argument's type isn't known when the overload is chosen, so the
-last one is taken. Naming the value first works (2026-12).
-
 ## A constraint on `self` isn't checked at the call
 
 `Array.first`, `LinkedList.first`, `Tree.first` and `Graph.first` declare

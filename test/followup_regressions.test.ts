@@ -3074,3 +3074,42 @@ second()
 		"one 1 S",
 	);
 });
+
+describe("small gaps", () => {
+	batch.test(
+		"a compound assignment takes a branch value",
+		`
+mv struct P {
+	var int n = 0
+}
+var p = P()
+var v = 1
+const c = p.n == 0
+p.n += if c -> 3 else -> 4
+v += if c -> 3 else -> 4
+v *= switch {
+	case v > 3 -> 10
+	case _ -> 20
+}
+Console.write("\\{p.n} \\{v}")
+`,
+		"compound_branch_value",
+		"3 40",
+		{ js: true },
+	);
+
+	batch.test(
+		"a branch picks the overload its arms' type fits",
+		`
+const am = "x".length == 1
+var sb = StringBuilder()
+sb.append(if am -> "AM" else -> "PM")
+sb.append(if am -> 5 else -> 6)
+sb.append(if am -> 'c' else -> 'd')
+Console.write(sb.to_string())
+`,
+		"branch_overload_argument",
+		"AM5c",
+		{ js: true },
+	);
+});
