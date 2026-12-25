@@ -149,6 +149,7 @@ function collect_node(node: BaseNode, out: BaseNode[]): void {
 			for (const c of (node as unknown as EnumNode).cases) {
 				if (c.start !== undefined) out.push(c as unknown as BaseNode);
 			}
+			for (const f of (node as unknown as EnumNode).functions) collect_node(f, out);
 			break;
 		}
 		case "bitset": {

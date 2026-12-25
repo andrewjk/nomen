@@ -164,6 +164,44 @@ describe("nomen docs", () => {
 		}
 	});
 
+	test("an enum's methods are its members", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-docs-enum-"));
+		try {
+			fs.writeFileSync(
+				path.join(dir, "Side.nm"),
+				`/** One of two sides **/
+pub enum Side: Stringable {
+	case left
+	case right
+
+	/**
+	 * The other side.
+	 **/
+	pub func flip = (self, out Side) {
+		return if self == .left -> Side.right else -> Side.left
+	}
+
+	pub func to_string = (self, mv out string) {
+		return "side"
+	}
+}
+`,
+			);
+			const model = collect_docs(dir);
+			expect(model.warnings).toEqual([]);
+			expect(model.entries.map((e) => e.name)).toEqual(["Side"]);
+			expect(model.entries[0].traits).toEqual(["Stringable"]);
+			expect(model.entries[0].members.map((m) => [m.kind, m.name, m.signature, m.doc])).toEqual([
+				["case", "left", "case left", undefined],
+				["case", "right", "case right", undefined],
+				["method", "flip", "func flip = (self, out Side)", "The other side."],
+				["method", "to_string", "func to_string = (self, mv out string)", undefined],
+			]);
+		} finally {
+			fs.rmSync(dir, { recursive: true });
+		}
+	});
+
 	test("writes markdown, and api.json with --json", () => {
 		const dir = make_library();
 		const log = console.log;

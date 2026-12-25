@@ -264,15 +264,19 @@ function collect_items(
 				items.push(
 					entry("enum", e, e.name, type_header(text, e.start), {
 						type_params: e.type_params ?? [],
-						members: e.cases.map((c) => ({
-							kind: "case" as const,
-							name: c.name,
-							signature: c.params.length
-								? `case ${c.name}(${c.params.map(render_param).join(", ")})`
-								: `case ${c.name}`,
-							doc: c.doc,
-							line: line_of(text, c.start ?? c.params[0]?.start ?? e.start),
-						})),
+						traits: e.traits ?? [],
+						members: [
+							...e.cases.map((c) => ({
+								kind: "case" as const,
+								name: c.name,
+								signature: c.params.length
+									? `case ${c.name}(${c.params.map(render_param).join(", ")})`
+									: `case ${c.name}`,
+								doc: c.doc,
+								line: line_of(text, c.start ?? c.params[0]?.start ?? e.start),
+							})),
+							...function_members(text, e.functions),
+						],
 					}),
 				);
 				break;
@@ -295,7 +299,8 @@ function collect_items(
 			}
 			case "func": {
 				const f = stmt as unknown as FunctionNode;
-				if (f.visibility !== "pub") break;
+				// An enum's methods are listed with the enum.
+				if (f.visibility !== "pub" || f.enum_method_of) break;
 				items.push(entry("func", f, f.name, function_header(text, f.start)));
 				break;
 			}
@@ -332,10 +337,13 @@ function function_members(text: string, functions: FunctionNode[]): DocMember[] 
 		if (f.name.startsWith("#") && f.name !== "#init") continue;
 		const signature = function_header(text, f.start);
 		if (!signature) continue;
-		const is_static = !f.params.some((p) => p.is_self_param);
+		// (The checker turns an enum method into a function named after its enum.)
+		const is_static = !f.params.some(
+			(p) => p.is_self_param || (f.enum_method_of && p.name === "self"),
+		);
 		members.push({
 			kind: f.name === "#init" ? "constructor" : is_static ? "static" : "method",
-			name: f.name,
+			name: f.method_name ?? f.name,
 			signature,
 			doc: f.doc,
 			line: line_of(text, f.start),
