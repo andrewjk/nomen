@@ -25,7 +25,8 @@ The memory model is documented in MEMORY.md.
 
 ### Running Single Tests
 
-Use Vitest's filtering to run specific tests:
+Use Vitest's filtering to run specific tests, inside the shared lock (next
+section):
 
 ```bash
 # Run tests matching a pattern
@@ -38,17 +39,24 @@ npm test tests/function/build.test.ts
 npm test tests/function/
 ```
 
-### Running the Full Suite (shared lock)
+### Running Tests (shared lock)
 
-Several worktrees share this machine, and full-suite runs that overlap slow
-each other badly and fail spuriously (timeouts). Run the full suite (`npm test`
-or `vp test` with no filter) **one at a time across all worktrees**, inside the
-shared lock in the repository's common git dir:
+Several worktrees share this machine, and test runs that overlap slow each
+other badly and fail spuriously (timeouts). Any run that compiles goes **one at
+a time across all worktrees**, inside the shared lock in the repository's common
+git dir. That means every `npm test` / `vp test` run, down to a single file or
+`-t`: most test files build programs, and Vitest's global setup rebuilds the
+System library after any edit to `src/` or `core/`.
 
 ```bash
-L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/dev/null; do sleep 30; done; trap 'rmdir "$L"' EXIT; npm test > full.log 2>&1; grep -E "FAIL|Test Files|Tests " full.log
+L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/dev/null; do sleep 5; done; trap 'rmdir "$L"' EXIT; npm test -- <files> > test.log 2>&1; grep -E "FAIL|Test Files|Tests " test.log
 ```
 
+- Leave out `<files>` for the full suite. Run that once per batch of changes,
+  before merging, not after each change: everyone else waits for it.
+- Put all the files you need in one run, and hold the lock only while it runs,
+  not while you read the results or fix something.
+- `npm run check` and `vp check` don't need the lock.
 - The lock is a directory: `mkdir` takes it atomically, and the `trap`
   removes it when the run ends. The path is the common git dir
   (`git rev-parse --git-common-dir`), so every worktree sees the same lock.
@@ -57,7 +65,6 @@ L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/de
 - Save the whole log (not `tail`), so a failure has a name.
 - Never delete the lock unless you created it. If it looks stale (no vitest
   process running for it), tell the user instead of removing it.
-- Single files and directories don't need the lock.
 - The same command works from the main checkout or any worktree: the Vitest
   config excludes `.claude/**`, so a run from the main checkout doesn't also
   collect the worktree copies under `.claude/worktrees/`. A run rewrites
@@ -107,7 +114,7 @@ packages are released: `nomen-lang` (the CLI, published to npm) and `nomen`
   change to the compiler or the library should bump `nomen` alongside
   `nomen-lang`. List both in the same bump file, mirroring the level:
   `pnpm exec bumpy add --packages "nomen-lang:minor,nomen:minor" --message
-"..."`. This keeps "which extension goes with which compiler/library" a
+  "..."`. This keeps "which extension goes with which compiler/library" a
   non-question and makes every marketplace release carry the current
   language surface.
 - Bump levels: `patch` / `minor` / `major`. For changes that touch a released
@@ -271,7 +278,7 @@ produce its documented error.
 - **Known SPEC/impl gaps** (features the spec documents but the compiler does
   not yet implement) are written as _negative_ tests that currently **fail**:
   they assert `errors` is empty and carry a `// TODO: enabled once ... (SPEC
-gap)` comment. When the feature lands, the test turns green automatically —
+  gap)` comment. When the feature lands, the test turns green automatically —
   do not delete or loosen it. Treat a newly-passing `test/spec/` test as a
   signal that the gap was closed.
 - Run them with `npm test test/spec/` (or `npx vp test test/spec/`).
@@ -461,7 +468,7 @@ Functions).
   [`NOMEN_AGENTS.md`](./NOMEN_AGENTS.md) ("Prefer implicit types").
 
 1. Always run `npm run check` after changes to verify type correctness
-2. Run `npm test` to ensure all tests pass
+2. Run the affected tests, inside the shared lock (see "Running Tests")
 3. Run `npm run format` before committing
 4. If adding a new language feature, follow the pattern:
    - Create node type in `NodeType.ts`
