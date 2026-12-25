@@ -6399,7 +6399,10 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [Option](core/System/Option.nm)                                    | `Option<T>`: `some(T)` or `none`                                                                       |
 | [Result](core/System/Result.nm)                                    | `Result<T, E>`: the checked `ok`/`fail` enum behind `T ! E`                                            |
 | [Math](core/System/Math.nm)                                        | math functions (`abs`, `round`, `pow`, `sin`, …); see [Math](#math)                                    |
-| [Time](core/System/Time.nm)                                        | wall-clock time and sleeping (static members)                                                          |
+| [Duration](core/System/Duration.nm)                                | a length of time, such as `Duration.seconds(5)`; see [Time](#time)                                     |
+| [Instant](core/System/Instant.nm)                                  | a moment on the monotonic clock, for measuring elapsed time; see [Time](#time)                         |
+| [DateTime](core/System/DateTime.nm)                                | a date and time with an offset from UTC: arithmetic, RFC 3339, patterns; see [Time](#time)             |
+| [Time](core/System/Time.nm)                                        | sleeping, and the wall clock as a number (static members); see [Time](#time)                           |
 | [Random](core/System/Random.nm)                                    | fast splitmix64 pseudo-random generator (not for secrets: see `Crypto::SecureRandom`)                  |
 | [Arena](core/System/Arena.nm)                                      | generational arena: one owner, cheap copyable `ArenaRef<T>` handles                                    |
 | [LinkedList](core/System/LinkedList.nm)                            | arena-backed doubly-linked list (stable int node ids)                                                  |
@@ -6594,6 +6597,125 @@ const f = Math.sin(Math.pi() / 2.0)    // 1.0
 
 A float result that has no answer, such as `Math.sqrt(-1.0)`, is NaN. `==` can't
 find it, since NaN isn't equal to anything; use `Math.is_nan`.
+
+### Time
+
+`Duration` is a length of time, `Instant` a moment to measure from, and `DateTime`
+a date and time. All three are plain values, exact to the nanosecond.
+
+A `Duration` can be negative. Make one with `days` (of 24 hours), `hours`,
+`minutes`, `seconds`, `milliseconds`, `microseconds` or `nanoseconds`, or from a
+`float` with `from_seconds`. Each unit has a reader that gives whole units and
+drops the rest (`to_hours`, `to_seconds`, …), and `to_seconds_float` keeps it:
+
+```
+const timeout = Duration.minutes(1) + Duration.milliseconds(1500)
+Console.write_line("\{timeout}")               // 1m1.5s
+const half = timeout / 2                       // + - * / and the comparisons
+const long = timeout > Duration.seconds(90)    // false
+const ms = timeout.to_milliseconds()           // 61500
+const tidy = timeout.round_to(Duration.seconds(1))   // 1m2s
+```
+
+An `int` of nanoseconds holds it, so it reaches about 292 years each way.
+
+`Instant` reads the monotonic clock, which only goes forward: setting the
+computer's clock doesn't change it. Use it to time things and for deadlines:
+
+```
+const started = Instant.now()
+Time.sleep(Duration.milliseconds(20))
+Console.write_line("took \{started.elapsed()}")
+
+const deadline = Instant.now() + Duration.seconds(5)
+while Instant.now() < deadline {
+    Time.sleep(Duration.seconds(1))
+}
+```
+
+`Time.sleep` rounds up to a whole millisecond. In task code use
+`Task.sleep(length)!` (see [The Task Handle](#the-task-handle)). `Time.now_ms`,
+`now_ns` and `now_unix` read the wall clock as a plain number since the Unix
+epoch, and `Time.sleep_ms` takes milliseconds.
+
+A `DateTime` is a moment with the offset from UTC it is read in, which is zero
+unless you ask for another:
+
+```
+const now = DateTime.now()                     // in UTC
+const launch = DateTime.from_parts(2026, 12, 25, hour = 9) ?? now
+Console.write_line("\{launch}")                // 2026-12-25T09:00:00Z
+
+const year = launch.year()                     // 2026
+const weekday = launch.weekday()               // Weekday.friday, printed as "Friday"
+const wait = launch - now                      // a Duration
+const reminder = launch.add_days(-1) + Duration.hours(3)
+const passed = now > launch
+```
+
+- `from_parts` gives `null` when there is no such time, such as 30 February.
+  `from_unix`, `from_unix_ms` and `from_unix_ns` count from the start of 1970, and
+  `to_unix`, `to_unix_ms` and `to_unix_ns` go back.
+- The parts are `year`, `month`, `day`, `hour`, `minute`, `second`, `nanosecond`,
+  `weekday` and `day_of_year`. A `Weekday` is an enum, and its `number()` is 1 for
+  Monday to 7 for Sunday.
+- `add_months` and `add_years` keep the day of the month, or take the month's last
+  day when it is too short: a month after 31 January is 28 February, or 29 in a
+  leap year.
+- Two are equal, and compare, by their moment, whatever their offsets.
+- `start_of_day` is its midnight. There is no type for a date alone: use a
+  midnight in UTC.
+- The calendar is today's (Gregorian) for every year.
+
+`to_string` writes RFC 3339 (ISO 8601), and `parse_or_null` reads it. It also
+takes a space for the `T`, no seconds, or a date alone, and reads a time without
+an offset as UTC. For any other form, give `format` and `parse_or_null` a pattern:
+
+```
+const a = DateTime.parse_or_null("2026-12-25T09:30:00+02:00")   // RFC 3339
+const b = DateTime.parse_or_null("2026-02-30")                  // null: no such day
+const c = DateTime.parse_or_null("25/12/2026", "dd/MM/yyyy")
+
+const t = a ?? DateTime()
+const iso = t.to_string()                                  // "2026-12-25T09:30:00+02:00"
+const label = t.format("dddd d MMMM 'at' h:mm tt")         // "Friday 25 December at 9:30 AM"
+const header = t.to_utc().format("ddd, dd MMM yyyy HH:mm:ss 'GMT'")
+```
+
+Patterns are C#'s. Doubled letters keep a leading zero, and single ones drop it:
+
+| Pattern               | Stands for                                          |
+| --------------------- | --------------------------------------------------- |
+| `yyyy` `yy`           | year, or its last two digits (read as 1969 to 2068) |
+| `MMMM` `MMM` `MM` `M` | month: `January`, `Jan`, `01`, `1`                  |
+| `dddd` `ddd`          | weekday: `Monday`, `Mon`                            |
+| `dd` `d`              | day of the month                                    |
+| `HH` `H`              | hour, 0 to 23                                       |
+| `hh` `h` `tt`         | hour, 1 to 12, and `AM` or `PM`                     |
+| `mm` `m` `ss` `s`     | minute, second                                      |
+| `f` … `fffffffff`     | that many digits of the second's fraction           |
+| `zzz` `K`             | offset: `+02:00`; `K` writes `Z` for UTC            |
+
+Everything else stands for itself. Put text that has any of these letters in
+single quotes, and write a quote as two. Names are in English. In reading, parts
+the pattern leaves out are those of the start of 1970, and a weekday that doesn't
+fit the date gives `null`.
+
+`to_local`, `now_local` and `from_local_parts` use the computer's time zone, with
+the offset in force at that moment, daylight saving included:
+
+```
+const here = DateTime.now_local()
+const offset = here.offset()                   // such as 2h0m0s
+const alarm = DateTime.from_local_parts(2026, 7, 1, hour = 7) ?? here
+const utc = alarm.to_utc()
+const tokyo = utc.to_offset(Duration.hours(9))
+```
+
+The result has a fixed offset, not a time zone, so moving it across a daylight
+saving change keeps the old one: call `to_local` again after `add_days`. A local
+time that the clocks skip becomes as much later as they skip, and one that comes
+twice is the first. Named time zones, such as `Europe/Paris`, aren't supported.
 
 ### Json (compile-time serde)
 
@@ -7184,8 +7306,8 @@ match file.open("notes.txt", "r") {
 }
 ```
 
-`File.info` describes what is at a path: its `size` in bytes, `modified_ms` (like
-`Time.now_ms`), `mode` (Unix permission bits, as `File.set_mode` takes) and
+`File.info` describes what is at a path: its `size` in bytes, when it was
+`modified` (a `DateTime`), its `mode` (Unix permission bits, as `File.set_mode` takes) and
 whether it `is_file()` or `is_directory()`. It looks through symlinks;
 `File.link_info` looks at the link itself, and is the one that can answer
 `is_symlink()`:
@@ -7193,8 +7315,8 @@ whether it `is_file()` or `is_directory()`. It looks through symlinks;
 ```
 match File.info("notes.txt") {
     case .ok(info) {
-        const age = Time.now_ms() - info.modified_ms
-        Console.write_line("\{info.size} bytes, changed \{age} ms ago")
+        const age = DateTime.now() - info.modified
+        Console.write_line("\{info.size} bytes, changed \{age.to_minutes()} minutes ago")
         const secret = info.is_file() && info.mode == 0o600
     }
     case .fail(e) -> Console.write_line("no notes")
@@ -7826,8 +7948,9 @@ pub mv struct Task<T> : Awaitable {
 - `check_cancelled()` (static) fails with `Cancelled.cancelled` when the running
   task has been asked to cancel, and succeeds otherwise (always, outside any
   task).
-- `sleep_ms(ms)` (static) pauses like `Time.sleep_ms`, then fails with
-  `Cancelled.cancelled` if the running task has been asked to cancel.
+- `sleep(length)` and `sleep_ms(ms)` (static) pause like `Time.sleep` and
+  `Time.sleep_ms`, then fail with `Cancelled.cancelled` if the running task has
+  been asked to cancel.
 - `Task.race(tasks...)` (static) takes started tasks of one type and returns a
   task that finishes with whichever finishes first, with its result or its
   error, and cancels the rest. Cancelling the race cancels them all.
@@ -7851,8 +7974,9 @@ started: `current_cancelled()` is true inside all of them. A cancelled task that
 is waiting on a task's `result()` or `wait()` stops waiting. `result()` fails
 with `Cancelled.cancelled`, so the waiter has to handle the early return, but its
 nurseries still wait for their own tasks to finish before the block exits.
-`Time.sleep_ms` in a cancelled task returns early without saying so.
-`Task.sleep_ms` returns early and fails, so a polling loop stops:
+`Time.sleep` and `Time.sleep_ms` in a cancelled task return early without saying
+so. `Task.sleep` and `Task.sleep_ms` return early and fail, so a polling loop
+stops:
 
 ```
 func watch = (out ! Cancelled) {
@@ -7918,7 +8042,7 @@ count. I/O reports cancellation the same way: `Tcp.accept` and
 `last_error` to 9). `wait()` and `Time.sleep_ms` don't count: they return early
 in a cancelled task without saying so, and the loop goes round again, so poll
 `current_cancelled()` around them. When the loop sleeps with `Time.sleep_ms`, the
-warning suggests `Task.sleep_ms(ms)!`.
+warning suggests `Task.sleep_ms(ms)!` (and `Task.sleep` for `Time.sleep`).
 
 Only the outermost such loop of a nest is reported, and a counted
 `while cond; update` loop is treated like a `for` loop and skipped.

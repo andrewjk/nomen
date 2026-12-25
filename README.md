@@ -1070,7 +1070,8 @@ const n = int.parse_or_null("42") ?? 0
 ```
 
 `List`, `Map`, `Set`, `Math` and number parsing are described in
-[SPEC.md](SPEC.md#list).
+[SPEC.md](SPEC.md#list), and so are dates, durations and timing
+([Time](SPEC.md#time)).
 
 ### Files
 

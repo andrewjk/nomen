@@ -1023,8 +1023,8 @@ JS `l.set_or_panic(5, 9)` on a one-element list grows it to 6, and
 
 ## `core/docs/System` pages are out of date
 
-The generated pages don't cover the newer library functions: `List.md` has no
-`sort`, `Math.md` no `abs`, `Set.md` no `copy` or `to_list`. `nomen docs`
+The generated pages don't cover the newer library functions: `Duration`, `Instant`,
+`DateTime` and `Weekday` have no page, `List.md` has no `sort`, `Math.md` no `abs`, `Set.md` no `copy` or `to_list`. `nomen docs`
 regenerates them; nothing checks that they match the source.
 
 ## `--trace` untested on Linux at run time
@@ -1215,3 +1215,45 @@ A direct write (`state.i = 1`) and a change through a `List<Box<T>>` element
 are rejected. Besides the broken promise, callers keep borrows alive across
 such a call. `utils/plain_parameters.ts` treats all three as changes, so the
 "only read" warning never suggests a plain parameter for them.
+
+## Named time zones
+
+`DateTime` has fixed offsets and the machine's local one. There is no `Europe/Paris`:
+no way to read a moment in another place's time, or to add days to a local time and
+have daylight saving followed. It would take a `TimeZone` type that reads the TZif
+files in `/usr/share/zoneinfo` (and something else on Windows and JS, where `Intl`
+knows them), and `TimeOs.local_offset` is the function it would stand in for.
+
+## Time on Linux has only been cross-compiled
+
+`TimeOs` (core/System/Time.nm) picks its clock ids by platform and reads `tm_gmtoff`
+at byte 40 of `struct tm`. Those, and `struct timespec`, were checked with static
+asserts against glibc's and musl's headers for x86_64 and arm64 (`zig cc`), and a
+program using them links for both with glibc (C) and for arm64 (AArch64), but none has
+run on a Linux machine. `test/time.test.ts` is the test to run there.
+
+## JS backend: time gaps
+
+- `DateTime.now` is only as fine as `Date.now()`, a millisecond.
+- Local offsets are whole minutes (`getTimezoneOffset`), so a local time from before
+  standard time (New York in 1874 was -04:56:02) is up to a minute off what the native
+  backends give.
+
+## C on Linux: a variable called `unix` or `linux` doesn't compile
+
+Both are macros there (`#define unix 1`) in the GNU C dialects, so a Nomen local,
+parameter or field of that name breaks a C build with `--platform linux`. An `#undef`
+of each in the generated preamble (`src/build_c/build_root_node.ts`) should do it
+(2026-12).
+
+## C backend: `x.field += if … -> … else -> …`
+
+A compound assignment to a field with an `if` expression on the right emits the `if`
+statement inside the assignment ("expected expression"). `var` locals weren't tried;
+naming the value first works (2026-12).
+
+## An `if` expression as an argument of an overloaded function
+
+`sb.append(if am -> "AM" else -> "PM")` reports "Type mismatch in param: string
+(expected char)": the argument's type isn't known when the overload is chosen, so the
+last one is taken. Naming the value first works (2026-12).

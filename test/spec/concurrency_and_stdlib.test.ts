@@ -1348,8 +1348,8 @@ match file.open("notes.txt", "r") {
 			const input = `
 match File.info("notes.txt") {
     case .ok(info) {
-        const age = Time.now_ms() - info.modified_ms
-        Console.write_line("\\{info.size} bytes, changed \\{age} ms ago")
+        const age = DateTime.now() - info.modified
+        Console.write_line("\\{info.size} bytes, changed \\{age.to_minutes()} minutes ago")
         const secret = info.is_file() && info.mode == 0o600
     }
     case .fail(e) -> Console.write_line("no notes")
@@ -1471,6 +1471,74 @@ const c = Math.round(2.5)              // 3.0: a half rounds away from zero
 const d = Math.floor(-1.5)             // -2.0
 const e = Math.pow(2.0, 0.5)           // floats; Math.power(2, 10) raises an int
 const f = Math.sin(Math.pi() / 2.0)    // 1.0
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
+	describe("spec: time", () => {
+		test("durations", () => {
+			const input = `
+const timeout = Duration.minutes(1) + Duration.milliseconds(1500)
+Console.write_line("\\{timeout}")               // 1m1.5s
+const half = timeout / 2                       // + - * / and the comparisons
+const long = timeout > Duration.seconds(90)    // false
+const ms = timeout.to_milliseconds()           // 61500
+const tidy = timeout.round_to(Duration.seconds(1))   // 1m2s
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("an Instant", () => {
+			const input = `
+const started = Instant.now()
+Time.sleep(Duration.milliseconds(20))
+Console.write_line("took \\{started.elapsed()}")
+
+const deadline = Instant.now() + Duration.seconds(5)
+while Instant.now() < deadline {
+    Time.sleep(Duration.seconds(1))
+}
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("a DateTime", () => {
+			const input = `
+const now = DateTime.now()                     // in UTC
+const launch = DateTime.from_parts(2026, 12, 25, hour = 9) ?? now
+Console.write_line("\\{launch}")                // 2026-12-25T09:00:00Z
+
+const year = launch.year()                     // 2026
+const weekday = launch.weekday()               // Weekday.friday, printed as "Friday"
+const wait = launch - now                      // a Duration
+const reminder = launch.add_days(-1) + Duration.hours(3)
+const passed = now > launch
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("text", () => {
+			const input = `
+const a = DateTime.parse_or_null("2026-12-25T09:30:00+02:00")   // RFC 3339
+const b = DateTime.parse_or_null("2026-02-30")                  // null: no such day
+const c = DateTime.parse_or_null("25/12/2026", "dd/MM/yyyy")
+
+const t = a ?? DateTime()
+const iso = t.to_string()                                  // "2026-12-25T09:30:00+02:00"
+const label = t.format("dddd d MMMM 'at' h:mm tt")         // "Friday 25 December at 9:30 AM"
+const header = t.to_utc().format("ddd, dd MMM yyyy HH:mm:ss 'GMT'")
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("local time", () => {
+			const input = `
+const here = DateTime.now_local()
+const offset = here.offset()                   // such as 2h0m0s
+const alarm = DateTime.from_local_parts(2026, 7, 1, hour = 7) ?? here
+const utc = alarm.to_utc()
+const tokyo = utc.to_offset(Duration.hours(9))
 `;
 			expect(compile_main(input)).toEqual([]);
 		});

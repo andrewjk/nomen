@@ -255,6 +255,23 @@ var _ = Directory.remove_all("out")             // the whole tree
 const path = Path.join("out", "a.txt")          // parent, file_name, stem, extension
 ```
 
+### Time
+
+Lengths of time are `Duration`s, elapsed time is measured with `Instant` (never by
+subtracting `Time.now_ms()`), and dates are `DateTime`s, in UTC unless you ask.
+
+```nomen
+const started = Instant.now()
+Time.sleep(Duration.milliseconds(50))              // Task.sleep(…)! in task code
+Console.write_line("took \{started.elapsed()}")     // took 51.2ms
+const now = DateTime.now()                         // now_local() for local time
+const due = DateTime.from_parts(2026, 12, 25, hour = 9) ?? now   // null: no such time
+const left = due - now                             // a Duration
+const later = due.add_months(1) + Duration.hours(2)
+const day = DateTime.parse_or_null("2026-12-25") ?? now   // RFC 3339; \{day} writes it
+const label = day.format("ddd d MMM yyyy, HH:mm")  // C#'s pattern letters
+```
+
 ## Tests
 
 A test is any `pub func <name> = (ref Tester t)` in a `*.test.nm` file. Assert
@@ -591,8 +608,8 @@ func watch = (out ! Cancelled) {
 }
 ```
 
-- In task code, sleep with `Task.sleep_ms(ms)!`, not `Time.sleep_ms(ms)`. Both
-  return early on cancel, but only `Task.sleep_ms` tells you.
+- In task code, sleep with `Task.sleep_ms(ms)!` (or `Task.sleep(duration)!`), not
+  `Time.sleep_ms(ms)`. Both return early on cancel, but only `Task`'s tell you.
 - `Task.current_cancelled()` is a plain `bool` poll, for a task with nothing to
   report, or around waits that don't report cancellation, like I/O.
 - The compiler warns on a `while` loop in task code that never checks. Fix it

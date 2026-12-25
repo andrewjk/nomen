@@ -596,7 +596,7 @@ func fetch_users = (int id, out User[] ! Cancelled) {
 `Task.current_cancelled()` is the plain `bool` poll, for a task with nothing
 to report.
 
-`Task.sleep_ms(ms)!` is the sleep for task code: it returns early in a
+`Task.sleep_ms(ms)!`, or `Task.sleep(length)!` with a `Duration`, is the sleep for task code: it returns early in a
 cancelled task, like `Time.sleep_ms`, and then fails with `Cancelled.cancelled`.
 
 A `while` loop that can run in a task and never checks (directly or through a
