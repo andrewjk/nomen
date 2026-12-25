@@ -994,7 +994,7 @@ Console.write("\\n")
 
 	test("custom struct casts (#op_as) and enum case casts", async () => {
 		await js_output(
-			"js_casts",
+			"js_custom_casts",
 			`
 struct Dog {
 	var int value
