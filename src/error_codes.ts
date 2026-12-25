@@ -460,6 +460,7 @@ export const ERROR_CODES = {
 	task_returned_from_async: "error",
 	task_shares_temporary: "error",
 	ternary_is_not_nomen: "error",
+	test_function_signature: "error",
 	to_array_not_available: "error",
 	too_many_arguments: "error",
 	trait_already_declared: "error",

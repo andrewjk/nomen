@@ -1,0 +1,241 @@
+import tokenize from "../../src/tokenize.ts";
+import type Token from "../../src/types/Token.ts";
+
+// A discovered test function: `pub func <name> = (ref Tester t)`.
+export interface TestFunction {
+	name: string;
+}
+
+// A discovered benchmark: `pub func <name> = (ref Tester t)` whose body calls
+// `t.bench(label, fn)` (or `t.bench_n(...)`). `fn` is the function the harness
+// must time.
+export interface BenchFunction {
+	name: string;
+	// The function reference passed to `t.bench`/`t.bench_n`, e.g. `add_once`.
+	target: string;
+	// The label passed to `t.bench`, as written when it isn't a plain string.
+	label: string;
+	// Explicit sample count from `bench_n`, or undefined for the default.
+	samples?: number;
+}
+
+interface FoundTest {
+	name: string;
+	/** The name of the Tester parameter. */
+	tester: string;
+	body: Token[];
+}
+
+const IDENTIFIER = /^[A-Za-z_]\w*$/;
+
+/**
+ * The test functions in a file's source: every file-scope
+ * `pub func <name> = (ref Tester t)`. A function that looks like one but
+ * isn't is the checker's to report (src/check/check_test_functions.ts), so
+ * the two must agree on what a test is.
+ */
+export function extract_test_functions(source: string): TestFunction[] {
+	return find_tests(source).map(({ name }) => ({ name }));
+}
+
+/**
+ * Find benchmark functions: test functions whose body calls `t.bench(...)` or
+ * `t.bench_n(...)`. Returns the target function (the thing to time) and label.
+ */
+export function extract_bench_functions(source: string): BenchFunction[] {
+	const benches: BenchFunction[] = [];
+	for (const { name, tester, body } of find_tests(source)) {
+		for (let i = 0; i < body.length; i++) {
+			const bench = read_bench_call(body, i, tester);
+			if (!bench) continue;
+			benches.push({ name, ...bench });
+			break;
+		}
+	}
+	return benches;
+}
+
+function find_tests(source: string): FoundTest[] {
+	const tokens = fold_strings(tokenize(source), source);
+	const found = new Map<string, FoundTest>();
+	// The arms of a file-scope `#if`/`#switch` are still file scope.
+	let arm_opens = false;
+	let i = 0;
+	while (i < tokens.length) {
+		const value = tokens[i].value;
+		if (value === "#") {
+			const directive = tokens[i + 1]?.value;
+			if (directive === "if" || directive === "switch") arm_opens = true;
+		} else if (value === "case" || value === "else") {
+			arm_opens = true;
+		} else if (value === "{") {
+			if (!arm_opens) {
+				i = skip_group(tokens, i);
+				continue;
+			}
+			arm_opens = false;
+		} else if (value === "pub") {
+			const test = read_test(tokens, i);
+			if (test) {
+				// Two arms may each declare the same test.
+				if (!found.has(test.name)) found.set(test.name, test);
+				i = test.end;
+				continue;
+			}
+		}
+		i++;
+	}
+	return [...found.values()];
+}
+
+/** Read `pub func NAME = (ref Tester t)` and its body, starting at `pub`. */
+function read_test(tokens: Token[], i: number): (FoundTest & { end: number }) | undefined {
+	const accept = (value: string): boolean => {
+		if (tokens[i]?.value !== value) return false;
+		i++;
+		return true;
+	};
+	const accept_name = (): string | undefined => {
+		const value = tokens[i]?.value;
+		if (value === undefined || !IDENTIFIER.test(value)) return undefined;
+		i++;
+		return value;
+	};
+
+	i++; // pub
+	accept("inline");
+	if (!accept("func")) return undefined;
+	const name = accept_name();
+	if (!name || !accept("=") || !accept("(")) return undefined;
+	accept("var");
+	if (!accept("ref")) return undefined;
+	let type = accept_name();
+	while (accept("::")) type = accept_name();
+	if (type !== "Tester") return undefined;
+	const tester = accept_name();
+	if (!tester) return undefined;
+	if (tokens[i]?.value === "{") i = skip_group(tokens, i); // a field set
+	accept(",");
+	if (!accept(")")) return undefined;
+
+	const start = i;
+	const end = tokens[i]?.value === "{" ? skip_group(tokens, i) : arrow_body_end(tokens, i);
+	return { name, tester, body: tokens.slice(start, end), end };
+}
+
+/** Read `t.bench(label, target)` or `t.bench_n(label, target, n)` at `i`. */
+function read_bench_call(
+	tokens: Token[],
+	i: number,
+	tester: string,
+): Omit<BenchFunction, "name"> | undefined {
+	const method = tokens[i + 2]?.value;
+	if (
+		tokens[i].value !== tester ||
+		tokens[i - 1]?.value === "." ||
+		tokens[i + 1]?.value !== "." ||
+		(method !== "bench" && method !== "bench_n") ||
+		tokens[i + 3]?.value !== "("
+	) {
+		return undefined;
+	}
+	const args = split_arguments(tokens.slice(i + 4, skip_group(tokens, i + 3) - 1));
+	const [label, target, samples] = args;
+	if (!label?.length || target?.length !== 1 || !IDENTIFIER.test(target[0].value)) return undefined;
+	const text = label.map((t) => t.value).join(" ");
+	const count = samples?.length === 1 ? samples[0].value.replaceAll("_", "") : "";
+	return {
+		label: /^".*"$/s.test(text) ? text.slice(1, -1) : text,
+		target: target[0].value,
+		samples: /^\d+$/.test(count) ? parseInt(count, 10) : undefined,
+	};
+}
+
+function split_arguments(tokens: Token[]): Token[][] {
+	const args: Token[][] = [[]];
+	for (let i = 0; i < tokens.length;) {
+		if (tokens[i].value === ",") {
+			args.push([]);
+			i++;
+			continue;
+		}
+		const end = is_opener(tokens[i]) ? skip_group(tokens, i) : i + 1;
+		args.at(-1)!.push(...tokens.slice(i, end));
+		i = end;
+	}
+	return args;
+}
+
+function is_opener(token: Token): boolean {
+	return token.value === "(" || token.value === "[" || token.value === "{";
+}
+
+/** The index past the bracket that closes the one at `i`. */
+function skip_group(tokens: Token[], i: number): number {
+	let depth = 0;
+	for (; i < tokens.length; i++) {
+		const value = tokens[i].value;
+		if (is_opener(tokens[i])) depth++;
+		else if (value === ")" || value === "]" || value === "}") {
+			depth--;
+			if (depth === 0) return i + 1;
+		}
+	}
+	return i;
+}
+
+const DECLARATION_STARTS = new Set(
+	"pub internal func inline struct mv enum error bitset checked trait extend import const var # @ }".split(
+		" ",
+	),
+);
+
+/**
+ * Where a `=> expression` body ends. The tokens carry no line breaks, so it
+ * is the next thing that can only start a declaration (or close an `#if` arm).
+ */
+function arrow_body_end(tokens: Token[], i: number): number {
+	while (i < tokens.length && !DECLARATION_STARTS.has(tokens[i].value)) {
+		i = is_opener(tokens[i]) ? skip_group(tokens, i) : i + 1;
+	}
+	return i;
+}
+
+/**
+ * Join each interpolated string's pieces into one token, so that braces and
+ * names inside it aren't read as code.
+ */
+function fold_strings(tokens: Token[], source: string): Token[] {
+	const skip_string = (i: number): number => {
+		i++;
+		while (tokens[i]?.value === "\\{") {
+			let depth = 0;
+			for (i++; i < tokens.length;) {
+				const value = tokens[i].value;
+				if (value.startsWith('"')) {
+					i = skip_string(i);
+					continue;
+				}
+				i++;
+				if (value === "{") depth++;
+				else if (value === "}" && depth-- === 0) break;
+			}
+			i++; // the text up to the next interpolation or the closing quote
+		}
+		return i;
+	};
+
+	const out: Token[] = [];
+	for (let i = 0; i < tokens.length;) {
+		const token = tokens[i];
+		if (!token.value.startsWith('"') || tokens[i + 1]?.value !== "\\{") {
+			out.push(token);
+			i++;
+			continue;
+		}
+		i = skip_string(i);
+		const last = tokens[Math.min(i, tokens.length) - 1];
+		out.push({ value: source.slice(token.i, last.i + last.value.length), i: token.i });
+	}
+	return out;
+}

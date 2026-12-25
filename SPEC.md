@@ -6512,10 +6512,19 @@ pub func test_add = (ref Tester t) {
 - `t.expect(condition, "message")` records a pass, or a failure with the message.
 - `t.fail("message")` always fails the test.
 - `t.assert(nullable, "message")` fails when the nullable value is null. It has
-  overloads for `int?`, `uint?`, `int64?` and `uint64?`.
+  an overload for each nullable primitive (`int?`, `string?`, `bool?`, ...).
 - `t.bench("label", fn)` benchmarks `fn`, a function with no arguments.
   `t.bench_n("label", fn, n)` fixes the sample count. Run with `--release` to
   get numbers worth comparing.
+
+In a test file, a function that looks like a test but can't run as one is an
+error, so that no test is skipped silently:
+
+```
+pub func test_sum = (ref Tester t, int n) {   // Error: it takes other parameters
+    t.expect(n > 0, "positive")
+}
+```
 
 See [TESTING.md](docs/TESTING.md) for how the test harness is designed. Use
 `-f <regex>` to choose which test files run. If a file fails, anything its tests

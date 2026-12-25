@@ -1799,6 +1799,19 @@ pub func test_add = (ref Tester t) {
 `;
 			expect(compile_module(input)).toEqual([]);
 		});
+
+		test("a function that only looks like a test is an error", () => {
+			const input = `
+import System
+import System::Test
+
+pub func test_sum = (ref Tester t, int n) {   // Error: it takes other parameters
+    t.expect(n > 0, "positive")
+}
+`;
+			const { errors } = parse(input, core, "sum.test.nm");
+			expect(errors.map((e) => e.code)).toEqual(["test_function_signature"]);
+		});
 	});
 });
 

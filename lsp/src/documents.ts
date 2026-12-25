@@ -65,7 +65,9 @@ export function analyze_text(document: TextDocument, text: string): DocumentAnal
 	let analysis: Analysis = { defs: [], refs: [], types: new Map() };
 	let fatal: string | undefined;
 	try {
-		const parsed = parse(map.source.slice(0, map.user_end), library, file_path);
+		const parsed = parse(map.source.slice(0, map.user_end), library, file_path, {
+			entry_end: map.doc_end,
+		});
 		errors = attribute_end_of_input(parsed.errors, map, text, file_path);
 		warnings = parsed.warnings;
 		analysis = analyze(parsed.root, map.source);

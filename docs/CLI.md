@@ -139,7 +139,7 @@ nomen test --release               # optimized builds — meaningful t.bench num
 
 Finds every `*.test.nm` file under `--in` (or the current folder), builds each into its own program, runs it and reports the results. See [TESTING.md](TESTING.md).
 
-A test is any `pub func <name> = (ref Tester t)`. A benchmark is a test that calls `t.bench(...)` or `t.bench_n(...)`. `test` exits with `1` if any test fails or any file doesn't build, so you can use it in CI. `--jobs` limits how many files run at once, and build files go in `<build_root>/build/test/`.
+A test is any `pub func <name> = (ref Tester t)`. A function in a test file that looks like a test but has another signature is an error. A benchmark is a test that calls `t.bench(...)` or `t.bench_n(...)`. `test` exits with `1` if any test fails or any file doesn't build, so you can use it in CI. `--jobs` limits how many files run at once, and build files go in `<build_root>/build/test/`.
 
 ```nomen
 import System

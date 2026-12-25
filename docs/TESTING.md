@@ -53,14 +53,20 @@ pub func bench_add = (ref Tester t) {
 }
 ```
 
-Helper functions (not taking `ref Tester t`) are ignored by the runner — they
-are ordinary module-level functions the tests can call.
+Any other function is a helper that the tests can call. The compiler reports a
+function that looks like a test but can't run as one (see below), so a test is
+never skipped silently.
 
 ### Discovery rules
 
-- A **test function** is `pub func <name> = ((ref )?Tester t)`. `ref` is the
-  normal case; a by-value `Tester t` matches too but cannot record results, so
-  it is only useful for compile-only smoke tests.
+- A **test function** is a file-scope `pub func <name> = (ref Tester t)`. The
+  parameter can have any name, and an empty field set (`ref Tester t {}`).
+- A function in a `*.test.nm` file that **looks like a test but isn't** is an
+  error (`test_function_signature`): a `pub` function named `test_…` or
+  `bench_…`, or taking only a `Tester`, that has other parameters, a result or
+  type parameters, or whose `Tester` isn't a `ref`. So is a `test_…` function
+  that would run if it were `pub`, and a `pub` `test_…` method that takes a
+  `Tester`. If it's a helper, remove `pub` or rename it.
 - A **benchmark function** is a test function whose body contains a
   `t.bench("label", target)` or `t.bench_n("label", target, n)` call. The
   runner extracts `label`, `target` (a named, nullary function reference), and
@@ -97,12 +103,10 @@ t.assert(value, message)       // assert a nullable holds a value (see below)
 
 ### `assert` (nullable is-not-null)
 
-`assert` checks that a nullable value holds a value. Nomen has no generic
-methods, so there is one overload per nullable primitive the compiler can
-compare against `null`: `int?`, `uint?`, `int64?`, `uint64?`, `int8?`,
-`uint8?`, `float?`, `bool?`, `char?`, `string?`. Nullable _struct_ values
-(`Point?`) are not yet supported by the backend — use
-`t.expect(p != null, "...")` once that gap closes.
+`assert` checks that a nullable value holds a value. It has one overload per
+nullable primitive: `int?`, `uint?`, `int64?`, `uint64?`, `int8?`, `uint8?`,
+`float?`, `bool?`, `char?`, `string?`. For a nullable struct (`Point?`), write
+`t.expect(p != null, "...")`.
 
 ### Benchmarks
 
@@ -170,9 +174,11 @@ split than as a whole TU.
 
 ### Exit code
 
-Unlike `run`/`build`/`check` (which exit `0` even on compile errors), `nomen
-test` exits **`1`** if any test fails or any file fails to build, and **`0`**
-only when everything passes. This makes it usable as a CI gate.
+`nomen test` exits **`1`** if any test fails or any file fails to build, and
+**`0`** otherwise, so it can gate CI. A folder with no test files exits `0`; a
+path that doesn't exist, or a file that isn't `*.test.nm`, exits `1`. `run`,
+`build` and `check` also exit `1` on compile errors; otherwise `run` exits with
+the program's own status.
 
 ### Build output
 
@@ -257,7 +263,7 @@ fails the file.
   pool/BSS/rodata pointer) or one that had already been freed. Each wrapped
   block carries a header, so these are detected rather than passed to `free`,
   which used to abort inside the allocator (`malloc assertion "main_address"
-failed`) with nothing to say which pointer was at fault. A stale free also
+  failed`) with nothing to say which pointer was at fault. A stale free also
   leaves the allocation count alone — an unmatched free is not evidence that a
   live block was reclaimed.
 

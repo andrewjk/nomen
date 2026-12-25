@@ -11,6 +11,12 @@ import { C_SEMANTICS_FLAGS } from "../../src/c_flags.ts";
 import join from "../../src/join.ts";
 import { get_library } from "../../src/lib.ts";
 import { strip_jsonc_comments } from "../../src/packages.ts";
+import {
+	extract_bench_functions,
+	extract_test_functions,
+	type BenchFunction,
+	type TestFunction,
+} from "./discover_tests.ts";
 import { find_bundled, find_bundled_audit_runtime } from "./init.ts";
 import { apple_link_flags } from "./link_flags.ts";
 import { build_dir_for } from "./paths.ts";
@@ -25,24 +31,6 @@ const RECORD_PREFIX = "\\nomen|";
 // A rejected error carries the same `.stdout` / `.stderr` / `.signal` /
 // `.code` fields the previous synchronous `execFileSync` catch sites read.
 const execFile_async = promisify(execFile);
-
-// A discovered test function: `pub func <name> = (ref Tester t)`.
-export interface TestFunction {
-	name: string;
-}
-
-// A discovered benchmark: `pub func <name> = (ref Tester t)` whose body calls
-// `t.bench(label, fn)` (or `t.bench_n(...)`). `fn` is the function the harness
-// must time.
-export interface BenchFunction {
-	name: string;
-	// The function reference passed to `t.bench`/`t.bench_n`, e.g. `add_once`.
-	target: string;
-	// The label string passed to `t.bench`.
-	label: string;
-	// Explicit sample count from `bench_n`, or undefined for the default.
-	samples?: number;
-}
 
 export interface TestFileResult {
 	file: string;
@@ -102,8 +90,12 @@ interface LeakRecord {
 	count: number;
 }
 
-/** Recursively collect `*.test.nm` files under `root`, skipping build output. */
+/**
+ * Recursively collect `*.test.nm` files under `root`, skipping build output.
+ * `root` may also name one test file.
+ */
 export function collect_test_files(root: string): string[] {
+	if (is_test_file(root)) return [root];
 	const out: string[] = [];
 	const walk = (dir: string) => {
 		let entries: fs.Dirent[];
@@ -131,65 +123,10 @@ export function collect_test_files(root: string): string[] {
 	return out;
 }
 
-/** Pull `pub func <name> = (ref Tester t)` declarations out of source text. */
-export function extract_test_functions(source: string): TestFunction[] {
-	const tests: TestFunction[] = [];
-	// `pub func NAME = (ref Tester t)`  — Tester may be passed by value too,
-	// but `ref` is required for mutation, so accept either.
-	const re = /pub\s+func\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\(\s*(?:ref\s+)?Tester\s+t\s*\)/g;
-	let m: RegExpExecArray | null;
-	while ((m = re.exec(source))) {
-		tests.push({ name: m[1] });
-	}
-	return tests;
-}
-
-/**
- * Find benchmark functions: test functions whose body calls `t.bench(...)` or
- * `t.bench_n(...)`. Returns the target function (the thing to time) and label.
- */
-export function extract_bench_functions(source: string): BenchFunction[] {
-	const benches: BenchFunction[] = [];
-	const testRe = /pub\s+func\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\(\s*(?:ref\s+)?Tester\s+t\s*\)/g;
-	let m: RegExpExecArray | null;
-	while ((m = testRe.exec(source))) {
-		const name = m[1];
-		const bodyStart = testRe.lastIndex;
-		// Find the matching closing brace by counting depth.
-		let depth = 0;
-		let i = bodyStart;
-		let inStr: string | null = null;
-		let escaped = false;
-		for (; i < source.length; i++) {
-			const ch = source[i];
-			if (inStr) {
-				if (escaped) escaped = false;
-				else if (ch === "\\") escaped = true;
-				else if (ch === inStr) inStr = null;
-				continue;
-			}
-			if (ch === '"' || ch === "'") inStr = ch;
-			else if (ch === "{") depth++;
-			else if (ch === "}") {
-				depth--;
-				if (depth === 0) break;
-			}
-		}
-		const body = source.slice(bodyStart, i);
-		// `t.bench("label", fn)` or `t.bench_n("label", fn, 123)`
-		const benchRe =
-			/\bt\.bench(?:_n)?\s*\(\s*"([^"]*)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:,\s*(\d+)\s*)?\)/;
-		const bm = body.match(benchRe);
-		if (bm) {
-			benches.push({
-				name,
-				label: bm[1],
-				target: bm[2],
-				samples: bm[3] ? parseInt(bm[3], 10) : undefined,
-			});
-		}
-	}
-	return benches;
+function is_test_file(file: string): boolean {
+	return (
+		file.endsWith(".test.nm") && fs.statSync(file, { throwIfNoEntry: false })?.isFile() === true
+	);
 }
 
 function escape_nm_string(s: string): string {
@@ -871,7 +808,10 @@ function compile_pool_size(jobs: number): number {
 export async function runTests(root: string, options: RunTestsOptions = {}): Promise<boolean> {
 	const arch = options.arch ?? "aarch64";
 	const lib = resolve_lib_for(root);
-	const files = collect_test_files(root).filter((f) => matches_filter(root, f, options.filter));
+	const filter_root = is_test_file(root) ? path.dirname(root) : root;
+	const files = collect_test_files(root).filter((f) =>
+		matches_filter(filter_root, f, options.filter),
+	);
 
 	console.log(`Found ${files.length} test file(s)`);
 	// Announce everything that will run before the first result lands, so a
@@ -884,7 +824,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
 	const startTime = performance.now();
 	// The CWD contract: test binaries run in the --in root, so relative
 	// fixture paths resolve there no matter where the CLI was invoked from.
-	const binary_cwd = path.resolve(root);
+	const binary_cwd = is_test_file(root) ? path.dirname(path.resolve(root)) : path.resolve(root);
 
 	// Precompiled System object for the split build: one canonical system TU
 	// is built (or read from its cache) and linked into every test binary, so

@@ -4,11 +4,10 @@ import path from "node:path";
 
 import { describe, expect, test, vi } from "vite-plus/test";
 
+import { extract_bench_functions, extract_test_functions } from "../cli/src/discover_tests.ts";
 import {
 	collect_test_files,
-	extract_bench_functions,
 	extract_leaks,
-	extract_test_functions,
 	generate_harness,
 	parse_records,
 	run_test_file,
@@ -38,6 +37,12 @@ test("collect_test_files returns [] for a missing folder", () => {
 	expect(collect_test_files("does/not/exist")).toEqual([]);
 });
 
+test("collect_test_files takes a single test file", () => {
+	const file = "cli/test/fixtures/calc.test.nm";
+	expect(collect_test_files(file)).toEqual([file]);
+	expect(collect_test_files("cli/src/bench_loop.nm")).toEqual([]);
+});
+
 // ---------------------------------------------------------------------------
 // extract_test_functions
 // ---------------------------------------------------------------------------
@@ -48,7 +53,7 @@ test("extract_test_functions finds pub func (ref Tester t) declarations", () => 
 		import System::Test
 		func helper = () {}
 		pub func test_add = (ref Tester t) { t.expect(true, "") }
-		pub func test_sub = (Tester t) {}
+		pub func test_sub = (ref Tester t) {}
 		pub func not_a_test = (int x) {}
 	`;
 	const tests = extract_test_functions(src);

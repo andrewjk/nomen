@@ -315,7 +315,9 @@ Print errors and progress with `Console.write_error_line`, not `write_line`.
 ## Tests
 
 A test is any `pub func <name> = (ref Tester t)` in a `*.test.nm` file. Assert
-with `t.expect(cond, "msg")` and benchmark with `t.bench("label", fn)`.
+with `t.expect(cond, "msg")` and benchmark with `t.bench("label", fn)`. A
+`test_…` function there with any other signature is an error; a helper needs
+another name, or no `pub`.
 
 ```nomen
 import System

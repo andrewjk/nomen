@@ -40,3 +40,27 @@ test("compile errors, crashes and missing paths exit non-zero", { timeout: 60000
 	expect(missing.status).toBe(1);
 	expect(missing.stderr).toContain("Path not found");
 });
+
+test(
+	"test --in takes one test file, and fails on a path with no tests",
+	{ timeout: 180000 },
+	() => {
+		const suite = (name: string, passes: boolean) =>
+			`import System\nimport System::Test\n\npub func ${name} = (ref Tester t) {\n\tt.expect(${passes}, "")\n}\n`;
+		fs.writeFileSync(path.join(dir, "one.test.nm"), suite("test_one", true));
+		fs.writeFileSync(path.join(dir, "two.test.nm"), suite("test_two", false));
+
+		const one = nomen(["test", "--arch", "c", "--in", "one.test.nm"]);
+		expect(one.stdout).toContain("Found 1 test file(s)");
+		expect(one.stdout).toContain("(1 tests)");
+		expect(one.status).toBe(0);
+
+		const not_a_test = nomen(["test", "--in", "main.nm"], "pub func main = () {\n}\n");
+		expect(not_a_test.status).toBe(1);
+		expect(not_a_test.stderr).toContain("Not a test file");
+
+		const missing = nomen(["test", "--in", "nope"]);
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toContain("Path not found");
+	},
+);

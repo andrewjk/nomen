@@ -3,6 +3,7 @@ import built_in_types from "./built_in_types.ts";
 import { begin_static_mono_requests, materialize_static_monos } from "./check/check_access_node.ts";
 import { check_mono_method } from "./check/check_function_call_node.ts";
 import check_node from "./check/check_node.ts";
+import check_test_functions from "./check/check_test_functions.ts";
 import type CheckStatus from "./check/CheckStatus.ts";
 import { mark_dead_library_bodies } from "./check/utils/dead_library.ts";
 import { rewrite_enum_method_calls } from "./check/utils/enum_methods.ts";
@@ -48,6 +49,8 @@ export default function check(
 		 *  (`main_Cell`), as if the name were declared twice, so its C
 		 *  struct and functions don't collide with the object's. */
 		reserved_type_names?: Iterable<string>;
+		/** See check_test_functions. */
+		entry_end?: number;
 	},
 ): CheckResult {
 	const end_static_mono_requests = begin_static_mono_requests();
@@ -162,6 +165,7 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 
 	check_node(root, status);
 	check_pending_mono_methods(pending_mono_methods, status, false);
+	if (root.node_type === "root") check_test_functions(root_node, status, options?.entry_end);
 
 	// Handler hosts (docs/HANDLERS.md): check every synthesized
 	// `handle_clicks` now that the whole tree — user code and the appended

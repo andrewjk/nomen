@@ -159,6 +159,12 @@ try {
 	if (command === "test") {
 		if (args.trace) throw new Error("--trace works with run and build, not test");
 		const root = args.in ?? process.cwd();
+		// Finding nothing passes, so a path that can't hold tests must not.
+		const root_stat = fs.statSync(root, { throwIfNoEntry: false });
+		if (!root_stat) throw new Error("Path not found: " + root);
+		if (!root_stat.isDirectory() && !root.endsWith(".test.nm")) {
+			throw new Error("Not a test file (*.test.nm): " + root);
+		}
 		if (!ensure_dependencies(find_project_root(root))) process.exit(1);
 		const filter = args.filter ? new RegExp(args.filter) : undefined;
 		const arch = args.arch ?? "aarch64";

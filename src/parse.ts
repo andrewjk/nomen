@@ -40,6 +40,9 @@ export default function parse(
 		skip_dead_library?: boolean;
 		/** See check()'s `reserved_type_names`. */
 		reserved_type_names?: Iterable<string>;
+		/** Where the entry file's own text ends, when unmarked text of other
+		 *  files follows it (the editor's joined source). */
+		entry_end?: number;
 	},
 ): ParseResult {
 	let user_source_length = source.length;
@@ -169,6 +172,7 @@ export default function parse(
 		platform: options?.platform,
 		skip_dead_library: options?.skip_dead_library && !!library,
 		reserved_type_names: options?.reserved_type_names,
+		entry_end: options?.entry_end,
 	});
 
 	return {
