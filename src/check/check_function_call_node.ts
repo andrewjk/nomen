@@ -3998,8 +3998,8 @@ function same_declared_type(a: Type | undefined, b: Type): boolean {
  * constructor is called without explicit type args (e.g.
  * `Map(["a", 1], ["b", 2])` → `<string, int>`). Only handles a custom #init
  * whose signature is a single variadic tuple param (`...[TK, TV]`); the type
- * args are read off the first variadic argument's inferred tuple element
- * types. Returns null if inference isn't possible (no args, non-tuple arg,
+ * args are read off the first variadic argument whose tuple element types
+ * can be inferred. Returns null if inference isn't possible (no args, non-tuple arg,
  * or the type params can't all be resolved).
  *
  * Read-only: it must not mutate the call args, since check_function_call
@@ -4022,10 +4022,14 @@ export function infer_init_type_args(
 	const tuple_types = init.params[variadic_idx].type.tuple_types;
 	if (!tuple_types?.length) return null;
 
-	const variadic_args = node.params.slice(variadic_idx);
-	if (variadic_args.length === 0) return null;
-
-	const elem_types = infer_tuple_element_types(variadic_args[0], status);
+	// The call's arguments don't count `self`.
+	const self_offset = init.params[0]?.is_self_param ? 1 : 0;
+	const variadic_args = node.params.slice(variadic_idx - self_offset);
+	// A value that isn't checked yet may not show its type: the first pair that does counts.
+	let elem_types: Type[] | null = null;
+	for (const arg of variadic_args) {
+		elem_types ??= infer_tuple_element_types(arg, status);
+	}
 	if (!elem_types) return null;
 
 	const substitution = new Map<string, string>();
