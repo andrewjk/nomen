@@ -3114,6 +3114,34 @@ Console.write(sb.to_string())
 	);
 
 	batch.test(
+		"a loop over a result with a fallback",
+		`
+error Oops {
+	case bad
+}
+func names = (bool ok, mv out List<string> ! Oops) {
+	if !ok {
+		return Oops.bad
+	}
+	var out_names = List<string>()
+	out_names.push("a")
+	out_names.push("b")
+	return out_names
+}
+for n of names(true) !! List<string>() {
+	Console.write(n)
+}
+for n of names(false) !! List<string>() {
+	Console.write(n)
+}
+Console.write(".")
+`,
+		"loop_over_result_fallback",
+		"ab.",
+		{ js: true },
+	);
+
+	batch.test(
 		"a lambda in a lambda captures from outside both",
 		`
 struct Pt {

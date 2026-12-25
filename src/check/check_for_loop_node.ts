@@ -127,11 +127,12 @@ function iterated_container_name(t: Type, status: CheckStatus): string {
  * hidden stack array first (`{ const _list_N = [...]; for v of _list_N }`),
  * so the literal builds through the declaration's stack-literal path on
  * every backend instead of being materialized as a call result. Likewise
- * `for v of xs ?? make()`, whose fallback has to outlive the loop.
+ * `for v of xs ?? make()` or `result !! make()`, whose fallback has to outlive
+ * the loop.
  */
 function hoist_literal_list(for_loop: ForLoopNode, status: CheckStatus): boolean {
 	const list = for_loop.list && ungroup(for_loop.list);
-	const is_fallback = list?.node_type === "op" && (list as OperationNode).op === "??";
+	const is_fallback = list?.node_type === "op" && ["??", "!!"].includes((list as OperationNode).op);
 	if (list?.node_type !== "array" && !is_fallback) return false;
 	return hoist_list(for_loop, status);
 }

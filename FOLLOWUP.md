@@ -1070,18 +1070,6 @@ parameter", "is read again after the literal"), because the arguments become an
 array literal that owns them. The callee only borrows the array, so the call
 could borrow too. `Path.join` takes two strings instead because of it.
 
-## `for x of result !! fallback` doesn't check
-
-```
-for path of Directory.walk("src") !! List<string>() {
-    Console.write_line(path)
-}
-```
-
-fails with "Parameter constraint cannot be verified: i / i >= 0 && i <
-self.length", about the loop's own generated `at` call. Naming the list first
-works (`const paths = … !! List<string>()`), as does looping over a plain call.
-
 ## Generics can't return a nullable or an array through a func parameter's result
 
 `apply<int, int?>(3, (x) => null)`, for `func apply<T, U> = (T x, func (T x, out U)
