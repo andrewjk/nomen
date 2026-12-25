@@ -22,6 +22,7 @@ Console.write("\\{upper.is_digit()} \\{slash.is_alpha()}\\n")
 `,
 		"char_digit_alpha",
 		"true true false false\ntrue true false false\nfalse false\n",
+		{ js: true },
 	);
 
 	batch.test(
@@ -36,6 +37,7 @@ Console.write("\\{space.is_ascii_space()} \\{tab.is_ascii_space()} \\{nl.is_asci
 `,
 		"char_ascii_space",
 		"true true true true false\n",
+		{ js: true },
 	);
 
 	batch.test(
@@ -48,6 +50,7 @@ Console.write("\\{d.is_alphanumeric()} \\{a.is_alphanumeric()} \\{s.is_alphanume
 `,
 		"char_alphanumeric",
 		"true true false\n",
+		{ js: true },
 	);
 
 	batch.test(

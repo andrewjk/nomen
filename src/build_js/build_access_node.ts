@@ -285,6 +285,14 @@ function build_method_call(
 				return `__char_code_at_or(${text}, ${args[0]}, ${args[1]})`;
 			case "hash":
 				return `__string_hash(${text})`;
+			case "is_digit":
+				return `/^[0-9]$/.test(${text})`;
+			case "is_alpha":
+				return `/^[A-Za-z]$/.test(${text})`;
+			case "is_alphanumeric":
+				return `/^[A-Za-z0-9]$/.test(${text})`;
+			case "is_ascii_space":
+				return `/^[\\t-\\r ]$/.test(${text})`;
 		}
 		return unsupported(`string.${name}`);
 	}

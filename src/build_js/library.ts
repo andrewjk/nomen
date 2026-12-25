@@ -79,7 +79,8 @@ export function library_constructor(name: string, args: string[]): string | unde
 		return "new __VSet()";
 	}
 	if (name === "Map" || name.startsWith("Map_")) {
-		return args.length ? `new __VMap(${args[0]})` : "new __VMap()";
+		// Each `[key, value]` argument is a tuple object.
+		return args.length ? `new __VMap(${args[0]}.map((p) => [p._0, p._1]))` : "new __VMap()";
 	}
 	if (name === "Box" || name.startsWith("Box_")) {
 		return `({ __value: ${args[0] ?? "null"} })`;
