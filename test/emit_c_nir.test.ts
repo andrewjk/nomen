@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { expect, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_c_nir_emission_enabled } from "../src/build_c/emit_nir";
@@ -598,30 +598,34 @@ Console.write("\\{run_decl()}")
 	);
 });
 
-// Compiles every benchmark program (~15 s alone, past 60 s under a cold
-// full-suite run), so it carries its own budget above the global timeout.
-test("whole benchmark corpus is byte-identical through the C NIR emission path", () => {
+// The whole benchmark corpus takes about 120 s of CPU, so each program is a
+// test of its own with its own budget.
+describe("a benchmark is byte-identical through the C NIR emission path", () => {
 	const bench_dir = "bench/nomen";
 	const lib = get_library("core");
-	for (const file of fs.readdirSync(bench_dir)) {
-		if (!file.endsWith(".nm")) continue;
-		const source = join(`${bench_dir}/${file}`, "core");
-		const compile = (): string => {
-			const parsed = parse(source, lib, undefined, { allow_internal: true });
-			expect(parsed.errors, file).toEqual([]);
-			const result = build(parsed.root, { arch: "c" });
-			return result.code;
-		};
-		set_c_nir_emission_enabled(false);
-		const baseline = compile();
-		set_c_nir_emission_enabled(true);
-		try {
-			expect(compile(), file).toEqual(baseline);
-		} finally {
-			set_c_nir_emission_enabled(true);
-		}
+	for (const file of fs.readdirSync(bench_dir).filter((f) => f.endsWith(".nm"))) {
+		test(
+			file,
+			() => {
+				const source = join(`${bench_dir}/${file}`, "core");
+				const compile = (): string => {
+					const parsed = parse(source, lib, undefined, { allow_internal: true });
+					expect(parsed.errors).toEqual([]);
+					return build(parsed.root, { arch: "c" }).code;
+				};
+				try {
+					set_c_nir_emission_enabled(false);
+					const baseline = compile();
+					set_c_nir_emission_enabled(true);
+					expect(compile()).toEqual(baseline);
+				} finally {
+					set_c_nir_emission_enabled(true);
+				}
+			},
+			60_000,
+		);
 	}
-}, 180_000);
+});
 
 // Behavioral belt-and-braces (runs BOTH backends; the C half is the one
 // under test here): while with break/continue, range for with nested if,

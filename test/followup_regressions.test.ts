@@ -3166,6 +3166,28 @@ Console.write("\\{run(100)}")
 		{ js: true },
 	);
 
+	batch.test(
+		"a lambda's own ref parameter writes to the caller's variable",
+		`
+mv struct P {
+	var int n = 0
+}
+func apply = (func (ref P p, ref int n) g, out int) {
+	var p = P()
+	var n = 1
+	g(ref p, ref n)
+	return p.n * 10 + n
+}
+Console.write("\\{apply(func (ref P p, ref int n) {
+	p.n = 4
+	n += 2
+})}")
+`,
+		"lambda_ref_parameter",
+		"43",
+		{ js: true },
+	);
+
 	test("a panic keeps the output written before it", () => {
 		for (const arch of ["aarch64", "c"] as const) {
 			const parsed = parse_raw(

@@ -998,15 +998,6 @@ discards the output under extreme load (2026-12-24).
   are not, and there are no `names` (identifiers keep their Nomen names,
   except JS reserved words, which get a `$` prefix).
 
-## JS backend: a closure with a `ref` parameter
-
-`func f = (func (ref int n) g)` works on C and aarch64. On JS the caller boxes
-the argument (`call_with_refs`), but a function LITERAL's own `ref` parameter is
-emitted as a plain name: `build_function_expression`
-(`src/build_js/build_function_node.ts`) never runs the unboxing prologue a named
-function gets, so the body reads the box (`undefined` fields) and its writes are
-lost.
-
 ## `parse_or_null` only where `parse` exists
 
 `int`, `float` and `float64` have it. The other widths (`uint64`, `int32`,
@@ -1062,13 +1053,6 @@ f, out U)`, reports "Type mismatch in return: int? (expected _Wrap_int_opt)", an
 `int[]` does the same. The lambda's result isn't wrapped as a `T` argument is
 (`src/check/utils/generic_arg_wrap.ts`). Inference says so instead of binding one
 (`bind_func_arguments`, check_function_call_node.ts) (2026-12).
-
-## `test/emit_c_nir.test.ts` times out on a busy machine
-
-The benchmark corpus test has a 180 s limit and was measured at about 120 s of
-CPU, so it fails in full runs under load and passes alone (2026-12). Its comment
-still says about 15 s. Either split the corpus over several tests or raise the
-limit, and correct the comment.
 
 ## Constraint checker: index proofs that are still wrong
 
