@@ -78,7 +78,7 @@ pub func main = () {
 	batch.test(
 		"FileLock holds a path once, and File.set_mode changes its mode",
 		`import System
-import System::Stream
+import System::IO
 
 func show = (Result<bool, FileError> r, out string) {
 	return match r {

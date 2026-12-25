@@ -1,5 +1,5 @@
 import System
-import System::Stream
+import System::IO
 import System::Text
 
 // json-serde benchmark — mirrors the Go/Rust/Zig versions: read a GeoJSON

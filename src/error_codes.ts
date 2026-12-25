@@ -338,6 +338,7 @@ export const ERROR_CODES = {
 	named_argument_mismatch: "error",
 	named_arguments_need_direct_call: "error",
 	namespace_folder_not_identifier: "error",
+	namespace_moved: "error",
 	namespace_not_imported: "error",
 	needs_named_binding: "error",
 	nested_arrays_deeper: "error",

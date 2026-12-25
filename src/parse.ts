@@ -12,6 +12,7 @@ import { package_containing, packages_for, type ProjectPackages } from "./packag
 import parse_statement from "./parse/parse_statement.ts";
 import type ParseStatus from "./parse/ParseStatus.ts";
 import lower_early_exits from "./parse/utils/lower_early_exits.ts";
+import { moved_namespace_grants, report_moved_namespace } from "./parse/utils/moved_namespace.ts";
 import tokenize, { type BlockComment } from "./tokenize.ts";
 import type CompileError from "./types/CompileError.ts";
 import type ParseResult from "./types/ParseResult.ts";
@@ -435,6 +436,7 @@ function stamp_file_namespaces(
 			imports_by_file.set(id, set);
 		}
 		set.add(imp.granted_namespace);
+		for (const ns of moved_namespace_grants(imp.name)) set.add(ns);
 	}
 	return imports_by_file;
 }
@@ -499,6 +501,7 @@ function qualified_prefix_namespace(
 		// and a file-segment spelling is a loud error rather than a silent
 		// collapse (docs/SCOPING.md).
 		if (!dir_prefixes.has(rel)) {
+			if (report_moved_namespace(status, segments.join("::"), start)) return undefined;
 			add_error(status, "unknown_namespace", `Unknown namespace: ${segments.join("::")}`, start);
 			return undefined;
 		}
@@ -640,8 +643,8 @@ export function resolve_linked_types(source: string, library: Library, file_path
 	// An `import System::<ns>` grants the namespace's names; it does not link
 	// every type in it. The token scan below links what the program names, and
 	// each library file's own dependencies come with it. (Linking the whole
-	// namespace made `import System::Stream` compile Tls for a program that
-	// only reads a file, and Tls's Network/Security/CoreFoundation links cost
+	// namespace made one import compile Tls for a program that only reads a
+	// file, and Tls's Network/Security/CoreFoundation links cost
 	// every such program ~3.5 MB of resident memory and ~1 ms of startup.)
 	// Auto-import any library types referenced in the source, plus any free
 	// library FUNCTION the source calls. Free functions aren't types, so a

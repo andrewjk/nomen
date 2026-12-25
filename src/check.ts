@@ -18,6 +18,7 @@ import { child_nodes } from "./nodes/child_nodes.ts";
 import type FunctionNode from "./nodes/FunctionNode.ts";
 import type RootNode from "./nodes/RootNode.ts";
 import Type from "./nodes/Type.ts";
+import { moved_namespace_grants } from "./parse/utils/moved_namespace.ts";
 import type CheckResult from "./types/CheckResult.ts";
 export default function check(
 	root: BaseNode,
@@ -102,6 +103,7 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 				imports.set(id, set);
 			}
 			set.add(imp.granted_namespace);
+			for (const ns of moved_namespace_grants(imp.name)) set.add(ns);
 		}
 		status.namespace_imports = imports;
 	}

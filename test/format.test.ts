@@ -103,8 +103,8 @@ test("uses spaces when use_tabs is false", () => {
 });
 
 test("sorts runs of imports", () => {
-	const source = "import System::Stream\nimport System::Controls\n";
-	const expected = "import System::Controls\nimport System::Stream\n";
+	const source = "import System::IO\nimport System::Controls\n";
+	const expected = "import System::Controls\nimport System::IO\n";
 	expect(format(source)).toBe(expected);
 	// When disabled, the order is preserved.
 	expect(format(source, { sort_imports: false })).toBe(source);

@@ -72,7 +72,7 @@ inexpressible.
 | `Mutex.nm`                                                                                                            | all                                                                               | pthread mutexes                                                                                                                                                                                                                |
 | `Task.nm`                                                                                                             | all                                                                               | thread pool, cancellation state                                                                                                                                                                                                |
 | `Channel.nm`                                                                                                          | all                                                                               | pthread mutex/cond + malloc'd intrusive nodes held in uint64 fields                                                                                                                                                            |
-| `Stream/File.nm`, `Stream/Directory.nm`, `Stream/Http.nm`                                                             | all `raw_*`                                                                       | fopen/opendir/socket layer                                                                                                                                                                                                     |
+| `IO/File.nm`, `IO/Directory.nm`, `Net/Http.nm`                                                             | all `raw_*`                                                                       | fopen/opendir/socket layer                                                                                                                                                                                                     |
 | `int.nm`                                                                                                              | parse                                                                             | atoi (whitespace/sign/nondigit semantics; not worth re-deriving in Nomen)                                                                                                                                                      |
 | all numeric types (`int8`–`int64`, `uint8`–`uint64`, `int`, `uint`, `float`, `float32`, `float64`, `ufloat*`, `char`) | to_string                                                                         | snprintf                                                                                                                                                                                                                       |
 | `Math.nm`                                                                                                             | sqrt (inline raw fsqrt splice — see below), log (foreign)                         | libm (aarch64: `fsqrt` is single-instruction)                                                                                                                                                                                  |
@@ -121,7 +121,7 @@ inexpressible.
 
 ### Not candidates
 
-- `Console.read_line`/`read_char` (getline/fgetc), everything in `Stream/`,
+- `Console.read_line`/`read_char` (getline/fgetc), everything in `IO/` and `Net/`,
   `Task`, `Mutex`, `Time`, `Channel` — thin libc/OS wrappers where a Nomen
   rewrite would just re-express the same calls with more code.
 - `Controls/` — UI layer; companion-C (`#raw("c")`) there is by policy (AGENTS.md).
@@ -163,7 +163,7 @@ foreign func atoi = (string s, out int)
   `slp_pair_nested_call` regression test. An foreign `sqrt` is correct,
   just slower.)
 - **Retires when fully rolled out:** Console, Time, Mutex, Task,
-  Stream/*, the `snprintf` to_strings. This is the larger half of the
+  IO/*, Net/*, the `snprintf` to_strings. This is the larger half of the
   remaining block count, and the low-risk half: both backends already
   emit calls to these exact symbols from raw blocks today.
 

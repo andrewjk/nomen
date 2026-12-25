@@ -678,7 +678,7 @@ export function get_library(lib_dir: string): Library {
 
 /**
  * Every valid namespace-path prefix implied by the library's file layout
- * (`Controls`, `Controls/Geometry`, `Stream/File`, ... and their
+ * (`Controls`, `Controls/Geometry`, `IO/File`, ... and their
  * `System/`-rooted forms). A type's path (`core/System/Controls/Geometry.nm`)
  * contributes the chain of directories leading to it plus the module file's
  * own base name, so both `Controls::Button` (namespace) and

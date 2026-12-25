@@ -684,7 +684,7 @@ relates to `Stringable.to_string`); whether it carries a cause chain
 
 ## HttpServer: TLS and protocol gaps
 
-Server-side HTTPS (`HttpServer.listen_tls`, core/System/Stream/Tls.nm) works
+Server-side HTTPS (`HttpServer.listen_tls`, core/System/Net/Tls.nm) works
 on macOS through Network.framework's listener (TLS 1.2 and 1.3) and elsewhere
 through dlopen'd OpenSSL over the accepted socket. Still open:
 
@@ -913,10 +913,10 @@ full run at a load average near 100 (2026-12-15), and passes alone. The
 program races a TLS handshake against a coroutine serving plain text on a
 fixed port (18094); some interleaving of the failed handshake leaks one
 allocation. Likely a real leak on a timing-dependent TLS error path in
-System/Stream/Http.nm, not a test-harness problem.
+System/Net/Http.nm, not a test-harness problem.
 
 Seen again above a load average of 200 (2026-12-23). Likely cause:
-`nomen_tls_close` (core/System/Stream/Tls.nm) cancels the connection and drops
+`nomen_tls_close` (core/System/Net/Tls.nm) cancels the connection and drops
 its own reference, but the state-changed handler holds another until
 Network.framework reports `cancelled` on the connection's queue. A program that
 exits first never frees the state. The server side already waits

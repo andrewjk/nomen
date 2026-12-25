@@ -6173,18 +6173,18 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [Crypto::Scrypt](core/System/Crypto/Scrypt.nm)                     | scrypt password key derivation (RFC 7914): `derive`; also `Pbkdf2HmacSha256`                           |
 | [Crypto::SecureRandom](core/System/Crypto/SecureRandom.nm)         | the OS's secure random source: `bytes(n)` for keys, salts and nonces                                   |
 | [Buffer](core/System/Buffer.nm)                                    | internal growable slab that the containers use for storage                                             |
-| [File](core/System/Stream/File.nm)                                 | file handle for reading and writing, plus static one-shot helpers                                      |
-| [FileLock](core/System/Stream/FileLock.nm)                         | keep other programs out of the same work: a lock on a file or directory                                |
-| [Directory](core/System/Stream/Directory.nm)                       | helpers for working with directories                                                                   |
-| [Tcp](core/System/Stream/Tcp.nm)                                   | non-blocking sockets that park coroutines while they wait                                              |
-| [Tls](core/System/Stream/Tls.nm)                                   | TLS connections using the platform's TLS (clients check certificates)                                  |
-| [Http](core/System/Stream/Http.nm)                                 | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`                                     |
-| [HttpServer](core/System/Stream/HttpServer.nm)                     | HTTP/1.1 server (HTTPS via `listen_tls`) that accepts `HttpConnection`s                                |
+| [File](core/System/IO/File.nm)                                     | file handle for reading and writing, plus static one-shot helpers                                      |
+| [FileLock](core/System/IO/FileLock.nm)                             | keep other programs out of the same work: a lock on a file or directory                                |
+| [Directory](core/System/IO/Directory.nm)                           | helpers for working with directories                                                                   |
+| [Tcp](core/System/Net/Tcp.nm)                                      | non-blocking sockets that park coroutines while they wait                                              |
+| [Tls](core/System/Net/Tls.nm)                                      | TLS connections using the platform's TLS (clients check certificates)                                  |
+| [Http](core/System/Net/Http.nm)                                    | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`                                     |
+| [HttpServer](core/System/Net/HttpServer.nm)                        | HTTP/1.1 server (HTTPS via `listen_tls`) that accepts `HttpConnection`s                                |
 | [Process](core/System/Process.nm)                                  | run programs: capture output, pipe stdin, spawn and kill children                                      |
 | [Env](core/System/Env.nm)                                          | this program's environment variables: `get` (`string?`), `set`, `remove`, `erase` (for secrets)        |
 | [Signal](core/System/Signal.nm)                                    | notice Ctrl-C instead of being stopped by it: `catch_interrupt`, `interrupted`                         |
 
-To use names in nested folders (`Text`, `Crypto`, `Controls`, `Stream`), import
+To use names in nested folders (`IO`, `Net`, `Text`, `Crypto`, `Controls`), import
 their namespace, such as `import System::Text`. `import System` only gives you
 `System`'s own names (see
 [Visibility Modifiers](#visibility-modifiers)).

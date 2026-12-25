@@ -167,7 +167,7 @@ pub func main = () {
 	);
 
 	test("Tcp resolves through the precompiled system object (aarch64 split)", async () => {
-		// The canonical system program now carries Stream/Tcp: the raw-asm
+		// The canonical system program now carries Net/Tcp: the raw-asm
 		// methods live in system.o, and the `aarch64_use_c` socket bodies
 		// ride in the system companion object, which declares (not defines)
 		// the concurrency runtime — the user companion stays the single

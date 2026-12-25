@@ -1,3 +1,5 @@
+import System::IO
+
 /**
  * One client connection accepted by an `HttpServer`. `read_request` reads and parses the
  * next request; `respond`, `respond_status` and `serve_file` write a complete response.

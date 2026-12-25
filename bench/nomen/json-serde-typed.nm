@@ -1,5 +1,5 @@
 import System
-import System::Stream
+import System::IO
 import System::Text
 
 // json-serde-typed benchmark — the compile-time-serde counterpart to

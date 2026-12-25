@@ -241,7 +241,7 @@ describe("io_cancelled", () => {
 			"a parked accept and a parked read_request fail with cancelled",
 			`
 import System
-import System::Stream
+import System::Net
 
 func accept_tcp = (ref Tcp listener {}, out string) {
 	var conn = listener.accept() !! return "tcp accept cancelled"

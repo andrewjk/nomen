@@ -7,7 +7,7 @@ import { output_batch } from "./output_batch";
 
 const batch = output_batch("http_server");
 
-// HttpServer / HttpConnection / HttpRequest (core/System/Stream): each test
+// HttpServer / HttpConnection / HttpRequest (core/System/Net): each test
 // serves one request on a loopback port from a coroutine while `main` plays the
 // client over a plain Tcp socket, and checks both sides — what the server
 // parsed and what the client got back.
@@ -17,7 +17,7 @@ const batch = output_batch("http_server");
 function server_program(port: number, request: string, respond: string, timeout_ms = 0): string {
 	return `
 import System
-import System::Stream
+import System::Net
 
 func serve_one = (ref HttpServer server {}) {
 	var conn = server.accept() !! return
@@ -120,7 +120,7 @@ describe("HttpServer", () => {
 	function keep_alive_program(port: number, sends: string[]): string {
 		return `
 import System
-import System::Stream
+import System::Net
 
 func serve = (ref HttpServer server {}) {
 	var conn = server.accept() !! return
@@ -236,7 +236,7 @@ ${sends.map((x) => `\t\tvar _ = c.send("${x}")`).join("\n")}
 		"Expect: 100-continue gets a 100 Continue before the body is read",
 		`
 import System
-import System::Stream
+import System::Net
 
 func serve = (ref HttpServer server {}) {
 	var conn = server.accept() !! return
@@ -272,7 +272,7 @@ pub func main = () {
 		const root = path.resolve("test/fixtures/http_server");
 		const input = `
 import System
-import System::Stream
+import System::Net
 
 func serve_one = (ref HttpServer server {}, string path) {
 	var conn = server.accept() !! return
@@ -328,7 +328,7 @@ pub func main = () {
 		"reason_phrase and mime_type",
 		`
 import System
-import System::Stream
+import System::Net
 
 pub func main = () {
 	Console.write_line("\\{HttpServer.reason_phrase(200)}|\\{HttpServer.reason_phrase(418)}|\\{HttpServer.reason_phrase(503)}")
@@ -352,7 +352,7 @@ pub func main = () {
 		const dir = path.resolve("test/fixtures/http_server");
 		return `
 import System
-import System::Stream
+import System::Net
 
 func serve = (ref HttpServer server {}, int count) {
 	var n = 0
@@ -426,7 +426,7 @@ pub func main = () {
 		const dir = path.resolve("test/fixtures/http_server");
 		const input = `
 import System
-import System::Stream
+import System::Net
 
 func serve = (ref HttpServer server {}, int count) {
 	var n = 0
@@ -479,7 +479,7 @@ pub func main = () {
 		const dir = path.resolve("test/fixtures/http_server");
 		const input = `
 import System
-import System::Stream
+import System::Net
 
 pub func main = () {
 	const missing = HttpServer.listen_tls(18133, 16, "${dir}/nope.pem", "${dir}/ec_key.pem")

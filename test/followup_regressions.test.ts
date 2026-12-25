@@ -2229,14 +2229,14 @@ pub func main = () {
 		{ raw: true, js: true },
 	);
 
-	// \`import System::Stream\` linked System's HttpConnection, whose
+	// \`import System::Net\` linked System's HttpConnection, whose
 	// \`HttpRequest\` uses then resolved to the program's own HttpRequest
 	// ("Too many parameters for function: HttpRequest" inside System).
 	batch.test(
-		"a program's own type named like a System::Stream type",
+		"a program's own type named like a System::Net type",
 		`
 import System
-import System::Stream
+import System::Net
 
 mv struct HttpRequest {
 	mv string path
@@ -2248,7 +2248,7 @@ pub func main = () {
 	Console.write_line(r.path + " \\{r.tries}")
 }
 `,
-		"user_type_shadows_stream",
+		"user_type_shadows_net",
 		"/v1/x 2\n",
 		// Alone: a type shadowing one of System's needs a whole-program build.
 		{ raw: true, js: true, alone: true },

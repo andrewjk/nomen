@@ -6,7 +6,7 @@ import parse_with_imports from "./parse_with_imports";
 
 const batch = output_batch("http");
 
-// Http (System/Stream/Http.nm) reports failures through
+// Http (System/Net/Http.nm) reports failures through
 // `Result<..., HttpError>` like File/Directory. The run tests use a
 // connect-refused port on 127.0.0.1 so they are deterministic and never
 // touch the network: get/post fail with `HttpError.connect` and `status`
@@ -197,7 +197,7 @@ pub func main = () {
 	batch.test(
 		"set_header sends custom headers and a caller-chosen content type",
 		`import System
-import System::Stream
+import System::Net
 
 func serve_echo = (ref Tcp listener) {
 	var conn = listener.accept() !! return
@@ -259,7 +259,7 @@ pub func main = () {
 	batch.test(
 		"default_content_type = false sends a body without a Content-Type",
 		`import System
-import System::Stream
+import System::Net
 
 func serve_echo = (ref Tcp listener) {
 	var conn = listener.accept() !! return
@@ -312,7 +312,7 @@ pub func main = () {
 	batch.test(
 		"put, patch, delete and send; response headers; chunked bodies",
 		`import System
-import System::Stream
+import System::Net
 
 func serve = (ref Tcp listener, int count) {
 	var n = 0
@@ -398,7 +398,7 @@ pub func main = () {
 	);
 });
 
-// https:// runs over Tls (System/Stream/Tls.nm) — the platform's TLS:
+// https:// runs over Tls (System/Net/Tls.nm) — the platform's TLS:
 // Network.framework on macOS, OpenSSL (loaded at run time) elsewhere. These
 // stay off the network: a refused loopback port fails with `connect`, and a
 // loopback server that answers in plain text fails the handshake with `tls`
@@ -468,7 +468,7 @@ pub func main = () {
 	batch.test(
 		"timeouts: a silent server fails Tcp recv, Http and Https with timeout",
 		`import System
-import System::Stream
+import System::Net
 
 // Accept \`count\` connections and hold each open, silent, until the client
 // gives up and closes it.

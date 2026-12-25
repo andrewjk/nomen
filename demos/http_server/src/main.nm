@@ -1,5 +1,5 @@
 import System
-import System::Stream
+import System::Net
 import System::Text
 
 // A tiny HTTP/1.1 server: static files from a folder, a JSON stats endpoint,

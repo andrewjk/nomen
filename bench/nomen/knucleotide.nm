@@ -1,5 +1,5 @@
 import System
-import System::Stream
+import System::IO
 
 // knucleotide benchmark (single-threaded port of the Go version).
 // Reads a FASTA file, extracts the sequence under the >THREE header,

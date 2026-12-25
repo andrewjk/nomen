@@ -1,5 +1,5 @@
 import System
-import System::Stream
+import System::IO
 import System::Text
 
 // regex-redux benchmark — mirrors the Go version: read a FASTA file,

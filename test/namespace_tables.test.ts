@@ -196,7 +196,7 @@ pub func main = () {
 }
 // file://${dir}/Neon/a.nm
 import System
-import System::Stream
+import System::Net
 
 pub func run = (out string) {
 	var r = HttpRequest()

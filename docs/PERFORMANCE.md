@@ -1086,7 +1086,7 @@ the benchmarks with `allow_internal`, so they could call System's
   `length`);
 - mandelbrot(-mt) and knucleotide use Buffer's public `alloc`/`load`/`set`;
 - json-serde, json-serde-typed, regex-redux and the string benches import
-  what they use (`System::Stream`, `System::Text`) and call public methods.
+  what they use (`System::IO`, `System::Text`) and call public methods.
 
 To keep the comparison about codegen rather than API choice, the aarch64
 backend now gives the public calls the same code the internal ones got:

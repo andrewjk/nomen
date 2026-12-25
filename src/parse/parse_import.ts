@@ -8,6 +8,7 @@ import type ParseStatus from "./ParseStatus.ts";
 import accept from "./utils/accept.ts";
 import consume from "./utils/consume.ts";
 import get_index from "./utils/get_index.ts";
+import { report_moved_namespace } from "./utils/moved_namespace.ts";
 import parse_qualified_name from "./utils/parse_qualified_name.ts";
 
 export default function parse_import(status: ParseStatus) {
@@ -85,6 +86,7 @@ function validate_import_path(status: ParseStatus, segments: string[], start: nu
 	// imports (`import System::Controls`, never
 	// `import System::Controls::Geometry`) — docs/SCOPING.md.
 	if (library_dir_prefixes(status.library!).has(segments.slice(1).join("/"))) return;
+	if (report_moved_namespace(status, segments.join("::"), start)) return;
 	const ns = module_file_namespace(status.library!, segments);
 	if (ns !== undefined) {
 		add_error(

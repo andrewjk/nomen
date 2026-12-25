@@ -3,7 +3,8 @@
 	"exports": [
 		"./System/*",
 		"./System/Crypto/*",
-		"./System/Stream/*",
+		"./System/IO/*",
+		"./System/Net/*",
 		"./System/Controls/*",
 		"./System/Term/*",
 		"./System/Test/*",

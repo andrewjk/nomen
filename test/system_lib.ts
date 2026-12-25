@@ -161,7 +161,7 @@ export const SYSTEM_NAMES = path.join(SYSTEM_LIB_DIR, "c", "names.json");
 // aarch64 backend
 export const SYSTEM_OBJ_A64 = path.join(SYSTEM_LIB_DIR, "aarch64", "system.o");
 /** The aarch64 system object's companion (C bodies of `aarch64_use_c` library
- *  functions, e.g. Stream/Tcp's socket helpers). Linked next to system.o —
+ *  functions, e.g. Net/Tcp's socket helpers). Linked next to system.o —
  *  the runtime is NOT here, so the user companion stays the single copy. */
 export const SYSTEM_COMPANION_A64 = path.join(SYSTEM_LIB_DIR, "aarch64", "system_companion.o");
 export const SYSTEM_HASH_A64 = path.join(SYSTEM_LIB_DIR, "aarch64", ".hash");
@@ -266,7 +266,7 @@ function canonical_program(gui = false): string {
 	const types = (Array.from(lib.types.entries()) as [string, { path?: string }][])
 		// GUI types (Controls, ObjC/Cocoa) are excluded: they need the ObjC
 		// frameworks, which cannot live in the precompiled aarch64 system
-		// object. They compile in the user TU instead. Stream/Tcp's
+		// object. They compile in the user TU instead. Net/Tcp's
 		// `aarch64_use_c` bodies ride in the system companion object (linked
 		// next to system.o by check_output), so Tcp IS canonical.
 		.filter(([, entry]) => gui || !String(entry.path).includes("Controls"))
@@ -296,7 +296,7 @@ function canonical_program(gui = false): string {
 
 	// The program names types from every non-GUI namespace, so it must import
 	// each of them (docs/SCOPING.md): `import System` alone grants only the
-	// System root's own names — Stream/Text types need their namespace
+	// System root's own names — IO/Text types need their namespace
 	// imports, exactly like any other consumer.
 	const namespaces = new Set<string>();
 	const system_root = path.resolve(lib.dir, "System");

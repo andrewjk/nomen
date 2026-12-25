@@ -196,4 +196,29 @@ pub func main = () {
 `);
 		expect(errors.map((e) => e.message)).toEqual(["Unknown import path: System::Txet"]);
 	});
+
+	test("importing System::Stream names both namespaces that replaced it", () => {
+		const message =
+			"System::Stream was split into System::IO and System::Net --> use 'import System::IO' for File, FileLock and Directory, and 'import System::Net' for Tcp, Tls and Http";
+		// Its types still resolve, so the import is the only error.
+		const source = `import System
+import System::Stream
+
+pub func main = () {
+	Console.write_line("\\{File.exists("a")} \\{HttpServer.reason_phrase(200)}")
+}
+`;
+		const parsed = parse(source, get_library(core), `${dir}/main.nm`);
+		expect(parsed.errors.map((e) => [e.code, e.message, e.line])).toEqual([
+			["namespace_moved", message, 2],
+		]);
+
+		const qualified = errors_of(`import System
+
+pub func main = () {
+	var f = System::Stream::File()
+}
+`);
+		expect(qualified.map((e) => e.message)).toEqual([message]);
+	});
 });
