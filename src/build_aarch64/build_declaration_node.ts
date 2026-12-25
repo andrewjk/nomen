@@ -665,6 +665,12 @@ export function build_constructor_params(
 					fc_total +=
 						arg_is_string(tfc.params[k]) || !!(tfc.params[k] as any).type?.is_view ? 2 : 1;
 				}
+				// Building a param can use any register (`["a\{n}", "b"]` renders
+				// its first), so unless all are plain values each waits on the
+				// stack.
+				const fc_spill = tfc.params.every((p) => p.node_type === "value")
+					? undefined
+					: allocate_stack_space(status, fc_total * 8, 16);
 				for (let k = tfc.params.length - 1; k >= 0; k--) {
 					const arg_is_view_arg = !!(tfc.params[k] as any).type?.is_view;
 					// A value-struct param must pass its ADDRESS: the tuple's
@@ -686,6 +692,14 @@ export function build_constructor_params(
 					}
 					ensure_newline(status);
 					const reg_idx = fc_slots[k];
+					if (fc_spill !== undefined) {
+						const offset = fc_spill + reg_idx * 8;
+						emit_asm(status, `str x0, [x29, #${offset}]\n`);
+						if (arg_is_string(tfc.params[k]) || arg_is_view_arg) {
+							emit_asm(status, `str x1, [x29, #${offset + 8}]\n`);
+						}
+						continue;
+					}
 					if (
 						(arg_is_string(tfc.params[k]) || arg_is_view_arg) &&
 						reg_idx + 1 < fc_param_regs.length
@@ -697,6 +711,11 @@ export function build_constructor_params(
 						emit_asm(status, `mov ${fc_param_regs[reg_idx]}, x0\n`);
 					} else {
 						emit_asm(status, `mov ${fc_param_regs[reg_idx]}, x0\n`);
+					}
+				}
+				if (fc_spill !== undefined) {
+					for (let r = 0; r < Math.min(fc_total, fc_param_regs.length); r++) {
+						emit_asm(status, `ldr ${fc_param_regs[r]}, [x29, #${fc_spill + r * 8}]\n`);
 					}
 				}
 				emit_asm(status, `add x0, x29, #${slot_offset}\n`);

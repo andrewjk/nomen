@@ -881,6 +881,12 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 						fc_slots.push(fc_total);
 						fc_total += arg_is_string(fc.params[k]) ? 2 : 1;
 					}
+					// Building a param can use any register (`["a\{n}", "b"]`
+					// renders its first), so unless all are plain values each
+					// waits on the stack.
+					const fc_spill = fc.params.every((p) => p.node_type === "value")
+						? undefined
+						: allocate_stack_space(status, fc_total * 8, 16);
 					for (let k = fc.params.length - 1; k >= 0; k--) {
 						// A value-struct param must pass its ADDRESS: the tuple's
 						// _init receives struct fields as pointers and copies
@@ -895,6 +901,14 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 						}
 						ensure_newline(status);
 						const reg_idx = fc_slots[k];
+						if (fc_spill !== undefined) {
+							const offset = fc_spill + reg_idx * 8;
+							emit_asm(status, `str x0, [x29, #${offset}]\n`);
+							if (arg_is_string(fc.params[k])) {
+								emit_asm(status, `str x1, [x29, #${offset + 8}]\n`);
+							}
+							continue;
+						}
 						if (arg_is_string(fc.params[k]) && reg_idx + 1 < fc_param_regs.length) {
 							// Move the LEN half FIRST: the pair rides in x0/x1,
 							// and for slot 0 the ptr destination IS x1 — moving
@@ -903,6 +917,11 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 							emit_asm(status, `mov ${fc_param_regs[reg_idx]}, x0\n`);
 						} else {
 							emit_asm(status, `mov ${fc_param_regs[reg_idx]}, x0\n`);
+						}
+					}
+					if (fc_spill !== undefined) {
+						for (let r = 0; r < Math.min(fc_total, fc_param_regs.length); r++) {
+							emit_asm(status, `ldr ${fc_param_regs[r]}, [x29, #${fc_spill + r * 8}]\n`);
 						}
 					}
 					emit_asm(status, `add x0, x29, #${slot_offset}\n`);
@@ -958,6 +977,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 				is_struct: boolean;
 				is_ref: boolean;
 				is_view: boolean;
+				is_string: boolean;
 			}[] = [];
 			for (let i = 0; i < node.params.length; i++) {
 				if (i === variadic_idx) continue;
@@ -970,12 +990,13 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 						is_struct_type(param_type, status) || is_enum_with_data_type(param_type, status),
 					is_ref: !!is_ref_param,
 					is_view: !!node.view_param_indices?.includes(i),
+					is_string: !is_ref_param && arg_is_string(param),
 				});
 			}
 			// The non-variadic params plus the hidden (count, pointer) pair
 			// occupy consecutive AAPCS64 register/stack slots: the
-			// non-variadic params first (a `view` param takes TWO — the
-			// (ptr, len) pair), then the count and the array pointer. When
+			// non-variadic params first (a `view` or `string` param takes TWO
+			// — the (ptr, len) pair), then the count and the array pointer. When
 			// the total exceeds the 8 register slots the surplus overflows
 			// into the caller's outgoing stack area, so mirror the
 			// non-variadic path: spill every slot to a dedicated area first
@@ -987,7 +1008,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 			let nv_total = 0;
 			for (let i = 0; i < nv; i++) {
 				nv_slot.push(nv_total);
-				nv_total += non_variadic[i].is_view ? 2 : 1;
+				nv_total += non_variadic[i].is_view || non_variadic[i].is_string ? 2 : 1;
 			}
 			const total_slots = nv_total + 2;
 			const slots_base = allocate_stack_space(status, total_slots * 8, 16);
@@ -1020,6 +1041,9 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 				}
 				ensure_newline(status);
 				emit_asm(status, `str x0, [x29, #${slots_base + nv_slot[i] * 8}]\n`);
+				if (ep.is_string) {
+					emit_asm(status, `str x1, [x29, #${slots_base + (nv_slot[i] + 1) * 8}]\n`);
+				}
 			}
 
 			// Store the count and array pointer into their slots.

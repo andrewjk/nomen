@@ -102,6 +102,7 @@ import {
 import is_visible from "./utils/is_visible.ts";
 import { lift_literal_arms } from "./utils/lift_literals.ts";
 import { literal_array_length, literal_length_of } from "./utils/literal_length.ts";
+import materialize_type from "./utils/materialize_type.ts";
 import { may_store_param } from "./utils/may_store_param.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
@@ -776,6 +777,19 @@ export default function check_function_call(
 		// in check_operation_node for == / != / ??.
 		const old_allow_null = status.allow_null_value;
 		const old_variadic_arg = status.checking_variadic_arg;
+		// A function whose own check comes later (a library method, one declared
+		// further down) still has its variadic tuple as written; give it the
+		// type check_function_parameter_node will.
+		if (
+			func_param?.is_variadic &&
+			func_param.type.name === "tuple" &&
+			!func.type_params?.length &&
+			!status.structs.some((s) => s.is_generic && s.functions.includes(func))
+		) {
+			func_param.type = materialize_type(func_param.type, status);
+			func_param.type.is_array = true;
+			func_param.is_variadic_tuple = true;
+		}
 		if (func_param) {
 			status.expected_type = func_param.type;
 			if (func_param.type.is_nullable || func_param.type.is_nullable_array) {

@@ -3622,10 +3622,10 @@ function build_access_method(
 		status.traits
 			.find((t) => t.name === target_type.name)
 			?.functions.find((f) => f.name === access_func.name);
-	// A static call with a variadic pack (`Task.race(a, b)`) is a plain call
-	// of the method's label: the free-call path packs the arguments.
+	// A call with a variadic pack (`Task.race(a, b)`, `log.info(text, …pairs)`)
+	// is a plain call of the method's label, with the receiver as its first
+	// argument: the free-call path packs the arguments.
 	if (
-		access_func.is_static &&
 		access_func.variadic_param_index !== undefined &&
 		access_callee_method?.node_type === "func"
 	) {
@@ -3635,11 +3635,26 @@ function build_access_method(
 		) as FunctionCallNode;
 		call.node_type = "func_call";
 		call.name = method_name;
-		call.resolved_function = Object.assign(
+		const callee = Object.assign(
 			Object.create(Object.getPrototypeOf(access_callee_method)),
 			access_callee_method,
 			{ label_name: method_name },
 		) as FunctionNode;
+		call.resolved_function = callee;
+		if (!access_func.is_static) {
+			const shift = (indices?: number[]): number[] | undefined => indices?.map((i) => i + 1);
+			call.params = [node.target, ...access_func.params];
+			call.variadic_param_index = access_func.variadic_param_index + 1;
+			call.ref_param_indices = shift(access_func.ref_param_indices);
+			call.view_param_indices = shift(access_func.view_param_indices);
+			call.nullable_param_indices = shift(access_func.nullable_param_indices);
+			if (method_self_is_ref) call.ref_param_indices = [0, ...(call.ref_param_indices ?? [])];
+			callee.params = access_callee_method.params.map((p) =>
+				p.is_self_param
+					? Object.assign(Object.create(Object.getPrototypeOf(p)), p, { is_self_param: false })
+					: p,
+			);
+		}
 		build_function_call_node(call, status);
 		return;
 	}
