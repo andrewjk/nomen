@@ -6425,6 +6425,7 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [DateTime](core/System/DateTime.nm)                                | a date and time with an offset from UTC: arithmetic, RFC 3339, patterns; see [Time](#time)             |
 | [Time](core/System/Time.nm)                                        | sleeping, and the wall clock as a number (static members); see [Time](#time)                           |
 | [Random](core/System/Random.nm)                                    | fast splitmix64 pseudo-random generator (not for secrets: see `Crypto::SecureRandom`)                  |
+| [Uuid](core/System/Uuid.nm)                                        | unique identifiers, random (`v4`) or in time order (`v7`); see [Uuid](#uuid)                           |
 | [Arena](core/System/Arena.nm)                                      | generational arena: one owner, cheap copyable `ArenaRef<T>` handles                                    |
 | [LinkedList](core/System/LinkedList.nm)                            | arena-backed doubly-linked list (stable int node ids)                                                  |
 | [Tree](core/System/Tree.nm)                                        | arena-backed binary tree (stable int node ids)                                                         |
@@ -7483,6 +7484,26 @@ link leads.
 
 The JS backend has `Path`, but no files or directories: it skips those calls with
 a warning.
+
+### Uuid
+
+A `Uuid` is a 128-bit identifier (RFC 9562) that you can make anywhere without asking
+for the next number. `v4` is random; `v7` starts with the time, so ones made later sort
+later, which suits database keys:
+
+```
+const id = Uuid.v4()
+const row = Uuid.v7()
+Console.write_line("\{id}")                  // 0b8f3c2e-5a1d-4e0b-9c77-3f2d1a6b8e90
+
+const known = Uuid.parse_or_null("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") ?? Uuid()
+const made_by = known.version()              // 1
+const bytes = known.to_bytes()               // the 16 bytes; from_bytes_or_null reads them
+const none = Uuid().is_nil()                 // true: Uuid() is all zeros
+```
+
+The random bits come from `Crypto::SecureRandom`. A `v7` shows when it was made to
+anyone who sees it. UUIDs compare with `==` and `<`, and can be `Map` keys.
 
 ## Concurrency
 

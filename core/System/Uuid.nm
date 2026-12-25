@@ -1,0 +1,216 @@
+import System::Crypto
+
+/**
+ * A UUID (RFC 9562): a 128-bit identifier that needs nobody to hand it out.
+ *
+ * ```
+ * const id = Uuid.v4()                         // random
+ * const row = Uuid.v7()                        // random too, but sorts by when it was made
+ * Console.write_line("\{id}")                  // 0b8f3c2e-5a1d-4e0b-9c77-3f2d1a6b8e90
+ * const same = Uuid.parse_or_null("\{id}") == id
+ * ```
+ *
+ * The random bits come from `Crypto::SecureRandom`, so nobody can guess the next one. A `v7`
+ * shows when it was made to anyone who sees it. Two compare as their text does.
+ **/
+pub struct Uuid: Equatable, Hashable, Stringable {
+	/**
+	 * The first eight bytes, as a big-endian number (internal).
+	 **/
+	internal var uint64 high = 0
+	/**
+	 * The last eight bytes, as a big-endian number (internal).
+	 **/
+	internal var uint64 low = 0
+
+	/**
+	 * The nil UUID, all zeros.
+	 **/
+	pub func #init = (ref self) {
+	}
+
+	/**
+	 * The UUID whose bytes are those of `high`, then of `low` (internal).
+	 **/
+	internal func #init = (ref self, uint64 high, uint64 low) {
+		self.high = high
+		self.low = low
+	}
+
+	/**
+	 * A new random UUID (version 4).
+	 **/
+	pub func v4 = (out Uuid) {
+		const bytes = SecureRandom.bytes(16)
+		return Uuid.stamped(uuid_word(bytes, 0), uuid_word(bytes, 8), 4)
+	}
+
+	/**
+	 * A new UUID that starts with the time (version 7), so ones made later sort later. That
+	 * suits database keys. Two made in the same tick of the clock (a microsecond on macOS, a
+	 * millisecond in JavaScript) are in no particular order.
+	 **/
+	// 48 bits of Unix milliseconds, the version, then the fraction of the millisecond in
+	// the 12 bits after it (RFC 9562 section 6.2, method 3).
+	pub func v7 = (out Uuid) {
+		const uint64 now = Time.now_ns()
+		const uint64 ms = now / 1000000
+		const uint64 fraction = (now % 1000000) * 4096 / 1000000
+		return Uuid.stamped((ms << 16) | fraction, uuid_word(SecureRandom.bytes(8), 0), 7)
+	}
+
+	/**
+	 * Read a UUID written as 32 hex digits in groups of 8, 4, 4, 4 and 12 with `-` between
+	 * them, in capitals or not. Null for anything else. Any version is accepted.
+	 **/
+	pub func parse_or_null = (string text, out Uuid?) {
+		if text.length != 36 {
+			return null
+		}
+		var uint64 high = 0
+		var uint64 low = 0
+		var digits = 0
+		for i of 0..36 {
+			const code = text.char_code_at_or(i, 0)
+			if i == 8 || i == 13 || i == 18 || i == 23 {
+				if code != 45 {
+					return null
+				}
+			} else {
+				const value = uuid_digit(code)
+				if value < 0 {
+					return null
+				}
+				if digits < 16 {
+					high = (high << 4) | (value as uint64)
+				} else {
+					low = (low << 4) | (value as uint64)
+				}
+				digits += 1
+			}
+		}
+		return Uuid(high, low)
+	}
+
+	/**
+	 * The UUID with these 16 bytes, or null when there aren't 16.
+	 **/
+	pub func from_bytes_or_null = (string bytes, out Uuid?) {
+		if bytes.length != 16 {
+			return null
+		}
+		return Uuid(uuid_word(bytes, 0), uuid_word(bytes, 8))
+	}
+
+	/**
+	 * Its 16 bytes.
+	 **/
+	pub func to_bytes = (self, mv out string) {
+		var sb = StringBuilder()
+		for i of 0..16 {
+			sb.append_char(self.byte_at(i) as char)
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * It in the usual form, in lower case: `0b8f3c2e-5a1d-4e0b-9c77-3f2d1a6b8e90`.
+	 **/
+	pub func to_string = (self, mv out string) {
+		var sb = StringBuilder()
+		for i of 0..16 {
+			if i == 4 || i == 6 || i == 8 || i == 10 {
+				sb.append_char('-')
+			}
+			const byte = self.byte_at(i)
+			sb.append_char(uuid_hex(byte >> 4))
+			sb.append_char(uuid_hex(byte & 15))
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * How it was made: 4 for random, 7 for time and random. 0 for the nil UUID.
+	 **/
+	pub func version = (self, out int) => ((self.high >> 12) & 15) as int
+
+	/**
+	 * Whether it is the nil UUID, all zeros.
+	 **/
+	pub func is_nil = (self, out bool) => self.high == 0 && self.low == 0
+
+	/**
+	 * Negative when it comes before `other`, 0 when they are equal, positive when after.
+	 **/
+	pub func #op_cmp = (self, Uuid other, out int) {
+		switch {
+			case self.high < other.high {
+				return -1
+			}
+			case self.high > other.high {
+				return 1
+			}
+			case self.low < other.low {
+				return -1
+			}
+			case self.low > other.low {
+				return 1
+			}
+		}
+		return 0
+	}
+
+	/**
+	 * `high` and `low` with the version, and the variant every RFC 9562 UUID has, written
+	 * over their places (internal).
+	 **/
+	internal func stamped = (uint64 high, uint64 low, uint64 version, out Uuid) {
+		const uint64 top = (high & 0xFFFFFFFFFFFF0FFF) | (version << 12)
+		const uint64 rest = (low & 0x3FFFFFFFFFFFFFFF) | 0x8000000000000000
+		return Uuid(top, rest)
+	}
+
+	/**
+	 * Byte `i`, 0 to 15 (internal).
+	 **/
+	internal func byte_at = (self, int i, out int) {
+		var word = self.high
+		if i >= 8 {
+			word = self.low
+		}
+		const shift = ((7 - i % 8) * 8) as uint64
+		return ((word >> shift) & 255) as int
+	}
+}
+
+// The eight bytes from `start`, as a big-endian number.
+func uuid_word = (view string bytes, int start, out uint64) {
+	var uint64 word = 0
+	for i of 0..8 {
+		word = (word << 8) | (bytes.char_code_at_or(start + i, 0) as uint64)
+	}
+	return word
+}
+
+func uuid_hex = (int nibble, out char) {
+	if nibble < 10 {
+		return (48 + nibble) as char
+	}
+	return (87 + nibble) as char
+}
+
+// The value of a hex digit's code, or -1.
+func uuid_digit = (int code, out int) {
+	switch {
+		case code >= 48 && code <= 57 {
+			return code - 48
+		}
+		case code >= 97 && code <= 102 {
+			return code - 87
+		}
+		case code >= 65 && code <= 70 {
+			return code - 55
+		}
+	}
+	return -1
+}

@@ -1314,6 +1314,22 @@ const count = Process.shell("ls *.nm | wc -l") !! ProcessOutput()
 		});
 	});
 
+	describe("spec: uuid", () => {
+		test("make, read and write", () => {
+			const input = `
+const id = Uuid.v4()
+const row = Uuid.v7()
+Console.write_line("\\{id}")                  // 0b8f3c2e-5a1d-4e0b-9c77-3f2d1a6b8e90
+
+const known = Uuid.parse_or_null("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") ?? Uuid()
+const made_by = known.version()              // 1
+const bytes = known.to_bytes()               // the 16 bytes; from_bytes_or_null reads them
+const none = Uuid().is_nil()                 // true: Uuid() is all zeros
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: files", () => {
 		test("File one-call functions", () => {
 			const input = `

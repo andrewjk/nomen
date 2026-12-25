@@ -290,6 +290,13 @@ const day = DateTime.parse_or_null("2026-12-25") ?? now   // RFC 3339; \{day} wr
 const label = day.format("ddd d MMM yyyy, HH:mm")  // C#'s pattern letters
 ```
 
+### Identifiers, logs, CSV, compression, URLs
+
+```nomen
+const id = Uuid.v4()                               // v7 sorts by when it was made
+const known = Uuid.parse_or_null(text) ?? id
+```
+
 ## Tests
 
 A test is any `pub func <name> = (ref Tester t)` in a `*.test.nm` file. Assert
