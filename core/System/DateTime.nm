@@ -1,0 +1,496 @@
+/**
+ * A date and time: a moment, to the nanosecond, with the offset from UTC it is read in. The
+ * offset is zero (UTC) unless you ask for another one. The calendar is today's (Gregorian)
+ * for all years, past ones too.
+ *
+ * ```
+ * const now = DateTime.now()                       // UTC
+ * const launch = DateTime.from_parts(2026, 12, 25, hour = 9) ?? now
+ * Console.write_line("\{launch} is a \{launch.weekday()}")
+ * const wait = launch - now                        // a Duration
+ * const reminder = launch.add_days(-1) + Duration.hours(3)
+ * const next = launch.add_months(1)
+ * ```
+ *
+ * Two are equal, and compare, by their moment alone: 09:00 at +02:00 is 07:00 in UTC.
+ **/
+pub struct DateTime: Equatable, Hashable, Stringable {
+	/**
+	 * Whole seconds since the Unix epoch, rounded down (internal).
+	 **/
+	internal var seconds = 0
+	/**
+	 * The nanoseconds past `seconds`, 0 to 999999999 (internal).
+	 **/
+	internal var ns = 0
+	/**
+	 * Seconds to add to UTC for what the clock and calendar show (internal).
+	 **/
+	internal var shift = 0
+
+	/**
+	 * The Unix epoch: the start of 1970, in UTC.
+	 **/
+	pub func #init = (ref self) {
+	}
+
+	/**
+	 * The moment `seconds` and `ns` nanoseconds after the epoch, read `shift` seconds
+	 * from UTC (internal).
+	 **/
+	internal func #init = (ref self, int seconds, int ns, int shift) {
+		self.seconds = seconds
+		self.ns = ns
+		self.shift = shift
+	}
+
+	/**
+	 * This moment, in UTC.
+	 **/
+	pub func now = (out DateTime) => DateTime.from_unix_ns(Time.now_ns() as int)
+
+	/**
+	 * This moment, in the computer's local time.
+	 **/
+	pub func now_local = (out DateTime) => DateTime.now().to_local()
+
+	/**
+	 * The moment `seconds` after the Unix epoch, or before it when negative, in UTC.
+	 **/
+	pub func from_unix = (int seconds, out DateTime) => DateTime(seconds, 0, 0)
+
+	/**
+	 * The moment `ms` milliseconds after the Unix epoch, in UTC.
+	 **/
+	pub func from_unix_ms = (int ms, out DateTime) {
+		const seconds = floor_divide(ms, 1000)
+		return DateTime(seconds, (ms - seconds * 1000) * 1000000, 0)
+	}
+
+	/**
+	 * The moment `ns` nanoseconds after the Unix epoch, in UTC.
+	 **/
+	pub func from_unix_ns = (int ns, out DateTime) {
+		const seconds = floor_divide(ns, 1000000000)
+		return DateTime(seconds, ns - seconds * 1000000000, 0)
+	}
+
+	/**
+	 * The date and time with these parts, in UTC, or null when there is no such time: 30
+	 * February, a month 13, an hour 24. The year is 0 to 9999, and the month 1 to 12.
+	 **/
+	pub func from_parts = (
+		int year,
+		int month,
+		int day,
+		int hour = 0,
+		int minute = 0,
+		int second = 0,
+		int nanosecond = 0,
+		out DateTime?
+	) {
+		if year < 0 || year > 9999 || month < 1 || month > 12 {
+			return null
+		}
+		if day < 1 || day > DateTime.days_in_month(year, month) {
+			return null
+		}
+		if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 {
+			return null
+		}
+		if nanosecond < 0 || nanosecond > 999999999 {
+			return null
+		}
+		const seconds = hour * 3600 + minute * 60 + second
+		return DateTime(
+			CalendarDay(year, month, day).to_unix_day() * 86400 + seconds,
+			nanosecond,
+			0,
+		)
+	}
+
+	/**
+	 * Like `from_parts`, for a time on the computer's local clock. When the clocks go back
+	 * and show it twice, it is the first of the two. When they go forward and skip it, it
+	 * is as much later as they skip: 02:30 becomes 03:30.
+	 **/
+	pub func from_local_parts = (
+		int year,
+		int month,
+		int day,
+		int hour = 0,
+		int minute = 0,
+		int second = 0,
+		int nanosecond = 0,
+		out DateTime?
+	) {
+		const shown = DateTime.from_parts(
+			year,
+			month,
+			day,
+			hour,
+			minute,
+			second,
+			nanosecond,
+		) ?? return null
+		// The offsets on either side of any change that day.
+		const before = TimeOs.local_offset(shown.seconds - 86400)
+		const after = TimeOs.local_offset(shown.seconds + 86400)
+		var seconds = shown.seconds - before
+		if before != after && TimeOs.local_offset(seconds) != before {
+			const later = shown.seconds - after
+			if TimeOs.local_offset(later) == after {
+				seconds = later
+			}
+		}
+		return DateTime(seconds, shown.ns, TimeOs.local_offset(seconds))
+	}
+
+	/**
+	 * Whether `year` has a 29 February.
+	 **/
+	pub func is_leap_year = (int year, out bool) {
+		return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+	}
+
+	/**
+	 * How many days `month` (1 to 12) of `year` has; 0 for any other month.
+	 **/
+	pub func days_in_month = (int year, int month, out int) {
+		return match month {
+			case 2 -> if DateTime.is_leap_year(year) -> 29 else -> 28
+			case 4, 6, 9, 11 -> 30
+			case 1..=12 -> 31
+			case _ -> 0
+		}
+	}
+
+	/**
+	 * The whole seconds since the Unix epoch, rounded down; negative before it.
+	 **/
+	pub func to_unix = (self, out int) => self.seconds
+
+	/**
+	 * The whole milliseconds since the Unix epoch, rounded down.
+	 **/
+	pub func to_unix_ms = (self, out int) => self.seconds * 1000 + self.ns / 1000000
+
+	/**
+	 * The nanoseconds since the Unix epoch. They fit in an `int` from 1677 to 2262; outside
+	 * those years the result wraps.
+	 **/
+	pub func to_unix_ns = (self, out int) => self.seconds * 1000000000 + self.ns
+
+	/**
+	 * The year.
+	 **/
+	pub func year = (self, out int) => self.calendar_day().year
+
+	/**
+	 * The month, 1 to 12.
+	 **/
+	pub func month = (self, out int) => self.calendar_day().month
+
+	/**
+	 * The day of the month, 1 to 31.
+	 **/
+	pub func day = (self, out int) => self.calendar_day().day
+
+	/**
+	 * The hour, 0 to 23.
+	 **/
+	pub func hour = (self, out int) => self.second_of_day() / 3600
+
+	/**
+	 * The minute, 0 to 59.
+	 **/
+	pub func minute = (self, out int) => self.second_of_day() / 60 % 60
+
+	/**
+	 * The second, 0 to 59.
+	 **/
+	pub func second = (self, out int) => self.second_of_day() % 60
+
+	/**
+	 * The nanoseconds past the second, 0 to 999999999.
+	 **/
+	pub func nanosecond = (self, out int) => self.ns
+
+	/**
+	 * The day of the week.
+	 **/
+	pub func weekday = (self, out Weekday) {
+		// 1970 began on a Thursday.
+		const day = self.unix_day() + 3
+		return match day - floor_divide(day, 7) * 7 {
+			case 0 -> Weekday.monday
+			case 1 -> Weekday.tuesday
+			case 2 -> Weekday.wednesday
+			case 3 -> Weekday.thursday
+			case 4 -> Weekday.friday
+			case 5 -> Weekday.saturday
+			case _ -> Weekday.sunday
+		}
+	}
+
+	/**
+	 * The day of the year: 1 for 1 January, to 365, or 366 in a leap year.
+	 **/
+	pub func day_of_year = (self, out int) {
+		return self.unix_day() - CalendarDay(self.year(), 1, 1).to_unix_day() + 1
+	}
+
+	/**
+	 * How far ahead of UTC it is read; negative when behind.
+	 **/
+	pub func offset = (self, out Duration) => Duration.seconds(self.shift)
+
+	/**
+	 * The same moment in UTC.
+	 **/
+	pub func to_utc = (self, out DateTime) => DateTime(self.seconds, self.ns, 0)
+
+	/**
+	 * The same moment in the computer's local time, at the offset in force then, daylight
+	 * saving included. The offset is fixed from there on: after moving the result to another
+	 * date, call `to_local` again to have that date's.
+	 **/
+	pub func to_local = (self, out DateTime) {
+		return DateTime(self.seconds, self.ns, TimeOs.local_offset(self.seconds))
+	}
+
+	/**
+	 * The same moment read `offset` ahead of UTC, in whole seconds:
+	 * `to_offset(Duration.hours(-5))`.
+	 **/
+	pub func to_offset = (self, Duration offset, out DateTime) {
+		return DateTime(self.seconds, self.ns, offset.to_seconds())
+	}
+
+	/**
+	 * Midnight at the start of the same day.
+	 **/
+	pub func start_of_day = (self, out DateTime) {
+		return DateTime(self.unix_day() * 86400 - self.shift, 0, self.shift)
+	}
+
+	/**
+	 * The same time `n` days later, or earlier when negative.
+	 **/
+	pub func add_days = (self, int n, out DateTime) {
+		return DateTime(self.seconds + n * 86400, self.ns, self.shift)
+	}
+
+	/**
+	 * The same day and time `n` months later, or earlier when negative. When that month is
+	 * too short, it is the month's last day: a month after 31 January is 28 February, or 29.
+	 **/
+	pub func add_months = (self, int n, out DateTime) {
+		const from = self.calendar_day()
+		const months = from.year * 12 + from.month - 1 + n
+		const year = floor_divide(months, 12)
+		const month = months - year * 12 + 1
+		const day = Math.min(from.day, DateTime.days_in_month(year, month))
+		const moved = CalendarDay(year, month, day).to_unix_day() - self.unix_day()
+		return self.add_days(moved)
+	}
+
+	/**
+	 * The same day and time `n` years later, or earlier when negative. 29 February becomes
+	 * 28 February in a year without one.
+	 **/
+	pub func add_years = (self, int n, out DateTime) => self.add_months(n * 12)
+
+	/**
+	 * The moment `by` later, at the same offset.
+	 **/
+	pub func #op_add = (self, Duration by, out DateTime) {
+		const ns = self.ns + by.ns % 1000000000
+		const carry = floor_divide(ns, 1000000000)
+		return DateTime(
+			self.seconds + by.ns / 1000000000 + carry,
+			ns - carry * 1000000000,
+			self.shift,
+		)
+	}
+
+	/**
+	 * The moment `by` earlier, at the same offset.
+	 **/
+	pub func #op_sub = (self, Duration by, out DateTime) {
+		const ns = self.ns - by.ns % 1000000000
+		const carry = floor_divide(ns, 1000000000)
+		return DateTime(
+			self.seconds - by.ns / 1000000000 + carry,
+			ns - carry * 1000000000,
+			self.shift,
+		)
+	}
+
+	/**
+	 * The time from `other` to this: negative when `other` is later. Past the 292 years a
+	 * `Duration` holds, it is the longest one.
+	 **/
+	pub func #op_sub = (self, DateTime other, out Duration) {
+		const seconds = self.seconds - other.seconds
+		if seconds > 9223372035 {
+			return Duration(9223372036854775807)
+		}
+		if seconds < -9223372035 {
+			return Duration(-9223372036854775807)
+		}
+		return Duration(seconds * 1000000000 + self.ns - other.ns)
+	}
+
+	/**
+	 * Whether both are the same moment, whatever their offsets.
+	 **/
+	pub func #op_eq = (self, DateTime other, out bool) {
+		return self.seconds == other.seconds && self.ns == other.ns
+	}
+
+	/**
+	 * Orders earlier moments first.
+	 **/
+	pub func #op_cmp = (self, DateTime other, out int) {
+		switch {
+			case self.seconds < other.seconds {
+				return -1
+			}
+			case self.seconds > other.seconds {
+				return 1
+			}
+			case _ {
+				return self.ns - other.ns
+			}
+		}
+	}
+
+	/**
+	 * A hash of the moment, so it can be a `Map` key or `Set` element.
+	 **/
+	pub func hash = (self, out uint) => (self.seconds * 1000000007 + self.ns) as uint
+
+	/**
+	 * It in RFC 3339 (ISO 8601): `2026-12-25T09:30:00Z`, or `2026-12-25T09:30:00.5+02:00`
+	 * with a fraction and an offset. The fraction has only the digits it needs.
+	 * `parse_or_null` reads it back.
+	 **/
+	pub func to_string = (self, mv out string) => DateTimeText.write_iso(self)
+
+	/**
+	 * It as text in the form of `pattern`, as in C#:
+	 * `format("dddd d MMMM yyyy, h:mm tt")` gives `Friday 25 December 2026, 9:30 AM`.
+	 *
+	 * - `yyyy`, `yy`: the year, or its last two digits
+	 * - `MMMM`, `MMM`, `MM`, `M`: the month as `January`, `Jan`, `01`, `1`
+	 * - `dddd`, `ddd`: the weekday as `Monday`, `Mon`
+	 * - `dd`, `d`: the day of the month
+	 * - `HH`, `H`: the hour, 0 to 23; `hh`, `h`: the hour, 1 to 12, with `tt` for AM or PM
+	 * - `mm`, `m`: the minute; `ss`, `s`: the second
+	 * - `f` to `fffffffff`: that many digits of the second's fraction, cut off, not rounded
+	 * - `zzz`: the offset as `+02:00`; `K`: the same, but `Z` for UTC
+	 *
+	 * Doubled letters keep a leading zero, and single ones drop it. Names are in English.
+	 * Everything else stands for itself. Put text with any of these letters in single
+	 * quotes, such as `'at'`, and write a quote as two.
+	 **/
+	pub func format = (self, string pattern, mv out string) {
+		return DateTimeText.write_pattern(self, pattern)
+	}
+
+	/**
+	 * Read all of `text` as an RFC 3339 (ISO 8601) date and time, or null when it isn't one
+	 * or there is no such time. `2026-12-25T09:30:00Z` can also have a fraction, an offset
+	 * such as `+02:00`, a space for the `T`, or no seconds. Without an offset it is in UTC,
+	 * and a date alone is its midnight.
+	 **/
+	pub func parse_or_null = (string text, out DateTime?) => DateTimeText.read_iso(text)
+
+	/**
+	 * Read all of `text` in the form of `pattern` (see `format`), or null when it doesn't
+	 * match, there is no such time, or the weekday is wrong. A part the pattern leaves out
+	 * is that of the start of 1970 in UTC. `yy` is 1969 to 2068, a single letter takes one
+	 * digit or two, and names match in capitals or not.
+	 **/
+	pub func parse_or_null = (string text, string pattern, out DateTime?) {
+		return DateTimeText.read_pattern(text, pattern)
+	}
+
+	/**
+	 * The days from the Unix epoch to the day it shows, rounded down (internal).
+	 **/
+	internal func unix_day = (self, out int) => floor_divide(self.seconds + self.shift, 86400)
+
+	/**
+	 * The seconds since midnight on the clock it shows (internal).
+	 **/
+	internal func second_of_day = (self, out int) {
+		return self.seconds + self.shift - self.unix_day() * 86400
+	}
+
+	/**
+	 * The date it shows (internal).
+	 **/
+	internal func calendar_day = (
+		self,
+		out CalendarDay
+	) => CalendarDay.from_unix_day(self.unix_day())
+}
+
+/**
+ * A year, month and day (internal).
+ **/
+// Both conversions are Howard Hinnant's (howardhinnant.github.io/date_algorithms.html):
+// years start in March, so the leap day comes last, and repeat every 400 years,
+// an "era" of 146097 days.
+internal struct CalendarDay {
+	internal var year = 1970
+	internal var month = 1
+	internal var day = 1
+
+	internal func #init = (ref self, int year, int month, int day) {
+		self.year = year
+		self.month = month
+		self.day = day
+	}
+
+	/**
+	 * The days from the Unix epoch to this day.
+	 **/
+	internal func to_unix_day = (self, out int) {
+		const year = if self.month <= 2 -> self.year - 1 else -> self.year
+		const era = floor_divide(year, 400)
+		const year_of_era = year - era * 400
+		const day_of_year = (153 * ((self.month + 9) % 12) + 2) / 5 + self.day - 1
+		const day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year
+		return era * 146097 + day_of_era - 719468
+	}
+
+	/**
+	 * The date `n` days after the Unix epoch.
+	 **/
+	internal func from_unix_day = (int n, out CalendarDay) {
+		const days = n + 719468
+		const era = floor_divide(days, 146097)
+		const day_of_era = days - era * 146097
+		const year_of_era = (
+			day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096
+		) / 365
+		const day_of_year = day_of_era - (year_of_era * 365 + year_of_era / 4 - year_of_era / 100)
+		const from_march = (5 * day_of_year + 2) / 153
+		const day = day_of_year - (153 * from_march + 2) / 5 + 1
+		const month = (from_march + 2) % 12 + 1
+		const year = year_of_era + era * 400
+		return CalendarDay(if month <= 2 -> year + 1 else -> year, month, day)
+	}
+}
+
+// `a / b` rounded down, where `/` rounds toward zero.
+func floor_divide = (int a, int b: b > 0, out int) {
+	const whole = a / b
+	if a % b < 0 {
+		return whole - 1
+	}
+	return whole
+}

@@ -74,6 +74,8 @@ pub struct Time {
 // Clock 0 is CLOCK_REALTIME on both macOS and Linux; the monotonic ids differ.
 internal struct TimeOs {
 	foreign func time = (uint64 result, out int)
+	foreign func tzset = ()
+	foreign func localtime_r = (uint64 time, uint64 result, out uint64)
 	#if META.platform == "macos" || META.platform == "ios" {
 		foreign func clock_gettime_nsec_np = (int32 clock, out uint64)
 	} else {
@@ -91,6 +93,26 @@ internal struct TimeOs {
 			free(ts)
 			return ns
 		}
+	}
+
+	/**
+	 * How many seconds local time is ahead of UTC, `seconds` after the epoch; 0 when the
+	 * C library can't say.
+	 **/
+	// `struct tm` is nine 32-bit ints, padding, then the 64-bit tm_gmtoff at byte
+	// 40 and a pointer, on macOS, glibc and musl alike (LP64).
+	internal unsafe func local_offset = (int seconds, out int) {
+		const buffer = calloc(1, 72)
+		var ptr int fields = buffer as ptr int
+		fields[0] = seconds
+		var offset = 0
+		// localtime_r needn't notice a changed TZ by itself.
+		TimeOs.tzset()
+		if TimeOs.localtime_r(buffer, buffer + 8) != 0 {
+			offset = fields[6]
+		}
+		free(buffer)
+		return offset
 	}
 
 	/**

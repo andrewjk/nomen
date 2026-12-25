@@ -270,6 +270,11 @@ function __time_monotonic_ns() {
 	return BigInt(Math.round(performance.now() * 1e6));
 }
 
+function __time_local_offset(unix) {
+	const minutes = new Date(Number(unix) * 1000).getTimezoneOffset();
+	return Number.isNaN(minutes) ? 0n : BigInt(Math.round(-minutes * 60));
+}
+
 function __task_sleep_ms(ms) {
 	__sleep_ms(ms);
 	return __check_cancelled();

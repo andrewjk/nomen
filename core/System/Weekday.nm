@@ -1,0 +1,43 @@
+/**
+ * A day of the week, from `DateTime.weekday`. It prints as its English name, such as
+ * `Friday`.
+ **/
+pub enum Weekday: Stringable {
+	case monday
+	case tuesday
+	case wednesday
+	case thursday
+	case friday
+	case saturday
+	case sunday
+
+	/**
+	 * Its number in ISO 8601: 1 for Monday to 7 for Sunday.
+	 **/
+	pub func number = (self, out int) {
+		return match self {
+			case .monday -> 1
+			case .tuesday -> 2
+			case .wednesday -> 3
+			case .thursday -> 4
+			case .friday -> 5
+			case .saturday -> 6
+			case .sunday -> 7
+		}
+	}
+
+	/**
+	 * Its English name, such as `Friday`.
+	 **/
+	pub func to_string = (self, mv out string) {
+		return match self {
+			case .monday -> "Monday"
+			case .tuesday -> "Tuesday"
+			case .wednesday -> "Wednesday"
+			case .thursday -> "Thursday"
+			case .friday -> "Friday"
+			case .saturday -> "Saturday"
+			case .sunday -> "Sunday"
+		}
+	}
+}

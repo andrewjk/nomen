@@ -1,0 +1,572 @@
+/**
+ * How `DateTime` is written and read as text: RFC 3339, and the patterns of
+ * `DateTime.format` (internal).
+ **/
+internal struct DateTimeText {
+	/**
+	 * `t` in RFC 3339, with as many digits of the second's fraction as it needs.
+	 **/
+	internal func write_iso = (DateTime t, mv out string) {
+		var sb = StringBuilder()
+		const date = t.calendar_day()
+		DateTimeText.write_year(ref sb, date.year)
+		sb.append_char('-')
+		DateTimeText.write_padded(ref sb, date.month, 2)
+		sb.append_char('-')
+		DateTimeText.write_padded(ref sb, date.day, 2)
+		sb.append_char('T')
+		DateTimeText.write_padded(ref sb, t.hour(), 2)
+		sb.append_char(':')
+		DateTimeText.write_padded(ref sb, t.minute(), 2)
+		sb.append_char(':')
+		DateTimeText.write_padded(ref sb, t.second(), 2)
+		if t.ns > 0 {
+			var digits = 9
+			var fraction = t.ns
+			while fraction % 10 == 0 && digits > 1 {
+				fraction = fraction / 10
+				digits -= 1
+			}
+			sb.append_char('.')
+			DateTimeText.write_padded(ref sb, fraction, digits)
+		}
+		DateTimeText.write_offset(ref sb, t.shift, true)
+		return sb.to_string()
+	}
+
+	/**
+	 * Read all of `text` as RFC 3339, or the other forms `DateTime.parse_or_null` takes.
+	 **/
+	// `read_digits` gives -1 for a missing number, which no field allows.
+	internal func read_iso = (string text, out DateTime?) {
+		var fields = DateTimeFields()
+		var at = 0
+		fields.year = DateTimeText.read_digits(text, ref at, 4, 4)
+		if !DateTimeText.read_char(text, ref at, '-') {
+			return null
+		}
+		fields.month = DateTimeText.read_digits(text, ref at, 2, 2)
+		if !DateTimeText.read_char(text, ref at, '-') {
+			return null
+		}
+		fields.day = DateTimeText.read_digits(text, ref at, 2, 2)
+		if at == text.length {
+			return fields.to_date_time()
+		}
+		const separator = text.at_or(at, ' ')
+		if separator != 'T' && separator != 't' && separator != ' ' {
+			return null
+		}
+		at += 1
+		fields.hour = DateTimeText.read_digits(text, ref at, 2, 2)
+		if !DateTimeText.read_char(text, ref at, ':') {
+			return null
+		}
+		fields.minute = DateTimeText.read_digits(text, ref at, 2, 2)
+		if DateTimeText.read_char(text, ref at, ':') {
+			fields.second = DateTimeText.read_digits(text, ref at, 2, 2)
+			if DateTimeText.read_either(text, ref at, '.', ',') {
+				fields.ns = DateTimeText.read_fraction(text, ref at, 1, 9)
+				// More digits than a nanosecond has.
+				while DateTimeText.is_digit(text, at) {
+					at += 1
+				}
+			}
+		}
+		if at < text.length && !DateTimeText.read_offset(text, ref at, ref fields, true) {
+			return null
+		}
+		if at < text.length {
+			return null
+		}
+		return fields.to_date_time()
+	}
+
+	/**
+	 * `t` in the form of `pattern`.
+	 **/
+	internal func write_pattern = (DateTime t, string pattern, mv out string) {
+		var sb = StringBuilder()
+		var at = 0
+		while at < pattern.length {
+			const letter = pattern.at(at)
+			if letter == '\'' {
+				sb.append(DateTimeText.quoted(pattern, ref at))
+				continue
+			}
+			const count = DateTimeText.run_length(pattern, at)
+			if !DateTimeText.write_field(ref sb, t, letter, count) {
+				sb.append(pattern.substring(at, at + count))
+			}
+			at += count
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * Read all of `text`, which has the form of `pattern`.
+	 **/
+	internal func read_pattern = (string text, string pattern, out DateTime?) {
+		var fields = DateTimeFields()
+		var from = 0
+		var at = 0
+		while at < pattern.length {
+			const letter = pattern.at(at)
+			if letter == '\'' {
+				if !DateTimeText.read_text(text, ref from, DateTimeText.quoted(pattern, ref at)) {
+					return null
+				}
+				continue
+			}
+			const count = DateTimeText.run_length(pattern, at)
+			const literal = pattern.substring(at, at + count)
+			at += count
+			var read = false
+			if DateTimeText.is_field(letter, count) {
+				read = DateTimeText.read_field(text, ref from, ref fields, letter, count)
+			} else {
+				read = DateTimeText.read_text(text, ref from, literal)
+			}
+			if !read {
+				return null
+			}
+		}
+		if from < text.length {
+			return null
+		}
+		return fields.to_date_time()
+	}
+
+	/**
+	 * Whether `count` of `letter` in a row stand for a part of the date or time.
+	 **/
+	func is_field = (char letter, int count, out bool) {
+		return match letter {
+			case 'y' -> count == 4 || count == 2
+			case 'M', 'd' -> count <= 4
+			case 'H', 'h', 'm', 's' -> count <= 2
+			case 'f' -> count <= 9
+			case 't' -> count == 2
+			case 'z' -> count == 3
+			case 'K' -> count == 1
+			case _ -> false
+		}
+	}
+
+	/**
+	 * Write the part of `t` that `count` of `letter` stand for; false when they stand for
+	 * themselves.
+	 **/
+	func write_field = (ref StringBuilder sb, DateTime t, char letter, int count, out bool) {
+		if !DateTimeText.is_field(letter, count) {
+			return false
+		}
+		match letter {
+			case 'y' {
+				if count == 4 {
+					DateTimeText.write_year(ref sb, t.year())
+				} else {
+					DateTimeText.write_padded(ref sb, Math.abs(t.year()) % 100, 2)
+				}
+			}
+			case 'M' {
+				if count > 2 {
+					DateTimeText.write_name(ref sb, DateTimeText.month_name(t.month()), count)
+				} else {
+					DateTimeText.write_padded(ref sb, t.month(), count)
+				}
+			}
+			case 'd' {
+				if count > 2 {
+					DateTimeText.write_name(ref sb, t.weekday().to_string(), count)
+				} else {
+					DateTimeText.write_padded(ref sb, t.day(), count)
+				}
+			}
+			case 'H' -> DateTimeText.write_padded(ref sb, t.hour(), count)
+			case 'h' -> DateTimeText.write_padded(ref sb, (t.hour() + 11) % 12 + 1, count)
+			case 'm' -> DateTimeText.write_padded(ref sb, t.minute(), count)
+			case 's' -> DateTimeText.write_padded(ref sb, t.second(), count)
+			case 'f' -> DateTimeText.write_padded(
+				ref sb,
+				t.ns / DateTimeText.fraction_unit(count),
+				count,
+			)
+			case 't' {
+				const half = if t.hour() < 12 -> "AM" else -> "PM"
+				sb.append(half)
+			}
+			case 'z' -> DateTimeText.write_offset(ref sb, t.shift, false)
+			case _ -> DateTimeText.write_offset(ref sb, t.shift, true)
+		}
+		return true
+	}
+
+	/**
+	 * Read the part of a date or time that `count` of `letter` stand for into `fields`.
+	 **/
+	func read_field = (
+		string text,
+		ref int at,
+		ref DateTimeFields fields,
+		char letter,
+		int count,
+		out bool
+	) {
+		// One letter takes a number with or without its leading zero.
+		const most = Math.max(count, 2)
+		match letter {
+			case 'y' {
+				fields.year = DateTimeText.read_digits(text, ref at, count, count)
+				if count == 2 && fields.year >= 0 {
+					const century = if fields.year < 69 -> 2000 else -> 1900
+					fields.year += century
+				}
+				return fields.year >= 0
+			}
+			case 'M' {
+				if count <= 2 {
+					fields.month = DateTimeText.read_digits(text, ref at, count, most)
+					return fields.month >= 0
+				}
+				for month of 1..13 {
+					if DateTimeText.read_name(text, ref at, DateTimeText.month_name(month), count) {
+						fields.month = month
+						return true
+					}
+				}
+				return false
+			}
+			case 'd' {
+				if count <= 2 {
+					fields.day = DateTimeText.read_digits(text, ref at, count, most)
+					return fields.day >= 0
+				}
+				for day of 0..7 {
+					// Day 4 after the epoch was a Monday.
+					const weekday = DateTime.from_unix((day + 4) * 86400).weekday()
+					if DateTimeText.read_name(text, ref at, weekday.to_string(), count) {
+						fields.weekday = weekday.number()
+						return true
+					}
+				}
+				return false
+			}
+			case 'H' {
+				fields.hour = DateTimeText.read_digits(text, ref at, count, most)
+				return fields.hour >= 0
+			}
+			case 'h' {
+				fields.half_hour = DateTimeText.read_digits(text, ref at, count, most)
+				return fields.half_hour >= 1 && fields.half_hour <= 12
+			}
+			case 'm' {
+				fields.minute = DateTimeText.read_digits(text, ref at, count, most)
+				return fields.minute >= 0
+			}
+			case 's' {
+				fields.second = DateTimeText.read_digits(text, ref at, count, most)
+				return fields.second >= 0
+			}
+			case 'f' {
+				fields.ns = DateTimeText.read_fraction(text, ref at, count, count)
+				return fields.ns >= 0
+			}
+			case 't' {
+				if DateTimeText.read_name(text, ref at, "AM", 4) {
+					fields.half = 0
+					return true
+				}
+				fields.half = 1
+				return DateTimeText.read_name(text, ref at, "PM", 4)
+			}
+			case _ {
+				return DateTimeText.read_offset(text, ref at, ref fields, letter == 'K')
+			}
+		}
+	}
+
+	/**
+	 * How many times the letter at `at` comes in a row.
+	 **/
+	func run_length = (string pattern, int at, out int) {
+		const letter = pattern.at_or(at, ' ')
+		var count = 1
+		while at + count < pattern.length && pattern.at_or(at + count, ' ') == letter {
+			count += 1
+		}
+		return count
+	}
+
+	/**
+	 * The text in the quotes that open at `at`, moving past them. Two quotes together are a
+	 * quote, in or out of others.
+	 **/
+	func quoted = (string pattern, ref int at, mv out string) {
+		at += 1
+		if pattern.at_or(at, ' ') == '\'' {
+			at += 1
+			return "'"
+		}
+		var sb = StringBuilder()
+		while at < pattern.length {
+			const letter = pattern.at_or(at, ' ')
+			at += 1
+			if letter == '\'' {
+				if pattern.at_or(at, ' ') != '\'' {
+					break
+				}
+				at += 1
+			}
+			sb.append_char(letter)
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * `n`, with zeros before it up to `width` digits.
+	 **/
+	func write_padded = (ref StringBuilder sb, int n, int width) {
+		var limit = 10
+		var digits = 1
+		while n >= limit && digits < 18; digits += 1 {
+			limit = limit * 10
+		}
+		while digits < width; digits += 1 {
+			sb.append_char('0')
+		}
+		sb.append_int(n)
+	}
+
+	/**
+	 * A year in at least four digits.
+	 **/
+	func write_year = (ref StringBuilder sb, int year) {
+		if year < 0 {
+			sb.append_char('-')
+		}
+		DateTimeText.write_padded(ref sb, Math.abs(year), 4)
+	}
+
+	/**
+	 * `name`, or its first three letters when `count` is 3.
+	 **/
+	func write_name = (ref StringBuilder sb, string name, int count) {
+		if count == 3 {
+			sb.append(name.substring(0, 3))
+		} else {
+			sb.append(name)
+		}
+	}
+
+	/**
+	 * An offset of `shift` seconds as `+02:00`, or `Z` for none when `zulu`. Seconds are
+	 * only written when there are some, as in the local times of the 1800s.
+	 **/
+	func write_offset = (ref StringBuilder sb, int shift, bool zulu) {
+		if shift == 0 && zulu {
+			sb.append_char('Z')
+			return
+		}
+		const size = Math.abs(shift)
+		sb.append_char(if shift < 0 -> '-' else -> '+')
+		DateTimeText.write_padded(ref sb, size / 3600, 2)
+		sb.append_char(':')
+		DateTimeText.write_padded(ref sb, size / 60 % 60, 2)
+		if size % 60 > 0 {
+			sb.append_char(':')
+			DateTimeText.write_padded(ref sb, size % 60, 2)
+		}
+	}
+
+	func is_digit = (string text, int at, out bool) {
+		const c = text.at_or(at, ' ')
+		return c >= '0' && c <= '9'
+	}
+
+	/**
+	 * Read a number of `least` to `most` digits; -1 when there isn't one.
+	 **/
+	func read_digits = (string text, ref int at, int least, int most, out int) {
+		var n = 0
+		var digits = 0
+		while digits < most && DateTimeText.is_digit(text, at); digits += 1 {
+			n = n * 10 + (text.at_or(at, '0') as int) - 48
+			at += 1
+		}
+		if digits < least {
+			return -1
+		}
+		return n
+	}
+
+	/**
+	 * Read `least` to `most` digits after a decimal point as nanoseconds; -1 when there are
+	 * fewer.
+	 **/
+	func read_fraction = (string text, ref int at, int least, int most, out int) {
+		const from = at
+		const n = DateTimeText.read_digits(text, ref at, least, most)
+		if n < 0 {
+			return -1
+		}
+		return n * DateTimeText.fraction_unit(at - from)
+	}
+
+	/**
+	 * The nanoseconds in one of the last of `digits` decimal places of a second.
+	 **/
+	func fraction_unit = (int digits, out int: out > 0) {
+		var unit = 1000000000
+		for _ of 0..digits {
+			unit = unit / 10
+		}
+		return Math.max(unit, 1)
+	}
+
+	func read_char = (string text, ref int at, char c, out bool) {
+		if at < text.length && text.at_or(at, ' ') == c {
+			at += 1
+			return true
+		}
+		return false
+	}
+
+	func read_either = (string text, ref int at, char a, char b, out bool) {
+		return DateTimeText.read_char(text, ref at, a) || DateTimeText.read_char(text, ref at, b)
+	}
+
+	func read_text = (string text, ref int at, string expected, out bool) {
+		const end = at + expected.length
+		if end > text.length || text.substring(at, end) != expected {
+			return false
+		}
+		at = end
+		return true
+	}
+
+	/**
+	 * Read `name`, or its first three letters when `count` is 3, in capitals or not.
+	 **/
+	func read_name = (string text, ref int at, string name, int count, out bool) {
+		const length = if count == 3 -> 3 else -> name.length
+		const end = at + length
+		if end > text.length {
+			return false
+		}
+		if text.substring(at, end).to_lowercase() != name.substring(0, length).to_lowercase() {
+			return false
+		}
+		at = end
+		return true
+	}
+
+	/**
+	 * Read `+02:00`, `+0200` or `+02`, or `Z` when `zulu`.
+	 **/
+	func read_offset = (string text, ref int at, ref DateTimeFields fields, bool zulu, out bool) {
+		if zulu && DateTimeText.read_either(text, ref at, 'Z', 'z') {
+			fields.shift = 0
+			return true
+		}
+		const negative = DateTimeText.read_char(text, ref at, '-')
+		if !negative && !DateTimeText.read_char(text, ref at, '+') {
+			return false
+		}
+		const hours = DateTimeText.read_digits(text, ref at, 2, 2)
+		var minutes = 0
+		var seconds = 0
+		if DateTimeText.read_char(text, ref at, ':') {
+			minutes = DateTimeText.read_digits(text, ref at, 2, 2)
+			if DateTimeText.read_char(text, ref at, ':') {
+				seconds = DateTimeText.read_digits(text, ref at, 2, 2)
+			}
+		} else {
+			if DateTimeText.is_digit(text, at) {
+				minutes = DateTimeText.read_digits(text, ref at, 2, 2)
+			}
+		}
+		if hours < 0 || hours > 23 || minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59 {
+			return false
+		}
+		const shift = hours * 3600 + minutes * 60 + seconds
+		fields.shift = if negative -> 0 - shift else -> shift
+		return true
+	}
+
+	/**
+	 * The English name of a month, 1 to 12.
+	 **/
+	func month_name = (int month, mv out string) {
+		return match month {
+			case 1 -> "January"
+			case 2 -> "February"
+			case 3 -> "March"
+			case 4 -> "April"
+			case 5 -> "May"
+			case 6 -> "June"
+			case 7 -> "July"
+			case 8 -> "August"
+			case 9 -> "September"
+			case 10 -> "October"
+			case 11 -> "November"
+			case _ -> "December"
+		}
+	}
+}
+
+/**
+ * The parts of a date and time read from text so far (internal). Those the text leaves out
+ * stay at the Unix epoch's.
+ **/
+internal struct DateTimeFields {
+	internal var year = 1970
+	internal var month = 1
+	internal var day = 1
+	internal var hour = 0
+	internal var minute = 0
+	internal var second = 0
+	internal var ns = 0
+	internal var shift = 0
+	/**
+	 * The hour of a 12-hour clock, or -1.
+	 **/
+	internal var half_hour = -1
+	/**
+	 * 0 for AM, 1 for PM, or -1.
+	 **/
+	internal var half = -1
+	/**
+	 * The weekday's ISO number, or 0.
+	 **/
+	internal var weekday = 0
+
+	/**
+	 * The date and time they make, or null when there is no such one or they disagree.
+	 **/
+	internal func to_date_time = (self, out DateTime?) {
+		var hour = self.hour
+		if self.half_hour >= 0 {
+			hour = self.half_hour % 12
+			if self.half == 1 {
+				hour += 12
+			}
+		}
+		if self.half >= 0 && hour / 12 != self.half {
+			return null
+		}
+		const shown = DateTime.from_parts(
+			self.year,
+			self.month,
+			self.day,
+			hour,
+			self.minute,
+			self.second,
+			self.ns,
+		) ?? return null
+		if self.weekday > 0 && shown.weekday().number() != self.weekday {
+			return null
+		}
+		return DateTime(shown.seconds - self.shift, shown.ns, self.shift)
+	}
+}
