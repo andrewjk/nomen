@@ -1,0 +1,170 @@
+/**
+ * Comma-separated values (RFC 4180): the plain-text form of a spreadsheet.
+ *
+ * ```
+ * const rows = Csv.parse("name,note\nann,\"tea, cake\"\n") !! List<List<string>>()
+ * for row of rows {
+ *     Console.write_line(row.at_or(1, ""))        // note, then tea, cake
+ * }
+ * const text = Csv.to_text(rows)
+ * const tabbed = Csv.parse("a\tb", separator = '\t')
+ * ```
+ *
+ * Every field is text, and the first row is a row like the others, even when it holds the
+ * column names.
+ **/
+pub struct Csv {
+	/**
+	 * Read `text` into its rows. Lines end with a line feed, with or without a carriage
+	 * return before it, or with a carriage return alone. A field in quotes can hold
+	 * separators and line breaks, and `""` for a quote. Spaces are kept, empty lines are
+	 * skipped, and rows needn't be the same length.
+	 **/
+	pub func parse = (string text, char separator = ',', out List<List<string>> !CsvError) {
+		var rows = List<List<string>>()
+		var row = List<string>()
+		var line = 1
+		// A byte order mark, which some spreadsheets put first.
+		var i = csv_mark_length(text)
+		while i < text.length {
+			// At the start of a field.
+			if text.char_code_at_or(i, 0) == 34 {
+				const opened = line
+				var field = StringBuilder()
+				var start = i + 1
+				var open = true
+				while open {
+					const quote = text.index_of_from("\"", start)
+					if quote < 0 {
+						return .unclosed_quote(opened)
+					}
+					const part = text.substring(start, quote)
+					line += csv_count_lines(part)
+					field.append_string_view(part)
+					start = quote + 1
+					if text.char_code_at_or(start, 0) == 34 {
+						field.append_char('"')
+						start += 1
+					} else {
+						open = false
+					}
+				}
+				row.push(field.to_string())
+				i = start
+				if i < text.length && !csv_ends_field(text, i, separator) {
+					return .unexpected_quote(line)
+				}
+			} else {
+				const start = i
+				while i < text.length && !csv_ends_field(text, i, separator); i += 1 {
+					if text.char_code_at_or(i, 0) == 34 {
+						return .unexpected_quote(line)
+					}
+				}
+				// Nothing between two line ends is no row at all.
+				const blank = i == start && row.length == 0 && text.at_or(i, separator) != separator
+				if !blank {
+					row.push(text.substring(start, i))
+				}
+			}
+			// Past what ended the field.
+			if i < text.length && text.at_or(i, ' ') == separator {
+				i += 1
+				if i == text.length {
+					row.push("")
+				}
+				if text.char_code_at_or(i, 0) == 10 || text.char_code_at_or(i, 0) == 13 {
+					row.push("")
+				}
+			}
+			const code = text.char_code_at_or(i, 0)
+			if code == 10 || code == 13 {
+				i += 1
+				if code == 13 && text.char_code_at_or(i, 0) == 10 {
+					i += 1
+				}
+				line += 1
+				if row.length > 0 {
+					rows.push(mv row)
+					row = List<string>()
+				}
+			}
+		}
+		if row.length > 0 {
+			rows.push(mv row)
+		}
+		return rows
+	}
+
+	/**
+	 * `rows` as text that `parse` reads back, with a line feed after each one.
+	 **/
+	pub func to_text = (List<List<string>> rows, char separator = ',', mv out string) {
+		var sb = StringBuilder()
+		for i of 0..rows.length {
+			sb.append_string_view(Csv.to_line(rows.at(i), separator))
+			sb.append_char('\n')
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * One row as text, with no line end, for writing a file row by row. A field is put in
+	 * quotes when it has to be.
+	 **/
+	pub func to_line = (List<string> row, char separator = ',', mv out string) {
+		var sb = StringBuilder()
+		for i of 0..row.length {
+			if i > 0 {
+				sb.append_char(separator)
+			}
+			const field = row.at_or(i, "")
+			// A row of one empty field would be an empty line, which isn't read back.
+			if csv_needs_quotes(field, separator) || (field == "" && row.length == 1) {
+				sb.append_char('"')
+				sb.append_string_view(field.replace_all("\"", "\"\""))
+				sb.append_char('"')
+			} else {
+				sb.append_string_view(field)
+			}
+		}
+		return sb.to_string()
+	}
+}
+
+// Whether the character at `i` is the separator or a line end.
+func csv_ends_field = (view string text, int i, char separator, out bool) {
+	const c = text.at_or(i, ' ')
+	return c == separator || c == '\n' || c == '\r'
+}
+
+func csv_needs_quotes = (string field, char separator, out bool) {
+	for i of 0..field.length {
+		const c = field.at(i)
+		if c == separator || c == '"' || c == '\n' || c == '\r' {
+			return true
+		}
+	}
+	return csv_mark_length(field) > 0
+}
+
+// How many line ends are in `text`.
+func csv_count_lines = (view string text, out int) {
+	var count = 0
+	for i of 0..text.length {
+		const code = text.char_code_at_or(i, 0)
+		if code == 10 || (code == 13 && text.char_code_at_or(i + 1, 0) != 10) {
+			count += 1
+		}
+	}
+	return count
+}
+
+// The length of a byte order mark at the start of `text`, or 0.
+func csv_mark_length = (string text, out int) {
+	const mark = Utf8.encode(65279)
+	if text.starts_with(mark) {
+		return mark.length
+	}
+	return 0
+}

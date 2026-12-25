@@ -6435,6 +6435,7 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [Text::Json](core/System/Text/Json.nm)                             | the implementation of `json_decode_into` / `json_encode`                                               |
 | [Text::Base64](core/System/Text/Base64.nm)                         | RFC 4648 base64, standard and URL-safe: `encode`/`decode` (`T ! E`)                                    |
 | [Text::Hex](core/System/Text/Hex.nm)                               | hex (base16) `encode`/`decode` of bytes, such as digests                                               |
+| [Text::Csv](core/System/Text/Csv.nm)                               | read and write comma-separated values; see [Csv](#csv)                                                 |
 | [Crypto::Sha256](core/System/Crypto/Sha256.nm)                     | SHA-256 digests: incremental `update`/`finish` or one-shot `hash`                                      |
 | [Crypto::Sha512](core/System/Crypto/Sha512.nm)                     | SHA-512 digests: incremental `update`/`finish` or one-shot `hash`                                      |
 | [Crypto::HmacSha256](core/System/Crypto/HmacSha256.nm)             | HMAC-SHA256 tags: one-shot `sign`/`verify`, or `update`/`finish`                                       |
@@ -7532,6 +7533,25 @@ Line breaks and control characters in a message or value are escaped, so text fr
 outside can't forge a line. A logger from `with` has its own settings: it starts with a
 copy of the first one's, and changing either leaves the other alone. On JS, `path` has
 no effect.
+
+### Csv
+
+`Csv` (`import System::Text`) reads and writes comma-separated values (RFC 4180), the
+plain-text form of a spreadsheet. A row is a `List<string>`:
+
+```
+const rows = Csv.parse("name,note\nann,\"tea, cake\"\n") !! List<List<string>>()
+for row of rows {
+    Console.write_line(row.at_or(1, ""))       // note, then tea, cake
+}
+
+const text = Csv.to_text(rows)                 // quotes the fields that need it
+const line = Csv.to_line(rows.at_or_panic(1))   // ann,"tea, cake"
+const tabbed = Csv.parse("a\tb", separator = '\t')
+```
+
+Empty lines are skipped, spaces are kept, and rows needn't be the same length. `parse`
+fails with `unclosed_quote(line)` or `unexpected_quote(line)`.
 
 ## Concurrency
 

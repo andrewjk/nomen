@@ -1349,6 +1349,22 @@ log.path = "server.log"                        // to a file, not standard error
 		});
 	});
 
+	describe("spec: csv", () => {
+		test("rows both ways", () => {
+			const input = `
+const rows = Csv.parse("name,note\\nann,\\"tea, cake\\"\\n") !! List<List<string>>()
+for row of rows {
+    Console.write_line(row.at_or(1, ""))       // note, then tea, cake
+}
+
+const text = Csv.to_text(rows)                 // quotes the fields that need it
+const line = Csv.to_line(rows.at_or_panic(1))   // ann,"tea, cake"
+const tabbed = Csv.parse("a\\tb", separator = '\\t')
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: files", () => {
 		test("File one-call functions", () => {
 			const input = `
