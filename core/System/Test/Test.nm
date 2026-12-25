@@ -84,7 +84,7 @@ pub mv struct Tester {
 	/**
 	 * When the running test started (internal).
 	 **/
-	internal var uint64 started = 0
+	internal var started = Instant()
 
 	/**
 	 * Whether a benchmark is waiting to be timed. The `nomen test` harness reads and resets it;
@@ -139,14 +139,14 @@ pub mv struct Tester {
 		self.failed = 0
 		self.current = name.copy()
 		Console.write_line("\\nomen|start|" + name)
-		self.started = Time.now_ns()
+		self.started = Instant.now()
 	}
 
 	/**
 	 * Harness hook: finish the current test and report it.
 	 **/
 	pub func end_test = (ref self {}) {
-		const uint64 elapsed = Time.now_ns() - self.started
+		const elapsed = self.started.elapsed().to_nanoseconds()
 		Console.write_line(
 			"\\nomen|done|" + self.current + "|\{self.passed}|\{self.failed}|\{elapsed}",
 		)

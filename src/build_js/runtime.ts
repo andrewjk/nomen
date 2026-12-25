@@ -260,6 +260,16 @@ function __sleep_ms(ms) {
 	if (wait > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
 }
 
+// Task.sleep: a Duration, rounded up to whole milliseconds as natively.
+function __task_sleep(length) {
+	return __task_sleep_ms((length.ns + 999999n) / 1000000n);
+}
+
+// System::TimeOs, under Instant and DateTime.
+function __time_monotonic_ns() {
+	return BigInt(Math.round(performance.now() * 1e6));
+}
+
 function __task_sleep_ms(ms) {
 	__sleep_ms(ms);
 	return __check_cancelled();

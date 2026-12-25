@@ -11,18 +11,22 @@ import { find_mono_enum } from "./enum_mono.ts";
 export const UNCANCELLABLE_LOOP_MESSAGE =
 	"This loop runs in a task but never checks for cancellation — add `Task.check_cancelled()!` (or poll `Task.current_cancelled()`)";
 
-export const UNCANCELLABLE_SLEEP_LOOP_MESSAGE =
-	"This loop runs in a task but never checks for cancellation — its `Time.sleep_ms` returns early once the task is cancelled; use `Task.sleep_ms(ms)!`";
+export function uncancellable_sleep_loop_message(sleep: string): string {
+	const instead = sleep === "sleep" ? "Task.sleep(length)!" : "Task.sleep_ms(ms)!";
+	return `This loop runs in a task but never checks for cancellation — its \`Time.${sleep}\` returns early once the task is cancelled; use \`${instead}\``;
+}
 
 export interface UncancellableLoop {
 	loop: WhileLoopNode;
-	/** The loop calls a `sleep_ms` that doesn't report (`Time.sleep_ms`) directly. */
-	sleeps: boolean;
+	/** The sleep the loop calls directly that doesn't report: `Time.sleep` or `Time.sleep_ms`. */
+	sleep?: string;
 }
 
 /** A call by name, with its checked return type's name. */
 interface Call {
 	name: string;
+	/** `Time` in `Time.sleep(…)`. */
+	target?: string;
 	type?: string;
 	/**
 	 * The result's failure is acted on: propagated with `!`, matched, or
@@ -38,7 +42,7 @@ interface Call {
  * name: a call whose result can fail with a cancellation reports it — the
  * error is an enum with a `cancelled` case (`Cancelled`, `ChannelError`,
  * `ProcessError`, ...), or a composed set with such a member. Waits that
- * return early without saying so (`wait()`, `Time.sleep_ms`) don't count.
+ * return early without saying so (`wait()`, `Time.sleep`) don't count.
  * `current_cancelled()` is the one name: the `bool` poll says nothing in its
  * type. A user function that checks inside (`checking`) counts too. Either
  * way the result has to be acted on (`Call.handled`).
@@ -157,9 +161,11 @@ export default function find_uncancellable_loops(
 				if (!loop.update && !calls.some((c) => is_checking_call(c, checking, status))) {
 					loops.push({
 						loop,
-						sleeps: calls.some(
-							(c) => c.name === "sleep_ms" && !reports_cancellation(c.type, status),
-						),
+						sleep: calls.find(
+							(c) =>
+								(c.name === "sleep_ms" || (c.name === "sleep" && c.target === "Time")) &&
+								!reports_cancellation(c.type, status),
+						)?.name,
 					});
 					continue;
 				}
@@ -258,8 +264,10 @@ function called_names(node: BaseNode | BaseNode[]): Call[] {
 			let expr: BaseNode = n;
 			const up = parents.get(n);
 			if (n.node_type === "access_func" && up?.node_type === "access") expr = up;
+			const target = expr === up ? (up as AccessNode).target : undefined;
 			out.push({
 				name: call.name,
+				target: target?.node_type === "value" ? String((target as ValueNode).value) : undefined,
 				type: call.type?.name || undefined,
 				handled: result_handled(expr, parents.get(expr), fallback_exits, read_names),
 			});

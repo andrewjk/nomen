@@ -1,0 +1,255 @@
+/**
+ * A length of time, to the nanosecond. It can be negative, and reaches about 292 years each
+ * way; arithmetic past that wraps, like an `int`.
+ *
+ * ```
+ * const timeout = Duration.minutes(1) + Duration.seconds(30)
+ * Console.write_line("\{timeout}")          // 1m30s
+ * const half = timeout / 2
+ * const long = timeout > Duration.minutes(1)
+ * Time.sleep(Duration.milliseconds(50))
+ * ```
+ **/
+pub struct Duration: Equatable, Hashable, Stringable {
+	/**
+	 * The whole length in nanoseconds (internal).
+	 **/
+	internal var ns = 0
+
+	/**
+	 * No time at all.
+	 **/
+	pub func #init = (ref self) {
+	}
+
+	/**
+	 * `ns` nanoseconds long (internal).
+	 **/
+	internal func #init = (ref self, int ns) {
+		self.ns = ns
+	}
+
+	/**
+	 * `n` days of exactly 24 hours.
+	 **/
+	pub func days = (int n, out Duration) => Duration(n * 86400000000000)
+
+	/**
+	 * `n` hours.
+	 **/
+	pub func hours = (int n, out Duration) => Duration(n * 3600000000000)
+
+	/**
+	 * `n` minutes.
+	 **/
+	pub func minutes = (int n, out Duration) => Duration(n * 60000000000)
+
+	/**
+	 * `n` seconds.
+	 **/
+	pub func seconds = (int n, out Duration) => Duration(n * 1000000000)
+
+	/**
+	 * `n` milliseconds.
+	 **/
+	pub func milliseconds = (int n, out Duration) => Duration(n * 1000000)
+
+	/**
+	 * `n` microseconds.
+	 **/
+	pub func microseconds = (int n, out Duration) => Duration(n * 1000)
+
+	/**
+	 * `n` nanoseconds.
+	 **/
+	pub func nanoseconds = (int n, out Duration) => Duration(n)
+
+	/**
+	 * `n` seconds, with a fraction: `Duration.from_seconds(1.5)`. Rounded to the nearest
+	 * nanosecond.
+	 **/
+	pub func from_seconds = (float n, out Duration) {
+		return Duration(Math.round(n * 1000000000.0) as int)
+	}
+
+	/**
+	 * The whole days (of 24 hours) in it, dropping the rest, as every whole-unit reader does:
+	 * -36 hours is -1 day.
+	 **/
+	pub func to_days = (self, out int) => self.ns / 86400000000000
+
+	/**
+	 * The whole hours in it: 90 minutes is 1.
+	 **/
+	pub func to_hours = (self, out int) => self.ns / 3600000000000
+
+	/**
+	 * The whole minutes in it.
+	 **/
+	pub func to_minutes = (self, out int) => self.ns / 60000000000
+
+	/**
+	 * The whole seconds in it.
+	 **/
+	pub func to_seconds = (self, out int) => self.ns / 1000000000
+
+	/**
+	 * The whole milliseconds in it.
+	 **/
+	pub func to_milliseconds = (self, out int) => self.ns / 1000000
+
+	/**
+	 * The whole microseconds in it.
+	 **/
+	pub func to_microseconds = (self, out int) => self.ns / 1000
+
+	/**
+	 * All of it in nanoseconds.
+	 **/
+	pub func to_nanoseconds = (self, out int) => self.ns
+
+	/**
+	 * All of it in seconds, with the fraction.
+	 **/
+	pub func to_seconds_float = (self, out float) => (self.ns as float) / 1000000000.0
+
+	/**
+	 * The milliseconds in it, rounding a part of one up (internal).
+	 **/
+	internal func whole_ms = (self, out int) {
+		const ms = self.ns / 1000000
+		if self.ns % 1000000 > 0 {
+			return ms + 1
+		}
+		return ms
+	}
+
+	/**
+	 * Its length without the sign.
+	 **/
+	pub func abs = (self, out Duration) => Duration(Math.abs(self.ns))
+
+	/**
+	 * It rounded to the nearest multiple of `unit`, a half away from zero:
+	 * `elapsed.round_to(Duration.milliseconds(1))`. A `unit` of zero or less changes nothing.
+	 **/
+	pub func round_to = (self, Duration unit, out Duration) {
+		const size = unit.ns
+		if size <= 0 {
+			return Duration(self.ns)
+		}
+		const rest = self.ns % size
+		const whole = self.ns - rest
+		// `size - rest` rather than `rest * 2`, which could overflow.
+		switch {
+			case rest > 0 && rest >= size - rest {
+				return Duration(whole + size)
+			}
+			case rest < 0 && 0 - rest >= size + rest {
+				return Duration(whole - size)
+			}
+			case _ {
+				return Duration(whole)
+			}
+		}
+	}
+
+	/**
+	 * `a + b`.
+	 **/
+	pub func #op_add = (self, Duration other, out Duration) => Duration(self.ns + other.ns)
+
+	/**
+	 * `a - b`.
+	 **/
+	pub func #op_sub = (self, Duration other, out Duration) => Duration(self.ns - other.ns)
+
+	/**
+	 * `a * n`.
+	 **/
+	pub func #op_mul = (self, int n, out Duration) => Duration(self.ns * n)
+
+	/**
+	 * `a / n`, dropping what is left under a nanosecond.
+	 **/
+	pub func #op_div = (self, int n: n != 0, out Duration) => Duration(self.ns / n)
+
+	/**
+	 * Orders by length: a negative duration comes before zero.
+	 **/
+	pub func #op_cmp = (self, Duration other, out int) {
+		switch {
+			case self.ns < other.ns {
+				return -1
+			}
+			case self.ns > other.ns {
+				return 1
+			}
+			case _ {
+				return 0
+			}
+		}
+	}
+
+	/**
+	 * Hours, minutes and seconds, such as `1h2m3.5s`, leaving out the units above the first
+	 * that counts. Under a second it is a single unit: `1.5ms`, `20us`, `7ns`. Zero is `0s`.
+	 **/
+	pub func to_string = (self, mv out string) {
+		if self.ns == 0 {
+			return "0s"
+		}
+		var sb = StringBuilder()
+		// Unsigned, for the smallest int, which has no positive counterpart.
+		var left = self.ns as uint64
+		if self.ns < 0 {
+			sb.append_char('-')
+			left = 0 as uint64 - left
+		}
+		switch {
+			case left < 1000 {
+				sb.append_int(left as int)
+				sb.append("ns")
+			}
+			case left < 1000000 {
+				append_decimal(ref sb, left as int, 1000)
+				sb.append("us")
+			}
+			case left < 1000000000 {
+				append_decimal(ref sb, left as int, 1000000)
+				sb.append("ms")
+			}
+			case _ {
+				const minutes = (left / 60000000000) as int
+				if minutes >= 60 {
+					sb.append_int(minutes / 60)
+					sb.append_char('h')
+				}
+				if minutes > 0 {
+					sb.append_int(minutes % 60)
+					sb.append_char('m')
+				}
+				append_decimal(ref sb, (left % 60000000000) as int, 1000000000)
+				sb.append_char('s')
+			}
+		}
+		return sb.to_string()
+	}
+}
+
+// `n / unit` for a power of ten `unit`, exactly: no trailing zeros, nor a dot
+// when it is whole.
+func append_decimal = (ref StringBuilder sb, int n, int unit: unit > 0) {
+	sb.append_int(n / unit)
+	var rest = n % unit
+	if rest == 0 {
+		return
+	}
+	sb.append_char('.')
+	var place = unit / 10
+	while rest > 0 && place > 0 {
+		sb.append_int(rest / place)
+		rest = rest % place
+		place = place / 10
+	}
+}

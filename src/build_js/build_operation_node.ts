@@ -1,6 +1,7 @@
 import type OperationNode from "../nodes/OperationNode.ts";
 import { expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { is_native_library_type, library_method, library_method_call } from "./library_queue.ts";
 import { user_call_label } from "./names.ts";
 import { kind_of, stamped_type, wrap_int_expression } from "./types.ts";
 
@@ -60,14 +61,23 @@ export default function build_operation_node(node: OperationNode, status: BuildS
 	}
 
 	// A user struct operator (`Equatable`'s `eq`, `String`'s `add`, …): the
-	// checker resolved the method; call it. Library structs (string) keep the
-	// native lowering above — their Nomen bodies are not emitted.
+	// checker resolved the method; call it. Library types the runtime models
+	// itself (string) keep the native lowering.
 	if (node.operator_func && !node.operator_func.deferred) {
 		const { struct_name, func_name, invert, mangled_name } = node.operator_func;
 		const struct = status.structs.find((s) => s.name === struct_name);
 		if (struct) {
 			const call = `${user_call_label(struct, struct_name, func_name, mangled_name)}(${left}, ${right})`;
 			return invert ? `(!${call})` : `(${call})`;
+		}
+		const library_struct = status.library_structs.find(
+			(s) => s.name === struct_name && !is_native_library_type(s.name),
+		);
+		const func =
+			library_struct && library_method(library_struct, func_name, 1, false, mangled_name);
+		if (library_struct && func) {
+			const call = library_method_call(library_struct, func, undefined, [left, right], status);
+			return invert ? `(!${call})` : call;
 		}
 	}
 

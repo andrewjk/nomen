@@ -14,10 +14,10 @@ const WAITING_METHODS: Record<string, Set<string>> = {
 	Task: new Set(["result", "wait"]),
 };
 
-/** Static calls that wait: `Time.sleep_ms(…)`, `Task.sleep_ms(…)`. */
+/** Static calls that wait: `Time.sleep(…)`, `Task.sleep_ms(…)`. */
 const WAITING_STATICS: Record<string, Set<string>> = {
-	Time: new Set(["sleep_ms"]),
-	Task: new Set(["sleep_ms"]),
+	Time: new Set(["sleep", "sleep_ms"]),
+	Task: new Set(["sleep", "sleep_ms"]),
 };
 
 export interface LockParking {

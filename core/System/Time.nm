@@ -1,12 +1,12 @@
 /**
- * Wall-clock time and sleeping.
+ * Wall-clock time as a plain number, and sleeping.
  *
- * All members are static — no instance is constructed.
+ * All members are static — no instance is constructed. The wall clock jumps when the
+ * computer's clock is set, so use `Instant` to time something, and `DateTime` for dates.
  *
  * ```
- * const started = Time.now_ms()
- * Time.sleep_ms(50)
- * const elapsed = Time.now_ms() - started
+ * const stamp = Time.now_ms()
+ * Time.sleep(Duration.milliseconds(50))
  * ```
  **/
 pub struct Time {
@@ -18,17 +18,14 @@ pub struct Time {
 	}
 
 	/**
-	 * Wall-clock nanoseconds since the Unix epoch, for timing short code.
+	 * Wall-clock nanoseconds since the Unix epoch.
 	 **/
-	// Uses the same CLOCK_REALTIME source as `now_ms` (portable across macOS and Linux,
-	// where the CLOCK_MONOTONIC id differs) but keeps the full nanosecond resolution,
-	// which `Tester.bench` needs to time short function bodies. Seconds since the epoch
-	// times 1e9 stays well inside uint64 range.
+	// Seconds since the epoch times 1e9 stays well inside uint64 range.
 	pub func now_ns = (out uint64) {
-		#if META.platform == "macos" {
+		#if META.platform == "macos" || META.platform == "ios" {
 			return TimeOs.clock_gettime_nsec_np(0)
 		} else {
-			return TimeOs.realtime_ns()
+			return TimeOs.read_ns(0) as uint64
 		}
 	}
 
@@ -37,6 +34,18 @@ pub struct Time {
 	 **/
 	pub func now_unix = (out uint64) {
 		return TimeOs.time(0) as uint64
+	}
+
+	/**
+	 * Pause the calling task for `length`, rounded up to a whole millisecond; zero or less
+	 * doesn't pause. Inside a coroutine it parks, so its worker runs other coroutines
+	 * meanwhile. A cancelled task stops sleeping early.
+	 **/
+	pub func sleep = (Duration length) {
+		const ms = length.whole_ms()
+		if ms > 0 {
+			Time.sleep_ms(ms as uint64)
+		}
 	}
 
 	/**
@@ -60,27 +69,40 @@ pub struct Time {
 }
 
 /**
- * The C library clock calls behind `Time`.
+ * The C library clock calls behind `Time` and `Instant`.
  **/
-// Clock 0 is CLOCK_REALTIME on both macOS and Linux.
+// Clock 0 is CLOCK_REALTIME on both macOS and Linux; the monotonic ids differ.
 internal struct TimeOs {
 	foreign func time = (uint64 result, out int)
-	#if META.platform == "macos" {
+	#if META.platform == "macos" || META.platform == "ios" {
 		foreign func clock_gettime_nsec_np = (int32 clock, out uint64)
 	} else {
 		foreign func clock_gettime = (int32 clock, uint64 timespec, out int32)
 
 		/**
-		 * The realtime clock in nanoseconds, through a heap `struct timespec`
-		 * (two 64-bit fields on LP64).
+		 * A clock in nanoseconds, through a heap `struct timespec` (two 64-bit fields on
+		 * LP64).
 		 **/
-		internal unsafe func realtime_ns = (out uint64) {
+		internal unsafe func read_ns = (int32 clock, out int) {
 			const ts = calloc(1, 16)
-			var _ = TimeOs.clock_gettime(0, ts)
+			var _ = TimeOs.clock_gettime(clock, ts)
 			const fields = ts as ptr int
-			const ns = (fields[0] * 1000000000 + fields[1]) as uint64
+			const ns = fields[0] * 1000000000 + fields[1]
 			free(ts)
 			return ns
+		}
+	}
+
+	/**
+	 * The monotonic clock in nanoseconds. Neither platform's counts time asleep.
+	 **/
+	internal func monotonic_ns = (out int) {
+		#if META.platform == "macos" || META.platform == "ios" {
+			// CLOCK_UPTIME_RAW: CLOCK_MONOTONIC only moves in whole microseconds here.
+			return TimeOs.clock_gettime_nsec_np(8) as int
+		} else {
+			// CLOCK_MONOTONIC.
+			return TimeOs.read_ns(1)
 		}
 	}
 }

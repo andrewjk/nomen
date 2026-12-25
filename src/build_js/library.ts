@@ -427,6 +427,7 @@ export function concurrency_method(
 				if (name === "current_cancelled") return "__cancelled()";
 				if (name === "check_cancelled") return "__check_cancelled()";
 				if (name === "sleep_ms") return `__task_sleep_ms(${args[0]})`;
+				if (name === "sleep") return `__task_sleep(${args[0]})`;
 				if (name === "set_pool_size") return args[0] ?? "0n";
 				if (name === "shutdown_pool") return "undefined";
 				return undefined;

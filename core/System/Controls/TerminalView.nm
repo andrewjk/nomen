@@ -146,10 +146,10 @@ pub mv struct TerminalView: Control {
 	 **/
 	internal var blink = false
 	/**
-	 * When the blink cycle (on, then off, 530 ms each) last restarted, in `Time.now_ms`
-	 * milliseconds (internal). Typing and output restart it with the cursor shown.
+	 * When the blink cycle (on, then off, 530 ms each) last restarted (internal).
+	 * Typing and output restart it with the cursor shown.
 	 **/
-	internal var blink_start = 0 as uint64
+	internal var blink_start = Instant()
 	/**
 	 * Whether the cursor was showing at the last draw (internal).
 	 **/
@@ -290,7 +290,7 @@ pub mv struct TerminalView: Control {
 	 **/
 	pub func set_cursor_blink = (ref self, bool on) {
 		self.blink = on
-		self.blink_start = Time.now_ms()
+		self.blink_start = Instant.now()
 	}
 
 	/**
@@ -471,7 +471,7 @@ pub mv struct TerminalView: Control {
 	 **/
 	pub func feed = (ref self, view string bytes) {
 		self.term.feed(bytes)
-		self.blink_start = Time.now_ms()
+		self.blink_start = Instant.now()
 	}
 
 	/**
@@ -482,7 +482,7 @@ pub mv struct TerminalView: Control {
 		if !self.cursor_blinks() {
 			return -1
 		}
-		const elapsed = (Time.now_ms() - self.blink_start) as int
+		const elapsed = self.blink_start.elapsed().to_milliseconds()
 		return 530 - elapsed % 530
 	}
 
@@ -554,7 +554,7 @@ pub mv struct TerminalView: Control {
 						break
 					}
 					self.term.feed(chunk)
-					self.blink_start = Time.now_ms()
+					self.blink_start = Instant.now()
 				}
 				case .fail(e) {
 					open = false
@@ -617,7 +617,7 @@ pub mv struct TerminalView: Control {
 	 * Handle a key press (internal).
 	 **/
 	internal func key = (ref self, CanvasEvent ev) {
-		self.blink_start = Time.now_ms()
+		self.blink_start = Instant.now()
 		const command = (ev.modifiers & 0x100000) != 0
 		const shift = (ev.modifiers & 0x20000) != 0
 		if command {
@@ -1134,7 +1134,7 @@ pub mv struct TerminalView: Control {
 		const focused = self.canvas.is_focused()
 		if focused != self.drawn_focus {
 			self.drawn_focus = focused
-			self.blink_start = Time.now_ms()
+			self.blink_start = Instant.now()
 			self.redraw_all = true
 		}
 		// The cursor's row is drawn every frame (`dirty_rows`), so a blink
@@ -1256,7 +1256,7 @@ pub mv struct TerminalView: Control {
 		if !self.cursor_blinks() {
 			return true
 		}
-		const elapsed = (Time.now_ms() - self.blink_start) as int
+		const elapsed = self.blink_start.elapsed().to_milliseconds()
 		return elapsed / 530 % 2 == 0
 	}
 

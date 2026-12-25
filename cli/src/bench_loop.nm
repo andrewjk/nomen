@@ -30,10 +30,9 @@ func bench_loop___NAME__ = (ref Tester t) {
 	var __max = 0
 	var __i = 0
 	while __i < __N__ {
-		const uint64 __t0 = Time.now_ns()
+		const __t0 = Instant.now()
 		__TARGET__()
-		const uint64 __t1 = Time.now_ns()
-		const int __dt = (__t1 - __t0) as int
+		const __dt = __t0.elapsed().to_nanoseconds()
 		__samples.push(__dt)
 		__sum += __dt
 		__sum_sq = __sum_sq + (__dt as float) * (__dt as float)

@@ -1,4 +1,5 @@
 import { get_built_in_type } from "../built_in_types.ts";
+import { mangled_label } from "../check/utils/function_overload.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
@@ -7,8 +8,8 @@ import type Type from "../nodes/Type.ts";
 import { boxed_param_signature, emit_ref_prologue } from "./build_function_node.ts";
 import { emit, emit_function_statements, expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
-import { is_buffer_type, library_base_name } from "./library.ts";
-import { function_label, init_label, js_name, method_label } from "./names.ts";
+import { is_buffer_type, library_base_name, math_method } from "./library.ts";
+import { function_label, init_label, js_name, method_label, user_method_label } from "./names.ts";
 
 /**
  * On-demand lowering of System-library code written in plain Nomen.
@@ -50,6 +51,7 @@ const NATIVE_TYPES = new Set([
 	"StringBuilder",
 	"Task",
 	"Thread",
+	"TimeOs",
 ]);
 
 /** Is this a library type we must not lower generically? */
@@ -88,30 +90,39 @@ export function queue_library_function(func: FunctionNode, status: BuildStatus):
 	status.library_function_queue.push(func);
 }
 
-/** Find a struct method by name (and arity, so overloads resolve). */
+/** Find a struct method by name: the overload the checker resolved
+ *  (`mangled_name`) when it says, else the one that fits the argument count. */
 export function library_method(
 	struct: StructNode,
 	name: string,
 	arg_count: number,
 	is_static: boolean,
+	mangled_name?: string,
 ): FunctionNode | undefined {
 	const arity = is_static ? arg_count : arg_count + 1;
 	const candidates = struct.functions.filter((f) => f.name === name && f.has_body);
 	return (
+		(mangled_name && candidates.length > 1
+			? candidates.find((f) => mangled_label(f, struct.name) === mangled_name)
+			: undefined) ??
 		candidates.find((f) => f.params.length === arity) ??
 		candidates.find((f) => f.params.length >= arity) ??
 		candidates[0]
 	);
 }
 
-/** The emitted JS label for a library method. Overloads (same name, different
- *  arity) get an arity suffix so the declarations stay distinct. */
+/** The emitted JS label for a library method. Overloads get an arity suffix so
+ *  the declarations stay distinct, or their type-mangled label when another one
+ *  takes as many arguments. */
 export function library_method_label(struct: StructNode, func: FunctionNode): string {
 	// `#init` bodies run from the construction IIFE; give them a label that
 	// cannot collide with the `<Struct>_init` factory.
 	if (func.name === "#init") return js_name(`${struct.name}_lib_init_${func.params.length}`);
 	const overloads = struct.functions.filter((f) => f.name === func.name && f.has_body);
 	if (overloads.length <= 1) return method_label(struct.name, func.name);
+	if (overloads.some((f) => f !== func && f.params.length === func.params.length)) {
+		return user_method_label(struct, func);
+	}
 	return js_name(`${struct.name}_${func.name}_${func.params.length}`);
 }
 
@@ -289,10 +300,12 @@ export function needs_raw_memory(node: BaseNode): boolean {
 		};
 		if (access?.name?.startsWith("foreign_")) return true;
 		// A struct-scoped foreign func (`FileOs.fopen`), unless JS maps that
-		// struct's calls itself (`ProcessOs.setenv` is `__proc_setenv`).
+		// struct's calls itself (`ProcessOs.setenv` is `__proc_setenv`,
+		// `Math.round` is `__math_round`).
 		if (
 			access?.resolved_function?.is_foreign &&
-			!(typeof target?.value === "string" && is_native_library_type(target.value))
+			!(typeof target?.value === "string" && is_native_library_type(target.value)) &&
+			!(target?.value === "Math" && math_method(access.name ?? "", []) !== undefined)
 		) {
 			return true;
 		}

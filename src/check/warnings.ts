@@ -16,7 +16,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import { is_box_type } from "./utils/box.ts";
 import find_uncancellable_loops, {
 	UNCANCELLABLE_LOOP_MESSAGE,
-	UNCANCELLABLE_SLEEP_LOOP_MESSAGE,
+	uncancellable_sleep_loop_message,
 } from "./utils/cancel_loops.ts";
 import {
 	can_declare_field_set,
@@ -70,8 +70,8 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 
 	// A `while` loop that runs in a task and never checks for cancellation
 	// (utils/cancel_loops.ts): the task can't be stopped once cancelled.
-	for (const { loop, sleeps } of find_uncancellable_loops(root, status)) {
-		const message = sleeps ? UNCANCELLABLE_SLEEP_LOOP_MESSAGE : UNCANCELLABLE_LOOP_MESSAGE;
+	for (const { loop, sleep } of find_uncancellable_loops(root, status)) {
+		const message = sleep ? uncancellable_sleep_loop_message(sleep) : UNCANCELLABLE_LOOP_MESSAGE;
 		add_warning(status, "loop_ignores_cancellation", message, loop.start);
 	}
 

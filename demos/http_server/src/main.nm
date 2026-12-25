@@ -26,8 +26,8 @@ import System::Text
 mv struct Server {
 	// Folder the static files come from.
 	var mv string root
-	// `Time.now_ms()` at startup, for the uptime figure.
-	var uint64 started
+	// When it started, for the uptime figure.
+	var Instant started
 	// Requests answered so far, and connections being handled right now.
 	// Many coroutines bump these at once: an `Atomic` is a lock-free shared slot.
 	var Atomic<int> requests
@@ -38,7 +38,7 @@ mv struct Server {
 
 	pub func #init = (ref self, string root) {
 		self.root = root.copy()
-		self.started = Time.now_ms()
+		self.started = Instant.now()
 		self.requests = Atomic<int>()
 		self.in_flight = Atomic<int>()
 		self.stop = Channel<int>()
@@ -60,7 +60,7 @@ func serve_stats = (ref HttpConnection conn {}, Server server, out int) {
 	var stats = Stats(
 		server.requests.load(),
 		server.in_flight.load(),
-		(Time.now_ms() - server.started) as int,
+		server.started.elapsed().to_milliseconds(),
 	)
 	var _ = conn.respond(200, "application/json", json_encode(ref stats))
 	return 200

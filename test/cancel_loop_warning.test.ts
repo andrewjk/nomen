@@ -4,7 +4,7 @@ import { describe, expect, test } from "vite-plus/test";
 
 import {
 	UNCANCELLABLE_LOOP_MESSAGE,
-	UNCANCELLABLE_SLEEP_LOOP_MESSAGE,
+	uncancellable_sleep_loop_message,
 } from "../src/check/utils/cancel_loops";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
@@ -215,8 +215,44 @@ pub func main = () {
 	}
 }
 `;
-		expect(warned_lines(source, UNCANCELLABLE_SLEEP_LOOP_MESSAGE)).toEqual([5]);
+		expect(warned_lines(source, uncancellable_sleep_loop_message("sleep_ms"))).toEqual([5]);
 		expect(warned_lines(source)).toEqual([17]);
+	});
+
+	test("Time.sleep is told to use Task.sleep, but another sleep isn't", () => {
+		const source = `import System
+
+func ticks = () {
+	var n = 0
+	while n >= 0 {
+		Time.sleep(Duration.seconds(1))
+		n += 1
+	}
+}
+
+struct Cat {
+	var naps = 0
+	func sleep = (ref self) {
+		self.naps += 1
+	}
+}
+
+func purrs = () {
+	var cat = Cat()
+	while cat.naps >= 0 {
+		cat.sleep()
+	}
+}
+
+pub func main = () {
+	async {
+		Thread(ticks()).start()
+		Thread(purrs()).start()
+	}
+}
+`;
+		expect(warned_lines(source, uncancellable_sleep_loop_message("sleep"))).toEqual([5]);
+		expect(warned_lines(source)).toEqual([20]);
 	});
 
 	test("a call counts by its result type, not its name", () => {

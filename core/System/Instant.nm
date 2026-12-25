@@ -1,0 +1,78 @@
+/**
+ * A moment on the monotonic clock, for measuring how long something takes. Changes to the
+ * computer's clock don't affect it, and it never goes backwards. It says nothing about the
+ * date (see `DateTime`), and means nothing to another program or after a restart. Time the
+ * computer spends asleep doesn't count.
+ *
+ * ```
+ * const started = Instant.now()
+ * work()
+ * Console.write_line("took \{started.elapsed()}")
+ *
+ * const deadline = Instant.now() + Duration.seconds(5)
+ * while Instant.now() < deadline {
+ *     Time.sleep(Duration.milliseconds(100))
+ * }
+ * ```
+ **/
+pub struct Instant: Equatable, Hashable {
+	/**
+	 * Nanoseconds since some fixed moment (internal).
+	 **/
+	internal var ns = 0
+
+	/**
+	 * The clock's own zero, before any `now`.
+	 **/
+	pub func #init = (ref self) {
+	}
+
+	/**
+	 * `ns` nanoseconds after the clock's zero (internal).
+	 **/
+	internal func #init = (ref self, int ns) {
+		self.ns = ns
+	}
+
+	/**
+	 * This moment.
+	 **/
+	pub func now = (out Instant) => Instant(TimeOs.monotonic_ns())
+
+	/**
+	 * How long ago this was.
+	 **/
+	pub func elapsed = (self, out Duration) => Duration(TimeOs.monotonic_ns() - self.ns)
+
+	/**
+	 * The time from `other` to this: negative when `other` is later.
+	 **/
+	pub func #op_sub = (self, Instant other, out Duration) => Duration(self.ns - other.ns)
+
+	/**
+	 * The moment `by` before this.
+	 **/
+	pub func #op_sub = (self, Duration by, out Instant) => Instant(self.ns - by.ns)
+
+	/**
+	 * The moment `by` after this.
+	 **/
+	pub func #op_add = (self, Duration by, out Instant) => Instant(self.ns + by.ns)
+
+	/**
+	 * Orders earlier moments first.
+	 **/
+	pub func #op_cmp = (self, Instant other, out int) {
+		switch {
+			case self.ns < other.ns {
+				return -1
+			}
+			case self.ns > other.ns {
+				return 1
+			}
+			case _ {
+				return 0
+			}
+		}
+	}
+}

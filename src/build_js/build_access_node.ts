@@ -156,7 +156,9 @@ function build_method_call(
 		if (name === "parse_or_null" && (target_type === "float" || target_type === "float64")) {
 			return `__parse_float_or_null(${args[0]})`;
 		}
-		if (target_type === "Time") return time_call(name, args);
+		const time = target_type === "Time" ? time_call(name, args) : undefined;
+		if (time !== undefined) return time;
+		if (target_type === "TimeOs") return `__time_${name}(${args.join(", ")})`;
 		if (name === "from_bits" && (target_type === "float" || target_type === "float64")) {
 			return `__float_from_bits(${args[0]})`;
 		}
@@ -208,7 +210,9 @@ function build_method_call(
 		const library_struct = status.library_structs.find(
 			(s) => s.name === receiver_class && !is_native_library_type(s.name),
 		);
-		const library_func = library_struct && library_method(library_struct, name, args.length, true);
+		const library_func =
+			library_struct &&
+			library_method(library_struct, name, args.length, true, access.mangled_name);
 		if (library_struct && library_func) {
 			return call_with_refs(status, access.params, access.ref_param_indices, (arg_exprs) =>
 				library_method_call(library_struct, library_func, undefined, arg_exprs, status),
@@ -423,7 +427,8 @@ function build_method_call(
 	const library_struct = status.library_structs.find(
 		(s) => s.name === receiver_class && !is_native_library_type(s.name),
 	);
-	const library_func = library_struct && library_method(library_struct, name, args.length, false);
+	const library_func =
+		library_struct && library_method(library_struct, name, args.length, false, access.mangled_name);
 	if (library_struct && library_func) {
 		return call_with_refs(status, access.params, access.ref_param_indices, (arg_exprs) =>
 			library_method_call(library_struct, library_func, target, arg_exprs, status),
@@ -508,8 +513,9 @@ function utf8_call(name: string, args: string[]): string {
 	return unsupported(`Utf8.${name}`);
 }
 
-/** `System.Time` reads and sleeps, mapped onto JS clock/sleep primitives. */
-function time_call(name: string, args: string[]): string {
+/** `System.Time` reads and sleeps, mapped onto JS clock/sleep primitives. The rest of it is
+ *  lowered from its Nomen body. */
+function time_call(name: string, args: string[]): string | undefined {
 	switch (name) {
 		case "now_ms":
 			return "BigInt(Date.now())";
@@ -520,7 +526,7 @@ function time_call(name: string, args: string[]): string {
 		case "sleep_ms":
 			return `__sleep_ms(${args[0]})`;
 	}
-	return unsupported(`Time.${name}`);
+	return undefined;
 }
 
 /** Container stores copy value structs (MEMORY.md: a copy into a container

@@ -406,6 +406,7 @@ pub func main = () {
 			q.push(ch.receive() !! 0)
 			q.push(t.result() !! 0)
 			Time.sleep_ms(1)
+			Time.sleep(Duration.milliseconds(1))
 			const func () later = func () {
 				Time.sleep_ms(1)
 			}
@@ -431,7 +432,8 @@ pub func main = () {
 			`15: 'receive' waits while 'jobs' is locked — ${tail}`,
 			`16: 'result' waits while 'jobs' is locked — ${tail}`,
 			`17: 'Time.sleep_ms' waits while 'jobs' is locked — ${tail}`,
-			`25: 'receive' waits while 'mu' is locked — ${tail}`,
+			`18: 'Time.sleep' waits while 'jobs' is locked — ${tail}`,
+			`26: 'receive' waits while 'mu' is locked — ${tail}`,
 		]);
 	});
 

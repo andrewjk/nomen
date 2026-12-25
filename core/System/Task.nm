@@ -496,7 +496,7 @@ pub mv struct Task<T> : Awaitable, AsyncScoped {
 	}
 
 	/**
-	 * Pause the calling task for `ms` milliseconds, like `Time.sleep_ms`, then fail with
+	 * Pause the calling task for `length`, like `Time.sleep`, then fail with
 	 * `Cancelled.cancelled` if the task has been asked to cancel (a cancelled task stops
 	 * sleeping early). Use it in task code, where a sleep that returns early unnoticed would
 	 * let a polling or retry loop spin:
@@ -505,10 +505,21 @@ pub mv struct Task<T> : Awaitable, AsyncScoped {
 	 * func watch = (out ! Cancelled) {
 	 *     while true {
 	 *         poll()
-	 *         Task.sleep_ms(100)!
+	 *         Task.sleep(Duration.seconds(1))!
 	 *     }
 	 * }
 	 * ```
+	 **/
+	pub func sleep = (Duration length, out ! Cancelled) {
+		Time.sleep(length)
+		if Task.current_cancelled() {
+			return UnitResult<Cancelled>.fail(cancelled_error())
+		}
+		return UnitResult<Cancelled>.ok()
+	}
+
+	/**
+	 * `Task.sleep` for a number of milliseconds.
 	 **/
 	pub func sleep_ms = (uint64 ms, out ! Cancelled) {
 		Time.sleep_ms(ms)
