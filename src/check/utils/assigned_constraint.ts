@@ -1,0 +1,349 @@
+import add_error from "../../add_error.ts";
+import { is_branch_expression } from "../../build_common/branching_join.ts";
+import { mono_type_name } from "../../build_common/mono_name.ts";
+import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
+import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
+import AccessNode from "../../nodes/AccessNode.ts";
+import type AssignmentNode from "../../nodes/AssignmentNode.ts";
+import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
+import clone_node, { clone_type } from "../../nodes/clone_node.ts";
+import type DeclarationNode from "../../nodes/DeclarationNode.ts";
+import { expression_to_source } from "../../nodes/expression_to_source.ts";
+import type LetNode from "../../nodes/LetNode.ts";
+import OperationNode, { type Operator } from "../../nodes/OperationNode.ts";
+import type ParameterNode from "../../nodes/ParameterNode.ts";
+import type Type from "../../nodes/Type.ts";
+import ValueNode from "../../nodes/ValueNode.ts";
+import { is_inside_core_method } from "../check_function_call.ts";
+import { proves_contract } from "../check_return_contract.ts";
+import type CheckStatus from "../CheckStatus.ts";
+import clone_status from "./clone_status.ts";
+import evaluate_const_condition from "./evaluate_const_condition.ts";
+import {
+	apply_bounds,
+	clear_bounds,
+	expr_to_string,
+	forget_scalar_facts,
+	invalidate_token_facts,
+	substitute_constraint,
+} from "./flow_bounds.ts";
+import { ungroup } from "./hoist_array_temp.ts";
+import { overflow_note } from "./overflow.ts";
+import type_from_value_node from "./type_from_value_node.ts";
+import { record_field_facts, sibling_field_facts } from "./value_facts.ts";
+
+/**
+ * A constraint on a variable or field holds for as long as the variable or
+ * field does, so every write has to prove it: the initial value, an
+ * assignment, a swap, and whatever a callee does through a `ref`.
+ */
+
+/** A constraint that a write has to keep, about the written value as `out`. */
+interface Owed {
+	/** What the constraint was declared on. */
+	name: string;
+	/** As declared, for a message. */
+	declared: BaseNode;
+	constraint: BaseNode;
+}
+
+/** The name of a value that nothing is known about. */
+const UNKNOWN = "_unknown";
+
+/** The constraints that writing to `target` could break: its own, and those on what it's part of. */
+function constraints_on(target: BaseNode, status: CheckStatus): Owed[] {
+	target = ungroup(target);
+	const written = expr_to_string(target);
+	const owed: Owed[] = [];
+	const add = (place: BaseNode, name: string, declared: BaseNode, names: Map<string, BaseNode>) => {
+		const is_whole = place === target;
+		names.set(name, is_whole ? new ValueNode(0, "out") : place);
+		const about = substitute_constraint(clone_node(declared), "out", names);
+		const constraint = is_whole ? about : written && with_written(about, written);
+		if (constraint) owed.push({ name, declared, constraint });
+	};
+	for (let place = target; ; place = ungroup((place as AccessNode).target)) {
+		if (place.node_type === "value") {
+			const { value: name } = place as ValueNode;
+			const at = status.values.findLastIndex((v) => v.name === name);
+			const constraint = status.values[at]?.constraint;
+			// A nearer declaration may hide a name that the constraint uses.
+			const is_hidden = (used: string) => status.values.findLastIndex((v) => v.name === used) > at;
+			if (constraint) add(place, name, constraint, hidden_names(constraint, is_hidden));
+			return owed;
+		}
+		if (place.node_type !== "access") return owed;
+		const { target: owner, access } = place as AccessNode;
+		if (access.node_type !== "access_field") return owed;
+		const type = type_from_value_node(owner, status);
+		const struct =
+			status.structs.findLast((s) => s.name === type?.name) ??
+			status.structs.findLast((s) => s.name === mono_type_name(type)) ??
+			status.traits.find((t) => t.name === type?.name);
+		const { name } = access as AccessFieldNode;
+		const constraint = struct?.fields.find((f) => f.name === name)?.constraint;
+		if (!struct || !constraint) continue;
+		// The fields it names are the owner's; anything else is at file scope.
+		const names = hidden_names(constraint, (used) => {
+			const value = status.values.findLast((v) => v.name === used);
+			return !!value && !value.is_global && (!!value.is_param || value.decl_depth !== undefined);
+		});
+		for (const field of struct.fields) {
+			const sibling = new AccessFieldNode(0, field.name);
+			names.set(field.name, new AccessNode(0, clone_node(owner), sibling));
+		}
+		add(place, name, constraint, names);
+	}
+}
+
+/** Stand-ins for the names in `constraint` that mean something else here. */
+function hidden_names(
+	constraint: BaseNode,
+	is_hidden: (name: string) => boolean,
+): Map<string, BaseNode> {
+	const names = new Map<string, BaseNode>();
+	const visit = (node: BaseNode): void => {
+		if (node.node_type === "value") {
+			const { value } = node as ValueNode;
+			if (is_hidden(value)) names.set(value, new ValueNode(0, UNKNOWN));
+		}
+		child_nodes(node).forEach(visit);
+	};
+	visit(constraint);
+	return names;
+}
+
+/** `node` with the path `written` read as `out`; undefined if it isn't in there. */
+function with_written(node: BaseNode, written: string): BaseNode | undefined {
+	if (expr_to_string(node) === written) return new ValueNode(node.start, "out");
+	if (node.node_type === "access") {
+		const { start, target, access } = node as AccessNode;
+		const inner = with_written(target, written);
+		return inner && new AccessNode(start, inner, access);
+	}
+	if (node.node_type !== "op") return undefined;
+	const { start, op, left_value, right_value, type } = node as OperationNode;
+	const left = with_written(left_value, written);
+	const right = with_written(right_value, written);
+	if (!left && !right) return undefined;
+	// (The other side of an `&&` isn't about this write.)
+	if (op === "&&" && !(left && right)) return left ?? right;
+	return new OperationNode(start, op, left ?? left_value, right ?? right_value, type);
+}
+
+function prove(
+	owed: Owed[],
+	value: BaseNode,
+	type: Type,
+	start: number,
+	status: CheckStatus,
+): void {
+	if (value.node_type === "value" && (value as ValueNode).value === "null") return;
+	if (type.length) {
+		// The length recorded on the target's type is its old value's.
+		type = clone_type(type);
+		type.length = type_from_value_node(value, status)?.length;
+	}
+	value = copied_string(value, status);
+	for (const { name, declared, constraint } of owed) {
+		const result = proves_contract(constraint, value, type, status, () => false);
+		if (result === true) continue;
+		const about = `${name}\n  ${expression_to_source(declared)}`;
+		if (result === false) {
+			add_error(status, "constraint_not_satisfied", `Constraint not satisfied: ${about}`, start);
+		} else if (!is_inside_core_method(status)) {
+			add_error(
+				status,
+				"constraint_not_verified",
+				`Constraint cannot be verified: ${about}${overflow_note(value, status)}`,
+				start,
+			);
+		}
+	}
+}
+
+/** `t` for `t.copy()`: a string has to be copied to be stored, and the copy is the same. */
+function copied_string(value: BaseNode, status: CheckStatus): BaseNode {
+	if (value.node_type !== "access") return value;
+	const { target, access } = value as AccessNode;
+	if (access.node_type !== "access_func") return value;
+	const { name, params } = access as AccessFunctionCallNode;
+	if ((name !== "copy" && name !== "to_string") || params.length) return value;
+	const type = type_from_value_node(target, status);
+	return type?.name === "string" && !type.is_array ? target : value;
+}
+
+/**
+ * Each arm of a branch value is proved where it is yielded, with what its own
+ * condition says. Called before the value is checked: `check_let_node` runs it.
+ */
+function prove_in_arms(
+	value: BaseNode | undefined,
+	prove_arm: (value: BaseNode, status: CheckStatus) => void,
+): void {
+	for (const arm of value ? arms_of(value) : []) {
+		arm.on_value = (yielded, status) => {
+			arm.is_proved = true;
+			prove_arm(yielded, status);
+		};
+	}
+}
+
+function arms_of(value: BaseNode): LetNode[] {
+	value = ungroup(value);
+	if (!is_branch_expression(value)) return [];
+	return child_nodes(value)
+		.filter((n) => n.node_type === "branch")
+		.flatMap((branch) => child_nodes(branch))
+		.filter((n) => n.node_type === "let")
+		.flatMap((arm) => {
+			const inner = arms_of((arm as LetNode).value);
+			return inner.length ? inner : [arm as LetNode];
+		});
+}
+
+function arms_are_proved(value: BaseNode): boolean {
+	const arms = arms_of(value);
+	return arms.length > 0 && arms.every((arm) => arm.is_proved);
+}
+
+/** What `assign` leaves in its target, given what is on its right. */
+function stored_value(assign: AssignmentNode, right: BaseNode, type: Type): BaseNode {
+	if (!assign.operator) return right;
+	const op = assign.operator.slice(0, -1) as Operator;
+	return new OperationNode(right.start, op, assign.left_value, right, type);
+}
+
+/** Before the right side of `assign` is checked. */
+export function watch_assigned_arms(assign: AssignmentNode, status: CheckStatus): void {
+	if (!arms_of(assign.right_value).length) return;
+	if (!constraints_on(assign.left_value, status).length) return;
+	prove_in_arms(assign.right_value, (value, arm_status) => {
+		const type = type_from_value_node(assign.left_value, arm_status);
+		const owed = constraints_on(assign.left_value, arm_status);
+		prove(owed, stored_value(assign, value, type), type, value.start, arm_status);
+	});
+}
+
+/** Once the right side is checked, and before what was known of the target is forgotten. */
+export function check_assigned_constraints(assign: AssignmentNode, status: CheckStatus): void {
+	const owed = constraints_on(assign.left_value, status);
+	if (!owed.length || arms_are_proved(assign.right_value)) return;
+	const type = type_from_value_node(assign.left_value, status);
+	const right = ungroup(assign.right_value);
+	prove(owed, stored_value(assign, right, type), type, assign.right_value.start, status);
+}
+
+/** Before the initial value of `decl` is checked. */
+export function watch_initial_arms(decl: DeclarationNode): void {
+	if (!decl.constraint) return;
+	prove_in_arms(decl.value, (value, status) =>
+		prove(initial_constraint(decl), value, decl.type, value.start, status),
+	);
+}
+
+/** `decl` itself isn't in scope: its name in its own value means another variable. */
+export function check_initial_constraint(decl: DeclarationNode, status: CheckStatus): void {
+	if (!decl.value || arms_are_proved(decl.value)) return;
+	prove(initial_constraint(decl), ungroup(decl.value), decl.type, decl.value.start, status);
+}
+
+function initial_constraint(decl: DeclarationNode): Owed[] {
+	const declared = decl.constraint!;
+	const names = new Map([[decl.name, new ValueNode(0, "out")]]);
+	const constraint = substitute_constraint(clone_node(declared), "out", names);
+	return [{ name: decl.name, declared, constraint }];
+}
+
+/**
+ * `mv place swap value` writes `value` to `place`: prove its constraints, and
+ * forget what was known of the old value. Runs once that has been read.
+ */
+export function check_swapped_in(
+	place: BaseNode,
+	value: BaseNode,
+	status: CheckStatus,
+	assigned?: BaseNode,
+): void {
+	place = ungroup(place);
+	const root = root_name(place);
+	const decl = root ? status.values.findLast((v) => v.name === root) : undefined;
+	if (!root || !decl) return;
+	const type = type_from_value_node(place, status);
+	const owed = constraints_on(place, status);
+	// `value` is read before the assignment that this is part of.
+	const reads_assigned = !!assigned && reads(value, root_name(assigned));
+	const known = reads_assigned ? new ValueNode(value.start, UNKNOWN) : value;
+	prove(owed, known, type, value.start, status);
+
+	const kept = sibling_field_facts(place, decl, status);
+	if (place.node_type === "value") forget_scalar_facts(root, status);
+	clear_bounds(root, status);
+	decl.nonzero_exprs = undefined;
+	decl.path_bounds = kept;
+	invalidate_token_facts(root, status);
+	if (place.node_type === "access") record_field_facts(place, known, status);
+}
+
+function root_name(place: BaseNode): string | undefined {
+	while (place.node_type === "access") place = ungroup((place as AccessNode).target);
+	return place.node_type === "value" ? (place as ValueNode).value : undefined;
+}
+
+function reads(node: BaseNode, name: string | undefined): boolean {
+	if (node.node_type === "value") return (node as ValueNode).value === name;
+	return child_nodes(node).some((child) => reads(child, name));
+}
+
+/**
+ * A callee may write anything its parameter allows to a `ref` argument, so the
+ * parameter's constraint has to imply the argument's own. `args` is what the
+ * call passes for each parameter.
+ */
+export function check_ref_argument_constraints(
+	arg: BaseNode,
+	param: ParameterNode | undefined,
+	callee: string,
+	args: Map<string, BaseNode>,
+	status: CheckStatus,
+): void {
+	const owed = constraints_on(arg, status);
+	if (!owed.length || is_inside_core_method(status)) return;
+	const known = clone_status(status);
+	known.values.push({
+		declaration: "const",
+		name: "out",
+		type: type_from_value_node(arg, status),
+		is_set: true,
+		decl_depth: status.scope_depth,
+	});
+	const promised: string[] = [];
+	if (param?.constraint) {
+		const names = new Map(args).set(param.name, new ValueNode(0, "out"));
+		const promise = substitute_constraint(clone_node(param.constraint), "out", names);
+		apply_bounds(promise, known);
+		promised.push(...terms_of(promise).map(expression_to_source));
+	}
+	for (const { name, declared, constraint } of owed) {
+		const holds = terms_of(constraint).every(
+			(term) =>
+				promised.includes(expression_to_source(term)) ||
+				evaluate_const_condition(term, known) === true,
+		);
+		if (holds) continue;
+		const text = expression_to_source(declared);
+		add_error(
+			status,
+			"constraint_not_verified",
+			`Constraint cannot be verified: ${name}\n  ${text}\n  '${callee}' may write any value to it through 'ref' --> give its parameter the same constraint, or pass a copy and check it before storing it back`,
+			arg.start,
+		);
+	}
+}
+
+function terms_of(constraint: BaseNode): BaseNode[] {
+	const { op, left_value, right_value } = constraint as OperationNode;
+	if (constraint.node_type !== "op" || op !== "&&") return [constraint];
+	return [...terms_of(left_value), ...terms_of(right_value)];
+}

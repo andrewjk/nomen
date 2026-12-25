@@ -23,6 +23,11 @@ import ValueNode from "../nodes/ValueNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import {
+	check_assigned_constraints,
+	check_swapped_in,
+	watch_assigned_arms,
+} from "./utils/assigned_constraint.ts";
 import { holds_async_scoped, mark_holds_async_scoped } from "./utils/async_scoped_escape.ts";
 import {
 	downgrade_place_stamps,
@@ -50,7 +55,6 @@ import {
 } from "./utils/element_copy.ts";
 import { element_read_owner_error } from "./utils/element_read_copy.ts";
 import { writes_place } from "./utils/eval_order.ts";
-import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import {
 	field_can_displace,
 	root_and_path_of,
@@ -63,6 +67,7 @@ import {
 	call_return_bounds,
 	invalidate_token_facts,
 	expr_to_string,
+	is_writable_binding,
 	record_fresh_list_length,
 } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
@@ -619,6 +624,7 @@ export default function check_assignment_node(
 	// declaration's): a temp hoisted out of the value (a chain's call base)
 	// then joins this statement's allocations, declared before it, instead
 	// of attaching to a node inside the value.
+	watch_assigned_arms(assign, status);
 	status.stack.push(assign);
 	let result: boolean;
 	try {
@@ -997,6 +1003,9 @@ export default function check_assignment_node(
 				}
 			}
 		}
+	}
+	check_assigned_constraints(assign, status);
+	if (is_writable_binding(left_value)) {
 		left_value.is_set = true;
 		// For `i = i + 6` and the equivalent compound form `i += 6`, snapshot
 		// the LHS's current bounds BEFORE clearing so track_assignment_bounds
@@ -1033,15 +1042,17 @@ export default function check_assignment_node(
 		left_value.nonzero_exprs = undefined;
 		left_value.path_bounds = sibling_field_facts(assign.left_value, left_value, status);
 		left_value.alias_of = undefined;
-		left_value.class_alias_of = undefined;
+		if (left_value.declaration === "var") left_value.class_alias_of = undefined;
 		// Clear compile-time string/array length: reassignment may change it.
 		// Only a WHOLE-variable reassignment can: a write through an element
 		// or field (`ns.at(0).v = 5`) leaves a fixed array's length intact,
 		// and clearing it would fail every later `ns.at(k)` bounds proof.
 		if (assign.left_value.node_type === "value") {
 			// A string's goes on a type of its own: branch statuses share the
-			// variable's, and this holds only on this path.
-			if (left_value.type.name === "string" && !left_value.type.is_array) {
+			// variable's, and this holds only on this path. A `ref` parameter's
+			// type is its function's.
+			const { type } = left_value;
+			if ((type.name === "string" && !type.is_array) || (type.is_ref && type.length)) {
 				left_value.type = clone_type(left_value.type);
 			}
 			left_value.type.length = undefined;
@@ -1141,7 +1152,7 @@ export default function check_assignment_node(
 	}
 
 	// Update is_null based on the RHS value (a field's is tracked by path, below)
-	if (left_value.declaration === "var" && assign.left_value.node_type === "value") {
+	if (is_writable_binding(left_value) && assign.left_value.node_type === "value") {
 		const rhs_is_null = value_may_be_null(assign.right_value, status);
 		left_value.is_null = rhs_is_null || undefined;
 	}
@@ -1569,66 +1580,6 @@ export default function check_assignment_node(
 					return false;
 				}
 			}
-			if (field?.constraint) {
-				let arg_value: number | boolean | undefined;
-				if (assign.right_value.node_type === "value") {
-					const vn = assign.right_value as ValueNode;
-					if (/^[+-]?\d+$/.test(vn.value)) arg_value = parseInt(vn.value, 10);
-					if (vn.value === "true") arg_value = true;
-					if (vn.value === "false") arg_value = false;
-				}
-				if (arg_value !== undefined) {
-					const saved_length = status.values.length;
-					status.values.push({
-						declaration: "const",
-						name: field.name,
-						type: field.type,
-						is_set: true,
-						const_value: arg_value,
-					});
-					const satisfied = evaluate_const_condition(field.constraint, status);
-					status.values.length = saved_length;
-					if (satisfied === false) {
-						add_error(
-							status,
-							"constraint_not_satisfied",
-							`Constraint not satisfied: ${field.name}`,
-							assign.right_value.start,
-						);
-					}
-				}
-			}
-		}
-	}
-
-	// Check variable constraints on simple assignment (e.g. x = 2 where x has a constraint)
-	if (assign.left_value.node_type === "value" && left_value.constraint) {
-		let arg_value: number | boolean | undefined;
-		if (assign.right_value.node_type === "value") {
-			const vn = assign.right_value as ValueNode;
-			if (/^[+-]?\d+$/.test(vn.value)) arg_value = parseInt(vn.value, 10);
-			if (vn.value === "true") arg_value = true;
-			if (vn.value === "false") arg_value = false;
-		}
-		if (arg_value !== undefined) {
-			const saved_length = status.values.length;
-			status.values.push({
-				declaration: "const",
-				name: left_value.name,
-				type: left_value.type,
-				is_set: true,
-				const_value: arg_value,
-			});
-			const satisfied = evaluate_const_condition(left_value.constraint, status);
-			status.values.length = saved_length;
-			if (satisfied === false) {
-				add_error(
-					status,
-					"constraint_not_satisfied",
-					`Constraint not satisfied: ${left_value.name}`,
-					assign.right_value.start,
-				);
-			}
 		}
 	}
 
@@ -1807,6 +1758,7 @@ export default function check_assignment_node(
 		const left_type = type_from_value_node(assign.left_value, status);
 		const swap_type = type_from_value_node(assign.swap, status);
 		check_type_and_value_match(left_type, swap_type, undefined, status, assign.swap.start, "swap");
+		check_swapped_in(assign.right_value, assign.swap, status, assign.left_value);
 	}
 
 	return true;

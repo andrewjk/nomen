@@ -1102,6 +1102,36 @@ Left over from the fixes in `src/check/utils/callee_effects.ts`,
   whose `async` block starts and joins a thread that locks `jobs` never returns.
   `lock_already_held` skips calls made in another task, so it doesn't report this.
 
+## A field's constraint isn't checked when a field it names is written
+
+```nomen
+struct Range {
+	var int lo
+	var int hi: hi >= lo
+}
+
+var r = Range(1, 5)
+r.lo = 10    // accepted: hi is 5
+```
+
+Only the written field's own constraint is checked (`assigned_constraint.ts`). Nothing
+assumes a field's constraint when the field is read, so this proves no bad index; it
+only breaks the promise. SPEC.md says so ("Only the constraint of the field being
+written is checked"). Which rule to use is a design choice:
+
+1. **Check every constraint in the struct that names the written field.** No new syntax.
+   Moving both fields needs an order in which each step is valid, or a new value:
+   `r = Range(a, b)`. Construction would have to record its arguments as facts, or
+   `r.hi = 50` right after `Range(1, 5)` needs a guard.
+2. **Reject a constraint that names a `var` field.** The smallest change, and nothing in
+   the repo breaks, but it gives up the `lo`/`hi` pattern.
+3. **Make fields tied by a constraint read-only one at a time**, so only the whole value
+   can be replaced. Simple to explain, stricter than 1.
+4. **Check at the end of a run of writes to the same struct.** The most convenient, but
+   the checker has to track a "broken" state through branches, loops, calls and `ref`.
+
+1 is a compatible start: 4 could relax it later.
+
 ## Borrows the checker still loses
 
 Left after tying views to every source (2026-12-25). Each passes `nomen check` and

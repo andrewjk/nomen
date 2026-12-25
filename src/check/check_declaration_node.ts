@@ -19,6 +19,11 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import {
+	check_initial_constraint,
+	check_swapped_in,
+	watch_initial_arms,
+} from "./utils/assigned_constraint.ts";
 import { deepest, edge_fields } from "./utils/borrow_edges.ts";
 import { is_box_type } from "./utils/box.ts";
 import { borrowed_edges, value_borrow_depth } from "./utils/call_borrows.ts";
@@ -31,7 +36,6 @@ import check_type_exists from "./utils/check_type_exists.ts";
 import { trait_decl_concrete_struct } from "./utils/devirtualize.ts";
 import { copy_early_exit_operand, mark_early_exit_transfer } from "./utils/early_exit_operand.ts";
 import { element_read_needs_copy, element_read_owner_error } from "./utils/element_read_copy.ts";
-import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import {
 	apply_bounds,
 	apply_return_bounds_to_var,
@@ -627,6 +631,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 
 		if (decl.value) {
 			if (!check_heap_array_binding(decl, status)) return false;
+			watch_initial_arms(decl);
 			status.stack.push(decl);
 
 			const old_expected_type = status.expected_type;
@@ -1561,6 +1566,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		// adds the same funneled bounds the nested path relies on.
 		if (decl.value) {
 			apply_return_bounds_to_var(decl.name, call_return_bounds(decl.value), status);
+			if (decl.swap) check_swapped_in(decl.value, decl.swap, status);
 		}
 	}
 }
@@ -1601,8 +1607,7 @@ function reject_same_scope_redeclaration(decl: DeclarationNode, status: CheckSta
 }
 
 /**
- * Check that a declaration's value satisfies its constraint (if any).
- * Only checks compile-time constant values.
+ * Check a declaration's constraint (if any), and that its value satisfies it.
  */
 function check_constraint(decl: DeclarationNode, status: CheckStatus) {
 	if (!decl.constraint) return;
@@ -1641,6 +1646,7 @@ function check_constraint(decl: DeclarationNode, status: CheckStatus) {
 			});
 		}
 	}
+	const errors = status.errors.length;
 	check_node(decl.constraint, status);
 	const constraint_type = type_from_value_node(decl.constraint, status);
 	if (constraint_type.name && constraint_type.name !== "bool") {
@@ -1652,39 +1658,10 @@ function check_constraint(decl: DeclarationNode, status: CheckStatus) {
 		);
 	}
 
-	// Check compile-time constant value (only if value exists)
-	if (!decl.value) {
-		status.values.length = saved_length;
-		return;
-	}
-
-	let arg_value: number | boolean | undefined;
-	if (decl.value.node_type === "value") {
-		const vn = decl.value as ValueNode;
-		if (/^[+-]?\d+$/.test(vn.value)) arg_value = parseInt(vn.value, 10);
-		if (vn.value === "true") arg_value = true;
-		if (vn.value === "false") arg_value = false;
-	}
-
-	if (arg_value === undefined) {
-		status.values.length = saved_length;
-		return;
-	}
-
-	// Update the const_value for evaluation
-	(status.values[status.values.length - 1] as any).const_value = arg_value;
-
-	const satisfied = evaluate_const_condition(decl.constraint, status);
+	// (A constraint that is itself wrong has been reported.)
+	status.values.splice(saved_length, 1);
+	if (status.errors.length === errors) check_initial_constraint(decl, status);
 	status.values.length = saved_length;
-
-	if (satisfied === false) {
-		add_error(
-			status,
-			"constraint_not_satisfied",
-			`Constraint not satisfied: ${decl.name}`,
-			decl.value.start,
-		);
-	}
 }
 
 /**

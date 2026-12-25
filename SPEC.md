@@ -512,7 +512,7 @@ Edge cases:
 
 ### Constraints
 
-Constraints are compile-time assertions on parameters, fields, and variables. Write `:` after the name, followed by a boolean expression. When the value is a compile-time constant, the compiler evaluates the constraint and reports an error if it fails.
+Constraints are compile-time assertions on parameters, fields, and variables. Write `:` after the name, followed by a boolean expression. Every value stored there has to satisfy it. The compiler checks a compile-time constant directly, and a runtime value has to be proved (see [How Constraints Are Evaluated](#how-constraints-are-evaluated)).
 
 #### Parameter Constraints
 
@@ -573,17 +573,77 @@ struct Config {
 }
 ```
 
+Every write to the field is checked too, inside the struct's own methods as well
+as outside. If the constraint names another field, it means the one in the same
+value:
+
+```
+struct Range {
+    var int low
+    var int high: high >= low
+}
+
+func widen = (ref Range r, int n) {
+    r.high = n             // Error: Constraint cannot be verified: high
+
+    if n >= r.low {
+        r.high = n         // OK — the guard proves it
+    }
+}
+```
+
+Only the constraint of the field being written is checked. Writing `r.low` above
+doesn't check `high` again.
+
 #### Variable Constraints
 
-A local variable's constraint is checked when it is initialized and again on each reassignment:
+A variable's constraint is checked when it is initialized and again on each write. A compound assignment is checked on its result:
 
 ```
 func process = () {
     var int x: x > 5 = 10     // OK, 10 > 5
     x = 20                    // OK, 20 > 5
+    x += 1                    // OK, 21 > 5
     x = 2                     // Error: Constraint not satisfied: x
 }
 ```
+
+A value from an `if`, `switch` or `match` is checked in each arm, and `null` has
+nothing to prove:
+
+```
+func process = (int n) {
+    var int x: x > 5 = 10
+    x = n                         // Error: Constraint cannot be verified: x
+    x = if n > 5 -> n else -> 6   // OK — each arm proves it
+}
+```
+
+#### Constraints and `ref`
+
+A constraint on a `ref` parameter is checked at the call, and again at every
+write in the body, so the caller gets back a value that still satisfies it. A
+constrained variable or field can only be passed by `ref` to a parameter whose
+constraint is at least as strict:
+
+```
+func reset = (ref int n) {
+    n = 0
+}
+
+func raise = (ref int n: n > 5) {
+    n = 10
+}
+
+func run = () {
+    var int x: x > 5 = 6
+    raise(ref x)      // OK
+    reset(ref x)      // Error: Constraint cannot be verified: x
+}
+```
+
+A trait's field can be written through the trait, so when a type's `var` field has
+a constraint, the trait has to declare the same one.
 
 #### Result Constraints
 
@@ -800,16 +860,31 @@ func run = (int n) {
 }
 ```
 
-Reassigning a variable drops everything known about it. For an index that no
+Reassigning a variable drops everything known about it, and so does writing to a
+`ref` parameter or passing a variable by `ref`. For an index that no
 guard can prove, use the runtime-checked accessors (see
 [Indexing](#indexing)).
 
 Constraint expressions support:
 
 - Comparisons: `>`, `<`, `>=`, `<=`, `==`, `!=`
-- Logical operators: `&&`, `||`
-- The array `.length` property
+- Logical operators: `&&`, `||`, `!`, and parentheses
+- Arithmetic in a comparison: `+`, `-`, `*`, `/`
+- Fields, such as an array's `.length`
 - Other parameters or fields, by name
+
+The compiler has no way to check anything else, such as `%`, a bitwise operator,
+a function call or a test for `null`, so using it in a constraint is an error:
+
+```
+func half = (int x: x % 2 == 0, out int) {   // Error: Constraint can't be checked
+    return x / 2
+}
+```
+
+A constraint can use arithmetic that a guard can't prove. `x * 2 < 10` is
+checked for a constant, but an unknown `n` can't be passed even inside
+`if n * 2 < 10`. Write `x < 5` instead.
 
 #### Length Effects
 

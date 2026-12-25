@@ -1243,6 +1243,76 @@ struct Config {
 		});
 	});
 
+	describe("spec: constraints - field writes", () => {
+		test("a bad default is an error next to a good one", () => {
+			const input = `
+struct Config {
+    var int retries: retries >= 0 = 3     // OK, 3 >= 0
+    var int timeout: timeout > 0 = 0      // Error: Constraint not satisfied: timeout
+}
+`;
+			const errors = compile_module(input);
+			expect(errors.length).toBe(1);
+			expect(errors[0].message).toContain("Constraint not satisfied: timeout");
+		});
+
+		test("a field write is checked against its own value's fields", () => {
+			const input = `
+struct Range {
+    var int low
+    var int high: high >= low
+}
+
+func widen = (ref Range r, int n) {
+    r.high = n             // Error: Constraint cannot be verified: high
+
+    if n >= r.low {
+        r.high = n         // OK — the guard proves it
+    }
+}
+`;
+			const errors = compile_module(input);
+			expect(errors.length).toBe(1);
+			expect(errors[0].message).toContain("Constraint cannot be verified: high");
+		});
+	});
+
+	describe("spec: constraints - ref", () => {
+		test("a ref argument needs a parameter with its constraint", () => {
+			const input = `
+func reset = (ref int n) {
+    n = 0
+}
+
+func raise = (ref int n: n > 5) {
+    n = 10
+}
+
+func run = () {
+    var int x: x > 5 = 6
+    raise(ref x)      // OK
+    reset(ref x)      // Error: Constraint cannot be verified: x
+}
+`;
+			const errors = compile_module(input);
+			expect(errors.length).toBe(1);
+			expect(errors[0].message).toContain("Constraint cannot be verified: x");
+		});
+	});
+
+	describe("spec: constraints - expressions", () => {
+		test("what the compiler can't check is an error", () => {
+			const input = `
+func half = (int x: x % 2 == 0, out int) {   // Error: Constraint can't be checked
+    return x / 2
+}
+`;
+			const errors = compile_module(input);
+			expect(errors.length).toBe(1);
+			expect(errors[0].message).toContain("Constraint can't be checked");
+		});
+	});
+
 	describe("spec: constraints - flow facts", () => {
 		test("an early-return zero guard proves != 0 for a user constraint", () => {
 			const input = `
@@ -1403,6 +1473,7 @@ pub func main = () {
 func process = () {
     var int x: x > 5 = 10
     x = 20
+    x += 1
 }
 process()
 `;
@@ -1419,6 +1490,21 @@ process()
 `;
 			const errors = compile_main(input);
 			expect(errors.some((e) => e.message.includes("not satisfied"))).toBe(true);
+		});
+	});
+
+	describe("spec: constraints - variable arms", () => {
+		test("each arm proves the constraint", () => {
+			const input = `
+func process = (int n) {
+    var int x: x > 5 = 10
+    x = n                         // Error: Constraint cannot be verified: x
+    x = if n > 5 -> n else -> 6   // OK — each arm proves it
+}
+`;
+			const errors = compile_module(input);
+			expect(errors.length).toBe(1);
+			expect(errors[0].message).toContain("Constraint cannot be verified: x");
 		});
 	});
 

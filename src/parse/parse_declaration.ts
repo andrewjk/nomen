@@ -28,6 +28,7 @@ import expect from "./utils/expect.ts";
 import get_index from "./utils/get_index.ts";
 import own_array_param from "./utils/own_array_param.ts";
 import { take_attributes } from "./utils/parse_attributes.ts";
+import parse_constraint from "./utils/parse_constraint.ts";
 import {
 	adopt_func_param_type,
 	at_func_type,
@@ -154,7 +155,7 @@ export default function parse_declaration(
 		}
 		// Field constraint: `var #{field.type.name} #{field.name}: ...`
 		if (accept(":", status)) {
-			decl.constraint = parse_expression(status, false);
+			decl.constraint = parse_constraint(status, false);
 		}
 		if (accept("=", status)) {
 			decl.value = parse_expression(status);
@@ -235,7 +236,7 @@ export default function parse_declaration(
 
 		// Parse field/variable constraint: var int x: x > 5
 		if (accept(":", status)) {
-			decl.constraint = parse_expression(status, false);
+			decl.constraint = parse_constraint(status, false);
 		}
 
 		if (accept("=", status)) {

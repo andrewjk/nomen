@@ -64,6 +64,11 @@ export default interface StackValue {
 	 */
 	literal?: string;
 	/**
+	 * On the entry a constraint is evaluated against (value_facts): the string,
+	 * char or enum case it is given, as text.
+	 */
+	literal_text?: string;
+	/**
 	 * Constraint expression from the declaration (e.g. `var int x: x > 5`)
 	 */
 	constraint?: BaseNode;

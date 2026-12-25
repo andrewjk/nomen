@@ -21,6 +21,7 @@ import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
+import { expression_to_source } from "../nodes/expression_to_source.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import type GroupedNode from "../nodes/GroupedNode.ts";
@@ -35,6 +36,7 @@ import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import type StackValue from "./StackValue.ts";
+import { check_ref_argument_constraints } from "./utils/assigned_constraint.ts";
 import {
 	body_may_store,
 	can_hold_async_scoped,
@@ -57,7 +59,7 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
 import { container_accessor_call } from "./utils/element_copy.ts";
 import { enumerable_shape_of } from "./utils/enumerable.ts";
-import { keep_arguments_first, keep_values_first } from "./utils/eval_order.ts";
+import { keep_arguments_first, keep_values_first, writes_place } from "./utils/eval_order.ts";
 import evaluate_const_condition, {
 	evaluate_numeric_or_bool,
 } from "./utils/evaluate_const_condition.ts";
@@ -946,6 +948,23 @@ export default function check_function_call(
 		// referencing this variable (e.g. `j < n - d` from an enclosing loop
 		// condition) is stale the moment the callee writes through the
 		// reference — sweep it conservatively.
+		if (has_ref_keyword) {
+			const args = new Map<string, BaseNode>();
+			if (self_path && self_path !== "?") args.set("self", path_to_node(self_path));
+			for (const [k, arg] of node.params.entries()) {
+				const name = func.params[k + self_offset]?.name;
+				if (name) args.set(name, arg);
+			}
+			check_ref_argument_constraints(param, func_param, func.name, args, status);
+		}
+		// What the callee is given, before that is forgotten. (Unless a later
+		// argument writes it first.)
+		const passed =
+			has_ref_keyword &&
+			func_param?.constraint &&
+			!node.params.some((arg, k) => k !== i && writes_place(arg, param, status))
+				? value_facts(param, param_type, func_param.name, status)
+				: undefined;
 		if (has_ref_keyword && param.node_type === "value") {
 			invalidate_token_facts((param as ValueNode).value, status);
 			// Its own value may be anything too. (A container's length facts
@@ -1881,7 +1900,7 @@ export default function check_function_call(
 		}
 
 		// Collect argument for constraint evaluation
-		constraint_args.push(value_facts(param, param_type, func_param.name, status));
+		constraint_args.push(passed ?? value_facts(param, param_type, func_param.name, status));
 
 		// Evaluate constraints that reference this or earlier parameters
 		// (skipped for array-destructuring `.at(i)` calls — the index is a
@@ -2787,30 +2806,6 @@ function find_lhs_var_name(status: CheckStatus, call: BaseNode): string | undefi
 		if (node.node_type === "func") return undefined;
 	}
 	return undefined;
-}
-
-/** Render a constraint expression AST back to a source-like string. */
-export function expression_to_source(node: BaseNode | null | undefined): string {
-	if (!node) return "";
-	if (node.node_type === "value") return (node as ValueNode).value;
-	if (node.node_type === "access") {
-		const access = node as AccessNode;
-		const target = expression_to_source(access.target);
-		if (access.access.node_type === "access_field") {
-			const name = (access.access as AccessFieldNode).name;
-			return target ? `${target}.${name}` : name;
-		}
-		if (access.access.node_type === "access_func") {
-			const name = (access.access as { name: string }).name;
-			return target ? `${target}.${name}()` : `${name}()`;
-		}
-		return target;
-	}
-	if (node.node_type === "op") {
-		const op = node as OperationNode;
-		return `${expression_to_source(op.left_value)} ${op.op} ${expression_to_source(op.right_value)}`;
-	}
-	return "";
 }
 
 /**

@@ -4,13 +4,13 @@ import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
 import clone_node from "../nodes/clone_node.ts";
+import { expression_to_source } from "../nodes/expression_to_source.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type OperationNode from "../nodes/OperationNode.ts";
 import type ReturnNode from "../nodes/ReturnNode.ts";
 import Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
-import { expression_to_source } from "./check_function_call.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import type StackValue from "./StackValue.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
@@ -39,29 +39,10 @@ export default function check_return_contract(
 	const value = returned_value(ret.value, func);
 	if (!value) return;
 
-	const out = value_facts(value, type_from_value_node(value, status), "out", status);
-	if (value.node_type === "value" && (value as ValueNode).value.startsWith('"')) {
-		const length = string_literal_length((value as ValueNode).value);
-		if (length !== undefined) set_known_path_value(out, "out.length", length);
-	}
-
-	const outer = status.values.length;
-	const holds = (term: BaseNode): boolean | undefined => {
-		if (term.node_type === "op" && (term as OperationNode).op === "&&") {
-			const left = holds((term as OperationNode).left_value);
-			const right = holds((term as OperationNode).right_value);
-			if (left === false || right === false) return false;
-			return left && right;
-		}
-		// The contract means the parameters, not a local that hides one.
-		if (hidden_name(term, status)) return undefined;
-		if (is_same_amount(term, value, status) || is_passed_on(term, value)) return true;
-		status.values.push(out, ...field_facts(term, value, out, status));
-		const result = evaluate_const_condition(term, status);
-		status.values.length = outer;
-		return result === "unsafe" ? false : result;
-	};
-	const result = holds(contract);
+	const type = type_from_value_node(value, status);
+	const result = proves_contract(contract, value, type, status, (term) =>
+		hidden_name(term, status),
+	);
 	if (result === true || (result === undefined && func.is_library)) return;
 	const source = expression_to_source(contract);
 	const about = `out${source ? `\n  ${source}` : ""}`;
@@ -80,6 +61,42 @@ export default function check_return_contract(
 			value.start,
 		);
 	}
+}
+
+/**
+ * Whether `value` is sure to satisfy `contract`, which calls it `out`:
+ * undefined when nothing decides it. `is_hidden` says whether a term names
+ * something that a nearer declaration hides here.
+ */
+export function proves_contract(
+	contract: BaseNode,
+	value: BaseNode,
+	type: Type,
+	status: CheckStatus,
+	is_hidden: (term: BaseNode) => boolean,
+): boolean | undefined {
+	const out = value_facts(value, type, "out", status);
+	if (value.node_type === "value" && (value as ValueNode).value.startsWith('"')) {
+		const length = string_literal_length((value as ValueNode).value);
+		if (length !== undefined) set_known_path_value(out, "out.length", length);
+	}
+
+	const outer = status.values.length;
+	const holds = (term: BaseNode): boolean | undefined => {
+		if (term.node_type === "op" && (term as OperationNode).op === "&&") {
+			const left = holds((term as OperationNode).left_value);
+			const right = holds((term as OperationNode).right_value);
+			if (left === false || right === false) return false;
+			return left && right;
+		}
+		if (is_hidden(term)) return undefined;
+		if (is_same_amount(term, value, status) || is_passed_on(term, value)) return true;
+		status.values.push(out, ...field_facts(term, value, out, status));
+		const result = evaluate_const_condition(term, status);
+		status.values.length = outer;
+		return result === "unsafe" ? false : result;
+	};
+	return holds(contract);
 }
 
 /**
@@ -143,6 +160,7 @@ function returned_call(value: BaseNode): FunctionCallNode {
 	return call as FunctionCallNode;
 }
 
+/** The contract means the parameters, not a local that hides one. */
 function hidden_name(term: BaseNode, status: CheckStatus): boolean {
 	if (term.node_type === "value") {
 		const name = (term as ValueNode).value;
@@ -161,8 +179,8 @@ type Sum = Map<string, number>;
  * the same, which the comparison rules don't look at.
  */
 function is_same_amount(term: BaseNode, value: BaseNode, status: CheckStatus): boolean {
-	if (term.node_type !== "op" || (term as OperationNode).op !== "==") return false;
-	const { left_value, right_value } = term as OperationNode;
+	const { op, left_value, right_value } = term as OperationNode;
+	if (term.node_type !== "op" || !["==", "<=", ">="].includes(op)) return false;
 	const rights = sums_of(right_value, value, status);
 	return sums_of(left_value, value, status).some((l) => rights.some((r) => same_sum(l, r)));
 }

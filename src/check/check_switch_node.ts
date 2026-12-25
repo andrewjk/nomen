@@ -2,6 +2,7 @@ import add_error from "../add_error.ts";
 import collect_allocations from "../build_common/collect_allocations.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import BranchNode from "../nodes/BranchNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import LetNode from "../nodes/LetNode.ts";
 import SwitchNode from "../nodes/SwitchNode.ts";
 import check_block_node from "./check_block_node.ts";
@@ -18,6 +19,7 @@ import {
 	union_moved_variables,
 } from "./utils/moved_variables.ts";
 import { report_partially_ended } from "./utils/must_end.ts";
+import narrow_condition from "./utils/narrow_condition.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { bool_condition_error } from "./utils/type_name.ts";
 
@@ -30,6 +32,8 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 	const arms_base = status.values.length;
 
 	let branch_statuses: CheckStatus[] = [];
+	// The conditions known to be false when a later arm runs.
+	let ruled_out: BaseNode[] = [];
 
 	for (let switch_case of switch_node.cases) {
 		check_node(switch_case.condition, status);
@@ -58,17 +62,22 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 			);
 		}
 
+		// (A call may change what an earlier condition was about.)
+		if (contains_call(switch_case.condition)) ruled_out = [];
 		let case_status = clone_status(status);
+		rule_out(ruled_out, case_status);
 		// A switch case is effectively an `if (condition) { branch }` — apply
 		// flow-sensitive bounds (e.g. `case order_len >= size` ⟹ `order_len >= size`
 		// inside the branch) so constrained accesses in the branch can verify.
 		apply_bounds(switch_case.condition, case_status);
 		check_block_node(switch_case.branch, case_status);
 		branch_statuses.push(case_status);
+		ruled_out.push(switch_case.condition);
 	}
 
 	if (switch_node.else_branch) {
 		let else_status = clone_status(status);
+		rule_out(ruled_out, else_status);
 		check_block_node(switch_node.else_branch, else_status);
 		branch_statuses.push(else_status);
 	}
@@ -195,6 +204,15 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 	}
 
 	nest_cases_with_temps(switch_node);
+}
+
+function rule_out(conditions: BaseNode[], status: CheckStatus): void {
+	for (const condition of conditions) narrow_condition(condition, status, false, { refine: true });
+}
+
+function contains_call(node: BaseNode): boolean {
+	if (node.node_type === "func_call" || node.node_type === "access_func") return true;
+	return child_nodes(node, ["parent", "scope", "type", "resolved_function"]).some(contains_call);
 }
 
 /**

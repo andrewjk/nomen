@@ -1,5 +1,8 @@
+import { ALL_FLOAT_TYPES } from "../../built_in_types.ts";
+import { is_int_literal, parse_int_literal } from "../../int_literal.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
+import type BaseNode from "../../nodes/BaseNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
@@ -13,6 +16,7 @@ import {
 } from "./flow_bounds.ts";
 import { offset_stays_in_range, result_fits } from "./overflow.ts";
 import { is_class_type } from "./ownership.ts";
+import type_from_value_node from "./type_from_value_node.ts";
 
 /**
  * Parse a bound expression string of the form `name`, `name + c`, or
@@ -720,6 +724,16 @@ function evaluate_operation(
 		if (num === false) return false;
 	}
 
+	if (op.op === "==" || op.op === "!=") {
+		const [a, b] = [literal_text(op.left_value, status), literal_text(op.right_value, status)];
+		// (Only a constraint's own entries compare: `"a" == "b"` in the code
+		// is left for it to run. Escapes can spell one string two ways.)
+		const is_given = [op.left_value, op.right_value].some((n) => given_text(n, status));
+		if (is_given && a && b && (a === b || !`${a}${b}`.includes("\\"))) {
+			return (a === b) === (op.op === "==");
+		}
+	}
+
 	// Equality against a pinned value: `x == target` is provably satisfied
 	// when x is pinned by matching inclusive bounds (`x <= target && x >=
 	// target`). This is how a return contract `out == 0` propagated onto a
@@ -1127,6 +1141,7 @@ export function evaluate_numeric_or_bool(
 		if (vn.value === "false") return false;
 		if (/^[+-]?\d+$/.test(vn.value)) return parseInt(vn.value, 10);
 		if (/^[+-]?\d+\.\d+$/.test(vn.value)) return parseFloat(vn.value);
+		if (is_int_literal(vn.value)) return parse_int_literal(vn.value);
 
 		// Look up const variable
 		const decl = status.values.findLast((v) => v.name === vn.value);
@@ -1185,7 +1200,13 @@ export function evaluate_numeric_or_bool(
 			const left = evaluate_numeric_or_bool(op_node.left_value, status);
 			const right = evaluate_numeric_or_bool(op_node.right_value, status);
 			if (typeof left === "number" && typeof right === "number") {
-				if (op_node.op === "/") return right !== 0 ? left / right : undefined;
+				if (op_node.op === "/") {
+					if (right === 0) return undefined;
+					const is_float = [op_node, op_node.left_value, op_node.right_value].some((n) =>
+						ALL_FLOAT_TYPES.includes(type_from_value_node(n, status)?.name ?? ""),
+					);
+					return is_float ? left / right : Math.trunc(left / right);
+				}
 				const { op: sign } = op_node;
 				const result = sign === "+" ? left + right : sign === "-" ? left - right : left * right;
 				return result_fits(result, op_node.left_value, op_node.right_value, status)
@@ -1198,6 +1219,29 @@ export function evaluate_numeric_or_bool(
 	}
 
 	return undefined;
+}
+
+function given_text(node: BaseNode, status: CheckStatus): string | undefined {
+	if (node.node_type !== "value") return undefined;
+	return status.values.findLast((v) => v.name === (node as ValueNode).value)?.literal_text;
+}
+
+/** The string, char or enum case that `node` is, as text, when it's a constant. */
+export function literal_text(node: BaseNode, status: CheckStatus): string | undefined {
+	const is_text = (text: string | undefined) => !!text && /^["']/.test(text);
+	if (node.node_type === "value") {
+		const { value, is_enum_shorthand } = node as ValueNode;
+		if (is_enum_shorthand) return value;
+		if (is_text(value)) return value.includes("\\{") ? undefined : value;
+		const literal = status.values.findLast((v) => v.name === value)?.literal;
+		return given_text(node, status) ?? (is_text(literal) ? literal : undefined);
+	}
+	if (node.node_type !== "access") return undefined;
+	const { target, access } = node as AccessNode;
+	if (target.node_type !== "value" || access.node_type !== "access_field") return undefined;
+	const owner = (target as ValueNode).value;
+	const is_enum = status.enums.some((e) => e.name === owner);
+	return is_enum ? `${owner}_${(access as AccessFieldNode).name}` : undefined;
 }
 
 export const NON_NEGATIVE_FIELDS = new Set(["length", "cap", "count", "size"]);

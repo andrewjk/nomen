@@ -5,6 +5,7 @@ import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
+import { expression_to_source } from "../nodes/expression_to_source.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
@@ -13,7 +14,6 @@ import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_declaration_node from "./check_declaration_node.ts";
-import { expression_to_source } from "./check_function_call.ts";
 import {
 	infer_init_type_args,
 	monomorphize,
@@ -868,6 +868,20 @@ function check_trait_conformance(
 			// (or a hand-written override) spells the conformer instead, so
 			// signature comparison substitutes Self -> the struct's name.
 			substitution.set("#self", struct.name);
+		}
+
+		// A write through the trait is checked against the trait's constraint.
+		for (const field of struct.fields) {
+			const declared = trait.fields.find((f) => f.name === field.name);
+			if (!field.constraint || declared?.declaration !== "var") continue;
+			const own = expression_to_source(field.constraint);
+			if (declared.constraint && expression_to_source(declared.constraint) === own) continue;
+			add_error(
+				status,
+				"trait_field_constraint",
+				`'${field.name}' has a constraint that trait '${trait.name}' doesn't declare, so a write through the trait could break it --> give the trait's '${field.name}' the same constraint`,
+				field.start,
+			);
 		}
 
 		for (const trait_func of trait.functions) {

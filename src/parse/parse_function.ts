@@ -22,6 +22,7 @@ import expect_close_angle from "./utils/expect_close_angle.ts";
 import get_index from "./utils/get_index.ts";
 import own_array_param from "./utils/own_array_param.ts";
 import { take_attributes } from "./utils/parse_attributes.ts";
+import parse_constraint, { usable_constraint } from "./utils/parse_constraint.ts";
 import {
 	adopt_func_param_type,
 	at_func_type,
@@ -464,7 +465,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 
 		// ref self with constraint: ref self: constraint
 		if (accept(":", status)) {
-			param.constraint = parse_expression(status);
+			param.constraint = parse_constraint(status);
 		}
 
 		param.type_start = param.start;
@@ -552,7 +553,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		}
 
 		if (accept(":", status)) {
-			param.constraint = parse_expression(status);
+			param.constraint = parse_constraint(status);
 		}
 
 		param.type_start = param.start;
@@ -635,7 +636,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 					`a 'type' parameter takes no constraint — gate on the bound type with the comptime META predicates instead`,
 					get_index(status),
 				);
-				param.constraint = parse_expression(status);
+				param.constraint = parse_constraint(status);
 			}
 			if (accept("=", status)) {
 				add_error(
@@ -714,7 +715,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 
 	// Parse parameter constraint: int x: x > 5
 	if (accept(":", status)) {
-		param.constraint = parse_expression(status);
+		param.constraint = parse_constraint(status);
 	}
 
 	if (accept("=", status)) {
@@ -798,7 +799,8 @@ function parse_out_contract(func: FunctionNode, status: ParseStatus, effects_onl
 	const conditions: BaseNode[] = [];
 	for (const term of terms) {
 		if (term.node_type !== "assign") {
-			conditions.push(term);
+			const condition = usable_constraint(term, status);
+			if (condition) conditions.push(condition);
 			continue;
 		}
 		const effect = term as AssignmentNode;

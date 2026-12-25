@@ -71,6 +71,8 @@ const CODES = new Set<string>([
 	"parameter_constraint_not_satisfied",
 	"return_constraint_not_verified",
 	"return_constraint_not_satisfied",
+	"constraint_not_verified",
+	"constraint_not_satisfied",
 ]);
 
 /** The facts in `status`, copied shallowly: forgetting must not reach them. */

@@ -1,8 +1,8 @@
 import add_error from "../../add_error.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import { expression_to_source } from "../../nodes/expression_to_source.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type ParameterNode from "../../nodes/ParameterNode.ts";
-import { expression_to_source } from "../check_function_call.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import clone_status from "./clone_status.ts";
 import evaluate_const_condition from "./evaluate_const_condition.ts";

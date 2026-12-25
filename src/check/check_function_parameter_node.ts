@@ -4,6 +4,7 @@ import ParameterNode from "../nodes/ParameterNode.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import type StackValue from "./StackValue.ts";
 import { is_box_type } from "./utils/box.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
@@ -197,7 +198,7 @@ export default function check_function_parameter_node(
 		);
 	}
 
-	status.values.push({
+	const bound: StackValue = {
 		// A pass-by-value mv-struct parameter is a private, fully owned
 		// value (the call boundary materializes the callee's copy), so it is
 		// mutable like a local: field writes inside the body stay local by
@@ -218,7 +219,8 @@ export default function check_function_parameter_node(
 		is_null: param.type.is_nullable ? true : undefined,
 		is_param: true,
 		is_moved: param.is_moved,
-	});
+	};
+	status.values.push(bound);
 
 	// Declared field set (FIELD_EFFECTS.md): the named fields must exist on
 	// the aliased struct — a typo would silently narrow nothing.
@@ -272,5 +274,8 @@ export default function check_function_parameter_node(
 		// and i.upper_bound_expr = "self.length", so calls inside the body can
 		// verify constraints like `i < self.cap` if cap == length is known.
 		apply_bounds(param.constraint as BaseNode, status);
+		// Writing through a `ref` has to leave the caller a value that satisfies
+		// it. (On `self` it is what the method needs, not what it leaves.)
+		if (param.type.is_ref && !param.is_self_param) bound.constraint = param.constraint;
 	}
 }

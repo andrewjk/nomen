@@ -104,7 +104,13 @@ Write `name: <bool expr>` after a parameter, field or variable. The compiler
 checks a compile-time constant against it. You must prove a runtime value (with
 an `if` guard or a provable initializer), or the compiler reports
 `Parameter constraint cannot be verified`. Field constraints carry over to the
-parameters of the auto-generated `#init`.
+parameters of the auto-generated `#init`. A constrained variable, field or `ref`
+parameter is checked again at every write: assignments, `+=` (on the result),
+swaps, and each arm of an `if`/`switch`/`match` value. It can only be passed by
+`ref` to a parameter that has the same constraint, or a stricter one.
+
+A constraint can use comparisons, `&&`, `||`, `!`, parentheses, `+ - * /` and
+fields. `%`, bitwise operators, calls and `null` tests are errors in one.
 
 ```nomen
 func div = (int a, int b: b != 0, out int) => a / b

@@ -989,7 +989,7 @@ export function merge_path_bounds(status: CheckStatus, arms: CheckStatus[]) {
 export function merge_scalar_bounds(status: CheckStatus, arms: CheckStatus[]) {
 	if (arms.length === 0) return;
 	for (const [i, value] of status.values.entries()) {
-		if (value.declaration !== "var") continue;
+		if (!is_writable_binding(value)) continue;
 		const [first, ...rest] = arms.map((a) => a.values[i]);
 		const merge = <T>(pick: (v: StackValue) => T, join: (a: T, b: T) => T): T =>
 			rest.reduce((acc, v) => join(acc, pick(v)), pick(first));
@@ -2652,6 +2652,20 @@ export function forget_paths_under(path: string, status: CheckStatus, undeclared
 	}
 }
 
+/**
+ * Whether an assignment can change what `binding` holds after it is first set.
+ * A `ref` parameter, or a `ref` into a container, can be written without being
+ * declared `var`.
+ */
+export function is_writable_binding(binding: StackValue): boolean {
+	return (
+		binding.declaration === "var" ||
+		!!binding.type.is_ref ||
+		!!binding.is_slot_borrow ||
+		!!binding.is_ref_binding
+	);
+}
+
 /** Whether `name` is a number, bool or string: its facts are about itself. */
 function holds_plain_value(name: string, status: CheckStatus): boolean {
 	const type = status.values.findLast((v) => v.name === name)?.type;
@@ -2913,7 +2927,7 @@ export function forget_loop_assigned_bounds(
 	for (const [name, dir] of steps) note(name, dir);
 	for (const [name, moved] of moves) {
 		const decl = status.values.findLast((v) => v.name === name);
-		if (!decl || decl.declaration === "const") continue;
+		if (!decl || !is_writable_binding(decl)) continue;
 		if (leaps.has(name)) decl.is_counter = undefined;
 		// Going one way for long enough wraps, except for a counter.
 		const dir = decl.is_counter ? moved : "any";
@@ -3087,7 +3101,7 @@ function assignment_direction(
  * contract declares it: `out int: out == self.count` → "count",
  * `out == self.items.length` → "items.length". Undefined for any other call.
  */
-function returned_field_of(access: AccessNode, status: CheckStatus): string | undefined {
+export function returned_field_of(access: AccessNode, status: CheckStatus): string | undefined {
 	const call = access.access as unknown as { name: string; params?: BaseNode[] };
 	if (call.params?.length) return undefined;
 	const target_type = type_from_value_node(access.target, status);

@@ -11,7 +11,11 @@ import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
 import compound_index_bounds from "./compound_index_bounds.ts";
-import { evaluate_numeric_or_bool, NON_NEGATIVE_FIELDS } from "./evaluate_const_condition.ts";
+import {
+	evaluate_numeric_or_bool,
+	literal_text,
+	NON_NEGATIVE_FIELDS,
+} from "./evaluate_const_condition.ts";
 import { expr_to_string } from "./flow_bounds.ts";
 import { starts_counter, stays_in_range } from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
@@ -337,6 +341,7 @@ export default function value_facts(
 		type,
 		is_set: true,
 		const_value: arg_value,
+		literal_text: literal_text(param, status),
 		path_bounds:
 			param.node_type === "value"
 				? rename_path_bounds(

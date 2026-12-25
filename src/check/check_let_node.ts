@@ -82,6 +82,7 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 	status.expected_type = old_expected_type;
 
 	node.type = type_from_value_node(node.value, status);
+	node.on_value?.(node.value, status);
 
 	// `if c -> null else -> s`: the first arm's `null` said only that the
 	// value is nullable; a later arm says what of.
