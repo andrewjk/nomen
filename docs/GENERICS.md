@@ -268,7 +268,7 @@ comptime-only category R4 calls for. Concretely:
   NAME is registered in `func.type_params` — which routes the function
   through the entire existing generic-function machinery (deferred body,
   backend skip, specialization plumbing) with no new paths. Methods are
-  rejected at parse (no generic methods), as are declaration keywords,
+  rejected at parse (a method takes `<U>` instead), as are declaration keywords,
   constraints, and default values on a `type` parameter.
 - **Specialization** (`specialize_function`): a comptime branch runs before
   the generic-struct inference. The argument must be a bare type name —
@@ -378,17 +378,12 @@ clone:
 
 ## Known gaps
 
-- **No generic methods.** `type_params` exist on structs, free functions, and
-  traits — not on struct/class methods. A method can use its enclosing
-  struct's type parameters, but cannot declare its own `<T>`. This blocks a
-  few ownership patterns (see [GUI.md](GUI.md) for the motivating case).
-  Methods cannot declare `type` parameters either (rejected at parse).
+- **No `type` parameters on methods** (rejected at parse). A method can declare
+  its own `<U>`.
 - **No bounds on trait or function type params.** Only struct type params
   accept `: Bound`. `trait Foo<T: Bar>` and `func f<T: Bar>` are not supported.
   (A `type` parameter takes no constraint — gate on the bound type with the
   comptime META predicates instead.)
-- **No explicit type arguments at generic-function call sites.** `T` is
-  always inferred from the call arguments; you cannot write `unwrap<int>(b)`.
 - **`type` arguments accept instantiations.** `zero(List<int>)` names the
   monomorphized struct directly — the argument materializes the mono if no
   other use site exists yet, and nested spellings flatten

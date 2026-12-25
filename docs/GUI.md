@@ -167,16 +167,14 @@ compounding, verified obstacles:
    class, trait, or mv struct types") — it transfers ownership of the box
    (boxing owns: the donor binding is invalidated, and a borrowed value
    cannot be moved in).
-4. **No generic methods.** `type_params` exist on structs, free functions, and
-   traits — not on class/struct methods. So `add<T: Control>(mv T child)`,
-   the only signature that could feed a mv heterogeneous container from a
-   concrete control, can't be written.
+4. ~~**No generic methods.**~~ **CLOSED**: a method can declare its own type
+   parameters.
 5. **No downcasting.** Retrieving `var Control c = container.at(i)` yields the
    boxed trait handle; you can't call `Text.set_text` / `CheckBox.set_hidden`
    on it. So once the container owns a leaf, the app's interactive mutation
    pattern (the todo app toggles `cb3`/`input` _after_ layout) is unreachable.
 
-(1), (2) and (4) together still mean there's no way to hand a heterogeneous
+(1) and (2) together still mean there's no way to hand a heterogeneous
 set of native controls to a trait container from application code without
 surrendering ownership — the container's mv storage frees what it holds, and
 `add(mv control)` invalidates the app's binding (with obstacle (3) closed,
@@ -1750,7 +1748,7 @@ storage in place, and the enum geometry-type blockers fixed, `Container` itself
 now conforms to `Control` (see [Container as a Control](#container-as-a-control))
 — but the full trait-based `Array<Control>` **object-tree** is _not_ reachable
 as library work: it's blocked by the ownership model (no non-mv trait
-collection, no generic methods, no downcast — see [Why handle-based, not
+collection, no downcast — see [Why handle-based, not
 trait-based (for now)](#why-handle-based-not-trait-based-for-now)). The features
 below ship on the existing handle-based v1 (no object-tree needed).
 

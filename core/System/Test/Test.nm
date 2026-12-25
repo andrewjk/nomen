@@ -196,8 +196,8 @@ pub mv struct Tester {
 	 **/
 	// Assert that a nullable value holds a value.
 	//
-	// Nomen has no generic methods, so there is one overload per nullable
-	// type the compiler can compare against `null`.
+	// One overload per nullable primitive. A generic method
+	// (`assert<T> = (ref self {}, T? value, ...)`) could replace them.
 	pub func assert = (ref self {}, int? value, string message) {
 		self.expect(value != null, message)
 	}
