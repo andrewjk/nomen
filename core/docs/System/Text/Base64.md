@@ -16,13 +16,9 @@ Base64 encoding of bytes (RFC 4648) — standard (`encode`/`decode`) and URL-saf
 form in URLs, JWTs and cookies); `decode_url` accepts input with or
 without it.
 
-Known gap: on the C and aarch64 backends a decoded value that contains a
-0x00 byte is currently truncated at that byte when it is copied into the
-result (FOLLOWUP.md, "Native string copies are not binary-safe").
-
 **Members:**
 
-- `encode(view string data) -> string`
-- `encode_url(view string data) -> string`
-- `decode(view string text) -> Result_string_Base64Error`
-- `decode_url(view string text) -> Result_string_Base64Error`
+- `func encode = (view string data, mv out string)`
+- `func encode_url = (view string data, mv out string)`
+- `func decode = (view string text, out string ! Base64Error)`
+- `func decode_url = (view string text, out string ! Base64Error)`

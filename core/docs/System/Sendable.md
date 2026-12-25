@@ -2,4 +2,4 @@
 
 ## `trait Sendable`
 
-A marker trait for values that are safe to move across task boundaries
+A marker trait for values that are safe to mv across task boundaries

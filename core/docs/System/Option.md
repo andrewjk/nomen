@@ -2,22 +2,10 @@
 
 ## `enum Option<T>`
 
-A generic optional type with a `some(T value)` case and a `none` case.
-Monomorphized per concrete type argument (e.g. `Option<int>`).
+An optional value: `.some(value)` holds one, `.none` holds nothing. Inspect it with
+`match`.
 
-```
-func find_first_even = (int[] xs, out Option<int>) {
-    for x of xs {
-        if x % 2 == 0 {
-            return .some(x)
-        }
-    }
-    return .none
-}
+**Members:**
 
-const found = find_first_even([1, 3, 4])
-match found {
-    case .some(v) -> Console.write("\\{v}")
-    case .none -> Console.write("none")
-}
-```
+- `case some(T value)` — Holds a value.
+- `case none` — Holds nothing.

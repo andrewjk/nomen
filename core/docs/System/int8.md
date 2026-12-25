@@ -1,9 +1,12 @@
 # int8
 
-## `struct int8`
+## `struct int8: Stringable, Hashable, Equatable`
 
 An 8-bit signed integer
 
 **Members:**
 
-- `to_string() -> string`
+- `func #op_div = (self, int8 divisor: divisor != 0, out int8)` — `a / b`: integer division, truncating toward zero. The divisor must be provably non-zero.
+- `func #op_mod = (self, int8 divisor: divisor != 0, out int8)` — `a % b`: the remainder of integer division. The divisor must be provably non-zero.
+- `func hash = (self, out uint)` — A hash of the value, so it can be a `Map` key or `Set` element.
+- `func to_string = (self, mv out string)` — The value in base 10, as a new string.

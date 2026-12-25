@@ -1,13 +1,13 @@
 # HmacSha256
 
-## `struct HmacSha256`
+## `mv struct HmacSha256`
 
 HMAC-SHA256 message authentication — one-shot `sign`/`verify`, or incremental `update`/`finish`
 
     const tag = HmacSha256.sign("key", "The quick brown fox jumps over the lazy dog")
     Console.write(Hex.encode(tag))   // "f7bc83f4…b9d8"
     if HmacSha256.verify("key", "The quick brown fox jumps over the lazy dog", tag) {
-        Console.write("authentic")
+    	Console.write("authentic")
     }
 
     var mac = HmacSha256("key")
@@ -26,8 +26,9 @@ how much of a forged tag is right. `verify` compares every byte.
 
 **Members:**
 
-- `update(view string data)`
-- `finish() -> string`
-- `finish_verify(view string tag) -> bool`
-- `sign(view string key, view string message) -> string`
-- `verify(view string key, view string message, view string tag) -> bool`
+- `func #init = (ref self, view string key)`
+- `func update = (ref self { inner }, view string data)`
+- `func finish = (ref self { inner }, mv out string)`
+- `func finish_verify = (ref self { inner }, view string tag, out bool)`
+- `func sign = (view string key, view string message, mv out string)`
+- `func verify = (view string key, view string message, view string tag, out bool)`
