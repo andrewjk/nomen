@@ -10,6 +10,7 @@ import { holds_async_scoped } from "./async_scoped_escape.ts";
 import is_async_scoped_type from "./is_async_scoped_type.ts";
 import is_sendable_type from "./is_sendable_type.ts";
 import { is_owning_struct_type } from "./ownership.ts";
+import { find_lend, lend_to_task, lent_place, report_ref_lend } from "./task_lends.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
 /**
@@ -105,36 +106,27 @@ export function spawn_arg_region_class(
 	arg_type: Type,
 	moved: boolean | undefined,
 	status: CheckStatus,
+	named = false,
 ): "borrow" | "copy" | "transfer" {
 	if (moved) return "transfer";
 	if (arg_type.is_view && !arg_type.is_array) return "borrow";
+	// An array rides as its handle: the elements stay the caller's.
+	if (arg_type.is_array && !arg_type.is_view && named) return "borrow";
 	if (is_shared_reference_type(arg_type.name, status)) return "borrow";
 	if (is_owning_struct_name(arg_type.name, status)) return "borrow";
 	return "copy";
 }
 
 /**
- * N1a R3 — the freeze: from the construction until the enclosing `async`
- * block exits, a BORROWED root is const. Reads are fine; writes, moves, and
- * mutable-passing error. The frozen sets are per-async-block frames
- * (`nursery_frozen_roots`): `check_async_block_node` pushes one, block
- * clones SHARE the innermost set (the freeze lasts to the block exit, not
- * to the construction's branch exit), and the set dies with the block's
- * cloned status — the enclosing scope never sees it. Each entry records the
- * spawn that lent the root (the task label), so the write gate can name it.
- */
-function freeze_root(root: string, status: CheckStatus, task_label: string): void {
-	if (!status.nursery_frozen_roots?.length) return;
-	status.nursery_frozen_roots[status.nursery_frozen_roots.length - 1].set(root, task_label);
-}
-
-/**
- * The R3 write gate: `'m' is borrowed by the 'worker' spawn until this
- * 'async' block exits`. Called from every mutation path with the ROOT
- * variable's name. Returns true when the name is frozen (the error has been
- * added). The message names the spawn that lent the root — the disclosure
- * is retroactive (the lend itself rides the unspelled read-only default
- * flavor), so it must at least be precise.
+ * N1a R3, the freeze's write gate: from the construction until the enclosing
+ * `async` block exits, a borrowed root is const (`'m' is borrowed by the
+ * 'worker' spawn until this 'async' block exits`). The lends of every
+ * enclosing block count (task_lends.ts). Called from every mutation path with
+ * the ROOT variable's name and the field path written (none for all of it).
+ * Returns true when the name is frozen (the error has been added). The
+ * message names the spawn that lent the root — the disclosure is retroactive
+ * (the lend itself rides the unspelled read-only default flavor), so it must
+ * at least be precise.
  */
 export function enforce_root_not_frozen(
 	name: string,
@@ -144,14 +136,33 @@ export function enforce_root_not_frozen(
 	writes_iterated_element = false,
 ): boolean {
 	if (!writes_iterated_element && enforce_not_iterated(name, status, start, path)) return true;
-	const frames = status.nursery_frozen_roots;
-	if (!frames?.length) return false;
-	const lender = frames[frames.length - 1].get(name);
-	if (lender !== undefined) {
+	return enforce_not_lent(name, status, start, path ?? []);
+}
+
+/** The write gate for a place a call takes by `ref` (`add(ref s.items)`). */
+export function enforce_place_not_frozen(param: BaseNode, status: CheckStatus): void {
+	const { root, path } = lent_place(param);
+	if (root.node_type === "value") {
+		enforce_not_lent((root as ValueNode).value, status, param.start, path);
+	}
+}
+
+function enforce_not_lent(
+	name: string,
+	status: CheckStatus,
+	start: number,
+	path: string[],
+): boolean {
+	const lend = find_lend(name, path, status, () => true);
+	if (lend?.is_ref && !lend.is_synchronised) {
+		report_ref_lend(name, lend, status, start);
+		return true;
+	}
+	if (lend) {
 		add_error(
 			status,
 			"borrowed_until_async",
-			`'${name}' is borrowed by ${lender} until this 'async' block exits — it is read-only here (mv a copy in, or mv it in at the spawn)`,
+			`'${name}' is borrowed by ${lend.task_label} until this 'async' block exits — it is read-only here (mv a copy in, or mv it in at the spawn)`,
 			start,
 		);
 		return true;
@@ -165,6 +176,7 @@ export function enforce_root_not_frozen(
  * R1). Called from the Sendable validation site.
  */
 export function enforce_spawn_arg_region(
+	call: FunctionCallNode,
 	param: BaseNode,
 	arg_type: Type,
 	status: CheckStatus,
@@ -172,12 +184,13 @@ export function enforce_spawn_arg_region(
 	task_label = "a task",
 ): void {
 	if ((status.nursery_depth ?? 0) === 0) return;
-	const klass = is_ref_borrow ? "borrow" : spawn_arg_region_class(arg_type, false, status);
+	const root = spawn_arg_root(param);
+	const named = root !== undefined && status.values.some((v) => v.name === root);
+	const klass = is_ref_borrow ? "borrow" : spawn_arg_region_class(arg_type, false, status, named);
 	if (klass !== "borrow") return;
 	const join_depth = innermost_nursery_depth(status);
 	if (join_depth === undefined) return;
 
-	const root = spawn_arg_root(param);
 	const decl = root !== undefined ? status.values.findLast((v) => v.name === root) : undefined;
 	let bound: boolean;
 	let named_donor = false;
@@ -216,7 +229,7 @@ export function enforce_spawn_arg_region(
 	// it IS the coordination protocol (`t.cancel()` after a spawn is the
 	// sanctioned shape, N1's "with(m) stays legal for shareable types"
 	// position). The region rule above still bounds the handle's scope.
-	if (root !== undefined && arg_type.name !== "Task") freeze_root(root, status, task_label);
+	if (arg_type.name !== "Task") lend_to_task(call, param, is_ref_borrow, task_label, status);
 }
 
 /**

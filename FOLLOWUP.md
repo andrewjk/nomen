@@ -1046,6 +1046,36 @@ parameter", "is read again after the literal"), because the arguments become an
 array literal that owns them. The callee only borrows the array, so the call
 could borrow too. `Path.join` takes two strings instead because of it.
 
+## A task that writes an ordinary global races
+
+```nomen
+var names = List<string>()
+func add = (string name) { names.push(name.copy()) }
+
+async {
+	Thread(add("a")).start()
+	Thread(add("b")).start()    // accepted: both write `names` at once
+}
+```
+
+A variable lent by `ref` belongs to one task (`task_lends.ts`), but globals aren't
+checked. `call_writes` in `callee_effects.ts` already lists the globals a call writes,
+so reporting them where a task is made is about 60–80 lines. It needs a decision first,
+because it would also reject two correct patterns:
+
+- a plain global guarded by a separate `Mutex` (`mu.lock(); n += 1; mu.unlock()`).
+  Writes inside `with(mu)` could be exempt; `lock`/`unlock` pairs need flow analysis.
+- one task that writes a global which is read only after the block.
+
+It could start as a warning. It also wouldn't cover the block's own code writing a
+global that a task reads. Two `.detach()`ed tasks given the same global by `ref` are the
+same hole.
+
+## C backend: calling a function parameter as a statement
+
+`func twice = (func () body) { body() }` passes `nomen check` and runs on aarch64. In C
+it fails: "member reference base type 'void' is not a structure or union".
+
 ## File-scope initializers that still don't build
 
 `split_computed_globals.ts` and `string_global.ts` cover numbers, bools, strings and
@@ -1054,7 +1084,7 @@ their nullable forms. Left (2026-12-25):
 - **A string global set from an `if`, `switch` or `match`.** `var string m = if c -> "a"
   else -> f()` fails in C ("expected expression"), and leaks on aarch64 when the chosen
   arm made a new string. Each arm needs its own store and ownership.
-- **Enums with a payload, and arrays computed from calls**, read outside `main`: they
+- **Enums, plain or with a payload, and arrays computed from calls**, read outside `main`: they
   have no file-scope storage, so the name is undeclared.
 - **`const string m = f()`** calls `f` at every use, on both backends.
 - **A `const` of a payload enum or an `mv` struct** fails to link on aarch64.
@@ -1293,3 +1323,25 @@ The pages are generated (`nomen docs --in core`, then `vp check --fix core/docs`
 and were out of date until they were regenerated on 2026-12-25. A test
 could regenerate them and compare, or they could be built only for the site and
 not be tracked.
+
+## `nomen test`: a test in an unselected `#if` arm fails the whole file
+
+`#if META.platform == "linux" { pub func test_epoll = (ref Tester t) { ... } }` on macOS
+reports "Function not found: test_epoll" and no test in the file runs. `find_tests`
+(`cli/src/discover_tests.ts`) reads the source, so it finds the tests in every arm; the
+list has to come from the tree after `#if` is folded (2026-12-25).
+
+## Constraints on writes: valid programs that aren't proved
+
+Each write is right, but the prover can't show it (2026-12-25):
+
+- `if n >= 0 && n <= x { x = x - n }`, with `var int x: x >= 0`: it doesn't turn `n <= x`
+  into `x - n >= 0`.
+- `if r.low < 100 { r.high = 100 }`, with `high >= low` on the field: a guard on a field
+  isn't used for its sibling.
+
+## C backend: a name that starts with `_nomen_`
+
+`var _nomen_double = 1` beside `var double = 2` is a redefinition in C, because `double` is
+written as `_nomen_double`. Escaping the first as well needs `c_function_name` to be
+applied only once per name; some callers apply it twice.

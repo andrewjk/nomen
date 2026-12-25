@@ -25,6 +25,7 @@ import { splice_decl_from_c_scopes } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { materialize_func_value } from "./utils/closure.ts";
 import { emit_closure_env_type } from "./utils/closure_env.ts";
+import { c_view_string_arg } from "./utils/view_value.ts";
 
 /**
  * The `Spawnable` construction (the deferred-call special form — the library
@@ -191,10 +192,20 @@ export function emit_spawn_task_body(
 	};
 	const arg_c_types_with_owned = arg_c_types.map((ct, i) => {
 		const st = arg_mono_struct(arg_types[i]);
+		const t = arg_types[i];
+		if (t.is_view) return ct;
+		// A `T[N]` is its first element's address, and a `ref` scalar its own.
+		if (t.storage_kind === "stack_array") {
+			return st ? `struct ${st.name} *` : `${c_type(t.name)} *`;
+		}
+		if (t.is_array) return ct;
+		if (region_borrowed.has(i) && !st) return `${ct} *`;
 		return st && !st.is_class && !is_built_in_type(st.name) ? `struct ${st.name} *` : ct;
 	});
 	const owned_args: OwnedArg[] = arg_types.map((t, i) => {
+		if (t.is_view && !t.is_array) return { index: i, kind: "view" as const };
 		if (region_borrowed.has(i)) {
+			if (t.is_array && !t.is_view) return { index: i, kind: "array" as const };
 			const st = arg_mono_struct(t);
 			return { index: i, kind: "borrowed" as const, struct_name: st?.name };
 		}
@@ -277,7 +288,7 @@ export function emit_spawn_task_body(
 	// release path (future release, daemon teardown) reclaims the env's
 	// owned state uniformly.
 	const env_owns = owned_args.some(
-		(o) => o.kind !== "plain" && o.kind !== "borrowed" && o.kind !== "string-transfer",
+		(o) => !["plain", "borrowed", "array", "view", "string-transfer"].includes(o.kind),
 	);
 	if (env_owns) {
 		// The arg structs' destructors may not be declared yet (a spawn
@@ -344,7 +355,7 @@ export function emit_spawn_task_body(
 /** One spawn argument's env-ownership classification (Phase 3d). */
 export interface OwnedArg {
 	index: number;
-	kind: "string" | "string-transfer" | "struct" | "borrowed" | "plain";
+	kind: "string" | "string-transfer" | "struct" | "borrowed" | "array" | "view" | "plain";
 	struct_name?: string;
 	owns?: boolean;
 	string_fields?: string[];
@@ -408,6 +419,10 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 			status.code += `\t_args->arg${i} = nomen_str_dup(`;
 			build_node(call.params[i], status);
 			status.code += ");\n";
+		} else if (owned?.kind === "view") {
+			status.code += `\t_args->arg${i} = `;
+			c_view_string_arg(call.params[i], status);
+			status.code += ";\n";
 		} else if (owned?.kind === "string-transfer") {
 			// D3 transfer: the env owns nothing — pack the pair raw and drop
 			// the donor's scope-exit free (the wrapped callee's param
@@ -477,9 +492,12 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 			build_node(call.params[i], status);
 			status.code += ");\n";
 		} else {
+			// An array is already an address; a `ref` parameter passed on is too.
+			status.suppress_dereference = owned?.kind === "array" && call.params[i].node_type === "value";
 			status.code += `\t_args->arg${i} = `;
 			build_node(call.params[i], status);
 			status.code += ";\n";
+			status.suppress_dereference = false;
 		}
 	}
 	if (returns_value) {

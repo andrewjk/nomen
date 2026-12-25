@@ -7824,6 +7824,14 @@ Four lifetime rules apply on top of it:
   original, move it out, pass it as mutable or mutate it through a `ref self`
   method, because the task is reading it. `Task` handles are exempt: sharing a
   handle and then cancelling it is how you coordinate.
+- **A `ref` argument belongs to one task until the block exits.** The task writes
+  through it while it runs, so nothing else may use that root before the
+  closing brace: no other task (by `ref` or as a borrow), and not the code in the
+  block, which can neither read it, write it nor pass it on. A loop inside the
+  block can't lend the same root on every pass either. Different fields of one
+  struct can go to different tasks. Types that synchronise themselves (`Atomic`,
+  `Locked`, `Mutex`, `Channel`, `Task`, `Nursery`, and structs made only of them)
+  can be lent to any number of tasks.
 - **Detach owns its captures.** A detached daemon is never joined, so
   `.detach()` rejects every shared (non-`mv`) capture. To share app-lifetime
   state, declare it at the root scope. Globals are exempt because they live as
@@ -7831,6 +7839,28 @@ Four lifetime rules apply on top of it:
 
 Moved and copied arguments (scalars, strings, `mv T`) are exempt from the
 freeze, because nothing is borrowed.
+
+```
+func fill = (ref List<int> items, int n) {
+    items.push(n)
+}
+
+var evens = List<int>()
+var odds = List<int>()
+async {
+    Thread(fill(ref evens, 2)).start()
+    Thread(fill(ref odds, 1)).start()     // fine: a different list
+    // Thread(fill(ref evens, 4)).start() // error: 'evens' is lent by `ref`
+}
+async {
+    Thread(fill(ref evens, 4)).start()    // fine: the first task has finished
+}
+```
+
+Structs, numbers, `bool`, `char`, plain enums and arrays can be lent by `ref`. A
+number or array needs an `async` block to be lent in, unless it is a global. A
+`ref string`, a `ref` nullable and a `ref` enum with a payload can't cross to a
+task: return the new value instead, or share it through a `Locked<T>`.
 
 ### WeakHandle
 

@@ -133,11 +133,16 @@ import { check_partial_move } from "./utils/partial_moves.ts";
 import { reject_read_only_change } from "./utils/read_only.ts";
 import { readonly_field_on_path } from "./utils/readonly_path.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
-import { enforce_not_iterated, enforce_root_not_frozen } from "./utils/spawn_region.ts";
+import {
+	enforce_not_iterated,
+	enforce_place_not_frozen,
+	enforce_root_not_frozen,
+} from "./utils/spawn_region.ts";
 import { place_name } from "./utils/split_swaps.ts";
 import { maybe_mark_borrow_to_string_arg } from "./utils/string_mutation_scan.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { borrows_coalesce, reject_borrowed_coalesce } from "./utils/take_owned.ts";
+import { is_self_synchronised } from "./utils/task_lends.ts";
 import { is_value_struct_conformer } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
@@ -1001,6 +1006,11 @@ export default function check_function_call(
 				// The callee may also WRITE a scalar ref argument (`ref int i`);
 				// a place stamp naming it (`items[i]`) and its `!=` facts die.
 				if (param_value) downgrade_place_stamps(param_value, status);
+			}
+			// Nor may it hand out what a task is using. (A spawned call's own
+			// arguments are lent once it is resolved.)
+			if (status.spawned_call !== node && !is_self_synchronised(param_type, status)) {
+				enforce_place_not_frozen(param, status);
 			}
 			// Declared field effects rule 3: forwarding the current function's
 			// clause-bound parameter (or a field path into it) must stay inside

@@ -97,6 +97,7 @@ import {
 } from "./utils/resolve_declared_type.ts";
 import { enforce_detach_owns_captures, enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import { hoist_viewed_struct } from "./utils/take_owned.ts";
+import { is_self_synchronised } from "./utils/task_lends.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
@@ -205,8 +206,12 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		node.access.node_type === "access_field" && node.target.node_type === "value";
 	const saved_access_target = status.access_target;
 	if (field_of_value) status.access_target = node.target;
+	const chain = status.access_chain;
+	const outer = chain?.target === node ? chain.outer : node;
+	status.access_chain = { target: node.target, outer };
 	const target_ok = check_node(node.target, status);
 	status.access_target = saved_access_target;
+	status.access_chain = chain;
 	if (!target_ok) {
 		return false;
 	}
@@ -2003,10 +2008,10 @@ export function check_access_function_node(
 				// R3: a frozen root (borrowed by a spawned task until the
 				// `async` block exits) cannot be mutated — a `ref self` call
 				// writes the storage the task is reading. EXCEPT a protected
-				// slot (STRUCT_PLAN_3 N4): Atomic's methods are the
-				// sanctioned lock-free mutation path through a borrowed
-				// capture.
-				if (!target_type.name?.startsWith("Atomic")) {
+				// slot (STRUCT_PLAN_3 N4): the methods of an Atomic, a lock
+				// or a channel are the sanctioned mutation path through a
+				// borrowed capture.
+				if (!is_self_synchronised(target_type, status)) {
 					enforce_root_not_frozen(target_name, status, node.start, []);
 				}
 				// Record that this local is mutated through a ref-self call,
@@ -2026,7 +2031,9 @@ export function check_access_function_node(
 		} else if (owner) {
 			// R3: a field-path receiver (`z.animals.push(...)`) mutates the
 			// ROOT variable's storage — frozen roots stay const.
-			enforce_root_not_frozen(owner, status, node.start, root_and_path_of(target)?.path);
+			if (!is_self_synchronised(target_type, status)) {
+				enforce_root_not_frozen(owner, status, node.start, root_and_path_of(target)?.path);
+			}
 			// The call writes the root variable's storage, so the warning pass
 			// must not recommend `const` for it (nor for a `ref` alias's source).
 			status.mutated_local_names?.add(owner);

@@ -40,18 +40,17 @@ export default interface CheckStatus {
 	 */
 	nursery_scope_depths?: number[];
 	/**
-	 * Per-async-block frames of FROZEN roots (N1a R3): a variable borrowed
-	 * into a spawned task is const from the construction until the block
-	 * exits. One Map per enclosing async block (root name → the spawn that
-	 * lent it, e.g. "the 'worker' spawn" — the disclosure when a write
-	 * conflicts), pushed by check_async_block_node. Block clones (if/while
-	 * bodies inside the block) share the innermost Map BY REFERENCE — the
-	 * freeze lasts to the block exit, not to the construction's branch
-	 * exit — and the whole frame dies with the block's cloned status.
-	 * Enforced by enforce_root_not_frozen (spawn_region.ts) from every
-	 * mutation path.
+	 * What each enclosing async block has lent to its tasks (N1a R3): a
+	 * variable borrowed into a spawned task is const, and one lent by `ref`
+	 * is that task's alone, from the construction until the block exits.
+	 * One frame per block, pushed by check_async_block_node. Block clones
+	 * (if/while bodies inside the block) share the frames BY REFERENCE — a
+	 * lend lasts to the block exit, not to the construction's branch exit —
+	 * and a frame dies with the block's cloned status. Enforced by
+	 * enforce_root_not_frozen (spawn_region.ts) from every mutation path,
+	 * and by task_lends.ts at each spawn and read.
 	 */
-	nursery_frozen_roots?: Map<string, string>[];
+	nursery_frozen_roots?: import("./utils/task_lends.ts").NurseryFrame[];
 	/**
 	 * Containers a for-of loop is iterating (`for x of rs` → `rs`, `for x of
 	 * self.items` → `self` + `["items"]`). The loop body may read them but
@@ -91,6 +90,9 @@ export default interface CheckStatus {
 	 *  `root.field`): a partially moved root may still be read through its
 	 *  remaining fields. */
 	access_target?: object;
+	/** The outermost access around the target being checked (`a.b.c` while
+	 *  its `a` is), for the field path a read of the target takes. */
+	access_chain?: { target: object; outer: import("../nodes/BaseNode.ts").default };
 	/**
 	 * The closure lambda whose body is currently being checked, if any
 	 * (CLOSURE.md Phase 2). References below `function_value_base`

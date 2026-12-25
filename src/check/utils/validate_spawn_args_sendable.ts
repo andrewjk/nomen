@@ -1,4 +1,5 @@
 import add_error from "../../add_error.ts";
+import { SCALAR_TYPES } from "../../built_in_types.ts";
 import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type Type from "../../nodes/Type.ts";
@@ -10,6 +11,25 @@ import {
 	spawn_arg_root_name,
 } from "./spawn_region.ts";
 import type_from_value_node from "./type_from_value_node.ts";
+import type_name from "./type_name.ts";
+
+function is_struct_name(name: string | undefined, status: CheckStatus): boolean {
+	return status.structs.some((s) => s.name === name && !s.is_simple_type);
+}
+
+/** Whether a non-struct value can be lent to a task by `ref`: a number, a
+ *  bool, a plain enum or bitset, or an array of values. A string's (or a
+ *  payload enum's) old value is freed by the caller after an ordinary call,
+ *  which a task's caller has left behind; a nullable or view has no slot. */
+function can_lend_by_ref(type: Type, status: CheckStatus): boolean {
+	if (!type.name || type.is_nullable || type.is_view || type.elem || type.is_nullable_array) {
+		return false;
+	}
+	if (type.is_array) return true;
+	const enumeration = status.enums.find((e) => e.name === type.name);
+	if (enumeration) return !enumeration.cases.some((c) => c.params.length);
+	return SCALAR_TYPES.includes(type.name) || status.bitsets.some((b) => b.name === type.name);
+}
 
 /**
  * Validate a spawn's packed arguments (CLOSURE.md Phase 3d; the shrunk
@@ -70,6 +90,34 @@ export default function validate_spawn_args_sendable(
 		// const while the callee mutates through the ref. Outside a nursery
 		// the pack keeps the env copy (no join to bound the borrow).
 		const callee_param = callee_params?.[i];
+		// The scalar and array forms pass an address too, so they take the
+		// same rules — and have nothing to fall back on without a join.
+		const by_address = arg_type.is_array || !is_struct_name(arg_type.name, status);
+		if (callee_param?.type?.is_ref && arg_type.name && by_address) {
+			const donor = spawn_arg_root_name(param);
+			const global_donor =
+				donor !== undefined && !!status.values.findLast((v) => v.name === donor)?.is_global;
+			if (!can_lend_by_ref(arg_type, status)) {
+				add_error(
+					status,
+					"spawn_argument_ref_unsupported",
+					`a task can't take a \`ref ${type_name(arg_type)}\` — return the new value from the task instead, or share it through a Locked<T> or Channel`,
+					param.start,
+				);
+			} else if (!inside_nursery && !global_donor) {
+				add_error(
+					status,
+					"spawn_argument_ref_unbounded",
+					`a task can only take '${donor ?? "a value"}' by \`ref\` inside an 'async' block — outside one, nothing keeps it alive until the task ends`,
+					param.start,
+				);
+			} else {
+				if (!call.region_borrowed_args) call.region_borrowed_args = [];
+				if (!call.region_borrowed_args.includes(i)) call.region_borrowed_args.push(i);
+				enforce_spawn_arg_region(call, param, arg_type, status, true, task_label);
+			}
+			continue;
+		}
 		if (
 			inside_nursery &&
 			callee_param?.type?.is_ref &&
@@ -83,7 +131,7 @@ export default function validate_spawn_args_sendable(
 			if (st) {
 				if (!call.region_borrowed_args) call.region_borrowed_args = [];
 				if (!call.region_borrowed_args.includes(i)) call.region_borrowed_args.push(i);
-				enforce_spawn_arg_region(param, arg_type, status, true, task_label);
+				enforce_spawn_arg_region(call, param, arg_type, status, true, task_label);
 				continue;
 			}
 		}
@@ -121,21 +169,22 @@ export default function validate_spawn_args_sendable(
 			}
 			if (!call.region_borrowed_args) call.region_borrowed_args = [];
 			if (!call.region_borrowed_args.includes(i)) call.region_borrowed_args.push(i);
-			if (inside_nursery) enforce_spawn_arg_region(param, arg_type, status, false, task_label);
+			if (inside_nursery)
+				enforce_spawn_arg_region(call, param, arg_type, status, false, task_label);
 			continue;
 		}
 		// R1: a `view`-typed argument is a borrow of its source — region-
 		// checked + frozen inside a nursery (outside one, the env's pair
 		// copy has no join to bound it; the shipped posture applies).
 		if (inside_nursery && arg_type.is_view && !arg_type.is_array) {
-			enforce_spawn_arg_region(param, arg_type, status, false, task_label);
+			enforce_spawn_arg_region(call, param, arg_type, status, false, task_label);
 			continue;
 		}
 		if (is_sendable_type(arg_type.name, status)) {
 			// The Sendable gate waves SHARED class/trait references through —
 			// inside an `async { }` block their donor must still join-bound
 			// (STRUCT_PLAN_3 N1a R2 / N1b E3, in spawn_region.ts).
-			enforce_spawn_arg_region(param, arg_type, status, false, task_label);
+			enforce_spawn_arg_region(call, param, arg_type, status, false, task_label);
 			continue;
 		}
 		add_error(

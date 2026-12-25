@@ -50,6 +50,42 @@ pub func main = () {
 		});
 	});
 
+	describe("spec: concurrency - Sendable, ref lends", () => {
+		const program = (extra: string) => `
+func fill = (ref List<int> items, int n) {
+	items.push(n)
+}
+
+pub func main = () {
+	var evens = List<int>()
+	var odds = List<int>()
+	async {
+		Thread(fill(ref evens, 2)).start()
+		Thread(fill(ref odds, 1)).start()
+		${extra}
+	}
+	async {
+		Thread(fill(ref evens, 4)).start()
+	}
+}
+`;
+
+		test("each task has its own root, and the next block may lend it again", () => {
+			expect(compile_module(program(""))).toEqual([]);
+		});
+
+		test("a root can't be lent to two tasks of one block", () => {
+			let found: string[];
+			try {
+				const errors = compile_module(program("Thread(fill(ref evens, 4)).start()"));
+				found = errors.map((e) => e.message);
+			} catch (e) {
+				found = [(e as Error).message];
+			}
+			expect(found.join("\n")).toContain("'evens' is lent by `ref` to the 'fill' spawn");
+		});
+	});
+
 	describe("spec: concurrency - spawn", () => {
 		test("a Thread construction is a storable value started later", () => {
 			// SPEC.md, "Thread": the construction binds its arguments eagerly;

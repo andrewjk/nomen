@@ -22,6 +22,7 @@ import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
+import { emit_address_of } from "./build_access_node.ts";
 import { emit_struct_address_param } from "./build_declaration_node.ts";
 import build_node from "./build_node.ts";
 import { ensure_concurrency_runtime_a64, ensure_weak_runtime_a64 } from "./build_spawn_node.ts";
@@ -29,9 +30,11 @@ import { emit_strdup } from "./utils/audit.ts";
 import { mark_moved_if_struct, transfer_string_donor } from "./utils/auto_destroy.ts";
 import { emit_descriptor_address, materialize_func_value_a64 } from "./utils/closure_a64.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
+import emit_fixed_array_arg from "./utils/fixed_array_arg.ts";
 import { emit_var_address } from "./utils/stack_var.ts";
 import { allocate_stack_space } from "./utils/stack_var.ts";
 import { get_enum_size, get_struct_size } from "./utils/struct_layout.ts";
+import { emit_view_string_arg } from "./utils/view_value.ts";
 
 // Allocate and zero the task's result cell. `Task.result()`'s register
 // path loads and zeroes a 16-byte pair (a fat string's ptr/len), so the
@@ -202,10 +205,18 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 	//     `region_borrowed_args` — a mv struct passed bare inside an
 	//     `async { }` block) — the helper stores the donor's pointer; the
 	//     env owns nothing and the R3 freeze keeps the donor const.
+	//   - "ref": the address of a scalar or fixed-size array lent by `ref`.
 	//   - "plain": a scalar word.
 	const arg_types = spawn_arg_types(call, status);
 	const region_borrowed = new Set(call.region_borrowed_args ?? []);
-	type ArgClass = "string" | "string-transfer" | "view" | "struct-copy" | "struct-borrow" | "plain";
+	type ArgClass =
+		| "string"
+		| "string-transfer"
+		| "view"
+		| "struct-copy"
+		| "struct-borrow"
+		| "ref"
+		| "plain";
 	const arg_classes: ArgClass[] = [];
 	const arg_c_types: string[] = [];
 	const struct_mono_names: string[] = [];
@@ -242,6 +253,15 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 			struct_owns.push(false);
 			struct_string_fieldss.push([]);
 			is_value_struct_arg.push(false);
+		} else if (t.is_array && !t.is_view) {
+			// Whatever it holds, an array rides as its address.
+			const is_lent = region_borrowed.has(i) && t.storage_kind === "stack_array";
+			arg_classes.push(is_lent ? "ref" : "plain");
+			arg_c_types.push("void *");
+			struct_mono_names.push("");
+			struct_owns.push(false);
+			struct_string_fieldss.push([]);
+			is_value_struct_arg.push(false);
 		} else if (is_class || is_trait) {
 			// A CLASS/TRAIT arg is a SHARED POINTER (the Sendable contract):
 			// the env stores the instance pointer as-is and owns nothing —
@@ -274,6 +294,13 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 				struct_owns.push(false);
 				struct_string_fieldss.push([]);
 			}
+		} else if (region_borrowed.has(i)) {
+			arg_classes.push("ref");
+			arg_c_types.push("void *");
+			struct_mono_names.push("");
+			struct_owns.push(false);
+			struct_string_fieldss.push([]);
+			is_value_struct_arg.push(false);
 		} else {
 			arg_classes.push("plain");
 			// A float rides an x register here (its bits, as everywhere in
@@ -565,6 +592,14 @@ export default function build_magic_ctor_node(node: FunctionCallNode, status: Bu
 				// Class/trait args keep the plain staging — build_node yields
 				// the instance POINTER, which is the value the env stores.
 				emit_struct_address_param(call.params[i], status);
+			} else if (arg_classes[i] === "view") {
+				emit_view_string_arg(call.params[i], status);
+			} else if (arg_classes[i] === "ref") {
+				// The address an ordinary call passes, an array's first element's.
+				const callee_type = callee_non_self_params?.[i]?.type;
+				if (!emit_fixed_array_arg(call.params[i], callee_type, true, status, true)) {
+					emit_address_of(call.params[i], status);
+				}
 			} else {
 				build_node(call.params[i], status);
 				// D3 transfer: materialize a non-heap donor (the env packs the

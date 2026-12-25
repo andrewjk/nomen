@@ -1701,6 +1701,7 @@ export function spawn_arg_c_types(call: FunctionCallNode, status: BuildStatus): 
 		// A heap array (`Array<float>`) rides as its `struct Array_<T> *`
 		// handle, not as its element type.
 		if (t.is_array && !t.is_view) return `struct Array_${mono_name} *`;
+		if (t.is_view) return "nomen_view";
 		const is_class = !!status.structs.find((s) => s.name === mono_name && s.is_class);
 		const is_trait = !!status.traits.find((t) => t.name === mono_name);
 		if (is_class || is_trait) return `struct ${mono_name} *`;

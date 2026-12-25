@@ -675,6 +675,17 @@ what is task-specific is the region, not the spelling:
   it). Outside a nursery there is no join — mv structs
   cannot cross bare at all (compile error: spawn it inside a block as a
   borrowed read, or move it in).
+- **Lend** (`ref T`, inside `async { }` only): a mutable borrow. The same root
+  rule applies, and the root is that one task's until the block exits: no
+  other task may take it (by `ref` or as a borrow, or by the same spawn on a
+  loop's next pass), and the block itself may not read, write or pass it on.
+  Coroutines get the same rule, since the pool runs them on any worker.
+  Disjoint fields are separate roots, and two spawns that can't both run
+  (arms of one `if`, or a spawn before a `break` or `return`) don't
+  conflict. Waiting on the first task doesn't end the lend: use two `async`
+  blocks. Self-synchronised types (`Atomic`, `Locked`, `Mutex`, `Channel`,
+  `Task`, `Nursery`, and structs made only of them) are exempt. Writes to a
+  global from inside a task are not checked.
 - **Copy** (everything else): scalars, strings (deep-copied at pack), and
   plain-data value structs (byte-copied) — the task holds independent
   values.

@@ -618,7 +618,10 @@ block: don't return it, store it in an outer `view` or capture it in a closure.
 `.start()` needs an enclosing `async { }` block (`main` isn't implicitly
 async). The block waits for its tasks; an early exit or a `timeout` cancels
 them. A task can't leave its block, so don't store it in an outer variable or
-return it. To get one value with a timeout, `let` it from an `async` value,
+return it. A variable passed to a task by `ref` is that task's until the block
+exits: don't read it, write it or give it to another task before then (lend
+other fields or variables, use a second `async` block, or share a `Locked<T>`,
+`Atomic` or `Channel`). To get one value with a timeout, `let` it from an `async` value,
 which waits for the task:
 
 ```nomen

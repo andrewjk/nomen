@@ -10,6 +10,7 @@ import { const_literal, enclosing_const_declaration } from "./utils/literal_cons
 import { note_borrow_read } from "./utils/loop_borrows.ts";
 import { is_partially_moved } from "./utils/partial_moves.ts";
 import { reject_borrowed_payload_move } from "./utils/take_owned.ts";
+import { enforce_not_lent_by_ref } from "./utils/task_lends.ts";
 import type_from_value from "./utils/type_from_value.ts";
 
 // Names other languages use for values Nomen spells differently.
@@ -188,6 +189,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		return false;
 	}
 	if (!is_replaced) note_borrow_read(decl_index, node.start, status);
+	if (!status.is_assignment_target) enforce_not_lent_by_ref(node, status);
 	if (decl_value?.is_null && !status.allow_null_value && !status.is_assignment_target) {
 		add_error(status, "variable_may_be_null", `Variable '${node.value}' may be null`, node.start);
 		return false;
