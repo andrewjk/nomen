@@ -2098,6 +2098,12 @@ export default function check_function_call(
 			// is name-keyed in both backends); struct containers take the
 			// field-path tranche too.
 			in_place_receiver_ok(self_value, self_path, self_target, status, !in_place_store_is_array);
+		// `set_slot_ptr` borrows the key and copies it in, where `set` takes a
+		// struct key over from its `mv` argument: a struct key goes through `set`.
+		const key_type = func.params[1]?.type.name;
+		const struct_key = status.structs.some(
+			(s) => s.name === key_type && !s.is_simple_type && !s.is_class,
+		);
 		const in_place_store_kind: "slot_ptr" | "set_slot_ptr" | undefined =
 			(in_place_store_is_array ? func.name === "set" : true) &&
 			func_param === func.params[func.params.length - 1] &&
@@ -2115,7 +2121,9 @@ export default function check_function_call(
 				? in_place_store_is_array
 					? "slot_ptr"
 					: in_place_store_trait("KeyBorrowable", "set_slot_ptr")
-						? "set_slot_ptr"
+						? struct_key
+							? undefined
+							: "set_slot_ptr"
 						: in_place_store_trait("SlotStorable", "slot_ptr")
 							? "slot_ptr"
 							: undefined

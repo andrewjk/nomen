@@ -10,6 +10,28 @@ describe("map", () => {
 
 	describe("Map set and get", () => {
 		batch.test(
+			"a struct key with a value built in the call",
+			`
+mv struct Version: Hashable, Equatable {
+	mv string label
+	var int major
+}
+mv struct Person {
+	mv string name
+	mv List<int> scores
+}
+var people = Map<Version, Person>()
+for i of 0..4 {
+	people.set(Version("v\\{i % 2}", i % 2), Person("p\\{i}", List<int>()))
+}
+Console.write("\\{people.length} \\{people.get_or_panic(Version("v1", 1)).name}")
+`,
+			"map_struct_key_in_place",
+			"2 p3",
+			{ js: true },
+		);
+
+		batch.test(
 			"power-of-two strided keys, set, get and remove",
 			`
 // int keys hash to themselves; Map mixes the hash before taking a slot, so
