@@ -269,16 +269,17 @@ pub func main = () {
 
 Control flow: Valen's checker scouts a loop body's invalidations and
 replays them before the body, because a reference there can outlive an
-iteration. Nomen's branch union (`persist_invalidated`) performs the same
-merge, and the loop replay is unnecessary: borrows are scope-bound and
-loop-body locals are cleaned up each iteration (MEMORY.md, "Loops"), so no
-borrow exists across iterations for a pre-pass to hoist. Pinned by probe
-tests in
-[test/borrow-loop-invalidation.test.ts](../test/borrow-loop-invalidation.test.ts):
-a borrow taken before a loop, invalidated by a `ref self` call inside the
-body, is rejected after the loop (for and while, including a branch-union
-case); a body-local borrow invalidated later in the same body is rejected;
-a use before the invalidating call — or a re-fetch after it — is accepted.
+iteration. The same is true in Nomen: a borrow taken before a loop, read at the
+top of the body and invalidated further down, is dead from the second pass on.
+Nomen checks the body once and compares two lists instead of replaying it
+(`src/check/utils/loop_borrows.ts`): the borrows the body reads as it found
+them, and those that some way into the next pass (the end of the body or a
+`continue`) leaves invalidated. A borrow on both is an error, reported at the
+read. Taking the borrow again before the pass ends takes it off the second
+list. After the loop, `persist_invalidated` merges what the body invalidated,
+as a branch does, and what a `break` or `continue` left invalidated is merged
+too. Pinned by
+[test/borrow-loop-invalidation.test.ts](../test/borrow-loop-invalidation.test.ts).
 
 ## The blog's examples in Nomen
 

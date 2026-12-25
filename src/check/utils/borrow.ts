@@ -6,7 +6,9 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import type StackValue from "../StackValue.ts";
 import { is_indexable } from "./indexable.ts";
+import { note_invalidation } from "./loop_borrows.ts";
 import { is_owning_ref_type } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 import value_from_value_node from "./value_from_value_node.ts";
@@ -496,11 +498,9 @@ export function is_element_borrow_value(value: BaseNode | undefined, status: Che
  * self` receiver path keeps poisoning everything).
  */
 export function invalidate_element_borrows_of(status: CheckStatus, owner: string) {
-	for (const v of status.values) {
-		if (v.borrowed_from === owner && v.is_element_borrow) {
-			v.borrow_invalidated = true;
-		}
-	}
+	const hits = (v: StackValue) => v.borrowed_from === owner && !!v.is_element_borrow;
+	for (const v of status.values) if (hits(v)) v.borrow_invalidated = true;
+	note_invalidation(hits, status);
 }
 
 /**
@@ -528,16 +528,19 @@ export function invalidate_element_borrows_of(status: CheckStatus, owner: string
  * backing buffer is reclaimed immediately on reassignment — need this.
  */
 export function invalidate_view_borrows_of(status: CheckStatus, owner: string, fields?: string[]) {
+	// With a declared field-effect set (FIELD_EFFECTS.md), only the
+	// borrows taken through a declared field die; a view slice
+	// borrowed from another field of the same owner survives.
+	const hits = (v: StackValue) =>
+		v.borrowed_from === owner &&
+		!!v.type?.is_view &&
+		(fields === undefined || declared_fields_cover_path(fields, v.borrowed_via));
+	note_invalidation(hits, status);
 	for (const v of status.values) {
 		if (!v.borrowed_from && !v.view_field_owners?.size) continue;
 		const field_borrows = v.has_view_borrows && !!v.view_field_owners?.has(owner);
 		if (v.borrowed_from === owner && v.type?.is_view) {
-			// With a declared field-effect set (FIELD_EFFECTS.md), only the
-			// borrows taken through a declared field die; a view slice
-			// borrowed from another field of the same owner survives.
-			if (fields === undefined || declared_fields_cover_path(fields, v.borrowed_via)) {
-				v.borrow_invalidated = true;
-			}
+			if (hits(v)) v.borrow_invalidated = true;
 		} else if (field_borrows) {
 			const attributed = v.view_field_source_of
 				? [...v.view_field_source_of.entries()].filter(([, src]) => src === owner)
@@ -602,31 +605,30 @@ export function invalidate_borrows_of(
 	fields?: string[],
 	place?: { via_prefix: string; index?: BaseNode },
 ) {
-	for (const v of status.values) {
-		if (v.borrowed_from === owner && !v.has_view_borrows) {
-			if (place && v.is_element_borrow && via_under_prefix(v.borrowed_via, place.via_prefix)) {
-				// Place-scoped: survive only when the slot written is provably
-				// a different one.
-				if (!place_index_disjoint(v.borrowed_via, place.index, status)) {
-					v.borrow_invalidated = true;
-				}
-			} else if (
-				fields !== undefined &&
-				fields.length > 0 &&
-				v.is_element_borrow &&
-				split_place_via(v.borrowed_via).index !== undefined &&
-				split_place_via(v.borrowed_via).path === ""
-			) {
-				// A pure-index stamp (`[0]` — bare-receiver slot borrow) under a
-				// NON-modeled mutator: the stamp carries no field, and the
-				// borrow aliases the receiver's own storage, which any declared
-				// set of that receiver's methods names → poisoned.
-				v.borrow_invalidated = true;
-			} else if (fields === undefined || declared_fields_cover_path(fields, v.borrowed_via)) {
-				v.borrow_invalidated = true;
-			}
+	const hits = (v: StackValue): boolean => {
+		if (v.borrowed_from !== owner || v.has_view_borrows) return false;
+		if (place && v.is_element_borrow && via_under_prefix(v.borrowed_via, place.via_prefix)) {
+			// Place-scoped: survive only when the slot written is provably
+			// a different one.
+			return !place_index_disjoint(v.borrowed_via, place.index, status);
 		}
-	}
+		if (
+			fields !== undefined &&
+			fields.length > 0 &&
+			v.is_element_borrow &&
+			split_place_via(v.borrowed_via).index !== undefined &&
+			split_place_via(v.borrowed_via).path === ""
+		) {
+			// A pure-index stamp (`[0]` — bare-receiver slot borrow) under a
+			// NON-modeled mutator: the stamp carries no field, and the
+			// borrow aliases the receiver's own storage, which any declared
+			// set of that receiver's methods names → poisoned.
+			return true;
+		}
+		return fields === undefined || declared_fields_cover_path(fields, v.borrowed_via);
+	};
+	for (const v of status.values) if (hits(v)) v.borrow_invalidated = true;
+	note_invalidation(hits, status);
 	// A ref-mutation of an owner also invalidates struct view-field borrows.
 	invalidate_view_borrows_of(status, owner, fields);
 }

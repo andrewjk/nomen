@@ -3,6 +3,7 @@ import BreakNode from "../nodes/BreakNode.ts";
 import ContinueNode from "../nodes/ContinueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import clone_status from "./utils/clone_status.ts";
+import { note_loop_exit } from "./utils/loop_borrows.ts";
 import { report_unended } from "./utils/must_end.ts";
 
 export default function check_break_or_continue_node(
@@ -38,5 +39,6 @@ export default function check_break_or_continue_node(
 			node.start,
 		);
 	}
+	if (found) note_loop_exit(node.node_type as "break" | "continue", status);
 	if (node.node_type === "continue") status.loop_continues?.push(clone_status(status));
 }

@@ -57,10 +57,7 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
-import {
-	take_lambda_param_types,
-	wrapper_unwraps_to_array,
-} from "./utils/generic_arg_wrap.ts";
+import { take_lambda_param_types, wrapper_unwraps_to_array } from "./utils/generic_arg_wrap.ts";
 import {
 	unwrap_generic_call,
 	wrap_args_for_params,
@@ -1966,6 +1963,7 @@ function check_magic_ctor(node: FunctionCallNode, status: CheckStatus, name: str
 	}
 
 	const call = first as FunctionCallNode;
+	status.spawned_call = call;
 	if (!check_function_call_node(call, status)) {
 		add_error(
 			status,
@@ -4527,7 +4525,13 @@ function bind_func_arguments(
 		const lambda = arg.node_type === "func" ? (arg as FunctionNode) : undefined;
 		// The written parameter types first: a lambda's result may rest on them.
 		param.func_params?.forEach((p, j) =>
-			unify_type_params(p.type, signature.func_params?.[j]?.type, type_params, substitution, status),
+			unify_type_params(
+				p.type,
+				signature.func_params?.[j]?.type,
+				type_params,
+				substitution,
+				status,
+			),
 		);
 		if (!result?.name) continue;
 		if (!type_params.some((tp) => !substitution.has(tp) && type_mentions_names(result, [tp]))) {

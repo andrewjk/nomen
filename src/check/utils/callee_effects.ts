@@ -1,0 +1,706 @@
+import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
+import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
+import type AccessNode from "../../nodes/AccessNode.ts";
+import type AssignmentNode from "../../nodes/AssignmentNode.ts";
+import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
+import type DeclarationNode from "../../nodes/DeclarationNode.ts";
+import type ForLoopNode from "../../nodes/ForLoopNode.ts";
+import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
+import type FunctionNode from "../../nodes/FunctionNode.ts";
+import type GroupedNode from "../../nodes/GroupedNode.ts";
+import type IndexNode from "../../nodes/IndexNode.ts";
+import type MatchNode from "../../nodes/MatchNode.ts";
+import type OperationNode from "../../nodes/OperationNode.ts";
+import type SpawnNode from "../../nodes/SpawnNode.ts";
+import type StructNode from "../../nodes/StructNode.ts";
+import type Type from "../../nodes/Type.ts";
+import type ValueNode from "../../nodes/ValueNode.ts";
+import type { WithInfo } from "../../parse/parse_with.ts";
+import type CheckStatus from "../CheckStatus.ts";
+import { find_struct } from "./flow_bounds.ts";
+import { grown_fields } from "./loop_facts.ts";
+import is_spawnable_construction from "./spawnable.ts";
+
+/**
+ * What a call may do beyond its signature: the globals it may write, the
+ * locks it takes and the `view` fields it reads, through every function it
+ * calls. Each user function's body is read once, before it is checked, into a
+ * summary; a call's effects are the union over the functions it can reach.
+ *
+ * Library functions can't name a program's globals, so they add nothing of
+ * their own; a function value handed to one counts as called.
+ */
+
+/** A place in the terms of one function: a parameter's, or a global's. */
+export interface Place {
+	/** The parameter's index, for a place rooted at one. */
+	param?: number;
+	/** The global's name, for a place rooted at one. */
+	global?: string;
+	/** Fields from the root. */
+	path: string[];
+}
+
+export interface GlobalWrite {
+	/** `names`, or `state.items` for a field of a global. */
+	path: string;
+	may_null: boolean;
+	/** The fields a method that only grows them grows (`List.push`). */
+	grows?: string[];
+}
+
+export interface Touch extends Place {
+	/** Where it happens; for one in a callee, where that is called. */
+	start: number;
+	/** The callee it happens in. */
+	via?: string;
+}
+
+interface CallEdge {
+	callees: FunctionNode[];
+	/** The caller's places for the callee's parameters. */
+	args: (Place | undefined)[];
+	start: number;
+	/** Not a call: a function value, which something may call later. */
+	is_value?: boolean;
+}
+
+interface Summary {
+	writes: GlobalWrite[];
+	/** Writes inside a lambda, which may run later or not at all. */
+	later_writes: GlobalWrite[];
+	locks: Touch[];
+	view_reads: Touch[];
+	edges: CallEdge[];
+	/** Calls through a function value: it may be any function. */
+	calls_unknown: boolean;
+}
+
+/** What a name in scope stands for. */
+interface Local {
+	place?: Place;
+	type?: Type;
+	/** A `ref` or a class handle: a change through it changes `place`. */
+	aliases?: boolean;
+}
+
+const summaries = new WeakMap<FunctionNode, Summary>();
+
+/** The program's mutable globals, by name. Undefined for a shadowed name. */
+export function mutable_global(name: string, status: CheckStatus) {
+	const value = status.values.findLast((v) => v.name === name);
+	return value?.is_global && value.declaration === "var" && !is_library_start(value.start, status)
+		? value
+		: undefined;
+}
+
+function is_library_start(start: number | undefined, status: CheckStatus): boolean {
+	const boundary = status.library_boundary;
+	return boundary !== undefined && start !== undefined && start >= boundary;
+}
+
+/** Whether the program has a global that a call could change. */
+export function has_mutable_globals(status: CheckStatus): boolean {
+	return status.values.some(
+		(v) => v.is_global && v.declaration === "var" && !is_library_start(v.start, status),
+	);
+}
+
+/** Read every function's body as written, before any of them is checked. */
+export function summarize_functions(status: CheckStatus): void {
+	for (const func of user_functions(status)) summary_of(func, status);
+}
+
+/**
+ * The same for one function. A function or type declared inside another
+ * function isn't listed yet when the program's are read.
+ */
+export function summarize_function(func: FunctionNode, status: CheckStatus): void {
+	if (is_user(func)) summary_of(func, status);
+}
+
+function user_functions(status: CheckStatus): FunctionNode[] {
+	return [...status.functions, ...status.structs.flatMap((s) => s.functions)].filter(is_user);
+}
+
+function is_user(func: FunctionNode): boolean {
+	return !func.is_library && !func.is_foreign;
+}
+
+function summary_of(func: FunctionNode, status: CheckStatus): Summary {
+	let summary = summaries.get(func);
+	if (!summary) {
+		const scope = new Map<string, Local>();
+		const owner = status.structs.find((s) => s.functions.includes(func));
+		func.params.forEach((p, i) => {
+			const type = p.is_self_param && owner ? ({ name: owner.name } as Type) : p.type;
+			scope.set(p.name, { place: { param: i, path: [] }, type, aliases: true });
+		});
+		summary = summarize(func.statements ?? [], scope, status);
+		summaries.set(func, summary);
+	}
+	return summary;
+}
+
+function summarize(
+	nodes: BaseNode[],
+	outer: Map<string, Local>,
+	status: CheckStatus,
+	/** `nodes` are the program's own statements: they declare globals. */
+	at_top = false,
+): Summary {
+	const out: Summary = {
+		writes: [],
+		later_writes: [],
+		locks: [],
+		view_reads: [],
+		edges: [],
+		calls_unknown: false,
+	};
+	const top_scope = new Map(outer);
+	/** How many lambdas deep the walk is. */
+	let later = 0;
+
+	const place_of = (node: BaseNode | undefined, scope: Map<string, Local>): Place | undefined => {
+		if (!node) return undefined;
+		if (node.node_type === "grouped") return place_of((node as GroupedNode).value, scope);
+		if (node.node_type === "value") {
+			const name = (node as ValueNode).value;
+			const local = scope.get(name);
+			if (local) return local.place;
+			return program_global(name, status) ? { global: name, path: [] } : undefined;
+		}
+		if (node.node_type !== "access") return undefined;
+		const { target, access } = node as AccessNode;
+		if (access.node_type !== "access_field") return undefined;
+		const base = place_of(target, scope);
+		return base && { ...base, path: [...base.path, (access as AccessFieldNode).name] };
+	};
+
+	const type_of = (node: BaseNode | undefined, scope: Map<string, Local>): Type | undefined => {
+		if (!node) return undefined;
+		if (node.node_type === "grouped") return type_of((node as GroupedNode).value, scope);
+		if (node.node_type === "value") {
+			const name = (node as ValueNode).value;
+			const local = scope.get(name);
+			if (local) return local.type;
+			const decl = program_global(name, status);
+			return decl && (decl.type?.name ? decl.type : type_of(decl.value, new Map()));
+		}
+		if (node.node_type === "func_call") {
+			const { name } = node as FunctionCallNode;
+			return status.structs.some((s) => s.name === name) ? ({ name } as Type) : undefined;
+		}
+		if (node.node_type !== "access") return undefined;
+		if ((node as AccessNode).access.node_type !== "access_field") return undefined;
+		return field_of(node as AccessNode, scope)?.type;
+	};
+
+	const field_of = (node: AccessNode, scope: Map<string, Local>): DeclarationNode | undefined => {
+		const owner = find_struct(type_of(node.target, scope), status);
+		return owner?.fields.find((f) => f.name === node.access.name);
+	};
+
+	/** The storage a target is part of: `names` for `names.at(0).x`. */
+	const storage_of = (
+		node: BaseNode,
+		scope: Map<string, Local>,
+	): { place: Place; name?: string } | undefined => {
+		const place = place_of(node, scope);
+		if (place) {
+			return { place, name: node.node_type === "value" ? (node as ValueNode).value : undefined };
+		}
+		if (node.node_type === "access") return storage_of((node as AccessNode).target, scope);
+		if (node.node_type === "index") return storage_of((node as IndexNode).target, scope);
+		if (node.node_type === "grouped") return storage_of((node as GroupedNode).value, scope);
+		return undefined;
+	};
+
+	const write = (
+		node: BaseNode,
+		scope: Map<string, Local>,
+		value?: BaseNode,
+		grows?: string[],
+	): void => {
+		const target = storage_of(node, scope);
+		if (target?.place.global === undefined) return;
+		// Assigning a local that only holds a copy.
+		if (target.name && scope.has(target.name) && !scope.get(target.name)!.aliases) return;
+		const path = [target.place.global, ...target.place.path].join(".");
+		const may_null = !!value && !never_null(value, status);
+		(later ? out.later_writes : out.writes).push({ path, may_null, grows });
+	};
+
+	const add_edge = (edge: CallEdge): void => {
+		edge.callees = edge.callees.filter(is_user);
+		if (edge.callees.length) out.edges.push(later ? { ...edge, is_value: true } : edge);
+	};
+
+	const visit_all = (list: (BaseNode | undefined)[], scope: Map<string, Local>): void => {
+		for (const node of list) if (node) visit(node, scope);
+	};
+
+	const visit = (node: BaseNode, scope: Map<string, Local>): void => {
+		switch (node.node_type) {
+			case "func": {
+				// A lambda, or a nested function: its body belongs to this one,
+				// since only this one can call it or hand it on.
+				const func = node as FunctionNode;
+				const inner = new Map(scope);
+				for (const p of func.params) inner.set(p.name, { type: p.type });
+				later++;
+				visit_all(func.statements, inner);
+				later--;
+				return;
+			}
+			case "struct":
+			case "trait":
+			case "enum":
+			case "extend":
+				return;
+			case "declare": {
+				const decl = node as DeclarationNode;
+				if (decl.value) visit(decl.value, scope);
+				const written = decl.type?.name ? decl.type : undefined;
+				const type = written ?? type_of(decl.value, scope);
+				const is_class = !!type && !!status.structs.find((s) => s.name === type.name)?.is_class;
+				const source = decl.value && storage_of(decl.value, scope);
+				const aliases = !!decl.is_ref_binding || is_class;
+				if (at_top && scope === top_scope) return;
+				scope.set(decl.name, {
+					place: aliases ? source?.place : undefined,
+					type,
+					aliases,
+				});
+				return;
+			}
+			case "assign": {
+				const assign = node as AssignmentNode;
+				visit(assign.right_value, scope);
+				if (assign.left_value.node_type !== "value") visit(assign.left_value, scope);
+				write(assign.left_value, scope, assign.right_value);
+				if (assign.swap) {
+					visit(assign.swap, scope);
+					write(assign.swap, scope);
+				}
+				return;
+			}
+			case "for": {
+				const loop = node as ForLoopNode;
+				visit(loop.list, scope);
+				const inner = new Map(scope);
+				const source = storage_of(loop.list, scope)?.place;
+				inner.set(loop.item.value, {
+					place: loop.item_is_ref ? source : undefined,
+					aliases: loop.item_is_ref,
+				});
+				for (const name of loop.pattern ?? []) inner.set(name.value, {});
+				if (loop.index?.node_type === "value") inner.set((loop.index as ValueNode).value, {});
+				visit_all(loop.statements, inner);
+				visit_all([loop.update], inner);
+				return;
+			}
+			case "match": {
+				const match = node as MatchNode;
+				visit(match.value, scope);
+				for (const arm of match.cases) {
+					const inner = new Map(scope);
+					for (const name of arm.params ?? []) inner.set(name, {});
+					visit_all([arm.guard, arm.branch], inner);
+				}
+				visit_all([match.else_branch], scope);
+				return;
+			}
+			case "spawn": {
+				// Runs in a task of its own.
+				later++;
+				visit((node as SpawnNode).call, scope);
+				later--;
+				return;
+			}
+			case "func_call": {
+				call_free(node as FunctionCallNode, scope);
+				return;
+			}
+			case "access": {
+				const access = node as AccessNode;
+				if (access.access.node_type === "access_func") {
+					call_method(access, access.access as AccessFunctionCallNode, scope);
+					return;
+				}
+				if (is_view_field(field_of(access, scope))) {
+					const place = place_of(node, scope);
+					if (place?.param !== undefined) out.view_reads.push({ ...place, start: node.start });
+				}
+				visit(access.target, scope);
+				return;
+			}
+			case "value": {
+				const value = node as ValueNode;
+				if (scope.has(value.value)) return;
+				if (value.is_moved) write(value, scope);
+				add_edge({
+					callees: status.functions.filter((f) => f.name === value.value),
+					args: [],
+					start: node.start,
+					is_value: true,
+				});
+				return;
+			}
+			case "op": {
+				const op = node as OperationNode;
+				const method = OPERATOR_METHODS[op.op];
+				if (method) {
+					const type = type_of(op.left_value, scope);
+					add_edge({
+						callees: methods_named(method, type, status),
+						args: [place_of(op.left_value, scope), place_of(op.right_value, scope)],
+						start: node.start,
+					});
+				}
+				break;
+			}
+			case "block": {
+				const info = (node as { with_info?: WithInfo }).with_info;
+				const hold = (node as unknown as { statements: DeclarationNode[] }).statements[0];
+				if (info && hold?.value?.node_type === "access") {
+					const place = place_of((hold.value as AccessNode).target, scope);
+					if (place && !later) out.locks.push({ ...place, start: node.start });
+				}
+				break;
+			}
+		}
+		// A block's names end with it.
+		const inner = "statements" in node ? new Map(scope) : scope;
+		visit_all(child_nodes(node), inner);
+	};
+
+	const call_free = (call: FunctionCallNode, scope: Map<string, Local>): void => {
+		const struct = status.structs.find((s) => s.name === call.name);
+		// `Thread(work(n))` starts `work` in a task of its own.
+		const spawns = is_spawnable_construction(struct);
+		if (spawns) later++;
+		visit_all(call.params, scope);
+		if (spawns) later--;
+		for (const i of call.ref_param_indices ?? []) {
+			if (call.params[i]) write(call.params[i], scope);
+		}
+		const args = call.params.map((p) => place_of(p, scope));
+		if (scope.has(call.name)) {
+			// A function held in a parameter or variable.
+			out.calls_unknown = true;
+			return;
+		}
+		if (call.name.startsWith("_string_interpolate")) {
+			add_edge({
+				callees: methods_named("to_string", undefined, status),
+				args: [],
+				start: call.start,
+			});
+			return;
+		}
+		const callees = struct
+			? struct.functions.filter((f) => f.name === "#init")
+			: status.functions.filter((f) => f.name === call.name);
+		add_edge({
+			callees: call.resolved_function ? [call.resolved_function] : callees,
+			args: struct ? [undefined, ...args] : args,
+			start: call.start,
+		});
+	};
+
+	const call_method = (
+		access: AccessNode,
+		call: AccessFunctionCallNode,
+		scope: Map<string, Local>,
+	): void => {
+		visit(access.target, scope);
+		visit_all(call.params, scope);
+		for (const i of call.ref_param_indices ?? []) {
+			if (call.params[i]) write(call.params[i], scope);
+		}
+		const target_name =
+			access.target.node_type === "value" ? (access.target as ValueNode).value : undefined;
+		const named_type =
+			target_name && !scope.has(target_name)
+				? status.structs.find((s) => s.name === target_name)
+				: undefined;
+		const type = named_type ? ({ name: named_type.name } as Type) : type_of(access.target, scope);
+		const owner = find_struct(type, status);
+		if (owner?.fields.some((f) => f.name === call.name && f.func_params)) {
+			out.calls_unknown = true;
+			return;
+		}
+		const methods = all_methods_named(call.name, type, status);
+		const mutators = methods.filter((f) => f.params[0]?.is_self_param && changes_self(f));
+		if (mutators.length) {
+			const grows = mutators.length === methods.length ? grown_fields(mutators) : [];
+			write(access.target, scope, undefined, grows.length ? grows : undefined);
+		}
+		const args = call.params.map((p) => place_of(p, scope));
+		const is_static = !!named_type && !methods.some((f) => f.params[0]?.is_self_param);
+		add_edge({
+			callees: call.resolved_function ? [call.resolved_function] : methods,
+			args: is_static ? args : [place_of(access.target, scope), ...args],
+			start: access.start,
+		});
+	};
+
+	visit_all(nodes, top_scope);
+	return out;
+}
+
+function changes_self(func: FunctionNode): boolean {
+	const self = func.params[0];
+	return !!(self.is_ref || self.type?.is_ref || self.is_moved || self.declaration === "var");
+}
+
+const global_decls = new WeakMap<object, Map<string, DeclarationNode>>();
+
+/** The program's own global `name`, which may not have been checked yet. */
+function program_global(name: string, status: CheckStatus): DeclarationNode | undefined {
+	const root = status.stack[0] as { statements?: BaseNode[] };
+	let decls = global_decls.get(root);
+	if (!decls) {
+		decls = new Map();
+		for (const node of root.statements ?? []) {
+			if (node.node_type !== "declare" || is_library_start(node.start, status)) continue;
+			decls.set((node as DeclarationNode).name, node as DeclarationNode);
+		}
+		global_decls.set(root, decls);
+	}
+	return decls.get(name);
+}
+
+function is_view_field(field: DeclarationNode | undefined): boolean {
+	return !!field?.type.is_view || (field?.declaration as string) === "view";
+}
+
+const OPERATOR_METHODS: Record<string, string> = {
+	"+": "add",
+	"-": "sub",
+	"*": "mul",
+	"/": "div",
+	"%": "mod",
+	"==": "eq",
+	"!=": "ne",
+};
+
+/**
+ * The methods a call by this name can reach: the receiver's own when its type
+ * is known, else every type's (a trait's method is any implementation's).
+ */
+function all_methods_named(
+	name: string,
+	type: Type | undefined,
+	status: CheckStatus,
+): FunctionNode[] {
+	const owner = find_struct(type, status) as StructNode | undefined;
+	const own = owner?.functions?.filter((f) => f.name === name);
+	if (own?.length) return own;
+	const all = status.structs.flatMap((s) => s.functions.filter((f) => f.name === name));
+	// An enum's methods are free functions.
+	return [...all, ...status.functions.filter((f) => f.enum_method_of && f.method_name === name)];
+}
+
+function methods_named(name: string, type: Type | undefined, status: CheckStatus) {
+	return all_methods_named(name, type, status).filter((f) => is_user(f) && !f.is_derived);
+}
+
+function never_null(value: BaseNode, status: CheckStatus): boolean {
+	if (value.node_type === "value") {
+		return /^(["'\d-]|true$|false$)/.test(String((value as ValueNode).value));
+	}
+	if (value.node_type === "op") return true;
+	if (value.node_type !== "func_call") return false;
+	const { name } = value as FunctionCallNode;
+	return name.startsWith("_string_") || status.structs.some((s) => s.name === name);
+}
+
+/** Every function reachable from `edges`, by calls and by function values. */
+function reachable(edges: CallEdge[], status: CheckStatus, calls_only = false): Set<FunctionNode> {
+	const seen = new Set<FunctionNode>();
+	const pending = [...edges];
+	while (pending.length) {
+		const edge = pending.pop()!;
+		if (calls_only && edge.is_value) continue;
+		for (const callee of edge.callees) {
+			if (seen.has(callee)) continue;
+			seen.add(callee);
+			pending.push(...summary_of(callee, status).edges);
+		}
+	}
+	return seen;
+}
+
+/**
+ * The globals that running `edges` may write. With `now`, only the writes a
+ * call certainly reaches by calling: not those in a lambda or a function
+ * value, which may run later.
+ */
+function writes_of(
+	edges: CallEdge[],
+	calls_unknown: boolean,
+	status: CheckStatus,
+	now = false,
+): GlobalWrite[] {
+	let funcs = reachable(edges, status, now);
+	if (!now && (calls_unknown || [...funcs].some((f) => summary_of(f, status).calls_unknown))) {
+		funcs = new Set(user_functions(status));
+	}
+	const out: GlobalWrite[] = [];
+	for (const func of funcs) {
+		const { writes, later_writes } = summary_of(func, status);
+		out.push(...writes, ...(now ? [] : later_writes));
+	}
+	return out;
+}
+
+/** The functions `func` stands for: a trait method is any implementation. */
+function targets_of(func: FunctionNode, receiver: Type | undefined, status: CheckStatus) {
+	const is_trait = !!receiver && status.traits.some((t) => t.name === receiver.name);
+	if (!is_trait && (func.has_body || func.is_library)) return { callees: [func], unknown: false };
+	if (!is_trait) return { callees: [], unknown: !func.is_foreign };
+	const callees = status.structs.flatMap((s) => s.functions.filter((f) => f.name === func.name));
+	return { callees, unknown: false };
+}
+
+/** What one checked call may write: through its callee and the function values it is given. */
+export function call_writes(
+	func: FunctionNode,
+	args: BaseNode[],
+	receiver: Type | undefined,
+	status: CheckStatus,
+	now = false,
+): GlobalWrite[] {
+	const { callees, unknown } = targets_of(func, receiver, status);
+	const edges: CallEdge[] = [{ callees: callees.filter(is_user), args: [], start: 0 }];
+	let calls_unknown = unknown;
+	const out: GlobalWrite[] = [];
+	if (!now) {
+		for (const arg of args) {
+			if (arg.node_type === "func") {
+				const lambda = summarize([arg], visible_locals(status), status);
+				out.push(...lambda.later_writes);
+				edges.push(...lambda.edges);
+				calls_unknown ||= lambda.calls_unknown;
+			} else if (arg.node_type === "value") {
+				const { value } = arg as ValueNode;
+				const local = status.values.findLast((v) => v.name === value);
+				if (local?.func_params) calls_unknown = true;
+				if (!local) edges.push({ callees: named_function(value, status), args: [], start: 0 });
+			}
+		}
+	}
+	return [...out, ...writes_of(edges, calls_unknown, status, now)];
+}
+
+function named_function(name: string, status: CheckStatus): FunctionNode[] {
+	return status.functions.filter((f) => f.name === name && is_user(f));
+}
+
+function visible_locals(status: CheckStatus): Map<string, Local> {
+	const scope = new Map<string, Local>();
+	for (const v of status.values) {
+		if (v.is_global) scope.delete(v.name);
+		else scope.set(v.name, { type: v.type });
+	}
+	return scope;
+}
+
+/** What the calls written in `node` may write (not `node`'s own assignments). */
+export function writes_of_calls_in(node: BaseNode, status: CheckStatus): GlobalWrite[] {
+	const { edges, calls_unknown, later_writes } = summarize(
+		node.node_type === "for" || node.node_type === "while" ? child_nodes(node) : [node],
+		visible_locals(status),
+		status,
+	);
+	return [...later_writes, ...writes_of(edges, calls_unknown, status)];
+}
+
+const everywhere = new WeakMap<object, GlobalWrite[]>();
+const in_destructors = new WeakMap<object, GlobalWrite[]>();
+
+function once(
+	cache: WeakMap<object, GlobalWrite[]>,
+	status: CheckStatus,
+	find: () => GlobalWrite[],
+): GlobalWrite[] {
+	const key = status.stack[0];
+	let writes = cache.get(key);
+	if (!writes) cache.set(key, (writes = find()));
+	return writes;
+}
+
+/** Every write of a global in the program, outside its declaration. */
+export function writes_anywhere(status: CheckStatus): GlobalWrite[] {
+	return once(everywhere, status, () => {
+		const funcs = user_functions(status).map((f) => summary_of(f, status));
+		return [...funcs.flatMap((f) => [...f.writes, ...f.later_writes]), ...writes_at_top(status, 0)];
+	});
+}
+
+/** The writes of the statements outside any function, from `start` on. */
+export function writes_at_top(status: CheckStatus, start: number): GlobalWrite[] {
+	const root = status.stack[0] as { statements?: BaseNode[] };
+	const nodes = (root.statements ?? []).filter(
+		(n) =>
+			!["func", "struct", "extend", "trait", "enum"].includes(n.node_type) &&
+			n.start >= start &&
+			!is_library_start(n.start, status),
+	);
+	const { writes, later_writes, edges, calls_unknown } = summarize(nodes, new Map(), status, true);
+	return [...writes, ...later_writes, ...writes_of(edges, calls_unknown, status)];
+}
+
+/** What the program's own destructors write: they run without a call. */
+export function destructor_writes(status: CheckStatus): GlobalWrite[] {
+	return once(in_destructors, status, () => {
+		const callees = user_functions(status).filter((f) => f.name === "#destroy" && !f.is_derived);
+		return callees.length ? writes_of([{ callees, args: [], start: 0 }], false, status) : [];
+	});
+}
+
+type TouchKind = "locks" | "view_reads";
+const DEEPEST_PATH = 6;
+
+/**
+ * The places `func` touches, in its own terms, through every function it
+ * calls: a callee's `jobs` is whatever the call passed for it.
+ */
+export function touches_of(func: FunctionNode, kind: TouchKind, status: CheckStatus): Touch[] {
+	const funcs = [func, ...reachable(summary_of(func, status).edges, status, true)];
+	const found = new Map(funcs.map((f) => [f, new Map<string, Touch>()]));
+	const add = (into: FunctionNode, touch: Touch): boolean => {
+		const key = `${touch.param ?? touch.global}.${touch.path.join(".")}`;
+		if (touch.path.length > DEEPEST_PATH || found.get(into)!.has(key)) return false;
+		found.get(into)!.set(key, touch);
+		return true;
+	};
+	for (const f of funcs) for (const t of summary_of(f, status)[kind]) add(f, t);
+	for (let changed = true; changed;) {
+		changed = false;
+		for (const f of funcs) {
+			for (const edge of summary_of(f, status).edges) {
+				if (edge.is_value) continue;
+				for (const callee of edge.callees) {
+					for (const touch of [...(found.get(callee)?.values() ?? [])]) {
+						const here = in_caller(touch, edge.args);
+						if (!here) continue;
+						const at = { ...here, start: edge.start, via: callee.name };
+						changed = add(f, at) || changed;
+					}
+				}
+			}
+		}
+	}
+	return [...found.get(func)!.values()];
+}
+
+/** A callee's place, as its caller names it. */
+function in_caller(place: Place, args: (Place | undefined)[]): Place | undefined {
+	if (place.param === undefined) return { global: place.global, path: place.path };
+	const arg = args[place.param];
+	return arg && { ...arg, path: [...arg.path, ...place.path] };
+}

@@ -14,6 +14,8 @@ import {
 	forget_loop_changed_paths,
 	keep_loop_invariant_paths,
 } from "./utils/flow_bounds.ts";
+import { forget_globals_in_loop } from "./utils/global_facts.ts";
+import { enter_loop_borrows, settle_loop_borrows } from "./utils/loop_borrows.ts";
 import { mark_nullable_assigned, mark_nulled, widen_loop_entry } from "./utils/loop_facts.ts";
 import {
 	check_null_entry,
@@ -22,7 +24,7 @@ import {
 	settle_trial,
 	snapshot_facts,
 } from "./utils/loop_induction.ts";
-import { reconcile_loop_moves } from "./utils/moved_variables.ts";
+import { exit_kind, reconcile_loop_moves } from "./utils/moved_variables.ts";
 import narrow_condition from "./utils/narrow_condition.ts";
 import scope_loop_condition from "./utils/scope_loop_condition.ts";
 import scope_loop_update from "./utils/scope_loop_update.ts";
@@ -39,6 +41,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	let while_status = clone_status(status);
 	while_status.loop_exit_moves = { base: body_base, broke: new Set(), continued: new Set() };
 	while_status.loop_continues = [];
+	const borrows = enter_loop_borrows(while_status, body_base);
 	const facts_before = snapshot_facts(while_status);
 	widen_loop_entry(while_loop, while_status);
 	const trial = prepare_trial(while_loop, facts_before, while_status);
@@ -82,6 +85,8 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 
 	// The body may have executed before the post-loop code, so invalidations
 	// performed in it persist into the enclosing scope.
+	const falls_through = exit_kind(while_loop) === undefined;
+	settle_loop_borrows(borrows, while_status, status, falls_through);
 	persist_invalidated(status, while_status);
 
 	// Moved-variable reconciliation: a move inside the body survives the
@@ -98,6 +103,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	// after the loop.
 	forget_loop_assigned_bounds(while_loop, status, while_loop.condition);
 	forget_loop_changed_paths(while_loop, status);
+	forget_globals_in_loop(while_loop, status);
 	mark_nulled(while_loop, while_status, status);
 	keep_loop_invariant_paths(while_loop, exact_before, while_status, status);
 	keep_reset_paths(trial, exact_before, status);

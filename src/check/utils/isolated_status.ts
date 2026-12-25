@@ -13,6 +13,7 @@ export default function isolated_status(status: CheckStatus): CheckStatus {
 	copy.errors = [];
 	copy.warnings = [];
 	copy.allocations = [];
+	copy.loop_borrows = undefined;
 	copy.var_name_counter = { ...status.var_name_counter };
 	copy.reported_capture_errors = set(status.reported_capture_errors);
 	copy.reported_scope_errors = set(status.reported_scope_errors);

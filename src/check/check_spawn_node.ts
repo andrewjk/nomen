@@ -15,6 +15,7 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
  * The expression's type is `Task` (the runtime handle for the spawned work).
  */
 export default function check_spawn_node(node: SpawnNode, status: CheckStatus): boolean {
+	status.spawned_call = node.call;
 	const ok = check_function_call_node(node.call, status);
 	if (!ok) {
 		add_error(status, "spawned_call_unresolved", "Spawned call did not resolve", node.start);

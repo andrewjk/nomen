@@ -2514,7 +2514,7 @@ type StructLike = {
 	fields: import("../../nodes/DeclarationNode.ts").default[];
 };
 
-function find_struct(
+export function find_struct(
 	type: import("../../nodes/Type.ts").default | undefined,
 	status: CheckStatus,
 ): StructLike | undefined {

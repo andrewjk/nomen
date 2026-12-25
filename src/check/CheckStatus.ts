@@ -167,6 +167,8 @@ export default interface CheckStatus {
 	/** How many loop trials (utils/loop_induction.ts) this check is inside. */
 	loop_trial_depth?: number;
 	/** In a loop trial: the state at each `continue` of the loop on trial. */
+	/** The loops around this point, outermost first (utils/loop_borrows.ts). */
+	loop_borrows?: import("./utils/loop_borrows.ts").LoopBorrows[];
 	loop_continues?: CheckStatus[];
 
 	/**
@@ -278,6 +280,8 @@ export default interface CheckStatus {
 	 * last — a nested `with` on one of them would deadlock.
 	 */
 	with_targets?: string[];
+	/** The call a `Thread(f(x))` wraps, while it is checked: it runs later. */
+	spawned_call?: import("../nodes/BaseNode.ts").default;
 	/**
 	 * Live hoisted ELEMENT-BORROW receiver temps (`_recv_N` hoisted as a slot
 	 * alias instead of an owning copy — the expression-temp half of the

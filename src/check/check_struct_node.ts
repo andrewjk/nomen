@@ -30,6 +30,7 @@ import {
 } from "./utils/box.ts";
 import check_init_assigns_all_fields from "./utils/check_init_fields.ts";
 import { bind_comptime_self, expand_struct_member_pragmas } from "./utils/comptime.ts";
+import { check_override_constraints } from "./utils/constrained_function.ts";
 import { check_enumerable_bound } from "./utils/enumerable.ts";
 import { display_field_set } from "./utils/field_effects.ts";
 import { substitute_constraint } from "./utils/flow_bounds.ts";
@@ -902,6 +903,11 @@ function check_trait_conformance(
 				continue;
 			}
 			inherit_return_contract(matching, trait_func);
+			// System's element traits (`Indexable.at`) leave the bound to the
+			// container, which is the only one that knows its length.
+			if (!trait_func.is_library) {
+				check_override_constraints(matching, trait_func, trait.name, status);
+			}
 			for (let k = 0; k < trait_func.params.length; k++) {
 				const trait_set = trait_func.params[k].field_set;
 				if (trait_set === undefined) continue;

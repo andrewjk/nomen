@@ -1133,3 +1133,46 @@ And one that is rejected but is safe: an index kept from a search loop
 (`var found = -1`, then `found = i` in the loop, then `return found` with
 `out < xs.length`). No fact covers both the start value and the later one;
 return from the loop instead.
+
+## Stale values and constraints: cases still accepted
+
+Left over from the fixes in `src/check/utils/callee_effects.ts`,
+`global_facts.ts` and `constrained_function.ts` (2026-12-25):
+
+- **System's element traits don't state their bound.** This passes `nomen check`:
+  `func f = (Indexable<int> xs, out int) { return xs.at(4000) }`. `List.at` constrains
+  its index, but `Indexable.at` and `Enumerable.at` can't, because the trait has no
+  length to name. An implementation of a System trait is therefore exempt from
+  `stricter_than_trait`. Either the traits need a length, or `at` shouldn't be callable
+  through them.
+- **A lambda that runs during the call.** Passing a global to a function that changes
+  the same global inside a lambda it calls isn't reported (`global_argument_changed`
+  ignores lambdas, which usually run later). Nor is a lambda or function value that takes
+  a lock the caller holds (`lock_already_held` follows calls by name only).
+- **A method of an unknown type.** The walk reads bodies before they are checked. Where it
+  can't tell a receiver's type, it assumes any method of that name, so an unrelated
+  method that writes a global can drop facts it doesn't need to.
+- **Retaking a borrow in both arms of an `if`** after its source changed still counts as
+  invalidated afterwards. The merge only ever adds invalidations. The program is valid;
+  assign the borrow once after the `if` instead.
+- **Waiting for a thread that wants a held lock.** Inside `with(jobs)`, a call to a helper
+  whose `async` block starts and joins a thread that locks `jobs` never returns.
+  `lock_already_held` skips calls made in another task, so it doesn't report this.
+
+## A view retaken from another owner in a branch keeps its old owner
+
+Found while fixing loop borrows (2026-12-25), and older than that change. The checker
+tracks one owner per borrow, and what a branch or loop body assigns isn't merged into
+the code after it. So this passes `nomen check` and reads freed memory when `c` is true:
+
+```
+var view v = s.slice(0, 0)
+if c {
+	v = t.slice(0, 0)
+}
+t = "new \{t.length}"
+Console.write_line(v.to_string())
+```
+
+The same happens with a `for` or `while` body in place of the `if`. A fix needs a set of
+owners per borrow, merged after each branch.

@@ -1,5 +1,7 @@
 import add_error from "../../add_error.ts";
+import { call_returns_borrow } from "../../build_common/string_return_analysis.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
+import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
@@ -7,6 +9,8 @@ import type GroupedNode from "../../nodes/GroupedNode.ts";
 import type ParameterNode from "../../nodes/ParameterNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { declared_sets_disjoint, root_and_path_of } from "./field_effects.ts";
+import { type_owns_heap } from "./ownership.ts";
+import type_from_value_node from "./type_from_value_node.ts";
 
 /**
  * The storage an argument names, as a path from its variable: `["b"]` for
@@ -21,10 +25,39 @@ export function place_of(node: BaseNode | undefined): string[] | undefined {
 	return located && [located.root, ...located.path.filter((name) => name !== "__value")];
 }
 
+/**
+ * The storage a call's result points into, when the call lends part of its
+ * receiver: a slice (`xs.slice(0, 1)`, `s.slice(0, 3)`) or an element that
+ * owns memory (`names.at(0)`). Read after the argument is checked, from the
+ * argument as written: its place is the receiver's.
+ */
+export function lent_place(node: BaseNode, status: CheckStatus): string[] | undefined {
+	if (node.node_type === "grouped") return lent_place((node as GroupedNode).value, status);
+	if (node.node_type !== "access") return undefined;
+	const { target, access } = node as AccessNode;
+	// A field of a lent element (`ships.at(0).name`).
+	if (access.node_type === "access_field") return lent_place(target, status);
+	return lends(node, status) ? lender_place(target, status) : undefined;
+}
+
+function lender_place(target: BaseNode, status: CheckStatus): string[] | undefined {
+	return place_of(target) ?? lent_place(target, status);
+}
+
+/** Whether a call's result still points into what it was called on. */
+function lends(node: BaseNode, status: CheckStatus): boolean {
+	const type = type_from_value_node(node, status);
+	if (!type) return false;
+	if (type.is_view) return true;
+	return call_returns_borrow(node) && type_owns_heap(type, status);
+}
+
 interface PassedPlace {
 	param: ParameterNode;
 	place: string[];
 	start: number;
+	/** The argument is a call's result that points into `place`. */
+	lent?: boolean;
 }
 
 /**
@@ -35,7 +68,8 @@ interface PassedPlace {
  *
  * `places` are the arguments' places as written: by the end of the call's
  * check, a field argument may have been moved to a temporary that shares its
- * storage.
+ * storage. `written` are the arguments themselves, for the ones that are a
+ * call's result.
  */
 export function check_param_aliasing(
 	node: FunctionCallNode | AccessFunctionCallNode,
@@ -43,20 +77,31 @@ export function check_param_aliasing(
 	places: (string[] | undefined)[],
 	receiver: BaseNode | undefined,
 	status: CheckStatus,
+	written: BaseNode[] = node.params,
 ): void {
 	const passed: PassedPlace[] = [];
 	const add = (param: ParameterNode | undefined, place: string[] | undefined, start: number) => {
 		if (!param || !place || param.is_variadic) return;
-		const { name, is_array } = param.type;
+		const { name } = param.type;
 		// A string array frees an element it replaces, as a struct frees a field.
+		// A string is freed when the callee replaces it.
 		const owns =
-			(is_array && name === "string") ||
-			status.structs.some((s) => s.name === name && !s.is_simple_type);
+			name === "string" || status.structs.some((s) => s.name === name && !s.is_simple_type);
 		if (owns) passed.push({ param, place, start });
 	};
 	const self_offset = func.params[0]?.is_self_param ? 1 : 0;
 	if (self_offset) add(func.params[0], place_of(receiver), node.start);
-	node.params.forEach((arg, i) => add(func.params[i + self_offset], places[i], arg.start));
+	node.params.forEach((arg, i) => {
+		const param = func.params[i + self_offset];
+		if (places[i]) {
+			add(param, places[i], arg.start);
+			return;
+		}
+		// (A `mv` parameter gets its own copy of a borrowed value.)
+		if (!param || param.is_variadic || param.is_moved || !written[i]) return;
+		const place = lent_place(written[i], status);
+		if (place) passed.push({ param, place, start: written[i].start, lent: true });
+	});
 
 	for (let i = 1; i < passed.length; i++) {
 		const later = passed[i];
@@ -69,6 +114,16 @@ export function check_param_aliasing(
 		});
 		if (!earlier) continue;
 		const [a, b] = [earlier.place.join("."), later.place.join(".")];
+		if (earlier.lent || later.lent) {
+			const [borrow, owner] = earlier.lent ? [earlier, later] : [later, earlier];
+			add_error(
+				status,
+				"mutable_parameter_aliasing",
+				`Aliasing: '${borrow.param.name}' points into '${borrow.place.join(".")}', which '${owner.param.name}' may change or free --> pass a copy, or make the call without it`,
+				later.start,
+			);
+			continue;
+		}
 		add_error(
 			status,
 			"mutable_parameter_aliasing",
@@ -91,6 +146,9 @@ function is_plain(param: ParameterNode): boolean {
 
 /** Whether the callee may free, through `a`, storage that `b` also reaches. */
 function may_free_shared(a: PassedPlace, b: PassedPlace): boolean {
+	// What a lent argument's callee does to it stays inside the element, and
+	// two borrows of one owner free nothing.
+	if (a.lent) return false;
 	const shared = Math.min(a.place.length, b.place.length);
 	for (let i = 0; i < shared; i++) if (a.place[i] !== b.place[i]) return false;
 
@@ -104,6 +162,7 @@ function may_free_shared(a: PassedPlace, b: PassedPlace): boolean {
 	// `b` is a part of `a`: only a declared field that overlaps it matters.
 	const rest = b.place.slice(a.place.length);
 	if (rest.length) return !declared_sets_disjoint(set, [rest.join(".")]);
+	if (b.lent) return true;
 	// `b` is the same object, or holds it. Through a `ref` with a declared
 	// set the callee may touch disjoint fields; a plain borrow reads them all.
 	if (is_ref(b.param) && a.place.length === b.place.length) {

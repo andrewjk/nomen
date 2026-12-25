@@ -7,15 +7,11 @@ import parse from "../src/parse";
 
 const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 
-// Probe tests: borrow invalidation across loops (the control-flow pin behind
-// docs/GROUP_BORROWING.md, "Control flow"). Valen needs a pre-pass that scouts
-// a loop body's invalidations and replays them before the body, because a
-// reference there can outlive an iteration. Nomen claims the replay is
-// unnecessary: borrows are scope-bound, loop-body locals are cleaned up each
-// iteration (MEMORY.md, "Loops"), and invalidations performed inside the body
-// persist into the enclosing scope via `persist_invalidated`
-// (check_for_loop_node / check_while_loop_node). These probes pin that claim
-// as tests instead of an inference.
+// Borrow invalidation across loops (docs/GROUP_BORROWING.md, "Control flow").
+// Two things carry an invalidation past the point where the checker reads it:
+// it persists out of the loop (`persist_invalidated`), and it reaches the top
+// of the body on the next pass (utils/loop_borrows.ts), where a borrow taken
+// before the loop is dead even though the body reads it first.
 //
 // The borrow shape is a `view string` slice (roots at its source variable);
 // the invalidating call is `String.set`, a `ref self` method.
@@ -127,6 +123,536 @@ pub func main = () {
 		Console.write("\\{v.length}")
 	}
 }`),
+		).toEqual([]);
+	});
+});
+
+function codes(source: string): (string | undefined)[] {
+	const parsed = parse(`import System\n${source}\n`, lib);
+	return [...new Set(parsed.errors.map((e) => e.code))];
+}
+
+describe("a borrow read again on the next pass", () => {
+	test("a list element", () => {
+		expect(
+			codes(`
+mv struct Ship {
+	var int fuel
+}
+
+pub func main = () {
+	var xs = List<Ship>()
+	xs.push(Ship(7))
+	if xs.length > 0 {
+		ref Ship e = xs.at(0)
+		for i of 0..5 {
+			Console.write_line("\\{e.fuel}")
+			for j of 0..500 {
+				xs.push(Ship(i * 1000 + j))
+			}
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("a view of a string", () => {
+		expect(
+			codes(`
+pub func main = () {
+	var s = "entities that are long enough to live on the heap".copy()
+	if s.length > 8 {
+		view v = s.slice(0, 8)
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			s = "replaced \\{i} with something else of a similar size"
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("a box field", () => {
+		expect(
+			codes(`
+mv struct Data {
+	var int value
+}
+
+mv struct Holder {
+	mv Box<Data> data
+
+	func swap_in = (ref self, int v) {
+		self.data = Box<Data>(Data(v))
+	}
+}
+
+pub func main = () {
+	var h = Holder(Box<Data>(Data(1)))
+	ref Box<Data> b = h.data
+	for i of 0..4 {
+		Console.write_line("\\{b.value}")
+		h.swap_in(i + 100)
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("while", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		while c {
+			Console.write_line(v.to_string())
+			s = "replaced \\{s.length} with something"
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("while condition", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		while v.length > 3 {
+			s = "replaced \\{s.length} with something"
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("branch", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			if c {
+			s = "replaced \\{s.length} with something"
+			}
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("continue", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			if i == 2 {
+			s = "replaced \\{s.length} with something"
+				continue
+			}
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("nested", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			for j of 0..2 {
+			Console.write_line(v.to_string())
+			}
+			s = "replaced \\{s.length} with something"
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("retaken then invalid", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			v = s.slice(0, 0)
+			s = "replaced \\{s.length} with something"
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("retaken in one branch", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			s = "replaced \\{s.length} with something"
+			if c {
+			v = s.slice(0, 0)
+			}
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("other owner next pass", () => {
+		expect(
+			codes(`
+func f = () {
+	var s = "entities".copy()
+	var t = "abc".copy()
+	var view v = t.slice(0, 0)
+	for i of 0..4 {
+		s = "new \\{i}"
+		Console.write_line(v.to_string())
+		v = s.slice(0, 0)
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("view field", () => {
+		expect(
+			codes(`
+struct Line {
+	view string text
+	var int n
+}
+func f = () {
+	var s = "entities".copy()
+	var line = Line(s.slice(0, 0), 1)
+	for i of 0..4 {
+		Console.write_line(line.text.to_string())
+		s = "new \\{i}"
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("through global", () => {
+		expect(
+			codes(`
+var names = List<string>()
+func wipe = () {
+	names.clear()
+}
+func f = () {
+	if names.length > 0 {
+		ref s = names.at(0)
+		for i of 0..3 {
+			Console.write_line(s)
+			wipe()
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("write through ref", () => {
+		expect(
+			codes(`
+mv struct Ship {
+	var int fuel
+}
+func f = () {
+	var xs = List<Ship>()
+	xs.push(Ship(7))
+	if xs.length > 0 {
+		ref Ship e = xs.at(0)
+		for i of 0..5 {
+			e.fuel = i
+			xs.push(Ship(i))
+		}
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("write through ref straight", () => {
+		expect(
+			codes(`
+mv struct Ship {
+	var int fuel
+}
+func f = () {
+	var xs = List<Ship>()
+	xs.push(Ship(7))
+	if xs.length > 0 {
+		ref Ship e = xs.at(0)
+		xs.push(Ship(8))
+		e.fuel = 3
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+});
+
+describe("an early exit carries invalidations out of the loop", () => {
+	test("after break", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			if i == 2 {
+			s = "replaced \\{s.length} with something"
+				break
+			}
+		}
+			Console.write_line(v.to_string())
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+
+	test("after continue", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			if i == 2 {
+			s = "replaced \\{s.length} with something"
+				continue
+			}
+		}
+			Console.write_line(v.to_string())
+	}
+}
+`),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+});
+
+describe("borrows the next pass doesn't read dead", () => {
+	test("retaken at the end", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			s = "replaced \\{s.length} with something"
+			v = s.slice(0, 0)
+		}
+	}
+}
+`),
+		).toEqual([]);
+	});
+
+	test("retaken first", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			v = s.slice(0, 0)
+			Console.write_line(v.to_string())
+			s = "replaced \\{s.length} with something"
+		}
+	}
+}
+`),
+		).toEqual([]);
+	});
+
+	test("ends with break", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			s = "replaced \\{s.length} with something"
+			break
+		}
+	}
+}
+`),
+		).toEqual([]);
+	});
+
+	test("break in branch", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			if i == 2 {
+			s = "replaced \\{s.length} with something"
+				break
+			}
+		}
+	}
+}
+`),
+		).toEqual([]);
+	});
+
+	test("never read again", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		Console.write_line(v.to_string())
+		for i of 0..4 {
+			s = "replaced \\{s.length} with something"
+		}
+	}
+}
+`),
+		).toEqual([]);
+	});
+
+	test("other source", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		var t = "a".copy()
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			t = "b \\{t.length}"
+		}
+	}
+}
+`),
+		).toEqual([]);
+	});
+
+	test("view field refreshed", () => {
+		expect(
+			codes(`
+struct Line {
+	view string text
+	var int n
+}
+func f = () {
+	var s = "entities".copy()
+	var line = Line(s.slice(0, 0), 1)
+	for i of 0..4 {
+		Console.write_line(line.text.to_string())
+		s = "new \\{i}"
+		line.text = s.slice(0, 0)
+	}
+}
+`),
+		).toEqual([]);
+	});
+
+	test("other field", () => {
+		expect(
+			codes(`
+struct Line {
+	view string text
+	var int n
+}
+func f = () {
+	var s = "entities".copy()
+	var line = Line(s.slice(0, 0), 1)
+	for i of 0..4 {
+		Console.write_line("\\{line.n}")
+		s = "new \\{i}"
+	}
+}
+`),
+		).toEqual([]);
+	});
+
+	test("ref inside", () => {
+		expect(
+			codes(`
+func f = () {
+	var xs = List<string>()
+	xs.push("a")
+	for i of 0..4 {
+		if xs.length > 0 {
+			ref e = xs.at(0)
+			Console.write_line(e)
+			xs.push("b")
+		}
+	}
+}
+`),
+		).toEqual([]);
+	});
+
+	test("return in branch", () => {
+		expect(
+			codes(`
+func f = (bool c) {
+	var s = "entities that are long".copy()
+	if s.length > 8 {
+		var view v = s.slice(0, 8)
+		for i of 0..4 {
+			Console.write_line(v.to_string())
+			if i == 2 {
+			s = "replaced \\{s.length} with something"
+				return
+			}
+		}
+	}
+}
+`),
 		).toEqual([]);
 	});
 });

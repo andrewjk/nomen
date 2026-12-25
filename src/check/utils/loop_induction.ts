@@ -14,7 +14,6 @@ import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import clone_status from "./clone_status.ts";
-import isolated_status from "./isolated_status.ts";
 import evaluate_const_condition from "./evaluate_const_condition.ts";
 import {
 	apply_bounds,
@@ -25,6 +24,7 @@ import {
 	set_known_path_value,
 	string_to_node,
 } from "./flow_bounds.ts";
+import isolated_status from "./isolated_status.ts";
 import { apply_nulled, nulled_since } from "./loop_facts.ts";
 import { exit_kind } from "./moved_variables.ts";
 import narrow_condition from "./narrow_condition.ts";

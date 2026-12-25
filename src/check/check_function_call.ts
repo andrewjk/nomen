@@ -85,6 +85,11 @@ import {
 	wrap_generic_call_args,
 	wrap_type_arg,
 } from "./utils/generic_arg_wrap.ts";
+import {
+	check_global_arguments,
+	check_relock,
+	forget_globals_after_call,
+} from "./utils/global_facts.ts";
 import { is_owned_array_call, stack_array_buffer_eligible } from "./utils/hoist_array_temp.ts";
 import { bumped_count_field, conforms_to, implements_trait_method } from "./utils/indexable.ts";
 import {
@@ -362,6 +367,7 @@ export default function check_function_call(
 	set_resolved_function(node, func);
 	// Read before the checks below move arguments to temporaries.
 	const places = node.params.map(place_of);
+	const written = node.params.slice();
 	// A `ref out T` callee lends its result: the one signal every backend's
 	// ownership classification reads (never the method's name or body).
 	if (func.returns_borrow) node.borrow_return = true;
@@ -2486,7 +2492,10 @@ export default function check_function_call(
 		}
 	}
 	enforce_async_scoped_receiver(node, func, self_offset, self_target, status);
-	check_param_aliasing(node, func, places, self_target, status);
+	check_param_aliasing(node, func, places, self_target, status, written);
+	check_global_arguments(node, func, places, written, self_target, target_type, status);
+	check_relock(node, func, places, self_target, status);
+	forget_globals_after_call(func, node.params, target_type, status, node.start);
 
 	// Record known minimum capacity for Buffer after grow/alloc calls.
 	// This lets subsequent `buf.store_int(0, …)` verify `0 < buf.cap`, and

@@ -73,6 +73,7 @@ import {
 import is_place from "./utils/is_place.ts";
 import { lift_literal_arms } from "./utils/lift_literals.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
+import { note_retaken } from "./utils/loop_borrows.ts";
 import { value_may_be_null } from "./utils/may_be_null.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
@@ -1267,6 +1268,8 @@ export default function check_assignment_node(
 					});
 			}
 			const info = view_source_borrow_info(rhs, status);
+			const holder = status.values.findLast((v) => v.name === root);
+			if (holder) note_retaken(holder, status, lhs_field.name);
 			if (info) {
 				merge_view_borrows_into_var(root, new Map([[info.owner ?? "", info]]), status, {
 					field: lhs_field.name,
@@ -1805,7 +1808,8 @@ export default function check_assignment_node(
 					sources: ctor_call_view_field_sources(assign.right_value as FunctionCallNode, status),
 				});
 			}
-		} else {
+		} else if (assign.left_value.node_type === "value") {
+			// (A store through a borrow, `e.fuel = 3`, leaves it one.)
 			left_value.borrow_depth = undefined;
 			left_value.borrowed_from = undefined;
 			left_value.borrowed_via = undefined;
@@ -1813,6 +1817,8 @@ export default function check_assignment_node(
 			left_value.borrow_invalidated = false;
 		}
 	}
+
+	if (assign.left_value.node_type === "value") note_retaken(left_value, status);
 
 	// Record whether a live field/method borrow OR object-level alias of the lhs
 	// exists, so the build can decide between eager reclamation (no reference →

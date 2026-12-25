@@ -1697,3 +1697,140 @@ pub func test_add = (ref Tester t) {
 		});
 	});
 });
+
+describe("rules that follow a value past one function or pass", () => {
+	const codes = (errors: ReturnType<typeof compile_main>) => errors.map((e) => e.code);
+
+	test("a slice beside a ref to its list", () => {
+		expect(
+			codes(
+				compile_module(`
+func grow = (ref List<int> list, view int part) {
+    list.push(part.length)
+}
+
+pub func main = () {
+    var xs = List<int>()
+    var ys = List<int>()
+    grow(ref xs, ys.slice(0, 0))
+    grow(ref xs, xs.slice(0, 0))
+    // Error: Aliasing: 'part' points into 'xs', which 'list' may change or free
+}
+`),
+			),
+		).toEqual(["mutable_parameter_aliasing"]);
+	});
+
+	test("a destructor reading a view field", () => {
+		expect(
+			codes(
+				compile_module(`
+mv struct Logger {
+    view string name
+
+    func #destroy = (self) {
+        Console.write_line("closing \\{self.name}")
+        // Error: '#destroy' reads the view field 'name'
+    }
+}
+`),
+			),
+		).toEqual(["view_field_in_destroy"]);
+	});
+
+	test("a global after a call that writes it", () => {
+		expect(
+			codes(
+				compile_module(`
+var names = List<string>()
+
+func clear_names = () {
+    names.clear()
+}
+
+func first = (out string) {
+    if names.length > 0 {
+        const name = names.at(0).copy()
+        clear_names()
+        return name
+    }
+    return ""
+}
+
+func first_again = (out string) {
+    if names.length > 0 {
+        clear_names()
+        return names.at(0).copy()   // Error: constraint cannot be verified: i
+    }
+    return ""
+}
+`),
+			),
+		).toEqual(["parameter_constraint_not_verified"]);
+	});
+
+	test("a constrained function as a value", () => {
+		expect(
+			codes(
+				compile_module(`
+func third = (int i: i >= 0 && i < 3, out int) => i * 10
+
+func third_or_zero = (int i, out int) {
+    if i >= 0 && i < 3 {
+        return third(i)
+    }
+    return 0
+}
+
+pub func main = () {
+    const func (int, out int) f = third_or_zero
+    const func (int, out int) g = third
+    // Error: 'third' constrains 'i', but a function type can't carry that
+}
+`),
+			),
+		).toEqual(["constraint_lost_in_conversion"]);
+	});
+
+	test("a method stricter than its trait", () => {
+		expect(
+			codes(
+				compile_module(`
+trait Picker {
+    func pick = (self, int i: i >= 0, out int)
+}
+
+struct Any : Picker {
+    func pick = (self, int i, out int) => i
+}
+
+struct Three : Picker {
+    func pick = (self, int i: i >= 0 && i < 3, out int) => i
+    // Error: 'pick' constrains 'i' (i >= 0 && i < 3), but the trait 'Picker' doesn't
+}
+`),
+			),
+		).toEqual(["stricter_than_trait"]);
+	});
+
+	test("a view read again on the next pass", () => {
+		expect(
+			codes(
+				compile_main(`
+var s = "one".copy()
+var view w = s.slice(0, 0)
+for i of 0..3 {
+    Console.write("\\{w.length}")  // OK: w is taken again below
+    s = "pass \\{i}"
+    w = s.slice(0, 0)
+}
+view v = s.slice(0, 0)
+for i of 0..3 {
+    Console.write("\\{v.length}")  // Error: invalidated later in this loop
+    s = "pass \\{i}"
+}
+`),
+			),
+		).toEqual(["borrow_invalidated_mutation"]);
+	});
+});

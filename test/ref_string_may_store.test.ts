@@ -335,11 +335,11 @@ mv struct Q {
 		return "small\\{n}"
 	}
 	func again = (ref self, int n) {
-		self.maybe_not(ref self.t, n)
+		maybe_not(ref self.t, n)
 	}
-	func maybe_not = (self, ref string s, int n) {
-		if n > 1 { s = "mn\\{n}" }
-	}
+}
+func maybe_not = (ref string s, int n) {
+	if n > 1 { s = "mn\\{n}" }
 }
 func rec = (ref string s, int n) {
 	if n == 0 {

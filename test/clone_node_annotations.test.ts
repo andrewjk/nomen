@@ -173,7 +173,7 @@ list.push(1)
 	expect(grow_call).toBeDefined();
 	expect(grow_call!.return_bounds).toBeDefined();
 	// `out >= needed` with the call arg substituted: needed → new_cap.
-	expect(grow_call!.return_bounds!.lower).toContain("new_cap");
+	expect(grow_call!.return_bounds!.lower_inclusive).toContain("new_cap");
 	expect(grow_call!.return_bounds!.upper).toEqual([]);
 });
 
@@ -194,7 +194,7 @@ m.remove("a")
 	const find_slot_call = calls.find((c) => c.name === "find_slot");
 	expect(find_slot_call).toBeDefined();
 	expect(find_slot_call!.return_bounds).toBeDefined();
-	expect(find_slot_call!.return_bounds!.lower).toContain("0");
+	expect(find_slot_call!.return_bounds!.lower_inclusive).toContain("0");
 	// The bound names the capacity the call passes (`cap`, bound from
 	// `self.keys.cap`); the clone's check spells it through the field.
 	expect(find_slot_call!.return_bounds!.upper.some((u) => u.endsWith("cap"))).toBe(true);

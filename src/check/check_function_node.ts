@@ -14,11 +14,13 @@ import check_length_effects from "./check_length_effects.ts";
 import check_return_ownership from "./check_return_ownership.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { materialize_result_anon_slots } from "./utils/anon_enum.ts";
+import { summarize_function } from "./utils/callee_effects.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
 import clone_status from "./utils/clone_status.ts";
 import { collect_rebound_names } from "./utils/devirtualize.ts";
 import { derive_receiver_field_set, ensure_ref_param_write } from "./utils/field_effects.ts";
 import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
+import { check_destroy_views, forget_globals_at_entry } from "./utils/global_facts.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
 import { has_captures, promote_static_array_literals } from "./utils/static_array_literals.ts";
@@ -214,6 +216,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// A lambda or nested function runs later, not while an enclosing
 	// `with` holds its lock: taking the same lock in its body is fine.
 	function_status.with_targets = undefined;
+	if (!func.is_closure) function_status.loop_borrows = undefined;
 	// Unsafe context: an `unsafe func` body is one big unsafe region —
 	// `ptr T` values, `p[i]` indexing and pointer casts are legal in it.
 	function_status.in_unsafe = !!func.is_unsafe;
@@ -383,7 +386,10 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// Local `const Array<T>` literals that are only read become static data.
 	function_status.static_array_candidates = has_captures(func.statements) ? undefined : [];
 	function_status.static_array_borrows = new Set();
+	summarize_function(func, function_status);
+	forget_globals_at_entry(func, function_status);
 	check_block_node(func, function_status);
+	check_destroy_views(func, function_status);
 	promote_static_array_literals(func, function_status);
 	// A declared length effect (`out: self.length += 1`) must hold on
 	// every path through the body — callers rely on it.

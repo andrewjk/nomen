@@ -39,7 +39,9 @@ import {
 	keep_loop_invariant_paths,
 } from "./utils/flow_bounds.ts";
 import { nullable_slot_element, wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
+import { forget_globals_in_loop } from "./utils/global_facts.ts";
 import { ungroup } from "./utils/hoist_array_temp.ts";
+import { enter_loop_borrows, settle_loop_borrows } from "./utils/loop_borrows.ts";
 import { mark_nullable_assigned, mark_nulled, widen_loop_entry } from "./utils/loop_facts.ts";
 import {
 	check_null_entry,
@@ -48,7 +50,7 @@ import {
 	settle_trial,
 	snapshot_facts,
 } from "./utils/loop_induction.ts";
-import { reconcile_loop_moves } from "./utils/moved_variables.ts";
+import { exit_kind, reconcile_loop_moves } from "./utils/moved_variables.ts";
 import scope_loop_update from "./utils/scope_loop_update.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -762,6 +764,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		];
 	}
 	for_status.loop_continues = [];
+	const borrows = enter_loop_borrows(for_status, body_base);
 	const facts_before = snapshot_facts(for_status);
 	widen_loop_entry(for_loop, for_status);
 	const trial = prepare_trial(for_loop, facts_before, for_status);
@@ -777,6 +780,8 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 
 	// The body may have executed before the post-loop code, so invalidations
 	// performed in it persist into the enclosing scope.
+	const falls_through = exit_kind(for_loop) === undefined;
+	settle_loop_borrows(borrows, for_status, status, falls_through);
 	persist_invalidated(status, for_status);
 
 	// Moved-variable reconciliation: same one-way union as while — a move
@@ -791,6 +796,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 	// loop (see check_while_loop_node).
 	forget_loop_assigned_bounds(for_loop, status);
 	forget_loop_changed_paths(for_loop, status);
+	forget_globals_in_loop(for_loop, status);
 	mark_nulled(for_loop, for_status, status);
 	keep_loop_invariant_paths(for_loop, exact_before, for_status, status);
 	keep_reset_paths(trial, exact_before, status);

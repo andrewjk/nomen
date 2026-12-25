@@ -4,8 +4,10 @@ import { demand_body, set_resolved_function } from "../nodes/set_resolved_functi
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import { reject_constrained_function_value } from "./utils/constrained_function.ts";
 import { find_mono_enum, monomorphize_enum } from "./utils/enum_mono.ts";
 import { const_literal, enclosing_const_declaration } from "./utils/literal_const.ts";
+import { note_borrow_read } from "./utils/loop_borrows.ts";
 import { is_partially_moved } from "./utils/partial_moves.ts";
 import { reject_borrowed_payload_move } from "./utils/take_owned.ts";
 import type_from_value from "./utils/type_from_value.ts";
@@ -97,6 +99,9 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		const fn = status.functions.findLast((f) => f.name === node.value);
 		if (fn?.label_name) set_resolved_function(node, fn);
 		else demand_body(fn);
+		if (fn && !status.values.some((v) => v.name === node.value)) {
+			reject_constrained_function_value(fn, node.start, status);
+		}
 	}
 
 	if (status.moved_variables?.has(node.value)) {
@@ -168,7 +173,10 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	if (node.is_moved && decl_value?.case_binding_of && reject_borrowed_payload_move(node, status)) {
 		return false;
 	}
-	if (decl_value?.borrow_invalidated && !status.is_assignment_target) {
+	// Assigning the borrow itself replaces it; assigning through it (`e.fuel =
+	// 3`) writes to what it points at.
+	const is_replaced = status.is_assignment_target && status.access_target !== node;
+	if (decl_value?.borrow_invalidated && !is_replaced) {
 		const owner = decl_value.borrowed_from ? ` of '${decl_value.borrowed_from}'` : "";
 		add_error(
 			status,
@@ -178,6 +186,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		);
 		return false;
 	}
+	if (!is_replaced) note_borrow_read(decl_index, node.start, status);
 	if (decl_value?.is_null && !status.allow_null_value && !status.is_assignment_target) {
 		add_error(status, "variable_may_be_null", `Variable '${node.value}' may be null`, node.start);
 		return false;

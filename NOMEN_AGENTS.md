@@ -118,6 +118,11 @@ every `return`. `out <= xs.length` isn't an index; use `<` for that. Sums can
 wrap, so `i + j < n` doesn't prove `i + j >= 0`: write `i < n - j`, or bind
 `const k = i + j` and guard `k`.
 
+A function with a constrained parameter can't be used as a function value, and a
+method can't constrain a parameter more than its trait does: a call through
+either wouldn't check it. A call that may write a global drops what you proved
+about that global; copy it to a `const` first, or guard again after the call.
+
 ### Memory modifiers
 
 | Modifier | Meaning                                               |

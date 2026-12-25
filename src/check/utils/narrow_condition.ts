@@ -6,6 +6,7 @@ import type OperationNode from "../../nodes/OperationNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { apply_bounds, apply_negated_bounds } from "./flow_bounds.ts";
 import get_null_check_var from "./get_null_check_var.ts";
+import { forget_globals_in_condition } from "./global_facts.ts";
 
 export interface NarrowOptions {
 	/** The condition is a loop condition (re-checked each iteration). */
@@ -52,6 +53,7 @@ export default function narrow_condition(
 			const arm = is_and ? iff.if_branch : iff.else_branch;
 			const right = (arm?.statements[0] as LetNode | undefined)?.value;
 			narrow_condition(iff.condition, status, truth, options);
+			if (right) forget_globals_in_condition(right, status);
 			if (right) narrow_condition(right, status, truth, options);
 		}
 		return;
@@ -66,6 +68,7 @@ export default function narrow_condition(
 			// `&&` true / `||` false: each operand's outcome is known.
 			if ((op.op === "&&") === truth) {
 				narrow_condition(op.left_value, status, truth, options);
+				forget_globals_in_condition(op.right_value, status);
 				narrow_condition(op.right_value, status, truth, options);
 			}
 			return;
@@ -96,6 +99,7 @@ export default function narrow_condition(
 	} else {
 		apply_negated_bounds(condition, status, !!options.refine);
 	}
+	forget_globals_in_condition(condition, status, condition);
 }
 
 /**

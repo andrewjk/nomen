@@ -25,10 +25,12 @@ import { synthesize_auto_inits } from "./check_struct_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { materialize_result_anon_slots } from "./utils/anon_enum.ts";
 import { BOX_MARKER } from "./utils/box.ts";
+import { summarize_functions } from "./utils/callee_effects.ts";
 import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/comptime.ts";
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
 import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
+import { forget_globals_after_destroy } from "./utils/global_facts.ts";
 import { check_reserved_marker_name } from "./utils/marker_traits.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import {
@@ -211,6 +213,8 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	rewrite_meta_name_chains(node.statements, status);
 	if (push_body) status.stack.pop();
 
+	if (node.node_type === "root") summarize_functions(status);
+
 	// The arm of an if/switch/match EXPRESSION yields its last `let`
 	// statement (a `->` value): that value is used — bound, returned,
 	// passed — not discarded.
@@ -270,6 +274,7 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	}
 	status.stack.pop();
 	status.scope_depth--;
+	if (node.node_type !== "root" && node.node_type !== "func") forget_globals_after_destroy(status);
 
 	hoist_discarded_class_results(node, status);
 	scope_owned_discards(node, status);

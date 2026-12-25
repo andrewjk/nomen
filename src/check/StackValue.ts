@@ -274,6 +274,10 @@ export default interface StackValue {
 	 * invalidated_view_structs); reading a view field afterwards is rejected.
 	 */
 	view_field_owners?: Set<string>;
+	/** How many loops deep the value was last assigned (loop_borrows.ts). */
+	retaken_depth?: number;
+	/** The same for its `view` fields, by name. */
+	retaken_fields?: Map<string, number>;
 	/**
 	 * Precise companion of `view_field_owners`: the owner variable each
 	 * INDIVIDUAL view field currently borrows from (`first` → "a"). Recorded

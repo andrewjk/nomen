@@ -1111,6 +1111,22 @@ Declared field sets relax this rule:
 You can also pass a System method its own receiver as a plain argument
 (`x.add_to(x, y)`).
 
+A `string` counts as an object here, because assigning to it frees the old text.
+A slice, or an element that owns memory, is part of the object it came from, so
+the same rule applies to it:
+
+```
+func grow = (ref List<int> list, view int part) {
+    list.push(part.length)
+}
+
+var xs = List<int>()
+var ys = List<int>()
+grow(ref xs, ys.slice(0, 0))
+grow(ref xs, xs.slice(0, 0))
+// Error: Aliasing: 'part' points into 'xs', which 'list' may change or free
+```
+
 ### Range Types
 
 A range produces an array of the integers from `start` up to, but not including, `end`:
@@ -1270,6 +1286,23 @@ _ = mv t                         // Transaction 3 is destroyed here; t is moved
 A statement whose call returns an owned value that is not bound is discarded
 the same way. A nested block (`{ ... }`) also ends its declarations' lifetime
 at its closing brace.
+
+A `#destroy` can't read the struct's `view` fields, directly or through a method
+it calls. Variables are destroyed in the order they were declared, so what a view
+points into may already be freed:
+
+```
+mv struct Logger {
+    view string name
+
+    func #destroy = (self) {
+        Console.write_line("closing \{self.name}")
+        // Error: '#destroy' reads the view field 'name'
+    }
+}
+```
+
+Keep an owned copy (`mv string name`) of anything `#destroy` needs.
 
 ### Consuming Methods (`mv self`)
 
@@ -2209,6 +2242,25 @@ pub trait Printable {
 }
 ```
 
+An implementation can't put a constraint on a parameter that the trait's method
+doesn't already promise, because a call through the trait only checks the
+trait's. It may ask for less:
+
+```
+trait Picker {
+    func pick = (self, int i: i >= 0, out int)
+}
+
+struct Any : Picker {
+    func pick = (self, int i, out int) => i
+}
+
+struct Three : Picker {
+    func pick = (self, int i: i >= 0 && i < 3, out int) => i
+    // Error: 'pick' constrains 'i' (i >= 0 && i < 3), but the trait 'Picker' doesn't
+}
+```
+
 ### Extension Methods
 
 An `extend` block adds methods to a struct outside its body. You can add only methods, since new fields would change the type's layout. The added methods behave exactly like ones declared in the struct: same dispatch, same visibility, and same overloading rules.
@@ -3001,6 +3053,40 @@ pub func main = () {
 }
 ```
 
+Any call may change a `var` global, so the compiler drops what a guard proved
+about one (a bound, a null check, a non-zero divisor, a borrow into it) at each
+call that may write it, directly or through the functions it calls. A function
+also starts out knowing nothing about a global that other code writes. Copy the
+value to a `const`, or guard it again after the call:
+
+```
+var names = List<string>()
+
+func clear_names = () {
+    names.clear()
+}
+
+func first = (out string) {
+    if names.length > 0 {
+        const name = names.at(0).copy()
+        clear_names()
+        return name
+    }
+    return ""
+}
+
+func first_again = (out string) {
+    if names.length > 0 {
+        clear_names()
+        return names.at(0).copy()   // Error: constraint cannot be verified: i
+    }
+    return ""
+}
+```
+
+You can't pass a global to a function that also changes that global by name: its
+parameter and the global would be the same value.
+
 Prefer passing state through parameters. Use a global only for a value that
 lives as long as the process, such as an app-wide `Channel` or a shared
 registry. For concurrency, a global has its own lifetime. You can pass it across
@@ -3207,6 +3293,25 @@ arguments (against the parameter's signature), returned values (against a
 type). The compiler compares the number of parameters, each parameter type
 (including nested `func` parameters), and the result type. Whether a type is
 nullable is part of the signature.
+
+A function type can't state a parameter constraint, so a call through it
+couldn't check one. A function with a constrained parameter therefore can't be
+used as a value. Pass a function that checks the value first:
+
+```
+func third = (int i: i >= 0 && i < 3, out int) => i * 10
+
+func third_or_zero = (int i, out int) {
+    if i >= 0 && i < 3 {
+        return third(i)
+    }
+    return 0
+}
+
+const func (int, out int) f = third_or_zero
+const func (int, out int) g = third
+// Error: 'third' constrains 'i', but a function type can't carry that
+```
 
 A parameter that takes its argument over is written `mv` in the function type
 too, and the call passes `mv`:
@@ -5039,7 +5144,9 @@ A `view` borrows from its source, so the borrow checker enforces two rules:
   view that borrows from a plain parameter is rejected.
 - **Invalidation.** Reassigning the source (`nums = [...]`) frees the buffer the
   view points into. The view becomes invalid, and reading it is a compile error.
-  Slice again after the source changes.
+  Slice again after the source changes. In a loop, a change further down the body
+  comes before the next pass, so a view taken before the loop can't be read at
+  the top of a body that changes its source. The same goes for a `ref` borrow.
 
 ```
 func bad = (int[] a: a.length >= 2, out view int) {
@@ -5050,6 +5157,21 @@ var arr = [1, 2, 3]
 view v = arr.slice(0, 2)
 arr = [9, 9, 9]
 Console.write("\{v.length}")  // Error: borrow invalidated by source reassignment
+```
+
+```
+var s = "one".copy()
+var view w = s.slice(0, 0)
+for i of 0..3 {
+    Console.write("\{w.length}")  // OK: w is taken again below
+    s = "pass \{i}"
+    w = s.slice(0, 0)
+}
+view v = s.slice(0, 0)
+for i of 0..3 {
+    Console.write("\{v.length}")  // Error: invalidated later in this loop
+    s = "pass \{i}"
+}
 ```
 
 #### Views in structs
@@ -6633,7 +6755,8 @@ a field.
 Two mistakes are caught for you:
 
 - Taking a lock that an enclosing `with` already holds is a compile error,
-  because it would deadlock.
+  because it would deadlock. So is calling a function that takes it, directly or
+  through the functions it calls.
 - Waiting inside a `with` body (a channel `receive`, a task's `result` or
   `wait`, or a `sleep_ms`) is a warning. The lock stays held while the task
   waits, so every other task that needs it waits too.

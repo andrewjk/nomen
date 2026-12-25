@@ -15,6 +15,7 @@ import {
 	grow_field,
 	struct_at_path,
 } from "./flow_bounds.ts";
+import { forget_globals_in_loop } from "./global_facts.ts";
 import { value_may_be_null } from "./may_be_null.ts";
 
 /**
@@ -45,6 +46,7 @@ export function widen_loop_entry(loop: BaseNode, status: CheckStatus): void {
 		for (const child of child_nodes(node)) visit(child);
 	};
 	for (const child of child_nodes(loop)) visit(child);
+	forget_globals_in_loop(loop, status);
 }
 
 /** Whether every function a call by this name could reach declares no effect. */
@@ -81,7 +83,7 @@ function widen_receiver(node: AccessNode, status: CheckStatus): void {
  * `out: self.length += 1`): facts bounding them from below survive any number
  * of calls. Empty when any of them may do something else.
  */
-function grown_fields(mutators: FunctionNode[]): string[] {
+export function grown_fields(mutators: FunctionNode[]): string[] {
 	const fields = new Set<string>();
 	for (const func of mutators) {
 		const effects = func.length_effects ?? [];

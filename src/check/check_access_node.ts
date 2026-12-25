@@ -73,6 +73,7 @@ import { try_check_handler_registration } from "./utils/handlers.ts";
 import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_array_temp.ts";
 import { is_indexable_slot_write, keeps_element_borrows } from "./utils/indexable.ts";
 import is_visible from "./utils/is_visible.ts";
+import { note_view_field_read } from "./utils/loop_borrows.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
@@ -1134,6 +1135,7 @@ function check_access_field_node(
 		// from an untouched variable stays readable.
 		if (field.type.is_view && target.node_type === "value" && !status.is_assignment_target) {
 			const root = (target as ValueNode).value;
+			note_view_field_read(root, node.name, node.start, status);
 			if (view_fields_invalidated(root, status, node.name)) {
 				add_error(
 					status,
