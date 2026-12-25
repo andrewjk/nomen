@@ -1519,6 +1519,30 @@ func first_push<T> = (ref StableList<T> list, T seed) {
 		});
 	});
 
+	describe("spec: generic functions", () => {
+		test("a lambda's result binds a type parameter", () => {
+			const input = `
+func map_all<T, U> = (List<T> values, func (T value, out U) convert, out List<U>) {
+    var converted = List<U>()
+    for value of values {
+        converted.push(convert(value))
+    }
+    return converted
+}
+
+pub func main = () {
+    var sizes = List<int>()
+    sizes.push(3)
+
+    const labels = map_all(sizes, (n) => "\\{n} cm")          // List<string>
+    const doubled = map_all(sizes, (n) => n * 2)             // List<int>
+    const spelled = map_all<int, bool>(sizes, (n) => n > 2)  // List<bool>
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: generic methods", () => {
 		test("a method binds its own type parameters per call", () => {
 			const input = `

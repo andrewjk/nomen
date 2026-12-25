@@ -14,6 +14,7 @@ import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import clone_status from "./clone_status.ts";
+import isolated_status from "./isolated_status.ts";
 import evaluate_const_condition from "./evaluate_const_condition.ts";
 import {
 	apply_bounds,
@@ -298,30 +299,9 @@ function run_trial(
 	return { errors: status.errors, kept, ends };
 }
 
-/**
- * A copy of `status` whose check leaves no trace. It runs after the loop's
- * own check, so whatever that declares program-wide (a generic's instance)
- * already exists.
- */
+/** A copy of `status` to check the loop's copy in, one trial deeper. */
 function isolated(status: CheckStatus): CheckStatus {
-	const copy = clone_status(status);
-	const set = <T>(s: Set<T> | undefined) => s && new Set(s);
-	copy.stack = status.stack.slice();
-	copy.errors = [];
-	copy.warnings = [];
-	copy.allocations = [];
-	copy.var_name_counter = { ...status.var_name_counter };
-	copy.reported_capture_errors = set(status.reported_capture_errors);
-	copy.reported_scope_errors = set(status.reported_scope_errors);
-	copy.mutated_local_names = set(status.mutated_local_names);
-	copy.invalidated_view_structs = set(status.invalidated_view_structs);
-	copy.invalidated_view_fields =
-		status.invalidated_view_fields &&
-		new Map([...status.invalidated_view_fields].map(([k, v]) => [k, new Set(v)]));
-	copy.hoisted_element_borrows =
-		status.hoisted_element_borrows && new Map(status.hoisted_element_borrows);
-	copy.hoisted_element_copies =
-		status.hoisted_element_copies && new Map(status.hoisted_element_copies);
+	const copy = isolated_status(status);
 	copy.loop_exit_moves = { base: copy.values.length, broke: new Set(), continued: new Set() };
 	copy.loop_trial_depth = (status.loop_trial_depth ?? 0) + 1;
 	copy.loop_continues = [];

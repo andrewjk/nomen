@@ -57,7 +57,10 @@ import {
 	is_overloaded,
 	mangled_label,
 } from "./utils/function_overload.ts";
-import { wrapper_unwraps_to_array } from "./utils/generic_arg_wrap.ts";
+import {
+	take_lambda_param_types,
+	wrapper_unwraps_to_array,
+} from "./utils/generic_arg_wrap.ts";
 import {
 	unwrap_generic_call,
 	wrap_args_for_params,
@@ -67,6 +70,7 @@ import {
 import is_plain_element from "./utils/is_plain_element.ts";
 import is_sendable_type from "./utils/is_sendable_type.ts";
 import is_visible from "./utils/is_visible.ts";
+import isolated_status from "./utils/isolated_status.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import bind_named_args, { has_named_args } from "./utils/named_args.ts";
 import { accessor_context, decl_namespace } from "./utils/namespaces.ts";
@@ -3577,6 +3581,19 @@ function specialize_function(
 		suffix_parts.push(mono_name);
 	}
 
+	// What is still unbound comes from the func arguments' signatures (a
+	// lambda's result), then from the expected type. The other arguments go
+	// first: they give a lambda's own parameters their types.
+	const late = new Set<string>();
+	const unbound = () => generic_func.type_params.filter((tp) => !substitution.has(tp));
+	if (unbound().length && status.type_params.length === 0) {
+		const open = unbound();
+		if (!bind_func_arguments(generic_func.params, generic_func, call_node, substitution, status)) {
+			return null;
+		}
+		for (const tp of open) if (substitution.has(tp)) late.add(tp);
+	}
+
 	// A written type argument for a parameter no runtime parameter mentions
 	// (`make<int>()` for `func make<T> = (out T)`) still names the
 	// specialization, so two instantiations never share a clone.
@@ -3587,6 +3604,10 @@ function specialize_function(
 			(t.func_params?.some((p) => mentions(p.type, name)) ?? false) ||
 			mentions(t.func_return_type, name));
 	for (const tp of generic_func.type_params) {
+		if (late.has(tp)) {
+			suffix_parts.push(substitution.get(tp)!);
+			continue;
+		}
 		if (!explicit.has(tp) || suffixed.has(tp)) continue;
 		if (generic_func.params.some((p) => mentions(p.type, tp))) continue;
 		suffix_parts.push(substitution.get(tp)!);
@@ -3615,6 +3636,13 @@ function specialize_function(
 			`Cannot infer type arguments for generic function: ${generic_func.name}`,
 			call_node.start,
 		);
+		return null;
+	}
+	if (unbound().length) {
+		// Inside a generic body the binding may wait for the enclosing one's.
+		if (status.type_params.length === 0) {
+			report_unbound(unbound(), generic_func, "function", generic_func.name, call_node, status);
+		}
 		return null;
 	}
 
@@ -4459,6 +4487,112 @@ function method_arg_type(arg: BaseNode, status: CheckStatus): Type {
 	return infer_arg_type(arg, status);
 }
 
+/** Ask for the type arguments of a call that leaves some unbound. */
+function report_unbound(
+	unbound: string[],
+	func: FunctionNode,
+	kind: "function" | "method",
+	name: string,
+	call_node: FunctionCallNode,
+	status: CheckStatus,
+): void {
+	const spelled = `${kind === "method" ? "." : ""}${func.name}<${func.type_params.map(() => "...").join(", ")}>(...)`;
+	add_error(
+		status,
+		"cannot_infer_type_arguments",
+		`Cannot infer ${unbound.map((u) => `'${u}'`).join(", ")} for generic ${kind} ${name} — spell the type arguments, e.g. '${spelled}'`,
+		call_node.start,
+	);
+}
+
+/**
+ * Bind type parameters from the func-typed arguments of a generic call: from
+ * the signature a func value or lambda was written with, and from the result
+ * of an arrow lambda that leaves its return type out (`map(xs, (x) => x.name)`).
+ * False when that lambda's body has errors, which are then reported.
+ */
+function bind_func_arguments(
+	params: ParameterNode[],
+	generic: FunctionNode,
+	call_node: FunctionCallNode,
+	substitution: Map<string, string>,
+	status: CheckStatus,
+): boolean {
+	const type_params = generic.type_params;
+	for (const [i, param] of params.entries()) {
+		const arg = call_node.params[i];
+		if (!arg || (!param.func_params && !param.func_return_type)) continue;
+		const result = param.func_return_type;
+		const signature = method_arg_type(arg, status);
+		const lambda = arg.node_type === "func" ? (arg as FunctionNode) : undefined;
+		// The written parameter types first: a lambda's result may rest on them.
+		param.func_params?.forEach((p, j) =>
+			unify_type_params(p.type, signature.func_params?.[j]?.type, type_params, substitution, status),
+		);
+		if (!result?.name) continue;
+		if (!type_params.some((tp) => !substitution.has(tp) && type_mentions_names(result, [tp]))) {
+			continue;
+		}
+		let actual = signature.func_return_type;
+		if (lambda?.is_arrow_body && !actual?.name) {
+			const trial = lambda_result(lambda, param, type_params, substitution, status);
+			if (trial === false) return false;
+			actual = trial;
+		}
+		if (!actual?.name || actual.name === "void" || actual.name === "?") continue;
+		// A `U` can't stand for a nullable or an array as a func's result.
+		const bare = type_params.includes(result.name);
+		if (
+			bare &&
+			((actual.is_nullable && !result.is_nullable) || (!!actual.is_array && !result.is_array))
+		) {
+			add_error(
+				status,
+				"cannot_infer_type_arguments",
+				`'${result.name}' of ${generic.name} can't be ${actual.is_array ? "an array" : `nullable ('${actual.name}?')`} — give the function a result that isn't, or wrap it in a struct`,
+				arg.start,
+			);
+			return false;
+		}
+		unify_type_params(result, actual, type_params, substitution, status);
+	}
+	return true;
+}
+
+/**
+ * The type an arrow lambda returns, given the bindings so far: a copy is
+ * checked on trial, and the lambda itself later, against the bound signature.
+ * Undefined while one of its parameters has no type yet, false when the body
+ * has errors.
+ */
+function lambda_result(
+	lambda: FunctionNode,
+	param: ParameterNode,
+	type_params: string[],
+	substitution: Map<string, string>,
+	status: CheckStatus,
+): Type | undefined | false {
+	const signature = substitute_func_params(param.func_params, substitution) ?? [];
+	if (signature.length !== lambda.params.length) return undefined;
+	const open = type_params.filter((tp) => !substitution.has(tp));
+	const untyped = signature.some(
+		(p, i) => !lambda.params[i].type.name && type_mentions_names(p.type, open),
+	);
+	if (untyped) return undefined;
+	const trial = isolated_status(status);
+	trial.expected_type = undefined;
+	const copy = clone_node(lambda) as FunctionNode;
+	for (const p of signature) instantiate_generic_type(p.type, trial);
+	synthesize_lambda_name(copy, trial);
+	take_lambda_param_types(copy, signature, trial);
+	check_node(copy, trial);
+	if (trial.errors.length) {
+		status.errors.push(...trial.errors);
+		return false;
+	}
+	return copy.return_type;
+}
+
 /**
  * A generic METHOD call (`p.map(f)` where `func map<U> = (self, ...)`):
  * bind the method's own type parameters — written (`p.map<string>(f)`), or
@@ -4496,6 +4630,7 @@ export function specialize_method(
 	} else {
 		const params = generic_method.params.filter((p) => !p.is_self_param);
 		for (let i = 0; i < params.length && i < call_node.params.length; i++) {
+			if (params[i].func_params || params[i].func_return_type) continue;
 			unify_type_params(
 				param_signature_type(params[i]),
 				method_arg_type(call_node.params[i], status),
@@ -4503,6 +4638,12 @@ export function specialize_method(
 				substitution,
 				status,
 			);
+		}
+		if (
+			status.type_params.length === 0 &&
+			!bind_func_arguments(params, generic_method, call_node, substitution, status)
+		) {
+			return null;
 		}
 		if (status.expected_type?.name) {
 			unify_type_params(
@@ -4517,12 +4658,8 @@ export function specialize_method(
 	const unbound = type_params.filter((tp) => !substitution.has(tp));
 	if (unbound.length) {
 		if (status.type_params.length > 0) return "defer";
-		add_error(
-			status,
-			"cannot_infer_type_arguments",
-			`Cannot infer ${unbound.map((u) => `'${u}'`).join(", ")} for generic method ${owner.name}.${generic_method.name} — spell the type arguments, e.g. '.${generic_method.name}<${type_params.map(() => "...").join(", ")}>(...)'`,
-			call_node.start,
-		);
+		const name = `${owner.name}.${generic_method.name}`;
+		report_unbound(unbound, generic_method, "method", name, call_node, status);
 		return null;
 	}
 

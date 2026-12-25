@@ -394,12 +394,37 @@ export function wrap_args_for_params(
 	}
 }
 
+/** Give a lambda's untyped parameters the types of the signature it is passed to. */
+export function take_lambda_param_types(
+	lambda: FunctionNode,
+	signature: ParameterNode[],
+	status: CheckStatus,
+): void {
+	if (lambda.params.length !== signature.length) return;
+	for (const [i, expected] of signature.entries()) {
+		const param = lambda.params[i];
+		if (!param.type.name && expected.type.name) {
+			param.type = expected.type;
+			param.type_start = expected.type_start;
+			param.is_moved ||= expected.is_moved;
+			param.type_is_inferred = true;
+			unwrap_lambda_param(lambda, i, status);
+		}
+		if (expected.func_params && !param.func_params) {
+			// A nested func parameter carries its own signature: copy it so the
+			// lambda body can call through it.
+			param.func_params = expected.func_params;
+			param.func_return_type = expected.func_return_type;
+		}
+	}
+}
+
 /**
  * A lambda parameter that took a wrapper type from the signature it is passed
  * to (`List<int?>.sort_by((a, b) => …)`): the parameter gets a hidden name and
  * the body opens with `const a = <hidden>.value`, so it sees the real type.
  */
-export function unwrap_lambda_param(func: FunctionNode, index: number, status: CheckStatus): void {
+function unwrap_lambda_param(func: FunctionNode, index: number, status: CheckStatus): void {
 	const param = func.params[index];
 	const inner = param.type.is_array ? undefined : wrapped_type_arg(param.type.name);
 	if (!inner) return;

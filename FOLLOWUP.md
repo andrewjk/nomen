@@ -1080,3 +1080,30 @@ for path of Directory.walk("src") !! List<string>() {
 fails with "Parameter constraint cannot be verified: i / i >= 0 && i <
 self.length", about the loop's own generated `at` call. Naming the list first
 works (`const paths = … !! List<string>()`), as does looping over a plain call.
+
+## A lambda inside a lambda can't capture from outside both
+
+```
+const k = 10
+const n = call((x) => call((y) => y + k))
+```
+
+checks, then fails to build: C reports `k` as undeclared in the outer lambda's
+body and the aarch64 link fails. The inner lambda records the capture, but the
+outer one, whose body builds the inner environment, doesn't record it too.
+Captures are gathered in `src/check/utils/captures.ts` (2026-12).
+
+## Generics can't return a nullable or an array through a func parameter's result
+
+`apply<int, int?>(3, (x) => null)`, for `func apply<T, U> = (T x, func (T x, out U)
+f, out U)`, reports "Type mismatch in return: int? (expected _Wrap_int_opt)", and
+`int[]` does the same. The lambda's result isn't wrapped as a `T` argument is
+(`src/check/utils/generic_arg_wrap.ts`). Inference says so instead of binding one
+(`bind_func_arguments`, check_function_call_node.ts) (2026-12).
+
+## `test/emit_c_nir.test.ts` times out on a busy machine
+
+The benchmark corpus test has a 180 s limit and was measured at about 120 s of
+CPU, so it fails in full runs under load and passes alone (2026-12). Its comment
+still says about 15 s. Either split the corpus over several tests or raise the
+limit, and correct the comment.

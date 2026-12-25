@@ -83,7 +83,7 @@ import { coercion_value } from "./utils/fold_int_constant.ts";
 import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import {
 	stamp_null_wrapper,
-	unwrap_lambda_param,
+	take_lambda_param_types,
 	wrap_generic_call_args,
 	wrap_type_arg,
 } from "./utils/generic_arg_wrap.ts";
@@ -799,23 +799,7 @@ export default function check_function_call(
 		}
 		if (param.node_type === "func" && func_param?.func_params?.length) {
 			const rhs_func = param as FunctionNode;
-			if (rhs_func.params.length === func_param.func_params.length) {
-				for (let i = 0; i < rhs_func.params.length; i++) {
-					if (!rhs_func.params[i].type.name && func_param.func_params[i].type.name) {
-						rhs_func.params[i].type = func_param.func_params[i].type;
-						rhs_func.params[i].type_start = func_param.func_params[i].type_start;
-						rhs_func.params[i].is_moved ||= func_param.func_params[i].is_moved;
-						rhs_func.params[i].type_is_inferred = true;
-						unwrap_lambda_param(rhs_func, i, status);
-					}
-					if (func_param.func_params[i].func_params && !rhs_func.params[i].func_params) {
-						// A nested func parameter carries its own signature —
-						// copy it so the lambda body can call through it.
-						rhs_func.params[i].func_params = func_param.func_params[i].func_params;
-						rhs_func.params[i].func_return_type = func_param.func_params[i].func_return_type;
-					}
-				}
-			}
+			take_lambda_param_types(rhs_func, func_param.func_params, status);
 			if (func_param.func_return_type && !rhs_func.return_type.name) {
 				rhs_func.return_type = func_param.func_return_type;
 				check_merged_missing_return(rhs_func, status);

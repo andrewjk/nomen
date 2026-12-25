@@ -1595,6 +1595,31 @@ func first_push<T> = (ref StableList<T> list, T seed) {
 }
 ```
 
+A call binds the type parameters from its arguments, so you rarely write them.
+A function argument helps too: a lambda takes its parameter types from the other
+arguments, and its result gives the last type parameter here:
+
+```
+func map_all<T, U> = (List<T> values, func (T value, out U) convert, out List<U>) {
+    var converted = List<U>()
+    for value of values {
+        converted.push(convert(value))
+    }
+    return converted
+}
+
+var sizes = List<int>()
+sizes.push(3)
+
+const labels = map_all(sizes, (n) => "\{n} cm")          // List<string>
+const doubled = map_all(sizes, (n) => n * 2)             // List<int>
+const spelled = map_all<int, bool>(sizes, (n) => n > 2)  // List<bool>
+```
+
+A lambda with a `{ }` body doesn't infer its result, so write its `out` type. A
+type parameter bound by a function's result can't be nullable or an array. If
+nothing binds a type parameter, you get an error asking for the type arguments.
+
 ### Generic Methods
 
 A method can declare its own type parameters after its name, in addition to the
