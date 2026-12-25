@@ -121,15 +121,16 @@ export function list_method(name: string, list: string, args: string[]): string 
 			return `__list_at_or(${list}, ${args[0]}, ${args[1]})`;
 		case "at_or_null":
 			return `__at_or_null(${list}, ${args[0]})`;
-		case "set":
 		case "set_or_panic":
+			return `__list_set(${list}, ${args[0]}, ${args[1]})`;
+		case "set":
 			return `(${list}[Number(${args[0]})] = ${args[1]})`;
 		case "push":
 			return `${list}.push(${args[0]})`;
 		case "pop":
 			return `${list}.pop()`;
 		case "remove_at_or_panic":
-			return `${list}.splice(Number(${args[0]}), 1)[0]`;
+			return `__list_remove(${list}, ${args[0]})`;
 		case "slice":
 			return `${list}.slice(Number(${args[0]}), Number(${args[1]}))`;
 		case "copy":

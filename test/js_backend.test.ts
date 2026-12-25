@@ -1448,6 +1448,20 @@ Console.write("\\n")
 		expect(out.join("")).toBe("hi 12\n");
 	});
 
+	test("the panicking List writes check the index", () => {
+		for (const change of ["xs.set_or_panic(5, 9)", "const _ = xs.remove_at_or_panic(-1)"]) {
+			const parsed = parse_with_imports(`var xs = List<int>()\nxs.push(1)\n${change}`, {
+				arch: "js",
+			});
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch: "js", js_target: "browser" });
+			const out: string[] = [];
+			const context = { __nomen_write: (text: string) => out.push(String(text)) };
+			expect(() => vm.runInNewContext(result.code, context)).toThrow("__nomen_exit");
+			expect(out.join("")).toContain("index out of range");
+		}
+	});
+
 	test("browser runtime: panic writes then exits by throwing", () => {
 		const parsed = parse_with_imports('Console.write("before")\npanic("boom")', {
 			arch: "js",

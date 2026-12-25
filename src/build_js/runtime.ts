@@ -617,6 +617,18 @@ function __list_at_or(list, i, fallback) {
 	return list[index];
 }
 
+function __list_set(list, i, value) {
+	const index = Number(i);
+	if (index < 0 || index >= list.length) __panic("index out of range");
+	list[index] = value;
+}
+
+function __list_remove(list, i) {
+	const index = Number(i);
+	if (index < 0 || index >= list.length) __panic("index out of range");
+	return list.splice(index, 1)[0];
+}
+
 function __list_insert(list, i, value) {
 	const index = Number(i);
 	if (index < 0 || index > list.length) __panic("index out of range");

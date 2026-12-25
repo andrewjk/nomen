@@ -1013,14 +1013,6 @@ lost.
 `uint8`, …) have neither form; a `uint64` above the largest `int` can't be parsed
 at all.
 
-## JS backend: `List.set_or_panic` and `remove_at_or_panic` don't check the index
-
-Both panic with "index out of range" natively. `list_method`
-(`src/build_js/library.ts`) lowers them to a bare store and a bare `splice`, so on
-JS `l.set_or_panic(5, 9)` on a one-element list grows it to 6, and
-`l.remove_at_or_panic(-1)` removes the last element. `__list_insert`
-(`src/build_js/runtime.ts`) shows the check they need.
-
 ## `core/docs/System` pages are out of date
 
 The generated pages don't cover the newer library functions: `Duration`, `Instant`,
