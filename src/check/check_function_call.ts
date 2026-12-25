@@ -57,7 +57,7 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
 import { container_accessor_call } from "./utils/element_copy.ts";
 import { enumerable_shape_of } from "./utils/enumerable.ts";
-import { keep_arguments_first } from "./utils/eval_order.ts";
+import { keep_arguments_first, keep_values_first } from "./utils/eval_order.ts";
 import evaluate_const_condition, {
 	evaluate_numeric_or_bool,
 } from "./utils/evaluate_const_condition.ts";
@@ -800,6 +800,9 @@ export default function check_function_call(
 		status.expected_type = old_expected_type;
 		status.allow_null_value = old_allow_null;
 		status.checking_variadic_arg = old_variadic_arg;
+		if (func_param?.is_variadic && !func_param.is_moved && param.node_type === "array") {
+			hoist_variadic_strings(param as ArrayValuesNode, status);
+		}
 
 		// Format specs (`\{expr:spec}`): validate the spec against the
 		// argument's checked type and rewrite the argument into its
@@ -3109,4 +3112,35 @@ function place_holds_null(arg: BaseNode, status: CheckStatus): boolean {
 		.findLast((s) => s.name === owner)
 		?.fields.find((f) => f.name === field_name);
 	return !field || !!field.type.is_nullable;
+}
+
+/**
+ * The packed arguments of a variadic call are borrowed, so a string built in
+ * one (`log.info("up", ["port", "\{port}"])`) has no owner: hold it in a
+ * `_param_N` temp, as an ordinary string argument is, that frees it.
+ */
+function hoist_variadic_strings(pack: ArrayValuesNode, status: CheckStatus): void {
+	const hoist = (values: BaseNode[], i: number): void => {
+		const value = values[i];
+		if (value.node_type === "value") return;
+		const type = type_from_value_node(value, status);
+		if (type?.name !== "string" || type.is_view || type.is_array) return;
+		const name = `_param_${status.var_name_counter.value++}`;
+		const temp = new DeclarationNode(value.start, "private", "const", name, type, value);
+		if (borrows_coalesce(value, status)) temp.transferred_to_outer = true;
+		const at = status.allocations.length;
+		status.allocations.push(temp);
+		values[i] = new ValueNode(value.start, name, type);
+		keep_values_first(values, i, at, status);
+	};
+	for (let i = 0; i < pack.values.length; i++) {
+		const at = status.allocations.length;
+		const element = pack.values[i] as FunctionCallNode;
+		if (element.node_type === "func_call" && element.name.startsWith("_Tuple_")) {
+			for (let k = 0; k < element.params.length; k++) hoist(element.params, k);
+			keep_values_first(pack.values, i, at, status);
+		} else {
+			hoist(pack.values, i);
+		}
+	}
 }
