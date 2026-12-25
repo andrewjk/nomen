@@ -1299,3 +1299,16 @@ Console.write_line(k.text.to_string())   // reads inner's freed bytes
 Either reject the store in `put`, or check at the call that the source outlives
 the receiver. Fix this before structs with view fields can be passed as
 arguments: a `ref` one would allow the same store from any function.
+
+## The editor grammar rejects variables named `final` or `checked`
+
+`final` and `checked` are modifiers only before `func`, and the compiler accepts
+both as ordinary names (found 2026-12-25). `var final = 1`, then `final = 2`,
+compiles and runs, but the tree-sitter grammar gives parse errors for it, because
+`tree-sitter/grammar.js` always reads the two words as modifiers. `Deflater.nm`
+avoids it by calling its variable `last_bit`.
+
+Let the grammar take them as names unless `func` follows, with a corpus case for
+each. Reserving the words in the compiler would also make the two agree, but
+breaks programs that use them as names. `inline` isn't affected: the compiler
+rejects it as a name too.
