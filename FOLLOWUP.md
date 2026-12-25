@@ -1046,6 +1046,19 @@ parameter", "is read again after the literal"), because the arguments become an
 array literal that owns them. The callee only borrows the array, so the call
 could borrow too. `Path.join` takes two strings instead because of it.
 
+## File-scope initializers that still don't build
+
+`split_computed_globals.ts` and `string_global.ts` cover numbers, bools, strings and
+their nullable forms. Left (2026-12-25):
+
+- **A string global set from an `if`, `switch` or `match`.** `var string m = if c -> "a"
+  else -> f()` fails in C ("expected expression"), and leaks on aarch64 when the chosen
+  arm made a new string. Each arm needs its own store and ownership.
+- **Enums with a payload, and arrays computed from calls**, read outside `main`: they
+  have no file-scope storage, so the name is undeclared.
+- **`const string m = f()`** calls `f` at every use, on both backends.
+- **A `const` of a payload enum or an `mv` struct** fails to link on aarch64.
+
 ## Generics can't return a nullable or an array through a func parameter's result
 
 `apply<int, int?>(3, (x) => null)`, for `func apply<T, U> = (T x, func (T x, out U)

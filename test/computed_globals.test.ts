@@ -122,3 +122,182 @@ pub func main = () {
 	"9 -5 3 300 false\n",
 	{ audit: true, alone: true, raw: true },
 );
+
+batch.test(
+	"nullable strings",
+	`
+import System
+var string? name = "hello"
+var string? none = null
+var string? joined = "a" + "b"
+func fresh = (int n, out string?) => if n == 0 -> null else -> "f\\{n}"
+var string? called = fresh(1)
+var string? empty = fresh(0)
+var string made = "m\\{3}"
+func show = () {
+	Console.write_line("\\{name ?? "-"} \\{none ?? "-"} \\{joined ?? "-"} \\{called ?? "-"} \\{empty ?? "-"} \\{made}")
+}
+func change = () {
+	name = null
+	none = "n\\{1}"
+	joined = "lit"
+	called = null
+	empty = fresh(2)
+	made = "x\\{4}"
+}
+pub func main = () {
+	show()
+	change()
+	show()
+	change()
+	name = "again"
+	show()
+}
+`,
+	"computed_globals_nullable_string",
+	"hello - ab f1 - m3\n- n1 lit - f2 x4\nagain n1 lit - f2 x4\n",
+	{ audit: true, alone: true, raw: true },
+);
+
+// Without the audit runtime, which has its own `free`.
+batch.test(
+	"nullable strings, not audited",
+	`
+import System
+var string? name = "hello"
+var string? none = null
+var string? joined = "a" + "b"
+func fresh = (int n, out string?) => if n == 0 -> null else -> "f\\{n}"
+var string? called = fresh(1)
+var string? empty = fresh(0)
+var string made = "m\\{3}"
+func show = () {
+	Console.write_line("\\{name ?? "-"} \\{none ?? "-"} \\{joined ?? "-"} \\{called ?? "-"} \\{empty ?? "-"} \\{made}")
+}
+func change = () {
+	name = null
+	none = "n\\{1}"
+	joined = "lit"
+	called = null
+	empty = fresh(2)
+	made = "x\\{4}"
+}
+pub func main = () {
+	show()
+	change()
+	show()
+	change()
+	name = "again"
+	show()
+}
+`,
+	"computed_globals_nullable_string_plain",
+	"hello - ab f1 - m3\n- n1 lit - f2 x4\nagain n1 lit - f2 x4\n",
+	{ audit: false, alone: true, raw: true },
+);
+
+batch.test(
+	"constants",
+	`
+import System
+func f = (int n, out int) {
+	Console.write("f")
+	return n * 2
+}
+var int a = 4
+const c = 7 / 2
+const d = c * 2
+const e = a + 1
+const g = f(5)
+const float h = 1.5 * 2.0
+const float k = h + 1.0
+const bool b = c > 2
+const int8 s = -(3)
+func read = (out int) => c + d + e + g
+pub func main = () {
+	a = 100
+	Console.write_line(" \\{c} \\{d} \\{e} \\{g} \\{h} \\{k} \\{b} \\{s} \\{read()} \\{read()}")
+}
+`,
+	"computed_globals_const",
+	"f 3 6 5 10 3.0 4.0 true -3 24 24\n",
+	{ audit: true, alone: true, raw: true },
+);
+
+batch.test(
+	"constants of other types",
+	`
+import System
+func f = (int n, out int) {
+	Console.write("f")
+	return n * 2
+}
+const c = 7 / 2
+const bool b = c > 2
+const bool nb = !b
+const float h = 1.5 * 2.0
+const float m = -h
+const float q = h / 4.0
+const float r = h / m
+const int w = 1 << 4
+const int x = (w | 1) % 5
+const uint8 u = 200 + 55
+const int32 i = 3 * 4
+const char ch = 'x'
+const int? opt = f(1)
+const int? opt2 = 2 + 3
+func read = (out int) => c + w + x
+pub func main = () {
+	Console.write_line(" \\{c} \\{b} \\{nb} \\{h} \\{m} \\{q} \\{r} \\{w} \\{x} \\{u} \\{i} \\{ch} \\{opt ?? 0} \\{opt2 ?? 0} \\{read()}")
+}
+`,
+	"computed_globals_const_types",
+	"f 3 true false 3.0 -3.0 0.75 -1.0 16 2 255 12 x 2 5 21\n",
+	{ audit: true, alone: true, raw: true },
+);
+
+batch.test(
+	"globals set from other globals",
+	`
+import System
+
+var E = 7
+var F = E
+const C = 3
+var G = C
+const A = five()
+var H = A
+func five = (out int) => 5
+func rd = (out string) => "\\{F} \\{G} \\{H}"
+pub func main = () {
+	E = 1
+	Console.write_line(rd())
+	Console.write_line(rd())
+}
+`,
+	"computed_globals_copies",
+	"7 3 5\n7 3 5\n",
+	{ audit: true, alone: true, raw: true },
+);
+
+batch.test(
+	"consts that use ones declared below them",
+	`
+import System
+
+const c = b * 2.0
+const b = a + 1.0
+const a = 1.5
+const n = m + 1
+const m = k * 2
+const k = 4
+var v = n
+func read = (out string) => "\\{c} \\{b} \\{n} \\{m} \\{v}"
+pub func main = () {
+	Console.write_line(read())
+}
+`,
+	"computed_globals_const_order",
+	"5.0 2.5 9 8 9\n",
+	{ audit: true, alone: true, raw: true },
+);

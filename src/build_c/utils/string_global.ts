@@ -12,19 +12,24 @@ import c_function_name from "./c_function_name.ts";
  * exit frees the final one. A literal is stored as its rodata pair
  * (unowned); a fresh value (a call, a concatenation) is owned as-is; any
  * other value (a variable, a field) is copied so the global owns its bytes.
+ * `null` is the unowned zero pair.
  */
 export function is_string_global_decl(decl: DeclarationNode): boolean {
 	return (
 		decl.declaration === "var" &&
 		decl.type?.name === "string" &&
 		!decl.type.is_array &&
-		!decl.type.is_view &&
-		!decl.type.is_nullable
+		!decl.type.is_view
 	);
 }
 
 export function string_global_owns_flag(name: string): string {
 	return `_nm_owns_${name}`;
+}
+
+/** (The audit runtime's wrapper isn't linked into an ordinary build.) */
+export function free_function(status: BuildStatus): string {
+	return status.audit ? "nomen_free_wrap" : "nomen_free";
 }
 
 export function declare_string_global(name: string, status: BuildStatus): void {
@@ -35,12 +40,16 @@ export function declare_string_global(name: string, status: BuildStatus): void {
 	status.string_globals.add(name);
 }
 
+function is_null(value: BaseNode): boolean {
+	return value.node_type === "value" && (value as ValueNode).value === "null";
+}
+
 type Ownership = "literal" | "fresh" | "copy";
 
 function value_ownership(value: BaseNode): Ownership {
 	if (value.node_type === "value") {
 		const text = (value as ValueNode).value ?? "";
-		return text.startsWith('"') ? "literal" : "copy";
+		return text.startsWith('"') || is_null(value) ? "literal" : "copy";
 	}
 	if (value.node_type === "func_call" || value.node_type === "op") return "fresh";
 	if (value.node_type === "access") {
@@ -64,9 +73,10 @@ export function emit_string_global_store(
 	const temp = `_nm_g_${id}`;
 	status.code += `{ nomen_string ${temp} = `;
 	if (ownership === "copy") status.code += `nomen_str_dup(`;
-	emit_value(value);
+	if (is_null(value)) status.code += `(nomen_string){ 0, 0 }`;
+	else emit_value(value);
 	if (ownership === "copy") status.code += `)`;
-	status.code += `;\nif (${flag}) { nomen_free_wrap(${c_name}.ptr); }\n`;
+	status.code += `;\nif (${flag}) { ${free_function(status)}(${c_name}.ptr); }\n`;
 	status.code += `${c_name} = ${temp};\n${flag} = ${ownership === "literal" ? 0 : 1};\n}\n`;
 }
 
@@ -74,6 +84,6 @@ export function emit_string_global_store(
 export function emit_string_global_frees(status: BuildStatus): void {
 	for (const name of status.string_globals ?? []) {
 		const flag = string_global_owns_flag(name);
-		status.code += `if (${flag}) { nomen_free_wrap(${c_function_name(name)}.ptr); ${flag} = 0; }\n`;
+		status.code += `if (${flag}) { ${free_function(status)}(${c_function_name(name)}.ptr); ${flag} = 0; }\n`;
 	}
 }

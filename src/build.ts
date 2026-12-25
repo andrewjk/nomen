@@ -323,7 +323,8 @@ export default function build(root: BaseNode, options: BuildOptions = {}): Build
 	// (reorder_minmax_updates.ts).
 	const undo_minmax =
 		options.optimize && options.arch !== "js" ? reorder_minmax_updates(root) : undefined;
-	const undo_globals = options.arch !== "js" ? split_computed_globals(root) : undefined;
+	const undo_globals =
+		options.arch !== "js" ? split_computed_globals(root, options.arch) : undefined;
 	const undo_refs = options.arch !== "js" ? wrap_ref_nullables(root) : undefined;
 	const undo_params = options.arch !== "js" ? localize_moved_params(root) : undefined;
 	try {

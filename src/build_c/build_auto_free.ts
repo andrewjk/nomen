@@ -32,6 +32,7 @@ import array_elem_c_type from "./utils/array_elem_c_type.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import { emit_load_owned_copies_destroy } from "./utils/owning_buffer_specialize.ts";
+import { free_function } from "./utils/string_global.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { is_view_value } from "./utils/view_value.ts";
 
@@ -1143,7 +1144,7 @@ export function release_recorded_string_fields(
 	const base = c_function_name(var_expr);
 	for (const key of Array.from(status.heap_string_fields)) {
 		if (!key.startsWith(prefix)) continue;
-		status.code += `nomen_free_wrap(${base}.${key.slice(prefix.length)}.ptr);\n`;
+		status.code += `${free_function(status)}(${base}.${key.slice(prefix.length)}.ptr);\n`;
 		status.heap_string_fields.delete(key);
 	}
 }
