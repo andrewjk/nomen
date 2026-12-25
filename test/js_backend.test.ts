@@ -1373,7 +1373,7 @@ Console.write("\\{a.hash() == a.hash()} \\{a.hash() == b.hash()} \\{h.b.v}\\n")
 		);
 	});
 
-	test("enum payloads copy struct values on construction and match", async () => {
+	test("enum payloads copy struct values on construction, and a match changes them in place", async () => {
 		await js_output(
 			"js_enum_payload_copy",
 			`
@@ -1387,6 +1387,9 @@ var P p = P(1)
 var E e = E.has(p)
 p.x = 9
 match e {
+	case .has(q) -> Console.write("\\{q.x} ")
+}
+match e {
 	case .has(q) -> q.x = 5
 }
 match e {
@@ -1394,7 +1397,7 @@ match e {
 }
 Console.write("\\n")
 `,
-			"1\n",
+			"1 5\n",
 		);
 	});
 

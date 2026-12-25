@@ -9,6 +9,12 @@ export interface MatchCase {
 	branch: BranchNode;
 	params?: string[];
 	/**
+	 * The `params` the arm changes (check_match_node). Such a name is the
+	 * payload itself, so the change reaches the matched value; the backends
+	 * bind the others as a shallow copy.
+	 */
+	lent_params?: string[];
+	/**
 	 * Where each `params` name is written in the source (-1 when it has no
 	 * one: a hidden name the pattern lowering made up). The editor index
 	 * (lsp/) defines the bindings there; nothing else reads them.

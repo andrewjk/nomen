@@ -1813,6 +1813,54 @@ const size = Control::Geometry::Size()
 		});
 	});
 
+	describe("spec: match payload bindings", () => {
+		const types = `
+mv struct Tab {
+    var visits = 0
+    mv history = List<string>()
+}
+mv enum Pane {
+    case tab(Tab tab)
+    case count(int n)
+}
+`;
+
+		test("a struct payload is bound in place, a number is a copy", () => {
+			const input = `${types}
+func main = () {
+    var pane = Pane.tab(Tab())
+    match pane {
+        case .tab(tab) {
+            tab.visits += 1
+            tab.history.push("home")
+        }
+        case .count(n) {
+            n += 1
+        }
+    }
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+
+		test("a payload matched out of an element read is read-only", () => {
+			const input = `${types}
+func main = () {
+    var panes = [Pane.tab(Tab()), Pane.count(1)]
+    match panes.at(0) {
+        case .tab(tab) {
+            tab.visits += 1
+        }
+        case .count(n) {
+            n += 1
+        }
+    }
+}
+`;
+			expect(compile_module(input).length).toBeGreaterThan(0);
+		});
+	});
+
 	describe("spec: match guards", () => {
 		test("guards refine arms and fall through to the next arm", () => {
 			const input = `

@@ -373,6 +373,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 				match_value: clone_node(mc.match_value),
 				branch: clone_node(mc.branch) as BranchNode,
 				params: mc.params ? [...mc.params] : undefined,
+				lent_params: mc.lent_params ? [...mc.lent_params] : undefined,
 				param_starts: mc.param_starts ? [...mc.param_starts] : undefined,
 				pattern: mc.pattern ? clone_pattern(mc.pattern) : undefined,
 				guard: mc.guard ? clone_node(mc.guard) : undefined,

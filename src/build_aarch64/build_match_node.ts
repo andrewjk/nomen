@@ -207,6 +207,17 @@ function build_match_node_inner(
 		// payload value out of the matched enum (at x20), and bind the name to
 		// that slot so the branch reads it like a local variable.
 		const match_case = node.cases[i];
+		// The bindings hide any alias of the same name for this arm. One the
+		// arm changes holds the payload's address (MatchCase.lent_params).
+		const outer_refs = [status.function_ref_params, status.ref_slot_vars];
+		if (match_case.params) {
+			[status.function_ref_params, status.ref_slot_vars] = outer_refs.map((refs) => {
+				const own = new Set(refs);
+				for (const name of match_case.params!) own.delete(name);
+				for (const name of match_case.lent_params ?? []) own.add(name);
+				return own;
+			});
+		}
 		if (enum_with_data && match_case.params && match_case.params.length > 0) {
 			const case_tag = extract_case_tag(match_case.match_value, enum_with_data.name);
 			const enum_case = case_tag
@@ -235,7 +246,8 @@ function build_match_node_inner(
 						field.name,
 						status,
 					);
-					const size = get_type_size(field.type, status);
+					const is_lent = !!match_case.lent_params?.includes(param_name);
+					const size = is_lent ? 8 : get_type_size(field.type, status);
 					const slot = allocate_stack_space(status, Math.max(size, 8));
 					status.stack_offsets!.set(param_name, slot);
 					// Copy the payload value out of the matched enum into the
@@ -244,7 +256,12 @@ function build_match_node_inner(
 					// x10); a string payload copies BOTH halves, a multi-word
 					// value payload (struct / nested enum) copies every word.
 					emit_asm(status, `ldr x10, [x29, #${addr_slot}]\n`);
-					emit_enum_payload_binding_load(status, "x10", payload_off, slot, field.type);
+					if (is_lent) {
+						emit_asm(status, `add x9, x10, #${payload_off}\n`);
+						emit_asm(status, `str x9, [x29, #${slot}]\n`);
+					} else {
+						emit_enum_payload_binding_load(status, "x10", payload_off, slot, field.type);
+					}
 					// Register the binding as a scoped declaration so the branch
 					// can resolve its type (e.g. for follow-up to_string).
 					const binding = new DeclarationNode(
@@ -259,6 +276,7 @@ function build_match_node_inner(
 					// must not destroy it (the matched value owns it).
 					(binding as DeclarationNode & { enum_payload_binding?: boolean }).enum_payload_binding =
 						true;
+					if (is_lent) binding.is_ref_binding = true;
 					status.scoped_declarations.push(binding);
 				}
 			}
@@ -281,6 +299,7 @@ function build_match_node_inner(
 		status.buffer_data_cache = new Map(pre_cache);
 		status.array_ptr_cache = new Map(pre_array_cache);
 		build_block_with_cursor(match_case.branch, nir?.arms[i]?.branch, status);
+		[status.function_ref_params, status.ref_slot_vars] = outer_refs;
 		emit_asm(status, `b end_match_${label}\n`);
 
 		emit_asm(status, `case_next_${label}_${i}:\n`);

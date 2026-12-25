@@ -232,6 +232,19 @@ export default function build_match_node(
 
 		// Bind payload fields to the branch's local names.
 		const enum_case = enum_node!.cases.find((c) => c.name === case_tag);
+		const outer_refs = [status.function_ref_params, status.ref_local_vars, status.ref_slot_vars];
+		if (match_case.params) {
+			// The bindings hide any alias of the same name for this arm.
+			const names = match_case.params.map(c_function_name);
+			const lent = (match_case.lent_params ?? []).map(c_function_name);
+			const arm_refs = outer_refs.map((refs) => {
+				const own = new Set(refs);
+				for (const name of names) own.delete(name);
+				for (const name of lent) own.add(name);
+				return own;
+			});
+			[status.function_ref_params, status.ref_local_vars, status.ref_slot_vars] = arm_refs;
+		}
 		if (enum_case && match_case.params) {
 			for (let i = 0; i < match_case.params.length; i++) {
 				const field = enum_case.params[i];
@@ -243,7 +256,16 @@ export default function build_match_node(
 				// form (see c_function_name). An arm need not read every
 				// binding (`case .fail(e) { panic(...) }`), so it is marked
 				// `unused` (no -Wunused-variable).
-				status.code += `${decl}${c_function_name(match_case.params[i])} __attribute__((unused)) = ${value_expr}._data._${case_tag}.${field.name};\n`;
+				const name = c_function_name(match_case.params[i]);
+				const payload = `${value_expr}._data._${case_tag}.${field.name}`;
+				if (match_case.lent_params?.includes(match_case.params[i])) {
+					// The arm changes it: name the payload, not a copy.
+					status.code += `${c_type(field.type.name)} *${name} = &${payload};\n`;
+					if (!status.variable_types) status.variable_types = new Map();
+					status.variable_types.set(name, field.type);
+					continue;
+				}
+				status.code += `${decl}${name} __attribute__((unused)) = ${payload};\n`;
 				if (is_ref) {
 					// The binding holds the instance POINTER: track it so a
 					// method call on the binding dispatches through the
@@ -283,6 +305,7 @@ export default function build_match_node(
 		if (arm_reclaim) status.exit_reclaims!.pop();
 		build_auto_free(status);
 		leave_c_scope(status);
+		[status.function_ref_params, status.ref_local_vars, status.ref_slot_vars] = outer_refs;
 	}
 
 	if (node.else_branch) {

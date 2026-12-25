@@ -33,19 +33,37 @@ function emit_match(node: MatchNode, status: BuildStatus, value_mode: boolean): 
 			? `${temp}.$tag === ${enum_hit.case_index}`
 			: `${temp} === ${expr(match_case.match_value, status)}`;
 		emit(status, `${index === 0 ? "if" : "else if"} (${condition}) {`);
+		const outer_ref_params = status.ref_params;
+		const ref_params = new Set(outer_ref_params);
+		status.ref_params = ref_params;
 		status.indent += 1;
 		if (enum_hit) {
 			const case_def = enum_hit.enum_node.cases[enum_hit.case_index];
 			(match_case.params ?? []).forEach((param, i) => {
 				const field = case_def.params[i]?.name ?? `$${i}`;
+				const name = js_name(param);
+				if (match_case.lent_params?.includes(param)) {
+					// The arm changes it: write through to the payload, as a
+					// `ref` parameter does to its box.
+					const place = `${temp}.${field}`;
+					emit(
+						status,
+						`const __ref_${name} = { get v() { return ${place}; }, set v(x) { ${place} = x; } };`,
+					);
+					emit(status, `let ${name} = __ref_${name}.v;`);
+					ref_params.add(name);
+					return;
+				}
 				const type_name = case_def.params[i]?.type?.name;
 				const value = is_value_struct(type_name, status)
 					? `__copy(${temp}.${field})`
 					: `${temp}.${field}`;
-				emit(status, `const ${js_name(param)} = ${value};`);
+				ref_params.delete(name);
+				emit(status, `let ${name} = ${value};`);
 			});
 		}
 		branch_body(match_case.branch.statements ?? [], status, value_mode);
+		status.ref_params = outer_ref_params;
 		status.indent -= 1;
 		emit(status, "}");
 	});

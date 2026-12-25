@@ -2,8 +2,10 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import { is_float_type, is_scalar_type } from "../built_in_types.ts";
 import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import type { NirExpr, NirStmt } from "../nir/nir.ts";
+import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
+import type MatchNode from "../nodes/MatchNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -547,9 +549,15 @@ function collect_loop_writes(list: readonly NirStmt[], into: Set<string>): void 
 						// one was lifted into the loop preheader, where the name
 						// is out of scope (build_value_node's fallback emitted a
 						// bare global symbol — undefined at link time).
-						const match_node = s.node as { cases?: { params?: string[] }[] };
+						const match_node = s.node as MatchNode;
 						for (const match_case of match_node.cases ?? []) {
 							for (const binding of match_case.params ?? []) into.add(binding);
+							// Changing a lent payload changes the matched value.
+							if (match_case.lent_params) {
+								let root = match_node.value;
+								while (root.node_type === "access") root = (root as AccessNode).target;
+								if (root.node_type === "value") into.add((root as ValueNode).value);
+							}
 						}
 					}
 					for (const arm of s.arms) {

@@ -1256,20 +1256,6 @@ With stdout going to a pipe or file, `Console.write_line("before")` followed by 
 (`List<int>().at_or_panic(3)`) prints only the panic message on aarch64. The C and JS
 backends print both. The panic path likely exits without flushing stdout (2026-12).
 
-## Changes to a `match` payload are lost
-
-A payload binding of a mutable value is a shallow copy of the payload, so
-changes through it don't reach the matched value (found 2026-12-25). With
-`var p = Pick.some(Node())`, where `Node` is an `mv struct`:
-
-- `case .some(b) { b.bump() }` leaves `p`'s node unchanged
-- `case .some(b) { b.kids.push(1) }` also leaks the list's new buffer. If the
-  list already had one, the push may free the buffer `p` still points to.
-
-The C backend emits `Node b = p._data._some.node`; aarch64 wasn't checked
-apart. Either lend the payload in place, or reject the change and ask for
-`mv` or `.copy()`. A read-only matched value already rejects it.
-
 ## A method can store a view argument that dies before its struct
 
 This compiles without an error, and AddressSanitizer reports a heap

@@ -754,6 +754,8 @@ export default function check_assignment_node(
 	// here ("Assignment to const" for code the user never wrote). This mirrors
 	// the read path, which resolves through findLast everywhere.
 	const left_value = status.values.findLast((v) => v.name === left_value_name);
+	// A write to a match payload is one to the matched value (mark_lent_payloads).
+	if (left_value?.case_binding_of) status.mutated_local_names?.add(left_value_name);
 	// A view declared outside a `with` block can't take a borrow of the locked
 	// value: it would still point into it after the block unlocks.
 	const lock_root = left_value && lock_root_of(assign.right_value, status);

@@ -1,5 +1,5 @@
 import add_error from "../add_error.ts";
-import { is_owned_scrutinee } from "../build_common/string_return_analysis.ts";
+import { call_returns_borrow, is_owned_scrutinee } from "../build_common/string_return_analysis.ts";
 import { is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -9,7 +9,7 @@ import { is_block_node } from "../nodes/check_node_type.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import LetNode from "../nodes/LetNode.ts";
-import MatchNode from "../nodes/MatchNode.ts";
+import MatchNode, { type MatchCase } from "../nodes/MatchNode.ts";
 import type ReturnNode from "../nodes/ReturnNode.ts";
 import type Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -20,6 +20,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import clone_status from "./utils/clone_status.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
+import { root_and_path_of } from "./utils/field_effects.ts";
 import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_error_arms.ts";
 import { merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
 import { unwrap_case_bindings } from "./utils/generic_arg_wrap.ts";
@@ -210,8 +211,11 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 				);
 			} else {
 				// A payload is lent from the matched value, so it is as read-only.
+				// (Matching an element read, `xs.at(i)`, copies the element, so a
+				// change would be lost.)
 				const read_only =
-					!is_owned_scrutinee(match_node.value) && !!read_only_root(match_node.value, status);
+					call_returns_borrow(match_node.value) ||
+					(!is_owned_scrutinee(match_node.value) && !!read_only_root(match_node.value, status));
 				for (let i = 0; i < match_case.params!.length; i++) {
 					let type = enum_case.params[i].type;
 					// (A scalar or string binding is a local copy.)
@@ -246,6 +250,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		}
 
 		check_block_node(match_case.branch, case_status);
+		mark_lent_payloads(match_node, match_case, case_status);
 		branch_statuses.push(case_status);
 	}
 
@@ -893,4 +898,33 @@ function stamp_payload_moves(node: unknown, name: string): boolean {
 		}
 	}
 	return found;
+}
+
+/**
+ * Note which payload bindings the arm changed (MatchCase.lent_params). The
+ * change is one to the matched variable too, which so can't be `const`, and
+ * which an enclosing match's own payload binding may be.
+ */
+function mark_lent_payloads(node: MatchNode, match_case: MatchCase, status: CheckStatus): void {
+	const changed = status.mutated_local_names;
+	if (!changed) return;
+	const lent = (match_case.params ?? []).filter((name) => {
+		if (!changed.has(name)) return false;
+		const type = status.values.findLast((v) => v.name === name)?.type;
+		return !!type && is_inline_aggregate(type, status);
+	});
+	if (lent.length === 0) return;
+	match_case.lent_params = lent;
+	const root = root_and_path_of(node.value)?.root;
+	if (root) changed.add(root);
+}
+
+/** A struct or enum held in place, not behind a `Box` or trait pointer. */
+function is_inline_aggregate(type: Type, status: CheckStatus): boolean {
+	if (!type.name || type.is_array || type.is_ref || type.is_view || type.is_nullable) return false;
+	if (is_scalar_type(type.name) || type.name === "string") return false;
+	return (
+		status.structs.some((s) => s.name === type.name && !s.is_class && !s.is_simple_type) ||
+		status.enums.some((e) => e.name === type.name && e.has_associated_data)
+	);
 }

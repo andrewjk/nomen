@@ -4026,6 +4026,35 @@ const message = match result {
 }
 ```
 
+A struct or enum payload is bound in place, so you can change it through the
+binding when you could change the matched value. A number, `bool` or string
+binding is the arm's own copy:
+
+```
+mv struct Tab {
+    var visits = 0
+    mv history = List<string>()
+}
+mv enum Pane {
+    case tab(Tab tab)
+    case count(int n)
+}
+
+var pane = Pane.tab(Tab())
+match pane {
+    case .tab(tab) {
+        tab.visits += 1            // changes the Tab in 'pane'
+        tab.history.push("home")
+    }
+    case .count(n) {
+        n += 1                     // changes only the arm's copy
+    }
+}
+```
+
+Matching an element read directly (`match panes.at(0)`) copies the element, so
+its payload is read-only. Bind the element first: `ref pane = panes.at(0)`.
+
 #### Match Guards
 
 Add a guard after a pattern with `&&`. The arm matches only when the pattern
