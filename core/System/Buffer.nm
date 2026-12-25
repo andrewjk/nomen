@@ -15,7 +15,7 @@
  * other collections are built on. It has a capacity but no length, so you track which
  * slots are filled yourself; most code should use `List` instead.
  **/
-pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
+pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	internal var uint64 data = 0
 	/**
 	 * The number of slots. Read-only: only the buffer's own methods change it.
@@ -585,6 +585,12 @@ pub mv struct Buffer<T>: Copyable, SlotStorable<T> {
 				.Lbuffer_load_T_end:
 			}
 		}
+	}
+
+	// `load` under the name a borrow binds through: `ref x = buf.at(i)` is the slot itself
+	// (`SlotBorrowable`), where `load` copies a struct out, strings and all.
+	internal inline func at = (self, int i: i >= 0 && i < self.cap, ref out T) {
+		return self.load(i)
 	}
 
 	// Store `val` into slot `i`, which MUST be fresh (calloc'd, or zeroed by

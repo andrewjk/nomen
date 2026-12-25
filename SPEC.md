@@ -116,8 +116,8 @@ reserved.
 The System traits that have a special meaning to the compiler are reserved type
 names: `Appendable`, `AsyncScoped`, `BoxReferable`, `ChannelElement`,
 `Copyable`, `Disposable`, `Drainable`, `Enumerable`, `Equatable`, `Hashable`,
-`Indexable`, `Sendable`, `SlotBorrowable`, `Spawnable`, `StableIndexable`, and
-`WeakReferable`. You can't declare a trait, struct, or enum with one of these
+`Indexable`, `OrderedElement`, `Sendable`, `SlotBorrowable`, `Spawnable`,
+`StableIndexable`, and `WeakReferable`. You can't declare a trait, struct, or enum with one of these
 names, at file scope or inside a function, because conforming to your type
 would trigger the compiler's rules for System's trait. Conform to System's
 trait instead.
@@ -6394,6 +6394,9 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [List](core/System/List.nm)                                        | growable, ordered list of values (`push`/`pop`/`at`/`insert`/`sort`); see [List](#list)                |
 | [Map](core/System/Map.nm)                                          | key-value map; keys must be `Hashable` + `Equatable`; see [Map and Set](#map-and-set)                  |
 | [Set](core/System/Set.nm)                                          | set of unique values; elements `Hashable` + `Equatable`; see [Map and Set](#map-and-set)               |
+| [Queue](core/System/Queue.nm)                                      | first in, first out; adds and removes at both ends; see [Queue](#queue)                                |
+| [PriorityQueue](core/System/PriorityQueue.nm)                      | gives back the smallest priority first; see [PriorityQueue](#priorityqueue)                            |
+| [SortedMap](core/System/SortedMap.nm)                              | key-value map in key order; keys must be ordered by `<`; see [SortedMap](#sortedmap)                   |
 | [StableList](core/System/StableList.nm)                            | grow-only list whose element addresses stay valid across `push`                                        |
 | [StringBuilder](core/System/StringBuilder.nm)                      | growable byte buffer for building strings piece by piece                                               |
 | [Option](core/System/Option.nm)                                    | `Option<T>`: `some(T)` or `none`                                                                       |
@@ -6549,6 +6552,99 @@ const all = seen.to_list()     // List<int>
 The lists hold copies, so `keys`, `values` and `to_list` are errors for
 elements that can't be copied, such as trait objects. A loop borrows instead,
 and works for any element.
+
+### Queue
+
+`Queue<T>` gives elements back in the order they went in. `push` adds at the back
+and `pop` takes from the front:
+
+```
+var jobs = Queue<string>()
+jobs.push("wash")
+jobs.push("dry")
+jobs.push_front("sort")         // ahead of the others
+
+while jobs.length > 0 {
+    const job = jobs.pop()      // sort, wash, dry
+}
+const none = jobs.pop_or_null() // null: the queue is empty
+```
+
+`push_front` and `pop_back` work the other ends. All four take constant time,
+where `List.insert(0, x)` moves every element. `pop`, `pop_back` and `first`
+panic when the queue is empty; `pop_or_null` and `pop_back_or_null` give `null`.
+`at(i)` counts from the front, and as in a `List`, the index must be provably in
+range. A `for` loop goes from front to back and leaves the elements in the queue.
+
+### PriorityQueue
+
+`PriorityQueue<T, TP>` holds values with priorities, and `pop` takes the value with
+the smallest one. Equal priorities come out in the order they went in:
+
+```
+var due = PriorityQueue<string, int>()
+due.push("sweep", 30)
+due.push("cook", 10)
+due.push("wash", 30)
+
+while due.length > 0 {
+    const minute = due.first_priority()   // 10, 30, 30
+    const chore = due.pop()               // cook, sweep, wash
+}
+```
+
+A priority is anything `<` compares: a number, `char`, `string`, or a struct with
+`#op_cmp`. Any other type is a compile error. To take the largest first, negate a
+number, or give a struct the reverse order. `first` and `first_priority` read the
+next entry without removing it. Like `pop`, they panic when the queue is empty and
+have `_or_null` forms that don't.
+
+### SortedMap
+
+`SortedMap<TK, TV>` is a map in key order. It has `Map`'s methods except `get`,
+and its loops, `keys` and `values` go from the smallest key to the largest. It also
+finds the first, last and nearest keys, which are `null` when there isn't one:
+
+```
+var prices = SortedMap([10, "small"], [50, "large"], [25, "medium"])
+prices.set(75, "huge")
+prices.remove(10)
+
+for [price, size] of prices {
+    Console.write_line("\{price}: \{size}")   // 25, 50, 75
+}
+
+const cheapest = prices.first_key()    // 25; last_key() is 75
+const next = prices.key_after(50)      // 75
+const within = prices.key_up_to(60)    // 50
+const above = prices.key_from(80)      // null
+```
+
+| Method       | The key it finds                    |
+| ------------ | ----------------------------------- |
+| `first_key`  | the smallest                        |
+| `last_key`   | the largest                         |
+| `key_from`   | the smallest that is `key` or above |
+| `key_after`  | the smallest above `key`            |
+| `key_up_to`  | the largest that is `key` or below  |
+| `key_before` | the largest below `key`             |
+
+Together they walk part of a map:
+
+```
+const sales = SortedMap([3, 120], [21, 80], [24, 95], [30, 60])
+var total = 0
+var day = sales.key_from(20)
+while day != null && day < 27 {
+    total += sales.get_or(day, 0)
+    day = sales.key_after(day)
+}
+// total is 175
+```
+
+Keys need `<`, as priorities do, and not `hash` or `==`: two keys are the same when
+neither comes before the other. Each operation takes time proportional to the
+logarithm of the length, so use a `Map` when the order doesn't matter.
 
 ### Parsing numbers
 

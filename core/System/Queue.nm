@@ -1,0 +1,210 @@
+/**
+ * A first-in, first-out queue: `push` adds at the back and `pop` takes from the front, both
+ * in constant time. `push_front` and `pop_back` work the other ends, so it is also a
+ * double-ended queue.
+ *
+ * ```
+ * var jobs = Queue<string>()
+ * jobs.push("wash")
+ * jobs.push("dry")
+ * while jobs.length > 0 {
+ *     Console.write_line(jobs.pop())   // wash, then dry
+ * }
+ * ```
+ **/
+// A ring over one slab: element `i` is in slot `(head + i) & (cap - 1)`. The
+// capacity is a power of two, so wrapping is a mask. Unused slots are zeroed,
+// which the buffer's destroy and copy skip.
+pub mv struct Queue<T>: Enumerable<T>, Copyable, SlotBorrowable<T> {
+	/**
+	 * The number of elements in the queue.
+	 **/
+	var length = 0
+	/**
+	 * The ring's slots (internal storage).
+	 **/
+	internal var items = Buffer<T>()
+	/**
+	 * The slot of the front element (internal storage).
+	 **/
+	internal var head = 0
+
+	/**
+	 * Add `value` at the back. The value moves into the queue.
+	 **/
+	pub func push = (ref self { items }, mv T value, out: self.length += 1) {
+		if self.length == self.items.cap {
+			self.grow_ring()
+		}
+		const slot = self.slot_of(self.length)
+		if T_TAKES_OWNERSHIP {
+			self.items.store_take(slot, value)
+		} else {
+			self.items.store(slot, value)
+		}
+		self.length += 1
+	}
+
+	/**
+	 * Add `value` at the front, so it is the next one `pop` returns. The value moves into the
+	 * queue.
+	 **/
+	pub func push_front = (ref self { items }, mv T value, out: self.length += 1) {
+		if self.length == self.items.cap {
+			self.grow_ring()
+		}
+		const slot = self.slot_of(-1)
+		if T_TAKES_OWNERSHIP {
+			self.items.store_take(slot, value)
+		} else {
+			self.items.store(slot, value)
+		}
+		self.head = slot
+		self.length += 1
+	}
+
+	/**
+	 * Remove and return the front element. Panics with "queue is empty" when there is none:
+	 * check `length` first, or use `pop_or_null`.
+	 **/
+	pub func pop = (ref self { items }, mv out T: self.length -= 1) {
+		if self.length == 0 {
+			panic("queue is empty")
+		}
+		const slot = self.head
+		self.head = self.slot_of(1)
+		self.length -= 1
+		return self.items.move(slot)
+	}
+
+	/**
+	 * Remove and return the front element, or `null` when the queue is empty.
+	 **/
+	pub func pop_or_null = (ref self { items }, mv out T?) {
+		if self.length == 0 {
+			return null
+		}
+		const slot = self.head
+		self.head = self.slot_of(1)
+		self.length -= 1
+		return self.items.move(slot)
+	}
+
+	/**
+	 * Remove and return the back element. Panics with "queue is empty" when there is none:
+	 * check `length` first, or use `pop_back_or_null`.
+	 **/
+	pub func pop_back = (ref self { items }, mv out T: self.length -= 1) {
+		if self.length == 0 {
+			panic("queue is empty")
+		}
+		self.length -= 1
+		return self.items.move(self.slot_of(self.length))
+	}
+
+	/**
+	 * Remove and return the back element, or `null` when the queue is empty.
+	 **/
+	pub func pop_back_or_null = (ref self { items }, mv out T?) {
+		if self.length == 0 {
+			return null
+		}
+		self.length -= 1
+		return self.items.move(self.slot_of(self.length))
+	}
+
+	/**
+	 * The front element, left in the queue. Panics with "queue is empty" when there is none:
+	 * check `length` first, or use `at_or_null(0)`.
+	 **/
+	pub func first = (self, ref out T) {
+		if self.length == 0 {
+			panic("queue is empty")
+		}
+		return self.items.load(self.head)
+	}
+
+	/**
+	 * The element at position `i`, counting from the front. The index must be provably within
+	 * `[0, length)`; use `at_or_null` or `at_or_panic` otherwise.
+	 **/
+	pub func at = (self, int i: i >= 0 && i < self.length, ref out T) {
+		return self.items.load(self.slot_of(i))
+	}
+
+	/**
+	 * The element at position `i`, counting from the front, or `null` when `i` is out of
+	 * range.
+	 **/
+	pub func at_or_null = (self, int i, ref out T?) {
+		if i >= 0 && i < self.length {
+			return self.at(i)
+		}
+		return null
+	}
+
+	/**
+	 * The element at position `i`, counting from the front. Panics with "index out of range"
+	 * when `i` is outside `[0, length)`.
+	 **/
+	pub func at_or_panic = (self, int i, ref out T) {
+		if i >= 0 && i < self.length {
+			return self.at(i)
+		}
+		panic("index out of range")
+	}
+
+	/**
+	 * Remove every element. The storage is kept, so refilling the queue allocates nothing.
+	 **/
+	pub func clear = (ref self { items }, out: self.length = 0) {
+		var i = 0
+		while i < self.length; i += 1 {
+			self.items.destroy_at(self.slot_of(i))
+		}
+		self.head = 0
+		self.length = 0
+	}
+
+	/**
+	 * A deep copy: a new queue holding an independent copy of every element. Not available
+	 * for class or trait element types.
+	 **/
+	pub func copy = (self, out Queue<T>) {
+		var dst = Queue<T>()
+		// Never called for an element that can't be copied: the checker rejects it.
+		if T_COPY_SHARES {
+			panic("copy() would share the elements")
+		} else {
+			dst.items = self.items.copy()
+			dst.head = self.head
+			dst.length = self.length
+		}
+		return dst
+	}
+
+	// The address of element `i` (INTERNAL — the element borrow primitive), as in `List`.
+	internal func slot_ptr = (ref self { items }, int i: i >= 0 && i < self.length, out ptr T) {
+		return self.items.slot_ptr(self.slot_of(i))
+	}
+
+	// The slot of element `i`; -1 is the slot before the front.
+	internal inline func slot_of = (self, int i, out int) {
+		return (self.head + i) & (self.items.cap - 1)
+	}
+
+	// Double a full ring. The elements that had wrapped to the start of the slab
+	// move up behind the ones that hadn't, which the new half has room for.
+	internal func grow_ring = (ref self { items }, out: self.length += 0) {
+		const old_cap = self.items.cap
+		var new_cap = old_cap * 2
+		if new_cap == 0 {
+			new_cap = 4
+		}
+		self.items.grow(new_cap)
+		var i = 0
+		while i < self.head; i += 1 {
+			self.items.shift(old_cap + i, i)
+		}
+	}
+}

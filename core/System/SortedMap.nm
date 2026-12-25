@@ -1,0 +1,477 @@
+/**
+ * A map that keeps its entries in key order: a loop, `keys` and `values` go from the smallest
+ * key to the largest, and it can find the first, last and nearest keys. Looking a key up,
+ * storing and removing take time proportional to the logarithm of the length; use `Map` when
+ * the order doesn't matter.
+ *
+ * The key can be any type `<` orders: a number, `char`, `string`, or a struct with
+ * `#op_cmp`. Two keys are the same when neither comes before the other.
+ *
+ * ```
+ * var stock = SortedMap(["pear", 3], ["apple", 7])
+ * for [name, count] of stock {
+ *     Console.write_line("\{name}: \{count}")   // apple, then pear
+ * }
+ * const next = stock.key_after("apple")   // "pear"
+ * ```
+ **/
+// A search tree. `tree` holds its shape (`BalancedTree.nm`), and node `i` keeps
+// its key and value in slot `i` of `keys` and `values`. The nodes fill slots 0
+// to `length - 1`; `remove` moves the last one into the gap it leaves. A side is
+// 0 for left (smaller keys) and 1 for right.
+pub mv struct SortedMap<TK: OrderedElement, TV>: Copyable, KeyBorrowable<TK, TV>, SlotWalkable {
+	/**
+	 * The number of entries in the map.
+	 **/
+	var length = 0
+	/**
+	 * Each node's key (internal storage).
+	 **/
+	internal var keys = Buffer<TK>()
+	/**
+	 * Each node's value (internal storage).
+	 **/
+	internal var values = Buffer<TV>()
+	/**
+	 * How the nodes are linked (internal storage).
+	 **/
+	internal mv tree = BalancedTree()
+
+	/**
+	 * A map holding the given `[key, value]` pairs, as for `Map`. A repeated key keeps its
+	 * last value.
+	 **/
+	pub func #init = (ref self, ...[TK, TV] pairs) {
+		var i = 0
+		while i < pairs.length; i += 1 {
+			var [mv k, mv v] = pairs.at(i)
+			self.set(mv k, mv v)
+		}
+	}
+
+	/**
+	 * Store `value` under `key`, replacing (and freeing) any value already there. The key and
+	 * value move into the map; a key that equals one already there is dropped.
+	 **/
+	pub func set = (ref self { keys, tree, values }, mv TK key, mv TV value) {
+		const place = self.find_place(key)
+		if place >= 0 {
+			if TK_TAKES_OWNERSHIP {
+				self.drop_key(mv key)
+			}
+			self.values.replace(place, value)
+			return
+		}
+		const node = self.add_node(place)
+		if TK_TAKES_OWNERSHIP {
+			self.keys.store_take(node, key)
+		} else {
+			self.keys.store(node, key)
+		}
+		if TV_TAKES_OWNERSHIP {
+			self.values.store_take(node, value)
+		} else {
+			self.values.store(node, value)
+		}
+	}
+
+	/**
+	 * Add `amount` to the value stored under `key`, storing `amount` when the key is absent.
+	 * The value type must be a number (an int or float type).
+	 **/
+	pub func add = (ref self { keys, tree, values }, mv TK key, TV amount) {
+		const place = self.find_place(key)
+		if place >= 0 {
+			if TK_TAKES_OWNERSHIP {
+				self.drop_key(mv key)
+			}
+			// Folded per instantiation, as in `Map.add`.
+			if TV_IS_NUMBER {
+				self.values.store(place, self.values.load(place) + amount)
+			} else {
+				panic("SortedMap.add needs number values")
+			}
+			return
+		}
+		const node = self.add_node(place)
+		if TK_TAKES_OWNERSHIP {
+			self.keys.store_take(node, key)
+		} else {
+			self.keys.store(node, key)
+		}
+		self.values.store(node, amount)
+	}
+
+	/**
+	 * The value stored under `key`, first storing `make()` there when the key is absent.
+	 * `make` runs only on a miss. Bind the result by reference to change the stored value in
+	 * place, as for `Map`.
+	 **/
+	pub func get_or_insert = (
+		ref self { keys, tree, values },
+		mv TK key,
+		func(out TV) make,
+		ref out TV
+	) {
+		const node = self.insert_node(mv key, make)
+		return self.values.load(node)
+	}
+
+	/**
+	 * The value stored under `key`, or `fallback` when the key is absent.
+	 **/
+	pub func get_or = (self, TK key, TV fallback, ref out TV) {
+		const place = self.find_place(key)
+		if place >= 0 {
+			return self.values.load(place)
+		}
+		return fallback
+	}
+
+	/**
+	 * The value stored under `key`. Panics with "key not found" when the key is absent.
+	 *
+	 * Binding the result by reference (`ref v = map.get_or_panic(k)`) borrows the stored value
+	 * in place instead of copying it.
+	 **/
+	pub func get_or_panic = (self, TK key, ref out TV) {
+		const place = self.find_place(key)
+		if place < 0 {
+			panic("key not found")
+		}
+		return self.values.load(place)
+	}
+
+	/**
+	 * Whether the map holds an entry for `key`.
+	 **/
+	pub func has = (self, TK key, out bool) {
+		return self.find_place(key) >= 0
+	}
+
+	/**
+	 * Delete the entry for `key`, freeing its key and value. Does nothing when the key is
+	 * absent.
+	 **/
+	pub func remove = (ref self { keys, tree, values }, TK key) {
+		const node = self.find_place(key)
+		if node < 0 {
+			return
+		}
+		// The tree gives the last node's number to the gap.
+		self.tree.remove(node)
+		const last = self.length - 1
+		self.length = last
+		if node == last {
+			self.keys.destroy_at(node)
+			self.values.destroy_at(node)
+		} else {
+			// `shift` frees what the gap held.
+			self.keys.shift(node, last)
+			self.values.shift(node, last)
+		}
+	}
+
+	/**
+	 * Remove every entry. The storage is kept, so refilling the map allocates nothing.
+	 **/
+	pub func clear = (ref self { keys, tree, values }) {
+		var i = 0
+		while i < self.length; i += 1 {
+			self.keys.destroy_at(i)
+			self.values.destroy_at(i)
+		}
+		self.tree.clear()
+		self.length = 0
+	}
+
+	/**
+	 * The smallest key, or `null` when the map is empty.
+	 **/
+	pub func first_key = (self, ref out TK?) {
+		return self.key_or_null(self.tree.end_of(self.tree.root, 0))
+	}
+
+	/**
+	 * The largest key, or `null` when the map is empty.
+	 **/
+	pub func last_key = (self, ref out TK?) {
+		return self.key_or_null(self.tree.end_of(self.tree.root, 1))
+	}
+
+	/**
+	 * The smallest key that is `key` or comes after it, or `null` when there is none.
+	 *
+	 * With `key_after`, it walks part of the map:
+	 *
+	 * ```
+	 * var day = sales.key_from(20)
+	 * while day != null && day < 27 {
+	 *     total += sales.get_or(day, 0)
+	 *     day = sales.key_after(day)
+	 * }
+	 * ```
+	 **/
+	pub func key_from = (self, TK key, ref out TK?) {
+		return self.key_or_null(self.nearest(key, true, 1))
+	}
+
+	/**
+	 * The smallest key that comes after `key`, or `null` when there is none. `key` itself
+	 * needn't be in the map.
+	 **/
+	pub func key_after = (self, TK key, ref out TK?) {
+		return self.key_or_null(self.nearest(key, false, 1))
+	}
+
+	/**
+	 * The largest key that is `key` or comes before it, or `null` when there is none.
+	 **/
+	pub func key_up_to = (self, TK key, ref out TK?) {
+		return self.key_or_null(self.nearest(key, true, 0))
+	}
+
+	/**
+	 * The largest key that comes before `key`, or `null` when there is none. `key` itself
+	 * needn't be in the map.
+	 **/
+	pub func key_before = (self, TK key, ref out TK?) {
+		return self.key_or_null(self.nearest(key, false, 0))
+	}
+
+	/**
+	 * A deep copy: a new map with an independent copy of every key and value. Not available
+	 * for class or trait values.
+	 **/
+	pub func copy = (self, out SortedMap<TK, TV>) {
+		var dst = SortedMap<TK, TV>()
+		// Never called for keys or values that can't be copied: the checker rejects it.
+		if TK_COPY_SHARES {
+			panic("copy() would share the keys")
+		} else {
+			dst.keys = self.keys.copy()
+		}
+		if TV_COPY_SHARES {
+			panic("copy() would share the values")
+		} else {
+			dst.values = self.values.copy()
+		}
+		dst.tree = self.tree.copy()
+		dst.length = self.length
+		return dst
+	}
+
+	/**
+	 * A list holding a copy of every key, from the smallest to the largest.
+	 **/
+	pub func keys = (self, out List<TK>) {
+		var dst = List<TK>()
+		// Never called for keys that can't be copied: the checker rejects it.
+		if TK_COPY_SHARES {
+			panic("keys() would share the elements")
+		} else {
+			var copied = self.keys.copy()
+			var node = self.next_slot(-1)
+			while node >= 0; node = self.next_slot(node) {
+				var TK key = copied.move(node)
+				dst.push(mv key)
+			}
+		}
+		return dst
+	}
+
+	/**
+	 * A list holding a copy of every value, in the order of their keys.
+	 **/
+	pub func values = (self, out List<TV>) {
+		var dst = List<TV>()
+		// Never called for values that can't be copied: the checker rejects it.
+		if TV_COPY_SHARES {
+			panic("values() would share the elements")
+		} else {
+			var copied = self.values.copy()
+			var node = self.next_slot(-1)
+			while node >= 0; node = self.next_slot(node) {
+				var TV value = copied.move(node)
+				dst.push(mv value)
+			}
+		}
+		return dst
+	}
+
+	// The walk `for … of` takes (`SlotWalkable`): the node after `slot` in key
+	// order, the first for -1, or -1 after the last.
+	internal func next_slot = (self, int slot, out int) {
+		return self.tree.next(slot)
+	}
+
+	// The key and value of node `slot`, which `next_slot` returned, and their addresses.
+	internal func key_at = (self, int slot, ref out TK) {
+		return self.keys.load(slot)
+	}
+	internal func key_ptr = (self, int slot, out ptr TK) {
+		return self.keys.slot_ptr(slot)
+	}
+	internal func value_at = (self, int slot, ref out TV) {
+		return self.values.load(slot)
+	}
+	internal func value_ptr = (self, int slot, out ptr TV) {
+		return self.values.slot_ptr(slot)
+	}
+
+	// The slot borrows `KeyBorrowable` needs; see `Map` for what each one is for.
+	internal func get_ptr = (self, TK key, out ptr TV) {
+		const place = self.find_place(key)
+		if place < 0 {
+			panic("key not found")
+		}
+		return self.values.slot_ptr(place)
+	}
+	internal func set_slot_ptr = (ref self { keys, tree, values }, TK key, out ptr TV) {
+		const place = self.find_place(key)
+		if place >= 0 {
+			self.values.destroy_at(place)
+			return self.values.slot_ptr(place)
+		}
+		const node = self.add_node(place)
+		self.keys.store(node, key)
+		return self.values.slot_ptr(node)
+	}
+	internal func insert_ptr = (
+		ref self { keys, tree, values },
+		mv TK key,
+		func(out TV) make,
+		out ptr TV
+	) {
+		const node = self.insert_node(mv key, make)
+		return self.values.slot_ptr(node)
+	}
+
+	// The node for `key`, added with `make()`'s value when there was none.
+	internal func insert_node = (
+		ref self { keys, tree, values },
+		mv TK key,
+		func(out TV) make,
+		out int
+	) {
+		const place = self.find_place(key)
+		if place >= 0 {
+			if TK_TAKES_OWNERSHIP {
+				self.drop_key(mv key)
+			}
+			return place
+		}
+		var TV value = make()
+		const node = self.add_node(place)
+		if TK_TAKES_OWNERSHIP {
+			self.keys.store_take(node, key)
+		} else {
+			self.keys.store(node, key)
+		}
+		if TV_TAKES_OWNERSHIP {
+			self.values.store_take(node, value)
+		} else {
+			self.values.store(node, value)
+		}
+		return node
+	}
+
+	// Empty on purpose: an `mv` parameter the body doesn't consume is
+	// destroyed on return.
+	internal func drop_key = (self, mv TK key) {
+	}
+
+	// The node holding `key`. When there is none, a negative number that says where
+	// it goes, for `add_node`: `-1 - ((parent + 1) * 2 + side)`.
+	internal func find_place = (self, TK key, out int) {
+		// One comparison a level: go right past the smaller keys and left otherwise, keeping
+		// the last node that wasn't smaller. That is the only one `key` can equal.
+		var candidate = -1
+		var parent = -1
+		var side = 0
+		var node = self.tree.root
+		while node >= 0 {
+			parent = node
+			if self.key_is_below(node, key) {
+				side = 1
+			} else {
+				side = 0
+				candidate = node
+			}
+			node = self.tree.link(node, side)
+		}
+		if candidate >= 0 && !self.key_is_above(candidate, key) {
+			return candidate
+		}
+		return -1 - ((parent + 1) * 2 + side)
+	}
+
+	// The node nearest `key` on one side: the first after it (side 1) or the last before it
+	// (side 0), or its own when `or_equal`. -1 when there is none.
+	internal func nearest = (self, TK key, bool or_equal, int side, out int) {
+		var best = -1
+		var node = self.tree.root
+		while node >= 0 {
+			// Whether this node is on the wanted side.
+			var wanted = false
+			switch {
+				case side == 1 && or_equal {
+					wanted = !self.key_is_below(node, key)
+				}
+				case side == 1 {
+					wanted = self.key_is_above(node, key)
+				}
+				case or_equal {
+					wanted = !self.key_is_above(node, key)
+				}
+				case _ {
+					wanted = self.key_is_below(node, key)
+				}
+			}
+			if wanted {
+				best = node
+				node = self.tree.link(node, 1 - side)
+			} else {
+				node = self.tree.link(node, side)
+			}
+		}
+		return best
+	}
+
+	// Whether node `node`'s key comes before `key`, or after it. A struct key is borrowed in
+	// its slot: `load` would copy it, strings and all, for every comparison.
+	internal func key_is_below = (self, int node, TK key, out bool) {
+		if TK_IS_VALUE_STRUCT {
+			ref k = self.keys.at(node)
+			return k < key
+		} else {
+			return self.keys.load(node) < key
+		}
+	}
+	internal func key_is_above = (self, int node, TK key, out bool) {
+		if TK_IS_VALUE_STRUCT {
+			ref k = self.keys.at(node)
+			return key < k
+		} else {
+			return key < self.keys.load(node)
+		}
+	}
+
+	internal func key_or_null = (self, int node, ref out TK?) {
+		if node >= 0 {
+			return self.keys.load(node)
+		}
+		return null
+	}
+
+	// Add a node at `place`, a miss from `find_place`. The caller stores its key and value.
+	internal func add_node = (ref self { keys, tree, values }, int place, out int) {
+		const node = self.length
+		self.keys.grow(node + 1)
+		self.values.grow(node + 1)
+		self.length += 1
+		const code = -1 - place
+		self.tree.add((code >> 1) - 1, code & 1)
+		return node
+	}
+}

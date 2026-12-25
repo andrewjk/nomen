@@ -1444,6 +1444,74 @@ const all = seen.to_list()     // List<int>
 		});
 	});
 
+	describe("spec: queue", () => {
+		test("both ends of a queue", () => {
+			const input = `
+var jobs = Queue<string>()
+jobs.push("wash")
+jobs.push("dry")
+jobs.push_front("sort")         // ahead of the others
+
+while jobs.length > 0 {
+    const job = jobs.pop()      // sort, wash, dry
+}
+const none = jobs.pop_or_null() // null: the queue is empty
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
+	describe("spec: priority queue", () => {
+		test("smallest priority first", () => {
+			const input = `
+var due = PriorityQueue<string, int>()
+due.push("sweep", 30)
+due.push("cook", 10)
+due.push("wash", 30)
+
+while due.length > 0 {
+    const minute = due.first_priority()   // 10, 30, 30
+    const chore = due.pop()               // cook, sweep, wash
+}
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
+	describe("spec: sorted map", () => {
+		test("order and nearest keys", () => {
+			const input = `
+var prices = SortedMap([10, "small"], [50, "large"], [25, "medium"])
+prices.set(75, "huge")
+prices.remove(10)
+
+for [price, size] of prices {
+    Console.write_line("\\{price}: \\{size}")   // 25, 50, 75
+}
+
+const cheapest = prices.first_key()    // 25; last_key() is 75
+const next = prices.key_after(50)      // 75
+const within = prices.key_up_to(60)    // 50
+const above = prices.key_from(80)      // null
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("walk part of a map", () => {
+			const input = `
+const sales = SortedMap([3, 120], [21, 80], [24, 95], [30, 60])
+var total = 0
+var day = sales.key_from(20)
+while day != null && day < 27 {
+    total += sales.get_or(day, 0)
+    day = sales.key_after(day)
+}
+// total is 175
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: parsing numbers", () => {
 		test("parse and parse_or_null", () => {
 			const input = `

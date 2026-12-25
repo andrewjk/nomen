@@ -1,0 +1,261 @@
+/**
+ * A queue that gives back the value with the smallest priority first. Values with equal
+ * priorities come out in the order they went in. `push` and `pop` take time proportional to
+ * the logarithm of the length.
+ *
+ * The priority can be any type `<` orders: a number, `char`, `string`, or a struct with
+ * `#op_cmp`. For the largest first, negate a number, or give a struct the reverse order.
+ *
+ * ```
+ * var due = PriorityQueue<string, int>()
+ * due.push("sweep", 30)
+ * due.push("cook", 10)
+ * while due.length > 0 {
+ *     Console.write_line(due.pop())   // cook, then sweep
+ * }
+ * ```
+ **/
+// A binary heap in slot order: the children of slot `i` are `2i + 1` and
+// `2i + 2`. Entries move by `Buffer.shift`, which hands the bytes over, so
+// nothing is copied while a heap is rearranged. Each entry is numbered as it
+// arrives, to keep equal priorities in order.
+pub mv struct PriorityQueue<T, TP: OrderedElement>: Copyable {
+	/**
+	 * The number of values in the queue.
+	 **/
+	var length = 0
+	/**
+	 * The values, in heap order (internal storage).
+	 **/
+	internal var values = Buffer<T>()
+	/**
+	 * Each value's priority (internal storage).
+	 **/
+	internal var priorities = Buffer<TP>()
+	/**
+	 * Each value's arrival number (internal storage).
+	 **/
+	internal mv arrivals = Buffer<int>()
+	/**
+	 * The next arrival number (internal storage).
+	 **/
+	internal var next_arrival = 0
+
+	/**
+	 * Add `value` with the given priority. Both move into the queue.
+	 **/
+	pub func push = (
+		ref self { arrivals, priorities, values },
+		mv T value,
+		mv TP priority,
+		out: self.length += 1
+	) {
+		const needed = self.length + 1
+		self.values.grow(needed)
+		self.priorities.grow(needed)
+		self.arrivals.grow_int(needed)
+		// The newest entry goes behind its equals, so only a smaller priority passes one.
+		var hole = self.length
+		while hole > 0 {
+			const parent = (hole - 1) / 2
+			if !self.is_below(priority, parent) {
+				break
+			}
+			self.shift_entry(hole, parent)
+			hole = parent
+		}
+		if T_TAKES_OWNERSHIP {
+			self.values.store_take(hole, value)
+		} else {
+			self.values.store(hole, value)
+		}
+		if TP_TAKES_OWNERSHIP {
+			self.priorities.store_take(hole, priority)
+		} else {
+			self.priorities.store(hole, priority)
+		}
+		self.arrivals.store_int(hole, self.next_arrival)
+		self.next_arrival += 1
+		self.length += 1
+	}
+
+	/**
+	 * Remove and return the value with the smallest priority. Panics with "queue is empty" when
+	 * there is none: check `length` first, or use `pop_or_null`. Read its priority first, with
+	 * `first_priority`, when you need that too.
+	 **/
+	pub func pop = (ref self { arrivals, priorities, values }, mv out T: self.length -= 1) {
+		if self.length == 0 {
+			panic("queue is empty")
+		}
+		var T value = self.values.move(0)
+		self.close_top()
+		self.length -= 1
+		return value
+	}
+
+	/**
+	 * Remove and return the value with the smallest priority, or `null` when the queue is
+	 * empty.
+	 **/
+	pub func pop_or_null = (ref self { arrivals, priorities, values }, mv out T?) {
+		if self.length == 0 {
+			return null
+		}
+		var T value = self.values.move(0)
+		self.close_top()
+		self.length -= 1
+		return value
+	}
+
+	/**
+	 * The value with the smallest priority, left in the queue. Panics with "queue is empty"
+	 * when there is none: check `length` first, or use `first_or_null`.
+	 **/
+	pub func first = (self, ref out T) {
+		if self.length == 0 {
+			panic("queue is empty")
+		}
+		return self.values.load(0)
+	}
+
+	/**
+	 * The value with the smallest priority, left in the queue, or `null` when the queue is
+	 * empty.
+	 **/
+	pub func first_or_null = (self, ref out T?) {
+		if self.length > 0 {
+			return self.values.load(0)
+		}
+		return null
+	}
+
+	/**
+	 * The smallest priority: that of the value `pop` returns next. Panics with "queue is empty"
+	 * when there is none: check `length` first, or use `first_priority_or_null`.
+	 **/
+	pub func first_priority = (self, ref out TP) {
+		if self.length == 0 {
+			panic("queue is empty")
+		}
+		return self.priorities.load(0)
+	}
+
+	/**
+	 * The smallest priority, or `null` when the queue is empty.
+	 **/
+	pub func first_priority_or_null = (self, ref out TP?) {
+		if self.length > 0 {
+			return self.priorities.load(0)
+		}
+		return null
+	}
+
+	/**
+	 * Remove every value. The storage is kept, so refilling the queue allocates nothing.
+	 **/
+	pub func clear = (ref self { arrivals, priorities, values }, out: self.length = 0) {
+		var i = 0
+		while i < self.length; i += 1 {
+			self.values.destroy_at(i)
+			self.priorities.destroy_at(i)
+		}
+		self.next_arrival = 0
+		self.length = 0
+	}
+
+	/**
+	 * A deep copy: a new queue with an independent copy of every value and priority. Not
+	 * available for class or trait values.
+	 **/
+	pub func copy = (self, out PriorityQueue<T, TP>) {
+		var dst = PriorityQueue<T, TP>()
+		// Never called for a value that can't be copied: the checker rejects it.
+		if T_COPY_SHARES {
+			panic("copy() would share the values")
+		} else {
+			dst.values = self.values.copy()
+		}
+		if TP_COPY_SHARES {
+			panic("copy() would share the priorities")
+		} else {
+			dst.priorities = self.priorities.copy()
+		}
+		dst.arrivals = self.arrivals.copy()
+		dst.next_arrival = self.next_arrival
+		dst.length = self.length
+		return dst
+	}
+
+	// Fill slot 0, whose value has moved out, before `length` drops: walk the hole
+	// down past the smaller child until the last entry fits in it.
+	internal func close_top = (ref self { arrivals, priorities, values }, out: self.length += 0) {
+		self.priorities.destroy_at(0)
+		const last = self.length - 1
+		if last == 0 {
+			return
+		}
+		var hole = 0
+		while true {
+			var child = hole * 2 + 1
+			if child >= last {
+				break
+			}
+			if child + 1 < last && self.goes_first(child + 1, child) {
+				child += 1
+			}
+			if !self.goes_first(child, last) {
+				break
+			}
+			self.shift_entry(hole, child)
+			hole = child
+		}
+		self.shift_entry(hole, last)
+	}
+
+	internal func shift_entry = (
+		ref self { arrivals, priorities, values },
+		int to,
+		int from,
+		out: self.length += 0
+	) {
+		self.values.shift(to, from)
+		self.priorities.shift(to, from)
+		self.arrivals.store_int(to, self.arrivals.load_int(from))
+	}
+
+	// Whether entry `i` comes out before entry `j`. A struct priority is borrowed in its
+	// slot: `load` would copy it, strings and all, for every comparison.
+	internal func goes_first = (self, int i, int j, out bool) {
+		if TP_IS_VALUE_STRUCT {
+			ref a = self.priorities.at(i)
+			ref b = self.priorities.at(j)
+			if a < b {
+				return true
+			}
+			if b < a {
+				return false
+			}
+		} else {
+			const a = self.priorities.load(i)
+			const b = self.priorities.load(j)
+			if a < b {
+				return true
+			}
+			if b < a {
+				return false
+			}
+		}
+		return self.arrivals.load_int(i) < self.arrivals.load_int(j)
+	}
+
+	// Whether `priority` is smaller than entry `i`'s.
+	internal func is_below = (self, TP priority, int i, out bool) {
+		if TP_IS_VALUE_STRUCT {
+			ref other = self.priorities.at(i)
+			return priority < other
+		} else {
+			return priority < self.priorities.load(i)
+		}
+	}
+}

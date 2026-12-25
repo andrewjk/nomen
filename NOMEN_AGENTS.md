@@ -241,6 +241,24 @@ call that returns it. A bare `f.close()` statement is a compile error; write
 `_ = f.close()` to discard the result on purpose. Any enum or bitset can opt
 in with the `checked` modifier.
 
+### Collections
+
+`List`, `Map` and `Set`, plus three for when order matters:
+
+```nomen
+var jobs = Queue<string>()                // push at the back, pop from the front
+jobs.push("wash")                         // also push_front, pop_back
+while jobs.length > 0 {
+	const job = jobs.pop()                // or pop_or_null() without the check
+}
+var due = PriorityQueue<string, int>()    // pop takes the smallest priority
+due.push("cook", 10)
+var prices = SortedMap([25, "medium"], [10, "small"])   // loops in key order
+const next = prices.key_after(10)         // int?; also first_key, last_key, key_from, …
+```
+
+Don't use a `List` as a queue: `remove_at_or_panic(0)` moves every other element.
+
 ### Files
 
 `import System::IO`. Everything that can fail returns a `Result`.

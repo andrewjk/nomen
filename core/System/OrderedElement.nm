@@ -1,0 +1,7 @@
+// OrderedElement — the bound on `PriorityQueue`'s priority and `SortedMap`'s
+// key: a type that `<` orders. It is DERIVED, never declared: the compiler
+// decides which types satisfy it (src/check/utils/derived_bounds.ts) —
+// numbers, `char`, `string`, and structs with `#op_cmp`, as for `List.sort` —
+// so the trait is internal and nothing conforms to it.
+internal trait OrderedElement {
+}

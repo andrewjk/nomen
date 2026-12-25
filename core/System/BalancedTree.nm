@@ -1,0 +1,248 @@
+// The sides of a node, and the words of its `links`. The two sides are 0 and 1,
+// so `1 - side` is the other one.
+const TREE_LEFT = 0
+const TREE_RIGHT = 1
+const TREE_PARENT = 2
+const TREE_HEIGHT = 3
+
+/**
+ * The shape of a `SortedMap`'s search tree: how its numbered nodes are linked, kept balanced
+ * as nodes come and go. It knows nothing of the keys, so one copy serves every map.
+ **/
+// An AVL tree: a node's two subtrees differ in height by at most one, so no path
+// is longer than about 1.44 log2 of the count. Node `i` has four words of `links`:
+// its left child, right child and parent (-1 for none), and its height.
+internal mv struct BalancedTree: Copyable {
+	/**
+	 * Each node's links and height, four words apiece.
+	 **/
+	internal mv links = Buffer<int>()
+	/**
+	 * The top node, or -1 when the tree is empty.
+	 **/
+	internal var root = -1
+	/**
+	 * The number of nodes.
+	 **/
+	internal var count = 0
+
+	internal inline func link = (self, int node, int which, out int) {
+		return self.links.load_int(node * 4 + which)
+	}
+
+	internal inline func set_link = (ref self { links }, int node, int which, int value) {
+		self.links.store_int(node * 4 + which, value)
+	}
+
+	/**
+	 * The last node on one side of the subtree at `node`, or -1 for an empty one.
+	 **/
+	internal func end_of = (self, int node, int side, out int) {
+		var end = -1
+		var next = node
+		while next >= 0 {
+			end = next
+			next = self.link(next, side)
+		}
+		return end
+	}
+
+	/**
+	 * The node after `node` in order, the first for -1, or -1 after the last.
+	 **/
+	internal func next = (self, int node, out int) {
+		if node < 0 {
+			return self.end_of(self.root, TREE_LEFT)
+		}
+		const right = self.link(node, TREE_RIGHT)
+		if right >= 0 {
+			return self.end_of(right, TREE_LEFT)
+		}
+		var below = node
+		var up = self.link(node, TREE_PARENT)
+		while up >= 0 && self.link(up, TREE_RIGHT) == below {
+			below = up
+			up = self.link(up, TREE_PARENT)
+		}
+		return up
+	}
+
+	/**
+	 * Add node `count` as the child of `parent` on `side`, which has none there, or as the
+	 * only node when `parent` is -1.
+	 **/
+	internal func add = (ref self { links }, int parent, int side) {
+		const node = self.count
+		self.links.grow_int(node * 4 + 4)
+		self.set_link(node, TREE_LEFT, -1)
+		self.set_link(node, TREE_RIGHT, -1)
+		self.set_link(node, TREE_PARENT, parent)
+		self.set_link(node, TREE_HEIGHT, 1)
+		self.count += 1
+		if parent < 0 {
+			self.root = node
+		} else {
+			self.set_link(parent, side, node)
+			self.rebalance(parent)
+		}
+	}
+
+	/**
+	 * Take `node` out, then give the last node its number, so the nodes stay 0 to
+	 * `count - 1`.
+	 **/
+	internal func remove = (ref self { links }, int node) {
+		self.unlink(node)
+		const last = self.count - 1
+		self.count = last
+		if node == last {
+			return
+		}
+		const left = self.link(last, TREE_LEFT)
+		const right = self.link(last, TREE_RIGHT)
+		self.set_link(node, TREE_LEFT, left)
+		self.set_link(node, TREE_RIGHT, right)
+		self.set_link(node, TREE_HEIGHT, self.link(last, TREE_HEIGHT))
+		self.replace_child(self.link(last, TREE_PARENT), last, node)
+		if left >= 0 {
+			self.set_link(left, TREE_PARENT, node)
+		}
+		if right >= 0 {
+			self.set_link(right, TREE_PARENT, node)
+		}
+	}
+
+	/**
+	 * Remove every node, keeping the storage.
+	 **/
+	internal func clear = (ref self) {
+		self.root = -1
+		self.count = 0
+	}
+
+	/**
+	 * An independent copy.
+	 **/
+	pub func copy = (self, out BalancedTree) {
+		var dst = BalancedTree()
+		dst.links = self.links.copy()
+		dst.root = self.root
+		dst.count = self.count
+		return dst
+	}
+
+	internal func unlink = (ref self { links }, int node) {
+		const left = self.link(node, TREE_LEFT)
+		const right = self.link(node, TREE_RIGHT)
+		const parent = self.link(node, TREE_PARENT)
+		if left < 0 || right < 0 {
+			var child = left
+			if left < 0 {
+				child = right
+			}
+			self.replace_child(parent, node, child)
+			self.rebalance(parent)
+			return
+		}
+		// Two children: the next node in order, which has no left child, takes its place.
+		const next = self.end_of(right, TREE_LEFT)
+		var from = next
+		if next != right {
+			from = self.link(next, TREE_PARENT)
+			self.replace_child(from, next, self.link(next, TREE_RIGHT))
+			self.set_link(next, TREE_RIGHT, right)
+			self.set_link(right, TREE_PARENT, next)
+		}
+		self.set_link(next, TREE_LEFT, left)
+		self.set_link(left, TREE_PARENT, next)
+		self.set_link(next, TREE_HEIGHT, self.link(node, TREE_HEIGHT))
+		self.replace_child(parent, node, next)
+		self.rebalance(from)
+	}
+
+	// Put `node` (or -1) where `old` was under `parent`, or at the top when that is -1.
+	internal func replace_child = (ref self { links }, int parent, int old, int node) {
+		switch {
+			case parent < 0 {
+				self.root = node
+			}
+			case self.link(parent, TREE_LEFT) == old {
+				self.set_link(parent, TREE_LEFT, node)
+			}
+			case _ {
+				self.set_link(parent, TREE_RIGHT, node)
+			}
+		}
+		if node >= 0 {
+			self.set_link(node, TREE_PARENT, parent)
+		}
+	}
+
+	// Restore the heights and balance from `start` up, after a node below it was added or
+	// removed. Stops at the first subtree that is as tall as it was.
+	internal func rebalance = (ref self { links }, int start) {
+		var node = start
+		while node >= 0 {
+			const before = self.link(node, TREE_HEIGHT)
+			const lean = self.height_of(node, TREE_RIGHT) - self.height_of(node, TREE_LEFT)
+			var top = node
+			switch {
+				case lean > 1 {
+					top = self.lift(node, TREE_RIGHT)
+				}
+				case lean < -1 {
+					top = self.lift(node, TREE_LEFT)
+				}
+				case _ {
+					self.measure(node)
+				}
+			}
+			if self.link(top, TREE_HEIGHT) == before {
+				return
+			}
+			node = self.link(top, TREE_PARENT)
+		}
+	}
+
+	// `node` is two taller on `side`: rotate that child up over it, first turning the child's
+	// own subtree when its inner half is the taller. Returns the new top.
+	internal func lift = (ref self { links }, int node, int side, out int) {
+		const child = self.link(node, side)
+		if self.height_of(child, 1 - side) > self.height_of(child, side) {
+			self.rotate(child, 1 - side)
+		}
+		return self.rotate(node, side)
+	}
+
+	// Rotate `node`'s child on `side` up into its place. Returns that child.
+	internal func rotate = (ref self { links }, int node, int side, out int) {
+		const top = self.link(node, side)
+		const inner = self.link(top, 1 - side)
+		self.set_link(node, side, inner)
+		if inner >= 0 {
+			self.set_link(inner, TREE_PARENT, node)
+		}
+		self.replace_child(self.link(node, TREE_PARENT), node, top)
+		self.set_link(top, 1 - side, node)
+		self.set_link(node, TREE_PARENT, top)
+		self.measure(node)
+		self.measure(top)
+		return top
+	}
+
+	// The height of `node`'s subtree on `side`; an empty one is 0.
+	internal func height_of = (self, int node, int side, out int) {
+		const child = self.link(node, side)
+		if child < 0 {
+			return 0
+		}
+		return self.link(child, TREE_HEIGHT)
+	}
+
+	// Set `node`'s height from its children's.
+	internal func measure = (ref self { links }, int node) {
+		const left = self.height_of(node, TREE_LEFT)
+		const right = self.height_of(node, TREE_RIGHT)
+		self.set_link(node, TREE_HEIGHT, Math.max(left, right) + 1)
+	}
+}

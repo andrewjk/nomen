@@ -1024,7 +1024,7 @@ JS `l.set_or_panic(5, 9)` on a one-element list grows it to 6, and
 ## `core/docs/System` pages are out of date
 
 The generated pages don't cover the newer library functions: `Duration`, `Instant`,
-`DateTime` and `Weekday` have no page, `List.md` has no `sort`, `Math.md` no `abs`, `Set.md` no `copy` or `to_list`. `nomen docs`
+`DateTime`, `Weekday`, `Queue`, `PriorityQueue` and `SortedMap` have no page, `List.md` has no `sort`, `Math.md` no `abs`, `Set.md` no `copy` or `to_list`. `nomen docs`
 regenerates them; nothing checks that they match the source.
 
 ## `--trace` untested on Linux at run time
@@ -1257,3 +1257,17 @@ naming the value first works (2026-12).
 `sb.append(if am -> "AM" else -> "PM")` reports "Type mismatch in param: string
 (expected char)": the argument's type isn't known when the overload is chosen, so the
 last one is taken. Naming the value first works (2026-12).
+
+## A constraint on `self` isn't checked at the call
+
+`Array.first`, `LinkedList.first`, `Tree.first` and `Graph.first` declare
+`self: self.length > 0`, but `check_function_call` only checks the constraints of the
+arguments, so `LinkedList<int>().first()` compiles and reads an empty buffer. The method
+body still relies on it. `Queue` and `PriorityQueue` check at run time instead. Enforcing
+it would be a breaking change for calls that aren't guarded (2026-12).
+
+## aarch64 loses buffered output when a program panics
+
+With stdout going to a pipe or file, `Console.write_line("before")` followed by a panic
+(`List<int>().at_or_panic(3)`) prints only the panic message on aarch64. The C and JS
+backends print both. The panic path likely exits without flushing stdout (2026-12).

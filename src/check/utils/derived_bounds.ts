@@ -3,6 +3,9 @@ import { get_built_in_type } from "../../built_in_types.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { is_box_type } from "./box.ts";
+import { wrapped_type_arg } from "./generic_arg_wrap.ts";
+import type_has_ordering from "./type_has_ordering.ts";
+import type_name from "./type_name.ts";
 
 /**
  * Bounds the compiler DERIVES instead of reading a declared conformance: a
@@ -21,6 +24,7 @@ interface DerivedBound {
 
 export const DERIVED_BOUNDS: ReadonlyMap<string, DerivedBound> = new Map([
 	["ChannelElement", { holds: is_channel_element, message: channel_element_message }],
+	["OrderedElement", { holds: is_ordered_element, message: ordered_element_message }],
 ]);
 
 /**
@@ -60,4 +64,16 @@ function is_channel_element(element: Type, status: CheckStatus): boolean {
 function channel_element_message(owner: string, element: Type): string {
 	const shown = `${element.name ?? ""}${element.is_array ? "[]" : ""}${element.is_nullable ? "?" : ""}`;
 	return `${owner}<${shown}> is not supported — a channel carries a number, bool, char, an enum, string, a struct, an array, a nullable or a Box; send an index or id and keep the value elsewhere`;
+}
+
+/** What `SortedMap` can take as a key and `PriorityQueue` as a priority: a type `<` orders. */
+function is_ordered_element(element: Type, status: CheckStatus): boolean {
+	if (element.is_array || element.is_nullable) return false;
+	return type_has_ordering(element.name ?? "", status.structs, status);
+}
+
+function ordered_element_message(owner: string, element: Type): string {
+	const written = wrapped_type_arg(element.name ?? "") ?? element;
+	const shown = type_name(written);
+	return `${owner} compares '${shown}' with '<', which '${shown}' doesn't define — use a number, char, string or a struct that declares '#op_cmp'`;
 }
