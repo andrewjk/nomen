@@ -9,6 +9,35 @@ const batch = output_batch("operators");
 // BUILD
 describe("custom operator build", () => {
 	batch.test(
+		"a method on an operator's result",
+		`
+import System
+
+struct Gap: Stringable {
+	var int size
+
+	func #op_add = (self, Gap other, out Gap) => Gap(self.size + other.size)
+
+	func #op_sub = (self, Gap other, out Gap) => Gap(self.size - other.size)
+
+	func #op_sub = (self, int steps, out Gap) => Gap(self.size - steps * 10)
+
+	func doubled = (self, out int) => self.size * 2
+}
+
+pub func main = () {
+	const a = Gap(7)
+	const b = Gap(3)
+	Console.write_line("\\{a + b} \\{a - b} \\{a - 1}")
+	Console.write_line("\\{(a + b).doubled()} \\{((a - b)).doubled()} \\{(a - 1).size}")
+}
+`,
+		"operator_result_method",
+		"Gap(size=10) Gap(size=4) Gap(size=-3)\n20 8 -3\n",
+		{ raw: true, js: true },
+	);
+
+	batch.test(
 		"add operator on struct",
 		`
 struct Point {

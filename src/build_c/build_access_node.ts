@@ -31,6 +31,7 @@ import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
+import type GroupedNode from "../nodes/GroupedNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { string_transfer_donor_owns_heap } from "./build_assignment_node.ts";
@@ -2265,7 +2266,7 @@ function build_access(node: AccessNode, status: BuildStatus) {
 							// is already the `struct Array_<T>*` its methods take.
 							const target_expr_is_heap_array = !!target_expr_type?.is_array_heap;
 							// A struct RVALUE receiver (`Point(2, 5).sum()`,
-							// `make().sum()`) has no address: materialize it as a
+							// `make().sum()`, `(a + b).sum()`) has no address: materialize it as a
 							// one-element compound literal, a block-scoped lvalue
 							// that decays to the `struct T *` self expects.
 							// An array's `at(i)` is the element itself, an lvalue
@@ -2276,9 +2277,11 @@ function build_access(node: AccessNode, status: BuildStatus) {
 								(node.target as AccessNode).access.node_type === "access_func" &&
 								((node.target as AccessNode).access as AccessFunctionCallNode).name === "at" &&
 								!!type_from_value_node((node.target as AccessNode).target)?.is_array;
+							const ungrouped_target = strip_groups(node.target);
 							const target_is_rvalue_struct =
 								!target_is_array_element &&
 								(node.target.node_type === "func_call" ||
+									ungrouped_target.node_type === "op" ||
 									(node.target.node_type === "access" &&
 										(node.target as AccessNode).access.node_type === "access_func")) &&
 								!!target_expr_type?.name &&
@@ -2873,4 +2876,11 @@ function note_partial_move_c(node: AccessNode, status: BuildStatus): void {
 	record_partial_move(hit.frame[hit.index], field);
 	// The field's heap-string record moves with it (never freed here).
 	status.heap_string_fields?.delete(`${root}.${field}`);
+}
+
+/** The expression inside any parentheses. */
+function strip_groups(node: BaseNode): BaseNode {
+	let inner = node;
+	while (inner.node_type === "grouped") inner = (inner as GroupedNode).value;
+	return inner;
 }
