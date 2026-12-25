@@ -1924,8 +1924,10 @@ function build_access(node: AccessNode, status: BuildStatus) {
 					owned_recv_temp = `_osrecv_${id}`;
 					status.code += `({ nomen_string ${owned_recv_temp} = `;
 					{
+						// The receiver's own value: a `ref` or borrowed name inside
+						// it (`for f of xs { f.trim().to_uppercase() }`) is read.
 						const saved_suppress = status.suppress_dereference;
-						status.suppress_dereference = true;
+						status.suppress_dereference = false;
 						build_node(node.target, status);
 						status.suppress_dereference = saved_suppress;
 					}

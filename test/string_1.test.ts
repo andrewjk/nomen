@@ -1166,17 +1166,28 @@ func clean = (view string text, out string) {
 	return text.to_string().replace_all("a", "b").replace_all("c", "d")
 }
 
+func each = (List<string> words, mv out string) {
+	var all = ""
+	for word of words {
+		all = all + word.replace_all("a", "o").to_uppercase()
+	}
+	return all
+}
+
 func by_arg = (string text, view string sep, out int) {
 	const p = text.split(sep.to_string())
 	return p.length
 }
 
 pub func main = () {
-	Console.write_line("\\{count("a\\nb\\nc")} \\{parts("Bearer x.y.z")} \\{clean("abcabc")} \\{by_arg("a-b", "-")}")
+	var words = List<string>()
+	words.push("cat")
+	words.push("hat")
+	Console.write_line("\\{count("a\\nb\\nc")} \\{parts("Bearer x.y.z")} \\{clean("abcabc")} \\{by_arg("a-b", "-")} \\{each(words)}")
 }
 `,
 				"temp_string_chain",
-				"3 3 bbdbbd 2\n",
+				"3 3 bbdbbd 2 COTHOT\n",
 				{ raw: true, js: true },
 			);
 		});
