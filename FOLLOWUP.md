@@ -1191,13 +1191,6 @@ run on a Linux machine. `test/time.test.ts` is the test to run there.
   standard time (New York in 1874 was -04:56:02) is up to a minute off what the native
   backends give.
 
-## C on Linux: a variable called `unix` or `linux` doesn't compile
-
-Both are macros there (`#define unix 1`) in the GNU C dialects, so a Nomen local,
-parameter or field of that name breaks a C build with `--platform linux`. An `#undef`
-of each in the generated preamble (`src/build_c/build_root_node.ts`) should do it
-(2026-12).
-
 ## A constraint on `self` isn't checked at the call
 
 `Array.first`, `LinkedList.first`, `Tree.first` and `Graph.first` declare

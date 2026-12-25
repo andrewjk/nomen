@@ -50,6 +50,9 @@ static inline long long nomen_smod64(long long a, long long b) { return b == -1 
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 600
 #endif
+// Macros in the GNU C dialects on Linux; here they are ordinary names.
+#undef unix
+#undef linux
 #pragma STDC FP_CONTRACT OFF
 // Full-unroll hint for counted loops with a small constant bound (see
 // build_while_loop_node): clang then keeps the iterations in registers and
