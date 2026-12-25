@@ -79,7 +79,7 @@ test("an overlapping pair access keeps the slot", () => {
 	const asm = fn([
 		"str x0, [x29, #0]",
 		"str x1, [x29, #8]",
-		"ldp x2, x3, [x29, #0]",
+		"ldp x2, x3, [x29, #4]",
 		"ldr x4, [x29, #0]",
 	]);
 	expect(keep_leaf_slots_in_registers(asm)).toBe(asm);

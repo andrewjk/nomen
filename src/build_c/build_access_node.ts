@@ -25,7 +25,7 @@ import { param_is_string_transfer } from "../build_common/string_transfer.ts";
 import { trait_slot } from "../build_common/trait_slots.ts";
 import { transfer_ref_param_field_records } from "../build_common/transfer_ref_param_records.ts";
 import { is_view_value } from "../build_common/view_value.ts";
-import { is_built_in_type } from "../built_in_types.ts";
+import { is_built_in_type, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -309,28 +309,15 @@ function is_field_chain(node: BaseNode): boolean {
 }
 
 /**
- * An Array method's `self` is a `struct Array_<T>*` — header `[0]=_vt`,
- * `[8]=length`, elements at `+16` — which is exactly what a heap receiver
- * (`struct Array_<T>*`) already is. A NON-heap receiver (a plain stack C
- * array `T w[N]`, or a variadic `...T` param lowered to `T *w`) would pass
- * the bare element pointer, so the callee's `self->length` and the raw
- * bodies' `(T*)((char*)self + sizeof(*self))` reads land on garbage
- * (`w[1]`, `w + 2`). When such a receiver with a usable length calls a
- * method on the mono `Array_<T>` struct, build a statement-expression
- * temporary carrying a proper header plus a copy of the elements — the
- * same wrap the binary-operator operand path uses
- * (build_array_operand_for_call). A `ref self` callee additionally gets
- * its element copy written back after the call, so mutations through
- * `self` reach the caller's array.
+ * A method receiver that is a plain C array (see array_receiver_wrap), as its
+ * C name and element count.
  */
-function array_receiver_wrap(
+function plain_array_receiver(
 	node: AccessNode,
-	target_type: Type | undefined,
-	target_method: FunctionNode | undefined,
-	mono_struct_name: string,
+	target_type: Type,
 	status: BuildStatus,
-): { prefix: string; self_expr: string; suffix: string } | undefined {
-	if (!target_type?.is_array || !mono_struct_name.startsWith("Array_")) return undefined;
+): { recv: string; length: string } | undefined {
+	if (!target_type.is_array) return undefined;
 	// An inline fixed-size array FIELD (`h.xs`, `struct Holder { var
 	// int[3] xs }`) is a plain C array member: wrap it like a stack local,
 	// from its literal compile-time length.
@@ -375,6 +362,68 @@ function array_receiver_wrap(
 	build_node(node.target, status);
 	status.suppress_dereference = false;
 	const recv = end_code_scratch(status, saved);
+	return { recv, length };
+}
+
+/**
+ * `xs.at_or_panic(i)` / `xs.at_or(i, fallback)` on a plain C array of scalars:
+ * test the index in place. Calling the library's method copies the whole array
+ * into a header temp first (array_receiver_wrap), once per element read.
+ */
+function build_plain_array_checked_read(
+	node: AccessNode,
+	call: AccessFunctionCallNode,
+	target_type: Type,
+	status: BuildStatus,
+): boolean {
+	const params = call.name === "at_or_panic" ? 1 : call.name === "at_or" ? 2 : 0;
+	if (!params || call.params.length !== params) return false;
+	if (target_type.elem || !is_scalar_type(target_type.name)) return false;
+	const plain = plain_array_receiver(node, target_type, status);
+	if (!plain) return false;
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	const index = `_ati_${id}`;
+	status.code += `({ long long ${index} = `;
+	build_node(call.params[0], status);
+	const in_range = `(${index} >= 0L) && (${index} < ${plain.length})`;
+	if (params === 2) {
+		const elem_c = c_type(target_type.name);
+		status.code += `; ${elem_c} _atf_${id} = `;
+		build_node(call.params[1], status);
+		status.code += `; (${in_range}) ? ${plain.recv}[${index}] : _atf_${id}; })`;
+		return true;
+	}
+	status.code += `; if (!(${in_range})) { printf("index out of range\\n"); exit(EXIT_FAILURE); } `;
+	status.code += `${plain.recv}[${index}]; })`;
+	return true;
+}
+
+/**
+ * An Array method's `self` is a `struct Array_<T>*` — header `[0]=_vt`,
+ * `[8]=length`, elements at `+16` — which is exactly what a heap receiver
+ * (`struct Array_<T>*`) already is. A NON-heap receiver (a plain stack C
+ * array `T w[N]`, or a variadic `...T` param lowered to `T *w`) would pass
+ * the bare element pointer, so the callee's `self->length` and the raw
+ * bodies' `(T*)((char*)self + sizeof(*self))` reads land on garbage
+ * (`w[1]`, `w + 2`). When such a receiver with a usable length calls a
+ * method on the mono `Array_<T>` struct, build a statement-expression
+ * temporary carrying a proper header plus a copy of the elements — the
+ * same wrap the binary-operator operand path uses
+ * (build_array_operand_for_call). A `ref self` callee additionally gets
+ * its element copy written back after the call, so mutations through
+ * `self` reach the caller's array.
+ */
+function array_receiver_wrap(
+	node: AccessNode,
+	target_type: Type | undefined,
+	target_method: FunctionNode | undefined,
+	mono_struct_name: string,
+	status: BuildStatus,
+): { prefix: string; self_expr: string; suffix: string } | undefined {
+	if (!target_type || !mono_struct_name.startsWith("Array_")) return undefined;
+	const plain = plain_array_receiver(node, target_type, status);
+	if (!plain) return undefined;
+	const { recv, length } = plain;
 
 	const elem_c = c_type(mono_type_name(target_type));
 	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
@@ -934,6 +983,7 @@ function build_access(node: AccessNode, status: BuildStatus) {
 							(access_func.name === "set" && access_func.params.length === 2) ||
 							(access_func.name === "first" && access_func.params.length === 0) ||
 							(access_func.name === "slice" && access_func.params.length === 2))));
+			if (build_plain_array_checked_read(node, access_func, target_type, status)) return;
 			if (wants_inline) {
 				// A NESTED receiver (`g.at(0)`, `g.at(0).at(1)`,
 				// `g.at(0).set(1, v)`) — bare local, chained expression, param,

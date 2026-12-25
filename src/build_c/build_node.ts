@@ -72,6 +72,7 @@ import build_value_node from "./build_value_node.ts";
 import build_while_loop_node from "./build_while_loop_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import build_lambda_value from "./utils/build_lambda_value.ts";
+import build_short_circuit from "./utils/build_short_circuit.ts";
 import { splice_decl_from_c_scopes } from "./utils/c_scope.ts";
 import { discard_use_suffix, statement_ends_with_block } from "./utils/statement_tail.ts";
 
@@ -186,7 +187,9 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 				(inner.node_type === "if" || inner.node_type === "match" || inner.node_type === "switch") &&
 				(inner as IfElseNode | MatchNode | SwitchNode).return_type
 			) {
-				build_flow_value_expr(inner, status);
+				if (!status.in_condition || !build_short_circuit(inner, status)) {
+					build_flow_value_expr(inner, status);
+				}
 			} else {
 				build_node(inner, status);
 			}
@@ -203,7 +206,7 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 		}
 		case "if": {
 			if (is_condition_value_flow(node, status)) {
-				build_flow_value_expr(node, status);
+				if (!build_short_circuit(node, status)) build_flow_value_expr(node, status);
 				break;
 			}
 			build_if_else_node(node as IfElseNode, status);

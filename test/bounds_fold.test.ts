@@ -28,6 +28,9 @@ function fn_body(code: string, name: string): string {
 }
 
 const ZERO_TEST = /cmp x\d+, #0\n/;
+// One unsigned compare, then a branch or (asm_branch_cinc.ts) a select on it.
+const ONE_COMPARE =
+	/cmp x\d+, x\d+\n(?:b\.(?:hs|lo) |mov x\d+, #1\ncsel x\d+, x\d+, xzr, (?:hs|lo)\n)/;
 
 function guard_program(param: string, bound: string): string {
 	return `
@@ -51,7 +54,7 @@ pub func main = () {}
 test("a Buffer cap guard folds to one unsigned compare", () => {
 	const fn = fn_body(compile(guard_program("Buffer<int> buf", "buf.cap")), "guard");
 	expect(fn).not.toMatch(ZERO_TEST);
-	expect(fn).toMatch(/cmp x\d+, x\d+\nb\.hs /);
+	expect(fn).toMatch(ONE_COMPARE);
 });
 
 test("swapped operands, || negation and value position all fold", () => {
@@ -81,7 +84,7 @@ pub func main = () {}
 	for (const name of ["swapped", "outside", "outside_if"]) {
 		const fn = fn_body(code, name);
 		expect(fn).not.toMatch(ZERO_TEST);
-		expect(fn).toMatch(/cmp x\d+, x\d+\nb\.(hs|lo) /);
+		expect(fn).toMatch(ONE_COMPARE);
 	}
 });
 
@@ -91,7 +94,7 @@ test("an Array length guard folds to one unsigned compare", () => {
 	for (const param of ["Array<int> arr", "Array<float> arr", "Array<uint8> arr"]) {
 		const fn = fn_body(compile(guard_program(param, "arr.length")), "guard");
 		expect(fn, param).not.toMatch(ZERO_TEST);
-		expect(fn, param).toMatch(/cmp x\d+, x\d+\nb\.hs /);
+		expect(fn, param).toMatch(ONE_COMPARE);
 	}
 });
 
@@ -100,7 +103,7 @@ test("kill switch keeps the two signed compares", () => {
 	try {
 		const fn = fn_body(compile(guard_program("Buffer<int> buf", "buf.cap")), "guard");
 		expect(fn).toMatch(ZERO_TEST);
-		expect(fn).not.toMatch(/b\.hs /);
+		expect(fn).not.toMatch(ONE_COMPARE);
 	} finally {
 		set_bounds_fold_enabled(true);
 	}

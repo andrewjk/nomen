@@ -1,4 +1,4 @@
-import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { flat_lines, join_lines, split_lines } from "../build_common/asm_lines.ts";
 import { analyze_cfg } from "./asm_cycle_dead_moves.ts";
 import {
 	function_end,
@@ -39,8 +39,9 @@ import {
  * caller-saved register for its whole body instead, when:
  *
  * - every access to the slot is a 64-bit `str xA, [x29, #N]` or
- *   `ldr xR, [x29, #N]`, and nothing else in the function touches its
- *   bytes (sub-width or paired accesses disqualify it);
+ *   `ldr xR, [x29, #N]`, or half of a pair of them (a string's pointer and
+ *   length load as `ldp x0, x1, [x29, #N]`), and nothing else in the
+ *   function touches its bytes (sub-width accesses disqualify it);
  * - x29 is never used as an address source (`add xK, x29, …` could hand
  *   the slot to a pointer);
  * - the register is named nowhere in the function.
@@ -64,6 +65,13 @@ export function set_leaf_general_slots_enabled(enabled: boolean): void {
 }
 // Caller-saved registers to borrow. Not x16/x17: later passes (loop slot
 // promotion) take them without a liveness check.
+let pair_slots_on = true;
+
+/** Kill-switch for slots reached by `ldp`/`stp`. */
+export function set_leaf_pair_slots_enabled(enabled: boolean): void {
+	pair_slots_on = enabled;
+}
+
 const SPARE_REGS = [
 	"x15",
 	"x14",
@@ -198,6 +206,7 @@ export function with_call_reads<T>(lines: string[], body: () => T): T {
 	}
 }
 
+const PAIR_RE = /^(ldp|stp) (x\d+), (x\d+), \[x29(?:, #\d+)?\]$/;
 const MEM_RE = /\[x29(?:, #(-?\d+))?\]/;
 
 /** Byte width of a memory access through its first register operand. */
@@ -247,6 +256,8 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		reg: string;
 		off: number;
 		size: number;
+		/** Which half of an `ldp`/`stp` this is. */
+		half?: 0 | 1;
 	};
 	const accesses: Access[] = [];
 	for (let i = start; i < end; i++) {
@@ -259,6 +270,13 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		if (!m) return false;
 		const off = mm[1] === undefined ? 0 : Number(mm[1]);
 		const size = access_size(m[1], m[2]);
+		const pair = pair_slots_on && general_slots_on ? PAIR_RE.exec(t) : null;
+		if (pair && pair[2] !== pair[3]) {
+			const kind = pair[1] === "stp" ? "str" : "ldr";
+			accesses.push({ line: i, kind, reg: pair[2], off, size: 8, half: 0 });
+			accesses.push({ line: i, kind, reg: pair[3], off: off + 8, size: 8, half: 1 });
+			continue;
+		}
 		let kind: Access["kind"] = "other";
 		if (m[1] === "str" && m[2][0] === "x" && t === `str ${m[2]}, [x29, #${off}]`) kind = "str";
 		if (m[1] === "ldr" && m[2][0] === "x" && t === `ldr ${m[2]}, [x29, #${off}]`) kind = "ldr";
@@ -281,7 +299,30 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		else by_off.set(a.off, [a]);
 	}
 	let changed = false;
-	for (const [off, list] of by_off) {
+	// Pairs with a half in a register: line → the instruction for each half.
+	const halves = new Map<number, [string, string]>();
+	const rewrite = (a: Access, move: string) => {
+		if (a.half === undefined) {
+			lines[a.line] = lines[a.line].replace(text(a.line), move);
+			return;
+		}
+		let two = halves.get(a.line);
+		if (!two) {
+			const [, op, r0, r1] = PAIR_RE.exec(text(a.line))!;
+			const one = op === "stp" ? "str" : "ldr";
+			const base = a.off - 8 * a.half;
+			two = [`${one} ${r0}, [x29, #${base}]`, `${one} ${r1}, [x29, #${base + 8}]`];
+			halves.set(a.line, two);
+		}
+		two[a.half] = move;
+	};
+	// Slots no pair reaches come first: when the registers run out, it is
+	// the paired ones that go without.
+	const slots = [...by_off].sort(
+		([, a], [, b]) =>
+			Number(a.some((x) => x.half !== undefined)) - Number(b.some((x) => x.half !== undefined)),
+	);
+	for (const [off, list] of slots) {
 		const stores = list.filter((a) => a.kind === "str");
 		const loads = list.filter((a) => a.kind === "ldr");
 		if (stores.length === 0 || loads.length === 0) continue;
@@ -315,13 +356,15 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		if (!spare) break;
 		used.add(spare);
 		for (const st of stores) {
-			lines[st.line] = lines[st.line].replace(text(st.line), `mov ${spare}, ${st.reg}`);
+			rewrite(st, `mov ${spare}, ${st.reg}`);
 		}
 		for (const l of loads) {
-			lines[l.line] = lines[l.line].replace(text(l.line), `mov ${l.reg}, ${spare}`);
+			rewrite(l, `mov ${l.reg}, ${spare}`);
 		}
 		changed = true;
 	}
+	// Two lines in one, until the caller splits them.
+	for (const [i, two] of halves) lines[i] = two.join("\n");
 	// Callee-saved registers the body uses (loop promotion's x23–x28) move
 	// to spares too: a leaf has no call for them to survive, and with only
 	// the save and restores still naming them, elide_unused_saves (later)
@@ -366,7 +409,8 @@ export function keep_leaf_slots_in_registers_lines(input: string[]): string[] {
 		const end = c + 1 < entries.length ? entries[c + 1] : lines.length;
 		if (rewrite_function(lines, entries[c], end)) any = true;
 	}
-	return any ? lines : input;
+	if (!any) return input;
+	return flat_lines(lines);
 }
 
 /**

@@ -1532,6 +1532,8 @@ export default interface BuildStatus {
 	 * per-build idempotency guard.
 	 */
 	emitted_allocations?: Set<unknown>;
+	/** Argument temps written out where they are read (build_short_circuit). */
+	in_place_temps?: Map<string, import("../nodes/DeclarationNode.ts").default>;
 	/**
 	 * aarch64-only (ASM_PLAN_2 tranche D addendum): body-declared loop
 	 * locals whose stack slots were pre-allocated by `promote_loop_locals`

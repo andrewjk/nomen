@@ -37,6 +37,19 @@
  * a `mov wD, wS` zeroes xD's upper half, which a select that keeps the old
  * value would not.
  *
+ * An `if`/`else` with one instruction on each side, both computing the same
+ * register, works out both and selects:
+ *
+ *     b.ge E                       sub x15, x3, x4
+ *     sub x3, x3, x4               add x3, x3, x4
+ *     b L                   →      csel x3, x15, x3, lt
+ *   E:                           L:
+ *     add x3, x3, x4
+ *   L:
+ *
+ * When something else jumps to E (`if a && b { … } else { … }`), `b L` and
+ * the else side stay for it.
+ *
  * Soundness:
  * - Only the fall-through path changes: it now runs the `cinc` instead of
  *   the branch and the add, which together computed the same value. Other
@@ -44,11 +57,16 @@
  * - `b.cc` already read the flags and `cinc` doesn't write them. The
  *   `cb*`/`tb*` forms add a `cmp`/`tst`, so the flags must be dead after L
  *   (the same forward walk as asm_zero_branch.ts).
+ * - Both sides of an `if`/`else` run, so each must be a plain register
+ *   computation: no memory, no flags, nothing that can fault. The first
+ *   side's scratch register is one the second doesn't name and that is dead
+ *   after L.
  *
  * Kill-switch: `set_branch_cinc_enabled(false)`.
  */
 
-import { dead_from, flags_probe, LABEL_RE } from "./asm_zero_branch.ts";
+import { flat_lines } from "../build_common/asm_lines.ts";
+import { dead_from, flags_probe, LABEL_RE, type Probe, reg_probe } from "./asm_zero_branch.ts";
 
 let branch_cinc_on = true;
 
@@ -84,6 +102,41 @@ const CB_RE = /^(cbz|cbnz) (x\d+), (\S+)$/;
 const TB_RE = /^(tbz|tbnz) (x\d+), #(\d+), (\S+)$/;
 const INC_RE = /^add (x\d+), (x\d+), #1$/;
 const MOV_RE = /^mov (x\d+), (x\d+|xzr|#0|#1)$/;
+
+const JUMP_RE = /^b ([A-Za-z_.$][\w.$]*)$/;
+// One 64-bit result from registers and immediates.
+const PLAIN_RE =
+	/^(add|sub|mul|and|orr|eor|lsl|lsr|asr|neg|mvn|mov) (x\d+), ((?:x\d+|xzr|#-?\w+)(?:, (?:x\d+|xzr|#-?\w+|(?:lsl|lsr|asr) #\d+))*)$/;
+const SCRATCH = ["x15", "x14", "x13", "x12", "x11", "x10", "x9", "x7", "x6", "x5", "x4", "x3"];
+
+/** A line this pass rewrote holds several instructions: a walk that meets one
+ *  stops there, since a probe reads only the first. */
+function one_line(probe: Probe): Probe {
+	return (t, op) => (t.includes("\n") ? "live" : probe(t, op));
+}
+
+/** `d = cond ? yes : no`, each side a PLAIN_RE instruction computing `d`.
+ *  `scratch` finds a register for the first side that `no` leaves alone. */
+function select_sides(
+	yes: string,
+	no: string,
+	d: string,
+	cond: string,
+	scratch: (avoid: string) => string | undefined,
+): string[] | undefined {
+	const yes_mov = MOV_RE.exec(yes);
+	if (yes_mov && yes_mov[2] !== "#1" && yes_mov[2] !== d) {
+		return [no, `csel ${d}, ${yes_mov[2] === "#0" ? "xzr" : yes_mov[2]}, ${d}, ${cond}`];
+	}
+	const no_mov = MOV_RE.exec(no);
+	if (no_mov && no_mov[2] === "#1") return [yes, `csinc ${d}, ${d}, xzr, ${cond}`];
+	if (no_mov && no_mov[2] !== d) {
+		return [yes, `csel ${d}, ${d}, ${no_mov[2] === "#0" ? "xzr" : no_mov[2]}, ${cond}`];
+	}
+	const t = scratch(no);
+	if (!t) return undefined;
+	return [yes.replace(` ${d},`, ` ${t},`), no, `csel ${d}, ${t}, ${d}, ${cond}`];
+}
 
 function code(line: string): string {
 	const at = line.indexOf("//");
@@ -128,6 +181,38 @@ export function branch_cinc_lines(input: string[]): string[] {
 		}
 		return undefined;
 	};
+	// The `if`/`else` whose first side is line `j` and whose second is at
+	// `target`: the register both compute, the second's line and the label
+	// they meet at. Nothing but `target` labels the second side.
+	const if_else_at = (
+		j: number,
+		target: string,
+	): { d: string; other: number; end: number } | undefined => {
+		const yes = PLAIN_RE.exec(code(lines[j]));
+		if (!yes) return undefined;
+		const jump = next_code(j + 1);
+		const to = jump < lines.length ? JUMP_RE.exec(code(lines[jump])) : null;
+		const label = next_code(jump + 1);
+		if (!to || labels.get(target) !== label) return undefined;
+		const other = next_code(label + 1);
+		const no = other < lines.length ? PLAIN_RE.exec(code(lines[other])) : null;
+		if (!no || no[2] !== yes[2]) return undefined;
+		const end = lands_at(other + 1, to[1]);
+		return end === undefined ? undefined : { d: yes[2], other, end };
+	};
+	let named: Map<string, number> | undefined;
+	/** How many times `label` is named, besides where it is defined. */
+	const references = (label: string): number => {
+		if (!named) {
+			named = new Map();
+			for (const line of input) {
+				for (const [name] of code(line).matchAll(/[A-Za-z_.$][\w.$]*/g)) {
+					if (labels.has(name)) named.set(name, (named.get(name) ?? 0) + 1);
+				}
+			}
+		}
+		return (named.get(label) ?? 0) - 1;
+	};
 	let changed = false;
 	for (let i = 0; i < lines.length; i++) {
 		const t = code(lines[i]);
@@ -156,6 +241,30 @@ export function branch_cinc_lines(input: string[]): string[] {
 		const j = next_code(i + 1);
 		if (j >= lines.length) break;
 		const body = code(lines[j]);
+		const sides = if_else_at(j, target);
+		if (sides) {
+			const { d, other, end } = sides;
+			const after = end + 1;
+			if (setup && !dead_from(lines, labels, after, one_line(flags_probe), 0)) continue;
+			const select = select_sides(body, code(lines[other]), d, cond, (avoid) =>
+				SCRATCH.find(
+					(x) =>
+						x !== d &&
+						!new RegExp(`\\b[xw]${x.slice(1)}\\b`).test(avoid) &&
+						dead_from(lines, labels, after, one_line(reg_probe(x)), 0),
+				),
+			);
+			if (!select) continue;
+			const indent = lines[i].match(/^\s*/)?.[0] ?? "";
+			lines[i] = setup ? `${indent}${setup}` : "";
+			lines[j] = select.map((x) => `${indent}${x}`).join("\n");
+			if (references(target) === 1) {
+				for (let k = j + 1; k <= other; k++) lines[k] = "";
+				labels.delete(target);
+			}
+			changed = true;
+			continue;
+		}
 		const inc = INC_RE.exec(body);
 		const mov = inc ? undefined : MOV_RE.exec(body);
 		let select: string;
@@ -170,11 +279,11 @@ export function branch_cinc_lines(input: string[]): string[] {
 		}
 		const at = lands_at(j + 1, target);
 		if (at === undefined) continue;
-		if (setup && !dead_from(lines, labels, at + 1, flags_probe, 0)) continue;
+		if (setup && !dead_from(lines, labels, at + 1, one_line(flags_probe), 0)) continue;
 		const indent = lines[i].match(/^\s*/)?.[0] ?? "";
 		lines[i] = setup ? `${indent}${setup}` : "";
 		lines[j] = `${indent}${select}`;
 		changed = true;
 	}
-	return changed ? lines.filter((l, k) => l !== "" || input[k] === "") : input;
+	return changed ? flat_lines(lines.filter((l, k) => l !== "" || input[k] === "")) : input;
 }

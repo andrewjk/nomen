@@ -11,6 +11,7 @@ import type BuildStatus from "./BuildStatus.ts";
 import c_char_literal from "./utils/c_char_literal.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import { find_decl_in_c_scopes } from "./utils/c_scope.ts";
+import c_type from "./utils/c_type.ts";
 import { materialize_func_value } from "./utils/closure.ts";
 
 const INT_LITERAL_SUFFIX: Record<string, string> = {
@@ -50,6 +51,13 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 		return;
 	}
 	let value = node.value;
+	const in_place = status.in_place_temps?.get(value);
+	if (in_place) {
+		status.code += `(${c_type(in_place.type.name)})(`;
+		build_node(in_place.value!, status);
+		status.code += ")";
+		return;
+	}
 	// A captured outer name inside a capturing lambda reads from its env
 	// (CLOSURE.md Phase 2). The checker records a capture only when
 	// the reference resolves to the outer value, so a nearer param/local of
