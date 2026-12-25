@@ -402,6 +402,10 @@ function stamp_file_namespaces(
 				node.is_library = true;
 			}
 		}
+		// The arms of a `#if` hold their declarations one level further down.
+		if (node.node_type === "pragma_if") {
+			for (const branch of node.branches) walk(branch.block);
+		}
 		for (const key of Object.keys(node)) {
 			if (key === "parent" || key === "scope") continue;
 			const value = node[key];
