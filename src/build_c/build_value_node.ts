@@ -113,6 +113,8 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 			: `({ __typeof__(${name}) _mv = ${name}; ${name}.tag = ${MOVED_ENUM_TAG}; _mv; })`;
 		return;
 	}
+	// (What is known of a variable is kept by its own name, not C's.)
+	const source_name = value;
 	if (value === "null") value = "0";
 	else if (value === "true") value = "1";
 	else if (value === "false") value = "0";
@@ -154,7 +156,11 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 	if (value.startsWith('"')) {
 		value = `nomen_str_lit(${escape_c_string(value)}, ${string_literal_length(value)})`;
 	}
-	if (value !== "self" && status.function_ref_params?.has(value) && !status.suppress_dereference) {
+	if (
+		value !== "self" &&
+		status.function_ref_params?.has(source_name) &&
+		!status.suppress_dereference
+	) {
 		status.code += `*`;
 	}
 	// `self` is emitted as a pointer in regular methods (it lives in
@@ -170,7 +176,11 @@ export default function build_value_node(node: ValueNode, status: BuildStatus) {
 	// A `ref` class param is a double pointer (`struct T **`); a value-use
 	// reads the underlying instance pointer, so dereference once. Callers that
 	// need the address (`&h` write-back, forwarding) set suppress_dereference.
-	if (value !== "self" && status.ref_class_params?.has(value) && !status.suppress_dereference) {
+	if (
+		value !== "self" &&
+		status.ref_class_params?.has(source_name) &&
+		!status.suppress_dereference
+	) {
 		status.code += `(*${value})`;
 		return;
 	}

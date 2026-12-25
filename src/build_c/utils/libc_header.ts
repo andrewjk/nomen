@@ -205,3 +205,11 @@ const HEADERS = new Map(
 export default function libc_header(name: string): string | undefined {
 	return HEADERS.get(name);
 }
+
+export function is_libc_function(name: string): boolean {
+	return HEADERS.has(name);
+}
+
+export function libc_function_names(): Iterable<string> {
+	return HEADERS.keys();
+}

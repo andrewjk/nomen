@@ -43,7 +43,7 @@ import build_trait_node from "./build_trait_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { c_nir_emission_enabled } from "./emit_nir.ts";
 import array_struct_name from "./utils/array_struct.ts";
-import c_function_name from "./utils/c_function_name.ts";
+import c_function_name, { emit_library_code } from "./utils/c_function_name.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { emit_closure_env_type } from "./utils/closure_env.ts";
@@ -87,6 +87,10 @@ export function statements_definitely_return(statements?: BaseNode[]): boolean {
 }
 
 export default function build_function_node(node: FunctionNode, status: BuildStatus) {
+	emit_library_code(node.is_library, () => emit_function_node(node, status));
+}
+
+function emit_function_node(node: FunctionNode, status: BuildStatus) {
 	if (node.is_generic) return;
 	if (node.body_skipped) {
 		(status.skipped_labels ??= []).push(c_function_name(emission_label(node)));
@@ -482,7 +486,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.current_function = node;
 	for (let param of node.params) {
 		if (param.is_variadic) {
-			status.function_variadic_params.add(c_function_name(param.name));
+			status.function_variadic_params.add(param.name);
 			// A `mv ...T` pack of owning value structs: the callee owns each
 			// element (the caller marked every donor moved), so reclaim them
 			// at exit unless the body lets the pack or an element escape.
@@ -499,7 +503,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		// so call sites / declarations inside this body recognize bare uses
 		// as view VALUES (no owned→view re-wrap).
 		if (param.type.is_view && !param.is_self_param) {
-			status.function_view_params.add(c_function_name(param.name));
+			status.function_view_params.add(param.name);
 		}
 		// An `Array<T>` parameter lowers to `struct Array_<T>*` when the mono
 		// struct exists (see build_parameter_node). Register it in
@@ -513,12 +517,11 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		// this purely steers access dispatch. Mirrors the aarch64 backend.
 		const param_arr_struct = !param.is_variadic ? array_struct_name(param.type, status) : undefined;
 		if (param_arr_struct) {
-			const pname = c_function_name(param.name);
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
-			status.heap_array_vars.add(pname);
+			status.heap_array_vars.add(param.name);
 			if (param.type?.name) {
 				if (!status.variable_types) status.variable_types = new Map();
-				status.variable_types.set(pname, param.type);
+				status.variable_types.set(param.name, param.type);
 			}
 			// A `mv Array<T>` param: the caller handed its buffer over (and
 			// cleared its own slot), so the callee owns it like a local — the
@@ -581,15 +584,14 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				param.type.is_ref ||
 				(param.declaration === "var" && param_struct && !param_struct.is_simple_type));
 		if (is_pointer_param) {
-			const pname = c_function_name(param.name);
 			if (param_struct?.is_class) {
-				status.class_vars.add(pname);
+				status.class_vars.add(param.name);
 				// A `ref` class param is emitted as a double pointer
 				// (`struct T **`). Track it so use sites dereference once
 				// (`(*name)`) and reassignments write back through it.
 				if ((param.is_ref || param.type.is_ref) && !param.is_self_param) {
-					status.ref_class_params.add(pname);
-					status.ref_class_param_types!.set(pname, param.type);
+					status.ref_class_params.add(param.name);
+					status.ref_class_param_types!.set(param.name, param.type);
 				}
 			} else {
 				// A `ref` trait param is a pointer to the caller's HANDLE slot
@@ -605,8 +607,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 					!param.is_self_param &&
 					param.type.name
 				) {
-					status.ref_trait_params.add(pname);
-					status.ref_trait_param_types!.set(pname, param.type);
+					status.ref_trait_params.add(param.name);
+					status.ref_trait_param_types!.set(param.name, param.type);
 				}
 				// An `Array<T>` struct param is already registered in
 				// `heap_array_vars` above and lowers to a single
@@ -614,8 +616,8 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				// write-back). It must NOT also be in `function_ref_params`,
 				// which would make every use emit `*name` (dereferencing the
 				// struct pointer to a by-value struct).
-				if (!status.heap_array_vars?.has(pname)) {
-					status.function_ref_params.add(pname);
+				if (!status.heap_array_vars?.has(param.name)) {
+					status.function_ref_params.add(param.name);
 				}
 			}
 			// A `mv` class param transfers ownership to the callee. Register
@@ -642,7 +644,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 					status.traits,
 				)
 			) {
-				const decl = new DeclarationNode(param.start, "private", "mv", pname, param.type);
+				const decl = new DeclarationNode(param.start, "private", "mv", param.name, param.type);
 				if (param_trait && !param_struct?.is_class) decl.trait_class_trait = param.type.name;
 				status.scoped_declarations.push(decl);
 			}
@@ -678,7 +680,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 					(torn_struct.is_owning && direct_string_fields(torn_struct).length > 0)) &&
 				!moved_param_is_consumed(node, param.name, torn_struct.name, status.structs, status.traits)
 			) {
-				const decl = new DeclarationNode(param.start, "private", "mv", pname, param.type);
+				const decl = new DeclarationNode(param.start, "private", "mv", param.name, param.type);
 				decl.moved_value_struct_param = true;
 				// The record-free loop emits the recorded heap string fields
 				// through the param POINTER (`->`).
@@ -693,7 +695,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				if (!struct_needs_destroy(torn_struct, status)) {
 					if (!status.heap_string_fields) status.heap_string_fields = new Set();
 					for (const field of direct_string_fields(torn_struct)) {
-						status.heap_string_fields.add(`${pname}.${field.name}`);
+						status.heap_string_fields.add(`${param.name}.${field.name}`);
 					}
 				}
 			}
@@ -752,7 +754,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				!status.func_address_taken?.has(fn_name) &&
 				!status.func_address_taken?.has(fn_label)
 			) {
-				const decl = new DeclarationNode(param.start, "private", "var", pname, param.type);
+				const decl = new DeclarationNode(param.start, "private", "var", param.name, param.type);
 				decl.string_fields_via_pointer = true;
 				// Transfer params point at the caller's storage — free the
 				// fields, never the shell. Only a materialized pbv shell is
@@ -761,7 +763,7 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 				status.scoped_declarations.push(decl);
 				if (!status.heap_string_fields) status.heap_string_fields = new Set();
 				for (const field of direct_string_fields(owned_value_struct)) {
-					status.heap_string_fields.add(`${pname}.${field.name}`);
+					status.heap_string_fields.add(`${param.name}.${field.name}`);
 				}
 			}
 		}

@@ -1,3 +1,4 @@
+import { RESERVED_TYPE_PREFIX } from "./build_common/reserved_names.ts";
 import built_in_types from "./built_in_types.ts";
 import { begin_static_mono_requests, materialize_static_monos } from "./check/check_access_node.ts";
 import { check_mono_method } from "./check/check_function_call_node.ts";
@@ -222,6 +223,11 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 	// complaints have no source location, are filtered from the report, and
 	// must not suppress the lint pass for a user file that checked cleanly.
 	if (!has_located_errors(status)) emit_warnings(root, status);
+
+	// Name types as the program does (see assign_reserved_type_label).
+	for (const report of [...status.errors, ...(status.warnings ?? [])]) {
+		report.message = report.message.replaceAll(RESERVED_TYPE_PREFIX, "");
+	}
 
 	return {
 		ok: !status.errors.length,

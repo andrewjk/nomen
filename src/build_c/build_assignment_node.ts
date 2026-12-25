@@ -228,19 +228,19 @@ function build_assignment_inner(
 		const temp = `_hal_${id}`;
 		if (is_branch_expression(node.right_value)) {
 			// A branch is a C statement: its arms store into the temp.
-			status.code += `{ __typeof__(${lhs_name}) ${temp} = NULL;\n`;
+			status.code += `{ __typeof__(${c_function_name(lhs_name)}) ${temp} = NULL;\n`;
 			const old_return_assign = status.return_assign;
 			status.return_assign = temp;
 			build_node(node.right_value, status);
 			status.return_assign = old_return_assign;
 			status.code += `;\n`;
 		} else {
-			status.code += `{ __typeof__(${lhs_name}) ${temp} = `;
+			status.code += `{ __typeof__(${c_function_name(lhs_name)}) ${temp} = `;
 			emit_rhs_value(node.right_value, nir_rhs, status);
 			status.code += `;\n`;
 		}
-		if (lhs_type) emit_heap_array_field_free(status, lhs_type, lhs_name);
-		status.code += `${lhs_name} = ${temp};\n}\n`;
+		if (lhs_type) emit_heap_array_field_free(status, lhs_type, c_function_name(lhs_name));
+		status.code += `${c_function_name(lhs_name)} = ${temp};\n}\n`;
 		if (cleared) status.code += `${cleared} = NULL;\n`;
 		if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
 		return;
@@ -332,7 +332,7 @@ function build_assignment_inner(
 				build_assignment_node(new AssignmentNode(node.start, node.left_value, donor), status);
 				return;
 			}
-			status.code += `${lhs_name} = ${temp};\n`;
+			status.code += `${c_function_name(lhs_name)} = ${temp};\n`;
 			return;
 		}
 	}
@@ -1298,8 +1298,8 @@ function build_assignment_inner(
 		status.code += `;\n`;
 		// Temp-first: the RHS expression may read the item (`x = x + "!"`), so
 		// the displaced free runs only after the copy is materialized.
-		status.code += `if (_owned_${lhs_name}) { free(${lhs_name}.ptr); }\n`;
-		status.code += `${lhs_name} = ${temp};\n`;
+		status.code += `if (_owned_${lhs_name}) { free(${c_function_name(lhs_name)}.ptr); }\n`;
+		status.code += `${c_function_name(lhs_name)} = ${temp};\n`;
 		status.code += `_owned_${lhs_name} = 1;\n`;
 		return;
 	}
@@ -1348,8 +1348,8 @@ function build_assignment_inner(
 				status.code += `nomen_string ${temp} = nomen_str_dup(`;
 				emit_rhs_value(node.right_value, nir_rhs, status);
 				status.code += `);\n`;
-				status.code += `free(${lhs_name}.ptr);\n`;
-				status.code += `${lhs_name} = ${temp};\n`;
+				status.code += `free(${c_function_name(lhs_name)}.ptr);\n`;
+				status.code += `${c_function_name(lhs_name)} = ${temp};\n`;
 				if (!status.heap_strings) status.heap_strings = new Set();
 				status.heap_strings.add(lhs_name);
 				return;
@@ -1359,7 +1359,7 @@ function build_assignment_inner(
 			status.string_borrow_vars.add(lhs_name);
 			if (!was_borrow) {
 				if (lhs_hit) lhs_hit.frame.splice(lhs_hit.index, 1);
-				status.code += `free(${lhs_name}.ptr);\n`;
+				status.code += `free(${c_function_name(lhs_name)}.ptr);\n`;
 			}
 		}
 
@@ -1454,12 +1454,12 @@ function build_assignment_inner(
 			if (branch_join_temp && branch_join_trait_handle) {
 				if (reclaim) {
 					if (lhs_type?.is_nullable) {
-						status.code += `if (${lhs_name}) { ${lhs_trait_class}_destroy(${lhs_name}); free(${lhs_name}); }\n`;
+						status.code += `if (${c_function_name(lhs_name)}) { ${lhs_trait_class}_destroy(${c_function_name(lhs_name)}); free(${c_function_name(lhs_name)}); }\n`;
 					} else {
-						status.code += `${lhs_trait_class}_destroy(${lhs_name}); free(${lhs_name});\n`;
+						status.code += `${lhs_trait_class}_destroy(${c_function_name(lhs_name)}); free(${c_function_name(lhs_name)});\n`;
 					}
 				}
-				status.code += `${lhs_name} = ${branch_join_temp};\n`;
+				status.code += `${c_function_name(lhs_name)} = ${branch_join_temp};\n`;
 				return;
 			}
 			// STRUCT_PLAN_3 B4 — a value-struct conformer RHS boxes into the
@@ -1542,12 +1542,12 @@ function build_assignment_inner(
 				}
 				if (reclaim) {
 					if (lhs_type?.is_nullable) {
-						status.code += `if (${lhs_name}) { ${lhs_trait_class}_destroy(${lhs_name}); free(${lhs_name}); }\n`;
+						status.code += `if (${c_function_name(lhs_name)}) { ${lhs_trait_class}_destroy(${c_function_name(lhs_name)}); free(${c_function_name(lhs_name)}); }\n`;
 					} else {
-						status.code += `${lhs_trait_class}_destroy(${lhs_name}); free(${lhs_name});\n`;
+						status.code += `${lhs_trait_class}_destroy(${c_function_name(lhs_name)}); free(${c_function_name(lhs_name)});\n`;
 					}
 				}
-				status.code += `${lhs_name} = ${temp};\n`;
+				status.code += `${c_function_name(lhs_name)} = ${temp};\n`;
 				return;
 			}
 			// A bare TRAIT-typed RHS assigns the handle — an alias (the
@@ -1573,21 +1573,21 @@ function build_assignment_inner(
 				status.code += `;\n`;
 				if (reclaim) {
 					if (lhs_type?.is_nullable) {
-						status.code += `if (${lhs_name}) { ${lhs_trait_class}_destroy(${lhs_name}); free(${lhs_name}); }\n`;
+						status.code += `if (${c_function_name(lhs_name)}) { ${lhs_trait_class}_destroy(${c_function_name(lhs_name)}); free(${c_function_name(lhs_name)}); }\n`;
 					} else {
-						status.code += `${lhs_trait_class}_destroy(${lhs_name}); free(${lhs_name});\n`;
+						status.code += `${lhs_trait_class}_destroy(${c_function_name(lhs_name)}); free(${c_function_name(lhs_name)});\n`;
 					}
 				}
-				status.code += `${lhs_name} = ${temp};\n`;
+				status.code += `${c_function_name(lhs_name)} = ${temp};\n`;
 			} else {
 				if (reclaim) {
 					if (lhs_type?.is_nullable) {
-						status.code += `if (${lhs_name}) { ${lhs_trait_class}_destroy(${lhs_name}); free(${lhs_name}); }\n`;
+						status.code += `if (${c_function_name(lhs_name)}) { ${lhs_trait_class}_destroy(${c_function_name(lhs_name)}); free(${c_function_name(lhs_name)}); }\n`;
 					} else {
-						status.code += `${lhs_trait_class}_destroy(${lhs_name}); free(${lhs_name});\n`;
+						status.code += `${lhs_trait_class}_destroy(${c_function_name(lhs_name)}); free(${c_function_name(lhs_name)});\n`;
 					}
 				}
-				status.code += `${lhs_name} = (void *)`;
+				status.code += `${c_function_name(lhs_name)} = (void *)`;
 				emit_rhs_value(rhs, nir_rhs, status);
 				status.code += `;\n`;
 			}
@@ -1614,17 +1614,17 @@ function build_assignment_inner(
 				status.structs.find((s) => s.name === mono && !s.is_generic) ??
 				status.structs.find((s) => s.name === ref_param_type.name);
 			if (!destroy_struct) {
-				status.code += `*${lhs_name} = `;
+				status.code += `*${c_function_name(lhs_name)} = `;
 				emit_rhs_value(node.right_value, nir_rhs, status);
 				status.code += `;\n`;
 				return;
 			}
 			if (ref_param_type.is_nullable) {
-				status.code += `if (*${lhs_name}) { ${destroy_struct.name}_destroy(*${lhs_name}); free(*${lhs_name}); }\n`;
+				status.code += `if (*${c_function_name(lhs_name)}) { ${destroy_struct.name}_destroy(*${c_function_name(lhs_name)}); free(*${c_function_name(lhs_name)}); }\n`;
 			} else {
-				status.code += `${destroy_struct.name}_destroy(*${lhs_name}); free(*${lhs_name});\n`;
+				status.code += `${destroy_struct.name}_destroy(*${c_function_name(lhs_name)}); free(*${c_function_name(lhs_name)});\n`;
 			}
-			status.code += `*${lhs_name} = `;
+			status.code += `*${c_function_name(lhs_name)} = `;
 			emit_rhs_value(node.right_value, nir_rhs, status);
 			status.code += `;\n`;
 			return;
@@ -1641,8 +1641,8 @@ function build_assignment_inner(
 			const param_trait = status.ref_trait_param_types?.get(lhs_name);
 			const rhs_type = type_from_value_node(node.right_value);
 			if (rhs_type?.name === "null" && param_trait?.name) {
-				status.code += `if (*${lhs_name}) { ${param_trait.name}_destroy(*${lhs_name}); free(*${lhs_name}); }\n`;
-				status.code += `*${lhs_name} = 0;\n`;
+				status.code += `if (*${c_function_name(lhs_name)}) { ${param_trait.name}_destroy(*${c_function_name(lhs_name)}); free(*${c_function_name(lhs_name)}); }\n`;
+				status.code += `*${c_function_name(lhs_name)} = 0;\n`;
 				return;
 			}
 			const rhs_struct = status.structs.find(
@@ -1651,14 +1651,14 @@ function build_assignment_inner(
 			if (rhs_struct && param_trait?.name) {
 				const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 				const tmp = `_ref_box_${id}`;
-				const guard_open = param_trait.is_nullable ? `if (*${lhs_name}) { ` : "";
+				const guard_open = param_trait.is_nullable ? `if (*${c_function_name(lhs_name)}) { ` : "";
 				const guard_close = param_trait.is_nullable ? ` }` : "";
 				status.code += `{ struct ${rhs_struct.name} ${tmp} = `;
 				build_node(node.right_value, status);
 				status.code += `; `;
-				status.code += `${guard_open}${param_trait.name}_destroy(*${lhs_name}); free(*${lhs_name});${guard_close} `;
-				status.code += `*${lhs_name} = (void *)malloc(sizeof(struct ${rhs_struct.name})); `;
-				status.code += `*(struct ${rhs_struct.name} *)(*${lhs_name}) = ${tmp}; }\n`;
+				status.code += `${guard_open}${param_trait.name}_destroy(*${c_function_name(lhs_name)}); free(*${c_function_name(lhs_name)});${guard_close} `;
+				status.code += `*${c_function_name(lhs_name)} = (void *)malloc(sizeof(struct ${rhs_struct.name})); `;
+				status.code += `*(struct ${rhs_struct.name} *)(*${c_function_name(lhs_name)}) = ${tmp}; }\n`;
 				return;
 			}
 		}
@@ -1752,7 +1752,7 @@ function build_assignment_inner(
 					? lhs_struct.name
 					: lhs_type!.name;
 				const is_nullable = !!lhs_type?.is_nullable;
-				status.code += `struct ${destroy_name}* ${temp} = ${lhs_name};\n`;
+				status.code += `struct ${destroy_name}* ${temp} = ${c_function_name(lhs_name)};\n`;
 				const self_assign = rhs_is_bare_value && (rhs as ValueNode).value === lhs_name;
 				if (!node.has_live_borrow && !self_assign) {
 					const reclaim = `${destroy_name}_destroy(${temp}); free(${temp});`;
@@ -1787,7 +1787,7 @@ function build_assignment_inner(
 					!((node.right_value as AccessNode).access as AccessFunctionCallNode).owned_return;
 				if (alias_destroy_name) {
 					const flag = status.c_alias_owns_flags.get(lhs_name)!;
-					status.code += `if (${flag}) { ${alias_destroy_name}_destroy(${lhs_name}); free(${lhs_name}); }\n`;
+					status.code += `if (${flag}) { ${alias_destroy_name}_destroy(${c_function_name(lhs_name)}); free(${c_function_name(lhs_name)}); }\n`;
 					status.code += `${flag} = ${rhs_is_reborrow ? 0 : 1};\n`;
 					if (!rhs_is_reborrow) {
 						const frame = status.alias_decl_frames?.get(lhs_name) ?? status.scoped_declarations;
@@ -1834,7 +1834,7 @@ function build_assignment_inner(
 						build_node(node.right_value, status);
 						status.join_needs_owned_string = old_join_owned;
 						status.return_assign = old_return_assign;
-						status.code += `${string_displaced_free(status, lhs_name)}${lhs_name} = ${temp};\n`;
+						status.code += `${string_displaced_free(status, lhs_name)}${c_function_name(lhs_name)} = ${temp};\n`;
 						if (!status.heap_strings) status.heap_strings = new Set();
 						status.heap_strings.add(lhs_name);
 						return;
@@ -1845,7 +1845,7 @@ function build_assignment_inner(
 					} else {
 						emit_rhs_value(node.right_value, nir_rhs, status);
 					}
-					status.code += `;\n${string_displaced_free(status, lhs_name)}${lhs_name} = ${temp};\n`;
+					status.code += `;\n${string_displaced_free(status, lhs_name)}${c_function_name(lhs_name)} = ${temp};\n`;
 					if (rhs_is_view) {
 						if (!status.heap_strings) status.heap_strings = new Set();
 						status.heap_strings.add(lhs_name);
@@ -1869,7 +1869,7 @@ function build_assignment_inner(
 				(rhs as ValueNode).value.startsWith('"') &&
 				(rhs as ValueNode).value.endsWith('"');
 			if (rhs_is_string_literal) {
-				status.code += `${lhs_name} = nomen_str_dup(`;
+				status.code += `${c_function_name(lhs_name)} = nomen_str_dup(`;
 				emit_rhs_value(node.right_value, nir_rhs, status);
 				status.code += `);\n`;
 				return;
@@ -1910,7 +1910,7 @@ function build_assignment_inner(
 					// materialize a length-bounded owned copy. Must precede
 					// the `is_moved` transfer below: a moved view owns nothing
 					// to transfer. The old value was already freed above.
-					status.code += `${lhs_name} = `;
+					status.code += `${c_function_name(lhs_name)} = `;
 					c_materialize_view_string(rhs, status);
 					status.code += `;\n`;
 					if (!status.heap_strings) status.heap_strings = new Set();
@@ -1957,7 +1957,7 @@ function build_assignment_inner(
 						// (the rodata-fold+move stale-free). The LHS takes a dup
 						// and the donor keeps its own free.
 						const deref = status.function_ref_params?.has(src_name) ? "*" : "";
-						status.code += `${lhs_name} = nomen_str_dup(${deref}${c_function_name(src_name)});\n`;
+						status.code += `${c_function_name(lhs_name)} = nomen_str_dup(${deref}${c_function_name(src_name)});\n`;
 						if (!status.heap_strings) status.heap_strings = new Set();
 						status.heap_strings.add(lhs_name);
 						return;
@@ -1968,7 +1968,7 @@ function build_assignment_inner(
 						(node as AssignmentNode).last_use_move === true &&
 						move_on_last_use_enabled() &&
 						string_var_owns_heap(status, src_value.value);
-					status.code += `${lhs_name} = `;
+					status.code += `${c_function_name(lhs_name)} = `;
 					if (src_can_move) {
 						if (!status.moved_string_vars) status.moved_string_vars = new Set();
 						status.moved_string_vars.add(src_value.value);
@@ -2191,7 +2191,7 @@ function build_assignment_inner(
 							status.code += `;\n`;
 							release_recorded_string_fields(status, struct_type!, lhs_name);
 							if (needs_destroy) emit_displaced_destroys(status, struct_type!, lhs_name);
-							status.code += `${lhs_name} = ${temp};\n}\n`;
+							status.code += `${c_function_name(lhs_name)} = ${temp};\n}\n`;
 							if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
 							return;
 						}
@@ -2308,7 +2308,7 @@ function build_assignment_inner(
 				status.code += `nomen_string ${tmp} = `;
 				emit_value();
 				status.code += `;\n`;
-				if (entry) status.code += `if (${lhs_name}->ptr != ${entry}) `;
+				if (entry) status.code += `if (${c_function_name(lhs_name)}->ptr != ${entry}) `;
 				status.code += `free((`;
 				build_node(node.left_value, status);
 				status.code += `).ptr);\n`;
@@ -2358,7 +2358,7 @@ function build_assignment_inner(
 						// the displaced bytes, store the new value, then
 						// destroy the kept copy.
 						const kept = `_displaced_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
-						status.code += `struct ${mono} ${kept} = *${lhs_name};\n`;
+						status.code += `struct ${mono} ${kept} = *${c_function_name(lhs_name)};\n`;
 						displaced_after.add(node);
 						build_assignment_node(node, status, nir_rhs, nir_swap);
 						displaced_after.delete(node);
@@ -2368,7 +2368,8 @@ function build_assignment_inner(
 					// The param IS the pointer to the caller's displaced
 					// instance — pass the pointer, not a by-value deref (a
 					// `struct T` does not convert to the destroy's `T *`).
-					if (!displaced_after.has(node)) status.code += `${mono}_destroy(${lhs_name});\n`;
+					if (!displaced_after.has(node))
+						status.code += `${mono}_destroy(${c_function_name(lhs_name)});\n`;
 				}
 			}
 		}
@@ -2414,8 +2415,8 @@ function build_assignment_inner(
 				status.code += `)`;
 			}
 			status.code += `;\n`;
-			status.code += `free((*${lhs_name}).ptr);\n`;
-			status.code += `*${lhs_name} = ${tmp};\n`;
+			status.code += `free((*${c_function_name(lhs_name)}).ptr);\n`;
+			status.code += `*${c_function_name(lhs_name)} = ${tmp};\n`;
 			return;
 		}
 		// Every other slot borrow stores into the slot too — a scalar, or a
@@ -2425,7 +2426,7 @@ function build_assignment_inner(
 		const is_slot_store =
 			status.ref_slot_vars?.has(lhs_name) === true && !!lhs_type && !lhs_type.is_array;
 		if (is_slot_store) {
-			status.code += `*${lhs_name} = `;
+			status.code += `*${c_function_name(lhs_name)} = `;
 			build_node(node.right_value, status);
 			status.code += `;\n`;
 			// `v = mv fresh`: the slot owns the donor's bytes now, so the
@@ -2444,7 +2445,7 @@ function build_assignment_inner(
 			}
 			return;
 		}
-		status.code += `${lhs_name} = &`;
+		status.code += `${c_function_name(lhs_name)} = &`;
 		build_node(node.right_value, status);
 		status.code += `;\n`;
 		return;
@@ -2462,7 +2463,7 @@ function build_assignment_inner(
 		const rhs_is_same_var =
 			node.right_value.node_type === "value" && (node.right_value as ValueNode).value === lhs_name;
 		const decl = status.scoped_declarations.find((d) => d.name === lhs_name);
-		const ref_param = status.function_ref_params?.has(c_function_name(lhs_name))
+		const ref_param = status.function_ref_params?.has(lhs_name)
 			? status.current_function?.params.find((p) => p.name === lhs_name)
 			: undefined;
 		const lhs_type = decl?.type || status.variable_types?.get(lhs_name) || ref_param?.type;
@@ -2504,7 +2505,7 @@ function build_assignment_inner(
 			status.code += `{ ${src_c} ${temp} = `;
 			build_node(node.right_value, status);
 			status.code += `;\n`;
-			status.code += `memcpy(&${lhs_name}, &${temp}, sizeof(${src_c}));\n`;
+			status.code += `memcpy(&${c_function_name(lhs_name)}, &${temp}, sizeof(${src_c}));\n`;
 			status.code += `memset(&${temp}, 0, sizeof(${src_c}));\n}\n`;
 			if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
 			return;
@@ -2743,7 +2744,7 @@ export function nullable_value_flag_expr(value: BaseNode, status: BuildStatus): 
 	if (!t?.is_nullable) return undefined;
 	if (!is_nullable_struct_type(t, status) && !is_nullable_scalar_type(t, status)) return undefined;
 	if (value.node_type === "value") {
-		return has_flag_name((value as ValueNode).value);
+		return has_flag_name(c_function_name((value as ValueNode).value));
 	}
 	const trait_lvalues = trait_field_flag_lvalues(value, status);
 	if (trait_lvalues) return trait_lvalues.has;
@@ -3042,8 +3043,9 @@ function emit_ref_fixed_array_store(node: AssignmentNode, status: BuildStatus): 
  */
 function string_displaced_free(status: BuildStatus, name: string): string {
 	const flag = status.c_mv_owns_flags?.get(name);
-	if (!flag) return `free(${name}.ptr);\n`;
-	return `if (!${flag}) { free(${name}.ptr); }\n${flag} = 0;\n`;
+	const c_name = c_function_name(name);
+	if (!flag) return `free(${c_name}.ptr);\n`;
+	return `if (!${flag}) { free(${c_name}.ptr); }\n${flag} = 0;\n`;
 }
 
 /**
@@ -3055,11 +3057,11 @@ function string_displaced_free(status: BuildStatus, name: string): string {
 function emit_displaced_destroys(status: BuildStatus, struct: StructNode, name: string): void {
 	const flag = status.c_mv_owns_flags?.get(name);
 	if (!flag) {
-		emit_struct_destroys(status, struct, name);
+		emit_struct_destroys(status, struct, c_function_name(name));
 		return;
 	}
 	status.code += `if (!${flag}) {\n`;
-	emit_struct_destroys(status, struct, name);
+	emit_struct_destroys(status, struct, c_function_name(name));
 	status.code += `}\n${flag} = 0;\n`;
 }
 

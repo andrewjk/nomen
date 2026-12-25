@@ -711,7 +711,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			if (
 				!is_ref_param &&
 				arg.node_type === "value" &&
-				status.function_ref_params?.has(c_function_name((arg as ValueNode).value)) &&
+				status.function_ref_params?.has((arg as ValueNode).value) &&
 				is_decaying_array_arg(arg, param_type, status)
 			) {
 				status.suppress_dereference = true;
@@ -766,8 +766,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			if (arg_value_struct) {
 				const arg = node.params[i];
 				const already_ptr =
-					arg.node_type === "value" &&
-					!!status.function_ref_params?.has(c_function_name((arg as ValueNode).value));
+					arg.node_type === "value" && !!status.function_ref_params?.has((arg as ValueNode).value);
 				status.code += `&(void *){ (void *)${already_ptr ? "" : "&"}`;
 				status.suppress_dereference = true;
 				build_node(node.params[i], status);
@@ -1258,7 +1257,9 @@ export function release_moved_args(
 						if (key.startsWith(prefix)) {
 							if (!transfer) {
 								if (!status.pending_string_releases) status.pending_string_releases = [];
-								status.pending_string_releases.push(`free(${key}.ptr);`);
+								status.pending_string_releases.push(
+									`free(${c_function_name(vname)}.${key.slice(prefix.length)}.ptr);`,
+								);
 							}
 							status.heap_string_fields!.delete(key);
 						}
@@ -1390,7 +1391,7 @@ function build_func_value_bytes(
 		build_node(arg, status);
 	} else if (
 		name !== undefined &&
-		(status.function_ref_params?.has(c_function_name(name)) || status.class_vars?.has(name))
+		(status.function_ref_params?.has(name) || status.class_vars?.has(name))
 	) {
 		// Already a pointer: pass it on.
 		if (is_value_struct || is_trait) status.code += `(void *)`;
@@ -1453,7 +1454,7 @@ export function emit_nullable_arg_flag(arg: BaseNode, status: BuildStatus) {
 	if (arg.node_type === "value") {
 		const vn = arg as ValueNode;
 		if (is_nullable_struct_type(vn.type, status) || is_nullable_scalar_type(vn.type, status)) {
-			status.code += `${has_flag_name(vn.value)}`;
+			status.code += `${has_flag_name(c_function_name(vn.value))}`;
 		} else {
 			status.code += `1`;
 		}

@@ -31,6 +31,7 @@ import { owning_payload_cases } from "./build_match_node.ts";
 import build_node from "./build_node.ts";
 import { emit_chain_tests } from "./build_null_chain_value.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import c_function_name from "./utils/c_function_name.ts";
 import { reclaim_all_c_scopes } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
@@ -1063,12 +1064,12 @@ export function build_nullable_has(node: any, status: BuildStatus): string {
 			status.function_ref_params?.has(name) &&
 			(is_nullable_struct_type(node.type, status) || is_nullable_scalar_type(node.type, status))
 		) {
-			return has_flag_name(name);
+			return has_flag_name(c_function_name(name));
 		}
 		// A nullable LOCAL's flag is the sibling `<name>_has` C variable
 		// emitted in build_declaration_node.
 		if (is_nullable_struct_type(node.type, status) || is_nullable_scalar_type(node.type, status)) {
-			return has_flag_name(name);
+			return has_flag_name(c_function_name(name));
 		}
 	}
 	const saved = begin_code_scratch(status);
@@ -1165,7 +1166,7 @@ function build_array_operand_for_call(node: any, status: BuildStatus) {
 	status.code += `({ struct { struct Array_int _h; ${elem_c_type} _d[${length}]; } ${wrap}; `;
 	status.code += `${wrap}._h._vt = 0; ${wrap}._h.length = ${length}; `;
 	if (is_stack_array) {
-		status.code += `memcpy(${wrap}._d, ${(node as ValueNode).value}, ${length} * sizeof(${elem_c_type})); `;
+		status.code += `memcpy(${wrap}._d, ${c_function_name((node as ValueNode).value)}, ${length} * sizeof(${elem_c_type})); `;
 	} else {
 		const values = (node as ArrayValuesNode).values;
 		for (let i = 0; i < values.length; i++) {

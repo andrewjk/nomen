@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { is_reserved_type, RESERVED_TYPE_PREFIX } from "../build_common/reserved_names.ts";
 import { is_int_literal } from "../int_literal.ts";
 import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -888,6 +889,7 @@ function gather_declarations(
 				} else {
 					names.structs.add(type_key(struct, block));
 					assign_namespace_type_label(struct, block, status);
+					assign_reserved_type_label(struct, block, status);
 					if (!struct.is_library) names.user_structs.add(struct.name);
 					assign_type_label(struct, block, status);
 					names.struct_labels.add(struct.name);
@@ -928,6 +930,7 @@ function gather_declarations(
 				} else {
 					names.traits.add(type_key(trait, block));
 					assign_namespace_type_label(trait, block, status);
+					assign_reserved_type_label(trait, block, status);
 					assign_type_label(trait, block, status);
 					status.types.push(trait.name);
 					status.traits.push(trait);
@@ -1060,6 +1063,7 @@ function gather_declarations(
 				} else {
 					names.enums.add(type_key(enum_node, block));
 					assign_namespace_type_label(enum_node, block, status);
+					assign_reserved_type_label(enum_node, block, status);
 					assign_type_label(enum_node, block, status);
 					enum_node.is_generic = enum_node.type_params.length > 0;
 					status.types.push(enum_node.name);
@@ -1079,6 +1083,7 @@ function gather_declarations(
 				} else {
 					names.bitsets.add(type_key(bitset_node, block));
 					assign_namespace_type_label(bitset_node, block, status);
+					assign_reserved_type_label(bitset_node, block, status);
 					assign_type_label(bitset_node, block, status);
 					status.types.push(bitset_node.name);
 					status.bitsets.push(bitset_node);
@@ -1124,28 +1129,50 @@ function assign_namespace_type_label(
 	taken?.add(label);
 }
 
+/** Whether the native backends can't emit a user type under its own name. */
+function has_reserved_name(node: ScopedTypeNode, status: CheckStatus): boolean {
+	if (status.arch === "js" || node.is_library) return false;
+	const members = (node.cases ?? []).map((c) => (typeof c === "string" ? c : c.name));
+	return is_reserved_type(node.name, members);
+}
+
+/**
+ * A top-level user type named like a C type, keyword or function (`struct
+ * stat`) gets an escaped emission name and keeps its `source_name`, like the
+ * namespace-qualified types above.
+ */
+function assign_reserved_type_label(node: ScopedTypeNode, block: BlockNode, status: CheckStatus) {
+	if (block.node_type !== "root" || node.source_name || !has_reserved_name(node, status)) return;
+	node.source_name = node.name;
+	node.name = `${RESERVED_TYPE_PREFIX}${node.name}`;
+	status.type_emission_names?.add(node.name);
+}
+
 /** A declared type node whose emission name may be scoped. */
 interface ScopedTypeNode {
 	name: string;
 	source_name?: string;
 	/** Emission label of the function whose body declares this type. */
 	emission_scope?: string;
+	is_library?: boolean;
+	/** An enum's or bitset's cases. */
+	cases?: (string | { name: string })[];
 }
 
 /**
  * Give a NESTED type declaration a scope-unique emission name when its source
  * name is declared more than once in the program (the build flattens every type
  * into one name-keyed table, so a same-named type in another function scope
- * would otherwise poison init/destroy dispatch and monomorphization). Top-level
- * declarations keep their source name — only nested ones are renamed, and only
- * on an actual collision, so unique nested types (and library types) are
- * unchanged. The label is `<enclosing function label>_<source name>`, uniquified
+ * would otherwise poison init/destroy dispatch and monomorphization), or when
+ * C has a use for it. Top-level declarations keep their source name — only nested
+ * ones are renamed, and only on an actual collision, so unique nested types (and
+ * library types) are unchanged. The label is `<enclosing function label>_<source name>`, uniquified
  * against every assigned type emission name.
  */
 function assign_type_label(node: ScopedTypeNode, block: BlockNode, status: CheckStatus) {
 	const counts = status.type_name_counts;
-	if (!counts || (counts.get(node.name) ?? 0) <= 1) return;
-	if (block.node_type === "root") return;
+	if (block.node_type === "root" || !counts) return;
+	if ((counts.get(node.name) ?? 0) <= 1 && !has_reserved_name(node, status)) return;
 	const taken = status.type_emission_names;
 	if (!taken) return;
 	const parent =
@@ -1154,7 +1181,10 @@ function assign_type_label(node: ScopedTypeNode, block: BlockNode, status: Check
 			: (status.stack.findLast((n) => n.node_type === "func") as FunctionNode | undefined);
 	const source = node.name;
 	const scope_key = parent?.label_name ?? parent?.name;
-	const base = `${scope_key ?? "nested"}_${source}`;
+	const base =
+		(counts.get(source) ?? 0) <= 1
+			? `${RESERVED_TYPE_PREFIX}${source}`
+			: `${scope_key ?? "nested"}_${source}`;
 	let label = base;
 	let suffix = 2;
 	while (taken.has(label) || status.types.includes(label)) label = `${base}_${suffix++}`;

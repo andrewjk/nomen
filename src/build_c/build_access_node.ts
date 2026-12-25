@@ -241,7 +241,7 @@ export function build_vtable_target(node: BaseNode, status: BuildStatus) {
 		}
 		// A `ref` trait param points at the caller's boxed-handle slot
 		// (`void **`): the receiver is the HANDLE — deref once.
-		if (name !== "self" && status.ref_trait_params?.has(c_function_name(name))) {
+		if (name !== "self" && status.ref_trait_params?.has(name)) {
 			status.code += `(*${c_function_name(name)})`;
 			return;
 		}
@@ -493,9 +493,10 @@ function mark_string_donor_moved(status: BuildStatus, name: string): void {
 
 function c_in_place_receiver(facts: InPlacePushFacts, status: BuildStatus): string {
 	const fields = facts.receiver_field_path;
-	if (!fields?.length) return facts.receiver;
+	const root = c_function_name(facts.receiver);
+	if (!fields?.length) return root;
 	return c_field_path_spelling(
-		facts.receiver,
+		root,
 		fields,
 		facts.receiver_class_hops ?? [],
 		status.function_ref_params?.has(facts.receiver) ?? false,
@@ -1613,7 +1614,7 @@ function build_access(node: AccessNode, status: BuildStatus) {
 						build_node(access_func.params[i], status);
 						status.suppress_dereference = false;
 					} else if (access_func.ref_param_indices?.includes(i)) {
-						const is_pointer = !!status.function_ref_params?.has(c_function_name(param_value));
+						const is_pointer = !!status.function_ref_params?.has(param_value);
 						if (is_pointer) {
 							status.suppress_dereference = true;
 						} else if (!is_decaying_array_arg(access_func.params[i], param_type, status)) {
@@ -2721,7 +2722,9 @@ function build_access(node: AccessNode, status: BuildStatus) {
 								if (key.startsWith(prefix)) {
 									if (!transfer) {
 										if (!status.pending_string_releases) status.pending_string_releases = [];
-										status.pending_string_releases.push(`free(${key}.ptr);`);
+										status.pending_string_releases.push(
+											`free(${c_function_name(vname)}.${key.slice(prefix.length)}.ptr);`,
+										);
 									}
 									status.heap_string_fields!.delete(key);
 								}

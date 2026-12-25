@@ -1140,9 +1140,10 @@ export function release_recorded_string_fields(
 ): void {
 	if (!status.heap_string_fields?.size) return;
 	const prefix = `${var_expr}.`;
+	const base = c_function_name(var_expr);
 	for (const key of Array.from(status.heap_string_fields)) {
 		if (!key.startsWith(prefix)) continue;
-		status.code += `nomen_free_wrap(${key}.ptr);\n`;
+		status.code += `nomen_free_wrap(${base}.${key.slice(prefix.length)}.ptr);\n`;
 		status.heap_string_fields.delete(key);
 	}
 }

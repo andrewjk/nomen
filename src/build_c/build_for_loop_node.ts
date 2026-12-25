@@ -8,6 +8,7 @@ import build_auto_free from "./build_auto_free.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
+import c_function_name from "./utils/c_function_name.ts";
 import {
 	enter_c_scope,
 	leave_c_scope,
@@ -88,7 +89,7 @@ export default function build_for_loop_node(
 				build_node(length!, status);
 			}
 			status.code += `; ${idx_var}++)\n{\n`;
-			status.code += `void *${node.item.value} = *(`;
+			status.code += `void *${c_function_name(node.item.value)} = *(`;
 			// A trait-array parameter is already the `void **` element pointer.
 			status.suppress_dereference = node.list.node_type === "value";
 			build_node(node.list!, status);
@@ -207,7 +208,7 @@ export default function build_for_loop_node(
 				}
 				const elem_c = elem_struct ? `struct ${element_type}` : c_type(element_type);
 				const elem_ptr = elem_is_class ? `struct ${element_type} **` : `${elem_c} *`;
-				status.code += `${elem_ptr}${node.item.value} = `;
+				status.code += `${elem_ptr}${c_function_name(node.item.value)} = `;
 				if (is_heap) {
 					status.code += `((${elem_ptr})((char *)`;
 					emit_list_ref();
@@ -217,13 +218,13 @@ export default function build_for_loop_node(
 					status.code += ` + ${idx_var};\n`;
 				}
 			} else if (elem_is_class) {
-				status.code += `struct ${element_type} *${node.item.value} = `;
+				status.code += `struct ${element_type} *${c_function_name(node.item.value)} = `;
 				if (!status.class_vars) status.class_vars = new Set();
 				status.class_vars.add(node.item.value);
 			} else if (elem_struct) {
-				status.code += `struct ${element_type} ${node.item.value} = `;
+				status.code += `struct ${element_type} ${c_function_name(node.item.value)} = `;
 			} else {
-				status.code += `${c_type(element_type)} ${node.item.value} = `;
+				status.code += `${c_type(element_type)} ${c_function_name(node.item.value)} = `;
 			}
 			if (!ref_slot) {
 				if (is_heap) {

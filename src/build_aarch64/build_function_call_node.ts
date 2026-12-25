@@ -7,7 +7,7 @@ import {
 } from "../build_common/box_ctor_in_place.ts";
 import { ctor_heap_displaced_string_fields } from "../build_common/ctor_return_owned.ts";
 import { struct_needs_auto_destroy } from "../build_common/destroy_analysis.ts";
-import emission_label from "../build_common/emission_label.ts";
+import emission_label, { source_label } from "../build_common/emission_label.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
 import mark_tuple_literal_move_owners from "../build_common/mark_tuple_literal_move_owners.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
@@ -445,8 +445,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 			emit_asm(status, `ldr x0, [sp], #16\n`);
 			if (
 				status.heap_returning_functions?.has(node.name) ||
-				(node.resolved_function?.label_name !== undefined &&
-					status.heap_returning_functions?.has(node.resolved_function.label_name))
+				status.heap_returning_functions?.has(emission_label(node.resolved_function ?? node))
 			) {
 				status.last_result_is_heap = true;
 			}
@@ -466,8 +465,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 			emit_box_call_in_place(node.name, call, status);
 			if (
 				status.heap_returning_functions?.has(node.name) ||
-				(node.resolved_function?.label_name !== undefined &&
-					status.heap_returning_functions?.has(node.resolved_function.label_name))
+				status.heap_returning_functions?.has(emission_label(node.resolved_function ?? node))
 			) {
 				status.last_result_is_heap = true;
 			}
@@ -1888,7 +1886,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 			? status.inline_functions?.get(nested_callee.name) === nested_callee
 				? nested_callee
 				: undefined
-			: status.inline_functions?.get(func_name);
+			: status.inline_functions?.get(source_label(node.resolved_function ?? node));
 		// Inline candidates are small functions and don't expect > 8 params;
 		// the inline path also can't accept a pre-lowered outgoing-arg area,
 		// so disable inlining when this call has overflow args — or inline
@@ -2192,8 +2190,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 
 	if (
 		status.heap_returning_functions?.has(node.name) ||
-		(node.resolved_function?.label_name !== undefined &&
-			status.heap_returning_functions?.has(node.resolved_function.label_name))
+		status.heap_returning_functions?.has(emission_label(node.resolved_function ?? node))
 	) {
 		status.last_result_is_heap = true;
 	}

@@ -284,7 +284,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 		// A variable already holding a heap `Array<T>` buffer (a struct
 		// element literal is materialized on the heap at its binding) is
 		// returned as is, never copied.
-		const heap_var = !!status.heap_array_vars?.has(c_function_name(return_array_var));
+		const heap_var = !!status.heap_array_vars?.has(return_array_var);
 		if (heap_var) {
 			return_array_len = 0;
 		} else if (decl?.value?.node_type === "array") {
@@ -295,7 +295,7 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			// A fixed-array local bound from a call (`var o = make()`) or a copy
 			// is already a heap `Array<T>` buffer, not a stack `T[N]`: return it
 			// as is, like a heap `Array<T>`.
-			!status.heap_array_vars?.has(c_function_name(return_array_var))
+			!status.heap_array_vars?.has(return_array_var)
 		) {
 			// (A heap `Array<T>` — an owned `mv` param — is returned as is.)
 			try {
@@ -1205,7 +1205,7 @@ function nullable_flag_expr_of_value(
 	const flagged = is_nullable_struct_type(t, status) || is_nullable_scalar_type(t, status);
 	if (!flagged) return undefined;
 	if (value.node_type === "value") {
-		return has_flag_name((value as ValueNode).value);
+		return has_flag_name(c_function_name((value as ValueNode).value));
 	}
 	if (value.node_type === "access") {
 		const saved = begin_code_scratch(status);

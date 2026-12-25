@@ -16,6 +16,7 @@ import build_parameter_node from "./build_parameter_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { build_block_with_cursor } from "./emit_nir.ts";
 import build_condition from "./utils/build_condition.ts";
+import c_function_name from "./utils/c_function_name.ts";
 import {
 	enter_c_scope,
 	leave_c_scope,
@@ -206,7 +207,7 @@ export default function build_while_loop_node(
 			// (heap string / class / trait instance) would leak every
 			// iteration otherwise.
 			if (decl.type?.name === "string" && !decl.type?.is_view) {
-				status.code += `free(${decl.name}.ptr); `;
+				status.code += `free(${c_function_name(decl.name)}.ptr); `;
 			} else if (
 				status.structs.find((s) => s.name === decl.type?.name && s.is_class) ||
 				status.traits.find((t) => t.name === decl.type?.name)
@@ -216,11 +217,11 @@ export default function build_while_loop_node(
 				const value_struct = value_struct_of(decl);
 				if (value_struct) {
 					status.code += `if (${decl.name}_set) { `;
-					emit_struct_destroys(status, value_struct, decl.name);
+					emit_struct_destroys(status, value_struct, c_function_name(decl.name));
 					status.code += `} ${decl.name}_set = 1; `;
 				}
 			}
-			status.code += `${decl.name} = `;
+			status.code += `${c_function_name(decl.name)} = `;
 			build_node(decl.value!, status);
 			status.code += `; `;
 		}

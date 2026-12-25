@@ -155,7 +155,7 @@ function scan_statements(statements: any[], result: Set<string>, struct_name: st
 					? emission_label(func)
 					: struct_name
 						? `${struct_name}_${func.name.replace(/#/g, "")}`
-						: func.name.replace(/#/g, "");
+						: emission_label(func);
 				result.add(label);
 			}
 			if (func.statements) {

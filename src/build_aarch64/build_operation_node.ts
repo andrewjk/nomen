@@ -2,6 +2,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import { enum_with_data_side, static_enum_case } from "../build_c/utils/enum_eq.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import decode_char_literal from "../build_common/decode_char_literal.ts";
+import emission_label from "../build_common/emission_label.ts";
 import { is_child } from "../build_common/in_place_push.ts";
 import flatten_null_chain, {
 	chain_value_type,
@@ -3361,7 +3362,7 @@ export function is_owned_heap_temp(node: BaseNode, status?: BuildStatus): boolea
 			}
 		).resolved_function;
 		if (resolved) {
-			if (heap_set?.has(resolved.label_name ?? resolved.name)) return true;
+			if (heap_set?.has(emission_label(resolved))) return true;
 			if (resolved.returns_string_borrow === false) return true;
 		}
 		// A `mov out string` call transfers ownership by signature — the

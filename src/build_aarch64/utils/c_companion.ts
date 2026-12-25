@@ -1,5 +1,6 @@
 import type BuildStatus from "../../build_c/BuildStatus.ts";
 import { runtime_declarations } from "../../build_c/runtime_split.ts";
+import { c_member_name } from "../../build_c/utils/c_member_name.ts";
 import c_type from "../../build_c/utils/c_type.ts";
 import emission_label from "../../build_common/emission_label.ts";
 import { is_fixed_array, layout_header_size } from "../../build_common/layout.ts";
@@ -320,7 +321,7 @@ function generate_enum_definition(node: EnumNode, status: BuildStatus): string {
 		out += `${nm(node.name)}_tag tag;\n`;
 		out += `union {\n`;
 		for (const c of node.cases) {
-			out += `struct { ${c.params.map((p) => `${payload_type(p.type.name, status)} ${p.name}`).join("; ")}${c.params.length ? ";" : ""} } _${c.name};\n`;
+			out += `struct { ${c.params.map((p) => `${payload_type(p.type.name, status)} ${c_member_name(p.name)}`).join("; ")}${c.params.length ? ";" : ""} } _${c.name};\n`;
 		}
 		out += `} _data;\n`;
 		out += `} ${nm(node.name)};\n`;
@@ -364,9 +365,9 @@ function member_c_decl(field: DeclarationNode, status: BuildStatus): string {
 		const length = parseInt((type.length as unknown as { value: string }).value || "0");
 		const element = new Type(type.name);
 		element.type_args = type.type_args;
-		return `unsigned long long ${field.name}_header;\n${member_c_type(element, status)} ${field.name}[${length}];\n`;
+		return `unsigned long long ${field.name}_header;\n${member_c_type(element, status)} ${c_member_name(field.name)}[${length}];\n`;
 	}
-	let out = `${member_c_type(type, status)} ${field.name};\n`;
+	let out = `${member_c_type(type, status)} ${c_member_name(field.name)};\n`;
 	if (is_nullable_struct_type(type, status) || is_nullable_scalar_type(type, status)) {
 		out += `unsigned char ${has_flag_name(field.name)};\n`;
 	}
@@ -384,7 +385,7 @@ function generate_struct_definition(struct: StructNode, status: BuildStatus): st
 		out += member_c_decl(field, status);
 	}
 	for (const field of packed_trait_extra_fields(struct, status.traits)) {
-		out += `${member_c_type(field.type, status)} ${field.name};\n`;
+		out += `${member_c_type(field.type, status)} ${c_member_name(field.name)};\n`;
 	}
 	out += `} ${nm(struct.name)};\n`;
 	return out;

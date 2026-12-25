@@ -8,6 +8,8 @@ import EnumNode from "../nodes/EnumNode.ts";
 import type Type from "../nodes/Type.ts";
 import { emit_struct_destroys } from "./build_auto_free.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import c_function_name from "./utils/c_function_name.ts";
+import { c_member_name } from "./utils/c_member_name.ts";
 import c_type, { c_typedef_name } from "./utils/c_type.ts";
 
 /** The case constructor's result local. Payload parameters keep their Nomen
@@ -63,7 +65,8 @@ function payload_is_reference(type: Type, status: BuildStatus): boolean {
 	return !!status.traits.find((t) => t.name === type.name);
 }
 
-/** The C declaration spelling for a case payload. */
+/** The C declaration spelling for a case payload: a struct member, or (with the
+ *  payload's `c_function_name`) the case constructor's parameter. */
 function payload_c_decl(type: Type, name: string, status: BuildStatus): string {
 	if (payload_is_reference(type, status)) {
 		return `struct ${type.name} *${name}`;
@@ -101,13 +104,15 @@ function build_tagged_union_enum(
 	status.headers += `${c_typedef_name(node.name + "_tag")} tag;\n`;
 	status.headers += `union {\n`;
 	for (const c of node.cases) {
-		status.headers += `struct { ${c.params.map((p) => payload_c_decl(p.type, p.name, status)).join("; ")}${c.params.length ? ";" : ""} } _${c.name};\n`;
+		status.headers += `struct { ${c.params.map((p) => payload_c_decl(p.type, c_member_name(p.name), status)).join("; ")}${c.params.length ? ";" : ""} } _${c.name};\n`;
 	}
 	status.headers += `} _data;\n`;
 	status.headers += `} ${c_typedef_name(node.name)};\n`;
 
 	for (const c of node.cases) {
-		const ctor_params = c.params.map((p) => payload_c_decl(p.type, p.name, status)).join(", ");
+		const ctor_params = c.params
+			.map((p) => payload_c_decl(p.type, c_function_name(p.name), status))
+			.join(", ");
 		const ctor = `${c_typedef_name(node.name)} ${node.name}_${c.name}_init(${ctor_params})`;
 		status.headers += `${ctor};\n`;
 		status.code += `${ctor}\n{\n`;
@@ -120,12 +125,12 @@ function build_tagged_union_enum(
 				// (which is freed at its own scope exit). Bitwise assignment
 				// would leave the payload dangling after that free.
 				// Length-based (nomen_str_dup): a payload may hold NUL bytes.
-				status.code += `${ENUM_CTOR_RESULT}._data._${c.name}.${p.name} = nomen_str_dup(${p.name});\n`;
+				status.code += `${ENUM_CTOR_RESULT}._data._${c.name}.${p.name} = nomen_str_dup(${c_function_name(p.name)});\n`;
 			} else {
 				// Scalars and value structs copy by value; a class/trait
 				// payload copies the mv pointer (construction transfers
 				// ownership — see the check-time borrow rejection).
-				status.code += `${ENUM_CTOR_RESULT}._data._${c.name}.${p.name} = ${p.name};\n`;
+				status.code += `${ENUM_CTOR_RESULT}._data._${c.name}.${p.name} = ${c_function_name(p.name)};\n`;
 			}
 		}
 		status.code += `return ${ENUM_CTOR_RESULT};\n`;
@@ -263,7 +268,9 @@ export function ensure_enum_case_take_c(
 	if (status.emitted_enum_case_takes.has(key)) return;
 	status.emitted_enum_case_takes.add(key);
 	const take = `${key}_init_take`;
-	const ctor_params = c.params.map((p) => payload_c_decl(p.type, p.name, status)).join(", ");
+	const ctor_params = c.params
+		.map((p) => payload_c_decl(p.type, c_function_name(p.name), status))
+		.join(", ");
 	status.headers += `${c_typedef_name(enum_node.name)} ${take}(${ctor_params});\n`;
 	const out: string[] = [];
 	out.push(`${c_typedef_name(enum_node.name)} ${take}(${ctor_params})\n{\n`);
@@ -275,7 +282,7 @@ export function ensure_enum_case_take_c(
 		// struct, class/trait handle — copies exactly like `_init`
 		// (construction transfers mv pointers — see
 		// enforce_case_payload_ownership).
-		out.push(`${ENUM_CTOR_RESULT}._data._${c.name}.${p.name} = ${p.name};\n`);
+		out.push(`${ENUM_CTOR_RESULT}._data._${c.name}.${p.name} = ${c_function_name(p.name)};\n`);
 	}
 	out.push(`return ${ENUM_CTOR_RESULT};\n`);
 	out.push(`}\n`);

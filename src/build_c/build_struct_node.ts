@@ -56,7 +56,7 @@ import { build_struct_body_to_header } from "./build_struct_body.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_method_body_from_nir } from "./emit_nir.ts";
 import { ensure_box_clone } from "./utils/box_clone.ts";
-import c_function_name from "./utils/c_function_name.ts";
+import c_function_name, { emit_library_code } from "./utils/c_function_name.ts";
 import { enter_c_scope, leave_c_scope } from "./utils/c_scope.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
@@ -82,6 +82,10 @@ import {
 } from "./utils/trait_field_lvalue.ts";
 
 export default function build_struct_node(node: StructNode, status: BuildStatus) {
+	emit_library_code(node.is_library, () => emit_struct_node(node, status));
+}
+
+function emit_struct_node(node: StructNode, status: BuildStatus) {
 	if (node.is_generic) return;
 
 	// The runtime is the library's dependency (ASYNC.md): if any
@@ -133,7 +137,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		.map((f) => {
 			let decl = c_param_decl(f.type, f.name, status);
 			if (is_nullable_struct_type(f.type, status) || is_nullable_scalar_type(f.type, status)) {
-				decl += `, unsigned char ${has_flag_name(f.name)}`;
+				decl += `, unsigned char ${has_flag_name(c_function_name(f.name))}`;
 			}
 			return decl;
 		})
@@ -162,7 +166,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 					!p.is_variadic &&
 					(is_nullable_struct_type(p.type, status) || is_nullable_scalar_type(p.type, status))
 				) {
-					decl += `, unsigned char ${has_flag_name(p.name)}`;
+					decl += `, unsigned char ${has_flag_name(c_function_name(p.name))}`;
 				}
 				return decl;
 			})
@@ -383,7 +387,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 			status.function_return_type = custom_init.return_type;
 			for (const p of custom_init.params) {
 				if (p.is_variadic) {
-					status.function_variadic_params!.add(c_function_name(p.name));
+					status.function_variadic_params!.add(p.name);
 				}
 				// Register a `ref` init param so body uses dereference it,
 				// matching the pointer the signature (classify_param) now emits.
@@ -391,13 +395,12 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 				// (class_vars — the pointer IS the value); primitives go through
 				// function_ref_params like a `ref` param of any free function.
 				if (!p.is_self_param && (p.is_ref || p.type.is_ref)) {
-					const pname = c_function_name(p.name);
 					const p_struct = status.structs.find((s) => s.name === p.type.name);
 					const p_trait = status.traits.find((t) => t.name === p.type.name);
 					if (p_struct?.is_class || p_trait) {
-						status.class_vars!.add(pname);
+						status.class_vars!.add(p.name);
 					} else {
-						status.function_ref_params!.add(pname);
+						status.function_ref_params!.add(p.name);
 					}
 				}
 				// A STRUCT-typed non-ref param (e.g. a `mv Engine e` field
@@ -412,10 +415,9 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 					!p.type.is_array &&
 					!p.type.is_view
 				) {
-					const pname = c_function_name(p.name);
 					const p_struct = status.structs.find((s) => s.name === p.type.name);
 					if (p_struct && !p_struct.is_simple_type && !p_struct.is_class) {
-						status.function_ref_params!.add(pname);
+						status.function_ref_params!.add(p.name);
 					}
 				}
 			}
@@ -509,7 +511,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 				// form) or zeroes the pair. Nothing is duplicated — views are
 				// borrows.
 				if (!field.value) {
-					status.code += `${object_name}${accessor}${field.name} = ${field.name};\n`;
+					status.code += `${object_name}${accessor}${field.name} = ${c_function_name(field.name)};\n`;
 				} else if (field.type.name === "string") {
 					status.code += `{ nomen_string _p = `;
 					build_node(field.value, status);
@@ -531,7 +533,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 				);
 			} else if (field.type.storage_kind === "stack_array" && field.type.length) {
 				// Fixed-size stack array fields — use memcpy instead of assignment
-				status.code += `memcpy(${object_name}${accessor}${field.name}, ${field.name}, sizeof(${object_name}${accessor}${field.name}));\n`;
+				status.code += `memcpy(${object_name}${accessor}${field.name}, ${c_function_name(field.name)}, sizeof(${object_name}${accessor}${field.name}));\n`;
 				// An owned `string[N]` field copies each element: the caller's
 				// row (a local, or a hoisted literal row) frees its own at its
 				// scope exit.
@@ -579,13 +581,13 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 				// Nullable struct field WITHOUT a default: copy the value from
 				// the param and forward the companion flag (the call site
 				// passed `<field>_has` as a sibling C parameter).
-				status.code += `${object_name}${accessor}${field.name} = *${field.name};\n`;
-				status.code += `${object_name}${accessor}${has_flag_name(field.name)} = ${has_flag_name(field.name)};\n`;
+				status.code += `${object_name}${accessor}${field.name} = *${c_function_name(field.name)};\n`;
+				status.code += `${object_name}${accessor}${has_flag_name(field.name)} = ${has_flag_name(c_function_name(field.name))};\n`;
 			} else if (is_nullable_scalar_type(field.type, status)) {
 				// Nullable scalar field WITHOUT a default: copy the value from
 				// the (by-value) param and forward the companion flag.
-				status.code += `${object_name}${accessor}${field.name} = ${field.name};\n`;
-				status.code += `${object_name}${accessor}${has_flag_name(field.name)} = ${has_flag_name(field.name)};\n`;
+				status.code += `${object_name}${accessor}${field.name} = ${c_function_name(field.name)};\n`;
+				status.code += `${object_name}${accessor}${has_flag_name(field.name)} = ${has_flag_name(c_function_name(field.name))};\n`;
 			} else if (
 				!field.type.is_ref &&
 				!field.type.is_view &&
@@ -602,7 +604,7 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 				if (!field.value) {
 					// Enum params pass BY VALUE (a tagged-union struct) — no
 					// pointer dereference, unlike struct params.
-					status.code += `${object_name}${accessor}${field.name} = ${field_enum_name}_copy(${field.name});\n`;
+					status.code += `${object_name}${accessor}${field.name} = ${field_enum_name}_copy(${c_function_name(field.name)});\n`;
 				} else {
 					status.code += `${object_name}${accessor}${field.name} = ${field_enum_name}_copy(`;
 					build_node(field.value, status);
@@ -959,7 +961,7 @@ export function build_struct_user_specializations(node: StructNode, status: Buil
 	const funcs = node.functions.filter((f) => f.method_specialization === "user");
 	if (!funcs.length) return;
 	for (const func of funcs) ensure_runtime_for_method(func, status);
-	build_struct_functions(node, status, false, funcs);
+	emit_library_code(node.is_library, () => build_struct_functions(node, status, false, funcs));
 }
 
 function build_struct_functions(
@@ -1113,12 +1115,12 @@ function build_struct_functions(
 			// name so call sites / declarations inside this body recognize
 			// bare uses as view VALUES (no owned→view re-wrap).
 			if (param.type.is_view && !param.is_self_param) {
-				status.function_view_params.add(c_function_name(param.name));
+				status.function_view_params.add(param.name);
 			}
 			// A variadic pack is an element pointer plus `_name_len`, read as
 			// an array (see build_function_node).
 			if (param.is_variadic) {
-				status.function_variadic_params!.add(c_function_name(param.name));
+				status.function_variadic_params!.add(param.name);
 				continue;
 			}
 			// A heap-array param (a nested array's row `T`) is its buffer
@@ -1145,7 +1147,6 @@ function build_struct_functions(
 				param.type.is_ref ||
 				(param.declaration === "var" && param_struct && !param_struct.is_simple_type);
 			if (is_pointer_param) {
-				const pname = c_function_name(param.name);
 				if (param_struct?.is_class || param_trait) {
 					// Class params AND trait-typed params are pointers but must
 					// NOT be dereferenced at value-use sites — the pointer IS
@@ -1154,7 +1155,7 @@ function build_struct_functions(
 					// or a boxed value struct), so `value` (not `*value`)
 					// flows into raw `T`-typed slots like Buffer.store_int.
 					// Track them in class_vars instead of function_ref_params.
-					status.class_vars.add(pname);
+					status.class_vars.add(param.name);
 					// A `ref` class param is emitted as a double pointer
 					// (`struct T **`), mirroring top-level functions. Track it
 					// so use sites dereference once (`(*name)`) and call sites
@@ -1164,11 +1165,11 @@ function build_struct_functions(
 						(param.is_ref || param.type.is_ref) &&
 						!param.is_self_param
 					) {
-						status.ref_class_params.add(pname);
-						status.ref_class_param_types!.set(pname, param.type);
+						status.ref_class_params.add(param.name);
+						status.ref_class_param_types!.set(param.name, param.type);
 					}
 				} else {
-					status.function_ref_params.add(pname);
+					status.function_ref_params.add(param.name);
 				}
 			}
 		}

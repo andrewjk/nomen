@@ -77,7 +77,7 @@ export function begin_ref_string_entries(func: FunctionNode, status: BuildStatus
 	status.ref_string_entries = new Map();
 	for (const name of ref_string_restores(func)) {
 		const c_name = c_function_name(name);
-		status.ref_string_entries.set(c_name, `_entry_${c_name}`);
+		status.ref_string_entries.set(name, `_entry_${c_name}`);
 		status.code += `char *_entry_${c_name} = ${c_name}->ptr;\n`;
 	}
 	return () => {

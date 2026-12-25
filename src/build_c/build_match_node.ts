@@ -272,10 +272,10 @@ export default function build_match_node(
 					// vtable with the pointer (not its address) — mirroring
 					// the trait-class local declaration machinery.
 					if (!status.class_vars) status.class_vars = new Set();
-					status.class_vars.add(c_function_name(match_case.params[i]));
+					status.class_vars.add(match_case.params[i]);
 					if (field.type.name) {
 						if (!status.variable_types) status.variable_types = new Map();
-						status.variable_types.set(c_function_name(match_case.params[i]), field.type);
+						status.variable_types.set(match_case.params[i], field.type);
 					}
 				}
 			}

@@ -7,6 +7,7 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import type NullAccessNode from "../nodes/NullAccessNode.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import c_function_name from "./utils/c_function_name.ts";
 import c_type from "./utils/c_type.ts";
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import { trait_field_flag_lvalues } from "./utils/trait_field_lvalue.ts";
@@ -64,7 +65,7 @@ function build_nullable_has(node: BaseNode, status: BuildStatus): string {
 		const name = (node as unknown as { value: string }).value;
 		const t = type_from_value_node(node);
 		if (is_nullable_struct_type(t, status) || is_nullable_scalar_type(t, status)) {
-			return has_flag_name(name);
+			return has_flag_name(c_function_name(name));
 		}
 	}
 	const saved = begin_code_scratch(status);

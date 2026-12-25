@@ -3,6 +3,7 @@ import { has_flag_name } from "../../build_common/nullable_struct.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import { free_scoped_declarations } from "../build_auto_free.ts";
 import type BuildStatus from "../BuildStatus.ts";
+import c_function_name from "./c_function_name.ts";
 
 /**
  * Begin a new C scope frame: allocate a fresh declarations array, push it onto
@@ -232,5 +233,7 @@ export function mark_struct_moved(decl: DeclarationNode, status: BuildStatus): s
 	const flag = status.c_mv_owns_flags?.get(decl.name);
 	if (flag) return `${flag} = 1;`;
 	const is_param = status.function_ref_params?.has(decl.name);
-	return decl.type.is_nullable && !is_param ? `${has_flag_name(decl.name)} = 0;` : undefined;
+	return decl.type.is_nullable && !is_param
+		? `${has_flag_name(c_function_name(decl.name))} = 0;`
+		: undefined;
 }

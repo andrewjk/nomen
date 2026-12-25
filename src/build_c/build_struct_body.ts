@@ -10,6 +10,7 @@ import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { c_member_name } from "./utils/c_member_name.ts";
 import c_type, { c_typedef_name } from "./utils/c_type.ts";
 import { emit_enum_deps_for_struct, emit_header_enum_deps } from "./utils/emit_enum_in_order.ts";
 import is_system_definition from "./utils/is_system_definition.ts";
@@ -93,13 +94,13 @@ export default function build_struct_body(node: StructNode, status: BuildStatus)
 	for (let field of packed_fields) {
 		if (field.type.is_array && field.type.length && !field.type.is_array_heap) {
 			// Fixed-size stack array field: e.g. char* items[2]
-			status.code += `${field_c_type(field.type, status)} ${field.name}[`;
+			status.code += `${field_c_type(field.type, status)} ${c_member_name(field.name)}[`;
 			if (field.type.length) {
 				build_node(field.type.length, status);
 			}
 			status.code += `];\n`;
 		} else {
-			status.code += `${field_c_type(field.type, status)} ${field.name};\n`;
+			status.code += `${field_c_type(field.type, status)} ${c_member_name(field.name)};\n`;
 			// A nullable struct value field or nullable scalar field gets a
 			// companion `<field>_has` flag.
 			if (
@@ -113,7 +114,7 @@ export default function build_struct_body(node: StructNode, status: BuildStatus)
 	// Default fields from traits (packed among themselves, mirroring the
 	// aarch64 layout_fields trait tail)
 	for (let field of packed_trait_extra_fields(node, status.traits)) {
-		status.code += `${field_c_type(field.type, status)} ${field.name};\n`;
+		status.code += `${field_c_type(field.type, status)} ${c_member_name(field.name)};\n`;
 	}
 	status.code += `} ${c_typedef_name(node.name)};\n`;
 }

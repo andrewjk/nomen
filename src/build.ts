@@ -155,9 +155,12 @@ import build_c_node from "./build_c/build_node.ts";
 import { reset_ns_tmp_counter } from "./build_c/build_operation_node.ts";
 import type BuildStatus from "./build_c/BuildStatus.ts";
 import { prune_unreachable_c_functions } from "./build_c/prune_c_functions.ts";
+import c_function_name, { set_escaped_globals } from "./build_c/utils/c_function_name.ts";
+import { escape_member_uses } from "./build_c/utils/c_member_name.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
 import { create_debug_state, finalize_c_lines } from "./build_common/debug_info.ts";
+import emission_label from "./build_common/emission_label.ts";
 import { localize_moved_params } from "./build_common/localize_moved_params.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
 import { reorder_minmax_updates } from "./build_common/reorder_minmax_updates.ts";
@@ -188,15 +191,38 @@ function user_symbols(root: BaseNode): { names: Set<string>; prefixes: string[] 
 	for (const st of (root as RootNode).statements ?? []) {
 		const node = st as BaseNode & { name?: string; is_library?: boolean; value?: BaseNode };
 		if (node.is_library) continue;
-		if (node.node_type === "func" && node.name) names.add(node.name);
+		// (The C backend spells some labels its own way, `_nomen_id`.)
+		const add = (label: string) => names.add(label).add(c_function_name(label));
+		if (node.node_type === "func" && node.name) add(emission_label(node as FunctionNode));
 		if (node.node_type === "declare" && node.name && node.value?.node_type === "func") {
 			names.add(node.name);
+			add(emission_label(node.value as FunctionNode));
 		}
 		if ((node.node_type === "struct" || node.node_type === "enum") && node.name) {
 			prefixes.push(`${node.name}_`);
 		}
 	}
 	return { names, prefixes };
+}
+
+/** The names of the program's own file-level variables. */
+function user_globals(root: BaseNode): string[] {
+	return ((root as RootNode).statements ?? []).flatMap((node) => {
+		const decl = node as BaseNode & { name?: string; is_library?: boolean };
+		return decl.node_type === "declare" && !decl.is_library && decl.name ? [decl.name] : [];
+	});
+}
+
+/** The member names of every struct, trait and enum payload in the build. */
+function member_names(status: BuildStatus): Set<string> {
+	const names = new Set<string>();
+	for (const type of [...status.structs, ...status.traits]) {
+		for (const field of type.fields) names.add(field.name);
+	}
+	for (const type of status.enums) {
+		for (const c of type.cases) for (const param of c.params) names.add(param.name);
+	}
+	return names;
 }
 
 /** The names of the library's file-level `var`s. */
@@ -383,6 +409,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	// aarch64 build, which would corrupt the companion's primitive c_type
 	// lookups). The C branch below re-enables it when this build pulls in ObjC.
 	set_c_typedef_mangling(false);
+	// (The assembly's are data labels: asm_register_labels.ts.)
+	set_escaped_globals(options.arch === "aarch64" ? [] : user_globals(root));
 
 	// Reset the C backend's module-level temp counters so two builds in the
 	// same process are byte-identical (the NIR emission tests require this;
@@ -937,8 +965,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// x16/x17-claiming passes then see the x17 scratch in their
 		// text-liveness validations and refuse to claim it (see
 		// asm_large_frame.ts).
-		// User symbols named like registers (`func b1`) — see asm_register_labels.ts.
-		status.code = rename_register_labels(status.code);
+		// User symbols named like registers (`func b1`) or C symbols — see asm_register_labels.ts.
+		status.code = rename_register_labels(status.code, user_globals(root));
 		// The passes below share ONE line array (asm_lines.ts): a pass returns
 		// its input array itself when it changed nothing, and a changed
 		// result is flattened (a pass may splice several lines into one
@@ -1501,6 +1529,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			status.emit_mode !== "system" &&
 			!build_needs_objc(root, status.platform);
 		build_c_node(root, status);
+		const members = member_names(status);
+		status.code = escape_member_uses(status.code, members);
+		status.headers = escape_member_uses(status.headers, members);
 		// Split-build runtime definitions: the system TU defines the shared
 		// concurrency runtime with external linkage (ensure_concurrency_runtime
 		// accumulated it mid-emission, when status.code was mid-function) —
@@ -1658,7 +1689,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		(status.c_companion_functions && status.c_companion_functions.length > 0) ||
 		status.file_scope_c
 	) {
-		companion = generate_companion(status.c_companion_functions ?? [], status);
+		companion = escape_member_uses(
+			generate_companion(status.c_companion_functions ?? [], status),
+			member_names(status),
+		);
 	}
 	// Mach-O reserves leading-`L` symbols for assembler-local labels, so an
 	// L-prefixed companion function (any method of an `LevelIndicator`-shaped

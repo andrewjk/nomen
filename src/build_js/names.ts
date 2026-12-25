@@ -1,4 +1,4 @@
-import emission_label from "../build_common/emission_label.ts";
+import { source_label } from "../build_common/emission_label.ts";
 import { is_overloaded, mangled_label } from "../check/utils/function_overload.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
@@ -72,7 +72,7 @@ export function js_name(name: string): string {
 /** The emitted JS name for a free/nested function (the checker's unique
  *  `label_name` when present, else the source name). */
 export function function_label(func: FunctionNode | { name: string; label_name?: string }): string {
-	return js_name(emission_label(func));
+	return js_name(source_label(func));
 }
 
 /** The emitted JS name for a struct method (`<Struct>_<method>`). */

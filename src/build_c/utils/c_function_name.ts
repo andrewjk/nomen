@@ -1,3 +1,5 @@
+import { is_c_word, is_reserved_symbol } from "../../build_common/reserved_names.ts";
+
 /**
  * Maps an Nomen function/variable name to a C-safe name. Nomen allows names that
  * collide with C keywords (e.g. `double`, `abs`) or C stdlib symbols, so we
@@ -156,9 +158,35 @@ const C_CONFLICTS = new Set([
 	"description",
 ]);
 
-export default function c_function_name(name: string): string {
-	if (C_CONFLICTS.has(name)) {
-		return `_nomen_${name}`;
+/** The program's globals whose names are C's: see set_escaped_globals. */
+let escaped_globals = new Set<string>();
+let in_library = false;
+
+/**
+ * Give the build the names of the program's globals. One that C's headers
+ * declare (`var y1`) is escaped, with every local that shares its name.
+ */
+export function set_escaped_globals(names: Iterable<string>): void {
+	escaped_globals = new Set([...names].filter(is_reserved_symbol));
+	in_library = false;
+}
+
+/**
+ * Emit library code: it doesn't see the program's globals, and its raw bodies
+ * read parameters (`index`, `free`) by their own names.
+ */
+export function emit_library_code(is_library: boolean | undefined, emit: () => void): void {
+	const was_in_library = in_library;
+	in_library = !!is_library;
+	try {
+		emit();
+	} finally {
+		in_library = was_in_library;
 	}
+}
+
+export default function c_function_name(name: string): string {
+	if (!in_library && escaped_globals.has(name)) return `nmg_${name}`;
+	if (C_CONFLICTS.has(name) || is_c_word(name)) return `_nomen_${name}`;
 	return name;
 }

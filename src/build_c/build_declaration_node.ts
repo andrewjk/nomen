@@ -266,7 +266,7 @@ function build_declaration(
 		// the same resolution the push-side bump performs, so an
 		// unresolvable path falls back to the ordinary declaration (and the
 		// ordinary push) on both sides together.
-		let recv_c: string | undefined = stamp.receiver;
+		let recv_c: string | undefined = c_function_name(stamp.receiver);
 		if (stamp.receiver_field_path?.length) {
 			recv_c = undefined;
 			const root_struct = in_place_field_path_root_struct_name(status, stamp.receiver);
@@ -275,7 +275,7 @@ function build_declaration(
 				: undefined;
 			if (walk) {
 				recv_c = c_field_path_spelling(
-					stamp.receiver,
+					c_function_name(stamp.receiver),
 					stamp.receiver_field_path,
 					walk.class_hops,
 					status.function_ref_params?.has(stamp.receiver) ?? false,
@@ -428,7 +428,7 @@ function build_declaration(
 		}
 
 		// Then build the array
-		status.code += `void *${node.name}[`;
+		status.code += `void *${c_function_name(node.name)}[`;
 		if (node.type.length) {
 			build_node(node.type.length, status);
 		}
@@ -543,13 +543,13 @@ function build_declaration(
 				!!(temp_init as FunctionCallNode).type?.name?.startsWith("_Tuple_");
 			if (temp_is_tuple_call) {
 				if (!status.heap_strings) status.heap_strings = new Set();
-				status.heap_strings.add(safe_name);
+				status.heap_strings.add(node.name);
 				tuple_binding_value.is_moved = true;
 			} else if (temp_init?.type?.name?.startsWith("_Tuple_") && m) {
 				const param = temp_init.params[parseInt(m[1], 10)] as ValueNode | undefined;
 				if (param?.node_type === "value" && param.is_moved) {
 					if (!status.heap_strings) status.heap_strings = new Set();
-					status.heap_strings.add(safe_name);
+					status.heap_strings.add(node.name);
 					tuple_binding_value.is_moved = true;
 				} else if (param && !tuple_return_owned_element(param, status.heap_strings, true)) {
 					node.c_string_view_binding = true;
@@ -649,7 +649,7 @@ function build_declaration(
 			status.structs.find((s) => s.name === concrete_struct_name)?.is_class
 		) {
 			if (!status.class_vars) status.class_vars = new Set();
-			status.class_vars.add(safe_name);
+			status.class_vars.add(node.name);
 			// Record the trait on the declaration itself (not a name-keyed map):
 			// auto_free reclaims THIS declaration through the trait's destroy
 			// shim, so a same-named variable in another scope can never inherit
@@ -657,7 +657,7 @@ function build_declaration(
 			node.trait_class_trait = node.type.name;
 			if (node.type?.name) {
 				if (!status.variable_types) status.variable_types = new Map();
-				status.variable_types.set(safe_name, node.type);
+				status.variable_types.set(node.name, node.type);
 			}
 			// A BORROW initializer (a non-`owned_return` accessor: `.at(i)` /
 			// `.first()`) yields a concrete-class element the CONTAINER owns —
@@ -672,20 +672,20 @@ function build_declaration(
 				!((node.value as AccessNode).access as AccessFunctionCallNode).owned_return;
 			if (borrow_initializer) {
 				if (!status.class_alias_vars) status.class_alias_vars = new Set();
-				status.class_alias_vars.add(safe_name);
+				status.class_alias_vars.add(node.name);
 				// Runtime owns-flag (mirrors the plain-class alias machinery):
 				// a borrowed slot only owns its value AFTER a reassignment to a
 				// fresh instance, and a conditional store means that decision
 				// must be made at runtime. The scope-exit reclaim (auto_free's
 				// trait branch) and the reassignment reclaim both gate on it.
 				if (!status.c_alias_owns_flags) status.c_alias_owns_flags = new Map();
-				if (!status.c_alias_owns_flags.has(safe_name)) {
+				if (!status.c_alias_owns_flags.has(node.name)) {
 					const flag = `_alias_owns_${safe_name}`;
-					status.c_alias_owns_flags.set(safe_name, flag);
+					status.c_alias_owns_flags.set(node.name, flag);
 					status.code += `int ${flag} = 0;\n`;
 				}
 				if (!status.alias_decl_frames) status.alias_decl_frames = new Map();
-				status.alias_decl_frames.set(safe_name, status.scoped_declarations);
+				status.alias_decl_frames.set(node.name, status.scoped_declarations);
 			} else {
 				status.scoped_declarations.push(node);
 			}
@@ -709,11 +709,11 @@ function build_declaration(
 			!!status.traits.find((t) => t.name === type_from_value_node(node.value!)?.name)
 		) {
 			if (!status.class_vars) status.class_vars = new Set();
-			status.class_vars.add(safe_name);
+			status.class_vars.add(node.name);
 			node.trait_class_trait = node.type.name;
 			if (node.type?.name) {
 				if (!status.variable_types) status.variable_types = new Map();
-				status.variable_types.set(safe_name, node.type);
+				status.variable_types.set(node.name, node.type);
 			}
 			const donor = (node.value as ValueNode).value;
 			splice_decl_from_c_scopes(status, donor);
@@ -745,11 +745,11 @@ function build_declaration(
 			const uniform_struct = uniform?.struct;
 			if (uniform_struct || uniform?.is_trait_handle) {
 				if (!status.class_vars) status.class_vars = new Set();
-				status.class_vars.add(safe_name);
+				status.class_vars.add(node.name);
 				node.trait_class_trait = node.type.name;
 				if (node.type?.name) {
 					if (!status.variable_types) status.variable_types = new Map();
-					status.variable_types.set(safe_name, node.type);
+					status.variable_types.set(node.name, node.type);
 				}
 				status.scoped_declarations.push(node);
 				if (uniform!.is_trait_handle) {
@@ -801,11 +801,11 @@ function build_declaration(
 			const concrete_struct = status.structs.find((s) => s.name === concrete_struct_name);
 			if (concrete_struct && !concrete_struct.is_class) {
 				if (!status.class_vars) status.class_vars = new Set();
-				status.class_vars.add(safe_name);
+				status.class_vars.add(node.name);
 				node.trait_class_trait = node.type.name;
 				if (node.type?.name) {
 					if (!status.variable_types) status.variable_types = new Map();
-					status.variable_types.set(safe_name, node.type);
+					status.variable_types.set(node.name, node.type);
 				}
 				// The box's destroy dispatches through the vtable's destroy
 				// slot — populated when the struct has a user `#destroy` or
@@ -926,13 +926,13 @@ function build_declaration(
 					? ((node.value as AccessNode).access as AccessFunctionCallNode)
 					: undefined;
 			if (!status.class_vars) status.class_vars = new Set();
-			status.class_vars.add(safe_name);
+			status.class_vars.add(node.name);
 			// Same declaration-carried trait record as above: ownership (destroy
 			// + free at scope exit) rides on this node, not a body-global map.
 			node.trait_class_trait = node.type.name;
 			if (node.type?.name) {
 				if (!status.variable_types) status.variable_types = new Map();
-				status.variable_types.set(safe_name, node.type);
+				status.variable_types.set(node.name, node.type);
 			}
 			// `var Speaker old = mv h.pet swap Cat(4)` (B5): the binding takes
 			// the field's handle (owned), and the replacement — boxed when it
@@ -947,7 +947,7 @@ function build_declaration(
 				status.scoped_declarations.push(node);
 			} else {
 				if (!status.class_alias_vars) status.class_alias_vars = new Set();
-				status.class_alias_vars.add(safe_name);
+				status.class_alias_vars.add(node.name);
 			}
 			status.code += node.is_module_init ? safe_name : `void *${safe_name}`;
 			if (node.value) {
@@ -1036,16 +1036,16 @@ function build_declaration(
 			}
 			status.code += `;\n`;
 			if (!status.function_ref_params) status.function_ref_params = new Set();
-			status.function_ref_params.add(safe_name);
+			status.function_ref_params.add(node.name);
 			if (!status.ref_local_vars) status.ref_local_vars = new Set();
-			status.ref_local_vars.add(safe_name);
+			status.ref_local_vars.add(node.name);
 			if (init_is_slot_load) {
 				if (!status.ref_slot_vars) status.ref_slot_vars = new Set();
-				status.ref_slot_vars.add(safe_name);
+				status.ref_slot_vars.add(node.name);
 			}
 			if (node.type?.name) {
 				if (!status.variable_types) status.variable_types = new Map();
-				status.variable_types.set(safe_name, node.type);
+				status.variable_types.set(node.name, node.type);
 			}
 			return;
 		}
@@ -1110,7 +1110,7 @@ function build_declaration(
 			node.type.name === "string" &&
 			val_is_string_literal &&
 			(node.declaration === "const" ||
-				(node.declaration === "var" && !!status.c_borrow_only_strings?.has(safe_name)));
+				(node.declaration === "var" && !!status.c_borrow_only_strings?.has(node.name)));
 		// A `mv`-out field read with a swap (`var s = mv p.name swap ""`)
 		// TRANSFERS a `mv` struct's uniformly-heap field to the binding —
 		// the binding owns it and the swap revalidates the field. Only a plain
@@ -1138,7 +1138,7 @@ function build_declaration(
 			!is_move_swap_field_string;
 		if (is_borrow_only_string || is_borrow_field_string) {
 			if (!status.string_borrow_vars) status.string_borrow_vars = new Set();
-			status.string_borrow_vars.add(safe_name);
+			status.string_borrow_vars.add(node.name);
 		}
 		if (
 			!val_is_class_alias &&
@@ -1153,7 +1153,7 @@ function build_declaration(
 			// owned string so it can free the old value each iteration.
 			if (node.type?.name === "string" && !node.type.is_array) {
 				if (!status.owned_string_vars) status.owned_string_vars = new Set();
-				status.owned_string_vars.add(safe_name);
+				status.owned_string_vars.add(node.name);
 				// An owned string local carries a runtime "moved" flag (0 =
 				// owns, 1 = moved out) — the same conditional-move contract
 				// as the mv-struct flag below. A `return <local>` inside a
@@ -1202,7 +1202,7 @@ function build_declaration(
 			// genuine owner, even one declared in an outer scope). This set
 			// persists across scope resets, so it survives loop bodies.
 			if (!status.class_alias_vars) status.class_alias_vars = new Set();
-			status.class_alias_vars.add(safe_name);
+			status.class_alias_vars.add(node.name);
 			// A class alias gets a runtime ownership flag (mirrors aarch64's
 			// alias_owns_flag stack slot): an alias only owns its value after
 			// its first reassignment to a fresh instance, and inside a loop
@@ -1212,13 +1212,13 @@ function build_declaration(
 			// (not a loop body it happens to be reassigned in).
 			if (is_class_type) {
 				if (!status.c_alias_owns_flags) status.c_alias_owns_flags = new Map();
-				if (!status.c_alias_owns_flags.has(safe_name)) {
+				if (!status.c_alias_owns_flags.has(node.name)) {
 					const flag = `_alias_owns_${safe_name}`;
-					status.c_alias_owns_flags.set(safe_name, flag);
+					status.c_alias_owns_flags.set(node.name, flag);
 					status.code += `int ${flag} = 0;\n`;
 				}
 				if (!status.alias_decl_frames) status.alias_decl_frames = new Map();
-				status.alias_decl_frames.set(safe_name, status.scoped_declarations);
+				status.alias_decl_frames.set(node.name, status.scoped_declarations);
 			}
 			// Track the source variable as aliased so that a later
 			// reassignment of the source (`a = Box(99)`) does NOT eagerly
@@ -1309,7 +1309,7 @@ function build_declaration(
 				!node.type.is_array
 			) {
 				if (!status.heap_strings) status.heap_strings = new Set();
-				status.heap_strings.add(safe_name);
+				status.heap_strings.add(node.name);
 			}
 		} else if (node.value?.node_type === "anon_struct") {
 			const lit_base = (node.value as AnonStructNode).base;
@@ -1319,13 +1319,13 @@ function build_declaration(
 		}
 		if (node.type?.name) {
 			if (!status.variable_types) status.variable_types = new Map();
-			status.variable_types.set(safe_name, node.type);
+			status.variable_types.set(node.name, node.type);
 		}
 		if (is_class_type) {
 			// Track class-typed vars so build_access_node uses `->` and
 			// build_value_node does NOT emit `*` (the pointer IS the value).
 			if (!status.class_vars) status.class_vars = new Set();
-			status.class_vars.add(safe_name);
+			status.class_vars.add(node.name);
 			// When a class var captures the result of a call that also
 			// received a same-type class temporary as a non-mv arg (the
 			// hoisted `_param_N` for e.g. `Box(5)`), the callee may return
@@ -1394,14 +1394,14 @@ function build_declaration(
 			// `p?.xs` borrowed and transferred).
 			status.code += `struct Array_${mono_type_name(node.type)}* ${safe_name}`;
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
-			status.heap_array_vars.add(safe_name);
+			status.heap_array_vars.add(node.name);
 		} else if (node.type.is_nullable_array && is_null_init) {
 			// `var Array<int>? x = null`: an owned heap-array slot that starts
 			// as the null pointer (stores free the displaced buffer; the
 			// scope-exit free is null-guarded).
 			status.code += `struct Array_${mono_type_name(node.type)}* ${safe_name} = 0`;
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
-			status.heap_array_vars.add(safe_name);
+			status.heap_array_vars.add(node.name);
 			return;
 		} else if (
 			is_heap_array_from_call ||
@@ -1419,7 +1419,7 @@ function build_declaration(
 			// it, so scope exit frees nothing (the owner frees it).
 			if (!call_returns_borrow(node.value)) {
 				if (!status.heap_array_vars) status.heap_array_vars = new Set();
-				status.heap_array_vars.add(safe_name);
+				status.heap_array_vars.add(node.name);
 			}
 		} else if (
 			node.is_heap_array_literal ||
@@ -1440,7 +1440,7 @@ function build_declaration(
 			// (A static literal is read the same way; auto_free skips it.)
 			status.code += `struct Array_${mono_type_name(node.type)}* ${safe_name}`;
 			if (!status.heap_array_vars) status.heap_array_vars = new Set();
-			status.heap_array_vars.add(safe_name);
+			status.heap_array_vars.add(node.name);
 		} else if (node.type.is_array && node.type.elem) {
 			// A NESTED array declared from a non-literal, non-call initializer
 			// (`var g2 = mv g`, a row transferred out of an outer array): the
@@ -1511,7 +1511,7 @@ function build_declaration(
 					(node.value as AccessNode).access.node_type === "access_func");
 			if (is_call_init) {
 				if (!status.heap_array_vars) status.heap_array_vars = new Set();
-				status.heap_array_vars.add(safe_name);
+				status.heap_array_vars.add(node.name);
 			}
 		} else {
 			status.code += `${is_stack_array ? array_elem_c_type(node.type) : c_type(node.type.name)} ${safe_name}`;
@@ -1797,7 +1797,7 @@ function build_declaration(
 				if (any_branch_owned) {
 					status.join_needs_owned_string = true;
 					if (!status.string_join_owned_vars) status.string_join_owned_vars = new Set();
-					status.string_join_owned_vars.add(safe_name);
+					status.string_join_owned_vars.add(node.name);
 				}
 				const old_tuple_join = status.tuple_join_owned;
 				const tuple_fields = tuple_local_owned_fields(node, status);
@@ -1872,7 +1872,7 @@ function build_declaration(
 					!node.type.is_view &&
 					!node.type.is_array &&
 					(is_string_borrow(node.value) || node.force_owned_string === true) &&
-					!!status.force_heap_strings?.has(safe_name)
+					!!status.force_heap_strings?.has(node.name)
 				) {
 					// Borrow-INITIALIZED assignee that the force-heap scan proved
 					// will later receive a heap value (`b = <borrow>` now, `b = t`
@@ -1887,7 +1887,7 @@ function build_declaration(
 					if (!status.c_owned_borrow_inits) status.c_owned_borrow_inits = new Set();
 					status.c_owned_borrow_inits.add(node);
 					if (!status.heap_strings) status.heap_strings = new Set();
-					status.heap_strings.add(safe_name);
+					status.heap_strings.add(node.name);
 				} else if (
 					node.type.name === "string" &&
 					!node.type.is_view &&
@@ -1904,7 +1904,7 @@ function build_declaration(
 					// generic string shapes above cannot classify it.
 					emit_init_value(node.value, nir_init, status);
 					if (!status.heap_strings) status.heap_strings = new Set();
-					status.heap_strings.add(safe_name);
+					status.heap_strings.add(node.name);
 				} else if (
 					node.type.name === "string" &&
 					!node.type.is_view &&
@@ -1921,7 +1921,7 @@ function build_declaration(
 					// above cannot classify it.
 					emit_init_value(node.value, nir_init, status);
 					if (!status.heap_strings) status.heap_strings = new Set();
-					status.heap_strings.add(safe_name);
+					status.heap_strings.add(node.name);
 				} else if (
 					node.type.name === "string" &&
 					!node.type.is_view &&
@@ -1940,7 +1940,7 @@ function build_declaration(
 					// leak the producer arm's transferred buffer.
 					emit_init_value(node.value, nir_init, status);
 					if (!status.heap_strings) status.heap_strings = new Set();
-					status.heap_strings.add(safe_name);
+					status.heap_strings.add(node.name);
 				} else if (
 					node.declaration === "var" &&
 					node.type.name === "string" &&
@@ -2021,7 +2021,7 @@ function build_declaration(
 					// longer classifyable (e.g. the source's decl was spliced
 					// between here and scope exit).
 					if (!status.heap_strings) status.heap_strings = new Set();
-					status.heap_strings.add(safe_name);
+					status.heap_strings.add(node.name);
 				} else {
 					// Type erasure: when a class pointer is assigned to a
 					// simple-typed variable (e.g. `var int v = value` in
@@ -2098,7 +2098,7 @@ function build_declaration(
 								field_type?.name === "string" && !field_type.is_array && !field_type.is_view;
 							status.heap_string_fields?.delete(`${field_owner}.${field_name}`);
 							if (!status.heap_strings) status.heap_strings = new Set();
-							status.heap_strings.add(safe_name);
+							status.heap_strings.add(node.name);
 						}
 					}
 				}
@@ -2182,7 +2182,7 @@ function build_declaration(
 				// binding; mirrors the aarch64 declaration path).
 				if (binding_struct && is_borrow_accessor_init && !is_borrow_accessor_carrier(node)) {
 					if (!status.func_field_borrow_decls) status.func_field_borrow_decls = new Set();
-					status.func_field_borrow_decls.add(safe_name);
+					status.func_field_borrow_decls.add(node.name);
 				}
 			}
 			// An OVERRIDE-CONSTRUCTOR base (`[ .. R(x), f = v ]` — the checker
@@ -2326,7 +2326,7 @@ function build_function_type_declaration(node: DeclarationNode, status: BuildSta
 			holder.closure_base_label ??= lambda.label_name ?? lambda.name;
 			lambda.label_name = `${holder.closure_base_label}_closure`;
 			ensure_closure_runtime(status);
-			status.code += `struct nomen_closure *${node.name} = `;
+			status.code += `struct nomen_closure *${c_function_name(node.name)} = `;
 			build_lambda_value(lambda, status, true);
 			status.code += `;\n`;
 			register_closure_local(node, status, owned_flag);
@@ -2341,7 +2341,7 @@ function build_function_type_declaration(node: DeclarationNode, status: BuildSta
 	// the value is a static (thunk-backed) descriptor for a named function,
 	// or a lambda descriptor via build_node's func case.
 	ensure_closure_runtime(status);
-	status.code += `struct nomen_closure *${node.name}`;
+	status.code += `struct nomen_closure *${c_function_name(node.name)}`;
 	if (node.value) {
 		status.code += " = ";
 		const resolved = (node.value as unknown as { resolved_function?: FunctionNode })
