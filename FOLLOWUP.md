@@ -1206,12 +1206,6 @@ arguments, so `LinkedList<int>().first()` compiles and reads an empty buffer. Th
 body still relies on it. `Queue` and `PriorityQueue` check at run time instead. Enforcing
 it would be a breaking change for calls that aren't guarded (2026-12).
 
-## aarch64 loses buffered output when a program panics
-
-With stdout going to a pipe or file, `Console.write_line("before")` followed by a panic
-(`List<int>().at_or_panic(3)`) prints only the panic message on aarch64. The C and JS
-backends print both. The panic path likely exits without flushing stdout (2026-12).
-
 ## A method can store a view argument that dies before its struct
 
 This compiles without an error, and AddressSanitizer reports a heap

@@ -80,6 +80,7 @@ import { page_loops_lines } from "./build_aarch64/asm_page_loops.ts";
 import { pair_load_rename_lines } from "./build_aarch64/asm_pair_load_rename.ts";
 import { pair_saves_lines } from "./build_aarch64/asm_pair_saves.ts";
 import { pair_stores_lines } from "./build_aarch64/asm_pair_stores.ts";
+import { panic_exit_lines } from "./build_aarch64/asm_panic_exit.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
 import { prune_unreachable_functions_lines } from "./build_aarch64/asm_prune_functions.ts";
 import { push_pop_forward_lines } from "./build_aarch64/asm_push_pop.ts";
@@ -1760,6 +1761,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		} else {
 			status.code = finalize_c_lines(status.code, debug_generated_file);
 		}
+	}
+	if (options.arch === "aarch64") {
+		status.code = join_lines(panic_exit_lines(split_lines(status.code)));
 	}
 	// Last, so the passes and the debug records above see one dialect.
 	if (options.arch === "aarch64" && is_elf_platform(status.platform)) {

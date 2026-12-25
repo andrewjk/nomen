@@ -1,14 +1,18 @@
+import { execSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
+import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags";
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { output_batch } from "./output_batch";
-import parse_program from "./parse_with_imports";
+import parse_program, { parse_raw } from "./parse_with_imports";
+import { postprocess_macos } from "./postprocess";
 
 const batch = output_batch("followup_regressions");
 
@@ -3161,4 +3165,36 @@ Console.write("\\{run(100)}")
 		"126",
 		{ js: true },
 	);
+
+	test("a panic keeps the output written before it", () => {
+		for (const arch of ["aarch64", "c"] as const) {
+			const parsed = parse_raw(
+				`import System
+pub func main = () {
+	Console.write_line("before")
+	const xs = List<int>()
+	Console.write_line("\\{xs.at_or_panic(3)}")
+}`,
+				{ arch },
+			);
+			expect(parsed.errors).toEqual([]);
+			const result = build(parsed.root, { arch, audit: false });
+			const folder = path.resolve("test", "out", arch, "panic_keeps_output");
+			fs.mkdirSync(folder, { recursive: true });
+			const ext = process.platform === "darwin" ? ".m" : ".c";
+			const files = [path.join(folder, arch === "aarch64" ? "main.s" : `main${ext}`)];
+			fs.writeFileSync(files[0], postprocess_macos(result.code, false, arch));
+			if (result.headers) fs.writeFileSync(path.join(folder, "main.h"), result.headers);
+			if (result.companion) {
+				files.push(path.join(folder, `main_companion${ext}`));
+				fs.writeFileSync(files[1], result.companion);
+			}
+			const out = path.join(folder, "main.out");
+			execSync(`clang${C_SEMANTICS_FLAGS_STR} -o ${out} ${files.join(" ")}`);
+			const run = spawnSync(out, { encoding: "utf-8", timeout: 30_000 });
+			expect(run.status, arch).toBe(1);
+			expect(run.stdout, arch).toContain("before");
+			expect(run.stdout + run.stderr, arch).toContain("index out of range");
+		}
+	});
 });
