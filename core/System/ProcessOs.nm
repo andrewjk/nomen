@@ -368,6 +368,7 @@ internal struct ProcessOs {
 				#endif
 				#ifdef __linux__
 				// glibc only declares these under _GNU_SOURCE / _XOPEN_SOURCE.
+				extern int pipe2(int *, int);
 				extern int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *, const char *);
 				extern int posix_openpt(int);
 				extern int grantpt(int);
