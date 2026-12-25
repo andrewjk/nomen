@@ -1,0 +1,278 @@
+import System::IO
+
+/**
+ * Writes what a program is doing, one line at a time, with the time, how much it matters
+ * and any named values.
+ *
+ * ```
+ * var log = Logger()
+ * log.info("listening", ["port", "8080"])
+ * // 2026-12-25T09:30:00.125Z INFO listening port=8080
+ * const request = log.with(["id", "7f3a"])       // these go on every line it writes
+ * request.warning("slow reply", ["took", "\{Duration.milliseconds(1500)}"])
+ * log.level = LogLevel.debug                      // debug lines too
+ * log.json = true                                 // a JSON object for each line
+ * log.path = "server.log"                         // to a file, not standard error
+ * ```
+ *
+ * Lines go to standard error, so they don't mix with what the program prints. A line break
+ * in a message or value is written as `\n`, so one call always writes one line.
+ **/
+pub mv struct Logger: Copyable {
+	/**
+	 * The least that is written: `info` unless you change it.
+	 **/
+	pub var level = LogLevel.info
+	/**
+	 * Whether each line is a JSON object, with `time`, `level` and `message` and then the
+	 * named values, all as text.
+	 **/
+	pub var json = false
+	/**
+	 * The file lines are added to, or "" (the default) for standard error. It is opened for
+	 * each line, so it can be moved or cleared while the program runs. A line that can't be
+	 * added goes to standard error.
+	 **/
+	pub mv path = ""
+	/**
+	 * The names of the values on every line (internal).
+	 **/
+	internal mv names = List<string>()
+	/**
+	 * The value of each name (internal).
+	 **/
+	internal mv values = List<string>()
+
+	/**
+	 * A logger that writes `info` and above to standard error.
+	 **/
+	pub func #init = (ref self) {
+	}
+
+	/**
+	 * Write `message` with the `[name, value]` pairs, if `debug` lines are wanted.
+	 **/
+	pub func debug = (self, string message, ...[string, string] pairs) {
+		if self.writes(LogLevel.debug) {
+			var line = self.start_line("DEBUG", message)
+			for i of 0..pairs.length {
+				var [mv name, mv value] = pairs.at(i)
+				self.add_pair(ref line, name, value)
+			}
+			self.end_line(ref line)
+		}
+	}
+
+	/**
+	 * Write `message` with the `[name, value]` pairs, if `info` lines are wanted.
+	 **/
+	pub func info = (self, string message, ...[string, string] pairs) {
+		if self.writes(LogLevel.info) {
+			var line = self.start_line("INFO", message)
+			for i of 0..pairs.length {
+				var [mv name, mv value] = pairs.at(i)
+				self.add_pair(ref line, name, value)
+			}
+			self.end_line(ref line)
+		}
+	}
+
+	/**
+	 * Write `message` with the `[name, value]` pairs, if `warning` lines are wanted.
+	 **/
+	pub func warning = (self, string message, ...[string, string] pairs) {
+		if self.writes(LogLevel.warning) {
+			var line = self.start_line("WARNING", message)
+			for i of 0..pairs.length {
+				var [mv name, mv value] = pairs.at(i)
+				self.add_pair(ref line, name, value)
+			}
+			self.end_line(ref line)
+		}
+	}
+
+	/**
+	 * Write `message` with the `[name, value]` pairs, unless the level is `off`.
+	 **/
+	pub func error = (self, string message, ...[string, string] pairs) {
+		if self.writes(LogLevel.error) {
+			var line = self.start_line("ERROR", message)
+			for i of 0..pairs.length {
+				var [mv name, mv value] = pairs.at(i)
+				self.add_pair(ref line, name, value)
+			}
+			self.end_line(ref line)
+		}
+	}
+
+	/**
+	 * Whether a line at `level` would be written: ask first when a line takes work to put
+	 * together.
+	 **/
+	pub func writes = (self, LogLevel level, out bool) {
+		return level != LogLevel.off && log_rank(level) >= log_rank(self.level)
+	}
+
+	/**
+	 * A logger like this one that also puts these `[name, value]` pairs on every line.
+	 **/
+	pub func with = (self, ...[string, string] pairs, out Logger) {
+		var log = self.copy()
+		for i of 0..pairs.length {
+			var [mv name, mv value] = pairs.at(i)
+			log.names.push(mv name)
+			log.values.push(mv value)
+		}
+		return log
+	}
+
+	/**
+	 * A logger of its own with the same settings and named values.
+	 **/
+	pub func copy = (self, out Logger) {
+		var log = Logger()
+		log.level = self.level
+		log.json = self.json
+		log.path = self.path.copy()
+		log.names = self.names.copy()
+		log.values = self.values.copy()
+		return log
+	}
+
+	/**
+	 * A line up to the named values its call gives (internal).
+	 **/
+	internal func start_line = (self, string level, string message, out StringBuilder) {
+		const time = DateTime.now().format("yyyy-MM-dd'T'HH:mm:ss.fffK")
+		var line = StringBuilder()
+		if self.json {
+			line.append("{\"time\":\"")
+			line.append(time)
+			line.append("\",\"level\":\"")
+			line.append_string_view(level.to_lowercase())
+			line.append("\",\"message\":")
+			log_quote(ref line, message)
+		} else {
+			line.append(time)
+			line.append(" ")
+			line.append(level)
+			line.append(" ")
+			log_escape(ref line, message)
+		}
+		for i of 0..self.names.length {
+			self.add_pair(ref line, self.names.at(i), self.values.at_or_panic(i))
+		}
+		return line
+	}
+
+	/**
+	 * Put one named value on a line (internal).
+	 **/
+	internal func add_pair = (self, ref StringBuilder line, string name, string value) {
+		if self.json {
+			line.append(",")
+			log_quote(ref line, name)
+			line.append(":")
+			log_quote(ref line, value)
+		} else {
+			log_pair(ref line, name, value)
+		}
+	}
+
+	/**
+	 * Finish a line and send it on its way (internal).
+	 **/
+	internal func end_line = (self, ref StringBuilder line) {
+		if self.json {
+			line.append("}")
+		}
+		const text = line.to_string()
+		if self.path != "" {
+			match File.append_all(self.path, text + "\n") {
+				case .ok(_) {
+					return
+				}
+				case .fail(_) {
+				}
+			}
+		}
+		Console.write_error_line(text)
+	}
+}
+
+func log_rank = (LogLevel level, out int) {
+	return match level {
+		case .debug -> 0
+		case .info -> 1
+		case .warning -> 2
+		case .error -> 3
+		case .off -> 4
+	}
+}
+
+// ` name=value`, with the value in quotes when it is empty or has a space, `=` or anything
+// that needs escaping.
+func log_pair = (ref StringBuilder sb, string name, string value) {
+	sb.append(" ")
+	log_escape(ref sb, name)
+	sb.append("=")
+	var plain = value != ""
+	for i of 0..value.length {
+		const code = value.char_code_at(i)
+		if code <= 32 || code == 34 || code == 61 || code == 92 || code == 127 {
+			plain = false
+		}
+	}
+	if plain {
+		sb.append(value)
+	} else {
+		log_quote(ref sb, value)
+	}
+}
+
+// `text` as a JSON string.
+func log_quote = (ref StringBuilder sb, string text) {
+	sb.append("\"")
+	for i of 0..text.length {
+		const c = text.at(i)
+		if c == '"' || c == '\\' {
+			sb.append("\\")
+			sb.append(c)
+		} else {
+			log_escape_char(ref sb, c)
+		}
+	}
+	sb.append("\"")
+}
+
+func log_escape = (ref StringBuilder sb, string text) {
+	for i of 0..text.length {
+		log_escape_char(ref sb, text.at(i))
+	}
+}
+
+// A control character as an escape, which also keeps one from acting on a terminal, and
+// anything else as it is.
+func log_escape_char = (ref StringBuilder sb, char c) {
+	const code = c as int
+	const digits = "0123456789abcdef"
+	switch {
+		case code == 10 {
+			sb.append("\\n")
+		}
+		case code == 13 {
+			sb.append("\\r")
+		}
+		case code == 9 {
+			sb.append("\\t")
+		}
+		case code < 32 || code == 127 {
+			sb.append("\\u00")
+			sb.append(digits.at_or(code >> 4, '0'))
+			sb.append(digits.at_or(code & 15, '0'))
+		}
+		case _ {
+			sb.append(c)
+		}
+	}
+}

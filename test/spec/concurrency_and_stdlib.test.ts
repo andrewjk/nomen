@@ -1224,6 +1224,7 @@ describe("stdlib", () => {
 			const input = `
 Console.write("no newline")
 Console.write_line("with newline")
+Console.write_error_line("oops")
 `;
 			expect(compile_main(input)).toEqual([]);
 		});
@@ -1325,6 +1326,24 @@ const known = Uuid.parse_or_null("f81d4fae-7dec-11d0-a765-00a0c91e6bf6") ?? Uuid
 const made_by = known.version()              // 1
 const bytes = known.to_bytes()               // the 16 bytes; from_bytes_or_null reads them
 const none = Uuid().is_nil()                 // true: Uuid() is all zeros
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
+	describe("spec: logger", () => {
+		test("levels, values and where lines go", () => {
+			const input = `
+var log = Logger()
+log.info("listening", ["port", "8080"])
+// 2026-12-25T09:30:00.125Z INFO listening port=8080
+
+const request = log.with(["id", "7f3a"])       // these go on every line it writes
+request.warning("slow reply", ["took", "1.5s"])
+
+log.level = LogLevel.debug                     // debug lines too; \`off\` writes nothing
+log.json = true                                // a JSON object for each line
+log.path = "server.log"                        // to a file, not standard error
 `;
 			expect(compile_main(input)).toEqual([]);
 		});

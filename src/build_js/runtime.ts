@@ -1156,6 +1156,8 @@ function __proc_take_interrupt() {
 
 function Console_write(s) { __out(s); }
 function Console_write_line(s) { __out(s + "\\n"); }
+function Console_write_error(s) { __stderr(s); }
+function Console_write_error_line(s) { __stderr(s + "\\n"); }
 function Console_input_is_terminal() { return __proc_is_terminal(0n); }
 function Console_output_is_terminal() { return __proc_is_terminal(1n); }
 function Console_terminal_name() { return null; }

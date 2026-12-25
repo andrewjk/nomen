@@ -61,6 +61,22 @@ pub struct Console {
 	}
 
 	/**
+	 * Print `line` to standard error with no newline after it: for errors and progress, so
+	 * they don't mix with what the program prints. It is written at once.
+	 **/
+	pub func write_error = (string line) {
+		ConsoleOs.write_error(line)
+	}
+
+	/**
+	 * Print `line` to standard error followed by a newline (see `write_error`).
+	 **/
+	pub func write_error_line = (string line) {
+		// In one piece, so lines from several threads don't cut into each other.
+		ConsoleOs.write_error(line + "\n")
+	}
+
+	/**
 	 * Turn off standard-output buffering so every write reaches the terminal (or pipe)
 	 * immediately. Useful when a program may crash, since buffered output is lost on an
 	 * abnormal exit.

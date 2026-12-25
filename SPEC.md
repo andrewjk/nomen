@@ -6455,6 +6455,7 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [Process](core/System/Process.nm)                                  | run programs: capture output, pipe stdin, spawn and kill children                                      |
 | [Env](core/System/Env.nm)                                          | this program's environment variables: `get` (`string?`), `set`, `remove`, `erase` (for secrets)        |
 | [Signal](core/System/Signal.nm)                                    | notice Ctrl-C instead of being stopped by it: `catch_interrupt`, `interrupted`                         |
+| [Logger](core/System/Logger.nm)                                    | log lines with levels and named values, as text or JSON; see [Logger](#logger)                         |
 
 To use names in nested folders (`IO`, `Net`, `Text`, `Crypto`, `Controls`), import
 their namespace, such as `import System::Text`. `import System` only gives you
@@ -6463,11 +6464,12 @@ their namespace, such as `import System::Text`. `import System` only gives you
 
 ### Console
 
-Read from `stdin` and write to `stdout`:
+Read from `stdin` and write to `stdout` or `stderr`:
 
 ```
 Console.write("no newline")           // write a string
 Console.write_line("with newline")    // write a string followed by '\n'
+Console.write_error_line("oops")      // the same to stderr; write_error adds no newline
 
 const line = Console.read_line()   // read a line from stdin (no trailing '\n')
 const pw = Console.read_password("Password: ")   // a line typed without echo (`string?`)
@@ -7504,6 +7506,32 @@ const none = Uuid().is_nil()                 // true: Uuid() is all zeros
 
 The random bits come from `Crypto::SecureRandom`. A `v7` shows when it was made to
 anyone who sees it. UUIDs compare with `==` and `<`, and can be `Map` keys.
+
+### Logger
+
+A `Logger` writes one line for each call, with the time and any named values:
+
+```
+var log = Logger()
+log.info("listening", ["port", "8080"])
+// 2026-12-25T09:30:00.125Z INFO listening port=8080
+
+const request = log.with(["id", "7f3a"])       // these go on every line it writes
+request.warning("slow reply", ["took", "1.5s"])
+
+log.level = LogLevel.debug                     // debug lines too; `off` writes nothing
+log.json = true                                // a JSON object for each line
+log.path = "server.log"                        // to a file, not standard error
+```
+
+The methods are `debug`, `info`, `warning` and `error`, and a logger leaves out lines
+below its `level`, which starts at `info`. The arguments are still worked out, so when
+one is slow to make, ask first with `log.writes(LogLevel.debug)`.
+
+Line breaks and control characters in a message or value are escaped, so text from
+outside can't forge a line. A logger from `with` has its own settings: it starts with a
+copy of the first one's, and changing either leaves the other alone. On JS, `path` has
+no effect.
 
 ## Concurrency
 

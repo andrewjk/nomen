@@ -1,0 +1,25 @@
+/**
+ * How much a log line matters, from least to most.
+ **/
+pub enum LogLevel {
+	/**
+	 * Detail for finding a problem, usually left out.
+	 **/
+	case debug
+	/**
+	 * What normally happens.
+	 **/
+	case info
+	/**
+	 * Something is wrong, but the program carries on as it should.
+	 **/
+	case warning
+	/**
+	 * Something couldn't be done.
+	 **/
+	case error
+	/**
+	 * Above every line: nothing is written.
+	 **/
+	case off
+}

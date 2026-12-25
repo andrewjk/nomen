@@ -295,7 +295,11 @@ const label = day.format("ddd d MMM yyyy, HH:mm")  // C#'s pattern letters
 ```nomen
 const id = Uuid.v4()                               // v7 sorts by when it was made
 const known = Uuid.parse_or_null(text) ?? id
+var log = Logger()                                 // to stderr; level info and above
+log.info("listening", ["port", "\{port}"])         // named values, not text glued on
 ```
+
+Print errors and progress with `Console.write_error_line`, not `write_line`.
 
 ## Tests
 

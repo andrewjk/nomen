@@ -18,6 +18,26 @@ internal struct ConsoleOs {
 	// which a foreign func can't reach.
 	foreign func puts = (string text, out int32)
 	foreign func getchar = (out int32)
+	foreign func write = (int fd, uint64 buffer, int count, out int)
+
+	// Write all of `text` to standard error, which isn't buffered. Gives up when
+	// nothing more goes through: there is nowhere left to say so.
+	internal func write_error = (view string text) {
+		var done = 0
+		var failures = 0
+		unsafe {
+			const base = (text as ptr char) as uint64
+			while done < text.length && failures < 8 {
+				const n = ConsoleOs.write(2, base + done as uint64, text.length - done)
+				if n > 0 {
+					done += n
+				} else {
+					// Perhaps only interrupted by a signal.
+					failures += 1
+				}
+			}
+		}
+	}
 
 	internal func read_hidden_line = (view string prompt, mv out string) {
 		#if META.arch != "js" {

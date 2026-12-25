@@ -276,7 +276,9 @@ test("concat operand: the copy and its post-concat free disappear", () => {
 	// The owned declaration + the D3 `string_copy` helper body; the concat
 	// operand copy is elided (one `string_add` only).
 	expect(calls(a64, "string_to_string")).toBe(2);
-	expect(calls(a64, "string_add")).toBe(1);
+	// Counted in main alone: Console.write_error_line joins a string too.
+	expect(a64).toMatch(/^_?main:/m);
+	expect(calls(a64.split(/^_?main:/m)[1].split(/^\.return_/m)[0], "string_add")).toBe(1);
 	const c = build_code(input, "c");
 	expect(c).toContain('string_add(nomen_str_lit("x", 1), s);');
 	expect(c).not.toContain("string_to_string(s)");
