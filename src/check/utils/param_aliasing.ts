@@ -1,5 +1,8 @@
 import add_error from "../../add_error.ts";
-import { call_returns_borrow } from "../../build_common/string_return_analysis.ts";
+import {
+	call_returns_borrow,
+	collect_expression_branch_values,
+} from "../../build_common/string_return_analysis.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -8,6 +11,7 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type GroupedNode from "../../nodes/GroupedNode.ts";
 import type ParameterNode from "../../nodes/ParameterNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { lending_args, unhoisted } from "./call_borrows.ts";
 import { declared_sets_disjoint, root_and_path_of } from "./field_effects.ts";
 import { type_owns_heap } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
@@ -29,19 +33,27 @@ export function place_of(node: BaseNode | undefined): string[] | undefined {
  * The storage a call's result points into, when the call lends part of its
  * receiver: a slice (`xs.slice(0, 1)`, `s.slice(0, 3)`) or an element that
  * owns memory (`names.at(0)`). Read after the argument is checked, from the
- * argument as written: its place is the receiver's.
+ * argument as written: its place is the receiver's. A call can lend an argument
+ * of its own too (`same(xs.slice(0, 1))`).
  */
-export function lent_place(node: BaseNode, status: CheckStatus): string[] | undefined {
-	if (node.node_type === "grouped") return lent_place((node as GroupedNode).value, status);
-	if (node.node_type !== "access") return undefined;
-	const { target, access } = node as AccessNode;
-	// A field of a lent element (`ships.at(0).name`).
-	if (access.node_type === "access_field") return lent_place(target, status);
-	return lends(node, status) ? lender_place(target, status) : undefined;
-}
-
-function lender_place(target: BaseNode, status: CheckStatus): string[] | undefined {
-	return place_of(target) ?? lent_place(target, status);
+export function lent_places(node: BaseNode, status: CheckStatus): string[][] {
+	if (node.node_type === "grouped") return lent_places((node as GroupedNode).value, status);
+	if (["if", "match", "switch"].includes(node.node_type)) {
+		const arms = collect_expression_branch_values(node) as BaseNode[];
+		return arms.flatMap((arm) => lent_places(arm, status));
+	}
+	const lenders = lending_args(node, status);
+	if (node.node_type === "access") {
+		const { target, access } = node as AccessNode;
+		// A field of a lent element (`ships.at(0).name`).
+		if (access.node_type === "access_field") return lent_places(target, status);
+		if (lends(node, status)) lenders.push(target);
+	}
+	return lenders.flatMap((hoisted) => {
+		const lender = unhoisted(hoisted, node, status);
+		const place = place_of(lender);
+		return place ? [place] : lent_places(lender, status);
+	});
 }
 
 /** Whether a call's result still points into what it was called on. */
@@ -99,8 +111,9 @@ export function check_param_aliasing(
 		}
 		// (A `mv` parameter gets its own copy of a borrowed value.)
 		if (!param || param.is_variadic || param.is_moved || !written[i]) return;
-		const place = lent_place(written[i], status);
-		if (place) passed.push({ param, place, start: written[i].start, lent: true });
+		for (const place of lent_places(written[i], status)) {
+			passed.push({ param, place, start: written[i].start, lent: true });
+		}
 	});
 
 	for (let i = 1; i < passed.length; i++) {

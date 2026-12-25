@@ -5,7 +5,6 @@ import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import check_block_node from "./check_block_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
 import {
 	apply_negated_bounds,
@@ -87,7 +86,6 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	// performed in it persist into the enclosing scope.
 	const falls_through = exit_kind(while_loop) === undefined;
 	settle_loop_borrows(borrows, while_status, status, falls_through);
-	persist_invalidated(status, while_status);
 
 	// Moved-variable reconciliation: a move inside the body survives the
 	// loop — the body may run before the post-loop code, so a name still

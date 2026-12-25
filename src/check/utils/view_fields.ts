@@ -1,12 +1,16 @@
+import { collect_expression_branch_values } from "../../build_common/string_return_analysis.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
+import type GroupedNode from "../../nodes/GroupedNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import type Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
-import { borrow_depth_of, borrow_owner_of } from "./borrow.ts";
+import { deepest } from "./borrow_edges.ts";
+import { sources_of } from "./call_borrows.ts";
+import { root_and_path_of } from "./field_effects.ts";
 
 /**
  * Whether the named struct (or any value struct embedded in its fields,
@@ -57,188 +61,228 @@ export function root_var_of(node: BaseNode): string | undefined {
 
 export interface BorrowInfo {
 	depth?: number;
-	owner?: string;
+	/** The paths borrowed below the owner; undefined when one isn't known. */
+	paths?: string[];
 }
 
-/**
- * Where a view value stored into a field borrows from.
- *
- *  - A `.slice()`-style view expression: borrow_depth/borrow_owner give the
- *    scope depth and owner variable (the slice's receiver).
- *  - A bare variable of owned type (`view string f = doc`): borrowing it is
- *    the identity on fat strings, but it creates a real dependency — record
- *    the source's own declaration depth and name so reassignment of the
- *    source invalidates the field.
- *  - A literal / const: static storage that outlives everything — no borrow.
- *
- * Returns undefined for sources that impose no dependency.
- */
-export function view_source_borrow_info(
+/** What a view stored into a field borrows from: nothing, for a literal. */
+export function view_source_borrows(
 	node: BaseNode,
 	status: CheckStatus,
-): BorrowInfo | undefined {
-	// Static literals (rodata) live for the whole program.
-	if (node.node_type === "value" && (node as ValueNode).value.startsWith('"')) return undefined;
-
-	const depth = borrow_depth_of(node, status);
-	const owner = borrow_owner_of(node, status);
-	if (depth !== undefined || owner !== undefined) {
-		return { depth: depth ?? status.scope_depth, owner };
+	hoisted?: DeclarationNode[],
+): Map<string, BorrowInfo> {
+	const infos = new Map<string, BorrowInfo>();
+	for (const { owner = "", via, depth } of sources_of(node, status, true, hoisted)) {
+		merge_borrow_info(infos, owner, { depth, paths: via ? [via] : undefined });
 	}
-
-	// A bare owned variable: the field now borrows from that variable itself.
-	if (node.node_type === "value") {
-		const decl = status.values.findLast((v) => v.name === (node as ValueNode).value);
-		if (decl && !decl.is_null) {
-			return { depth: decl.decl_depth ?? 0, owner: decl.name };
-		}
-		// A hoisted call argument (the checker rewrites `Line(doc.slice(…))`
-		// into `var _param_0 = doc.slice(…); Line(_param_0)`): the temp's
-		// declare may not be checked/pushed into status.values yet at the
-		// time the constructor's borrow info is computed, so resolve through
-		// the pending allocation and classify its initializer instead.
-		const alloc = status.allocations.findLast((d) => d.name === (node as ValueNode).value);
-		if (alloc?.value) {
-			return view_source_borrow_info(alloc.value, status);
-		}
-	}
-	return undefined;
+	return infos;
 }
 
 /**
  * Borrow info contributed by a constructor call's `view T` arguments (e.g.
- * `Line(doc.slice(0, 5), 0, 5)`): merges every view-typed argument's borrow
- * into one entry per distinct owner (the tightest depth wins). Returns
- * undefined when the call passes no dependent views.
+ * `Line(doc.slice(0, 5), 0, 5)`), by owner. Returns undefined when the call
+ * passes no dependent views.
  */
 export function ctor_call_view_borrow(
 	call: FunctionCallNode,
 	status: CheckStatus,
 ): Map<string, BorrowInfo> | undefined {
-	const indices = call.view_param_indices ?? [];
-	let merged: Map<string, BorrowInfo> | undefined;
-	for (const i of indices) {
-		let arg = call.params[i];
-		if (!arg) continue;
-		// A hoisted temp argument (`Line(doc.slice(…))` becomes
-		// `var _param_0 = doc.slice(…); Line(_param_0)`): the temp's declare
-		// may not be in status.values yet, so resolve through the call's own
-		// allocation declares (or the status's pending ones) and classify the
-		// original initializer instead.
-		if (arg.node_type === "value") {
-			const name = (arg as ValueNode).value;
-			const hoisted =
-				(call.allocations as DeclarationNode[] | undefined)?.findLast((d) => d.name === name) ??
-				status.allocations.findLast((d) => d.name === name);
-			if (hoisted?.value) arg = hoisted.value;
-		}
-		const info = view_source_borrow_info(arg, status);
-		if (!info) continue;
-		if (!merged) merged = new Map();
-		merge_borrow_info(merged, info);
+	const merged = new Map<string, BorrowInfo>();
+	for (const i of call.view_param_indices ?? []) {
+		const infos = view_source_borrows(
+			call.params[i],
+			status,
+			call.allocations as DeclarationNode[],
+		);
+		for (const [owner, info] of infos) merge_borrow_info(merged, owner, info);
 	}
-	return merged;
+	return merged.size ? merged : undefined;
 }
 
-/** Fold one borrow into the per-owner map, keeping the tightest depth. */
-function merge_borrow_info(map: Map<string, BorrowInfo>, info: BorrowInfo) {
-	const key = info.owner ?? "";
-	const existing = map.get(key);
-	if (!existing) {
-		map.set(key, { ...info });
-		return;
+/** Fold one borrow into the per-owner map: the deepest scope wins. */
+function merge_borrow_info(map: Map<string, BorrowInfo>, owner: string, info: BorrowInfo) {
+	const existing = map.get(owner);
+	map.set(owner, {
+		depth: deepest([existing?.depth, info.depth]),
+		paths: existing ? join_paths(existing.paths, info.paths) : info.paths,
+	});
+}
+
+function join_paths(a: string[] | undefined, b: string[] | undefined): string[] | undefined {
+	return a && b && [...new Set([...a, ...b])];
+}
+
+/** What a struct value's `view` fields hold: see the StackValue fields of these names. */
+export interface HeldViews {
+	owners: Map<string, BorrowInfo>;
+	source_of: Map<string, string>;
+	unattributed: Set<string>;
+	/** The fields whose source has already changed, or all of them. */
+	stale: Set<string>;
+	all_stale: boolean;
+}
+
+/**
+ * What the `view` fields of a new struct value point into: from its
+ * constructor's arguments, or from the variable it is a copy of (a `.copy()`
+ * copies the pointer too).
+ */
+export function held_views(node: BaseNode | undefined, status: CheckStatus): HeldViews {
+	const held: HeldViews = {
+		owners: new Map(),
+		source_of: new Map(),
+		unattributed: new Set(),
+		stale: new Set(),
+		all_stale: false,
+	};
+	if (!node) return held;
+	if (node.node_type === "grouped") return held_views((node as GroupedNode).value, status);
+	if (["if", "match", "switch"].includes(node.node_type)) {
+		const arms = collect_expression_branch_values(node) as BaseNode[];
+		for (const arm of arms) join_held(held, held_views(arm, status));
+		return held;
 	}
-	if (info.depth !== undefined && (existing.depth === undefined || info.depth < existing.depth)) {
-		existing.depth = info.depth;
+	if (node.node_type === "func_call") {
+		const call = node as FunctionCallNode;
+		held.owners = ctor_call_view_borrow(call, status) ?? held.owners;
+		held.source_of = ctor_call_view_field_sources(call, status) ?? held.source_of;
+		const attributed = new Set(held.source_of.values());
+		for (const owner of held.owners.keys()) {
+			if (owner && !attributed.has(owner)) held.unattributed.add(owner);
+		}
+		return held;
+	}
+	if (node.node_type === "access") {
+		const { target, access } = node as AccessNode;
+		if (access.node_type === "access_func") {
+			return access.name === "copy" ? held_views(target, status) : held;
+		}
+	}
+	const located = root_and_path_of(node);
+	const source = located && status.values.findLast((v) => v.name === located.root);
+	if (!source && located && !located.path.length) {
+		// A receiver moved to a temporary (`a.copy().copy()`).
+		const temp = status.allocations.findLast((d) => d.name === located.root);
+		return temp?.value ? held_views(temp.value, status) : held;
+	}
+	if (!source?.has_view_borrows) return held;
+	for (const owner of source.view_field_owners ?? []) {
+		held.owners.set(owner, {
+			depth: source.borrow_depth,
+			paths: source.view_field_paths?.get(owner),
+		});
+	}
+	if (!held.owners.size) held.owners.set("", { depth: source.borrow_depth });
+	held.unattributed = new Set(source.view_field_unattributed_owners);
+	held.all_stale = !!status.invalidated_view_structs?.has(source.name);
+	// A struct inside a struct (`w.line`): its fields are the ones below it.
+	const prefix = located!.path.map((step) => `${step}.`).join("");
+	const below = (field: string) => field.startsWith(prefix);
+	for (const [field, owner] of source.view_field_source_of ?? []) {
+		if (below(field)) held.source_of.set(field.slice(prefix.length), owner);
+	}
+	for (const field of status.invalidated_view_fields?.get(source.name) ?? []) {
+		if (below(field)) held.stale.add(field.slice(prefix.length));
+	}
+	return held;
+}
+
+function join_held(into: HeldViews, from: HeldViews): void {
+	for (const [owner, info] of from.owners) merge_borrow_info(into.owners, owner, info);
+	for (const [field, owner] of from.source_of) {
+		const other = into.source_of.get(field);
+		if (other !== undefined && other !== owner) into.unattributed.add(other).add(owner);
+		else into.source_of.set(field, owner);
+	}
+	for (const owner of from.unattributed) into.unattributed.add(owner);
+	for (const field of from.stale) into.stale.add(field);
+	into.all_stale ||= from.all_stale;
+}
+
+/** The StackValue fields that record `held`. */
+export function held_view_fields(held: HeldViews) {
+	const has = held.owners.size > 0;
+	const known = [...held.owners].flatMap(([owner, { paths }]) =>
+		paths ? [[owner, paths] as const] : [],
+	);
+	return {
+		has_view_borrows: has || undefined,
+		view_field_owners: has ? new Set([...held.owners.keys()].filter(Boolean)) : undefined,
+		view_field_source_of: has ? held.source_of : undefined,
+		view_field_unattributed_owners: held.unattributed.size ? held.unattributed : undefined,
+		view_field_paths: has ? new Map(known) : undefined,
+	};
+}
+
+/** `name` was given a new value: which of its `view` fields can't be read. */
+export function set_stale_views(name: string, held: HeldViews, status: CheckStatus): void {
+	status.invalidated_view_structs?.delete(name);
+	status.invalidated_view_fields?.delete(name);
+	if (held.all_stale) (status.invalidated_view_structs ??= new Set()).add(name);
+	if (held.stale.size) {
+		(status.invalidated_view_fields ??= new Map()).set(name, new Set(held.stale));
 	}
 }
 
 /**
- * Record that view values were stored into fields of the struct variable
- * `root`: the instance now carries borrows rooted at each owner with the
- * given scope depths. Depth tracking keeps the tightest (deepest-rooted)
- * borrow so escape checks stay conservative across multiple fields.
+ * Record that view values were stored in the struct variable `root`: it now
+ * borrows from each owner as well as from those it had. A borrow the deepest
+ * in the scopes decides where the struct can go.
  *
- * `opts` refines the recording and the staleness clearing:
- *  - `field` — a direct `root.field = …` store: the field's owner is
- *    recorded precisely (`view_field_source_of`), so a later mutation of
- *    that owner poisons only this field; a re-point clears this field's
- *    staleness (precise tier only — sibling staleness survives, which the
- *    old whole-instance refresh got wrong). Owners that cannot be
- *    attributed (multiple/none) are marked unattributed instead.
- *  - `sources` — per-field owner attribution for a WHOLE freshly-built
- *    value (a constructor path, keyed by the struct's field names).
- *  - `fresh` — the stored value is freshly constructed, so every view field
- *    was re-pointed: wholesale staleness for the root clears (both tiers).
- * Without `opts` (embedded merges) owners join the union unattributed and
- * nothing clears — today's wholesale behavior, minus the over-eager refresh.
+ * With `field` (`root.field = …`) the store gives exactly that field a new
+ * value: it isn't stale any more, and its old owner is dropped once no other
+ * field needs it. With `sources` a whole struct was stored in a field, and they
+ * say which owner each of its fields has. An owner no field is known for is
+ * unattributed: changing it rejects every `view` field.
  */
 export function merge_view_borrows_into_var(
 	root: string | undefined,
-	infos: Map<string, BorrowInfo> | undefined,
+	infos: Map<string, BorrowInfo>,
 	status: CheckStatus,
-	opts?: {
-		field?: string;
-		sources?: Map<string, string> | undefined;
-		fresh?: boolean;
-	},
+	stored: { field: string } | { sources: Map<string, string>; unattributed: Set<string> },
 ) {
-	if (!root || !infos || infos.size === 0) return;
+	if (!root || infos.size === 0) return;
 	const sv = status.values.findLast((v) => v.name === root);
 	if (!sv) return;
 	sv.has_view_borrows = true;
-	if (!sv.view_field_owners) sv.view_field_owners = new Set<string>();
-	const prev_owner = opts?.field ? sv.view_field_source_of?.get(opts.field) : undefined;
-	for (const [owner, info] of infos) {
-		if (owner) sv.view_field_owners.add(owner);
-		if (info.depth !== undefined) {
-			sv.borrow_depth =
-				sv.borrow_depth === undefined ? info.depth : Math.min(sv.borrow_depth, info.depth);
-		}
+	sv.view_field_owners ??= new Set();
+	sv.view_field_source_of ??= new Map();
+	sv.view_field_paths ??= new Map();
+	sv.view_field_unattributed_owners ??= new Set();
+	sv.borrow_depth = deepest([sv.borrow_depth, ...[...infos.values()].map((i) => i.depth)]);
+	const owners = [...infos.keys()].filter(Boolean);
+	for (const owner of owners) {
+		// (An owner held already with no path recorded stays unknown.)
+		const { paths } = infos.get(owner)!;
+		const known = sv.view_field_owners.has(owner)
+			? join_paths(sv.view_field_paths.get(owner), paths)
+			: paths;
+		sv.view_field_owners.add(owner);
+		if (known) sv.view_field_paths.set(owner, known);
+		else sv.view_field_paths.delete(owner);
 	}
-	// Attribution bookkeeping: the precise records drive per-field
-	// invalidation; anything unattributable keeps the wholesale tier.
-	if (opts?.sources?.size) {
-		if (!sv.view_field_source_of) sv.view_field_source_of = new Map();
-		for (const [field, owner] of opts.sources) {
-			sv.view_field_source_of.set(field, owner);
-			sv.view_field_owners.add(owner);
-		}
-	} else if (opts?.field) {
-		const owners = [...infos.keys()].filter((o) => o);
-		if (owners.length === 1) {
-			const owner = owners[0];
-			if (!sv.view_field_source_of) sv.view_field_source_of = new Map();
-			sv.view_field_source_of.set(opts.field, owner);
-			// The field no longer borrows its previous owner: retire that
-			// owner from the union when nothing else references it.
-			if (
-				prev_owner &&
-				prev_owner !== owner &&
-				![...sv.view_field_source_of.values()].includes(prev_owner) &&
-				!sv.view_field_unattributed_owners?.has(prev_owner)
-			) {
-				sv.view_field_owners.delete(prev_owner);
-			}
-		} else {
-			if (!sv.view_field_unattributed_owners) sv.view_field_unattributed_owners = new Set();
+
+	let sources: Map<string, string>;
+	if ("field" in stored) {
+		const { field } = stored;
+		const previous = sv.view_field_source_of.get(field);
+		sources = new Map(owners.length === 1 ? [[field, owners[0]]] : []);
+		sv.view_field_source_of.delete(field);
+		if (owners.length > 1) {
 			for (const owner of owners) sv.view_field_unattributed_owners.add(owner);
 		}
-	} else {
-		if (!sv.view_field_unattributed_owners) sv.view_field_unattributed_owners = new Set();
-		for (const owner of infos.keys()) {
-			if (owner) sv.view_field_unattributed_owners.add(owner);
+		const in_use = [...sv.view_field_source_of.values(), ...owners];
+		if (previous && !in_use.includes(previous)) {
+			if (!sv.view_field_unattributed_owners.has(previous)) {
+				sv.view_field_owners.delete(previous);
+			}
 		}
+		status.invalidated_view_fields?.get(root)?.delete(field);
+	} else {
+		sources = stored.sources;
+		for (const owner of stored.unattributed) sv.view_field_unattributed_owners.add(owner);
 	}
-	if (opts?.fresh) {
-		// A freshly-built value re-points every view field: all staleness
-		// (wholesale and precise) clears.
-		status.invalidated_view_structs?.delete(root);
-		status.invalidated_view_fields?.delete(root);
-	} else if (opts?.field) {
-		// A direct store re-points exactly this field.
-		status.invalidated_view_fields?.get(root)?.delete(opts.field);
-	}
+	for (const [field, owner] of sources) sv.view_field_source_of.set(field, owner);
 }
 
 /**
@@ -253,30 +297,47 @@ export function ctor_call_view_field_sources(
 	call: FunctionCallNode,
 	status: CheckStatus,
 ): Map<string, string> | undefined {
-	const indices = call.view_param_indices ?? [];
-	if (!indices.length) return undefined;
 	const struct = status.structs.find((s) => s.name === call.name && !s.is_simple_type);
-	if (!struct) return undefined;
-	let out: Map<string, string> | undefined;
-	for (const i of indices) {
-		let arg = call.params[i];
-		if (!arg) return undefined;
-		// A hoisted temp argument: resolve the original initializer, same as
-		// ctor_call_view_borrow.
-		if (arg.node_type === "value") {
-			const name = (arg as ValueNode).value;
-			const hoisted =
-				(call.allocations as DeclarationNode[] | undefined)?.findLast((d) => d.name === name) ??
-				status.allocations.findLast((d) => d.name === name);
-			if (hoisted?.value) arg = hoisted.value;
-		}
-		const info = view_source_borrow_info(arg, status);
+	if (!struct || !call.view_param_indices?.length) return undefined;
+	const out = new Map<string, string>();
+	for (const i of call.view_param_indices) {
 		const field = struct.fields[i];
-		if (!info?.owner || !field || !field.type.is_view) return undefined;
-		if (!out) out = new Map();
-		out.set(field.name, info.owner);
+		if (!call.params[i] || !field?.type.is_view) return undefined;
+		const owners = [
+			...view_source_borrows(call.params[i], status, call.allocations as DeclarationNode[]).keys(),
+		];
+		// (A literal points into nothing, so there is nothing to attribute.)
+		if (owners.length > 1 || owners[0] === "") return undefined;
+		if (owners.length) out.set(field.name, owners[0]);
 	}
-	return out;
+	return out.size ? out : undefined;
+}
+
+/** `root.field = …` stored a struct that has `view` fields of its own. */
+export function store_held_views(
+	root: string | undefined,
+	field: string | undefined,
+	held: HeldViews,
+	status: CheckStatus,
+): void {
+	const sv = root === undefined ? undefined : status.values.findLast((v) => v.name === root);
+	if (!sv || !field) return;
+	const stale = status.invalidated_view_fields?.get(sv.name);
+	for (const name of stale ?? []) if (name.startsWith(`${field}.`)) stale!.delete(name);
+	for (const name of sv.view_field_source_of?.keys() ?? []) {
+		if (name.startsWith(`${field}.`)) sv.view_field_source_of!.delete(name);
+	}
+	merge_view_borrows_into_var(root, held.owners, status, {
+		sources: new Map([...held.source_of].map(([name, owner]) => [`${field}.${name}`, owner])),
+		unattributed: held.unattributed,
+	});
+	if (held.all_stale) (status.invalidated_view_structs ??= new Set()).add(sv.name);
+	if (held.stale.size) {
+		status.invalidated_view_fields ??= new Map();
+		const names = status.invalidated_view_fields.get(sv.name) ?? new Set();
+		for (const name of held.stale) names.add(`${field}.${name}`);
+		status.invalidated_view_fields.set(sv.name, names);
+	}
 }
 
 /**
@@ -288,79 +349,6 @@ export function ctor_call_view_field_sources(
 export function refresh_view_field(root: string | undefined, field: string, status: CheckStatus) {
 	if (!root) return;
 	status.invalidated_view_fields?.get(root)?.delete(field);
-}
-
-/**
- * A byte-copy of a view-carrying struct aliases the same sources — and the
- * same staleness. Mirror the source's poison onto the copy's name: wholesale
- * stays wholesale; precise fields copy precisely. (Without this, a copy of a
- * poisoned struct would read as fresh — the poison is keyed on the variable
- * name, and the copy has a new one.)
- */
-export function propagate_view_field_poison(
-	src_name: string,
-	dst_name: string,
-	status: CheckStatus,
-) {
-	if (src_name === dst_name) return;
-	if (status.invalidated_view_structs?.has(src_name)) {
-		if (!status.invalidated_view_structs) status.invalidated_view_structs = new Set();
-		status.invalidated_view_structs.add(dst_name);
-	}
-	const precise = status.invalidated_view_fields?.get(src_name);
-	if (precise?.size) {
-		if (!status.invalidated_view_fields) status.invalidated_view_fields = new Map();
-		status.invalidated_view_fields.set(dst_name, new Set(precise));
-	}
-}
-
-/**
- * Propagate view-field borrow state when a struct value is copied
- * (`b = a`, `var Line b = a`): the copy aliases the same sources, so it
- * depends on exactly the same owners and inherits the tightest depth. The
- * per-field attribution and the unattributed marks copy too — the copy's
- * fields alias the same sources field-for-field.
- */
-export function propagate_view_borrows(
-	target: {
-		has_view_borrows?: boolean;
-		view_field_owners?: Set<string>;
-		view_field_source_of?: Map<string, string>;
-		view_field_unattributed_owners?: Set<string>;
-		borrow_depth?: number;
-	},
-	source: {
-		has_view_borrows?: boolean;
-		view_field_owners?: Set<string>;
-		view_field_source_of?: Map<string, string>;
-		view_field_unattributed_owners?: Set<string>;
-		borrow_depth?: number;
-	},
-) {
-	if (!source.has_view_borrows) return;
-	target.has_view_borrows = true;
-	if (source.view_field_owners?.size) {
-		if (!target.view_field_owners) target.view_field_owners = new Set<string>();
-		for (const owner of source.view_field_owners) target.view_field_owners.add(owner);
-	}
-	if (source.view_field_source_of?.size) {
-		if (!target.view_field_source_of) target.view_field_source_of = new Map();
-		for (const [field, owner] of source.view_field_source_of) {
-			target.view_field_source_of.set(field, owner);
-		}
-	}
-	if (source.view_field_unattributed_owners?.size) {
-		if (!target.view_field_unattributed_owners) target.view_field_unattributed_owners = new Set();
-		for (const owner of source.view_field_unattributed_owners) {
-			target.view_field_unattributed_owners.add(owner);
-		}
-	}
-	if (
-		source.borrow_depth !== undefined &&
-		(target.borrow_depth === undefined || source.borrow_depth < target.borrow_depth)
-	) {
-		target.borrow_depth = source.borrow_depth;
-	}
 }
 
 /**

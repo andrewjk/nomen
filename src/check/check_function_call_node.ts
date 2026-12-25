@@ -69,6 +69,7 @@ import is_sendable_type from "./utils/is_sendable_type.ts";
 import is_visible from "./utils/is_visible.ts";
 import isolated_status from "./utils/isolated_status.ts";
 import materialize_type from "./utils/materialize_type.ts";
+import { move_variable } from "./utils/moved_variables.ts";
 import bind_named_args, { has_named_args } from "./utils/named_args.ts";
 import { accessor_context, decl_namespace } from "./utils/namespaces.ts";
 import {
@@ -2197,8 +2198,7 @@ function check_magic_ctor_fn_value(
 			// The construction MOVES the closure out of the local: the task's
 			// adapter owns (and disposes) it, so the local's scope-exit
 			// free-if-owned arm must skip it.
-			if (!status.moved_variables) status.moved_variables = new Set<string>();
-			status.moved_variables.add(value.value);
+			move_variable(value.value, status);
 			value.is_moved = true;
 			return_type = decl.func_return_type;
 		} else {

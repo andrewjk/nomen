@@ -26,7 +26,6 @@ import { element_slot_load } from "./check_declaration_node.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import { persist_invalidated } from "./utils/borrow.ts";
 import clone_status from "./utils/clone_status.ts";
 import { enumerable_shape_of } from "./utils/enumerable.ts";
 import { evaluate_numeric_or_bool } from "./utils/evaluate_const_condition.ts";
@@ -783,7 +782,6 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 	// performed in it persist into the enclosing scope.
 	const falls_through = exit_kind(for_loop) === undefined;
 	settle_loop_borrows(borrows, for_status, status, falls_through);
-	persist_invalidated(status, for_status);
 
 	// Moved-variable reconciliation: same one-way union as while — a move
 	// inside the body (or update) survives the loop, since the body may run

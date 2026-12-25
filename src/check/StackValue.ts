@@ -1,5 +1,6 @@
 import BaseNode from "../nodes/BaseNode.ts";
 import Type from "../nodes/Type.ts";
+import type { BorrowEdge } from "./utils/borrow_edges.ts";
 
 /**
  * Flow-sensitive bounds for one dotted access path on a StackValue (see
@@ -244,12 +245,16 @@ export default interface StackValue {
 	 * field in the path) are always invalidated conservatively.
 	 */
 	borrowed_via?: string;
+	/** Further owners the borrow may point into; read them all with `edges_of`. */
+	more_borrows?: BorrowEdge[];
 	/**
 	 * True once the owner named by `borrowed_from` has been mutated; reading the
 	 * borrow thereafter is rejected. Cleared when the variable is re-assigned
 	 * (re-borrowed or re-owned).
 	 */
 	borrow_invalidated?: boolean;
+	/** The owner whose change invalidated it, for the message. */
+	invalidated_by?: string;
 	/**
 	 * True for an ELEMENT BORROW (`ref T x = container.at(i)` → the slot
 	 * pointer, the for-of desugar's loop binding, or a pure element-borrow
@@ -274,6 +279,8 @@ export default interface StackValue {
 	 * invalidated_view_structs); reading a view field afterwards is rejected.
 	 */
 	view_field_owners?: Set<string>;
+	/** The paths borrowed below each of `view_field_owners`; none recorded = unknown. */
+	view_field_paths?: Map<string, string[]>;
 	/** How many loops deep the value was last assigned (loop_borrows.ts). */
 	retaken_depth?: number;
 	/** The same for its `view` fields, by name. */

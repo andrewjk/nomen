@@ -8,6 +8,7 @@ import check_block_node from "./check_block_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
+import { merge_borrows } from "./utils/borrow_edges.ts";
 import clone_status from "./utils/clone_status.ts";
 import { apply_bounds, merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
 import { merge_null_state } from "./utils/may_be_null.ts";
@@ -95,12 +96,6 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 				value.is_set = true;
 			}
 		}
-
-		// Borrow invalidation: a borrow invalidated in any case (or else) that
-		// can fall through is invalidated afterwards — either may have run.
-		if (branch_statuses.some((bs) => bs.values[i]?.borrow_invalidated)) {
-			value.borrow_invalidated = true;
-		}
 	}
 
 	// Moved-variable reconciliation across the arms (same merge as if/else):
@@ -147,6 +142,7 @@ export default function check_switch_node(switch_node: SwitchNode, status: Check
 		} else {
 			arms.push(status);
 		}
+		merge_borrows(status, arms);
 		merge_scalar_bounds(status, arms);
 		merge_path_bounds(status, arms);
 		merge_null_state(status, arms);

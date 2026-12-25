@@ -1,6 +1,15 @@
 import add_error from "../../add_error.ts";
+import { clone_type } from "../../nodes/clone_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
+import {
+	type BorrowEdge,
+	type BorrowState,
+	borrow_state,
+	edge_fields,
+	merge_borrows,
+	same_edges,
+} from "./borrow_edges.ts";
 
 /**
  * Borrows across a loop's passes. A body is checked once, top to bottom, but
@@ -19,13 +28,13 @@ export interface LoopBorrows {
 	/** Reads of a value as the pass found it, by its index in `values`. */
 	reads: Map<number, LoopRead>;
 	/** The same for a struct's `view` fields, by `line.text`. */
-	field_reads: Map<string, number>;
+	field_reads: Map<string, LoopRead>;
 	/** What the body invalidated: which values it would hit, and when. */
-	invalidations: { at: number; hits: (value: StackValue) => boolean }[];
-	/** The outer values wherever a `continue` starts the next pass. */
-	continued: StackValue[][];
-	/** The indexes of values invalidated where a `break` leaves the loop. */
-	broke: Set<number>;
+	invalidations: { at: number; owner: string; hits: (value: StackValue) => boolean }[];
+	/** The borrows wherever a `continue` starts the next pass. */
+	continued: BorrowState[];
+	/** The borrows wherever a `break` leaves the loop. */
+	broke: BorrowState[];
 	/** The view fields already stale before the loop. */
 	stale_before: Set<string>;
 }
@@ -47,14 +56,14 @@ export function enter_loop_borrows(body: CheckStatus, base: number): LoopBorrows
 		field_reads: new Map(),
 		invalidations: [],
 		continued: [],
-		broke: new Set(),
+		broke: [],
 		stale_before: new Set(stale_fields(body)),
 	};
 	body.loop_borrows = [...(body.loop_borrows ?? []), frame];
 	return frame;
 }
 
-function stale_fields(status: CheckStatus): string[] {
+function stale_fields(status: BorrowState): string[] {
 	const fields = [...(status.invalidated_view_fields ?? [])];
 	return [
 		...fields.flatMap(([root, names]) => [...names].map((name) => `${root}.${name}`)),
@@ -94,7 +103,10 @@ export function note_view_field_read(
 	for (const [depth, frame] of status.loop_borrows.entries()) {
 		if (index >= frame.base || (value.retaken_depth ?? 0) > depth) continue;
 		if ((value.retaken_fields?.get(field) ?? 0) > depth) continue;
-		if (!frame.field_reads.has(key)) frame.field_reads.set(key, start);
+		const at = ++frame.clock;
+		const read = frame.field_reads.get(key);
+		if (read) Object.assign(read, { last_start: start, last_at: at });
+		else frame.field_reads.set(key, { name: key, start, last_start: start, last_at: at });
 	}
 }
 
@@ -106,26 +118,43 @@ export function note_retaken(value: StackValue, status: CheckStatus, field?: str
 	else value.retaken_fields = new Map(value.retaken_fields).set(field, depth);
 }
 
-export function note_invalidation(hits: (value: StackValue) => boolean, status: CheckStatus): void {
+export function note_invalidation(
+	hits: (value: StackValue) => boolean,
+	status: CheckStatus,
+	owner: string,
+): void {
 	for (const frame of status.loop_borrows ?? []) {
-		frame.invalidations.push({ at: ++frame.clock, hits });
+		frame.invalidations.push({ at: ++frame.clock, owner, hits });
 	}
+}
+
+/** What a struct's `view` field points into, as a view variable of its own would. */
+function held_by_field(value: StackValue, field: string): StackValue {
+	const known = value.view_field_source_of?.get(field);
+	const unattributed = value.view_field_unattributed_owners ?? [];
+	const owners =
+		known === undefined ? [...(value.view_field_owners ?? [])] : [known, ...unattributed];
+	const edges = owners.flatMap((owner): BorrowEdge[] => {
+		const paths = value.view_field_paths?.get(owner);
+		return paths ? paths.map((via) => ({ owner, via })) : [{ owner }];
+	});
+	const type = clone_type(value.type);
+	type.is_view = true;
+	return { ...value, type, has_view_borrows: undefined, ...edge_fields(edges) };
 }
 
 /** A `break` or `continue` leaves the body with the values as they are here. */
 export function note_loop_exit(kind: "break" | "continue", status: CheckStatus): void {
 	const frame = status.loop_borrows?.at(-1);
 	if (!frame) return;
-	const outer = status.values.slice(0, frame.base);
-	outer.forEach((v, i) => {
-		if (v.borrow_invalidated) frame.broke.add(i);
-	});
-	if (kind === "continue") frame.continued.push(outer.map((v) => ({ ...v })));
+	const ways_out = kind === "continue" ? frame.continued : frame.broke;
+	ways_out.push(borrow_state(status));
 }
 
 /**
  * After the body: report each read that finds a dead borrow on the next pass,
- * and carry what an early exit left invalidated to the code after the loop.
+ * and carry what the body leaves borrowed or invalidated to the code after the
+ * loop.
  */
 export function settle_loop_borrows(
 	frame: LoopBorrows,
@@ -133,7 +162,7 @@ export function settle_loop_borrows(
 	status: CheckStatus,
 	falls_through: boolean,
 ): void {
-	const ends = [...frame.continued, ...(falls_through ? [body.values] : [])];
+	const ends = [...frame.continued, ...(falls_through ? [body] : [])];
 	const seen = new Set(status.errors.map((e) => `${e.code} ${e.start}`));
 	const report = (name: string, start: number, owner?: string) => {
 		if (seen.has(`borrow_invalidated_mutation ${start}`)) return;
@@ -146,30 +175,45 @@ export function settle_loop_borrows(
 		);
 	};
 	for (const [index, read] of frame.reads) {
-		for (const values of ends) {
+		for (const { values } of ends) {
 			const end = values[index];
 			if (!end) continue;
 			if (end.borrow_invalidated) {
 				// Already dead before the loop: its own error says so.
 				if (!status.values[index].borrow_invalidated) {
-					report(read.name, read.start, end.borrowed_from);
+					report(read.name, read.start, end.invalidated_by ?? end.borrowed_from);
 				}
 				continue;
 			}
 			// Taken from another owner during the pass, and that owner is
 			// changed near the top of the body, before the read.
-			if (!end.retaken_depth || !end.borrowed_from) continue;
-			const dies = frame.invalidations.some((i) => i.at < read.last_at && i.hits(end));
-			if (dies) report(read.name, read.last_start, end.borrowed_from);
+			if (!end.borrowed_from) continue;
+			if (!end.retaken_depth && same_edges(end, status.values[index])) continue;
+			const dies = frame.invalidations.find((i) => i.at < read.last_at && i.hits(end));
+			if (dies) report(read.name, read.last_start, dies.owner);
 		}
 	}
 	if (ends.length) {
-		const stale = new Set(stale_fields(body));
-		for (const [key, start] of frame.field_reads) {
-			const root = key.split(".")[0];
+		const stale = new Set(ends.flatMap(stale_fields));
+		for (const [key, read] of frame.field_reads) {
+			const [root, ...path] = key.split(".");
 			const dead = [key, root].some((k) => stale.has(k) && !frame.stale_before.has(k));
-			if (dead) report(key, start);
+			if (dead) report(key, read.start);
+			// Taken from another owner during the pass, as above.
+			const index = status.values.findLastIndex((v) => v.name === root);
+			for (const { values } of ends) {
+				const end = values[index];
+				if (dead || !end) continue;
+				const field = path.join(".");
+				const before = held_by_field(status.values[index], field);
+				const held = held_by_field(end, field);
+				const is_retaken = !!end.retaken_depth || !!end.retaken_fields?.get(field);
+				if (!is_retaken && same_edges(held, before)) continue;
+				const dies = frame.invalidations.find((i) => i.at < read.last_at && i.hits(held));
+				if (dies) report(key, read.last_start, dies.owner);
+			}
 		}
 	}
-	for (const index of frame.broke) status.values[index].borrow_invalidated = true;
+	// (The body may not have run at all: the state before it is a way here too.)
+	merge_borrows(status, [status, ...ends, ...frame.broke]);
 }

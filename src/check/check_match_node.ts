@@ -18,6 +18,7 @@ import { type_contains_unresolved_param } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
+import { merge_borrows } from "./utils/borrow_edges.ts";
 import clone_status from "./utils/clone_status.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
@@ -288,12 +289,6 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 				value.is_set = true;
 			}
 		}
-
-		// Borrow invalidation: a borrow invalidated in any case (or else) that
-		// can fall through is invalidated afterwards — either may have run.
-		if (branch_statuses.some((bs) => bs.values[i]?.borrow_invalidated)) {
-			value.borrow_invalidated = true;
-		}
 	}
 
 	// Moved-variable reconciliation across the arms (same merge as if/else):
@@ -333,6 +328,7 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 			if (branch && !block_always_returns(branch)) arms.push(bs);
 		});
 		if (!match_is_exhaustive(match_node, match_type, status)) arms.push(status);
+		merge_borrows(status, arms);
 		merge_scalar_bounds(status, arms);
 		merge_path_bounds(status, arms);
 		merge_null_state(status, arms);

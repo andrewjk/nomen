@@ -104,6 +104,7 @@ import { lift_literal_arms } from "./utils/lift_literals.ts";
 import { literal_array_length, literal_length_of } from "./utils/literal_length.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { may_store_param } from "./utils/may_store_param.ts";
+import { move_variable } from "./utils/moved_variables.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
@@ -1519,8 +1520,7 @@ export default function check_function_call(
 						);
 					} else if (!status.moved_variables?.has(param_value)) {
 						enforce_root_not_frozen(param_value, status, param.start);
-						if (!status.moved_variables) status.moved_variables = new Set();
-						status.moved_variables.add(param_value);
+						move_variable(param_value, status);
 					}
 				}
 			} else if (
@@ -1551,8 +1551,7 @@ export default function check_function_call(
 					// `async` block exits) cannot be mutable-passed — the callee
 					// could write through it mid-task.
 					enforce_root_not_frozen(param_value, status, param.start);
-					if (!status.moved_variables) status.moved_variables = new Set();
-					status.moved_variables.add(param_value);
+					move_variable(param_value, status);
 				}
 			}
 		}

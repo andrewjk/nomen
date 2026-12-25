@@ -177,7 +177,8 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	// 3`) writes to what it points at.
 	const is_replaced = status.is_assignment_target && status.access_target !== node;
 	if (decl_value?.borrow_invalidated && !is_replaced) {
-		const owner = decl_value.borrowed_from ? ` of '${decl_value.borrowed_from}'` : "";
+		const changed = decl_value.invalidated_by ?? decl_value.borrowed_from;
+		const owner = changed ? ` of '${changed}'` : "";
 		add_error(
 			status,
 			"borrow_invalidated_mutation",

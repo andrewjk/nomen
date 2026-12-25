@@ -8,6 +8,7 @@ import type Type from "../../nodes/Type.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { invalidate_borrows_of, revert_hoisted_element_borrows } from "./borrow.ts";
+import { edges_of } from "./borrow_edges.ts";
 import {
 	call_writes,
 	destructor_writes,
@@ -26,7 +27,7 @@ import {
 	grow_field,
 	invalidate_token_facts,
 } from "./flow_bounds.ts";
-import { lent_place, place_of } from "./param_aliasing.ts";
+import { lent_places, place_of } from "./param_aliasing.ts";
 import { enforce_not_iterated } from "./spawn_region.ts";
 
 /**
@@ -166,9 +167,9 @@ export function check_global_arguments(
 			!type?.is_view && !type?.is_array && !!type && SCALARS.test(type.name ?? "");
 		if (is_plain_value && !is_ref) return;
 		const arg = i < offset ? receiver : written[i - offset];
-		const place = global_place(arg, i < offset ? undefined : places[i - offset], status);
-		if (!place) return;
-		const write = writes.find((w) => overlap(w.path.split("."), place));
+		const reached = global_places(arg, i < offset ? undefined : places[i - offset], status);
+		const place = reached.find((p) => writes.some((w) => overlap(w.path.split("."), p)));
+		const write = place && writes.find((w) => overlap(w.path.split("."), place));
 		if (!write) return;
 		add_error(
 			status,
@@ -187,17 +188,19 @@ function overlap(a: string[], b: string[]): boolean {
 	return true;
 }
 
-/** The place in a global that an argument is, or points into. */
-function global_place(
+/** The places in globals that an argument is, or points into. */
+function global_places(
 	arg: BaseNode | undefined,
 	place: string[] | undefined,
 	status: CheckStatus,
-): string[] | undefined {
-	const at = place ?? (arg && (place_of(arg) ?? lent_place(arg, status)));
-	if (!at) return undefined;
-	if (mutable_global(at[0], status)) return at;
-	const owner = status.values.findLast((v) => v.name === at[0])?.borrowed_from;
-	return owner && mutable_global(owner, status) ? [owner] : undefined;
+): string[][] {
+	const named = place ?? place_of(arg);
+	const places = named ? [named] : arg ? lent_places(arg, status) : [];
+	return places.flatMap((at) => {
+		if (mutable_global(at[0], status)) return [at];
+		const owners = edges_of(status.values.findLast((v) => v.name === at[0])).map((e) => e.owner);
+		return owners.filter((owner) => mutable_global(owner, status)).map((owner) => [owner]);
+	});
 }
 
 /**

@@ -544,12 +544,8 @@ pub func main = (int n) {
 			).toBe(false);
 		});
 
-		test("an unattributable embedded merge keeps the wholesale poison", () => {
-			// `o.inner = inner` folds `inner`'s owners into `o` without field
-			// attribution: mutating `inner`'s source poisons `o` wholesale —
-			// even `o`'s direct view fields (today's behavior, kept as the
-			// conservative fallback).
-			expect(
+		test("a struct stored in a field keeps its own fields' sources", () => {
+			const read = (field: string) =>
 				errors(`
 import System
 struct Inner {
@@ -567,11 +563,12 @@ pub func main = (int n) {
 	if n > 0 {
 		o.inner = inner
 		doc = "XXXX"
-		Console.write(o.first.to_string())
+		Console.write(o.${field}.to_string())
 	}
 	Console.write("x")
-}`).some((m) => m.includes("invalidated")),
-			).toBe(true);
+}`).filter((m) => m.includes("invalidated"));
+			expect(read("inner.text")).toHaveLength(1);
+			expect(read("first")).toEqual([]);
 		});
 
 		test("escaping a view-carrying struct to an outer scope is rejected", () => {

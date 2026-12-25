@@ -7,9 +7,10 @@ import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
+import { edges_of, set_edges, type BorrowEdge } from "./borrow_edges.ts";
 import { is_indexable } from "./indexable.ts";
 import { note_invalidation } from "./loop_borrows.ts";
-import { is_owning_ref_type } from "./ownership.ts";
+import { is_class_type, is_owning_ref_type } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 import value_from_value_node from "./value_from_value_node.ts";
 
@@ -59,7 +60,7 @@ function rooted_at_temporary(node: BaseNode): boolean {
 }
 
 /** A non-scalar value that is freshly made (not a place, literal or borrow). */
-function is_temporary_value(node: BaseNode): boolean {
+export function is_temporary_value(node: BaseNode): boolean {
 	const t = (node as { type?: Type }).type;
 	if (t?.name && !t.is_array && SCALAR_NAMES.has(t.name)) return false;
 	switch (node.node_type) {
@@ -265,11 +266,26 @@ function is_element_load_pure_borrow(access: AccessNode, status: CheckStatus): b
 	const func_access = access.access as AccessFunctionCallNode;
 	if (func_access.owned_return) return false;
 	if (!call_returns_borrow(func_access)) return false;
-	const t = type_from_value_node(access, status);
+	return loads_alias(type_from_value_node(access, status), status);
+}
+
+/** Whether a value of this struct type, read out of its owner, still shares its memory. */
+function loads_alias(t: Type | undefined, status: CheckStatus): boolean {
 	if (!t?.name || t.is_view || t.is_array) return false;
 	const elem = status.structs.find((s) => s.name === t.name && !s.is_simple_type && !s.is_generic);
 	if (!elem || elem.is_class) return false;
 	return element_load_aliases_destroy_state(elem, status);
+}
+
+/** Whether a `ref out` call hands out its owner's memory rather than a copy of the value. */
+export function lends_storage(
+	node: BaseNode,
+	type: Type | undefined,
+	status: CheckStatus,
+): boolean {
+	if (!type?.name || !call_returns_borrow(node)) return false;
+	if (type.name === "string") return !type.is_array;
+	return is_borrowed_return(type, status) || loads_alias(type, status);
 }
 
 /**
@@ -292,6 +308,7 @@ export function borrowed_via_of(node: BaseNode, status: CheckStatus): string | u
 		const access = node as AccessNode;
 		if (access.access.node_type === "access_field") {
 			const tail = borrowed_via_of(access.target, status);
+			if (is_partial_path(access.target, status)) return tail;
 			const field = (access.access as { name?: string }).name ?? "";
 			return field ? (tail ? `${tail}.${field}` : field) : tail;
 		}
@@ -308,6 +325,21 @@ export function borrowed_via_of(node: BaseNode, status: CheckStatus): string | u
 		return decl?.borrowed_via;
 	}
 	return undefined;
+}
+
+/**
+ * Whether the path to `node` skips a step: a call's result is somewhere below
+ * its receiver, but not where (`h.nested()` may be `h.inner`), so a field
+ * after it can't be added to the path.
+ */
+export function is_partial_path(node: BaseNode, status: CheckStatus): boolean {
+	if (node.node_type === "value") {
+		const decl = status.values.findLast((v) => v.name === (node as ValueNode).value);
+		return !!decl?.borrowed_from && !decl.borrowed_via;
+	}
+	if (node.node_type !== "access") return node.node_type === "func_call";
+	const { target, access } = node as AccessNode;
+	return access.node_type === "access_func" || is_partial_path(target, status);
 }
 
 /**
@@ -417,9 +449,15 @@ function place_index_disjoint(
  */
 export function downgrade_place_stamps(name: string, status: CheckStatus) {
 	for (const v of status.values) {
-		if (v.borrowed_via) {
-			const { path, index } = split_place_via(v.borrowed_via);
-			if (index === name) v.borrowed_via = path || undefined;
+		const edges = edges_of(v);
+		if (edges.some((e) => split_place_via(e.via).index === name)) {
+			set_edges(
+				v,
+				edges.map((e) => {
+					const { path, index } = split_place_via(e.via);
+					return index === name ? { ...e, via: path || undefined } : e;
+				}),
+			);
 		}
 		if (v.disjoint_with?.delete(name) && v.disjoint_with.size === 0) {
 			v.disjoint_with = undefined;
@@ -498,9 +536,24 @@ export function is_element_borrow_value(value: BaseNode | undefined, status: Che
  * self` receiver path keeps poisoning everything).
  */
 export function invalidate_element_borrows_of(status: CheckStatus, owner: string) {
-	const hits = (v: StackValue) => v.borrowed_from === owner && !!v.is_element_borrow;
-	for (const v of status.values) if (hits(v)) v.borrow_invalidated = true;
-	note_invalidation(hits, status);
+	const decl = status.values.findLast((v) => v.name === owner);
+	// (A class instance outlives the reassignment, and so do its strings.)
+	const frees_strings = !decl?.type?.name || !is_class_type(decl.type.name, status);
+	const hits = (v: StackValue) => {
+		const is_lent_string = v.type?.name === "string" && !v.type.is_array && !v.type.is_view;
+		const dies = (e: BorrowEdge) => !!e.is_element || (is_lent_string && frees_strings);
+		return edges_of(v).some((e) => e.owner === owner && dies(e));
+	};
+	invalidate(hits, owner, status);
+}
+
+function invalidate(hits: (v: StackValue) => boolean, owner: string, status: CheckStatus) {
+	for (const v of status.values) {
+		if (!hits(v)) continue;
+		v.borrow_invalidated = true;
+		v.invalidated_by = owner;
+	}
+	note_invalidation(hits, status, owner);
 }
 
 /**
@@ -531,38 +584,80 @@ export function invalidate_view_borrows_of(status: CheckStatus, owner: string, f
 	// With a declared field-effect set (FIELD_EFFECTS.md), only the
 	// borrows taken through a declared field die; a view slice
 	// borrowed from another field of the same owner survives.
-	const hits = (v: StackValue) =>
-		v.borrowed_from === owner &&
-		!!v.type?.is_view &&
-		(fields === undefined || declared_fields_cover_path(fields, v.borrowed_via));
-	note_invalidation(hits, status);
+	const dies = (e: BorrowEdge) =>
+		e.owner === owner && (fields === undefined || declared_fields_cover_path(fields, e.via));
+	invalidate((v) => !!v.type?.is_view && edges_of(v).some(dies), owner, status);
 	for (const v of status.values) {
-		if (!v.borrowed_from && !v.view_field_owners?.size) continue;
-		const field_borrows = v.has_view_borrows && !!v.view_field_owners?.has(owner);
-		if (v.borrowed_from === owner && v.type?.is_view) {
-			if (hits(v)) v.borrow_invalidated = true;
-		} else if (field_borrows) {
-			const attributed = v.view_field_source_of
-				? [...v.view_field_source_of.entries()].filter(([, src]) => src === owner)
-				: [];
-			const unattributed = v.view_field_unattributed_owners?.has(owner) ?? false;
-			if (attributed.length > 0 && !unattributed) {
-				// Precise: only the fields sourced from this owner die.
-				if (!status.invalidated_view_fields) status.invalidated_view_fields = new Map();
-				let fields_set = status.invalidated_view_fields.get(v.name);
-				if (!fields_set) {
-					fields_set = new Set();
-					status.invalidated_view_fields.set(v.name, fields_set);
-				}
-				for (const [field] of attributed) fields_set.add(field);
-			} else {
-				// Unattributable dependency on this owner: wholesale (today's
-				// behavior — every view field of the instance is rejected).
-				if (!status.invalidated_view_structs) status.invalidated_view_structs = new Set();
-				status.invalidated_view_structs.add(v.name);
-			}
-		}
+		if (!v.type?.is_view) invalidate_view_fields_of(v, owner, status);
 	}
+}
+
+/** Reject later reads of the `view` fields of `v` that point into `owner`. */
+function invalidate_view_fields_of(v: StackValue, owner: string, status: CheckStatus) {
+	if (!v.has_view_borrows || !v.view_field_owners?.has(owner)) return;
+	const attributed = [...(v.view_field_source_of ?? [])].filter(([, src]) => src === owner);
+	if (attributed.length > 0 && !v.view_field_unattributed_owners?.has(owner)) {
+		// Precise: only the fields sourced from this owner die.
+		status.invalidated_view_fields ??= new Map();
+		const stale = status.invalidated_view_fields.get(v.name) ?? new Set();
+		for (const [field] of attributed) stale.add(field);
+		status.invalidated_view_fields.set(v.name, stale);
+	} else {
+		// A dependency no field is known to hold: every view field is rejected.
+		(status.invalidated_view_structs ??= new Set()).add(v.name);
+	}
+}
+
+/**
+ * A store to a field (`h.name = "x"`) frees what the field held: invalidate
+ * the borrows that point into it. One taken from another field stays valid; one
+ * whose path isn't known (`h.label()`) doesn't. Callers skip fields that own
+ * nothing.
+ *
+ * Boxed instances borrowed with `ref` are left alone: replacing the box
+ * they came from is allowed today.
+ */
+export function invalidate_borrows_of_store(status: CheckStatus, stored: AccessNode) {
+	const owner = ultimate_owner(stored, status);
+	if (!owner) return;
+	const via = borrowed_via_of(stored, status);
+	const path = via && !is_partial_path(stored.target, status) ? path_steps(via) : [];
+	let base: BaseNode = stored;
+	while (base.node_type === "access") base = (base as AccessNode).target;
+	// `ref e = xs.at(0); e.name = "x"`: `e` is what was written through.
+	const written = base.node_type === "value" ? (base as ValueNode).value : undefined;
+
+	const overlaps = (borrowed: string | undefined) => {
+		if (!borrowed || !path.length) return true;
+		const steps = path_steps(borrowed);
+		const shared = Math.min(steps.length, path.length);
+		return steps.slice(0, shared).every((step, i) => step === path[i]);
+	};
+	const hits = (v: StackValue): boolean => {
+		if (v.name === written || v.has_view_borrows) return false;
+		const is_text = v.type?.is_view || (v.type?.name === "string" && !v.type.is_array);
+		return edges_of(v).some((e) => {
+			if (e.owner !== owner) return false;
+			if (is_text) return overlaps(e.via);
+			// An element moves only when what holds it is replaced.
+			if (!e.is_element || !e.via || !path.length) return false;
+			return path_steps(e.via).length >= path.length && overlaps(e.via);
+		});
+	};
+	invalidate(hits, owner, status);
+	for (const v of status.values) {
+		if (v.name === written) continue;
+		const paths = v.view_field_paths?.get(owner);
+		if (!paths || paths.some(overlaps)) invalidate_view_fields_of(v, owner, status);
+	}
+}
+
+/** `items[0].name` → items, name: a store through one index may be to any. */
+export function path_steps(via: string): string[] {
+	return via
+		.replace(/\[[^\]]*\]/g, "")
+		.split(".")
+		.filter((step) => step && step !== "__value");
 }
 
 /**
@@ -605,19 +700,19 @@ export function invalidate_borrows_of(
 	fields?: string[],
 	place?: { via_prefix: string; index?: BaseNode },
 ) {
-	const hits = (v: StackValue): boolean => {
-		if (v.borrowed_from !== owner || v.has_view_borrows) return false;
-		if (place && v.is_element_borrow && via_under_prefix(v.borrowed_via, place.via_prefix)) {
+	const dies = (e: BorrowEdge): boolean => {
+		if (e.owner !== owner) return false;
+		if (place && e.is_element && via_under_prefix(e.via, place.via_prefix)) {
 			// Place-scoped: survive only when the slot written is provably
 			// a different one.
-			return !place_index_disjoint(v.borrowed_via, place.index, status);
+			return !place_index_disjoint(e.via, place.index, status);
 		}
 		if (
 			fields !== undefined &&
 			fields.length > 0 &&
-			v.is_element_borrow &&
-			split_place_via(v.borrowed_via).index !== undefined &&
-			split_place_via(v.borrowed_via).path === ""
+			e.is_element &&
+			split_place_via(e.via).index !== undefined &&
+			split_place_via(e.via).path === ""
 		) {
 			// A pure-index stamp (`[0]` — bare-receiver slot borrow) under a
 			// NON-modeled mutator: the stamp carries no field, and the
@@ -625,10 +720,9 @@ export function invalidate_borrows_of(
 			// set of that receiver's methods names → poisoned.
 			return true;
 		}
-		return fields === undefined || declared_fields_cover_path(fields, v.borrowed_via);
+		return fields === undefined || declared_fields_cover_path(fields, e.via);
 	};
-	for (const v of status.values) if (hits(v)) v.borrow_invalidated = true;
-	note_invalidation(hits, status);
+	invalidate((v) => !v.has_view_borrows && edges_of(v).some(dies), owner, status);
 	// A ref-mutation of an owner also invalidates struct view-field borrows.
 	invalidate_view_borrows_of(status, owner, fields);
 }
@@ -687,22 +781,6 @@ export function revert_element_borrow_decl(decl: import("../../nodes/Declaration
 			// read spelling the call was checked as.
 			call.name = slot_load_spelling(call.name);
 			call.is_element_slot_load = false;
-		}
-	}
-}
-
-/**
- * Carry borrow invalidations performed inside a cloned branch status back into
- * the enclosing status. A borrow invalidated in any branch that can fall
- * through (or any loop-body iteration) is considered invalidated afterwards —
- * a conservative union, since either path may have executed. Without this,
- * invalidations vanish with the discarded branch clone and the borrow could be
- * read after the block.
- */
-export function persist_invalidated(status: CheckStatus, branch: CheckStatus) {
-	for (let i = 0; i < status.values.length; i++) {
-		if (branch.values[i]?.borrow_invalidated) {
-			status.values[i].borrow_invalidated = true;
 		}
 	}
 }

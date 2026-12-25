@@ -6,6 +6,7 @@ import check_block_node from "./check_block_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
+import { merge_borrows } from "./utils/borrow_edges.ts";
 import clone_status from "./utils/clone_status.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import { merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
@@ -139,15 +140,6 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 				value.is_set = true;
 			}
 		}
-
-		// Borrow invalidation: a borrow invalidated in any branch that can fall
-		// through is invalidated afterwards (either path may have executed).
-		if (if_falls_through && if_status.values[i]?.borrow_invalidated) {
-			value.borrow_invalidated = true;
-		}
-		if (else_falls_through && else_status.values[i]?.borrow_invalidated) {
-			value.borrow_invalidated = true;
-		}
 	}
 
 	// Bounds: a `var` reassigned in an arm that falls through must not keep its
@@ -161,6 +153,7 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 		...(if_falls_through ? [if_status] : []),
 		...(else_falls_through ? [else_status] : []),
 	];
+	merge_borrows(status, arms);
 	merge_scalar_bounds(status, arms);
 	merge_path_bounds(status, arms);
 

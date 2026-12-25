@@ -5188,18 +5188,23 @@ pub mv struct UserList: Viewable {
 is `end <= cap`. A method that delegates to it must require, or prove, a bound no
 larger than that capacity.
 
-A `view` borrows from its source, so the borrow checker enforces two rules:
+A `view` borrows from its source, so the borrow checker enforces three rules:
 
 - **Non-escaping.** You can't assign a view to a variable in an outer scope,
-  because it must not outlive its source. You can _return_ a view only if it
-  borrows from `self`. This is how a `slice` method hands its result to the
-  caller, where the view borrows from the value you called it on. Returning a
-  view that borrows from a plain parameter is rejected.
+  because it must not outlive its source. You can _return_ a view that borrows
+  from `self`, or one you were passed. This is how a `slice` method hands its
+  result to the caller, where the view borrows from the value you called it on.
+  Slicing a parameter and returning the slice is rejected.
 - **Invalidation.** Reassigning the source (`nums = [...]`) frees the buffer the
   view points into. The view becomes invalid, and reading it is a compile error.
   Slice again after the source changes. In a loop, a change further down the body
   comes before the next pass, so a view taken before the loop can't be read at
   the top of a body that changes its source. The same goes for a `ref` borrow.
+  Storing a field frees what it held, so it invalidates views taken from it.
+- **Every possible source counts.** A view returned by a call borrows from each
+  argument it could have come from, because the caller reads only the signature.
+  A view set in one arm of a branch may borrow from what either path gave it.
+  Changing any of them invalidates it.
 
 ```
 func bad = (int[] a: a.length >= 2, out view int) {
@@ -5225,6 +5230,15 @@ for i of 0..3 {
     Console.write("\{v.length}")  // Error: invalidated later in this loop
     s = "pass \{i}"
 }
+```
+
+```
+func same = (view string s, out view string) => s
+
+var name = "ada".copy()
+view v = same(name)
+name = "grace".copy()
+Console.write("\{v.length}")  // Error: v may point into the old name
 ```
 
 #### Views in structs
@@ -5279,7 +5293,8 @@ func make_line = (out Line) {
 To keep many records over one long-lived buffer, store `(start, length)` integers
 and slice again when you need the data. The records can't outlive the source, so
 the scope itself provides the check. Changing a source invalidates every bundle
-that borrows from it, until you point the field somewhere valid again:
+that borrows from it, until you point the field somewhere valid again. A
+`.copy()` of a bundle borrows from the same sources:
 
 ```
 var doc = "name other"

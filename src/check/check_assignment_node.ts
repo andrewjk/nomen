@@ -12,7 +12,6 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
 import clone_node, { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
-import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
@@ -26,18 +25,16 @@ import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { holds_async_scoped, mark_holds_async_scoped } from "./utils/async_scoped_escape.ts";
 import {
-	borrow_depth_of,
-	borrow_owner_of,
-	borrowed_via_of,
 	downgrade_place_stamps,
-	element_borrow_place_via,
+	invalidate_borrows_of_store,
 	invalidate_element_borrows_of,
 	invalidate_view_borrows_of,
-	is_element_borrow_value,
 	lends_temporary,
 	revert_hoisted_element_borrows,
 } from "./utils/borrow.ts";
+import { deepest, edges_of, set_edges } from "./utils/borrow_edges.ts";
 import { is_box_type } from "./utils/box.ts";
+import { borrowed_edges, lends_result, value_borrow_depth } from "./utils/call_borrows.ts";
 import { borrows_closure, value_owns_closure } from "./utils/captures.ts";
 import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
@@ -54,7 +51,11 @@ import {
 import { element_read_owner_error } from "./utils/element_read_copy.ts";
 import { writes_place } from "./utils/eval_order.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
-import { root_and_path_of, verify_field_effects_at_assignment } from "./utils/field_effects.ts";
+import {
+	field_can_displace,
+	root_and_path_of,
+	verify_field_effects_at_assignment,
+} from "./utils/field_effects.ts";
 import {
 	snapshot_bounds,
 	track_assignment_bounds,
@@ -75,6 +76,7 @@ import { lift_literal_arms } from "./utils/lift_literals.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import { note_retaken } from "./utils/loop_borrows.ts";
 import { value_may_be_null } from "./utils/may_be_null.ts";
+import { move_variable } from "./utils/moved_variables.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
 import {
@@ -101,17 +103,16 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
 import { record_field_facts, sibling_field_facts } from "./utils/value_facts.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
-	ctor_call_view_borrow,
-	ctor_call_view_field_sources,
+	held_view_fields,
+	held_views,
 	merge_view_borrows_into_var,
-	propagate_view_borrows,
-	propagate_view_field_poison,
 	refresh_view_field,
 	root_var_of,
+	set_stale_views,
+	store_held_views,
 	struct_has_view_fields,
 	type_can_carry_view_borrow,
-	view_fields_invalidated,
-	view_source_borrow_info,
+	view_source_borrows,
 } from "./utils/view_fields.ts";
 
 /** The most elements a fixed-size array assignment from another array
@@ -977,8 +978,7 @@ export default function check_assignment_node(
 						if (!(assign.right_value as ValueNode).is_moved) {
 							(assign.right_value as ValueNode).is_moved = true;
 						}
-						if (!status.moved_variables) status.moved_variables = new Set();
-						status.moved_variables.add(src_name!);
+						move_variable(src_name!, status);
 					}
 				}
 				// A trait-typed source falls through: the handle aliases.
@@ -1261,28 +1261,18 @@ export default function check_assignment_node(
 		const lhs_access = assign.left_value as AccessNode;
 		const lhs_field = lhs_access.access as AccessFieldNode;
 		if (lhs_field.type?.is_view) {
-			const root = root_var_of(lhs_access.target);
-			const rhs = assign.right_value;
-			let infos: Map<string, import("./utils/view_fields.ts").BorrowInfo> | undefined;
-			if (rhs.node_type === "func_call") {
-				infos = ctor_call_view_borrow(rhs as FunctionCallNode, status);
-				if (infos?.size)
-					merge_view_borrows_into_var(root, infos, status, {
-						field: lhs_field.name,
-						fresh: true,
-					});
-			}
-			const info = view_source_borrow_info(rhs, status);
+			const located = root_and_path_of(lhs_access);
+			const root = located?.root ?? root_var_of(lhs_access.target);
+			const field = located?.path.join(".") ?? lhs_field.name;
+			const infos = view_source_borrows(assign.right_value, status);
 			const holder = status.values.findLast((v) => v.name === root);
-			if (holder) note_retaken(holder, status, lhs_field.name);
-			if (info) {
-				merge_view_borrows_into_var(root, new Map([[info.owner ?? "", info]]), status, {
-					field: lhs_field.name,
-				});
-			} else if (!infos?.size && root && view_fields_invalidated(root, status, lhs_field.name)) {
+			if (holder) note_retaken(holder, status, field);
+			if (infos.size) {
+				merge_view_borrows_into_var(root, infos, status, { field });
+			} else {
 				// Re-pointing from an unconditional source (a literal / const)
 				// re-points exactly this field — sibling staleness survives.
-				refresh_view_field(root, lhs_field.name, status);
+				refresh_view_field(root, field, status);
 			}
 		} else if (lhs_field.type?.name && struct_has_view_fields(lhs_field.type.name, status)) {
 			// An EMBEDDED view-carrying struct store (`o.inner = inner`, where
@@ -1290,17 +1280,12 @@ export default function check_assignment_node(
 			// the value's borrows transitively. Merge the stored value's
 			// recorded owners into the root so escape checks and
 			// source-mutation invalidation cover the whole instance.
-			const root = root_var_of(lhs_access.target);
-			const rhs_name = value_from_value_node(assign.right_value);
-			const rhs_sv =
-				rhs_name !== undefined ? status.values.findLast((v) => v.name === rhs_name) : undefined;
-			if (root && rhs_sv?.has_view_borrows) {
-				const infos = new Map<string, import("./utils/view_fields.ts").BorrowInfo>();
-				for (const owner of rhs_sv.view_field_owners ?? []) {
-					infos.set(owner, { owner, depth: rhs_sv.borrow_depth });
-				}
-				merge_view_borrows_into_var(root, infos, status);
-			}
+			const located = root_and_path_of(lhs_access);
+			const held = held_views(assign.right_value, status);
+			store_held_views(located?.root, located?.path.join("."), held, status);
+		}
+		if (!lhs_field.type?.is_view && field_can_displace(lhs_field.type, status)) {
+			invalidate_borrows_of_store(status, lhs_access);
 		}
 	}
 
@@ -1391,8 +1376,7 @@ export default function check_assignment_node(
 					status,
 					assign.right_value.start,
 				);
-				if (!status.moved_variables) status.moved_variables = new Set();
-				status.moved_variables.add((assign.right_value as ValueNode).value);
+				move_variable((assign.right_value as ValueNode).value, status);
 			}
 		}
 	}
@@ -1432,8 +1416,7 @@ export default function check_assignment_node(
 		);
 		if (rhs_sv?.owns_closure) {
 			assign.right_value.is_moved = true;
-			if (!status.moved_variables) status.moved_variables = new Set();
-			status.moved_variables.add((assign.right_value as ValueNode).value);
+			move_variable((assign.right_value as ValueNode).value, status);
 		}
 	}
 
@@ -1748,78 +1731,56 @@ export default function check_assignment_node(
 	// ownership out, use `mv` (with swap). Within the same/inner scope the
 	// target simply becomes a borrow too.
 	if (!assign.swap && left_value.declaration === "var") {
-		const rhs_borrow_depth = borrow_depth_of(assign.right_value, status);
-		if (rhs_borrow_depth !== undefined) {
-			if (left_value.decl_depth !== undefined && left_value.decl_depth < rhs_borrow_depth) {
-				add_error(
-					status,
-					"borrow_escapes_scope_use",
-					`borrow escapes its scope — use 'mv' (with swap) to transfer ownership`,
-					assign.right_value.start,
-				);
-			} else {
-				left_value.borrow_depth = rhs_borrow_depth;
-				left_value.borrowed_from = borrow_owner_of(assign.right_value, status);
-				left_value.borrowed_via =
-					element_borrow_place_via(assign.right_value, status) ??
-					borrowed_via_of(assign.right_value, status);
-				left_value.is_element_borrow =
-					is_element_borrow_value(assign.right_value, status) || undefined;
-				// Re-assigning a (possibly invalidated) borrow refreshes it: the
-				// new value is a fresh borrow rooted at its own owner.
-				left_value.borrow_invalidated = false;
-			}
-			// Copying a struct whose view fields hold borrows transfers the
-			// dependency: the copy's pairs alias exactly the same sources
-			// (the escape-depth check above already ran on the merged depth).
-			const src_name = value_from_value_node(assign.right_value);
-			const src_sv =
-				assign.right_value.node_type === "value"
-					? status.values.findLast((v) => v.name === src_name)
-					: undefined;
-			if (src_sv?.has_view_borrows) {
-				propagate_view_borrows(left_value, src_sv);
-				// The copy aliases the same sources — mirror the source's
-				// staleness onto the receiving name (a copy of a poisoned
-				// struct must not read as fresh).
-				propagate_view_field_poison(src_sv.name, left_value.name, status);
-			}
-		} else if (
-			assign.right_value.node_type === "func_call" &&
-			type_from_value_node(assign.right_value, status)?.name &&
-			type_can_carry_view_borrow(type_from_value_node(assign.right_value, status), status)
-		) {
-			// A constructor call whose `view T` arguments borrow from named
-			// sources (`x = Line(doc.slice(0, 5), …)`): record those
-			// dependencies on the receiving variable so escape / invalidation
-			// checks see them. An argument rooted deeper than the variable's
-			// own declaration scope would let the borrow escape — rejected.
-			const infos = ctor_call_view_borrow(assign.right_value as FunctionCallNode, status);
-			if (infos?.size) {
-				for (const [, info] of infos) {
-					const depth = info.depth ?? status.scope_depth;
-					if (left_value.decl_depth !== undefined && left_value.decl_depth < depth) {
-						add_error(
-							status,
-							"borrow_escapes_scope_constructed",
-							`borrow escapes its scope — the constructed value would outlive its 'view' source`,
-							assign.right_value.start,
-						);
-						break;
-					}
-				}
-				merge_view_borrows_into_var(left_value.name, infos, status, {
-					fresh: true,
-					sources: ctor_call_view_field_sources(assign.right_value as FunctionCallNode, status),
-				});
-			}
-		} else if (assign.left_value.node_type === "value") {
-			// (A store through a borrow, `e.fuel = 3`, leaves it one.)
-			left_value.borrow_depth = undefined;
-			left_value.borrowed_from = undefined;
-			left_value.borrowed_via = undefined;
-			left_value.is_element_borrow = undefined;
+		const is_whole = assign.left_value.node_type === "value";
+		const is_view = !!type_from_value_node(assign.left_value, status)?.is_view;
+		const holds_views = is_whole && !is_view && type_can_carry_view_borrow(left_value.type, status);
+		const held = held_views(holds_views ? assign.right_value : undefined, status);
+		const rhs_borrow_depth = deepest([
+			value_borrow_depth(assign.right_value, status, is_view),
+			...[...held.owners.values()].map((info) => info.depth ?? status.scope_depth),
+		]);
+		const escapes =
+			rhs_borrow_depth !== undefined &&
+			left_value.decl_depth !== undefined &&
+			left_value.decl_depth < rhs_borrow_depth;
+		// (A string variable declared as a borrow stays one; others copy.)
+		const keeps_borrow = is_view || left_value.borrowed_from !== undefined;
+		if (escapes && assign.right_value.node_type === "func_call" && held.owners.size) {
+			add_error(
+				status,
+				"borrow_escapes_scope_constructed",
+				`borrow escapes its scope — the constructed value would outlive its 'view' source`,
+				assign.right_value.start,
+			);
+		} else if (escapes) {
+			add_error(
+				status,
+				"borrow_escapes_scope_use",
+				`borrow escapes its scope — use 'mv' (with swap) to transfer ownership`,
+				assign.right_value.start,
+			);
+		} else if (is_whole) {
+			const edges =
+				rhs_borrow_depth !== undefined || (keeps_borrow && lends_result(assign.right_value, status))
+					? borrowed_edges(assign.right_value, status, is_view)
+					: [];
+			// The new value is a fresh borrow of its own owners, or none.
+			left_value.borrow_depth = rhs_borrow_depth;
+			set_edges(
+				left_value,
+				edges.filter((e) => e.owner !== left_value.name),
+			);
 			left_value.borrow_invalidated = false;
+			left_value.invalidated_by = undefined;
+		} else if (rhs_borrow_depth !== undefined) {
+			// (A store through a borrow, `e.fuel = 3`, leaves it one.)
+			left_value.borrow_depth = deepest([left_value.borrow_depth, rhs_borrow_depth]);
+		}
+		if (holds_views) {
+			// Every `view` field was given a new value.
+			held.owners.delete(left_value.name);
+			Object.assign(left_value, held_view_fields(held));
+			set_stale_views(left_value.name, held, status);
 		}
 	}
 
@@ -1832,7 +1793,9 @@ export default function check_assignment_node(
 	// old instance alive until that reference's scope ends).
 	if (!assign.swap) {
 		assign.has_live_borrow = status.values.some(
-			(v) => v.borrowed_from === left_value_name || v.class_alias_of === left_value_name,
+			(v) =>
+				edges_of(v).some((e) => e.owner === left_value_name) ||
+				v.class_alias_of === left_value_name,
 		);
 	}
 

@@ -255,9 +255,9 @@ read sliced by hand. The ask was a System type (`SpanOrOwned`) holding a
 buffer and returns a `view string`, and a teardown that frees only the
 owned arm.
 
-**It can't be written as library code today.** A returned view may borrow
-only from `self`; the call site ties it to the receiver
-(check_return_node.ts). The read returns from the buffer (span arm) or from
+**It can't be written as library code today.** A body may return a slice
+only of `self` (check_return_node.ts), though call sites now tie a returned
+view to every argument, so that rule could be relaxed. The read returns from the buffer (span arm) or from
 the field's own string (owned arm), so whichever one isn't `self` is a
 view of a parameter and is rejected. That holds for a method on the
 field, a method on the buffer's owner, and a free function.
@@ -1098,30 +1098,25 @@ Left over from the fixes in `src/check/utils/callee_effects.ts`,
 - **A method of an unknown type.** The walk reads bodies before they are checked. Where it
   can't tell a receiver's type, it assumes any method of that name, so an unrelated
   method that writes a global can drop facts it doesn't need to.
-- **Retaking a borrow in both arms of an `if`** after its source changed still counts as
-  invalidated afterwards. The merge only ever adds invalidations. The program is valid;
-  assign the borrow once after the `if` instead.
 - **Waiting for a thread that wants a held lock.** Inside `with(jobs)`, a call to a helper
   whose `async` block starts and joins a thread that locks `jobs` never returns.
   `lock_already_held` skips calls made in another task, so it doesn't report this.
 
-## A view retaken from another owner in a branch keeps its old owner
+## Borrows the checker still loses
 
-Found while fixing loop borrows (2026-12-25), and older than that change. The checker
-tracks one owner per borrow, and what a branch or loop body assigns isn't merged into
-the code after it. So this passes `nomen check` and reads freed memory when `c` is true:
+Left after tying views to every source (2026-12-25). Each passes `nomen check` and
+can read freed memory:
 
-```
-var view v = s.slice(0, 0)
-if c {
-	v = t.slice(0, 0)
-}
-t = "new \{t.length}"
-Console.write_line(v.to_string())
-```
+- **Tuples and array literals.** `[line, 1]` and `[doc.slice(0, 1), 1]` forget what
+  their `view` parts point into.
+- **A replaced box.** `ref q = h.box` stays readable after `h.box = mv Box<T>(…)`.
+  `test/field.test.ts` stores `item.spare` while it is borrowed, so rejecting it
+  means changing those programs.
+- **A field moved out with `swap`.** `const old = mv h.name swap "x"` keeps the bytes
+  alive only as long as `old`. A view of `h.name` taken earlier isn't tied to `old`.
 
-The same happens with a `for` or `while` body in place of the `if`. A fix needs a set of
-owners per borrow, merged after each branch.
+`h.label()` returning `self.name` is also invalidated by a store to an unrelated field
+of `h` that owns memory: callers read the signature, which doesn't name the field.
 
 ## Scanning loops still slower than C
 

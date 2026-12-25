@@ -586,6 +586,20 @@ if s.length == 5 {
 			expect(errors.some((e) => e.message.includes("invalidat"))).toBe(true);
 		});
 
+		test("a view returned by a call borrows from its arguments", () => {
+			const errors = compile_module(`
+func same = (view string s, out view string) => s
+
+pub func main = () {
+	var name = "ada".copy()
+	view v = same(name)
+	name = "grace".copy()
+	Console.write("\\{v.length}")  // Error: v may point into the old name
+}
+`);
+			expect(errors.map((e) => e.message)).toEqual([expect.stringContaining("invalidated")]);
+		});
+
 		test("a struct may declare view fields (zero-copy slices in containers)", () => {
 			const input = `
 pub struct Line {

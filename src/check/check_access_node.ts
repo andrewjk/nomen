@@ -1134,10 +1134,13 @@ function check_access_field_node(
 		// assignment target path) is exempt: that re-points it. The field
 		// name narrows to the precise poison tier: a sibling field sourced
 		// from an untouched variable stays readable.
-		if (field.type.is_view && target.node_type === "value" && !status.is_assignment_target) {
-			const root = (target as ValueNode).value;
-			note_view_field_read(root, node.name, node.start, status);
-			if (view_fields_invalidated(root, status, node.name)) {
+		const holder =
+			field.type.is_view && !status.is_assignment_target ? root_and_path_of(target) : undefined;
+		if (holder) {
+			const { root } = holder;
+			const path = [...holder.path, node.name].join(".");
+			note_view_field_read(root, path, node.start, status);
+			if (view_fields_invalidated(root, status, path)) {
 				add_error(
 					status,
 					"view_field_invalidated",

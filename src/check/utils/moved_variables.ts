@@ -1,6 +1,7 @@
 import add_error from "../../add_error.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { invalidate_view_borrows_of } from "./borrow.ts";
 
 /**
  * The moved names in `scoped_status` whose innermost declaration predates
@@ -66,6 +67,15 @@ export function intersect_moved_variables(
  * re-initialization cannot un-move a name the parent had moved (zero
  * iterations leave it moved), so this is a one-way union, never a copy-back.
  */
+/**
+ * `mv name`: it can't be used again, and neither can a view of it. Its memory
+ * is the new owner's now, which can free it without `name` being mentioned.
+ */
+export function move_variable(name: string, status: CheckStatus): void {
+	(status.moved_variables ??= new Set()).add(name);
+	invalidate_view_borrows_of(status, name);
+}
+
 export function persist_moved_variables(status: CheckStatus, moved: Set<string> | undefined): void {
 	if (!moved?.size) return;
 	if (!status.moved_variables) status.moved_variables = new Set();

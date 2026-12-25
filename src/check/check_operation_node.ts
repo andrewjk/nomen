@@ -60,6 +60,7 @@ import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
 import is_whole_value from "./utils/is_whole_value.ts";
+import { move_variable } from "./utils/moved_variables.ts";
 import narrow_condition, {
 	restore_null_state,
 	snapshot_null_state,
@@ -582,8 +583,7 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 			type_owns_heap(success_type, status)
 		) {
 			(op.left_value as ValueNode).is_moved = true;
-			if (!status.moved_variables) status.moved_variables = new Set();
-			status.moved_variables.add((op.left_value as ValueNode).value);
+			move_variable((op.left_value as ValueNode).value, status);
 		}
 		status.allow_null_value = old_allow_null;
 		if (unwrap_inner) {

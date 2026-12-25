@@ -19,14 +19,9 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import {
-	borrow_depth_of,
-	borrow_owner_of,
-	borrowed_via_of,
-	element_borrow_place_via,
-	is_element_borrow_value,
-} from "./utils/borrow.ts";
+import { deepest, edge_fields } from "./utils/borrow_edges.ts";
 import { is_box_type } from "./utils/box.ts";
+import { borrowed_edges, value_borrow_depth } from "./utils/call_borrows.ts";
 import { borrows_closure, move_closure_source, value_owns_closure } from "./utils/captures.ts";
 import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
@@ -54,6 +49,7 @@ import { const_literal } from "./utils/literal_const.ts";
 import { lock_root_of } from "./utils/lock_borrow.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { value_may_be_null } from "./utils/may_be_null.ts";
+import { move_variable } from "./utils/moved_variables.ts";
 import { report_must_end_holder } from "./utils/must_end.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
@@ -83,11 +79,9 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
-	ctor_call_view_borrow,
-	ctor_call_view_field_sources,
-	propagate_view_borrows,
-	propagate_view_field_poison,
-	type BorrowInfo,
+	held_view_fields,
+	held_views,
+	set_stale_views,
 	type_can_carry_view_borrow,
 } from "./utils/view_fields.ts";
 
@@ -769,8 +763,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 						// box — the donor's anchor slot stays the instance's
 						// single owner, the same shape a moved class local takes.
 						(decl.value as ValueNode).is_moved = true;
-						if (!status.moved_variables) status.moved_variables = new Set();
-						status.moved_variables.add(src_name!);
+						move_variable(src_name!, status);
 					} else {
 						add_error(
 							status,
@@ -796,8 +789,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 						if (!(decl.value as ValueNode).is_moved) {
 							(decl.value as ValueNode).is_moved = true;
 						}
-						if (!status.moved_variables) status.moved_variables = new Set();
-						status.moved_variables.add(src_name!);
+						move_variable(src_name!, status);
 					}
 				}
 			} else if (
@@ -1403,8 +1395,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 					// `async` block exits) cannot be moved out — the task's alias
 					// would dangle.
 					enforce_root_not_frozen((decl.value as ValueNode).value, status, decl.value.start);
-					if (!status.moved_variables) status.moved_variables = new Set();
-					status.moved_variables.add((decl.value as ValueNode).value);
+					move_variable((decl.value as ValueNode).value, status);
 					status.move_donor_nodes ??= new Map();
 					status.move_donor_nodes.set((decl.value as ValueNode).value, decl.value);
 				}
@@ -1480,90 +1471,31 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				decl.type.is_const_ref = true;
 			}
 		}
-		// View-field borrow tracking for struct values: a constructor whose
-		// `view T` arguments borrow from named sources (`var Line l =
-		// Line(doc.slice(0, 5), …)`) gives the new variable dependencies on
-		// those sources; copying another view-carrying struct transfers its
-		// dependencies. An argument rooted deeper than this declaration's
-		// An argument rooted deeper than this declaration's
-		// scope would let the borrow escape — rejected. Plain calls whose
-		// result type cannot carry a borrow (owned `string`, primitives)
-		// are skipped: their results own their storage outright.
-		let view_borrows: Map<string, BorrowInfo> | undefined;
-		// Per-field owner attribution for a fresh constructor value
-		// (`view_field_source_of`), and the owners that could not be
-		// attributed (they keep the wholesale poison). The copy path takes
-		// both directly from the copied value.
-		let view_field_sources: Map<string, string> | undefined;
-		let view_field_unattributed: Set<string> | undefined;
-		if (decl.value?.node_type === "func_call" && type_can_carry_view_borrow(decl.type, status)) {
-			view_borrows = ctor_call_view_borrow(decl.value as FunctionCallNode, status);
-			view_field_sources = ctor_call_view_field_sources(decl.value as FunctionCallNode, status);
-			if (view_borrows?.size) {
-				for (const [, info] of view_borrows) {
-					const depth = info.depth ?? status.scope_depth;
-					if (status.scope_depth < depth) {
-						add_error(
-							status,
-							"borrow_escapes_scope_constructed",
-							`borrow escapes its scope — the constructed value would outlive its 'view' source`,
-							decl.value.start,
-						);
-						break;
-					}
-				}
-				// A fresh construction re-points every view field: any
-				// staleness recorded under this name (a loop redeclaration)
-				// clears. Owners the per-field pass could not attribute keep
-				// the wholesale tier.
-				status.invalidated_view_structs?.delete(decl.name);
-				status.invalidated_view_fields?.delete(decl.name);
-				const covered = new Set(view_field_sources?.values() ?? []);
-				for (const owner of view_borrows.keys()) {
-					if (owner && !covered.has(owner)) {
-						(view_field_unattributed ??= new Set()).add(owner);
-					}
-				}
-			}
-		} else if (decl.value?.node_type === "value") {
-			const src_sv = status.values.findLast((v) => v.name === (decl.value as ValueNode).value);
-			if (src_sv?.has_view_borrows) {
-				const staged = {
-					has_view_borrows: false,
-					view_field_owners: undefined as Set<string> | undefined,
-					borrow_depth: undefined as number | undefined,
-				};
-				propagate_view_borrows(staged, src_sv);
-				view_borrows = new Map();
-				for (const owner of staged.view_field_owners ?? []) {
-					view_borrows.set(owner, { depth: staged.borrow_depth, owner });
-				}
-				if (!view_borrows.size && staged.has_view_borrows) {
-					view_borrows.set("", { depth: staged.borrow_depth, owner: "" });
-				}
-				// The copy's fields alias the copy source's fields — take the
-				// per-field attribution (and unattributed marks) verbatim,
-				// and mirror the source's staleness under the new name.
-				view_field_sources = src_sv.view_field_source_of;
-				view_field_unattributed = src_sv.view_field_unattributed_owners;
-				propagate_view_field_poison(src_sv.name, decl.name, status);
-			}
+		// What a struct's `view` fields point into, so that reading one after its
+		// source changes, or taking the struct out of the source's scope, is an
+		// error. (An owned result, like a `string`, holds no borrow.)
+		const holds_views = !decl.type.is_view && type_can_carry_view_borrow(decl.type, status);
+		const held = held_views(holds_views ? decl.value : undefined, status);
+		if ([...held.owners.values()].some((info) => (info.depth ?? 0) > status.scope_depth)) {
+			add_error(
+				status,
+				"borrow_escapes_scope_constructed",
+				`borrow escapes its scope — the constructed value would outlive its 'view' source`,
+				decl.value!.start,
+			);
 		}
-		// Fold the view-field borrows' tightest depth into the pushed
-		// borrow_depth, so the existing escape checks (return / outer-scope
-		// assignment, which gate on borrow_depth) fire for view-carrying
-		// struct values too.
+		set_stale_views(decl.name, held, status);
+		// Fold the view-field borrows' depth into the pushed borrow_depth, so the
+		// existing escape checks (return / outer-scope assignment, which gate on
+		// borrow_depth) fire for view-carrying struct values too.
 		// A generic-unwrap read (`_unwrap_N.value` of `list.at(0)`) borrows
 		// wherever its hoisted call does.
 		const borrow_src = decl.value ? generic_unwrap_source(decl.value) : undefined;
-		let pushed_borrow_depth = borrow_src ? borrow_depth_of(borrow_src, status) : undefined;
-		if (view_borrows?.size) {
-			for (const [, info] of view_borrows) {
-				const depth = info.depth ?? status.scope_depth;
-				pushed_borrow_depth =
-					pushed_borrow_depth === undefined ? depth : Math.min(pushed_borrow_depth, depth);
-			}
-		}
+		const is_view = !!decl.type.is_view;
+		const pushed_borrow_depth = deepest([
+			borrow_src && value_borrow_depth(borrow_src, status, is_view),
+			...[...held.owners.values()].map((info) => info.depth ?? status.scope_depth),
+		]);
 		reject_same_scope_redeclaration(decl, status);
 		status.values.push({
 			declaration: declaration,
@@ -1584,17 +1516,8 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			constraint: decl.constraint,
 			decl_depth: status.scope_depth,
 			borrow_depth: pushed_borrow_depth,
-			borrowed_from: borrow_src ? borrow_owner_of(borrow_src, status) : undefined,
-			borrowed_via: borrow_src
-				? (element_borrow_place_via(borrow_src, status) ?? borrowed_via_of(borrow_src, status))
-				: undefined,
-			is_element_borrow: is_element_borrow_value(borrow_src, status) || undefined,
-			has_view_borrows: !!view_borrows?.size || undefined,
-			view_field_owners:
-				view_borrows && view_borrows.size ? new Set(view_borrows.keys()) : undefined,
-			view_field_source_of: view_borrows && view_borrows.size ? view_field_sources : undefined,
-			view_field_unattributed_owners:
-				view_borrows && view_borrows.size ? view_field_unattributed : undefined,
+			...edge_fields(borrowed_edges(borrow_src, status, is_view)),
+			...held_view_fields(held),
 			class_alias_of: class_alias_src,
 			is_ref_binding: is_ref_keyword || undefined,
 			ref_source: is_ref_keyword ? ref_src : undefined,

@@ -3,7 +3,7 @@ import Type from "../nodes/Type.ts";
 import check_block_node from "./check_block_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import { persist_invalidated } from "./utils/borrow.ts";
+import { merge_borrows } from "./utils/borrow_edges.ts";
 import clone_status from "./utils/clone_status.ts";
 
 /**
@@ -48,5 +48,5 @@ export default function check_async_block_node(node: AsyncBlockNode, status: Che
 		check_node(node.timeout, block_status);
 	}
 	check_block_node(node, block_status);
-	persist_invalidated(status, block_status);
+	merge_borrows(status, [block_status]);
 }

@@ -19,6 +19,7 @@ import check_return_contract from "./check_return_contract.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { holds_async_scoped } from "./utils/async_scoped_escape.ts";
 import { borrow_depth_of, borrow_owner_of } from "./utils/borrow.ts";
+import { borrows_only_self, value_borrow_depth } from "./utils/call_borrows.ts";
 import { move_closure_source } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
@@ -479,7 +480,12 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 	// at the call-site receiver (see borrow_depth_of), so returning it is
 	// sound. A view borrowing from a non-self param/local still escapes and is
 	// rejected.
-	if (func && borrow_depth_of(ret.value, status) !== undefined) {
+	const returns_view = !!func?.return_type?.is_view;
+	const returned_depth =
+		returns_view && ret.value.node_type !== "func_call"
+			? value_borrow_depth(ret.value, status, true)
+			: borrow_depth_of(ret.value, status);
+	if (func && returned_depth !== undefined) {
 		const ret_value_name = value_from_value_node(ret.value);
 		const sv =
 			ret_value_name !== undefined
@@ -502,7 +508,7 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 			}
 		} else {
 			const borrow_owner = borrow_owner_of(ret.value, status);
-			const safe_view_from_self = !!func.return_type?.is_view && borrow_owner === "self";
+			const safe_view_from_self = returns_view && borrows_only_self(ret.value, status);
 			// A CLASS/TRAIT borrow rooted at `self` may be returned too: the
 			// call site re-roots the result at the receiver argument (the same
 			// convention as `view T` returns), so the borrow's lifetime is the

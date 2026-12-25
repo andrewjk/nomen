@@ -23,6 +23,7 @@ import {
 } from "./utils/generic_arg_wrap.ts";
 import { is_owned_array_call } from "./utils/hoist_array_temp.ts";
 import hoist_struct_params from "./utils/hoist_struct_params.ts";
+import { move_variable } from "./utils/moved_variables.ts";
 import {
 	borrowed_param_transfer_error,
 	enclosing_function_param,
@@ -201,8 +202,7 @@ function check_tuple_element_ownership(array: ArrayValuesNode, status: CheckStat
 				// Ownership transfers to the tuple: the source's cleanup must
 				// skip it (use-after-mv on later reads is checked separately).
 				vn.is_moved = true;
-				if (!status.moved_variables) status.moved_variables = new Set();
-				status.moved_variables.add(vn.value);
+				move_variable(vn.value, status);
 			} else {
 				add_error(
 					status,
@@ -228,8 +228,7 @@ function check_tuple_element_ownership(array: ArrayValuesNode, status: CheckStat
 				// tuple's field now owns the buffer) and the receiving
 				// binding takes it over (see the destructuring build).
 				vn.is_moved = true;
-				if (!status.moved_variables) status.moved_variables = new Set();
-				status.moved_variables.add(vn.value);
+				move_variable(vn.value, status);
 			} else {
 				add_error(
 					status,
@@ -692,8 +691,7 @@ function check_owning_struct_array_elements(
 			rejected = true;
 		} else if (vn.is_moved || vn.literal_last_use_move) {
 			vn.is_moved = true;
-			if (!status.moved_variables) status.moved_variables = new Set();
-			status.moved_variables.add(vn.value);
+			move_variable(vn.value, status);
 		} else {
 			add_error(
 				status,

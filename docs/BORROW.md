@@ -223,9 +223,16 @@ Console.write("\{v.length}")         // Error: Borrow 'v' was invalidated by
 
 View borrows are invalidated eagerly on reassignment (unlike Box child-group
 borrows, which survive owner reassignment through deferred reclamation): the
-old buffer is actually freed. A struct whose fields are views is poisoned
-wholesale — if one field's source mutates, reads through its sibling view
-fields are rejected too.
+old buffer is actually freed. So does storing a field: `h.name = …` kills the
+views taken from `h.name`, and those whose path isn't known (`h.label()`). In a
+struct whose fields are views, only the fields whose source changed are
+rejected.
+
+A borrow can have several owners (`borrow_edges.ts`). A call's result may point
+into any argument that could lend it (`call_borrows.ts`), and after a branch or
+loop a variable has the owners every path left it with (`merge_borrows`).
+Changing any of them invalidates it. A library lookup's `key` parameter is the
+one exception: it is compared, never lent.
 
 ## `swap` — move out, replace in place
 

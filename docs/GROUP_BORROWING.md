@@ -93,9 +93,9 @@ paths:
   invalidate.
 - **View borrows** (`view string` slices, `view T` accessors) root at their
   source variable and are invalidated by source mutation or reassignment.
-- **Structs carrying view fields are poisoned wholesale**: if any one
-  field's source mutates, reads through the other view fields are rejected
-  too.
+- **Structs carrying view fields are poisoned by field**: when a source
+  mutates, reads of the fields that point into it are rejected. If the checker
+  can't tell which fields those are, all of them are.
 - **`ref self` is the mut effect**; bare-`self` methods are read-only and
   invalidate nothing — the immutability exemption is structural.
 - **Deferred reclamation.** Same-scope owner reassignment frees the old

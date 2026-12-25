@@ -18,10 +18,6 @@ export default function isolated_status(status: CheckStatus): CheckStatus {
 	copy.reported_capture_errors = set(status.reported_capture_errors);
 	copy.reported_scope_errors = set(status.reported_scope_errors);
 	copy.mutated_local_names = set(status.mutated_local_names);
-	copy.invalidated_view_structs = set(status.invalidated_view_structs);
-	copy.invalidated_view_fields =
-		status.invalidated_view_fields &&
-		new Map([...status.invalidated_view_fields].map(([k, v]) => [k, new Set(v)]));
 	copy.hoisted_element_borrows =
 		status.hoisted_element_borrows && new Map(status.hoisted_element_borrows);
 	copy.hoisted_element_copies =
