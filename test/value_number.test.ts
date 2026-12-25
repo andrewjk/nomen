@@ -213,7 +213,7 @@ func take = (Buffer<int> t, int d, int i, int e1, ref int best, ref int best_alt
 		var off = 0
 		var alen = 0
 		const k = 1 + 2 * a
-		if k >= 0 && k + 1 < t.cap {
+		if k >= 0 && k < t.cap - 1 {
 			off = t.load_int(k)
 			alen = t.load_int(k + 1)
 		}

@@ -73,6 +73,12 @@ export default interface StackValue {
 	range_lower?: number;
 	range_upper?: number;
 	/**
+	 * A 64-bit integer that started near zero and has only taken small steps
+	 * since: it can't have wrapped, though nothing says how big it is
+	 * (utils/overflow.ts).
+	 */
+	is_counter?: boolean;
+	/**
 	 * Flow-sensitive bounds established by enclosing if/while conditions or
 	 * propagated from a function's return contract. Each entry is a canonical
 	 * expression string (e.g. "list.length", "self.keys.cap") that the

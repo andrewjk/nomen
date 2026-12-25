@@ -96,6 +96,7 @@ import {
 	is_value_struct_conformer,
 } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import { record_field_facts, sibling_field_facts } from "./utils/value_facts.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
 	ctor_call_view_borrow,
@@ -1007,6 +1008,7 @@ export default function check_assignment_node(
 		// Clear range bounds: assignment invalidates for-loop range knowledge
 		left_value.range_lower = undefined;
 		left_value.range_upper = undefined;
+		left_value.is_counter = undefined;
 		// Offset-token invalidation: any stored fact on OTHER variables
 		// referencing this name as an offset operand (`j < n - d`) is stale
 		// once `d` is reassigned — sweep it before re-tracking.
@@ -1023,7 +1025,7 @@ export default function check_assignment_node(
 		left_value.upper_bound_inclusive_exprs = undefined;
 		left_value.lower_bound_inclusive_exprs = undefined;
 		left_value.nonzero_exprs = undefined;
-		left_value.path_bounds = undefined;
+		left_value.path_bounds = sibling_field_facts(assign.left_value, left_value, status);
 		left_value.alias_of = undefined;
 		left_value.class_alias_of = undefined;
 		// Clear compile-time string/array length: reassignment may change it.
@@ -1091,6 +1093,10 @@ export default function check_assignment_node(
 				// length at 0 (mirroring the declaration path).
 				record_fresh_list_length(left_value.name, assign.right_value, status);
 			}
+		}
+		// `p.a = n`: what is known of the number holds for the field.
+		if (!is_compound && assign.left_value.node_type === "access") {
+			record_field_facts(assign.left_value, assign.right_value, status);
 		}
 		// If the RHS is a string literal, record its length on the type so
 		// subsequent constraint checks (e.g. slice bounds) can verify it.

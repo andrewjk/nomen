@@ -165,7 +165,7 @@ pub func main = (Init init) {
 	// updates a scalar local keeps interleaving (that is where it adds ILP), and
 	// literal steps are left alone.
 	const STRIDE_SOURCE = `
-func walk = (ref int[8] a, int step: step > 0, out int) {
+func walk = (ref int[8] a, int step: step > 0 && step < 100, out int) {
 	var j = 0
 	while j < 8; j += step {
 		a.set(j, 0)

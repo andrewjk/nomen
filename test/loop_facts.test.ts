@@ -373,7 +373,7 @@ describe("loop bodies are checked for every pass", () => {
 		[
 			"a step known to be positive",
 			`	var i = 0
-	if m0 > 0 {
+	if m0 > 0 && m0 < 100 {
 		while i < 4; i += m0 {
 			a.set(i, 1)
 		}

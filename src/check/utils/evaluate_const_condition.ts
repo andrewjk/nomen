@@ -11,6 +11,7 @@ import {
 	lookup_buffer_cap,
 	numeric_interval,
 } from "./flow_bounds.ts";
+import { offset_stays_in_range, result_fits } from "./overflow.ts";
 import { is_class_type } from "./ownership.ts";
 
 /**
@@ -173,6 +174,10 @@ function evaluate_operation(
 	// Also handles literal < field access: `0 < self.values.cap` resolves
 	// the field access via the recorded buffer cap and evaluates numerically.
 	if (op.op === "<" || op.op === "<=" || op.op === ">" || op.op === ">=") {
+		// `i + 1 > 0` follows from `i >= 0` only if `i + 1` can't wrap.
+		for (const side of [op.left_value, op.right_value]) {
+			if (!offset_stays_in_range(side, status)) return undefined;
+		}
 		// Numeric range path: evaluate the comparison using the variable's
 		// proven numeric interval [lower, upper) and the right side's numeric
 		// value. This handles offset accesses like `arr.at(i - 1)` and loop
@@ -207,6 +212,14 @@ function evaluate_operation(
 			) {
 				return true;
 			}
+			// `-1 < xs.length`: a negative number is below any length.
+			const is_negative = (side: typeof op.left_value) => {
+				const value = evaluate_numeric_or_bool(side, status);
+				return typeof value === "number" && value < 0;
+			};
+			const [small, big] =
+				op.op[0] === "<" ? [op.left_value, op.right_value] : [op.right_value, op.left_value];
+			if (is_negative(small) && is_nonnegative_access(big, status)) return true;
 			let left_var: string | undefined;
 			let left_offset = 0;
 			if (op.left_value.node_type === "value") {
@@ -503,8 +516,10 @@ function evaluate_operation(
 					if (op.op === ">=" && left_decl?.lower_bound_inclusive_exprs?.length && target_str) {
 						if (left_decl.lower_bound_inclusive_exprs.includes(target_str)) return true;
 					}
-					if (left_decl?.lower_bound_expr && right_str) {
-						if (right_str === left_decl.lower_bound_expr) return true;
+					// `lower_bound_expr` may be an inclusive bound, which can't prove
+					// `>`; the lists above hold the strict ones.
+					if (op.op === ">=" && right_str && right_str === left_decl?.lower_bound_expr) {
+						return true;
 					}
 				}
 			}
@@ -582,7 +597,8 @@ function evaluate_operation(
 							) {
 								return true;
 							}
-							if (!right_is_path && rdecl.upper_bound_expr === left_const) return true;
+							if (flipped === "<=" && !right_is_path && rdecl.upper_bound_expr === left_const)
+								return true;
 						} else {
 							if (!right_is_path && rdecl.lower_bound_exprs?.includes(left_const)) return true;
 							if (rdecl.lower_bound_exprs && alias_lower?.includes(left_const)) return true;
@@ -606,7 +622,8 @@ function evaluate_operation(
 									return true;
 								if (alias_lower?.includes(left_const)) return true;
 							}
-							if (!right_is_path && rdecl.lower_bound_expr === left_const) return true;
+							if (flipped === ">=" && !right_is_path && rdecl.lower_bound_expr === left_const)
+								return true;
 						}
 						// The path's OWN guard facts (`if f.ships.length > 1`
 						// records into the base variable's path_bounds under the
@@ -1168,16 +1185,12 @@ export function evaluate_numeric_or_bool(
 			const left = evaluate_numeric_or_bool(op_node.left_value, status);
 			const right = evaluate_numeric_or_bool(op_node.right_value, status);
 			if (typeof left === "number" && typeof right === "number") {
-				switch (op_node.op) {
-					case "+":
-						return left + right;
-					case "-":
-						return left - right;
-					case "*":
-						return left * right;
-					case "/":
-						return right !== 0 ? left / right : undefined;
-				}
+				if (op_node.op === "/") return right !== 0 ? left / right : undefined;
+				const { op: sign } = op_node;
+				const result = sign === "+" ? left + right : sign === "-" ? left - right : left * right;
+				return result_fits(result, op_node.left_value, op_node.right_value, status)
+					? result
+					: undefined;
 			}
 			return undefined;
 		}

@@ -34,6 +34,7 @@ import { substitute_type } from "./check_function_call_node.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import type StackValue from "./StackValue.ts";
 import {
 	body_may_store,
 	can_hold_async_scoped,
@@ -53,21 +54,18 @@ import { value_owns_closure } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
-import compound_index_bounds from "./utils/compound_index_bounds.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
 import { container_accessor_call } from "./utils/element_copy.ts";
 import { enumerable_shape_of } from "./utils/enumerable.ts";
 import { keep_arguments_first } from "./utils/eval_order.ts";
 import evaluate_const_condition, {
 	evaluate_numeric_or_bool,
-	NON_NEGATIVE_FIELDS,
 } from "./utils/evaluate_const_condition.ts";
 import { root_and_path_of, verify_field_effects_at_ref_arg } from "./utils/field_effects.ts";
 import {
 	apply_bounds,
 	collect_return_bounds,
 	collect_return_length,
-	expr_to_string,
 	numeric_interval,
 	path_to_node,
 	record_buffer_cap,
@@ -108,6 +106,7 @@ import {
 	report_not_imported,
 	user_type_name,
 } from "./utils/namespaces.ts";
+import { overflow_note } from "./utils/overflow.ts";
 import {
 	borrowed_param_transfer_error,
 	borrowed_whole_move_error,
@@ -132,6 +131,7 @@ import { borrows_coalesce, reject_borrowed_coalesce } from "./utils/take_owned.t
 import { is_value_struct_conformer } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
+import value_facts, { rename_path_bounds } from "./utils/value_facts.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import { struct_has_view_fields } from "./utils/view_fields.ts";
 
@@ -337,34 +337,6 @@ function in_place_receiver_ok(
 		if (hop_type.is_nullable && !hop_struct.is_class) return false;
 	}
 	return true;
-}
-
-/**
- * Shift a bound expression string (`base`, `base - a`, `base + a`) by a
- * constant `c`, combining offsets numerically: `(base - a) + c` → `base - (a - c)`.
- * This keeps bounds in a canonical `base ± offset` form so symbolic
- * implication (evaluate_const_condition.ts) can compare them.
- */
-function shift_offset_expr(expr: string, c: number): string {
-	if (c === 0) return expr;
-	// Parse to a SIGNED offset so shifting combines correctly:
-	// "base - 5" → -5; "base + 3" → +3; "base" → 0.
-	let signed = 0;
-	let base = expr;
-	let m = expr.match(/^(\w+(?:\.\w+)*)\s*-\s*(\d+)$/);
-	if (m) {
-		base = m[1];
-		signed = -parseInt(m[2], 10);
-	} else {
-		m = expr.match(/^(\w+(?:\.\w+)*)\s*\+\s*(\d+)$/);
-		if (m) {
-			base = m[1];
-			signed = parseInt(m[2], 10);
-		}
-	}
-	const off = signed + c;
-	if (off === 0) return base;
-	return `${base} ${off > 0 ? "+" : "-"} ${Math.abs(off)}`;
 }
 
 /**
@@ -712,22 +684,7 @@ export default function check_function_call(
 	// Collect argument values for constraint evaluation (all params, not just current)
 	// Collect argument values for constraint evaluation
 	// (all params, since constraints can reference other params like source.length)
-	const constraint_args: {
-		name: string;
-		type: Type;
-		value: number | boolean | undefined;
-		path_bounds?: Map<string, import("./StackValue.ts").PathBounds>;
-		range_lower?: number;
-		range_upper?: number;
-		upper_bound_exprs?: string[];
-		lower_bound_exprs?: string[];
-		upper_bound_inclusive_exprs?: string[];
-		lower_bound_inclusive_exprs?: string[];
-		nonzero_exprs?: string[];
-		upper_bound_expr?: string;
-		lower_bound_expr?: string;
-		alias_of?: string;
-	}[] = [];
+	const constraint_args: StackValue[] = [];
 
 	// Writer-form interpolation kinds (see interp_arg_kinds.ts): collected
 	// per argument as the loop unwraps numeric `.to_string()` wraps; the
@@ -1885,337 +1842,14 @@ export default function check_function_call(
 		}
 
 		// Collect argument for constraint evaluation
-		let arg_value: number | boolean | undefined;
-		if (param.node_type === "value") {
-			const vn = param as ValueNode;
-			if (/^[+-]?\d+$/.test(vn.value)) arg_value = parseInt(vn.value, 10);
-			if (vn.value === "true") arg_value = true;
-			if (vn.value === "false") arg_value = false;
-			// Check for const variable references
-			if (arg_value === undefined) {
-				const decl = status.values.findLast((v) => v.name === vn.value);
-				if (decl && typeof decl.const_value === "number") {
-					arg_value = decl.const_value;
-				}
-			}
-		}
-		if (arg_value === undefined) {
-			const evaluated = evaluate_numeric_or_bool(param, status);
-			if (typeof evaluated === "number" || typeof evaluated === "boolean") {
-				arg_value = evaluated;
-			}
-		}
-		// Look up range info from the original variable (e.g. for-loop range variables)
-		let range_lower: number | undefined;
-		let range_upper: number | undefined;
-		let upper_bound_exprs: string[] | undefined;
-		let lower_bound_exprs: string[] | undefined;
-		let upper_bound_inclusive_exprs: string[] | undefined;
-		let lower_bound_inclusive_exprs: string[] | undefined;
-		let upper_bound_expr: string | undefined;
-		let lower_bound_expr: string | undefined;
-		// Carry the argument's alias identity (e.g. `n` aliasing `list.length`),
-		// so the constraint evaluator can prove `n - 1 < self.length` via the
-		// alias-through-arithmetic path. Shifted by the constant for offset args.
-		let alias_of: string | undefined;
-		// Non-zero guard facts on the argument (`if n != 0` before the call).
-		// Transferred under the PARAMETER's name at the push below — every
-		// fact in the list describes the arg's value, so the identity is the
-		// param's after substitution.
-		let nonzero_exprs: string[] | undefined;
-		if (param.node_type === "value") {
-			const decl = status.values.findLast((v) => v.name === (param as ValueNode).value);
-			if (decl) {
-				range_lower = decl.range_lower;
-				range_upper = decl.range_upper;
-				upper_bound_exprs = decl.upper_bound_exprs;
-				lower_bound_exprs = decl.lower_bound_exprs;
-				upper_bound_inclusive_exprs = decl.upper_bound_inclusive_exprs;
-				lower_bound_inclusive_exprs = decl.lower_bound_inclusive_exprs;
-				nonzero_exprs = decl.nonzero_exprs;
-				upper_bound_expr = decl.upper_bound_expr;
-				lower_bound_expr = decl.lower_bound_expr;
-				// Default to the argument's own path when the outer
-				// declaration carries no alias: constraint targets name the
-				// CALLEE params, while guard facts are recorded under the
-				// CALLER's names, and the two meet only through aliases. A
-				// bare `lo` passed for `start` resolves the target to `"lo"`,
-				// matching facts phrased against `lo` — previously this only
-				// worked when both happened to share a name.
-				alias_of = decl.alias_of ?? expr_to_string(param, status);
-			}
-		} else if (param.node_type === "op") {
-			// Offset access like `arr.at(i - 1)` / `arr.at(i + 1)`: take the
-			// base variable's proven bounds and shift them by the constant.
-			const pop = param as OperationNode;
-			if (pop.op === "+" || pop.op === "-") {
-				let base_name: string | undefined;
-				let base_path: string | undefined;
-				let c = 0;
-				if (
-					pop.left_value.node_type === "value" &&
-					/^[+-]?\d+$/.test((pop.left_value as ValueNode).value)
-				) {
-					c = parseInt((pop.left_value as ValueNode).value, 10);
-					if (pop.right_value.node_type === "value")
-						base_name = (pop.right_value as ValueNode).value;
-					if (pop.op === "-") c = -c;
-				} else if (
-					pop.right_value.node_type === "value" &&
-					/^[+-]?\d+$/.test((pop.right_value as ValueNode).value)
-				) {
-					c = parseInt((pop.right_value as ValueNode).value, 10);
-					if (pop.op === "-") c = -c;
-					if (pop.left_value.node_type === "value") {
-						base_name = (pop.left_value as ValueNode).value;
-					} else if (pop.left_value.node_type === "access") {
-						// A dotted-path base (e.g. `list.length - 1`): facts for
-						// the path are recorded on the base VARIABLE ("list"),
-						// so look up the base, and alias to the shifted full
-						// path so alias-through-arithmetic can prove
-						// `arg < list.length`.
-						base_path = expr_to_string(pop.left_value, status);
-						if (base_path) base_name = base_path.split(".")[0];
-					}
-				}
-				// VARIABLE offset (`j + d`): the offset form of the base's own
-				// stored facts cancels token-for-token (`j < n - d` + `d` =>
-				// `j + d < n`); facts that don't cancel are dropped, and the
-				// numeric ranges don't transfer (the shift is a runtime
-				// value). Soundness rests on invalidate_token_facts: any
-				// reassignment/shadow/ref-binding of the offset variable
-				// sweeps every stored fact referencing it.
-				let offset_token: string | undefined;
-				let offset_token_sign = 1;
-				if (!base_name && !base_path) {
-					const tok = (n: BaseNode): string | undefined =>
-						n.node_type === "value" && /^[A-Za-z_]\w*$/.test((n as ValueNode).value)
-							? (n as ValueNode).value
-							: undefined;
-					if (pop.left_value.node_type === "value" && tok(pop.right_value)) {
-						base_name = (pop.left_value as ValueNode).value;
-						offset_token = tok(pop.right_value);
-						offset_token_sign = pop.op === "-" ? -1 : 1;
-					} else if (pop.right_value.node_type === "value" && tok(pop.left_value)) {
-						base_name = (pop.right_value as ValueNode).value;
-						offset_token = tok(pop.left_value);
-						offset_token_sign = pop.op === "-" ? -1 : 1;
-					}
-				}
-				if (base_name) {
-					const decl = status.values.findLast((v) => v.name === base_name);
-					if (decl) {
-						const shift = (exprs?: string[]) => exprs?.map((e) => shift_offset_expr(e, c));
-						range_lower = decl.range_lower !== undefined ? decl.range_lower + c : undefined;
-						range_upper = decl.range_upper !== undefined ? decl.range_upper + c : undefined;
-						if (offset_token) {
-							// The NUMERIC ranges computed above describe the BARE
-							// base variable; the arg is `base + d` — transferring
-							// them without adding d would UNDERSTATE the arg's
-							// reach (the exact unsoundness this branch exists to
-							// avoid: `i < buf.cap` verifying against j's range
-							// while the real index runs to buf.cap - d + d).
-							// Drop the upper; keep a PROVABLE lower only — for a
-							// `+` token whose own range_lower is >= 0 the arg's
-							// lower is the base's lower (the `i >= 0` half of
-							// every Buffer contract). For `-` tokens the lower
-							// needs d's MAXIMUM — unprovable here — dropped.
-							range_upper = undefined;
-							range_lower = undefined;
-							if (offset_token_sign > 0 && decl.range_lower !== undefined) {
-								const tok_decl = status.values.findLast((v) => v.name === offset_token);
-								if (tok_decl?.range_lower !== undefined && tok_decl.range_lower >= 0) {
-									range_lower = decl.range_lower;
-								}
-							}
-							// Token cancellation: keep only facts whose trailing
-							// offset token matches (opposite sign cancels to the
-							// bare base). Literal-tailed and token-tailed facts
-							// with a mismatching token drop; bare facts would
-							// GROW an offset (`x` => `x + d`) — true but useless
-							// for matching `x`-shaped targets, so dropped too.
-							const cancel = (exprs?: string[]): string[] | undefined => {
-								if (!exprs) return undefined;
-								const out: string[] = [];
-								for (const e of exprs) {
-									const m = e.match(
-										new RegExp(`^(\\w+(?:\\.\\w+)*)\\s*([+-])\\s*${offset_token}$`),
-									);
-									if (m && m[2] === (offset_token_sign > 0 ? "-" : "+")) {
-										out.push(m[1]);
-									}
-								}
-								return out.length > 0 ? out : undefined;
-							};
-							upper_bound_exprs = cancel(decl.upper_bound_exprs);
-							lower_bound_exprs = cancel(decl.lower_bound_exprs);
-							upper_bound_inclusive_exprs = cancel(decl.upper_bound_inclusive_exprs);
-							lower_bound_inclusive_exprs = cancel(decl.lower_bound_inclusive_exprs);
-							upper_bound_expr = undefined;
-							lower_bound_expr = undefined;
-						} else {
-							upper_bound_exprs = shift(decl.upper_bound_exprs);
-							lower_bound_exprs = shift(decl.lower_bound_exprs);
-							upper_bound_inclusive_exprs = shift(decl.upper_bound_inclusive_exprs);
-							lower_bound_inclusive_exprs = shift(decl.lower_bound_inclusive_exprs);
-							upper_bound_expr = decl.upper_bound_expr
-								? shift_offset_expr(decl.upper_bound_expr, c)
-								: undefined;
-							lower_bound_expr = decl.lower_bound_expr
-								? shift_offset_expr(decl.lower_bound_expr, c)
-								: undefined;
-						}
-						// A plain variable base aliases itself shifted (`q + 1`
-						// is "q + 1"), so a sibling argument passed `q` meets it
-						// through alias-through-arithmetic: `end >= start` in
-						// `s.slice(q, q + 1)`. A variable offset (`j + d`) has
-						// no constant shift to express.
-						alias_of = decl.alias_of
-							? shift_offset_expr(decl.alias_of, c)
-							: base_path !== undefined
-								? shift_offset_expr(base_path, c)
-								: offset_token === undefined
-									? shift_offset_expr(base_name, c)
-									: undefined;
-					}
-				}
-			}
-		} else if (param.node_type === "access") {
-			// A non-negative field/method access arg like `xs.length`,
-			// `buf.cap`, `list.count()` is always >= 0, and an equality-style
-			// constraint (`count <= self.length`) can match it directly. Carry
-			// the access string as an alias so the constraint evaluator can
-			// recognise the non-negativity through the parameter name (the
-			// aliasing is also used by the alias-through-arithmetic path for
-			// `end <= self.length` against `end.alias_of = "text.length"`).
-			const access = param as AccessNode;
-			let field_name: string | undefined;
-			if (access.access.node_type === "access_field") {
-				field_name = (access.access as AccessFieldNode).name;
-			} else if (access.access.node_type === "access_func") {
-				field_name = (access.access as { name: string }).name;
-			}
-			if (field_name && NON_NEGATIVE_FIELDS.has(field_name)) {
-				alias_of = expr_to_string(param, status);
-			}
-			// A field-path argument like `p.a` carries the bounds recorded for
-			// exactly that path (e.g. from a field-referencing out-contract
-			// `out.a >= 0 && out.a < xs.length` that substituted onto `p`), so
-			// a downstream constraint on this parameter can verify against
-			// them. Only path_bounds is consulted — the base variable's shared
-			// bound arrays may hold bounds for a DIFFERENT field of the same
-			// base, which must not leak across paths.
-			const access_path = expr_to_string(param, status);
-			if (access_path && access_path.includes(".")) {
-				const base_decl = status.values.findLast((v) => v.name === access_path.split(".")[0]);
-				const path_bounds = base_decl?.path_bounds?.get(access_path);
-				if (path_bounds) {
-					upper_bound_exprs = path_bounds.upper?.slice();
-					lower_bound_exprs = path_bounds.lower?.slice();
-					upper_bound_inclusive_exprs = path_bounds.upper_inclusive?.slice();
-					lower_bound_inclusive_exprs = path_bounds.lower_inclusive?.slice();
-					range_lower = path_bounds.range_lower;
-					range_upper = path_bounds.range_upper;
-				}
-			}
-		}
-		// Compound index shapes the offset path can't summarize (`x % n`,
-		// `x & 7`, `n / 2`, `lo + (hi - lo) / 2`, `n - 1 - i`): derive their
-		// bounds from facts about the operands.
-		const compound = compound_index_bounds(param, status);
-		if (compound) {
-			if (compound.nonnegative) {
-				lower_bound_inclusive_exprs = [...(lower_bound_inclusive_exprs ?? []), "0"];
-				if (range_lower === undefined) range_lower = compound.range_lower ?? 0;
-			}
-			if (compound.upper.length) {
-				upper_bound_exprs = [...(upper_bound_exprs ?? []), ...compound.upper];
-			}
-			if (compound.range_upper !== undefined && range_upper === undefined) {
-				range_upper = compound.range_upper;
-			}
-		}
-		// Fold in bounds propagated from a nested call's return contract, so a
-		// parameter constraint can verify against an inline call result
-		// (e.g. `g.at(g.edge_target(e))`). Method calls arrive as an AccessNode
-		// wrapping an AccessFunctionCallNode; free calls arrive directly.
-		let nested_rb:
-			| {
-					upper: string[];
-					lower: string[];
-					upper_inclusive: string[];
-					lower_inclusive: string[];
-			  }
-			| undefined;
-		if (param.node_type === "func_call" || param.node_type === "access_func") {
-			nested_rb = (param as FunctionCallNode).return_bounds;
-		} else if (
-			param.node_type === "access" &&
-			(param as AccessNode).access.node_type === "access_func"
-		) {
-			nested_rb = ((param as AccessNode).access as AccessFunctionCallNode).return_bounds;
-		}
-		if (nested_rb) {
-			upper_bound_exprs = [...(upper_bound_exprs ?? []), ...nested_rb.upper];
-			lower_bound_exprs = [...(lower_bound_exprs ?? []), ...nested_rb.lower];
-			upper_bound_inclusive_exprs = [
-				...(upper_bound_inclusive_exprs ?? []),
-				...nested_rb.upper_inclusive,
-			];
-			lower_bound_inclusive_exprs = [
-				...(lower_bound_inclusive_exprs ?? []),
-				...nested_rb.lower_inclusive,
-			];
-		}
-		constraint_args.push({
-			name: func_param.name,
-			type: param_type,
-			value: arg_value,
-			path_bounds:
-				param.node_type === "value"
-					? rename_path_bounds(
-							status.values.findLast((v) => v.name === (param as ValueNode).value)?.path_bounds,
-							(param as ValueNode).value,
-							func_param.name,
-						)
-					: undefined,
-			range_lower,
-			range_upper,
-			upper_bound_exprs,
-			lower_bound_exprs,
-			upper_bound_inclusive_exprs,
-			lower_bound_inclusive_exprs,
-			nonzero_exprs: nonzero_exprs?.map(() => func_param.name),
-			upper_bound_expr,
-			lower_bound_expr,
-			alias_of,
-		});
+		constraint_args.push(value_facts(param, param_type, func_param.name, status));
 
 		// Evaluate constraints that reference this or earlier parameters
 		// (skipped for array-destructuring `.at(i)` calls — the index is a
 		// compile-time constant the programmer chose positionally).
 		if (func_param.constraint && !(node as AccessFunctionCallNode).skip_bounds_check) {
 			const saved_values_length = status.values.length;
-			for (const ca of constraint_args) {
-				status.values.push({
-					declaration: "const",
-					name: ca.name,
-					type: ca.type,
-					is_set: true,
-					const_value: ca.value,
-					path_bounds: ca.path_bounds,
-					range_lower: ca.range_lower,
-					range_upper: ca.range_upper,
-					upper_bound_exprs: ca.upper_bound_exprs,
-					lower_bound_exprs: ca.lower_bound_exprs,
-					upper_bound_inclusive_exprs: ca.upper_bound_inclusive_exprs,
-					lower_bound_inclusive_exprs: ca.lower_bound_inclusive_exprs,
-					nonzero_exprs: ca.nonzero_exprs,
-					upper_bound_expr: ca.upper_bound_expr,
-					lower_bound_expr: ca.lower_bound_expr,
-					alias_of: ca.alias_of,
-				});
-			}
+			for (const arg of constraint_args) status.values.push({ ...arg });
 			// Push self so constraints can reference self.length
 			const self_id = self_path ?? self_value;
 			if (self_id && self_id !== "?") {
@@ -2306,7 +1940,7 @@ export default function check_function_call(
 					add_error(
 						status,
 						"parameter_constraint_not_verified",
-						`Parameter constraint cannot be verified: ${func_param.name}${suffix}`,
+						`Parameter constraint cannot be verified: ${func_param.name}${suffix}${overflow_note(param, status)}`,
 						param.start,
 					);
 				}
@@ -3301,27 +2935,6 @@ function arg_is_owning_enum(arg: BaseNode, status: CheckStatus): boolean {
 	const type = type_from_value_node(arg, status);
 	if (!type.name || type.is_array || type.is_nullable || type.is_ref) return false;
 	return status.enums.some((e) => e.name === type.name && e.is_owning && e.has_associated_data);
-}
-
-/**
- * The path facts rooted at `from` (`xs.length`, or `f.ships.length` for a
- * field path), renamed to be rooted at `to` (`self.length`), so a synthetic
- * parameter value sees the caller's facts under its own name. Facts on
- * other paths of the base are left out.
- */
-function rename_path_bounds(
-	map: Map<string, import("./StackValue.ts").PathBounds> | undefined,
-	from: string,
-	to: string,
-): Map<string, import("./StackValue.ts").PathBounds> | undefined {
-	if (!map) return undefined;
-	const prefix = `${from}.`;
-	const renamed = new Map<string, import("./StackValue.ts").PathBounds>();
-	for (const [key, entry] of map) {
-		if (key === from) renamed.set(to, entry);
-		else if (key.startsWith(prefix)) renamed.set(`${to}.${key.slice(prefix.length)}`, entry);
-	}
-	return renamed.size > 0 ? renamed : undefined;
 }
 
 /** The facts of one path entry as bound expressions (`key >= 2`, `key < n`). */

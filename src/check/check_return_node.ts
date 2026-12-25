@@ -15,6 +15,7 @@ import { demand_body } from "../nodes/set_resolved_function.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_node from "./check_node.ts";
+import check_return_contract from "./check_return_contract.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { holds_async_scoped } from "./utils/async_scoped_escape.ts";
 import { borrow_depth_of, borrow_owner_of } from "./utils/borrow.ts";
@@ -705,6 +706,8 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 			}
 		}
 	}
+
+	if (func?.node_type === "func") check_return_contract(ret, func as FunctionNode, status);
 
 	if (func) {
 		if (func.return_type.name === "func") {

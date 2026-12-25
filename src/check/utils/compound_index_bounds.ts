@@ -6,6 +6,7 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import evaluate_const_condition from "./evaluate_const_condition.ts";
 import { expr_to_string } from "./flow_bounds.ts";
+import { parse_bound, room_through } from "./overflow.ts";
 
 /** Bounds derived for a compound argument, in the caller's names. */
 export interface CompoundBounds {
@@ -13,6 +14,8 @@ export interface CompoundBounds {
 	nonnegative: boolean;
 	/** Strict upper bounds: the argument is < each. */
 	upper: string[];
+	/** Inclusive upper bounds: the argument is <= each. */
+	upper_inclusive?: string[];
 	/** A numeric range [lower, upper), when the shape fixes one. */
 	range_lower?: number;
 	range_upper?: number;
@@ -26,13 +29,13 @@ export interface CompoundBounds {
  * - `x % n`: `< n` when `n > 0`; `>= 0` when also `x >= 0` (the remainder
  *   takes the dividend's sign).
  * - `x & m` with a literal `m >= 0`: in `[0, m]`.
- * - `e / c` with a literal `c >= 1`: `>= 0` when `e >= 0`; `< e` when
+ * - `e / c` with a literal `c >= 1`: `>= 0` and `<= e` when `e >= 0`; `< e` when
  *   `e > 0` (so `xs.length / 2` indexes `xs`), and below every strict
  *   upper bound of a non-negative `e`.
  * - `lo + (hi - lo) / c`: in `[lo, hi]` when `hi >= lo`, so `>= 0` when
  *   `lo >= 0` and below every strict upper bound of `hi`.
- * - `a + k` with a guard fact `a <= L - c` and `k < c`: `< L`; `>= 0`
- *   when both operands are.
+ * - `a + k` with a guard fact `a <= L - c` and `k < c`, for non-negative `L`
+ *   and `c` (so `L - c` didn't wrap): `< L`, and `>= 0` when both operands are.
  * - `n - c - i` (or `n - i - c`) with a literal `c >= 1`: `< n` when
  *   `i >= 0`; `>= 0` when `i <= n - c`. The reverse index `xs.length - 1 - i`.
  */
@@ -82,7 +85,7 @@ function quotient_bounds(op: OperationNode, status: CheckStatus): CompoundBounds
 	const upper = strict_uppers(e, status);
 	const e_str = expr_to_string(e, status);
 	if (c >= 2 && e_str && proves(e, ">", zero(), status)) upper.push(e_str);
-	return { nonnegative: true, upper };
+	return { nonnegative: true, upper, upper_inclusive: e_str ? [e_str] : [] };
 }
 
 function midpoint_bounds(op: OperationNode, status: CheckStatus): CompoundBounds | undefined {
@@ -127,8 +130,21 @@ function sum_bounds(op: OperationNode, status: CheckStatus): CompoundBounds | un
 			for (const e of exprs ?? []) {
 				const m = e.match(/^(.+) - ([A-Za-z_][\w.]*)$/);
 				if (!m || upper.includes(m[1])) continue;
-				if (proves(k, k_rel, path_node(m[2]), status)) upper.push(m[1]);
+				const [whole, part] = [parse_bound(m[1]), path_node(m[2])];
+				if (!whole || !proves(whole, ">=", zero(), status)) continue;
+				if (!proves(k, k_rel, part, status)) continue;
+				// Above a `k` that is at least zero, `c` is too.
+				if (proves(k, ">=", zero(), status) || proves(part, ">=", zero(), status)) {
+					upper.push(m[1]);
+				}
 			}
+		}
+		// Or `k < w`, where a guard left `w <= L - a`.
+		if (!proves(x, ">=", zero(), status)) continue;
+		for (const whole of room_through(k, (x as ValueNode).value, status)) {
+			if (upper.includes(whole)) continue;
+			const limit = parse_bound(whole);
+			if (limit && proves(limit, ">=", zero(), status)) upper.push(whole);
 		}
 	}
 	if (!upper.length) return undefined;

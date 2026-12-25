@@ -1107,3 +1107,29 @@ The benchmark corpus test has a 180 s limit and was measured at about 120 s of
 CPU, so it fails in full runs under load and passes alone (2026-12). Its comment
 still says about 15 s. Either split the corpus over several tests or raise the
 limit, and correct the comment.
+
+## Constraint checker: index proofs that are still wrong
+
+Found while making result constraints, inclusive bounds and wrapping sums
+sound. Each of these compiles and shouldn't:
+
+- **A literal minus a variable.** `5 - i` is read as `i - 5`:
+  `if i >= 5 && i < xs.length { xs.at(5 - i) }` passes, and reads `xs[-1]` for
+  `i == 6`. See `c = -c` in `value_facts` (src/check/utils/value_facts.ts); by
+  reading, `apply_shifted_bound`, `numeric_interval` and
+  `evaluate_numeric_comparison` do the same.
+- **A guard on another field.** With `func want = (Pair p: p.a < 10)`,
+  `if q.b < 10 { want(q) }` passes, because a variable's shared bound arrays
+  don't say which field they are about. Result constraints avoid this by giving
+  each field an entry of its own (`field_facts`,
+  src/check/check_return_contract.ts).
+- **Unchecked indexes in the library.** `Graph.edges_of`, `edge_target` and
+  `next_edge`, `Tree.left`, `right` and `parent_of`, and `LinkedList.next_at` and
+  `previous_at` take any int, so `Graph<int>().edge_target(77)` compiles and
+  reads out of bounds. Their `out` constraints are trusted as library code, but
+  hold only for a valid index.
+
+And one that is rejected but is safe: an index kept from a search loop
+(`var found = -1`, then `found = i` in the loop, then `return found` with
+`out < xs.length`). No fact covers both the start value and the later one;
+return from the loop instead.

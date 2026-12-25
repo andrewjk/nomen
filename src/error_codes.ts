@@ -425,6 +425,8 @@ export const ERROR_CODES = {
 	result_coalesce_on_nullable: "error",
 	result_fallback_type: "error",
 	retired_name: "error",
+	return_constraint_not_satisfied: "error",
+	return_constraint_not_verified: "error",
 	self_type_spelling: "error",
 	shift_count_not_integer: "error",
 	signed_unsigned_comparison: "error",

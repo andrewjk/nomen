@@ -2,15 +2,18 @@ import add_error from "../add_error.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
+import type BaseNode from "../nodes/BaseNode.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
+import OperationNode from "../nodes/OperationNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import check_declaration_node from "./check_declaration_node.ts";
+import { expression_to_source } from "./check_function_call.ts";
 import {
 	infer_init_type_args,
 	monomorphize,
@@ -29,6 +32,7 @@ import check_init_assigns_all_fields from "./utils/check_init_fields.ts";
 import { bind_comptime_self, expand_struct_member_pragmas } from "./utils/comptime.ts";
 import { check_enumerable_bound } from "./utils/enumerable.ts";
 import { display_field_set } from "./utils/field_effects.ts";
+import { substitute_constraint } from "./utils/flow_bounds.ts";
 import is_visible from "./utils/is_visible.ts";
 import { report_must_end_holder } from "./utils/must_end.ts";
 import { slot_requires_mv } from "./utils/mv_rule.ts";
@@ -897,6 +901,7 @@ function check_trait_conformance(
 				);
 				continue;
 			}
+			inherit_return_contract(matching, trait_func);
 			for (let k = 0; k < trait_func.params.length; k++) {
 				const trait_set = trait_func.params[k].field_set;
 				if (trait_set === undefined) continue;
@@ -922,6 +927,28 @@ function check_trait_conformance(
 			}
 		}
 	}
+}
+
+/**
+ * A caller that only sees the trait relies on the trait's `out` contract, so
+ * the override's returns have to prove it too, whatever the override declares.
+ */
+function inherit_return_contract(override: FunctionNode, trait_func: FunctionNode): void {
+	if (!trait_func.return_constraint) return;
+	const names = new Map<string, BaseNode>();
+	trait_func.params.forEach((param, k) => {
+		const name = override.params[k]?.name;
+		if (param.name && name) names.set(param.name, new ValueNode(param.start, name));
+	});
+	const contract = substitute_constraint(trait_func.return_constraint, "out", names);
+	const own = override.return_constraint;
+	if (!own) {
+		override.return_constraint = contract;
+		return;
+	}
+	const [inherited, declared] = [contract, own].map((c) => expression_to_source(c));
+	if (declared === inherited || declared.endsWith(` && ${inherited}`)) return;
+	override.return_constraint = new OperationNode(own.start, "&&", own, contract);
 }
 
 /**

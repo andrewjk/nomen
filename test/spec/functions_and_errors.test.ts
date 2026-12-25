@@ -1404,6 +1404,83 @@ process()
 		});
 	});
 
+	describe("spec: constraints - results", () => {
+		test("every return proves the result constraint", () => {
+			const input = `
+func clamp = (int[] xs: xs.length > 0, int n, out int: out >= 0 && out < xs.length) {
+    if n >= 0 && n < xs.length {
+        return n       // OK — the guard proves it
+    }
+    return 0           // OK — xs isn't empty
+}
+
+func pick = (int[] xs: xs.length > 0, int n, out int) {
+    return xs.at(clamp(xs, n))   // OK — clamp promises an index
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+
+		test("a return that can't prove it is an error", () => {
+			const input = `
+func clamp = (int[] xs, int n, out int: out >= 0 && out < xs.length) {
+    return n           // Error: Return constraint cannot be verified: out
+}
+`;
+			const errors = compile_module(input);
+			expect(errors).toHaveLength(1);
+			expect(errors[0].message).toContain("Return constraint cannot be verified: out");
+		});
+
+		test("an inclusive bound isn't an index", () => {
+			const input = `
+func half = (int[] xs, out int: out >= 0 && out <= xs.length) {
+    return xs.length / 2
+}
+
+func middle = (int[] xs, out int) {
+    const m = half(xs)
+    return xs.at(m)    // Error: Parameter constraint not satisfied: index
+}
+`;
+			const errors = compile_module(input);
+			expect(errors).toHaveLength(1);
+			expect(errors[0].message).toContain("Parameter constraint not satisfied: index");
+		});
+	});
+
+	describe("spec: constraints - sums", () => {
+		test("a sum that may overflow proves nothing", () => {
+			const input = `
+func at_sum = (int[] xs, int i, int j, out int) {
+    if i >= 0 && j >= 0 && i + j < xs.length {
+        return xs.at(i + j)    // Error: Parameter constraint cannot be verified
+    }
+    return 0
+}
+`;
+			const errors = compile_module(input);
+			expect(errors).toHaveLength(1);
+			expect(errors[0].message).toContain("Parameter constraint cannot be verified");
+		});
+
+		test("leaving room for the other part, or checking the sum itself", () => {
+			const input = `
+func at_sum = (int[] xs, int i, int j, out int) {
+    if i >= 0 && j >= 0 && i < xs.length - j {
+        return xs.at(i + j)    // OK — i leaves room for j
+    }
+    const k = i + j
+    if k >= 0 && k < xs.length {
+        return xs.at(k)        // OK — the sum itself is checked
+    }
+    return 0
+}
+`;
+			expect(compile_module(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: constraints - length effects", () => {
 		test("a declared growth shifts the caller's length guard", () => {
 			const input = `

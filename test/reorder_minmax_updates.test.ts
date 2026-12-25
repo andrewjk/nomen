@@ -345,7 +345,7 @@ return prev.at_or(m, 0)
 // A running maximum whose carried candidate (the last cell, which may be
 // negative) comes before two others, with <= and >= mixed in.
 func peaks = (int n, int seed, out int) {
-if n < 0 { return 0 }
+if n < 0 || n > 10000 { return 0 }
 const len = n + 1
 var row = Array<int>.with(0, len)
 var x = seed
@@ -369,7 +369,7 @@ return total + row.at_or(n, 0)
 
 // A minimum over three candidates, the carried one first, near the int range's ends.
 func floors = (int n, out int) {
-if n < 0 { return 0 }
+if n < 0 || n > 10000 { return 0 }
 const len = n + 1
 var row = Array<int>.with(0, len)
 row.set(0, 9223372036854775807)

@@ -28,6 +28,7 @@ import {
 import { apply_nulled, nulled_since } from "./loop_facts.ts";
 import { exit_kind } from "./moved_variables.ts";
 import narrow_condition from "./narrow_condition.ts";
+import { parse_bound } from "./overflow.ts";
 
 /**
  * Facts every pass of a loop keeps (docs/LOOP_FACTS.md, "Induction").
@@ -68,6 +69,8 @@ const MAX_ROUNDS = 6;
 const CODES = new Set<string>([
 	"parameter_constraint_not_verified",
 	"parameter_constraint_not_satisfied",
+	"return_constraint_not_verified",
+	"return_constraint_not_satisfied",
 ]);
 
 /** The facts in `status`, copied shallowly: forgetting must not reach them. */
@@ -317,7 +320,7 @@ function forgotten_facts(trial: LoopTrial): Fact[] {
 		const key = `${left} ${op} ${right}`;
 		if (seen.has(key)) return;
 		seen.add(key);
-		const value = bound_to_node(String(right));
+		const value = parse_bound(String(right));
 		if (!value) return;
 		const condition = new OperationNode(0, op, string_to_node(left), value);
 		if (evaluate_const_condition(condition, trial.entry) !== true)
@@ -358,17 +361,3 @@ function forgotten_facts(trial: LoopTrial): Fact[] {
 }
 
 const INTEGERS = /^u?int(8|16|32|64)?$/;
-
-/** `n`, `xs.length`, `4`, `n - d`: a recorded bound, as the node it came from. */
-function bound_to_node(expr: string): BaseNode | undefined {
-	const leaf = /^(-?\d+|[A-Za-z_]\w*(\.\w+)*)$/;
-	if (leaf.test(expr)) return string_to_node(expr);
-	const parts = /^(\S+) ([+-]) (\S+)$/.exec(expr);
-	if (!parts || !leaf.test(parts[1]) || !leaf.test(parts[3])) return undefined;
-	return new OperationNode(
-		0,
-		parts[2] as Operator,
-		string_to_node(parts[1]),
-		string_to_node(parts[3]),
-	);
-}

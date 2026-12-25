@@ -26,7 +26,9 @@ Tests: test/loop_facts.test.ts and test/branch_facts.test.ts.
 before the body is checked. The loop condition is then narrowed into the
 widened status, so `while j < n` still gives `j < n` inside the body. A
 one-way mover keeps the side it can't cross: `count += 1` from 0 keeps
-`count >= 0`. Facts on anything the loop doesn't touch flow in unchanged.
+`count >= 0`. That holds only while the variable can't wrap round to the other
+side, so it must be a counter: 64 bits wide, started near zero, and moved only by
+small literal steps (`is_counter`, src/check/utils/overflow.ts). Facts on anything the loop doesn't touch flow in unchanged.
 
 It reads the unchecked body. The post-loop forgetting
 (`forget_loop_changed_paths`) can't be used here, because it reads marks that

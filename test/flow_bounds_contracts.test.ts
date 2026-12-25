@@ -166,12 +166,12 @@ describe("field-referencing out-contracts (gap 3)", () => {
 pub mv struct Pair {
 	var int a = 0
 }
-func find = (List<int> xs, out Pair: out.a >= 0 && out.a < xs.length) {
+func find = (List<int> xs: xs.length > 0, out Pair: out.a >= 0 && out.a < xs.length) {
 	var Pair p = Pair()
 	p.a = xs.length / 2
 	return p
 }
-func use = (List<int> xs, out int) {
+func use = (List<int> xs: xs.length > 0, out int) {
 	const Pair p = find(xs)
 	return xs.at(p.a)
 }
@@ -184,12 +184,12 @@ pub mv struct Pair2 {
 	var int a = 0
 	var int b = 0
 }
-func find = (List<int> xs, out Pair2: out.a >= 0 && out.a < xs.length) {
+func find = (List<int> xs: xs.length > 0, out Pair2: out.a >= 0 && out.a < xs.length) {
 	var Pair2 p = Pair2()
 	p.a = xs.length / 2
 	return p
 }
-func use = (List<int> xs, out int) {
+func use = (List<int> xs: xs.length > 0, out int) {
 	const Pair2 p = find(xs)
 	return xs.at(p.b)
 }
@@ -200,10 +200,10 @@ func use = (List<int> xs, out int) {
 describe("out-contract bounds on bound variables (gap 4)", () => {
 	test("const binding carries the contract", () => {
 		expect_clean(`
-func mid = (List<int> xs, out int: out >= 0 && out <= xs.length) {
+func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
 	return xs.length / 2
 }
-func use = (List<int> xs, out int) {
+func use = (List<int> xs: xs.length > 0, out int) {
 	const int m = mid(xs)
 	return xs.at(m)
 }
@@ -212,10 +212,10 @@ func use = (List<int> xs, out int) {
 
 	test("var binding carries the contract", () => {
 		expect_clean(`
-func mid = (List<int> xs, out int: out >= 0 && out <= xs.length) {
+func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
 	return xs.length / 2
 }
-func use = (List<int> xs, out int) {
+func use = (List<int> xs: xs.length > 0, out int) {
 	var int m = mid(xs)
 	return xs.at(m)
 }
@@ -224,10 +224,10 @@ func use = (List<int> xs, out int) {
 
 	test("assignment (not declaration) carries the contract", () => {
 		expect_clean(`
-func mid = (List<int> xs, out int: out >= 0 && out <= xs.length) {
+func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
 	return xs.length / 2
 }
-func use = (List<int> xs, out int) {
+func use = (List<int> xs: xs.length > 0, out int) {
 	var int m = 0
 	m = mid(xs)
 	return xs.at(m)
@@ -237,10 +237,10 @@ func use = (List<int> xs, out int) {
 
 	test("reassigning the variable drops the contract bounds", () => {
 		expect_verify_error(`
-func mid = (List<int> xs, out int: out >= 0 && out <= xs.length) {
+func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
 	return xs.length / 2
 }
-func use = (List<int> xs, out int) {
+func use = (List<int> xs: xs.length > 0, out int) {
 	var int m = mid(xs)
 	m = m + xs.length
 	return xs.at(m)
@@ -251,10 +251,10 @@ func use = (List<int> xs, out int) {
 	batch.test(
 		"mid helper computes correctly through a binding",
 		`
-func mid = (List<int> xs, out int: out >= 0 && out <= xs.length) {
+func mid = (List<int> xs: xs.length > 0, out int: out >= 0 && out < xs.length) {
 	return xs.length / 2
 }
-func use = (List<int> xs, out int) {
+func use = (List<int> xs: xs.length > 0, out int) {
 	const int m = mid(xs)
 	return xs.at(m)
 }
@@ -263,7 +263,9 @@ a.push(4)
 a.push(5)
 a.push(6)
 a.push(7)
-Console.write("\\{use(a)}\\n")
+if a.length > 0 {
+	Console.write("\\{use(a)}\\n")
+}
 `,
 		"bounds_bound_var",
 		"6\n",
@@ -526,9 +528,7 @@ pub func main = () {
 }
 `;
 				const messages = parse_raw(input).errors.map((e) => e.message);
-				expect(messages.some((m) => m.startsWith("Parameter constraint cannot be verified"))).toBe(
-					true,
-				);
+				expect(messages.some((m) => m.startsWith("Parameter constraint"))).toBe(true);
 			});
 		}
 	});

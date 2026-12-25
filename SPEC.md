@@ -585,6 +585,50 @@ func process = () {
 }
 ```
 
+#### Result Constraints
+
+A constraint on the `out` type is a promise about the result. In it, `out` names
+the result. Every `return` must prove the constraint, just as an argument must
+prove its parameter's, and callers can then rely on it:
+
+```
+func clamp = (int[] xs: xs.length > 0, int n, out int: out >= 0 && out < xs.length) {
+    if n >= 0 && n < xs.length {
+        return n       // OK — the guard proves it
+    }
+    return 0           // OK — xs isn't empty
+}
+
+func pick = (int[] xs: xs.length > 0, int n, out int) {
+    return xs.at(clamp(xs, n))   // OK — clamp promises an index
+}
+```
+
+```
+func clamp = (int[] xs, int n, out int: out >= 0 && out < xs.length) {
+    return n           // Error: Return constraint cannot be verified: out
+}
+```
+
+A `null` result, or the error of a `T ! E` function, has nothing to prove. When a
+trait method has a result constraint, every type that implements the trait must
+prove it too.
+
+The bound has to be strict to prove an index. `out <= xs.length` allows
+`xs.length` itself, which is one past the last item. It is enough for the end of
+a slice, but not for `at`:
+
+```
+func half = (int[] xs, out int: out >= 0 && out <= xs.length) {
+    return xs.length / 2
+}
+
+func middle = (int[] xs, out int) {
+    const m = half(xs)
+    return xs.at(m)    // Error: Parameter constraint not satisfied: index
+}
+```
+
 #### How Constraints Are Evaluated
 
 Constraints are checked at every use. When the value is a compile-time constant
@@ -627,8 +671,8 @@ The compiler can prove facts from these:
   the loop: `while j >= n { … }` proves `j < n` afterwards only when nothing in
   the body breaks out. A fact from before the loop holds in the body only if
   every pass keeps it. A variable the loop never changes keeps all its facts, and
-  a counter that only grows stays at or above where it started. Anything else
-  must be true again each time the body starts over.
+  a counter that only grows by small literal steps stays at or above where it
+  started. Anything else must be true again each time the body starts over.
 - **Length facts.** A value read from `.length`, `.count`, `.cap`, or `.size` is
   known to be `>= 0`. So comparing a saved length against another length is
   enough to prove an index is in bounds:
@@ -683,6 +727,38 @@ The compiler can also prove some index expressions from facts about their parts:
   `lo <= hi`.
 - **Reverse index.** `n - 1 - i` is below `n` when `i >= 0`, and non-negative
   when `i < n`.
+- **Sums.** `i + 1` is above 0 when `i >= 0`, and `i + j` is non-negative when
+  both parts are, but only if the sum can't overflow.
+
+Integers wrap (see [Integer Overflow](#integer-overflow)), so the sum of two
+large positive numbers can be negative. The compiler uses a sum or a difference
+in a proof only when it knows the result fits the type. It knows that for
+lengths, for a counter that starts at a literal and moves by small literal
+steps, and for `i + 1` when `i` is below something of the same type. For the sum
+of two unknown numbers, bound one by what the other leaves, or check the sum
+itself:
+
+```
+func at_sum = (int[] xs, int i, int j, out int) {
+    if i >= 0 && j >= 0 && i + j < xs.length {
+        return xs.at(i + j)    // Error: Parameter constraint cannot be verified
+    }
+    return 0
+}
+```
+
+```
+func at_sum = (int[] xs, int i, int j, out int) {
+    if i >= 0 && j >= 0 && i < xs.length - j {
+        return xs.at(i + j)    // OK — i leaves room for j
+    }
+    const k = i + j
+    if k >= 0 && k < xs.length {
+        return xs.at(k)        // OK — the sum itself is checked
+    }
+    return 0
+}
+```
 
 Null checks work the same way. `x != null` narrows `x` in the arm where the
 test is true, and `x == null` narrows it in the arm where the test is false. One
@@ -4590,7 +4666,9 @@ Console.write("\{b}")   // -16 — wrapped
 The only compile error is for a literal that doesn't fit its target type (see
 [Literal Coercion](#literal-coercion)). Values computed at run time wrap. If you
 don't want wrapping, use a wider type (`int64`, `uint64`) or constrain the
-operands before the operation.
+operands before the operation. Constraint checks allow for wrapping: a sum
+proves an index only when it can't overflow (see
+[How Constraints Are Evaluated](#how-constraints-are-evaluated)).
 
 A shift (`<<`, `>>`) takes its count modulo the width of the value being
 shifted: 64 for `int`, 32 for `int32`, 8 for `uint8`. A left shift wraps the

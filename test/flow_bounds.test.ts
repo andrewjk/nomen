@@ -873,22 +873,35 @@ pub func main = () {}
 `).errors.map((e) => e.message.split("\n")[0]);
 
 	test("proves the shifted index", () => {
-		expect(errors("base < 0 || base + w > v.length", "", "w")).toEqual([]);
-		expect(errors("base < 0 || base + x.length > v.length", "", "x.length")).toEqual([]);
-		// Growing v keeps the bound.
-		expect(errors("base < 0 || base + w > v.length", "\tv.push(1)", "w")).toEqual([]);
+		for (const [guard, hi] of [
+			["base < 0 || w > v.length - base", "w"],
+			["base < 0 || x.length > v.length - base", "x.length"],
+			["base < 0 || base > v.length - x.length", "x.length"],
+			// Parts that are each small enough can't overflow the sum.
+			["base < 0 || base > v.length || w > v.length || base + w > v.length", "w"],
+			["base < 0 || base > v.length || base + x.length > v.length", "x.length"],
+		]) {
+			expect(errors(guard, "", hi)).toEqual([]);
+			// Growing v keeps the bound.
+			expect(errors(guard, "\tv.push(1)", hi)).toEqual([]);
+		}
+	});
+
+	test("doesn't prove it when the sum may have wrapped", () => {
+		expect(errors("base < 0 || base + w > v.length", "", "w")).toHaveLength(1);
+		expect(errors("base < 0 || base + x.length > v.length", "", "x.length")).toHaveLength(1);
 	});
 
 	test("doesn't prove it when a fact is missing or stale", () => {
 		for (const [guard, between, hi] of [
 			// k can reach w
-			["base < 0 || base + w > v.length", "", "w + 1"],
+			["base < 0 || w > v.length - base", "", "w + 1"],
 			// base may be negative
-			["base + w > v.length", "", "w"],
+			["w > v.length - base", "", "w"],
 			// w changed after the guard
-			["base < 0 || base + w > v.length", "\tw = w + 5", "w"],
+			["base < 0 || w > v.length - base", "\tw = w + 5", "w"],
 			// v shrank after the guard
-			["base < 0 || base + w > v.length", "\tv.clear()", "w"],
+			["base < 0 || w > v.length - base", "\tv.clear()", "w"],
 		]) {
 			expect(errors(guard, between, hi)).toHaveLength(1);
 		}

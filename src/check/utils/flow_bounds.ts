@@ -14,6 +14,13 @@ import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
 import { enumerable_shape_of } from "./enumerable.ts";
+import {
+	lowest,
+	MAX_STEP,
+	offset_stays_in_range,
+	starts_counter,
+	stays_in_range,
+} from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
 // Container fields whose values are always >= 0. Mirrors the same set in
@@ -35,6 +42,8 @@ export type BoundsSnapshot = {
 	lower_bound_inclusive_exprs?: string[];
 	nonzero_exprs?: string[];
 	disjoint_with?: Set<string>;
+	is_counter?: boolean;
+	type?: Type;
 };
 
 /**
@@ -55,6 +64,8 @@ export function snapshot_bounds(name: string, status: CheckStatus): BoundsSnapsh
 		lower_bound_inclusive_exprs: decl.lower_bound_inclusive_exprs?.slice(),
 		nonzero_exprs: decl.nonzero_exprs?.slice(),
 		disjoint_with: decl.disjoint_with ? new Set(decl.disjoint_with) : undefined,
+		is_counter: decl.is_counter,
+		type: decl.type,
 	};
 }
 
@@ -337,6 +348,9 @@ export function extract_bound(
 	const op = condition as OperationNode;
 
 	if (op.op !== "<" && op.op !== "<=" && op.op !== ">" && op.op !== ">=") return undefined;
+	// `i < n - 1` says `i` is below `n` only if `n - 1` didn't wrap.
+	if (status && !offset_stays_in_range(op.right_value, status)) return undefined;
+	if (status && !offset_stays_in_range(op.left_value, status)) return undefined;
 
 	// Arithmetic-left comparisons (e.g. `i + 5 < len`) are handled by
 	// apply_shifted_bound, which shifts the bound onto the bare variable `i`.
@@ -439,7 +453,8 @@ function extract_equality_length(
  * bound as the limit minus the other (`base <= v.length - words`). An index
  * `base + k` with `k < words` then proves `< v.length` (compound_index_bounds).
  * The facts mention `words` and `v.length`, so a change to either sweeps them
- * (invalidate_token_facts).
+ * (invalidate_token_facts). A sum that may have wrapped is below any limit, so
+ * it says nothing about its parts.
  */
 function record_sum_bound(
 	rel: "<" | "<=" | ">" | ">=",
@@ -469,6 +484,7 @@ function record_sum_bound(
 	const a = name(add.left_value) ?? path(add.left_value);
 	const b = name(add.right_value) ?? path(add.right_value);
 	const lim = expr_to_string(limit, status);
+	if (!stays_in_range("up", "+", add.left_value, add.right_value, status)) return false;
 	if (!a || !b || !lim || a === b || !/^[A-Za-z_][\w.]*$/.test(a + b)) return false;
 	let recorded = false;
 	for (const [x, other] of [
@@ -1009,6 +1025,7 @@ export function merge_scalar_bounds(status: CheckStatus, arms: CheckStatus[]) {
 			upper_bound_expr: merge((v) => v.upper_bound_expr, same),
 			lower_bound_expr: merge((v) => v.lower_bound_expr, same),
 			alias_of: merge((v) => v.alias_of, same),
+			is_counter: merge((v) => v.is_counter, same),
 		};
 		Object.assign(value, merged);
 
@@ -1103,6 +1120,8 @@ export function apply_shifted_bound(condition: BaseNode, status: CheckStatus, is
 	if (!var_name) return;
 	const var_decl = status.values.findLast((v) => v.name === var_name);
 	if (!var_decl) return;
+	// `i + 1 < n` also holds when `i + 1` wrapped, and then `i` is huge.
+	if (!offset_stays_in_range(left, status)) return;
 
 	// Numeric bound: shift the right side by -offset.
 	const rnum = numeric_interval(op.right_value, status);
@@ -1290,9 +1309,8 @@ export function call_return_bounds(value: BaseNode): ReturnBounds | undefined {
  * is bound to (`const int m = mid(xs)` / `m = mid(xs)`). Without this, only
  * the nested form `xs.at(mid(xs))` carried the contract (via the call node's
  * `return_bounds` decoration); binding to a variable dropped it and forced
- * unreadable nesting. Uses the same funneled semantics as the nested path
- * (collect_return_bounds: `<=` lands in the strict `upper` array), so both
- * forms verify identically.
+ * unreadable nesting. Uses the same bounds as the nested path
+ * (collect_return_bounds), so both forms verify identically.
  */
 export function apply_return_bounds_to_var(
 	name: string,
@@ -1334,12 +1352,9 @@ export function path_to_node(path: string): BaseNode {
  * onto the call node so an enclosing call can verify its parameter constraint
  * against the returned value (e.g. `g.at(g.edge_target(e))`).
  *
- * Strict inequalities (`<`, `>`) and their inclusive cousins (`<=`, `>=`) are
- * both funneled into the strict `upper`/`lower` arrays (matching pre-existing
- * behavior). Equality (`==`) is exact, so it is reported on the separate
- * `upper_inclusive`/`lower_inclusive` arrays instead — `out.X == expr` means the
- * result is both `<= expr` and `>= expr`, and only the inclusive bound arrays
- * can carry that without collapsing to a contradiction.
+ * A strict comparison (`<`, `>`) goes in `upper`/`lower` and an inclusive one
+ * in `upper_inclusive`/`lower_inclusive`: `out <= xs.length` allows
+ * `xs.length` itself, which is no index. Equality is both inclusive bounds.
  * (`extract_bound` only covers `<`/`<=`/`>`/`>=`, so `==` is handled here.)
  */
 export function collect_return_bounds(
@@ -1380,11 +1395,15 @@ export function collect_return_bounds(
 		}
 		const bound = extract_bound(n, status);
 		if (bound) {
-			if (bound.op === "<" || bound.op === "<=") {
-				if (!upper.includes(bound.expr)) upper.push(bound.expr);
-			} else if (bound.op === ">" || bound.op === ">=") {
-				if (!lower.includes(bound.expr)) lower.push(bound.expr);
-			}
+			const into =
+				bound.op === "<"
+					? upper
+					: bound.op === "<="
+						? upper_inclusive
+						: bound.op === ">"
+							? lower
+							: lower_inclusive;
+			if (!into.includes(bound.expr)) into.push(bound.expr);
 		}
 	}
 	walk(node);
@@ -1509,6 +1528,9 @@ export function track_assignment_bounds(
 		carry_moved_facts((value as ValueNode).value, decl, status);
 	}
 
+	const before = reassigned_self_bounds && { name: var_name, facts: reassigned_self_bounds };
+	decl.is_counter = starts_counter(decl.type, value, status, before) || undefined;
+
 	// 1) Field-access alias: `var int cap = self.keys.cap` → cap alias_of "self.keys.cap"
 	//    Lets bounds on `cap` flow through to verifications involving `self.keys.cap".
 	//    For non-negative fields (length/cap/count/size), also record explicit
@@ -1608,19 +1630,28 @@ export function track_assignment_bounds(
 							out.push(`${e} ${offset >= 0 ? "+" : "-"} ${Math.abs(offset)}`);
 						return out;
 					};
-					decl.lower_bound_exprs = shift(base_decl.lower_bound_exprs);
-					decl.upper_bound_exprs = shift(base_decl.upper_bound_exprs);
-					decl.lower_bound_inclusive_exprs = shift(base_decl.lower_bound_inclusive_exprs);
-					decl.upper_bound_inclusive_exprs = shift(base_decl.upper_bound_inclusive_exprs);
-					if (base_decl.range_lower !== undefined)
-						decl.range_lower = base_decl.range_lower + offset;
-					if (base_decl.range_upper !== undefined)
-						decl.range_upper = base_decl.range_upper + offset;
+					const sign = op.op;
+					const fits_up = stays_in_range("up", sign, left, right, status, before);
+					const fits_down = stays_in_range("down", sign, left, right, status, before);
+					if (fits_up) {
+						decl.lower_bound_exprs = shift(base_decl.lower_bound_exprs);
+						decl.lower_bound_inclusive_exprs = shift(base_decl.lower_bound_inclusive_exprs);
+						if (base_decl.range_lower !== undefined)
+							decl.range_lower = base_decl.range_lower + offset;
+					}
+					if (fits_down) {
+						decl.upper_bound_exprs = shift(base_decl.upper_bound_exprs);
+						decl.upper_bound_inclusive_exprs = shift(base_decl.upper_bound_inclusive_exprs);
+						if (base_decl.range_upper !== undefined)
+							decl.range_upper = base_decl.range_upper + offset;
+					}
 					// The reverse relation, kept on the base: `const len = m + 1`
 					// gives `m < len`, so a bound on `len` (`len <= a.length`)
 					// carries to `m`. Only for a const binding of a live base;
 					// facts naming `len` are swept if `len` could change.
 					if (
+						fits_up &&
+						fits_down &&
 						decl.declaration === "const" &&
 						base_decl === status.values.findLast((v) => v.name === base_name)
 					) {
@@ -1644,6 +1675,18 @@ export function track_assignment_bounds(
 						}
 					}
 				}
+			}
+		}
+	}
+
+	// A step by a variable (`i += step`): a sum of two numbers that are at least
+	// zero is too, as long as it fits.
+	if (value.node_type === "op" && (value as OperationNode).op === "+") {
+		const { left_value: a, right_value: b } = value as OperationNode;
+		const low = (n: BaseNode) => lowest(n, status, before);
+		if (decl.range_lower === undefined && (low(a) ?? -1) >= 0 && (low(b) ?? -1) >= 0) {
+			if (stays_in_range("up", "+", a, b, status, before)) {
+				decl.range_lower = low(a)! + low(b)!;
 			}
 		}
 	}
@@ -1799,6 +1842,7 @@ export function numeric_interval(
 	if (node.node_type === "op") {
 		const op = node as OperationNode;
 		if (op.op === "+" || op.op === "-") {
+			if (!offset_stays_in_range(op, status)) return undefined;
 			const a = numeric_interval(op.left_value, status);
 			const b = int_literal(op.right_value);
 			if (a && b !== undefined) {
@@ -1825,12 +1869,20 @@ const OPPOSITE: Partial<Record<string, OperationNode["op"]>> = {
 	"!=": "==",
 };
 
-/** Whether a comparison has a field path on one side and no plain variable. */
+/**
+ * Whether a comparison has a field path on one side and no plain variable on
+ * the other: a number, another path, or a difference (`v.length - base`).
+ */
 function compares_path(op: OperationNode): boolean {
 	const sides = [op.left_value, op.right_value];
 	return (
 		sides.some((side) => side.node_type === "access") &&
-		sides.every((side) => side.node_type === "access" || int_literal(side) !== undefined)
+		sides.every(
+			(side) =>
+				side.node_type === "access" ||
+				int_literal(side) !== undefined ||
+				(side.node_type === "op" && (side as OperationNode).op === "-"),
+		)
 	);
 }
 
@@ -1952,6 +2004,7 @@ export function apply_negated_bounds(
 		expr_node = op.left_value;
 	}
 	if (!var_name || !expr) return;
+	if (expr_node && !offset_stays_in_range(expr_node, status)) return;
 
 	const var_decl = status.values.findLast((v) => v.name === var_name);
 	if (!var_decl) return;
@@ -2621,6 +2674,7 @@ export function forget_scalar_facts(name: string, status: CheckStatus) {
 	decl.path_bounds = undefined;
 	decl.nonzero_exprs = undefined;
 	decl.disjoint_with = undefined;
+	decl.is_counter = undefined;
 	decl.alias_of = undefined;
 	decl.defined_as = undefined;
 	forget_type_length(decl);
@@ -2791,6 +2845,8 @@ export function forget_loop_assigned_bounds(
 ) {
 	// name -> "up" (only increases), "down" (only decreases) or "any"
 	const moves = new Map<string, "up" | "down" | "any">();
+	/** Names some assignment moves by more than a counter's small step. */
+	const leaps = new Set<string>();
 	// name -> its assignments: how many, and whether every one is a unit
 	// step (`+= 1`) outside any nested loop (one runs per iteration at most).
 	const sites = new Map<string, { count: number; unit_step: boolean }>();
@@ -2821,6 +2877,7 @@ export function forget_loop_assigned_bounds(
 				const addend = variable_addend(assign.operator, assign.right_value);
 				if (addend) addends.push([name, addend]);
 				else note(name, assignment_direction(name, assign.operator, assign.right_value));
+				if (!is_small_step(name, assign.operator, assign.right_value)) leaps.add(name);
 				const site = sites.get(name) ?? { count: 0, unit_step: true };
 				site.count++;
 				site.unit_step &&= !nested && is_unit_step(name, assign.operator, assign.right_value);
@@ -2835,7 +2892,10 @@ export function forget_loop_assigned_bounds(
 			// (A container's facts are about its fields: those follow what the
 			// callee declares — forget_loop_changed_paths, widen_loop_entry.)
 			const name = (arg as ValueNode).value;
-			if (holds_plain_value(name, status)) note(name, "any");
+			if (holds_plain_value(name, status)) {
+				note(name, "any");
+				leaps.add(name);
+			}
 		}
 		const inner = nested || (n !== loop && (n.node_type === "for" || n.node_type === "while"));
 		for (const [key, child] of Object.entries(n)) {
@@ -2851,9 +2911,12 @@ export function forget_loop_assigned_bounds(
 		return [name, !!decl && fixed(addend) && known_nonnegative(decl) ? "up" : "any"] as const;
 	});
 	for (const [name, dir] of steps) note(name, dir);
-	for (const [name, dir] of moves) {
+	for (const [name, moved] of moves) {
 		const decl = status.values.findLast((v) => v.name === name);
 		if (!decl || decl.declaration === "const") continue;
+		if (leaps.has(name)) decl.is_counter = undefined;
+		// Going one way for long enough wraps, except for a counter.
+		const dir = decl.is_counter ? moved : "any";
 		// A known start value becomes the preserved bound of a one-way mover.
 		const start = typeof decl.const_value === "number" ? decl.const_value : undefined;
 		// A counter stepped once per iteration (`while j < 3; j += 1`) by
@@ -2909,6 +2972,13 @@ export function forget_loop_assigned_bounds(
 		}
 		invalidate_token_facts(name, status);
 	}
+}
+
+/** `name ± k` with a `k` that a counter could keep adding (overflow.ts). */
+function is_small_step(name: string, operator: string | undefined, right: BaseNode): boolean {
+	if (assignment_direction(name, operator, right) === "any") return false;
+	const step = operator ? right : (right as OperationNode).right_value;
+	return Number((step as ValueNode).value) <= MAX_STEP;
 }
 
 /** `name += 1` / `name = name + 1`. */

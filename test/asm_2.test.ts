@@ -2135,7 +2135,7 @@ describe("asm_loop_carry", () => {
 // Prefix sums, a running minimum, and an edit distance: each reads the
 // element the previous iteration stored.
 func prefix = (int n, out int) {
-	if n < 0 { return -1 }
+	if n < 0 || n > 10000 { return -1 }
 	const len = n + 1
 	var a = Array<int>.with(0, len)
 	for i of 1..len {

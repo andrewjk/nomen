@@ -817,6 +817,7 @@ func last = (List<int> list, out int) {
 			const input = `
 import System
 func bounded = (string input, int i, int len, out int: out <= len) {
+    if i > len { return len }
     return i
 }
 func collect = (string input, out string) {
