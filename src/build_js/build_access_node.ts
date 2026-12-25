@@ -4,6 +4,7 @@ import { is_box_type } from "../check/utils/box.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type RootNode from "../nodes/RootNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import { expr } from "./build_node.ts";
@@ -17,6 +18,7 @@ import {
 	concurrency_method,
 	is_buffer_type,
 	is_class_buffer_type,
+	is_slot_borrow,
 	library_base_name,
 	list_method,
 	math_method,
@@ -406,6 +408,13 @@ function build_method_call(
 	// A user struct method (this also covers a devirtualized trait call: the
 	// concrete method wins over the generic rendering fallback).
 	const struct = status.structs.find((s) => s.name === receiver_class);
+	// Library code sits outside the function a local struct is declared in, so
+	// it reaches the struct's methods through the value.
+	if (struct && status.in_library_code && !is_file_scope(struct, status)) {
+		return call_with_refs(status, access.params, access.ref_param_indices, (arg_exprs) =>
+			dispatch_call(target, name, arg_exprs, status),
+		);
+	}
 	if (struct) {
 		return call_with_refs(
 			status,
@@ -430,9 +439,14 @@ function build_method_call(
 	const library_func =
 		library_struct && library_method(library_struct, name, args.length, false, access.mangled_name);
 	if (library_struct && library_func) {
-		return call_with_refs(status, access.params, access.ref_param_indices, (arg_exprs) =>
+		const call = call_with_refs(status, access.params, access.ref_param_indices, (arg_exprs) =>
 			library_method_call(library_struct, library_func, target, arg_exprs, status),
 		);
+		if (!is_slot_borrow(name)) return call;
+		// A `ref` binding takes the address; anywhere else reads the slot.
+		if (status.slot_address_of !== access) return `__slot_value(${call})`;
+		status.slot_address_of = undefined;
+		return call;
 	}
 
 	if (name === "to_bits" && (target_type === "float" || target_type === "float64")) {
@@ -449,16 +463,26 @@ function build_method_call(
 	// A trait-typed receiver with no compile-time devirtualization (`Shape a`
 	// inside a function): dispatch on the value's runtime `$type` table.
 	if (status.traits.some((t) => t.name === target_type || t.name === receiver_class)) {
-		return call_with_refs(
-			status,
-			access.params,
-			access.ref_param_indices,
-			(arg_exprs) =>
-				`__dispatch(${[expr(target, status), JSON.stringify(name), ...arg_exprs].join(", ")})`,
+		return call_with_refs(status, access.params, access.ref_param_indices, (arg_exprs) =>
+			dispatch_call(target, name, arg_exprs, status),
 		);
 	}
 
 	return unsupported(`${target_type}.${name}`);
+}
+
+/** A call through the value's runtime method table (`$type`). */
+function dispatch_call(
+	target: BaseNode,
+	name: string,
+	args: string[],
+	status: BuildStatus,
+): string {
+	return `__dispatch(${[expr(target, status), JSON.stringify(name), ...args].join(", ")})`;
+}
+
+function is_file_scope(struct: StructNode, status: BuildStatus): boolean {
+	return (status.root as RootNode).statements.includes(struct);
 }
 
 /** The zero value a freshly grown Buffer slot holds, and whether loads must

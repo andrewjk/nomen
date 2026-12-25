@@ -134,6 +134,7 @@ export function emit_library_queue(status: BuildStatus): void {
 	const outer_indent = status.indent;
 	status.code = "";
 	status.indent = 0;
+	status.in_library_code = true;
 
 	while (
 		status.library_init_queue.length ||
@@ -163,6 +164,7 @@ export function emit_library_queue(status: BuildStatus): void {
 		emit_library_function(func, status);
 	}
 
+	status.in_library_code = false;
 	status.library_code += status.code;
 	status.code = outer_code;
 	status.indent = outer_indent;

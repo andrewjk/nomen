@@ -1,3 +1,4 @@
+import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BitsetNode from "../nodes/BitsetNode.ts";
 import type EnumNode from "../nodes/EnumNode.ts";
@@ -67,6 +68,11 @@ export default interface BuildStatus {
 	 *  plain `let s = ss[i]` would rebind on store; reads and writes of the
 	 *  name go through the slot instead, like the native slot alias. */
 	slot_aliases?: Map<string, { read: string; write?: (value: string) => string }>;
+	/** Emitting the library queue, whose code is at module scope. */
+	in_library_code?: boolean;
+	/** The slot borrow a `ref` declaration is binding. The access builder clears
+	 *  it when it returns the slot's address (`{ slots, i }`) for that call. */
+	slot_address_of?: AccessFunctionCallNode;
 	/** Checker-hoisted temps by name (`_param_0` → its initializer). The JS
 	 *  backend INLINES these at each reference instead of hoisting a `const`
 	 *  to the statement boundary: evaluation order and loop-fresh values then

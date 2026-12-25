@@ -419,6 +419,11 @@ function __buffer_grow(buf, needed, zero) {
 	return BigInt(n);
 }
 
+// The value in a slot a container's \`slot_ptr\` (or \`get_ptr\`, …) found.
+function __slot_value(slot) {
+	return slot.slots[slot.i];
+}
+
 function __buffer_move(buf, i) {
 	const index = Number(i);
 	const value = buf[index];

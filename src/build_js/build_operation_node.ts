@@ -11,7 +11,9 @@ import { kind_of, stamped_type, wrap_int_expression } from "./types.ts";
 export default function build_operation_node(node: OperationNode, status: BuildStatus): string {
 	const op = node.op;
 	if (op === "u-") return `(-${expr(node.left_value, status)})`;
-	if (op === "!") return `(!${expr(node.left_value, status)})`;
+	// The operand is `right_value`, the side the checker stamps: a method of a generic
+	// instance is a clone, whose two sides are separate nodes.
+	if (op === "!") return `(!${expr(node.right_value ?? node.left_value, status)})`;
 	// ERRORS_PLAN: postfix `!` propagation returns early from inside an
 	// expression: the fail case throws `__NomenReturn` (the non-local return
 	// the IIFE paths use), which the enclosing function's body wrapper turns

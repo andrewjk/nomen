@@ -8,6 +8,7 @@ import type ValueNode from "../nodes/ValueNode.ts";
 import { emit, expr, next_temp } from "./build_node.ts";
 import { struct_zero_object } from "./build_struct_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { is_slot_borrow } from "./library.ts";
 import { function_label, js_name } from "./names.ts";
 import { copy_for_owner, wrap_for_type } from "./types.ts";
 
@@ -103,6 +104,20 @@ function emit_value_slot_alias(node: DeclarationNode, status: BuildStatus): bool
 		if (!status.slot_aliases) status.slot_aliases = new Map();
 		status.slot_aliases.set(node.name, { read: `${container}.value` });
 		return true;
+	}
+	// A container lowered from its Nomen body says where its slot is.
+	if (is_slot_borrow(call.name)) {
+		status.slot_address_of = call;
+		const address = expr(value, status);
+		const found = status.slot_address_of === undefined;
+		status.slot_address_of = undefined;
+		if (found) {
+			const temp = next_temp(status, "borrow");
+			emit(status, `const ${temp} = ${address};`);
+			if (!status.slot_aliases) status.slot_aliases = new Map();
+			status.slot_aliases.set(node.name, { read: `${temp}.slots[${temp}.i]` });
+			return true;
+		}
 	}
 	const is_list = call.name === "slot_ptr";
 	const is_insert = call.name === "insert_ptr";

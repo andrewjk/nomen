@@ -44,6 +44,15 @@ export function library_base_name(name: string): string {
 	return name;
 }
 
+/** The containers' slot borrows (`SlotBorrowable`, `KeyBorrowable`, the
+ *  `SlotWalkable` loops), which return a slot's address. A container lowered
+ *  from its Nomen body gets it from its Buffer's `slot_ptr`, as `{ slots, i }`. */
+const SLOT_BORROWS = new Set(["slot_ptr", "get_ptr", "insert_ptr", "key_ptr", "value_ptr"]);
+
+export function is_slot_borrow(name: string): boolean {
+	return SLOT_BORROWS.has(name);
+}
+
 /** Is `name` a `Buffer<T>` (value slots) or `HandleBuffer<T>` (class slots)? */
 export function is_buffer_type(name: string): boolean {
 	return (
@@ -300,6 +309,12 @@ export function buffer_method(
 		case "load_u8":
 		case "load_float":
 			return load_value(args[0]);
+		case "at":
+			return `${buf}[Number(${args[0]})]`;
+		// What a container's own slot borrow returns (`is_slot_borrow`): the
+		// array and the index in it.
+		case "slot_ptr":
+			return `({ slots: ${buf}, i: Number(${args[0]}) })`;
 		case "store":
 		case "replace":
 		case "set":
