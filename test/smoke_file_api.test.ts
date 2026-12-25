@@ -8,8 +8,8 @@ batch.test(
 var File w = File()
 match w.open("smoke.txt", "w") {
 	case .ok(did) {
-		var _ = w.writeLine("hello")
-		var _ = w.writeLine("world")
+		var _ = w.write_line("hello")
+		var _ = w.write_line("world")
 		var _ = w.close()
 	}
 	case .fail(e) {
@@ -20,9 +20,9 @@ match w.open("smoke.txt", "w") {
 var File r = File()
 match r.open("smoke.txt", "r") {
 	case .ok(did) {
-		match r.readLine() {
+		match r.read_line() {
 			case .ok(a) {
-				match r.readLine() {
+				match r.read_line() {
 					case .ok(b) {
 						Console.write("\\{a}|\\{b}")
 					}
@@ -63,7 +63,7 @@ match f.open("no_such_smoke.txt", "r") {
 		}
 	}
 }
-match f.readAll() {
+match f.read_all() {
 	case .ok(text) {
 		Console.write("read?!")
 	}
@@ -154,5 +154,5 @@ match Directory.create("smoke_dir") {
 }
 `,
 	"smoke_dir_api",
-	"12removed",
+	"2removed",
 );

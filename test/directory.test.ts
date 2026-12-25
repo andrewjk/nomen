@@ -66,7 +66,11 @@ match Directory.list("dir_no_such_xyz_123") {
 var _ = Directory.create("dir_list_test")
 var _ = File.write_all("dir_list_test/only.txt", "x")
 match Directory.list("dir_list_test") {
-	case .ok(names) { Console.write(names) }
+	case .ok(names) {
+		for name of names {
+			Console.write_line(name)
+		}
+	}
 	case .fail(e) { Console.write("list failed") }
 }
 `;

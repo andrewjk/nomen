@@ -1072,6 +1072,29 @@ const n = int.parse_or_null("42") ?? 0
 `List`, `Map`, `Set`, `Math` and number parsing are described in
 [SPEC.md](SPEC.md#list).
 
+### Files
+
+`import System::IO` for files, and `import System::Net` for HTTP, TCP and TLS.
+
+```nomen
+const path = Path.join("notes", "today.txt")
+const made = Directory.create_all("notes")
+const wrote = File.write_all(path, "Buy milk\n")
+const text = File.read_all(path) !! ""
+
+match File.info(path) {
+    case .ok(info) -> Console.write_line("\{info.size} bytes")
+    case .fail(e) -> Console.write_line("could not find \{path}")
+}
+
+const found = Directory.walk("notes") !! List<string>()
+for entry of found {
+    Console.write_line(entry)
+}
+```
+
+See [SPEC.md](SPEC.md#files).
+
 ### Processes
 
 ```nomen

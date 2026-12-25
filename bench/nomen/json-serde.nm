@@ -24,7 +24,7 @@ pub func main = (Init init) {
 	var f = File()
 	match f.open(filename, "r") {
 		case .ok(did) {
-			match f.readAll() {
+			match f.read_all() {
 				case .ok(text) {
 					var _ = f.close()
 

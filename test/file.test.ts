@@ -6,13 +6,13 @@ const batch = output_batch("file");
 
 describe("File write/read", () => {
 	batch.test(
-		"writeLine then readLine",
+		"write_line then read_line",
 		`
 var File w = File()
 match w.open("filetest_wl.txt", "w") {
 	case .ok(did) {
-		var _ = w.writeLine("hello")
-		var _ = w.writeLine("world")
+		var _ = w.write_line("hello")
+		var _ = w.write_line("world")
 		var _ = w.close()
 	}
 	case .fail(e) {
@@ -23,9 +23,9 @@ match w.open("filetest_wl.txt", "w") {
 var File r = File()
 match r.open("filetest_wl.txt", "r") {
 	case .ok(did) {
-		match r.readLine() {
+		match r.read_line() {
 			case .ok(a) {
-				match r.readLine() {
+				match r.read_line() {
 					case .ok(b) {
 						Console.write("\\{a}|\\{b}")
 					}
@@ -49,12 +49,12 @@ match r.open("filetest_wl.txt", "r") {
 	);
 
 	batch.test(
-		"writeAll then readAll",
+		"write_all then read_all",
 		`
 var File w = File()
 match w.open("filetest_all.txt", "w") {
 	case .ok(did) {
-		var _ = w.writeAll("nomen file io")
+		var _ = w.write_all("nomen file io")
 		var _ = w.close()
 	}
 	case .fail(e) {
@@ -65,7 +65,7 @@ match w.open("filetest_all.txt", "w") {
 var File r = File()
 match r.open("filetest_all.txt", "r") {
 	case .ok(did) {
-		match r.readAll() {
+		match r.read_all() {
 			case .ok(content) {
 				Console.write(content)
 			}
@@ -84,12 +84,12 @@ match r.open("filetest_all.txt", "r") {
 	);
 
 	batch.test(
-		"eof is set after readAll",
+		"eof is set after read_all",
 		`
 var File w = File()
 match w.open("filetest_eof.txt", "w") {
 	case .ok(did) {
-		var _ = w.writeAll("x")
+		var _ = w.write_all("x")
 		var _ = w.close()
 	}
 	case .fail(e) {
@@ -100,7 +100,7 @@ match w.open("filetest_eof.txt", "w") {
 var File r = File()
 match r.open("filetest_eof.txt", "r") {
 	case .ok(did) {
-		match r.readAll() {
+		match r.read_all() {
 			case .ok(c) {
 				if r.eof {
 					Console.write("done")
@@ -121,12 +121,12 @@ match r.open("filetest_eof.txt", "r") {
 	);
 
 	batch.test(
-		"readChunk and writeChunk",
+		"read_chunk and write_chunk",
 		`
 var File w = File()
 match w.open("filetest_chunk.txt", "w") {
 	case .ok(did) {
-		var _ = w.writeChunk("abcdef", 6)
+		var _ = w.write_chunk("abcdef", 6)
 		var _ = w.close()
 	}
 	case .fail(e) {
@@ -137,7 +137,7 @@ match w.open("filetest_chunk.txt", "w") {
 var File r = File()
 match r.open("filetest_chunk.txt", "r") {
 	case .ok(did) {
-		match r.readChunk(3) {
+		match r.read_chunk(3) {
 			case .ok(part) {
 				Console.write(part)
 			}
@@ -265,7 +265,7 @@ match f.open("filetest_no_such_xyz.txt", "r") {
 		}
 	}
 }
-match f.readAll() {
+match f.read_all() {
 	case .ok(text) {
 		Console.write("read?!")
 	}

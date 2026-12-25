@@ -4,7 +4,7 @@
  * ```
  * var _ = Directory.create("scratch")
  * match Directory.list("scratch") {
- *     case .ok(text) -> Console.write_line(text)
+ *     case .ok(names) -> Console.write_line("\{names.length} entries")
  *     case .fail(e) -> Console.write_line("failed")
  * }
  * ```

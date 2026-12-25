@@ -208,6 +208,8 @@ visibility, but only its declaring struct (and its `extend`s) can assign it.
 ```nomen
 import System                  // standard library
 import System::Test            // submodule
+import System::IO              // File, Directory, Path
+import System::Net             // Http, HttpServer, Tcp, Tls
 import System::Controls        // a namespace (module files are invisible)
 ```
 
@@ -228,6 +230,20 @@ nullable results, status structs, or a boolean plus an out-parameter.
 call that returns it. A bare `f.close()` statement is a compile error; write
 `_ = f.close()` to discard the result on purpose. Any enum or bitset can opt
 in with the `checked` modifier.
+
+### Files
+
+`import System::IO`. Everything that can fail returns a `Result`.
+
+```nomen
+const text = File.read_all("a.txt") !! ""       // whole file; write_all, append_all
+var _ = File.copy("a.txt", "b.txt")             // also rename, delete, exists, info
+var _ = Directory.create_all("out/logs")        // and the folders above
+const names = Directory.list("out") !! List<string>()   // sorted names
+const paths = Directory.walk("out") !! List<string>()   // paths of the whole tree
+var _ = Directory.remove_all("out")             // the whole tree
+const path = Path.join("out", "a.txt")          // parent, file_name, stem, extension
+```
 
 ## Tests
 

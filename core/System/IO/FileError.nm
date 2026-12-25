@@ -11,7 +11,8 @@
  *
  * Cases map from the underlying errno: `not_found` (ENOENT), `access_denied`
  * (EACCES), `already_exists` (EEXIST), `not_open` (operating on a `File`
- * whose open failed or that was already closed), `other` (anything else).
+ * whose open failed, that was already closed, or that was opened for something
+ * else), `other` (anything else).
  **/
 pub enum FileError {
 	/**
@@ -27,7 +28,9 @@ pub enum FileError {
 	 **/
 	case already_exists
 	/**
-	 * The `File` isn't open: its `open` failed, or it was already closed.
+	 * The `File` isn't open: its `open` failed, or it was already closed. Also when it is
+	 * open, but not for this: writing to a file opened with `"r"`, or reading one opened
+	 * with `"w"`.
 	 **/
 	case not_open
 	/**

@@ -1,0 +1,67 @@
+/**
+ * What the file system says about a file, directory or symlink: from `File.info`, or
+ * `File.link_info` to look at a symlink itself.
+ *
+ * ```
+ * match File.info("notes.txt") {
+ *     case .ok(info) -> Console.write_line("\{info.size} bytes")
+ *     case .fail(e) -> Console.write_line("no notes")
+ * }
+ * ```
+ **/
+pub struct FileInfo {
+	/**
+	 * The file's length in bytes. For anything but a file, it depends on the platform.
+	 **/
+	pub var size = 0
+	/**
+	 * When the contents last changed, in milliseconds since the Unix epoch, like
+	 * `Time.now_ms`.
+	 **/
+	pub var uint64 modified_ms = 0
+	/**
+	 * Who may read, write and run it, as Unix mode bits: what `File.set_mode` takes, such as
+	 * `0o644`.
+	 **/
+	pub var mode = 0
+	/**
+	 * The `S_IFMT` bits of the mode, which say what kind of thing it is (internal).
+	 **/
+	internal var type_bits = 0
+	/**
+	 * With `inode`, what tells one file from another (internal).
+	 **/
+	internal var device = 0
+	/**
+	 * The file's number on its device (internal).
+	 **/
+	internal var inode = 0
+
+	/**
+	 * Whether it is an ordinary file: not a directory, symlink, device, pipe or socket.
+	 **/
+	pub func is_file = (self, out bool) {
+		return self.type_bits == 0o100000
+	}
+
+	/**
+	 * Whether it is a directory.
+	 **/
+	pub func is_directory = (self, out bool) {
+		return self.type_bits == 0o040000
+	}
+
+	/**
+	 * Whether it is a symlink. Only `File.link_info` reports one: `File.info` follows it.
+	 **/
+	pub func is_symlink = (self, out bool) {
+		return self.type_bits == 0o120000
+	}
+
+	/**
+	 * Whether both describe the same file, not just equal ones (internal).
+	 **/
+	internal func same_file = (self, FileInfo other, out bool) {
+		return self.device == other.device && self.inode == other.inode
+	}
+}

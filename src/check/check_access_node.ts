@@ -1630,13 +1630,19 @@ export function check_access_function_node(
 		// library body, not the conformer — say what happened instead.
 		const in_derived =
 			node.spawn_of !== undefined || status.current_function?.is_trait_default_binding;
+		// A camelCase call of a snake_case method: `f.readAll()` for `read_all`.
+		const snake_name = node.name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+		const has_snake_name =
+			snake_name !== node.name && struct?.functions.some((f) => f.name === snake_name);
 		add_error(
 			status,
 			"function_not_found",
 			`Function not found: ${target_type.name}.${node.name}${
 				in_derived
 					? " (inside compile-time-generated code — the derived body's field type lacks this method; write it on the field's type, or skip the field)"
-					: ""
+					: has_snake_name
+						? ` --> use '${snake_name}'`
+						: ""
 			}`,
 			node.start,
 		);

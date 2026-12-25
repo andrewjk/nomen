@@ -6,11 +6,16 @@
  * `DirectoryError`.
  *
  * ```
- * var _ = Directory.create("scratch")
+ * var _ = Directory.create_all("scratch/logs")
  * match Directory.list("scratch") {
- *     case .ok(names) -> Console.write_line(names)
+ *     case .ok(names) {
+ *         for name of names {
+ *             Console.write_line(name)
+ *         }
+ *     }
  *     case .fail(e) -> Console.write_line("failed")
  * }
+ * var _ = Directory.remove_all("scratch")
  * ```
  **/
 pub struct Directory {
@@ -18,6 +23,11 @@ pub struct Directory {
 	 * The `DirectoryError` case for an errno value.
 	 **/
 	func error_of = (int err, out DirectoryError) {
+		// ENOTEMPTY.
+		var not_empty = 66
+		#if META.platform == "linux" {
+			not_empty = 39
+		}
 		switch {
 			case err == 2 {
 				return DirectoryError.not_found
@@ -28,12 +38,12 @@ pub struct Directory {
 			case err == 17 {
 				return DirectoryError.already_exists
 			}
-			case err == 66 {
+			case err == not_empty {
 				return DirectoryError.not_empty
 			}
 			case _ {
-			return DirectoryError.other
-		}
+				return DirectoryError.other
+			}
 		}
 	}
 
@@ -60,6 +70,47 @@ pub struct Directory {
 	}
 
 	/**
+	 * Create a directory at `path`, along with any folders above it that don't exist yet.
+	 * `.ok(true)`, also when the directory is already there, or `.fail(DirectoryError)`
+	 * (`already_exists` when `path` is a file).
+	 *
+	 * ```
+	 * var _ = Directory.create_all("build/cache/objects")
+	 * ```
+	 **/
+	pub func create_all = (string path, out Result<bool, DirectoryError>) {
+		const err = Directory.raw_create_all(path)
+		if err == 0 {
+			return Result.ok(true)
+		}
+		return Result.fail(Directory.error_of(err))
+	}
+
+	/**
+	 * Low-level `create_all`: returns the errno (0 on success) instead of a `Result`.
+	 **/
+	internal func raw_create_all = (string path, out int) {
+		var err = Directory.raw_create(path)
+		if err == 2 {
+			const parent = Path.parent(path)
+			if parent == "." || parent == path {
+				return err
+			}
+			const parent_err = Directory.raw_create_all(parent)
+			if parent_err != 0 {
+				return parent_err
+			}
+			err = Directory.raw_create(path)
+		}
+		// Already there, perhaps because another program made it meanwhile. The error
+		// isn't always EEXIST: a read-only disk says so first.
+		if err != 0 && FileOs.kind(path) == 2 {
+			return 0
+		}
+		return err
+	}
+
+	/**
 	 * Low-level `remove`: returns the errno (0 on success) instead of a `Result`.
 	 **/
 	internal func raw_remove = (string path, out int) {
@@ -82,6 +133,47 @@ pub struct Directory {
 	}
 
 	/**
+	 * Remove the directory at `path` and everything in it. This can't be undone. `.ok(true)`,
+	 * also when nothing is there, or `.fail(DirectoryError)`: it removes all it can, and
+	 * reports the first failure.
+	 *
+	 * Symlinks are removed, never followed, so nothing outside the directory is touched. If
+	 * `path` itself is a symlink, only the link goes. A `path` that is a file, or that ends
+	 * in `.`, `..` or the root folder, fails with `other` and removes nothing.
+	 **/
+	pub func remove_all = (string path, out Result<bool, DirectoryError>) {
+		const err = Directory.raw_remove_all(path)
+		if err == 0 {
+			return Result.ok(true)
+		}
+		return Result.fail(Directory.error_of(err))
+	}
+
+	/**
+	 * Low-level `remove_all`: returns the errno (0 on success) instead of a `Result`.
+	 **/
+	internal func raw_remove_all = (string path, out int) {
+		const name = Path.file_name(path)
+		if name == "" || name == "." || name == ".." {
+			// EINVAL.
+			return 22
+		}
+		// With a `/` at the end, the system would follow a symlink.
+		const root = Path.trim_slashes(path)
+		const cwd = FileOs.working_directory()
+		var info = FileInfo()
+		const found = FileOs.read_info(cwd, root, false, ref info)
+		if found != 1 {
+			return FileOs.unless_missing(0 - found)
+		}
+		if !info.is_directory() && !info.is_symlink() {
+			// ENOTDIR.
+			return 20
+		}
+		return FileOs.remove_tree(cwd, root)
+	}
+
+	/**
 	 * Whether a directory exists at `path` (following symlinks). A missing path is `false`,
 	 * not an error, and so is a file: use `File.exists` for those.
 	 **/
@@ -90,22 +182,87 @@ pub struct Directory {
 	}
 
 	/**
-	 * The names of the entries in the directory at `path`, one per line (`.` and `..` are
-	 * left out). `.ok(text)`, or `.fail(DirectoryError)` when the directory can't be
-	 * opened.
+	 * The names of the entries in the directory at `path`, sorted, without `.` and `..`.
+	 * They are names, not paths: `Path.join` puts `path` in front. `.ok(names)`, or
+	 * `.fail(DirectoryError)` when the directory can't be opened.
 	 **/
-	pub func list = (string path, out Result<string, DirectoryError>) {
+	pub func list = (string path, out Result<List<string>, DirectoryError>) {
+		var names = List<string>()
+		const err = Directory.raw_list(path, ref names)
+		if err != 0 {
+			return Result.fail(Directory.error_of(err))
+		}
+		return Result.ok(names)
+	}
+
+	/**
+	 * Low-level `list`: adds to `names` and returns the errno (0 on success).
+	 **/
+	internal func raw_list = (string path, ref List<string> names, out int) {
 		const dir = ProcessOs.opendir(path.copy())
 		if dir == 0 {
-			return Result.fail(Directory.error_of(ProcessOs.errno()))
+			return ProcessOs.errno()
 		}
-		var sb = StringBuilder()
-		var entry = FileOs.readdir(dir)
-		while entry != 0 {
-			FileOs.append_entry_name(ref sb, entry)
-			entry = FileOs.readdir(dir)
-		}
+		FileOs.read_names(dir, ref names)
 		var _ = ProcessOs.closedir(dir)
-		return Result.ok(sb.to_string())
+		names.sort()
+		return 0
+	}
+
+	/**
+	 * The paths of everything under the directory at `path`, however deep, each starting
+	 * with `path` itself. A folder comes right before its contents, and the entries of each
+	 * folder are sorted. `.ok(paths)`, or `.fail(DirectoryError)` when `path` or a folder
+	 * under it can't be opened.
+	 *
+	 * A symlink found on the way is listed but not followed, even when it leads to a
+	 * directory, so a link back up the tree can't make the walk endless. `path` itself may
+	 * be a symlink to a directory.
+	 *
+	 * ```
+	 * match Directory.walk("src") {
+	 *     case .ok(paths) {
+	 *         for path of paths {
+	 *             if Path.extension(path) == ".nm" {
+	 *                 Console.write_line(path)
+	 *             }
+	 *         }
+	 *     }
+	 *     case .fail(e) -> Console.write_line("can't read src")
+	 * }
+	 * ```
+	 **/
+	pub func walk = (string path, out Result<List<string>, DirectoryError>) {
+		var paths = List<string>()
+		const err = Directory.raw_walk(path, ref paths)
+		if err != 0 {
+			return Result.fail(Directory.error_of(err))
+		}
+		return Result.ok(paths)
+	}
+
+	/**
+	 * Low-level `walk`: adds to `paths` and returns the errno (0 on success).
+	 **/
+	internal func raw_walk = (string path, ref List<string> paths, out int) {
+		var names = List<string>()
+		const listed = Directory.raw_list(path, ref names)
+		if listed != 0 {
+			return listed
+		}
+		for name of names {
+			const child = Path.join(path, name)
+			var info = FileInfo()
+			const found = FileOs.read_info(FileOs.working_directory(), child, false, ref info)
+			paths.push(child.copy())
+			if found == 1 && info.is_directory() {
+				const err = Directory.raw_walk(child, ref paths)
+				// A folder removed since it was listed is no failure.
+				if FileOs.unless_missing(err) != 0 {
+					return err
+				}
+			}
+		}
+		return 0
 	}
 }

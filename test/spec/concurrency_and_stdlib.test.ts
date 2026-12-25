@@ -1314,6 +1314,81 @@ const count = Process.shell("ls *.nm | wc -l") !! ProcessOutput()
 		});
 	});
 
+	describe("spec: files", () => {
+		test("File one-call functions", () => {
+			const input = `
+const wrote = File.write_all("notes.txt", "first line\\n")   // replaces the file
+const added = File.append_all("notes.txt", "second line\\n")
+const text = File.read_all("notes.txt") !! ""
+
+const copied = File.copy("notes.txt", "notes.bak")          // contents and mode
+const moved = File.rename("notes.bak", "old.txt")           // atomic on one file system
+const deleted = File.delete("old.txt")
+const there = File.exists("old.txt")                        // false
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("a File read line by line", () => {
+			const input = `
+var file = File()
+match file.open("notes.txt", "r") {
+    case .ok(opened) {
+        while !file.eof {
+            Console.write_line(file.read_line() !! "")
+        }
+    }
+    case .fail(e) -> Console.write_line("no notes")
+}
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("File.info", () => {
+			const input = `
+match File.info("notes.txt") {
+    case .ok(info) {
+        const age = Time.now_ms() - info.modified_ms
+        Console.write_line("\\{info.size} bytes, changed \\{age} ms ago")
+        const secret = info.is_file() && info.mode == 0o600
+    }
+    case .fail(e) -> Console.write_line("no notes")
+}
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("Directory trees", () => {
+			const input = `
+const made = Directory.create_all("build/cache/objects")   // and the folders above
+const names = Directory.list("build") !! List<string>()    // ["cache"]: sorted names
+
+const paths = Directory.walk("src") !! List<string>()      // everything under src
+for path of paths {
+    if Path.extension(path) == ".nm" {
+        Console.write_line(path)
+    }
+}
+
+const gone = Directory.remove_all("build")                 // and everything in it
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+
+		test("Path", () => {
+			const input = `
+const path = Path.join("src/lib", "main.nm")   // "src/lib/main.nm"
+const folder = Path.parent(path)               // "src/lib"
+const name = Path.file_name(path)              // "main.nm"
+const stem = Path.stem(path)                   // "main"
+const extension = Path.extension(path)         // ".nm"
+const absolute = Path.is_absolute(path)        // false
+const short = Path.normalize("a/./b//../c/")   // "a/c"
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: list", () => {
 		test("editing, searching and sorting", () => {
 			const input = `

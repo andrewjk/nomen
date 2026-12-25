@@ -13,7 +13,7 @@
  * var w = File()
  * match w.open("notes.txt", "w") {
  *     case .ok(ok) {
- *         var _ = w.writeLine("hello")
+ *         var _ = w.write_line("hello")
  *         var _ = w.close()
  *     }
  *     case .fail(e) -> Console.write_line("could not open")
@@ -21,7 +21,7 @@
  *
  * var r = File()
  * var _ = r.open("notes.txt", "r")
- * match r.readLine() {
+ * match r.read_line() {
  *     case .ok(line) -> Console.write_line(line)
  *     case .fail(e) -> Console.write_line("could not read")
  * }
@@ -31,11 +31,15 @@
  *
  * ```
  * var _ = File.write_all("out.txt", "payload")
+ * var _ = File.append_all("out.txt", " and more")
  * const body = File.read_all("out.txt")
+ * var _ = File.copy("out.txt", "backup.txt")
  * if File.exists("out.txt") {
  *     var _ = File.delete("out.txt")
  * }
  * ```
+ *
+ * `Path` takes file names apart and joins them, and `Directory` works with folders.
  **/
 pub mv struct File {
 	/**
@@ -72,8 +76,8 @@ pub mv struct File {
 				return FileError.already_exists
 			}
 			case _ {
-			return FileError.other
-		}
+				return FileError.other
+			}
 		}
 	}
 
@@ -113,11 +117,12 @@ pub mv struct File {
 		if self.handle == 0 {
 			return
 		}
-		if FileOs.fclose(self.handle) != 0 {
-			self.last_error = ProcessOs.errno()
-			return
-		}
+		// A close that fails (a full disk, found out only now) still frees the stream.
+		const stream = self.handle
 		self.handle = 0
+		if FileOs.fclose(stream) != 0 {
+			self.last_error = ProcessOs.errno()
+		}
 	}
 
 	/**
@@ -133,31 +138,63 @@ pub mv struct File {
 	}
 
 	/**
-	 * Low-level `readAll`: sets `eof` and `last_error` instead of returning a `Result`.
+	 * Low-level `read_all`: sets `eof` and `last_error` instead of returning a `Result`.
 	 **/
-	// Declared `mv out string`: the raw body mallocs a fresh buffer and hands ownership
-	// to the caller.
 	internal func raw_read_all = (ref self {}, mv out string) {
 		if self.handle == 0 {
 			self.last_error = 9
 			return ""
 		}
-		var _ = FileOs.fseek(self.handle, 0, 2)
-		const size = FileOs.ftell(self.handle)
-		var _ = FileOs.fseek(self.handle, 0, 0)
-		var sb = StringBuilder()
-		sb.ensure(size + 1)
-		sb.len = FileOs.fread(sb.data, 1, size, self.handle)
-		self.eof = true
 		self.last_error = 0
+		// Ask for what the file says is left, then go on until there is no more: a
+		// pipe has no size to give, and a file can grow. The one extra byte notices
+		// the end without another read.
+		var room = 65536
+		const at = FileOs.ftell(self.handle)
+		if at >= 0 && FileOs.fseek(self.handle, 0, 2) == 0 {
+			const left = FileOs.ftell(self.handle) - at
+			var _ = FileOs.fseek(self.handle, at, 0)
+			// Linux gives a directory the largest size there is.
+			if left > 0 && left < 0x10000000000 {
+				room = left + 1
+			}
+		}
+		var sb = StringBuilder()
+		while true {
+			sb.ensure(sb.len + room + 1)
+			const n = FileOs.fread(sb.data + sb.len as uint64, 1, room, self.handle)
+			sb.len += n
+			if n < room {
+				break
+			}
+			room = sb.len
+		}
+		self.eof = true
+		self.last_error = self.stream_error()
 		return sb.to_string()
+	}
+
+	/**
+	 * The errno behind a read or write that came up short, or 0 when the stream is fine
+	 * (it only reached the end of the file).
+	 **/
+	internal func stream_error = (self, out int) {
+		const err = ProcessOs.errno()
+		if FileOs.ferror(self.handle) == 0 {
+			return 0
+		}
+		if err == 0 {
+			// EIO.
+			return 5
+		}
+		return err
 	}
 
 	/**
 	 * Read everything from the current position to the end of the file. `.ok(text)` (with
 	 * `eof` set), or `.fail(FileError)`, including `not_open` when the file isn't open.
 	 **/
-	pub func readAll = (ref self {}, out Result<string, FileError>) {
+	pub func read_all = (ref self {}, out Result<string, FileError>) {
 		const string body = self.raw_read_all()
 		if self.last_error == 0 {
 			return Result.ok(body)
@@ -166,7 +203,7 @@ pub mv struct File {
 	}
 
 	/**
-	 * Low-level `writeAll`: records the errno in `last_error` instead of returning a
+	 * Low-level `write_all`: records the errno in `last_error` instead of returning a
 	 * `Result`.
 	 **/
 	internal func raw_write_all = (ref self {}, string data) {
@@ -176,15 +213,17 @@ pub mv struct File {
 		}
 		// Byte-exact write of the tracked length (fputs stopped at the first
 		// embedded NUL).
-		var _ = FileOs.fwrite(data, 1, data.length, self.handle)
 		self.last_error = 0
+		if FileOs.fwrite(data, 1, data.length, self.handle) != data.length {
+			self.last_error = self.stream_error()
+		}
 	}
 
 	/**
 	 * Write `data` at the current position. `.ok(true)`, or `.fail(FileError)`, including
 	 * `not_open` when the file isn't open.
 	 **/
-	pub func writeAll = (ref self {}, string data, out Result<bool, FileError>) {
+	pub func write_all = (ref self {}, string data, out Result<bool, FileError>) {
 		self.raw_write_all(data)
 		if self.last_error == 0 {
 			return Result.ok(true)
@@ -193,9 +232,8 @@ pub mv struct File {
 	}
 
 	/**
-	 * Low-level `readLine`: sets `eof` and `last_error` instead of returning a `Result`.
+	 * Low-level `read_line`: sets `eof` and `last_error` instead of returning a `Result`.
 	 **/
-	// The raw body mallocs a fresh buffer — `mv out string` transfers it.
 	internal func raw_read_line = (ref self {}, mv out string) {
 		if self.handle == 0 {
 			self.last_error = 9
@@ -207,10 +245,11 @@ pub mv struct File {
 			sb.append_char(c as char)
 			c = FileOs.fgetc(self.handle)
 		}
+		self.last_error = 0
 		if c < 0 {
 			self.eof = true
+			self.last_error = self.stream_error()
 		}
-		self.last_error = 0
 		return sb.to_string()
 	}
 
@@ -218,7 +257,7 @@ pub mv struct File {
 	 * Read the next line, without its trailing newline. `.ok(text)`, with `eof` set at the
 	 * end of the file, or `.fail(FileError)`.
 	 **/
-	pub func readLine = (ref self {}, out Result<string, FileError>) {
+	pub func read_line = (ref self {}, out Result<string, FileError>) {
 		const string line = self.raw_read_line()
 		if self.last_error == 0 {
 			return Result.ok(line)
@@ -227,23 +266,20 @@ pub mv struct File {
 	}
 
 	/**
-	 * Low-level `writeLine`: records the errno in `last_error` instead of returning a
+	 * Low-level `write_line`: records the errno in `last_error` instead of returning a
 	 * `Result`.
 	 **/
 	internal func raw_write_line = (ref self {}, string data) {
-		if self.handle == 0 {
-			self.last_error = 9
-			return
+		self.raw_write_all(data)
+		if self.last_error == 0 {
+			self.raw_write_all("\n")
 		}
-		var _ = FileOs.fwrite(data, 1, data.length, self.handle)
-		var _ = FileOs.fputc(10, self.handle)
-		self.last_error = 0
 	}
 
 	/**
 	 * Write `data` followed by a newline. `.ok(true)`, or `.fail(FileError)`.
 	 **/
-	pub func writeLine = (ref self {}, string data, out Result<bool, FileError>) {
+	pub func write_line = (ref self {}, string data, out Result<bool, FileError>) {
 		self.raw_write_line(data)
 		if self.last_error == 0 {
 			return Result.ok(true)
@@ -252,22 +288,25 @@ pub mv struct File {
 	}
 
 	/**
-	 * Low-level `readChunk`: sets `eof` and `last_error` instead of returning a `Result`.
+	 * Low-level `read_chunk`: sets `eof` and `last_error` instead of returning a `Result`.
 	 **/
-	// The raw body mallocs a fresh buffer — `mv out string` transfers it.
 	internal func raw_read_chunk = (ref self {}, int size, mv out string) {
 		if self.handle == 0 {
 			self.last_error = 9
 			return ""
 		}
-		var sb = StringBuilder()
-		sb.ensure(size + 1)
-		const n = FileOs.fread(sb.data, 1, size, self.handle)
-		sb.len = n
-		if n < size {
-			self.eof = true
+		var room = size
+		if room < 0 {
+			room = 0
 		}
+		var sb = StringBuilder()
+		sb.ensure(room + 1)
+		sb.len = FileOs.fread(sb.data, 1, room, self.handle)
 		self.last_error = 0
+		if sb.len < room {
+			self.eof = true
+			self.last_error = self.stream_error()
+		}
 		return sb.to_string()
 	}
 
@@ -275,7 +314,7 @@ pub mv struct File {
 	 * Read up to `size` bytes from the current position. `.ok(text)` (with `eof` set when
 	 * fewer than `size` bytes were left), or `.fail(FileError)`.
 	 **/
-	pub func readChunk = (ref self {}, int size, out Result<string, FileError>) {
+	pub func read_chunk = (ref self {}, int size, out Result<string, FileError>) {
 		const string chunk = self.raw_read_chunk(size)
 		if self.last_error == 0 {
 			return Result.ok(chunk)
@@ -284,7 +323,7 @@ pub mv struct File {
 	}
 
 	/**
-	 * Low-level `writeChunk`: records the errno in `last_error` instead of returning a
+	 * Low-level `write_chunk`: records the errno in `last_error` instead of returning a
 	 * `Result`.
 	 **/
 	internal func raw_write_chunk = (ref self {}, string data, int size) {
@@ -292,15 +331,24 @@ pub mv struct File {
 			self.last_error = 9
 			return
 		}
-		var _ = FileOs.fwrite(data, 1, size, self.handle)
+		var count = size
+		if count < 0 {
+			count = 0
+		}
+		if count > data.length {
+			count = data.length
+		}
 		self.last_error = 0
+		if FileOs.fwrite(data, 1, count, self.handle) != count {
+			self.last_error = self.stream_error()
+		}
 	}
 
 	/**
-	 * Write the first `size` bytes of `data` at the current position. `.ok(true)`, or
-	 * `.fail(FileError)`.
+	 * Write the first `size` bytes of `data` (all of it when it is shorter) at the current
+	 * position. `.ok(true)`, or `.fail(FileError)`.
 	 **/
-	pub func writeChunk = (ref self {}, string data, int size, out Result<bool, FileError>) {
+	pub func write_chunk = (ref self {}, string data, int size, out Result<bool, FileError>) {
 		self.raw_write_chunk(data, size)
 		if self.last_error == 0 {
 			return Result.ok(true)
@@ -315,6 +363,108 @@ pub mv struct File {
 	 **/
 	pub func exists = (string path, out bool) {
 		return FileOs.kind(path) == 1
+	}
+
+	/**
+	 * The size, modified time, kind and mode of what is at `path`. A symlink is followed:
+	 * use `link_info` for the link itself. `.ok(info)`, or `.fail(FileError)`.
+	 *
+	 * ```
+	 * match File.info("notes.txt") {
+	 *     case .ok(info) -> Console.write_line("\{info.size} bytes")
+	 *     case .fail(e) -> Console.write_line("no notes")
+	 * }
+	 * ```
+	 **/
+	pub func info = (string path, out Result<FileInfo, FileError>) {
+		return File.info_of(path, true)
+	}
+
+	/**
+	 * Like `info`, but for a symlink describes the link rather than what it points to.
+	 **/
+	pub func link_info = (string path, out Result<FileInfo, FileError>) {
+		return File.info_of(path, false)
+	}
+
+	/**
+	 * `info` or, when not to `follow` a symlink, `link_info`.
+	 **/
+	internal func info_of = (string path, bool follow, out Result<FileInfo, FileError>) {
+		var info = FileInfo()
+		const found = FileOs.read_info(FileOs.working_directory(), path, follow, ref info)
+		if found == 1 {
+			return Result.ok(info)
+		}
+		return Result.fail(File.error_of(0 - found))
+	}
+
+	/**
+	 * Copy the file at `from` to `to`, with its mode, replacing the contents of any file
+	 * already there. `.ok(true)`, or `.fail(FileError)`: when it fails part way, what was
+	 * written so far is left at `to`. Copying a directory, or a file onto itself, fails
+	 * with `other`.
+	 *
+	 * ```
+	 * var _ = File.copy("config.json", "config.backup.json")
+	 * ```
+	 **/
+	pub func copy = (string from, string to, out Result<bool, FileError>) {
+		const err = File.raw_copy(from, to)
+		if err == 0 {
+			return Result.ok(true)
+		}
+		return Result.fail(File.error_of(err))
+	}
+
+	/**
+	 * Low-level `copy`: returns the errno (0 on success) instead of a `Result`.
+	 **/
+	internal func raw_copy = (string from, string to, out int) {
+		const cwd = FileOs.working_directory()
+		var source = FileInfo()
+		const found = FileOs.read_info(cwd, from, true, ref source)
+		if found != 1 {
+			return 0 - found
+		}
+		if source.is_directory() {
+			// EISDIR.
+			return 21
+		}
+		var target = FileInfo()
+		if FileOs.read_info(cwd, to, true, ref target) == 1 && target.same_file(source) {
+			// EINVAL: opening `to` would empty the file before it is read.
+			return 22
+		}
+		var reader = File()
+		reader.raw_open(from, "r")
+		if reader.last_error != 0 {
+			return reader.last_error
+		}
+		var writer = File()
+		writer.raw_open(to, "w")
+		if writer.last_error != 0 {
+			return writer.last_error
+		}
+		// Before the contents, so they are never open to more people than the
+		// original's. A device or pipe keeps its own mode.
+		if FileOs.read_info(cwd, to, true, ref target) == 1 && target.is_file() {
+			if FileOs.chmod(to, (source.mode & 0o777) as int32) != 0 {
+				return ProcessOs.errno()
+			}
+		}
+		while !reader.eof {
+			const chunk = reader.raw_read_chunk(65536)
+			if reader.last_error != 0 {
+				return reader.last_error
+			}
+			writer.raw_write_all(chunk)
+			if writer.last_error != 0 {
+				return writer.last_error
+			}
+		}
+		writer.raw_close()
+		return writer.last_error
 	}
 
 	/**
@@ -393,7 +543,7 @@ pub mv struct File {
 		var f = File()
 		match f.open(path, "r") {
 			case .ok(did) {
-				match f.readAll() {
+				match f.read_all() {
 					case .ok(text) {
 						result = .ok(text)
 					}
@@ -413,28 +563,41 @@ pub mv struct File {
 	 * Write `data` to the file at `path` in one call, replacing anything already there.
 	 * `.ok(true)`, or `.fail(FileError)`.
 	 **/
+	pub func write_all = (string path, string data, out Result<bool, FileError>) {
+		return File.write_with(path, "w", data)
+	}
+
+	/**
+	 * Write `data` at the end of the file at `path` in one call, creating the file if it
+	 * doesn't exist. `.ok(true)`, or `.fail(FileError)`.
+	 **/
+	pub func append_all = (string path, string data, out Result<bool, FileError>) {
+		return File.write_with(path, "a", data)
+	}
+
+	/**
+	 * Open `path` with a C mode string, write `data` and close it.
+	 **/
 	// A write failure is reported as `.fail`, not silently swallowed (the `checked`
 	// Result discard check forces ignoring it to be deliberate).
-	pub func write_all = (string path, string data, out Result<bool, FileError>) {
-		var Result<bool, FileError> result = .fail(FileError.other)
+	internal func write_with = (
+		string path,
+		string mode,
+		string data,
+		out Result<bool, FileError>
+	) {
 		var f = File()
-		match f.open(path, "w") {
-			case .ok(did) {
-				match f.writeAll(data) {
-					case .ok(did2) {
-						result = f.close()
-					}
-					case .fail(e2) {
-						var _ = f.close()
-						result = .fail(e2)
-					}
-				}
-			}
-			case .fail(e) {
-				result = .fail(e)
-			}
+		f.raw_open(path, mode)
+		if f.last_error == 0 {
+			f.raw_write_all(data)
 		}
-		return result
+		if f.last_error == 0 {
+			f.raw_close()
+		}
+		if f.last_error == 0 {
+			return Result.ok(true)
+		}
+		return Result.fail(File.error_of(f.last_error))
 	}
 
 	// Closes the handle if still open (no-op after close). Runs automatically
@@ -444,75 +607,5 @@ pub mv struct File {
 		if self.handle != 0 {
 			var _ = FileOs.fclose(self.handle)
 		}
-	}
-}
-
-/**
- * The C library calls behind `File` and `Directory`.
- **/
-// Declared here, not on `File`, because `remove` and `rename` would clash with
-// File's own methods of those names.
-internal struct FileOs {
-	foreign func fopen = (string path, string mode, out uint64)
-	foreign func fclose = (uint64 stream, out int32)
-	foreign func fseek = (uint64 stream, int offset, int32 whence, out int32)
-	foreign func ftell = (uint64 stream, out int)
-	foreign func fread = (uint64 buffer, int size, int count, uint64 stream, out int)
-	foreign func fwrite = (string data, int size, int count, uint64 stream, out int)
-	foreign func fgetc = (uint64 stream, out int32)
-	foreign func fputc = (int32 c, uint64 stream, out int32)
-	foreign func remove = (string path, out int32)
-	foreign func rename = (string from, string to, out int32)
-	foreign func access = (string path, int32 mode, out int32)
-	foreign func mkdir = (string path, int32 mode, out int32)
-	foreign func rmdir = (string path, out int32)
-	foreign func chmod = (string path, int32 mode, out int32)
-	foreign func open = (string path, int32 flags, out int32)
-	foreign func flock = (int32 fd, int32 operation, out int32)
-	foreign func readdir = (uint64 dir, out uint64)
-	foreign func strlen = (uint64 text, out int)
-
-	/**
-	 * What is at `path`, following symlinks: 0 nothing, 1 anything that isn't a
-	 * directory (a file, device, pipe or socket), 2 a directory.
-	 **/
-	// Portable without `struct stat` (whose layout differs per platform):
-	// `access` says something is there, and `opendir` tells a directory
-	// (opened, or refused for permissions) from anything else (ENOTDIR).
-	/**
-	 * Append the name of a `readdir` entry and a newline, unless it is `.` or `..`.
-	 **/
-	// The name is a NUL-terminated array at a fixed offset of `struct dirent`:
-	// after d_ino, d_seekoff, d_reclen, d_namlen and d_type on macOS, and
-	// d_ino, d_off, d_reclen and d_type on Linux (glibc).
-	internal unsafe func append_entry_name = (ref StringBuilder sb {}, uint64 entry) {
-		var name = entry + 19
-		#if META.platform == "macos" {
-			name = entry + 21
-		}
-		const n = FileOs.strlen(name)
-		const bytes = name as ptr char
-		if bytes[0] == '.' && (n == 1 || (n == 2 && bytes[1] == '.')) {
-			return
-		}
-		sb.ensure(sb.len + n + 1)
-		var _ = memcpy(sb.data + sb.len as uint64, name, n)
-		sb.len += n
-		sb.append_char('\n')
-	}
-
-	internal func kind = (string path, out int) {
-		if FileOs.access(path, 0) != 0 {
-			return 0
-		}
-		const dir = ProcessOs.opendir(path.copy())
-		if dir != 0 {
-			var _ = ProcessOs.closedir(dir)
-			return 2
-		}
-		if ProcessOs.errno() == 20 {
-			return 1
-		}
-		return 2
 	}
 }

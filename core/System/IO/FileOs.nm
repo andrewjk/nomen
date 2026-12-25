@@ -1,0 +1,274 @@
+/**
+ * The C library calls behind `File`, `FileLock` and `Directory`.
+ **/
+// Declared here, not on `File`, because `remove` and `rename` would clash with
+// File's own methods of those names.
+internal struct FileOs {
+	foreign func fopen = (string path, string mode, out uint64)
+	foreign func fclose = (uint64 stream, out int32)
+	foreign func ferror = (uint64 stream, out int32)
+	foreign func fseek = (uint64 stream, int offset, int32 whence, out int32)
+	foreign func ftell = (uint64 stream, out int)
+	foreign func fread = (uint64 buffer, int size, int count, uint64 stream, out int)
+	foreign func fwrite = (string data, int size, int count, uint64 stream, out int)
+	foreign func fgetc = (uint64 stream, out int32)
+	foreign func remove = (string path, out int32)
+	foreign func rename = (string from, string to, out int32)
+	foreign func mkdir = (string path, int32 mode, out int32)
+	foreign func rmdir = (string path, out int32)
+	foreign func chmod = (string path, int32 mode, out int32)
+	foreign func open = (string path, int32 flags, out int32)
+	foreign func openat = (int32 dir_fd, string name, int32 flags, out int32)
+	foreign func unlinkat = (int32 dir_fd, string name, int32 flags, out int32)
+	foreign func flock = (int32 fd, int32 operation, out int32)
+	foreign func fdopendir = (int32 fd, out uint64)
+	foreign func readdir = (uint64 dir, out uint64)
+	// `struct stat` differs between Linux's architectures, and nothing here can
+	// tell them apart on the C backend; `struct statx` is the same on all.
+	#if META.platform == "linux" {
+		foreign func statx = (
+			int32 dir_fd,
+			string name,
+			int32 flags,
+			uint32 mask,
+			uint64 result,
+			out int32
+		)
+	} else {
+		foreign func fstatat = (int32 dir_fd, string name, uint64 result, int32 flags, out int32)
+		foreign func fstat = (int32 fd, uint64 result, out int32)
+	}
+
+	/**
+	 * The directory descriptor that stands for the working directory (AT_FDCWD).
+	 **/
+	internal func working_directory = (out int) {
+		#if META.arch == "c" {
+			#raw("file") {
+				#include <dirent.h>
+				#include <fcntl.h>
+				#include <sys/file.h>
+				#include <sys/stat.h>
+				#ifdef __linux__
+				// glibc only declares it under _GNU_SOURCE.
+				struct statx;
+				extern int statx(int, const char *restrict, int, unsigned int, struct statx *restrict);
+				#endif
+			}
+		}
+		#if META.platform == "linux" {
+			return -100
+		} else {
+			return -2
+		}
+	}
+
+	/**
+	 * Read what is at `name`, relative to the directory open as `dir_fd`, into `info`.
+	 * `follow` looks through a symlink rather than at it. 1 on success, otherwise the errno
+	 * negated (0 when the target has no file system).
+	 **/
+	// 0 is what the JS backend's stand-in for this function returns.
+	internal unsafe func read_info = (
+		int dir_fd,
+		string name,
+		bool follow,
+		ref FileInfo info {},
+		out int
+	) {
+		const result = calloc(1, 256)
+		var flags = 0
+		var failed = 0 as int32
+		#if META.platform == "linux" {
+			// AT_SYMLINK_NOFOLLOW; STATX_BASIC_STATS.
+			if !follow {
+				flags = 256
+			}
+			failed = FileOs.statx(dir_fd as int32, name, flags as int32, 2047 as uint32, result)
+		} else {
+			// AT_SYMLINK_NOFOLLOW.
+			if !follow {
+				flags = 32
+			}
+			failed = FileOs.fstatat(dir_fd as int32, name, result, flags as int32)
+		}
+		var status = 1
+		if failed != 0 {
+			status = 0 - ProcessOs.errno()
+		} else {
+			FileOs.unpack_info(result, ref info)
+		}
+		free(result)
+		return status
+	}
+
+	/**
+	 * `read_info` for the open file `fd`.
+	 **/
+	internal unsafe func read_open_info = (int fd, ref FileInfo info {}, out int) {
+		const result = calloc(1, 256)
+		var failed = 0 as int32
+		#if META.platform == "linux" {
+			// AT_EMPTY_PATH; STATX_BASIC_STATS.
+			failed = FileOs.statx(fd as int32, "", 4096 as int32, 2047 as uint32, result)
+		} else {
+			failed = FileOs.fstat(fd as int32, result)
+		}
+		var status = 1
+		if failed != 0 {
+			status = 0 - ProcessOs.errno()
+		} else {
+			FileOs.unpack_info(result, ref info)
+		}
+		free(result)
+		return status
+	}
+
+	/**
+	 * Fill `info` from the `struct stat` (`struct statx` on Linux) at `result`.
+	 **/
+	internal unsafe func unpack_info = (uint64 result, ref FileInfo info {}) {
+		const halves = result as ptr uint16
+		const words = result as ptr uint32
+		const longs = result as ptr int
+		var bits = 0
+		var seconds = 0
+		var nanoseconds = 0
+		#if META.platform == "linux" {
+			bits = halves[14] as int
+			seconds = longs[14]
+			nanoseconds = words[30] as int
+			info.size = longs[5]
+			info.device = longs[17]
+			info.inode = longs[4]
+		} else {
+			bits = halves[2] as int
+			seconds = longs[6]
+			nanoseconds = longs[7]
+			info.size = longs[12]
+			info.device = words[0] as int
+			info.inode = longs[1]
+		}
+		info.mode = bits & 0o7777
+		info.type_bits = bits & 0o170000
+		info.modified_ms = 0
+		// Before 1970 there is nothing to report in a uint64.
+		if seconds >= 0 {
+			info.modified_ms = (seconds * 1000 + nanoseconds / 1000000) as uint64
+		}
+	}
+
+	/**
+	 * What is at `path`, following symlinks: 0 nothing, 1 anything that isn't a
+	 * directory (a file, device, pipe or socket), 2 a directory.
+	 **/
+	internal func kind = (string path, out int) {
+		var info = FileInfo()
+		if FileOs.read_info(FileOs.working_directory(), path, true, ref info) != 1 {
+			return 0
+		}
+		if info.is_directory() {
+			return 2
+		}
+		return 1
+	}
+
+	/**
+	 * Add the names of the entries of an open directory to `names`, without `.` and `..`.
+	 **/
+	// The name is a NUL-terminated array at a fixed offset of `struct dirent`:
+	// after d_ino, d_seekoff, d_reclen, d_namlen and d_type on macOS, and
+	// d_ino, d_off, d_reclen and d_type on Linux.
+	internal func read_names = (uint64 dir, ref List<string> names) {
+		var offset = 21 as uint64
+		#if META.platform == "linux" {
+			offset = 19
+		}
+		var entry = FileOs.readdir(dir)
+		while entry != 0 {
+			const name = ProcessOs.c_string(entry + offset)
+			if name != "." && name != ".." {
+				names.push(mv name)
+			}
+			entry = FileOs.readdir(dir)
+		}
+	}
+
+	/**
+	 * Remove `name`, in the directory open as `dir_fd`, and everything under it. Symlinks
+	 * are removed, never followed. Keeps going past a failure, and returns the first one's
+	 * errno (0 when all of it is gone).
+	 **/
+	// Works from open directories, and checks that what it opened is the
+	// directory it looked at: if another program swaps a folder for a symlink
+	// meanwhile, the link's target is left alone.
+	internal func remove_tree = (int dir_fd, string name, out int) {
+		// AT_REMOVEDIR; O_CLOEXEC | O_NONBLOCK.
+		var remove_directory = 128
+		var open_flags = 16777220
+		#if META.platform == "linux" {
+			remove_directory = 512
+			open_flags = 526336
+		}
+		var seen = FileInfo()
+		const found = FileOs.read_info(dir_fd, name, false, ref seen)
+		if found != 1 {
+			return FileOs.unless_missing(0 - found)
+		}
+		if !seen.is_directory() {
+			if FileOs.unlinkat(dir_fd as int32, name, 0) == 0 {
+				return 0
+			}
+			return FileOs.unless_missing(ProcessOs.errno())
+		}
+		const fd = FileOs.openat(dir_fd as int32, name, open_flags as int32) as int
+		if fd < 0 {
+			const err = ProcessOs.errno()
+			// It can't be read, but can still go if it is empty.
+			if FileOs.unlinkat(dir_fd as int32, name, remove_directory as int32) == 0 {
+				return 0
+			}
+			return FileOs.unless_missing(err)
+		}
+		var opened = FileInfo()
+		if FileOs.read_open_info(fd, ref opened) != 1 || !opened.same_file(seen) {
+			var _ = ProcessOs.close(fd)
+			// ENOTDIR.
+			return 20
+		}
+		const dir = FileOs.fdopendir(fd as int32)
+		if dir == 0 {
+			const err = ProcessOs.errno()
+			var _ = ProcessOs.close(fd)
+			return err
+		}
+		var names = List<string>()
+		FileOs.read_names(dir, ref names)
+		var first = 0
+		for entry of names {
+			const err = FileOs.remove_tree(fd, entry)
+			if first == 0 {
+				first = err
+			}
+		}
+		// Closes `fd` too.
+		var _ = ProcessOs.closedir(dir)
+		if first != 0 {
+			return first
+		}
+		if FileOs.unlinkat(dir_fd as int32, name, remove_directory as int32) == 0 {
+			return 0
+		}
+		return FileOs.unless_missing(ProcessOs.errno())
+	}
+
+	/**
+	 * `err`, or 0 when it says that what was to be removed is already gone (ENOENT).
+	 **/
+	internal func unless_missing = (int err, out int) {
+		if err == 2 {
+			return 0
+		}
+		return err
+	}
+}

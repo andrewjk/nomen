@@ -1048,3 +1048,35 @@ Related limit: `mv x.field` (a partial move, `src/check/utils/partial_moves.ts`)
 only works in the block that declares `x`, not inside a nested `if` or loop.
 Allowing it there needs runtime flags per field, so that `x`'s teardown knows
 which fields are left.
+
+## System::IO on Linux has only been cross-compiled
+
+`FileOs` (core/System/IO/FileOs.nm) reads file info with `statx` on Linux and
+picks its own flag and errno values there. Its struct offsets and flags were
+checked against glibc's and musl's headers for x86_64 and arm64 (`zig cc`), and
+programs using all of it link for both with glibc, on the C and AArch64
+backends, but none has run on a Linux machine. `test/file_system.test.ts` is the
+test to run there.
+
+Linking against musl fails before that: the C runtime's fibers call
+`swapcontext`, which musl doesn't have.
+
+## A variadic `...string` parameter takes its arguments over
+
+`func join = (...string parts, out string)` rejects `join(dir, name)` when `dir`
+is a parameter or `name` is read again ("cannot transfer ownership out of
+parameter", "is read again after the literal"), because the arguments become an
+array literal that owns them. The callee only borrows the array, so the call
+could borrow too. `Path.join` takes two strings instead because of it.
+
+## `for x of result !! fallback` doesn't check
+
+```
+for path of Directory.walk("src") !! List<string>() {
+    Console.write_line(path)
+}
+```
+
+fails with "Parameter constraint cannot be verified: i / i >= 0 && i <
+self.length", about the loop's own generated `at` call. Naming the list first
+works (`const paths = … !! List<string>()`), as does looping over a plain call.

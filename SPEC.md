@@ -6173,9 +6173,10 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [Crypto::Scrypt](core/System/Crypto/Scrypt.nm)                     | scrypt password key derivation (RFC 7914): `derive`; also `Pbkdf2HmacSha256`                           |
 | [Crypto::SecureRandom](core/System/Crypto/SecureRandom.nm)         | the OS's secure random source: `bytes(n)` for keys, salts and nonces                                   |
 | [Buffer](core/System/Buffer.nm)                                    | internal growable slab that the containers use for storage                                             |
-| [File](core/System/IO/File.nm)                                     | file handle for reading and writing, plus static one-shot helpers                                      |
+| [File](core/System/IO/File.nm)                                     | read, write, copy and describe files, in one call or through a handle; see [Files](#files)             |
 | [FileLock](core/System/IO/FileLock.nm)                             | keep other programs out of the same work: a lock on a file or directory                                |
-| [Directory](core/System/IO/Directory.nm)                           | helpers for working with directories                                                                   |
+| [Directory](core/System/IO/Directory.nm)                           | create, list, walk and remove directories; see [Files](#files)                                         |
+| [Path](core/System/IO/Path.nm)                                     | take file paths apart and join them; see [Files](#files)                                               |
 | [Tcp](core/System/Net/Tcp.nm)                                      | non-blocking sockets that park coroutines while they wait                                              |
 | [Tls](core/System/Net/Tls.nm)                                      | TLS connections using the platform's TLS (clients check certificates)                                  |
 | [Http](core/System/Net/Http.nm)                                    | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`                                     |
@@ -6897,6 +6898,108 @@ On the JS backend, processes run through Node's `child_process`. A child runs
 when you first need its output or exit code, and everything written to it up to
 then becomes its stdin. Writing and then reading works, but a back-and-forth
 conversation does not. In a browser, every start fails with `unsupported`.
+
+### Files
+
+`import System::IO` for `File`, `FileInfo`, `FileLock`, `Directory` and `Path`.
+Anything that can fail returns a `Result` with a `FileError` or a
+`DirectoryError`: `not_found`, `access_denied`, `already_exists`, `other`, and
+`not_open` for a `File` or `not_empty` for a `Directory`.
+
+`File`'s static functions do a whole job in one call:
+
+```
+const wrote = File.write_all("notes.txt", "first line\n")   // replaces the file
+const added = File.append_all("notes.txt", "second line\n")
+const text = File.read_all("notes.txt") !! ""
+
+const copied = File.copy("notes.txt", "notes.bak")          // contents and mode
+const moved = File.rename("notes.bak", "old.txt")           // atomic on one file system
+const deleted = File.delete("old.txt")
+const there = File.exists("old.txt")                        // false
+```
+
+To go through a file piece by piece, open a `File` with a C mode string (`"r"`,
+`"w"`, `"a"`, …). It has `read_all`, `read_line`, `read_chunk`, `write_all`,
+`write_line` and `write_chunk`, which work from the current position, and it
+closes when it goes out of scope. Call `close` yourself after writing, to find
+out whether the last of it reached the disk:
+
+```
+var file = File()
+match file.open("notes.txt", "r") {
+    case .ok(opened) {
+        while !file.eof {
+            Console.write_line(file.read_line() !! "")
+        }
+    }
+    case .fail(e) -> Console.write_line("no notes")
+}
+```
+
+`File.info` describes what is at a path: its `size` in bytes, `modified_ms` (like
+`Time.now_ms`), `mode` (Unix permission bits, as `File.set_mode` takes) and
+whether it `is_file()` or `is_directory()`. It looks through symlinks;
+`File.link_info` looks at the link itself, and is the one that can answer
+`is_symlink()`:
+
+```
+match File.info("notes.txt") {
+    case .ok(info) {
+        const age = Time.now_ms() - info.modified_ms
+        Console.write_line("\{info.size} bytes, changed \{age} ms ago")
+        const secret = info.is_file() && info.mode == 0o600
+    }
+    case .fail(e) -> Console.write_line("no notes")
+}
+```
+
+`Directory` works with folders:
+
+```
+const made = Directory.create_all("build/cache/objects")   // and the folders above
+const names = Directory.list("build") !! List<string>()    // ["cache"]: sorted names
+
+const paths = Directory.walk("src") !! List<string>()      // everything under src
+for path of paths {
+    if Path.extension(path) == ".nm" {
+        Console.write_line(path)
+    }
+}
+
+const gone = Directory.remove_all("build")                 // and everything in it
+```
+
+- `create_all` succeeds when the directory is already there. `create` makes one
+  directory, and fails with `already_exists`.
+- `walk` gives paths that start with the one you passed, each folder before its
+  contents. It lists a symlink but doesn't follow it, so links can't send it in
+  circles.
+- `remove_all` never follows symlinks: it removes the link and leaves what it
+  points to alone. It succeeds when nothing is there, and refuses a file. `remove`
+  removes an empty directory, and fails with `not_empty`.
+
+`Path` takes paths apart and joins them. It works on the text alone and never
+looks at the disk:
+
+```
+const path = Path.join("src/lib", "main.nm")   // "src/lib/main.nm"
+const folder = Path.parent(path)               // "src/lib"
+const name = Path.file_name(path)              // "main.nm"
+const stem = Path.stem(path)                   // "main"
+const extension = Path.extension(path)         // ".nm"
+const absolute = Path.is_absolute(path)        // false
+const short = Path.normalize("a/./b//../c/")   // "a/c"
+```
+
+`stem` and `extension` split at the last dot, so `"a.tar.gz"` gives `"a.tar"` and
+`".gz"`; a name like `".gitignore"` has no extension. `parent` gives `"."` for a
+single name. `join` puts the second path under the first even when it starts with
+`/`. `normalize` can't see symlinks, so `"link/.."` becomes `"."` wherever the
+link leads.
+
+The JS backend has `Path`, but no files or directories: it skips those calls with
+a warning.
 
 ## Concurrency
 

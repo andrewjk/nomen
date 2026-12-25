@@ -1062,6 +1062,28 @@ const n = int.parse_or_null("42") ?? 0
 		});
 	});
 
+	describe("readme: standard library — Files", () => {
+		test("write, read, describe and walk", () => {
+			const input = `
+const path = Path.join("notes", "today.txt")
+const made = Directory.create_all("notes")
+const wrote = File.write_all(path, "Buy milk\\n")
+const text = File.read_all(path) !! ""
+
+match File.info(path) {
+    case .ok(info) -> Console.write_line("\\{info.size} bytes")
+    case .fail(e) -> Console.write_line("could not find \\{path}")
+}
+
+const found = Directory.walk("notes") !! List<string>()
+for entry of found {
+    Console.write_line(entry)
+}
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
 	describe("readme: standard library — Processes", () => {
 		test("run, then a Process with cwd and environment", () => {
 			const input = `

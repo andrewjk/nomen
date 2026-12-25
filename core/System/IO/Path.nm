@@ -1,0 +1,149 @@
+/**
+ * Take file paths apart and put them together.
+ *
+ * All members are static, and work on the text alone: they never look at the disk, so a
+ * path needn't exist. The separator is `/`. A trailing `/` doesn't count as part of a
+ * path, so `"src/lib/"` is treated like `"src/lib"`.
+ *
+ * ```
+ * const path = Path.join("src/lib", "main.nm")   // "src/lib/main.nm"
+ * Console.write_line(Path.parent(path))          // "src/lib"
+ * Console.write_line(Path.file_name(path))       // "main.nm"
+ * Console.write_line(Path.stem(path))            // "main"
+ * Console.write_line(Path.extension(path))       // ".nm"
+ * ```
+ **/
+pub struct Path {
+	/**
+	 * `folder` and `name` with one `/` between them. When either is empty, the other alone.
+	 * A `name` that starts with `/` still goes under `folder`: `Path.join("site", "/a.css")`
+	 * is `"site/a.css"`. `.` and `..` are kept: see `normalize`.
+	 **/
+	pub func join = (string folder, string name, out string) {
+		if folder == "" {
+			return name.copy()
+		}
+		var start = 0
+		while name.at_or(start, ' ') == '/' {
+			start += 1
+		}
+		const rest = name.substring(start, name.length)
+		if rest == "" || folder.ends_with("/") {
+			return folder + rest
+		}
+		return folder + "/" + rest
+	}
+
+	/**
+	 * The folder that holds `path`: everything before its last part. `"."` when the path is
+	 * a single name, and `"/"` for a name in the root folder or the root itself.
+	 **/
+	pub func parent = (string path, out string) {
+		const trimmed = Path.trim_slashes(path)
+		const cut = trimmed.last_index_of("/")
+		if cut < 0 {
+			return "."
+		}
+		return Path.trim_slashes(trimmed.substring(0, cut + 1))
+	}
+
+	/**
+	 * The last part of `path`, or `""` when it has none (`"/"` and `""`).
+	 **/
+	pub func file_name = (string path, out string) {
+		const trimmed = Path.trim_slashes(path)
+		return trimmed.substring(trimmed.last_index_of("/") + 1, trimmed.length)
+	}
+
+	/**
+	 * The file name without its extension: `"b.tar"` for `"a/b.tar.gz"`.
+	 **/
+	pub func stem = (string path, out string) {
+		const name = Path.file_name(path)
+		return name.substring(0, name.length - Path.extension(path).length)
+	}
+
+	/**
+	 * The file name's extension, from its last dot and including it: `".gz"` for
+	 * `"a/b.tar.gz"`. `""` when there is none, as in `"Makefile"` and `".gitignore"` (a dot
+	 * at the start of a name marks a hidden file).
+	 **/
+	pub func extension = (string path, out string) {
+		const name = Path.file_name(path)
+		const dot = name.last_index_of(".")
+		if dot <= 0 || name == ".." {
+			return ""
+		}
+		return name.substring(dot, name.length)
+	}
+
+	/**
+	 * Whether `path` starts from the root folder (`/`) rather than the working directory.
+	 **/
+	pub func is_absolute = (string path, out bool) {
+		return path.starts_with("/")
+	}
+
+	/**
+	 * The shortest path that means the same: without `.` parts, repeated or trailing `/`s,
+	 * or a `..` that follows a folder name. An empty result is `"."`.
+	 *
+	 * Where a folder is a symlink, `..` really leads to the parent of its target, which the
+	 * text can't show.
+	 *
+	 * ```
+	 * Console.write_line(Path.normalize("a/./b//../c/"))   // "a/c"
+	 * Console.write_line(Path.normalize("../x/../.."))     // "../.."
+	 * Console.write_line(Path.normalize("/../etc"))        // "/etc"
+	 * ```
+	 **/
+	pub func normalize = (string path, out string) {
+		const absolute = Path.is_absolute(path)
+		var kept = ""
+		for part of path.split("/") {
+			switch {
+				case part == "" || part == "." {}
+				case part == ".." {
+					switch {
+						case kept == "" {
+							if !absolute {
+								kept = ".."
+							}
+						}
+						case kept == ".." || kept.ends_with("/..") {
+							kept = kept + "/.."
+						}
+						case _ {
+							const cut = kept.last_index_of("/")
+							kept = kept.substring(0, cut)
+						}
+					}
+				}
+				case kept == "" {
+					kept = part.copy()
+				}
+				case _ {
+					kept = kept + "/" + part
+				}
+			}
+		}
+		if absolute {
+			return "/" + kept
+		}
+		if kept == "" {
+			return "."
+		}
+		return kept
+	}
+
+	/**
+	 * `path` without the `/`s at its end, but for a root folder's own.
+	 **/
+	internal func trim_slashes = (string path, out string) {
+		var end = path.length
+		while end > 1 && path.at_or(end - 1, ' ') == '/' {
+			end -= 1
+		}
+		return path.substring(0, end)
+	}
+}

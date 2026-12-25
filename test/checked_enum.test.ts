@@ -106,7 +106,7 @@ let try_it()
 var File w = File()
 match w.open("strict_enum_file.txt", "w") {
 	case .ok(did) {
-		var _ = w.writeAll("strict")
+		var _ = w.write_all("strict")
 		var _ = w.close()
 	}
 	case .fail(e) {
@@ -116,7 +116,7 @@ match w.open("strict_enum_file.txt", "w") {
 
 var File r = File()
 var _ = r.open("strict_enum_file.txt", "r")
-match r.readAll() {
+match r.read_all() {
 	case .ok(text) {
 		Console.write(text)
 	}
