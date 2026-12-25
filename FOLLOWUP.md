@@ -1268,3 +1268,33 @@ changes through it don't reach the matched value (found 2026-12-25). With
 The C backend emits `Node b = p._data._some.node`; aarch64 wasn't checked
 apart. Either lend the payload in place, or reject the change and ask for
 `mv` or `.copy()`. A read-only matched value already rejects it.
+
+## A method can store a view argument that dies before its struct
+
+This compiles without an error, and AddressSanitizer reports a heap
+use-after-free in the C build (2026-12-25, main at ff5d9fb4e; also with
+d6fc35643 on claude/pensive-goodall-6e2003). Assigning a view to an outer
+variable is rejected, but the same store through a method isn't:
+
+```
+struct Keep {
+	var view string text
+	func put = (ref self, view string v) {
+		self.text = v
+	}
+}
+
+const doc = "name"
+var k = Keep(doc.slice(0, 4))
+{
+	const inner = "inner " + doc
+	if inner.length >= 5 {
+		k.put(inner.slice(0, 5))
+	}
+}
+Console.write_line(k.text.to_string())   // reads inner's freed bytes
+```
+
+Either reject the store in `put`, or check at the call that the source outlives
+the receiver. Fix this before structs with view fields can be passed as
+arguments: a `ref` one would allow the same store from any function.
