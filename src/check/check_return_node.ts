@@ -19,7 +19,7 @@ import check_return_contract from "./check_return_contract.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { holds_async_scoped } from "./utils/async_scoped_escape.ts";
 import { borrow_depth_of, borrow_owner_of } from "./utils/borrow.ts";
-import { borrows_only_self, value_borrow_depth } from "./utils/call_borrows.ts";
+import { borrows_from_caller, value_borrow_depth } from "./utils/call_borrows.ts";
 import { move_closure_source } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
@@ -508,7 +508,7 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 			}
 		} else {
 			const borrow_owner = borrow_owner_of(ret.value, status);
-			const safe_view_from_self = returns_view && borrows_only_self(ret.value, status);
+			const safe_view = returns_view && borrows_from_caller(ret.value, status);
 			// A CLASS/TRAIT borrow rooted at `self` may be returned too: the
 			// call site re-roots the result at the receiver argument (the same
 			// convention as `view T` returns), so the borrow's lifetime is the
@@ -518,7 +518,7 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 			//      return self.nodes.at_or_panic(i) }`.
 			const safe_class_borrow_from_self = !func.return_type?.is_view && borrow_owner === "self";
 			const explicit_mov = !!get_inner_value_node(ret.value)?.is_moved;
-			if (!safe_view_from_self && !safe_class_borrow_from_self && !explicit_mov) {
+			if (!safe_view && !safe_class_borrow_from_self && !explicit_mov) {
 				add_error(
 					status,
 					"cannot_return_borrowed",

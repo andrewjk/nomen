@@ -12,6 +12,7 @@ import {
 } from "./spawn_region.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 import type_name from "./type_name.ts";
+import { struct_has_view_fields } from "./view_fields.ts";
 
 function is_struct_name(name: string | undefined, status: CheckStatus): boolean {
 	return status.structs.some((s) => s.name === name && !s.is_simple_type);
@@ -81,6 +82,16 @@ export default function validate_spawn_args_sendable(
 		// MOVED: the callee's `mv T` parameter takes exclusive ownership
 		// of the argument — no sharing, no race, no region to prove.
 		if (callee_params?.[i]?.is_moved) {
+			continue;
+		}
+		// (What its views point into isn't followed into a task.)
+		if (!arg_type.is_view && struct_has_view_fields(arg_type.name, status)) {
+			add_error(
+				status,
+				"cannot_pass_view_struct",
+				`cannot pass a '${arg_type.name}' to a task — it has 'view' fields; pass the fields (the views) instead`,
+				param.start,
+			);
 			continue;
 		}
 		const inside_nursery = (status.nursery_depth ?? 0) > 0;

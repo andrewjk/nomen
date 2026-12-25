@@ -289,7 +289,7 @@ if nums.length == 4 {
 
 	// Check-only tests for the borrow semantics (backend-independent): a struct
 	// with `view` fields is a scope-local bundle — it may not escape via return,
-	// outer-scope assignment, OR a call argument (container stores included).
+	// outer-scope assignment, OR a call that could keep it (container stores included).
 	// Mutating the source invalidates the fields until they are re-pointed.
 	// `ref` fields stay rejected.
 	function errors(src: string) {
@@ -589,7 +589,7 @@ pub func main = (int n) {
 			).toBeGreaterThan(0);
 		});
 
-		test("passing a view-carrying struct to a function is rejected", () => {
+		test("passing a view-carrying struct to a function that reads it is accepted", () => {
 			expect(
 				errors(`
 import System
@@ -603,8 +603,8 @@ pub func main = () {
 	var string doc = "hello"
 	var Line l = Line(doc.slice(0, 2))
 	render(l)
-}`).some((m) => m.includes("scope-local")),
-			).toBe(true);
+}`),
+			).toEqual([]);
 		});
 
 		test("enum case payloads cannot carry view borrows", () => {
@@ -698,17 +698,15 @@ pub func main = () {
 		test("a view member still keeps the wildcard receiver — no derived {}", () => {
 			// The view field is displace-capable (field_can_displace), so the
 			// struct does not derive `{}` for its receivers: repointing the view
-			// is a real displacement. (Forwarding itself is moot — view-field
-			// structs cannot cross a call boundary — so this pins the
-			// declaration-level fact the derivation reads.)
+			// is a real displacement.
 			const parsed = parse(
 				`
 import System
 struct Cursor {
 	view string text
 	var int pos = 0
-	pub func rebind = (ref self, view string t) {
-		self.text = t
+	pub func rebind = (ref self) {
+		self.text = "other"
 	}
 	pub func advance = (ref self) {
 		self.pos = self.pos + 1
@@ -894,6 +892,21 @@ pub func main = () {
 
 describe("view_params", () => {
 	const batch = output_batch("view_params");
+
+	batch.test(
+		"a view variable starts as a literal",
+		`
+const s = "abc".copy()
+var view string last = ""
+var view string fixed = "lit"
+if s.length >= 2 {
+	last = s.slice(0, 2)
+}
+Console.write("\\{last.to_string()} \\{fixed.length}")
+`,
+		"view_literal_init",
+		"ab 3",
+	);
 
 	const lib = get_library(path.resolve(import.meta.dirname, "../core"));
 

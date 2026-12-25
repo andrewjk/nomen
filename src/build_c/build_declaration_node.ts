@@ -94,7 +94,7 @@ import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import { c_materialize_view_string, is_view_value } from "./utils/view_value.ts";
+import { c_materialize_view_string, c_view_string_arg, is_view_value } from "./utils/view_value.ts";
 
 /**
  * Emit a declaration INITIALIZER expression. Under NIR-driven emission the
@@ -1862,6 +1862,13 @@ function build_declaration(
 				// reclaimed at scope exit (auto_free treats view-initialized
 				// string decls as heap-owned).
 				if (
+					node.type.is_view &&
+					node.type.name === "string" &&
+					!is_view_value(node.value, status)
+				) {
+					// `view string name = "text"`: a borrow of the literal's bytes.
+					c_view_string_arg(node.value, status);
+				} else if (
 					node.type.name === "string" &&
 					!node.type.is_view &&
 					is_view_value(node.value, status)

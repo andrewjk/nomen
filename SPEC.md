@@ -5336,26 +5336,39 @@ first.text.to_string()   // "name" — no heap copy of the slice was made
 ```
 
 A struct with `view` fields is a **scope-local bundle**. It borrows storage from
-the scope that built it, so it can't cross a function call in either direction.
-These are all compile errors:
-
-- passing it as an argument, including storing it in a container
-- returning it, even from a method where the views borrow from `self`
-- assigning it to an outer scope
-
-You can still call methods _on_ it, because the receiver is checked where you
-call. You can also read its fields and point them elsewhere while it lives. To
-give a function part of the bundle, pass the field. It is a plain `view T`
-argument, borrowed for the length of the call:
+the scope that built it, so nothing may keep it for longer. A function can read
+one through a plain parameter, because the call ends before that scope does:
 
 ```
 func render = (Line l) {
-    // render the line's fields
+    Console.write_line("\{l.start}: \{l.text.to_string()}")
 }
 
-render(first)
-// Error: cannot pass a 'Line' as an argument — structs with 'view' fields
-//   are scope-local; pass the fields (the views) instead
+render(first)   // 0: name
+```
+
+These are all compile errors:
+
+- passing it to a `ref`, `mv`, nullable or variadic parameter, to a constructor
+  or a container, or to a task
+- returning it, even from a method where the views borrow from `self`
+- assigning it to an outer scope, or capturing it in a closure
+- passing it to a call that takes its source by `ref`
+
+You can also call methods on it, read its fields, and point them elsewhere while
+it lives. A function or method can't store a `view` it was passed in a struct
+that belongs to its caller, because the view may not live as long. Set the field
+where the source is in scope. A constructor can: its `view` parameters are
+checked where it is called.
+
+```
+struct Cursor {
+    var view string text
+
+    func reset = (ref self, view string text) {
+        self.text = text   // Error: borrow escapes its scope
+    }
+}
 ```
 
 ```
@@ -5378,6 +5391,9 @@ doc = "other name"
 first.text.to_string()
 // Error: view field 'text' was invalidated by a mutation of its source
 ```
+
+Passing the struct to a function or calling a method on it is the same error,
+since either could read the field.
 
 ### Field Access
 

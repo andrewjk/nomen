@@ -1,16 +1,21 @@
+import add_error from "../../add_error.ts";
 import { collect_expression_branch_values } from "../../build_common/string_return_analysis.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
+import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type GroupedNode from "../../nodes/GroupedNode.ts";
+import type ParameterNode from "../../nodes/ParameterNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import type Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import type StackValue from "../StackValue.ts";
 import { deepest } from "./borrow_edges.ts";
 import { sources_of } from "./call_borrows.ts";
 import { root_and_path_of } from "./field_effects.ts";
+import { note_view_field_read } from "./loop_borrows.ts";
 
 /**
  * Whether the named struct (or any value struct embedded in its fields,
@@ -41,6 +46,64 @@ function has_view_fields(struct: StructNode, status: CheckStatus, visited: Set<s
 		if (field_struct && has_view_fields(field_struct, status, visited)) return true;
 	}
 	return false;
+}
+
+/** The `view` fields at or below `path` in the struct variable `value`, as paths from it. */
+export function view_paths_of(value: StackValue, path: string[], status: CheckStatus): string[] {
+	const { type } = value;
+	if (!type?.name || type.is_array || type.is_view) return [];
+	const prefix = path.map((step) => `${step}.`).join("");
+	return view_paths(type.name, status, []).filter((field) => field.startsWith(prefix));
+}
+
+function view_paths(type_name: string, status: CheckStatus, around: string[]): string[] {
+	if (around.includes(type_name)) return [];
+	const struct = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+	return (struct?.fields ?? []).flatMap((field) => {
+		if (field.type.is_view) return [field.name];
+		if (field.type.is_ref || field.type.is_array || !field.type.name) return [];
+		const inner = view_paths(field.type.name, status, [...around, type_name]);
+		return inner.map((name) => `${field.name}.${name}`);
+	});
+}
+
+/**
+ * Reject handing a whole struct to a call (as an argument, or as what a method
+ * is called on) once the source of one of its `view` fields has changed: the
+ * callee could read it.
+ */
+export function reject_stale_views(node: BaseNode | undefined, status: CheckStatus): boolean {
+	const located = node && root_and_path_of(node);
+	const value = located && status.values.findLast((v) => v.name === located.root);
+	if (!value) return false;
+	for (const path of view_paths_of(value, located.path, status)) {
+		note_view_field_read(value.name, path, node.start, status);
+		if (!view_fields_invalidated(value.name, status, path)) continue;
+		add_error(
+			status,
+			"view_field_invalidated",
+			`view field '${path}' was invalidated by a mutation of its source; re-fetch it after the mutation`,
+			node.start,
+		);
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Whether a call may be handed a struct with `view` fields: only to read, for
+ * as long as it runs. A constructor or a library function could keep it, and a
+ * `ref` could be given views that die before the caller's struct does.
+ */
+export function can_borrow_view_struct(
+	func: FunctionNode,
+	param: ParameterNode | undefined,
+	type: Type,
+): boolean {
+	if (!param || func.name === "#init" || func.is_library || func.is_foreign) return false;
+	if (param.is_ref || param.type.is_ref || param.is_moved || param.is_variadic) return false;
+	if (param.declaration === "var" || param.type.is_nullable) return false;
+	return param.type.name === type.name && !param.type.is_array && !type.is_array;
 }
 
 /**
@@ -155,7 +218,9 @@ export function held_views(node: BaseNode | undefined, status: CheckStatus): Hel
 	if (node.node_type === "access") {
 		const { target, access } = node as AccessNode;
 		if (access.node_type === "access_func") {
-			return access.name === "copy" ? held_views(target, status) : held;
+			if (access.name !== "copy") return held;
+			// (Copying one with a stale field is an error itself: reject_stale_views.)
+			return { ...held_views(target, status), stale: new Set(), all_stale: false };
 		}
 	}
 	const located = root_and_path_of(node);
@@ -164,6 +229,14 @@ export function held_views(node: BaseNode | undefined, status: CheckStatus): Hel
 		// A receiver moved to a temporary (`a.copy().copy()`).
 		const temp = status.allocations.findLast((d) => d.name === located.root);
 		return temp?.value ? held_views(temp.value, status) : held;
+	}
+	// A caller's struct: what it borrows from isn't known here, only that it is
+	// the caller's (as for a field read, in sources_of).
+	if (source?.is_param && !source.has_view_borrows) {
+		if (view_paths_of(source, located!.path, status).length) {
+			held.owners.set(source.name, { depth: source.borrow_depth ?? source.decl_depth ?? 0 });
+			held.unattributed.add(source.name);
+		}
 	}
 	if (!source?.has_view_borrows) return held;
 	for (const owner of source.view_field_owners ?? []) {
@@ -338,6 +411,32 @@ export function store_held_views(
 		for (const name of held.stale) names.add(`${field}.${name}`);
 		status.invalidated_view_fields.set(sv.name, names);
 	}
+}
+
+/**
+ * Whether views stored in `holder` could die before it does: it belongs to the
+ * caller (`self`, a `ref` parameter) or is a global, and they point into something
+ * else. Its caller isn't told about the store, so it can't check that either.
+ * A constructor is the exception: what its `view` parameters point into is
+ * recorded where it is called (ctor_call_view_borrow).
+ */
+export function views_outlived_by(
+	holder: StackValue,
+	infos: Map<string, BorrowInfo>,
+	status: CheckStatus,
+): boolean {
+	const is_ref = holder.is_param && (holder.type?.is_ref || holder.name === "self");
+	// (A lambda storing in a variable of the function around it.)
+	const outlives = (v: StackValue) => status.values.indexOf(v) < status.function_value_base;
+	if (!is_ref && !outlives(holder)) return false;
+	const func = status.stack.findLast((n) => n.node_type === "func") as FunctionNode | undefined;
+	if (!func) return false;
+	return [...infos.keys()].some((owner) => {
+		if (owner === holder.name) return false;
+		const source = status.values.findLast((v) => v.name === owner);
+		if (source && outlives(source)) return false;
+		return !(func.name === "#init" && source?.is_param && source.type?.is_view);
+	});
 }
 
 /**

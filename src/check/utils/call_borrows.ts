@@ -101,7 +101,7 @@ function variable_sources(
 		const edges = edges_of(decl).map((e) => ({ ...e, depth }));
 		if (edges.length) return edges;
 		// A view of nothing that can change (a literal), unless a caller made it.
-		if (!as_place || (decl.type?.is_view && !decl.is_param)) return [];
+		if (decl.type?.is_view ? !decl.is_param : !as_place) return [];
 		return [{ owner: name, depth }];
 	}
 	return as_place
@@ -172,6 +172,26 @@ function call_sources(
 	return found;
 }
 
+/**
+ * Whether a view from one of `decl`'s methods can only point where its `view`
+ * fields do: it has no storage of its own to lend, so changing it, or its
+ * going out of scope, leaves the view good (a cursor over text).
+ */
+function only_lends_views(decl: StackValue, status: CheckStatus): boolean {
+	if (!decl.has_view_borrows || decl.is_param || !decl.type) return false;
+	return !has_storage(decl.type, status, new Set());
+}
+
+function has_storage(type: Type, status: CheckStatus, around: Set<string>): boolean {
+	const { name } = type;
+	if (type.is_view || (SCALAR.test(name) && !type.is_array)) return false;
+	if (type.is_array || type.is_nullable || around.has(name)) return true;
+	const struct = status.structs.find((s) => s.name === name && !s.is_simple_type);
+	if (!struct || struct.is_class || struct.is_generic || type_owns_heap(type, status)) return true;
+	around.add(name);
+	return struct.fields.some((field) => has_storage(field.type, status, around));
+}
+
 function receiver_sources(node: AccessNode, status: CheckStatus): BorrowSource[] {
 	const { target } = node;
 	const root = root_and_path_of(target)?.root;
@@ -180,6 +200,7 @@ function receiver_sources(node: AccessNode, status: CheckStatus): BorrowSource[]
 	if (!decl && target.node_type === "value" && !/^_(?:recv|param)_\d/.test(root ?? "")) return [];
 	if (!decl) return sources_of(target, status, true);
 	const owner = borrow_owner_of(node, status);
+	if (only_lends_views(decl, status)) return held_sources(decl, undefined);
 	const depth = decl.borrow_depth ?? decl.decl_depth ?? 0;
 	const via = element_borrow_place_via(node, status) ?? borrowed_via_of(node, status);
 	const is_element = is_element_borrow_value(node, status) || undefined;
@@ -266,11 +287,30 @@ export function borrowed_edges(
 	return found.length ? found : first;
 }
 
-/** Whether a returned view points only into `self`, so that the caller's receiver outlives it. */
-export function borrows_only_self(node: BaseNode, status: CheckStatus): boolean {
+/**
+ * Whether a returned view outlives the call: it points only into `self`, or into
+ * what a `view` parameter does. Callers take the result to borrow from either
+ * (lending_args).
+ */
+export function borrows_from_caller(node: BaseNode, status: CheckStatus): boolean {
 	const found = sources_of(node, status);
 	if (!found.length) return borrow_owner_of(node, status) === "self";
-	return found.every((s) => s.owner === "self");
+	const result = type_from_value_node(node, status);
+	return found.every(({ owner }) => {
+		if (owner === "self") return true;
+		const value = status.values.findLast((v) => v.name === owner);
+		if (!value?.is_param || !value.type?.is_view || !result) return false;
+		return could_hold(value.type, result, status);
+	});
+}
+
+/** Whether `node` is a method call on a struct with no storage of its own to lend. */
+function lent_by_views(node: BaseNode, status: CheckStatus): boolean {
+	if (node.node_type !== "access" || !call_of(node)) return false;
+	const { target } = node as AccessNode;
+	const root = target.node_type === "value" ? (target as ValueNode).value : undefined;
+	const decl = status.values.findLast((v) => v.name === root);
+	return !!decl && only_lends_views(decl, status);
 }
 
 /** `borrow_depth_of`, and for a view the depth of everything it may point into. */
@@ -281,5 +321,6 @@ export function value_borrow_depth(
 ): number | undefined {
 	const depth = borrow_depth_of(node, status);
 	if (!is_view) return depth;
-	return deepest([depth, ...sources_of(node, status).map((s) => s.depth)]);
+	const found = sources_of(node, status).map((s) => s.depth);
+	return found.length && lent_by_views(node, status) ? deepest(found) : deepest([depth, ...found]);
 }

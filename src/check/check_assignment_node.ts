@@ -23,6 +23,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import type StackValue from "./StackValue.ts";
 import {
 	check_assigned_constraints,
 	check_swapped_in,
@@ -108,6 +109,7 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
 import { record_field_facts, sibling_field_facts } from "./utils/value_facts.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
+	type BorrowInfo,
 	held_view_fields,
 	held_views,
 	merge_view_borrows_into_var,
@@ -118,6 +120,7 @@ import {
 	struct_has_view_fields,
 	type_can_carry_view_borrow,
 	view_source_borrows,
+	views_outlived_by,
 } from "./utils/view_fields.ts";
 
 /** The most elements a fixed-size array assignment from another array
@@ -1278,6 +1281,7 @@ export default function check_assignment_node(
 			const infos = view_source_borrows(assign.right_value, status);
 			const holder = status.values.findLast((v) => v.name === root);
 			if (holder) note_retaken(holder, status, field);
+			if (holder) check_views_outlive(holder, infos, assign, status);
 			if (infos.size) {
 				merge_view_borrows_into_var(root, infos, status, { field });
 			} else {
@@ -1293,6 +1297,8 @@ export default function check_assignment_node(
 			// source-mutation invalidation cover the whole instance.
 			const located = root_and_path_of(lhs_access);
 			const held = held_views(assign.right_value, status);
+			const holder = status.values.findLast((v) => v.name === located?.root);
+			if (holder) check_views_outlive(holder, held.owners, assign, status);
 			store_held_views(located?.root, located?.path.join("."), held, status);
 		}
 		if (!lhs_field.type?.is_view && field_can_displace(lhs_field.type, status)) {
@@ -1704,12 +1710,17 @@ export default function check_assignment_node(
 				assign.right_value.start,
 			);
 		} else if (escapes) {
-			add_error(
-				status,
-				"borrow_escapes_scope_use",
-				`borrow escapes its scope — use 'mv' (with swap) to transfer ownership`,
-				assign.right_value.start,
-			);
+			const { start } = assign.right_value;
+			const code = "borrow_escapes_scope_use";
+			// (check_views_outlive may have said so.)
+			const is_reported = status.errors.some((e) => e.code === code && e.start === start);
+			if (!is_reported)
+				add_error(
+					status,
+					code,
+					`borrow escapes its scope — use 'mv' (with swap) to transfer ownership`,
+					assign.right_value.start,
+				);
 		} else if (is_whole) {
 			const edges =
 				rhs_borrow_depth !== undefined || (keeps_borrow && lends_result(assign.right_value, status))
@@ -1728,6 +1739,7 @@ export default function check_assignment_node(
 			left_value.borrow_depth = deepest([left_value.borrow_depth, rhs_borrow_depth]);
 		}
 		if (holds_views) {
+			if (!escapes) check_views_outlive(left_value, held.owners, assign, status);
 			// Every `view` field was given a new value.
 			held.owners.delete(left_value.name);
 			Object.assign(left_value, held_view_fields(held));
@@ -1870,4 +1882,20 @@ function is_self_shifted(value: AssignmentNode["right_value"], name: string): bo
 function is_var_binding(name: string, status: CheckStatus): boolean {
 	const sv = status.values.findLast((v) => v.name === name);
 	return sv?.declaration === "var";
+}
+
+/** Reject a view stored where it could outlive what it points into. */
+function check_views_outlive(
+	holder: StackValue,
+	infos: Map<string, BorrowInfo>,
+	assign: AssignmentNode,
+	status: CheckStatus,
+): void {
+	if (!views_outlived_by(holder, infos, status)) return;
+	add_error(
+		status,
+		"borrow_escapes_scope_use",
+		`borrow escapes its scope — '${holder.name}' may outlive what this view points into; set the field where the source is in scope`,
+		assign.right_value.start,
+	);
 }

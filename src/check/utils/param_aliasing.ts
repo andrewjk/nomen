@@ -15,6 +15,7 @@ import { lending_args, unhoisted } from "./call_borrows.ts";
 import { declared_sets_disjoint, root_and_path_of } from "./field_effects.ts";
 import { type_owns_heap } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
+import { held_views, struct_has_view_fields } from "./view_fields.ts";
 
 /**
  * The storage an argument names, as a path from its variable: `["b"]` for
@@ -101,10 +102,26 @@ export function check_param_aliasing(
 			name === "string" || status.structs.some((s) => s.name === name && !s.is_simple_type);
 		if (owns) passed.push({ param, place, start });
 	};
+	// What a struct's `view` fields point into is lent along with it.
+	const add_held = (param: ParameterNode | undefined, arg: BaseNode | undefined, start: number) => {
+		if (!param || !arg || !struct_has_view_fields(param.type.name, status)) return;
+		const root = root_and_path_of(arg)?.root;
+		for (const [owner, { paths }] of held_views(arg, status).owners) {
+			if (!owner || owner === root) continue;
+			for (const via of paths ?? [""]) {
+				const place = [owner, ...via.split(".").filter(Boolean)];
+				passed.push({ param, place, start, lent: true });
+			}
+		}
+	};
 	const self_offset = func.params[0]?.is_self_param ? 1 : 0;
-	if (self_offset) add(func.params[0], place_of(receiver), node.start);
+	if (self_offset) {
+		add(func.params[0], place_of(receiver), node.start);
+		add_held(func.params[0], receiver, node.start);
+	}
 	node.params.forEach((arg, i) => {
 		const param = func.params[i + self_offset];
+		add_held(param, written[i], arg.start);
 		if (places[i]) {
 			add(param, places[i], arg.start);
 			return;

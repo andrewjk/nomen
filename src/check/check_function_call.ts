@@ -148,7 +148,11 @@ import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
 import value_facts, { rename_path_bounds } from "./utils/value_facts.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
-import { struct_has_view_fields } from "./utils/view_fields.ts";
+import {
+	can_borrow_view_struct,
+	reject_stale_views,
+	struct_has_view_fields,
+} from "./utils/view_fields.ts";
 
 /**
  * Whether a call sits inside System-library code. Library internals maintain
@@ -378,6 +382,7 @@ export default function check_function_call(
 	// Read before the checks below move arguments to temporaries.
 	const places = node.params.map(place_of);
 	const written = node.params.slice();
+	for (const given of [self_target, ...written]) reject_stale_views(given, status);
 	// A `ref out T` callee lends its result: the one signal every backend's
 	// ownership classification reads (never the method's name or body).
 	if (func.returns_borrow) node.borrow_return = true;
@@ -924,26 +929,22 @@ export default function check_function_call(
 		}
 
 		const param_type = type_from_value_node(param, status);
-		// Views are second-class across calls (SPEC Slicing): a struct with
-		// `view` fields is a scope-local bundle. Its bytes borrow from this
-		// frame's storage, and the callee's body is checked without those
-		// borrows — anything it did with the value (store it in a container,
-		// return it, pass it on) would escape them unchecked. Plain `view T`
-		// / `ref T` arguments are exempt: they are call-scoped borrows the
-		// callee cannot retain. Pass the fields (the views / scalars)
-		// instead of the whole bundle.
+		// A struct with `view` fields borrows from this frame's storage, so a
+		// callee may only read it (can_borrow_view_struct). A `mv` or `ref`
+		// parameter, a constructor or a container could keep it for longer.
 		if (
 			param_type &&
 			!param_type.is_view &&
 			!param_type.is_ref &&
 			param_type.name &&
 			!status.is_library_instance &&
-			struct_has_view_fields(param_type.name, status)
+			struct_has_view_fields(param_type.name, status) &&
+			!can_borrow_view_struct(func, func_param, param_type)
 		) {
 			add_error(
 				status,
 				"cannot_pass_view_struct",
-				`cannot pass a '${param_type.name}' as an argument — structs with 'view' fields are scope-local; pass the fields (the views) instead`,
+				`cannot pass a '${param_type.name}' here — structs with 'view' fields are scope-local, so a function can only read one, through a plain parameter; pass the fields (the views) instead`,
 				param.start,
 			);
 		}

@@ -1244,36 +1244,6 @@ arguments, so `LinkedList<int>().first()` compiles and reads an empty buffer. Th
 body still relies on it. `Queue` and `PriorityQueue` check at run time instead. Enforcing
 it would be a breaking change for calls that aren't guarded (2026-12).
 
-## A method can store a view argument that dies before its struct
-
-This compiles without an error, and AddressSanitizer reports a heap
-use-after-free in the C build (2026-12-25, main at ff5d9fb4e; also with
-d6fc35643 on claude/pensive-goodall-6e2003). Assigning a view to an outer
-variable is rejected, but the same store through a method isn't:
-
-```
-struct Keep {
-	var view string text
-	func put = (ref self, view string v) {
-		self.text = v
-	}
-}
-
-const doc = "name"
-var k = Keep(doc.slice(0, 4))
-{
-	const inner = "inner " + doc
-	if inner.length >= 5 {
-		k.put(inner.slice(0, 5))
-	}
-}
-Console.write_line(k.text.to_string())   // reads inner's freed bytes
-```
-
-Either reject the store in `put`, or check at the call that the source outlives
-the receiver. Fix this before structs with view fields can be passed as
-arguments: a `ref` one would allow the same store from any function.
-
 ## The editor grammar rejects variables named `final` or `checked`
 
 `final` and `checked` are modifiers only before `func`, and the compiler accepts

@@ -397,6 +397,22 @@ pub func main = () {
 			expect(errors.map((e) => e.message)).toEqual([expect.stringContaining("invalidated")]);
 		});
 
+		test("a method can't keep a view it was passed", () => {
+			const errors = compile_module(`
+struct Cursor {
+	var view string text
+
+	func reset = (ref self, view string text) {
+		self.text = text
+	}
+}
+pub func main = () { Console.write("x") }
+`);
+			expect(errors.map((e) => e.message)).toEqual([
+				expect.stringContaining("borrow escapes its scope"),
+			]);
+		});
+
 		test("returning a struct whose view field borrows from this scope is an error", () => {
 			const errors = compile_module(`
 struct Line {

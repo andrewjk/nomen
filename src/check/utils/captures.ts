@@ -6,6 +6,7 @@ import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import { finisher_list, must_end_struct } from "./must_end.ts";
 import { is_class_type, is_owning_struct_type_requiring_move } from "./ownership.ts";
+import { struct_has_view_fields } from "./view_fields.ts";
 
 /**
  * A func-typed variable's StackValue does NOT always carry type `func`: an
@@ -99,6 +100,9 @@ export function capture_rejection(value: StackValue, status: CheckStatus): strin
 	}
 	if (type.is_ref) return "a `ref`/`var` parameter is a borrow — capturing borrows comes later";
 	if (type.is_view) return "views are borrowed slices";
+	if (struct_has_view_fields(type.name, status)) {
+		return `a '${type.name}' has 'view' fields, which are borrowed slices`;
+	}
 	if (type.is_array) return "arrays are heap-backed";
 	if (type.is_pointer) return "raw pointers are not capturable";
 	if (type.name === "null" || type.name === "void" || type.name === "?") {
