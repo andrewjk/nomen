@@ -298,6 +298,8 @@ const known = Uuid.parse_or_null(text) ?? id
 var log = Logger()                                 // to stderr; level info and above
 log.info("listening", ["port", "\{port}"])         // named values, not text glued on
 const rows = Csv.parse(text) !! List<List<string>>()        // System::Text; to_text
+const packed = Gzip.compress(text)                          // System::IO; Zlib, Deflate
+const data = Gzip.decompress(upload, limit = 10000000) !! ""   // limit: untrusted data
 ```
 
 Print errors and progress with `Console.write_error_line`, not `write_line`.

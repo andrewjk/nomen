@@ -1,0 +1,147 @@
+/**
+ * The gzip format (RFC 1952): `.gz` files, and `Content-Encoding: gzip` on the web.
+ *
+ * ```
+ * const packed = Gzip.compress(text)
+ * var _ = File.write_all("notes.txt.gz", packed)
+ * const again = Gzip.decompress(packed) !! ""
+ * const small = Gzip.decompress(upload, limit = 10000000)   // .too_large past 10 MB
+ * ```
+ *
+ * A few bytes can hold gigabytes, so give `limit` when the data comes from someone else.
+ **/
+pub struct Gzip {
+	/**
+	 * `data` in the gzip format.
+	 **/
+	pub func compress = (string data, mv out string) {
+		// No name or time, so the same data always gives the same bytes. 255: made on
+		// an unknown system.
+		var sb = StringBuilder()
+		for byte of [31, 139, 8, 0, 0, 0, 0, 0, 0, 255] {
+			sb.append_char(byte as char)
+		}
+		sb.append_string_view(Deflate.compress(data))
+		const check = crc32(data)
+		for i of 0..4 {
+			sb.append_char(((check >> (i * 8)) & 255) as char)
+		}
+		for i of 0..4 {
+			sb.append_char(((data.length >> (i * 8)) & 255) as char)
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * What gzip `data` holds. Several gzip files one after another are read as one. Fails
+	 * with `.too_large` when more than `limit` bytes come out; 0 is no limit.
+	 **/
+	pub func decompress = (string data, int limit = 0, out string ! CompressionError) {
+		var sb = StringBuilder()
+		var pos = 0
+		while pos < data.length || pos == 0 {
+			const start = gzip_header_end(data, pos)
+			if start == -1 {
+				return .invalid
+			}
+			if start < 0 {
+				return .truncated
+			}
+			var room = 0
+			if limit > 0 {
+				room = limit - sb.length()
+				if room == 0 {
+					// Another part may still hold nothing.
+					room = -1
+				}
+			}
+			var inflater = Inflater(start, room)
+			inflater.run(data)
+			if inflater.failure != 0 {
+				return inflate_error(inflater.failure)
+			}
+			const end = inflater.pos
+			if end + 8 > data.length {
+				return .truncated
+			}
+			const part = inflater.take_output()
+			if crc32(part) != little_number(
+				data,
+				end,
+			) || part.length & 0xFFFFFFFF != little_number(data, end + 4) {
+				return .bad_checksum
+			}
+			sb.append_string_view(part)
+			pos = end + 8
+		}
+		return sb.to_string()
+	}
+}
+
+// Where the data starts after the gzip header at `pos`; -1 when it isn't one, -2 when it
+// ends too soon.
+func gzip_header_end = (string data, int pos, out int) {
+	for i of 0..3 {
+		const want = [31, 139, 8]
+		if pos + i >= data.length {
+			return -2
+		}
+		if data.char_code_at_or(pos + i, 0) != want.at(i) {
+			return -1
+		}
+	}
+	const flags = data.char_code_at_or(pos + 3, 0)
+	if flags > 31 {
+		return -1
+	}
+	var end = pos + 10
+	if flags & 4 != 0 {
+		end += 2 + data.char_code_at_or(end, 0) + data.char_code_at_or(end + 1, 0) * 256
+	}
+	// A name and a comment, each up to a zero.
+	for flag of [8, 16] {
+		if flags & flag != 0 {
+			while end < data.length && data.char_code_at_or(end, 0) != 0 {
+				end += 1
+			}
+			end += 1
+		}
+	}
+	if flags & 2 != 0 {
+		end += 2
+	}
+	if end > data.length {
+		return -2
+	}
+	return end
+}
+
+// The four bytes at `pos`, the lowest first.
+func little_number = (string data, int pos, out int) {
+	var number = 0
+	for i of 0..4 {
+		number = number | (data.char_code_at_or(pos + i, 0) << (i * 8))
+	}
+	return number
+}
+
+// The CRC-32 of gzip, PNG and ZIP.
+func crc32 = (string data, out int) {
+	var table = List<int>()
+	for i of 0..256 {
+		var entry = i
+		for _ of 0..8 {
+			if entry & 1 == 1 {
+				entry = (entry >> 1) ^ 0xEDB88320
+			} else {
+				entry = entry >> 1
+			}
+		}
+		table.push(entry)
+	}
+	var crc = 0xFFFFFFFF
+	for i of 0..data.length {
+		crc = table.at_or((crc ^ data.char_code_at(i)) & 255, 0) ^ (crc >> 8)
+	}
+	return crc ^ 0xFFFFFFFF
+}

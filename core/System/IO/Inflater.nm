@@ -1,0 +1,454 @@
+// The first length or distance of each code, and how many more bits it takes (RFC 1951
+// section 3.2.5).
+const int[29] INFLATE_LENGTHS = [
+	3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+]
+const int[29] INFLATE_LENGTH_BITS = [
+	0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+]
+const int[30] INFLATE_DISTANCES = [
+	1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+]
+const int[30] INFLATE_DISTANCE_BITS = [
+	0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+]
+// The order a block lists the lengths of its code-length codes in.
+const int[19] INFLATE_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+// Codes this long or shorter are read with one look in a table.
+const INFLATE_FAST_BITS = 9
+
+/**
+ * One set of Huffman codes, made from how long each symbol's code is (internal).
+ **/
+internal mv struct HuffmanTable {
+	/**
+	 * For each value of the next nine bits: a short code's symbol times 16, plus its
+	 * length. 0 when the code is longer, or isn't one.
+	 **/
+	internal mv fast = List<int>()
+	/**
+	 * How many codes have each length.
+	 **/
+	internal mv counts = List<int>()
+	/**
+	 * The symbols, in the order of their codes.
+	 **/
+	internal mv symbols = List<int>()
+
+	func #init = (ref self) {
+	}
+
+	/**
+	 * Take the lengths from `start` up to `end`. False when no set of codes has them.
+	 **/
+	internal func fill = (
+		ref self { counts, fast, symbols },
+		List<int> lengths,
+		int start,
+		int end,
+		out bool
+	) {
+		self.counts = inflate_zeros(16)
+		for i of start..end {
+			const length = lengths.at_or_panic(i)
+			self.counts.set_or_panic(length, self.counts.at_or_panic(length) + 1)
+		}
+		self.counts.set_or_panic(0, 0)
+		// Room left at each length: below zero, too many codes; above, too few, which
+		// only a set of one code may have.
+		var room = 1
+		var total = 0
+		var firsts = inflate_zeros(16)
+		var codes = inflate_zeros(16)
+		var code = 0
+		for length of 1..16 {
+			const count = self.counts.at_or_panic(length)
+			room = room * 2 - count
+			if room < 0 {
+				return false
+			}
+			code = (code + self.counts.at_or_panic(length - 1)) * 2
+			codes.set_or_panic(length, code)
+			firsts.set_or_panic(length, total)
+			total += count
+		}
+		if room > 0 && total > 1 {
+			return false
+		}
+		self.symbols = inflate_zeros(total)
+		self.fast = inflate_zeros(1 << INFLATE_FAST_BITS)
+		for i of start..end {
+			const length = lengths.at_or_panic(i)
+			if length > 0 {
+				const symbol = i - start
+				const place = firsts.at_or_panic(length)
+				self.symbols.set_or_panic(place, symbol)
+				firsts.set_or_panic(length, place + 1)
+				const bits = codes.at_or_panic(length)
+				codes.set_or_panic(length, bits + 1)
+				if length <= INFLATE_FAST_BITS {
+					// The data has each code's first bit lowest.
+					var slot = reverse_bits(bits, length)
+					while slot < 1 << INFLATE_FAST_BITS; slot += 1 << length {
+						self.fast.set_or_panic(slot, symbol * 16 + length)
+					}
+				}
+			}
+		}
+		return true
+	}
+}
+
+/**
+ * Reads DEFLATE data (RFC 1951): the core of `Gzip`, `Zlib` and `Deflate` (internal).
+ **/
+internal mv struct Inflater {
+	/**
+	 * Where the next byte is read from.
+	 **/
+	internal var pos = 0
+	/**
+	 * Bits read from the input and not used yet, the next one lowest, and how many.
+	 **/
+	internal var hold = 0
+	internal var held = 0
+	/**
+	 * The most bytes that may come out: 0 for any number, -1 for none.
+	 **/
+	internal var limit = 0
+	/**
+	 * What has come out.
+	 **/
+	internal mv output = List<uint8>()
+	/**
+	 * What went wrong: 0 for nothing, 1 invalid, 2 truncated, 3 too large.
+	 **/
+	internal var failure = 0
+
+	func #init = (ref self, int pos, int limit) {
+		self.pos = pos
+		self.limit = limit
+	}
+
+	/**
+	 * Read blocks up to the last one. `pos` is then at the first byte after it.
+	 **/
+	internal func run = (ref self { output }, string data) {
+		var last = false
+		while !last && self.failure == 0 {
+			last = self.take(data, 1) == 1
+			const kind = self.take(data, 2)
+			switch {
+				case self.failure != 0 {
+				}
+				case kind == 0 {
+					self.stored_block(data)
+				}
+				case kind == 1 {
+					self.fixed_block(data)
+				}
+				case kind == 2 {
+					self.dynamic_block(data)
+				}
+				case _ {
+					self.failure = 1
+				}
+			}
+		}
+		// Whole bytes that were read ahead go back.
+		self.pos -= self.held / 8
+		self.hold = 0
+		self.held = 0
+	}
+
+	/**
+	 * Whether `count` more bytes would be too many.
+	 **/
+	internal func is_past_limit = (self, int count, out bool) {
+		return self.limit != 0 && self.output.length + count > self.limit
+	}
+
+	/**
+	 * What came out, as a string.
+	 **/
+	internal func take_output = (ref self { output }, mv out string) {
+		var sb = StringBuilder()
+		for i of 0..self.output.length {
+			sb.append_char(self.output.at(i) as char)
+		}
+		self.output.clear()
+		return sb.to_string()
+	}
+
+	/**
+	 * The next `count` bits (16 at most) as a number, the first one lowest.
+	 **/
+	internal func take = (ref self {}, string data, int count, out int) {
+		self.fill_hold(data)
+		if self.held < count {
+			self.failure = 2
+			return 0
+		}
+		const bits = self.hold & ((1 << count) - 1)
+		self.hold = self.hold >> count
+		self.held -= count
+		return bits
+	}
+
+	/**
+	 * Have at least 48 bits ready, unless the input ends first.
+	 **/
+	internal func fill_hold = (ref self {}, string data) {
+		while self.held < 48 && self.pos < data.length {
+			self.hold = self.hold | (data.char_code_at_or(self.pos, 0) << self.held)
+			self.held += 8
+			self.pos += 1
+		}
+	}
+
+	/**
+	 * Bytes as they are, after their count and its complement.
+	 **/
+	internal func stored_block = (ref self { output }, string data) {
+		var _ = self.take(data, self.held % 8)
+		const count = self.take(data, 16)
+		const check = self.take(data, 16)
+		if self.failure != 0 {
+			return
+		}
+		if count + check != 65535 {
+			self.failure = 1
+			return
+		}
+		self.pos -= self.held / 8
+		self.hold = 0
+		self.held = 0
+		if self.pos + count > data.length {
+			self.failure = 2
+			return
+		}
+		if self.is_past_limit(count) {
+			self.failure = 3
+			return
+		}
+		for i of self.pos..self.pos + count {
+			self.output.push(data.char_code_at_or(i, 0) as uint8)
+		}
+		self.pos += count
+	}
+
+	internal func fixed_block = (ref self { output }, string data) {
+		var lengths = List<int>()
+		for i of 0..288 {
+			lengths.push(fixed_length(i))
+		}
+		for _ of 0..30 {
+			lengths.push(5)
+		}
+		var literals = HuffmanTable()
+		var distances = HuffmanTable()
+		var _ = literals.fill(lengths, 0, 288)
+		// Two of the 32 distance codes are never used, so these 30 leave room.
+		lengths.push(5)
+		lengths.push(5)
+		var _ = distances.fill(lengths, 288, 320)
+		self.coded_block(data, literals, distances)
+	}
+
+	/**
+	 * A block that starts with its own codes, their lengths coded too.
+	 **/
+	internal func dynamic_block = (ref self { output }, string data) {
+		const literal_count = self.take(data, 5) + 257
+		const distance_count = self.take(data, 5) + 1
+		const order_count = self.take(data, 4) + 4
+		if self.failure == 0 && (literal_count > 286 || distance_count > 30) {
+			self.failure = 1
+		}
+		var short = inflate_zeros(19)
+		for i of 0..order_count {
+			short.set_or_panic(INFLATE_ORDER.at_or_panic(i), self.take(data, 3))
+		}
+		var codes = HuffmanTable()
+		if self.failure == 0 && !codes.fill(short, 0, 19) {
+			self.failure = 1
+		}
+		const total = literal_count + distance_count
+		var lengths = List<int>()
+		while self.failure == 0 && lengths.length < total {
+			const symbol = self.symbol(data, codes)
+			var value = 0
+			var repeat = 1
+			switch {
+				case symbol == 16 {
+					repeat = self.take(data, 2) + 3
+					value = lengths.at_or(lengths.length - 1, -1)
+				}
+				case symbol == 17 {
+					repeat = self.take(data, 3) + 3
+				}
+				case symbol == 18 {
+					repeat = self.take(data, 7) + 11
+				}
+				case _ {
+					value = symbol
+				}
+			}
+			if self.failure == 0 && (value < 0 || lengths.length + repeat > total) {
+				self.failure = 1
+			}
+			if self.failure == 0 {
+				for _ of 0..repeat {
+					lengths.push(value)
+				}
+			}
+		}
+		if self.failure != 0 {
+			return
+		}
+		var literals = HuffmanTable()
+		var distances = HuffmanTable()
+		// A block has to be able to end.
+		if lengths.at_or(
+			256,
+			0,
+		) == 0 || !literals.fill(lengths, 0, literal_count) || !distances.fill(lengths, literal_count, total) {
+			self.failure = 1
+			return
+		}
+		self.coded_block(data, literals, distances)
+	}
+
+	/**
+	 * Literal bytes, and copies of what came out before, up to the end-of-block code.
+	 **/
+	internal func coded_block = (
+		ref self { output },
+		string data,
+		HuffmanTable literals,
+		HuffmanTable distances
+	) {
+		while self.failure == 0 {
+			const symbol = self.symbol(data, literals)
+			if self.failure != 0 || symbol == 256 {
+				return
+			}
+			if symbol < 256 {
+				if self.is_past_limit(1) {
+					self.failure = 3
+					return
+				}
+				self.output.push(symbol as uint8)
+			} else {
+				const length_bits = INFLATE_LENGTH_BITS.at_or(symbol - 257, -1)
+				if length_bits < 0 {
+					self.failure = 1
+					return
+				}
+				const length = INFLATE_LENGTHS.at_or(symbol - 257, 0) + self.take(data, length_bits)
+				const far = self.symbol(data, distances)
+				const far_bits = INFLATE_DISTANCE_BITS.at_or(far, -1)
+				if self.failure != 0 {
+					return
+				}
+				if far_bits < 0 {
+					self.failure = 1
+					return
+				}
+				const distance = INFLATE_DISTANCES.at_or(far, 0) + self.take(data, far_bits)
+				if self.failure != 0 {
+					return
+				}
+				if distance > self.output.length {
+					self.failure = 1
+					return
+				}
+				if self.is_past_limit(length) {
+					self.failure = 3
+					return
+				}
+				// A byte at a time: a copy may run into what it is adding.
+				for _ of 0..length {
+					self.output.push(self.output.at_or_panic(self.output.length - distance))
+				}
+			}
+		}
+	}
+
+	/**
+	 * The symbol of the next code.
+	 **/
+	internal func symbol = (ref self {}, string data, HuffmanTable table, out int) {
+		self.fill_hold(data)
+		const entry = table.fast.at_or_panic(self.hold & ((1 << INFLATE_FAST_BITS) - 1))
+		if entry != 0 {
+			const length = entry & 15
+			if length > self.held {
+				self.failure = 2
+				return 0
+			}
+			self.hold = self.hold >> length
+			self.held -= length
+			return entry >> 4
+		}
+		// One bit at a time: `first` is the first code of each length, and `index` where
+		// its symbol is.
+		var code = 0
+		var first = 0
+		var index = 0
+		for length of 1..16 {
+			if self.held == 0 {
+				self.failure = 2
+				return 0
+			}
+			code = code | (self.hold & 1)
+			self.hold = self.hold >> 1
+			self.held -= 1
+			const count = table.counts.at_or_panic(length)
+			if code - count < first {
+				return table.symbols.at_or_panic(index + code - first)
+			}
+			index += count
+			first = (first + count) * 2
+			code = code * 2
+		}
+		self.failure = 1
+		return 0
+	}
+}
+
+func inflate_zeros = (int count, mv out List<int>) {
+	var zeros = List<int>()
+	for _ of 0..count {
+		zeros.push(0)
+	}
+	return zeros
+}
+
+// The length of a literal or length code in a block that uses the fixed codes.
+func fixed_length = (int symbol, out int) {
+	switch {
+		case symbol < 144 {
+			return 8
+		}
+		case symbol < 256 {
+			return 9
+		}
+		case symbol < 280 {
+			return 7
+		}
+	}
+	return 8
+}
+
+// The lowest `count` bits of `bits`, the other way round.
+func reverse_bits = (int bits, int count, out int) {
+	var left = bits
+	var reversed = 0
+	for _ of 0..count {
+		reversed = (reversed << 1) | (left & 1)
+		left = left >> 1
+	}
+	return reversed
+}

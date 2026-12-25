@@ -1,0 +1,47 @@
+/**
+ * Bare DEFLATE data (RFC 1951), as in a ZIP file: `Gzip` and `Zlib` without the header and
+ * the check that it came through whole.
+ *
+ * ```
+ * const packed = Deflate.compress(text)
+ * const again = Deflate.decompress(packed) !! ""
+ * ```
+ **/
+pub struct Deflate {
+	/**
+	 * `data` as DEFLATE data.
+	 **/
+	pub func compress = (string data, mv out string) {
+		var deflater = Deflater()
+		deflater.run(data)
+		return deflater.output.to_string()
+	}
+
+	/**
+	 * What DEFLATE `data` holds. Fails with `.too_large` when more than `limit` bytes come
+	 * out; 0 is no limit.
+	 **/
+	pub func decompress = (string data, int limit = 0, out string ! CompressionError) {
+		var inflater = Inflater(0, limit)
+		inflater.run(data)
+		if inflater.failure != 0 {
+			return inflate_error(inflater.failure)
+		}
+		if inflater.pos < data.length {
+			return .invalid
+		}
+		return inflater.take_output()
+	}
+}
+
+func inflate_error = (int failure, out CompressionError) {
+	switch {
+		case failure == 2 {
+			return CompressionError.truncated
+		}
+		case failure == 3 {
+			return CompressionError.too_large
+		}
+	}
+	return CompressionError.invalid
+}

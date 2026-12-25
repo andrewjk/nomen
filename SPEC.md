@@ -6449,6 +6449,7 @@ The source files have doc comments, so `nomen docs` renders the full reference.
 | [FileLock](core/System/IO/FileLock.nm)                             | keep other programs out of the same work: a lock on a file or directory                                |
 | [Directory](core/System/IO/Directory.nm)                           | create, list, walk and remove directories; see [Files](#files)                                         |
 | [Path](core/System/IO/Path.nm)                                     | take file paths apart and join them; see [Files](#files)                                               |
+| [Gzip](core/System/IO/Gzip.nm)                                     | compress and decompress; also `Zlib` and `Deflate`; see [Compression](#compression)                    |
 | [Tcp](core/System/Net/Tcp.nm)                                      | non-blocking sockets that park coroutines while they wait                                              |
 | [Tls](core/System/Net/Tls.nm)                                      | TLS connections using the platform's TLS (clients check certificates)                                  |
 | [Http](core/System/Net/Http.nm)                                    | minimal HTTP/1.1 client built on `Tcp`, with `https://` over `Tls`                                     |
@@ -7552,6 +7553,34 @@ const tabbed = Csv.parse("a\tb", separator = '\t')
 
 Empty lines are skipped, spaces are kept, and rows needn't be the same length. `parse`
 fails with `unclosed_quote(line)` or `unexpected_quote(line)`.
+
+### Compression
+
+`Gzip`, `Zlib` and `Deflate` (`import System::IO`) each have `compress` and
+`decompress`. The three hold the same compressed data (RFC 1951) with different
+wrapping: `Gzip` is for `.gz` files and the web, `Zlib` is inside other formats such as
+PNG, and `Deflate` is the data alone.
+
+```
+const text = "the cat sat on the mat. ".repeat(100)
+const packed = Gzip.compress(text)
+const again = Gzip.decompress(packed) !! ""
+
+match Gzip.decompress(packed, limit = 1000) {
+    case .ok(data) -> Console.write_line("\{data.length} bytes")
+    case .fail(e) {
+        match e {
+            case .too_large -> Console.write_line("more than 1000 bytes")
+            case _ -> Console.write_line("not gzip, or damaged")
+        }
+    }
+}
+```
+
+A few bytes can hold gigabytes, so give a `limit` when the data comes from someone
+else. `Gzip` and `Zlib` carry a checksum and fail with `bad_checksum` when the data was
+damaged; `Deflate` has none. The other failures are `invalid` and `truncated`. The whole
+input and output are in memory; there is no streaming yet.
 
 ## Concurrency
 

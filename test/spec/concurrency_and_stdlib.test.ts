@@ -1365,6 +1365,27 @@ const tabbed = Csv.parse("a\\tb", separator = '\\t')
 		});
 	});
 
+	describe("spec: compression", () => {
+		test("round trip with a limit", () => {
+			const input = `
+const text = "the cat sat on the mat. ".repeat(100)
+const packed = Gzip.compress(text)
+const again = Gzip.decompress(packed) !! ""
+
+match Gzip.decompress(packed, limit = 1000) {
+    case .ok(data) -> Console.write_line("\\{data.length} bytes")
+    case .fail(e) {
+        match e {
+            case .too_large -> Console.write_line("more than 1000 bytes")
+            case _ -> Console.write_line("not gzip, or damaged")
+        }
+    }
+}
+`;
+			expect(compile_main(input)).toEqual([]);
+		});
+	});
+
 	describe("spec: files", () => {
 		test("File one-call functions", () => {
 			const input = `

@@ -1,0 +1,580 @@
+const DEFLATE_WINDOW = 32768
+const DEFLATE_HASH_SIZE = 32768
+// How many earlier places are tried for a longer match, and the length that is enough.
+const DEFLATE_TRIES = 64
+const DEFLATE_NICE = 128
+// How many literals and copies a block holds.
+const DEFLATE_BLOCK = 32768
+
+/**
+ * Writes DEFLATE data (RFC 1951): the core of `Gzip`, `Zlib` and `Deflate` (internal).
+ **/
+internal mv struct Deflater {
+	/**
+	 * What has been written, and the bits that don't fill a byte yet.
+	 **/
+	internal mv output = StringBuilder()
+	internal var hold = 0
+	internal var held = 0
+	/**
+	 * This block's literals, and copies as `length * 65536 + distance`.
+	 **/
+	internal mv tokens = List<int>()
+	/**
+	 * How often each literal, length and distance code comes up in it.
+	 **/
+	internal mv literal_uses = List<int>()
+	internal mv distance_uses = List<int>()
+	/**
+	 * Where each hash of three bytes was last seen, and for each place in the window, where
+	 * its hash was seen before that. -1 for nowhere.
+	 **/
+	internal mv heads = List<int>()
+	internal mv links = List<int>()
+
+	func #init = (ref self) {
+		self.literal_uses = inflate_zeros(286)
+		self.distance_uses = inflate_zeros(30)
+		self.heads = deflate_filled(DEFLATE_HASH_SIZE, -1)
+		self.links = deflate_filled(DEFLATE_WINDOW, -1)
+	}
+
+	/**
+	 * Write all of `data`.
+	 **/
+	internal func run = (
+		ref self { distance_uses, heads, links, literal_uses, output, tokens },
+		string data
+	) {
+		var block_start = 0
+		var i = 0
+		// The match at `i`, when it is already known.
+		var known = 0
+		while i < data.length {
+			var found = known
+			if found == 0 {
+				found = self.longest_match(data, i)
+				self.note_place(data, i)
+			}
+			known = 0
+			var step = 1
+			if found == 0 {
+				self.add_literal(data.char_code_at_or(i, 0))
+			} else {
+				const length = found >> 16
+				// One byte on there may be a longer one: then this byte goes as it is.
+				if length < DEFLATE_NICE && i + 1 < data.length {
+					const next = self.longest_match(data, i + 1)
+					self.note_place(data, i + 1)
+					if next >> 16 > length {
+						known = next
+					}
+					if known == 0 {
+						for k of (i + 2)..(i + length) {
+							self.note_place(data, k)
+						}
+					}
+				} else {
+					for k of (i + 1)..(i + length) {
+						self.note_place(data, k)
+					}
+				}
+				if known == 0 {
+					self.add_copy(length, found & 65535)
+					step = length
+				} else {
+					self.add_literal(data.char_code_at_or(i, 0))
+				}
+			}
+			i += step
+			if self.tokens.length >= DEFLATE_BLOCK && i < data.length {
+				self.end_block(data, block_start, i, false)
+				block_start = i
+			}
+		}
+		self.end_block(data, block_start, data.length, true)
+		self.flush_bits()
+	}
+
+	internal func add_literal = (ref self { literal_uses, tokens }, int byte) {
+		self.tokens.push(byte)
+		self.literal_uses.set_or_panic(byte, self.literal_uses.at_or_panic(byte) + 1)
+	}
+
+	internal func add_copy = (
+		ref self { distance_uses, literal_uses, tokens },
+		int length,
+		int distance
+	) {
+		self.tokens.push(length * 65536 + distance)
+		const length_code = 257 + length_code_of(length)
+		self.literal_uses.set_or_panic(length_code, self.literal_uses.at_or_panic(length_code) + 1)
+		const distance_code = distance_code_of(distance)
+		self.distance_uses.set_or_panic(
+			distance_code,
+			self.distance_uses.at_or_panic(distance_code) + 1,
+		)
+	}
+
+	/**
+	 * Remember that the three bytes at `i` are there.
+	 **/
+	internal func note_place = (ref self { heads, links }, string data, int i) {
+		if i + 2 < data.length {
+			const hash = deflate_hash(data, i)
+			self.links.set_or_panic(i & (DEFLATE_WINDOW - 1), self.heads.at_or_panic(hash))
+			self.heads.set_or_panic(hash, i)
+		}
+	}
+
+	/**
+	 * The longest copy of what is at `i` from before it, as `length * 65536 + distance`, or
+	 * 0 when there is none of three bytes.
+	 **/
+	internal func longest_match = (self, string data, int i, out int) {
+		if i + 2 >= data.length {
+			return 0
+		}
+		var most = data.length - i
+		if most > 258 {
+			most = 258
+		}
+		var best = 2
+		var distance = 0
+		var place = self.heads.at_or_panic(deflate_hash(data, i))
+		var tries = DEFLATE_TRIES
+		// The distance stays under 32768, so a place's link hasn't been written over.
+		while place >= 0 && i - place < DEFLATE_WINDOW && tries > 0 && best < most {
+			tries -= 1
+			// Worth a look only when it would be longer.
+			if data.char_code_at_or(place + best, 0) == data.char_code_at_or(i + best, 0) {
+				var length = 0
+				while length < most && data.char_code_at_or(
+					place + length,
+					0,
+				) == data.char_code_at_or(i + length, 0) {
+					length += 1
+				}
+				if length > best {
+					best = length
+					distance = i - place
+					if length >= DEFLATE_NICE {
+						tries = 0
+					}
+				}
+			}
+			const before = self.links.at_or_panic(place & (DEFLATE_WINDOW - 1))
+			if before >= place {
+				tries = 0
+			}
+			place = before
+		}
+		if distance == 0 {
+			return 0
+		}
+		return best * 65536 + distance
+	}
+
+	/**
+	 * Write the block, whose bytes are those from `start` to `end`, in the shortest of the
+	 * three ways, and start another.
+	 **/
+	internal func end_block = (
+		ref self { distance_uses, literal_uses, output, tokens },
+		string data,
+		int start,
+		int end,
+		bool last
+	) {
+		self.literal_uses.set_or_panic(256, 1)
+		const literals = huffman_lengths(self.literal_uses, 15)
+		const distances = huffman_lengths(self.distance_uses, 15)
+		var fixed_literals = List<int>()
+		for i of 0..288 {
+			fixed_literals.push(fixed_length(i))
+		}
+		const fixed_distances = deflate_filled(30, 5)
+		// The dynamic block's list of code lengths, itself packed and coded.
+		var literal_count = 286
+		while literal_count > 257 && literals.at_or_panic(literal_count - 1) == 0 {
+			literal_count -= 1
+		}
+		var distance_count = 30
+		while distance_count > 1 && distances.at_or_panic(distance_count - 1) == 0 {
+			distance_count -= 1
+		}
+		var lengths = List<int>()
+		for i of 0..literal_count {
+			lengths.push(literals.at_or_panic(i))
+		}
+		for i of 0..distance_count {
+			lengths.push(distances.at_or_panic(i))
+		}
+		const packed = pack_lengths(lengths)
+		var uses = inflate_zeros(19)
+		for i of 0..packed.length {
+			const symbol = packed.at(i) & 31
+			uses.set_or_panic(symbol, uses.at_or_panic(symbol) + 1)
+		}
+		const short = huffman_lengths(uses, 7)
+		var order_count = 19
+		while order_count > 4 && short.at_or_panic(INFLATE_ORDER.at_or_panic(order_count - 1)) == 0 {
+			order_count -= 1
+		}
+		var header = 14 + order_count * 3
+		for i of 0..packed.length {
+			const symbol = packed.at(i) & 31
+			header += short.at_or_panic(symbol) + packed_bits(symbol)
+		}
+		const dynamic = header + self.coded_size(literals, distances)
+		const fixed = self.coded_size(fixed_literals, fixed_distances)
+		// Each part of at most 65535 bytes takes five more.
+		const stored = (end - start) * 8 + ((end - start) / 65535 + 1) * 40
+		var last_bit = 0
+		if last {
+			last_bit = 1
+		}
+		switch {
+			case stored < fixed && stored < dynamic {
+				self.stored_block(data, start, end, last)
+			}
+			case fixed <= dynamic {
+				self.put(last_bit, 1)
+				self.put(1, 2)
+				self.coded_block(fixed_literals, fixed_distances)
+			}
+			case _ {
+				self.put(last_bit, 1)
+				self.put(2, 2)
+				self.put(literal_count - 257, 5)
+				self.put(distance_count - 1, 5)
+				self.put(order_count - 4, 4)
+				for i of 0..order_count {
+					self.put(short.at_or_panic(INFLATE_ORDER.at_or_panic(i)), 3)
+				}
+				const codes = huffman_codes(short)
+				for i of 0..packed.length {
+					const symbol = packed.at(i) & 31
+					self.put(codes.at_or_panic(symbol), short.at_or_panic(symbol))
+					self.put(packed.at(i) >> 5, packed_bits(symbol))
+				}
+				self.coded_block(literals, distances)
+			}
+		}
+		self.tokens.clear()
+		self.literal_uses = inflate_zeros(286)
+		self.distance_uses = inflate_zeros(30)
+	}
+
+	/**
+	 * How many bits the block takes with codes of these lengths.
+	 **/
+	internal func coded_size = (self, List<int> literals, List<int> distances, out int) {
+		var size = 0
+		for i of 0..self.literal_uses.length {
+			var bits = literals.at_or_panic(i)
+			if i > 256 {
+				bits += INFLATE_LENGTH_BITS.at_or(i - 257, 0)
+			}
+			size += self.literal_uses.at(i) * bits
+		}
+		for i of 0..self.distance_uses.length {
+			size += self.distance_uses.at(i) * (distances.at_or_panic(i) + INFLATE_DISTANCE_BITS.at_or(
+				i,
+				0,
+			))
+		}
+		return size
+	}
+
+	internal func coded_block = (ref self { output }, List<int> literals, List<int> distances) {
+		const literal_codes = huffman_codes(literals)
+		const distance_codes = huffman_codes(distances)
+		for i of 0..self.tokens.length {
+			const token = self.tokens.at(i)
+			if token < 256 {
+				self.put(literal_codes.at_or_panic(token), literals.at_or_panic(token))
+			} else {
+				const length = token >> 16
+				const near = length_code_of(length)
+				self.put(literal_codes.at_or_panic(near + 257), literals.at_or_panic(near + 257))
+				self.put(
+					length - INFLATE_LENGTHS.at_or_panic(near),
+					INFLATE_LENGTH_BITS.at_or_panic(near),
+				)
+				const distance = token & 65535
+				const far = distance_code_of(distance)
+				self.put(distance_codes.at_or_panic(far), distances.at_or_panic(far))
+				self.put(
+					distance - INFLATE_DISTANCES.at_or_panic(far),
+					INFLATE_DISTANCE_BITS.at_or_panic(far),
+				)
+			}
+		}
+		self.put(literal_codes.at_or_panic(256), literals.at_or_panic(256))
+	}
+
+	internal func stored_block = (ref self { output }, string data, int start, int end, bool last) {
+		var from = start
+		var more = true
+		while more {
+			var count = end - from
+			if count > 65535 {
+				count = 65535
+			}
+			more = from + count < end
+			if last && !more {
+				self.put(1, 3)
+			} else {
+				self.put(0, 3)
+			}
+			self.flush_bits()
+			self.put(count, 16)
+			self.put(65535 - count, 16)
+			self.flush_bits()
+			for i of from..from + count {
+				self.output.append_char(data.at_or(i, ' '))
+			}
+			from += count
+		}
+	}
+
+	/**
+	 * Write the lowest `count` bits of `bits`, the lowest first.
+	 **/
+	internal func put = (ref self { output }, int bits, int count) {
+		self.hold = self.hold | (bits << self.held)
+		self.held += count
+		while self.held >= 8 {
+			self.output.append_char((self.hold & 255) as char)
+			self.hold = self.hold >> 8
+			self.held -= 8
+		}
+	}
+
+	/**
+	 * Fill up the last byte with zeros.
+	 **/
+	internal func flush_bits = (ref self { output }) {
+		if self.held > 0 {
+			self.put(0, 8 - self.held)
+		}
+	}
+}
+
+func deflate_filled = (int count, int value, mv out List<int>) {
+	var list = List<int>()
+	for _ of 0..count {
+		list.push(value)
+	}
+	return list
+}
+
+func deflate_hash = (string data, int i, out int) {
+	const three = (data.char_code_at_or(
+		i,
+		0,
+	) << 16) | (data.char_code_at_or(i + 1, 0) << 8) | data.char_code_at_or(i + 2, 0)
+	return ((three * 40503) >> 7) & (DEFLATE_HASH_SIZE - 1)
+}
+
+// Which length code (less 257) a copy of `length` bytes has.
+func length_code_of = (int length, out int) {
+	if length == 258 {
+		return 28
+	}
+	if length < 11 {
+		return length - 3
+	}
+	const bits = top_bit(length - 3)
+	return (bits - 1) * 4 + (((length - 3) >> (bits - 2)) & 3)
+}
+
+func distance_code_of = (int distance, out int) {
+	if distance < 5 {
+		return distance - 1
+	}
+	const bits = top_bit(distance - 1)
+	return bits * 2 + (((distance - 1) >> (bits - 1)) & 1)
+}
+
+// The place of the highest bit set in `n`, which is above 0.
+func top_bit = (int n, out int) {
+	var bit = 0
+	var left = n >> 1
+	while left > 0 {
+		bit += 1
+		left = left >> 1
+	}
+	return bit
+}
+
+// How long each symbol's code should be, up to `most` bits, for the shortest data when each
+// comes up as often as `uses` says. 0 for one that doesn't.
+func huffman_lengths = (List<int> uses, int most, mv out List<int>) {
+	var lengths = inflate_zeros(uses.length)
+	// The least used first, as `uses * 512 + symbol`.
+	var order = List<int>()
+	for i of 0..uses.length {
+		if uses.at(i) > 0 {
+			order.push(uses.at(i) * 512 + i)
+		}
+	}
+	const count = order.length
+	if count == 0 {
+		return lengths
+	}
+	if count == 1 {
+		// One code still needs a bit.
+		lengths.set_or_panic(order.at_or_panic(0) & 511, 1)
+		return lengths
+	}
+	order.sort()
+	// Join the two least used over and over. Joined ones come out least used first too, so
+	// the next is always at the front of one queue or the other.
+	var weights = List<int>()
+	var parents = inflate_zeros(count * 2 - 1)
+	for i of 0..count {
+		weights.push(order.at_or_panic(i) >> 9)
+	}
+	var leaf = 0
+	var joined = count
+	while weights.length < count * 2 - 1 {
+		var sum = 0
+		for _ of 0..2 {
+			var pick = joined
+			if leaf < count && (joined >= weights.length || weights.at_or_panic(leaf) <= weights.at_or_panic(joined)) {
+				pick = leaf
+				leaf += 1
+			} else {
+				joined += 1
+			}
+			sum += weights.at_or_panic(pick)
+			parents.set_or_panic(pick, weights.length)
+		}
+		weights.push(sum)
+	}
+	// From the root down, how deep each is; then how many codes have each length.
+	var depths = inflate_zeros(count * 2 - 1)
+	var counts = inflate_zeros(most + 1)
+	var i = count * 2 - 3
+	while i >= 0; i -= 1 {
+		var depth = depths.at_or_panic(parents.at_or_panic(i)) + 1
+		depths.set_or_panic(i, depth)
+		if i < count {
+			if depth > most {
+				depth = most
+			}
+			counts.set_or_panic(depth, counts.at_or_panic(depth) + 1)
+		}
+	}
+	// Codes cut to `most` bits take more room than there is: make a shorter one a bit
+	// longer, which makes a place beside it for one of them.
+	var room = 0
+	for length of 1..most + 1 {
+		room += counts.at_or_panic(length) << (most - length)
+	}
+	while room > 1 << most {
+		var length = most - 1
+		while counts.at_or_panic(length) == 0 {
+			length -= 1
+		}
+		counts.set_or_panic(length, counts.at_or_panic(length) - 1)
+		counts.set_or_panic(length + 1, counts.at_or_panic(length + 1) + 2)
+		counts.set_or_panic(most, counts.at_or_panic(most) - 1)
+		room -= 1
+	}
+	// The longest go to the least used.
+	var next = 0
+	var length = most
+	while length > 0; length -= 1 {
+		for _ of 0..counts.at_or_panic(length) {
+			lengths.set_or_panic(order.at_or_panic(next) & 511, length)
+			next += 1
+		}
+	}
+	return lengths
+}
+
+// The code for each length (RFC 1951 section 3.2.2), first bit lowest, as it is written.
+func huffman_codes = (List<int> lengths, mv out List<int>) {
+	var counts = inflate_zeros(17)
+	for i of 0..lengths.length {
+		const length = lengths.at(i)
+		if length > 0 {
+			counts.set_or_panic(length, counts.at_or_panic(length) + 1)
+		}
+	}
+	var next = inflate_zeros(17)
+	var code = 0
+	for length of 1..16 {
+		code = (code + counts.at_or_panic(length - 1)) * 2
+		next.set_or_panic(length, code)
+	}
+	var codes = List<int>()
+	for i of 0..lengths.length {
+		const length = lengths.at(i)
+		codes.push(reverse_bits(next.at_or_panic(length), length))
+		next.set_or_panic(length, next.at_or_panic(length) + 1)
+	}
+	return codes
+}
+
+// The code lengths with runs shortened, each as the extra bits times 32 plus the symbol.
+func pack_lengths = (List<int> lengths, mv out List<int>) {
+	var packed = List<int>()
+	var i = 0
+	while i < lengths.length {
+		const value = lengths.at_or_panic(i)
+		var run = 1
+		while lengths.at_or(i + run, -1) == value {
+			run += 1
+		}
+		i += run
+		if value != 0 {
+			packed.push(value)
+			run -= 1
+		}
+		while run >= 3 {
+			var part = run
+			switch {
+				case value != 0 {
+					if part > 6 {
+						part = 6
+					}
+					packed.push((part - 3) * 32 + 16)
+				}
+				case part <= 10 {
+					packed.push((part - 3) * 32 + 17)
+				}
+				case _ {
+					if part > 138 {
+						part = 138
+					}
+					packed.push((part - 11) * 32 + 18)
+				}
+			}
+			run -= part
+		}
+		for _ of 0..run {
+			packed.push(value)
+		}
+	}
+	return packed
+}
+
+// How many more bits a run in the packed lengths takes.
+func packed_bits = (int symbol, out int) {
+	switch {
+		case symbol == 16 {
+			return 2
+		}
+		case symbol == 17 {
+			return 3
+		}
+		case symbol == 18 {
+			return 7
+		}
+	}
+	return 0
+}

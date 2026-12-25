@@ -1,0 +1,71 @@
+/**
+ * The zlib format (RFC 1950): what PNG, PDF, git and `Content-Encoding: deflate` use.
+ *
+ * ```
+ * const packed = Zlib.compress(text)
+ * const again = Zlib.decompress(packed) !! ""
+ * ```
+ **/
+pub struct Zlib {
+	/**
+	 * `data` in the zlib format.
+	 **/
+	pub func compress = (string data, mv out string) {
+		var sb = StringBuilder()
+		sb.append_char(120 as char)
+		sb.append_char(156 as char)
+		sb.append_string_view(Deflate.compress(data))
+		const check = adler32(data)
+		for i of 0..4 {
+			sb.append_char(((check >> (24 - i * 8)) & 255) as char)
+		}
+		return sb.to_string()
+	}
+
+	/**
+	 * What zlib `data` holds. Fails with `.too_large` when more than `limit` bytes come out;
+	 * 0 is no limit.
+	 **/
+	pub func decompress = (string data, int limit = 0, out string ! CompressionError) {
+		if data.length < 2 {
+			return .truncated
+		}
+		const method = data.char_code_at_or(0, 0)
+		const flags = data.char_code_at_or(1, 0)
+		// Only DEFLATE with a window of 32 KB at most, and no preset dictionary.
+		if method & 15 != 8 || method >> 4 > 7 || (method * 256 + flags) % 31 != 0 || flags & 32 != 0 {
+			return .invalid
+		}
+		var inflater = Inflater(2, limit)
+		inflater.run(data)
+		if inflater.failure != 0 {
+			return inflate_error(inflater.failure)
+		}
+		const end = inflater.pos
+		if end + 4 > data.length {
+			return .truncated
+		}
+		if end + 4 < data.length {
+			return .invalid
+		}
+		const text = inflater.take_output()
+		var check = 0
+		for i of 0..4 {
+			check = check * 256 + data.char_code_at_or(end + i, 0)
+		}
+		if check != adler32(text) {
+			return .bad_checksum
+		}
+		return text
+	}
+}
+
+func adler32 = (string data, out int) {
+	var low = 1
+	var high = 0
+	for i of 0..data.length {
+		low = (low + data.char_code_at(i)) % 65521
+		high = (high + low) % 65521
+	}
+	return high * 65536 + low
+}
