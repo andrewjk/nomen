@@ -4998,6 +4998,10 @@ Operands are evaluated from left to right. A method call's receiver is evaluated
 before its arguments. Arguments are evaluated from left to right, and each one's
 side effects finish before the next one starts.
 
+What proves an argument's constraint must still hold once the later arguments
+have run. So `item(xs, 0, drop(ref xs))` is an error when `item` needs
+`i < xs.length` and `drop` may shorten the list.
+
 `&&` and `||` short-circuit: the right side runs only if the left side doesn't
 decide the result. `?.` and `??` evaluate the left side once. `a?.m(x)` runs the
 call, including its arguments, only when `a` is not null. `a ?? b` runs `b` only

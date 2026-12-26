@@ -120,7 +120,7 @@ function reads_variable(node: BaseNode): boolean {
 }
 
 /** A value that can be saved: a plain scalar or string, not a reference. */
-function can_save(type: Type | undefined): type is Type {
+export function can_save(type: Type | undefined): type is Type {
 	return (
 		!!type?.name &&
 		(is_scalar_type(type.name) || type.name === "string") &&
@@ -183,7 +183,7 @@ export function keep_left_first(
 }
 
 /** Whether running `node` calls anything. */
-function calls(node: BaseNode): boolean {
+export function calls(node: BaseNode): boolean {
 	if (node.node_type === "func") return false;
 	if (node.node_type === "func_call" || node.node_type === "access_func") return true;
 	return child_nodes(node).some(calls);

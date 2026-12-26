@@ -2231,7 +2231,7 @@ function change_field(
 	// facts stay true of it, but it no longer equals the field, so the link
 	// that lets its facts stand for the field's is cut.
 	for (const v of status.values) {
-		if (v.alias_of === len_path) v.alias_of = undefined;
+		if (v.alias_of?.split(" ")[0] === len_path) v.alias_of = undefined;
 	}
 
 	if (set_to?.literal !== undefined && !decl.is_global) {

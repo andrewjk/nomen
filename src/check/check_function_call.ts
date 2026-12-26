@@ -60,7 +60,13 @@ import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
 import { container_accessor_call } from "./utils/element_copy.ts";
 import { enumerable_shape_of } from "./utils/enumerable.ts";
-import { keep_arguments_first, keep_values_first, writes_place } from "./utils/eval_order.ts";
+import {
+	calls,
+	can_save,
+	keep_arguments_first,
+	keep_values_first,
+	writes_place,
+} from "./utils/eval_order.ts";
 import evaluate_const_condition, {
 	evaluate_numeric_or_bool,
 } from "./utils/evaluate_const_condition.ts";
@@ -715,16 +721,23 @@ export default function check_function_call(
 		type: target_type || func.params[0]?.type,
 		start: node.start,
 	};
-	if (self_offset && func.params[0].constraint) {
-		check_argument_constraint(
-			func.params[0],
-			func.params[0].constraint,
-			undefined,
+	const has_constraint = func.params.some((p) => p.constraint);
+	const given: GivenArgument[] = [];
+	const proven: ProvenConstraint[] = [];
+	const check_constraint = (param: ParameterNode, constraint: BaseNode, arg?: BaseNode): void => {
+		const holds = check_argument_constraint(
+			param,
+			constraint,
+			arg,
 			constraint_args,
 			constraint_nodes,
 			receiver,
 			status,
 		);
+		if (holds) proven.push({ param, constraint, arg });
+	};
+	if (self_offset && func.params[0].constraint) {
+		check_constraint(func.params[0], func.params[0].constraint);
 	}
 
 	// Writer-form interpolation kinds (see interp_arg_kinds.ts): collected
@@ -846,7 +859,15 @@ export default function check_function_call(
 		}
 
 		const hoisted_before_param = status.allocations.length;
-		if (!check_node(param, status)) {
+		// What is known of the scalars passed so far has to survive this one.
+		const kept = given.filter((g) => g.is_copy).map((g) => constraint_args[g.at]);
+		status.values.push(...kept);
+		const is_valid = check_node(param, status);
+		for (const entry of kept) {
+			const index = status.values.lastIndexOf(entry);
+			if (index >= 0) status.values.splice(index, 1);
+		}
+		if (!is_valid) {
 			status.expected_type = old_expected_type;
 			status.allow_null_value = old_allow_null;
 			status.checking_variadic_arg = old_variadic_arg;
@@ -858,6 +879,25 @@ export default function check_function_call(
 		if (func_param?.is_variadic && !func_param.is_moved && param.node_type === "array") {
 			hoist_variadic_strings(param as ArrayValuesNode, status);
 		}
+		// This argument runs before the callee does, so whatever was proved about
+		// the ones before it must still hold (`at(xs, 0, drop(ref xs))`).
+		if (has_constraint && (status.allocations.length > hoisted_before_param || calls(param))) {
+			for (const g of given) {
+				const { name } = constraint_args[g.at];
+				if (!g.is_copy) {
+					constraint_args[g.at] = value_facts(g.arg, g.type, name, status);
+				} else if (writes_place(param, g.arg, status)) {
+					// The variable isn't what was passed any more.
+					constraint_nodes.delete(name);
+				}
+			}
+			// The callee gets the receiver as it was, not as this argument left it.
+			if (self_target && can_save(receiver.type) && writes_place(param, self_target, status)) {
+				receiver.id = SAVED_RECEIVER;
+			}
+			for (const p of proven.splice(0)) check_constraint(p.param, p.constraint, p.arg);
+		}
+
 		// Format specs (`\{expr:spec}`): validate the spec against the
 		// argument's checked type and rewrite the argument into its
 		// `Format.*` rendering call. Runs BEFORE the writer-form rewrite —
@@ -1945,20 +1985,20 @@ export default function check_function_call(
 		constraint_args.push(
 			passed ?? value_facts(param, param_type, argument_name(func_param.name), status),
 		);
+		if (has_constraint) {
+			given.push({
+				at: constraint_args.length - 1,
+				arg: param,
+				type: param_type,
+				is_copy: !!passed || can_save(param_type),
+			});
+		}
 
 		// Evaluate constraints that reference this or earlier parameters
 		// (skipped for array-destructuring `.at(i)` calls — the index is a
 		// compile-time constant the programmer chose positionally).
 		if (func_param.constraint && !(node as AccessFunctionCallNode).skip_bounds_check) {
-			check_argument_constraint(
-				func_param,
-				func_param.constraint,
-				param,
-				constraint_args,
-				constraint_nodes,
-				receiver,
-				status,
-			);
+			check_constraint(func_param, func_param.constraint, param);
 		}
 
 		// Borrow-position `to_string()` elision (STRING_PLAN tranche 3): when
@@ -3108,6 +3148,26 @@ function argument_name(param_name: string): string {
 	return ARGUMENT_PREFIX + param_name;
 }
 
+/** An argument already checked, for the constraints that later ones may undo. */
+interface GivenArgument {
+	/** Its entry in the call's `constraint_args`. */
+	at: number;
+	arg: BaseNode;
+	type: Type;
+	/** The callee gets the value as it is now, not a place that can change. */
+	is_copy: boolean;
+}
+
+/** A constraint that held once its own argument had been checked. */
+interface ProvenConstraint {
+	param: ParameterNode;
+	constraint: BaseNode;
+	arg?: BaseNode;
+}
+
+/** Names a receiver nothing is known about any more. */
+const SAVED_RECEIVER = "__saved_self";
+
 /** The receiver a call's constraints read as `self`. */
 interface ConstraintReceiver {
 	/** Its path at the call (`f.ships`), a string literal, or "?" for a value
@@ -3120,7 +3180,7 @@ interface ConstraintReceiver {
 /**
  * Report the constraint of `func_param` unless the call proves it. `args` holds
  * the facts of the arguments so far, `arg_nodes` the arguments. `arg` is undefined
- * for a constraint on `self` itself.
+ * for a constraint on `self` itself. True if it is proved.
  */
 function check_argument_constraint(
 	func_param: ParameterNode,
@@ -3130,7 +3190,7 @@ function check_argument_constraint(
 	arg_nodes: Map<string, BaseNode>,
 	receiver: ConstraintReceiver,
 	status: CheckStatus,
-): void {
+): boolean {
 	const arg_start = arg?.start ?? receiver.start;
 	const saved_values_length = status.values.length;
 	const names = new Map<string, BaseNode>();
@@ -3257,4 +3317,5 @@ function check_argument_constraint(
 			arg_start,
 		);
 	}
+	return satisfied === true;
 }

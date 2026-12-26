@@ -63,6 +63,9 @@ export function generate_unit(seed: number, id: number): Unit {
 	const global_setters: string[] = [];
 	const readers: string[] = [];
 	const finders: { name: string; needs_items: boolean }[] = [];
+	/** Take a list, an index and one more value; and change a list, giving a value. */
+	const late_readers: string[] = [];
+	const takers: string[] = [];
 	/** Take two lists whose lengths their contract compares. */
 	const pairs: string[] = [];
 
@@ -213,6 +216,18 @@ export function generate_unit(seed: number, id: number): Unit {
 		const list = pick(s.lists);
 		const e = index(s);
 		const c = guard(e, list, s);
+		if (late_readers.length && s.changeable.length && chance(0.25)) {
+			// The last argument runs after the index is proved.
+			const changed = chance(0.6) && s.changeable.includes(list) ? list : pick(s.changeable);
+			const last: Expr = {
+				k: "call",
+				func: pick(takers),
+				args: [{ k: "list", name: changed, ref: true }],
+			};
+			const args: Arg[] = [{ k: "list", name: list, ref: false }, e, last];
+			const value: Expr = { k: "call", func: pick(late_readers), args };
+			return [{ k: "if", cond: c, body: [{ k: "set", name: "acc", op: "+=", value }] }];
+		}
 		const use_pair = depth > 0 && pairs.length > 0 && chance(0.35);
 		switch (use_pair ? 9 : int(depth > 0 ? 9 : 4)) {
 			case 0:
@@ -391,6 +406,29 @@ export function generate_unit(seed: number, id: number): Unit {
 			body: [{ k: "return", value: { k: "at", list: "zs", index: at } }],
 		});
 		readers.push(name);
+	}
+	if (chance(0.35)) {
+		const name = `take_${id}`;
+		const change = pick<Stmt>([
+			{ k: "pop", list: "zs" },
+			{ k: "clear", list: "zs" },
+			{ k: "push", list: "zs", value: num(1) },
+		]);
+		unit.helpers.push({
+			name,
+			params: [{ name: "zs", type: "ref list" }],
+			result: {},
+			body: [change, { k: "return", value: num(0) }],
+		});
+		takers.push(name);
+		const reader = `late_${id}`;
+		unit.helpers.push({
+			name: reader,
+			params: [zs, { ...p, constraint: in_range(ref("p")) }, { name: "last", type: "int" }],
+			result: {},
+			body: [{ k: "return", value: { k: "at", list: "zs", index: ref("p") } }],
+		});
+		late_readers.push(reader);
 	}
 	if (chance(0.35)) {
 		// A bound on one list's length read from the other's.
