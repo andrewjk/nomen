@@ -1326,6 +1326,19 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 						// uniformly heap (the mv ctor strdup'd them).
 						decl.value.is_moved = undefined;
 						access_field.destructure_move = undefined;
+					} else if (
+						temp_rhs &&
+						status.current_function &&
+						type_from_value_node((decl.value as AccessNode).target, status).name?.startsWith(
+							"_Tuple_",
+						) &&
+						is_owning_value_struct(field_type, status)
+					) {
+						// Out of a tuple nothing else reads: a partial move, so the
+						// tuple's cleanup leaves the field alone. (An empty value
+						// swapped in would run the struct's `#destroy` too.)
+						decl.value.is_moved = true;
+						(decl.value as AccessNode).partial_move = true;
 					} else {
 						// A mv-DESTRUCTURING binding (`var [mv a] = t`, or a
 						// plain binding off a dead temp — inferred): the field
@@ -1867,6 +1880,13 @@ function zero_value_for_type(
 		return value;
 	}
 	return undefined;
+}
+
+function is_owning_value_struct(type: Type, status: CheckStatus): boolean {
+	if (type.is_array || type.is_nullable || type.is_ref) return false;
+	const name = type.type_args?.length ? mono_type_name(type) : type.name;
+	const struct = status.structs.findLast((s) => s.name === name);
+	return !!struct?.is_owning && !struct.is_class && !struct.is_simple_type;
 }
 
 /**

@@ -1205,9 +1205,3 @@ Each write is right, but the prover can't show it (2026-12-25):
 backend: `Format.float_fixed` passes `%-*.*f` a negative width, and the JS
 runtime puts both minus signs in the directive. The C and ARM builds treat it
 as left-aligned.
-
-## Destructuring a tuple runs an extra `#destroy`
-
-`const [r, n] = pair()`, where `pair` returns `[R, int]` and `R` has a `#destroy`, runs
-`R.#destroy` twice on C and aarch64: once on the emptied tuple (every field is 0), then
-on `r`. Nothing is freed twice, but a `#destroy` with a side effect shows it (2026-12-26).

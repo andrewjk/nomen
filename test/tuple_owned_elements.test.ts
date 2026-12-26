@@ -188,3 +188,67 @@ pub func main = () {
 	"~1 ~61 2 61 i0st ~70 ~71 ~72 pqpq end: ~80 ~81 ",
 	{ raw: true }, // JS never runs `#destroy`
 );
+
+batch.test(
+	"destructuring takes a struct out without a second `#destroy`",
+	`
+import System
+mv struct R {
+	var int id
+	func #destroy = (self) {
+		Console.write("~\\{self.id} ")
+	}
+}
+func mk = (int n, mv out R) => R(n)
+mv struct H {
+	mv R r
+	mv string s
+}
+mv struct J {
+	mv R r
+	var int n
+}
+func pair = (int n, mv out [R, int]) { return [mk(n), 4] }
+func inner = () {
+	const h = H(mk(1), "s" + "t")
+	Console.write("h{\\{h.s}} ")
+}
+func innerj = () {
+	const h = J(mk(2), 5)
+	Console.write("j{\\{h.n}} ")
+}
+func a = () {
+	const t = [mk(50), "s" + "t"]
+	Console.write("a{\\{t._1}} ")
+}
+func b = () {
+	const t = [mk(51), 3]
+	Console.write("b{\\{t._1}} ")
+}
+func c = () {
+	const t = pair(52)
+	Console.write("c{\\{t._1}} ")
+}
+func d = () {
+	const [r, n] = pair(53)
+	Console.write("d{\\{r.id} \\{n}} ")
+}
+func e = () {
+	const r = mk(54)
+	const t = [mv r, 3]
+	Console.write("e{\\{t._1}} ")
+}
+pub func main = () {
+	inner()
+	innerj()
+	a()
+	b()
+	c()
+	d()
+	e()
+}
+`,
+	"tuple_owned_elements_destructured",
+	"h{st} ~1 j{5} ~2 a{st} ~50 b{3} ~51 c{4} ~52 d{53 4} ~53 e{3} ~54 ",
+	{ raw: true },
+);
