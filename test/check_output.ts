@@ -9,6 +9,7 @@ import { expect } from "vite-plus/test";
 import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags";
 import type BuildResult from "../src/types/BuildResult";
 import { postprocess_macos, postprocess_macos_for_user } from "./postprocess";
+import { rerun_all, toolchain_id } from "./program_cache";
 import { system_paths } from "./system_lib";
 
 const execPromise = util.promisify(exec);
@@ -95,6 +96,7 @@ export default async function check_output(
 		// warm run replays the recorded stdout instead of spawning Node.
 		const js_key = compute_cache_key(built.code, { arch, audit: false });
 		if (
+			!rerun_all() &&
 			fs.existsSync(cachefile) &&
 			cache_key_matches(cachefile, js_key) &&
 			fs.existsSync(outputfile)
@@ -275,7 +277,7 @@ export default async function check_output(
 		fs.rmSync(cachefile, { force: true });
 	};
 
-	if (cache_key === cached_key && fs.existsSync(outputfile)) {
+	if (!rerun_all() && cache_key === cached_key && fs.existsSync(outputfile)) {
 		const cached_stdout = fs.readFileSync(outputfile, "utf-8");
 		try {
 			assert_output(cached_stdout, "");
@@ -405,7 +407,7 @@ export default async function check_output(
 		// `failure.log` above instead. Leaking it both grew the tree without
 		// bound and let the NEXT run stage it (recursive run-dir explosion).
 		fs.rmSync(rundir, { recursive: true, force: true });
-		void failed;
+		failed;
 	}
 
 	try {
@@ -453,7 +455,7 @@ function compute_cache_key(
 	code: string,
 	options: { arch?: string; audit?: boolean; provideStdin?: string; args?: string[] },
 ): string {
-	const parts = [code];
+	const parts = [code, toolchain_id()];
 	if (options.arch) {
 		parts.push(`arch:${options.arch}`);
 	}

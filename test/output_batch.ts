@@ -16,6 +16,16 @@ import { ensure_audit_obj, OBJC_RE } from "./check_output";
 import parse_with_imports, { parse_program, parse_raw } from "./parse_with_imports";
 import { postprocess_macos, postprocess_macos_for_user } from "./postprocess";
 import {
+	built_key,
+	forget_program,
+	load_outputs,
+	program_key,
+	rerun_all,
+	save_outputs,
+	save_program,
+	toolchain_id,
+} from "./program_cache";
+import {
 	load_system_fn_names,
 	current_lib_source_hash,
 	load_system_struct_names,
@@ -37,6 +47,9 @@ const execPromise = util.promisify(exec);
 // named by the NOMEN_TEST environment variable. Each test then runs that
 // binary as its own process — so crashes, exit codes and the leak audit stay
 // per test — and checks its own stdout.
+//
+// A program whose generated code hasn't changed since it last passed is neither
+// built nor run again (program_cache.ts).
 //
 // Per-test costs this removes: a parse+check of the appended System library,
 // a link, and macOS's first-launch scan of a fresh binary (~250 ms; a later
@@ -71,6 +84,10 @@ interface Built {
 	/** Test index → this program's function index (the JS program holds only
 	 *  the tests that ask for JS). */
 	slots: Map<number, number>;
+	/** What the binary was built from (program_cache.ts). */
+	key: string;
+	/** The stdout of the tests that already passed with this binary. */
+	outputs: Map<number, string>;
 }
 
 /**
@@ -266,6 +283,7 @@ async function build_batch(
 		.createHash("sha256")
 		.update(source)
 		.update(arch)
+		.update(toolchain_id())
 		.update(compiler_source_hash())
 		.update(current_lib_source_hash())
 		.update(arch === "js" ? "" : (object_content_hash(arch, audit) ?? ""))
@@ -273,7 +291,15 @@ async function build_batch(
 		.digest("hex");
 	// The key file records the cache key, the tests the build dropped, and why.
 	const key_file = path.join(folder, ".batch_key");
-	if (fs.existsSync(run_file) && fs.existsSync(key_file)) {
+	const program = (built_from: string): Built => ({
+		run,
+		folder,
+		slots,
+		key: built_from,
+		outputs: load_outputs(folder, built_from),
+	});
+	const last_built = fs.existsSync(run_file) && !rerun_all() ? built_key(folder) : undefined;
+	if (last_built && fs.existsSync(key_file)) {
 		const [saved_key, dropped = "", saved_reasons = "{}"] = fs
 			.readFileSync(key_file, "utf8")
 			.split("\n");
@@ -284,7 +310,7 @@ async function build_batch(
 				slots.delete(i);
 				if (why[i]) reasons.set(i, why[i]);
 			}
-			return { run, folder, slots };
+			return program(last_built);
 		}
 	}
 	fs.rmSync(key_file, { force: true });
@@ -356,9 +382,13 @@ async function build_batch(
 	if (arch === "js") {
 		const result = build(parsed.root, { arch: "js" });
 		if (result.errors?.length) throw new Error(`build errors: ${JSON.stringify(result.errors)}`);
-		const codefile = path.join(folder, "main.mjs");
-		fs.writeFileSync(codefile, result.code);
-		return save({ run, folder, slots });
+		const js_key = program_key([result.code]);
+		if (js_key !== last_built) {
+			forget_program(folder);
+			fs.writeFileSync(run_file, result.code);
+			save_program(folder, js_key);
+		}
+		return save(program(js_key));
 	}
 	const split =
 		!build_needs_objc(parsed.root, default_platform()) &&
@@ -390,11 +420,6 @@ async function build_batch(
 	const ext = arch === "aarch64" ? ".s" : process.platform === "darwin" ? ".m" : ".c";
 	const codefile = path.join(folder, `main${ext}`);
 	const outfile = path.join(folder, "main.out");
-	if (result.headers) fs.writeFileSync(path.join(folder, "main.h"), result.headers);
-	if (arch === "c" && split && fs.existsSync(system.h)) {
-		fs.copyFileSync(system.h, path.join(folder, "system.h"));
-	}
-	fs.writeFileSync(codefile, code);
 	const audit_obj = await ensure_audit_obj();
 	let links = "";
 	if (split && fs.existsSync(system.obj)) links += ` ${system.obj}`;
@@ -404,11 +429,10 @@ async function build_batch(
 	if (audit_obj) links += ` ${audit_obj}`;
 	const steps: string[] = [];
 	let objects = "";
+	const comp_ext = process.platform === "darwin" ? ".m" : ".c";
+	const companion = path.join(folder, `main_companion${comp_ext}`);
 	if (result.companion) {
 		// The companion carries the runtime support (futures, I/O waits).
-		const comp_ext = process.platform === "darwin" ? ".m" : ".c";
-		const companion = path.join(folder, `main_companion${comp_ext}`);
-		fs.writeFileSync(companion, result.companion);
 		steps.push(`clang -c ${companion} -o ${folder}/main_companion.o`);
 		objects += ` ${folder}/main_companion.o`;
 	}
@@ -430,12 +454,34 @@ async function build_batch(
 		steps.push(`clang -o ${outfile} ${codefile}${objects}${links}${frameworks}`);
 	}
 	const cmd = steps.join(" && ");
+	// The same code as last time: the binary is already here, and so are the
+	// outputs of the tests that passed with it.
+	const built_from = program_key([
+		cmd,
+		code,
+		result.headers,
+		result.companion,
+		split ? object_content_hash(arch as "aarch64" | "c", audit) : "",
+	]);
+	if (built_from === last_built) return save(program(built_from));
+	forget_program(folder);
+	if (result.headers) fs.writeFileSync(path.join(folder, "main.h"), result.headers);
+	if (arch === "c" && split && fs.existsSync(system.h)) {
+		fs.copyFileSync(system.h, path.join(folder, "system.h"));
+	}
+	fs.writeFileSync(codefile, code);
+	if (result.companion) fs.writeFileSync(companion, result.companion);
 	await execPromise(cmd, { maxBuffer: 10 * 1024 * 1024 });
-	return save({ run, folder, slots });
+	save_program(folder, built_from);
+	return save(program(built_from));
 }
 
-/** Run test `index` from the shared binary and check its output. */
+/** Run test `index` from the shared binary and check its output. A test that
+ *  already passed with this binary isn't run again. */
 async function run_one(program: Built, index: number, expected: string): Promise<void> {
+	const passes = (stdout: string): boolean => stdout.substring(0, expected.length) === expected;
+	const saved = program.outputs.get(index);
+	if (saved !== undefined && passes(saved)) return;
 	const rundir = path.join(
 		program.folder,
 		`run-${process.pid}-${crypto.randomBytes(6).toString("hex")}`,
@@ -460,4 +506,6 @@ async function run_one(program: Built, index: number, expected: string): Promise
 	expect(stdout).not.toContain("LEAK:");
 	expect(stdout).not.toContain("AUDIT-STALE-FREE:");
 	expect(stdout.substring(0, expected.length)).toBe(expected);
+	program.outputs.set(index, stdout);
+	save_outputs(program.folder, program.key, program.outputs);
 }

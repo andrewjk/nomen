@@ -74,7 +74,13 @@ L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/de
 - A run after a compiler edit is cold: every cached build is keyed on the
   hash of `src/`. To time a cold run without editing, set
   `NOMEN_CACHE_SALT=<anything new>`. Budget: a cold full run must stay
-  under 15 minutes (it was 14.75 min after the change below; 34 before).
+  under 15 minutes (13.6 min on 2026-12-26, on a busy machine).
+- A cold run compiles every program, but only calls `clang` and runs the tests
+  whose generated code changed since they last passed (`test/program_cache.ts`;
+  `test/check_output.ts` for a program built alone). `NOMEN_TEST_RERUN=1` builds
+  and runs them all anyway: use it before a release, or for a failure that
+  comes and goes. Anything new that decides what a test's binary does (a
+  `clang` flag, a linked object) must be part of the key.
 - Every test links a prebuilt System library, which the global setup compiles
   first. If that fails, the run stops with `clang`'s errors before any test
   starts. **A harness fallback must be an error, never a slower way to pass**:
