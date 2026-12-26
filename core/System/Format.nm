@@ -14,10 +14,137 @@ pub struct Format {
 	/**
 	 * `value` formatted by a printf float directive `spec`, such as "%.2f" or "%-10.3f".
 	 **/
-	// `spec` is the full printf directive the checker built from the format spec — the
-	// body formats nothing itself, it only hands the directive to snprintf (twice: size,
-	// then render, so any width is safe).
+	// `spec` is the full printf directive the checker built from the format spec. A plain
+	// "f" directive is rendered here, exactly as printf rounds it: the value is
+	// `whole + rest / 2^k`, and each decimal place multiplies `rest` by ten (by 5, with
+	// `k` one less), so nothing is ever lost. Exponents, values from 2^63 up or closer
+	// to zero than 2^-11, and more than 17 places go to snprintf.
 	pub func float_fixed = (float value, string spec, mv out string) {
+		var zero = false
+		var left = false
+		var width = 0
+		var places = 0
+		var i = 1
+		if i < spec.length && spec.at(i) == '0' {
+			zero = true
+			i += 1
+		}
+		while i < spec.length && spec.at(i) == '-' {
+			left = true
+			i += 1
+		}
+		while i < spec.length && spec.at(i).is_digit() {
+			width = width * 10 + (spec.at(i) as int - 48)
+			i += 1
+		}
+		if i < spec.length && spec.at(i) == '.' {
+			i += 1
+			while i < spec.length && spec.at(i).is_digit() {
+				places = places * 10 + (spec.at(i) as int - 48)
+				i += 1
+			}
+		} else {
+			places = 6
+		}
+		const bits = float.bits_of(value)
+		const exponent = ((bits >> 52) & 0x7FF) as int
+		const mantissa = bits & 0xFFFFFFFFFFFFF
+		const is_zero = exponent == 0 && mantissa == 0
+		const is_plain = i == spec.length - 1 && spec.at(i) == 'f'
+		if !is_plain || places > 17 || !is_zero && (exponent < 1012 || exponent > 1085) {
+			return Format.float_printf(value, spec)
+		}
+		var uint64 whole = 0
+		var uint64 rest = 0
+		var k = 1075 - exponent
+		if !is_zero {
+			const m = 0x10000000000000 | mantissa
+			switch {
+				case k <= 0 {
+					whole = m << ((0 - k) as uint64)
+				}
+				case k < 53 {
+					whole = m >> (k as uint64)
+					rest = m - (whole << (k as uint64))
+				}
+				case _ {
+					rest = m
+				}
+			}
+		}
+		var uint64 decimals = 0
+		var uint64 scale = 1
+		for _ of 0..places {
+			scale *= 10
+			decimals *= 10
+			if rest != 0 {
+				k -= 1
+				rest *= 5
+				const digit = rest >> (k as uint64)
+				decimals += digit
+				rest -= digit << (k as uint64)
+			}
+		}
+		if rest != 0 {
+			// To the nearest, and an exact half to the even digit.
+			const uint64 one = 1
+			const half = one << ((k - 1) as uint64)
+			const last = if places > 0 -> decimals else -> whole
+			if rest > half || rest == half && (last & 1) == 1 {
+				decimals += 1
+				if decimals == scale {
+					decimals = 0
+					whole += 1
+				}
+			}
+		}
+		const negative = (bits >> 63) != 0
+		var length = 1
+		var rem = whole
+		while rem >= 10 {
+			rem = rem / 10
+			length += 1
+		}
+		if places > 0 {
+			length += places + 1
+		}
+		if negative {
+			length += 1
+		}
+		var sb = StringBuilder()
+		if !left && !zero {
+			for _ of length..width {
+				sb.append_char(' ')
+			}
+		}
+		if negative {
+			sb.append_char('-')
+		}
+		if !left && zero {
+			for _ of length..width {
+				sb.append_char('0')
+			}
+		}
+		sb.append_int(whole as int)
+		if places > 0 {
+			sb.append_char('.')
+			var next = scale / 10
+			while next > decimals && next > 1 {
+				sb.append_char('0')
+				next = next / 10
+			}
+			sb.append_int(decimals as int)
+		}
+		if left {
+			for _ of length..width {
+				sb.append_char(' ')
+			}
+		}
+		return sb.to_string()
+	}
+
+	// Any printf float directive, through snprintf: once for the size, once to render.
+	internal func float_printf = (float value, string spec, mv out string) {
 		#if META.arch == "c" {
 			#raw {
 				int need = snprintf(NULL, 0, spec.ptr, value);

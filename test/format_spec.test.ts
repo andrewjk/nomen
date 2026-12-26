@@ -64,6 +64,24 @@ Console.write("patw [\\{total:>14#,##0.00}] [\\{zero_i:#,##0}]\\n")
 `;
 
 describe("format specs", () => {
+	// Ordinary values are rendered in Nomen, the rest by snprintf; either way
+	// the digits are the exact ones, rounded to the nearest and a tie to even.
+	batch.test(
+		"fixed decimals are exact, on both sides of the limits",
+		`
+const third = 1.0 / 3.0
+Console.write("\\{2.675:.2} \\{0.125:.2} \\{0.375:.2} \\{0.5:.0} \\{1.5:.0} \\{2.5:.0}|")
+Console.write("\\{999.995:.2} \\{0.9999:.2} \\{9.5:.0} \\{0.05:.4} \\{1.0:.3}|")
+Console.write("\\{0.0 - 0.001:.2} [\\{0.0 - 9.996:>8.2}] [\\{12.5:<8.1}] \\{0.0 - 12.5:08.2}|")
+Console.write("\\{third:.17} \\{third:.18} \\{third:.0}|")
+// 2^-11 and just below it, then either side of 2^63.
+Console.write("\\{0.00048828125:.11} \\{0.00048828125:.4} \\{0.0004:.4}|")
+Console.write("\\{9223372036854774784.0:.1} \\{9223372036854775808.0:.1} \\{4503599627370497.5:.1}")
+`,
+		"format_fixed_exact",
+		"2.67 0.12 0.38 0 2 2|1000.00 1.00 10 0.0500 1.000|-0.00 [  -10.00] [12.5    ] -0012.50|0.33333333333333331 0.333333333333333315 0|0.00048828125 0.0005 0.0004|9223372036854774784.0 9223372036854775808.0 4503599627370498.0",
+	);
+
 	batch.test(
 		"float precision, integer base, padding, and plain args render exactly (both backends)",
 		FORMATS_PROGRAM,
