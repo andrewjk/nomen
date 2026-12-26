@@ -281,3 +281,20 @@ func main = () {
 		}
 	});
 });
+
+test("a mv enum can't be used after it is passed with mv", () => {
+	const errors = (body: string) =>
+		parse_raw(`import System
+mv enum Pick {
+	case word(string s)
+	case none
+}
+func take = (mv Pick p) {}
+func main = () {
+	var p = Pick.word("a")
+	${body}
+}`).errors.map((e) => e.message);
+	expect(errors("take(mv p)\n\ttake(mv p)")).toEqual(["Variable 'p' used after mv"]);
+	expect(errors("take(p.copy())\n\ttake(mv p)")).toEqual([]);
+	expect(errors("take(mv p)\n\tp = Pick.none\n\ttake(mv p)")).toEqual([]);
+});

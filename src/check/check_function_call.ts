@@ -1568,7 +1568,8 @@ export default function check_function_call(
 					// invalidated (a concrete donor's bytes were boxed; a trait
 					// donor's handle was transferred).
 					!!status.traits.find((t) => t.name === func_param.type.name) ||
-					(func_param.is_moved && is_owning_struct_type(func_param.type, status)))
+					(func_param.is_moved &&
+						(is_owning_struct_type(func_param.type, status) || arg_is_owning_enum(param, status))))
 			) {
 				// B3: a bare (non-`mv`) parameter of an owning mv struct type is
 				// a borrow — moving it into an owning parameter has no ownership
