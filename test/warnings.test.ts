@@ -4,7 +4,7 @@ import { expect, describe, test } from "vite-plus/test";
 
 import format from "../src/format.ts";
 import { get_library } from "../src/lib.ts";
-import parse from "../src/parse.ts";
+import { parse_skipping as parse } from "./parse_with_imports";
 
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
 
@@ -691,6 +691,7 @@ func main = () {
 }
 main()
 `;
-		expect(warning_messages(input).filter((m) => m.includes("is redundant"))).toEqual([]);
+		const { warnings } = parse(input, system, undefined, { skip_dead_library: false });
+		expect(warnings.map((w) => w.message).filter((m) => m.includes("is redundant"))).toEqual([]);
 	});
 });

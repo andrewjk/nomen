@@ -101,9 +101,12 @@ L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/de
 
 The parse helpers (`test/parse_with_imports.ts`, `test/spec/_helpers.ts`) skip
 the System library functions a test's program never names, as `nomen build` does,
-because checking them all costs more than most tests. An error in a library
-function may therefore show only in `test/library_check.test.ts`, which checks
-the whole library for each backend: run it after any edit to `core/`. A test that
+because checking them all costs more than most tests. The prebuild checks the
+whole library for C and aarch64 before any test starts and stops the run on an
+error; `test/library_check.test.ts` does it for JS (and, off macOS, for all three):
+run it after any edit to `core/`. A test that uses `parse` directly should
+use `parse_skipping` (`test/parse_with_imports.ts`) unless it is about the
+library itself or needs every body checked. A test that
 needs every body checked passes `skip_dead_library: false`;
 `NOMEN_SKIP_DEAD_LIBRARY=0` turns the skip off for a whole run.
 

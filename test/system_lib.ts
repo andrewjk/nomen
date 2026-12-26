@@ -8,6 +8,7 @@ import build from "../src/build";
 import built_in_types from "../src/built_in_types";
 import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags";
 import { build_library, get_library } from "../src/lib";
+import type FunctionNode from "../src/nodes/FunctionNode";
 import RootNode from "../src/nodes/RootNode";
 import parse from "../src/parse";
 import { compiler_source_hash } from "./build_cache";
@@ -427,6 +428,16 @@ function parse_canonical(source: string, arch: string): RootNode {
 	if (parsed.errors.length) {
 		throw new Error(
 			`canonical System program failed to parse/check:\n${parsed.errors.map((e) => e.message).join("\n")}`,
+		);
+	}
+	// Every body must have been checked: only generic instances' methods that
+	// nothing calls may be skipped.
+	const unchecked = (parsed.root.statements as { functions?: FunctionNode[] }[])
+		.flatMap((s) => s.functions ?? [])
+		.filter((f) => f.body_skipped && !f.checked_on_demand);
+	if (unchecked.length) {
+		throw new Error(
+			`canonical System program left bodies unchecked: ${unchecked.map((f) => f.name).join(", ")}`,
 		);
 	}
 	return parsed.root;

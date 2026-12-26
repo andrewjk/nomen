@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib.ts";
-import parse from "../src/parse.ts";
+import { parse_skipping as parse } from "./parse_with_imports";
 
 /**
  * Namespace-scoped visibility (docs/SCOPING.md). Each scenario is the

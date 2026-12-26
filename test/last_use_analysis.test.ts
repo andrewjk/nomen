@@ -5,7 +5,7 @@ import { expect, test } from "vite-plus/test";
 import check from "../src/check";
 import { scan_last_use_string_moves, type LastUseSite } from "../src/check/utils/last_use";
 import { get_library } from "../src/lib";
-import parse from "../src/parse";
+import { parse_skipping as parse } from "./parse_with_imports";
 
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
 

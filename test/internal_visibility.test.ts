@@ -3,8 +3,8 @@ import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../src/lib";
-import parse from "../src/parse";
 import type CompileError from "../src/types/CompileError";
+import { parse_skipping as parse } from "./parse_with_imports";
 
 /**
  * A tiny in-memory library used to exercise `internal` across the

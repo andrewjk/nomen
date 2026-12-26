@@ -19,6 +19,15 @@ export function skips_dead_library(arch?: string): boolean {
 	return arch !== "js" && process.env.NOMEN_SKIP_DEAD_LIBRARY !== "0";
 }
 
+/** `parse`, except that a check against a library skips the bodies the program
+ *  never names. For tests that check a program as user code. */
+export function parse_skipping(...[source, library, file_path, options]: Parameters<typeof parse>) {
+	return parse(source, library, file_path, {
+		skip_dead_library: skips_dead_library(options?.arch),
+		...options,
+	});
+}
+
 export default function parse_with_imports(
 	source: string,
 	options?: {

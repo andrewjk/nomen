@@ -1,10 +1,6 @@
-import fs from "node:fs";
-
 import { expect, test } from "vite-plus/test";
 
 import { plan_function_promotions } from "../src/build_aarch64/utils/func_regalloc";
-import join from "../src/join";
-import { get_library } from "../src/lib";
 import { is_identifier_like, lower_function } from "../src/nir/from_ast";
 import { analyze_function, analyze_traffic } from "../src/nir/traffic";
 import AssignmentNode from "../src/nodes/AssignmentNode";
@@ -231,30 +227,6 @@ pub func nir_demo_ir = (out float) {
 	)[] = ["declare", "assign", "eval", "switch_match", "for", "async_block", "return"];
 	for (const k of expected_kinds) {
 		expect(kinds.has(k)).toBe(true);
-	}
-});
-
-// Every benchmark in one test: seconds alone, over a minute on a busy machine.
-test("benchmark corpus lowers fully — no unknown kinds anywhere", { timeout: 240_000 }, () => {
-	const bench_dir = "bench/nomen";
-	for (const file of fs.readdirSync(bench_dir)) {
-		if (!file.endsWith(".nm")) continue;
-		const path = `${bench_dir}/${file}`;
-		const source = join(path, "core");
-		const parsed = parse(source, get_library("core"));
-		const walk = (n: any): any[] => {
-			if (!n || typeof n !== "object") return [];
-			if (Array.isArray(n)) return n.flatMap(walk);
-			const found = n.node_type === "func" ? [n as FunctionNode] : [];
-			return found.concat(
-				Object.keys(n).flatMap((k) => (k === "parent" || k === "scope" ? [] : walk((n as any)[k]))),
-			);
-		};
-		for (const fn of walk(parsed.root)) {
-			const nir = lower_function(fn);
-			expect([...nir.unknown_kinds], `${file}:${fn.name}`).toEqual([]);
-			analyze_traffic(nir);
-		}
 	}
 });
 

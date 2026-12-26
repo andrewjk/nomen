@@ -9,7 +9,6 @@ import path from "node:path";
 
 import { expect, test } from "vite-plus/test";
 
-import build from "../../src/build";
 import { set_access_staging_enabled } from "../../src/build_aarch64/access_staging";
 import { set_cset_lowering_enabled } from "../../src/build_aarch64/cset_lower";
 import { set_nir_emission_enabled } from "../../src/build_aarch64/emit_nir";
@@ -21,9 +20,9 @@ import { set_loop_unrolling_enabled } from "../../src/build_aarch64/unroll";
 import { set_region_pool_enabled } from "../../src/build_aarch64/utils/nir_regalloc";
 import { set_nir_site_promotion_enabled } from "../../src/build_aarch64/utils/nir_regalloc";
 import { set_value_numbering_enabled } from "../../src/build_aarch64/value_number";
+import compile_program from "../../src/compile_program";
 import join from "../../src/join";
 import { get_library } from "../../src/lib";
-import parse from "../../src/parse";
 import { build_cache_key, load_marker, save_marker } from "../build_cache";
 
 const BENCH_DIR = "bench/nomen";
@@ -54,9 +53,17 @@ function expect_bench_byte_identical(file: string): void {
 	});
 	if (load_marker(folder, key)) return;
 	const compile = (): string => {
-		const parsed = parse(source, lib, undefined, { arch: "aarch64", allow_internal: true });
+		// As `nomen build` does: without checking the library code it never uses,
+		// which the build prunes anyway.
+		const { parsed, result } = compile_program(
+			source,
+			lib,
+			undefined,
+			{ allow_internal: true },
+			{ arch: "aarch64" },
+		);
 		expect(parsed.errors, file).toEqual([]);
-		return build(parsed.root, { arch: "aarch64" }).code;
+		return result!.code;
 	};
 	set_nir_emission_enabled(false);
 	set_neon_vectorization_enabled(false);

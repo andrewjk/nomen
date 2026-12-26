@@ -11,7 +11,13 @@ import { canonical_program } from "./system_lib";
 // checks every System type and method, for each backend.
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
 
-for (const arch of ["c", "aarch64", "js"]) {
+//
+// The prebuild (system_lib.ts) checks the same program for each native backend
+// before any test starts, and stops the run on an error. It builds the GUI
+// library only on macOS, so elsewhere the native checks run here.
+const arches = process.platform === "darwin" ? ["js"] : ["c", "aarch64", "js"];
+
+for (const arch of arches) {
 	test(`the whole System library checks for ${arch}`, { timeout: 240_000 }, () => {
 		// `true` adds the Controls (GUI) library.
 		const parsed = parse(canonical_program(true), system, undefined, { arch });

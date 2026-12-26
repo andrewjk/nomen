@@ -5,6 +5,7 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { set_c_nir_emission_enabled } from "../src/build_c/emit_nir";
+import compile_program from "../src/compile_program";
 import join from "../src/join";
 import { get_library } from "../src/lib";
 import { lower_function } from "../src/nir/from_ast";
@@ -598,20 +599,31 @@ Console.write("\\{run_decl()}")
 	);
 });
 
-// The whole benchmark corpus takes about 120 s of CPU, so each program is a
-// test of its own with its own budget.
+// Each benchmark is compiled as `nomen build` does, without the library code it
+// never uses. One is compiled again with all of it, to cover the library.
 describe("a benchmark is byte-identical through the C NIR emission path", () => {
 	const bench_dir = "bench/nomen";
 	const lib = get_library("core");
-	for (const file of fs.readdirSync(bench_dir).filter((f) => f.endsWith(".nm"))) {
+	const files = fs.readdirSync(bench_dir).filter((f) => f.endsWith(".nm"));
+	const cases = files.map((file) => ({ file, name: file, whole_library: false }));
+	cases.push({ file: "helloworld.nm", name: "the whole library", whole_library: true });
+	for (const { file, name, whole_library } of cases) {
 		test(
-			file,
+			name,
 			() => {
 				const source = join(`${bench_dir}/${file}`, "core");
 				const compile = (): string => {
-					const parsed = parse(source, lib, undefined, { allow_internal: true });
+					if (whole_library) {
+						const parsed = parse(source, lib, undefined, { allow_internal: true });
+						expect(parsed.errors).toEqual([]);
+						return build(parsed.root, { arch: "c" }).code;
+					}
+					const options = { allow_internal: true };
+					const { parsed, result } = compile_program(source, lib, undefined, options, {
+						arch: "c",
+					});
 					expect(parsed.errors).toEqual([]);
-					return build(parsed.root, { arch: "c" }).code;
+					return result!.code;
 				};
 				try {
 					set_c_nir_emission_enabled(false);

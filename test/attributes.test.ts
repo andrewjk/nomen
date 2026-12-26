@@ -8,7 +8,7 @@ import { expect, test } from "vite-plus/test";
 import build from "../src/build.ts";
 import build_js from "../src/build_js/build_js.ts";
 import { get_library } from "../src/lib.ts";
-import parse from "../src/parse.ts";
+import { parse_skipping as parse } from "./parse_with_imports";
 
 const system = get_library(path.resolve(import.meta.dirname, "../core"));
 

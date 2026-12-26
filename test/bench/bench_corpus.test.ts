@@ -1,17 +1,12 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, test } from "vite-plus/test";
 
 import {
 	build_and_check_bench,
 	build_and_check_bench_args,
 	build_and_check_bench_with_files,
-	parse_bench,
 } from "./helpers";
 
 describe("bench/nomen/binarytrees.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("binarytrees").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		const expected = [
 			"stretch tree of depth 11\t check: 4095",
@@ -27,10 +22,6 @@ describe("bench/nomen/binarytrees.nm", () => {
 });
 
 describe("bench/nomen/edigits.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("edigits").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		const expected = ["2.718281828\t:10", "4590452353\t:20", "6028747\t:27", ""].join("\n");
 		await build_and_check_bench("edigits", expected);
@@ -102,30 +93,18 @@ describe("bench/nomen/edigits.nm", () => {
 });
 
 describe("bench/nomen/fannkuch-redux.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("fannkuch-redux").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		await build_and_check_bench("fannkuch-redux", "73196\nPfannkuchen(10) = 38\n");
 	});
 });
 
 describe("bench/nomen/helloworld.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("helloworld").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		await build_and_check_bench("helloworld", "Hello world!\n");
 	});
 });
 
 describe("bench/nomen/json-serde.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("json-serde").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		// 654 bytes per document, as Go writes it: numbers are written back from
 		// their parsed values.
@@ -136,10 +115,6 @@ describe("bench/nomen/json-serde.nm", () => {
 });
 
 describe("bench/nomen/knucleotide.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("knucleotide").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		// The default input (25000_in) has no >THREE header, so the sequence
 		// extraction yields an empty dataset and every k-mer count is zero.
@@ -194,30 +169,18 @@ describe("bench/nomen/knucleotide.nm", () => {
 });
 
 describe("bench/nomen/lru.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("lru").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		await build_and_check_bench("lru", "952\n9048\n");
 	});
 });
 
 describe("bench/nomen/mandelbrot.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("mandelbrot").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		await build_and_check_bench("mandelbrot", "P4\n200 200\nb824dffc8980089e4fe9f8e95ff460e5\n");
 	});
 });
 
 describe("bench/nomen/merkletrees.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("merkletrees").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		const expected = [
 			"stretch tree of depth 7\t root hash: 128 check: 1",
@@ -231,20 +194,12 @@ describe("bench/nomen/merkletrees.nm", () => {
 });
 
 describe("bench/nomen/nbody.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("nbody").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		await build_and_check_bench("nbody", "-0.169075164\n-0.169087605\n");
 	});
 });
 
 describe("bench/nomen/nsieve.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("nsieve").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		const expected = [
 			"Primes up to 160000 14683",
@@ -257,10 +212,6 @@ describe("bench/nomen/nsieve.nm", () => {
 });
 
 describe("bench/nomen/pidigits.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("pidigits").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		// check_output compares only a prefix; pidigits prints 2000 digits in
 		// the benchmark's format, ten per line with a "\t:N" count. Verify the
@@ -273,10 +224,6 @@ describe("bench/nomen/pidigits.nm", () => {
 });
 
 describe("bench/nomen/regex-redux.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("regex-redux").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		const expected = [
 			"agggtaaa|tttaccct 2",
@@ -301,10 +248,6 @@ describe("bench/nomen/regex-redux.nm", () => {
 });
 
 describe("bench/nomen/spectral-norm.nm", () => {
-	test("parses without errors", () => {
-		expect(parse_bench("spectral-norm").errors).toEqual([]);
-	});
-
 	test("produces correct output on both backends", async () => {
 		await build_and_check_bench("spectral-norm", "1.274219991\n");
 	});

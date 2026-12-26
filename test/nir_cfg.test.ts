@@ -2,6 +2,7 @@ import fs from "node:fs";
 
 import { expect, test } from "vite-plus/test";
 
+import { parse_program } from "../src/compile_program";
 import join from "../src/join";
 import { get_library } from "../src/lib";
 import {
@@ -13,6 +14,8 @@ import {
 } from "../src/nir/analysis";
 import { build_cfg, type FunctionCfg } from "../src/nir/cfg";
 import { lower_function } from "../src/nir/from_ast";
+import { analyze_traffic } from "../src/nir/traffic";
+import type BaseNode from "../src/nodes/BaseNode";
 import type FunctionNode from "../src/nodes/FunctionNode";
 import parse from "../src/parse";
 
@@ -328,61 +331,68 @@ pub func outer = () {
 	expect(cfg.blocks.length).toBe(1);
 });
 
-// Every benchmark in one test: seconds alone, over a minute on a busy machine.
-test(
-	"benchmark corpus: cfg, liveness, dominance and loops stay consistent",
-	{ timeout: 240_000 },
-	() => {
-		const bench_dir = "bench/nomen";
-		let checked = 0;
-		const check_cfg = (cfg: FunctionCfg): void => {
-			const { liveness, dominance, loops } = analyze_cfg(cfg);
-			// Entry is block 0 and always reachable.
-			expect(cfg.entry).toBe(0);
-			expect(dominance.reachable[0]).toBe(true);
-			for (const b of cfg.blocks) {
-				if (!dominance.reachable[b.id] || b.id === cfg.entry) continue;
-				// Every reachable non-entry block has a valid immediate dominator
-				// whose dominators are a strict subset of its own.
-				const id = dominance.idom[b.id];
-				expect(id).toBeGreaterThanOrEqual(0);
-				for (const d of dominance.dom[id]) expect(dominance.dom[b.id].has(d)).toBe(true);
-				expect(dominance.dom[b.id].has(b.id)).toBe(true);
-			}
-			// Anything live at function entry comes from the name universe.
-			for (const v of liveness.live_in[0]) expect(cfg.names).toContain(v);
-			for (const loop of loops.loops) {
-				expect(dominance.reachable[loop.header]).toBe(true);
-				expect(loop.blocks).toContain(loop.header);
-				for (const latch of loop.latches) expect(loop.blocks).toContain(latch);
-			}
-			checked++;
-			for (const nested of cfg.nested) check_cfg(nested);
-		};
-		for (const file of fs.readdirSync(bench_dir)) {
-			if (!file.endsWith(".nm")) continue;
-			const path = `${bench_dir}/${file}`;
-			const source = join(path, "core");
-			const parsed = parse(source, get_library("core"));
-			const walk = (n: any): any[] => {
-				if (!n || typeof n !== "object") return [];
-				if (Array.isArray(n)) return n.flatMap(walk);
-				const found = n.node_type === "func" ? [n as FunctionNode] : [];
-				return found.concat(
-					Object.keys(n).flatMap((k) =>
-						k === "parent" || k === "scope" ? [] : walk((n as any)[k]),
-					),
-				);
-			};
-			for (const fn of walk(parsed.root)) {
-				const lowered = lower_function(fn);
-				expect([...lowered.unknown_kinds], `${file}:${fn.name}`).toEqual([]);
-				check_cfg(build_cfg(lowered));
-			}
+/** Lower every function under `root` whose body was checked, and check its
+ *  traffic and CFG. Returns how many CFGs it checked. */
+function check_every_function(root: BaseNode, where: string): number {
+	let checked = 0;
+	const check_cfg = (cfg: FunctionCfg): void => {
+		const { liveness, dominance, loops } = analyze_cfg(cfg);
+		// Entry is block 0 and always reachable.
+		expect(cfg.entry).toBe(0);
+		expect(dominance.reachable[0]).toBe(true);
+		for (const b of cfg.blocks) {
+			if (!dominance.reachable[b.id] || b.id === cfg.entry) continue;
+			// Every reachable non-entry block has a valid immediate dominator
+			// whose dominators are a strict subset of its own.
+			const id = dominance.idom[b.id];
+			expect(id).toBeGreaterThanOrEqual(0);
+			for (const d of dominance.dom[id]) expect(dominance.dom[b.id].has(d)).toBe(true);
+			expect(dominance.dom[b.id].has(b.id)).toBe(true);
 		}
-		expect(checked).toBeGreaterThan(0);
-	},
-);
+		// Anything live at function entry comes from the name universe.
+		for (const v of liveness.live_in[0]) expect(cfg.names).toContain(v);
+		for (const loop of loops.loops) {
+			expect(dominance.reachable[loop.header]).toBe(true);
+			expect(loop.blocks).toContain(loop.header);
+			for (const latch of loop.latches) expect(loop.blocks).toContain(latch);
+		}
+		checked++;
+		for (const nested of cfg.nested) check_cfg(nested);
+	};
+	const walk = (n: any): FunctionNode[] => {
+		if (!n || typeof n !== "object") return [];
+		if (Array.isArray(n)) return n.flatMap(walk);
+		const found = n.node_type === "func" && !n.body_skipped ? [n as FunctionNode] : [];
+		return found.concat(
+			Object.keys(n).flatMap((k) => (k === "parent" || k === "scope" ? [] : walk(n[k]))),
+		);
+	};
+	for (const fn of walk(root)) {
+		const lowered = lower_function(fn);
+		expect([...lowered.unknown_kinds], `${where}:${fn.name}`).toEqual([]);
+		analyze_traffic(lowered);
+		check_cfg(build_cfg(lowered));
+	}
+	return checked;
+}
+
+// The whole library once; each benchmark below then covers only the library
+// code it uses, not all of it again.
+test("the System library lowers fully, with consistent CFGs", { timeout: 240_000 }, () => {
+	const source = join("bench/nomen/helloworld.nm", "core");
+	const parsed = parse(source, get_library("core"), undefined, { arch: "c" });
+	expect(parsed.errors).toEqual([]);
+	expect(check_every_function(parsed.root, "System")).toBeGreaterThan(500);
+});
+
+for (const file of fs.readdirSync("bench/nomen").filter((f) => f.endsWith(".nm"))) {
+	test(`${file} lowers fully, with consistent CFGs`, { timeout: 60_000 }, () => {
+		const source = join(`bench/nomen/${file}`, "core");
+		const parsed = parse_program(source, get_library("core"), undefined, { arch: "c" });
+		expect(parsed.errors).toEqual([]);
+		expect(check_every_function(parsed.root, file)).toBeGreaterThan(0);
+	});
+}
 
 test("swap assignments count the replacement's reads and the rhs source as a def", () => {
 	// `a = b swap Box(c)`: b's old value moves into a (read) AND the

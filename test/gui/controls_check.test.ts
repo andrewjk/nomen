@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import { get_library } from "../../src/lib";
-import parse from "../../src/parse";
+import { parse_skipping as parse } from "../parse_with_imports";
 
 const system = get_library(path.resolve("core"));
 

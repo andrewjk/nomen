@@ -7,7 +7,7 @@ import {
 	uncancellable_sleep_loop_message,
 } from "../src/check/utils/cancel_loops";
 import { get_library } from "../src/lib";
-import parse from "../src/parse";
+import { parse_skipping as parse } from "./parse_with_imports";
 
 // A `while` loop that runs in a task and never checks for cancellation gets a
 // warning (src/check/utils/cancel_loops.ts): once cancelled, the task can't
