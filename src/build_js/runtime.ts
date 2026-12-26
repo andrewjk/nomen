@@ -185,6 +185,12 @@ function __char_code_at_or(text, i, fallback) {
 	return BigInt(text.charCodeAt(index));
 }
 
+function __char_code_at_or_panic(text, i) {
+	const index = Number(i);
+	if (index < 0 || index >= text.length) __panic("index out of range");
+	return BigInt(text.charCodeAt(index));
+}
+
 function __math_power(base, exp) {
 	let result = 1n;
 	let n = exp;

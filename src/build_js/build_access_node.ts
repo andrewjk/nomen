@@ -288,6 +288,8 @@ function build_method_call(
 				return `BigInt(${text}.charCodeAt(Number(${args[0]})))`;
 			case "char_code_at_or":
 				return `__char_code_at_or(${text}, ${args[0]}, ${args[1]})`;
+			case "char_code_at_or_panic":
+				return `__char_code_at_or_panic(${text}, ${args[0]})`;
 			case "hash":
 				return `__string_hash(${text})`;
 			case "is_digit":
