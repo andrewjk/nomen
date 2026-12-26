@@ -2352,6 +2352,11 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 			// their POINTER to a slot (second pass) — a fresh set per method.
 			const old_struct_param_slots = status.function_struct_param_slots;
 			status.function_struct_param_slots = new Set();
+			// Per body, like the C backend's: these are bare names, and a class
+			// param `value` left behind here made every later `ref string value`
+			// (a map loop's) read as a class pointer.
+			const old_class_vars = status.class_vars;
+			status.class_vars = new Set();
 
 			status.function_param_regs = new Map();
 			status.function_array_params = new Set();
@@ -3222,6 +3227,7 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 			status.heap_array_vars = old_heap_array_vars;
 			status.function_param_regs = old_param_regs;
 			status.function_param_vars = old_param_vars;
+			status.class_vars = old_class_vars;
 			status.function_ref_params = old_ref_params;
 			status.ref_slot_vars = old_ref_slot_vars;
 			status.ref_class_slots = old_ref_class_slots;

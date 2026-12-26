@@ -313,3 +313,28 @@ const values = m.values()
 		expect(errors.map((e) => e.code)).toEqual(["copy_shares_stored_instances"]);
 	});
 });
+
+batch.test(
+	"a loop's string value isn't taken for another map's box value",
+	`
+mv struct Part {
+	var int size
+}
+
+var parts = Map<int, Box<Part>>()
+parts.set(1, mv Box<Part>(Part(3)))
+var names = Map<int, string>()
+names.set(0, "zero")
+names.set(1, "one")
+names.set(2, "")
+var empty = 0
+var total = 0
+for [key, value] of names {
+	if key < 0 || value.length == 0 { empty += 1 }
+	total += value.length
+}
+Console.write("\\{empty} \\{total} \\{parts.length}")
+`,
+	"map_loop_value_name",
+	"1 7 1",
+);
