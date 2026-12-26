@@ -15,7 +15,10 @@ import { copy_fold_lines } from "./build_aarch64/asm_copy_fold.ts";
 import { fold_cset_cinc_lines } from "./build_aarch64/asm_cset_cinc.ts";
 import { eliminate_dead_cycle_moves_lines } from "./build_aarch64/asm_cycle_dead_moves.ts";
 import { drop_dead_frames_lines } from "./build_aarch64/asm_dead_frame.ts";
-import { drop_dead_labels_lines } from "./build_aarch64/asm_dead_labels.ts";
+import {
+	drop_dead_if_labels_lines,
+	drop_dead_labels_lines,
+} from "./build_aarch64/asm_dead_labels.ts";
 import { element_forward_lines } from "./build_aarch64/asm_element_forward.ts";
 import { element_promote_lines } from "./build_aarch64/asm_element_promote.ts";
 import { elf_spellings_lines, is_elf_platform } from "./build_aarch64/asm_elf.ts";
@@ -84,7 +87,9 @@ import { pair_saves_lines } from "./build_aarch64/asm_pair_saves.ts";
 import { pair_stores_lines } from "./build_aarch64/asm_pair_stores.ts";
 import { panic_exit_lines } from "./build_aarch64/asm_panic_exit.ts";
 import { reduce_pointer_walks_lines } from "./build_aarch64/asm_pointer_walk.ts";
+import { previous_element_lines } from "./build_aarch64/asm_previous_element.ts";
 import { prune_unreachable_functions_lines } from "./build_aarch64/asm_prune_functions.ts";
+import { push_loops_lines } from "./build_aarch64/asm_push_loops.ts";
 import { push_pop_forward_lines } from "./build_aarch64/asm_push_pop.ts";
 import { push_scratch_lines } from "./build_aarch64/asm_push_scratch.ts";
 import rename_register_labels from "./build_aarch64/asm_register_labels.ts";
@@ -92,6 +97,7 @@ import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { save_free_regs_lines } from "./build_aarch64/asm_save_free_regs.ts";
 import { shared_constants_lines } from "./build_aarch64/asm_shared_constants.ts";
 import { shrink_wrap_lines } from "./build_aarch64/asm_shrink_wrap.ts";
+import { sign_fixups_lines } from "./build_aarch64/asm_sign_fixups.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
 import { rewrite_slot_pushes_lines } from "./build_aarch64/asm_slot_push.ts";
 import { keep_slots_in_scratch_lines } from "./build_aarch64/asm_slot_scratch.ts";
@@ -1252,6 +1258,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Pushes that only borrow a register for a few lines borrow a scratch
 		// one instead (see asm_push_scratch.ts).
 		step(push_scratch_lines);
+		// So does a value pushed across an inlined loop (see
+		// asm_push_loops.ts).
+		step(push_loops_lines);
 		// A second forwarding round: the dead-move, FP-DCE and rotation
 		// passes above leave store/reload pairs adjacent that were not when
 		// the first round ran.
@@ -1364,10 +1373,24 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// `stp` (see asm_pair_stores.ts). Before the remaining peepholes,
 		// which already support `stp` as a plain store.
 		step(pair_stores_lines);
+		// Halving and `% 2` of a value that can't be negative, or only tested
+		// against zero, lose their sign handling (see asm_sign_fixups.ts).
+		step(sign_fixups_lines);
 		// Loads and range checks repeated along a path go (see
 		// asm_value_reuse.ts).
 		step(value_reuse_lines);
 		step(zero_branch_lines);
+		// Its `tbz xN, #0` proves a value even.
+		step(sign_fixups_lines);
+		// A scan that compares each element with the one before keeps that
+		// one in a register (see asm_previous_element.ts).
+		step(previous_element_lines);
+		step(copy_fold_lines);
+		// zero_branch leaves jumps to jumps, which would hide an `if` from
+		// the selects below, and what they jumped over.
+		step(thread_jumps_lines);
+		step(drop_dead_if_labels_lines);
+		step(thread_jumps_lines);
 		// A branch around one `add xN, xN, #1` becomes `cinc` (see
 		// asm_branch_cinc.ts): a counting `if` no longer mispredicts. After
 		// zero_branch, whose cbz/tbz forms it also takes.

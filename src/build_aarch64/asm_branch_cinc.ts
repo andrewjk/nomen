@@ -127,10 +127,30 @@ const MAX_SIDE = 2;
  *  against a constant is mostly a rare case, better left to its branch. */
 const REG_CMP_RE = /^cmp x\d+, x\d+$/;
 
+/** An element read: the value it gives is data, and so is a test of it. */
+const ELEMENT_RE = /^(ldrb|ldrh|ldr|ldrsb|ldrsh|ldrsw) ([xw]\d+), \[x\d+, x\d+(?:, lsl #\d)?\]$/;
+const CONSTANT_CMP_RE = /^cmp x(\d+), #\d+$/;
+const TEST_RE = /^(?:cmp|cmn|tst) x\d+, (?:x\d+|#-?\w+)$/;
+const PICK_RE =
+	/^(?:csel|csinc|csinv|csneg|cinc|cneg|cset) x\d+(?:, (?:x\d+|xzr)){0,2}, (?:eq|ne|hs|lo|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)$/;
+/** How far back the compare a branch reads may be. */
+const READ_WITHIN = 4;
+/** How far back the element a compare tests may have been read. */
+const DATA_WITHIN = 8;
+/** How many instructions the two sides of a branch may take together. */
+const MAX_BOTH = 8;
+const MAX_ROUNDS = 4;
+
 /** A line this pass rewrote holds several instructions: a walk that meets one
  *  stops there, since a probe reads only the first. */
 function one_line(probe: Probe): Probe {
 	return (t, op) => (t.includes("\n") ? "live" : probe(t, op));
+}
+
+/** `if n > 0 { n -= 1 }`: a counter held inside a limit. */
+function steps_itself(compare: string | undefined, body: string): boolean {
+	const reg = compare && /^cmp (x\d+), #\d+$/.exec(compare)?.[1];
+	return !!reg && new RegExp(`^(?:add|sub) ${reg}, ${reg}, #\\d+$`).test(body);
 }
 
 /** `d = cond ? yes : no`, each side a PLAIN_RE instruction computing `d`.
@@ -164,6 +184,17 @@ function code(line: string): string {
 /** branch_cinc over lines: returns `input` itself when nothing changed. */
 export function branch_cinc_lines(input: string[]): string[] {
 	if (!branch_cinc_on) return input;
+	let out = input;
+	// An `if` inside another's side goes first, then the outer one.
+	for (let round = 0; round < MAX_ROUNDS; round++) {
+		const next = select_round(out);
+		if (next === out) break;
+		out = next;
+	}
+	return out;
+}
+
+function select_round(input: string[]): string[] {
 	let any = false;
 	for (const line of input) {
 		if ((line.includes("add ") && line.endsWith("#1")) || line.includes("mov x")) {
@@ -186,11 +217,6 @@ export function branch_cinc_lines(input: string[]): string[] {
 		let j = from;
 		while (j < lines.length && code(lines[j]) === "") j++;
 		return j;
-	};
-	const last_code = (from: number): string => {
-		let j = from;
-		while (j >= 0 && code(lines[j]) === "") j--;
-		return j < 0 ? "" : code(lines[j]);
 	};
 	// Whether `target` is one of the labels starting at line `from` (a run
 	// of labels with nothing but blank lines between).
@@ -243,6 +269,163 @@ export function branch_cinc_lines(input: string[]): string[] {
 		if (side.slice(0, -1).some((l) => PLAIN_RE.exec(l)![2] === d)) return undefined;
 		return { d, side, end };
 	};
+	/** The compare the branch at `i` reads, if nothing since changes what it
+	 *  compared. */
+	const compare_before = (i: number): string | undefined => {
+		const since = new Set<string>();
+		for (let k = i - 1, steps = 0; k >= 0 && steps <= READ_WITHIN; k--) {
+			const t = code(lines[k]);
+			if (t === "") continue;
+			steps++;
+			if (TEST_RE.test(t)) {
+				return t.match(/x\d+/g)!.some((r) => since.has(r)) ? undefined : t;
+			}
+			const m = PLAIN_RE.exec(t) ?? ELEMENT_RE.exec(t);
+			if (!m) return undefined;
+			since.add(m[2].replace("w", "x"));
+		}
+		return undefined;
+	};
+	/** Whether `compare`, before line `i`, tests two registers or something
+	 *  worked out from an element just read. */
+	const tests_data = (i: number, compare: string | undefined): boolean => {
+		if (!compare) return false;
+		if (REG_CMP_RE.test(compare)) return true;
+		let reg = CONSTANT_CMP_RE.exec(compare)?.[1];
+		for (let k = i - 1, steps = 0; reg && k >= 0 && steps < DATA_WITHIN; k--) {
+			const t = code(lines[k]);
+			if (t === "") continue;
+			if (LABEL_RE.test(t) || t.includes("\n") || JUMP_RE.test(t)) return false;
+			steps++;
+			const read = ELEMENT_RE.exec(t);
+			if (read?.[2].slice(1) === reg) return true;
+			const plain = PLAIN_RE.exec(t);
+			if (plain?.[2].slice(1) === reg) reg = /x(\d+)/.exec(plain[3])?.[1];
+			else if (!plain && !read && new RegExp(`^\\w+ [xw]${reg}, `).test(t) && !TEST_RE.test(t)) {
+				return false;
+			}
+		}
+		return false;
+	};
+	/** Whether the branch at `i` starts a side of one that tests data. */
+	const nested_in_data = (i: number): boolean => {
+		let k = i - 1;
+		while (k >= 0 && code(lines[k]) === "") k--;
+		return k > 0 && COND_B_RE.test(code(lines[k])) && tests_data(k, compare_before(k));
+	};
+	/** The computations from line `j` to the next jump or label in use. */
+	const side_at = (j: number): { ops: string[]; next: number } | undefined => {
+		const ops: string[] = [];
+		let compared = false;
+		for (let k = next_code(j); k < lines.length; k = next_code(k + 1)) {
+			const t = code(lines[k]);
+			const label = LABEL_RE.exec(t);
+			if (label && references(label[1]) === 0) continue;
+			if (label || JUMP_RE.test(t)) return { ops, next: k };
+			const picks = PICK_RE.test(t);
+			if (TEST_RE.test(t)) compared = true;
+			else if (picks ? !compared : !PLAIN_RE.test(t)) return undefined;
+			if (ops.push(t) > MAX_BOTH) return undefined;
+		}
+		return undefined;
+	};
+	/** Both sides of the branch at `i` worked out in spare registers, then a
+	 *  select for each register they change. */
+	const both_sides = (
+		i: number,
+		target: string,
+		cond: string,
+		compare: string,
+		must_compare: boolean,
+	): boolean => {
+		const yes = side_at(i + 1);
+		if (!yes) return false;
+		let no: string[] = [];
+		let end = lands_at(yes.next, target);
+		const leaves = JUMP_RE.exec(code(lines[yes.next]));
+		// Both ways go on to the same place: the jump stays.
+		if (end === undefined && leaves?.[1] === target) end = yes.next;
+		if (end === undefined) {
+			const to = leaves;
+			const label = to ? next_code(yes.next + 1) : -1;
+			if (!to || labels.get(target) !== label || references(target) !== 1) return false;
+			const side = side_at(label + 1);
+			end = side && lands_at(side.next, to[1]);
+			if (!side || end === undefined) return false;
+			no = side.ops;
+		}
+		const all = [...yes.ops, ...no];
+		if (yes.ops.length === 0 || all.length > MAX_BOTH) return false;
+		// At a jump the walk starts with the jump itself.
+		const after = leaves?.[1] === target ? end : end + 1;
+		const dead = (r: string): boolean => dead_from(lines, labels, after, one_line(reg_probe(r)));
+		const again = must_compare || all.some((t) => TEST_RE.test(t));
+		if (again && !dead_from(lines, labels, after, one_line(flags_probe))) return false;
+		const defs = (ops: string[]): string[] => [
+			...new Set(ops.filter((t) => !TEST_RE.test(t)).map((t) => /x\d+/.exec(t)![0])),
+		];
+		const used = new Set(`${all.join(" ")} ${compare}`.match(/x\d+/g));
+		const spare = SCRATCH.filter((x) => !used.has(x) && dead(x));
+		const rename = (ops: string[]): { ops: string[]; to: Map<string, string> } | undefined => {
+			const to = new Map<string, string>();
+			const out: string[] = [];
+			for (const t of ops) {
+				const swap = (text: string): string => text.replace(/\bx\d+\b/g, (r) => to.get(r) ?? r);
+				if (TEST_RE.test(t)) {
+					out.push(swap(t));
+					continue;
+				}
+				const [, op, d, rest] = /^(\w+) (x\d+), (.*)$/.exec(t)!;
+				const reads = swap(rest);
+				if (!to.has(d)) {
+					const free = spare.pop();
+					if (!free) return undefined;
+					to.set(d, free);
+				}
+				out.push(`${op} ${to.get(d)}, ${reads}`);
+			}
+			return { ops: out, to };
+		};
+		const first = rename(yes.ops);
+		const second = first && rename(no);
+		if (!first || !second) return false;
+		const outputs = [...new Set([...defs(yes.ops), ...defs(no)])].filter((r) => !dead(r));
+		if (outputs.length === 0 || outputs.length > 2) return false;
+		const selects = outputs.map((d) => {
+			const a = first.to.get(d) ?? d;
+			const b = second.to.get(d) ?? d;
+			// A side that ends by adding one is the select's own increment.
+			for (const [side, mine, other, holds] of [
+				[second.ops, b, a, cond],
+				[first.ops, a, b, INVERSE[cond]],
+			] as const) {
+				const last = side[side.length - 1];
+				if (side.length === 1 && last === `mov ${mine}, #1`) {
+					side.pop();
+					return `csinc ${d}, ${other}, xzr, ${holds}`;
+				}
+				const inc = last ? INC_RE.exec(last) : null;
+				if (inc?.[1] === mine && mine !== d) {
+					side.pop();
+					return `csinc ${d}, ${other}, ${inc[2]}, ${holds}`;
+				}
+			}
+			return `csel ${d}, ${a}, ${b}, ${cond}`;
+		});
+		// The second select must not read what the first one wrote.
+		if (selects.length === 2 && new RegExp(`, ${outputs[0]}\\b`).test(selects[1])) return false;
+		const indent = lines[i].match(/^\s*/)?.[0] ?? "";
+		const text = [...first.ops, ...second.ops, ...(again ? [compare] : []), ...selects];
+		for (let k = i + 1; k < end; k++) {
+			const label = LABEL_RE.exec(code(lines[k]));
+			if (label && label[1] !== target && references(label[1]) > 0) continue;
+			lines[k] = "";
+		}
+		if (labels.get(target) !== undefined && labels.get(target)! < end) labels.delete(target);
+		lines[i] = text.map((x) => indent + x).join("\n");
+		changed = true;
+		return true;
+	};
 	let named: Map<string, number> | undefined;
 	/** How many times `label` is named, besides where it is defined. */
 	const references = (label: string): number => {
@@ -257,6 +440,40 @@ export function branch_cinc_lines(input: string[]): string[] {
 		return (named.get(label) ?? 0) - 1;
 	};
 	let changed = false;
+	/** What both sides of the branch at `i` start with moves above it. */
+	const hoist = (i: number, target: string, tested: string | undefined): void => {
+		const label = labels.get(target);
+		if (label === undefined || label <= i || references(target) !== 1) return;
+		let before = label - 1;
+		while (before > i && code(lines[before]) === "") before--;
+		// Nothing falls into the second side.
+		if (!JUMP_RE.test(code(lines[before]))) return;
+		const moved: string[] = [];
+		for (;;) {
+			const yes = next_code(i + 1);
+			const no = next_code(label + 1);
+			if (yes >= before || no >= lines.length) break;
+			const t = code(lines[yes]);
+			const m = PLAIN_RE.exec(t) ?? ELEMENT_RE.exec(t);
+			if (!m || t !== code(lines[no]) || t.includes("\n")) break;
+			if (tested && m[2].slice(1) === tested.slice(1)) break;
+			moved.push(lines[yes]);
+			lines[yes] = "";
+			lines[no] = "";
+		}
+		if (moved.length === 0) return;
+		lines[i] = [...moved, lines[i]].join("\n");
+		changed = true;
+	};
+	for (let i = 0; i < lines.length; i++) {
+		const jump = lines[i];
+		const at = COND_B_RE.exec(code(jump)) ?? CB_RE.exec(code(jump)) ?? TB_RE.exec(code(jump));
+		if (at) hoist(i, at[at.length - 1], at.length > 3 ? at[2] : undefined);
+	}
+	if (changed) {
+		// The lines moved: start over from where they are now.
+		return select_round(flat_lines(lines.filter((l, k) => l !== "" || input[k] === "")));
+	}
 	for (let i = 0; i < lines.length; i++) {
 		const t = code(lines[i]);
 		let target: string | undefined;
@@ -288,13 +505,13 @@ export function branch_cinc_lines(input: string[]): string[] {
 		if (sides) {
 			const { d, other, end } = sides;
 			const after = end + 1;
-			if (setup && !dead_from(lines, labels, after, one_line(flags_probe), 0)) continue;
+			if (setup && !dead_from(lines, labels, after, one_line(flags_probe))) continue;
 			const select = select_sides(body, code(lines[other]), d, cond, (avoid) =>
 				SCRATCH.find(
 					(x) =>
 						x !== d &&
 						!new RegExp(`\\b[xw]${x.slice(1)}\\b`).test(avoid) &&
-						dead_from(lines, labels, after, one_line(reg_probe(x)), 0),
+						dead_from(lines, labels, after, one_line(reg_probe(x))),
 				),
 			);
 			if (!select) continue;
@@ -308,11 +525,13 @@ export function branch_cinc_lines(input: string[]): string[] {
 			changed = true;
 			continue;
 		}
-		const sum = b && REG_CMP_RE.test(last_code(i - 1)) ? sum_at(j, target) : undefined;
+		const compare = b ? compare_before(i) : undefined;
+		const data = tests_data(i, compare) || steps_itself(compare, body);
+		const sum = data ? sum_at(j, target) : undefined;
 		if (sum) {
 			const { d, side, end } = sum;
 			const dead = (r: string): boolean =>
-				dead_from(lines, labels, end + 1, one_line(reg_probe(r)), 0);
+				dead_from(lines, labels, end + 1, one_line(reg_probe(r)));
 			const named = new RegExp(
 				`\\b[xw](?:${side
 					.join("\n")
@@ -331,6 +550,10 @@ export function branch_cinc_lines(input: string[]): string[] {
 			changed = true;
 			continue;
 		}
+		// A branch inside another that is on its way to being a select.
+		if (cb && nested_in_data(i) && both_sides(i, target, cond, setup!, true)) continue;
+		const short = (INC_RE.test(body) || MOV_RE.test(body)) && lands_at(j + 1, target) !== undefined;
+		if (data && !short && both_sides(i, target, cond, compare!, false)) continue;
 		const inc = INC_RE.exec(body);
 		const mov = inc ? undefined : MOV_RE.exec(body);
 		let select: string;
@@ -347,7 +570,7 @@ export function branch_cinc_lines(input: string[]): string[] {
 		}
 		const at = lands_at(j + 1, target);
 		if (at === undefined) continue;
-		if (setup && !dead_from(lines, labels, at + 1, one_line(flags_probe), 0)) continue;
+		if (setup && !dead_from(lines, labels, at + 1, one_line(flags_probe))) continue;
 		const indent = lines[i].match(/^\s*/)?.[0] ?? "";
 		lines[i] = setup ? `${indent}${setup}` : "";
 		lines[j] = `${indent}${select}`;

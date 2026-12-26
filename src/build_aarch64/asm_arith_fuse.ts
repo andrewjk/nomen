@@ -118,7 +118,7 @@ export function arith_fuse_lines(input: string[]): string[] {
 	};
 	// The intermediate `reg` is not read after line `j` (or `j` rewrites it).
 	const dead_after = (j: number, reg: string, dest: string): boolean =>
-		dest === reg || dead_from(lines, labels, j + 1, reg_probe(reg), 0);
+		dest === reg || dead_from(lines, labels, j + 1, reg_probe(reg));
 	let changed = false;
 	for (let i = 0; i < lines.length; i++) {
 		const t = code(lines[i]);

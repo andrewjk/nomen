@@ -54,7 +54,7 @@ const COMPARE_RE = /^cmp (x\d+), (x\d+|#\d+)$/;
 const RANGE_BRANCH_RE = /^b\.(hs|lo) ([\w.$]+)$/;
 /** Leaves memory and every general register it doesn't name first alone. */
 const NO_STORE_RE =
-	/^(?:cmp|cmn|tst|ccmp|ccmn|fcmpe?|csel|cset|cinc|csinc|csinv|csneg|b|cbn?z|tbn?z|movk?|movz|movn|adrp?|adds|subs|ands|bic|orn|clz|rbit|rev|sxt[bh]|uxt[bhw]|ubfiz|sbfiz|f\w+|scvtf|ucvtf|ldr\w*|ldur|ldp)(?:\.\w+)?(?: |$)/;
+	/^(?:cmp|cmn|tst|ccmp|ccmn|fcmpe?|csel|cset|cinc|cneg|csinc|csinv|csneg|b|cbn?z|tbn?z|movk?|movz|movn|adrp?|adds|subs|ands|bic|orn|clz|rbit|rev|sxt[bh]|uxt[bhw]|ubfiz|sbfiz|f\w+|scvtf|ucvtf|ldr\w*|ldur|ldp)(?:\.\w+)?(?: |$)/;
 const MAX_IMMEDIATE = 4095;
 const MAX_ROUNDS = 4;
 
@@ -248,7 +248,7 @@ function reuse(lines: string[], start: number, end: number): boolean {
 					branch[1] === "hs" &&
 					only &&
 					k.lower.has(fact) &&
-					dead_from(chunk, labels, i + 1, flags_probe, 0)
+					dead_from(chunk, labels, i + 1, flags_probe)
 				) {
 					set(compare.at, "");
 					set(i, "");

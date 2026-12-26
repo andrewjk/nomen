@@ -249,7 +249,7 @@ export function copy_fold_lines(input: string[]): string[] {
 		if (to === "" || fixed(to)) continue;
 		const r_names = new RegExp(`\\b[xw]${to}\\b`);
 		if (between.some((b) => r_names.test(code(lines[b])))) continue;
-		if (!dead_from(lines, labels, k + 1, reg_probe(`x${def[3]}`), 0)) continue;
+		if (!dead_from(lines, labels, k + 1, reg_probe(`x${def[3]}`))) continue;
 		lines[i] = `${def[1]} ${def[2]}${to}, ${def[4]}`;
 		for (const b of between) lines[b] = code(lines[b]).replace(d_names, `$1${to}`);
 		lines[k] = "";

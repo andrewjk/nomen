@@ -36,7 +36,15 @@ export function set_dead_labels_enabled(enabled: boolean): void {
 const LABEL_RE = /^(L[\w.$]*|\.inline_(?:fn_)?ret_\d+):$/;
 const TOKEN_RE = /[A-Za-z_.$][\w.$]*/g;
 
-export function drop_dead_labels_lines(input: string[]): string[] {
+/** The labels of an `if` (`else_4:`), before asm_local_labels renames them. */
+const IF_LABEL_RE = /^((?:else|end)_\d+):$/;
+
+/** drop_dead_labels for the labels of `if`s alone. */
+export function drop_dead_if_labels_lines(input: string[]): string[] {
+	return drop_dead_labels_lines(input, IF_LABEL_RE);
+}
+
+export function drop_dead_labels_lines(input: string[], label_re: RegExp = LABEL_RE): string[] {
 	if (!dead_labels_on) return input;
 	const refs = new Set<string>();
 	const label_at: number[] = [];
@@ -46,7 +54,7 @@ export function drop_dead_labels_lines(input: string[]): string[] {
 		if (t === "") continue;
 		const after_directive = prev.startsWith(".");
 		prev = t;
-		if (LABEL_RE.test(t)) {
+		if (label_re.test(t)) {
 			if (!after_directive) label_at.push(i);
 			continue;
 		}
@@ -55,7 +63,7 @@ export function drop_dead_labels_lines(input: string[]): string[] {
 	let out: string[] | null = null;
 	const seen = new Set<string>();
 	for (const i of label_at) {
-		const name = LABEL_RE.exec(input[i].trim())![1];
+		const name = label_re.exec(input[i].trim())![1];
 		// A duplicated definition is an assembler error either way; leave it.
 		if (seen.has(name)) continue;
 		seen.add(name);

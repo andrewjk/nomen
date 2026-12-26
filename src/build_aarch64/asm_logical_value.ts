@@ -168,7 +168,7 @@ export function logical_value_lines(input: string[]): string[] {
 		// x0 is the result. x1 and x2 are the emitters' compare operands, and
 		// which test wrote them last depends on the path: nothing reads them.
 		for (const scratch of ["x0", "x1", "x2"]) written.delete(scratch);
-		if ([...written].some((r) => !dead_from(lines, labels, end + 1, reg_probe(r), 0))) continue;
+		if ([...written].some((r) => !dead_from(lines, labels, end + 1, reg_probe(r)))) continue;
 
 		const first = tests[0];
 		const out = [...first.before, compare(first)];

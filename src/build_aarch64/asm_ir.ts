@@ -229,6 +229,7 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	// Conditional increment: `cinc xN, xN, cc` = xN + 1 when cond — the
 	// register-home `x += 1` tail of the fused carry compare.
 	cinc: { shapes: [["r", "r", "c"]], readsFlags: true },
+	cneg: { shapes: [["r", "r", "c"]], readsFlags: true },
 	and: {
 		shapes: [
 			["r", "r", "r"],

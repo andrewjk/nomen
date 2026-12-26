@@ -158,7 +158,8 @@ export function exact_defs(instr: AsmInstruction): string[] {
 		default:
 			break;
 	}
-	if (instr.op.startsWith("b")) return [];
+	// Every branch, and not the bit-field and `bic` instructions.
+	if (instr.op.startsWith("b") && !/^b(?:f|ics?$)/.test(instr.op)) return [];
 	for (const o of instr.operands) {
 		if (o.kind === "reg") return [o.name];
 		if (o.kind === "mem" || o.kind === "cond" || o.kind === "imm" || o.kind === "label") break;

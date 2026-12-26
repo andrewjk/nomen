@@ -57,8 +57,7 @@ export function set_zero_branch_enabled(enabled: boolean): void {
 }
 
 const MAX_BIT_TEST_LINES = 1500;
-const WALK_BUDGET = 64;
-const MAX_DEPTH = 4;
+const WALK_BUDGET = 160;
 
 const CMP_ZERO_RE = /^cmp ([wx]\d+), #0(?:x0)?$/;
 // The emitters spell conditional branches both `b.eq` and `beq`.
@@ -112,43 +111,44 @@ function code(line: string): string {
 
 export type Probe = (t: string, op: string) => "dead" | "live" | "on";
 
-/** Whether the probed thing is dead on every path from line `from`. */
+/** Whether the probed thing is dead on every path from line `from`. A path that
+ *  comes back to a label already walked from has nothing new to say. */
 export function dead_from(
 	lines: string[],
 	labels: Map<string, number>,
 	from: number,
 	probe: Probe,
-	depth: number,
 ): boolean {
-	let i = from;
-	for (let steps = 0; steps < WALK_BUDGET; i++) {
-		if (i >= lines.length) return false;
-		const t = code(lines[i]);
-		if (t === "" || LABEL_RE.test(t)) continue;
-		if (t.startsWith(".")) return false;
-		steps++;
-		const sp = t.indexOf(" ");
-		const op = sp < 0 ? t : t.slice(0, sp);
-		const verdict = probe(t, op);
-		if (verdict === "dead") return true;
-		if (verdict === "live") return false;
-		if (op === "br") return false;
-		const b = B_RE.exec(t);
-		if (b) {
-			const at = labels.get(b[1]);
+	const seen = new Set<number>();
+	const paths = [from];
+	let steps = 0;
+	while (paths.length) {
+		let i = paths.pop()!;
+		for (; ; i++) {
+			if (i >= lines.length) return false;
+			const t = code(lines[i]);
+			if (t === "") continue;
+			if (LABEL_RE.test(t)) {
+				if (seen.has(i)) break;
+				seen.add(i);
+				continue;
+			}
+			if (t.startsWith(".") || ++steps > WALK_BUDGET) return false;
+			const sp = t.indexOf(" ");
+			const op = sp < 0 ? t : t.slice(0, sp);
+			const verdict = probe(t, op);
+			if (verdict === "dead") break;
+			if (verdict === "live" || op === "br" || op === "ret") return false;
+			const b = B_RE.exec(t);
+			const tb = b ? null : TEST_BRANCH_RE.exec(t);
+			if (!b && !tb && !COND_B_OP_RE.test(op)) continue;
+			const at = labels.get(b ? b[1] : tb ? tb[1] : t.slice(sp + 1).trim());
 			if (at === undefined) return false;
-			i = at;
-			continue;
-		}
-		const tb = TEST_BRANCH_RE.exec(t);
-		if (tb || COND_B_OP_RE.test(op)) {
-			const target = tb ? tb[1] : t.slice(sp + 1).trim();
-			const at = labels.get(target);
-			if (at === undefined || depth >= MAX_DEPTH) return false;
-			if (!dead_from(lines, labels, at + 1, probe, depth + 1)) return false;
+			if (b) i = at - 1;
+			else paths.push(at);
 		}
 	}
-	return false;
+	return true;
 }
 
 export const flags_probe: Probe = (t, op) => {
@@ -261,8 +261,8 @@ export function zero_branch_lines(input: string[]): string[] {
 		if (!b) continue;
 		const at = labels.get(b[2]);
 		if (at === undefined) continue;
-		if (!dead_from(lines, labels, j + 1, flags_probe, 0)) continue;
-		if (!dead_from(lines, labels, at + 1, flags_probe, 0)) continue;
+		if (!dead_from(lines, labels, j + 1, flags_probe)) continue;
+		if (!dead_from(lines, labels, at + 1, flags_probe)) continue;
 		lines[i] = "";
 		lines[j] = `${b[1] === "eq" ? "cbz" : "cbnz"} ${c[1]}, ${b[2]}`;
 		changed = true;
@@ -278,8 +278,8 @@ export function zero_branch_lines(input: string[]): string[] {
 		const at = labels.get(b[3]);
 		if (at === undefined) continue;
 		const probe = reg_probe(b[2]);
-		if (!dead_from(lines, labels, j + 1, probe, 0)) continue;
-		if (!dead_from(lines, labels, at + 1, probe, 0)) continue;
+		if (!dead_from(lines, labels, j + 1, probe)) continue;
+		if (!dead_from(lines, labels, at + 1, probe)) continue;
 		lines[i] = "";
 		lines[j] = `b.${b[1] === "cbnz" ? set[3] : INVERSE[set[3]]} ${b[3]}`;
 		changed = true;
@@ -297,8 +297,8 @@ export function zero_branch_lines(input: string[]): string[] {
 		const at = labels.get(b[3]);
 		if (at === undefined || Math.abs(at - j) > MAX_BIT_TEST_LINES) continue;
 		const probe = reg_probe(a[1]);
-		if (!dead_from(lines, labels, j + 1, probe, 0)) continue;
-		if (!dead_from(lines, labels, at + 1, probe, 0)) continue;
+		if (!dead_from(lines, labels, j + 1, probe)) continue;
+		if (!dead_from(lines, labels, at + 1, probe)) continue;
 		let bit = 0;
 		while (value >> BigInt(bit) !== 1n) bit++;
 		lines[i] = "";
@@ -322,10 +322,10 @@ export function zero_branch_lines(input: string[]): string[] {
 				const target = labels.get(direct[3]);
 				if (target === undefined) continue;
 				lines[j] = `b ${direct[3]}`;
-				if (dead_from(lines, labels, target + 1, probe, 0)) lines[i] = "";
+				if (dead_from(lines, labels, target + 1, probe)) lines[i] = "";
 			} else {
 				lines[j] = "";
-				if (dead_from(lines, labels, j + 1, probe, 0)) lines[i] = "";
+				if (dead_from(lines, labels, j + 1, probe)) lines[i] = "";
 			}
 			changed = true;
 			continue;
@@ -350,7 +350,7 @@ export function zero_branch_lines(input: string[]): string[] {
 			const target = labels.get(test[3]);
 			if (target === undefined) continue;
 			dest = test[3];
-			dead = dead_from(lines, labels, target + 1, probe, 0);
+			dead = dead_from(lines, labels, target + 1, probe);
 		} else {
 			const head = LABEL_RE.exec(code(lines[at]));
 			if (!head) continue;
@@ -358,7 +358,7 @@ export function zero_branch_lines(input: string[]): string[] {
 			const name = made ?? `${head[1].startsWith(".") ? "" : "."}${head[1]}_nz`;
 			if (made === undefined && (labels.has(name) || twice.has(name))) continue;
 			dest = name;
-			dead = dead_from(lines, labels, k + 1, probe, 0);
+			dead = dead_from(lines, labels, k + 1, probe);
 			if (!jump && !dead) continue;
 			after_test.set(k, name);
 		}

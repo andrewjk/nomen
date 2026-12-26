@@ -1937,7 +1937,7 @@ describe("asm_loop_carry", () => {
 	});
 
 	test("a move the branch does not land after stays a branch", () => {
-		const lines = ["cmp x0, x23", "b.ge L2", "mov x23, x0", "L1:", "add x1, x1, x2", "L2:", "ret"];
+		const lines = ["cmp x0, #9", "b.ge L2", "mov x23, x0", "L1:", "add x1, x1, x2", "L2:", "ret"];
 		expect(clean(branch_cinc_lines(lines))).toEqual(lines);
 	});
 
