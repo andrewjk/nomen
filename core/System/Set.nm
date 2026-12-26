@@ -209,8 +209,9 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 				break
 			}
 			// Distances forward from the entry's home slot. `cap` is a power
-			// of two, so the mask wraps a negative difference by itself.
-			const home = (tag as int) & mask
+			// of two, so the mask wraps a negative difference by itself, and
+			// drops the tag's bits above the slot's.
+			const home = tag as int
 			if ((gap - home) & mask) < ((k - home) & mask) {
 				// shift_T (not store_T): transfers the entry wholesale and
 				// reclaims the displaced slot's value — store_T would strdup a

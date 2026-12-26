@@ -17,6 +17,16 @@
  *     add x0, x22, #1
  *     mov x22, x0            →   add x22, x22, #1      (x0 dead after)
  *
+ * And a copy whose original is read again before it is redefined, where
+ * those reads can name the copy instead:
+ *
+ *     and x0, x1, x0
+ *     mov x9, x0
+ *     ldr w0, [x11, x0, lsl #2]   →   and x9, x1, x0 ; ldr w0, [x11, x9, lsl #2]
+ *
+ *     mov x1, x23
+ *     cmp x1, x2                  →   cmp x23, x2      (x1 dead after)
+ *
  * Two neighbour folds ride along: an immediate add chain into one add
  * (`add x0, x19, #8` + `add x0, x0, #8` → `add x0, x19, #16`; the middle
  * value is overwritten unread), and a pop straight back into a push of
@@ -37,6 +47,13 @@
  *   the original register is dead after the copy on every path
  *   (asm_zero_branch's forward walk). Neither register is sp, x29 or x30.
  *
+ * - Later reads: only lines from fixed lists are stepped over, up to
+ *   MAX_READS of them, and every one that reads the old register is
+ *   rewritten to the new one, which nothing may write while the old one
+ *   is still wanted. The walk ends where the old register is redefined or
+ *   dead on every path. A call reads registers it doesn't name, so it only
+ *   ends the walk.
+ *
  * Kill-switch: `set_copy_fold_enabled(false)`.
  */
 
@@ -54,6 +71,7 @@ export function set_copy_fold_enabled(enabled: boolean): void {
 }
 
 const MOV_RR_RE = /^mov (x\d+), (x\d+)$/;
+const COPY_RE = /^mov ([xw])(\d+), \1(\d+)$/;
 const PURE_DEF_RE =
 	/^(add|sub|mov|and|orr|eor|lsl|lsr|asr|mul|madd|msub|neg|mvn|sdiv|udiv|umulh|smulh|ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ubfx|sbfx) ([xw])(\d+), (.*)$/;
 
@@ -71,8 +89,10 @@ const STORE_VIA_RE = /^(str|strb|strh) ([xw])(\d+|zr), \[x(\d+)(?:, #(\d+))?\]$/
 const MOV_IMM_RE = /^mov [xw](\d+), #-?\d+$/;
 // Lines that only read their register operands and leave memory alone
 // apart from a plain store: nothing a retargeted result has to step over.
-const READ_ONLY_RE = /^(?:cmp|cmn|tst|ccmp|ccmn|str|strb|strh) [^!]*$/;
+const READ_ONLY_RE = /^(?:cmp|cmn|tst|ccmp|ccmn|str|strb|strh|stp) (?!.*(?:\]!|\],)).*$/;
 const MAX_BETWEEN = 3;
+const MAX_READS = 10;
+const ZERO_TEST_RE = /^cbn?z [xw]\d+, (\S+)$/;
 
 /** An instruction line: not a label, a directive or a transfer of control. */
 function plain(t: string): boolean {
@@ -83,6 +103,50 @@ function plain(t: string): boolean {
 const writes_back = (operands: string): boolean => /\]!|\],/.test(operands);
 
 const fixed = (n: string): boolean => n === "29" || n === "30" || n === "31";
+
+/**
+ * From line `at`, make every read of register `d` name `r` instead, which holds
+ * the same value: the lines to change, or undefined when a read can't be
+ * changed, or `r` is written while `d` is still read.
+ */
+function rename_reads(
+	lines: string[],
+	labels: Map<string, number>,
+	at: number,
+	d: string,
+	r: string,
+): Map<number, string> | undefined {
+	const out = new Map<number, string>();
+	const d_dead = (from: number): boolean => dead_from(lines, labels, from, reg_probe(`x${d}`));
+	const reads_d = new RegExp(`\\b([xw])${d}\\b`, "g");
+	const names_d = new RegExp(`\\b[xw]${d}\\b`);
+	const names_r = new RegExp(`\\b[xw]${r}\\b`);
+	let seen = 0;
+	for (let i = at; i < lines.length; i++) {
+		const t = code(lines[i]);
+		if (t === "") continue;
+		if (seen++ >= MAX_READS) return d_dead(i) ? out : undefined;
+		if (READ_ONLY_RE.test(t)) {
+			if (names_d.test(t)) out.set(i, t.replace(reads_d, `$1${r}`));
+			continue;
+		}
+		const test = ZERO_TEST_RE.exec(t);
+		if (test) {
+			if (names_d.test(t)) out.set(i, t.replace(reads_d, `$1${r}`));
+			const target = labels.get(test[1]);
+			if (target === undefined || !d_dead(target)) return undefined;
+			continue;
+		}
+		const def = PURE_DEF_RE.exec(t);
+		if (!def || writes_back(def[4])) return d_dead(i) ? out : undefined;
+		if (names_d.test(def[4])) {
+			out.set(i, `${def[1]} ${def[2]}${def[3]}, ${def[4].replace(reads_d, `$1${r}`)}`);
+		}
+		if (def[3] === d) return out;
+		if (names_r.test(`${def[2]}${def[3]}`)) return d_dead(i + 1) ? out : undefined;
+	}
+	return undefined;
+}
 
 /** copy_fold over lines: returns `input` itself when nothing changed. */
 export function copy_fold_lines(input: string[]): string[] {
@@ -103,6 +167,18 @@ export function copy_fold_lines(input: string[]): string[] {
 		return j;
 	};
 	let changed = false;
+	// mov xA, xB ; readers of xA  →  readers of xB   (xA redefined or dead after)
+	const fold_reads = (i: number): void => {
+		const mv = MOV_RR_RE.exec(code(lines[i]));
+		if (!mv || mv[1] === mv[2]) return;
+		const [d, r] = [mv[1].slice(1), mv[2].slice(1)];
+		if (fixed(d) || fixed(r)) return;
+		const reads = rename_reads(lines, labels, i + 1, d, r);
+		if (!reads) return;
+		for (const [at, text] of reads) lines[at] = text;
+		lines[i] = "";
+		changed = true;
+	};
 	for (let i = 0; i < lines.length; i++) {
 		const t = code(lines[i]);
 		if (t === "") continue;
@@ -236,22 +312,35 @@ export function copy_fold_lines(input: string[]): string[] {
 		let to = "";
 		while (k < lines.length && between.length <= MAX_BETWEEN) {
 			const v = code(lines[k]);
-			const copy = MOV_RR_RE.exec(v);
-			if (copy && copy[2] === `x${def[3]}` && copy[1] !== copy[2]) {
-				to = copy[1].slice(1);
+			const copy = COPY_RE.exec(v);
+			// (After a 32-bit definition, `mov wR, wD` copies all of it too.)
+			if (copy && copy[3] === def[3] && copy[2] !== def[3] && (copy[1] === "x" || def[2] === "w")) {
+				to = copy[2];
 				break;
 			}
-			// A line in between may only read the result: `cmp`, a store.
-			if (!READ_ONLY_RE.test(v)) break;
+			// A line in between may read the result, or define something else.
+			if (!READ_ONLY_RE.test(v)) {
+				const other = PURE_DEF_RE.exec(v);
+				if (!other || other[3] === def[3] || writes_back(other[4])) break;
+			}
 			between.push(k);
 			k = next_code(k + 1);
 		}
-		if (to === "" || fixed(to)) continue;
+		if (to === "" || fixed(to)) {
+			fold_reads(i);
+			continue;
+		}
 		const r_names = new RegExp(`\\b[xw]${to}\\b`);
-		if (between.some((b) => r_names.test(code(lines[b])))) continue;
-		if (!dead_from(lines, labels, k + 1, reg_probe(`x${def[3]}`))) continue;
+		const later = between.some((b) => r_names.test(code(lines[b])))
+			? undefined
+			: rename_reads(lines, labels, k + 1, def[3], to);
+		if (!later) {
+			fold_reads(i);
+			continue;
+		}
 		lines[i] = `${def[1]} ${def[2]}${to}, ${def[4]}`;
 		for (const b of between) lines[b] = code(lines[b]).replace(d_names, `$1${to}`);
+		for (const [at, text] of later) lines[at] = text;
 		lines[k] = "";
 		changed = true;
 	}
