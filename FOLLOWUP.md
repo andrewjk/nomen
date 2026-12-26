@@ -1215,3 +1215,22 @@ counting down with `xs.at(n - 1)`, and `px.at(y * w + x)` after guards on `x`,
 `y` and `px.length == w * h`. Ideas for each are in
 [docs/langs/FIRE.md](./docs/langs/FIRE.md) and
 [docs/langs/ZED.md](./docs/langs/ZED.md).
+
+## `nomen lsp` re-checks every open file when any `.nm` file changes
+
+The VS Code extension watches `**/{*.nm,package.jsonc}` (`vscode/src/extension.ts`), and
+`onDidChangeWatchedFiles` (`lsp/src/server.ts`) answers each event by dropping every cached
+analysis and checking every open document again at once, System library included. Test runs
+write programs under `test/out/`, and a checkout can hold other worktrees under
+`.claude/worktrees/`, so an editor open on the main checkout is kept busy by them: 143 CPU
+minutes in 8.5 hours, with 351 `.nm` files changed in 10 minutes of one full suite. One check
+of `core/System/List.nm` took about 7 s of CPU on a busy machine (2026-12-26).
+
+- Check a document again only for a file that can affect it: a sibling module or imported
+  package (also one just created or deleted), its System library, or its `package.jsonc`.
+- Debounce those events, so a burst causes one check per document.
+- `analyze_text` (`lsp/src/documents.ts`) checks every library body. See if it can skip the
+  ones a document never names, as `nomen build` does, without losing hover, definitions,
+  references or completion.
+
+Until then, excluding both folders in VS Code's `files.watcherExclude` should avoid it.
