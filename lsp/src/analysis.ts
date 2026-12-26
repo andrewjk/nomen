@@ -1,3 +1,4 @@
+import { source_name } from "../../src/check/utils/shadowed_names.ts";
 import type_name from "../../src/check/utils/type_name.ts";
 import type AccessFunctionCallNode from "../../src/nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../src/nodes/AccessNode.ts";
@@ -403,13 +404,14 @@ class Builder {
 	}
 
 	private variable_def(node: DeclarationNode, kind: DefKind, container?: string): Def | undefined {
-		const start = node.name_start ?? this.find_name(node.start, node.name);
-		if (start === undefined || start < 0 || this.word_at(start) !== node.name) return undefined;
+		const name = source_name(node.name);
+		const start = node.name_start ?? this.find_name(node.start, name);
+		if (start === undefined || start < 0 || this.word_at(start) !== name) return undefined;
 		return this.add_def({
-			name: node.name,
+			name,
 			kind,
 			start,
-			length: node.name.length,
+			length: name.length,
 			signature: this.declaration_signature(node),
 			doc: node.doc,
 			type: node.type?.name ? node.type : undefined,
@@ -516,7 +518,7 @@ class Builder {
 		const visibility = visibility_prefix(node.visibility);
 		const kind = node.is_readonly ? "readonly" : node.declaration;
 		const type = this.type_text(node.type);
-		return `${visibility}${kind} ${type} ${node.name}`.replace(/\s+/g, " ").trim();
+		return `${visibility}${kind} ${type} ${source_name(node.name)}`.replace(/\s+/g, " ").trim();
 	}
 
 	private type_text(type: Type | undefined): string {
@@ -804,13 +806,13 @@ class Builder {
 		const names: [string, number][] = [];
 		(branch.params ?? []).forEach((name, i) => {
 			const start = branch.param_starts?.[i] ?? -1;
-			if (start >= 0 && name !== "_") names.push([name, start]);
+			if (start >= 0 && name !== "_") names.push([source_name(name), start]);
 		});
 		const visit = (p: MatchPattern | undefined): void => {
 			if (!p) return;
 			switch (p.kind) {
 				case "bind":
-					names.push([p.name, p.start]);
+					names.push([source_name(p.name), p.start]);
 					return;
 				case "case":
 					for (const arg of p.args ?? []) visit(arg);

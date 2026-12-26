@@ -13,6 +13,7 @@ import {
 	scan_function_literal_element_moves,
 } from "./check/utils/last_use.ts";
 import { fold_pragma_ifs } from "./check/utils/pragma.ts";
+import { rename_shadowing_names, source_name } from "./check/utils/shadowed_names.ts";
 import emit_warnings from "./check/warnings.ts";
 import default_platform from "./default_platform.ts";
 import BaseNode from "./nodes/BaseNode.ts";
@@ -131,6 +132,7 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 		},
 		status,
 	);
+	rename_shadowing_names(root);
 	// One walk counts the declared type names and stamps move-on-last-use
 	// for bracket-literal elements (`[t, c]`): pure syntax/position analysis
 	// (no types yet) — the checker's tuple-element ownership rule consumes
@@ -230,7 +232,10 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 
 	// Name types as the program does (see assign_reserved_type_label).
 	for (const report of [...status.errors, ...(status.warnings ?? [])]) {
-		report.message = report.message.replaceAll(RESERVED_TYPE_PREFIX, "");
+		report.message = source_name(report.message.replaceAll(RESERVED_TYPE_PREFIX, ""));
+		const fix = report.quick_fix;
+		if (fix?.insert_text) fix.insert_text = source_name(fix.insert_text);
+		if (fix?.replace_text) fix.replace_text = source_name(fix.replace_text);
 	}
 
 	return {

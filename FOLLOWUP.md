@@ -1319,17 +1319,3 @@ before `Iterable` (2026-12-26).
 backend: `Format.float_fixed` passes `%-*.*f` a negative width, and the JS
 runtime puts both minus signs in the directive. The C and ARM builds treat it
 as left-aligned.
-
-## A declaration that shadows a name its own value reads gives garbage
-
-```nomen
-const x = Move(1, 2, 3)
-for i of 0..2 {
-	const x = x.next() // reads the new, uninitialized x
-}
-```
-
-Both native backends resolve the `x` in the value to the variable being
-declared (in C, `struct Move x = Move_next(&x)`), so it prints whatever was in
-memory. `make(x)` does the same. Nothing is reported. Either the value should
-read the outer `x`, or the checker should reject it.

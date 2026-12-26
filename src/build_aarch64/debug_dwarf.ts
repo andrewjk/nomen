@@ -4,6 +4,7 @@ import type BuildStatus from "../build_c/BuildStatus.ts";
 import type { AsmVarLocation, DebugState } from "../build_common/debug_info.ts";
 import { resolve_mono_type } from "../build_common/mono_name.ts";
 import { get_built_in_type } from "../built_in_types.ts";
+import { source_name } from "../check/utils/shadowed_names.ts";
 import { tuple_struct_name } from "../check/utils/tuple_struct.ts";
 import type Type from "../nodes/Type.ts";
 import {
@@ -924,7 +925,7 @@ export function add_aarch64_debug_info(
 			const label = add_list(entries);
 			const list = scope_vars.get(variable.scope) ?? [];
 			list.push({
-				name: variable.name,
+				name: source_name(variable.name),
 				is_param: variable.is_param,
 				type: type_key,
 				loclist: label,
