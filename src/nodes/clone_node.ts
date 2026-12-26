@@ -514,6 +514,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 		case "array": {
 			const n = node as ArrayValuesNode;
 			const c = new ArrayValuesNode(n.start, n.values.map(clone_node), clone_type(n.type));
+			c.borrows_elements = n.borrows_elements;
 			c.allocations = n.allocations?.map(clone_node);
 			return c;
 		}

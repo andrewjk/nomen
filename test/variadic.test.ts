@@ -105,3 +105,29 @@ func bad = (...int nums = Array(1)) {}
 		expect(parsed.errors).toEqual(expected);
 	});
 });
+
+batch.test(
+	"string arguments stay the caller's",
+	`
+import System
+func join = (...string parts, out string) {
+	var r = ""
+	for p of parts { r += p + "/" }
+	return r
+}
+func at = (string dir, out string) {
+	const name = "n".to_string() + "m"
+	const x = join(dir, name)
+	return x + name + join(name, "lit", dir.to_string())
+}
+pub func main = () {
+	const d = "d".to_string() + "e"
+	Console.write(at(d))
+	Console.write(join(d, d))
+	Console.write(join())
+}
+`,
+	"variadic_strings_borrowed",
+	"de/nm/nmnm/lit/de/de/de/",
+	{ js: true, raw: true },
+);

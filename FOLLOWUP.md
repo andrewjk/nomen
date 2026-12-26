@@ -1022,14 +1022,6 @@ test to run there.
 Linking against musl fails before that: the C runtime's fibers call
 `swapcontext`, which musl doesn't have.
 
-## A variadic `...string` parameter takes its arguments over
-
-`func join = (...string parts, out string)` rejects `join(dir, name)` when `dir`
-is a parameter or `name` is read again ("cannot transfer ownership out of
-parameter", "is read again after the literal"), because the arguments become an
-array literal that owns them. The callee only borrows the array, so the call
-could borrow too. `Path.join` takes two strings instead because of it.
-
 ## A task that writes an ordinary global races
 
 ```nomen

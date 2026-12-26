@@ -3301,6 +3301,9 @@ func count = (...string items, out int) => items.length
 count("a", "b", "c")  // 3
 ```
 
+The arguments stay the caller's, as with any plain parameter: a string you pass
+can still be used after the call.
+
 Rules:
 
 - A variadic parameter must be the last parameter in the list

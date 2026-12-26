@@ -984,7 +984,11 @@ function check_as_array_or_inferred_tuple(
 	// variable element would alias the donor (a double free). Nested literals
 	// skip this: their rows are internal hoisted temps, and each row literal
 	// already ran this check on its own elements.
-	if (!array.type.elem && check_owning_struct_array_elements(array, array_item_type, status)) {
+	if (
+		!array.type.elem &&
+		!array.borrows_elements &&
+		check_owning_struct_array_elements(array, array_item_type, status)
+	) {
 		result = false;
 	}
 

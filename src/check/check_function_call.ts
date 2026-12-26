@@ -681,6 +681,7 @@ export default function check_function_call(
 		array_node.type = new Type(variadic_elem_type.name);
 		array_node.type.type_args = variadic_elem_type.type_args;
 		array_node.type.is_array = true;
+		array_node.borrows_elements = !func.params[variadic_param_index].is_moved;
 		node.params.splice(variadic_start, 0, array_node);
 		node.variadic_param_name = func.params[variadic_param_index].name;
 		(node as FunctionCallNode).variadic_param_index = variadic_start;
