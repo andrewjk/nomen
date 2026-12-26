@@ -164,6 +164,13 @@ function drop_inferred_value_ref(
 
 export default function check_declaration_node(decl: DeclarationNode, status: CheckStatus) {
 	const result = check_declaration_node_inner(decl, status);
+	// An arrow lambda's result (`const f = (int x) => x * 2`) is known only now.
+	if (decl.value?.node_type === "func" && !decl.func_params && decl.type.name !== "func") {
+		const lambda = decl.value as FunctionNode;
+		decl.func_params = lambda.params;
+		decl.func_return_type = lambda.return_type;
+		decl.type = new Type("func");
+	}
 	// Fields report from check_struct_node; this covers locals.
 	if (status.stack.at(-1)?.node_type !== "struct") {
 		report_must_end_holder(decl.type, status, decl.start);

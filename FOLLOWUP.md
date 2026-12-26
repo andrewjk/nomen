@@ -1047,11 +1047,6 @@ It could start as a warning. It also wouldn't cover the block's own code writing
 global that a task reads. Two `.detach()`ed tasks given the same global by `ref` are the
 same hole.
 
-## C backend: calling a function parameter as a statement
-
-`func twice = (func () body) { body() }` passes `nomen check` and runs on aarch64. In C
-it fails: "member reference base type 'void' is not a structure or union".
-
 ## File-scope initializers that still don't build
 
 `split_computed_globals.ts` and `string_global.ts` cover numbers, bools, strings and

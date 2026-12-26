@@ -204,3 +204,51 @@ Console.write_line("\\{total} \\{len} \\{sum} \\{via_method} \\{m.get_or(2, -1)}
 		expect(main).not.toMatch(/mov w10, #1\nstr w10, \[x0, #16\]/);
 	});
 });
+
+batch.test(
+	"calling a function parameter as a statement",
+	`
+import System
+func twice = (func () body) {
+	body()
+	body() }
+func each = (func (int) f, func (int, out string) g, func (int, out int) h) {
+	f(3)
+	f(4)
+	g(1)
+	h(2)
+}
+struct H {
+	var int x
+	func run = (self, func (int) f) { f(self.x) }
+}
+pub func main = () {
+	twice(() => Console.write("a"))
+	const k = "zz".to_string()
+	twice(() => Console.write(k))
+	each((x) => Console.write("\\{x}"), (x) => "q\\{x}", (x) => x + 1)
+	H(7).run((x) => Console.write("\\{x}"))
+	const f = () => Console.write("L")
+	f()
+}
+`,
+	"func_param_statement",
+	"aazzzz347L",
+	{ js: true, raw: true },
+);
+
+batch.test(
+	"arrow lambdas whose result is inferred",
+	`
+import System
+pub func main = () {
+	const g = (int x) => x * 2
+	Console.write("\\{g(3)}")
+	const f = (int x) => Console.write("L\\{x}")
+	f(3)
+}
+`,
+	"arrow_lambda_inferred",
+	"6L3",
+	{ js: true, raw: true },
+);

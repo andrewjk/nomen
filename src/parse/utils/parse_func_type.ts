@@ -69,6 +69,8 @@ export function adopt_func_param_type(param: ParameterNode, type: Type): boolean
  */
 export function parse_func_type_signature(param: ParameterNode, status: ParseStatus): void {
 	if (!expect("(", status)) return;
+	// Set even when empty: `func ()` has a signature, and it takes nothing.
+	param.func_params ??= [];
 	const params: ParameterNode[] = [];
 	if (peek_current(status) !== ")") {
 		parse_signature_params(params, status);
@@ -78,7 +80,6 @@ export function parse_func_type_signature(param: ParameterNode, status: ParseSta
 		if (p.type.is_return_type) {
 			param.func_return_type = p.type;
 		} else {
-			if (!param.func_params) param.func_params = [];
 			param.func_params.push(p);
 		}
 	}
