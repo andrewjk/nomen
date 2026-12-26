@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 
-import { require_system_lib } from "./system_lib";
+import { build_sanitized_objects, sanitizer } from "./sanitize";
+import { require_system_lib, system_paths } from "./system_lib";
 
 const execPromise = util.promisify(exec);
 
@@ -106,6 +107,11 @@ export default async function setup(): Promise<void> {
 		throw new Error(
 			`[system_lib] prebuild failed — fix the state in test/out/system_lib (or delete it; the next run rebuilds) and re-run:\n${errors.join("\n").split("\n").slice(0, 30).join("\n")}`,
 		);
+	}
+	if (sanitizer()) {
+		const variants = [system_paths("c", true), system_paths("c", false)];
+		if (process.platform === "darwin") variants.push(system_paths("c", true, true));
+		await build_sanitized_objects(variants);
 	}
 	// Both audit variants are prebuilt; a test links the one matching its own
 	// audit flag (mixing the halves makes the audit counter meaningless).

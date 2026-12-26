@@ -30,6 +30,10 @@ test/out/**/failure.log
 test/out/*/_batch_*/
 # Generated programs of the aarch64-vs-C differential test (test/differential)
 test/out/*/differential_*/
+# Sanitizer runs (npm run test:sanitize): instrumented objects and reports
+test/out/sanitize/
+# Programs the prover fuzzer found (npm run fuzz:prover)
+test/out/prover_fuzz/
 
 # Claude Code: worktrees and personal settings stay local; shared config
 # (launch.json) is tracked.

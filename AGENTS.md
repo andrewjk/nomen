@@ -142,6 +142,41 @@ System's) `alone: true` with a comment saying why. `NOMEN_BATCH_STRICT=0`
 turns the failures off (the tests then fall back silently), for a run that
 needs to get past a known breakage.
 
+### Attacking the checker (sanitizers and the prover fuzzer)
+
+Nomen has no run-time check behind `.at()` or a borrow, so a program the checker
+wrongly accepts reads bad memory, often while printing the right answer. Two
+commands look for that. Neither is part of `npm test`.
+
+- `npm run test:sanitize` runs the output tests' programs through the C backend
+  under AddressSanitizer, then the concurrent ones under ThreadSanitizer. Add a
+  filter to keep the test files whose path contains it, and `--address` or
+  `--thread` for one of them: `npm run test:sanitize -- --address borrow view`.
+  It takes the shared test lock itself, so **don't** wrap it in the `mkdir` loop
+  above: it would wait for you forever.
+- `npm run fuzz:prover` generates functions that guard an index and read, keeps
+  the ones the checker accepts, and runs them on arguments chosen to break them.
+  It runs for 5 minutes (`-- --minutes N`) from a random seed, which it prints.
+  `-- --seed N --units 1` replays one. It needs no lock.
+
+**Run them before merging** a change to:
+
+| Changed                                                       | Run                          |
+| ------------------------------------------------------------- | ---------------------------- |
+| Constraints, bounds, narrowing or loop facts in `src/check/`  | `fuzz:prover`                |
+| Borrows, views, moves or aliasing in `src/check/`             | `test:sanitize -- --address` |
+| Destructors, moves or allocation in codegen, or the C runtime | `test:sanitize -- --address` |
+| Tasks, channels, locks or the coroutine runtime               | `test:sanitize -- --thread`  |
+
+Nothing else needs them. Once per batch is enough, as with the full suite; use a
+filter while working. If you skip one that applies, say so in your report.
+
+- **A finding you fix gets an ordinary test** that the program is rejected (or
+  prints the right thing), so `npm test` keeps it fixed. One you don't fix goes in
+  `FOLLOWUP.md` with its seed or test name.
+- When you add a kind of fact the prover can use, teach
+  `test/prover_fuzz/generate.ts` to write it, nearly right and wrong.
+
 ### Alternative Test Framework
 
 The project also has uvu configured:

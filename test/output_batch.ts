@@ -25,6 +25,7 @@ import {
 	save_program,
 	toolchain_id,
 } from "./program_cache";
+import { sanitize_flags, sanitized_object, sanitizer, sanitizer_env } from "./sanitize";
 import {
 	load_system_fn_names,
 	current_lib_source_hash,
@@ -168,7 +169,8 @@ export function output_batch(key: string) {
 				intended.add(index);
 			}
 			test(title, { timeout: timeout ?? BATCH_TIMEOUT }, async () => {
-				const arches = js ? [...NATIVE, "js" as Arch] : NATIVE;
+				// A sanitizer run (test/sanitize.ts) covers the C backend only.
+				const arches: Arch[] = sanitizer() ? ["c"] : js ? [...NATIVE, "js"] : NATIVE;
 				const programs = await Promise.all(arches.map(get_built));
 				if (programs.some((p) => !p) || excluded.has(index)) {
 					// Not in the shared program: this test takes the ordinary
@@ -270,7 +272,8 @@ async function build_batch(
 		if ((arch !== "js" || e.js) && !excluded.has(i)) slots.set(i, i);
 	});
 	const { source } = batch_source(entries, slots);
-	const folder = path.resolve("test", "out", arch, `_batch_${key}`);
+	const san = sanitizer();
+	const folder = path.resolve("test", "out", arch, `_batch_${key}${san ? `_${san}` : ""}`);
 	fs.mkdirSync(folder, { recursive: true });
 	// The shared program's source, for debugging a failing test in it.
 	fs.writeFileSync(path.join(folder, "main.nm"), source);
@@ -284,6 +287,7 @@ async function build_batch(
 		.update(source)
 		.update(arch)
 		.update(toolchain_id())
+		.update(sanitize_flags())
 		.update(compiler_source_hash())
 		.update(current_lib_source_hash())
 		.update(arch === "js" ? "" : (object_content_hash(arch, audit) ?? ""))
@@ -422,7 +426,7 @@ async function build_batch(
 	const outfile = path.join(folder, "main.out");
 	const audit_obj = await ensure_audit_obj();
 	let links = "";
-	if (split && fs.existsSync(system.obj)) links += ` ${system.obj}`;
+	if (split && fs.existsSync(system.obj)) links += ` ${sanitized_object(system)}`;
 	if (split && arch === "aarch64" && fs.existsSync(system.companion)) {
 		links += ` ${system.companion}`;
 	}
@@ -433,7 +437,7 @@ async function build_batch(
 	const companion = path.join(folder, `main_companion${comp_ext}`);
 	if (result.companion) {
 		// The companion carries the runtime support (futures, I/O waits).
-		steps.push(`clang -c ${companion} -o ${folder}/main_companion.o`);
+		steps.push(`clang${sanitize_flags()} -c ${companion} -o ${folder}/main_companion.o`);
 		objects += ` ${folder}/main_companion.o`;
 	}
 	// The Apple frameworks, when the program uses ObjC (a test that imports
@@ -451,7 +455,7 @@ async function build_batch(
 		steps.push(`clang -c -x assembler ${codefile} -o ${folder}/main.o`);
 		steps.push(`clang ${folder}/main.o${objects}${links} -o ${outfile}${frameworks}`);
 	} else {
-		steps.push(`clang -o ${outfile} ${codefile}${objects}${links}${frameworks}`);
+		steps.push(`clang${sanitize_flags()} -o ${outfile} ${codefile}${objects}${links}${frameworks}`);
 	}
 	const cmd = steps.join(" && ");
 	// The same code as last time: the binary is already here, and so are the
@@ -492,10 +496,14 @@ async function run_one(program: Built, index: number, expected: string): Promise
 	try {
 		const run = await execPromise(program.run, {
 			cwd: rundir,
-			env: { ...process.env, NOMEN_TEST: String(program.slots.get(index)) },
+			env: {
+				...process.env,
+				...sanitizer_env(`${path.basename(program.folder)}-${index}`),
+				NOMEN_TEST: String(program.slots.get(index)),
+			},
 			maxBuffer: 10 * 1024 * 1024,
 			// A backend bug can turn a program into an infinite loop.
-			timeout: 60_000,
+			timeout: sanitizer() ? 150_000 : 60_000,
 		});
 		stdout = run.stdout;
 		stderr = run.stderr;

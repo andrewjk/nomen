@@ -10,6 +10,7 @@ import { C_SEMANTICS_FLAGS_STR } from "../src/c_flags";
 import type BuildResult from "../src/types/BuildResult";
 import { postprocess_macos, postprocess_macos_for_user } from "./postprocess";
 import { rerun_all, toolchain_id } from "./program_cache";
+import { sanitize_flags, sanitized_object, sanitizer, sanitizer_env } from "./sanitize";
 import { system_paths } from "./system_lib";
 
 const execPromise = util.promisify(exec);
@@ -23,14 +24,18 @@ export const OBJC_RE = /\bobjc_msgSend\b|\bobjc_getClass\b|\bsel_registerName\b/
 // A source that is the same for every test is compiled once, into an object
 // named by its content hash, and shared by the whole suite. Parallel-safe
 // (atomic temp-then-rename).
-async function ensure_shared_obj(source: string, name: string): Promise<string> {
-	const hash = crypto.createHash("sha256").update(fs.readFileSync(source)).digest("hex");
+async function ensure_shared_obj(source: string, name: string, flags = ""): Promise<string> {
+	const hash = crypto
+		.createHash("sha256")
+		.update(fs.readFileSync(source))
+		.update(flags)
+		.digest("hex");
 	const out_dir = path.resolve(".", "test", "out");
 	fs.mkdirSync(out_dir, { recursive: true });
 	const obj = path.join(out_dir, `${name}_${hash.substring(0, 16)}.o`);
 	if (!fs.existsSync(obj)) {
 		const tmp = `${obj}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
-		await execPromise(`clang -c ${source} -o ${tmp}`);
+		await execPromise(`clang${flags} -c ${source} -o ${tmp}`);
 		fs.renameSync(tmp, obj);
 	}
 	return obj;
@@ -38,7 +43,10 @@ async function ensure_shared_obj(source: string, name: string): Promise<string> 
 
 export async function ensure_audit_obj(): Promise<string | null> {
 	const audit_runtime = path.join(".", "src", "audit_runtime.c");
-	return fs.existsSync(audit_runtime) ? ensure_shared_obj(audit_runtime, "audit_runtime") : null;
+	const flags = sanitizer() === "address" ? " -DNOMEN_AUDIT_ASAN" : "";
+	return fs.existsSync(audit_runtime)
+		? ensure_shared_obj(audit_runtime, "audit_runtime", flags)
+		: null;
 }
 
 /** Keeps a GUI test's windows out of the Dock and unfocused. */
@@ -78,6 +86,10 @@ export default async function check_output(
 	const arch = options.arch ?? "c";
 	const audit = options.audit ?? true;
 	const system_lib = !!options.system_lib;
+	// A sanitizer run (test/sanitize.ts) covers the C backend only, and leaves
+	// the output cache and the tracked output.txt alone.
+	const san = sanitizer();
+	if (san && arch !== "c") return;
 
 	// The JS backend emits a self-contained CommonJS script: no compilation,
 	// no system object, no audit runtime (the GC owns every value). Run it
@@ -247,7 +259,7 @@ export default async function check_output(
 	// bodies of library `aarch64_use_c` functions); it carries no runtime.
 	const system_companion =
 		system_lib && arch === "aarch64" && fs.existsSync(system.companion) ? system.companion : null;
-	const system_obj = system_lib && fs.existsSync(system.obj) ? system.obj : null;
+	const system_obj = system_lib && fs.existsSync(system.obj) ? sanitized_object(system) : null;
 
 	const cached_key = fs.existsSync(cachefile) ? fs.readFileSync(cachefile, "utf-8") : null;
 
@@ -283,7 +295,7 @@ export default async function check_output(
 		fs.rmSync(cachefile, { force: true });
 	};
 
-	if (!rerun_all() && cache_key === cached_key && fs.existsSync(outputfile)) {
+	if (!san && !rerun_all() && cache_key === cached_key && fs.existsSync(outputfile)) {
 		const cached_stdout = fs.readFileSync(outputfile, "utf-8");
 		try {
 			assert_output(cached_stdout, "");
@@ -323,7 +335,7 @@ export default async function check_output(
 		if (system_companion) link_inputs += ` ${system_companion}`;
 		if (audit_obj) link_inputs += ` ${audit_obj}`;
 		if (gui_quiet) link_inputs += ` ${gui_quiet}`;
-		compileCmd = `clang${C_SEMANTICS_FLAGS_STR}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`;
+		compileCmd = `clang${C_SEMANTICS_FLAGS_STR}${sanitize_flags()}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`;
 	}
 	const compile_result = await execPromise(compileCmd, { maxBuffer: 10 * 1024 * 1024 });
 
@@ -388,7 +400,11 @@ export default async function check_output(
 			fs.writeFileSync(inputfile, options.provideStdin);
 			run_cmd = `ulimit -c 0 && "${outfile}" < "${inputfile}"`;
 		}
-		const run_result = await execPromise(run_cmd, { cwd: rundir, maxBuffer: 10 * 1024 * 1024 });
+		const run_result = await execPromise(run_cmd, {
+			cwd: rundir,
+			maxBuffer: 10 * 1024 * 1024,
+			env: { ...process.env, ...sanitizer_env(name) },
+		});
 		stdout = run_result.stdout;
 		stderr = (compile_result.stderr || "") + (run_result.stderr || "");
 	} catch (error) {
@@ -415,6 +431,8 @@ export default async function check_output(
 		// `failure.log` above instead. Leaking it both grew the tree without
 		// bound and let the NEXT run stage it (recursive run-dir explosion).
 		fs.rmSync(rundir, { recursive: true, force: true });
+		// clang's debug information, which only a sanitizer run asks for.
+		if (san) fs.rmSync(`${outfile}.dSYM`, { recursive: true, force: true });
 		failed;
 	}
 
@@ -423,11 +441,13 @@ export default async function check_output(
 	} catch (error) {
 		// Never leave a failing output behind as a cache entry: purge so the
 		// next run executes for real instead of replaying this one.
-		purge_cache();
+		if (!san) purge_cache();
 		throw error;
 	}
-	write_atomic(outputfile, options.normalize_output ? options.normalize_output(stdout) : stdout);
-	write_atomic(cachefile, cache_key);
+	if (!san) {
+		write_atomic(outputfile, options.normalize_output ? options.normalize_output(stdout) : stdout);
+		write_atomic(cachefile, cache_key);
+	}
 
 	// Keep the per-test footprint to the warm-run cache (output.txt + .cache):
 	// the compiled artifacts are throwaway — a warm hit returns before they

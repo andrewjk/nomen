@@ -15,6 +15,8 @@
 		"build": "vp pack",
 		"dev": "vp pack --watch",
 		"test": "vp test",
+		"fuzz:prover": "tsx test/prover_fuzz/run.ts",
+		"test:sanitize": "tsx test/sanitize_run.ts",
 		"bench:matrix": "tsx bench/verify_matrix.ts",
 		"check": "vp check",
 		"format": "vp check --fix",
