@@ -61,4 +61,28 @@ pub struct float32: Stringable {
 			}
 		}
 	}
+
+	/**
+	 * Parse a decimal number from the start of `s` (see `float.parse`), rounded to a float32.
+	 **/
+	pub func parse = (view string s, out float32) {
+		return float.parse(s) as float32
+	}
+
+	/**
+	 * Parse all of `s` as a decimal number (see `float.parse_or_null`), rounded to a
+	 * float32. null when it isn't one, or is too large for a float32.
+	 **/
+	pub func parse_or_null = (view string s, out float32?) {
+		const n = float.parse_or_null(s)
+		if n == null {
+			return null
+		}
+		// From halfway past the largest float32, a number rounds to infinity.
+		const limit = 3.4028235677973366e38
+		if n - n == 0.0 && (n >= limit || n <= -limit) {
+			return null
+		}
+		return n as float32
+	}
 }

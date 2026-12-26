@@ -42,4 +42,23 @@ pub struct uint: Stringable, Hashable, Equatable {
 		return sb.to_string()
 	}
 
+	/**
+	 * Parse a base-10 integer from the start of `s` (see `int.parse`). A number too big for
+	 * a `uint` gives the largest one, and one too small the smallest.
+	 **/
+	pub func parse = (view string s, out uint) {
+		return uint64.parse(s) as uint
+	}
+
+	/**
+	 * Parse all of `s` as a base-10 integer (see `int.parse_or_null`), or null when it isn't
+	 * one or doesn't fit in a `uint`.
+	 **/
+	pub func parse_or_null = (view string s, out uint?) {
+		const n = uint64.parse_or_null(s)
+		if n == null {
+			return null
+		}
+		return n as uint
+	}
 }

@@ -988,12 +988,6 @@ discards the output under extreme load (2026-12-24).
   are not, and there are no `names` (identifiers keep their Nomen names,
   except JS reserved words, which get a `$` prefix).
 
-## `parse_or_null` only where `parse` exists
-
-`int`, `float` and `float64` have it. The other widths (`uint64`, `int32`,
-`uint8`, …) have neither form; a `uint64` above the largest `int` can't be parsed
-at all.
-
 ## `--trace` untested on Linux at run time
 
 Traced programs build and link for `--arch aarch64` and `--arch c` with

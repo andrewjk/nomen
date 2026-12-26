@@ -148,15 +148,9 @@ function build_method_call(
 			if (mapped !== undefined) return mapped;
 		}
 		if (target_type === "Array" && name === "with") return `__array_with(${args.join(", ")})`;
-		if (target_type === "int" && name === "parse") return `__parse_int(${args[0]})`;
-		if (name === "parse" && (target_type === "float" || target_type === "float64")) {
-			return `__parse_float(${args[0]})`;
-		}
-		if (name === "parse_or_null" && target_type === "int") {
-			return `__parse_int_or_null(${args[0]})`;
-		}
-		if (name === "parse_or_null" && (target_type === "float" || target_type === "float64")) {
-			return `__parse_float_or_null(${args[0]})`;
+		if (name === "parse" || name === "parse_or_null") {
+			const parsed = number_parse_call(target_type, name, args[0]);
+			if (parsed !== undefined) return parsed;
 		}
 		const time = target_type === "Time" ? time_call(name, args) : undefined;
 		if (time !== undefined) return time;
@@ -692,4 +686,14 @@ function task_result_js(
 		return has_value ? `({ $tag: 0, ${ok_field}: __task_result(${task}) })` : `({ $tag: 0 })`;
 	}
 	return `((__tr) => __tr.$tag === 0 ? __tr : { $tag: 1, ${out_fail_field}: { $tag: ${member_tag}, ${member.params[0].name}: __tr.${stored_err!.name} } })(__task_result(${task}))`;
+}
+
+/** `int.parse(s)`, `uint8.parse_or_null(s)`, `float.parse(s)`, for every number type. */
+function number_parse_call(type: string, name: string, text: string): string | undefined {
+	const suffix = name === "parse" ? "" : "_or_null";
+	if (type === "float" || type === "float64") return `__parse_float${suffix}(${text})`;
+	if (type === "float32") return `__parse_float32${suffix}(${text})`;
+	const integer = /^(u?)int(\d*)$/.exec(type);
+	if (!integer) return undefined;
+	return `__parse_int${suffix}(${text}, ${integer[2] || 64}, ${!integer[1]})`;
 }

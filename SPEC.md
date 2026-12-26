@@ -6872,7 +6872,9 @@ logarithm of the length, so use a `Map` when the order doesn't matter.
 
 `int.parse` and `float.parse` read a number from the start of a string and give
 0 when there isn't one. `parse_or_null` is for input that may be wrong: the whole
-string has to be the number, or the result is `null`.
+string has to be the number, or the result is `null`. Every other width has both
+too (`uint8.parse`, `int32.parse_or_null`). `parse` gives the nearest number that
+fits, and `parse_or_null` gives `null` for one that doesn't.
 
 ```
 const a = int.parse("12px")               // 12

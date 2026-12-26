@@ -34,4 +34,30 @@ pub struct int16: Stringable, Hashable, Equatable {
 		return (self as int).to_string()
 	}
 
+	/**
+	 * Parse a base-10 integer from the start of `s` (see `int.parse`). A number too big for
+	 * an `int16` gives the largest one, and one too small the smallest.
+	 **/
+	pub func parse = (view string s, out int16) {
+		const n = int.parse(s)
+		if n < -32768 {
+			return -32768
+		}
+		if n > 32767 {
+			return 32767
+		}
+		return n as int16
+	}
+
+	/**
+	 * Parse all of `s` as a base-10 integer (see `int.parse_or_null`), or null when it isn't
+	 * one or doesn't fit in an `int16`.
+	 **/
+	pub func parse_or_null = (view string s, out int16?) {
+		const n = int.parse_or_null(s) ?? 32768
+		if n < -32768 || n > 32767 {
+			return null
+		}
+		return n as int16
+	}
 }

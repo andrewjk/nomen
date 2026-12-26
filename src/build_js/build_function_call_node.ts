@@ -102,7 +102,7 @@ function build_call(node: FunctionCallNode, status: BuildStatus): string {
 	}
 
 	// The C library's decimal parser is a trivial native helper.
-	if (name === "parse_int" && args.length === 1) return `__parse_int(${args[0]})`;
+	if (name === "parse_int" && args.length === 1) return `__parse_int(${args[0]}, 64, true)`;
 
 	// A free library function: emit its body on demand.
 	if (node.resolved_function?.is_library) queue_library_function(node.resolved_function, status);

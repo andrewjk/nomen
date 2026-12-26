@@ -34,4 +34,23 @@ pub struct int64: Stringable, Hashable, Equatable {
 		return (self as int).to_string()
 	}
 
+	/**
+	 * Parse a base-10 integer from the start of `s` (see `int.parse`). A number too big for
+	 * an `int64` gives the largest one, and one too small the smallest.
+	 **/
+	pub func parse = (view string s, out int64) {
+		return int.parse(s) as int64
+	}
+
+	/**
+	 * Parse all of `s` as a base-10 integer (see `int.parse_or_null`), or null when it isn't
+	 * one or doesn't fit in an `int64`.
+	 **/
+	pub func parse_or_null = (view string s, out int64?) {
+		const n = int.parse_or_null(s)
+		if n == null {
+			return null
+		}
+		return n as int64
+	}
 }

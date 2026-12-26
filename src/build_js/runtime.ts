@@ -338,10 +338,19 @@ function __utf8_encode(code_point) {
 }
 
 // int.parse, like C's atoll: leading whitespace and a sign allowed, parsing
-// stops at the first non-digit, and no digits gives 0.
-function __parse_int(text) {
+// stops at the first non-digit, and no digits gives 0. A number out of the
+// type's range gives the nearest one in it.
+function __parse_int(text, bits, signed) {
 	const m = /^[ \\t\\n\\v\\f\\r]*([+-]?[0-9]+)/.exec(text);
-	return m ? BigInt.asIntN(64, BigInt(m[1])) : 0n;
+	if (!m) return 0n;
+	const n = BigInt(m[1].replace("+", ""));
+	const [least, most] = __int_range(bits, signed);
+	return n < least ? least : n > most ? most : n;
+}
+
+function __int_range(bits, signed) {
+	const size = 1n << BigInt(signed ? bits - 1 : bits);
+	return [signed ? -size : 0n, size - 1n];
 }
 
 // float.parse, like C's strtod: the longest decimal prefix (after leading
@@ -354,10 +363,11 @@ function __parse_float(text) {
 }
 
 // int.parse_or_null and float.parse_or_null: the whole text is the number.
-function __parse_int_or_null(text) {
+function __parse_int_or_null(text, bits, signed) {
 	if (!/^[+-]?[0-9]+$/.test(text)) return null;
 	const n = BigInt(text.replace(/^[+]/, ""));
-	return BigInt.asIntN(64, n) === n ? n : null;
+	const [least, most] = __int_range(bits, signed);
+	return n < least || n > most ? null : n;
 }
 
 function __parse_float_or_null(text) {
@@ -367,6 +377,17 @@ function __parse_float_or_null(text) {
 	if (!/^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/.test(text)) return null;
 	const v = Number(text);
 	return Number.isFinite(v) ? v : null;
+}
+
+function __parse_float32(text) {
+	return Math.fround(__parse_float(text));
+}
+
+function __parse_float32_or_null(text) {
+	const v = __parse_float_or_null(text);
+	if (v === null) return null;
+	const narrow = Math.fround(v);
+	return Number.isFinite(v) && !Number.isFinite(narrow) ? null : narrow;
 }
 
 function __dispatch(self, name, ...args) {

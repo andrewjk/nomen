@@ -115,3 +115,30 @@ true false true false false 2.0 2.0`,
 		{ js: true },
 	);
 });
+
+batch.test(
+	"every width has parse and parse_or_null",
+	`
+import System
+pub func main = () {
+	Console.write_line("\\{uint64.parse("18446744073709551615")} \\{uint64.parse("99999999999999999999")} \\{uint64.parse(" +42x")} \\{uint64.parse("-3")} \\{uint64.parse("18446744073709551616")}")
+	const a = uint64.parse_or_null("18446744073709551615") ?? 0
+	const b = uint64.parse_or_null("18446744073709551616")
+	const c = uint64.parse_or_null("-0") ?? 7
+	const d = uint64.parse_or_null("-1")
+	Console.write_line("\\{a} \\{b == null} \\{c} \\{d == null} \\{uint64.parse_or_null("") == null} \\{uint64.parse_or_null("+") == null}")
+	Console.write_line("\\{uint.parse("18446744073709551615")} \\{uint.parse_or_null("12") ?? 0} \\{uint.parse_or_null("1x") == null}")
+	Console.write_line("\\{int8.parse("-200")} \\{int8.parse("200")} \\{int8.parse("-128")} \\{int8.parse_or_null("-128") ?? 0} \\{int8.parse_or_null("128") == null} \\{int8.parse_or_null("x") == null}")
+	Console.write_line("\\{int16.parse("-40000")} \\{int16.parse_or_null("32767") ?? 0} \\{int16.parse_or_null("32768") == null}")
+	Console.write_line("\\{int32.parse("-3000000000")} \\{int32.parse("12abc")} \\{int32.parse_or_null("-2147483648") ?? 0} \\{int32.parse_or_null("2147483648") == null}")
+	Console.write_line("\\{int64.parse("-9223372036854775808")} \\{int64.parse_or_null("9223372036854775807") ?? 0} \\{int64.parse_or_null("9223372036854775808") == null}")
+	Console.write_line("\\{uint8.parse("-1")} \\{uint8.parse("256")} \\{uint8.parse_or_null("255") ?? 0} \\{uint8.parse_or_null("256") == null} \\{uint8.parse_or_null("-1") == null}")
+	Console.write_line("\\{uint16.parse("70000")} \\{uint16.parse_or_null("65535") ?? 0} \\{uint16.parse_or_null("65536") == null}")
+	Console.write_line("\\{uint32.parse("4294967296")} \\{uint32.parse_or_null("4294967295") ?? 0} \\{uint32.parse_or_null("4294967296") == null}")
+	Console.write_line("\\{float32.parse("0.5x")} \\{float32.parse_or_null("2.5") ?? 0.0} \\{float32.parse_or_null("1e39") == null} \\{float32.parse_or_null("inf") == null} \\{float32.parse_or_null("abc") == null}")
+}
+`,
+	"parse_every_width",
+	"18446744073709551615 18446744073709551615 42 0 18446744073709551615\n18446744073709551615 true 0 true true true\n18446744073709551615 12 true\n-128 127 -128 -128 true true\n-32768 32767 true\n-2147483648 12 -2147483648 true\n-9223372036854775808 9223372036854775807 true\n0 255 255 true true\n65535 65535 true\n4294967295 4294967295 true\n0.5 2.5 true false true\n",
+	{ js: true, raw: true },
+);

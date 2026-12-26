@@ -42,4 +42,65 @@ pub struct uint64: Stringable, Hashable, Equatable {
 		return sb.to_string()
 	}
 
+	/**
+	 * Parse a base-10 integer from the start of `s` (see `int.parse`). A number too big for
+	 * a `uint64` gives the largest one, and one too small the smallest.
+	 **/
+	pub func parse = (view string s, out uint64) {
+		const len = s.length
+		var i = 0
+		while i < len && s.at(i).is_ascii_space() {
+			i += 1
+		}
+		if i < len && s.at(i) == '-' {
+			return 0
+		}
+		if i < len && s.at(i) == '+' {
+			i += 1
+		}
+		var uint64 n = 0
+		while i < len; i += 1 {
+			const d = (s.at(i) as int) - 48
+			if d < 0 || d > 9 {
+				break
+			}
+			if n > 1844674407370955161 || (n == 1844674407370955161 && d > 5) {
+				return 0xffffffffffffffff
+			}
+			n = n * 10 + (d as uint64)
+		}
+		return n
+	}
+
+	/**
+	 * Parse all of `s` as a base-10 integer (see `int.parse_or_null`), or null when it isn't
+	 * one or doesn't fit in a `uint64`.
+	 **/
+	pub func parse_or_null = (view string s, out uint64?) {
+		const len = s.length
+		var i = 0
+		var negative = false
+		if len > 0 && (s.at(0) == '-' || s.at(0) == '+') {
+			negative = s.at(0) == '-'
+			i = 1
+		}
+		if i == len {
+			return null
+		}
+		var uint64 n = 0
+		while i < len; i += 1 {
+			const d = (s.at(i) as int) - 48
+			if d < 0 || d > 9 {
+				return null
+			}
+			if n > 1844674407370955161 || (n == 1844674407370955161 && d > 5) {
+				return null
+			}
+			n = n * 10 + (d as uint64)
+		}
+		if negative && n != 0 {
+			return null
+		}
+		return n
+	}
 }
