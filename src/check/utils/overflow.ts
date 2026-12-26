@@ -196,6 +196,11 @@ export function lowest(node: BaseNode, status: CheckStatus, before?: Before): nu
 	return new Asker(status, before, 0).limit(node, false);
 }
 
+/** The largest value `node` can have, if known. */
+export function highest(node: BaseNode, status: CheckStatus, before?: Before): number | undefined {
+	return new Asker(status, before, 0).limit(node, true);
+}
+
 /** Reads limits off the facts recorded in one status. */
 class Asker {
 	constructor(
@@ -357,7 +362,17 @@ class Asker {
 					const inward = op === (up ? "-" : "+");
 					if (k !== undefined && inward) {
 						const wraps = up ? "down" : "up";
-						if (stays_in_range(wraps, op as "+" | "-", left_value, right_value, this.status)) {
+						if (
+							stays_in_range(
+								wraps,
+								op as "+" | "-",
+								left_value,
+								right_value,
+								this.status,
+								this.before,
+								this.depth + 1,
+							)
+						) {
 							beyond += k;
 						}
 					}

@@ -362,3 +362,138 @@ describe("facts every path keeps", () => {
 	];
 	test.each(accepted)("accepts: %s", (_name, body) => expect(messages(body)).toEqual([]));
 });
+
+describe("index facts after a branch", () => {
+	const errors = (body: string): string[] =>
+		parse_program(`import System
+
+func f = (ref List<int> xs, int b, int e, bool c, out int) {
+	const three = [1, 2, 3]
+${body}
+	return 0
+}
+pub func main = () {
+	var xs = List<int>()
+	Console.write_line("\\{f(ref xs, 0, 0, true)}")
+}
+`).errors.map((e) => e.message.split("\n")[0]);
+
+	const rejected: [string, string][] = [
+		[
+			"a list cleared in one arm",
+			`	if b >= 0 && b < xs.length {
+		if c { xs.clear() }
+		return xs.at(b)
+	}`,
+		],
+		[
+			"a list popped in a switch arm",
+			`	if b >= 0 && b < xs.length {
+		switch {
+			case e == 1 { const _ = xs.pop() }
+			case e == 2 { return 1 }
+		}
+		return xs.at(b)
+	}`,
+		],
+		[
+			"a list cleared in one arm, before a loop's next read",
+			`	for i of 0..xs.length {
+		if c { xs.clear() }
+		if xs.at(i) == e { return i }
+	}`,
+		],
+		[
+			"a const that named the length",
+			`	const n = xs.length
+	if n > 0 {
+		if c { xs.clear() }
+		return xs.at(n - 1)
+	}`,
+		],
+		[
+			"a remainder of a number that may be negative",
+			`	const w = b % 3
+	if w < xs.length { return xs.at(w) }`,
+		],
+		["a remainder used directly", `	if b % 3 < xs.length { return xs.at(b % 3) }`],
+		["a literal minus the guarded index", `	if b >= 5 && b < xs.length { return xs.at(5 - b) }`],
+		[
+			"a literal minus the guarded index, named",
+			`	if b >= 5 && b < xs.length {
+		const j = 5 - b
+		return xs.at(j)
+	}`,
+		],
+		[
+			"a guard on a literal minus the index",
+			`	if b >= 0 && 5 - b < xs.length { return xs.at(b) }`,
+		],
+		[
+			"below a number that may be more than the length",
+			`	if e >= 3 && e < 10 && b >= 0 && b < e { return three.at(b) }`,
+		],
+	];
+	for (const [name, body] of rejected) {
+		test(`${name} is rejected`, () => {
+			expect(errors(body)[0]).toMatch(/^Parameter constraint/);
+		});
+	}
+
+	const accepted: [string, string][] = [
+		[
+			"a branch that leaves the list alone",
+			`	if b >= 0 && b < xs.length {
+		if c { Console.write_line("same") }
+		return xs.at(b)
+	}`,
+		],
+		[
+			"a branch that narrows the index",
+			`	if b >= 0 && b < xs.length {
+		if b < 3 { Console.write_line("small") }
+		return xs.at(b)
+	}`,
+		],
+		[
+			"a list cleared in an arm that returns",
+			`	if b >= 0 && b < xs.length {
+		if c {
+			xs.clear()
+			return 1
+		}
+		return xs.at(b)
+	}`,
+		],
+		[
+			"a remainder of a number that isn't negative",
+			`	if b >= 0 {
+		const w = b % 3
+		return three.at(w)
+	}`,
+		],
+		["a literal minus an index in range", `	if b >= 0 && b < 3 { return three.at(2 - b) }`],
+		[
+			"a literal minus an index in range, named",
+			`	if b >= 0 && b < 3 {
+		const j = 2 - b
+		return three.at(j)
+	}`,
+		],
+		[
+			"below a number that is at most the length",
+			`	if e < 4 && b >= 0 && b < e { return three.at(b) }`,
+		],
+		// These sent the overflow check round for ever.
+		["a sum compared with a guarded number", `	if 4 <= b { if b - 2 == e { return 1 } }`],
+		[
+			"a number compared with itself moved",
+			`	if b >= 0 && b < xs.length && b - 2 == b { return 1 }`,
+		],
+	];
+	for (const [name, body] of accepted) {
+		test(`${name} is accepted`, () => {
+			expect(errors(body)).toEqual([]);
+		});
+	}
+});

@@ -778,7 +778,7 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 			// the variable is reassigned inside, so the bound ESTABLISHES the
 			// variable's range for the body (overwrite). For an `if` guard the
 			// bound NARROWS (take the tightest upper).
-			const hi = bound.op === "<=" ? num.upper : num.lower;
+			const hi = bound.op === "<=" ? num.upper : num.upper - 1;
 			if (is_loop) {
 				var_decl.range_upper = hi;
 			} else {
@@ -822,7 +822,7 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 		// `j >= E` means j's min is E.
 		const num = numeric_interval(string_to_node(bound.expr), status);
 		if (num) {
-			const lo = bound.op === ">=" ? num.lower : num.upper;
+			const lo = bound.op === ">=" ? num.lower : num.lower + 1;
 			if (var_decl.range_lower === undefined || lo > var_decl.range_lower)
 				var_decl.range_lower = lo;
 			if (path_entry) {
@@ -1016,7 +1016,13 @@ export function merge_path_bounds(status: CheckStatus, arms: CheckStatus[]) {
 export function merge_scalar_bounds(status: CheckStatus, arms: CheckStatus[]) {
 	if (arms.length === 0) return;
 	for (const [i, value] of status.values.entries()) {
-		if (!is_writable_binding(value)) continue;
+		if (!is_writable_binding(value)) {
+			drop_lost_facts(
+				value,
+				arms.map((a) => a.values[i]),
+			);
+			continue;
+		}
 		const [first, ...rest] = arms.map((a) => a.values[i]);
 		const merge = <T>(pick: (v: StackValue) => T, join: (a: T, b: T) => T): T =>
 			rest.reduce((acc, v) => join(acc, pick(v)), pick(first));
@@ -1063,6 +1069,47 @@ export function merge_scalar_bounds(status: CheckStatus, arms: CheckStatus[]) {
 			value.type = first.type;
 		}
 	}
+}
+
+/**
+ * A name that can't be assigned keeps its value through a branch, but not every
+ * fact about it: `b < xs.length` dies in an arm that changes `xs`.
+ */
+function drop_lost_facts(value: StackValue, arms: StackValue[]) {
+	const kept = (pick: (v: StackValue) => string[] | undefined) =>
+		pick(value)?.filter((e) => arms.every((a) => pick(a)?.includes(e)));
+	const still = <T>(pick: (v: StackValue) => T) =>
+		arms.every((a) => pick(a) === pick(value)) ? pick(value) : undefined;
+	// An arm that narrowed the name has a newer single bound, and the old one
+	// in its list.
+	const latest = (
+		one: (v: StackValue) => string | undefined,
+		...lists: ((v: StackValue) => string[] | undefined)[]
+	) => {
+		const expr = one(value);
+		if (expr === undefined) return undefined;
+		const holds = (a: StackValue) => one(a) === expr || lists.some((l) => l(a)?.includes(expr));
+		return arms.every(holds) ? expr : undefined;
+	};
+	Object.assign(value, {
+		upper_bound_expr: latest(
+			(v) => v.upper_bound_expr,
+			(v) => v.upper_bound_exprs,
+			(v) => v.upper_bound_inclusive_exprs,
+		),
+		lower_bound_expr: latest(
+			(v) => v.lower_bound_expr,
+			(v) => v.lower_bound_exprs,
+			(v) => v.lower_bound_inclusive_exprs,
+		),
+		upper_bound_exprs: kept((v) => v.upper_bound_exprs),
+		lower_bound_exprs: kept((v) => v.lower_bound_exprs),
+		upper_bound_inclusive_exprs: kept((v) => v.upper_bound_inclusive_exprs),
+		lower_bound_inclusive_exprs: kept((v) => v.lower_bound_inclusive_exprs),
+		nonzero_exprs: kept((v) => v.nonzero_exprs),
+		alias_of: still((v) => v.alias_of),
+		defined_as: still((v) => v.defined_as),
+	});
 }
 
 /**
@@ -1155,7 +1202,7 @@ export function apply_shifted_bound(condition: BaseNode, status: CheckStatus, is
 	const rnum = numeric_interval(op.right_value, status);
 	if (rnum) {
 		if (op.op === "<" || op.op === "<=") {
-			const hi = op.op === "<=" ? rnum.lower - offset + 1 : rnum.lower - offset;
+			const hi = op.op === "<=" ? rnum.upper - offset : rnum.upper - 1 - offset;
 			// Loop body: establish (overwrite) the upper bound; `if` guard: narrow.
 			if (is_loop) {
 				var_decl.range_upper = hi;
@@ -1593,14 +1640,17 @@ export function track_assignment_bounds(
 		}
 	}
 
-	// 2) Modulo range: `var int idx = a % b` → 0 <= idx < b
+	// 2) Modulo range: `var int idx = a % b` → 0 <= idx < b, or -b < idx when
+	//    `a` may be negative
 	//    (only when b is a positive compile-time constant)
 	if (value.node_type === "op") {
 		const op = value as OperationNode;
 		if (op.op === "%") {
 			const right_const = int_literal(op.right_value);
+			// The remainder takes the dividend's sign: `-1 % 3` is `-1`.
+			const floor = (n: number) => ((lowest(op.left_value, status, before) ?? -1) >= 0 ? 0 : 1 - n);
 			if (right_const !== undefined && right_const > 0) {
-				decl.range_lower = 0;
+				decl.range_lower = floor(right_const);
 				decl.range_upper = right_const;
 			} else if (op.right_value.node_type === "value") {
 				// b is a runtime variable; track its bound if known
@@ -1608,7 +1658,7 @@ export function track_assignment_bounds(
 				const right_decl = status.values.findLast((v) => v.name === right_name);
 				if (right_decl?.const_value !== undefined && typeof right_decl.const_value === "number") {
 					if (right_decl.const_value > 0) {
-						decl.range_lower = 0;
+						decl.range_lower = floor(right_decl.const_value);
 						decl.range_upper = right_decl.const_value;
 					}
 				}
@@ -1767,7 +1817,7 @@ export function track_assignment_bounds(
 	}
 }
 
-function int_literal(node: BaseNode): number | undefined {
+export function int_literal(node: BaseNode): number | undefined {
 	if (node.node_type === "value") {
 		const vn = node as ValueNode;
 		if (/^[+-]?\d+$/.test(vn.value)) return parseInt(vn.value, 10);
@@ -2088,14 +2138,15 @@ export function apply_negated_bounds(
 		const num = numeric_interval(expr_node, status);
 		if (num) {
 			if (rel === "<") {
-				if (var_decl.range_upper === undefined || num.lower < var_decl.range_upper)
-					var_decl.range_upper = num.lower;
+				const hi = num.upper - 1;
+				if (var_decl.range_upper === undefined || hi < var_decl.range_upper)
+					var_decl.range_upper = hi;
 			} else if (rel === "<=") {
 				const hi = num.upper;
 				if (var_decl.range_upper === undefined || hi < var_decl.range_upper)
 					var_decl.range_upper = hi;
 			} else if (rel === ">") {
-				const lo = num.upper;
+				const lo = num.lower + 1;
 				if (var_decl.range_lower === undefined || lo > var_decl.range_lower)
 					var_decl.range_lower = lo;
 			} else {

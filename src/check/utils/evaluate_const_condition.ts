@@ -918,6 +918,8 @@ function evaluate_operation(
 		let var_name: string | undefined;
 		let offset = 0;
 		const left = op.left_value;
+		// What the offset is added to.
+		let base: BaseNode = left;
 		if (left.node_type === "value") {
 			var_name = (left as ValueNode).value;
 		} else if (left.node_type === "op") {
@@ -928,9 +930,11 @@ function evaluate_operation(
 				if (lc !== undefined && lop.right_value.node_type === "value") {
 					if (lop.op === "-") return compare_subtraction(lc, lop.right_value, op, status);
 					var_name = (lop.right_value as ValueNode).value;
+					base = lop.right_value;
 					offset = lc;
 				} else if (rc !== undefined && lop.left_value.node_type === "value") {
 					var_name = (lop.left_value as ValueNode).value;
+					base = lop.left_value;
 					offset = lop.op === "+" ? rc : -rc;
 				}
 			}
@@ -959,7 +963,7 @@ function evaluate_operation(
 			const ni =
 				vdecl.range_lower !== undefined && vdecl.range_upper !== undefined
 					? { lower: vdecl.range_lower, upper: vdecl.range_upper }
-					: numeric_interval(left, status);
+					: numeric_interval(base, status);
 			if (ni) {
 				if (vlo === undefined) vlo = ni.lower;
 				if (vhi === undefined) vhi = ni.upper;
@@ -988,60 +992,14 @@ function evaluate_operation(
 			}
 		}
 
-		if (!have_left || !rint) {
-			// Alias-through-arithmetic: when the left variable and the right
-			// expression refer to the same runtime value (one aliases the
-			// other, possibly through a ±c offset), the comparison reduces to
-			// `E + left_off OP E + right_off`, determined entirely by the
-			// offset difference. This proves e.g.
-			//   n - 1 < list.length   (n aliases list.length)
-			//   i < self.length       (i is a param bound to n-1, alias_of carries the shift)
-			const right_str = expr_to_string(op.right_value, status);
-			if (right_str) {
-				// Left identity: the variable's alias_of (e.g. "list.length"
-				// or "list.length - 1" for a shifted argument) plus the
-				// decomposed arithmetic offset from the comparison's left side.
-				const la = vdecl.alias_of ? parse_offset_expr(vdecl.alias_of) : undefined;
-				const left_base = la ? la.base : var_name;
-				const left_off = (la ? la.offset : 0) + offset;
-				// Right identity: follow its variable's alias too — but only
-				// when the resolved string doesn't already incorporate it.
-				// expr_to_string resolves one alias level while building the
-				// path, so `self.length` against receiver `self.text` arrives
-				// as "self.text.length" with `self` still aliasing
-				// "self.text": following again would de-resolve to
-				// "self.text" and miss the identity. The startsWith check
-				// detects the incorporated case (a chained bare-variable
-				// alias like `n` → `m` → `list.length` never prefix-matches,
-				// so it still follows).
-				const right_base_name = right_str.split(".")[0];
-				const rdecl = status.values.findLast((v) => v.name === right_base_name);
-				const ra = rdecl?.alias_of ? parse_offset_expr(rdecl.alias_of) : undefined;
-				const right_base =
-					ra && !(right_str === ra.base || (ra.offset === 0 && right_str.startsWith(ra.base + ".")))
-						? ra.base
-						: right_str;
-				const right_off = ra ? ra.offset : 0;
-				if (left_base === right_base) {
-					const d = left_off - right_off;
-					switch (op.op) {
-						case "<":
-							return d < 0;
-						case "<=":
-							return d <= 0;
-						case ">":
-							return d > 0;
-						case ">=":
-							return d >= 0;
-					}
-				}
-			}
-			return undefined;
-		}
+		const related = compare_through_alias(op, vdecl, var_name, offset, status);
+		if (related === true || !have_left || !rint) return related;
 
 		// When the right side is itself an interval (e.g. `arr.length` on a
 		// fixed array → [len, len+1)), use its lower bound as the concrete value.
+		// Above, the left has to clear the largest value the right may have.
 		const r = rint.lower;
+		const r_max = rint.upper - 1;
 
 		// max/min of (v + offset)
 		const max_v = vhi! - 1 + offset;
@@ -1057,15 +1015,73 @@ function evaluate_operation(
 				if (max_v <= r) return true;
 				return undefined;
 			case ">":
-				if (min_v > r) return true;
+				if (min_v > r_max) return true;
 				return undefined;
 			case ">=":
-				if (min_v >= r) return true;
+				if (min_v >= r_max) return true;
 				if (min_v < r) return min_v === r ? "unsafe" : false;
 				return undefined;
 			default:
 				return undefined;
 		}
+	}
+
+	/** A comparison of a value with itself moved by a constant, or undefined. */
+	function compare_through_alias(
+		op: OperationNode,
+		vdecl: StackValue,
+		var_name: string,
+		offset: number,
+		status: CheckStatus,
+	): boolean | undefined {
+		// Alias-through-arithmetic: when the left variable and the right
+		// expression refer to the same runtime value (one aliases the
+		// other, possibly through a ±c offset), the comparison reduces to
+		// `E + left_off OP E + right_off`, determined entirely by the
+		// offset difference. This proves e.g.
+		//   n - 1 < list.length   (n aliases list.length)
+		//   i < self.length       (i is a param bound to n-1, alias_of carries the shift)
+		const right_str = expr_to_string(op.right_value, status);
+		if (right_str) {
+			// Left identity: the variable's alias_of (e.g. "list.length"
+			// or "list.length - 1" for a shifted argument) plus the
+			// decomposed arithmetic offset from the comparison's left side.
+			const la = vdecl.alias_of ? parse_offset_expr(vdecl.alias_of) : undefined;
+			const left_base = la ? la.base : var_name;
+			const left_off = (la ? la.offset : 0) + offset;
+			// Right identity: follow its variable's alias too — but only
+			// when the resolved string doesn't already incorporate it.
+			// expr_to_string resolves one alias level while building the
+			// path, so `self.length` against receiver `self.text` arrives
+			// as "self.text.length" with `self` still aliasing
+			// "self.text": following again would de-resolve to
+			// "self.text" and miss the identity. The startsWith check
+			// detects the incorporated case (a chained bare-variable
+			// alias like `n` → `m` → `list.length` never prefix-matches,
+			// so it still follows).
+			const right_base_name = right_str.split(".")[0];
+			const rdecl = status.values.findLast((v) => v.name === right_base_name);
+			const ra = rdecl?.alias_of ? parse_offset_expr(rdecl.alias_of) : undefined;
+			const right_base =
+				ra && !(right_str === ra.base || (ra.offset === 0 && right_str.startsWith(ra.base + ".")))
+					? ra.base
+					: right_str;
+			const right_off = ra ? ra.offset : 0;
+			if (left_base === right_base) {
+				const d = left_off - right_off;
+				switch (op.op) {
+					case "<":
+						return d < 0;
+					case "<=":
+						return d <= 0;
+					case ">":
+						return d > 0;
+					case ">=":
+						return d >= 0;
+				}
+			}
+		}
+		return undefined;
 	}
 
 	/** `c - v OP right`, from the range of `v`. */
@@ -1078,7 +1094,11 @@ function evaluate_operation(
 		const right = numeric_interval(op.right_value, status);
 		const decl = status.values.findLast((d) => d.name === (v as ValueNode).value);
 		if (!right || !decl) return undefined;
-		return evaluate_range_bound(subtracted_range(c, decl), op.op, right.lower);
+		// The right side may itself be a range (`n` in `5 - i > n`): the comparison
+		// has to hold for its worst value, and fails only if there is just one.
+		const worst = op.op[0] === "<" ? right.lower : right.upper - 1;
+		const holds = evaluate_range_bound(subtracted_range(c, decl), op.op, worst);
+		return holds === false && right.upper - right.lower > 1 ? undefined : holds;
 	}
 
 	function int_literal_node(node: import("../../nodes/BaseNode.ts").default): number | undefined {

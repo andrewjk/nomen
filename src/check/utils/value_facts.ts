@@ -18,7 +18,7 @@ import {
 	literal_text,
 	NON_NEGATIVE_FIELDS,
 } from "./evaluate_const_condition.ts";
-import { expr_to_string } from "./flow_bounds.ts";
+import { expr_to_string, int_literal } from "./flow_bounds.ts";
 import { starts_counter, stays_in_range, subtracted_range } from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
@@ -148,7 +148,7 @@ export default function value_facts(
 			// sweeps every stored fact referencing it.
 			let offset_token: string | undefined;
 			let offset_token_sign = 1;
-			if (!base_name && !base_path) {
+			if (!base_name && !base_path && int_literal(pop.left_value) === undefined) {
 				const tok = (n: BaseNode): string | undefined =>
 					n.node_type === "value" && /^[A-Za-z_]\w*$/.test((n as ValueNode).value)
 						? (n as ValueNode).value

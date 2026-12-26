@@ -1193,3 +1193,35 @@ Each write is right, but the prover can't show it (2026-12-25):
   into `x - n >= 0`.
 - `if r.low < 100 { r.high = 100 }`, with `high >= low` on the field: a guard on a field
   isn't used for its sibling.
+
+## C backend: a returned view in an array literal
+
+`const t = [doc.head(), "x"]`, where `head` is `(self, out view string)`, passes
+`nomen check` and fails in clang: the literal is built as `nomen_string t[]` from a
+`nomen_view` (2026-12-26).
+
+## Equal lengths in a contract are never checked
+
+`func f = (ref List<int> a, List<int> b: b.length == a.length)` compiles, and its body
+may use a bound on one length for the other, but no call has to prove it: the clause
+is taken out of the contract (`strip_length_equalities`, `src/check/utils/flow_bounds.ts`)
+because two run-time lengths could rarely be proved equal. So `f(ref three, five)` is
+accepted, and the body reads out of bounds. The body also keeps the equality after
+`a.clear()`. Now that `if a.length == b.length` leaves a fact, a call could be asked for
+it, which would be a breaking change (2026-12-26).
+
+## The cancel watchdog may read a finished task
+
+`__nomen_cwatch_main` (`src/build_common/cancel_watch_runtime.ts`) reads the future a
+parked fiber waits for, holding `__nomen_fq_mu`. `__nomen_fiber_schedule` claims a
+fiber without that lock, so the fiber can wake and free the future in between. Found by
+reading (2026-12-26); it needs a cancelled task that is overdue at that moment.
+
+## Correct index code the prover rejects
+
+All of these are safe and fail with "Parameter constraint cannot be verified"
+(checked 2026-12-26): binary search (`mid = lo + (hi - lo) / 2`), a loop
+counting down with `xs.at(n - 1)`, and `px.at(y * w + x)` after guards on `x`,
+`y` and `px.length == w * h`. Ideas for each are in
+[docs/langs/FIRE.md](./docs/langs/FIRE.md) and
+[docs/langs/ZED.md](./docs/langs/ZED.md).
