@@ -11,7 +11,8 @@
  **/
 // Laid out and probed like Map (see Map.nm): a 32-bit control word per slot in
 // `used` (0 when empty, else the value's hash tag), and groups of 8 slots whose
-// tags are compared at once, or a walk slot by slot in a table of 8.
+// tags are compared at once, or a walk slot by slot in a table of 8. The values
+// and tags share one allocation, which `slots` owns.
 pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	/**
 	 * The number of values in the set.
@@ -33,9 +34,9 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	pub func add = (ref self { slots, used }, mv T value) {
 		var int cap = self.slots.cap
 		// The first insert allocates through rehash: an empty set's load
-		// test (0 >= 0) passes, and rehash on an empty table allocates the
-		// same two buffers. Keeping the allocs out of line keeps them (and
-		// the registers they need) out of every insert's prologue.
+		// test (0 >= 0) passes, and rehash allocates the empty
+		// table. Keeping the alloc out of line keeps it (and the registers it
+		// needs) out of every insert's prologue.
 		// `new_cap` is annotated: a generic mono body is not re-checked, so an
 		// inferred `cap * 2` would reach the C backend untyped.
 		if self.length * 4 >= cap * 3 {
@@ -299,20 +300,18 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	/**
 	 * A deep copy: a new set with an independent copy of every value.
 	 **/
-	// Member slabs are fresh (`slots` deep-copied per element, `used`
-	// copied word by word). The u32-word buffers are copied through their own
-	// primitives — `Buffer.copy` is T_SIZE-aware (8-byte loads for `int`), which
-	// would read past a 4-byte-per-slot `alloc_u32` slab. Class/trait elements
-	// route to HandleBuffer, which has no copy — the checker rejects the call (the
-	// shape is also unreachable today since `T: Hashable + Equatable` cannot be a
-	// trait without trait-conformance syntax).
+	// `Buffer.copy` copies each value deeply; the tags are plain words. Class/trait
+	// elements route to HandleBuffer, which has no copy — the checker rejects the
+	// call (the shape is also unreachable today since `T: Hashable + Equatable`
+	// cannot be a trait without trait-conformance syntax).
 	pub func copy = (self, out Set<T>) {
 		var dst = Set<T>()
 		dst.slots = self.slots.copy()
-		dst.used.alloc_u32(self.slots.cap)
-		var i = 0
-		while i < self.slots.cap; i += 1 {
-			dst.used.store_u32(i, self.used.load_u32(i))
+		const cap = self.slots.cap
+		if cap > 0 {
+			dst.slots.data = realloc(dst.slots.data, cap * (T_SIZE + 4))
+			dst.used.init_view(dst.slots.data + (cap * T_SIZE) as uint64, cap)
+			memcpy(dst.used.data, self.used.data, cap * 4)
 		}
 		dst.length = self.length
 		return dst
@@ -411,6 +410,14 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		return g + self.used.first_match(free)
 	}
 
+	// The values' block holds the tags too. The view of them is cleared first:
+	// the fields are destroyed again where the set goes out of scope, and must
+	// find nothing.
+	func #destroy = (ref self { slots, used }) {
+		self.used.clear_view()
+		self.slots.destroy()
+	}
+
 	/**
 	 * Internal: rebuild the table with capacity `new_cap`.
 	 **/
@@ -424,8 +431,9 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		var Buffer<int> old_used = mv self.used swap Buffer<int>()
 		var int old_cap = old_slots.cap
 
-		self.slots.alloc(new_cap)
-		self.used.alloc_u32(new_cap)
+		// One zeroed block: the values, then the tags.
+		self.slots.init_view(calloc(new_cap, T_SIZE + 4), new_cap)
+		self.used.init_view(self.slots.data + (new_cap * T_SIZE) as uint64, new_cap)
 
 		// Each value moves as raw bytes: nothing is copied deeply, and no `#destroy`
 		// runs, since every one of them lives on in the new block.
@@ -440,7 +448,6 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		}
 		free(old_slots.data)
 		old_slots.clear_view()
-		free(old_used.data)
 		old_used.clear_view()
 	}
 }

@@ -32,6 +32,10 @@
 // `tag & (cap - 8)` is the first slot of the home group, for any hash. It comes
 // from the control word, so rehash and `remove` never call `key.hash()` again.
 //
+// The keys, the values and the tags share one allocation, as `rehash` lays it
+// out: `keys` owns it, and `values` and `used` are views into it. Three
+// allocations, and three frees, were half the cost of a small map.
+//
 // The table grows when it would pass 3/4 full. The tag mixes the key's hash
 // first: int keys hash to themselves, and dense ones would fill whole groups.
 pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>, SlotWalkable {
@@ -77,9 +81,9 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	pub func set = (ref self { keys, used, values }, mv TK key, mv TV value) {
 		var int cap = self.keys.cap
 		// The first insert allocates through rehash: an empty map's load
-		// test (0 >= 0) passes, and rehash on an empty table allocates the
-		// same three buffers. Keeping the allocs out of line keeps them (and
-		// the registers they need) out of every insert's prologue.
+		// test (0 >= 0) passes, and rehash allocates the empty
+		// table. Keeping the alloc out of line keeps it (and the registers it
+		// needs) out of every insert's prologue.
 		// `new_cap` is annotated: a generic mono body is not re-checked, so an
 		// inferred `cap * 2` would reach the C backend untyped.
 		if self.length * 4 >= cap * 3 {
@@ -685,14 +689,15 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	 * A deep copy: a new map with an independent copy of every key and value. Not available
 	 * for class or trait keys or values.
 	 **/
-	// Every member slab is fresh (keys/values deep-copied per element, `used`
-	// copied word by word). The u32-word buffers are copied through their own
-	// primitives — `Buffer.copy` is T_SIZE-aware (8-byte loads for `int`), which would
-	// read past a 4-byte-per-slot `alloc_u32` slab. Class/trait members route to
-	// HandleBuffer, which has no copy — the checker rejects the call; see the copy gate
-	// in check_access_node.
+	// `Buffer.copy` copies each key and value deeply; the tags are plain words.
+	// Class/trait members route to HandleBuffer, which has no copy — the checker
+	// rejects the call; see the copy gate in check_access_node.
 	pub func copy = (self, out Map<TK, TV>) {
 		var dst = Map<TK, TV>()
+		const cap = self.keys.cap
+		if cap == 0 {
+			return dst
+		}
 		// A map whose keys or values can't be copied is never copied: the checker rejects the call.
 		if TK_COPY_SHARES {
 			panic("copy() would share the keys")
@@ -702,12 +707,15 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if TV_COPY_SHARES {
 			panic("copy() would share the values")
 		} else {
-			dst.values = self.values.copy()
-		}
-		dst.used.alloc_u32(self.keys.cap)
-		var i = 0
-		while i < self.keys.cap; i += 1 {
-			dst.used.store_u32(i, self.used.load_u32(i))
+			// The copied values move into the keys' block, with the tags after them.
+			var values = self.values.copy()
+			dst.keys.data = realloc(dst.keys.data, cap * (TK_SIZE + TV_SIZE + 4))
+			dst.values.init_view(dst.keys.data + (cap * TK_SIZE) as uint64, cap)
+			dst.used.init_view(dst.values.data + (cap * TV_SIZE) as uint64, cap)
+			memcpy(dst.values.data, values.data, cap * TV_SIZE)
+			memcpy(dst.used.data, self.used.data, cap * 4)
+			free(values.data)
+			values.clear_view()
 		}
 		dst.length = self.length
 		return dst
@@ -831,6 +839,25 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		return g + self.used.first_match(free)
 	}
 
+	// The keys' block holds the whole table, so only the values' contents and
+	// that block are freed here. The views are cleared first: the fields are
+	// destroyed again where the map goes out of scope, and must find nothing.
+	func #destroy = (ref self { keys, used, values }) {
+		if TV_IS_PLAIN {
+			self.values.clear_view()
+		} else {
+			var i = 0
+			while i < self.values.cap; i += 1 {
+				if self.used.load_u32(i) != 0 {
+					self.values.destroy_at(i)
+				}
+			}
+			self.values.clear_view()
+		}
+		self.used.clear_view()
+		self.keys.destroy()
+	}
+
 	/**
 	 * Internal: rebuild the table with capacity `new_cap`.
 	 **/
@@ -846,9 +873,10 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		var Buffer<int> old_used = mv self.used swap Buffer<int>()
 		var int old_cap = old_keys.cap
 
-		self.keys.alloc(new_cap)
-		self.values.alloc(new_cap)
-		self.used.alloc_u32(new_cap)
+		// One zeroed block: the keys, the values, then the tags.
+		self.keys.init_view(calloc(new_cap, TK_SIZE + TV_SIZE + 4), new_cap)
+		self.values.init_view(self.keys.data + (new_cap * TK_SIZE) as uint64, new_cap)
+		self.used.init_view(self.keys.data + (new_cap * (TK_SIZE + TV_SIZE)) as uint64, new_cap)
 
 		// Each key and value moves as raw bytes: nothing is copied deeply, and no
 		// `#destroy` runs, since every one of them lives on in the new block.
@@ -864,9 +892,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		}
 		free(old_keys.data)
 		old_keys.clear_view()
-		free(old_values.data)
 		old_values.clear_view()
-		free(old_used.data)
 		old_used.clear_view()
 	}
 }

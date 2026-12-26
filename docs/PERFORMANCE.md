@@ -1425,7 +1425,11 @@ S/M/L = small/medium/large. Details:
       maps were 10–45% slower in realistic use and up to 3× slower under
       back-to-back changes. Cut-offs of 16 and 32 slots were no better. The
       `carts` benchmark covers small maps.
-    - Not done: keys and values in one allocation, Swiss-table style.
+    - **Third step landed** (2026-12-26): keys, values and tags in one
+      allocation (a set's values and tags likewise), and growing moves the
+      slots as raw bytes instead of moving each entry out and storing a copy.
+      Cycles on `carts`: −28% (C), −18% (A). Small maps built, read and
+      dropped: up to −48% (C), −39% (A), most with string keys that grow.
 15. **mandelbrot's C arm.**
     - Change: keep the four lane arrays in local fixed-size `float[8]`
       arrays, not `ref Buffer<float>`, so clang keeps them in registers.
