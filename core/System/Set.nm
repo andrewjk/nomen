@@ -88,34 +88,34 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		}
 		const h = hash_tag(value.hash())
 		// find_slot's probe, inlined (as in Map.add).
-		if cap == 8 {
-			var i = (h as int) & (cap - 1)
-			var tag = self.used.load_u32(i)
-			while tag != 0 {
-				if tag == h && self.slots.load(i) == value {
-					return true
+		if cap != 8 {
+			const last = cap - 8
+			var g = (h as int) & last
+			while true {
+				var hits = self.used.match_u32(g, h)
+				while hits != 0 {
+					const i = g + self.used.first_match(hits)
+					if self.slots.load(i) == value {
+						return true
+					}
+					hits = hits & (hits - 1)
 				}
-				i = (i + 1) & (cap - 1)
-				tag = self.used.load_u32(i)
-			}
-			return false
-		}
-		const last = cap - 8
-		var g = (h as int) & last
-		while true {
-			var hits = self.used.match_u32(g, h)
-			while hits != 0 {
-				const i = g + self.used.first_match(hits)
-				if self.slots.load(i) == value {
-					return true
+				if self.used.match_u32(g, 0) != 0 {
+					return false
 				}
-				hits = hits & (hits - 1)
+				g = (g + 8) & last
 			}
-			if self.used.match_u32(g, 0) != 0 {
-				return false
-			}
-			g = (g + 8) & last
 		}
+		var i = (h as int) & (cap - 1)
+		var tag = self.used.load_u32(i)
+		while tag != 0 {
+			if tag == h && self.slots.load(i) == value {
+				return true
+			}
+			i = (i + 1) & (cap - 1)
+			tag = self.used.load_u32(i)
+		}
+		return false
 	}
 
 	/**
@@ -130,34 +130,34 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
-		if cap == 8 {
-			var i = (h as int) & (cap - 1)
-			var tag = self.used.load_u32(i)
-			while tag != 0 {
-				if tag == h && self.slots.load(i) == key {
-					return self.slots.load(i)
+		if cap != 8 {
+			const last = cap - 8
+			var g = (h as int) & last
+			while true {
+				var hits = self.used.match_u32(g, h)
+				while hits != 0 {
+					const i = g + self.used.first_match(hits)
+					if self.slots.load(i) == key {
+						return self.slots.load(i)
+					}
+					hits = hits & (hits - 1)
 				}
-				i = (i + 1) & (cap - 1)
-				tag = self.used.load_u32(i)
-			}
-			return 0
-		}
-		const last = cap - 8
-		var g = (h as int) & last
-		while true {
-			var hits = self.used.match_u32(g, h)
-			while hits != 0 {
-				const i = g + self.used.first_match(hits)
-				if self.slots.load(i) == key {
-					return self.slots.load(i)
+				if self.used.match_u32(g, 0) != 0 {
+					return 0
 				}
-				hits = hits & (hits - 1)
+				g = (g + 8) & last
 			}
-			if self.used.match_u32(g, 0) != 0 {
-				return 0
-			}
-			g = (g + 8) & last
 		}
+		var i = (h as int) & (cap - 1)
+		var tag = self.used.load_u32(i)
+		while tag != 0 {
+			if tag == h && self.slots.load(i) == key {
+				return self.slots.load(i)
+			}
+			i = (i + 1) & (cap - 1)
+			tag = self.used.load_u32(i)
+		}
+		return 0
 	}
 
 	/**
@@ -170,34 +170,34 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
-		if cap == 8 {
-			var i = (h as int) & (cap - 1)
-			var tag = self.used.load_u32(i)
-			while tag != 0 {
-				if tag == h && self.slots.load(i) == key {
-					return self.slots.load(i)
+		if cap != 8 {
+			const last = cap - 8
+			var g = (h as int) & last
+			while true {
+				var hits = self.used.match_u32(g, h)
+				while hits != 0 {
+					const i = g + self.used.first_match(hits)
+					if self.slots.load(i) == key {
+						return self.slots.load(i)
+					}
+					hits = hits & (hits - 1)
 				}
-				i = (i + 1) & (cap - 1)
-				tag = self.used.load_u32(i)
-			}
-			return fallback
-		}
-		const last = cap - 8
-		var g = (h as int) & last
-		while true {
-			var hits = self.used.match_u32(g, h)
-			while hits != 0 {
-				const i = g + self.used.first_match(hits)
-				if self.slots.load(i) == key {
-					return self.slots.load(i)
+				if self.used.match_u32(g, 0) != 0 {
+					return fallback
 				}
-				hits = hits & (hits - 1)
+				g = (g + 8) & last
 			}
-			if self.used.match_u32(g, 0) != 0 {
-				return fallback
-			}
-			g = (g + 8) & last
 		}
+		var i = (h as int) & (cap - 1)
+		var tag = self.used.load_u32(i)
+		while tag != 0 {
+			if tag == h && self.slots.load(i) == key {
+				return self.slots.load(i)
+			}
+			i = (i + 1) & (cap - 1)
+			tag = self.used.load_u32(i)
+		}
+		return fallback
 	}
 
 	/**
@@ -373,35 +373,35 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		// slot of a group. One comparison looks at a group's 8 tags: a match
 		// still goes through `==`, and a group with an empty slot ends the
 		// walk, since an entry only moves on from a group that was full.
-		if cap == 8 {
-			var i = (h as int) & (cap - 1)
-			var tag = self.used.load_u32(i)
-			while tag != 0 {
-				if tag == h && self.slots.load(i) == value {
-					return i
+		if cap != 8 {
+			const last = cap - 8
+			var g = (h as int) & last
+			while true {
+				var hits = self.used.match_u32(g, h)
+				while hits != 0 {
+					const i = g + self.used.first_match(hits)
+					if self.slots.load(i) == value {
+						return i
+					}
+					hits = hits & (hits - 1)
 				}
-				i = (i + 1) & (cap - 1)
-				tag = self.used.load_u32(i)
-			}
-			return i
-		}
-		const last = cap - 8
-		var g = (h as int) & last
-		while true {
-			var hits = self.used.match_u32(g, h)
-			while hits != 0 {
-				const i = g + self.used.first_match(hits)
-				if self.slots.load(i) == value {
-					return i
+				const free = self.used.match_u32(g, 0)
+				if free != 0 {
+					return g + self.used.first_match(free)
 				}
-				hits = hits & (hits - 1)
+				g = (g + 8) & last
 			}
-			const free = self.used.match_u32(g, 0)
-			if free != 0 {
-				return g + self.used.first_match(free)
-			}
-			g = (g + 8) & last
 		}
+		var i = (h as int) & (cap - 1)
+		var tag = self.used.load_u32(i)
+		while tag != 0 {
+			if tag == h && self.slots.load(i) == value {
+				return i
+			}
+			i = (i + 1) & (cap - 1)
+			tag = self.used.load_u32(i)
+		}
+		return i
 	}
 
 	// The empty slot where a key that isn't in the table yet goes.

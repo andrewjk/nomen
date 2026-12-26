@@ -1219,6 +1219,7 @@ describe("asm_copy_fold", () => {
 			"mov x22, x2",
 			"cbz x22, L1",
 			"mov x2, #0",
+			"cbz x9, f",
 			"L1:",
 			"mov x0, x2",
 			"ret",
