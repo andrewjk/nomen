@@ -19,13 +19,8 @@ import {
 	tuple_literal_payload_copies,
 	tuple_string_paths,
 } from "../build_common/tuple_join_copies.ts";
-import { is_float_type } from "../built_in_types.ts";
-import {
-	is_built_in_type,
-	is_signed_int_type,
-	is_signed_type,
-	type_bits,
-} from "../built_in_types.ts";
+import { is_float_type, is_scalar_type } from "../built_in_types.ts";
+import { is_built_in_type, is_signed_int_type, is_signed_type } from "../built_in_types.ts";
 import { is_box_type } from "../check/utils/box.ts";
 import { mangled_label } from "../check/utils/function_overload.ts";
 import { is_int_literal } from "../int_literal.ts";
@@ -37,6 +32,7 @@ import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
 import OperationNode from "../nodes/OperationNode.ts";
+import PanicNode from "../nodes/PanicNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
@@ -65,6 +61,7 @@ import build_inline_method, {
 import build_node from "./build_node.ts";
 import build_nursery_spawn from "./build_nursery_spawn.ts";
 import { build_operand, tree_is_call_free } from "./build_operation_node.ts";
+import build_panic_node from "./build_panic_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_free, emit_malloc, emit_strdup } from "./utils/audit.ts";
 import {
@@ -192,10 +189,11 @@ export function string_at_inline_base(
 	access_func: AccessFunctionCallNode,
 	status: BuildStatus,
 ): number | "self" | undefined {
-	if (access_func.name !== "at" || access_func.params.length !== 1) return undefined;
+	if (!STRING_BYTE_READS.has(access_func.name) || access_func.params.length !== 1) return undefined;
 	if (target.node_type !== "value") return undefined;
 	const name = (target as ValueNode).value;
 	if (name === "self") {
+		if (access_func.name !== "at") return undefined;
 		return status.current_struct?.name === "string" &&
 			status.function_param_regs?.get("self") === "x19"
 			? "self"
@@ -206,6 +204,69 @@ export function string_at_inline_base(
 	if (!t?.name) t = status.variable_types?.get(name);
 	if (!t || t.name !== "string" || t.is_view || t.is_array || t.is_ref) return undefined;
 	return status.stack_offsets?.get(name);
+}
+
+/** String methods that read one byte as a number. */
+const STRING_BYTE_READS = new Set(["at", "char_code_at", "char_code_at_or_panic"]);
+
+/**
+ * `xs.at_or_panic(i)` on an array of scalars: `at`'s inline load, after one
+ * unsigned compare (a negative index is above any length).
+ */
+export function is_checked_scalar_at(type: Type, access_func: AccessFunctionCallNode): boolean {
+	return (
+		access_func.name === "at_or_panic" &&
+		access_func.params.length === 1 &&
+		!!type.is_array &&
+		!type.elem &&
+		!type.is_view &&
+		!type.is_nullable &&
+		!access_func.inline_nested_access &&
+		is_scalar_type(type.name)
+	);
+}
+
+/** An array length written as a literal that fits a compare's immediate. */
+function fixed_length(length: BaseNode | undefined): number | undefined {
+	const text = (length as ValueNode | undefined)?.value;
+	if (typeof text !== "string" || !is_int_literal(text)) return undefined;
+	const n = Number(text.replace(/_/g, ""));
+	return n < 4096 ? n : undefined;
+}
+
+/** A fixed-size array declared in this function (or the one it is built into),
+ *  not one passed to it. */
+function is_frame_table(target: BaseNode, type: Type, status: BuildStatus): boolean {
+	if (type.storage_kind !== "stack_array" || type.is_array_heap) return false;
+	if (target.node_type !== "value") return false;
+	const name = (target as ValueNode).value;
+	return (
+		!status.heap_array_vars?.has(name) &&
+		!status.function_param_types?.has(name) &&
+		!status.function_array_params?.has(name) &&
+		!status.function_variadic_params?.has(name) &&
+		!is_local_ref_var(name, status)
+	);
+}
+
+/** Panic unless the index in x1 is inside the array whose elements start at x9. */
+function emit_array_index_check(length: BaseNode | undefined, status: BuildStatus): void {
+	const fixed = fixed_length(length);
+	if (fixed !== undefined) {
+		emit_asm(status, `cmp x1, #${fixed}\n`);
+	} else {
+		emit_asm(status, `ldur x10, [x9, #-8]\n`);
+		emit_asm(status, `cmp x1, x10\n`);
+	}
+	emit_index_panic(status);
+}
+
+/** After an unsigned compare of an index with a length: panic unless it is lower. */
+function emit_index_panic(status: BuildStatus): void {
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	emit_asm(status, `b.lo .Lin_range_${id}\n`);
+	build_panic_node(new PanicNode(0, "index out of range"), status);
+	emit_asm(status, `.Lin_range_${id}:\n`);
 }
 
 function build_string_at_inline(
@@ -219,10 +280,17 @@ function build_string_at_inline(
 	build_operand(access_func.params[0], "x1", status);
 	ensure_newline(status);
 	if (base === "self") {
+		if (access_func.name !== "at") throw new Error("a string's own checked read isn't inlined");
 		emit_asm(status, `ldrb w0, [x19, x1]\n`);
 		return true;
 	}
-	emit_asm(status, `ldr x0, [x29, #${base}]\n`);
+	if (access_func.name === "char_code_at_or_panic") {
+		emit_asm(status, `ldp x0, x2, [x29, #${base}]\n`);
+		emit_asm(status, `cmp x1, x2\n`);
+		emit_index_panic(status);
+	} else {
+		emit_asm(status, `ldr x0, [x29, #${base}]\n`);
+	}
 	emit_asm(status, `ldrb w0, [x0, x1]\n`);
 	return true;
 }
@@ -1706,9 +1774,10 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 			return;
 		}
 		const fsize = aarch64_size(field_type?.name || elem.name);
-		if (fsize === 1) emit_asm(status, `ldrb w0, [x9]\n`);
-		else if (fsize === 2) emit_asm(status, `ldrh w0, [x9]\n`);
-		else if (fsize === 4) emit_asm(status, `ldr w0, [x9]\n`);
+		const signed = is_signed_int_type(field_type?.name || elem.name);
+		if (fsize === 1) emit_asm(status, signed ? `ldrsb x0, [x9]\n` : `ldrb w0, [x9]\n`);
+		else if (fsize === 2) emit_asm(status, signed ? `ldrsh x0, [x9]\n` : `ldrh w0, [x9]\n`);
+		else if (fsize === 4) emit_asm(status, signed ? `ldrsw x0, [x9]\n` : `ldr w0, [x9]\n`);
 		else emit_asm(status, `ldr x0, [x9]\n`);
 		return;
 	}
@@ -1920,6 +1989,14 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 			ensure_newline(status);
 			emit_asm(status, `ldr x0, [x0]\n`);
 			return;
+		}
+		// A table on the frame never changes its length.
+		if (is_frame_table(node.target, target_type, status)) {
+			const length = fixed_length(target_type.length);
+			if (length !== undefined) {
+				emit_asm(status, `mov x0, #${length}\n`);
+				return;
+			}
 		}
 		// A loop-pinned length, or a loop-pinned data pointer with the
 		// length word just before it.
@@ -2703,7 +2780,16 @@ function build_access_method(
 
 	// Inline array .at() and .set() to use element-size-aware load/store
 	// Only inline for: value targets (not class arrays) and fixed-size struct field targets
-	if (target_type.is_array && (access_func.name === "at" || access_func.name === "set")) {
+	const checked_at =
+		is_checked_scalar_at(target_type, access_func) &&
+		!(
+			node.target.node_type === "value" &&
+			status.function_variadic_params?.has((node.target as ValueNode).value)
+		);
+	if (
+		target_type.is_array &&
+		(access_func.name === "at" || access_func.name === "set" || checked_at)
+	) {
 		const elem_type_name = target_type.name;
 		const elem_struct = status.structs.find((s) => s.name === elem_type_name && !s.is_simple_type);
 		const is_struct_field_target =
@@ -2766,8 +2852,8 @@ function build_access_method(
 				: elem_struct
 					? get_struct_size(elem_type_name, status)
 					: aarch64_size(elem_type_name);
-			const elem_signed =
-				!elem_struct && is_signed_int_type(elem_type_name) && type_bits(elem_type_name) === 64;
+			// A register holds a narrower signed int sign-extended.
+			const elem_signed = !elem_struct && is_signed_int_type(elem_type_name);
 
 			// The inlined .at()/.set() below uses x9 (caller-saved scratch) for
 			// the array base, avoiding the per-access x19 save/restore overhead.
@@ -2779,7 +2865,7 @@ function build_access_method(
 			// only write x0, so x9/x1 survive). Otherwise .set() falls back to the
 			// x19 save/restore path because evaluating a non-simple value can
 			// clobber caller-saved registers.
-			const use_fast_path = access_func.name === "at";
+			const use_fast_path = access_func.name === "at" || checked_at;
 			const set_fast =
 				access_func.name === "set" &&
 				!elem_struct &&
@@ -3027,6 +3113,11 @@ function build_access_method(
 						emit_asm(status, `add x9, x9, #${field_offset}\n`);
 					}
 				}
+				if (checked_at) {
+					const inline_storage =
+						is_fixed_size_field || is_frame_table(node.target, target_type, status);
+					emit_array_index_check(inline_storage ? target_type.length : undefined, status);
+				}
 				// Load element
 				if (chained_receiver) {
 					emit_asm(status, `mov x9, x19\n`);
@@ -3053,11 +3144,11 @@ function build_access_method(
 						emit_asm(status, `mov x2, #${elem_size}\n`);
 						emit_asm(status, `mul x1, x1, x2\n`);
 						if (elem_size === 1) {
-							emit_asm(status, `ldrb w0, [x9, x1]\n`);
+							emit_asm(status, elem_signed ? `ldrsb x0, [x9, x1]\n` : `ldrb w0, [x9, x1]\n`);
 						} else if (elem_size === 2) {
-							emit_asm(status, `ldrh w0, [x9, x1]\n`);
+							emit_asm(status, elem_signed ? `ldrsh x0, [x9, x1]\n` : `ldrh w0, [x9, x1]\n`);
 						} else if (elem_size === 4) {
-							emit_asm(status, `ldr w0, [x9, x1]\n`);
+							emit_asm(status, elem_signed ? `ldrsw x0, [x9, x1]\n` : `ldr w0, [x9, x1]\n`);
 						} else {
 							emit_asm(status, `ldr x0, [x9, x1]\n`);
 						}

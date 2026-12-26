@@ -107,3 +107,14 @@ export function line_ends_straight_line(line: string): boolean {
 	const op = line_op(line);
 	return op !== null && ends_straight_line(op);
 }
+
+/** A label where a panic waits (asm_cold_panics.ts): after the `ret`, but
+ *  still the same function's code. */
+export function is_panic_stub(line: string): boolean {
+	return line.startsWith(".Lpanic_");
+}
+
+/** A branch to one: taken, it never comes back. */
+export function is_panic_branch(line: string): boolean {
+	return /^b\.\w+ \.Lpanic_/.test(line);
+}

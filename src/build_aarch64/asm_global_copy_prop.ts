@@ -162,12 +162,16 @@ function step(
  *  the destination is a read (all of them for the flag-only forms), so
  *  the x names there are substituted as text. */
 const SHIFTED_ALU_RE = /^(\s*)(add|adds|sub|subs|and|ands|orr|eor|bic|orn|eon) (x\d+), ([^[/]*)$/;
+/** A load or store of one register at a scaled address: only the address. */
+const SCALED_MEM_RE = /^(\s*(?:ldr|str)[a-z]* [xwdsq]\w+, )\[(x\d+, x\d+, lsl #\d)\]$/;
 const SHIFTED_CMP_RE = /^(\s*)(cmp|cmn|tst) ([^[/]*)$/;
 
 function substitute_shifted(text: string, copies: Map<string, string>): string {
 	const sub = (rest: string): string => rest.replace(/\bx\d+\b/g, (r) => copies.get(r) ?? r);
 	const a = SHIFTED_ALU_RE.exec(text);
 	if (a) return `${a[1]}${a[2]} ${a[3]}, ${sub(a[4])}`;
+	const m = SCALED_MEM_RE.exec(text);
+	if (m) return `${m[1]}[${sub(m[2])}]`;
 	const c = SHIFTED_CMP_RE.exec(text);
 	if (c) return `${c[1]}${c[2]} ${sub(c[3])}`;
 	return text;

@@ -50,6 +50,7 @@
  */
 
 import { flat_lines, join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { is_panic_stub } from "./asm_classify.ts";
 import {
 	analyze_function_at_lines,
 	function_chunk_start,
@@ -350,7 +351,7 @@ function hoist_one_fmov(input: string[]): string[] | null {
 			if (!t) continue;
 			if (
 				i > 0 &&
-				(prev === "ret" ||
+				((prev === "ret" && !is_panic_stub(t)) ||
 					prev.startsWith(".data") ||
 					prev.startsWith(".p2align") ||
 					prev.startsWith(".text"))

@@ -1195,11 +1195,11 @@ of `h` that owns memory: callers read the signature, which doesn't name the fiel
 
 From `nomen-language-index` (`bench.py --work`), against `clang -O3`:
 
-- **aarch64:** `edit` (6x), `max_degree`, `trades`, `luhn`, `words_ascii` and
-  the other small-table programs (3–5x). Not looked into since string pairs
-  moved to registers (`asm_leaf_param_regs.ts`) and one-instruction
-  `if`/`else` became a select (`asm_branch_cinc.ts`). Vectorizing accounts
-  for little of it: C built with `-fno-vectorize` is 1.0–1.5x C on these.
+- **aarch64:** 1.3x C on average. The slowest are `words_ascii` (5x), `walk`,
+  `luhn` and `variation` (3-4x): byte loops, not looked into. `ones` (3x)
+  halves a number the loop has already tested to be positive, and still emits
+  the fix-up for negative ones (`utils/int_ranges.ts` doesn't look at
+  conditions).
 - **C:** other methods on a fixed-size array of scalars (`at_or_null`,
   `at_end`), and every checked read of one holding strings or structs, still
   copy the whole array per call (`array_receiver_wrap`).

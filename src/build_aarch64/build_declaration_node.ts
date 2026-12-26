@@ -241,8 +241,8 @@ function is_value_struct_type_node(node: BaseNode, status: BuildStatus): boolean
 /** Allocate an array on the stack with an 8-byte length prefix.
  *  Writes the length at the start and returns the offset of the first element. */
 /**
- * Zero `bytes` of the frame starting at `[x29, #offset]`: word stores (in a
- * countdown loop for a large array), then byte stores for any tail. Uses
+ * Zero `bytes` of the frame starting at `[x29, #offset]`: word stores (64
+ * bytes at a time in a countdown loop for a large array), then byte stores for any tail. Uses
  * only x9/x10 scratch, so no live caller-saved value is disturbed.
  */
 function emit_zero_frame_bytes(status: BuildStatus, offset: number, bytes: number): void {
@@ -250,11 +250,12 @@ function emit_zero_frame_bytes(status: BuildStatus, offset: number, bytes: numbe
 	if (words > 16) {
 		const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 		emit_asm(status, `add x9, x29, #${offset}\n`);
-		emit_asm(status, `mov x10, #${words}\n`);
+		emit_asm(status, `mov x10, #${words >> 3}\n`);
 		emit_asm(status, `.Lzero_array_${id}:\n`);
-		emit_asm(status, `str xzr, [x9], #8\n`);
+		for (let i = 0; i < 4; i++) emit_asm(status, `stp xzr, xzr, [x9], #16\n`);
 		emit_asm(status, `subs x10, x10, #1\n`);
 		emit_asm(status, `b.ne .Lzero_array_${id}\n`);
+		for (let i = words & ~7; i < words; i++) emit_asm(status, `str xzr, [x9], #8\n`);
 	} else {
 		for (let i = 0; i < words; i++) {
 			emit_asm(status, `str xzr, [x29, #${offset + i * 8}]\n`);

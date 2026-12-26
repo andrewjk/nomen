@@ -1,4 +1,4 @@
-import { line_ends_straight_line } from "./asm_classify.ts";
+import { is_panic_branch, line_ends_straight_line } from "./asm_classify.ts";
 import { analyze_cfg } from "./asm_cycle_dead_moves.ts";
 import { function_end, function_entries, function_names } from "./asm_function_extent.ts";
 import {
@@ -30,8 +30,8 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  * else, copied to the scratch register at the push and back at the pop.
  *
  * Soundness:
- * - between the two halves control is on a straight line with no call, and
- *   nothing names sp, so the pop reads what the push wrote;
+ * - between the two halves control is on a straight line with no call (it may
+ *   leave for a panic, which reads neither), and nothing names sp, so the pop reads what the push wrote;
  * - the scratch register is not named there, and exact liveness (analyze_cfg)
  *   finds it dead after the pop, so nobody else's value is in it;
  * - a renamed register is written before it is read and gets its own value
@@ -96,6 +96,7 @@ function find_region(lines: string[], push: number, end: number): Region | null 
 			for (const r of popped) named.add(r);
 			return { push, pop: j, pushed, popped, changed, named };
 		}
+		if (is_panic_branch(t)) continue;
 		if (LABEL_RE.test(t) || t.startsWith(".") || SP_RE.test(t) || line_ends_straight_line(t)) {
 			return null;
 		}

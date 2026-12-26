@@ -74,6 +74,7 @@
  */
 
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { is_panic_stub } from "./asm_classify.ts";
 import type { AsmInstruction, Operand } from "./asm_ir.ts";
 import { is_alias_line, is_cond } from "./asm_ir.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
@@ -675,7 +676,7 @@ function chunk_starts_of(lines: string[]): number[] {
 		if (!t) continue;
 		if (
 			i > 0 &&
-			(prev === "ret" ||
+			((prev === "ret" && !is_panic_stub(t)) ||
 				prev.startsWith(".data") ||
 				prev.startsWith(".p2align") ||
 				prev.startsWith(".text"))

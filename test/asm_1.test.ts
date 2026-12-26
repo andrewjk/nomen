@@ -296,11 +296,36 @@ describe("asm_arith_fuse", () => {
 		expect(cinc(flags_live)).toEqual(flags_live);
 	});
 
-	test("anything but one self-increment before the label keeps the branch", () => {
+	test("a short sum under a compare of two registers is worked out either way", () => {
+		const sum = (compare: string): string[] => [
+			compare,
+			"b.le L1",
+			"sub x0, x1, x0",
+			"add x5, x5, x0",
+			"L1:",
+			"mov x0, x5",
+			"ret",
+		];
+		expect(cinc(sum("cmp x1, x0"))).toEqual([
+			"cmp x1, x0",
+			"sub x0, x1, x0",
+			"add x15, x5, x0",
+			"csel x5, x15, x5, gt",
+			"L1:",
+			"mov x0, x5",
+			"ret",
+		]);
+		expect(cinc(sum("cmp x1, #9"))).toEqual(sum("cmp x1, #9"));
+		// x0 is read after the label: its sum can't be worked out for nothing.
+		const read = sum("cmp x1, x0").map((l) => (l === "mov x0, x5" ? "add x0, x0, x5" : l));
+		expect(cinc(read)).toEqual(read);
+	});
+
+	test("anything but one instruction or a sum before the label keeps the branch", () => {
 		const two = ["b.eq L1", "add x2, x2, #1", "add x3, x3, #1", "L1:", "ret"];
 		expect(cinc(two)).toEqual(two);
 		const other = ["b.eq L1", "add x2, x3, #1", "L1:", "ret"];
-		expect(cinc(other)).toEqual(other);
+		expect(cinc(other)).toEqual(["csinc x2, x2, x3, eq", "L1:", "ret"]);
 		const elsewhere = ["b.eq L2", "add x2, x2, #1", "L1:", "ret", "L2:", "ret"];
 		expect(cinc(elsewhere)).toEqual(elsewhere);
 	});

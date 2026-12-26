@@ -1,6 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import { is_signed_int_type } from "../built_in_types.ts";
 import type { NirStmt } from "../nir/nir.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import ForLoopNode from "../nodes/ForLoopNode.ts";
@@ -441,10 +442,13 @@ export default function build_for_loop_node(
 				}
 			}
 		} else {
+			const signed = is_signed_int_type(type.name);
 			if (element_size === 1) {
-				emit_asm(status, `ldrb w0, [x0]\n`);
+				emit_asm(status, signed ? `ldrsb x0, [x0]\n` : `ldrb w0, [x0]\n`);
+			} else if (element_size === 2) {
+				emit_asm(status, signed ? `ldrsh x0, [x0]\n` : `ldrh w0, [x0]\n`);
 			} else if (element_size === 4) {
-				emit_asm(status, `ldr w0, [x0]\n`);
+				emit_asm(status, signed ? `ldrsw x0, [x0]\n` : `ldr w0, [x0]\n`);
 			} else {
 				emit_asm(status, `ldr x0, [x0]\n`);
 			}

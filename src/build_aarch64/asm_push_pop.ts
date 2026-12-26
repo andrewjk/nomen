@@ -1,4 +1,4 @@
-import { line_ends_straight_line } from "./asm_classify.ts";
+import { is_panic_branch, line_ends_straight_line } from "./asm_classify.ts";
 import { exact_defs } from "./asm_liveness.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
@@ -121,6 +121,8 @@ function forward_round(input: string[]): string[] {
 				i = j;
 				break;
 			}
+			// A panic never comes back to pop.
+			if (is_panic_branch(t)) continue;
 			if (LABEL_RE.test(t) || t.startsWith(".") || line_ends_straight_line(t) || SP_RE.test(t))
 				break;
 			const instr = parse_asm_instruction_shared(input[j], j + 1);

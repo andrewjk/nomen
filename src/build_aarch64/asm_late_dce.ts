@@ -95,6 +95,11 @@ export function late_dce_lines(input: string[]): string[] {
 	return lines.some(is_fact_line) ? lines.filter((l) => !is_fact_line(l)) : lines;
 }
 
+/** late_dce without the frame slots, for passes that leave unread values. */
+export function drop_unread_lines(input: string[]): string[] {
+	return late_dce_on ? with_call_reads(input, () => sweep(input)) : input;
+}
+
 function sweep(input: string[]): string[] {
 	const drop = new Set<number>();
 	const narrowed = new Map<number, string>();

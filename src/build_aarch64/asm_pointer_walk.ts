@@ -44,6 +44,7 @@
  */
 
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { is_panic_stub } from "./asm_classify.ts";
 import { function_chunk_start } from "./asm_cycle_dead_moves.ts";
 import { build_validated_cycles, containing_cycle_from, exact_defs } from "./asm_if_convert.ts";
 import type { Operand } from "./asm_ir.ts";
@@ -193,7 +194,10 @@ function find_walk_one(lines: string[]): WalkCandidate | null {
 			for (let i = chunk_start; i < lines.length; i++) {
 				const t = lines[i].trim();
 				if (!t) continue;
-				if (i > chunk_start && (prev === "ret" || prev.startsWith(".data"))) {
+				if (
+					i > chunk_start &&
+					((prev === "ret" && !is_panic_stub(t)) || prev.startsWith(".data"))
+				) {
 					chunk_end = i;
 					break;
 				}

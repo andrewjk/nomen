@@ -49,6 +49,7 @@
  */
 
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { is_panic_stub } from "./asm_classify.ts";
 import type { AsmInstruction } from "./asm_ir.ts";
 import { is_alias_line } from "./asm_ir.ts";
 import {
@@ -445,7 +446,10 @@ export function function_chunk_start(lines: string[], idx: number): number {
 		if (!t) continue;
 		if (
 			later >= 0 &&
-			(t === "ret" || t.startsWith(".data") || t.startsWith(".p2align") || t.startsWith(".text"))
+			((t === "ret" && !is_panic_stub(lines[later].trim())) ||
+				t.startsWith(".data") ||
+				t.startsWith(".p2align") ||
+				t.startsWith(".text"))
 		) {
 			return later;
 		}
@@ -465,7 +469,7 @@ export function function_chunk_bounds(lines: string[]): [number, number][] {
 		if (!t) continue;
 		if (
 			i > start &&
-			(prev === "ret" ||
+			((prev === "ret" && !is_panic_stub(t)) ||
 				prev.startsWith(".data") ||
 				prev.startsWith(".p2align") ||
 				prev.startsWith(".text"))
@@ -538,7 +542,7 @@ export function analyze_function_at_lines(
 		if (!t) continue;
 		if (
 			i > start &&
-			(prev === "ret" ||
+			((prev === "ret" && !is_panic_stub(t)) ||
 				prev.startsWith(".data") ||
 				prev.startsWith(".p2align") ||
 				prev.startsWith(".text"))
@@ -816,7 +820,7 @@ export function eliminate_dead_cycle_moves_lines(input: string[]): string[] {
 			if (!t) continue;
 			if (
 				i > 0 &&
-				(prev === "ret" ||
+				((prev === "ret" && !is_panic_stub(t)) ||
 					prev.startsWith(".data") ||
 					prev.startsWith(".p2align") ||
 					prev.startsWith(".text"))

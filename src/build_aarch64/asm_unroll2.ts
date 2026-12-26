@@ -42,6 +42,7 @@
  */
 
 import { join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { is_panic_stub } from "./asm_classify.ts";
 import { build_tables } from "./asm_remat.ts";
 import { validate_asm } from "./lift_asm.ts";
 
@@ -193,7 +194,7 @@ function validate_chunk(code: string[], header_idx: number): boolean {
 		const t = code[i].trim();
 		if (!t) continue;
 		if (
-			prev === "ret" ||
+			(prev === "ret" && !is_panic_stub(t)) ||
 			prev.startsWith(".data") ||
 			prev.startsWith(".p2align") ||
 			prev.startsWith(".text")
@@ -209,7 +210,7 @@ function validate_chunk(code: string[], header_idx: number): boolean {
 		if (!t) continue;
 		if (
 			i > start &&
-			(prev === "ret" ||
+			((prev === "ret" && !is_panic_stub(t)) ||
 				prev.startsWith(".data") ||
 				prev.startsWith(".p2align") ||
 				prev.startsWith(".text"))

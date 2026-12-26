@@ -237,18 +237,28 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 	if (makes_call(lines, start, end)) return false;
 	const text = (i: number) => lines[i].trim();
 	const used = new Set<string>();
+	/** The lowest offset a frame pointer can reach. */
+	let reached = Infinity;
+	let negative = false;
 	for (let i = start; i < end; i++) {
 		const t = text(i);
 		if (t === "") continue;
 		// A call clobbers every caller-saved register; `svc` too.
 		if (/^(bl|blr|svc)\b/.test(t)) return false;
 		// x29 as an address source: the slot could escape through a pointer.
-		if (/^(add|sub|mov)\s+[xw]\d+, x29\b/.test(t)) return false;
+		// A pointer to a frame object reaches from its header word (8 below)
+		// upwards, so slots further down stay out of its way.
+		const taken = /^add x\d+, x29, #(\d+)$/.exec(t);
+		if (taken) reached = Math.min(reached, Number(taken[1]) - 8);
+		else if (/^(add|sub|mov)\s+[xw]\d+, x29\b/.test(t)) return false;
+		const below = /\[x\d+, #-(\d+)\]/.exec(t);
+		if (below && Number(below[1]) > 8) negative = true;
 		// Comments name registers too (`// x8 = return buf`): not uses.
 		const code = t.replace(/\s*\/\/.*$/, "");
 		for (const m of code.matchAll(/\b[xw](\d+)\b/g)) used.add(`x${m[1]}`);
 	}
 	for (const r of tail_arg_reads(lines, start, end)) used.add(r);
+	if (negative && reached !== Infinity) return false;
 	// Slot accesses: offset → line indices, with the access shape.
 	type Access = {
 		line: number;
@@ -325,7 +335,7 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 	for (const [off, list] of slots) {
 		const stores = list.filter((a) => a.kind === "str");
 		const loads = list.filter((a) => a.kind === "ldr");
-		if (stores.length === 0 || loads.length === 0) continue;
+		if (stores.length === 0 || loads.length === 0 || off + 8 > reached) continue;
 		if (!general_slots_on) {
 			// The original rule: one store, in the prologue, before every
 			// load, of a register still holding its entry value.

@@ -37,6 +37,17 @@
  * a `mov wD, wS` zeroes xD's upper half, which a select that keeps the old
  * value would not.
  *
+ * (`add xD, xS, #1` of another register becomes `csinc xD, xD, xS,
+ * <inverse>`.)
+ *
+ * One or two instructions under a compare of two registers are worked out
+ * either way, and only the result selected:
+ *
+ *     b.le L                       sub x0, x1, x0
+ *     sub x0, x1, x0        →      add x9, x5, x0
+ *     add x5, x5, x0               csel x5, x9, x5, gt
+ *   L:                           L:
+ *
  * An `if`/`else` with one instruction on each side, both computing the same
  * register, works out both and selects:
  *
@@ -57,7 +68,7 @@
  * - `b.cc` already read the flags and `cinc` doesn't write them. The
  *   `cb*`/`tb*` forms add a `cmp`/`tst`, so the flags must be dead after L
  *   (the same forward walk as asm_zero_branch.ts).
- * - Both sides of an `if`/`else` run, so each must be a plain register
+ * - A side worked out either way (both, of an `if`/`else`) must be a plain register
  *   computation: no memory, no flags, nothing that can fault. The first
  *   side's scratch register is one the second doesn't name and that is dead
  *   after L.
@@ -108,6 +119,13 @@ const JUMP_RE = /^b ([A-Za-z_.$][\w.$]*)$/;
 const PLAIN_RE =
 	/^(add|sub|mul|and|orr|eor|lsl|lsr|asr|neg|mvn|mov) (x\d+), ((?:x\d+|xzr|#-?\w+)(?:, (?:x\d+|xzr|#-?\w+|(?:lsl|lsr|asr) #\d+))*)$/;
 const SCRATCH = ["x15", "x14", "x13", "x12", "x11", "x10", "x9", "x7", "x6", "x5", "x4", "x3"];
+
+/** How many instructions a side may work out for nothing. */
+const MAX_SIDE = 2;
+
+/** Two values from the data: which is larger is hard to predict. A test
+ *  against a constant is mostly a rare case, better left to its branch. */
+const REG_CMP_RE = /^cmp x\d+, x\d+$/;
 
 /** A line this pass rewrote holds several instructions: a walk that meets one
  *  stops there, since a probe reads only the first. */
@@ -169,6 +187,11 @@ export function branch_cinc_lines(input: string[]): string[] {
 		while (j < lines.length && code(lines[j]) === "") j++;
 		return j;
 	};
+	const last_code = (from: number): string => {
+		let j = from;
+		while (j >= 0 && code(lines[j]) === "") j--;
+		return j < 0 ? "" : code(lines[j]);
+	};
 	// Whether `target` is one of the labels starting at line `from` (a run
 	// of labels with nothing but blank lines between).
 	const lands_at = (from: number, target: string): number | undefined => {
@@ -199,6 +222,26 @@ export function branch_cinc_lines(input: string[]): string[] {
 		if (!no || no[2] !== yes[2]) return undefined;
 		const end = lands_at(other + 1, to[1]);
 		return end === undefined ? undefined : { d: yes[2], other, end };
+	};
+	// The one or two plain computations from line `j` to `target`, which end in
+	// a register a select can keep: what `if a > b { sum += a - b }` skips.
+	const sum_at = (
+		j: number,
+		target: string,
+	): { d: string; side: string[]; end: number } | undefined => {
+		const side: string[] = [];
+		let k = j;
+		while (side.length < MAX_SIDE && PLAIN_RE.test(code(lines[k] ?? ""))) {
+			side.push(code(lines[k]));
+			k = next_code(k + 1);
+		}
+		const end = side.length ? lands_at(k, target) : undefined;
+		if (end === undefined) return undefined;
+		// These have shorter forms.
+		if (side.length === 1 && (MOV_RE.test(side[0]) || INC_RE.test(side[0]))) return undefined;
+		const d = PLAIN_RE.exec(side[side.length - 1])![2];
+		if (side.slice(0, -1).some((l) => PLAIN_RE.exec(l)![2] === d)) return undefined;
+		return { d, side, end };
 	};
 	let named: Map<string, number> | undefined;
 	/** How many times `label` is named, besides where it is defined. */
@@ -265,11 +308,36 @@ export function branch_cinc_lines(input: string[]): string[] {
 			changed = true;
 			continue;
 		}
+		const sum = b && REG_CMP_RE.test(last_code(i - 1)) ? sum_at(j, target) : undefined;
+		if (sum) {
+			const { d, side, end } = sum;
+			const dead = (r: string): boolean =>
+				dead_from(lines, labels, end + 1, one_line(reg_probe(r)), 0);
+			const named = new RegExp(
+				`\\b[xw](?:${side
+					.join("\n")
+					.match(/(?<=\bx)\d+\b/g)!
+					.join("|")})\\b`,
+			);
+			const t = SCRATCH.find((x) => !named.test(x) && dead(x));
+			const spare = side.slice(0, -1).every((l) => dead(PLAIN_RE.exec(l)![2]));
+			if (!t || !spare) continue;
+			const indent = lines[i].match(/^\s*/)?.[0] ?? "";
+			const last = side[side.length - 1].replace(` ${d},`, ` ${t},`);
+			const all = [...side.slice(0, -1), last, `csel ${d}, ${t}, ${d}, ${cond}`];
+			lines[i] = "";
+			for (let k = j; k < end; k++) if (!LABEL_RE.test(code(lines[k]))) lines[k] = "";
+			lines[j] = all.map((x) => indent + x).join("\n");
+			changed = true;
+			continue;
+		}
 		const inc = INC_RE.exec(body);
 		const mov = inc ? undefined : MOV_RE.exec(body);
 		let select: string;
 		if (inc && inc[1] === inc[2]) {
 			select = `cinc ${inc[1]}, ${inc[1]}, ${cond}`;
+		} else if (inc) {
+			select = `csinc ${inc[1]}, ${inc[1]}, ${inc[2]}, ${INVERSE[cond]}`;
 		} else if (mov) {
 			const [, d, src] = mov;
 			if (src === "#1") select = `csinc ${d}, ${d}, xzr, ${INVERSE[cond]}`;

@@ -158,7 +158,7 @@ test("range tests fold to one unsigned compare", () => {
 	expect(parsed.errors).toEqual([]);
 	const built = build(parsed.root, { arch: "aarch64" });
 	const fn = body_of(built.code, "classify");
-	expect(fn).toMatch(/sub x\d+, x\d+, #48\ncmp x\d+, #9\nb\.hi /);
+	expect(fn).toMatch(/sub x\d+, x\d+, #48\ncmp x\d+, #9\ncsinc x\d+, x\d+, x\d+, hi/);
 	expect(fn).toMatch(/sub x\d+, x\d+, #10\ncmp x\d+, #10\nb\.ls /);
 	expect(fn).toMatch(/cmp x\d+, #4\nb\.hi /);
 });

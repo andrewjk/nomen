@@ -52,6 +52,7 @@ import { match_bounds_test } from "./bounds_fold.ts";
 import {
 	emit_address_of,
 	emit_direct_field_load,
+	is_checked_scalar_at,
 	string_at_inline_base,
 } from "./build_access_node.ts";
 import { get_source_address } from "./build_assignment_node.ts";
@@ -161,7 +162,11 @@ export function tree_has_call(node: BaseNode, seen: Set<unknown>, status?: Build
  * loop bodies call-free so the ext pools can promote their locals —
  * nbody's advance inner loop.)
  */
-function at_inline_is_call_free(target: BaseNode | undefined, status: BuildStatus): boolean {
+function at_inline_is_call_free(
+	target: BaseNode | undefined,
+	status: BuildStatus,
+	checked?: AccessFunctionCallNode,
+): boolean {
 	if (!target) return false;
 	const resolve_array_type = (): Type | undefined => {
 		if (target.node_type === "value") return type_from_value_node(target);
@@ -175,6 +180,13 @@ function at_inline_is_call_free(target: BaseNode | undefined, status: BuildStatu
 	};
 	const t = resolve_array_type();
 	if (!t?.is_array) return false;
+	if (checked) {
+		return (
+			target.node_type === "value" &&
+			is_checked_scalar_at(t, checked) &&
+			!status.function_variadic_params?.has((target as ValueNode).value)
+		);
+	}
 	// A dynamic (heap) array of a scalar element, read through a plain local
 	// or parameter, always takes the inline strided path (build_access_node's
 	// can_inline arm). Any other dynamic shape (struct, string, enum or
@@ -244,6 +256,14 @@ export function tree_is_call_free(
 			if (
 				!INLINE_BUFFER_ACCESSORS.has(acc.name ?? "") &&
 				!(acc.name === "at" && at_inline_is_call_free(n.target as BaseNode, status)) &&
+				!(
+					acc.name === "at_or_panic" &&
+					at_inline_is_call_free(
+						n.target as BaseNode,
+						status,
+						acc as unknown as AccessFunctionCallNode,
+					)
+				) &&
 				!(acc.name === "set" && set_inline_is_call_free(n.target as BaseNode, status)) &&
 				string_at_inline_base(
 					n.target as BaseNode,
@@ -567,7 +587,8 @@ function build_int_tree_inner(
 			const divisor = op.op === "/" && !rs ? literal_divisor(op) : undefined;
 			if (
 				divisor !== undefined &&
-				emit_constant_divide(dest, lreg, rreg, divisor, unsigned, status)
+				(emit_power_of_two_divide(false, dest, lreg, rreg, divisor, unsigned, status) ||
+					emit_constant_divide(dest, lreg, rreg, divisor, unsigned, status))
 			) {
 				if (op_result_wraps(op)) emit_sized_wrap(dest, op.type?.name, status);
 				return dest;
