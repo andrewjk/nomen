@@ -1,6 +1,8 @@
-import { describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
+import build from "../src/build";
 import { output_batch } from "./output_batch";
+import { parse_raw } from "./parse_with_imports";
 
 const batch = output_batch("graph");
 
@@ -277,4 +279,27 @@ Console.write("\\{sum_x} \\{sum_y}")
 		"graph_struct",
 		"8 10",
 	);
+});
+
+test("following a link from a node or edge that doesn't exist panics", () => {
+	const reads: [string, string][] = [
+		["Graph", "edges_of(9)"],
+		["Graph", "edge_target(9)"],
+		["Graph", "next_edge(9)"],
+		["Tree", "left(9)"],
+		["Tree", "right(9)"],
+		["Tree", "parent_of(9)"],
+		["LinkedList", "next_at(9)"],
+		["LinkedList", "previous_at(9)"],
+	];
+	for (const [type, read] of reads) {
+		const parsed = parse_raw(`import System
+pub func main = () {
+	const xs = ${type}<int>()
+	Console.write("\\{xs.${read}}")
+}
+`);
+		expect(parsed.errors).toEqual([]);
+		expect(build(parsed.root, { arch: "c", audit: false }).code).toContain("index out of range");
+	}
 });

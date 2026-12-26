@@ -59,9 +59,12 @@ pub mv struct LinkedList<T>: Enumerable<T>, SlotBorrowable<T> {
 
 	/**
 	 * Link node `next` after node `idx` (also setting `next`'s previous link to `idx`).
-	 * Pass -1 for no next node.
+	 * Pass -1 for no next node. Panics when `idx` is out of range.
 	 **/
 	pub func set_next = (ref self { nexts, prevs }, int idx, int next, out: self.count += 0) {
+		if idx < 0 || idx >= self.count {
+			panic("index out of range")
+		}
 		self.nexts.store_int(idx, next)
 		if next >= 0 && next < self.prevs.cap {
 			self.prevs.store_int(next, idx)
@@ -70,9 +73,12 @@ pub mv struct LinkedList<T>: Enumerable<T>, SlotBorrowable<T> {
 
 	/**
 	 * Link node `prev` before node `idx` (also setting `prev`'s next link to `idx`). Pass
-	 * -1 for no previous node.
+	 * -1 for no previous node. Panics when `idx` is out of range.
 	 **/
 	pub func set_previous = (ref self { nexts, prevs }, int idx, int prev, out: self.count += 0) {
+		if idx < 0 || idx >= self.count {
+			panic("index out of range")
+		}
 		self.prevs.store_int(idx, prev)
 		if prev >= 0 && prev < self.nexts.cap {
 			self.nexts.store_int(prev, idx)
@@ -80,16 +86,22 @@ pub mv struct LinkedList<T>: Enumerable<T>, SlotBorrowable<T> {
 	}
 
 	/**
-	 * The node after node `idx`, or -1 at the end.
+	 * The node after node `idx`, or -1 at the end. Panics when `idx` is out of range.
 	 **/
 	pub func next_at = (self, int idx, out int: out >= -1 && out < self.count) {
+		if idx < 0 || idx >= self.count {
+			panic("index out of range")
+		}
 		return self.nexts.load_int(idx)
 	}
 
 	/**
-	 * The node before node `idx`, or -1 at the start.
+	 * The node before node `idx`, or -1 at the start. Panics when `idx` is out of range.
 	 **/
 	pub func previous_at = (self, int idx, out int: out >= -1 && out < self.count) {
+		if idx < 0 || idx >= self.count {
+			panic("index out of range")
+		}
 		return self.prevs.load_int(idx)
 	}
 

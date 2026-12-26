@@ -1039,21 +1039,11 @@ It could start as a warning. It also wouldn't cover the block's own code writing
 global that a task reads. Two `.detach()`ed tasks given the same global by `ref` are the
 same hole.
 
-## Constraint checker: index proofs that are still wrong
+## Constraint checker: an index kept from a search loop
 
-Found while making result constraints, inclusive bounds and wrapping sums
-sound. Each of these compiles and shouldn't:
-
-- **Unchecked indexes in the library.** `Graph.edges_of`, `edge_target` and
-  `next_edge`, `Tree.left`, `right` and `parent_of`, and `LinkedList.next_at` and
-  `previous_at` take any int, so `Graph<int>().edge_target(77)` compiles and
-  reads out of bounds. Their `out` constraints are trusted as library code, but
-  hold only for a valid index.
-
-And one that is rejected but is safe: an index kept from a search loop
-(`var found = -1`, then `found = i` in the loop, then `return found` with
-`out < xs.length`). No fact covers both the start value and the later one;
-return from the loop instead.
+Rejected, but safe: `var found = -1`, then `found = i` in the loop, then `return found`
+with `out < xs.length`. No fact covers both the start value and the later one; return
+from the loop instead.
 
 ## Stale values and constraints: cases still accepted
 
