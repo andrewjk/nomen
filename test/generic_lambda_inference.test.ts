@@ -128,11 +128,172 @@ pub func main = () {
 		expect(messages("const r = apply(3, (x) => x.nope)")).toEqual(["Field not found: nope"]);
 	});
 
-	test("a nullable or array result is refused", () => {
-		const [array, ...more] = messages("const r = apply(3, (x) => [x, x])");
-		expect(array).toMatch(/^'U' of apply can't be an array/);
-		expect(more).toEqual([]);
-		const [nullable] = messages("const r = apply(3, (x) => half(x))");
-		expect(nullable).toMatch(/^'U' of apply can't be nullable \('int\?'\)/);
-	});
+	batch.test(
+		"nullable and array results",
+		`
+import System
+func apply<T, U> = (T x, func (T x, out U) f, out U) { return f(x) }
+func make<U> = (func (out U) f, out U) { return f() }
+mv struct Box2<T> {
+	mv List<T> items
+	func map<U> = (self, func (T x, out U) f, mv out List<U>) {
+		var out_list = List<U>()
+		for i of 0..self.items.length {
+			out_list.push(f(self.items.at_or_panic(i)))
+		}
+		return out_list
+	}
+}
+struct P {
+	var int x
+}
+func words = (int n, mv out string[]) { return ["a\\{n}", "b\\{n}"] }
+pub func main = () {
+	const d = apply<int?, int>(null, (x) => x ?? 9)
+	Console.write("\\{d} ")
+	const e = apply<int?, int>(4, func (int? x, out int) { return x ?? 9 })
+	Console.write("\\{e} ")
+	const f = apply(4, func (int x, out string?) {
+		if x > 3 {
+			return "big\\{x}"
+		}
+		return null
+	})
+	Console.write("\\{f ?? "none"} ")
+	const g = apply(4, words)
+	Console.write("\\{g.length} \\{g.at_or(1, "?")} ")
+	const h = make<int?>(() => null)
+	Console.write("\\{h ?? 7} ")
+	const k = apply<int, P?>(4, (x) => P(x))
+	Console.write("\\{k?.x ?? 7} ")
+	var b = Box2<int>(List<int>())
+	b.items.push(1)
+	b.items.push(2)
+	const m = b.map<int?>((x) => if x > 1 -> x else -> null)
+	Console.write("\\{m.length} \\{m.at_or_panic(0) ?? -1} \\{m.at_or_panic(1) ?? -1} ")
+	const add = 10
+	const n = apply<int, int?>(1, (x) => x + add)
+	Console.write("\\{n ?? 0}")
+}
+`,
+		"lambda_infer_wrapped",
+		"9 4 big4 2 b4 7 4 2 -1 2 11",
+		{ js: true, raw: true },
+	);
+
+	batch.test(
+		"a nullable of a struct two functions each declare",
+		`
+import System
+func outer = () {
+	struct P { var int x }
+	func id<U> = (U x, out U) { return x }
+	const j = id<P?>(P(3))
+	Console.write("\\{j?.x ?? 7} ")
+	var l = List<P?>()
+	l.push(P(2))
+	Console.write("\\{l.length} ")
+}
+func other = () {
+	struct P { var int y }
+	Console.write("\\{P(1).y}")
+}
+pub func main = () { outer()
+	other() }
+`,
+		"generic_nullable_local_struct",
+		"3 1 1",
+		{ js: true, raw: true },
+	);
+
+	batch.test(
+		"a nullable passed through generic calls",
+		`
+import System
+func id<T> = (T x, out T) { return x }
+func id2<T> = (T x, out T) { return id<T>(x) }
+func id3<T> = (T x, out T) {
+	const y = id<T>(x)
+	return y
+}
+pub func main = () {
+	Console.write("\\{id2<int?>(null) ?? 3}")
+	Console.write("\\{id3<int?>(4) ?? 3}")
+}
+`,
+		"generic_nullable_through",
+		"34",
+		{ js: true, raw: true },
+	);
+
+	batch.test(
+		"a block lambda held in a variable",
+		`
+import System
+func apply<T, U> = (T x, func (T x, out U) f, out U) { return f(x) }
+pub func main = () {
+	const half = func (int x, out int?) {
+		if x % 2 == 0 {
+			return x / 2
+		}
+		return null
+	}
+	const a = apply<int, int?>(4, half)
+	Console.write("\\{a ?? -1} ")
+	const b = apply(5, half)
+	Console.write("\\{b ?? -1} ")
+}
+`,
+		"generic_nullable_lambda_variable",
+		"2 -1 ",
+		{ js: true, raw: true },
+	);
+
+	batch.test(
+		"a capturing lambda with a nullable result",
+		`
+import System
+func apply<T, U> = (T x, func (T x, out U) f, out U) { return f(x) }
+struct P {
+	var int x
+	var int y
+}
+func ap = (int x, func (int x, out int?) f, out int?) { return f(x) }
+pub func main = () {
+	const add = 10
+	const n = apply<int, int?>(1, (x) => x + add)
+	Console.write("\\{n ?? 0}")
+	const m = ap(1, (x) => x + add)
+	Console.write("\\{m ?? 0}")
+}
+`,
+		"generic_nullable_capture",
+		"1111",
+		{ js: true, raw: true },
+	);
+
+	batch.test(
+		"a generic struct of nullables",
+		`
+import System
+mv struct Two<T> {
+	mv List<T> xs
+	pub func add = (ref self, mv T x) { self.xs.push(mv x) }
+	pub func first = (self, out T) { return self.xs.at_or_panic(0) }
+	pub func second = (self, out T) {
+		const y = self.xs.at_or_panic(0)
+		return y
+	}
+}
+pub func main = () {
+	var t = Two<int?>(List<int?>())
+	t.add(5)
+	Console.write("\\{t.first() ?? 3}")
+	Console.write("\\{t.second() ?? 3}")
+}
+`,
+		"generic_struct_nullable",
+		"55",
+		{ js: true, raw: true },
+	);
 });

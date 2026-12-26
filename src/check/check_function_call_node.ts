@@ -3792,7 +3792,9 @@ function specialize_function(
 		comptime_type_bindings: function_type_bindings,
 	};
 
-	check_instantiation(cloned, root_status, call_node, substitution);
+	with_bound_wrappers(function_type_bindings.values(), () =>
+		check_instantiation(cloned, root_status, call_node, substitution),
+	);
 
 	return (
 		(root_for_memo.statements.findLast(
@@ -4548,19 +4550,9 @@ function bind_func_arguments(
 			actual = trial;
 		}
 		if (!actual?.name || actual.name === "void" || actual.name === "?") continue;
-		// A `U` can't stand for a nullable or an array as a func's result.
-		const bare = type_params.includes(result.name);
-		if (
-			bare &&
-			((actual.is_nullable && !result.is_nullable) || (!!actual.is_array && !result.is_array))
-		) {
-			add_error(
-				status,
-				"cannot_infer_type_arguments",
-				`'${result.name}' of ${generic.name} can't be ${actual.is_array ? "an array" : `nullable ('${actual.name}?')`} — give the function a result that isn't, or wrap it in a struct`,
-				arg.start,
-			);
-			return false;
+		// A `U` stands for a nullable or an array as its wrapper (generic_arg_wrap).
+		if (type_params.includes(result.name) && !result.is_nullable && !result.is_array) {
+			actual = wrap_type_arg(generic.name, actual, status);
 		}
 		unify_type_params(result, actual, type_params, substitution, status);
 	}
@@ -4633,15 +4625,19 @@ export function specialize_method(
 		for (let i = 0; i < type_params.length; i++) {
 			const arg = call_node.type_args[i];
 			if (type_contains_unresolved_param(arg, status)) return "defer";
-			substitution.set(type_params[i], flatten_nested_generic_arg(arg, status).name);
+			const bound = wrap_type_arg(generic_method.name, arg, status);
+			substitution.set(type_params[i], flatten_nested_generic_arg(bound, status).name);
 		}
 	} else {
 		const params = generic_method.params.filter((p) => !p.is_self_param);
 		for (let i = 0; i < params.length && i < call_node.params.length; i++) {
 			if (params[i].func_params || params[i].func_return_type) continue;
+			const slot = params[i].type;
+			const arg = method_arg_type(call_node.params[i], status);
+			const is_bare = type_params.includes(slot.name) && !slot.is_nullable && !slot.is_array;
 			unify_type_params(
 				param_signature_type(params[i]),
-				method_arg_type(call_node.params[i], status),
+				is_bare && arg.name ? wrap_type_arg(generic_method.name, arg, status) : arg,
 				type_params,
 				substitution,
 				status,
@@ -4757,7 +4753,9 @@ export function specialize_method(
 		arch: status.arch,
 		comptime_type_bindings: method_type_bindings,
 	};
-	check_instantiation(cloned, root_status, call_node, substitution);
+	with_bound_wrappers(substitution.values(), () =>
+		check_instantiation(cloned, root_status, call_node, substitution),
+	);
 	return cloned;
 }
 

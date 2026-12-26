@@ -1060,14 +1060,6 @@ their nullable forms. Left (2026-12-25):
 - **`const string m = f()`** calls `f` at every use, on both backends.
 - **A `const` of a payload enum or an `mv` struct** fails to link on aarch64.
 
-## Generics can't return a nullable or an array through a func parameter's result
-
-`apply<int, int?>(3, (x) => null)`, for `func apply<T, U> = (T x, func (T x, out U)
-f, out U)`, reports "Type mismatch in return: int? (expected _Wrap_int_opt)", and
-`int[]` does the same. The lambda's result isn't wrapped as a `T` argument is
-(`src/check/utils/generic_arg_wrap.ts`). Inference says so instead of binding one
-(`bind_func_arguments`, check_function_call_node.ts) (2026-12).
-
 ## Constraint checker: index proofs that are still wrong
 
 Found while making result constraints, inclusive bounds and wrapping sums

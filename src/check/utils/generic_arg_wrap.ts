@@ -6,6 +6,7 @@ import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import FunctionNode from "../../nodes/FunctionNode.ts";
@@ -26,6 +27,7 @@ import type CheckStatus from "../CheckStatus.ts";
 import { array_elements_copyable } from "./copy_synthesis.ts";
 import { declares_mv_shallow, slot_requires_mv } from "./mv_rule.ts";
 import { type_owns_heap } from "./ownership.ts";
+import resolve_declared_type from "./resolve_declared_type.ts";
 import { clone_type } from "./tuple_struct.ts";
 import { WRAPPED, wrapped_type_arg } from "./wrapped_args.ts";
 
@@ -72,6 +74,8 @@ export function wrap_type_arg(generic_name: string, arg: Type, status: CheckStat
 	inner.is_ref = false;
 	inner.is_view = false;
 	inner.is_const_ref = false;
+	// A type declared in a function may have been labelled apart (`run_P`).
+	inner.name = resolve_declared_type(inner.name, status, inner.qualifier)?.name ?? inner.name;
 	// A stored array owns its buffer: a type argument's array is a heap array
 	// (`int[]` and `Array<int>` name the same thing here).
 	if (inner.is_array && inner.storage_kind !== "heap_array" && !inner.length) {
@@ -394,6 +398,70 @@ export function wrap_args_for_params(
 	}
 }
 
+/**
+ * A function passed where the signature binds a `T` to a wrapper
+ * (`apply<int, int?>(3, (x) => null)`): it takes and returns the wrapper, as the
+ * generic body does. A lambda opens with its parameters unwrapped and wraps what
+ * it returns; any other function is called from a lambda that does.
+ */
+export function wrap_func_argument(
+	arg: BaseNode,
+	signature: ParameterNode[],
+	result: Type | undefined,
+	status: CheckStatus,
+): BaseNode {
+	const wrapper = (type: Type | undefined) =>
+		type && !type.is_array && !type.is_nullable && wrapped_type_arg(type.name) ? type : undefined;
+	if (!wrapper(result) && !signature.some((p) => wrapper(p.type))) return arg;
+	if (arg.node_type !== "func") {
+		if (arg.node_type !== "value") return arg;
+		const names = signature.map(() => `_arg_${status.var_name_counter.value++}`);
+		const call = new FunctionCallNode(
+			arg.start,
+			(arg as ValueNode).value,
+			undefined,
+			names.map((name) => new ValueNode(arg.start, name)),
+		);
+		const lambda = new FunctionNode(
+			arg.start,
+			"private",
+			"",
+			new Type(""),
+			names.map((name) => new ParameterNode(arg.start, name, new Type(""))),
+			[result?.name && result.name !== "void" ? new ReturnNode(arg.start, call) : call],
+		);
+		lambda.is_arrow_body = true;
+		arg = lambda;
+	}
+	const lambda = arg as FunctionNode;
+	if (lambda.params.length === signature.length) {
+		for (const [i, { type }] of signature.entries()) {
+			const written = lambda.params[i].type;
+			if (!wrapper(type) || !written.name) continue;
+			if (wrap_type_arg("", written, status).name !== type.name) continue;
+			lambda.params[i].type = type;
+			unwrap_lambda_param(lambda, i, status);
+		}
+	}
+	const wrapped = wrapper(result);
+	const written = lambda.return_type;
+	if (wrapped && (!written.name || wrap_type_arg("", written, status).name === wrapped.name)) {
+		if (written.name) lambda.return_type = wrapped;
+		for (const statement of lambda.statements) wrap_returns(statement, wrapped.name!);
+	}
+	return lambda;
+}
+
+function wrap_returns(node: BaseNode, wrapper: string): void {
+	if (node.node_type === "func") return;
+	if (node.node_type === "return") {
+		const ret = node as ReturnNode;
+		if (ret.value) ret.value = wrap_slot_value(ret.value, wrapper);
+		return;
+	}
+	for (const child of child_nodes(node)) wrap_returns(child, wrapper);
+}
+
 /** Give a lambda's untyped parameters the types of the signature it is passed to. */
 export function take_lambda_param_types(
 	lambda: FunctionNode,
@@ -541,7 +609,9 @@ export function unwrap_generic_call(node: FunctionCallNode, status: CheckStatus)
 	if (!type?.name || type.is_array || type.is_nullable_array) return;
 	const inner = wrapped_type_arg(type.name);
 	if (!inner || node.name === type.name) return;
-	const call = Object.assign(Object.create(Object.getPrototypeOf(node)), node) as FunctionCallNode;
+	// (Every own property: `resolved_function` isn't enumerable.)
+	const own = Object.getOwnPropertyDescriptors(node);
+	const call = Object.create(Object.getPrototypeOf(node), own) as FunctionCallNode;
 	const decl = new DeclarationNode(
 		node.start,
 		"private",

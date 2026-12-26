@@ -85,6 +85,7 @@ import check_format_spec_arg from "./utils/format_spec_arg.ts";
 import {
 	stamp_null_wrapper,
 	take_lambda_param_types,
+	wrap_func_argument,
 	wrap_generic_call_args,
 	wrap_type_arg,
 } from "./utils/generic_arg_wrap.ts";
@@ -774,6 +775,14 @@ export default function check_function_call(
 		// An anonymous lambda has no name to emit under; both backends lower
 		// a lambda value to a file-scope function, so synthesize a unique
 		// emission name first (named functions keep theirs).
+		if (func_param?.func_params) {
+			param = node.params[i] = wrap_func_argument(
+				param,
+				func_param.func_params,
+				func_param.func_return_type,
+				status,
+			);
+		}
 		if (param.node_type === "func" && !(param as FunctionNode).name) {
 			synthesize_lambda_name(param as FunctionNode, status);
 		}
