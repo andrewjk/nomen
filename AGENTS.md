@@ -97,6 +97,25 @@ L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/de
   and `process.env` back before each file. A new kind of global state that
   a test changes (anything other than those) must be reset there too.
 
+### Don't overload the machine
+
+Several sessions and the user share this computer, and the test lock only covers
+test runs. Everything else you start is up to you to limit:
+
+- **At most 6 compiler processes at once**, whatever starts them: `nomen check`,
+  `nomen build`, `tsx` scripts, `clang`. Never start one per file with `&` in a
+  loop; an agent once ran 95 checks that way and took the load past 400. Use a
+  pool: `printf '%s\0' *.nm | xargs -0 -P 6 -n 1 <command>`.
+- To check many small programs, call `parse` on each from one script. That loads
+  the compiler once instead of once per program.
+- Run one heavy job at a time: not a fuzzer, a sanitizer run or a benchmark
+  alongside a test run of your own, and at most two fuzzers.
+- Run `uptime` before a heavy job. If the load average is far above the number of
+  cores (`sysctl -n hw.ncpu`), wait: the job would be slow and its tests would
+  time out.
+- When you stop a job, check that its processes are gone, and that the test lock
+  is too if that job took it.
+
 ### Library bodies in tests
 
 The parse helpers (`test/parse_with_imports.ts`, `test/spec/_helpers.ts`) skip
