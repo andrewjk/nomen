@@ -1,3 +1,4 @@
+import collect_allocations from "../../build_common/collect_allocations.ts";
 import {
 	call_returns_borrow,
 	is_string_borrow,
@@ -160,7 +161,11 @@ export function keep_left_first(
 	status: CheckStatus,
 ): BaseNode {
 	if (!can_save(left_type)) return left;
-	const hoisted = status.allocations.slice(at);
+	// (In a condition, check_node has attached them inside `right` already.)
+	const hoisted = [
+		...status.allocations.slice(at),
+		...collect_allocations(right, { let_values: true }),
+	];
 	if (right.node_type === "value" && !hoisted.length) return left;
 	const writes = reads_variable(left) ? writes_of([right, ...hoisted], status) : undefined;
 	if (writes && reads_written(left, writes, status)) return save(left, left_type, at, status);

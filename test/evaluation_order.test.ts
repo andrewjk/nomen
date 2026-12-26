@@ -501,3 +501,73 @@ s10 global true
 `,
 	{ raw: true, alone: true, js: true }, // a file-scope variable
 );
+
+batch.test(
+	"a ref argument changes what later arguments read",
+	`
+import System
+func grow = (ref int n, out int) {
+	n += 5
+	return 1
+}
+func show = (int n, out int) {
+	Console.write("s\\{n} ")
+	return n }
+func two = (int a, int b, out int) { return a * 100 + b }
+pub func main = () {
+	var n = 1
+	const e = grow(ref n) == show(n - 1)
+	Console.write("\\{e} ")
+	const t = two(grow(ref n), show(n - 1))
+	Console.write("\\{t} ")
+	const s = grow(ref n) + show(n * 2)
+	Console.write("\\{s} ")
+	if n > 0 && grow(ref n) == show(n - 1) { Console.write("no") }
+	Console.write("\\{grow(ref n)}\\{show(n - 1)}")
+}
+`,
+	"ref_argument_order",
+	"s5 false s10 110 s32 33 s20 s25 125",
+	{ js: true, raw: true },
+);
+
+batch.test(
+	"a ref argument in conditions, methods and strings",
+	`
+import System
+func grow = (ref int n, out int) {
+	n += 5
+	return n
+}
+func show = (int n, out int) {
+	Console.write("s\\{n} ")
+	return n }
+func two = (int a, int b, out int) { return a * 100 + b }
+struct C {
+	var int v
+	func add = (ref self, int k, out int) {
+		self.v += k
+		return self.v
+	}
+}
+func str = (ref int n, string s, out string) {
+	n += 1
+	return "\\{s}\\{n}"
+}
+pub func main = () {
+	var n = 1
+	if grow(ref n) == show(n - 1) || grow(ref n) + show(n * 2) > two(grow(ref n), show(n - 1)) { Console.write("A") }
+	while n < 30 && grow(ref n) != show(n - 1) + 1 + show(n + 1) { Console.write("w") }
+	var c = C(1)
+	if n > 0 && c.add(2) == show(c.v - 1) { Console.write("no") }
+	const b = n > 0 && c.add(2) < show(c.v + 1) && two(c.add(1), show(c.v * 1)) > 3
+	Console.write("\\{b} ")
+	if n > 0 && str(ref n, "a") == str(ref n, "\\{n - 1}") { Console.write("no") }
+	const m = if grow(ref n) - show(n - 1) == 1 -> show(n + 0) else -> 0
+	Console.write("\\{m}")
+}
+`,
+	"ref_argument_order_nested",
+	"s5 s22 s15 s20 s22 ws25 s27 ws30 s32 ws2 s6 s6 true s37 s38 38",
+	{ js: true, raw: true },
+);
