@@ -148,7 +148,7 @@ import { is_self_synchronised } from "./utils/task_lends.ts";
 import { is_value_struct_conformer } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
-import value_facts, { rename_path_bounds } from "./utils/value_facts.ts";
+import value_facts, { field_facts, rename_path_bounds } from "./utils/value_facts.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
 	can_borrow_view_struct,
@@ -709,6 +709,7 @@ export default function check_function_call(
 	// Collect argument values for constraint evaluation
 	// (all params, since constraints can reference other params like source.length)
 	const constraint_args: StackValue[] = [];
+	const constraint_nodes = new Map<string, BaseNode>();
 	const receiver: ConstraintReceiver = {
 		id: self_path ?? self_value,
 		type: target_type || func.params[0]?.type,
@@ -720,6 +721,7 @@ export default function check_function_call(
 			func.params[0].constraint,
 			undefined,
 			constraint_args,
+			constraint_nodes,
 			receiver,
 			status,
 		);
@@ -1940,6 +1942,7 @@ export default function check_function_call(
 		}
 
 		// Collect argument for constraint evaluation
+		constraint_nodes.set(func_param.name, param);
 		constraint_args.push(passed ?? value_facts(param, param_type, func_param.name, status));
 
 		// Evaluate constraints that reference this or earlier parameters
@@ -1951,6 +1954,7 @@ export default function check_function_call(
 				func_param.constraint,
 				param,
 				constraint_args,
+				constraint_nodes,
 				receiver,
 				status,
 			);
@@ -3103,14 +3107,15 @@ interface ConstraintReceiver {
 
 /**
  * Report the constraint of `func_param` unless the call proves it. `args` holds
- * the facts of the arguments so far. `arg` is undefined for a constraint on
- * `self` itself.
+ * the facts of the arguments so far, `arg_nodes` the arguments. `arg` is undefined
+ * for a constraint on `self` itself.
  */
 function check_argument_constraint(
 	func_param: ParameterNode,
 	constraint: BaseNode,
 	arg: BaseNode | undefined,
 	args: StackValue[],
+	arg_nodes: Map<string, BaseNode>,
 	receiver: ConstraintReceiver,
 	status: CheckStatus,
 ): void {
@@ -3172,7 +3177,17 @@ function check_argument_constraint(
 			lower_bound_expr: self_base?.lower_bound_expr,
 			path_bounds: synthetic_path_bounds,
 		});
+		if (/^[A-Za-z_]\w*(\.\w+)*$/.test(self_id)) {
+			arg_nodes = new Map(arg_nodes).set("self", string_to_node(self_id));
+		}
 	}
+	// The arguments are the caller's: look their fields up without the names above.
+	const named = status.values.splice(saved_values_length);
+	const fields = [...arg_nodes].flatMap(([name, node]) => {
+		const entry = named.findLast((v) => v.name === name);
+		return entry ? field_facts(constraint, node, entry, status) : [];
+	});
+	status.values.push(...named, ...fields);
 
 	const satisfied = evaluate_const_condition(constraint, status);
 	status.values.length = saved_values_length;

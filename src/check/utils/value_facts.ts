@@ -3,9 +3,11 @@ import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
+import clone_node from "../../nodes/clone_node.ts";
 import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import type OperationNode from "../../nodes/OperationNode.ts";
-import type Type from "../../nodes/Type.ts";
+import Type from "../../nodes/Type.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
@@ -496,4 +498,50 @@ function subtraction_from_literal(node: BaseNode): boolean {
 		right_value.node_type === "value" &&
 		/^[A-Za-z_]\w*$/.test((right_value as ValueNode).value)
 	);
+}
+
+/**
+ * An entry of its own for each field of `value` that `term` names, where
+ * `term` calls it `entry.name`. A variable's shared bounds may be about any of
+ * its fields, so `if q.b < 10` would otherwise prove `p.a < 10` for a `q`
+ * passed as `p`.
+ */
+export function field_facts(
+	term: BaseNode,
+	value: BaseNode,
+	entry: StackValue,
+	status: CheckStatus,
+): StackValue[] {
+	if (value.node_type !== "value" && value.node_type !== "access") return [];
+	const found = new Map<string, StackValue>();
+	// The rules look a guard up by either name of the path.
+	const path_bounds = new Map(entry.path_bounds ?? []);
+	for (const [path, bounds] of entry.path_bounds ?? []) {
+		if (entry.alias_of && path.startsWith(`${entry.name}.`)) {
+			path_bounds.set(entry.alias_of + path.slice(entry.name.length), bounds);
+		}
+	}
+	const visit = (node: BaseNode): void => {
+		const path = expr_to_string(node);
+		if (node.node_type !== "access" || !path?.startsWith(`${entry.name}.`)) {
+			child_nodes(node).forEach(visit);
+			return;
+		}
+		if ((node as AccessNode).access.node_type !== "access_field" || found.has(path)) return;
+		const field = clone_node(node) as AccessNode;
+		let root = field;
+		while (root.target.node_type === "access") root = root.target as AccessNode;
+		root.target = clone_node(value);
+		const facts = value_facts(field, new Type("int"), path, status);
+		facts.path_bounds = path_bounds;
+		facts.decl_depth = 0;
+		found.set(path, facts);
+		// The comparison rules look a field up by the variable `entry` stands for.
+		if (entry.alias_of) {
+			const alias = entry.alias_of + path.slice(entry.name.length);
+			found.set(alias, { ...facts, name: alias });
+		}
+	};
+	visit(term);
+	return [...found.values()];
 }

@@ -1044,11 +1044,6 @@ same hole.
 Found while making result constraints, inclusive bounds and wrapping sums
 sound. Each of these compiles and shouldn't:
 
-- **A guard on another field.** With `func want = (Pair p: p.a < 10)`,
-  `if q.b < 10 { want(q) }` passes, because a variable's shared bound arrays
-  don't say which field they are about. Result constraints avoid this by giving
-  each field an entry of its own (`field_facts`,
-  src/check/check_return_contract.ts).
 - **Unchecked indexes in the library.** `Graph.edges_of`, `edge_target` and
   `next_edge`, `Tree.left`, `right` and `parent_of`, and `LinkedList.next_at` and
   `previous_at` take any int, so `Graph<int>().edge_target(77)` compiles and

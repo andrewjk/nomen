@@ -3,7 +3,6 @@ import string_literal_length from "../build_common/string_literal_length.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
-import clone_node from "../nodes/clone_node.ts";
 import { expression_to_source } from "../nodes/expression_to_source.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
@@ -12,7 +11,6 @@ import type ReturnNode from "../nodes/ReturnNode.ts";
 import Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
-import type StackValue from "./StackValue.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import {
 	declared_returned_field,
@@ -21,7 +19,7 @@ import {
 } from "./utils/flow_bounds.ts";
 import { overflow_note, parse_bound } from "./utils/overflow.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import value_facts from "./utils/value_facts.ts";
+import value_facts, { field_facts } from "./utils/value_facts.ts";
 
 /**
  * Callers build facts on an `out` contract (`out int: out < xs.length`), so
@@ -109,38 +107,6 @@ function returned_value(value: BaseNode, func: FunctionNode): BaseNode | undefin
 	const call = value as FunctionCallNode;
 	if (!call.is_enum_shorthand) return value;
 	return call.name.endsWith("_ok") ? call.params[0] : undefined;
-}
-
-/**
- * An entry of its own for each field of `out` that `term` names. A variable's
- * shared bounds may be about any of its fields, so `p.b < n` would otherwise
- * prove `out.a < n`.
- */
-function field_facts(
-	term: BaseNode,
-	value: BaseNode,
-	out: StackValue,
-	status: CheckStatus,
-): StackValue[] {
-	if (value.node_type !== "value") return [];
-	const found: StackValue[] = [];
-	const visit = (node: BaseNode): void => {
-		const path = expr_to_string(node);
-		if (node.node_type !== "access" || !path?.startsWith("out.")) {
-			child_nodes(node).forEach(visit);
-			return;
-		}
-		const field = clone_node(node) as AccessNode;
-		let root = field;
-		while (root.target.node_type === "access") root = root.target as AccessNode;
-		root.target = clone_node(value);
-		const facts = value_facts(field, new Type("int"), path, status);
-		found.push(facts);
-		// The comparison rules look a field up by the variable `out` stands for.
-		if (out.alias_of) found.push({ ...facts, name: out.alias_of + path.slice("out".length) });
-	};
-	visit(term);
-	return found;
 }
 
 /** Whether the returned call promises `term` itself: `return find(xs)`. */

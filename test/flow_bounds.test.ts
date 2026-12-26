@@ -1049,12 +1049,68 @@ pub func main = () {
 	});
 });
 
+batch.test(
+	"a number minus an index, and guards on fields",
+	`
+import System
+struct Pair {
+	var int a
+	var int b
+	func low = (self: self.a < 10, out int) { return self.a }
+}
+struct Holder { var Pair p }
+func want = (Pair p: p.a < 10, out int) { return p.a }
+func both = (Pair p: p.a < 10 && p.b > p.a, out int) { return p.a }
+pub func main = () {
+	var xs = List<int>()
+	xs.push(1)
+	xs.push(2)
+	xs.push(3)
+	xs.push(4)
+	const q = Pair(5, 10)
+	const h = Holder(q)
+	for i of 0..4 {
+		Console.write("\\{xs.at(3 - i)}")
+		const k = 3 - i
+		Console.write("\\{xs.at(k)}")
+	}
+	if q.a < 10 { Console.write(" \\{want(q)}\\{q.low()}") }
+	if h.p.a < 10 { Console.write(" \\{want(h.p)}\\{h.p.low()}") }
+	if q.a < 10 && q.b > q.a { Console.write(" \\{both(q)}") }
+	const ys = [1, 2, 3]
+	for i of 0..3 { Console.write("\\{ys.at(2 - i)}") }
+}
+`,
+	"flow_bounds_subtracted_index",
+	"44332211 55 55 5321",
+	{ js: true, raw: true },
+);
+
 test("a number minus an index isn't bounded by the index", () => {
 	const parsed = parse_with_imports(`
 func f = (List<int> xs, int i, out int) {
 	if i >= 5 && i < xs.length { return xs.at(5 - i) }
 	const j = 5 - i
 	if i >= 5 && i < 9 && j < xs.length { return xs.at(j) }
+	return 0
+}
+`);
+	expect(parsed.errors.map((e) => e.code)).toEqual([
+		"parameter_constraint_not_verified",
+		"parameter_constraint_not_verified",
+	]);
+});
+
+test("a guard on one field doesn't prove another's constraint", () => {
+	const parsed = parse_with_imports(`
+struct Pair {
+	var int a
+	var int b
+	func low = (self: self.a < 10, out int) { return self.a }
+}
+func want = (Pair p: p.a < 10, out int) { return p.a }
+func f = (Pair q, out int) {
+	if q.b < 10 { return want(q) + q.low() }
 	return 0
 }
 `);
