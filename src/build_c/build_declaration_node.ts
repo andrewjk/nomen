@@ -202,6 +202,11 @@ export default function build_declaration_node(
 			status.ref_local_vars?.delete(name);
 		}
 	}
+	// So do the array and instance sets, for a local that shadows another type.
+	status.class_vars?.delete(node.name);
+	status.heap_array_vars?.delete(node.name);
+	status.stack_array_vars?.delete(node.name);
+	status.stack_array_lengths?.delete(node.name);
 	// A mono method clone is never re-checked: an inferred local whose type
 	// the generic check left unfilled takes it from the initializer's
 	// stamped node types (`const cap = self.keys.cap` in a `Map<TK, TV>`

@@ -923,16 +923,6 @@ exits first never frees the state. The server side already waits
 (`nomen_tls_await_last_ref`); the client could do the same before its release,
 at the cost of a short wait in `close`.
 
-## C backend: an Array and a List of the same name in sibling scopes
-
-A block that declares `var a = Array.with(0.5, n)` followed by a sibling block
-that declares `var a = List<float>()` fails to compile on the C backend, in
-0.18.0 as well: every call on the second `a` passes the struct, not its
-address (`passing 'struct List_float' to parameter of incompatible type
-'struct List_float *'`). aarch64 is right. Something recorded about the first
-`a` by name outlives its scope. Seen with two `for` loops in `main`, one after
-the other (2026-12-22).
-
 ## aarch64: `_main` overwrites x20 without saving it
 
 The argument loop in `build_function_node.ts` starts with `mov x20, x1`, and

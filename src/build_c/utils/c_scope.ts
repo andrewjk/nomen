@@ -27,6 +27,16 @@ export function enter_c_scope(status: BuildStatus): DeclarationNode[] {
 	if (!status.class_vars_frames) status.class_vars_frames = [];
 	status.class_vars_frames.push(status.class_vars ?? new Set());
 	status.class_vars = new Set(status.class_vars ?? []);
+	// The array sets are keyed by name too (a `List a` after a block's
+	// `Array a` was passed by value).
+	(status.array_vars_frames ??= []).push({
+		heap_array_vars: status.heap_array_vars,
+		stack_array_vars: status.stack_array_vars,
+		stack_array_lengths: status.stack_array_lengths,
+	});
+	status.heap_array_vars = new Set(status.heap_array_vars ?? []);
+	status.stack_array_vars = new Set(status.stack_array_vars ?? []);
+	status.stack_array_lengths = new Map(status.stack_array_lengths ?? []);
 	return frame;
 }
 
@@ -35,6 +45,8 @@ export function leave_c_scope(status: BuildStatus) {
 	status.c_scope_stack?.pop();
 	const saved_class_vars = status.class_vars_frames?.pop();
 	if (saved_class_vars) status.class_vars = saved_class_vars;
+	const saved_array_vars = status.array_vars_frames?.pop();
+	if (saved_array_vars) Object.assign(status, saved_array_vars);
 }
 
 /**

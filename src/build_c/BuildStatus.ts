@@ -413,6 +413,11 @@ export default interface BuildStatus {
 	 * entry and passed the struct by value where a pointer was expected).
 	 */
 	class_vars_frames?: Set<string>[];
+	/** C only. The array sets of each enclosing scope (enter_c_scope). */
+	array_vars_frames?: Pick<
+		BuildStatus,
+		"heap_array_vars" | "stack_array_vars" | "stack_array_lengths"
+	>[];
 	/**
 	 * AARCH64-BACKEND ONLY. Scope frames for trait-typed LOCAL variables
 	 * whose concrete storage matters to dispatch:

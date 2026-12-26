@@ -1663,4 +1663,35 @@ pub func main = () {
 	}`,
 		"105 2 3.0 3.0\n",
 	);
+
+	batch.test(
+		"an Array and a List of one name in sibling scopes",
+		`
+import System
+pub func main = () {
+	const n = 3
+	for i of 0..1 {
+		var a = Array.with(0.5, n)
+		Console.write("\\{a.length} ")
+	}
+	for i of 0..1 {
+		var a = List<float>()
+		a.push(1.5)
+		Console.write("\\{a.length} ")
+	}
+	{
+		var a = List<int>()
+		a.push(1)
+		Console.write("\\{a.length} ")
+	}
+	{
+		var a = Array.with(0, n)
+		Console.write("\\{a.length} ")
+	}
+}
+`,
+		"sibling_array_and_list",
+		"3 1 1 3 ",
+		{ js: true, raw: true },
+	);
 });
