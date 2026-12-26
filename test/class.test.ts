@@ -491,7 +491,9 @@ func make_arr = (out Box<Cell>[]) {
 }
 
 var Box<Cell>[] result = make_arr()
-Console.write("\\{result.first().value}")
+if result.length > 0 {
+  Console.write("\\{result.first().value}")
+}
 `,
 			"own_stack_array_return",
 			"42",

@@ -1177,14 +1177,6 @@ run on a Linux machine. `test/time.test.ts` is the test to run there.
   standard time (New York in 1874 was -04:56:02) is up to a minute off what the native
   backends give.
 
-## A constraint on `self` isn't checked at the call
-
-`Array.first`, `LinkedList.first`, `Tree.first` and `Graph.first` declare
-`self: self.length > 0`, but `check_function_call` only checks the constraints of the
-arguments, so `LinkedList<int>().first()` compiles and reads an empty buffer. The method
-body still relies on it. `Queue` and `PriorityQueue` check at run time instead. Enforcing
-it would be a breaking change for calls that aren't guarded (2026-12).
-
 ## A lambda inside a lambda can't capture a moved value from outside both
 
 A string, owning struct or closure is moved into the lambda that captures it, and

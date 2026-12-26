@@ -709,6 +709,21 @@ export default function check_function_call(
 	// Collect argument values for constraint evaluation
 	// (all params, since constraints can reference other params like source.length)
 	const constraint_args: StackValue[] = [];
+	const receiver: ConstraintReceiver = {
+		id: self_path ?? self_value,
+		type: target_type || func.params[0]?.type,
+		start: node.start,
+	};
+	if (self_offset && func.params[0].constraint) {
+		check_argument_constraint(
+			func.params[0],
+			func.params[0].constraint,
+			undefined,
+			constraint_args,
+			receiver,
+			status,
+		);
+	}
 
 	// Writer-form interpolation kinds (see interp_arg_kinds.ts): collected
 	// per argument as the loop unwraps numeric `.to_string()` wraps; the
@@ -1931,115 +1946,14 @@ export default function check_function_call(
 		// (skipped for array-destructuring `.at(i)` calls — the index is a
 		// compile-time constant the programmer chose positionally).
 		if (func_param.constraint && !(node as AccessFunctionCallNode).skip_bounds_check) {
-			const saved_values_length = status.values.length;
-			for (const arg of constraint_args) status.values.push({ ...arg });
-			// Push self so constraints can reference self.length
-			const self_id = self_path ?? self_value;
-			if (self_id && self_id !== "?") {
-				const self_type = target_type || func.params[0]?.type;
-				// self_path is the full access path (e.g. "self.items" for
-				// `self.items.load_int(...)`), so self.cap resolves correctly
-				// to "self.items.cap" when matching against flow bounds.
-				// Inherit the resolved base's flow bounds: the synthetic self
-				// otherwise SHADOWS the real declaration (findLast hits this
-				// entry first), hiding guard facts recorded on it — e.g. a
-				// method-body `if self.text.length >= 2` fact consulted as
-				// `self.length` at a `self.text.slice(0, 2)` call site.
-				const self_path_or_value = self_id;
-				const self_base = status.values.findLast(
-					(v) => v.name === self_path_or_value.split(".")[0],
-				);
-				// A string-literal receiver (`"abc".slice(1, 2)`) has no
-				// variable to inherit facts from, but its compile-time byte
-				// length is exactly what `self.length` constraints need.
-				const literal_known_length = self_path_or_value.startsWith('"')
-					? string_literal_length(self_path_or_value)
-					: undefined;
-				// A field-path receiver (`f.ships`): the base's path facts are
-				// keyed by the caller-side path (`f.ships.length` — recorded by
-				// `if f.ships.length > 1` guards and narrowed by the modeled
-				// mutators). The substituted constraint asks for `self.length`,
-				// so the synthetic self must see those facts under its OWN path
-				// — otherwise `f.ships.at(0)` can never discharge its contract.
-				// A bare receiver's facts (`xs.length`) are renamed the same way.
-				let synthetic_path_bounds = rename_path_bounds(
-					self_base?.path_bounds,
-					self_path_or_value,
-					"self",
-				);
-				if (literal_known_length !== undefined) {
-					synthetic_path_bounds = new Map(synthetic_path_bounds ?? []);
-					synthetic_path_bounds.set("self.length", {
-						range_lower: literal_known_length,
-						range_upper: literal_known_length + 1,
-					});
-				}
-				status.values.push({
-					declaration: "const",
-					name: "self",
-					type: self_type,
-					is_set: true,
-					alias_of: self_path_or_value,
-					range_lower: self_base?.range_lower,
-					range_upper: self_base?.range_upper,
-					upper_bound_exprs: self_base?.upper_bound_exprs?.slice(),
-					lower_bound_exprs: self_base?.lower_bound_exprs?.slice(),
-					upper_bound_inclusive_exprs: self_base?.upper_bound_inclusive_exprs?.slice(),
-					lower_bound_inclusive_exprs: self_base?.lower_bound_inclusive_exprs?.slice(),
-					upper_bound_expr: self_base?.upper_bound_expr,
-					lower_bound_expr: self_base?.lower_bound_expr,
-					path_bounds: synthetic_path_bounds,
-				});
-			}
-
-			const satisfied = evaluate_const_condition(func_param.constraint, status);
-			status.values.length = saved_values_length;
-
-			const constraint_source = expression_to_source(func_param.constraint);
-			const suffix = constraint_source ? `\n  ${constraint_source}` : "";
-
-			if (satisfied === false) {
-				add_error(
-					status,
-					"parameter_constraint_not_satisfied",
-					`Parameter constraint not satisfied: ${func_param.name}${suffix}`,
-					param.start,
-				);
-			} else if (satisfied === undefined) {
-				// Constraint can't be verified at compile time (e.g. runtime variable index).
-				// For ARRAY, STRING, and BUFFER index access, an unverifiable index is a
-				// real out-of-bounds risk — the backends emit UNCHECKED strided loads
-				// (`load_int`/`store_int`/`load`/`store`) — so we REQUIRE the caller
-				// to prove the bound (e.g. a `while i < buf.cap` loop or `if i < buf.cap`
-				// guard). `Buffer.cap` is a normal pub property, so the programmer can
-				// hoist the guard outside the loop when the bound is loop-invariant.
-				// Other unverifiable constraints (e.g. on a List/LinkedList/Graph `.at`
-				// accessor whose bound references `self.count`) also error unless the
-				// call is inside a trusted core library method. This includes calls
-				// to `internal` primitives from non-library code — the carve-out is
-				// keyed on the ENCLOSING function's trust only.
-				const inside_core = is_inside_core_method(status);
-				if (!inside_core) {
-					add_error(
-						status,
-						"parameter_constraint_not_verified",
-						`Parameter constraint cannot be verified: ${func_param.name}${suffix}${overflow_note(param, status)}`,
-						param.start,
-					);
-				}
-			} else if (satisfied === "unsafe") {
-				// The index is bounded by an INCLUSIVE upper bound that coincides
-				// with the constraint's upper limit (e.g. `while i <= arr.length`
-				// guarding `arr.at(i)`). That bound does NOT guarantee `i < length`,
-				// so the access can read/write one element past the end. This is a
-				// provable off-by-one, so reject it for every type (core or not).
-				add_error(
-					status,
-					"parameter_constraint_not_satisfied",
-					`Parameter constraint not satisfied: ${func_param.name}${suffix}`,
-					param.start,
-				);
-			}
+			check_argument_constraint(
+				func_param,
+				func_param.constraint,
+				param,
+				constraint_args,
+				receiver,
+				status,
+			);
 		}
 
 		// Borrow-position `to_string()` elision (STRING_PLAN tranche 3): when
@@ -3175,5 +3089,137 @@ function hoist_variadic_strings(pack: ArrayValuesNode, status: CheckStatus): voi
 		} else {
 			hoist(pack.values, i);
 		}
+	}
+}
+
+/** The receiver a call's constraints read as `self`. */
+interface ConstraintReceiver {
+	/** Its path at the call (`f.ships`), a string literal, or "?" for a value
+	 *  that has no name. */
+	id?: string;
+	type?: Type;
+	start: number;
+}
+
+/**
+ * Report the constraint of `func_param` unless the call proves it. `args` holds
+ * the facts of the arguments so far. `arg` is undefined for a constraint on
+ * `self` itself.
+ */
+function check_argument_constraint(
+	func_param: ParameterNode,
+	constraint: BaseNode,
+	arg: BaseNode | undefined,
+	args: StackValue[],
+	receiver: ConstraintReceiver,
+	status: CheckStatus,
+): void {
+	const arg_start = arg?.start ?? receiver.start;
+	const saved_values_length = status.values.length;
+	for (const facts of args) status.values.push({ ...facts });
+	// Push self so constraints can reference self.length
+	const self_id = receiver.id;
+	const self_type = receiver.type;
+	if (self_id && self_id !== "?" && self_type) {
+		// self_path is the full access path (e.g. "self.items" for
+		// `self.items.load_int(...)`), so self.cap resolves correctly
+		// to "self.items.cap" when matching against flow bounds.
+		// Inherit the resolved base's flow bounds: the synthetic self
+		// otherwise SHADOWS the real declaration (findLast hits this
+		// entry first), hiding guard facts recorded on it — e.g. a
+		// method-body `if self.text.length >= 2` fact consulted as
+		// `self.length` at a `self.text.slice(0, 2)` call site.
+		const self_path_or_value = self_id;
+		const self_base = status.values.findLast((v) => v.name === self_path_or_value.split(".")[0]);
+		// A string-literal receiver (`"abc".slice(1, 2)`) has no
+		// variable to inherit facts from, but its compile-time byte
+		// length is exactly what `self.length` constraints need.
+		const literal_known_length = self_path_or_value.startsWith('"')
+			? string_literal_length(self_path_or_value)
+			: undefined;
+		// A field-path receiver (`f.ships`): the base's path facts are
+		// keyed by the caller-side path (`f.ships.length` — recorded by
+		// `if f.ships.length > 1` guards and narrowed by the modeled
+		// mutators). The substituted constraint asks for `self.length`,
+		// so the synthetic self must see those facts under its OWN path
+		// — otherwise `f.ships.at(0)` can never discharge its contract.
+		// A bare receiver's facts (`xs.length`) are renamed the same way.
+		let synthetic_path_bounds = rename_path_bounds(
+			self_base?.path_bounds,
+			self_path_or_value,
+			"self",
+		);
+		if (literal_known_length !== undefined) {
+			synthetic_path_bounds = new Map(synthetic_path_bounds ?? []);
+			synthetic_path_bounds.set("self.length", {
+				range_lower: literal_known_length,
+				range_upper: literal_known_length + 1,
+			});
+		}
+		status.values.push({
+			declaration: "const",
+			name: "self",
+			type: self_type,
+			is_set: true,
+			alias_of: self_path_or_value,
+			range_lower: self_base?.range_lower,
+			range_upper: self_base?.range_upper,
+			upper_bound_exprs: self_base?.upper_bound_exprs?.slice(),
+			lower_bound_exprs: self_base?.lower_bound_exprs?.slice(),
+			upper_bound_inclusive_exprs: self_base?.upper_bound_inclusive_exprs?.slice(),
+			lower_bound_inclusive_exprs: self_base?.lower_bound_inclusive_exprs?.slice(),
+			upper_bound_expr: self_base?.upper_bound_expr,
+			lower_bound_expr: self_base?.lower_bound_expr,
+			path_bounds: synthetic_path_bounds,
+		});
+	}
+
+	const satisfied = evaluate_const_condition(constraint, status);
+	status.values.length = saved_values_length;
+
+	const constraint_source = expression_to_source(constraint);
+	const suffix = constraint_source ? `\n  ${constraint_source}` : "";
+
+	if (satisfied === false) {
+		add_error(
+			status,
+			"parameter_constraint_not_satisfied",
+			`Parameter constraint not satisfied: ${func_param.name}${suffix}`,
+			arg_start,
+		);
+	} else if (satisfied === undefined) {
+		// Constraint can't be verified at compile time (e.g. runtime variable index).
+		// For ARRAY, STRING, and BUFFER index access, an unverifiable index is a
+		// real out-of-bounds risk — the backends emit UNCHECKED strided loads
+		// (`load_int`/`store_int`/`load`/`store`) — so we REQUIRE the caller
+		// to prove the bound (e.g. a `while i < buf.cap` loop or `if i < buf.cap`
+		// guard). `Buffer.cap` is a normal pub property, so the programmer can
+		// hoist the guard outside the loop when the bound is loop-invariant.
+		// Other unverifiable constraints (e.g. on a List/LinkedList/Graph `.at`
+		// accessor whose bound references `self.count`) also error unless the
+		// call is inside a trusted core library method. This includes calls
+		// to `internal` primitives from non-library code — the carve-out is
+		// keyed on the ENCLOSING function's trust only.
+		const inside_core = is_inside_core_method(status);
+		if (!inside_core) {
+			add_error(
+				status,
+				"parameter_constraint_not_verified",
+				`Parameter constraint cannot be verified: ${func_param.name}${suffix}${arg ? overflow_note(arg, status) : ""}`,
+				arg_start,
+			);
+		}
+	} else if (satisfied === "unsafe") {
+		// The index is bounded by an INCLUSIVE upper bound that coincides
+		// with the constraint's upper limit (e.g. `while i <= arr.length`
+		// guarding `arr.at(i)`). That bound does NOT guarantee `i < length`,
+		// so the access can read/write one element past the end. This is a
+		// provable off-by-one, so reject it for every type (core or not).
+		add_error(
+			status,
+			"parameter_constraint_not_satisfied",
+			`Parameter constraint not satisfied: ${func_param.name}${suffix}`,
+			arg_start,
+		);
 	}
 }

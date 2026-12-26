@@ -550,6 +550,23 @@ const threshold = 10
 above_zero(threshold)   // OK, 10 > 0
 ```
 
+A method can constrain `self`. Each call then has to prove it about the value the
+method is called on:
+
+```
+struct Meter {
+    var int count
+    pub func average = (self: self.count > 0, out int) => 100 / self.count
+}
+
+func show = (Meter m, out int) {
+    if m.count > 0 {
+        return m.average()
+    }
+    return m.average()     // Error: Parameter constraint cannot be verified: self
+}
+```
+
 #### Field Constraints
 
 Struct fields can have constraints. If a constrained field has no default value, its constraint carries over to the matching parameter of the auto-generated `#init`:
