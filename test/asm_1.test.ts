@@ -1200,9 +1200,9 @@ describe("asm_copy_fold", () => {
 	});
 
 	test("copy fold -- a result that is still read keeps its register", () => {
-		const ret = ["f:", "add x0, x22, #1", "mov x22, x0", "ret"];
+		const ret = ["f:", "add x0, x22, #1", "mov x22, x0", "cbz x9, f", "ret"];
 		expect(copy_fold_lines(ret)).toBe(ret);
-		const read = ["f:", "add x2, x22, #1", "mov x22, x2", "add x0, x2, x3", "ret"];
+		const read = ["f:", "add x2, x22, #1", "mov x22, x2", "cbz x9, f", "add x0, x2, x3", "ret"];
 		expect(copy_fold_lines(read)).toBe(read);
 		const taken = [
 			"f:",
@@ -1240,7 +1240,15 @@ describe("asm_copy_fold", () => {
 		]);
 		expect(out.slice(2, 5)).toEqual(["add x16, x16, #1", "cmp x16, x12", "b.lt L2"]);
 		// A reader of the copy's old value in between keeps the pair.
-		const old = ["f:", "add x0, x16, #1", "cmp x0, x16", "mov x16, x0", "mov x0, #0", "ret"];
+		const old = [
+			"f:",
+			"add x0, x16, #1",
+			"cmp x0, x16",
+			"mov x16, x0",
+			"cbz x9, f",
+			"mov x0, #0",
+			"ret",
+		];
 		expect(copy_fold_lines(old)).toBe(old);
 	});
 

@@ -135,8 +135,8 @@ test("pool-exhausted induction pins into a scratch register", () => {
 	const loop = hot_loop(code);
 	// The induction's pre-loop value is entry-loaded into x4–x8 — from its
 	// slot, or straight from the register just stored there (store-to-load
-	// forwarding, asm_store_forward.ts).
-	expect(loop.pre).toMatch(/ldr x[4-8], \[x29, #\d+\]|mov x[4-8], x\d+/);
+	// forwarding, asm_store_forward.ts), or set there (asm_copy_fold.ts).
+	expect(loop.pre).toMatch(/ldr x[4-8], \[x29, #\d+\]|mov x[4-8], (?:x\d+|#\d+)/);
 	// The latch steps the scratch register with no frame-slot traffic:
 	// the old update materialized `x29 + #off` and round-tripped the
 	// slot (6 instructions); the pin steps the register in one.

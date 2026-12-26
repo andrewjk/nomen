@@ -50,10 +50,21 @@ describe("a copy whose original is read again", () => {
 	test("stays when the other register changes while the original is read", () => {
 		stays(["mov x3, x23", "add x23, x23, #1", "add x0, x3, x23", "ret"]);
 		stays(["mov x3, x23", "ldr x23, [x4], #8", "add x0, x3, x23", "ret"]);
-		stays([
+		// Only the reads before x9 changes share x3.
+		expect(
+			fold([
+				"add x3, x4, #1",
+				"str x9, [x5]",
+				"mov x9, x3",
+				"cmp x9, x2",
+				"ldr x9, [x6]",
+				"add x0, x3, x9",
+				"ret",
+			]),
+		).toEqual([
 			"add x3, x4, #1",
 			"str x9, [x5]",
-			"mov x9, x3",
+			"cmp x3, x2",
 			"ldr x9, [x6]",
 			"add x0, x3, x9",
 			"ret",

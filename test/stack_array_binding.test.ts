@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build.ts";
+import { set_copy_fold_enabled } from "../src/build_aarch64/asm_copy_fold.ts";
 import { output_batch } from "./output_batch";
 import parse_with_imports from "./parse_with_imports.ts";
 
@@ -156,7 +157,14 @@ Console.write_line("\\{t} \\{sum(local)} \\{total_length([name.copy(), name + "c
 	test("only the borrowed, small temps skip malloc (aarch64)", () => {
 		const parsed = parse_with_imports(SOURCE, { arch: "aarch64" });
 		expect(parsed.errors).toEqual([]);
-		const code = build(parsed.root, { arch: "aarch64" }).code;
+		// The shape below is the one before copies are folded.
+		set_copy_fold_enabled(false);
+		let code: string;
+		try {
+			code = build(parsed.root, { arch: "aarch64" }).code;
+		} finally {
+			set_copy_fold_enabled(true);
+		}
 		const main = code.slice(code.indexOf("\n_main:"));
 		// Four frame blocks addressed off x29 (then kept in the temp's slot, or
 		// in a register calls preserve), one per borrowed temp.

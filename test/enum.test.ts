@@ -1597,8 +1597,7 @@ pub func main = (Init init) {
 			// destination before the call — the callee constructs into the
 			// payload slot, so no struct copy follows the call.
 			const seq = body.slice(call_at - 120, call_at + 40);
-			expect(seq).toContain("add x9, x29, #");
-			expect(seq).toMatch(/mov x8, x[0-9]+/);
+			expect(seq).toMatch(/add x8, x29, #/);
 			const after = body.slice(call_at + 12, call_at + 260);
 			expect(after).not.toContain("bl make_rec");
 		});
