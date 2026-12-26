@@ -508,3 +508,42 @@ pub func main = (Init _nomen_init_data) {
 	"11 22 5 6 2 3 1 3",
 	{ alone: true, js: true, raw: true },
 );
+
+// Alone: only file-scope names reach the assembly.
+batch.test(
+	"globals named like aarch64 instructions",
+	`
+import System
+enum Color {
+	case red
+	case green
+}
+func pick = (int n, out Color) { return if n > 1 -> Color.green else -> Color.red }
+func text = (int n, mv out string) { return "t\\{n}" }
+func one = (int n, out int) { return n }
+var b = 3
+var eq = 4
+var lsl = one(5)
+var ret = "r"
+var add = text(2)
+var int? mov = null
+var ldr = pick(2)
+const cmp = one(6)
+const sub = 7
+func bump = () {
+	b += 1
+	eq += b
+	lsl = lsl << 1
+	ret = ret + "x"
+	mov = (mov ?? 0) + 1
+}
+pub func main = () {
+	for i of 0..3 { bump() }
+	if b > eq { Console.write("no") }
+	Console.write("\\{b} \\{eq} \\{lsl} \\{ret} \\{add} \\{mov ?? -1} \\{ldr == Color.green} \\{cmp} \\{sub}")
+}
+`,
+	"instruction_named_globals",
+	"6 19 40 rxxx t2 3 true 6 7",
+	{ alone: true, js: true, raw: true },
+);
