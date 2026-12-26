@@ -399,3 +399,105 @@ order(
 	],
 	["abx", "a!x a!", "abx"],
 );
+
+// The value of an `if`/`match` arm, and the right side of `&&`/`||`, keep their
+// temps on the arm's `let`: they follow the same order.
+batch.test(
+	"arms and && / || operands run left to right",
+	`import System
+
+var total = 10
+
+func grow = (ref int n, out int) {
+	n += 5
+	return n
+}
+func show = (int n, out int) {
+	Console.write("s\\{n} ")
+	return n
+}
+func text = (ref int n, out string) {
+	n += 5
+	return "t\\{n}"
+}
+func pair = (int a, int b, out int) {
+	Console.write("p\\{a},\\{b} ")
+	return a * 100 + b
+}
+func bump = (out int) {
+	total += 1
+	return total
+}
+func returned = (ref int n, bool y, out int) {
+	return if y -> grow(ref n) * 100 + show(n - 1) else -> 0
+}
+func arms = (ref int n, int k, out int) {
+	return match k {
+		case 0 -> grow(ref n) * 100 + show(n - 1)
+		case 1 -> n * 100 + grow(ref n) * 10 + show(n - 1)
+		case _ -> show(n - 1) * 100 + grow(ref n)
+	}
+}
+struct Box {
+	var int v
+
+	func add = (ref self, int d, out int) {
+		self.v += d
+		return self.v
+	}
+}
+pub func main = () {
+	var n = 1
+	const y = n > 0
+	Console.write_line("ret_if \\{returned(ref n, y)}")
+	Console.write_line("arms \\{arms(ref n, 0)}")
+	Console.write_line("arms \\{arms(ref n, 1)}")
+	Console.write_line("arms \\{arms(ref n, 2)}")
+	const a = if y -> grow(ref n) + show(n - 1) else -> 0
+	Console.write_line("if \\{a}")
+	var b = 0
+	b = if y -> grow(ref n) + show(n - 1) else -> 0
+	Console.write_line("assign \\{b}")
+	const s = if y -> text(ref n) + "\\{show(n - 1)}" else -> ""
+	Console.write_line("string \\{s}")
+	const t = if y -> pair(grow(ref n) + show(n - 1), show(n)) else -> 0
+	Console.write_line("nested \\{t}")
+	var x = Box(1)
+	const c = if y -> x.add(2) * 10 + show(x.v + 1) else -> 0
+	Console.write_line("method \\{c}")
+	const d = if y -> x.v + x.add(2) * 10 + show(x.v + 1) else -> 0
+	Console.write_line("field \\{d}")
+	const e = if y -> (if n > 0 -> grow(ref n) + show(n - 1) else -> 1) + 1 else -> 0
+	Console.write_line("inner \\{e}")
+	const f = y && grow(ref n) == show(n - 1) + 1
+	Console.write_line("and \\{f}")
+	const g = !y || (y && (grow(ref n) == show(n - 1) + 1 || show(n) < 0))
+	Console.write_line("or \\{g}")
+	var loops = 0
+	while y && grow(ref n) < show(n + 1) && n < 80 {
+		loops += 1
+	}
+	Console.write_line("while \\{loops}")
+	const h = y && bump() == show(total - 1) + 1
+	Console.write_line("global \\{h}")
+}
+`,
+	"evaluation_order_arms",
+	`s5 ret_if 605
+s10 arms 1110
+s15 arms 1275
+s15 arms 1521
+s25 if 51
+s30 assign 61
+s35 string t3635
+s40 s41 p81,41 nested 8141
+s4 method 34
+s6 field 59
+s45 inner 92
+s50 and true
+s55 or true
+s62 s67 s72 s77 s82 while 4
+s10 global true
+`,
+	{ raw: true, alone: true, js: true }, // a file-scope variable
+);

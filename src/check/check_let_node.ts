@@ -74,7 +74,17 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 		status.expected_type = func.return_type;
 	}
 
-	if (!check_node(node.value, status)) {
+	// On the stack while its value is checked, so the value's temps go on the
+	// `let`, as a `return`'s do. With the block on top, each operand would keep
+	// its own, where keep_left_first can't see them.
+	status.stack.push(node);
+	let value_ok: boolean;
+	try {
+		value_ok = check_node(node.value, status);
+	} finally {
+		status.stack.pop();
+	}
+	if (!value_ok) {
 		status.expected_type = old_expected_type;
 		return;
 	}

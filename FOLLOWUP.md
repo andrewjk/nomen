@@ -1204,15 +1204,6 @@ From `nomen-language-index` (`bench.py --work`), against `clang -O3`:
   `at_end`), and every checked read of one holding strings or structs, still
   copy the whole array per call (`array_receiver_wrap`).
 
-## C: a `ref` argument doesn't change a later argument in the same expression
-
-`grow(ref n) == show(n - 1)`, where `grow` adds 5 to `n`: the C backend works
-`n - 1` out ahead of the whole expression, so `show` gets the value from before
-`grow`. aarch64 goes left to right and passes the new one. The checker hoists
-the argument into a `_param_N` temp, and the C backend emits every temp of a
-statement (or of a `&&`/`||` operand) first (`emit_allocations.ts`). The two
-calls also have no fixed order in C.
-
 ## Named time zones
 
 `DateTime` has fixed offsets and the machine's local one. There is no `Europe/Paris`:

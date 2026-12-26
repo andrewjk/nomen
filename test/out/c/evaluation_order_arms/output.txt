@@ -1,0 +1,15 @@
+s5 ret_if 605
+s10 arms 1110
+s15 arms 1275
+s15 arms 1521
+s25 if 51
+s30 assign 61
+s35 string t3635
+s40 s41 p81,41 nested 8141
+s4 method 34
+s6 field 59
+s45 inner 92
+s50 and true
+s55 or true
+s62 s67 s72 s77 s82 while 4
+s10 global true
