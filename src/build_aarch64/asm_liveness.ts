@@ -209,6 +209,8 @@ export function reads_of(instr: AsmInstruction): string[] {
 		case "bit":
 		case "bif":
 		case "bsl":
+		case "uadalp":
+		case "sadalp":
 		case "fmla":
 		case "fmls":
 			skip = 0;

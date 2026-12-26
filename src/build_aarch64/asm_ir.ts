@@ -78,7 +78,7 @@ for (let i = 0; i <= 31; i++) {
  * as FPRs (width 128) — the arrangement/lane suffix carries no validation
  * semantics the lift needs, only the register does.
  */
-const VECTOR_FORM_RE = /^[vq]\d+\.(16b|8b|2d|1d|2s|4s|[ds]\[\d+\])$/;
+const VECTOR_FORM_RE = /^[vq]\d+\.(16b|8b|8h|4h|2d|1d|2s|4s|[ds]\[\d+\])$/;
 
 export function is_gpr(name: string): boolean {
 	return GPR64.has(name);
@@ -499,6 +499,17 @@ for (const op of ["not", "fabs", "frintm", "frintp", "frintz", "frintn", "frinta
 	MNEMONICS[op] = { shapes: [["f", "f"]] };
 }
 for (const op of ["shl", "ushr", "sshr"]) MNEMONICS[op] = { shapes: [["f", "f", "i"]] };
+// What asm_vectorize_bytes.ts adds: distances and differences that stop at
+// zero, and the forms that widen lanes (`…adalp` adds to its destination).
+for (const op of ["uabd", "uqsub", "smull", "smull2"]) {
+	MNEMONICS[op] = { shapes: [["f", "f", "f"]] };
+}
+for (const op of ["abs", "uaddlp", "saddlp", "uadalp", "sadalp"]) {
+	MNEMONICS[op] = { shapes: [["f", "f"]] };
+}
+for (const op of ["ushll", "ushll2", "sshll", "sshll2"]) {
+	MNEMONICS[op] = { shapes: [["f", "f", "i"]] };
+}
 
 for (const cond of COND_CODES) {
 	MNEMONICS[`b.${cond}`] = { shapes: [["l"]], readsFlags: true };

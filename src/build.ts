@@ -64,6 +64,7 @@ import { logical_value_lines } from "./build_aarch64/asm_logical_value.ts";
 import { loop_address_lines } from "./build_aarch64/asm_loop_address.ts";
 import { loop_bounds_lines } from "./build_aarch64/asm_loop_bounds.ts";
 import { loop_carry_lines } from "./build_aarch64/asm_loop_carry.ts";
+import { loop_checks_lines } from "./build_aarch64/asm_loop_checks.ts";
 import {
 	promote_loop_slots_late_lines,
 	promote_loop_slots_lines,
@@ -124,6 +125,7 @@ import { propagate_vector_copies_lines } from "./build_aarch64/asm_vector_copies
 import { vector_forward_lines } from "./build_aarch64/asm_vector_forward.ts";
 import { vector_slot_promote_lines } from "./build_aarch64/asm_vector_slot_promote.ts";
 import { vectorize_lines } from "./build_aarch64/asm_vectorize.ts";
+import { vectorize_bytes_lines } from "./build_aarch64/asm_vectorize_bytes.ts";
 import { drop_weak_guards_lines, registers_weak_handles } from "./build_aarch64/asm_weak_guard.ts";
 import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
@@ -1398,6 +1400,13 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Its selects join blocks: what a check above them proved now holds
 		// below.
 		step(value_reuse_lines);
+		// Range checks a loop's own bounds decide are tested once, before a
+		// copy of the loop without them (see asm_loop_checks.ts).
+		step(loop_checks_lines);
+		// Loops that add something up over a string's bytes run sixteen at a
+		// time (see asm_vectorize_bytes.ts). After branch_cinc, whose selects
+		// leave their bodies straight-line.
+		step(vectorize_bytes_lines);
 		// Loop-carried store forwarding — a load of the element the previous
 		// iteration stored reads a register instead (see asm_loop_carry.ts).
 		// After branch_cinc, whose selects leave loop bodies straight-line.

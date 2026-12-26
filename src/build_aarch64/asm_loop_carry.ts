@@ -286,7 +286,7 @@ export function loop_carry_lines(input: string[]): string[] {
 	for (const loop of find_loops(input)) {
 		const plan = plan_loop(input, loop);
 		if (!plan) continue;
-		if (plan.entry_off < 0 || plan.entry_off > 32760 || plan.entry_off % 8 !== 0) continue;
+		if (plan.entry_off < -256 || plan.entry_off > 32760 || plan.entry_off % 8 !== 0) continue;
 		// x16 and x17 must be dead into the header (the body never names
 		// them, so live there means live after the loop).
 		const fa = analyze_function_at_lines(input, loop.head);
@@ -310,7 +310,7 @@ export function loop_carry_lines(input: string[]): string[] {
 		const indent = input[plan.store].match(/^\s*/)?.[0] ?? "";
 		insert_before.set(plan.loop.head, [
 			`${indent}add ${plan.carry}, ${plan.base}, ${plan.induction}, lsl #3`,
-			`${indent}ldr ${plan.carry}, [${plan.carry}${plan.entry_off ? `, #${plan.entry_off}` : ""}]`,
+			`${indent}${plan.entry_off < 0 ? "ldur" : "ldr"} ${plan.carry}, [${plan.carry}${plan.entry_off ? `, #${plan.entry_off}` : ""}]`,
 		]);
 		for (const l of plan.loads) {
 			const dest = INDEXED_RE.exec(code(input[l]))![2];

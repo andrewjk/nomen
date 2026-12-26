@@ -1117,10 +1117,9 @@ of `h` that owns memory: callers read the signature, which doesn't name the fiel
 
 From `nomen-language-index` (`bench.py --work`), against `clang -O3`:
 
-- **aarch64:** 1.1x C on average. The slowest are `variation` (3x), where C
-  sums many bytes at once (`asm_vectorize.ts` only takes loops over 8-byte
-  elements), and `edit` (2.4x), whose inner loop checks four indexes the loop's
-  own bounds could prove. `words_ascii` is 2.2x: C unrolls it.
+- **aarch64:** about 1.1x C on average. `words_ascii` (2.2x) is the slowest: C
+  unrolls it. `asm_vectorize_bytes.ts` only takes sums, so a running maximum
+  or a loop that stores bytes still goes one byte at a time.
 - **C:** other methods on a fixed-size array of scalars (`at_or_null`,
   `at_end`), and every checked read of one holding strings or structs, still
   copy the whole array per call (`array_receiver_wrap`).
