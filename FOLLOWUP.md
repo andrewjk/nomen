@@ -1193,28 +1193,6 @@ through the outer lambda ("moving it through the lambda around this one comes
 later"). For a string, the single-lambda message about a borrowed parameter also
 calls it an "mv-struct" (2026-12).
 
-## Replacing a matched variable while its payload is still bound
-
-This compiles without an error, and the arm then uses freed memory (seen in the
-generated C, main at b274eebac; aarch64 not checked):
-
-```
-var p = Pick.some(Node())
-match p {
-	case .some(b) {
-		p = Pick.none
-		b.grow(1)
-	}
-	case _ -> Console.write("")
-}
-```
-
-The assignment destroys `p`'s old payload, which `b` still names: a pointer to it
-when the arm changes `b`, a shallow copy when it only reads. The checker should
-treat a struct or enum payload binding as a borrow of the matched variable, so
-that using `b` after `p` is replaced, moved or passed to a `ref` parameter is an
-error, as it is for `ref b = p.field` (2026-12-25).
-
 ## Nothing checks that `core/docs/System` matches the source
 
 The pages are generated (`nomen docs --in core`, then `vp check --fix core/docs`)

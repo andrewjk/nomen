@@ -4108,7 +4108,7 @@ const message = match result {
 
 A struct or enum payload is bound in place, so you can change it through the
 binding when you could change the matched value. A number, `bool` or string
-binding is the arm's own copy:
+binding is the arm's own, so changing it leaves the matched value alone:
 
 ```
 mv struct Tab {
@@ -4134,6 +4134,21 @@ match pane {
 
 Matching an element read directly (`match panes.at(0)`) copies the element, so
 its payload is read-only. Bind the element first: `ref pane = panes.at(0)`.
+
+A payload borrows from the matched value, so it can't be used once that value has
+been replaced, moved or passed to a `ref` parameter. A number or `bool` is a copy
+and still can:
+
+```
+var next = Pane.tab(Tab())
+match next {
+    case .tab(tab) {
+        next = Pane.count(1)
+        tab.visits += 1    // Error: Borrow 'tab' was invalidated by a mutation of its owner of 'next'
+    }
+    case _ -> Console.write("")
+}
+```
 
 #### Match Guards
 

@@ -37,6 +37,12 @@ export default interface StackValue {
 	 * The scrutinee still owns (and frees) the payload, so `mv res` is refused.
 	 */
 	case_binding_of?: string;
+	/**
+	 * A payload that owns no memory (`case .at(point)`) may be read after the
+	 * matched variable is replaced, unless the arm changes it: only then is it
+	 * bound to the payload itself and not a copy. The reads to report if so.
+	 */
+	late_payload_reads?: number[];
 	start?: number;
 	is_null?: boolean;
 	/**

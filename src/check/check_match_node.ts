@@ -18,7 +18,8 @@ import { type_contains_unresolved_param } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
-import { merge_borrows } from "./utils/borrow_edges.ts";
+import { payload_edges, report_invalidated_borrow } from "./utils/borrow.ts";
+import { edge_fields, merge_borrows } from "./utils/borrow_edges.ts";
 import clone_status from "./utils/clone_status.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
@@ -219,13 +220,18 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 					(!is_owned_scrutinee(match_node.value) && !!read_only_root(match_node.value, status));
 				for (let i = 0; i < match_case.params!.length; i++) {
 					let type = enum_case.params[i].type;
-					// (A scalar or string binding is a local copy.)
-					const is_copy = !type.name || is_scalar_type(type.name) || type.name === "string";
+					// (A scalar or string binding is a local copy, though a string's bytes
+					// are still the payload's.)
+					const is_scalar = !type.name || (is_scalar_type(type.name) && !type.is_array);
+					const is_copy = is_scalar || type.name === "string";
 					if (read_only && !is_copy) {
 						type = clone_type(type);
 						type.is_const_ref = true;
 					}
+					const case_path = `${case_name}.${enum_case.params[i].name}`;
 					case_status.values.push({
+						...edge_fields(is_scalar ? [] : payload_edges(match_node.value, case_path, status)),
+						late_payload_reads: !is_copy && !type_owns_heap(type, status) ? [] : undefined,
 						declaration: "var",
 						name: match_case.params![i],
 						type,
@@ -911,6 +917,12 @@ function mark_lent_payloads(node: MatchNode, match_case: MatchCase, status: Chec
 	});
 	if (lent.length === 0) return;
 	match_case.lent_params = lent;
+	for (const name of lent) {
+		const value = status.values.findLast((v) => v.name === name)!;
+		for (const start of value.late_payload_reads ?? []) {
+			report_invalidated_borrow(value, start, status);
+		}
+	}
 	const root = root_and_path_of(node.value)?.root;
 	if (root) changed.add(root);
 }

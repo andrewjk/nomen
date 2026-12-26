@@ -4,6 +4,8 @@ import { demand_body, set_resolved_function } from "../nodes/set_resolved_functi
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import { report_invalidated_borrow } from "./utils/borrow.ts";
+import { edges_of } from "./utils/borrow_edges.ts";
 import { reject_constrained_function_value } from "./utils/constrained_function.ts";
 import { find_mono_enum, monomorphize_enum } from "./utils/enum_mono.ts";
 import { const_literal, enclosing_const_declaration } from "./utils/literal_const.ts";
@@ -177,18 +179,22 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	// Assigning the borrow itself replaces it; assigning through it (`e.fuel =
 	// 3`) writes to what it points at.
 	const is_replaced = status.is_assignment_target && status.access_target !== node;
-	if (decl_value?.borrow_invalidated && !is_replaced) {
-		const changed = decl_value.invalidated_by ?? decl_value.borrowed_from;
-		const owner = changed ? ` of '${changed}'` : "";
-		add_error(
-			status,
-			"borrow_invalidated_mutation",
-			`Borrow '${node.value}' was invalidated by a mutation of its owner${owner}; re-fetch it after the mutation`,
-			node.start,
-		);
+	// A payload goes with the matched variable when that is moved.
+	if (decl_value?.case_binding_of && !decl_value.borrow_invalidated && !is_replaced) {
+		const taken = edges_of(decl_value).find((e) => status.moved_variables?.has(e.owner));
+		if (taken) {
+			decl_value.borrow_invalidated = true;
+			decl_value.invalidated_by = taken.owner;
+		}
+	}
+	if (decl_value?.borrow_invalidated && !is_replaced && decl_value.late_payload_reads) {
+		decl_value.late_payload_reads.push(node.start);
+	} else if (decl_value?.borrow_invalidated && !is_replaced) {
+		report_invalidated_borrow(decl_value, node.start, status);
 		return false;
 	}
-	if (!is_replaced) note_borrow_read(decl_index, node.start, status);
+	if (!is_replaced && !decl_value?.late_payload_reads)
+		note_borrow_read(decl_index, node.start, status);
 	if (!status.is_assignment_target) enforce_not_lent_by_ref(node, status);
 	if (decl_value?.is_null && !status.allow_null_value && !status.is_assignment_target) {
 		add_error(status, "variable_may_be_null", `Variable '${node.value}' may be null`, node.start);

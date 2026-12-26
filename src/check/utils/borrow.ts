@@ -1,5 +1,9 @@
+import add_error from "../../add_error.ts";
 import { element_load_aliases_destroy_state } from "../../build_common/destroy_analysis.ts";
-import { call_returns_borrow } from "../../build_common/string_return_analysis.ts";
+import {
+	call_returns_borrow,
+	is_owned_scrutinee,
+} from "../../build_common/string_return_analysis.ts";
 import AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -505,6 +509,21 @@ export function receiver_owner_of(target: BaseNode, status: CheckStatus): string
 }
 
 /**
+ * What the payload of `match value { case .x(b) … }` points into. `case_path`
+ * (`some.node`) goes on the end of the path to the matched value.
+ */
+export function payload_edges(
+	value: BaseNode,
+	case_path: string,
+	status: CheckStatus,
+): BorrowEdge[] {
+	const owner = is_owned_scrutinee(value) ? undefined : ultimate_owner(value, status);
+	if (!owner) return [];
+	const via = is_partial_path(value, status) ? undefined : borrowed_via_of(value, status);
+	return [{ owner, via: via ? `${via}.${case_path}` : case_path, is_element: true }];
+}
+
+/**
  * Whether a declaration/assignment initializer is an ELEMENT BORROW shape: a
  * value that aliases the CONTAINER's storage rather than a deferred-reclaimed
  * class instance. Two spellings:
@@ -693,12 +712,16 @@ export function path_steps(via: string): string[] {
  * identical to today. Non-element borrows ignore `place` and keep the
  * declared-set rule (writing one slot doesn't move the container, but the
  * conservative default stands for this tranche).
+ *
+ * `through` names the borrow the change is made through (`x.kids.push(1)`): the
+ * change is below what `x` points at, so `x` itself stays valid.
  */
 export function invalidate_borrows_of(
 	status: CheckStatus,
 	owner: string,
 	fields?: string[],
 	place?: { via_prefix: string; index?: BaseNode },
+	through?: string,
 ) {
 	const dies = (e: BorrowEdge): boolean => {
 		if (e.owner !== owner) return false;
@@ -722,7 +745,11 @@ export function invalidate_borrows_of(
 		}
 		return fields === undefined || declared_fields_cover_path(fields, e.via);
 	};
-	invalidate((v) => !v.has_view_borrows && edges_of(v).some(dies), owner, status);
+	invalidate(
+		(v) => !v.has_view_borrows && v.name !== through && edges_of(v).some(dies),
+		owner,
+		status,
+	);
 	// A ref-mutation of an owner also invalidates struct view-field borrows.
 	invalidate_view_borrows_of(status, owner, fields);
 }
@@ -783,4 +810,23 @@ export function revert_element_borrow_decl(decl: import("../../nodes/Declaration
 			call.is_element_slot_load = false;
 		}
 	}
+}
+
+/** `value` is read at `start`, after a change to what it points into. */
+export function report_invalidated_borrow(
+	value: StackValue,
+	start: number,
+	status: CheckStatus,
+): void {
+	const changed = value.invalidated_by ?? value.borrowed_from;
+	const owner = changed ? ` of '${changed}'` : "";
+	const again = value.case_binding_of
+		? "read it before the mutation, or match again"
+		: "re-fetch it after the mutation";
+	add_error(
+		status,
+		"borrow_invalidated_mutation",
+		`Borrow '${value.name}' was invalidated by a mutation of its owner${owner}; ${again}`,
+		start,
+	);
 }

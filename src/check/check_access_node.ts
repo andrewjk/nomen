@@ -2113,13 +2113,15 @@ export function check_access_function_node(
 			// borrow whose stamped place is provably disjoint from the call's
 			// index survives the call. Everything else (unindexed stamps,
 			// non-element borrows) keeps the declared-set behavior.
+			const through = receiver_path?.path.length ? receiver_path.root : undefined;
 			if (is_indexable_slot_write(target_type.name, func.name, status)) {
-				invalidate_borrows_of(status, owner, fields, {
+				const place = {
 					via_prefix: receiver_path ? receiver_path.path.join(".") : "",
 					index: place_index_arg(node),
-				});
+				};
+				invalidate_borrows_of(status, owner, fields, place, through);
 			} else {
-				invalidate_borrows_of(status, owner, fields);
+				invalidate_borrows_of(status, owner, fields, undefined, through);
 			}
 		}
 	}

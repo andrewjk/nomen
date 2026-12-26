@@ -280,6 +280,116 @@ func main = () {
 			]);
 		}
 	});
+
+	batch.test(
+		"the matched variable can be replaced once the payload is done with",
+		`
+import System
+mv struct Node {
+	mv string name
+	mv List<int> kids
+	func rename = (ref self, string s) { self.name = s.to_string() }
+}
+struct Pt {
+	var int x
+	var int y
+}
+mv enum Pick {
+	case some(Node node)
+	case two(Node a, Node b)
+	case pt(Pt pt)
+	case none
+}
+mv struct Hold {
+	mv Pick pick
+	mv Pick other
+}
+func node = (string s, mv out Node) { return Node(s + "!", List<int>()) }
+pub func main = () {
+	var p = Pick.some(node("a"))
+	match p {
+		case .some(b) {
+			b.kids.push(1)
+			b.rename("zz")
+			b.kids.push(2)
+			b.name = b.name + "k"
+			Console.write("\\{b.kids.length} \\{b.name} ")
+			p = Pick.pt(Pt(1, 2))
+		}
+		case _ -> Console.write("-")
+	}
+	match p {
+		case .pt(w) {
+			p = Pick.none
+			Console.write("\\{w.x} ")
+		}
+		case _ -> Console.write("-")
+	}
+	var q = Pick.two(node("a"), node("b"))
+	match q {
+		case .two(a, b) {
+			a.kids.push(3)
+			b.rename("bb")
+			b.kids.push(3)
+			a.rename("aa")
+			Console.write("\\{a.name}\\{b.name} \\{a.kids.length} ")
+		}
+		case _ -> Console.write("-")
+	}
+	var h = Hold(Pick.some(node("h")), Pick.none)
+	match h.pick {
+		case .some(b) {
+			b.kids.push(1)
+			h.other = Pick.some(node("o"))
+			b.rename("hh")
+			Console.write("\\{b.kids.length} \\{b.name} ")
+		}
+		case _ -> Console.write("-")
+	}
+	var i = 0
+	while i < 3 {
+		i += 1
+		match p {
+			case .some(b) {
+				b.rename("loop\\{i}")
+				Console.write(b.name + " ")
+				p = Pick.none
+			}
+			case _ { p = Pick.some(node("n")) }
+		}
+	}
+}
+`,
+		"payload_then_replace",
+		"2 zzk 1 aabb 1 1 hh loop2 ",
+		{ js: true, raw: true },
+	);
+
+	test("a payload can't be used after its matched variable is replaced", () => {
+		const after = (arm: string, top = "") =>
+			parse_raw(`import System
+${NODE}
+func clear = (ref Pick p) { p = Pick.none }
+${top}
+func main = () {
+	var p = Pick.some(Node())
+	match p {
+		case .some(b) {
+			${arm}
+		}
+		case _ -> Console.write("")
+	}
+}`).errors.map((e) => e.message);
+		const replaced =
+			"Borrow 'b' was invalidated by a mutation of its owner of 'p'; read it before the mutation, or match again";
+		expect(after("p = Pick.none\n\t\t\tb.grow(1)")).toEqual([replaced]);
+		expect(after("p = Pick.none\n\t\t\tConsole.write(b.name)")).toEqual([replaced]);
+		expect(after("clear(ref p)\n\t\t\tb.grow(1)")).toEqual([replaced]);
+		expect(after("b.grow(1)\n\t\t\tp = Pick.none")).toEqual([]);
+		expect(
+			after("while b.n < 3 {\n\t\t\t\tb.grow(1)\n\t\t\t\tp = Pick.none\n\t\t\t}")[0],
+		).toContain("is invalidated later in this loop");
+	});
 });
 
 test("a mv enum can't be used after it is passed with mv", () => {

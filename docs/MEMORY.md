@@ -298,8 +298,10 @@ reclaims all of it:
   payload without a deep-copy story (a `Box` field, a resource-releasing
   `#destroy`) makes the enum non-copyable: blobs transfer instead of copy.
 
-`match` case bindings are by-value copies of the payload bytes — they own
-nothing and are not reclaimed.
+`match` case bindings own nothing and are not reclaimed. All but numbers and
+bools borrow from the matched variable: using one after that variable is
+replaced, moved or passed to a `ref` parameter is an error (`payload_edges`,
+`src/check/utils/borrow.ts`).
 
 ### Generic Containers
 
@@ -455,14 +457,13 @@ the section; borrow lifetimes are documented in their own section above.
 The classic tagged-union memory-safety hazard — take a reference into an enum's
 payload, overwrite the enum with a different case (changing the tag and the
 overlapping payload bytes), then dereference the stale reference — cannot arise
-in Nomen, because the language offers no way to create an interior reference into
-an enum's payload:
+in Nomen:
 
 - Enum case definitions accept only `Type name` payload fields — no `ref`
   modifier (`src/parse/parse_enum.ts`).
-- `match` case bindings (`case .fail(code)`) are **by-value copies** of the
-  payload bytes into a fresh local, not aliases into the enum's storage
-  (`src/build_c/build_match_node.ts`, `src/build_aarch64/build_access_node.ts`).
+- `match` case bindings (`case .fail(code)`) are borrows of the matched variable,
+  invalid once it is replaced (`payload_edges`, `src/check/utils/borrow.ts`).
+  Numbers and bools are copies.
   The parser accepts only bare identifiers as bindings — there is no `ref`
   binding syntax for match arms (`src/parse/parse_match.ts`).
 - Direct payload field access outside `match` (`e.code`) also loads by value.
