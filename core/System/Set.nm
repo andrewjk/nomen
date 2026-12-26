@@ -284,22 +284,11 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 				}
 			}
 		}
-		if T_NEEDS_STRDUP {
+		// No entry shifted into the gap, which would have destroyed what the slot
+		// held: the removed entry still owns it. The slot must end up empty, since
+		// the next insert there overwrites it without destroying anything.
+		if !T_IS_PLAIN {
 			if gap == idx {
-				// No entry shifted: the removed entry still owns its strdup'd
-				// bytes in its slot (a shift's first move would have
-				// reclaimed them — see shift_T above). destroy_at frees the
-				// buffer and zeroes the slot: a later add() that lands in
-				// this hole stores over the bytes assuming a fresh slot, and
-				// a stranded-then-overwritten entry leaks.
-				self.slots.destroy_at(idx)
-			}
-		}
-		if T_IS_VALUE_STRUCT {
-			if gap == idx {
-				// Same hole for a value-struct element: reclaim the slot's
-				// owned fields (destroy_at frees and zeroes; scalars-only
-				// structs reclaim nothing and the call is a no-op).
 				self.slots.destroy_at(idx)
 			}
 		}
@@ -437,26 +426,21 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 
 		self.slots.alloc(new_cap)
 		self.used.alloc_u32(new_cap)
-		self.length = 0
 
+		// Each value moves as raw bytes: nothing is copied deeply, and no `#destroy`
+		// runs, since every one of them lives on in the new block.
 		var i = 0
 		while i < old_cap; i += 1 {
-			if old_used.load_u32(i) != 0 {
-				// move_T (not load_T) relinquishes the old slot, so each value
-				// is owned by exactly one buffer (the new self) afterwards.
-				// load_T would leave the old slot referencing the same class
-				// pointer — a double-free when old_slots is destroyed. The
-				// result is bound to a local so a mv-element copy (e.g. a
-				// `Buffer<string>` slot, which store_T strdup's) is freed here
-				// once the new buffer has made its own copy — passing it inline
-				// would orphan the move_T result.
-				var T v = old_slots.move(i)
-				const h = old_used.load_u32(i)
+			const h = old_used.load_u32(i)
+			if h != 0 {
 				const idx = self.free_slot(h, new_cap)
 				self.used.store_u32(idx, h)
-				self.slots.store(idx, v)
-				self.length += 1
+				self.slots.put_slot(idx, old_slots.data, i)
 			}
 		}
+		free(old_slots.data)
+		old_slots.clear_view()
+		free(old_used.data)
+		old_used.clear_view()
 	}
 }

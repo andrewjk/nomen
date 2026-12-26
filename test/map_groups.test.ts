@@ -98,3 +98,140 @@ Console.write("\\{bad} \\{map.length}")
 	"map_groups_empty_again",
 	"0 0",
 );
+
+// A map's keys, values and tags share one block, which growing moves as raw bytes.
+
+batch.test(
+	"values that own memory outlive the table growing, and go when removed",
+	`
+import System
+
+trait Shape {
+	func area = (self, out int)
+}
+mv struct Square: Shape {
+	mv string name
+	var int side
+
+	func area = (self, out int) {
+		return self.side * self.side
+	}
+}
+mv struct Handle {
+	mv string name
+	var int id
+
+	func #destroy = (self) {
+		Console.write("~\\{self.id} ")
+	}
+}
+
+func text = (string kind, int i, out string) {
+	return "\\{kind} number \\{i}, long enough to be on the heap"
+}
+
+pub func main = (Init init) {
+	var total = 0
+	for n of 0..30 {
+		var shapes = Map<string, Shape>()
+		var boxes = Map<int, Box<Square>>()
+		var lists = Map<int, List<string>>()
+		for i of 0..n {
+			shapes.set(text("shape", i % 11), mv Square(mv text("square", i), i))
+			boxes.set(i % 13, mv Box<Square>(mv Square(mv text("boxed", i), i)))
+			var list = List<string>()
+			list.push(text("item", i))
+			lists.set(i % 7, mv list)
+			shapes.remove(text("shape", i % 5))
+			boxes.remove(i % 3)
+			lists.remove(i % 4)
+		}
+		total += shapes.length * 10000 + boxes.length * 100 + lists.length
+	}
+	Console.write_line("\\{total}")
+	var handles = Map<int, Handle>()
+	for i of 1..9 {
+		handles.set(i, mv Handle(mv text("handle", i), i))
+	}
+	Console.write_line("| grown")
+	handles.remove(3)
+	handles.set(5, mv Handle(mv text("handle", 9), 9))
+	Console.write_line("| changed")
+}
+`,
+	"map_owned_values",
+	"1662496\n| grown\n~3 ~5 | changed\n~2 ~4 ~7 ~6 ~1 ~9 ~8 ",
+	{ raw: true },
+);
+
+batch.test(
+	"maps and sets inside other containers, copied and moved",
+	`
+import System
+
+struct Pt: Hashable, Equatable {
+	var int x
+	var int y
+
+	func hash = (self, out uint) {
+		return (self.x * 31 + self.y) as uint
+	}
+}
+mv struct Holder {
+	mv names = Map<string, string>()
+	mv seen = Set<string>()
+}
+
+func make = (int n, mv out Map<string, string>) {
+	var m = Map<string, string>()
+	for i of 0..n {
+		m.set("key number \\{i}", "value number \\{i}")
+	}
+	return m
+}
+
+pub func main = (Init init) {
+	var sum = 0
+	for n of 0..40 {
+		var list = List<Map<string, string>>()
+		for i of 0..3 {
+			list.push(make(n + i))
+		}
+		const copied = make(n).copy()
+		sum += copied.length
+		sum += copied.keys().length + copied.values().length
+		var nested = Map<int, Map<string, string>>()
+		for i of 0..n {
+			nested.set(i, make(i % 9))
+		}
+		nested.remove(2)
+		sum += nested.length
+		var h = Holder()
+		for i of 0..n {
+			h.names.set("name \\{i % 13} long enough", "x \\{i} long enough to be on the heap")
+			h.seen.add("seen \\{i % 17} long enough to be on the heap")
+			h.names.remove("name \\{i % 5} long enough")
+		}
+		const seen2 = h.seen.copy()
+		sum += h.names.length + seen2.length + h.seen.to_list().length
+		var pts = Map<Pt, string>()
+		for i of 0..n {
+			pts.set(Pt(x = i % 7, y = i), "point \\{i} long enough to be on the heap")
+		}
+		pts.remove(Pt(x = 1, y = 1))
+		sum += pts.length
+		var small = Map<uint8, bool>()
+		for i of 0..n {
+			small.set(i as uint8, i % 2 == 0)
+		}
+		sum += small.length
+		var moved = mv nested
+		sum += moved.length
+	}
+	Console.write_line("\\{sum}")
+}
+`,
+	"map_nested_copies",
+	"6676\n",
+	{ raw: true },
+);
