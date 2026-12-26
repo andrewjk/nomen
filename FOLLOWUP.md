@@ -923,14 +923,6 @@ exits first never frees the state. The server side already waits
 (`nomen_tls_await_last_ref`); the client could do the same before its release,
 at the cost of a short wait in `close`.
 
-## aarch64: `_main` overwrites x20 without saving it
-
-The argument loop in `build_function_node.ts` starts with `mov x20, x1`, and
-`_main`'s prologue doesn't save x20, which the calling convention says it must
-(0.18.0 as well). Harmless so far: main's caller only passes its result to
-`exit`. A scratch register with a spill around the `strlen` call, or a save in
-the prologue, would fix it (2026-12-23).
-
 ## Flaky: `TerminalView` "runs a program on a pty" under load
 
 Failed once in a full run (the last line, `got:ok`, was missing, though the exit
@@ -1207,12 +1199,6 @@ Each write is right, but the prover can't show it (2026-12-25):
   into `x - n >= 0`.
 - `if r.low < 100 { r.high = 100 }`, with `high >= low` on the field: a guard on a field
   isn't used for its sibling.
-
-## aarch64 backend: a `main` that takes `Init` leaks 32 bytes
-
-`pub func main = (Init init) { }` shows one 32-byte leak under `leaks --atExit`; the C
-build shows none. It is made once, at startup (probably the `argv` list), and was there
-before `Iterable` (2026-12-26).
 
 ## JS: a left-aligned fixed-decimal spec is unsupported
 

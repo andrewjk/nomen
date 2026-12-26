@@ -527,8 +527,13 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		// main's locals as reachable through any pointer (asm_frame_escape).
 		// aligned_alloc, because audit builds count malloc as the program's own.
 		const argv_offset = get_field_offset("Init", "argv", status);
+		// The word above the struct keeps the caller's x20 while the loop below
+		// uses it.
+		const x20_offset = init_struct_size;
+		init_struct_size += 16;
 		emit_asm(status, `sub sp, sp, #${init_struct_size}\n`);
 		emit_asm(status, `str x0, [sp, #${argc_offset}]\n`);
+		emit_asm(status, `str x20, [sp, #${x20_offset}]\n`);
 		emit_asm(status, `mov x20, x1\n`);
 		emit_asm(status, `add x1, x0, #1\n`);
 		emit_asm(status, `lsl x1, x1, #4\n`);
@@ -537,6 +542,11 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		emit_asm(status, `ldr x3, [sp, #${argc_offset}]\n`);
 		emit_asm(status, `str x3, [x0]\n`);
 		emit_asm(status, `str x0, [sp, #${argv_offset}]\n`);
+		// Static storage points at the block too: main's frame is gone when
+		// `leaks` looks, and nothing frees the block before then.
+		status.function_data = `${status.function_data ?? ""}.data\n.p2align 3\n_init_argv_block: .quad 0\n.text\n`;
+		emit_asm(status, `adr x3, _init_argv_block\n`);
+		emit_asm(status, `str x0, [x3]\n`);
 		// Every slot starts as the empty string, so the slots past argc read
 		// as "" (a `for s of init.args` walks all 16) instead of stack garbage.
 		// The "" comes from the string-literal pool (data in the function
@@ -579,8 +589,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 		emit_asm(status, `add x2, x2, #1\n`);
 		emit_asm(status, `b ${loop_label}\n`);
 		emit_asm(status, `${end_label}:\n`);
+		emit_asm(status, `ldr x20, [sp, #${x20_offset}]\n`);
 		// `init.is_tty = isatty(1)` — whether stdout is a terminal, for
-		// renderer selection. Done after the argv loop (x20/x2/x3 are dead
+		// renderer selection. Done after the argv loop (x2/x3 are dead
 		// here) and before any callee-saved param regs are live.
 		emit_asm(status, `mov x0, #1\n`);
 		emit_asm(status, `bl _isatty\n`);
