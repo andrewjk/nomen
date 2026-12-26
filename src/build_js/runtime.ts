@@ -1361,8 +1361,9 @@ function __to_fixed(value, places) {
 }
 
 // A printf float directive built by the checker: %[0][-][width][.places][fFeE]
+// (two dashes when a left-aligned width was itself negative)
 function Format_float_fixed(value, spec) {
-	const m = /^%(0)?(-)?(\\d+)?(?:\\.(\\d+))?([fFeE])$/.exec(spec);
+	const m = /^%(0)?(-*)(\\d+)?(?:\\.(\\d+))?([fFeE])$/.exec(spec);
 	if (!m) __unsupported("float directive " + spec);
 	const zero = !!m[1];
 	const left = !!m[2];

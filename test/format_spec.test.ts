@@ -83,6 +83,14 @@ Console.write("\\{9223372036854774784.0:.1} \\{9223372036854775808.0:.1} \\{4503
 	);
 
 	batch.test(
+		"left-aligned fixed decimals, on every backend",
+		`Console.write("[\\{2.5:<8.1}|\\{2.5:>8.1}|\\{0.0 - 2.5:<8.2}]")`,
+		"format_fixed_left",
+		"[2.5     |     2.5|-2.50   ]",
+		{ js: true },
+	);
+
+	batch.test(
 		"float precision, integer base, padding, and plain args render exactly (both backends)",
 		FORMATS_PROGRAM,
 		"format_specs",

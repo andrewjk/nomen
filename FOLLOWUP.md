@@ -1171,10 +1171,3 @@ Each write is right, but the prover can't show it (2026-12-25):
   into `x - n >= 0`.
 - `if r.low < 100 { r.high = 100 }`, with `high >= low` on the field: a guard on a field
   isn't used for its sibling.
-
-## JS: a left-aligned fixed-decimal spec is unsupported
-
-`"\{x:<8.1}"` throws "unsupported feature: float directive %--8.1f" on the JS
-backend: `Format.float_fixed` passes `%-*.*f` a negative width, and the JS
-runtime puts both minus signs in the directive. The C and ARM builds treat it
-as left-aligned.
