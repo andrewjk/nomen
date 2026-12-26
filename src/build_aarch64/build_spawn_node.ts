@@ -236,7 +236,8 @@ void __nomen_future_join(struct nomen_future *f) {
 // FIBER_HEADER_C (full nomen_fiber type).
 static void __nomen_future_complete(struct nomen_future *f) {
 	pthread_mutex_lock(&f->mu);
-	f->done = 1;
+	// Atomic: the cancel watchdog reads it without this lock.
+	__atomic_store_n(&f->done, 1, __ATOMIC_RELEASE);
 	struct nomen_fiber *w = f->fiber_waiters;
 	f->fiber_waiters = NULL;
 	struct nomen_race_link *listeners = f->race_listeners;
@@ -457,11 +458,15 @@ void __nomen_pool_ensure(void) {
 	__nomen_pool_init = 1;
 	__nomen_pool_workers = (pthread_t *)malloc(sizeof(pthread_t) * ECHO_POOL_MAX_SIZE);
 	__nomen_runq_init_all();
+	// A task may already be running on the first worker, and its own spawn adds
+	// a worker too (__nomen_pool_submit): both must not fill the same slot.
+	pthread_mutex_lock(&__nomen_pool_mu);
 	for (int i = 0; i < __nomen_pool_size; i++) {
 		int n = __nomen_pool_nworkers;
 		pthread_create(&__nomen_pool_workers[n], NULL, __nomen_pool_worker, (void *)(intptr_t)n);
 		__atomic_store_n(&__nomen_pool_nworkers, n + 1, __ATOMIC_RELEASE);
 	}
+	pthread_mutex_unlock(&__nomen_pool_mu);
 	atexit(__nomen_pool_shutdown);
 }
 void __nomen_pool_submit(struct nomen_closure *task) {
@@ -637,7 +642,9 @@ struct nomen_fiber {
 	nomen_fiber_ctx ctx;
 	void *stack;
 	struct nomen_closure *task;      // the spawned task closure (code sees it)
-	int state;
+	// Atomic: a waker, the deadlock detector and the cancel watchdog read these
+	// three from other threads, under no lock the fiber itself holds.
+	_Atomic int state;
 	struct nomen_fiber *next;        // run-queue link
 	struct nomen_fiber *wait_next;   // primitive waitq link (Channel/Mutex)
 	struct nomen_fiber **park_head;  // waitq we are linked in (NULL otherwise)
@@ -646,8 +653,8 @@ struct nomen_fiber {
 	// Park diagnostics, read by the deadlock dump — see the C backend's
 	// FIBER_HEADER: set only once the park is fully registered, cleared on
 	// resume; PARKED with a NULL kind is a transient and never counted.
-	const char *park_kind;
-	void *park_obj;
+	const char *_Atomic park_kind;
+	void *_Atomic park_obj;
 	// 1 while the fiber is on a worker: from just before a worker switches
 	// into it until that worker's switch back has saved its context. A
 	// suspension makes the fiber wakeable BEFORE it switches out (yield
@@ -1221,8 +1228,10 @@ static struct nomen_io_waiter *__nomen_io_register(int fd, int want_write, struc
 	}
 	return w;
 }
-static void __nomen_io_unregister(int fd, struct nomen_io_waiter *w) {
-	if (!w) return;
+// Returns whether the wait timed out: read here, under the lock, because the
+// slot belongs to the fd and its next waiter overwrites it.
+static int __nomen_io_unregister(int fd, struct nomen_io_waiter *w) {
+	if (!w) return 0;
 	pthread_mutex_lock(&__nomen_io_mu);
 	if (w->active) {
 		w->active = 0;
@@ -1234,7 +1243,9 @@ static void __nomen_io_unregister(int fd, struct nomen_io_waiter *w) {
 		epoll_ctl(__nomen_io_epfd, EPOLL_CTL_DEL, fd, NULL);
 #endif
 	}
+	int timed_out = w->timed_out;
 	pthread_mutex_unlock(&__nomen_io_mu);
+	return timed_out;
 }
 // Wait until fd is ready for the requested direction, or until deadline
 // (monotonic ms from __nomen_io_now_ms; 0 waits as long as it takes).
@@ -1253,9 +1264,9 @@ __attribute__((noinline)) int __nomen_io_wait_until(int fd, int want_write, long
 		self->park_obj = (void *)(intptr_t)fd;
 		__nomen_fiber_pause_cancellable();
 		self->park_kind = NULL;
-		__nomen_io_unregister(fd, w);
+		int timed_out = __nomen_io_unregister(fd, w);
 		if (__nomen_cancelled()) return 0;
-		return w->timed_out ? -1 : 1;
+		return timed_out ? -1 : 1;
 	}
 	struct pollfd p;
 	p.fd = fd;
@@ -1338,8 +1349,9 @@ static int __nomen_deadlock_stuck_locked(int *parked_out) {
 static void __nomen_deadlock_dump(const char *site) {
 	fprintf(stderr, "fatal error: all tasks are asleep - deadlock! (%s)\\n", site);
 	for (struct nomen_fiber *f = __nomen_fiber_all; f; f = f->all_next) {
-		if (f->state != NOMEN_FIBER_PARKED || !f->park_kind) continue;
-		if (f->park_kind[0] == 'f') {
+		const char *kind = f->park_kind;
+		if (f->state != NOMEN_FIBER_PARKED || !kind) continue;
+		if (kind[0] == 'f') {
 			struct nomen_future *fu = (struct nomen_future *)f->park_obj;
 			if (fu && fu->owning_fiber) {
 				fprintf(stderr, "  task %p parked on future %p (awaiting task %p)\\n",
@@ -1347,10 +1359,10 @@ static void __nomen_deadlock_dump(const char *site) {
 			} else {
 				fprintf(stderr, "  task %p parked on future %p\\n", (void *)f, (void *)fu);
 			}
-		} else if (f->park_kind[0] == 'c') {
+		} else if (kind[0] == 'c') {
 			fprintf(stderr, "  task %p parked on channel receive (waiters %p)\\n",
 				(void *)f, f->park_obj);
-		} else if (f->park_kind[0] == 'm') {
+		} else if (kind[0] == 'm') {
 			struct nomen_mutex *m =
 				(struct nomen_mutex *)((char *)f->park_obj - offsetof(struct nomen_mutex, waiters));
 			if (m->owner) {

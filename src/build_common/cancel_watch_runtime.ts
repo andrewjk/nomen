@@ -92,8 +92,10 @@ static void *__nomen_cwatch_main(void *arg) {
 		if (!stuck) {
 			pthread_mutex_lock(&__nomen_fq_mu);
 			for (struct nomen_fiber *fb = __nomen_fiber_all; fb && !stuck; fb = fb->all_next) {
-				if (fb->state != NOMEN_FIBER_PARKED || !fb->park_kind) continue;
-				if (fb->park_kind[0] != 'f' || fb->park_kind[1] != 'u') continue;
+				// Read once: a woken fiber clears it.
+				const char *kind = fb->park_kind;
+				if (fb->state != NOMEN_FIBER_PARKED || !kind) continue;
+				if (kind[0] != 'f' || kind[1] != 'u') continue;
 				struct nomen_future *f = (struct nomen_future *)fb->park_obj;
 				if (f && __nomen_cwatch_overdue(f, now)) stuck = f->name;
 			}

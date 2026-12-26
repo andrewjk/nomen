@@ -91,7 +91,7 @@ ${linkage}void __nomen_runq_push_global_locked(struct nomen_fiber *f) {
 // Claim a parked fiber for queuing: 1 if this caller won.
 ${linkage}int __nomen_fiber_claim(struct nomen_fiber *f) {
 	int parked = NOMEN_FIBER_PARKED;
-	return __atomic_compare_exchange_n(&f->state, &parked, NOMEN_FIBER_READY, 0,
+	return __c11_atomic_compare_exchange_strong(&f->state, &parked, NOMEN_FIBER_READY,
 		__ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 // Queue a parked fiber (a wake, a spawn, a yield). Only a parked fiber is
@@ -110,7 +110,8 @@ ${linkage}__attribute__((noinline)) void __nomen_fiber_schedule(struct nomen_fib
 		if (q->tail) q->tail->next = f;
 		else q->head = f;
 		q->tail = f;
-		long long before = q->count++;
+		long long before = q->count;
+		__atomic_store_n(&q->count, before + 1, __ATOMIC_RELAXED);
 		pthread_mutex_unlock(&q->mu);
 		__atomic_fetch_add(&__nomen_runnable, 1, __ATOMIC_SEQ_CST);
 		if (before > 0 || __atomic_load_n(&__nomen_pool_watching, __ATOMIC_SEQ_CST) == 0) {
@@ -144,7 +145,7 @@ ${linkage}struct nomen_fiber *__nomen_runq_pop_local(int w) {
 	if (f) {
 		q->head = f->next;
 		if (!q->head) q->tail = NULL;
-		q->count--;
+		__atomic_store_n(&q->count, q->count - 1, __ATOMIC_RELAXED);
 		q->gen++;
 		__atomic_fetch_sub(&__nomen_runnable, 1, __ATOMIC_SEQ_CST);
 		f->next = NULL;
@@ -182,7 +183,7 @@ ${linkage}struct nomen_fiber *__nomen_runq_steal(int self) {
 		for (long long i = 1; i < take; i++) last = last->next;
 		q->head = last->next;
 		if (!q->head) q->tail = NULL;
-		q->count -= take;
+		__atomic_store_n(&q->count, q->count - take, __ATOMIC_RELAXED);
 		pthread_mutex_unlock(&q->mu);
 		last->next = NULL;
 		struct nomen_fiber *rest = first->next;
@@ -193,7 +194,7 @@ ${linkage}struct nomen_fiber *__nomen_runq_steal(int self) {
 			if (mine->tail) mine->tail->next = rest;
 			else mine->head = rest;
 			mine->tail = last;
-			mine->count += take - 1;
+			__atomic_store_n(&mine->count, mine->count + take - 1, __ATOMIC_RELAXED);
 			pthread_mutex_unlock(&mine->mu);
 		}
 		__atomic_fetch_sub(&__nomen_runnable, 1, __ATOMIC_SEQ_CST);
