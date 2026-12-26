@@ -24,6 +24,7 @@ export const COMPILER_MARKER_TRAITS: ReadonlySet<string> = new Set([
 	"Equatable",
 	"Hashable",
 	"Indexable",
+	"Iterable",
 	"OrderedElement",
 	"Sendable",
 	"SlotBorrowable",

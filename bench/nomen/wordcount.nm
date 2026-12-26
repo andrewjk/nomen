@@ -1,8 +1,7 @@
 import System
-import System::Text
 
 // Word frequencies: lower-case a text, split it into words and count each one
-// in a map, keeping a list of the different words. The text is the same on
+// in a map. The text is the same on
 // every pass, and the last pass prints its ten most frequent words.
 
 func next = (ref int seed, int below: below > 0, out int) {
@@ -55,55 +54,53 @@ func make_text = (int words, mv out string) {
 	return sb.to_string()
 }
 
-mv struct Counts {
-	mv words = List<string>()
-	mv counts = Map<string, int>()
-
-	func add = (ref self { words, counts }, mv string word) {
-		if !self.counts.has(word) {
-			self.words.push(word.copy())
-		}
-		self.counts.add(mv word, 1)
+func count = (ref Map<string, int> counts, view string word) {
+	if counts.has(word) {
+		ref n = counts.get_or_panic(word)
+		n += 1
+	} else {
+		counts.set(word.to_string(), 1)
 	}
 }
 
-func count_words = (string text, mv out Counts) {
-	var found = Counts()
-	const lower = text.to_lowercase()
+// How often each word of a lower-case text occurs.
+func count_words = (view string text, mv out Map<string, int>) {
+	var counts = Map<string, int>()
 	var start = 0
-	for i of 0..lower.length {
-		const c = lower.at(i)
+	for i of 0..text.length {
+		const c = text.at(i)
 		if c < 'a' || c > 'z' {
-			if start < i {
-				found.add(lower.substring(start, i))
+			if start >= 0 && start < i {
+				count(ref counts, text.slice(start, i))
 			}
 			start = i + 1
 		}
 	}
-	if start < lower.length {
-		found.add(lower.substring(start, lower.length))
+	if start >= 0 && start < text.length {
+		count(ref counts, text.slice(start, text.length))
 	}
-	return found
+	return counts
+}
+
+mv struct Entry {
+	mv string word
+	var int count
 }
 
 // The most frequent words, by count and then alphabetically.
-func print_top = (Counts found, int top) {
-	var last_count = 9223372036854775807
-	var last = ""
-	for n of 0..top {
-		var best = 0
-		var best_word = ""
-		for word of found.words {
-			const count = found.counts.get_or(word, 0)
-			const after = count < last_count || count == last_count && word > last
-			if after && (count > best || count == best && word < best_word) {
-				best = count
-				best_word = word.copy()
-			}
+func print_top = (Map<string, int> counts, int top) {
+	var entries = List<Entry>()
+	for [word, count] of counts {
+		entries.push(Entry(word.copy(), count))
+	}
+	entries.sort_by((a, b) => a.count > b.count || a.count == b.count && a.word < b.word)
+	var left = top
+	for e of entries {
+		if left == 0 {
+			break
 		}
-		Console.write_line("\{best_word} \{best}")
-		last_count = best
-		last = best_word.copy()
+		Console.write_line("\{e.word} \{e.count}")
+		left -= 1
 	}
 }
 
@@ -113,10 +110,11 @@ pub func main = (Init init) {
 	const text = make_text(words)
 	var distinct = 0
 	for pass of 1..passes {
-		const found = count_words(text)
-		distinct += found.words.length
+		const lower = text.to_lowercase()
+		distinct += count_words(lower).length
 	}
-	const found = count_words(text)
-	print_top(found, 10)
-	Console.write_line("\{text.length} bytes, \{distinct + found.words.length} words")
+	const lower = text.to_lowercase()
+	const counts = count_words(lower)
+	print_top(counts, 10)
+	Console.write_line("\{text.length} bytes, \{distinct + counts.length} words")
 }

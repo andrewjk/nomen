@@ -25,20 +25,20 @@ fn build(count: usize) -> Particles {
 }
 
 fn step(p: &mut Particles, dt: f64) {
-    let mut i = 0;
-    while i < p.x.len() && i < p.y.len() && i < p.vx.len() && i < p.vy.len() {
-        p.vx[i] = p.vx[i] * 0.999;
-        p.vy[i] = (p.vy[i] - 9.8 * dt) * 0.999;
-        p.x[i] = p.x[i] + p.vx[i] * dt;
-        p.y[i] = p.y[i] + p.vy[i] * dt;
-        if p.x[i] < 0.0 || p.x[i] > 1.0 {
-            p.vx[i] = 0.0 - p.vx[i];
+    let places = p.x.iter_mut().zip(&mut p.y);
+    let speeds = p.vx.iter_mut().zip(&mut p.vy);
+    for ((x, y), (vx, vy)) in places.zip(speeds) {
+        *vx *= 0.999;
+        *vy = (*vy - 9.8 * dt) * 0.999;
+        *x += *vx * dt;
+        *y += *vy * dt;
+        if *x < 0.0 || *x > 1.0 {
+            *vx = 0.0 - *vx;
         }
-        if p.y[i] < 0.0 {
-            p.y[i] = 0.0;
-            p.vy[i] = p.vy[i] * -0.8;
+        if *y < 0.0 {
+            *y = 0.0;
+            *vy *= -0.8;
         }
-        i += 1;
     }
 }
 

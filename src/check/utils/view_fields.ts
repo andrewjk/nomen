@@ -13,7 +13,7 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import { deepest } from "./borrow_edges.ts";
-import { sources_of } from "./call_borrows.ts";
+import { sources_of, struct_result_sources } from "./call_borrows.ts";
 import { root_and_path_of } from "./field_effects.ts";
 import { note_view_field_read } from "./loop_borrows.ts";
 
@@ -207,6 +207,9 @@ export function held_views(node: BaseNode | undefined, status: CheckStatus): Hel
 	}
 	if (node.node_type === "func_call") {
 		const call = node as FunctionCallNode;
+		if (call.resolved_function && call.resolved_function.name !== "#init") {
+			return held_from_call(node, status);
+		}
 		held.owners = ctor_call_view_borrow(call, status) ?? held.owners;
 		held.source_of = ctor_call_view_field_sources(call, status) ?? held.source_of;
 		const attributed = new Set(held.source_of.values());
@@ -218,7 +221,7 @@ export function held_views(node: BaseNode | undefined, status: CheckStatus): Hel
 	if (node.node_type === "access") {
 		const { target, access } = node as AccessNode;
 		if (access.node_type === "access_func") {
-			if (access.name !== "copy") return held;
+			if (access.name !== "copy") return held_from_call(node, status);
 			// (Copying one with a stale field is an error itself: reject_stale_views.)
 			return { ...held_views(target, status), stale: new Set(), all_stale: false };
 		}
@@ -258,6 +261,64 @@ export function held_views(node: BaseNode | undefined, status: CheckStatus): Hel
 		if (below(field)) held.stale.add(field.slice(prefix.length));
 	}
 	return held;
+}
+
+/**
+ * What a function's result holds: any of its `view` fields could point into
+ * anything the call lent it. (What the function may return is checked in its
+ * body: returned_views_outlive.)
+ */
+function held_from_call(node: BaseNode, status: CheckStatus): HeldViews {
+	const owners = new Map<string, BorrowInfo>();
+	for (const { owner = "", via, depth } of struct_result_sources(node, status)) {
+		merge_borrow_info(owners, owner, { depth, paths: via ? [via] : undefined });
+	}
+	const unattributed = new Set([...owners.keys()].filter(Boolean));
+	return { owners, source_of: new Map(), unattributed, stale: new Set(), all_stale: false };
+}
+
+/**
+ * Whether a function may have this result type: a struct with `view` fields only
+ * on its own, since what a tuple's, an array's or a nullable's views point into
+ * isn't followed.
+ */
+export function can_return_view_struct(type: Type): boolean {
+	return !type.is_array && !type.is_nullable && !type.name.startsWith("_Tuple_");
+}
+
+/**
+ * Whether what the `view` fields of a returned struct point into outlives the
+ * call: `self`, or what a `view` parameter does.
+ */
+export function returned_views_outlive(node: BaseNode, status: CheckStatus): boolean {
+	if (node.node_type === "grouped") {
+		return returned_views_outlive((node as GroupedNode).value, status);
+	}
+	if (["if", "match", "switch"].includes(node.node_type)) {
+		const arms = collect_expression_branch_values(node) as BaseNode[];
+		return arms.every((arm) => returned_views_outlive(arm, status));
+	}
+	if (!["func_call", "access", "value"].includes(node.node_type)) return false;
+	return [...held_views(node, status).owners.keys()].every((owner) => {
+		if (owner === "self") return true;
+		const value = status.values.findLast((v) => v.name === owner);
+		return !!value?.is_param && !!value.type?.is_view;
+	});
+}
+
+/** The types of the `view` fields of a struct, those of its fields' structs included. */
+export function view_field_types(
+	type_name: string,
+	status: CheckStatus,
+	around: string[] = [],
+): Type[] {
+	if (around.includes(type_name)) return [];
+	const struct = status.structs.find((s) => s.name === type_name && !s.is_simple_type);
+	return (struct?.fields ?? []).flatMap((field) => {
+		if (field.type.is_view) return [field.type];
+		if (field.type.is_ref || field.type.is_array || !field.type.name) return [];
+		return view_field_types(field.type.name, status, [...around, type_name]);
+	});
 }
 
 function join_held(into: HeldViews, from: HeldViews): void {
@@ -448,17 +509,6 @@ export function views_outlived_by(
 export function refresh_view_field(root: string | undefined, field: string, status: CheckStatus) {
 	if (!root) return;
 	status.invalidated_view_fields?.get(root)?.delete(field);
-}
-
-/**
- * Whether every recorded view-field borrow of the value roots at `self`
- * (the receiver) — the same re-rooting convention that lets a `slice`
- * method return its view: the caller re-roots the borrow at the call-site
- * receiver.
- */
-export function view_borrows_root_at_self(sv: { view_field_owners?: Set<string> }): boolean {
-	const owners = sv.view_field_owners;
-	return !!owners?.size && [...owners].every((o) => o === "self");
 }
 
 /**

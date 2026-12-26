@@ -116,8 +116,8 @@ reserved.
 The System traits that have a special meaning to the compiler are reserved type
 names: `Appendable`, `AsyncScoped`, `BoxReferable`, `ChannelElement`,
 `Copyable`, `Disposable`, `Drainable`, `Enumerable`, `Equatable`, `Hashable`,
-`Indexable`, `OrderedElement`, `Sendable`, `SlotBorrowable`, `Spawnable`,
-`StableIndexable`, and `WeakReferable`. You can't declare a trait, struct, or enum with one of these
+`Indexable`, `Iterable`, `OrderedElement`, `Sendable`, `SlotBorrowable`,
+`Spawnable`, `StableIndexable`, and `WeakReferable`. You can't declare a trait, struct, or enum with one of these
 names, at file scope or inside a function, because conforming to your type
 would trigger the compiler's rules for System's trait. Conform to System's
 trait instead.
@@ -4470,6 +4470,43 @@ can change when the table grows. Sort `ages.keys()` for a set order. As with a
 table; loop over `ages.keys()`, a copy, to add or remove entries. One name over
 a `Map` is an error, and `for ref` isn't available for either.
 
+A type that works its items out as they're asked for, instead of storing them,
+conforms to `Iterable<T>`: `has_next` says whether there is another item, and
+`next` gives it and moves past it. `string.split` and `string.lines` return one.
+Their items are views of the string, so the loop copies nothing:
+
+```
+const csv = "ada,36\nalan,41"
+for line of csv.lines() {
+    for field of line.split(",") {
+        Console.write("[\{field.to_string()}]")    // [ada][36][alan][41]
+    }
+}
+const fields = csv.split(",").to_list()   // a List<string>, to keep or index
+```
+
+Your own types work the same way:
+
+```
+struct Countdown: Iterable<int> {
+    var int left
+    func has_next = (self, out bool) => self.left > 0
+    func next = (ref self {}, out int) {
+        self.left -= 1
+        return self.left + 1
+    }
+}
+
+for n of Countdown(3) {
+    Console.write("\{n} ")    // 3 2 1
+}
+```
+
+The loop works on its own copy, so looping over a variable twice gives the same
+items twice. A type that owns memory isn't copied: looping over a variable of one
+uses it up. The body can't change what the items point into, and `for ref` isn't
+available.
+
 The same `[a, b]` form over a list or an array destructures each element, by
 position for a tuple and by field name for a struct:
 
@@ -5351,9 +5388,23 @@ These are all compile errors:
 
 - passing it to a `ref`, `mv`, nullable or variadic parameter, to a constructor
   or a container, or to a task
-- returning it, even from a method where the views borrow from `self`
+- returning it when a view borrows from the function's own variables, or inside
+  an array, a tuple or a nullable
 - assigning it to an outer scope, or capturing it in a closure
 - passing it to a call that takes its source by `ref`
+
+A function can return one whose views borrow from `self` or from its `view`
+parameters, since those outlive the call. The caller's result then borrows from
+what it passed:
+
+```
+func first_word = (view string text, out Line) {
+    var words = text.split(" ")
+    return Line(words.next())
+}
+
+const word = first_word(doc)   // borrows from `doc`
+```
 
 You can also call methods on it, read its fields, and point them elsewhere while
 it lives. A function or method can't store a `view` it was passed in a struct
@@ -5374,7 +5425,7 @@ struct Cursor {
 ```
 func make_line = (out Line) {
     var doc = "hi"
-    return Line(doc.slice(0, 2))   // Error: structs with 'view' fields are scope-local
+    return Line(doc.slice(0, 2))   // Error: its 'view' field(s) borrow from this scope
 }
 ```
 

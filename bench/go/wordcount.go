@@ -3,9 +3,11 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
-	"math"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -55,55 +57,25 @@ func makeText(words int) string {
 	return sb.String()
 }
 
-type Counts struct {
-	words  []string
-	counts map[string]int
-}
-
-func (c *Counts) add(word string) {
-	if _, ok := c.counts[word]; !ok {
-		c.words = append(c.words, word)
+// How often each word of a lower-case text occurs.
+func countWords(text string) map[string]int {
+	counts := map[string]int{}
+	for word := range strings.FieldsFuncSeq(text, func(c rune) bool { return c < 'a' || c > 'z' }) {
+		counts[word]++
 	}
-	c.counts[word]++
-}
-
-func countWords(text string) Counts {
-	found := Counts{counts: map[string]int{}}
-	lower := strings.ToLower(text)
-	start := 0
-	for i := 0; i < len(lower); i++ {
-		c := lower[i]
-		if c < 'a' || c > 'z' {
-			if start < i {
-				found.add(lower[start:i])
-			}
-			start = i + 1
-		}
-	}
-	if start < len(lower) {
-		found.add(lower[start:])
-	}
-	return found
+	return counts
 }
 
 // The most frequent words, by count and then alphabetically.
-func printTop(found Counts, top int) {
-	lastCount := math.MaxInt
-	last := ""
-	for n := 0; n < top; n++ {
-		best := 0
-		bestWord := ""
-		for _, word := range found.words {
-			count := found.counts[word]
-			after := count < lastCount || count == lastCount && word > last
-			if after && (count > best || count == best && word < bestWord) {
-				best = count
-				bestWord = word
-			}
+func printTop(counts map[string]int, top int) {
+	words := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
+		if counts[a] != counts[b] {
+			return cmp.Compare(counts[b], counts[a])
 		}
-		fmt.Println(bestWord, best)
-		lastCount = best
-		last = bestWord
+		return strings.Compare(a, b)
+	})
+	for _, word := range words[:min(top, len(words))] {
+		fmt.Println(word, counts[word])
 	}
 }
 
@@ -113,9 +85,9 @@ func main() {
 	text := makeText(words)
 	distinct := 0
 	for pass := 1; pass < passes; pass++ {
-		distinct += len(countWords(text).words)
+		distinct += len(countWords(strings.ToLower(text)))
 	}
-	found := countWords(text)
-	printTop(found, 10)
-	fmt.Printf("%d bytes, %d words\n", len(text), distinct+len(found.words))
+	counts := countWords(strings.ToLower(text))
+	printTop(counts, 10)
+	fmt.Printf("%d bytes, %d words\n", len(text), distinct+len(counts))
 }

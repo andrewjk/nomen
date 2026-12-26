@@ -341,34 +341,6 @@ pub func main = () { Console.write("x") }`).some((m) => m.includes("'view' field
 			).toBe(true);
 		});
 
-		test("returning a view-carrying struct is rejected, self-rooted included", () => {
-			// The re-rooting convention cannot help a whole struct: the caller's
-			// binding cannot be pinned to the bundle's sources across the call
-			// boundary, so a struct with `view` fields is scope-local — return
-			// the fields (the views) instead, which re-root at the receiver.
-			expect(
-				errors(`
-import System
-struct Holder {
-	var view string s
-}
-struct Token {
-	var view string src
-
-	pub func holder = (self, out Holder) {
-		return Holder(self.src)
-	}
-}
-pub func main = () {
-	var string doc = "hello"
-	if doc.length == 5 {
-		var Token t = Token(doc.slice(1, 3))
-		Console.write(t.holder().s.to_string())
-	}
-}`).some((m) => m.includes("scope-local")),
-			).toBe(true);
-		});
-
 		test("reading a view field after reassigning its source is rejected", () => {
 			expect(
 				errors(`
@@ -637,24 +609,6 @@ struct Line {
 pub func main = () {
 	var string doc = "hello"
 	var [.carries(Line)] h = .carries(Line(doc.slice(0, 2)))
-	Console.write("x")
-}`).some((m) => m.includes("scope-local")),
-			).toBe(true);
-		});
-
-		test("a declared view-carrying return type is rejected, even with no return statement", () => {
-			// The declaration-level ban: a `todo`-only body has no return
-			// statement to reject, so the signature itself is the error.
-			expect(
-				errors(`
-import System
-struct Line {
-	var view string text
-}
-func make = (out Line) {
-	todo("unimplemented")
-}
-pub func main = () {
 	Console.write("x")
 }`).some((m) => m.includes("scope-local")),
 			).toBe(true);

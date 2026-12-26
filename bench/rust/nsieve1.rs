@@ -1,11 +1,11 @@
 fn nsieve(n: usize) {
     let mut count = 0;
-    let mut flags = vec![true; n];
+    let mut flags = vec![false; n];
     for i in 2..n {
-        if flags[i] {
+        if !flags[i] {
             count += 1;
             for j in ((i << 1)..n).step_by(i) {
-                flags[j] = false;
+                flags[j] = true;
             }
         }
     }

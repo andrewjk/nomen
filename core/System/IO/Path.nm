@@ -120,7 +120,7 @@ pub struct Path {
 					}
 				}
 				case kept == "" {
-					kept = part.copy()
+					kept = part.to_string()
 				}
 				case _ {
 					kept = kept + "/" + part

@@ -1,105 +1,13 @@
 use hashbrown::HashMap;
-use std::{
-    cell::RefCell,
-    hash::Hash,
-    rc::{Rc, Weak},
-};
+use std::hash::Hash;
 
-type NodePtr<T> = Rc<RefCell<LinkedListNode<T>>>;
-type NodeWeakPtr<T> = Weak<RefCell<LinkedListNode<T>>>;
+const NONE: usize = usize::MAX;
 
-#[derive(Debug)]
-struct LinkedListNode<T> {
-    prev: Option<NodeWeakPtr<T>>,
-    next: Option<NodePtr<T>>,
-    data: T,
-}
-
-impl<T> LinkedListNode<T> {
-    pub fn new(data: T) -> Self {
-        Self {
-            prev: None,
-            next: None,
-            data,
-        }
-    }
-}
-
-struct LinkedList<T> {
-    head: Option<NodePtr<T>>,
-    tail: Option<NodeWeakPtr<T>>,
-    len: usize,
-}
-
-impl<T> LinkedList<T> {
-    pub fn new() -> Self {
-        Self {
-            head: None,
-            tail: None,
-            len: 0,
-        }
-    }
-
-    pub fn add(&mut self, data: T) -> NodeWeakPtr<T> {
-        let node = Rc::new(RefCell::new(LinkedListNode::new(data)));
-        let weak = Rc::downgrade(&node);
-        self._add_node(node);
-        self.len += 1;
-        weak
-    }
-
-    fn _add_node(&mut self, node: NodePtr<T>) {
-        let node_weak = Rc::downgrade(&node);
-        {
-            node.borrow_mut().next = None;
-            if self.head.is_none() {
-                node.borrow_mut().prev = None;
-                self.head = Some(node);
-            } else if let Some(tail) = &self.tail {
-                node.borrow_mut().prev = Some(tail.clone());
-                let tail_strong = tail.upgrade().unwrap();
-                let mut tail_mut = tail_strong.borrow_mut();
-                tail_mut.next = Some(node);
-            }
-        }
-        self.tail = Some(node_weak);
-    }
-
-    fn _remove(&mut self, node: &NodePtr<T>) {
-        let node_ptr = node.as_ptr();
-        let node_weak_ptr = Rc::downgrade(&node).as_ptr();
-        let node_im = node.borrow();
-        if let Some(head) = &self.head {
-            if head.as_ptr() == node_ptr {
-                self.head = node_im.next.clone();
-            }
-        }
-        if let Some(tail) = &self.tail {
-            if tail.as_ptr() == node_weak_ptr {
-                self.tail = node_im.prev.clone();
-            }
-        }
-        if let Some(prev) = &node_im.prev {
-            if let Some(prev) = prev.upgrade() {
-                prev.borrow_mut().next = node_im.next.clone();
-            }
-        }
-        if let Some(next) = &node_im.next {
-            next.borrow_mut().prev = node_im.prev.clone();
-        }
-    }
-
-    pub fn move_to_end(&mut self, node: NodePtr<T>) {
-        self._remove(&node);
-        self._add_node(node);
-    }
-
-    pub fn head_mut(&mut self) -> Option<&mut NodePtr<T>> {
-        match &mut self.head {
-            Some(head) => Some(head),
-            _ => None,
-        }
-    }
+struct Node<K, V> {
+    prev: usize,
+    next: usize,
+    key: K,
+    value: V,
 }
 
 struct LCG {
@@ -126,58 +34,73 @@ impl LCG {
     }
 }
 
+// The entries live in one Vec and link to each other by index.
 struct LRU<K, V> {
     size: usize,
-    key_lookup: HashMap<K, NodeWeakPtr<(K, V)>>,
-    entries: LinkedList<(K, V)>,
+    places: HashMap<K, usize>,
+    nodes: Vec<Node<K, V>>,
+    head: usize,
+    tail: usize,
 }
 
-impl<K, V> LRU<K, V>
-where
-    K: Eq + Hash + Clone,
-    V: Clone,
-{
-    pub fn new(size: usize) -> Self {
+impl<K: Eq + Hash + Copy, V: Copy> LRU<K, V> {
+    fn new(size: usize) -> Self {
         Self {
             size,
-            key_lookup: HashMap::with_capacity(size),
-            entries: LinkedList::new(),
+            places: HashMap::with_capacity(size),
+            nodes: Vec::with_capacity(size),
+            head: NONE,
+            tail: NONE,
         }
     }
 
-    pub fn get(&mut self, key: &K) -> Option<V> {
-        if let Some(node) = self.key_lookup.get(key) {
-            if let Some(node) = node.upgrade() {
-                let v = node.borrow().data.1.clone();
-                self.entries.move_to_end(node);
-                return Some(v);
-            }
+    fn unlink(&mut self, at: usize) {
+        let Node { prev, next, .. } = self.nodes[at];
+        match self.nodes.get_mut(prev) {
+            Some(node) => node.next = next,
+            None => self.head = next,
         }
-        None
+        match self.nodes.get_mut(next) {
+            Some(node) => node.prev = prev,
+            None => self.tail = prev,
+        }
     }
 
-    pub fn put(&mut self, key: K, value: V) {
-        if let Some(node) = self.key_lookup.get_mut(&key) {
-            if let Some(node) = node.upgrade() {
-                {
-                    let mut node_mut = node.borrow_mut();
-                    node_mut.data.1 = value;
-                }
-                self.entries.move_to_end(node);
-            }
-        } else if self.entries.len == self.size {
-            if let Some(head) = self.entries.head_mut() {
-                let head_clone = head.clone();
-                self.key_lookup.remove(&head.borrow().data.0);
-                {
-                    head.borrow_mut().data = (key.clone(), value);
-                }
-                self.key_lookup.insert(key, Rc::downgrade(head));
-                self.entries.move_to_end(head_clone);
-            }
+    fn push_back(&mut self, at: usize) {
+        self.nodes[at].prev = self.tail;
+        self.nodes[at].next = NONE;
+        match self.nodes.get_mut(self.tail) {
+            Some(node) => node.next = at,
+            None => self.head = at,
+        }
+        self.tail = at;
+    }
+
+    fn get(&mut self, key: &K) -> Option<V> {
+        let at = *self.places.get(key)?;
+        self.unlink(at);
+        self.push_back(at);
+        Some(self.nodes[at].value)
+    }
+
+    fn put(&mut self, key: K, value: V) {
+        if let Some(&at) = self.places.get(&key) {
+            self.nodes[at].value = value;
+            self.unlink(at);
+            self.push_back(at);
+        } else if self.nodes.len() == self.size {
+            let at = self.head;
+            self.places.remove(&self.nodes[at].key);
+            self.nodes[at].key = key;
+            self.nodes[at].value = value;
+            self.unlink(at);
+            self.push_back(at);
+            self.places.insert(key, at);
         } else {
-            let node = self.entries.add((key.clone(), value));
-            self.key_lookup.insert(key, node);
+            let at = self.nodes.len();
+            self.nodes.push(Node { prev: NONE, next: NONE, key, value });
+            self.push_back(at);
+            self.places.insert(key, at);
         }
     }
 }

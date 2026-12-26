@@ -834,6 +834,32 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 		}
 	}
 
+	// Between two variables, `start < i` also says `i > start`: a call's contract
+	// (`end >= start`) may ask about either one.
+	const other = status.values.findLast((v) => v.name === bound.expr);
+	if (other && other !== var_decl && bound.var_name === var_decl.name) {
+		switch (bound.op) {
+			case "<":
+				other.lower_bound_exprs = push_unique(other.lower_bound_exprs, bound.var_name);
+				break;
+			case "<=":
+				other.lower_bound_inclusive_exprs = push_unique(
+					other.lower_bound_inclusive_exprs,
+					bound.var_name,
+				);
+				break;
+			case ">":
+				other.upper_bound_exprs = push_unique(other.upper_bound_exprs, bound.var_name);
+				break;
+			case ">=":
+				other.upper_bound_inclusive_exprs = push_unique(
+					other.upper_bound_inclusive_exprs,
+					bound.var_name,
+				);
+				break;
+		}
+	}
+
 	// Inverse bound: a binary comparison also constrains the OTHER operand.
 	// For `X < Y` with X having a known numeric lower bound `xlo`, we know
 	// `Y > X >= xlo`, so `Y >= xlo + 1` (integers). This lets a loop like

@@ -4,8 +4,9 @@ import { output_batch } from "./output_batch.ts";
 import { parse_program } from "./parse_with_imports.ts";
 
 // A struct with `view` fields points into its caller's storage. A function may
-// read one, as a plain parameter, but nothing may keep it, or a view taken from
-// it, for longer than what it points into.
+// read one, as a plain parameter, and return one that points into what it was
+// lent, but nothing may keep it, or a view taken from it, for longer than what
+// it points into.
 
 const LINE = `
 struct Line {
@@ -116,7 +117,9 @@ if doc.length >= 10 {
 		expect(errors(`func f = (Line l, out view string) { return l.text }`, ``)).toEqual([
 			expect.stringMatching(/cannot return a borrowed reference/),
 		]);
-		expect(errors(`func f = (Line l, out Line) { return l }`, ``)).toContainEqual(NOT_HERE[0]);
+		expect(errors(`func f = (Line l, out Line) { return l }`, ``)).toEqual([
+			expect.stringMatching(/its 'view' field\(s\) borrow from this scope/),
+		]);
 	});
 
 	test("the function can't store it, or a view from it", () => {
@@ -298,5 +301,88 @@ r.fill()
 Console.write("\\{all.length}")`,
 			),
 		).toEqual(STALE);
+	});
+});
+
+describe("returning a struct with view fields", () => {
+	const batch = output_batch("view_struct_returns");
+	const CUT = `
+func cut = (view string text, int end, out Line) {
+	if end >= 0 && end <= text.length {
+		return Line(text.slice(0, end))
+	}
+	return Line("none")
+}
+mv struct Doc {
+	mv string text
+	func first = (self, out Line) => cut(self.text, 4)
+	func grow = (ref self) {
+		self.text = "q" + self.text
+	}
+}
+`;
+
+	batch.test(
+		"it borrows from self or a view parameter",
+		`
+${LINE}
+${CUT}
+func pick = (bool first, view string a, view string b, out Line) {
+	return if first -> cut(a, 1) else -> cut(b, 2)
+}
+const doc = "name other".to_string()
+const line = cut(doc, 4)
+line.show()
+const own = Doc(doc.copy())
+const l = own.first()
+l.show()
+pick(true, "ab", doc).show()
+pick(false, "ab", doc).show()
+Console.write_line("\\{cut(doc, 99).text.to_string()}")
+`,
+		"view_struct_args_returned",
+		"name/0 name/0 a/0 na/0 none\n",
+	);
+
+	const LOCAL = [expect.stringMatching(/its 'view' field\(s\) borrow from this scope/)];
+
+	test("one that borrows from the function's own variables is an error", () => {
+		const bodies = [
+			`var own = s + "x"\nreturn cut(own, 2)`,
+			`var own = s + "x"\nconst l = cut(own, 2)\nreturn l`,
+			`const own = Doc(s.to_string())\nreturn own.first()`,
+			`var own = s + "x"\nreturn if s.length > 3 -> cut(s, 1) else -> cut(own, 1)`,
+		];
+		for (const body of bodies) {
+			expect(errors(`${CUT}\nfunc bad = (view string s, out Line) {\n${body}\n}`, "")).toEqual(
+				LOCAL,
+			);
+		}
+		for (const param of ["string s", "Line l"]) {
+			const value = param === "Line l" ? "l" : "cut(s, 1)";
+			const top = `${CUT}\nfunc bad = (${param}, out Line) {\nreturn ${value}\n}`;
+			expect(errors(top, "")).toEqual(LOCAL);
+		}
+	});
+
+	test("one can't be returned in a nullable or an array", () => {
+		for (const type of ["Line?", "Array<Line>"]) {
+			const top = `func bad = (view string s, out ${type}) {\ntodo("later")\n}`;
+			expect(errors(top, "")).toEqual(NOT_HERE);
+		}
+	});
+
+	test("the caller's result borrows from what it passed", () => {
+		const change = `doc = "q" + doc`;
+		expect(errors(CUT, `const l = cut(doc, 2)\n${change}\nl.show()`)).toEqual(STALE);
+		expect(
+			errors(CUT, `view t = cut(doc, 2).text\n${change}\nConsole.write(t.to_string())`),
+		).toEqual(STALE);
+		expect(errors(CUT, `var d = Doc(doc.copy())\nconst l = d.first()\nd.grow()\nl.show()`)).toEqual(
+			STALE,
+		);
+		expect(errors(CUT, `{\nconst own = doc + "x"\nline = cut(own, 2)\n}\nline.show()`)).toEqual(
+			ESCAPES,
+		);
 	});
 });

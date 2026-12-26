@@ -104,7 +104,7 @@ import type_has_equality from "./utils/type_has_equality.ts";
 import type_has_ordering from "./utils/type_has_ordering.ts";
 import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
-import { view_fields_invalidated } from "./utils/view_fields.ts";
+import { struct_has_view_fields, view_fields_invalidated } from "./utils/view_fields.ts";
 import { WRAPPED } from "./utils/wrapped_args.ts";
 
 export default function check_access_node(node: AccessNode, status: CheckStatus): boolean {
@@ -405,6 +405,24 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		}
 		status.allocations.push(decl);
 		node.target = new ValueNode(node.target.start, decl.name, target_type);
+	}
+
+	// A string made just to be split (`read().split(",")`) has to outlive the call:
+	// the result's `view` fields point into it.
+	if (makes_string(node.target, target_type) && node.access.node_type === "access_func") {
+		const { name } = node.access as AccessFunctionCallNode;
+		const func = status.structs
+			.find((s) => s.name === "string")
+			?.functions.find((f) => f.name === name);
+		const result = func?.return_type;
+		if (result?.name && !result.is_view && struct_has_view_fields(result.name, status)) {
+			const temp = `_param_${status.var_name_counter.value++}`;
+			const { start } = node.target;
+			status.allocations.push(
+				new DeclarationNode(start, "private", "const", temp, target_type, ungroup(node.target)),
+			);
+			node.target = new ValueNode(start, temp, target_type);
+		}
 	}
 
 	// So does one that a `??` or an unwrap makes or passes on
@@ -2839,4 +2857,15 @@ function listed_type_param(
 	if (ret?.name !== "List") return undefined;
 	const index = generic!.type_params.indexOf(ret.type_args?.[0]?.name ?? "");
 	return index >= 0 ? index : undefined;
+}
+
+/** Whether `node` makes a string nothing else holds, or may do. */
+function makes_string(node: BaseNode, type: Type): boolean {
+	if (type.name !== "string" || type.is_view || type.is_array) return false;
+	const value = ungroup(node);
+	return (
+		value.node_type === "op" ||
+		value.node_type === "func_call" ||
+		(value.node_type === "access" && (value as AccessNode).access.node_type === "access_func")
+	);
 }

@@ -49,9 +49,8 @@ import { is_move_only, reject_borrowed_payload_move } from "./utils/take_owned.t
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
-	ctor_call_view_borrow,
-	type_can_carry_view_borrow,
-	view_borrows_root_at_self,
+	reject_stale_views,
+	returned_views_outlive,
 	struct_has_view_fields,
 } from "./utils/view_fields.ts";
 
@@ -218,31 +217,6 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 				ret.value = new FunctionCallNode(shorthand.start, ".ok", undefined, [ret.value]);
 			}
 		}
-	}
-
-	// Views are second-class across calls (SPEC Slicing): a struct with
-	// `view` fields is a scope-local bundle — its bytes borrow from this
-	// frame's storage (or the receiver's), and the caller's binding cannot
-	// be pinned to those sources across the boundary. No function or method
-	// may return one, self-rooted included (a re-rooted bundle is exactly
-	// what the caller cannot track). `out view T` returns stay allowed: a
-	// plain view is re-rooted at the call-site receiver by convention.
-	// Skipped when the DECLARATION was already rejected
-	// (check_function_node) — the signature error is the one that counts.
-	if (
-		func?.return_type &&
-		!func.return_type.is_view &&
-		func.return_type.name &&
-		!status.is_library_instance &&
-		struct_has_view_fields(func.return_type.name, status) &&
-		!(func as { view_bundle_return_rejected?: boolean }).view_bundle_return_rejected
-	) {
-		add_error(
-			status,
-			"cannot_return_view_struct",
-			`cannot return a '${func.return_type.name}' — structs with 'view' fields are scope-local; return the fields (the views) instead`,
-			ret.value.start,
-		);
 	}
 
 	const old_expected_type = status.expected_type;
@@ -481,32 +455,26 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 	// sound. A view borrowing from a non-self param/local still escapes and is
 	// rejected.
 	const returns_view = !!func?.return_type?.is_view;
+	// A struct with `view` fields: they may point into what the caller lent, the
+	// way a returned view may.
+	const returns_view_struct =
+		!!ret.type?.name && !ret.type.is_view && struct_has_view_fields(ret.type.name, status);
+	if (func && returns_view_struct && !reject_stale_views(ret.value, status)) {
+		if (!returned_views_outlive(ret.value, status)) {
+			add_error(
+				status,
+				"cannot_return_view",
+				`cannot return '${ret.type.name}' — its 'view' field(s) borrow from this scope`,
+				ret.value.start,
+			);
+		}
+	}
 	const returned_depth =
 		returns_view && ret.value.node_type !== "func_call"
 			? value_borrow_depth(ret.value, status, true)
 			: borrow_depth_of(ret.value, status);
 	if (func && returned_depth !== undefined) {
-		const ret_value_name = value_from_value_node(ret.value);
-		const sv =
-			ret_value_name !== undefined
-				? status.values.findLast((v) => v.name === ret_value_name)
-				: undefined;
-		if (sv?.has_view_borrows) {
-			// A struct whose `view T` fields hold borrows: its bytes carry
-			// slices of someone else's storage, and `mv` cannot transfer that
-			// ownership (there is none). Returning is sound only when every
-			// field borrow roots at `self` — the same re-rooting convention as
-			// the direct-view case above (a method handing its receiver's
-			// slices back to the caller).
-			if (!view_borrows_root_at_self(sv)) {
-				add_error(
-					status,
-					"cannot_return_view",
-					`cannot return '${ret.type.name}' — its 'view' field(s) borrow from this scope`,
-					ret.value.start,
-				);
-			}
-		} else {
+		if (!returns_view_struct) {
 			const borrow_owner = borrow_owner_of(ret.value, status);
 			const safe_view = returns_view && borrows_from_caller(ret.value, status);
 			// A CLASS/TRAIT borrow rooted at `self` may be returned too: the
@@ -526,28 +494,6 @@ function check_return_node_inner(ret: ReturnNode, status: CheckStatus) {
 					ret.value.start,
 				);
 			}
-		}
-	} else if (func && ret.value.node_type === "func_call") {
-		// A CONSTRUCTOR call returned directly (`return Line(doc.slice(…))`):
-		// the fresh value's `view T` arguments borrow from this frame's
-		// storage. Sound only when every argument's borrow roots at `self`
-		// (re-rooted at the call-site receiver); anything else dangles the
-		// moment the function returns. Plain calls are checked too, but only
-		// when their result type can actually carry a borrow — an owned
-		// `string` (or any non-view, view-field-free type) owns its storage
-		// outright (a `to_string` materialization, a literal), so tainting it
-		// with the view arguments' borrows is a false positive.
-		const result_carries = type_can_carry_view_borrow(ret.type, status);
-		const infos = result_carries
-			? ctor_call_view_borrow(ret.value as FunctionCallNode, status)
-			: undefined;
-		if (infos?.size && ![...infos.keys()].every((o) => o === "self")) {
-			add_error(
-				status,
-				"cannot_return_view",
-				`cannot return '${ret.type.name}' — its 'view' field(s) borrow from this scope`,
-				ret.value.start,
-			);
 		}
 	}
 

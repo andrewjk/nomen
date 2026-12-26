@@ -25,6 +25,6 @@ pub mv struct Init {
 /**
  * Parses a decimal string into an int: the same as `int.parse`.
  **/
-pub func parse_int = (string s, out int) {
+pub func parse_int = (view string s, out int) {
 	return int.parse(s)
 }

@@ -582,41 +582,30 @@ pub mv struct string: Stringable, Hashable, Equatable {
 	}
 
 	/**
-	 * The pieces of the string between occurrences of `separator`, in order:
-	 * `"a,b,,c".split(",")` is `["a", "b", "", "c"]`. There is always one more piece than
-	 * there are separators, so `"".split(",")` is `[""]` and `"a,".split(",")` is
-	 * `["a", ""]`. An empty `separator` doesn't split: the result is the whole string.
+	 * The pieces of the string between occurrences of `separator`, in order, for a loop to
+	 * read one at a time: `"a,b,,c".split(",")` gives "a", "b", "" and "c". Each is a view
+	 * of the string, so nothing is copied; `.to_list()` makes a `List<string>` of them.
+	 *
+	 * There is always one more piece than there are separators, so `"".split(",")` gives ""
+	 * and `"a,".split(",")` gives "a" and "". An empty `separator` doesn't split: the only
+	 * piece is the whole string.
+	 *
+	 * ```
+	 * for word of "to be or not".split(" ") {
+	 *     Console.write("\{word.length} ")   // 2 2 2 3
+	 * }
+	 * ```
 	 **/
-	pub func split = (self, view string separator, out List<string>) {
-		var parts = List<string>()
-		if separator.length == 0 {
-			parts.push(self.substring(0, self.length))
-			return parts
-		}
-		if separator.length == 1 {
-			// Counting is far cheaper than growing the list piece by piece.
-			const byte = separator.at(0)
-			parts.reserve(count_byte(self, byte) + 1)
-			var from = 0
-			var end = find_byte(self, byte, 0)
-			while end >= 0 {
-				parts.push(self.substring(from, end))
-				from = end + 1
-				end = find_byte(self, byte, from)
-			}
-			parts.push(self.substring(from, self.length))
-			return parts
-		}
-		var start = 0
-		var at = self.index_of_from(separator, 0)
-		while at >= 0 {
-			parts.push(self.substring(start, at))
-			start = at + separator.length
-			at = self.index_of_from(separator, start)
-		}
-		parts.push(self.substring(start, self.length))
-		return parts
+	pub func split = (self, view string separator, out TextSplit) {
+		return TextSplit(self, separator)
 	}
+
+	/**
+	 * The lines of the string, for a loop to read one at a time. Each is a view of the
+	 * string, without the `\n` or `\r\n` that ends it; one at the very end of the string
+	 * doesn't start another line. `.to_list()` makes a `List<string>` of them.
+	 **/
+	pub func lines = (self, out TextLines) => TextLines(self)
 
 	/**
 	 * The string written `count` times in a row: `"ab".repeat(3)` is `"ababab"`, and a

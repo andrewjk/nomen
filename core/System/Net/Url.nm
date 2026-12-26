@@ -371,7 +371,7 @@ func url_first_part_has_colon = (view string path, out bool) {
 // `path` with its `.` and `..` parts worked out (RFC 3986 section 5.2.4).
 func url_without_dots = (string path, mv out string) {
 	const rooted = path.starts_with("/")
-	const parts = path.split("/")
+	const parts = path.split("/").to_list()
 	var kept = List<string>()
 	var first = 0
 	if rooted {

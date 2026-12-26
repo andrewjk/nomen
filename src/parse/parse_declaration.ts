@@ -320,6 +320,8 @@ export default function parse_declaration(
 		}
 		case "trait":
 		case "struct": {
+			// (A use of the struct may be checked before the struct is.)
+			if (declaration === "view" && decl.type.name) decl.type.is_view = true;
 			(parent as StructNode).fields.push(decl);
 			break;
 		}

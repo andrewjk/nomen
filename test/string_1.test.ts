@@ -1152,13 +1152,13 @@ Console.write("\\{hits}")
 				`import System
 
 func count = (view string text, out int) {
-	const lines = text.to_string().split("\\n")
+	const lines = text.to_string().split("\\n").to_list()
 	return lines.length
 }
 
 func parts = (string auth, out int) {
 	const n = auth.length
-	const p = auth.substring(7, n).split(".")
+	const p = auth.substring(7, n).split(".").to_list()
 	return p.length
 }
 
@@ -1175,7 +1175,7 @@ func each = (List<string> words, mv out string) {
 }
 
 func by_arg = (string text, view string sep, out int) {
-	const p = text.split(sep.to_string())
+	const p = text.split(sep.to_string()).to_list()
 	return p.length
 }
 
@@ -1557,7 +1557,7 @@ while true {
 	from = at + 1
 }
 Console.write("\\{found}| \\{text.index_of("d")} \\{text.index_of("x")} \\{"".index_of(",")} \\{text.index_of(",,")} \\{text.index_of("d,")} \\{text.index_of("d,e")} ")
-Console.write("\\{text.split(",").length} \\{text.split(",,").length} \\{"é,ü".split(",").at_or_panic(1)}")
+Console.write("\\{text.split(",").to_list().length} \\{text.split(",,").to_list().length} \\{"é,ü".split(",").to_list().at_or_panic(1)}")
 `,
 		"one_byte_search",
 		"1 3 4 7 | 6 -1 -1 3 6 -1 5 2 ü",
@@ -1589,12 +1589,12 @@ for n of 0..20 {
 			}
 		}
 		const text = sb.to_string()
-		if text.split(",").length != expected {
+		if text.split(",").to_list().length != expected {
 			wrong += 1
 		}
 	}
 }
-Console.write("\\{wrong} \\{",,,,,,,,,,,,,,,,".split(",").length} \\{"a,b,c,d,e,f,g,h,i".split(",").at_or_panic(8)}")
+Console.write("\\{wrong} \\{",,,,,,,,,,,,,,,,".split(",").to_list().length} \\{"a,b,c,d,e,f,g,h,i".split(",").to_list().at_or_panic(8)}")
 `,
 		"split_counts",
 		"0 17 i",

@@ -91,7 +91,7 @@ declared name.
 
 ```
 export func word_count = (string text, out int) {
-    return text.split(" ").length
+    return text.split(" ").to_list().length
 }
 ```
 

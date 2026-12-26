@@ -159,9 +159,9 @@ pub mv struct JsonTree {
 			i += 1
 		}
 		if whole && text.length - first <= 18 {
-			self.set_int(idx, int.parse(text.to_string()))
+			self.set_int(idx, int.parse(text))
 		} else {
-			self.set_number(idx, float.parse(text.to_string()))
+			self.set_number(idx, float.parse(text))
 			ref JsonNode n = self.nodes.at(idx)
 			n.verbatim = whole
 		}

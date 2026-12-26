@@ -23,6 +23,16 @@ export function c_view_string_arg(arg: BaseNode, status: BuildStatus) {
 }
 
 /**
+ * Emit a view as the key of a container's lookup, whose parameter is a `string`
+ * (is_lookup_key): the same (ptr, len), which the callee only compares.
+ */
+export function c_view_key_arg(arg: BaseNode, status: BuildStatus) {
+	status.code += `({ nomen_view _k = `;
+	build_node(arg, status);
+	status.code += `; (nomen_string){ (char*)_k.ptr, _k.len }; })`;
+}
+
+/**
  * Emit a C expression materializing a `view string` into an OWNED heap
  * string (malloc len+1 / memcpy / null-terminate). Used when a view value
  * initializes an owned `string` declaration (`const string s = v`) — the

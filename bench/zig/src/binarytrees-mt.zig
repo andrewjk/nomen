@@ -15,12 +15,12 @@ pub fn main(init: std.process.Init) !void {
     {
         const stretch_depth = max_depth + 1;
         const stretch_tree = Node.make(stretch_depth, global_allocator).?;
-        defer stretch_tree.deinit();
+        defer stretch_tree.deinit(global_allocator);
         const msg = std.fmt.bufPrint(&buf, "stretch tree of depth {d}\t check: {d}\n", .{ stretch_depth, stretch_tree.check() }) catch unreachable;
         _ = std.c.write(1, msg.ptr, msg.len);
     }
     const long_lived_tree = Node.make(max_depth, global_allocator).?;
-    defer long_lived_tree.deinit();
+    defer long_lived_tree.deinit(global_allocator);
 
     // Each depth's batch runs on its own thread (each does about the same
     // work: 2^(max+min) nodes); results print in depth order.
@@ -54,7 +54,7 @@ fn depthCheck(max_depth: usize, k: usize, out: *usize) void {
     var i: usize = 0;
     while (i < iterations) : (i += 1) {
         const tree = Node.make(depth, global_allocator).?;
-        defer tree.deinit();
+        defer tree.deinit(global_allocator);
         sum += tree.check();
     }
     out.* = sum;
@@ -71,25 +71,23 @@ fn getN(init: std.process.Init) !usize {
 const Node = struct {
     const Self = @This();
 
-    allocator: Allocator,
-
     left: ?*Self = null,
     right: ?*Self = null,
 
     pub fn init(allocator: Allocator) !*Self {
         const node = try allocator.create(Self);
-        node.* = .{ .allocator = allocator };
+        node.* = .{};
         return node;
     }
 
-    pub fn deinit(self: *Self) void {
+    pub fn deinit(self: *Self, allocator: Allocator) void {
         if (self.left != null) {
-            self.left.?.deinit();
+            self.left.?.deinit(allocator);
         }
         if (self.right != null) {
-            self.right.?.deinit();
+            self.right.?.deinit(allocator);
         }
-        self.allocator.destroy(self);
+        allocator.destroy(self);
     }
 
     pub fn make(depth: usize, allocator: Allocator) ?*Self {

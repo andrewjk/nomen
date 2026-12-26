@@ -11,14 +11,14 @@ pub fn main(init: std.process.Init) !void {
     {
         const stretch_depth = max_depth + 1;
         const stretch_tree = Node.make(stretch_depth, global_allocator).?;
-        defer stretch_tree.deinit();
+        defer stretch_tree.deinit(global_allocator);
         stretch_tree.cal_hash();
         const check: usize = if (stretch_tree.check()) 1 else 0;
         const msg = std.fmt.bufPrint(&buf, "stretch tree of depth {d}\t root hash: {d} check: {d}\n", .{ stretch_depth, stretch_tree.get_hash(), check }) catch unreachable;
         _ = std.c.write(1, msg.ptr, msg.len);
     }
     const long_lived_tree = Node.make(max_depth, global_allocator).?;
-    defer long_lived_tree.deinit();
+    defer long_lived_tree.deinit(global_allocator);
 
     var depth: usize = MIN_DEPTH;
     while (depth <= max_depth) : (depth += 2) {
@@ -27,7 +27,7 @@ pub fn main(init: std.process.Init) !void {
         var i: usize = 0;
         while (i < iterations) : (i += 1) {
             const tree = Node.make(depth, global_allocator).?;
-            defer tree.deinit();
+            defer tree.deinit(global_allocator);
             tree.cal_hash();
             sum += tree.get_hash();
         }
@@ -51,8 +51,6 @@ fn getN(init: std.process.Init) !usize {
 const Node = struct {
     const Self = @This();
 
-    allocator: Allocator,
-
     hash: ?i64 = null,
     value: ?i64 = null,
     left: ?*Self = null,
@@ -60,18 +58,18 @@ const Node = struct {
 
     pub fn init(allocator: Allocator) !*Self {
         const node = try allocator.create(Self);
-        node.* = .{ .allocator = allocator };
+        node.* = .{};
         return node;
     }
 
-    pub fn deinit(self: *Self) void {
+    pub fn deinit(self: *Self, allocator: Allocator) void {
         if (self.left != null) {
-            self.left.?.deinit();
+            self.left.?.deinit(allocator);
         }
         if (self.right != null) {
-            self.right.?.deinit();
+            self.right.?.deinit(allocator);
         }
-        self.allocator.destroy(self);
+        allocator.destroy(self);
     }
 
     pub fn make(depth: usize, allocator: Allocator) ?*Self {

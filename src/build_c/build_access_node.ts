@@ -76,7 +76,7 @@ import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import { trait_array_field_lvalue, trait_field_c_type } from "./utils/trait_field_lvalue.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import { c_view_string_arg } from "./utils/view_value.ts";
+import { c_view_key_arg, c_view_string_arg } from "./utils/view_value.ts";
 
 /**
  * The C type of a single element of a `view T` slice, used to cast the
@@ -1565,6 +1565,10 @@ function build_access(node: AccessNode, status: BuildStatus) {
 						continue;
 					}
 					const param_type = type_from_value_node(access_func.params[i]);
+					if (param_type.name === "string" && is_view_value(access_func.params[i], status)) {
+						c_view_key_arg(access_func.params[i], status);
+						continue;
+					}
 					const param_value =
 						access_func.params[i].node_type === "value"
 							? (access_func.params[i] as ValueNode).value
@@ -2364,6 +2368,10 @@ function build_access(node: AccessNode, status: BuildStatus) {
 						continue;
 					}
 					const param_type = type_from_value_node(access_func.params[i]);
+					if (param_type.name === "string" && is_view_value(access_func.params[i], status)) {
+						c_view_key_arg(access_func.params[i], status);
+						continue;
+					}
 					const param_value =
 						access_func.params[i].node_type === "value"
 							? (access_func.params[i] as ValueNode).value

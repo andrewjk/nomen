@@ -3,6 +3,7 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import { clone_type } from "../nodes/clone_node.ts";
 import clone_node from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import { expression_to_source } from "../nodes/expression_to_source.ts";
@@ -858,6 +859,8 @@ function check_trait_conformance(
 			continue;
 		}
 		const substitution = new Map<string, string>();
+		// The type parameters given as a `view` (`Iterable<view string>`).
+		const views = new Set(trait.type_params.filter((_, j) => args?.[j]?.is_view));
 		if (args && trait.type_params.length === args.length) {
 			for (let j = 0; j < trait.type_params.length; j++) {
 				substitution.set(trait.type_params[j], args[j].name);
@@ -906,7 +909,9 @@ function check_trait_conformance(
 			// are checked on the matching overload: the trait's declaration
 			// is the contract callers read, so the conformer may narrow it
 			// (a subset) but never widen it.
-			const matching = overrides.find((ov) => signature_matches(ov, trait_func, substitution));
+			const matching = overrides.find((ov) =>
+				signature_matches(ov, trait_func, substitution, views),
+			);
 			if (!matching) {
 				add_error(
 					status,
@@ -982,7 +987,12 @@ function signature_matches(
 	struct_func: FunctionNode,
 	trait_func: FunctionNode,
 	substitution: Map<string, string>,
+	views: Set<string>,
 ): boolean {
+	const bind = (type: Type): Type => {
+		const bound = substitute_type(type, substitution);
+		return views.has(type.name) ? Object.assign(clone_type(bound), { is_view: true }) : bound;
+	};
 	// The receiver is part of the signature: a trait method dispatches on an
 	// instance, so an override without `self` (a static) can never satisfy
 	// it — and vice versa. Filtering self from BOTH sides (as this function
@@ -998,13 +1008,10 @@ function signature_matches(
 	const struct_params = struct_func.params.filter((p) => !p.is_self_param);
 	if (trait_params.length !== struct_params.length) return false;
 	for (let k = 0; k < trait_params.length; k++) {
-		const expected = substitute_type(trait_params[k].type, substitution);
+		const expected = bind(trait_params[k].type);
 		if (!types_match(expected, struct_params[k].type)) return false;
 	}
-	return types_match(
-		substitute_type(trait_func.return_type, substitution),
-		struct_func.return_type,
-	);
+	return types_match(bind(trait_func.return_type), struct_func.return_type);
 }
 
 // A method with no return spells its type "" until its body is checked,

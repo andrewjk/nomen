@@ -47,68 +47,37 @@ fn makeText(words: usize) !Text {
     return text;
 }
 
-// The map owns the counted words, and the list its own copies.
-const Counts = struct {
-    words: std.ArrayListUnmanaged([]const u8) = .empty,
-    counts: std.StringHashMapUnmanaged(i64) = .empty,
+const Counts = std.StringHashMapUnmanaged(i64);
+const Entry = struct { word: []const u8, count: i64 };
 
-    fn add(self: *Counts, word: []const u8) !void {
-        if (!self.counts.contains(word)) try self.words.append(alloc, try alloc.dupe(u8, word));
-        const entry = try self.counts.getOrPut(alloc, word);
-        if (entry.found_existing) {
-            alloc.free(word);
-        } else {
-            entry.value_ptr.* = 0;
-        }
+// How often each word of a lower-case text occurs.
+fn countWords(text: []const u8) !Counts {
+    var counts: Counts = .empty;
+    var words = std.mem.tokenizeAny(u8, text, " ,.\n");
+    while (words.next()) |word| {
+        const entry = try counts.getOrPutValue(alloc, word, 0);
         entry.value_ptr.* += 1;
     }
+    return counts;
+}
 
-    fn deinit(self: *Counts) void {
-        for (self.words.items) |word| alloc.free(word);
-        self.words.deinit(alloc);
-        var keys = self.counts.keyIterator();
-        while (keys.next()) |key| alloc.free(key.*);
-        self.counts.deinit(alloc);
-    }
-};
-
-fn countWords(text: []const u8) !Counts {
-    var found = Counts{};
-    const lower = try std.ascii.allocLowerString(alloc, text);
-    defer alloc.free(lower);
-    var start: usize = 0;
-    for (lower, 0..) |c, i| {
-        if (c < 'a' or c > 'z') {
-            if (start < i) try found.add(try alloc.dupe(u8, lower[start..i]));
-            start = i + 1;
-        }
-    }
-    if (start < lower.len) try found.add(try alloc.dupe(u8, lower[start..]));
-    return found;
+fn before(_: void, a: Entry, b: Entry) bool {
+    return a.count > b.count or
+        a.count == b.count and std.mem.order(u8, a.word, b.word) == .lt;
 }
 
 // The most frequent words, by count and then alphabetically.
-fn printTop(found: *const Counts, top: usize, out: *Text) !void {
-    var last_count: i64 = std.math.maxInt(i64);
-    var last: []const u8 = "";
-    for (0..top) |_| {
-        var best: i64 = 0;
-        var best_word: []const u8 = "";
-        for (found.words.items) |word| {
-            const count = found.counts.get(word) orelse 0;
-            const after = count < last_count or
-                count == last_count and std.mem.order(u8, word, last) == .gt;
-            if (after and (count > best or
-                count == best and std.mem.order(u8, word, best_word) == .lt))
-            {
-                best = count;
-                best_word = word;
-            }
-        }
+fn printTop(counts: *const Counts, top: usize, out: *Text) !void {
+    var entries: std.ArrayListUnmanaged(Entry) = .empty;
+    defer entries.deinit(alloc);
+    var it = counts.iterator();
+    while (it.next()) |e| {
+        try entries.append(alloc, .{ .word = e.key_ptr.*, .count = e.value_ptr.* });
+    }
+    std.mem.sortUnstable(Entry, entries.items, {}, before);
+    for (entries.items[0..@min(top, entries.items.len)]) |e| {
         var buf: [128]u8 = undefined;
-        try out.appendSlice(alloc, try std.fmt.bufPrint(&buf, "{s} {d}\n", .{ best_word, best }));
-        last_count = best;
-        last = best_word;
+        try out.appendSlice(alloc, try std.fmt.bufPrint(&buf, "{s} {d}\n", .{ e.word, e.count }));
     }
 }
 
@@ -117,20 +86,19 @@ pub fn main(init: std.process.Init) !void {
     const passes = try arg(init, 2);
     var text = try makeText(words);
     defer text.deinit(alloc);
+    const lower = try alloc.alloc(u8, text.items.len);
+    defer alloc.free(lower);
     var distinct: usize = 0;
-    for (1..passes) |_| {
-        var found = try countWords(text.items);
-        defer found.deinit();
-        distinct += found.words.items.len;
-    }
-    var found = try countWords(text.items);
-    defer found.deinit();
     var out: Text = .empty;
     defer out.deinit(alloc);
-    try printTop(&found, 10, &out);
+    for (1..passes + 1) |pass| {
+        var counts = try countWords(std.ascii.lowerString(lower, text.items));
+        defer counts.deinit(alloc);
+        distinct += counts.count();
+        if (pass == passes) try printTop(&counts, 10, &out);
+    }
     var buf: [128]u8 = undefined;
-    const total = distinct + found.words.items.len;
-    const line = try std.fmt.bufPrint(&buf, "{d} bytes, {d} words\n", .{ text.items.len, total });
+    const line = try std.fmt.bufPrint(&buf, "{d} bytes, {d} words\n", .{ text.items.len, distinct });
     try out.appendSlice(alloc, line);
     _ = std.c.write(1, out.items.ptr, out.items.len);
 }

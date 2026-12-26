@@ -43,57 +43,21 @@ fn make_text(words: usize) -> String {
     text
 }
 
-#[derive(Default)]
-struct Counts {
-    words: Vec<String>,
-    counts: HashMap<String, i64>,
-}
-
-impl Counts {
-    fn add(&mut self, word: String) {
-        if !self.counts.contains_key(&word) {
-            self.words.push(word.clone());
-        }
-        *self.counts.entry(word).or_insert(0) += 1;
+// How often each word of a lower-case text occurs.
+fn count_words(text: &str) -> HashMap<&str, i64> {
+    let mut counts = HashMap::new();
+    for word in text.split(|c: char| !c.is_ascii_lowercase()).filter(|w| !w.is_empty()) {
+        *counts.entry(word).or_insert(0) += 1;
     }
-}
-
-fn count_words(text: &str) -> Counts {
-    let mut found = Counts::default();
-    let lower = text.to_ascii_lowercase();
-    let mut start = 0;
-    for (i, c) in lower.bytes().enumerate() {
-        if c < b'a' || c > b'z' {
-            if start < i {
-                found.add(lower[start..i].to_string());
-            }
-            start = i + 1;
-        }
-    }
-    if start < lower.len() {
-        found.add(lower[start..].to_string());
-    }
-    found
+    counts
 }
 
 // The most frequent words, by count and then alphabetically.
-fn print_top(found: &Counts, top: usize) {
-    let mut last_count = i64::MAX;
-    let mut last = "";
-    for _ in 0..top {
-        let mut best = 0;
-        let mut best_word = "";
-        for word in &found.words {
-            let count = *found.counts.get(word).unwrap_or(&0);
-            let after = count < last_count || count == last_count && word.as_str() > last;
-            if after && (count > best || count == best && word.as_str() < best_word) {
-                best = count;
-                best_word = word;
-            }
-        }
-        println!("{} {}", best_word, best);
-        last_count = best;
-        last = best_word;
+fn print_top(counts: HashMap<&str, i64>, top: usize) {
+    let mut entries: Vec<_> = counts.into_iter().collect();
+    entries.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    for (word, count) in entries.iter().take(top) {
+        println!("{word} {count}");
     }
 }
 
@@ -103,9 +67,11 @@ fn main() {
     let text = make_text(words);
     let mut distinct = 0;
     for _ in 1..passes {
-        distinct += count_words(&text).words.len();
+        distinct += count_words(&text.to_ascii_lowercase()).len();
     }
-    let found = count_words(&text);
-    print_top(&found, 10);
-    println!("{} bytes, {} words", text.len(), distinct + found.words.len());
+    let lower = text.to_ascii_lowercase();
+    let counts = count_words(&lower);
+    distinct += counts.len();
+    print_top(counts, 10);
+    println!("{} bytes, {} words", text.len(), distinct);
 }

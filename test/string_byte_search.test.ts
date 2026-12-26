@@ -29,7 +29,7 @@ func check = (string text, string byte, out int) {
 			expected += 1
 		}
 	}
-	const parts = text.split(byte)
+	const parts = text.split(byte).to_list()
 	if parts.length != expected {
 		wrong += 1
 	}
@@ -61,7 +61,7 @@ for n of 0..75 {
 		const two = one.substring(0, at / 2) + "," + one.substring(at / 2 + 1, n)
 		wrong += check(two, ",")
 		wrong += check(two, "-")
-		sum += two.split(",").length
+		sum += two.split(",").to_list().length
 	}
 }
 Console.write_line("\\{wrong} \\{sum}")

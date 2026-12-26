@@ -1,0 +1,22 @@
+// Trait for values that hand out their items one at a time, for `for x of`.
+// Unlike an `Enumerable`, whose items are already stored, an `Iterable` works
+// each one out when it's asked for, so it needn't keep them anywhere: a loop
+// over `text.split(",")` binds views of `text` and makes no strings.
+//
+// The checker rewrites the loop (check_for_loop_node.ts):
+//
+//   for x of it { ... }   →   while it.has_next() { const x = it.next() ... }
+/**
+ * A trait for types whose items a `for x of` loop asks for one at a time
+ **/
+pub trait Iterable<T> {
+	/**
+	 * Whether there is another item.
+	 **/
+	func has_next = (self, out bool)
+
+	/**
+	 * The next item, moving past it. Only called after `has_next` gives true.
+	 **/
+	func next = (ref self {}, out T)
+}

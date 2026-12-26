@@ -361,14 +361,14 @@ struct Cursor {
 	var view string text
 	var int pos = 0
 
-	func rebind = (ref self, view string t) {
-		self.text = t
+	func rebind = (ref self) {
+		self.text = "xy"
 	}
 }
 
 pub func main = (Init init) {
 	var c = Cursor("abc")
-	c.rebind("xy")
+	c.rebind()
 	Console.write("\\{c.text}")
 }
 `);
@@ -382,13 +382,13 @@ struct Cursor {
 	var view string text
 	var int pos = 0
 
-	func rebind = (ref self, view string t) {
-		self.text = t
+	func rebind = (ref self) {
+		self.text = "xy"
 	}
 }
 
 func replot = (ref Cursor c {}) {
-	c.rebind("xy")
+	c.rebind()
 }
 
 pub func main = (Init init) {
@@ -1534,9 +1534,9 @@ import System
 
 pub mv struct Panel {
   view string text
-  pub func set_text = (ref self, string doc) {
-    if doc.length == 8 {
-      self.text = doc.slice(1, 4)
+  pub func set_text = (ref self, bool full) {
+    if full {
+      self.text = "document"
     }
   }
   pub func #init = (ref self) {
@@ -1546,7 +1546,7 @@ pub mv struct Panel {
 
 pub func main = () {
   var Panel f = Panel()
-  f.set_text("document")
+  f.set_text(true)
   Console.write("\\{f.text}")
 }
 `);

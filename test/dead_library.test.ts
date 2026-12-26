@@ -206,7 +206,7 @@ test("calls into an instance land in the instance the program emits", () => {
 	const source = `import System
 
 pub func main = () {
-	const words = "a b c".split(" ")
+	const words = "a b c".split(" ").to_list()
 	Console.write_line(words.length.to_string())
 	Console.write_line(words.contains("b").to_string())
 }

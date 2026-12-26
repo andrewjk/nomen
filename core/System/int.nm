@@ -156,9 +156,9 @@ pub struct int: Stringable, Hashable, Equatable {
 	 * allowed). Parsing stops at the first non-digit, and a string with no digits gives 0.
 	 * A number too big for an `int` gives the largest one, or the smallest.
 	 **/
-	pub func parse = (string s, out int) {
+	pub func parse = (view string s, out int) {
 		#if META.arch == "js" {
-			return NumberOs.atoll(s)
+			return NumberOs.atoll(s.to_string())
 		} else {
 			return parse_decimal(s)
 		}
@@ -169,7 +169,7 @@ pub struct int: Stringable, Hashable, Equatable {
 	 * is anything else (empty, spaces, other text after the number) or the number doesn't
 	 * fit in an int.
 	 **/
-	pub func parse_or_null = (string s, out int?) {
+	pub func parse_or_null = (view string s, out int?) {
 		const len = s.length
 		var i = 0
 		var negative = false
@@ -207,7 +207,7 @@ pub struct int: Stringable, Hashable, Equatable {
 
 // C's atoll, without its locale lookups: most numbers read are a few digits
 // long, and the call cost more than the digits.
-func parse_decimal = (string s, out int) {
+func parse_decimal = (view string s, out int) {
 	const n = s.length
 	var i = 0
 	while i < n && s.at(i).is_ascii_space() {

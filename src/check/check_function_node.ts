@@ -24,7 +24,7 @@ import { check_destroy_views, forget_globals_at_entry } from "./utils/global_fac
 import materialize_type from "./utils/materialize_type.ts";
 import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
 import { has_captures, promote_static_array_literals } from "./utils/static_array_literals.ts";
-import { struct_has_view_fields } from "./utils/view_fields.ts";
+import { can_return_view_struct, struct_has_view_fields } from "./utils/view_fields.ts";
 
 /** Param/return types an `foreign func` may marshal in this first cut. */
 function foreign_supported_type(type: Type): boolean {
@@ -339,28 +339,23 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 				}
 			}
 		}
-		// Views are second-class across calls (SPEC Slicing): no function or
-		// method may DECLARE a return type that carries `view` fields. The
-		// caller's binding cannot be pinned to the bundle's sources across
-		// the boundary, so no body could return one soundly — reject the
-		// signature itself, not just each return statement (a `todo`-only
-		// body has none to reject). `#init` is exempt: it constructs the
-		// bundle. `view T` returns stay allowed — a plain view re-roots at
-		// the call-site receiver.
+		// A struct with `view` fields may be returned if they point into what the
+		// caller lent (check_return_node). Its caller can't follow them any
+		// further through an array, a tuple or a nullable.
 		if (
 			func.name !== "#init" &&
 			!func.return_type.is_view &&
 			!func.return_type.is_ref &&
 			!function_status.is_library_instance &&
-			struct_has_view_fields(func.return_type.name, function_status)
+			struct_has_view_fields(func.return_type.name, function_status) &&
+			!can_return_view_struct(func.return_type)
 		) {
 			add_error(
 				function_status,
 				"cannot_return_view_struct",
-				`cannot return a '${func.return_type.name}' — structs with 'view' fields are scope-local; return the fields (the views) instead`,
+				`cannot return '${func.return_type.name}' — structs with 'view' fields are scope-local, so one can only be returned on its own, not in an array, a tuple or a nullable`,
 				func.return_type_start ?? func.start,
 			);
-			(func as { view_bundle_return_rejected?: boolean }).view_bundle_return_rejected = true;
 		}
 	}
 

@@ -25,7 +25,7 @@ import { type BorrowEdge, deepest, edges_of } from "./borrow_edges.ts";
 import { root_and_path_of } from "./field_effects.ts";
 import { type_owns_heap } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
-import { held_views } from "./view_fields.ts";
+import { held_views, struct_has_view_fields, view_field_types } from "./view_fields.ts";
 
 /** Something a value may point into, and how deep in the scopes it lives. */
 export interface BorrowSource {
@@ -156,6 +156,18 @@ function call_sources(
 	outer_hoisted: DeclarationNode[],
 ): BorrowSource[] {
 	const result = type_from_value_node(node, status);
+	if (result && !result.is_view && struct_has_view_fields(result.name, status)) {
+		if (!as_place) return [];
+		const own = has_storage(result, status, new Set()) ? [{ depth: status.scope_depth }] : [];
+		const held = [...held_views(node, status).owners];
+		return [
+			...own,
+			...held.map(([owner, { depth }]) => ({
+				owner: owner || undefined,
+				depth: depth ?? status.scope_depth,
+			})),
+		];
+	}
 	const named = borrow_owner_of(node, status) !== undefined;
 	if (!result || (!named && !lends_result(node, status))) {
 		return as_place && is_temporary_value(node) ? [{ depth: status.scope_depth }] : [];
@@ -190,6 +202,31 @@ function has_storage(type: Type, status: CheckStatus, around: Set<string>): bool
 	if (!struct || struct.is_class || struct.is_generic || type_owns_heap(type, status)) return true;
 	around.add(name);
 	return struct.fields.some((field) => has_storage(field.type, status, around));
+}
+
+/**
+ * What the `view` fields of a function's result may point into: what it was
+ * called on, or what its `view` arguments do.
+ */
+export function struct_result_sources(node: BaseNode, status: CheckStatus): BorrowSource[] {
+	const call = call_of(node);
+	const result = type_from_value_node(node, status);
+	if (!call || !result?.name) return [];
+	const held = view_field_types(result.name, status);
+	const hoisted = (call as { allocations?: DeclarationNode[] }).allocations ?? [];
+	const func = call.resolved_function as FunctionNode | undefined;
+	const offset = func?.params[0]?.is_self_param ? 1 : 0;
+	const found: BorrowSource[] = [];
+	if (node.node_type === "access" && (offset || !func)) {
+		found.push(...sources_of((node as AccessNode).target, status, true, hoisted));
+	}
+	for (const [i, arg] of (call.params ?? []).entries()) {
+		const type = func?.params[i + offset]?.type ?? type_from_value_node(arg, status);
+		if (func && !type?.is_view) continue;
+		if (!type || !held.some((view) => could_hold(type, view, status))) continue;
+		found.push(...sources_of(arg, status, true, hoisted));
+	}
+	return found;
 }
 
 function receiver_sources(node: AccessNode, status: CheckStatus): BorrowSource[] {
@@ -247,9 +284,27 @@ function can_lend(
 	const type = param?.type ?? type_from_value_node(arg, status);
 	if (!type || param?.is_moved || arg.node_type === "func") return false;
 	// The library's lookups compare their key and never return it.
-	if (func?.is_library && param?.name === "key") return false;
+	if (func && param && is_lookup_key(func, param, status)) return false;
 	return could_hold(type, result, status);
 }
+
+/**
+ * Whether a library container only compares this argument with what it holds
+ * (`map.get(key)`, `list.contains(value)`): it neither keeps nor returns it.
+ */
+export function is_lookup_key(
+	func: FunctionNode,
+	param: ParameterNode,
+	status: CheckStatus,
+): boolean {
+	if (!func.is_library || param.is_moved || param.type.is_ref) return false;
+	const looks_up = LOOKUPS.has(func.name) || param.name === "key";
+	if (!looks_up || (param.name !== "key" && param.name !== "value")) return false;
+	const owner = func.params[0]?.is_self_param ? func.params[0].type.name : undefined;
+	return !!status.structs.find((s) => s.name === owner)?.generic_name;
+}
+
+const LOOKUPS = new Set(["contains", "has", "index_of", "remove"]);
 
 /** Whether a `result` could point into a `type`. */
 function could_hold(type: Type, result: Type, status: CheckStatus): boolean {

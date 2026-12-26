@@ -80,10 +80,12 @@ Nomen version.
 
 ## Same work in every language
 
-The rule is the same work, in idiomatic code:
+The rule is equivalent algorithms, in idiomatic code:
 
-- **The same everywhere:** the algorithm, the arithmetic in the hot loop, how
-  often things are allocated or reused, and what is computed and printed.
+- **The same everywhere:** the algorithm, the arithmetic in the hot loop, and
+  what is computed and printed.
+- **A result, not a rule:** how often each version allocates. If the same loop
+  allocates twice as much in one language, that is a gap to look into.
 - **Free to differ:** what the language and its standard library bring, such as
   the hash map, big integers, JSON parser, memory management and bounds checks,
   and whatever the compiler vectorizes or fuses by itself.
@@ -124,9 +126,9 @@ These rows still differ in ways that affect how they read:
   hand-written aarch64 kernels, Rust uses `num-bigint` for one row and `ibig`
   for the other, and Zig's regex engine is a vendored one. In json-serde-typed
   Nomen reads each point into a growable list, the others into two floats
-  stored inline.
-- **lru** and **merkletrees**: node layouts differ. Nomen's list is an arena of
-  indexes, Zig's uses pointers, Rust's `Rc<RefCell>`, and Go boxes its values.
+  stored inline. Rust and Zig keep the names as slices of the input.
+- **lru** and **merkletrees**: node layouts differ. Nomen and Rust
+  link lru's entries by index, Zig uses pointers, and Go boxes its values.
 
 ## Concurrent (-mt) benchmarks
 
@@ -217,11 +219,12 @@ machine code, run at either about 0.2 s or about 0.6 s, and each binary keeps
 its speed. The cause isn't known, so don't read that cell as a real
 difference.
 
-**wordcount and orders copy their strings.** Nomen's `split` and `substring`
-return owned strings, so the Rust and Zig versions copy each line, field and
-word as well. Neither language needs to: `orders` in Rust with borrowed `&str`
-fields takes a little over half the time shown here. Go's substrings share
-the original's memory, so its versions copy nothing.
+**wordcount and orders are written the way each language would.** Every version
+reads its lines, fields and words in place, through iterators where the language
+has them, and sorts with its own library. Rust, Go and Zig also use those views
+as their maps' keys. A Nomen map owns its keys, so Nomen copies each name the
+first time it sees it. The rows below are from before this, when the Nomen, Rust
+and Zig versions copied every string.
 
 ## Results
 

@@ -6,30 +6,31 @@ use std::fs;
 // serde_json::Value DOM decode. The path argument is used as-is.
 
 #[derive(Deserialize, Serialize)]
-struct Properties {
-    name: String,
+struct Properties<'a> {
+    name: &'a str,
 }
 
 #[derive(Deserialize, Serialize)]
-struct Geometry {
+struct Geometry<'a> {
     #[serde(rename = "type")]
-    kind: String,
+    kind: &'a str,
     coordinates: Vec<Vec<[f64; 2]>>,
 }
 
 #[derive(Deserialize, Serialize)]
-struct Feature {
+struct Feature<'a> {
     #[serde(rename = "type")]
-    kind: String,
-    properties: Properties,
-    geometry: Geometry,
+    kind: &'a str,
+    #[serde(borrow)]
+    properties: Properties<'a>,
+    geometry: Geometry<'a>,
 }
 
 #[derive(Deserialize, Serialize)]
-struct GeoData {
+struct GeoData<'a> {
     #[serde(rename = "type")]
-    kind: String,
-    features: Vec<Feature>,
+    kind: &'a str,
+    features: Vec<Feature<'a>>,
 }
 
 // Workload (same as the Nomen version): parse + serialize once and print the

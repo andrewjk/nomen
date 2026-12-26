@@ -5,8 +5,8 @@ use hashbrown::HashMap;
 use std::fmt::Write;
 
 #[derive(Default)]
-struct Customer {
-    name: String,
+struct Customer<'a> {
+    name: &'a str,
     orders: i64,
     units: i64,
     cents: i64,
@@ -31,83 +31,32 @@ fn make_csv(count: usize) -> String {
     csv
 }
 
-// Lines and fields are owned strings, as `split` gives in the Nomen version.
-fn split(text: &str, separator: char) -> Vec<String> {
-    text.split(separator).map(str::to_string).collect()
-}
-
-fn read_orders(csv: &str) -> Vec<Customer> {
+fn read_orders(csv: &str) -> Vec<Customer<'_>> {
     let mut customers: Vec<Customer> = Vec::new();
-    let mut places: HashMap<String, usize> = HashMap::new();
-    for line in split(csv, '\n').iter().skip(1) {
-        let fields = split(line, ',');
-        if fields.len() == 5 {
-            let name = &fields[1];
-            let units: i64 = fields[3].parse().unwrap();
-            let cents = units * fields[4].parse::<i64>().unwrap();
-            let place = match places.get(name) {
-                Some(place) => *place,
-                None => {
-                    places.insert(name.clone(), customers.len());
-                    customers.push(Customer { name: name.clone(), ..Default::default() });
-                    customers.len() - 1
-                }
-            };
-            let c = &mut customers[place];
-            c.orders += 1;
-            c.units += units;
-            c.cents += cents;
-            if cents > c.largest {
-                c.largest = cents;
-            }
-        }
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    for line in csv.lines().skip(1) {
+        let mut fields = line.split(',');
+        let name = fields.nth(1).unwrap();
+        let units: i64 = fields.nth(1).unwrap().parse().unwrap();
+        let cents = units * fields.next().unwrap().parse::<i64>().unwrap();
+        let place = *places.entry(name).or_insert_with(|| {
+            customers.push(Customer { name, ..Default::default() });
+            customers.len() - 1
+        });
+        let c = &mut customers[place];
+        c.orders += 1;
+        c.units += units;
+        c.cents += cents;
+        c.largest = c.largest.max(cents);
     }
     customers
 }
 
-// Whether `a` comes before `b` in the report: more spent first, then by name.
-fn before(a: &Customer, b: &Customer) -> bool {
-    a.cents > b.cents || a.cents == b.cents && a.name < b.name
-}
-
-// Merge sort of the customers' places, by the report's order.
-fn sort(customers: &[Customer], order: Vec<usize>) -> Vec<usize> {
-    if order.len() < 2 {
-        return order;
-    }
-    let half = order.len() / 2;
-    let mut left = Vec::new();
-    let mut right = Vec::new();
-    for (i, place) in order.iter().enumerate() {
-        if i < half {
-            left.push(*place);
-        } else {
-            right.push(*place);
-        }
-    }
-    let a = sort(customers, left);
-    let b = sort(customers, right);
-    let mut sorted = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() || j < b.len() {
-        let take_left = j == b.len()
-            || i < a.len() && before(&customers[a[i]], &customers[b[j]]);
-        if take_left {
-            sorted.push(a[i]);
-            i += 1;
-        } else {
-            sorted.push(b[j]);
-            j += 1;
-        }
-    }
-    sorted
-}
-
-fn report(customers: &[Customer]) -> String {
+// More spent first, then by name.
+fn report(customers: &mut [Customer]) -> String {
+    customers.sort_unstable_by(|a, b| b.cents.cmp(&a.cents).then_with(|| a.name.cmp(b.name)));
     let mut text = String::new();
-    let sorted = sort(customers, (0..customers.len()).collect());
-    for (i, place) in sorted.iter().enumerate() {
-        let c = &customers[*place];
+    for (i, c) in customers.iter().enumerate() {
         let spent = c.cents as f64 / 100.0;
         let average = spent / c.orders as f64;
         writeln!(
@@ -126,8 +75,8 @@ fn main() {
     let csv = make_csv(count);
     let mut bytes = 0;
     for pass in 0..passes {
-        let customers = read_orders(&csv);
-        let text = report(&customers);
+        let mut customers = read_orders(&csv);
+        let text = report(&mut customers);
         bytes += text.len();
         if pass == passes - 1 {
             print!("{}", &text[..640.min(text.len())]);

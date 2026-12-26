@@ -1235,6 +1235,21 @@ Console.write("\\{v.to_string()} \\{v.length} \\{s.length} \\{s.at(2)}\\n")
 		);
 	});
 
+	test("split and lines, looped over and parsed", async () => {
+		await js_output(
+			"js_split",
+			`
+for line of "a=1\\nb=2".lines() {
+	var parts = line.split("=")
+	view name = parts.next()
+	Console.write("\\{name.to_string()}\\{parse_int(parts.next()) + 1} ")
+}
+Console.write("\\{"x,y,".split(",").to_list().length}\\n")
+`,
+			"a2 b3 3\n",
+		);
+	});
+
 	test("enum values render as their tag", async () => {
 		await js_output(
 			"js_enum_print",

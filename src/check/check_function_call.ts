@@ -52,6 +52,7 @@ import {
 	revert_hoisted_element_borrows,
 } from "./utils/borrow.ts";
 import { is_box_type } from "./utils/box.ts";
+import { is_lookup_key } from "./utils/call_borrows.ts";
 import { value_owns_closure } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
@@ -1097,14 +1098,16 @@ export default function check_function_call(
 		// parameter of incompatible type 'nomen_string'`). Materialize at
 		// the call site with `.to_string()`. (A `view string` PARAM — the
 		// reverse direction — is the supported implicit owned→view borrow,
-		// handled by view_param_indices below.)
+		// handled by view_param_indices below.) A container's lookup only
+		// compares its key, so that may be a view.
 		if (
 			func_param &&
 			func_param.type.name === "string" &&
 			!func_param.type.is_view &&
 			!func_param.type.is_array &&
 			param_type.name === "string" &&
-			param_type.is_view
+			param_type.is_view &&
+			!is_lookup_key(func, func_param, status)
 		) {
 			add_error(
 				status,

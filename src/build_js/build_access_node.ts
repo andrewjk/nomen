@@ -268,7 +268,12 @@ function build_method_call(
 			case "index_of_from":
 				return `BigInt(${text}.indexOf(${args[0]}, Number(${args[1]})))`;
 			case "split":
-				return `((s, sep) => (sep === "" ? [s] : s.split(sep)))(${text}, ${args[0]})`;
+			case "lines": {
+				const struct = status.library_structs.find((s) => s.name === "string");
+				const func = struct && library_method(struct, name, args.length, false);
+				if (struct && func) return library_method_call(struct, func, target, args, status);
+				break;
+			}
 			case "repeat":
 				return `${text}.repeat(Math.max(0, Number(${args[0]})))`;
 			case "last_index_of":

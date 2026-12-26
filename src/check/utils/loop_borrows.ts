@@ -167,6 +167,16 @@ export function settle_loop_borrows(
 	const report = (name: string, start: number, owner?: string) => {
 		if (seen.has(`borrow_invalidated_mutation ${start}`)) return;
 		seen.add(`borrow_invalidated_mutation ${start}`);
+		// What a `for` loop over an `Iterable` asks for its items.
+		if (name.startsWith("__iter_")) {
+			add_error(
+				status,
+				"borrow_invalidated_mutation",
+				`This loop changes ${owner ? `'${owner}'` : "a value"} while its items are read from there, so the next pass would read freed memory --> loop over a copy, or make the change after the loop`,
+				start,
+			);
+			return;
+		}
 		add_error(
 			status,
 			"borrow_invalidated_mutation",
@@ -198,9 +208,12 @@ export function settle_loop_borrows(
 		for (const [key, read] of frame.field_reads) {
 			const [root, ...path] = key.split(".");
 			const dead = [key, root].some((k) => stale.has(k) && !frame.stale_before.has(k));
-			if (dead) report(key, read.start);
-			// Taken from another owner during the pass, as above.
 			const index = status.values.findLastIndex((v) => v.name === root);
+			if (dead) {
+				const owner = held_by_field(status.values[index], path.join(".")).borrowed_from;
+				report(key, read.start, root.startsWith("__iter_") ? owner : undefined);
+			}
+			// Taken from another owner during the pass, as above.
 			for (const { values } of ends) {
 				const end = values[index];
 				if (dead || !end) continue;

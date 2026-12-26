@@ -50,6 +50,7 @@ import {
 	snapshot_facts,
 } from "./utils/loop_induction.ts";
 import { exit_kind, reconcile_loop_moves } from "./utils/moved_variables.ts";
+import { is_owning_struct_type } from "./utils/ownership.ts";
 import scope_loop_update from "./utils/scope_loop_update.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -234,6 +235,82 @@ function desugar_channel_for_loop(for_loop: ForLoopNode, status: CheckStatus): b
 	parent.statements[index] = loop;
 	check_node(loop, status);
 	return true;
+}
+
+/** The struct of an `Iterable<T>` (Iterable.nm), or a mono of one. */
+function iterable_struct(t: Type, status: CheckStatus): StructNode | undefined {
+	if (!t.name || t.is_array || t.is_nullable || t.is_view) return undefined;
+	const struct =
+		status.structs.find((s) => s.name === mono_type_name(t)) ??
+		status.structs.find((s) => s.name === t.name);
+	return struct?.traits.includes("Iterable") ? struct : undefined;
+}
+
+/**
+ * `for x of it` over an `Iterable<T>` asks it for one item at a time:
+ *
+ *   { var __iter_N = <it>
+ *     while __iter_N.has_next() {
+ *         const x = __iter_N.next()
+ *         <body>
+ *     } }
+ *
+ * The loop has its own copy, so a variable can be looped over again. One that
+ * owns memory can't be copied like that: a variable holding it is used as it
+ * is, and is finished when the loop ends.
+ */
+function desugar_iterable(for_loop: ForLoopNode, struct: StructNode, status: CheckStatus): void {
+	const parent = status.stack.at(-1) as BlockNode | undefined;
+	const index =
+		parent && Array.isArray(parent.statements) ? parent.statements.indexOf(for_loop) : -1;
+	if (index === -1) return;
+	const { start } = for_loop.list;
+	if (for_loop.item_is_ref) {
+		add_error(
+			status,
+			"ref_iteration_not_available",
+			`'ref' iteration isn't available for ${struct.generic_name ?? struct.name}: it makes each item as the loop asks for it`,
+			for_loop.item.start,
+		);
+		return;
+	}
+	if (for_loop.pattern) lower_pattern(for_loop, status);
+
+	const in_place =
+		for_loop.list.node_type === "value" && is_owning_struct_type(new Type(struct.name), status);
+	const name = in_place
+		? (for_loop.list as ValueNode).value
+		: `__iter_${status.var_name_counter.value++}`;
+	const call = (method: string): AccessNode =>
+		new AccessNode(
+			start,
+			new ValueNode(start, name),
+			new AccessFunctionCallNode(start, method, new Type(""), []),
+		);
+	const lends_view = !!struct.functions.find((f) => f.name === "next")?.return_type?.is_view;
+	const item = new DeclarationNode(
+		for_loop.item.start,
+		"private",
+		lends_view ? "view" : "const",
+		for_loop.item.value,
+		undefined,
+		call("next"),
+	);
+	const loop = new WhileLoopNode(
+		for_loop.start,
+		call("has_next"),
+		[item, ...for_loop.statements],
+		for_loop.update,
+	);
+	if (in_place) {
+		parent!.statements[index] = loop;
+		check_node(loop, status);
+		return;
+	}
+	const own = new DeclarationNode(start, "private", "var", name, undefined, for_loop.list);
+	const block = new NestedBlockNode(for_loop.start, [own, loop]);
+	parent!.statements[index] = block;
+	check_node(block, status);
 }
 
 function hoist_list(for_loop: ForLoopNode, status: CheckStatus): boolean {
@@ -433,6 +510,11 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			desugar_slot_walk(for_loop, list_type, walked, status);
 			return;
 		}
+		const iterable = for_loop.list.node_type === "value" && iterable_struct(list_type, status);
+		if (iterable) {
+			desugar_iterable(for_loop, iterable, status);
+			return;
+		}
 		if (for_loop.pattern && (list_type.name || list_type.is_array)) {
 			lower_pattern(for_loop, status);
 		}
@@ -599,6 +681,13 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 			} else {
 				desugar_slot_walk(for_loop, list_type, walked, status);
 			}
+			return;
+		}
+		const iterable = iterable_struct(list_type, for_status);
+		if (iterable) {
+			for_status.errors.splice(errors_before);
+			for_status.warnings?.splice(warnings_before);
+			desugar_iterable(for_loop, iterable, status);
 			return;
 		}
 		if (is_channel_type(list_type, for_status)) {

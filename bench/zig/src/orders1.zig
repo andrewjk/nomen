@@ -5,8 +5,6 @@ const std = @import("std");
 
 const alloc = std.heap.c_allocator;
 const Text = std.ArrayListUnmanaged(u8);
-const Strings = std.ArrayListUnmanaged([]const u8);
-const Places = std.ArrayListUnmanaged(usize);
 
 const Customer = struct {
     name: []const u8,
@@ -50,98 +48,43 @@ fn makeCsv(count: usize) !Text {
     return csv;
 }
 
-// Lines and fields are owned strings, as `split` gives in the Nomen version.
-fn split(text: []const u8, separator: u8) !Strings {
-    var parts: Strings = .empty;
-    var it = std.mem.splitScalar(u8, text, separator);
-    while (it.next()) |part| try parts.append(alloc, try alloc.dupe(u8, part));
-    return parts;
-}
-
-fn freeStrings(parts: *Strings) void {
-    for (parts.items) |part| alloc.free(part);
-    parts.deinit(alloc);
-}
-
 fn readOrders(csv: []const u8) !Customers {
     var customers: Customers = .empty;
     var places: std.StringHashMapUnmanaged(usize) = .empty;
-    defer {
-        var keys = places.keyIterator();
-        while (keys.next()) |key| alloc.free(key.*);
-        places.deinit(alloc);
-    }
-    var lines = try split(csv, '\n');
-    defer freeStrings(&lines);
-    for (lines.items[1..]) |line| {
-        var fields = try split(line, ',');
-        defer freeStrings(&fields);
-        if (fields.items.len == 5) {
-            const name = fields.items[1];
-            const units = try std.fmt.parseInt(i64, fields.items[3], 10);
-            const cents = units * try std.fmt.parseInt(i64, fields.items[4], 10);
-            const place = places.get(name) orelse new: {
-                const at = customers.items.len;
-                try places.put(alloc, try alloc.dupe(u8, name), at);
-                try customers.append(alloc, .{ .name = try alloc.dupe(u8, name) });
-                break :new at;
-            };
-            const c = &customers.items[place];
-            c.orders += 1;
-            c.units += units;
-            c.cents += cents;
-            if (cents > c.largest) c.largest = cents;
+    defer places.deinit(alloc);
+    var lines = std.mem.tokenizeScalar(u8, csv, '\n');
+    _ = lines.next();
+    while (lines.next()) |line| {
+        var fields = std.mem.splitScalar(u8, line, ',');
+        _ = fields.next();
+        const name = fields.next().?;
+        _ = fields.next();
+        const units = try std.fmt.parseInt(i64, fields.next().?, 10);
+        const cents = units * try std.fmt.parseInt(i64, fields.next().?, 10);
+        const place = try places.getOrPut(alloc, name);
+        if (!place.found_existing) {
+            place.value_ptr.* = customers.items.len;
+            try customers.append(alloc, .{ .name = name });
         }
+        const c = &customers.items[place.value_ptr.*];
+        c.orders += 1;
+        c.units += units;
+        c.cents += cents;
+        c.largest = @max(c.largest, cents);
     }
     return customers;
 }
 
 // Whether `a` comes before `b` in the report: more spent first, then by name.
-fn before(a: *const Customer, b: *const Customer) bool {
+fn before(_: void, a: Customer, b: Customer) bool {
     return a.cents > b.cents or
         a.cents == b.cents and std.mem.order(u8, a.name, b.name) == .lt;
 }
 
-// Merge sort of the customers' places, by the report's order. Takes `order`.
-fn sort(customers: []const Customer, taken: Places) !Places {
-    var order = taken;
-    if (order.items.len < 2) return order;
-    const half = order.items.len / 2;
-    var left: Places = .empty;
-    var right: Places = .empty;
-    for (order.items, 0..) |place, i| {
-        if (i < half) try left.append(alloc, place) else try right.append(alloc, place);
-    }
-    order.deinit(alloc);
-    var a = try sort(customers, left);
-    defer a.deinit(alloc);
-    var b = try sort(customers, right);
-    defer b.deinit(alloc);
-    var sorted: Places = .empty;
-    var i: usize = 0;
-    var j: usize = 0;
-    while (i < a.items.len or j < b.items.len) {
-        const take_left = j == b.items.len or i < a.items.len and
-            before(&customers[a.items[i]], &customers[b.items[j]]);
-        if (take_left) {
-            try sorted.append(alloc, a.items[i]);
-            i += 1;
-        } else {
-            try sorted.append(alloc, b.items[j]);
-            j += 1;
-        }
-    }
-    return sorted;
-}
-
-fn report(customers: []const Customer) !Text {
+fn report(customers: []Customer) !Text {
     var text: Text = .empty;
-    var order: Places = .empty;
-    for (0..customers.len) |i| try order.append(alloc, i);
-    var sorted = try sort(customers, order);
-    defer sorted.deinit(alloc);
-    for (sorted.items, 1..) |place, rank| {
-        const c = &customers[place];
+    std.mem.sortUnstable(Customer, customers, {}, before);
+    for (customers, 1..) |c, rank| {
         const spent = @as(f64, @floatFromInt(c.cents)) / 100;
         const average = spent / @as(f64, @floatFromInt(c.orders));
         const orders: u64 = @intCast(c.orders);
@@ -163,10 +106,7 @@ pub fn main(init: std.process.Init) !void {
     defer out.deinit(alloc);
     for (0..passes) |pass| {
         var customers = try readOrders(csv.items);
-        defer {
-            for (customers.items) |c| alloc.free(c.name);
-            customers.deinit(alloc);
-        }
+        defer customers.deinit(alloc);
         var text = try report(customers.items);
         defer text.deinit(alloc);
         bytes += text.items.len;

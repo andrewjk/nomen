@@ -695,15 +695,15 @@ pub func show = (List<string> parts, out string) {
 }
 
 pub func main = () {
-	Console.write_line(show("a,b,,c".split(",")))
-	Console.write_line(show("".split(",")))
-	Console.write_line(show("a,".split(",")))
-	Console.write_line(show("one::two::three".split("::")))
-	Console.write_line(show("abc".split("")))
-	const kv = "k=v".split("=")
+	Console.write_line(show("a,b,,c".split(",").to_list()))
+	Console.write_line(show("".split(",").to_list()))
+	Console.write_line(show("a,".split(",").to_list()))
+	Console.write_line(show("one::two::three".split("::").to_list()))
+	Console.write_line(show("abc".split("").to_list()))
+	const kv = "k=v".split("=").to_list()
 	Console.write_line("\\{kv.at_or(0, "")} -> \\{kv.at_or(1, "")}")
 	for word of "the quick fox".split(" ") {
-		Console.write_line(word)
+		Console.write_line(word.to_string())
 	}
 }
 `,
@@ -1466,7 +1466,7 @@ pub func main = () {
 	const s = "abcabcabd"
 	Console.write_line("\\{s.index_of("abd")} \\{s.index_of("abc")} \\{s.index_of_from("abc", 1)} \\{s.index_of_from("abc", 7)} \\{s.index_of_from("abc", -5)} \\{s.index_of_from("d", 99)} \\{s.index_of("abcabcabdx")}")
 	const a = "aaaa"
-	Console.write_line("\\{a.replace_all("aa", "X")} \\{a.replace_first("aa", "Y")} \\{a.index_of_from("aa", 1)} \\{a.split("aa").length}")
+	Console.write_line("\\{a.replace_all("aa", "X")} \\{a.replace_first("aa", "Y")} \\{a.index_of_from("aa", 1)} \\{a.split("aa").to_list().length}")
 	const t = "x--y--z"
 	Console.write_line("\\{t.replace_all("--", "+")} \\{t.replace_first("-", "")} \\{t.replace_all("q", "!")} \\{t.replace_first("", "!")} \\{t.contains("y--z")} \\{t.contains("z--")}")
 }
