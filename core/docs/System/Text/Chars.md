@@ -1,8 +1,8 @@
 # Chars
 
-## `struct Chars`
+## `struct Chars: Iterable<int>`
 
-A single-pass cursor over Unicode scalar values (`has_next`/`next`)
+The Unicode scalar values of a text, one at a time: `for code of Chars(text)`
 
 **Members:**
 

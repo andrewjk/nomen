@@ -16,6 +16,9 @@ printf `0` flag); alignment and zero-padding never combine (`<`/`>` and
 **Members:**
 
 - `func float_fixed = (float value, string spec, mv out string)` — `value` formatted by a printf float directive `spec`, such as "%.2f" or "%-10.3f".
+- `func append_fixed = (ref StringBuilder sb {}, float value, view string spec)` — Append `value` to `sb`, formatted by a printf float directive, as `float_fixed` does.
+- `func append_padded = (ref StringBuilder sb {}, view string text, int width)` — Append `text` to `sb`, padded with spaces to `width` characters, as `pad` does.
+- `func append_padded_int = (ref StringBuilder sb {}, int value, int width)` — Append `value` to `sb` in base 10, padded with spaces to `width` characters.
 - `func float_grouped = (float value, int places: places >= 0, mv out string)` — `value` with `places` decimal places and a comma between each group of three integer digits ("1,234.50"). Behind the `:n` / `:.2n` interpolation specs.
 - `func int_base = (int64 value, int base: base >= 2 && base <= 16, bool upper, int width, bool zero, bool group, mv out string)` — `value` written in `base` (2 to 16), with uppercase letters when `upper` is set. A negative value gets a leading '-' in every base. `width` pads the result (negative left-aligns), `zero` pads with '0' after the sign, and `group` puts a comma every three digits.
 - `func uint_base = (uint64 value, int base: base >= 2 && base <= 16, bool upper, int width, bool zero, bool group, mv out string)` — The unsigned version of `int_base`.

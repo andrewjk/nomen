@@ -1160,8 +1160,9 @@ calls it an "mv-struct" (2026-12).
 
 The pages are generated (`nomen docs --in core`, then `vp check --fix core/docs`)
 and were out of date until they were regenerated on 2026-12-25. A test
-could regenerate them and compare, or they could be built only for the site and
-not be tracked.
+could regenerate them and compare, but `collect_docs` checks each file against the whole
+library, which takes minutes for all 90; it would have to parse only. Or they could be
+built only for the site and not be tracked.
 
 ## Constraints on writes: valid programs that aren't proved
 

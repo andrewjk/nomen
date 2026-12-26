@@ -12,6 +12,6 @@ plus whether stdout is a terminal (for renderer selection).
 - `var Array<string> argv` — All the command-line arguments, starting with the program name: `argc` of them.
 - `var bool is_tty` — Whether standard output is a terminal (rather than a file or pipe).
 
-## `func parse_int = (string s, out int)`
+## `func parse_int = (view string s, out int)`
 
 Parses a decimal string into an int: the same as `int.parse`.
