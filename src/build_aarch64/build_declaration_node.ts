@@ -4250,6 +4250,8 @@ function build_declaration(
 					status.return_assign_struct_size = old_return_assign_struct_size;
 					return;
 				}
+				// The method that makes the value wrote it straight to the local.
+				let in_place = false;
 				if (node.value.node_type === "value") {
 					const src_name = (node.value as ValueNode).value;
 					emit_var_address(status, "x1", src_name);
@@ -4261,16 +4263,21 @@ function build_declaration(
 					// address in x0 already.
 					const src_is_struct = is_struct_type_node(node.value, status);
 					if (src_is_struct && node.value.node_type === "access") {
+						const old_slot = status.method_result_slot;
+						const slot = method_result_slot(node, nullable_struct, status);
+						status.method_result_slot = slot;
 						emit_address_of(node.value, status);
+						status.method_result_slot = old_slot;
+						in_place = !!slot?.used;
 					} else if (src_is_struct) {
 						get_source_address(node.value, status, nir_init);
 					} else {
 						emit_init_value(node.value, nir_init, status);
 					}
 					ensure_newline(status);
-					emit_asm(status, `mov x1, x0\n`);
+					if (!in_place) emit_asm(status, `mov x1, x0\n`);
 				}
-				emit_var_address(status, "x2", node.name);
+				if (!in_place) emit_var_address(status, "x2", node.name);
 				// A nullable-struct method call's sret scratch ends with the
 				// flag word: copy it into the local's `_has` slot too.
 				const copies_flag =
@@ -4278,7 +4285,7 @@ function build_declaration(
 					node.value.node_type === "access" &&
 					is_nullable_struct_type(call_result_type(node.value), status);
 				const words = Math.ceil((struct_size + (copies_flag ? 8 : 0)) / 8);
-				for (let i = 0; i < words; i++) {
+				for (let i = 0; i < words && !in_place; i++) {
 					emit_asm(status, `ldr x3, [x1, #${i * 8}]\n`);
 					emit_asm(status, `str x3, [x2, #${i * 8}]\n`);
 				}
@@ -5209,4 +5216,26 @@ function emit_array_buffer(
 	emit_asm(status, `mul x0, x0, x1\n`);
 	emit_asm(status, `add x0, x0, #8\n`);
 	emit_malloc(status);
+}
+
+/**
+ * Where a method call that initializes a struct local can write its result:
+ * the local's own frame slot. Nothing can reach the local before its
+ * declaration, so the call's receiver and arguments can't be in it.
+ */
+function method_result_slot(
+	node: DeclarationNode,
+	nullable_struct: boolean,
+	status: BuildStatus,
+): BuildStatus["method_result_slot"] {
+	const access = node.value as AccessNode;
+	if (access.access.node_type !== "access_func" || nullable_struct) return undefined;
+	if (node.is_module_init || node.swap || access.is_moved) return undefined;
+	if (call_returns_borrow(access) || status.register_allocations?.has(node.name)) return undefined;
+	const result = call_result_type(access);
+	if (!result || is_nullable_struct_type(result, status)) return undefined;
+	if (mono_type_name(result) !== mono_type_name(node.type)) return undefined;
+	const offset = status.stack_offsets?.get(node.name);
+	if (offset === undefined || offset < 0) return undefined;
+	return { call: access.access, offset };
 }

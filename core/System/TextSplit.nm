@@ -32,7 +32,7 @@ pub struct TextSplit: Iterable<view string> {
 	/**
 	 * The next piece, moving past it. Panics when there are no more; check `has_next` first.
 	 **/
-	pub func next = (ref self {}, out view string) {
+	pub inline func next = (ref self {}, out view string) {
 		const start = self.at
 		if start < 0 || start > self.text.length {
 			panic("no more pieces; check has_next first")

@@ -9,6 +9,9 @@
  *     ldr x0, [x0, #208]     →   ldr x0, [x19, #208]
  *
  *     mov x0, x19
+ *     ldp x0, x1, [x0, #8]   →   ldp x0, x1, [x19, #8]
+ *
+ *     mov x0, x19
  *     add x0, x0, #16        →   add x0, x19, #16
  *
  *     add x0, x22, #1
@@ -53,6 +56,8 @@ export function set_copy_fold_enabled(enabled: boolean): void {
 const MOV_RR_RE = /^mov (x\d+), (x\d+)$/;
 const PURE_DEF_RE =
 	/^(add|sub|mov|and|orr|eor|lsl|lsr|asr|mul|madd|msub|neg|mvn|sdiv|udiv|umulh|smulh|ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ubfx|sbfx) ([xw])(\d+), (.*)$/;
+
+const PAIR_LOAD_RE = /^ldp (x\d+), (x\d+), \[(x\d+)((?:, #\d+)?)\]$/;
 
 function code(line: string): string {
 	const at = line.indexOf("//");
@@ -107,6 +112,13 @@ export function copy_fold_lines(input: string[]): string[] {
 		// mov xA, xB ; ldr xA, [xA, …]  →  ldr xA, [xB, …]
 		const mv = MOV_RR_RE.exec(t);
 		if (mv && mv[1] !== mv[2] && !fixed(mv[1].slice(1))) {
+			const pair = PAIR_LOAD_RE.exec(u);
+			if (pair && pair[3] === mv[1] && (pair[1] === mv[1] || pair[2] === mv[1])) {
+				lines[i] = "";
+				lines[j] = `ldp ${pair[1]}, ${pair[2]}, [${mv[2]}${pair[4]}]`;
+				changed = true;
+				continue;
+			}
 			const use = PURE_DEF_RE.exec(u);
 			if (use && `x${use[3]}` === mv[1] && !writes_back(use[4])) {
 				const from = mv[2].slice(1);

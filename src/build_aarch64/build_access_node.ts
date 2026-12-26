@@ -3740,14 +3740,20 @@ function build_access_method(
 			get_enum_sret_size(ret_type_name, status) ?? get_struct_size(ret_type_name, status);
 		// A nullable STRUCT return also writes its flag word past the blob.
 		const nullable_struct_ret = !!return_struct && is_nullable_struct_type(method_ret_type, status);
-		temp_offset = allocate_stack_space(
-			status,
-			nullable_scalar_ret
-				? 16
-				: nullable_enum_ret || nullable_struct_ret
-					? enum_blob + 8
-					: enum_blob,
-		);
+		const slot = status.method_result_slot;
+		if (slot?.call === access_func && !nullable_scalar_ret && !nullable_enum_ret) {
+			temp_offset = slot.offset;
+			slot.used = true;
+		} else {
+			temp_offset = allocate_stack_space(
+				status,
+				nullable_scalar_ret
+					? 16
+					: nullable_enum_ret || nullable_struct_ret
+						? enum_blob + 8
+						: enum_blob,
+			);
+		}
 		status.stack_offsets!.set(temp_addr, temp_offset);
 		if (nullable_scalar_ret) {
 			status.stack_offsets!.set(has_flag_name(temp_addr), temp_offset + 8);

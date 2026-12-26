@@ -11,6 +11,11 @@
  *     and x0, x9, #4
  *     cbz x0, L         →   tbz x9, #2, L    (cbnz → tbnz)
  *
+ * and a materialized condition as a set and a test of it:
+ *
+ *     cset x0, eq
+ *     cbz x0, L         →   b.ne L           (cbnz → b.eq)
+ *
  * and a constant that reaches a zero test takes the test's branch itself
  * (an inlined predicate's `return false` running into the caller's `if`):
  *
@@ -34,6 +39,7 @@
  *   both paths, by the same kind of walk: a full write before any read. A
  *   call reads the argument registers and kills the other caller-saved
  *   ones; a return reads x0/x1.
+ * - So does the set condition, whose register must be dead the same way.
  * - `tbz`/`tbnz` reach ±32 KiB, so the target must be defined within
  *   MAX_BIT_TEST_LINES lines of the branch.
  *
@@ -58,6 +64,21 @@ const CMP_ZERO_RE = /^cmp ([wx]\d+), #0(?:x0)?$/;
 // The emitters spell conditional branches both `b.eq` and `beq`.
 const B_EQ_NE_RE = /^b\.?(eq|ne) (\S+)$/;
 const COND_B_OP_RE = /^b\.?(?:eq|ne|lt|le|gt|ge|hi|ls|hs|lo|cs|cc|mi|pl|vs|vc)$/;
+const CSET_RE = /^cset ([xw])(\d+), (eq|ne|lt|le|gt|ge|hi|ls|hs|lo|mi|pl)$/;
+const INVERSE: Record<string, string> = {
+	eq: "ne",
+	ne: "eq",
+	lt: "ge",
+	ge: "lt",
+	le: "gt",
+	gt: "le",
+	hi: "ls",
+	ls: "hi",
+	hs: "lo",
+	lo: "hs",
+	mi: "pl",
+	pl: "mi",
+};
 const AND_BIT_RE = /^and (x\d+), (x\d+), #(0x[0-9a-fA-F]+|\d+)$/;
 const CB_RE = /^(cbz|cbnz) (x\d+), (\S+)$/;
 export const LABEL_RE = /^([A-Za-z_.$][\w.$]*):$/;
@@ -244,6 +265,23 @@ export function zero_branch_lines(input: string[]): string[] {
 		if (!dead_from(lines, labels, at + 1, flags_probe, 0)) continue;
 		lines[i] = "";
 		lines[j] = `${b[1] === "eq" ? "cbz" : "cbnz"} ${c[1]}, ${b[2]}`;
+		changed = true;
+	}
+	// cset xA, cc ; cbz/cbnz xA, L  →  b.<cc> L
+	for (let i = 0; i < lines.length; i++) {
+		const set = CSET_RE.exec(code(lines[i]));
+		if (!set) continue;
+		const j = next_code(i + 1);
+		if (j >= lines.length) break;
+		const b = CB_RE.exec(code(lines[j]));
+		if (!b || b[2] !== `x${set[2]}`) continue;
+		const at = labels.get(b[3]);
+		if (at === undefined) continue;
+		const probe = reg_probe(b[2]);
+		if (!dead_from(lines, labels, j + 1, probe, 0)) continue;
+		if (!dead_from(lines, labels, at + 1, probe, 0)) continue;
+		lines[i] = "";
+		lines[j] = `b.${b[1] === "cbnz" ? set[3] : INVERSE[set[3]]} ${b[3]}`;
 		changed = true;
 	}
 	// and xA, xB, #bit ; cbz/cbnz xA, L  →  tbz/tbnz xB, #k, L

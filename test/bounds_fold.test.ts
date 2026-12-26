@@ -30,7 +30,7 @@ function fn_body(code: string, name: string): string {
 const ZERO_TEST = /cmp x\d+, #0\n/;
 // One unsigned compare, then a branch or (asm_branch_cinc.ts) a select on it.
 const ONE_COMPARE =
-	/cmp x\d+, x\d+\n(?:b\.(?:hs|lo) |mov x\d+, #1\ncsel x\d+, x\d+, xzr, (?:hs|lo)\n)/;
+	/cmp x\d+, x\d+\n(?:b\.(?:hs|lo) |mov x\d+, #1\ncsel x\d+, x\d+, xzr, (?:hs|lo)\n|cset x\d+, (?:hs|lo)\n)/;
 
 function guard_program(param: string, bound: string): string {
 	return `

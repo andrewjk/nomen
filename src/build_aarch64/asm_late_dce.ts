@@ -17,6 +17,7 @@ import { is_fact_line } from "./param_fields.ts";
  * Deletes an instruction that only computes a value (register arithmetic,
  * moves, address formation, plain loads) into x0–x17 when exact liveness
  * says no path reads it, or only to compute values nothing reads.
+ * A pair load with one half unread becomes a load of the other.
  * Flag-setting ops, stores, calls, branches and
  * writeback addresses stay. Callee-saved registers stay too: the liveness
  * model doesn't count their restore as a use of the caller's value.
@@ -69,6 +70,22 @@ function dead_def(instr: AsmInstruction, live: Uint32Array): boolean {
 	return !!m && Number(m[1]) <= 17 && !xw_live(live, `x${m[1]}`);
 }
 
+const PAIR_LOAD_RE = /^(\s*)ldp (x\d+), (x\d+), \[(x\d+|sp)(?:, #(\d+))?\]\s*(?:\/\/.*)?$/;
+
+/**
+ * What to put in place of a pair load (a string's pointer and length) when
+ * nothing reads one half, or either: the other half's load, or "" for none.
+ */
+function narrowed_pair(line: string, live: Uint32Array): string | undefined {
+	const m = PAIR_LOAD_RE.exec(line);
+	if (!m) return undefined;
+	const [, indent, first, second, base] = m;
+	const unread = (reg: string): boolean => Number(reg.slice(1)) <= 17 && !xw_live(live, reg);
+	const at = Number(m[5] ?? 0);
+	if (unread(first)) return unread(second) ? "" : `${indent}ldr ${second}, [${base}, #${at + 8}]`;
+	return unread(second) ? `${indent}ldr ${first}, [${base}, #${at}]` : undefined;
+}
+
 /** late_dce over lines: returns `input` itself when nothing changed. */
 export function late_dce_lines(input: string[]): string[] {
 	const lines = late_dce_on
@@ -80,6 +97,7 @@ export function late_dce_lines(input: string[]): string[] {
 
 function sweep(input: string[]): string[] {
 	const drop = new Set<number>();
+	const narrowed = new Map<number, string>();
 	for (const [start, end] of function_chunk_bounds(input)) {
 		const chunk = input.slice(start, end);
 		const a = analyze_cfg(chunk.join("\n"));
@@ -88,16 +106,24 @@ function sweep(input: string[]): string[] {
 		// nobody reads don't count as read: a value that only feeds itself
 		// around a loop (`mov x4, x13` … `mov x13, x4`) never becomes live.
 		const live_in: Uint32Array[] = a.blocks.map(() => new Uint32Array(MASK_WORDS));
-		const walk = (bi: number, dead?: (line: number) => void): Uint32Array => {
+		const walk = (bi: number, last = false): Uint32Array => {
 			const blk = a.blocks[bi];
 			const live = new Uint32Array(MASK_WORDS);
 			for (const s of blk.succ) mask_or(live, live_in[s]);
 			for (let i = blk.end; i >= blk.start; i--) {
 				if (a.kind[i] !== "instr") continue;
 				const instr = a.parsed[i];
-				if (!instr) live.fill(0xffffffff);
-				else if (dead_def(instr, live)) dead?.(i);
-				else transfer_mask(instr, live, undefined, a.unread);
+				if (!instr) {
+					live.fill(0xffffffff);
+					continue;
+				}
+				const pair = instr.op === "ldp" ? narrowed_pair(chunk[i], live) : undefined;
+				if (pair === "" || dead_def(instr, live)) {
+					if (last) drop.add(start + i);
+					continue;
+				}
+				if (last && pair) narrowed.set(start + i, pair);
+				transfer_mask(instr, live, undefined, a.unread);
 			}
 			return live;
 		};
@@ -109,9 +135,10 @@ function sweep(input: string[]): string[] {
 				live_in[bi] = live;
 			}
 		}
-		for (let bi = 0; bi < a.blocks.length; bi++) walk(bi, (i) => drop.add(start + i));
+		for (let bi = 0; bi < a.blocks.length; bi++) walk(bi, true);
 	}
-	return drop.size ? input.filter((_, i) => !drop.has(i)) : input;
+	if (!drop.size && !narrowed.size) return input;
+	return input.map((line, i) => narrowed.get(i) ?? line).filter((_, i) => !drop.has(i));
 }
 
 const STP_FRAME = "stp x29, x30, [sp, #-16]!";

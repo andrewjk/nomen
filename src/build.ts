@@ -56,6 +56,7 @@ import {
 } from "./build_aarch64/asm_load_cse.ts";
 import { localize_labels_lines } from "./build_aarch64/asm_local_labels.ts";
 import { fold_logical_immediates_lines } from "./build_aarch64/asm_logical_imm.ts";
+import { logical_value_lines } from "./build_aarch64/asm_logical_value.ts";
 import { loop_address_lines } from "./build_aarch64/asm_loop_address.ts";
 import { loop_bounds_lines } from "./build_aarch64/asm_loop_bounds.ts";
 import { loop_carry_lines } from "./build_aarch64/asm_loop_carry.ts";
@@ -1081,6 +1082,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// Tiny leaf calls — a `bl` to a straight-line, register-only leaf
 		// (default constructors) becomes its body (asm_leaf_call_inline.ts).
 		// First, so the splice and leaf-slot passes see the call-free hosts.
+		step(logical_value_lines);
 		if (!options.trace) step(inline_tiny_leaf_calls_lines);
 		// Splice frame slots — a free-function splice's frame-homed string /
 		// ref params ride spare caller-saved registers through a call-free
