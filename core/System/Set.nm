@@ -9,17 +9,9 @@
  * const fresh = !seen.has("b")
  * ```
  **/
-// The capacity is always a power of two (initial 8, doubling on rehash), so
-// slot indexing is a mask (`hash & (cap - 1)`) — correct for negative hashes
-// too (two's-complement `&` already lands in `[0, cap)`).
-//
-// Each slot has one 32-bit control word in `used`: 0 for an empty slot,
-// otherwise the value's hash tag — the low 31 bits of its hash with the top
-// bit set, so an occupied word is never 0. A probe reads only that word, and
-// the `==` only runs on a tag match (the Swiss-table short-circuit; a false
-// match still falls through to `==`, so the truncation costs nothing). The
-// tag's low bits give the home slot, so rehash and deletion never call
-// `value.hash()` again.
+// Laid out and probed like Map (see Map.nm): a 32-bit control word per slot in
+// `used` (0 when empty, else the value's hash tag), and groups of 8 slots whose
+// tags are compared at once.
 pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	/**
 	 * The number of values in the set.
@@ -95,19 +87,23 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 			return false
 		}
 		const h = hash_tag(value.hash())
-		// find_slot's probe, inlined (as in Map.add): a hit returns from
-		// inside the loop, and the loop only ends on an empty slot, so the
-		// slot's tag isn't loaded a second time to tell the two apart.
-		var i = (h as int) & (cap - 1)
-		var t = self.used.load_u32(i)
-		while t != 0 {
-			if t == h && self.slots.load(i) == value {
-				return true
+		// find_slot's probe, inlined (as in Map.add).
+		const last = cap - 8
+		var g = (h as int) & last
+		while true {
+			var hits = self.used.match_u32(g, h)
+			while hits != 0 {
+				const i = g + self.used.first_match(hits)
+				if self.slots.load(i) == value {
+					return true
+				}
+				hits = hits & (hits - 1)
 			}
-			i = (i + 1) & (cap - 1)
-			t = self.used.load_u32(i)
+			if self.used.match_u32(g, 0) != 0 {
+				return false
+			}
+			g = (g + 8) & last
 		}
-		return false
 	}
 
 	/**
@@ -121,19 +117,23 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 			return 0
 		}
 		const h = hash_tag(key.hash())
-		// find_slot's probe, inlined (as in Map.add): a hit returns from
-		// inside the loop, and the loop only ends on an empty slot, so the
-		// slot's tag isn't loaded a second time to tell the two apart.
-		var i = (h as int) & (cap - 1)
-		var t = self.used.load_u32(i)
-		while t != 0 {
-			if t == h && self.slots.load(i) == key {
-				return self.slots.load(i)
+		// find_slot's probe, inlined (as in Map.add).
+		const last = cap - 8
+		var g = (h as int) & last
+		while true {
+			var hits = self.used.match_u32(g, h)
+			while hits != 0 {
+				const i = g + self.used.first_match(hits)
+				if self.slots.load(i) == key {
+					return self.slots.load(i)
+				}
+				hits = hits & (hits - 1)
 			}
-			i = (i + 1) & (cap - 1)
-			t = self.used.load_u32(i)
+			if self.used.match_u32(g, 0) != 0 {
+				return 0
+			}
+			g = (g + 8) & last
 		}
-		return 0
 	}
 
 	/**
@@ -145,19 +145,23 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 			return fallback
 		}
 		const h = hash_tag(key.hash())
-		// find_slot's probe, inlined (as in Map.add): a hit returns from
-		// inside the loop, and the loop only ends on an empty slot, so the
-		// slot's tag isn't loaded a second time to tell the two apart.
-		var i = (h as int) & (cap - 1)
-		var t = self.used.load_u32(i)
-		while t != 0 {
-			if t == h && self.slots.load(i) == key {
-				return self.slots.load(i)
+		// find_slot's probe, inlined (as in Map.add).
+		const last = cap - 8
+		var g = (h as int) & last
+		while true {
+			var hits = self.used.match_u32(g, h)
+			while hits != 0 {
+				const i = g + self.used.first_match(hits)
+				if self.slots.load(i) == key {
+					return self.slots.load(i)
+				}
+				hits = hits & (hits - 1)
 			}
-			i = (i + 1) & (cap - 1)
-			t = self.used.load_u32(i)
+			if self.used.match_u32(g, 0) != 0 {
+				return fallback
+			}
+			g = (g + 8) & last
 		}
-		return fallback
 	}
 
 	/**
@@ -187,40 +191,40 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		if self.used.load_u32(idx) == 0 {
 			return
 		}
-		// Backward-shift deletion for linear probing. `gap` is the empty slot
-		// walking forward through the cluster; `k` scans ahead of it. An entry
-		// at k shifts into the gap only if the gap still lies within its valid
-		// probe range ([home, k) cyclically); otherwise the entry stays put and
-		// we keep scanning, because a later entry may still belong behind the
-		// gap. This is the subtle point: k advances independently of the gap,
-		// so entries past a non-moveable one are not stranded behind an empty
-		// slot (which would make find_slot miss them). No tombstones, so
-		// find_slot/get/has/add are unchanged, and the cost is the local cluster
-		// length — not a full O(cap) rehash on every delete. `home` reads the
-		// stored hash word (no re-hash per shifted entry), and the word moves
-		// with the entry — find_slot's hash short-circuit trusts it.
-		var int gap = idx
-		var int k = idx
-		const mask = cap - 1
-		while true {
-			k = (k + 1) & mask
-			const tag = self.used.load_u32(k)
-			if tag == 0 {
-				break
-			}
-			// Distances forward from the entry's home slot. `cap` is a power
-			// of two, so the mask wraps a negative difference by itself, and
-			// drops the tag's bits above the slot's.
-			const home = tag as int
-			if ((gap - home) & mask) < ((k - home) & mask) {
-				// shift_T (not store_T): transfers the entry wholesale and
-				// reclaims the displaced slot's value — store_T would strdup a
-				// fresh copy into gap while stranding the source slot's
-				// pointer at the vacated slot (leaked once used.store marks it
-				// empty; the buffer destroy skips unused slots).
-				self.slots.shift(gap, k)
-				self.used.store_u32(gap, tag)
-				gap = k
+		// Emptying a slot of a group that still had an empty one is all there
+		// is to do: no entry ever went past that group. If the group was full,
+		// an entry in a later group may only be there because of it, and would
+		// be cut off by the new empty slot. So look through the groups after it
+		// for an entry whose home is this group or an earlier one (counting
+		// forward from the home, `gap`'s group comes first), and move it into
+		// the gap, which leaves a gap to deal with in its own group. A group
+		// with an empty slot is the last one to look at. No tombstones, so
+		// lookups never slow down as entries come and go. The home comes from
+		// the tag, which moves with the entry.
+		var gap = idx
+		const last = cap - 8
+		var g = idx & last
+		var next = g
+		var full = self.used.match_u32(g, 0) == 0
+		while full {
+			next = (next + 8) & last
+			full = self.used.match_u32(next, 0) == 0
+			var k = next
+			while k < next + 8; k += 1 {
+				const tag = self.used.load_u32(k)
+				const home = (tag as int) & last
+				if tag != 0 && ((g - home) & last) < ((next - home) & last) {
+					// shift_T (not store_T): transfers the entry's owned pointers
+					// wholesale and reclaims the displaced slot's value. store_T
+					// would strdup a fresh copy into gap while leaving the source
+					// slot's pointer stranded at the vacated slot — leaked once
+					// used.store marks it empty (the buffer destroy skips it).
+					self.slots.shift(gap, k)
+					self.used.store_u32(gap, tag)
+					gap = k
+					g = next
+					break
+				}
 			}
 		}
 		if T_NEEDS_STRDUP {
@@ -308,19 +312,27 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	 * Internal: the slot holding `value`, or the empty slot where it would go.
 	 **/
 	internal func find_slot = (self, T value, uint32 h, int cap, out int: out >= 0 && out < cap) {
-		// cap is a power of two: `hash mod cap` via a mask, non-negative
-		// for any hash — no adjustment needed.
-		var int idx = (h as int) & (cap - 1)
-		while self.used.load_u32(idx) != 0 {
-			// One control-word load per probed slot: a tag that differs
-			// skips the value load and `==`. A tag match still falls through
-			// to `==`, so the 31-bit truncation costs nothing.
-			if self.used.load_u32(idx) == h && self.slots.load(idx) == value {
-				return idx
+		// `cap` is a power of two and at least 8, so `& last` gives the first
+		// slot of a group. One comparison looks at a group's 8 tags: a match
+		// still goes through `==`, and a group with an empty slot ends the
+		// walk, since an entry only moves on from a group that was full.
+		const last = cap - 8
+		var g = (h as int) & last
+		while true {
+			var hits = self.used.match_u32(g, h)
+			while hits != 0 {
+				const i = g + self.used.first_match(hits)
+				if self.slots.load(i) == value {
+					return i
+				}
+				hits = hits & (hits - 1)
 			}
-			idx = (idx + 1) & (cap - 1)
+			const free = self.used.match_u32(g, 0)
+			if free != 0 {
+				return g + self.used.first_match(free)
+			}
+			g = (g + 8) & last
 		}
-		return idx
 	}
 
 	/**
@@ -353,10 +365,13 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 				// would orphan the move_T result.
 				var T v = old_slots.move(i)
 				const h = old_used.load_u32(i)
-				var int idx = (h as int) & (new_cap - 1)
-				while self.used.load_u32(idx) != 0 {
-					idx = (idx + 1) & (new_cap - 1)
+				var g = (h as int) & (new_cap - 8)
+				var free = self.used.match_u32(g, 0)
+				while free == 0 {
+					g = (g + 8) & (new_cap - 8)
+					free = self.used.match_u32(g, 0)
 				}
+				const idx = g + self.used.first_match(free)
 				self.used.store_u32(idx, h)
 				self.slots.store(idx, v)
 				self.length += 1

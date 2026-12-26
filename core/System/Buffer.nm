@@ -107,6 +107,54 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 		}
 	}
 
+	/**
+	 * Internal: compare the 8 words from `i` with `val` at once. Byte `n` of the result is
+	 * 1 when word `i + n` equals it and 0 otherwise, so `ctz >> 3` is the first match.
+	 **/
+	internal inline func match_u32 = (self, int i: i >= 0 && i < self.cap, uint32 val, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				typedef unsigned int words __attribute__((vector_size(32), aligned(4), may_alias));
+				typedef unsigned char bytes __attribute__((vector_size(8)));
+				words w = *(words*)((unsigned int*)(unsigned long long)self->data + i);
+				union { bytes b; unsigned long long all; } eq = { __builtin_convertvector(w == val, bytes) };
+				return eq.all & 0x0101010101010101ULL;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				ldr x0, [x19, #8]
+				add x0, x0, x1, lsl #2
+				ldp q0, q1, [x0]
+				dup v2.4s, w2
+				cmeq v0.4s, v0.4s, v2.4s
+				cmeq v1.4s, v1.4s, v2.4s
+				uzp1 v0.8h, v0.8h, v1.8h
+				xtn v0.8b, v0.8h
+				fmov x0, d0
+				and x0, x0, #0x0101010101010101
+			}
+		}
+	}
+
+	/**
+	 * Internal: which word matched first, from a `match_u32` result that isn't 0.
+	 **/
+	internal inline func first_match = (self, uint64 matches, out int) {
+		#if META.arch == "c" {
+			#raw {
+				return __builtin_ctzll(matches) >> 3;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				rbit x0, x1
+				clz x0, x0
+				lsr x0, x0, #3
+			}
+		}
+	}
+
 	internal inline func store_or_u32 = (ref self {}, int i: i >= 0 && i < self.cap, uint32 val) {
 		#if META.arch == "c" {
 			#raw {
@@ -857,14 +905,13 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 				mov x0, x8
 				mov x1, x5
 				mov x2, x3
-				stp x5, x3, [sp, #-16]!
+				stp x5, x8, [sp, #-16]!
 				bl _memcpy
-				ldp x5, x3, [sp], #16
-				mov x0, x5
+				ldr x0, [sp]
 				mov x1, #0
-				mov x2, x3
+				mov x2, #T_SIZE
 				bl _memset
-				mov x0, x8
+				ldp x5, x0, [sp], #16
 				.Lbuffer_move_T_end:
 			}
 		}
@@ -932,6 +979,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 				ldr w1, [x20]
 				.Lbuffer_modify_T_call:
 				blr x24
+				mov x3, #T_SIZE             // the call may have changed it
 				cmp x3, #1
 				b.eq .Lbuffer_modify_T_st1
 				cmp x3, #2
@@ -1251,7 +1299,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 				ldp x5, x6, [sp], #16
 				mov x0, x6
 				mov x1, #0
-				mov x2, x3
+				mov x2, #T_SIZE             // x3 didn't survive the call
 				bl _memset
 				.Lbuffer_shift_T_end:
 			}

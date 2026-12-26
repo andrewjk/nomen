@@ -437,7 +437,7 @@ large size, why it is slower where it is, and what would fix it. Numbers in
   separate `used` and `hashes` buffers, so a probe loads one word per slot
   and each table allocates one buffer fewer. A new asm pass
   (`asm_logical_imm.ts`) folds the tag's staged constant into `orr x0, x0,
-#0x80000000` (any encodable and/orr/eor mask). Measured: lru −5% on A
+  #0x80000000` (any encodable and/orr/eor mask). Measured: lru −5% on A
   (1,283 → 1,222 ms) and −4% on C (887 → 850 ms); knucleotide +2% on A
   (12.6 → 12.8 ms; the hot `Map.add` is shorter, but `int.hash()` is the
   identity, so keys differing only above bit 31 now share a tag). The full interleaved layout was
@@ -1416,9 +1416,12 @@ S/M/L = small/medium/large. Details:
     - **First step landed** (PERF_PLAN item 9r): the hash tag lives in the
       `used` word, one control word per slot, one load per probe.
       Measured on lru: −5% (A), −4% (C); knucleotide +2% (A).
+    - **Second step landed** (2026-12-26): groups of 8 slots, compared with
+      one SIMD `match_u32`. A sampled profile showed the time was in branch
+      mispredictions (how many slots to walk, which entries `remove` moves),
+      not in codegen. Cycles on lru: −60% (C), −55% (A), and with 50,000
+      entries −69% (C), −64% (A); wordcount −16% on both.
     - Not done: keys and values in one allocation, Swiss-table style.
-      Estimated gains were for tables larger than L1; lru's isn't, so the
-      remaining lru gap is codegen (inlining `find_slot`, items 3–6).
 15. **mandelbrot's C arm.**
     - Change: keep the four lane arrays in local fixed-size `float[8]`
       arrays, not `ref Buffer<float>`, so clang keeps them in registers.

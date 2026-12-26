@@ -190,7 +190,8 @@ constants and shifts (444 → 403 instructions) saves 1.
   on every bench, reverted ([scratch/ALLOCATOR_PLAN.md](scratch/ALLOCATOR_PLAN.md)).
 - Map/Set `remove` bulk `move_range` (−52% on its shape, but lru pays +2–6%)
   and tombstone deletion for Map/Set (trades the removal scan for
-  permanently dirtier tables).
+  permanently dirtier tables). Both are moot since groups of 8 slots
+  (2026-12-26): `remove` scans only when the entry's group was full.
 - Donors for enums with data, and a `String.replace_first` donor: by-design
   copies, nothing to win.
 - Adjacent `str`/`ldr` elimination and write-only-slot elimination (unsound at
@@ -206,7 +207,8 @@ constants and shifts (444 → 403 instructions) saves 1.
   knucleotide neutral (±1–2%), but the doubled table capacity costs
   `element_borrow_reads` 12–14% time (+12–22% cycles, +37–41% RSS) and
   `map_remove` +77% RSS / +8% cycles. 3/4 is the memory/cache trade-off;
-  hash mixing (`59c8395a7`) stays.
+  hash mixing (`59c8395a7`) stays. Comparing 8 tags at once (2026-12-26) got
+  the same gain at 3/4: what cost the time was mispredicting how far to walk.
 - Rewriting `String`'s `==`, `<`, `to_string`, `+`, `*` and
   `StringBuilder`'s `append_char`, `append_int`, `take_since` in Nomen over
   `memcmp`/`memcpy` foreign funcs: same output and audit-clean, but lost on
