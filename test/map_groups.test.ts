@@ -3,7 +3,7 @@ import { output_batch } from "./output_batch";
 const batch = output_batch("map_groups");
 
 // Map and Set compare the tags of 8 slots at once, and `remove` pulls entries
-// back into a group that was full.
+// back into a group that was full. A table of 8 slots is walked one by one.
 
 batch.test(
 	"keys that share a few hashes fill, spill over and come back",
@@ -70,10 +70,10 @@ func check = (int size: size > 0, int hashes: hashes > 0, int seed, out int) {
 	if walked != live { bad += 1 }
 	return bad
 }
-Console.write("\\{check(12, 1, 7)} \\{check(60, 1, 8)} \\{check(60, 2, 9)} \\{check(97, 5, 10)} \\{check(400, 90, 11)}")
+Console.write("\\{check(6, 1, 5)} \\{check(6, 4, 6)} \\{check(12, 1, 7)} \\{check(60, 1, 8)} \\{check(60, 2, 9)} \\{check(97, 5, 10)} \\{check(400, 90, 11)}")
 `,
 	"map_groups_weak",
-	"0 0 0 0 0",
+	"0 0 0 0 0 0 0",
 );
 
 batch.test(

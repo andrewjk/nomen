@@ -20,6 +20,12 @@
 // most lookups, hit or miss, take the same branches: walking slot by slot, how
 // far to walk was a mispredicted branch on nearly every lookup.
 //
+// The smallest table, 8 slots, is the exception: it is walked slot by slot from
+// the key's home slot (`tag & 7`). The walks are short, and the CPU can guess
+// them and run ahead, where a group's comparison has to wait for the last change
+// to the table: back-to-back changes to a small map cost up to three times as
+// much in groups. Bigger tables lose more to wrong guesses than they gain.
+//
 // The capacity is a power of two and at least 8 (it doubles on rehash), so
 // `tag & (cap - 8)` is the first slot of the home group, for any hash. It comes
 // from the control word, so rehash and `remove` never call `key.hash()` again.
@@ -151,13 +157,11 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			// find_slot's probe, inlined: a hit returns from inside the loop,
 			// so the found slot's tag isn't loaded a second time to tell a
 			// hit from an empty slot.
-			const last = cap - 8
-			var g = (h as int) & last
-			while true {
-				var hits = self.used.match_u32(g, h)
-				while hits != 0 {
-					const i = g + self.used.first_match(hits)
-					if self.keys.load(i) == key {
+			if cap == 8 {
+				var i = (h as int) & (cap - 1)
+				var tag = self.used.load_u32(i)
+				while tag != 0 {
+					if tag == h && self.keys.load(i) == key {
 						// Folded per instantiation: a map whose values aren't
 						// numbers keeps only the panic arm, so its C/asm never
 						// mentions `+` on them.
@@ -168,14 +172,37 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 						}
 						return
 					}
-					hits = hits & (hits - 1)
+					i = (i + 1) & (cap - 1)
+					tag = self.used.load_u32(i)
 				}
-				const free = self.used.match_u32(g, 0)
-				if free != 0 {
-					idx = g + self.used.first_match(free)
-					break
+				idx = i
+			} else {
+				const last = cap - 8
+				var g = (h as int) & last
+				while true {
+					var hits = self.used.match_u32(g, h)
+					while hits != 0 {
+						const i = g + self.used.first_match(hits)
+						if self.keys.load(i) == key {
+							// Folded per instantiation: a map whose values aren't
+							// numbers keeps only the panic arm, so its C/asm never
+							// mentions `+` on them.
+							if TV_IS_NUMBER {
+								self.values.store(i, self.values.load(i) + amount)
+							} else {
+								panic("Map.add needs number values")
+							}
+							return
+						}
+						hits = hits & (hits - 1)
+					}
+					const free = self.used.match_u32(g, 0)
+					if free != 0 {
+						idx = g + self.used.first_match(free)
+						break
+					}
+					g = (g + 8) & last
 				}
-				g = (g + 8) & last
 			}
 		}
 		self.add_insert(mv key, amount, h, idx)
@@ -189,13 +216,11 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		var idx = -1
 		const cap = self.keys.cap
 		if cap > 0 {
-			const last = cap - 8
-			var g = (h as int) & last
-			while true {
-				var hits = self.used.match_u32(g, h)
-				while hits != 0 {
-					const i = g + self.used.first_match(hits)
-					if self.keys.load(i) == key {
+			if cap == 8 {
+				var i = (h as int) & (cap - 1)
+				var tag = self.used.load_u32(i)
+				while tag != 0 {
+					if tag == h && self.keys.load(i) == key {
 						if TV_IS_NUMBER {
 							self.values.store(i, self.values.load(i) + amount)
 						} else {
@@ -203,14 +228,34 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 						}
 						return
 					}
-					hits = hits & (hits - 1)
+					i = (i + 1) & (cap - 1)
+					tag = self.used.load_u32(i)
 				}
-				const free = self.used.match_u32(g, 0)
-				if free != 0 {
-					idx = g + self.used.first_match(free)
-					break
+				idx = i
+			} else {
+				const last = cap - 8
+				var g = (h as int) & last
+				while true {
+					var hits = self.used.match_u32(g, h)
+					while hits != 0 {
+						const i = g + self.used.first_match(hits)
+						if self.keys.load(i) == key {
+							if TV_IS_NUMBER {
+								self.values.store(i, self.values.load(i) + amount)
+							} else {
+								panic("Map.add needs number values")
+							}
+							return
+						}
+						hits = hits & (hits - 1)
+					}
+					const free = self.used.match_u32(g, 0)
+					if free != 0 {
+						idx = g + self.used.first_match(free)
+						break
+					}
+					g = (g + 8) & last
 				}
-				g = (g + 8) & last
 			}
 		}
 		if TK_NEEDS_STRDUP {
@@ -389,6 +434,18 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
+		if cap == 8 {
+			var i = (h as int) & (cap - 1)
+			var tag = self.used.load_u32(i)
+			while tag != 0 {
+				if tag == h && self.keys.load(i) == key {
+					return self.values.load(i)
+				}
+				i = (i + 1) & (cap - 1)
+				tag = self.used.load_u32(i)
+			}
+			return 0
+		}
 		const last = cap - 8
 		var g = (h as int) & last
 		while true {
@@ -419,6 +476,18 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
+		if cap == 8 {
+			var i = (h as int) & (cap - 1)
+			var tag = self.used.load_u32(i)
+			while tag != 0 {
+				if tag == h && self.keys.load(i) == key {
+					return self.values.load(i)
+				}
+				i = (i + 1) & (cap - 1)
+				tag = self.used.load_u32(i)
+			}
+			return fallback
+		}
 		const last = cap - 8
 		var g = (h as int) & last
 		while true {
@@ -491,6 +560,18 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		}
 		const h = hash_tag(key.hash())
 		// find_slot's probe, inlined (as in Map.add).
+		if cap == 8 {
+			var i = (h as int) & (cap - 1)
+			var tag = self.used.load_u32(i)
+			while tag != 0 {
+				if tag == h && self.keys.load(i) == key {
+					return true
+				}
+				i = (i + 1) & (cap - 1)
+				tag = self.used.load_u32(i)
+			}
+			return false
+		}
 		const last = cap - 8
 		var g = (h as int) & last
 		while true {
@@ -522,40 +603,62 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		if self.used.load_u32(idx) == 0 {
 			return
 		}
-		// Emptying a slot of a group that still had an empty one is all there
-		// is to do: no entry ever went past that group. If the group was full,
-		// an entry in a later group may only be there because of it, and would
-		// be cut off by the new empty slot. So look through the groups after it
-		// for an entry whose home is this group or an earlier one (counting
-		// forward from the home, `gap`'s group comes first), and move it into
-		// the gap, which leaves a gap to deal with in its own group. A group
-		// with an empty slot is the last one to look at. No tombstones, so
-		// lookups never slow down as entries come and go. The home comes from
-		// the tag, which moves with the entry.
+		// No tombstones, so lookups never slow down as entries come and go. An
+		// entry's home comes from its tag, which moves with it.
 		var gap = idx
-		const last = cap - 8
-		var g = idx & last
-		var next = g
-		var full = self.used.match_u32(g, 0) == 0
-		while full {
-			next = (next + 8) & last
-			full = self.used.match_u32(next, 0) == 0
-			var k = next
-			while k < next + 8; k += 1 {
+		if cap == 8 {
+			// Slot by slot: `k` scans ahead of the gap, and an entry moves back
+			// if the gap is on its way from its home. The rest stay put, but the
+			// scan goes on, since a later one may still belong behind the gap.
+			const mask = cap - 1
+			var k = idx
+			while true {
+				k = (k + 1) & mask
 				const tag = self.used.load_u32(k)
-				const home = (tag as int) & last
-				if tag != 0 && ((g - home) & last) < ((next - home) & last) {
-					// shift_T (not store_T): transfers the entry's owned pointers
-					// wholesale and reclaims the displaced slot's value. store_T
-					// would strdup a fresh copy into gap while leaving the source
-					// slot's pointer stranded at the vacated slot — leaked once
-					// used.store marks it empty (the buffer destroy skips it).
+				if tag == 0 {
+					break
+				}
+				const home = tag as int
+				if ((gap - home) & mask) < ((k - home) & mask) {
 					self.keys.shift(gap, k)
 					self.values.shift(gap, k)
 					self.used.store_u32(gap, tag)
 					gap = k
-					g = next
-					break
+				}
+			}
+		} else {
+			// Emptying a slot of a group that still had an empty one is all there
+			// is to do: no entry ever went past that group. If the group was
+			// full, an entry in a later group may only be there because of it,
+			// and would be cut off by the new empty slot. So look through the
+			// groups after it for an entry whose home is this group or an earlier
+			// one (counting forward from the home, the gap's group comes first),
+			// and move it into the gap, which leaves a gap to deal with in its
+			// own group. A group with an empty slot is the last one to look at.
+			const last = cap - 8
+			var g = idx & last
+			var next = g
+			var full = self.used.match_u32(g, 0) == 0
+			while full {
+				next = (next + 8) & last
+				full = self.used.match_u32(next, 0) == 0
+				var k = next
+				while k < next + 8; k += 1 {
+					const tag = self.used.load_u32(k)
+					const home = (tag as int) & last
+					if tag != 0 && ((g - home) & last) < ((next - home) & last) {
+						// shift_T (not store_T): transfers the entry's owned pointers
+						// wholesale and reclaims the displaced slot's value. store_T
+						// would strdup a fresh copy into gap while leaving the source
+						// slot's pointer stranded at the vacated slot — leaked once
+						// used.store marks it empty (the buffer destroy skips it).
+						self.keys.shift(gap, k)
+						self.values.shift(gap, k)
+						self.used.store_u32(gap, tag)
+						gap = k
+						g = next
+						break
+					}
 				}
 			}
 		}
@@ -693,6 +796,18 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// slot of a group. One comparison looks at a group's 8 tags: a match
 		// still goes through `==`, and a group with an empty slot ends the
 		// walk, since an entry only moves on from a group that was full.
+		if cap == 8 {
+			var i = (h as int) & (cap - 1)
+			var tag = self.used.load_u32(i)
+			while tag != 0 {
+				if tag == h && self.keys.load(i) == key {
+					return i
+				}
+				i = (i + 1) & (cap - 1)
+				tag = self.used.load_u32(i)
+			}
+			return i
+		}
 		const last = cap - 8
 		var g = (h as int) & last
 		while true {
@@ -710,6 +825,24 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			}
 			g = (g + 8) & last
 		}
+	}
+
+	// The empty slot where a key that isn't in the table yet goes.
+	internal func free_slot = (self, uint32 h, int cap, out int: out >= 0 && out < cap) {
+		if cap == 8 {
+			var i = (h as int) & (cap - 1)
+			while self.used.load_u32(i) != 0 {
+				i = (i + 1) & (cap - 1)
+			}
+			return i
+		}
+		var g = (h as int) & (cap - 8)
+		var free = self.used.match_u32(g, 0)
+		while free == 0 {
+			g = (g + 8) & (cap - 8)
+			free = self.used.match_u32(g, 0)
+		}
+		return g + self.used.first_match(free)
 	}
 
 	/**
@@ -747,13 +880,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 				var TK k = old_keys.move(i)
 				var TV v = old_values.move(i)
 				const h = old_used.load_u32(i)
-				var g = (h as int) & (new_cap - 8)
-				var free = self.used.match_u32(g, 0)
-				while free == 0 {
-					g = (g + 8) & (new_cap - 8)
-					free = self.used.match_u32(g, 0)
-				}
-				const idx = g + self.used.first_match(free)
+				const idx = self.free_slot(h, new_cap)
 				self.used.store_u32(idx, h)
 				self.keys.store(idx, k)
 				self.values.store(idx, v)

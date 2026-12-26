@@ -111,5 +111,9 @@ name = "wordcount"
 path = "wordcount1.rs"
 
 [[bin]]
+name = "carts"
+path = "carts1.rs"
+
+[[bin]]
 name = "orders"
 path = "orders1.rs"

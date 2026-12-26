@@ -46,6 +46,7 @@ Each has a version in `nomen/`, `go/`, `zig/src/` and `rust/`; the sizes are in 
 | components       | Connected components of a sparse graph: indirect int loads and stores    |
 | particles        | Particle step over four parallel float lists (a struct of arrays)        |
 | wordcount        | Splits a text into words, lower-cases and counts them in a hash map      |
+| carts            | A small map and set per shopping cart: add, remove, look up and total    |
 | orders           | CSV sales report: split lines, parse fields, group by customer, sort     |
 | fibonacci        | Naive recursion: the sum of fib(0..40)                                   |
 | loops            | A 10k × 100k nested loop with a `%`, adding into an int32 array          |

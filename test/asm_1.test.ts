@@ -1202,7 +1202,16 @@ describe("asm_copy_fold", () => {
 	test("copy fold -- a result that is still read keeps its register", () => {
 		const ret = ["f:", "add x0, x22, #1", "mov x22, x0", "cbz x9, f", "ret"];
 		expect(copy_fold_lines(ret)).toBe(ret);
-		const read = ["f:", "add x2, x22, #1", "mov x22, x2", "cbz x9, f", "add x0, x2, x3", "ret"];
+		// Read after the copy has changed, and the copy goes on to `f`: both are needed.
+		const read = [
+			"f:",
+			"add x2, x22, #1",
+			"mov x22, x2",
+			"cbz x9, f",
+			"add x22, x22, #1",
+			"add x0, x2, x22",
+			"ret",
+		];
 		expect(copy_fold_lines(read)).toBe(read);
 		const taken = [
 			"f:",

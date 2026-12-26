@@ -1421,6 +1421,10 @@ S/M/L = small/medium/large. Details:
       mispredictions (how many slots to walk, which entries `remove` moves),
       not in codegen. Cycles on lru: −60% (C), −55% (A), and with 50,000
       entries −69% (C), −64% (A); wordcount −16% on both.
+      A table of 8 slots is still walked slot by slot: in groups, small int
+      maps were 10–45% slower in realistic use and up to 3× slower under
+      back-to-back changes. Cut-offs of 16 and 32 slots were no better. The
+      `carts` benchmark covers small maps.
     - Not done: keys and values in one allocation, Swiss-table style.
 15. **mandelbrot's C arm.**
     - Change: keep the four lane arrays in local fixed-size `float[8]`
