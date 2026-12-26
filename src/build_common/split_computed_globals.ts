@@ -140,9 +140,10 @@ function leaves_main(name: string, statements: BaseNode[]): boolean {
  */
 function needs_storage(decl: DeclarationNode, root: BaseNode): boolean {
 	const { type, value } = decl;
+	const { statements } = root as unknown as { statements: BaseNode[] };
 	if (type.is_array || type.is_view || type.is_ref || !value) return false;
-	if (type.name === "string") return !is_literal_text(value);
-	const struct = (root as unknown as { statements: BaseNode[] }).statements.find(
+	if (type.name === "string") return !is_literal_text(value, statements);
+	const struct = statements.find(
 		(s) => s.node_type === "struct" && (s as StructNode).name === mono_type_name(type),
 	) as StructNode | undefined;
 	if (!struct || struct.is_simple_type || struct.is_class) return false;
@@ -151,11 +152,30 @@ function needs_storage(decl: DeclarationNode, root: BaseNode): boolean {
 	return name !== struct.name || !params.every(is_literal);
 }
 
-function is_literal_text(value: BaseNode): boolean {
-	if (value.node_type === "grouped") return is_literal_text((value as GroupedNode).value);
-	if (value.node_type !== "op") return is_literal(value);
+/** Whether `value` is string literals and constants made of them, joined: the
+ *  backends fold those into one literal. */
+function is_literal_text(value: BaseNode, statements: BaseNode[]): boolean {
+	if (is_literal(value)) return true;
+	if (value.node_type === "grouped") {
+		return is_literal_text((value as GroupedNode).value, statements);
+	}
+	if (value.node_type === "value") {
+		const named = statements.find(
+			(s) =>
+				s.node_type === "declare" && (s as DeclarationNode).name === (value as ValueNode).value,
+		) as DeclarationNode | undefined;
+		return (
+			named?.declaration === "const" &&
+			!!named.value &&
+			is_literal_text(
+				named.value,
+				statements.filter((s) => s !== named),
+			)
+		);
+	}
+	if (value.node_type !== "op") return false;
 	const { left_value, right_value } = value as OperationNode;
-	return [left_value, right_value].every((side) => !side || is_literal_text(side));
+	return [left_value, right_value].every((side) => !side || is_literal_text(side, statements));
 }
 
 /** The consts that can be computed at build time, each after those it uses. */

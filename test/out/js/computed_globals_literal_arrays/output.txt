@@ -1,0 +1,4 @@
+3 2 3 6 2.5 ab ab 2 2 st abc123
+3 9 3 13 2.5 q ab 2 2 st qrs193
+3 8 9 24 2.5 q ab 2 2 st qrs789
+6 7 8

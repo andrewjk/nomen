@@ -69,6 +69,8 @@ export function prepare_global_store(
 		// (A `const` of literals is data, which every function can read.)
 		const is_fixed = !!type.is_array && !!type.length && is_literal && !is_constant;
 		if (!is_dynamic && !is_fixed && !(is_enum && !is_constant)) return;
+		// (No System library, so nothing to build.)
+		if (type.is_array && !status.traits.some((t) => t.name === "Copyable")) return;
 		// Every function reads it as the heap array it is.
 		if (is_dynamic) type.storage_kind = "heap_array";
 		const inner = clone_type(type);

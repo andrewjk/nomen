@@ -4,7 +4,6 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { keep_values_first } from "./eval_order.ts";
 import type_from_value_node from "./type_from_value_node.ts";
-import { wrapped_type_arg } from "./wrapped_args.ts";
 
 /**
  * Hoist any non-value params that produce a struct rvalue into temporary
@@ -53,15 +52,9 @@ export default function hoist_struct_params(
 		const at = status.allocations.length;
 		status.allocations.push(hoisted);
 		const temp = new ValueNode(param.start, declaration_name, param_type);
-		// A tuple's init stores a generic argument's wrapper (`_Wrap_Arr_int`,
-		// from `Task.all`'s `[A, B]`) as it is: the temp moves in.
-		if (
-			constructor.name.startsWith("_Tuple_") &&
-			struct?.is_owning &&
-			!!wrapped_type_arg(struct.name)
-		) {
-			temp.is_moved = true;
-		}
+		// A tuple's init stores an owning struct (`[take(), 4]`) as it is: the
+		// temp moves in.
+		if (constructor.name.startsWith("_Tuple_") && struct?.is_owning) temp.is_moved = true;
 		constructor.params[i] = temp;
 		// The values before it still run first.
 		keep_values_first(constructor.params, i, at, status);

@@ -3521,7 +3521,8 @@ export function emit_string_field_strdups_at(
 /**
  * Free the string fields recorded as owned by the tuple local `name`
  * (`heap_string_tuple_fields`), at a scope exit or a return. Returns
- * whether it had records to free.
+ * whether that is all its cleanup: a tuple that also holds an owning struct
+ * (`[make(), "a" + "b"]`) still has its struct's destroy to run.
  */
 export function emit_tuple_record_frees(status: BuildStatus, name: string): boolean {
 	const field_offsets = status.heap_string_tuple_fields?.get(name);
@@ -3533,7 +3534,11 @@ export function emit_tuple_record_frees(status: BuildStatus, name: string): bool
 		emit_asm(status, `ldr x0, [x0, #${field_offset}]\n`);
 		emit_free(status);
 	}
-	return true;
+	const decl = all_scope_frames(status)
+		.flat()
+		.findLast((d) => d.name === name);
+	const tuple = decl && resolve_decl_struct(decl, status);
+	return !tuple || !struct_needs_destroy(tuple.struct_type, status);
 }
 
 /** The frame-slot name of a func local's runtime "owns its closure" flag. */
