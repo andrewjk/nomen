@@ -1,72 +1,77 @@
-# Nomen vs. Ultra
+# Ultra
 
 What [UltraLang](https://ultra.leostera.dev/) does differently from Nomen, and
-what is worth taking from it. Written 2026-12-24 against Ultra's `main` branch
-(its spec calls itself v0.83.0). A companion to [BLOOD.md](BLOOD.md), which
-covers some of the same ground.
+what is worth taking from it. Written 2026-12-24 against v0.83.0; updated
+2026-12-25 against v0.88.2 (`fccd15c`) and Nomen `213c5d78c`. A companion to
+[BLOOD.md](BLOOD.md), which covers some of the same ground.
+
+Repo: <https://github.com/leostera/ultralang> | 79 stars, created 2026-12-17 |
+MIT | Written in Ultra (GitHub labels it JavaScript)
 
 **Sources.** Ultra's site, README, agent manual, language spec, design documents
 (RFDs), benchmark report and issue list. I didn't install Ultra. Its speed and
 size figures are its own claims, except where marked _(ran)_: those I tried in
-the browser playground on its site. Nomen results marked _(ran)_ come from the
+the browser playground on its site, then at v0.83.0. Nomen results marked _(ran)_ come from the
 current source of this repository, not the installed CLI.
 
 ## Summary
 
 The two languages have little in common. Nomen is a typed language with
 ownership, for people and agents to write. Ultra is a small, low-level language
-for agents to write and people to supervise. It has almost no type safety and
-mostly doesn't free memory, but it has unusually good tools for checking and
-observing a program.
+for agents to write and people to supervise. It has weak type safety and mostly
+doesn't free memory, but it has unusually good tools for checking and observing a
+program.
 
 **So take the tools, not the language.** In order:
 
-| #   | Idea                                                  | Effort | Why                                                                   |
-| --- | ----------------------------------------------------- | ------ | --------------------------------------------------------------------- |
-| 1   | A model checker in `System::Test`                     | S–M    | Library code; we already have a list of state machines to point it at |
-| 2   | Built-in tracing: time and allocations per function   | M      | Finding a slow or allocating function takes outside tools today       |
-| 3   | Measure how well agents write Nomen                   | S      | We ship an agent guide and have never tested it                       |
-| 4   | Simulated faults: torn writes, lost and late messages | M      | Builds on Blood items 1 and 2                                         |
-| 5   | Scan our own code for repeated patterns               | S      | Evidence for which language feature to do next                        |
-| 6   | Restart policies for long-running tasks               | M      | Small library piece; needs a use case first                           |
+| #   | Idea                                                  | Effort | Why                                                                   | Status      |
+| --- | ----------------------------------------------------- | ------ | --------------------------------------------------------------------- | ----------- |
+| 1   | A model checker in `System::Test`                     | S–M    | Library code; we already have a list of state machines to point it at | Not started |
+| 2   | Built-in tracing: time and allocations per function   | M      | Finding a slow or allocating function took outside tools              | **Built**   |
+| 3   | Measure how well agents write Nomen                   | S      | We ship an agent guide and have never tested it                       | Not started |
+| 4   | Simulated faults: torn writes, lost and late messages | M      | Builds on Blood items 1 and 2                                         | Not started |
+| 5   | Scan our own code for repeated patterns               | S      | Evidence for which language feature to do next                        | Not started |
+| 6   | Restart policies for long-running tasks               | M      | Small library piece; needs a use case first                           | Not started |
 
-Trying item 1 also turned up [a compiler bug](#found-on-the-way-a-compiler-bug).
+Trying item 1 also turned up [a compiler bug, now fixed](#found-on-the-way-a-compiler-bug-now-fixed).
 
 ## Status of Ultra
 
-- The repository was created on 2026-12-17, a week ago, and has one release
-  (v0.83.0, 2026-12-20).
+- The repository was created on 2026-12-17. It went from v0.83.0 on 20 December
+  to v0.88.2 on the 24th, with three releases on that day alone.
 - The compiler is written in Ultra and emits machine code itself, with no C
   compiler, assembler or linker. It has ten targets across macOS, Linux,
   Windows and WebAssembly.
-- There is no license file, and GitHub reports no license. Take ideas, not code.
-- Nine issues have been filed. Several of the closed ones were wrong results:
+- It is now MIT licensed. It had no license when this was first written.
+- Twenty issues have been filed. Several of the closed ones were wrong results:
   a silently skipped `else` assignment, and arithmetic that reused the wrong
-  register.
+  register. Two of the open ones are about [the model checker](#where-the-two-can-disagree).
+- It keeps adding what its own survey found missing: enums with data, exhaustive
+  `match`, `Result`, struct layout control, and a UI library modelled on Blood's.
 
 As with Blood, treat it as a source of ideas, not as proof that they last.
 
 ## Side by side
 
-| Area              | Ultra                                                            | Nomen                                                   |
-| ----------------- | ---------------------------------------------------------------- | ------------------------------------------------------- |
-| Written by        | Agents; its first design made human readability a non-goal       | People and agents                                       |
-| Kinds of function | `fn` (pure), `tx` (state change), `io` (anything), `fiber`       | `func`                                                  |
-| Types             | Mostly 64-bit integers; `vec` holds only `i64`                   | Structs, enums, generics, traits, nullables             |
-| Strings           | Pointer and length, often passed separately                      | `string` carries its length                             |
-| Errors            | Sentinel numbers such as `-1` and `-2`                           | `T ! E`, `checked` enums, exhaustive `match`            |
-| Memory            | Bump allocation; most memory is kept until the program ends      | Ownership, freed at a known point                       |
-| Raw pointers      | Anywhere in an `io` function                                     | System library only                                     |
-| Array bounds      | Checked at run time; `bytes` reads outside the range give 0      | `.at(i)` must be proved at compile time                 |
-| State rules       | `state` / `inv` / `tx`, explored by a built-in model checker     | Constraints on parameters, fields and variables         |
-| Side effects      | Every function must declare them: `# @effects(read,io)`          | Not visible in signatures                               |
-| Concurrency       | Fibers, OS threads, actors with supervisors                      | `async { }`, `Coroutine`, `Thread`, `Channel`, `Locked` |
-| A task that dies  | A supervisor can restart it                                      | `panic` ends the whole program _(ran)_                  |
-| Live updates      | Saved state moves to a new version, with rollback                | None                                                    |
-| Tracing           | `--trace`, `probe "name" a b`                                    | None built in; `--audit` checks memory                  |
-| Tests             | Inline `test` blocks, fault simulation with replay and shrinking | `*.test.nm` files, benchmarks, leak audit               |
-| Backends          | Own machine code and linker for all ten targets                  | Own AArch64 assembly, C, JavaScript; links with `clang` |
-| UI                | None built in; the games use SDL2                                | Native AppKit controls                                  |
+| Area              | Ultra                                                                | Nomen                                                   |
+| ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------- |
+| Written by        | Agents; its first design made human readability a non-goal           | People and agents                                       |
+| Kinds of function | `fn`, `tx` (state change), `fiber`; `io` is now an old name for `fn` | `func`                                                  |
+| Types             | Mostly 64-bit integers; structs, and since v0.83 enums with data     | Structs, enums, generics, traits, nullables             |
+| Strings           | A pointer to zero-ended text; a pointer-and-length form is proposed  | `string` carries its length                             |
+| Errors            | Mostly sentinel numbers such as `-1`; `Result` exists, little used   | `T ! E`, `checked` enums, exhaustive `match`            |
+| Memory            | Bump allocation; most memory is kept until the program ends          | Ownership, freed at a known point                       |
+| Raw pointers      | Any function whose declared effects allow it                         | System library only                                     |
+| Array bounds      | Checked at run time; `bytes` reads outside the range give 0          | `.at(i)` must be proved at compile time                 |
+| State rules       | `state` / `inv` / `tx`, explored by a built-in model checker         | Constraints on parameters, fields and variables         |
+| Side effects      | Part of every signature: `effects(read, io)`; programs can add names | Not visible in signatures                               |
+| Concurrency       | Fibers, OS threads, actors with supervisors                          | `async { }`, `Coroutine`, `Thread`, `Channel`, `Locked` |
+| A task that dies  | A supervisor can restart it                                          | `panic` ends the whole program _(ran)_                  |
+| Live updates      | Saved state moves to a new version, with rollback                    | None                                                    |
+| Tracing           | `--trace`, `probe "name" a b`                                        | `nomen run --trace`; `--audit` checks memory            |
+| Tests             | Inline `test` blocks, fault simulation with replay and shrinking     | `*.test.nm` files, benchmarks, leak audit               |
+| Backends          | Own machine code and linker for all ten targets                      | Own AArch64 assembly, C, JavaScript; links with `clang` |
+| UI                | Draws its own controls, for macOS, Linux and browsers                | Native AppKit controls                                  |
 
 ## What the site says and what the docs say
 
@@ -78,15 +83,22 @@ Three places where Ultra's own documents are more modest than its home page:
 - **Memory.** The spec used to say that handles are reclaimed on return. RFD0023
   calls that "incorrect for the self-hosted toolchain". Only small functions
   that make no ordinary calls and return no allocation get their memory back.
+  RFD0024, a draft, extends this to large temporaries under the same conditions.
 - **Safety.** A function that reads memory at an address computed from its input
   compiles and runs in the playground without a warning _(ran)_.
 
 The documents are frank about these limits, which makes the rest easier to trust.
 
+[Issue 15](https://github.com/leostera/ultralang/issues/15) is an outside view: one
+app written in both Ultra and Blood. On v0.83.0, a number passed as `bytes`
+compiled and crashed, and an out-of-range list access was silently ignored. The
+issue is closed; I didn't check whether each part was fixed.
+
 ## Where Nomen is ahead
 
 RFD0020 is Ultra's survey of its own 176,000 lines. It lists the features whose
-absence costs the most. Nomen has nearly all of them:
+absence cost the most, some of which Ultra has added since. Nomen has nearly all
+of them:
 
 | What Ultra found missing                                       | Nomen today                         |
 | -------------------------------------------------------------- | ----------------------------------- |
@@ -121,7 +133,23 @@ tx SELL ()
 The playground answers `init → SELL → SELL → SELL` in 0.3 ms _(ran)_. A model too
 large to finish is reported as "Limited", with the number of states checked, not
 as a pass _(ran)_. `ultra check` reads the same `tx` source that the program
-runs, so the model can't drift from the implementation.
+runs, so there is no separate model to keep up to date.
+
+### Where the two can disagree
+
+Reading the same source isn't enough, because the checker and the compiled program
+each have their own idea of what it means. Two open issues show the checker
+reporting `exhaustive:true` for a rule the program then breaks:
+
+- [Issue 17](https://github.com/leostera/ultralang/issues/17): the checker treats a
+  failed `guard` as undoing the whole step. The running program keeps the writes
+  made before it.
+- [Issue 18](https://github.com/leostera/ultralang/issues/18): the checker tries only
+  arguments inside the declared range. The running program accepts any.
+
+A third, [issue 16](https://github.com/leostera/ultralang/issues/16), was the same
+kind of bug in operator grouping, and is closed. A checker in Nomen avoids this by
+calling the compiled `step` function. Don't add a separate evaluator for speed.
 
 **Nomen today.** Nothing, but it needs no language support. A 50-line breadth-first
 search in plain Nomen finds the same bug and passes the corrected version, on
@@ -129,7 +157,7 @@ both backends _(ran)_. BLOOD.md put model checking under "Later, if at all". I'd
 move it up, for two reasons:
 
 - It is much smaller than it looked.
-- [docs/STATE_MACHINES.md](docs/STATE_MACHINES.md) already lists fifteen runtime
+- [STATE_MACHINES.md](../STATE_MACHINES.md) already lists fifteen runtime
   state machines, several with the kind of bug this finds: a second `start()`, a
   double close, a flag that is never reset.
 
@@ -152,8 +180,10 @@ pub func test_task_lifecycle = (ref Tester t) {
   pass.
 - Report events that never applied. They usually mean the model is wrong. Ultra
   does this too.
+- Name the events that were tried. The search covers only the ones you list, which
+  is the gap behind issue 18.
 - Encourage programs to call the same `step` function that the test checks.
-  That gives Ultra's no-drift property without new syntax.
+  Then what was checked is what runs.
 
 Start with a state machine written in Nomen. The `Task` runtime is generated C and
 assembly, so a model of it would be a separate copy.
@@ -179,12 +209,12 @@ events.
 `probe "name" a b` adds your own events. Events go into a fixed-size buffer that
 overwrites the oldest, so tracing itself doesn't allocate.
 
-**Nomen today.** Function names survive into the binary, so `sample` works
+**Nomen before this.** Function names survive into the binary, so `sample` works
 _(ran)_, and FOLLOWUP explains how to use `xctrace`. Both are macOS tools that
 need explaining. Neither says which function allocates. `--audit` wraps every
 allocation already, but it reports leaks, not who allocated.
 
-**Take it in stages:**
+**The plan was three stages,** all now built:
 
 1. **Allocations per function,** on top of `--audit`. The wrapper is there; it
    needs to know which function called it. This is the part no outside tool
@@ -222,6 +252,18 @@ the mistakes a test like this would count.
   stopped each failure**. We have stable error codes, so this ranks the
   diagnostics and guide sections that need work. Ultra doesn't have that.
 - Run it by hand before a release, not in CI. It costs money and the results vary.
+
+**Use the same method to choose features.** Before adding enums with data, Ultra
+compared three designs: it wrote reference solutions, planted four bugs, and ran 72
+trials across three models
+([report](https://github.com/leostera/ultralang/blob/main/evals/sum-types/REPORT.md)).
+It reports that data-carrying enums caught 4 of 4 planted bugs at compile time,
+against 1 of 4 for the others. The planted bugs are the useful part: they need no
+model, cost nothing to rerun and give a clear answer. For the next open syntax
+question (`defer`, named constrained types), write five tasks in each form, plant
+the mistakes it should prevent, and count what the checker catches. Treat the model
+results as a hint. Trials per design were few, and on first-try passes the new enums
+only tied with the old design.
 
 Don't chase token counts. Ultra's five programs take 1,717 tokens against 1,731
 for Python, but the model must first read a spec to write them, as Ultra's own
@@ -281,7 +323,10 @@ Skip actors. docs/ASYNC.md already chose `Locked<T>` over them.
 
 BLOOD.md item 6 and CODE_REVIEW leave open whether signatures should declare side
 effects. Ultra has just tried it on its whole compiler: every function declares
-`pure` or a list from `read, write, alloc, io, state, trap`. What it reports:
+`pure` or a list from `read, write, alloc, io, state, trap`. This began as comments
+and is now
+[part of the signature](https://github.com/leostera/ultralang/blob/main/docs/rfds/RFD0025-scalar-call-effects.md),
+and a program can add effects of its own, such as `effect net`. What it reports:
 
 - **Checking is cheap:** about 0.14% more build time, within the noise.
 - **It doesn't make programs faster.** Reusing the result of a repeated `pure`
@@ -298,6 +343,11 @@ them.
 
 ## Smaller things worth taking
 
+- **Check the optimizer's output.** `--verify-opt` checks the compiler's
+  intermediate code and register assignment after optimization.
+  [Alien](ALIEN.md) does the same and calls it its best source of real bugs. For our
+  AArch64 backend, start with one rule: no value that is live across a call sits in a
+  register the call may overwrite. Run it in tests, not in user builds.
 - **`nomen spec`.** `ultra spec` prints the language guide, so an agent can read
   the version that matches its compiler. Ours is copied at `init` and goes stale
   when the CLI is updated. `nomen spec` today prints the help _(ran, 0.17.4)_.
@@ -329,7 +379,7 @@ them.
 - **Live updates.** The working part moves saved numbers between versions. Nomen
   structs own memory, so doing this safely would be far harder, and nobody has
   asked for it.
-- **Effect lists in comments,** required on every function.
+- **Effect lists** required on every function.
 - **Actors and typed message protocols.** `Channel` of an enum with an exhaustive
   `match` gives the same checks.
 - **Its memory model.** Ours is the better answer.
@@ -340,7 +390,8 @@ them.
 Ultra claims to beat `clang -O3` on `fib(38)` (126.5 ms against 126.7), ripgrep on
 one 100 MB file (23 ms against 29), and a C server on one core. I reproduced none
 of them. The first is a tie. The second is one file, and the report says ripgrep
-still wins on large folders. They mostly show careful work on particular loops,
+still wins on large folders. Its new benchmark suite counts source length as a third of
+the score, so its overall score isn't a speed result. They mostly show careful work on particular loops,
 and say little about ordinary code, where memory that is never freed also makes
 allocation look cheap.
 
@@ -354,8 +405,7 @@ returned a `List<T>` didn't compile on C either. Both now work, so `step` and
 ## Suggested order
 
 1. Item 1, starting with a state machine written in Nomen.
-2. Item 2, stage 1 (allocations per function).
-3. Item 3, before the next round of guide or diagnostic work.
-4. Item 5, before choosing the next language feature.
-5. Item 4, after Blood items 1 and 2.
-6. Item 6, when a program needs it.
+2. Item 3, before the next round of guide or diagnostic work.
+3. Item 5, before choosing the next language feature.
+4. Item 4, after Blood items 1 and 2.
+5. Item 6, when a program needs it.

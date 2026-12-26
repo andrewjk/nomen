@@ -1,13 +1,17 @@
-# Nomen vs. Blood
+# Blood
 
 What [Blood](https://blood-lang.org/) does differently from Nomen, and what is
-worth taking from it. Written 2026-12-23 against Blood 0.0.19.
+worth taking from it. Written 2026-12-23 against Blood 0.0.19; updated
+2026-12-25 against 0.0.22 (`c953354`) and Nomen `213c5d78c`.
 
-**Sources.** Blood's site, README, agent skill, guides, security policy and
-package READMEs. Apart from the five benchmarks at the end, Blood was not run,
-so its behaviour and speed figures below are its own claims. Statements about Nomen come from SPEC.md,
-`docs/` and `core/`; the ones marked _(ran)_ were checked by running a program
-on the current `main`.
+Repo: <https://github.com/anomalyco/blood> | 9,718 stars, created 2026-12-12 |
+MIT | Written in Blood (GitHub labels it C)
+
+**Sources.** Blood's site, README, agent skill, guides, ownership rules, security
+policy and package READMEs. Apart from the five benchmarks at the end, Blood was
+not run, so its behaviour and speed figures below are its own claims. Statements
+about Nomen come from SPEC.md, `docs/` and `core/`; the ones marked _(ran)_ were
+checked by running a program when this was first written, on 2026-12-23.
 
 ## Summary
 
@@ -35,7 +39,9 @@ What to take, in order:
 | 6   | Declared services (`needs` / `provide`)              | L      | The largest idea; do a design first                         |
 | 7   | Caching checks and test results                      | L      | Biggest day-to-day gain, but a compiler architecture change |
 
-Smaller items are listed [further down](#smaller-things-worth-taking).
+None of the seven has been started in Nomen as of 2026-12-25. Items 1 to 4 are
+also in the ranking across all languages in [SUMMARY.md](SUMMARY.md). Smaller
+items are listed [further down](#smaller-things-worth-taking).
 
 ## Status of Blood
 
@@ -71,7 +77,7 @@ So treat it as a source of ideas, not as evidence that they hold up over time.
 | Function contracts | `requires` / `ensures`, checked at run time                     | Parameter constraints and `out:` effects, checked at compile time |
 | Errors             | `fails { E }`, `?`, `??`, `try` / `catch`                       | `T ! E`, postfix `!`, `!!`, `try` / `catch`                       |
 | Outside effects    | `needs { Fs, Clock }`, supplied by `provide { … }`              | Not visible in signatures                                         |
-| Closures           | Can only be passed directly as an argument; can't be stored     | Can be stored and can own captures                                |
+| Closures           | One that captures can only be passed directly as an argument    | Can be stored and can own captures                                |
 | Concurrency        | `scope`, `fork`, `all`, `race`, `race_ok`, `max_concurrency`    | `async { }`, `Task.all`, `Task.race`, `Task.any`, `timeout`       |
 | Unsafe code        | `std`, the compiler and local packages that declare `ffi`       | System library only; any code may declare a `foreign func`        |
 | Compile-time code  | `@derive` calls a Blood function                                | `#if` / `#for` / `META`, attributes; no compile-time calls        |
@@ -89,8 +95,10 @@ Don't trade these away.
   of the signature and costs nothing at run time.
 - **Length effects.** `out: self.length += 1` lets a caller keep facts across a
   call. Nothing in the Blood docs I read lets a signature state this.
-- **Storable closures.** Blood's can't live in a local or a field, which rules
-  out ordinary event-handler registration.
+- **Storable closures.** In Blood, only a closure that captures nothing and can't
+  fail may be kept in a local or a field. Event handlers usually capture, so
+  ordinary handler registration is ruled out for now. Its rules call this
+  "not yet", with a design written down.
 - **Visible ownership transfer.** Blood moves on last use, and some of its
   shortest method names (`Vec.get`, `Map.get`) clone silently; its docs have a
   section warning about it. Nomen makes both visible.
@@ -130,6 +138,8 @@ One lesson from Blood still applies to the prover: when it can't prove a check,
 the check stays in the program. Nomen has no such net, because `.at()` does no
 runtime check, so any mistake in the prover is a memory-safety bug. A debug or
 `--audit` build that keeps the bounds checks anyway would catch the next one.
+The next ones have since turned up: [SUMMARY.md](SUMMARY.md#bugs-found-in-nomen)
+lists them.
 
 ## 1. Property tests with shrinking and replay
 
@@ -181,7 +191,7 @@ passes.
 
 **Nomen today.** `Coroutine.set_cooperative` already gives a single-threaded
 mode, but sleeps and timeouts use the real clock. The planned `Runtime` trait
-(docs/ASYNC.md, roadmap) is not built.
+([ASYNC.md](../ASYNC.md), roadmap) is not built.
 
 **Take it.** Add a test mode where the scheduler owns the clock: when every
 coroutine is parked, jump to the next timer instead of waiting. `Task.sleep_ms`,
@@ -261,6 +271,10 @@ Grant { via: ["http", "tls"], caps: [.Fs] }
 `blood pkg add` prints the lines to paste. A new request in an update needs a new
 grant, so a formatting library that suddenly wants the network is caught.
 
+Its guide states two limits. A package in your own workspace that sets no `caps`
+may use everything, and `caps` doesn't cover a service the caller passes in. A
+package allowed to run native code has all of the program's privileges.
+
 **Nomen today.** Raw blocks and pointers are locked to the System library, which
 is a stronger starting point than most languages have. But a `foreign func` can
 be declared anywhere, and it "run[s] native code, outside the compiler's memory
@@ -277,6 +291,9 @@ manifest to say so _(ran)_.
    `Http`, `Process`, `Env`) with a capability, work out what each dependency
    reaches, and compare it with a `"capabilities"` list. Record the result in
    `package.lock.jsonc` so `nomen update` can report any change.
+
+The gap has widened slightly since this was written: the C backend can now call
+foreign functions that no header declares (`481bd4574`).
 
 Neither step needs new syntax or signature changes. Do this while there are few
 packages; adding it later would break them.
@@ -353,8 +370,21 @@ seconds with the installed 0.17.4 _(ran)_, so nearly all of that is fixed cost.
    generics, which are checked per instantiation. This is a large change to a
    checker built around mutable status objects.
 
+Blood has a cost here that Nomen avoids. It infers what a function's result
+points into and what the function changes, so editing a body can make a caller
+fail. Nomen declares those facts (`ref self { data }`, `ref out T`) and checks
+the body against them, so the error stays in the function that was edited. Keep
+that in mind when anyone proposes inferring more.
+
 ## Smaller things worth taking
 
+- **A one-page rule list for ownership.** [Blood's](https://github.com/anomalyco/blood/blob/HEAD/docs/features/ownership-spec.md)
+  has sixteen short numbered rules. Each links to a program that compiles or one
+  that is refused, with its error code, and rule 15 is marked as not built.
+  Nomen's rules are spread across SPEC.md and `docs/MEMORY.md`. The same page
+  here, with its programs kept as tests in `test/spec/`, would suit the site and
+  `NOMEN_AGENTS.md`. It needs no compiler change, and rules that are hard to
+  state are usually hard to follow.
 - **`defer` / `errdefer`.** Already in CODE_REVIEW Tier 2. Blood's rules are a
   good starting point: runs in reverse order on every structured exit; `errdefer`
   runs only on failure and can't itself fail; jumping out of one is an error.
@@ -378,10 +408,13 @@ seconds with the installed 0.17.4 _(ran)_, so nearly all of that is fixed cost.
   signatures and callers without opening files. The language server has most of
   the data.
 - **Test the agent guide.** Blood checks its skill's examples in CI and generates
-  its library signatures from source. `NOMEN_AGENTS.md` says "There is no
+  its library signatures from source; `blood guide <topic>` prints sections built
+  into the binary. `nomen docs --json` already produces the signatures.
+  `NOMEN_AGENTS.md` still says "There is no
   `throw`/`try`/`catch`", but SPEC documents `try / catch`: the drift this
   prevents.
-- **`--version`.** `nomen --version` fails with a stack trace _(ran, 0.17.4)_.
+- **`--version`.** `nomen --version` still fails with a stack trace _(ran again at
+  `213c5d78c`)_.
 
 ## Later, if at all
 
@@ -398,7 +431,7 @@ seconds with the installed 0.17.4 _(ran)_, so nearly all of that is fixed cost.
 
 ## Not worth taking
 
-- **Closures that can't be stored.** It simplifies Blood's checker, but Nomen's
+- **Capturing closures that can't be stored.** It simplifies Blood's checker, but Nomen's
   handlers depend on storing them.
 - **`let` as mutable by default,** and moving on last use. Both hide things Nomen
   shows on purpose.
@@ -450,3 +483,5 @@ library together, and would show where they are slow.
 4. Item 7, stage 1.
 5. Item 4.
 6. A design document for item 6, using what items 2 and 5 teach.
+
+The rule list and the smaller items can be done at any time.
