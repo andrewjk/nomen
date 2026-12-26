@@ -20,6 +20,17 @@ pub struct Format {
 	// `k` one less), so nothing is ever lost. Exponents, values from 2^63 up or closer
 	// to zero than 2^-11, and more than 17 places go to snprintf.
 	pub func float_fixed = (float value, string spec, mv out string) {
+		var sb = StringBuilder()
+		Format.append_fixed(ref sb, value, spec)
+		return sb.to_string()
+	}
+
+	/**
+	 * Append `value` to `sb`, formatted by a printf float directive, as `float_fixed` does.
+	 **/
+	// `sb.append("\{x:.2}")` becomes a call of this (check/utils/split_append.ts): the
+	// digits go straight into the builder. The same goes for the two below.
+	pub func append_fixed = (ref StringBuilder sb {}, float value, view string spec) {
 		var zero = false
 		var left = false
 		var width = 0
@@ -52,7 +63,8 @@ pub struct Format {
 		const is_zero = exponent == 0 && mantissa == 0
 		const is_plain = i == spec.length - 1 && spec.at(i) == 'f'
 		if !is_plain || places > 17 || !is_zero && (exponent < 1012 || exponent > 1085) {
-			return Format.float_printf(value, spec)
+			sb.append(Format.float_printf(value, spec.to_string()))
+			return
 		}
 		var uint64 whole = 0
 		var uint64 rest = 0
@@ -111,7 +123,6 @@ pub struct Format {
 		if negative {
 			length += 1
 		}
-		var sb = StringBuilder()
 		if !left && !zero {
 			for _ of length..width {
 				sb.append_char(' ')
@@ -140,7 +151,38 @@ pub struct Format {
 				sb.append_char(' ')
 			}
 		}
-		return sb.to_string()
+	}
+
+	/**
+	 * Append `text` to `sb`, padded with spaces to `width` characters, as `pad` does.
+	 **/
+	pub func append_padded = (ref StringBuilder sb {}, view string text, int width) {
+		for _ of text.length..width {
+			sb.append_char(' ')
+		}
+		sb.append(text)
+		for _ of text.length..(0 - width) {
+			sb.append_char(' ')
+		}
+	}
+
+	/**
+	 * Append `value` to `sb` in base 10, padded with spaces to `width` characters.
+	 **/
+	pub func append_padded_int = (ref StringBuilder sb {}, int value, int width) {
+		var length = if value < 0 -> 2 else -> 1
+		var rem = value / 10
+		while rem != 0 {
+			rem = rem / 10
+			length += 1
+		}
+		for _ of length..width {
+			sb.append_char(' ')
+		}
+		sb.append_int(value)
+		for _ of length..(0 - width) {
+			sb.append_char(' ')
+		}
 	}
 
 	// Any printf float directive, through snprintf: once for the size, once to render.

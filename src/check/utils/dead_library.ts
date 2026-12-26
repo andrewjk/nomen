@@ -1,10 +1,12 @@
 import built_in_types from "../../built_in_types.ts";
+import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import Type from "../../nodes/Type.ts";
 import { format_spec_names } from "./format_spec_arg.ts";
+import { APPEND_NAMES } from "./split_append.ts";
 
 /**
  * Dead library bodies: a whole-program compile checks and builds every
@@ -410,6 +412,13 @@ function collect_names(
 		}
 		for (const spec of (n as Partial<FunctionCallNode>).format_specs ?? []) {
 			if (spec) for (const name of format_spec_names(spec)) add(name);
+		}
+		// `sb.append("\{x:.2}")` appends each piece (split_append.ts).
+		if (n.node_type === "access_func" && (n as AccessFunctionCallNode).name === "append") {
+			const value = (n as AccessFunctionCallNode).params[0] as FunctionCallNode | undefined;
+			if (value?.node_type === "func_call" && value.name.startsWith("_string_interpolate_")) {
+				for (const name of APPEND_NAMES) add(name);
+			}
 		}
 		for (const child of child_nodes(n)) {
 			if (!skip.has(child)) stack.push(child);

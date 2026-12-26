@@ -44,6 +44,7 @@ import { decl_namespace, namespace_label } from "./utils/namespaces.ts";
 import { register_foreign_for_ownership } from "./utils/ownership.ts";
 import { is_owning_struct_type_requiring_move } from "./utils/ownership.ts";
 import resolve_declared_type, { resolve_type_arg_names } from "./utils/resolve_declared_type.ts";
+import { split_append } from "./utils/split_append.ts";
 import { split_swaps } from "./utils/split_swaps.ts";
 import { bind_trait_defaults_for_all } from "./utils/trait_defaults.ts";
 import type_name from "./utils/type_name.ts";
@@ -241,6 +242,8 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	}
 	if (node.node_type === "func") status.function_body_depth = status.scope_depth;
 	for (let i = 0; i < node.statements.length; i++) {
+		const pieces = split_append(node.statements[i], status);
+		if (pieces) node.statements.splice(i, 1, ...pieces);
 		const child = node.statements[i];
 		// Hoisted ELEMENT-BORROW receiver temps registered by this statement
 		// revert on any mutation inside it (a ref-self call rooted at the
