@@ -229,6 +229,7 @@ export function map_method(name: string, map: string, args: string[]): string | 
 		case "set":
 			return `${map}.set(${args[0]}, ${args[1]})`;
 		case "add":
+		case "add_lent":
 			return `__map_add(${map}, ${args[0]}, ${args[1]})`;
 		case "get":
 		case "get_or_panic":

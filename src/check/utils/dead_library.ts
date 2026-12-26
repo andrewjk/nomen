@@ -169,6 +169,8 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 		used.add(name);
 		// An `on_<event>` handler arm polls the control's `take_<event>`
 		// (check/utils/handlers.ts), and a composite's own `tick` forwards it.
+		// `map.add` with a `view` key is `add_lent` (check_access_node).
+		if (name === "add") add_name("add_lent");
 		if (name.startsWith("on_") && name.length > 3) {
 			add_name(`take_${name.slice(3)}`);
 			add_name("tick");

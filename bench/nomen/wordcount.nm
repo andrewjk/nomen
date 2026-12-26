@@ -54,15 +54,6 @@ func make_text = (int words, mv out string) {
 	return sb.to_string()
 }
 
-func count = (ref Map<string, int> counts, view string word) {
-	if counts.has(word) {
-		ref n = counts.get_or_panic(word)
-		n += 1
-	} else {
-		counts.set(word.to_string(), 1)
-	}
-}
-
 // How often each word of a lower-case text occurs.
 func count_words = (view string text, mv out Map<string, int>) {
 	var counts = Map<string, int>()
@@ -71,13 +62,13 @@ func count_words = (view string text, mv out Map<string, int>) {
 		const c = text.at(i)
 		if c < 'a' || c > 'z' {
 			if start >= 0 && start < i {
-				count(ref counts, text.slice(start, i))
+				counts.add(text.slice(start, i), 1)
 			}
 			start = i + 1
 		}
 	}
 	if start >= 0 && start < text.length {
-		count(ref counts, text.slice(start, text.length))
+		counts.add(text.slice(start, text.length), 1)
 	}
 	return counts
 }

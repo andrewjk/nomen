@@ -130,6 +130,8 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	 * counts.add("a", 1)
 	 * const n = counts.get_or("a", 0)   // 2
 	 * ```
+	 *
+	 * With string keys, `key` may be a `view string`: it's copied only when it's a new key.
 	 **/
 	// Same preamble and key insert as `set`; the hit path reads the slot,
 	// adds and writes it back without a second probe. Values are plain
@@ -169,6 +171,37 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			idx = i
 		}
 		self.add_insert(mv key, amount, h, idx)
+	}
+
+	// `add` with a `view` for its key: the checker calls this instead, so that
+	// a string is made only for a key the map doesn't have. Only for string
+	// keys: `TK_NEEDS_STRDUP` drops the copy for every other type.
+	internal func add_lent = (ref self { keys, used, values }, TK key, TV amount) {
+		const h = hash_tag(key.hash())
+		var idx = -1
+		const cap = self.keys.cap
+		if cap > 0 {
+			var i = (h as int) & (cap - 1)
+			var t = self.used.load_u32(i)
+			while t != 0 {
+				if t == h && self.keys.load(i) == key {
+					if TV_IS_NUMBER {
+						self.values.store(i, self.values.load(i) + amount)
+					} else {
+						panic("Map.add needs number values")
+					}
+					return
+				}
+				i = (i + 1) & (cap - 1)
+				t = self.used.load_u32(i)
+			}
+			idx = i
+		}
+		if TK_NEEDS_STRDUP {
+			self.add_insert(key.copy(), amount, h, idx)
+		} else {
+			panic("only a string key can be lent")
+		}
 	}
 
 	// `add`'s miss path: the same preamble and key insert as `set`. `h` is the

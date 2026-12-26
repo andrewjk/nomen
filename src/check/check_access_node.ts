@@ -1490,6 +1490,20 @@ export function check_access_function_node(
 	let func: FunctionNode | undefined;
 	if (struct) {
 		const arg_types = overload_arg_types(node.params, status);
+		// `counts.add(word, 1)` with a `view` for its key: the map copies the
+		// key itself, and only if it's a new one.
+		const [key] = arg_types;
+		if (
+			node.name === "add" &&
+			struct.is_library &&
+			struct.generic_name === "Map" &&
+			key?.name === "string" &&
+			key.is_view &&
+			!key.is_array
+		) {
+			node.name = "add_lent";
+			node.synthesized_access = true;
+		}
 		func = find_function_by_params(struct.functions, node.name, arg_types, node.param_names);
 	}
 

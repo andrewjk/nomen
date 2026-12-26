@@ -150,6 +150,33 @@ Console.write_line("\\{ages.length} \\{float.parse("inf,1".split(",").next())}")
 	);
 
 	batch.test(
+		"a map copies a view key only when it is new",
+		`
+var counts = Map<string, int>()
+var weights = Map<string, float>()
+const text = "b,a,b,c,b,a".to_string()
+for word of text.split(",") {
+	counts.add(word, 1)
+	weights.add(word, 0.5)
+}
+if text.length > 3 {
+	counts.add(text.slice(0, 1), 10)
+}
+counts.add("zz", 4)
+counts.add("b".copy(), 1)
+for i of 0..40 {
+	const key = "k" + (i % 20).to_string()
+	view part = key.slice(0, key.length)
+	counts.add(part, i)
+}
+Console.write("\\{counts.length} \\{counts.get("b")} \\{counts.get("a")} \\{weights.get("b")} ")
+Console.write_line("\\{counts.get("k0")} \\{counts.get("k19")}")
+`,
+		"iterable_lent_key",
+		"24 14 2 1.5 20 58\n",
+	);
+
+	batch.test(
 		"a guard between two variables proves a slice",
 		`
 const text = "one, two".to_string()
