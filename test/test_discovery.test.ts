@@ -155,7 +155,9 @@ function found(source: string, file: string) {
 describe("discovery", () => {
 	test("finds every runnable shape, and nothing in comments, strings or bodies", () => {
 		const names = extract_test_functions(RUNNABLE).map((t) => t.name);
-		expect(names.sort()).toEqual([...RUNNABLE_TESTS, "bench_other_name"].sort());
+		// (`test_per_target` is there twice: once in each arm of an `#if`.)
+		const all = [...RUNNABLE_TESTS, "test_per_target", "bench_other_name"];
+		expect(names.sort()).toEqual(all.sort());
 		expect(
 			extract_test_functions(`
 pub func outer = () {

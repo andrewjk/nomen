@@ -4,6 +4,8 @@ import type Token from "../../src/types/Token.ts";
 // A discovered test function: `pub func <name> = (ref Tester t)`.
 export interface TestFunction {
 	name: string;
+	/** The `#if` condition it is declared under, if any. */
+	when?: string;
 }
 
 // A discovered benchmark: `pub func <name> = (ref Tester t)` whose body calls
@@ -17,10 +19,13 @@ export interface BenchFunction {
 	label: string;
 	// Explicit sample count from `bench_n`, or undefined for the default.
 	samples?: number;
+	/** The `#if` condition it is declared under, if any. */
+	when?: string;
 }
 
 interface FoundTest {
 	name: string;
+	when?: string;
 	/** The name of the Tester parameter. */
 	tester: string;
 	body: Token[];
@@ -35,7 +40,7 @@ const IDENTIFIER = /^[A-Za-z_]\w*$/;
  * the two must agree on what a test is.
  */
 export function extract_test_functions(source: string): TestFunction[] {
-	return find_tests(source).map(({ name }) => ({ name }));
+	return find_tests(source).map(({ name, when }) => (when ? { name, when } : { name }));
 }
 
 /**
@@ -44,11 +49,11 @@ export function extract_test_functions(source: string): TestFunction[] {
  */
 export function extract_bench_functions(source: string): BenchFunction[] {
 	const benches: BenchFunction[] = [];
-	for (const { name, tester, body } of find_tests(source)) {
+	for (const { name, tester, body, when } of find_tests(source)) {
 		for (let i = 0; i < body.length; i++) {
 			const bench = read_bench_call(body, i, tester);
 			if (!bench) continue;
-			benches.push({ name, ...bench });
+			benches.push({ name, ...bench, when });
 			break;
 		}
 	}
@@ -57,35 +62,76 @@ export function extract_bench_functions(source: string): BenchFunction[] {
 
 function find_tests(source: string): FoundTest[] {
 	const tokens = fold_strings(tokenize(source), source);
-	const found = new Map<string, FoundTest>();
-	// The arms of a file-scope `#if`/`#switch` are still file scope.
-	let arm_opens = false;
-	let i = 0;
-	while (i < tokens.length) {
+	const found: FoundTest[] = [];
+	collect_tests(tokens, 0, tokens.length, [], found);
+	return found;
+}
+
+/**
+ * Collect the tests between `i` and `end`, which are at file scope. The arms of
+ * a file-scope `#if`/`#switch` still are: `conditions` is what selects them.
+ */
+function collect_tests(
+	tokens: Token[],
+	i: number,
+	end: number,
+	conditions: string[],
+	found: FoundTest[],
+): void {
+	/** Collect an arm's tests, from its `{`. Returns the index past it. */
+	const collect_arm = (at: number, condition: string[]): number => {
+		const arm_end = skip_group(tokens, at);
+		collect_tests(tokens, at + 1, arm_end - 1, [...conditions, ...condition], found);
+		return arm_end;
+	};
+	const find_brace = (at: number): number => {
+		while (at < end && tokens[at].value !== "{") at++;
+		return at;
+	};
+	const read_condition = (from: number, to: number): string =>
+		`(${tokens
+			.slice(from, to)
+			.map((t) => t.value)
+			.join(" ")})`;
+
+	while (i < end) {
 		const value = tokens[i].value;
-		if (value === "#") {
-			const directive = tokens[i + 1]?.value;
-			if (directive === "if" || directive === "switch") arm_opens = true;
-		} else if (value === "case" || value === "else") {
-			arm_opens = true;
-		} else if (value === "{") {
-			if (!arm_opens) {
-				i = skip_group(tokens, i);
-				continue;
+		const directive = value === "#" ? tokens[i + 1]?.value : undefined;
+		if (directive === "if" || directive === "switch") {
+			/** That no earlier arm was selected. */
+			const others: string[] = [];
+			const collect_case = (from: number): number => {
+				const brace = find_brace(from);
+				const condition = read_condition(from, brace);
+				const next = collect_arm(brace, [...others, condition]);
+				others.push(`!${condition}`);
+				return next;
+			};
+			if (directive === "if") {
+				i = collect_case(i + 2);
+			} else {
+				i = find_brace(i) + 1;
+				while (tokens[i]?.value === "case") i = collect_case(i + 1);
+				i++; // }
 			}
-			arm_opens = false;
-		} else if (value === "pub") {
-			const test = read_test(tokens, i);
-			if (test) {
-				// Two arms may each declare the same test.
-				if (!found.has(test.name)) found.set(test.name, test);
-				i = test.end;
-				continue;
-			}
+			if (tokens[i]?.value === "else") i = collect_arm(find_brace(i), others);
+			continue;
 		}
-		i++;
+		if (value === "{") {
+			i = skip_group(tokens, i);
+			continue;
+		}
+		const test = value === "pub" ? read_test(tokens, i) : undefined;
+		if (!test) {
+			i++;
+			continue;
+		}
+		const when = conditions.join(" && ") || undefined;
+		if (!found.some((t) => t.name === test.name && t.when === when)) {
+			found.push({ ...test, when });
+		}
+		i = test.end;
 	}
-	return [...found.values()];
 }
 
 /** Read `pub func NAME = (ref Tester t)` and its body, starting at `pub`. */

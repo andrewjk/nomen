@@ -1163,13 +1163,6 @@ and were out of date until they were regenerated on 2026-12-25. A test
 could regenerate them and compare, or they could be built only for the site and
 not be tracked.
 
-## `nomen test`: a test in an unselected `#if` arm fails the whole file
-
-`#if META.platform == "linux" { pub func test_epoll = (ref Tester t) { ... } }` on macOS
-reports "Function not found: test_epoll" and no test in the file runs. `find_tests`
-(`cli/src/discover_tests.ts`) reads the source, so it finds the tests in every arm; the
-list has to come from the tree after `#if` is folded (2026-12-25).
-
 ## Constraints on writes: valid programs that aren't proved
 
 Each write is right, but the prover can't show it (2026-12-25):

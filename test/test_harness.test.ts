@@ -570,3 +570,33 @@ describe("system_lib_fresh", () => {
 		}
 	});
 });
+
+test("a test in an #if arm is run only where that arm is selected", () => {
+	const source = `
+#if META.platform == "linux" {
+	pub func test_epoll = (ref Tester t) {}
+} else {
+	pub func test_kqueue = (ref Tester t) {}
+}
+#switch {
+	case META.arch == "c" { pub func test_arch = (ref Tester t) {} }
+	case META.arch == "js" { pub func test_js = (ref Tester t) {} }
+} else {
+	pub func test_arch = (ref Tester t) {}
+}
+pub func test_plain = (ref Tester t) {}
+`;
+	const linux = '(META . platform == "linux")';
+	const c = '(META . arch == "c")';
+	const js = '(META . arch == "js")';
+	const tests = extract_test_functions(source);
+	expect(tests).toEqual([
+		{ name: "test_epoll", when: linux },
+		{ name: "test_kqueue", when: `!${linux}` },
+		{ name: "test_arch", when: c },
+		{ name: "test_js", when: `!${c} && ${js}` },
+		{ name: "test_arch", when: `!${c} && !${js}` },
+		{ name: "test_plain" },
+	]);
+	expect(generate_harness(tests, [])).toContain(`#if ${linux} {\n`);
+});

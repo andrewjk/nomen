@@ -137,8 +137,9 @@ function escape_nm_string(s: string): string {
 export function generate_harness(tests: TestFunction[], benches: BenchFunction[]): string {
 	// A function that is also a benchmark must not run twice — exclude bench
 	// functions from the plain test list (they're driven by the bench loop).
-	const benchNames = new Set(benches.map((b) => b.name));
-	tests = tests.filter((t) => !benchNames.has(t.name));
+	const key = (t: TestFunction): string => `${t.name} ${t.when ?? ""}`;
+	const bench_keys = new Set(benches.map(key));
+	tests = tests.filter((t) => !bench_keys.has(key(t)));
 
 	const templatePath = path.join(
 		path.dirname(fileURLToPath(import.meta.url)),
@@ -155,10 +156,11 @@ export function generate_harness(tests: TestFunction[], benches: BenchFunction[]
 			// sort bounded while leaving plenty of samples for stable stats.
 			const raw = b.samples && b.samples > 0 ? b.samples : 1000;
 			const n = Math.min(raw, 4096);
-			return template
+			const loop = template
 				.replace(/__NAME__/g, b.name)
 				.replace(/__TARGET__/g, b.target)
 				.replace(/__N__/g, String(n));
+			return under_condition(b.when, loop);
 		})
 		.join("\n");
 
@@ -179,28 +181,38 @@ export function generate_harness(tests: TestFunction[], benches: BenchFunction[]
 	main += "\tvar int64 audit_mark = 0\n";
 	main += "\tvar int64 audit_leaked = 0\n";
 	for (const test of tests) {
-		main += `\taudit_mark = Tester.audit_count()\n`;
-		main += `\tt.begin_test("${escape_nm_string(test.name)}")\n`;
-		main += `\t${test.name}(ref t)\n`;
-		main += `\taudit_leaked = Tester.audit_count() - audit_mark\n`;
-		main += `\tif audit_leaked > 0 {\n`;
-		main += `\t\tConsole.write_line("\\\\nomen|leaks|" + "${escape_nm_string(test.name)}" + "|\\{audit_leaked}")\n`;
-		main += `\t}\n`;
-		main += `\tt.end_test()\n`;
+		let call = "";
+		call += `\taudit_mark = Tester.audit_count()\n`;
+		call += `\tt.begin_test("${escape_nm_string(test.name)}")\n`;
+		call += `\t${test.name}(ref t)\n`;
+		call += `\taudit_leaked = Tester.audit_count() - audit_mark\n`;
+		call += `\tif audit_leaked > 0 {\n`;
+		call += `\t\tConsole.write_line("\\\\nomen|leaks|" + "${escape_nm_string(test.name)}" + "|\\{audit_leaked}")\n`;
+		call += `\t}\n`;
+		call += `\tt.end_test()\n`;
+		main += under_condition(test.when, call);
 	}
 	for (const bench of benches) {
+		let call = "";
 		// Bench functions run after every test, so reset the per-test failure
 		// flag (otherwise a prior test's failure would make `t.bench` a no-op)
 		// and any leftover `bench_pending` from an earlier bench.
-		main += `\tt.has_failed = false\n`;
-		main += `\tt.bench_pending = false\n`;
-		main += `\t${bench.name}(ref t)\n`;
-		main += `\tif t.bench_pending {\n`;
-		main += `\t\tbench_loop_${bench.name}(ref t)\n`;
-		main += `\t}\n`;
+		call += `\tt.has_failed = false\n`;
+		call += `\tt.bench_pending = false\n`;
+		call += `\t${bench.name}(ref t)\n`;
+		call += `\tif t.bench_pending {\n`;
+		call += `\t\tbench_loop_${bench.name}(ref t)\n`;
+		call += `\t}\n`;
+		main += under_condition(bench.when, call);
 	}
 	main += "}\n";
 	return benchLoops + main;
+}
+
+/** `code` for the platform and arch `when` selects: a test in an `#if` arm
+ *  exists only there. */
+function under_condition(when: string | undefined, code: string): string {
+	return when ? `#if ${when} {\n${code}}\n` : code;
 }
 
 interface RunRecord {
