@@ -1047,19 +1047,6 @@ It could start as a warning. It also wouldn't cover the block's own code writing
 global that a task reads. Two `.detach()`ed tasks given the same global by `ref` are the
 same hole.
 
-## File-scope initializers that still don't build
-
-`split_computed_globals.ts` and `string_global.ts` cover numbers, bools, strings and
-their nullable forms. Left (2026-12-25):
-
-- **A string global set from an `if`, `switch` or `match`.** `var string m = if c -> "a"
-  else -> f()` fails in C ("expected expression"), and leaks on aarch64 when the chosen
-  arm made a new string. Each arm needs its own store and ownership.
-- **Enums, plain or with a payload, and arrays computed from calls**, read outside `main`: they
-  have no file-scope storage, so the name is undeclared.
-- **`const string m = f()`** calls `f` at every use, on both backends.
-- **A `const` of a payload enum or an `mv` struct** fails to link on aarch64.
-
 ## Constraint checker: index proofs that are still wrong
 
 Found while making result constraints, inclusive bounds and wrapping sums

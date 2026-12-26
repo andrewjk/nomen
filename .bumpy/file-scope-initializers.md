@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: file-scope `var string?` and computed `const` globals build and hold the right value
+Fix: file-scope strings, enums, arrays and structs can be computed by calls and branches

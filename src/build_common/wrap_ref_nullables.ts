@@ -4,6 +4,7 @@ import type AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes, is_ast_node } from "../nodes/child_nodes.ts";
 import { clone_type } from "../nodes/clone_node.ts";
+import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
 import Type from "../nodes/Type.ts";
@@ -50,7 +51,10 @@ export function wrap_ref_nullables(root: BaseNode): () => void {
 	for (const func of funcs) {
 		for (const param of func.params) {
 			note(param);
-			if (param.null_wrapper) wrap_uses(func, param, undo);
+			if (!param.null_wrapper) continue;
+			const wrapper = wrapper_type(param.null_wrapper, true);
+			const wrapped = { name: param.name, type: param.type, wrapper };
+			wrap_uses(func.statements ?? [], wrapped, undo);
 		}
 	}
 	for (const param of params) {
@@ -67,17 +71,28 @@ function wrapper_type(name: string, is_ref: boolean): Type {
 	return type;
 }
 
-/** Make every use of `param` in the body read or write its wrapper's value. */
-function wrap_uses(func: FunctionNode, param: ParameterNode, undo: Undo): void {
-	const { name, null_wrapper } = param;
+/** A variable of `type` held in the `value` field of a `wrapper` of the same name. */
+export interface WrappedVariable {
+	name: string;
+	type: Type;
+	wrapper: Type;
+	/** A file-scope variable. Locals of its name in the program's code have been
+	 *  renamed, so only a generated function (a `copy`) can still have one. */
+	is_global?: boolean;
+}
+
+/** Make every use of `variable` in `nodes` read or write its wrapper's value. */
+export function wrap_uses(nodes: BaseNode[], variable: WrappedVariable, undo: Undo): void {
+	const { name, wrapper } = variable;
 	const seen = new Set<object>();
 	const is_use = (node: unknown): node is ValueNode =>
 		is_ast_node(node) && node.node_type === "value" && (node as ValueNode).value === name;
-	const bare = (use: BaseNode): ValueNode =>
-		new ValueNode(use.start, name, wrapper_type(null_wrapper!, true));
+	const bare = (use: BaseNode): ValueNode => new ValueNode(use.start, name, clone_type(wrapper));
 	const read = (use: ValueNode, stored: boolean): AccessNode => {
 		// A store sets the flag, whatever the variable is known to hold.
-		const type = clone_type(stored || !use.type.name ? param.type : use.type);
+		const type = clone_type(
+			stored || !use.type.name || use.type.is_array ? variable.type : use.type,
+		);
 		type.is_ref = false;
 		const access = new AccessNode(
 			use.start,
@@ -94,10 +109,11 @@ function wrap_uses(func: FunctionNode, param: ParameterNode, undo: Undo): void {
 			const inner = holder as BaseNode as FunctionNode;
 			if (inner.node_type === "func") {
 				if (inner.params.some((p) => p.name === name)) return;
+				if (variable.is_global && inner.statements.some((s) => declares(s, name))) return;
 				for (const capture of inner.captures ?? []) {
 					if (capture.name !== name) continue;
 					const type = capture.type;
-					capture.type = wrapper_type(null_wrapper!, !!type.is_ref);
+					capture.type = wrapper_type(wrapper.name!, !!type.is_ref);
 					undo.push(() => (capture.type = type));
 				}
 			}
@@ -124,12 +140,21 @@ function wrap_uses(func: FunctionNode, param: ParameterNode, undo: Undo): void {
 				const slot = holder as Record<string, unknown>;
 				slot[key] = read(value, stored);
 				undo.push(() => (slot[key] = value));
+				if (stored && slot.heap_array_local_store) {
+					// It is a field's store now.
+					slot.heap_array_local_store = undefined;
+					undo.push(() => (slot.heap_array_local_store = true));
+				}
 			} else if (Array.isArray(value) || is_ast_node(value) || is_plain(value)) {
 				visit(value as Record<string, unknown>);
 			}
 		}
 	};
-	visit((func.statements ?? []) as unknown[]);
+	visit(nodes);
+}
+
+function declares(node: BaseNode, name: string): boolean {
+	return node.node_type === "declare" && (node as DeclarationNode).name === name;
 }
 
 /** A `{ condition, branch }` wrapper, as a `switch`'s cases are held in. */

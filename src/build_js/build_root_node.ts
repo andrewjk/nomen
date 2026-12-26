@@ -17,7 +17,11 @@ import type BuildStatus from "./BuildStatus.ts";
 export default function build_root_node(root: RootNode, status: BuildStatus): void {
 	collect_nested_specializations(root, status);
 	let main: FunctionNode | undefined;
-	for (const statement of root.statements) {
+	// A variable's value may use a type declared below it, or one the checker added
+	// (`_Wrap_int_opt`), so the types come first.
+	const types = root.statements.filter(is_type);
+	const rest = root.statements.filter((s) => !is_type(s));
+	for (const statement of [...types, ...rest]) {
 		if (is_library(statement)) {
 			// Library file-scope constants (e.g. the regex engine's opcode
 			// numbers) are plain values any lowered body may reference —
@@ -48,6 +52,10 @@ export default function build_root_node(root: RootNode, status: BuildStatus): vo
 
 	const args = main && main.params.length > 0 ? "(__init())" : "()";
 	emit(status, `main${args};`);
+}
+
+function is_type(node: BaseNode): boolean {
+	return ["struct", "enum", "trait", "bitset"].includes(node.node_type);
 }
 
 function is_library(node: BaseNode): boolean {

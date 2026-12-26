@@ -33,6 +33,7 @@ import check_func_argument_signature from "./utils/check_func_argument_signature
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
+import { prepare_global_store } from "./utils/computed_globals.ts";
 import { trait_decl_concrete_struct } from "./utils/devirtualize.ts";
 import { copy_early_exit_operand, mark_early_exit_transfer } from "./utils/early_exit_operand.ts";
 import { element_read_needs_copy, element_read_owner_error } from "./utils/element_read_copy.ts";
@@ -163,7 +164,10 @@ function drop_inferred_value_ref(
 }
 
 export default function check_declaration_node(decl: DeclarationNode, status: CheckStatus) {
+	const errors = status.errors.length;
+	const store_global = prepare_global_store(decl, status);
 	const result = check_declaration_node_inner(decl, status);
+	if (status.errors.length === errors) store_global?.();
 	// An arrow lambda's result (`const f = (int x) => x * 2`) is known only now.
 	if (decl.value?.node_type === "func" && !decl.func_params && decl.type.name !== "func") {
 		const lambda = decl.value as FunctionNode;

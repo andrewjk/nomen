@@ -107,8 +107,11 @@ export function stamp_null_wrapper(param: ParameterNode, status: CheckStatus): v
  * and its field `mv value`) — an ordinary struct to the backends, unlike a
  * tuple struct, which carries literal-specific ownership special cases.
  */
-function get_or_create_wrapper_struct(inner: Type, status: CheckStatus): StructNode {
-	const name = type_arg_wrapper_name(inner);
+export function get_or_create_wrapper_struct(
+	inner: Type,
+	status: CheckStatus,
+	name = type_arg_wrapper_name(inner),
+): StructNode {
 	const existing = status.structs.find((s) => s.name === name);
 	if (existing) return existing;
 	// Each function body checks with its own struct table, so one made for
