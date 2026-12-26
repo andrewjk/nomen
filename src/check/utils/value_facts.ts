@@ -17,7 +17,7 @@ import {
 	NON_NEGATIVE_FIELDS,
 } from "./evaluate_const_condition.ts";
 import { expr_to_string } from "./flow_bounds.ts";
-import { starts_counter, stays_in_range } from "./overflow.ts";
+import { starts_counter, stays_in_range, subtracted_range } from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
 /**
@@ -90,6 +90,21 @@ export default function value_facts(
 			// worked when both happened to share a name.
 			alias_of = decl.alias_of ?? expr_to_string(param, status);
 		}
+	} else if (subtraction_from_literal(param)) {
+		// `5 - i` falls as `i` rises: only the numeric range carries over.
+		const { left_value, right_value } = param as OperationNode;
+		const c = parseInt((left_value as ValueNode).value, 10);
+		const decl = status.values.findLast((v) => v.name === (right_value as ValueNode).value);
+		if (decl) {
+			const range = subtracted_range(c, decl);
+			if (stays_in_range("up", "-", left_value, right_value, status)) {
+				range_lower = range.range_lower;
+			}
+			if (stays_in_range("down", "-", left_value, right_value, status)) {
+				range_upper = range.range_upper;
+				if (range_upper !== undefined) upper_bound_exprs = [String(range_upper)];
+			}
+		}
 	} else if (param.node_type === "op") {
 		// Offset access like `arr.at(i - 1)` / `arr.at(i + 1)`: take the
 		// base variable's proven bounds and shift them by the constant.
@@ -104,7 +119,6 @@ export default function value_facts(
 			) {
 				c = parseInt((pop.left_value as ValueNode).value, 10);
 				if (pop.right_value.node_type === "value") base_name = (pop.right_value as ValueNode).value;
-				if (pop.op === "-") c = -c;
 			} else if (
 				pop.right_value.node_type === "value" &&
 				/^[+-]?\d+$/.test((pop.right_value as ValueNode).value)
@@ -470,4 +484,16 @@ export function rename_path_bounds(
 		else if (key.startsWith(prefix)) renamed.set(`${to}.${key.slice(prefix.length)}`, entry);
 	}
 	return renamed.size > 0 ? renamed : undefined;
+}
+
+/** Whether `node` is `5 - i`: a number minus a variable. */
+function subtraction_from_literal(node: BaseNode): boolean {
+	if (node.node_type !== "op" || (node as OperationNode).op !== "-") return false;
+	const { left_value, right_value } = node as OperationNode;
+	return (
+		left_value.node_type === "value" &&
+		/^[+-]?\d+$/.test((left_value as ValueNode).value) &&
+		right_value.node_type === "value" &&
+		/^[A-Za-z_]\w*$/.test((right_value as ValueNode).value)
+	);
 }

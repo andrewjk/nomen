@@ -20,6 +20,7 @@ import {
 	offset_stays_in_range,
 	starts_counter,
 	stays_in_range,
+	subtracted_range,
 } from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
@@ -1130,8 +1131,9 @@ export function apply_shifted_bound(condition: BaseNode, status: CheckStatus, is
 				lop.left_value.node_type === "value" &&
 				/^[+-]?\d+$/.test((lop.left_value as ValueNode).value)
 			) {
+				// `5 - i < n` bounds `i` from the other side.
+				if (lop.op === "-") return;
 				offset = parseInt((lop.left_value as ValueNode).value, 10);
-				if (lop.op === "-") offset = -offset;
 				if (lop.right_value.node_type === "value") var_name = (lop.right_value as ValueNode).value;
 			} else if (
 				lop.right_value.node_type === "value" &&
@@ -1634,7 +1636,25 @@ export function track_assignment_bounds(
 			let offset = 0;
 			if (left.node_type === "value" && /^[+-]?\d+$/.test((left as ValueNode).value)) {
 				offset = parseInt((left as ValueNode).value, 10);
-				base = right;
+				if (op.op === "+") base = right;
+				else if (right.node_type === "value") {
+					// `j = 5 - i`: the ends of `i`, the other way round.
+					const name = (right as ValueNode).value;
+					const from =
+						name === var_name && reassigned_self_bounds
+							? reassigned_self_bounds
+							: status.values.findLast((v) => v.name === name);
+					const range = from && subtracted_range(offset, from);
+					if (range && stays_in_range("up", "-", left, right, status, before)) {
+						decl.range_lower = range.range_lower;
+					}
+					if (range && stays_in_range("down", "-", left, right, status, before)) {
+						decl.range_upper = range.range_upper;
+						if (range.range_upper !== undefined) {
+							decl.upper_bound_exprs = [String(range.range_upper)];
+						}
+					}
+				}
 			} else if (right.node_type === "value" && /^[+-]?\d+$/.test((right as ValueNode).value)) {
 				offset = parseInt((right as ValueNode).value, 10);
 				base = left;
@@ -1878,8 +1898,11 @@ export function numeric_interval(
 			const a2 = int_literal(op.left_value);
 			const c = numeric_interval(op.right_value, status);
 			if (a2 !== undefined && c) {
-				const d = op.op === "+" ? a2 : -a2;
-				return { lower: c.lower + d, upper: c.upper + d };
+				if (op.op === "-") {
+					if (!Number.isFinite(c.lower) || !Number.isFinite(c.upper)) return undefined;
+					return { lower: a2 - c.upper + 1, upper: a2 - c.lower + 1 };
+				}
+				return { lower: c.lower + a2, upper: c.upper + a2 };
 			}
 		}
 	}

@@ -97,6 +97,22 @@ export function offset_stays_in_range(node: BaseNode, status: CheckStatus): bool
 	);
 }
 
+/**
+ * The range of `c - v`, from that of `v`. The subtraction turns it round: the
+ * bigger `v` is, the smaller the result, so none of the bounds of `v` can just
+ * be shifted. The upper end is exclusive.
+ */
+export function subtracted_range(
+	c: number,
+	v: { range_lower?: number; range_upper?: number },
+): { range_lower?: number; range_upper?: number } {
+	const known = (n: number | undefined): n is number => n !== undefined && Number.isFinite(n);
+	return {
+		range_lower: known(v.range_upper) ? c - v.range_upper + 1 : undefined,
+		range_upper: known(v.range_lower) ? c - v.range_lower + 1 : undefined,
+	};
+}
+
 /** Why a sum of two numbers that are both at least zero isn't itself. */
 export function overflow_note(value: BaseNode, status: CheckStatus): string {
 	value = ungroup(value);

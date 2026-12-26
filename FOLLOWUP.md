@@ -1044,11 +1044,6 @@ same hole.
 Found while making result constraints, inclusive bounds and wrapping sums
 sound. Each of these compiles and shouldn't:
 
-- **A literal minus a variable.** `5 - i` is read as `i - 5`:
-  `if i >= 5 && i < xs.length { xs.at(5 - i) }` passes, and reads `xs[-1]` for
-  `i == 6`. See `c = -c` in `value_facts` (src/check/utils/value_facts.ts); by
-  reading, `apply_shifted_bound`, `numeric_interval` and
-  `evaluate_numeric_comparison` do the same.
 - **A guard on another field.** With `func want = (Pair p: p.a < 10)`,
   `if q.b < 10 { want(q) }` passes, because a variable's shared bound arrays
   don't say which field they are about. Result constraints avoid this by giving

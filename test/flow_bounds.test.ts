@@ -1048,3 +1048,18 @@ pub func main = () {
 		).toEqual(["Parameter constraint not satisfied: index"]);
 	});
 });
+
+test("a number minus an index isn't bounded by the index", () => {
+	const parsed = parse_with_imports(`
+func f = (List<int> xs, int i, out int) {
+	if i >= 5 && i < xs.length { return xs.at(5 - i) }
+	const j = 5 - i
+	if i >= 5 && i < 9 && j < xs.length { return xs.at(j) }
+	return 0
+}
+`);
+	expect(parsed.errors.map((e) => e.code)).toEqual([
+		"parameter_constraint_not_verified",
+		"parameter_constraint_not_verified",
+	]);
+});

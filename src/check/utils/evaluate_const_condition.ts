@@ -14,7 +14,7 @@ import {
 	lookup_buffer_cap,
 	numeric_interval,
 } from "./flow_bounds.ts";
-import { offset_stays_in_range, result_fits } from "./overflow.ts";
+import { offset_stays_in_range, result_fits, subtracted_range } from "./overflow.ts";
 import { is_class_type } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
@@ -237,9 +237,9 @@ function evaluate_operation(
 						lop.left_value.node_type === "value" &&
 						/^[+-]?\d+$/.test((lop.left_value as ValueNode).value)
 					) {
+						// (`5 - i` isn't `i` shifted; its range was compared above.)
 						left_offset = parseInt((lop.left_value as ValueNode).value, 10);
-						if (lop.op === "-") left_offset = -left_offset;
-						if (lop.right_value.node_type === "value")
+						if (lop.op === "+" && lop.right_value.node_type === "value")
 							left_var = (lop.right_value as ValueNode).value;
 					} else if (
 						lop.right_value.node_type === "value" &&
@@ -926,8 +926,9 @@ function evaluate_operation(
 				const lc = int_literal_node(lop.left_value);
 				const rc = int_literal_node(lop.right_value);
 				if (lc !== undefined && lop.right_value.node_type === "value") {
+					if (lop.op === "-") return compare_subtraction(lc, lop.right_value, op, status);
 					var_name = (lop.right_value as ValueNode).value;
-					offset = lop.op === "+" ? lc : -lc;
+					offset = lc;
 				} else if (rc !== undefined && lop.left_value.node_type === "value") {
 					var_name = (lop.left_value as ValueNode).value;
 					offset = lop.op === "+" ? rc : -rc;
@@ -1065,6 +1066,19 @@ function evaluate_operation(
 			default:
 				return undefined;
 		}
+	}
+
+	/** `c - v OP right`, from the range of `v`. */
+	function compare_subtraction(
+		c: number,
+		v: BaseNode,
+		op: OperationNode,
+		status: CheckStatus,
+	): boolean | undefined {
+		const right = numeric_interval(op.right_value, status);
+		const decl = status.values.findLast((d) => d.name === (v as ValueNode).value);
+		if (!right || !decl) return undefined;
+		return evaluate_range_bound(subtracted_range(c, decl), op.op, right.lower);
 	}
 
 	function int_literal_node(node: import("../../nodes/BaseNode.ts").default): number | undefined {
