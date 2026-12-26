@@ -702,3 +702,65 @@ func f = () {
             (call_expression
               (identifier)
               (argument_list))))))))
+
+================================================================================
+Variables named like modifiers
+================================================================================
+
+func f = (int final, out int) {
+	var checked = final
+	final = 2
+	checked.run(final)
+	checked = f(checked) + final
+	return final
+}
+
+final func g = () { }
+pub checked enum E { }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (type_identifier)
+        (identifier))
+      (return_parameter
+        (type_identifier)))
+    (block
+      (variable_declaration
+        (declaration_kind)
+        (identifier)
+        (identifier))
+      (assignment_statement
+        (identifier)
+        (number))
+      (expression_statement
+        (call_expression
+          (member_expression
+            (identifier)
+            (field_identifier))
+          (argument_list
+            (identifier))))
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (call_expression
+            (identifier)
+            (argument_list
+              (identifier)))
+          (identifier)))
+      (return_statement
+        (identifier))))
+  (function_declaration
+    (modifier)
+    (identifier)
+    (parameter_list)
+    (block))
+  (enum_declaration
+    (modifier)
+    (modifier)
+    (type_identifier)
+    (block)))

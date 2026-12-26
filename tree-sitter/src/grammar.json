@@ -251,39 +251,56 @@
       ]
     },
     "modifier": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "CHOICE",
+        "members": [
+          {
+            "type": "STRING",
+            "value": "pub"
+          },
+          {
+            "type": "STRING",
+            "value": "internal"
+          },
+          {
+            "type": "STRING",
+            "value": "private"
+          },
+          {
+            "type": "STRING",
+            "value": "inline"
+          },
+          {
+            "type": "STRING",
+            "value": "unsafe"
+          },
+          {
+            "type": "STRING",
+            "value": "foreign"
+          },
+          {
+            "type": "STRING",
+            "value": "checked"
+          },
+          {
+            "type": "STRING",
+            "value": "final"
+          }
+        ]
+      }
+    },
+    "_modifier_name": {
       "type": "CHOICE",
       "members": [
         {
           "type": "STRING",
-          "value": "pub"
-        },
-        {
-          "type": "STRING",
-          "value": "internal"
-        },
-        {
-          "type": "STRING",
-          "value": "private"
-        },
-        {
-          "type": "STRING",
-          "value": "inline"
-        },
-        {
-          "type": "STRING",
-          "value": "unsafe"
-        },
-        {
-          "type": "STRING",
-          "value": "foreign"
+          "value": "final"
         },
         {
           "type": "STRING",
           "value": "checked"
-        },
-        {
-          "type": "STRING",
-          "value": "final"
         }
       ]
     },
@@ -3836,6 +3853,15 @@
           "name": "identifier"
         },
         {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_modifier_name"
+          },
+          "named": true,
+          "value": "identifier"
+        },
+        {
           "type": "SYMBOL",
           "name": "hash_identifier"
         },
@@ -6126,6 +6152,10 @@
     [
       "_expression",
       "hook_declaration"
+    ],
+    [
+      "modifier",
+      "_modifier_name"
     ]
   ],
   "precedences": [],

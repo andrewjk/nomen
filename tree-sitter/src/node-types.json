@@ -1463,6 +1463,11 @@
     }
   },
   {
+    "type": "identifier",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "if_expression",
     "named": true,
     "fields": {
@@ -3458,10 +3463,6 @@
   },
   {
     "type": "hash_identifier",
-    "named": true
-  },
-  {
-    "type": "identifier",
     "named": true
   },
   {

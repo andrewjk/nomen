@@ -1219,19 +1219,6 @@ arguments, so `LinkedList<int>().first()` compiles and reads an empty buffer. Th
 body still relies on it. `Queue` and `PriorityQueue` check at run time instead. Enforcing
 it would be a breaking change for calls that aren't guarded (2026-12).
 
-## The editor grammar rejects variables named `final` or `checked`
-
-`final` and `checked` are modifiers only before `func`, and the compiler accepts
-both as ordinary names (found 2026-12-25). `var final = 1`, then `final = 2`,
-compiles and runs, but the tree-sitter grammar gives parse errors for it, because
-`tree-sitter/grammar.js` always reads the two words as modifiers. `Deflater.nm`
-avoids it by calling its variable `last_bit`.
-
-Let the grammar take them as names unless `func` follows, with a corpus case for
-each. Reserving the words in the compiler would also make the two agree, but
-breaks programs that use them as names. `inline` isn't affected: the compiler
-rejects it as a name too.
-
 ## A lambda inside a lambda can't capture a moved value from outside both
 
 A string, owning struct or closure is moved into the lambda that captures it, and

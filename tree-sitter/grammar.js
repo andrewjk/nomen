@@ -114,6 +114,8 @@ module.exports = grammar({
 		[$.declaration_kind],
 		// `#hook = (…)` — a lifecycle hook or an assignment of a lambda.
 		[$._expression, $.hook_declaration],
+		// `final = 2` or `final func …`
+		[$.modifier, $._modifier_name],
 		// type-only vs named parameter
 	],
 
@@ -171,8 +173,16 @@ module.exports = grammar({
 				optional(field("arguments", $.argument_list)),
 			),
 
+		// (Before a declaration, `final` is a modifier and not a statement.)
 		modifier: (_) =>
-			choice("pub", "internal", "private", "inline", "unsafe", "foreign", "checked", "final"),
+			prec.dynamic(
+				1,
+				choice("pub", "internal", "private", "inline", "unsafe", "foreign", "checked", "final"),
+			),
+
+		// `final` and `checked` are ordinary names unless a declaration follows
+		// (`final = 2`).
+		_modifier_name: (_) => choice("final", "checked"),
 
 		// --- functions ---
 
@@ -662,6 +672,7 @@ module.exports = grammar({
 		_expression: ($) =>
 			choice(
 				$.identifier,
+				alias($._modifier_name, $.identifier),
 				$.hash_identifier,
 				$.self,
 				$.number,
