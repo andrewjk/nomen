@@ -19,7 +19,6 @@ import check_type_exists from "./utils/check_type_exists.ts";
 import clone_status from "./utils/clone_status.ts";
 import { collect_rebound_names } from "./utils/devirtualize.ts";
 import { derive_receiver_field_set, ensure_ref_param_write } from "./utils/field_effects.ts";
-import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
 import { check_destroy_views, forget_globals_at_entry } from "./utils/global_facts.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
@@ -75,26 +74,6 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 			func.label_name = `${func.name}_${suffix}`;
 		}
 		taken.add(func.label_name ?? func.name);
-	}
-
-	// Strip parallel-length equality clauses (`a.length == b.length`) from
-	// every parameter's constraint AT REGISTRATION — before any call site can
-	// observe the signature. A forward-referenced callee must not hand its
-	// caller a clause no call site could ever prove; the clause becomes an
-	// assumed equality for the callee's own body instead (stashed on the
-	// param, seeded into scope when its params are checked).
-	const param_names = new Set(func.params.map((p) => p.name));
-	for (const param of func.params) {
-		if (!param.constraint) continue;
-		const { constraint, equalities } = extract_length_equalities_at_registration(
-			param.constraint,
-			param.name,
-			param_names,
-		);
-		if (equalities.length) {
-			param.constraint = constraint;
-			param.stripped_length_equalities = equalities;
-		}
 	}
 
 	if (func.is_foreign) {
@@ -264,10 +243,6 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// Derived `{}` for value-struct receivers — before the body runs, so the
 	// declared-effect verification sees it (see derive_receiver_field_set).
 	derive_receiver_field_set(func, function_status);
-	// Parallel-length equations are scoped to the function whose params
-	// declared them; a nested function's params may shadow the outer names,
-	// so it starts with a clean slate.
-	function_status.equal_lengths = [];
 	const structs_before = function_status.structs.length;
 	const enums_before = function_status.enums.length;
 	const types_before = function_status.types.length;

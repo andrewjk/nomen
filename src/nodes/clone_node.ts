@@ -669,9 +669,6 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.field_set_span = n.field_set_span ? { ...n.field_set_span } : undefined;
 			c.is_variadic_tuple = n.is_variadic_tuple;
 			c.constraint = n.constraint ? clone_node(n.constraint) : undefined;
-			c.stripped_length_equalities = n.stripped_length_equalities?.map((e) => ({
-				...e,
-			}));
 			c.func_params = n.func_params?.map((p) => clone_node(p) as ParameterNode);
 			c.func_return_type = n.func_return_type ? clone_type(n.func_return_type) : undefined;
 			c.allocations = n.allocations?.map(clone_node);

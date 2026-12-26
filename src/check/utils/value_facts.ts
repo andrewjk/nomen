@@ -273,7 +273,12 @@ export default function value_facts(
 		} else if (access.access.node_type === "access_func") {
 			field_name = (access.access as { name: string }).name;
 		}
-		if (field_name && NON_NEGATIVE_FIELDS.has(field_name)) {
+		// (A field is a place, so facts about `self.xs.length` meet a constraint
+		// on the parameter `self.xs` is passed for.)
+		if (
+			access.access.node_type === "access_field" ||
+			(field_name && NON_NEGATIVE_FIELDS.has(field_name))
+		) {
 			alias_of = expr_to_string(param, status);
 		}
 		// A field-path argument like `p.a` carries the bounds recorded for

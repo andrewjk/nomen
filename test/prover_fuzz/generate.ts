@@ -63,6 +63,8 @@ export function generate_unit(seed: number, id: number): Unit {
 	const global_setters: string[] = [];
 	const readers: string[] = [];
 	const finders: { name: string; needs_items: boolean }[] = [];
+	/** Take two lists whose lengths their contract compares. */
+	const pairs: string[] = [];
 
 	const small = (): number => pick([0, 1, 1, 1, 2, 2, 3, 5]);
 
@@ -211,7 +213,8 @@ export function generate_unit(seed: number, id: number): Unit {
 		const list = pick(s.lists);
 		const e = index(s);
 		const c = guard(e, list, s);
-		switch (int(depth > 0 ? 9 : 4)) {
+		const use_pair = depth > 0 && pairs.length > 0 && chance(0.35);
+		switch (use_pair ? 9 : int(depth > 0 ? 9 : 4)) {
 			case 0:
 			case 1:
 				return [{ k: "if", cond: c, body: [...maybe_change(s, 0.25), add_read(list, e)] }];
@@ -309,6 +312,30 @@ export function generate_unit(seed: number, id: number): Unit {
 					{ k: "while", cond: chance(0.8) ? go : both(go, any_cond(inner)), body },
 				];
 			}
+			case 9: {
+				const other = pick(s.lists);
+				if (chance(0.4)) {
+					// A guard on one list, for a read of the other.
+					const read = [...maybe_change(s, 0.3), add_read(other, e)];
+					const inner: Stmt = { k: "if", cond: guard(e, list, s), body: read };
+					const same = cmp(chance(0.9) ? "==" : "<=", len(other), len(list));
+					return [{ k: "if", cond: same, body: [...maybe_change(s, 0.15), inner] }];
+				}
+				// Two lists whose lengths the callee compares.
+				const lists = chance(0.5) ? [list, other] : [other, list];
+				const args: Arg[] = lists.map((name) => ({ k: "list", name, ref: false }));
+				const value: Expr = { k: "call", func: pick(pairs), args: [...args, ref(pick(s.ints))] };
+				const use: Stmt[] = [...maybe_change(s, 0.25), { k: "set", name: "acc", op: "+=", value }];
+				if (chance(0.1)) return use;
+				const [x, y] = chance(0.9) ? lists : [pick(s.lists), pick(s.lists)];
+				return [
+					{
+						k: "if",
+						cond: cmp(chance(0.9) ? "==" : pick(["<=", ">="]), len(x), len(y)),
+						body: use,
+					},
+				];
+			}
 			default: {
 				// A result the checker trusts because the helper promised it.
 				if (!finders.length) return probe(s, 0);
@@ -364,6 +391,42 @@ export function generate_unit(seed: number, id: number): Unit {
 			body: [{ k: "return", value: { k: "at", list: "zs", index: at } }],
 		});
 		readers.push(name);
+	}
+	if (chance(0.35)) {
+		// A bound on one list's length read from the other's.
+		const name = `pair_${id}`;
+		const [from, to] = chance(0.5) ? ["ps", "qs"] : ["qs", "ps"];
+		const grows = chance(0.15);
+		const s: Scope = {
+			ints: ["p"],
+			mutable: [],
+			lists: ["ps", "qs"],
+			changeable: [],
+			in_loop: false,
+		};
+		const e = index(s, 1);
+		unit.helpers.push({
+			name,
+			params: [
+				{ name: "ps", type: "list" },
+				{
+					name: "qs",
+					type: "list",
+					constraint: cmp(grows ? ">=" : "==", len("qs"), len("ps")),
+				},
+				p,
+			],
+			result: {},
+			body: [
+				{
+					k: "if",
+					cond: guard(e, from, s),
+					body: [{ k: "return", value: { k: "at", list: to, index: e } }],
+				},
+				{ k: "return", value: num(0) },
+			],
+		});
+		pairs.push(name);
 	}
 	if (chance(0.35)) {
 		const name = `find_${id}`;

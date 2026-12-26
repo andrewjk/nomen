@@ -136,7 +136,7 @@ export function expr_to_string(node: BaseNode, status?: CheckStatus): string | u
 		const vn = node as ValueNode;
 		if (status) {
 			const decl = status.values.findLast((v) => v.name === vn.value);
-			if (decl?.alias_of) return canonicalize_length_path(decl.alias_of, status);
+			if (decl?.alias_of) return decl.alias_of;
 		}
 		return vn.value;
 	}
@@ -145,10 +145,7 @@ export function expr_to_string(node: BaseNode, status?: CheckStatus): string | u
 		if (access.access.node_type === "access_field") {
 			const target = expr_to_string(access.target, status);
 			const field = (access.access as AccessFieldNode).name;
-			if (target) {
-				const path = `${target}.${field}`;
-				return status ? canonicalize_length_path(path, status) : path;
-			}
+			if (target) return `${target}.${field}`;
 		} else if (access.access.node_type === "access_func") {
 			// A no-argument method whose `out` contract says it returns one of
 			// the receiver's fields (`length = (self, out int: out ==
@@ -157,9 +154,7 @@ export function expr_to_string(node: BaseNode, status?: CheckStatus): string | u
 			// the field.
 			const target = expr_to_string(access.target, status);
 			const field = status ? returned_field_of(access, status) : undefined;
-			if (target && field) {
-				return canonicalize_length_path(`${target}.${field}`, status!);
-			}
+			if (target && field) return `${target}.${field}`;
 		}
 	}
 	if (node.node_type === "op") {
@@ -181,159 +176,6 @@ export function expr_to_string(node: BaseNode, status?: CheckStatus): string | u
 		}
 	}
 	return undefined;
-}
-
-/**
- * Rewrite a `<base>.<field>` path through the assumed parallel-length
- * equalities (`a.length == b.length` param contracts) to a canonical
- * representative, so a bound phrased against either container's length
- * (`i < xs.length`) verifies a constraint on the other (`hash.length`).
- * Each equation's `a` side is the representative; following `b → a` edges
- * to a fixed point makes the rewrite idempotent and confluent for chains
- * (a==b, b==c all canonicalize to the chain head). Only touches paths whose
- * field has a recorded equation.
- */
-function canonicalize_length_path(path: string, status: CheckStatus): string {
-	const eqs = status.equal_lengths;
-	if (!eqs?.length) return path;
-	const m = /^(\w+)\.(length|count|size|cap)$/.exec(path);
-	if (!m) return path;
-	const field = m[2];
-	let base = m[1];
-	for (let step = 0; step < eqs.length; step++) {
-		const eq = eqs.find((e) => e.field === field && (e.a === base || e.b === base));
-		if (!eq || eq.a === base) break;
-		base = eq.a;
-	}
-	return `${base}.${field}`;
-}
-
-/**
- * Remove `X.<f> == Y.<f>` clauses (same container-size field on two params,
- * one of them `param_name`) from a parameter constraint, recording each as an
- * ASSUMED parallel-length equality on `status.equal_lengths`. Such a clause
- * relates two runtime lengths, which the verifier can never prove at a call
- * site — instead it is trusted there (stripped from the contract) and made
- * available to the body's bounds machinery via expr_to_string
- * canonicalization. Returns the rewritten constraint, or undefined when
- * everything was stripped. Nodes are only rebuilt when something changed.
- */
-export function strip_length_equalities(
-	constraint: BaseNode | undefined,
-	param_name: string,
-	status: CheckStatus,
-): BaseNode | undefined {
-	if (!constraint) return undefined;
-	if (constraint.node_type !== "op") return constraint;
-	const op = constraint as OperationNode;
-	if (op.op === "&&") {
-		const left = strip_length_equalities(op.left_value, param_name, status);
-		const right = strip_length_equalities(op.right_value, param_name, status);
-		if (left && right) {
-			if (left === op.left_value && right === op.right_value) return constraint;
-			return new OperationNode(op.start, "&&", left, right, op.type);
-		}
-		return left ?? right;
-	}
-	if (op.op !== "==") return constraint;
-	// Both sides must be `<param>.<size field>` accesses over existing values.
-	const extract = (side: BaseNode): { base: string; field: string } | undefined => {
-		if (side.node_type !== "access") return undefined;
-		const access = side as AccessNode;
-		let field: string | undefined;
-		if (access.access.node_type === "access_field") {
-			field = (access.access as AccessFieldNode).name;
-		} else if (access.access.node_type === "access_func") {
-			field = (access.access as any).name;
-		}
-		if (!field || !NON_NEGATIVE_FIELDS.has(field)) return undefined;
-		if (access.target.node_type !== "value") return undefined;
-		const base = (access.target as ValueNode).value;
-		// The param's own name isn't in `values` yet (constraints are checked
-		// before the param is pushed), so accept it implicitly; the OTHER side
-		// must already exist.
-		if (base !== param_name && !status.values.some((v) => v.name === base)) return undefined;
-		return { base, field };
-	};
-	const lhs = extract(op.left_value);
-	const rhs = extract(op.right_value);
-	if (!lhs || !rhs || lhs.field !== rhs.field) return constraint;
-	if (lhs.base === rhs.base) return constraint;
-
-	if (!status.equal_lengths) status.equal_lengths = [];
-	const other = lhs.base;
-	const paired = rhs.base;
-	const duplicate = status.equal_lengths.some(
-		(e) =>
-			e.field === lhs.field &&
-			((e.a === other && e.b === paired) || (e.a === paired && e.b === other)),
-	);
-	if (!duplicate) {
-		// `a` is the canonical side; `param_name` (when it is one endpoint)
-		// canonicalizes onto the other container's length.
-		status.equal_lengths.push({ a: other, b: paired, field: lhs.field });
-	}
-	return undefined;
-}
-
-/**
- * Registration-time variant of strip_length_equalities: removes
- * `<container>.<size> == <container>.<size>` conjuncts from a parameter
- * constraint and returns them alongside the remaining constraint. Used when a
- * function signature is REGISTERED — before any call site can observe it — so
- * a forward-referenced callee never hands its caller a clause no call site
- * could prove (declaration order must not matter). Bases are validated
- * against `known_names` (the function's own parameters) instead of
- * status.values, because at registration time nothing has been pushed into
- * any scope yet. Does NOT touch status.equal_lengths: the extracted
- * equalities are returned for the callee's own param check to seed.
- */
-export function extract_length_equalities_at_registration(
-	constraint: BaseNode | undefined,
-	param_name: string,
-	known_names: Set<string>,
-): { constraint: BaseNode | undefined; equalities: { a: string; b: string; field: string }[] } {
-	const equalities: { a: string; b: string; field: string }[] = [];
-	if (!constraint) return { constraint, equalities };
-	const walk = (node: BaseNode): BaseNode | undefined => {
-		if (node.node_type !== "op") return node;
-		const op = node as OperationNode;
-		if (op.op === "&&") {
-			const left = walk(op.left_value);
-			const right = walk(op.right_value);
-			if (left && right) {
-				if (left === op.left_value && right === op.right_value) return node;
-				return new OperationNode(op.start, "&&", left, right, op.type);
-			}
-			return left ?? right;
-		}
-		if (op.op !== "==") return node;
-		const extract = (side: BaseNode): { base: string; field: string } | undefined => {
-			if (side.node_type !== "access") return undefined;
-			const access = side as AccessNode;
-			let field: string | undefined;
-			if (access.access.node_type === "access_field") {
-				field = (access.access as AccessFieldNode).name;
-			} else if (access.access.node_type === "access_func") {
-				field = (access.access as unknown as { name?: string }).name;
-			}
-			if (!field || !NON_NEGATIVE_FIELDS.has(field)) return undefined;
-			if (access.target.node_type !== "value") return undefined;
-			return { base: (access.target as ValueNode).value, field };
-		};
-		const lhs = extract(op.left_value);
-		const rhs = extract(op.right_value);
-		if (!lhs || !rhs || lhs.field !== rhs.field) return node;
-		if (lhs.base === rhs.base) return node;
-		// Both endpoints must be parameters of THIS function (the param itself
-		// or a sibling — on either side; order must not matter).
-		for (const base of [lhs.base, rhs.base]) {
-			if (base !== param_name && !known_names.has(base)) return node;
-		}
-		equalities.push({ a: lhs.base, b: rhs.base, field: lhs.field });
-		return undefined;
-	};
-	return { constraint: walk(constraint), equalities };
 }
 
 /**

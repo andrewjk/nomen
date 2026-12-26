@@ -133,6 +133,39 @@ function inclusive_lower_implies_strict(bound_expr: string, target: string): boo
 }
 
 /**
+ * The value at the start of `path`. With `in_caller`, not the `self` of the call
+ * being checked, which stands for its receiver.
+ */
+function path_owner(path: string, status: CheckStatus, in_caller: boolean): StackValue | undefined {
+	const name = path.split(".")[0];
+	return status.values.findLast(
+		(v) => v.name === name && !(in_caller && name === "self" && v.alias_of),
+	);
+}
+
+/** The paths known to equal `path`: each is both at most and at least it. */
+function equal_paths(path: string, status: CheckStatus): Set<string> {
+	const found = new Set<string>();
+	const seen = new Set<string>();
+	for (const value of status.values.toReversed()) {
+		// The `self` of the call being checked stands for its receiver, whose
+		// own entry holds the facts. An outer value of the same name is hidden.
+		if ((value.name === "self" && value.alias_of) || seen.has(value.name)) continue;
+		seen.add(value.name);
+		for (const [key, facts] of value.path_bounds ?? []) {
+			const equal = facts.upper_inclusive?.filter((e) => facts.lower_inclusive?.includes(e)) ?? [];
+			if (key === path) {
+				for (const e of equal) if (parse_offset_expr(e)?.base.includes(".")) found.add(e);
+			} else if (equal.includes(path)) {
+				found.add(key);
+			}
+		}
+	}
+	found.delete(path);
+	return found;
+}
+
+/**
  * Try to evaluate a condition at compile time.
  * Returns `true` if always true, `false` if always false, `undefined` if unknown.
  */
@@ -200,7 +233,8 @@ function evaluate_operation(
 		// xs.length` for the right operand under short-circuit semantics).
 		// When no flow fact answers, a numeric false is definitive
 		// (provably-out-of-bounds accesses report "not satisfied").
-		const flow_result = ((): boolean | undefined | "unsafe" => {
+		// `equal_path` stands in for a right side it is known to equal.
+		const decide_by_flow = (equal_path?: string): boolean | undefined | "unsafe" => {
 			// Container lengths/capacities (.length/.cap/.count/.size) are always
 			// non-negative, so `0 <= x.length` and `x.length >= 0` always hold —
 			// even when the concrete length is unknown at compile time. This lets a
@@ -262,13 +296,24 @@ function evaluate_operation(
 					const base = left_var.split(".")[0];
 					left_decl = status.values.findLast((v) => v.name === base);
 				}
-				const right_str = expr_to_string(op.right_value, status);
+				const right_str = equal_path ?? expr_to_string(op.right_value, status);
 				// When the left operand carries a constant offset (e.g. `at(i + 1)`
 				// checks `i + 1 < len`), shift the target by the same offset so we
 				// compare against the stored bound on the bare variable `i`.
 				let target_str = right_str;
 				if (target_str && left_offset !== 0) {
 					target_str = `${target_str} ${left_offset >= 0 ? "-" : "+"} ${Math.abs(left_offset)}`;
+				}
+
+				// `xs.length - 1`, passed as the index of a list as long as `xs`.
+				const alias =
+					equal_path && left_decl?.name === left_var && left_decl.alias_of
+						? parse_offset_expr(left_decl.alias_of)
+						: undefined;
+				if (alias && alias.base === equal_path) {
+					const shift = alias.offset + left_offset;
+					if (op.op === "<" && shift < 0) return true;
+					if (op.op === "<=" && shift <= 0) return true;
 				}
 
 				// Algebraic same-base identities: `X + c OP X` is decidable from
@@ -550,12 +595,12 @@ function evaluate_operation(
 				if (op.right_value.node_type === "value") {
 					right_var = (op.right_value as ValueNode).value;
 				} else if (op.right_value.node_type === "access") {
-					right_var = expr_to_string(op.right_value, status);
+					right_var = equal_path ?? expr_to_string(op.right_value, status);
 				}
 				if (right_var) {
 					let rdecl = status.values.findLast((v) => v.name === right_var);
 					if (!rdecl && right_var.includes(".")) {
-						rdecl = status.values.findLast((v) => v.name === right_var.split(".")[0]);
+						rdecl = path_owner(right_var, status, !!equal_path);
 					}
 					if (rdecl) {
 						const flipped =
@@ -690,7 +735,7 @@ function evaluate_operation(
 					// (sound redundancy with the numeric branches above).
 					if (op.left_value.node_type === "value" && right_var?.includes(".")) {
 						const left_name = (op.left_value as ValueNode).value;
-						const path_decl = status.values.findLast((v) => v.name === right_var.split(".")[0]);
+						const path_decl = path_owner(right_var, status, !!equal_path);
 						let path_pb = path_decl?.path_bounds?.get(right_var);
 						if (!path_pb && path_decl?.alias_of && right_var.startsWith(`${path_decl.alias_of}.`)) {
 							path_pb = path_decl.path_bounds?.get(
@@ -702,8 +747,16 @@ function evaluate_operation(
 				}
 			}
 			return undefined;
-		})();
+		};
+		const flow_result = decide_by_flow();
 		if (flow_result !== undefined) return flow_result;
+		// With `hash.length == xs.length`, what is below one is below the other.
+		if (op.right_value.node_type === "access") {
+			const right_path = expr_to_string(op.right_value, status);
+			for (const path of right_path ? equal_paths(right_path, status) : []) {
+				if (decide_by_flow(path) === true) return true;
+			}
+		}
 
 		// Literal < field access: `0 < self.values.cap` — resolve the field
 		// access via the recorded buffer cap and evaluate numerically.
@@ -741,14 +794,22 @@ function evaluate_operation(
 	// verifies a downstream `i == 0` constraint — strict `<`/`>` bounds can't
 	// express an exact value, only the inclusive pair can.
 	if (op.op === "==" || op.op === "!=") {
-		const pinned_by = (
-			decl: ReturnType<typeof status.values.findLast>,
-			target: string | undefined,
-		): boolean =>
-			!!decl &&
-			!!target &&
-			(decl.upper_bound_inclusive_exprs?.includes(target) ?? false) &&
-			(decl.lower_bound_inclusive_exprs?.includes(target) ?? false);
+		// (A path's facts are its own: the lists on `self` hold those of every
+		// field, so `self.xs.length` can't be read off them.)
+		const pinned_by = (var_name: string, target: string | undefined): boolean => {
+			const decl = lookup(var_name);
+			if (!decl || !target) return false;
+			if (decl.name !== var_name) {
+				const facts = decl.path_bounds?.get(var_name);
+				return (
+					!!facts?.upper_inclusive?.includes(target) && !!facts.lower_inclusive?.includes(target)
+				);
+			}
+			return (
+				!!decl.upper_bound_inclusive_exprs?.includes(target) &&
+				!!decl.lower_bound_inclusive_exprs?.includes(target)
+			);
+		};
 
 		const resolve_var = (n: import("../../nodes/BaseNode.ts").default): string | undefined => {
 			if (n.node_type === "value") return (n as ValueNode).value;
@@ -764,12 +825,12 @@ function evaluate_operation(
 		};
 
 		const left_var = resolve_var(op.left_value);
-		if (left_var && pinned_by(lookup(left_var), expr_to_string(op.right_value, status))) {
+		if (left_var && pinned_by(left_var, expr_to_string(op.right_value, status))) {
 			return op.op === "==";
 		}
 		// Symmetric: literal/const on the left, variable on the right.
 		const right_var = resolve_var(op.right_value);
-		if (right_var && pinned_by(lookup(right_var), expr_to_string(op.left_value, status))) {
+		if (right_var && pinned_by(right_var, expr_to_string(op.left_value, status))) {
 			return op.op === "==";
 		}
 		// `x != 0` on a NON-NULLABLE reference-typed value (a class instance, a
@@ -842,6 +903,24 @@ function evaluate_operation(
 				return true;
 			}
 		}
+	}
+
+	// Two lengths (`b.length == a.length`): the same path on both sides, or
+	// both inequalities known.
+	if (
+		op.op === "==" &&
+		(op.left_value.node_type === "access" || op.right_value.node_type === "access")
+	) {
+		const path = expr_to_string(op.left_value, status);
+		if (path && path === expr_to_string(op.right_value, status)) return true;
+		const sides = (["<=", ">="] as const).map((o) =>
+			evaluate_const_condition(
+				new OperationNode(op.start, o, op.left_value, op.right_value, op.type),
+				status,
+			),
+		);
+		if (sides.includes(false)) return false;
+		return sides.every((s) => s === true) ? true : undefined;
 	}
 
 	// Three-valued logic for && and ||: only need both sides resolved for true &&

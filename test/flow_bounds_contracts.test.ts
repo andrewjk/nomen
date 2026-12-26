@@ -122,6 +122,42 @@ func sum_par = (List<int> xs, List<int> hash, int hi: hash.length == xs.length &
 `);
 	});
 
+	const PAIR = "ref List<int> xs, ref List<int> hash: hash.length == xs.length";
+
+	test.each([
+		["the first item", "if xs.length > 0 { return hash.at(0) }"],
+		["the last item", "if xs.length > 0 { return hash.at(xs.length - 1) }"],
+		["through another bound", "if i >= 0 && i < hi && hi <= xs.length { return hash.at(i) }"],
+		["an offset", "if i >= 0 && i < xs.length - 1 { return hash.at(i + 1) }"],
+	])("a guard on one list bounds the other: %s", (_, body) => {
+		expect_clean(`func f = (${PAIR}, int i, int hi, out int) {
+	${body}
+	return 0
+}
+`);
+	});
+
+	test.each([
+		["the second item", "if xs.length > 0 { return hash.at(1) }"],
+		["one past the end", "if i >= 0 && i < xs.length { return hash.at(i + 1) }"],
+		["an inclusive bound", "if i >= 0 && i <= hi && hi <= xs.length { return hash.at(i) }"],
+		["the first item after a pop", "if xs.length > 0 { hash.pop()\n return hash.at(0) }"],
+		[
+			"the last item after a pop",
+			"if xs.length > 0 { hash.pop()\n return hash.at(xs.length - 1) }",
+		],
+		[
+			"another bound after a clear",
+			"if i >= 0 && i < hi && hi <= xs.length { hash.clear()\n return hash.at(i) }",
+		],
+	])("a guard on one list doesn't cover the other: %s", (_, body) => {
+		expect_verify_error(`func f = (${PAIR}, int i, int hi, out int) {
+	${body}
+	return 0
+}
+`);
+	});
+
 	test("without the equality clause the access still errors", () => {
 		expect_verify_error(`
 func sum_par = (List<int> xs, List<int> hash, out int) {
@@ -153,11 +189,137 @@ a.push(2)
 var List<int> h = List<int>()
 h.push(10)
 h.push(20)
-Console.write("\\{sum_par(a, h)}\\n")
+if a.length == h.length { Console.write("\\{sum_par(a, h)}\\n") }
 `,
 		"bounds_parallel_length",
 		"30\n",
 	);
+
+	// The clause used to be taken out of the contract, so no call proved it and
+	// the body kept it after a list changed.
+	const pair = `
+func pair = (List<int> a, List<int> b: b.length == a.length, int i, out int) {
+	if i >= 0 && i < b.length { return a.at(i) }
+	return 0
+}
+func first = (List<int> a, List<int> b, int i: i >= 0 && i < a.length, out int) {
+	return a.at(i)
+}
+mv struct Three {
+	mv xs = List<int>()
+	mv ys = List<int>()
+	mv zs = List<int>()
+	func same = (self, out int) {
+		if self.xs.length == self.ys.length { return pair(self.xs, self.ys, 0) }
+		return 0
+	}
+}
+`;
+	const accepted: [string, string][] = [
+		[
+			"inside a guard, either way round",
+			`func f = (List<int> x, List<int> y, out int) {
+	if y.length == x.length { return pair(x, y, 0) + pair(y, x, 0) }
+	return 0
+}`,
+		],
+		[
+			"after an early return",
+			`func f = (List<int> x, List<int> y, out int) {
+	if x.length != y.length { return 0 }
+	return pair(x, y, 0)
+}`,
+		],
+		[
+			"from the caller's own contract",
+			`func f = (List<int> x, List<int> y: x.length == y.length, out int) { return pair(x, y, 0) }`,
+		],
+		["one list passed twice", `func f = (List<int> x, out int) { return pair(x, x, 0) }`],
+		[
+			"a caller whose names are the parameters', swapped",
+			`func f = (List<int> a, List<int> b, int i, out int) {
+	if i >= 0 && i < b.length { return first(b, a, i) }
+	return 0
+}`,
+		],
+	];
+	for (const [name, source] of accepted) {
+		test(`${name}: accepted`, () => expect_clean(pair + source));
+	}
+
+	const rejected: [string, string][] = [
+		["no guard", `func f = (List<int> x, List<int> y, out int) { return pair(x, y, 0) }`],
+		[
+			"a guard that only says at most",
+			`func f = (List<int> x, List<int> y, out int) {
+	if x.length <= y.length { return pair(x, y, 0) }
+	return 0
+}`,
+		],
+		[
+			"a guard on another list",
+			`func f = (List<int> x, List<int> y, List<int> z, out int) {
+	if x.length == y.length { return pair(x, z, 0) }
+	return 0
+}`,
+		],
+		[
+			"a list changed after the guard",
+			`func f = (ref List<int> a, List<int> b, out int) {
+	if a.length == b.length {
+		a.push(1)
+		return pair(b, a, 0)
+	}
+	return 0
+}`,
+		],
+		[
+			"a field changed after the guard",
+			`func f = (ref Three t, out int) {
+	if t.xs.length == t.ys.length {
+		t.xs.push(1)
+		return pair(t.xs, t.ys, 0)
+	}
+	return 0
+}`,
+		],
+		[
+			"a guard on another field",
+			`func f = (Three t, out int) {
+	if t.xs.length == t.ys.length { return pair(t.zs, t.ys, 0) }
+	return 0
+}`,
+		],
+		[
+			"swapped names",
+			`func f = (List<int> a, List<int> b, int i, out int) {
+	if i >= 0 && i < a.length { return first(b, a, i) }
+	return 0
+}`,
+		],
+		[
+			"a list the body cleared",
+			`func f = (ref List<int> a, List<int> b: b.length == a.length, int i, out int) {
+	a.clear()
+	if i >= 0 && i < b.length { return a.at(i) }
+	return 0
+}`,
+		],
+	];
+	for (const [name, source] of rejected) {
+		test(`${name}: rejected`, () => {
+			const codes = parse_with_imports(pair + source).errors.map((e) => e.code);
+			expect(codes).toEqual(["parameter_constraint_not_verified"]);
+		});
+	}
+
+	test("arrays of different lengths: rejected", () => {
+		const parsed = parse_with_imports(`
+func f = (Array<int> a, Array<int> b: b.length == a.length, out int) { return a.length }
+Console.write_line("\\{f([1], [3, 4])}")
+`);
+		expect(parsed.errors.map((e) => e.code)).toEqual(["parameter_constraint_not_satisfied"]);
+	});
 });
 
 describe("field-referencing out-contracts (gap 3)", () => {

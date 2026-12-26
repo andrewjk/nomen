@@ -858,7 +858,6 @@ export default function check_function_call(
 		if (func_param?.is_variadic && !func_param.is_moved && param.node_type === "array") {
 			hoist_variadic_strings(param as ArrayValuesNode, status);
 		}
-
 		// Format specs (`\{expr:spec}`): validate the spec against the
 		// argument's checked type and rewrite the argument into its
 		// `Format.*` rendering call. Runs BEFORE the writer-form rewrite —
@@ -997,7 +996,7 @@ export default function check_function_call(
 			has_ref_keyword &&
 			func_param?.constraint &&
 			!node.params.some((arg, k) => k !== i && writes_place(arg, param, status))
-				? value_facts(param, param_type, func_param.name, status)
+				? value_facts(param, param_type, argument_name(func_param.name), status)
 				: undefined;
 		if (has_ref_keyword && param.node_type === "value") {
 			invalidate_token_facts((param as ValueNode).value, status);
@@ -1942,8 +1941,10 @@ export default function check_function_call(
 		}
 
 		// Collect argument for constraint evaluation
-		constraint_nodes.set(func_param.name, param);
-		constraint_args.push(passed ?? value_facts(param, param_type, func_param.name, status));
+		constraint_nodes.set(argument_name(func_param.name), param);
+		constraint_args.push(
+			passed ?? value_facts(param, param_type, argument_name(func_param.name), status),
+		);
 
 		// Evaluate constraints that reference this or earlier parameters
 		// (skipped for array-destructuring `.at(i)` calls — the index is a
@@ -3096,6 +3097,17 @@ function hoist_variadic_strings(pack: ArrayValuesNode, status: CheckStatus): voi
 	}
 }
 
+/**
+ * What the entry for an argument is called while a constraint is checked. The
+ * entry says which caller values it stands for by name, so it can't have the
+ * parameter's own name: in `f(b, a)`, called with parameters `a` and `b`, a fact
+ * about the caller's `a` would be read off the argument for `a`.
+ */
+const ARGUMENT_PREFIX = "__arg_";
+function argument_name(param_name: string): string {
+	return ARGUMENT_PREFIX + param_name;
+}
+
 /** The receiver a call's constraints read as `self`. */
 interface ConstraintReceiver {
 	/** Its path at the call (`f.ships`), a string literal, or "?" for a value
@@ -3121,7 +3133,14 @@ function check_argument_constraint(
 ): void {
 	const arg_start = arg?.start ?? receiver.start;
 	const saved_values_length = status.values.length;
-	for (const facts of args) status.values.push({ ...facts });
+	const names = new Map<string, BaseNode>();
+	for (const facts of args) {
+		status.values.push({ ...facts });
+		names.set(
+			facts.name.slice(ARGUMENT_PREFIX.length),
+			new ValueNode(arg_start, facts.name, facts.type),
+		);
+	}
 	// Push self so constraints can reference self.length
 	const self_id = receiver.id;
 	const self_type = receiver.type;
@@ -3181,15 +3200,16 @@ function check_argument_constraint(
 			arg_nodes = new Map(arg_nodes).set("self", string_to_node(self_id));
 		}
 	}
+	const renamed = substitute_constraint(constraint, "out", names);
 	// The arguments are the caller's: look their fields up without the names above.
 	const named = status.values.splice(saved_values_length);
 	const fields = [...arg_nodes].flatMap(([name, node]) => {
 		const entry = named.findLast((v) => v.name === name);
-		return entry ? field_facts(constraint, node, entry, status) : [];
+		return entry ? field_facts(renamed, node, entry, status) : [];
 	});
 	status.values.push(...named, ...fields);
 
-	const satisfied = evaluate_const_condition(constraint, status);
+	const satisfied = evaluate_const_condition(renamed, status);
 	status.values.length = saved_values_length;
 
 	const constraint_source = expression_to_source(constraint);

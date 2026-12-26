@@ -95,10 +95,6 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// a capture error reported inside one clone must suppress the
 		// repeat report in a sibling clone.
 		reported_capture_errors: status.reported_capture_errors,
-		// Parallel-length equations: block clones stay in the same function,
-		// so carry a copy (blocks never write; the copy is only for reads).
-		// check_function_node resets this for a freshly-entered function.
-		equal_lengths: status.equal_lengths?.slice(),
 		// Mutating-call tracking: share the same set so records in cloned
 		// (block/function) scopes propagate to the root warning pass.
 		mutated_local_names: status.mutated_local_names,

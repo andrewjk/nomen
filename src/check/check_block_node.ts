@@ -30,7 +30,6 @@ import { summarize_functions } from "./utils/callee_effects.ts";
 import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/comptime.ts";
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
-import { extract_length_equalities_at_registration } from "./utils/flow_bounds.ts";
 import { forget_globals_after_destroy } from "./utils/global_facts.ts";
 import { check_reserved_marker_name } from "./utils/marker_traits.ts";
 import materialize_type from "./utils/materialize_type.ts";
@@ -714,34 +713,6 @@ function clone_type(t: Type): Type {
 }
 
 /**
- * Strip parallel-length equality clauses (`a.length == b.length`) from every
- * parameter's constraint of `func` at SIGNATURE-GATHER time — before any call
- * site can observe the signature, regardless of declaration order. A
- * forward-referenced callee must not hand its caller a clause no call site
- * could ever prove; the clause becomes an assumed equality for the callee's
- * own body instead (stashed on the param, seeded into scope when its params
- * are checked). Idempotent: a constraint already stripped has no clauses
- * left to extract. `check_function_node` re-runs the same extraction at
- * registration for function clones that never pass through a gather pass
- * (generic monomorphizations).
- */
-function strip_param_length_equalities(func: FunctionNode) {
-	const param_names = new Set(func.params.map((p) => p.name));
-	for (const param of func.params) {
-		if (!param.constraint) continue;
-		const { constraint, equalities } = extract_length_equalities_at_registration(
-			param.constraint,
-			param.name,
-			param_names,
-		);
-		if (equalities.length) {
-			param.constraint = constraint;
-			param.stripped_length_equalities = equalities;
-		}
-	}
-}
-
-/**
  * STRUCT_PLAN_3 R tranche 4 — `Box<T>` is DECLARED as `mv struct` (the
  * `class` keyword is retiring), but its runtime representation is unchanged:
  * one pointer to a heap wrapper holding the value inline (B6's null-pointer
@@ -906,15 +877,6 @@ function gather_declarations(
 					}
 					struct.is_generic = struct.type_params.length > 0;
 					stamp_box_wrapper_representation(struct);
-					// Strip parallel-length clauses from every method's params
-					// at gather time — same reason as free functions below: a
-					// caller declared before this struct must see the stripped
-					// signature, not a clause no call site could ever prove
-					// (stripping only in check_struct_node is file-order
-					// dependent).
-					for (const func of struct.functions) {
-						strip_param_length_equalities(func);
-					}
 					status.types.push(struct.name);
 					status.structs.push(struct);
 				}
@@ -937,13 +899,6 @@ function gather_declarations(
 					assign_type_label(trait, block, status);
 					status.types.push(trait.name);
 					status.traits.push(trait);
-					// Trait method signatures get the same gather-time
-					// parallel-length strip as struct methods and free
-					// functions, so call sites checked before this trait's
-					// statement walk never see the unstripped clause.
-					for (const func of trait.functions) {
-						strip_param_length_equalities(func);
-					}
 				}
 				break;
 			}
@@ -1036,11 +991,6 @@ function gather_declarations(
 					else if (!type_mentions_names(func.return_type, func.type_params))
 						instantiate_generic_type(func.return_type, status);
 					status.type_params = old_type_params;
-					// Gather-time parallel-length strip (see
-					// strip_param_length_equalities): callers checked before this
-					// function's statement walk must see the stripped
-					// signature.
-					strip_param_length_equalities(func);
 					assign_function_label(func, block, status);
 					// The generic flag must be set at REGISTRATION, not only
 					// when the function's own statement is checked: a caller
@@ -1296,9 +1246,6 @@ function apply_extensions(block: BlockNode, status: CheckStatus) {
 		}
 		ext.scope = target;
 		for (const func of ext.functions) {
-			// Extend-merged methods go through the same gather-time
-			// parallel-length strip as methods declared in the struct body.
-			strip_param_length_equalities(func);
 			target.functions.push(func);
 		}
 		for (let i = 0; i < ext.traits.length; i++) {

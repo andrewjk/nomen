@@ -75,14 +75,12 @@ Console.write_line("\\{hits}")
 	"3",
 );
 
-// A parallel-length clause (`hash.length == xs.length`) stripped from the
-// callee's signature used to only be removed when the callee's params were
-// checked — in file order. A forward reference then asked the CALLER to prove
-// a clause no call site could ("Parameter constraint cannot be verified").
-// Stripping now happens at signature-gather time.
+// A parallel-length clause (`hash.length == xs.length`) means the same whether
+// the callee is declared before its caller or after: the call has to prove it.
 test("parallel-length contracts are declaration-order independent", () => {
 	const input = `
 func caller = (List<int> xs, List<int> hash, out int) {
+	if hash.length != xs.length { return 0 }
 	return probe(xs, hash, 0)
 }
 
@@ -111,14 +109,14 @@ pub func main = (Init init) {
 
 // Same shape, but as TOP-LEVEL functions in file order (the differator's
 // layout: `histogram` forward-references helpers declared below it) and
-// computing a real result — the contract must be stripped before the caller
-// is checked AND the body must still trust it, on both backends.
+// computing a real result: the caller proves the clause and the body uses it.
 batch.test(
 	"top-level parallel-length callee compiles caller-first end to end",
 	`
 import System
 
 func dot = (List<int> xs, List<int> hash, out int) {
+	if hash.length != xs.length { return 0 }
 	return probe(xs, hash, xs.length)
 }
 
@@ -154,16 +152,14 @@ pub func main = (Init init) {
 	{ raw: true },
 );
 
-// Struct methods used to hit the same order dependence through a different
-// gap: their clauses were only stripped in check_struct_node's statement walk
-// (file order), so a caller declared before the struct got "Parameter
-// constraint cannot be verified: hash". Gather-time stripping covers them.
+// The same for a method, called before its struct is declared.
 batch.test(
 	"parallel-length method contract compiles caller-before-struct end to end",
 	`
 import System
 
 func call_probe = (Prober p, List<int> xs, List<int> hash, out int) {
+	if hash.length != xs.length { return 0 }
 	return p.probe(xs, hash, xs.length)
 }
 

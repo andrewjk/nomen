@@ -1200,16 +1200,6 @@ Each write is right, but the prover can't show it (2026-12-25):
 `nomen check` and fails in clang: the literal is built as `nomen_string t[]` from a
 `nomen_view` (2026-12-26).
 
-## Equal lengths in a contract are never checked
-
-`func f = (ref List<int> a, List<int> b: b.length == a.length)` compiles, and its body
-may use a bound on one length for the other, but no call has to prove it: the clause
-is taken out of the contract (`strip_length_equalities`, `src/check/utils/flow_bounds.ts`)
-because two run-time lengths could rarely be proved equal. So `f(ref three, five)` is
-accepted, and the body reads out of bounds. The body also keeps the equality after
-`a.clear()`. Now that `if a.length == b.length` leaves a fact, a call could be asked for
-it, which would be a breaking change (2026-12-26).
-
 ## The cancel watchdog may read a finished task
 
 `__nomen_cwatch_main` (`src/build_common/cancel_watch_runtime.ts`) reads the future a

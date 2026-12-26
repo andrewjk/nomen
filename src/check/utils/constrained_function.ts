@@ -16,7 +16,7 @@ import { apply_bounds, path_to_node, substitute_constraint } from "./flow_bounds
 
 /** The first parameter whose arguments every caller has to prove something about. */
 function constrained_param(func: FunctionNode): ParameterNode | undefined {
-	return func.params.find((p) => p.constraint || p.stripped_length_equalities?.length);
+	return func.params.find((p) => p.constraint);
 }
 
 /** `func` is used as a value: a function type can't state its constraints. */

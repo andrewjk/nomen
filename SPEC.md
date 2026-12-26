@@ -791,7 +791,9 @@ func fill = (int times) {
 The compiler can also prove some index expressions from facts about their parts:
 
 - **Equal lengths.** Inside `if a.length == b.length`, every bound on one length
-  applies to the other, so `i < a.length` also proves `i < b.length`.
+  applies to the other, so `i < a.length` also proves `i < b.length`. A parameter
+  can ask for it (`List<int> b: b.length == a.length`): each call then has to
+  prove the lengths equal, with a guard like this one or a contract of its own.
 - **Remainder.** `x % n` is below `n` when `n > 0`, and non-negative when
   `x >= 0` too.
 - **Not zero.** An integer that is at least 0 and isn't 0 is at least 1. So
