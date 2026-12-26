@@ -10,6 +10,7 @@ build/
 *.m
 *.o
 *.s
+!test/gui_quiet.m
 main.js
 main.mjs
 bench/rust/target/

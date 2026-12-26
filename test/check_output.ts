@@ -20,32 +20,29 @@ const execPromise = util.promisify(exec);
 // decide whether to link the (expensive) Apple frameworks at all.
 export const OBJC_RE = /\bobjc_msgSend\b|\bobjc_getClass\b|\bsel_registerName\b/;
 
-// audit_runtime.c is byte-for-byte identical for every test, so compile it once
-// into a shared object keyed by its content hash and reuse it across the whole
-// suite. Parallel-safe (atomic temp-then-rename).
-let cached_audit_hash: string | null = null;
+// A source that is the same for every test is compiled once, into an object
+// named by its content hash, and shared by the whole suite. Parallel-safe
+// (atomic temp-then-rename).
+async function ensure_shared_obj(source: string, name: string): Promise<string> {
+	const hash = crypto.createHash("sha256").update(fs.readFileSync(source)).digest("hex");
+	const out_dir = path.resolve(".", "test", "out");
+	fs.mkdirSync(out_dir, { recursive: true });
+	const obj = path.join(out_dir, `${name}_${hash.substring(0, 16)}.o`);
+	if (!fs.existsSync(obj)) {
+		const tmp = `${obj}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
+		await execPromise(`clang -c ${source} -o ${tmp}`);
+		fs.renameSync(tmp, obj);
+	}
+	return obj;
+}
 
 export async function ensure_audit_obj(): Promise<string | null> {
 	const audit_runtime = path.join(".", "src", "audit_runtime.c");
-	if (!fs.existsSync(audit_runtime)) return null;
-	const source = fs.readFileSync(audit_runtime, "utf8");
-	let hash = cached_audit_hash;
-	if (hash === null) {
-		const h = crypto.createHash("sha256");
-		h.update(source);
-		hash = h.digest("hex").substring(0, 16);
-		cached_audit_hash = hash;
-	}
-	const out_dir = path.resolve(".", "test", "out");
-	if (!fs.existsSync(out_dir)) fs.mkdirSync(out_dir, { recursive: true });
-	const audit_obj = path.join(out_dir, `audit_runtime_${hash}.o`);
-	if (!fs.existsSync(audit_obj)) {
-		const tmp = `${audit_obj}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
-		await execPromise(`clang -c ${audit_runtime} -o ${tmp}`);
-		fs.renameSync(tmp, audit_obj);
-	}
-	return audit_obj;
+	return fs.existsSync(audit_runtime) ? ensure_shared_obj(audit_runtime, "audit_runtime") : null;
 }
+
+/** Keeps a GUI test's windows out of the Dock and unfocused. */
+const GUI_QUIET = path.join(import.meta.dirname, "gui_quiet.m");
 
 export default async function check_output(
 	name: string,
@@ -213,10 +210,24 @@ export default async function check_output(
 		system_hash = fs.existsSync(hash_file) ? fs.readFileSync(hash_file, "utf8") : "";
 	}
 
+	const uses_objc =
+		(system_lib && !!options.system_gui) ||
+		OBJC_RE.test(code) ||
+		OBJC_RE.test(built.headers || "") ||
+		(!!built.companion && OBJC_RE.test(built.companion));
+	const gui_quiet =
+		process.platform === "darwin" && uses_objc
+			? await ensure_shared_obj(GUI_QUIET, "gui_quiet")
+			: null;
+
 	// The generated-C flags (-fwrapv) decide what the binary computes, so a
 	// flag change must not replay stdout cached from the old flags.
 	const cache_key = compute_cache_key(
-		code + system_hash + (built.companion ?? "") + C_SEMANTICS_FLAGS_STR,
+		code +
+			system_hash +
+			(built.companion ?? "") +
+			C_SEMANTICS_FLAGS_STR +
+			(gui_quiet ? fs.readFileSync(GUI_QUIET, "utf8") : ""),
 		{
 			...options,
 			arch,
@@ -228,11 +239,6 @@ export default async function check_output(
 	// must be linked whenever a system object is — the test's own audit flag
 	// only decides whether the generated code routes allocations THROUGH it.
 	const audit_obj = system_lib || audit ? await ensure_audit_obj() : null;
-	const uses_objc =
-		(system_lib && !!options.system_gui) ||
-		OBJC_RE.test(code) ||
-		OBJC_RE.test(built.headers || "") ||
-		(!!built.companion && OBJC_RE.test(built.companion));
 	const framework_flags =
 		process.platform === "darwin" && uses_objc
 			? " -framework CoreGraphics -framework Foundation -framework AppKit -lobjc"
@@ -307,6 +313,7 @@ export default async function check_output(
 		if (system_obj) link_inputs += ` ${system_obj}`;
 		if (system_companion) link_inputs += ` ${system_companion}`;
 		if (audit_obj) link_inputs += ` ${audit_obj}`;
+		if (gui_quiet) link_inputs += ` ${gui_quiet}`;
 		steps.push(`clang${strip_flags} ${link_inputs} -o ${outfile}${framework_flags}`);
 		compileCmd = steps.join(" && ");
 	} else {
@@ -315,6 +322,7 @@ export default async function check_output(
 		if (system_obj) link_inputs += ` ${system_obj}`;
 		if (system_companion) link_inputs += ` ${system_companion}`;
 		if (audit_obj) link_inputs += ` ${audit_obj}`;
+		if (gui_quiet) link_inputs += ` ${gui_quiet}`;
 		compileCmd = `clang${C_SEMANTICS_FLAGS_STR}${strip_flags} -o ${outfile} ${link_inputs}${framework_flags}`;
 	}
 	const compile_result = await execPromise(compileCmd, { maxBuffer: 10 * 1024 * 1024 });

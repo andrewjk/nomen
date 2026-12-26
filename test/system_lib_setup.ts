@@ -92,15 +92,19 @@ export default async function setup(): Promise<void> {
 	// link/audit failures on the first run after a core edit. That includes a
 	// library clang rejects: every test would still pass by compiling the
 	// library itself, only much more slowly.
-	// The GUI variant (Controls + the ObjC frameworks, macOS only) builds in a
-	// second worker alongside the first: it is the slowest of the three.
+	// One worker per object, all at once: they share nothing, and one after the
+	// other they took two minutes after every compiler edit.
+	const variants = ["", "plain", ...(process.platform === "darwin" ? ["gui"] : [])];
+	const builds = ["aarch64", "c"].flatMap((arch) => variants.map((v) => `${arch} ${v}`));
 	const run = (args: string) =>
-		execPromise(`${resolve_tsx()} "${script}"${args}`, { maxBuffer: 10 * 1024 * 1024 });
-	try {
-		await Promise.all([run(""), ...(process.platform === "darwin" ? [run(" gui")] : [])]);
-	} catch (e) {
+		execPromise(`${resolve_tsx()} "${script}" ${args}`, { maxBuffer: 10 * 1024 * 1024 });
+	const results = await Promise.allSettled(builds.map(run));
+	const errors = results.flatMap((r) =>
+		r.status === "rejected" ? [String(r.reason.message)] : [],
+	);
+	if (errors.length > 0) {
 		throw new Error(
-			`[system_lib] prebuild worker failed — fix the state in test/out/system_lib (or delete it; the next run rebuilds) and re-run:\n${(e as Error).message?.split("\n").slice(0, 16).join("\n")}`,
+			`[system_lib] prebuild failed — fix the state in test/out/system_lib (or delete it; the next run rebuilds) and re-run:\n${errors.join("\n").split("\n").slice(0, 30).join("\n")}`,
 		);
 	}
 	// Both audit variants are prebuilt; a test links the one matching its own

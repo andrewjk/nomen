@@ -8,19 +8,15 @@ import { ensure_system_lib } from "./system_lib";
  * state that accumulates in the vitest main process — a fresh process builds
  * the system TU correctly.
  *
- * One object per audit mode: a build's two halves must agree on whether the
- * generated code goes through the audit runtime's wrappers or straight to
- * libc (see `system_paths`), so both variants are prebuilt.
+ * Each run builds one object: `c` or `aarch64`, then `plain` for the variant
+ * without auditing (a build's two halves must agree on whether the generated
+ * code goes through the audit runtime's wrappers, see `system_paths`) or `gui`
+ * for the one with the controls.
  */
 async function main(): Promise<void> {
-	// `gui`: build only the GUI variant (the setup runs it as a second worker,
-	// concurrent with this one's two variants).
-	if (process.argv.includes("gui")) {
-		await ensure_system_lib(true, true);
-		return;
-	}
-	await ensure_system_lib(true);
-	await ensure_system_lib(false);
+	const [arch, variant] = process.argv.slice(2);
+	if (arch !== "c" && arch !== "aarch64") throw new Error(`unknown backend '${arch}'`);
+	await ensure_system_lib(variant !== "plain", variant === "gui", arch);
 }
 
 main().catch((e) => {

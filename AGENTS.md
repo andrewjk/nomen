@@ -86,6 +86,11 @@ L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/de
   starts. **A harness fallback must be an error, never a slower way to pass**:
   a library that didn't compile once cost every run minutes for days, because
   each test quietly compiled it again.
+- The prebuild makes six objects at once (each backend audited, plain and GUI)
+  and takes over a minute after a compiler or library edit, however few tests
+  the run has: collect edits before running rather than running after each.
+- GUI test programs link `test/gui_quiet.m`, which keeps them out of the Dock
+  and stops them taking the keyboard focus. Real programs don't have it.
 - Test files share one module graph per worker (`isolate: false` in
   `vitest.config.ts`), so the compiler loads once per worker, not per file.
   `test/reset_global_state.ts` puts every `set_*_enabled` switch in `src/`
