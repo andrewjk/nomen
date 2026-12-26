@@ -1,3 +1,4 @@
+import built_in_types from "../../built_in_types.ts";
 import BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import type FunctionCallNode from "../../nodes/FunctionCallNode.ts";
@@ -25,6 +26,12 @@ import { format_spec_names } from "./format_spec_arg.ts";
  * and a format spec the `Format` functions it lowers to. Raw blocks name
  * methods by their labels (`String_concat`, `Buffer_int_push__int`), so
  * every `_`-prefix and `_`-suffix of a raw identifier counts as a name too.
+ *
+ * A built-in type is named by whatever can hold or make a value of it, which
+ * an uncalled function's parameters can't: `StringBuilder.append(float)` waits
+ * until something else names `float`, and an uncalled raw function (always
+ * built) doesn't name the types in its signature. Without that, every program
+ * checked the printing of decimals.
  *
  * A miss is never silent: a skipped function the build still reaches
  * leaves a reference to its label in the output, which the build reports
@@ -121,6 +128,8 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 	/** Units waiting for a name: functions by their own, methods of a
 	 *  named struct by theirs. */
 	const waiting = new Map<string, Unit[]>();
+	/** What to do when a name is first used, besides the above. */
+	const on_name = new Map<string, (() => void)[]>();
 	/** Library structs waiting for their name. */
 	const structs = new Map<string, LibraryStruct[]>();
 	/** Library traits and globals waiting for their name. */
@@ -134,6 +143,9 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 			trait_members.add(f.name);
 		}
 	}
+
+	/** The built-in types in the signatures of raw functions nothing calls. */
+	const uncalled = new Set<Type>();
 
 	const push_to = <T>(map: Map<string, T[]>, name: string, item: T): void => {
 		let list = map.get(name);
@@ -157,11 +169,29 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 	// method whose name is used (or that the compiler calls implicitly).
 	const open_struct = (s: LibraryStruct): void => {
 		queue.push(s.node);
+		const seen = new Set<string>();
+		const overloaded = new Set<string>();
+		for (const { name } of s.functions) (seen.has(name) ? overloaded : seen).add(name);
 		for (const f of s.functions) {
 			const unit = new_unit(f);
-			const implicit = PROTOCOL_NAMES.has(f.name) || trait_members.has(f.name);
-			if (implicit || !skippable(f) || used.has(f.name)) make_live(unit);
-			else push_to(waiting, f.name, unit);
+			const can_skip = skippable(f);
+			if (is_raw(f) && !used.has(f.name)) {
+				const types = signature_types(f).filter((t) => built_in_types.includes(t.name));
+				for (const type of types) uncalled.add(type);
+				push_to(on_name, f.name, () => types.forEach((type) => add_name(type.name)));
+			}
+			const consider = (): void => {
+				const implicit = PROTOCOL_NAMES.has(f.name) || trait_members.has(f.name);
+				if (implicit || !can_skip || used.has(f.name)) make_live(unit);
+				else push_to(waiting, f.name, unit);
+			};
+			// An overload for a built-in type nothing has a value of.
+			const absent =
+				can_skip &&
+				overloaded.has(f.name) &&
+				f.params.find((p) => built_in_types.includes(p.type.name) && structs.has(p.type.name));
+			if (absent) push_to(on_name, absent.type.name, consider);
+			else consider();
 		}
 	};
 	const add_name = (name: string): void => {
@@ -184,6 +214,11 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 		if (named_structs) {
 			structs.delete(name);
 			for (const s of named_structs) open_struct(s);
+		}
+		const actions = on_name.get(name);
+		if (actions) {
+			on_name.delete(name);
+			for (const action of actions) action();
 		}
 		const named = declarations.get(name);
 		if (named) {
@@ -225,7 +260,9 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 		}
 	}
 
-	while (queue.length) collect_names(queue.pop()!, add_name, method_nodes, raw_names);
+	while (queue.length) {
+		collect_names(queue.pop()!, add_name, method_nodes, uncalled, raw_names);
+	}
 
 	let count = 0;
 	const mark = (func: FunctionNode): void => {
@@ -279,6 +316,16 @@ export function raw_names_in(funcs: FunctionNode[]): Set<string> {
 	return names;
 }
 
+function is_raw(func: FunctionNode): boolean {
+	return !!func.statements?.some((s) => s.node_type === "raw");
+}
+
+function signature_types(func: FunctionNode): Type[] {
+	const types = func.params.map((p) => p.type);
+	if (func.return_type) types.push(func.return_type);
+	return types;
+}
+
 /** Whether a library function's body may be skipped when unnamed. */
 function skippable(func: FunctionNode, raw_ok = false): boolean {
 	const name = func.name;
@@ -288,7 +335,7 @@ function skippable(func: FunctionNode, raw_ok = false): boolean {
 	if (!func.has_body || !func.statements?.length) return false;
 	// A raw body is cheap to check and build, and its presence decides the
 	// owning struct's layout (struct_packing).
-	if (!raw_ok && func.statements.some((s) => s.node_type === "raw")) return false;
+	if (!raw_ok && is_raw(func)) return false;
 	// A body-inferred return type needs the body checked to be known.
 	if (!func.return_type?.name && returns_value(func.statements)) return false;
 	return true;
@@ -314,12 +361,13 @@ function add_type_names(type: Type, add: (name: string) => void): void {
 
 /**
  * Every identifier-shaped string and type name under `node`, to `add`.
- * `skip` holds nodes not to enter below `node`.
+ * `skip` holds nodes not to enter below `node`, `skip_types` types to leave out.
  */
 function collect_names(
 	node: BaseNode,
 	add: (name: string) => void,
 	skip: Set<BaseNode>,
+	skip_types: ReadonlySet<Type>,
 	raw_names?: Set<string>,
 ): void {
 	const stack: BaseNode[] = [node];
@@ -335,7 +383,7 @@ function collect_names(
 			if (n === node && (key === "name" || key === "label_name")) continue;
 			const value = record[key];
 			if (value instanceof Type) {
-				add_type_names(value, add);
+				if (!skip_types.has(value)) add_type_names(value, add);
 				continue;
 			}
 			if (Array.isArray(value)) {

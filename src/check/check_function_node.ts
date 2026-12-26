@@ -188,6 +188,12 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 		);
 	}
 
+	// A library function nothing live names (dead_library.ts) is neither checked
+	// nor built. Its signature isn't checked either: that would instantiate the
+	// generics it names (`List<string>`), methods and all. A copy of the function
+	// carries the mark too (clone_node).
+	if (func.body_skipped) return;
+
 	let function_status = clone_status(status);
 	// A nested function (or lambda) begins a fresh statement scope: the
 	// allocations hoisted in the ENCLOSING expression must not be absorbed
@@ -372,11 +378,6 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 		func.statements.push(new ReturnNode(func.start + 1, null));
 		func.has_return = true;
 	}
-
-	// A library body nothing live names (dead_library.ts): the signature is
-	// registered above, and the body is gone, neither checked nor built. A
-	// copy of the function carries the mark too (clone_node).
-	if (func.body_skipped) return;
 
 	// Devirtualization scan (PERF_PLAN item 11): one pass over the body for
 	// every name this function REBINDS (assignment / swap / `ref` argument —

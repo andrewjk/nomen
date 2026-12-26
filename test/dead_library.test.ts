@@ -55,6 +55,23 @@ test("library bodies nothing names are skipped", () => {
 	expect(repeat.some((f) => f.body_skipped)).toBe(false);
 });
 
+test("printing a string keeps no number or list code", () => {
+	for (const arch of ["c", "aarch64"]) {
+		const source = `import System\npub func main = () {\n\tConsole.write("hi")\n}\n`;
+		const { parsed, result } = compile_program(source, system, undefined, {}, { arch });
+		expect(parsed.errors).toEqual([]);
+		expect(result?.skipped_reached).toBe(false);
+		const live = labelled_functions(parsed.root)
+			.filter(({ func }) => !func.body_skipped)
+			.map(({ label }) => label);
+		// A `float` parameter doesn't make a float (StringBuilder.append,
+		// Buffer.store_float), and a skipped signature makes no `List<string>`.
+		expect(live).not.toContain("float_to_string");
+		expect(live).not.toContain("float_to_decimal");
+		expect(live.filter((label) => label.startsWith("List_string_"))).toEqual([]);
+	}
+});
+
 test("a whole compile emits no skipped body", () => {
 	const { parsed, result } = compile_program(PROGRAM, system, undefined, {}, { arch: "c" });
 	expect(parsed.errors).toEqual([]);
