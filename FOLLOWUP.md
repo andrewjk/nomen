@@ -905,6 +905,28 @@ One thing was left:
   `check/utils/comptime.ts`). They should now be dead; remove each one
   with a test run on both backends.
 
+## Possible false deadlock exit on a loaded machine
+
+`test/coroutines.test.ts > a lock held across a park unlocks on whichever worker
+resumes` failed once on the C backend in a full run at a load average near 150
+(2026-12-26) with `fatal error: all tasks are asleep - deadlock! (idle worker)`,
+and passed 3 of 3 runs afterwards. Six tasks were parked on one mutex, held by a
+task the dump didn't list. The program (8 coroutines looping lock,
+`Time.sleep_ms(1)`, unlock) can't deadlock.
+
+Not reproduced; the likely cause, from reading the code: a waker stops counting as
+pending before its fiber is READY. `Time.sleep_ms` parks on a timer, and
+`__nomen_timer_thread` (`src/build_common/channel_set_runtime.ts`) calls
+`__nomen_timer_unlink`, which lowers the count `__nomen_timers_pending` reads,
+before `__nomen_fiber_schedule`. The detector (`__nomen_deadlock_check` and
+`__nomen_deadlock_check_worker`, in both backends' `build_spawn_node.ts`) looks
+again only once, 10 ms later, so a timer thread descheduled in between for longer
+looks like a deadlock and the program exits with 2. The netpoller has the same gap:
+it clears a waiter's `active` before scheduling its fiber.
+
+To confirm, put a sleep of over 10 ms between the two calls. The fix would be to
+count a wake as pending until its fiber is READY.
+
 ## Flaky: https loopback failure test leaks under load
 
 `test/http.test.ts > Https > https on a refused port, and a plain-text server,
