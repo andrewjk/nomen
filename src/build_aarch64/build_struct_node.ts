@@ -1202,7 +1202,10 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 				emit_asm(status, `ldr x9, [${src_reg}, #${w * 8}]\n`);
 				emit_asm(status, `str x9, [x19, #${offset + w * 8}]\n`);
 			}
-			emit_enum_payload_strdups_at(status, enum_name, "x19", offset);
+			// (The copies are calls, which don't keep the later fields' arguments.)
+			with_live_arg_regs_spilled(status, param_regs.slice(slot - 1), () =>
+				emit_enum_payload_strdups_at(status, enum_name, "x19", offset),
+			);
 		} else if (
 			!field.type.is_ref &&
 			// A heap `Array<T>` field holds the buffer pointer; its type name
