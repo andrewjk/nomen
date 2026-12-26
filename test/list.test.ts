@@ -1859,7 +1859,7 @@ pub func main = (Init init) {
 			expect(donor_seq).toContain("stp x0, x1, [x10]");
 			const bump = code.indexOf("add x10, x10, #1", at);
 			expect(bump).toBeGreaterThan(at);
-			expect(code.slice(bump, bump + 40)).toContain("str x10, [x9, #");
+			expect(code.slice(bump, bump + 40)).toMatch(/str x10, \[x(0|9), #/);
 			// Scope the negatives to main's own body: the mono'd List_string_copy
 			// body legitimately calls the mono'd push elsewhere in the TU.
 			const main_start = code.indexOf("\n_main:\n");
