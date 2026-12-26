@@ -8,7 +8,7 @@ import parse from "../src/parse";
 import check_output from "./check_output";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports";
-import { load_system_fn_names, load_system_struct_names, system_lib_fresh } from "./system_lib";
+import { load_system_fn_names, load_system_struct_names, require_system_lib } from "./system_lib";
 import test_error from "./test_error";
 
 const batch = output_batch("construction");
@@ -550,7 +550,7 @@ pub func main = () {
 				// tree checked for another target — see the test below).
 				const parsed = parse_raw(input, { arch });
 				expect(parsed.errors).toEqual([]);
-				const split = system_lib_fresh(arch, true);
+				const split = require_system_lib(arch, true);
 				const options = { arch, audit: true };
 				const result = split
 					? build(parsed.root, { ...options, emit_mode: "user", system_struct_names: system_names })

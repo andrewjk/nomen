@@ -29,6 +29,16 @@ const execPromise = util.promisify(exec);
  */
 export const SYSTEM_LIB_DIR = path.resolve("test/out/system_lib");
 
+let system_lib_dir = SYSTEM_LIB_DIR;
+
+/** Point this process at another copy of the prebuilt library, for the tests
+ *  that damage it. Returns the folder that was in use. */
+export function set_system_lib_dir(dir: string): string {
+	const previous = system_lib_dir;
+	system_lib_dir = dir;
+	return previous;
+}
+
 /**
  * One system object per AUDIT MODE. A build's two halves must agree: the
  * audit mode decides whether the generated code calls the audit runtime's
@@ -44,7 +54,7 @@ export function system_paths(arch: "c" | "aarch64", audit: boolean, gui = false)
 	// The GUI variant (see canonical_program) lives in its own directory: the
 	// C system TU stages `main.h` beside itself, and the GUI build runs in a
 	// worker concurrent with the others.
-	const dir = path.join(SYSTEM_LIB_DIR, `${arch === "c" ? "c" : "aarch64"}${gui ? "_gui" : ""}`);
+	const dir = path.join(system_lib_dir, `${arch === "c" ? "c" : "aarch64"}${gui ? "_gui" : ""}`);
 	const suffix = audit ? "" : "_plain";
 	return {
 		// Struct names (C) / exported function names (aarch64) of the object
@@ -223,7 +233,7 @@ export function current_lib_source_hash(): string {
  * was compiled from different text than the markers record (the natural
  * `git checkout core ... test/out` cleanup restores markers but not the
  * untracked objects). A not-fresh object is treated exactly like a missing
- * one: single-TU fallback (slower, but both halves always agree).
+ * one: it must not be linked (require_system_lib makes that an error).
  */
 export function system_lib_fresh(arch: "c" | "aarch64", audit: boolean, gui = false): boolean {
 	const paths = system_paths(arch, audit, gui);
@@ -236,6 +246,22 @@ export function system_lib_fresh(arch: "c" | "aarch64", audit: boolean, gui = fa
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * Whether a test links the prebuilt object, which globalSetup has built: an
+ * unusable one is an error. Compiling the library into the test instead passes,
+ * so a broken prebuild once made every run minutes slower for days unnoticed.
+ */
+export function require_system_lib(arch: "c" | "aarch64", audit: boolean, gui = false): boolean {
+	// The GUI variant needs Apple's frameworks, and only the audited one is
+	// built: the few GUI tests without auditing compile the library themselves.
+	if (gui && (process.platform !== "darwin" || !audit)) return false;
+	if (system_lib_fresh(arch, audit, gui)) return true;
+	throw new Error(
+		`[system_lib] the prebuilt ${arch}${gui ? " GUI" : ""} library is missing or out of date ` +
+			`(${system_paths(arch, audit, gui).obj}). If core/ changed during the run, run it again.`,
+	);
 }
 
 /**
@@ -462,6 +488,13 @@ export async function ensure_system_lib(audit = true, gui = false): Promise<bool
 
 	const source = canonical_program(gui);
 	let rebuilt = false;
+	const failures: string[] = [];
+	const clang_failure = (arch: string, e: unknown): string => {
+		const text = (e as { stderr?: string }).stderr || (e as Error).message;
+		const lines = text.split("\n").filter((line) => /error/i.test(line));
+		const shown = (lines.length > 0 ? lines : text.split("\n")).slice(0, 5).join("\n");
+		return `the ${arch}${gui ? " GUI" : ""} library doesn't compile:\n${shown}`;
+	};
 
 	// ---------- C backend ----------
 	const built_c = build(parse_canonical(source, "c"), { arch: "c", audit, emit_mode: "system" });
@@ -530,15 +563,10 @@ export async function ensure_system_lib(audit = true, gui = false): Promise<bool
 			ensure_libhash(c_paths);
 			rebuilt = true;
 		} catch (e) {
-			// Mirror the aarch64 fallback below: a failed system build must not
-			// leave the PREVIOUS library's object in place — it would pass the
-			// object-exists gate and get linked into fresh user TUs (the
-			// split-build stale system-object hazard). Remove it so every test
-			// falls back to a single TU, and keep going so the aarch64 arm
-			// still runs.
-			console.error(
-				`[system_lib] C system.o build failed — falling back to single-TU:\n${(e as Error).message?.split("\n").slice(0, 4).join("\n")}`,
-			);
+			// The PREVIOUS library's object must not stay in place: it would be
+			// linked into fresh user TUs. The aarch64 arm still runs, so one run
+			// reports what is wrong with both.
+			failures.push(clang_failure("c", e));
 			try {
 				fs.rmSync(tmp, { force: true });
 				fs.rmSync(c_paths.obj, { force: true });
@@ -616,13 +644,7 @@ export async function ensure_system_lib(audit = true, gui = false): Promise<bool
 			ensure_libhash(a64_paths);
 			rebuilt = true;
 		} catch (e) {
-			// A pre-existing aarch64 codegen bug (emit_mode "system" loses
-			// heap-local `.space 8` definitions) can make the system asm
-			// unassembleable in this process. Don't block the suite: aarch64
-			// tests fall back to single-TU when the object is absent.
-			console.error(
-				`[system_lib] aarch64 system.o build failed — falling back to single-TU:\n${(e as Error).message?.split("\n").slice(0, 4).join("\n")}`,
-			);
+			failures.push(clang_failure("aarch64", e));
 			try {
 				fs.rmSync(tmp, { force: true });
 				fs.rmSync(a64_paths.obj, { force: true });
@@ -633,5 +655,6 @@ export async function ensure_system_lib(audit = true, gui = false): Promise<bool
 		}
 	}
 
+	if (failures.length > 0) throw new Error(failures.join("\n"));
 	return rebuilt;
 }

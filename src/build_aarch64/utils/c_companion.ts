@@ -2,6 +2,7 @@ import type BuildStatus from "../../build_c/BuildStatus.ts";
 import { runtime_declarations } from "../../build_c/runtime_split.ts";
 import { c_member_name } from "../../build_c/utils/c_member_name.ts";
 import c_type from "../../build_c/utils/c_type.ts";
+import { rename_apple_tags } from "../../build_common/apple_tags.ts";
 import emission_label from "../../build_common/emission_label.ts";
 import { is_fixed_array, layout_header_size } from "../../build_common/layout.ts";
 import {
@@ -183,6 +184,9 @@ export function generate_companion(functions: CompanionFunction[], status: Build
 	for (const e of enum_nodes) node_kind.set(e.name, "enum");
 	for (const st of struct_nodes) node_kind.set(st.name, "struct");
 	for (const b of status.bitsets) node_kind.set(b.name, "bitset");
+	if (uses_objc) {
+		out += rename_apple_tags([...node_kind.keys(), ...status.traits.map((t) => t.name)]);
+	}
 	const deps = new Map<string, Set<string>>();
 	for (const e of enum_nodes) {
 		const d = new Set<string>();

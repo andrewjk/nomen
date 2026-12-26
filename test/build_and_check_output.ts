@@ -8,7 +8,7 @@ import BaseNode from "../src/nodes/BaseNode";
 import { build_cache_key, load_build, save_build } from "./build_cache";
 import check_output from "./check_output";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
-import { load_system_fn_names, load_system_struct_names, system_lib_fresh } from "./system_lib";
+import { load_system_fn_names, load_system_struct_names, require_system_lib } from "./system_lib";
 
 const system_lib = get_library(path.resolve("core"));
 
@@ -95,12 +95,12 @@ export default async function build_and_check_output(
 			audit: options.audit,
 			fast_math: options.fast_math,
 			platform: options.platform,
-			fresh: system_lib_fresh(arch, options.audit),
+			fresh: require_system_lib(arch, options.audit),
 			// GUI programs split against their own variant (see below).
 			extra:
 				[
 					options.optimize ? "optimize" : "",
-					system_lib_fresh(arch, options.audit, true) ? "gui" : "",
+					require_system_lib(arch, options.audit, true) ? "gui" : "",
 				]
 					.filter(Boolean)
 					.join(" ") || undefined,
@@ -157,7 +157,7 @@ export default async function build_and_check_output(
 		// GUI (ObjC) programs link the GUI variant instead: the same object
 		// plus the Controls library, linked with the ObjC frameworks.
 		const gui = build_needs_objc(parsed.root, default_platform());
-		const split = !shadows_system(parsed.root) && system_lib_fresh(arch, options.audit, gui);
+		const split = !shadows_system(parsed.root) && require_system_lib(arch, options.audit, gui);
 		const build_checked = () =>
 			split
 				? build(parsed.root, {

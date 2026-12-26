@@ -22,8 +22,8 @@ test/out/**/*.build.json
 # Warm-run cache markers / identities (test/build_cache.ts)
 test/out/**/*.ok
 test/out/neon_vector_cache/
-test/out/system_lib/**/*.state
-test/out/system_lib/*_gui/
+# The prebuilt System library and the records of what it was built from
+test/out/system_lib/
 test/out/**/failure.log
 # Shared per-file test programs (test/output_batch.ts), rebuilt as needed
 test/out/*/_batch_*/

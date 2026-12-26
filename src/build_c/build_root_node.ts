@@ -1,3 +1,4 @@
+import { rename_apple_tags } from "../build_common/apple_tags.ts";
 import { parse_interp_name } from "../check/utils/interp_arg_kinds.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
@@ -5,6 +6,7 @@ import RootNode from "../nodes/RootNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import build_block_node from "./build_block_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { c_typedef_mangling } from "./utils/c_type.ts";
 
 /** Recursively collect every TraitNode reachable from `node` (depth-first). */
 function collect_traits(node: BaseNode, acc: TraitNode[] = []): TraitNode[] {
@@ -137,6 +139,12 @@ static inline long long nomen_smod64(long long a, long long b) { return b == -1 
 	const needs_objc =
 		/\bobjc_msgSend\b|\bobjc_getClass\b|\bsel_registerName\b/.test(status.code) ||
 		/\bobjc_msgSend\b|\bobjc_getClass\b|\bsel_registerName\b/.test(status.headers);
+	// A split build's system header can import them too, so the renames follow
+	// the whole build's setting, not this file's use of the runtime.
+	if (c_typedef_mangling()) {
+		const tags = (status.headers + status.code).matchAll(/^typedef struct (\w+)$/gm);
+		status.headers = rename_apple_tags(Array.from(tags, (m) => m[1])) + status.headers;
+	}
 	if (needs_objc && (status.platform === "macos" || status.platform === "ios")) {
 		status.headers =
 			`#import <Foundation/Foundation.h>\n` +

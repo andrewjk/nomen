@@ -68,12 +68,18 @@ L=/Users/andrewjk/Source/nomen/.git/nomen-full-test.lock; until mkdir "$L" 2>/de
 - The same command works from the main checkout or any worktree: the Vitest
   config excludes `.claude/**`, so a run from the main checkout doesn't also
   collect the worktree copies under `.claude/worktrees/`. A run rewrites
-  tracked test artifacts (`test/out/system_lib/*/.hash*`, some
-  `output.txt`); restore any you didn't mean to change before committing.
+  some tracked `output.txt` files; restore any you didn't mean to change
+  before committing. Leave `test/out/system_lib/` alone: it is the prebuilt
+  library and its records, and changing either makes the next run rebuild it.
 - A run after a compiler edit is cold: every cached build is keyed on the
   hash of `src/`. To time a cold run without editing, set
   `NOMEN_CACHE_SALT=<anything new>`. Budget: a cold full run must stay
   under 15 minutes (it was 14.75 min after the change below; 34 before).
+- Every test links a prebuilt System library, which the global setup compiles
+  first. If that fails, the run stops with `clang`'s errors before any test
+  starts. **A harness fallback must be an error, never a slower way to pass**:
+  a library that didn't compile once cost every run minutes for days, because
+  each test quietly compiled it again.
 - Test files share one module graph per worker (`isolate: false` in
   `vitest.config.ts`), so the compiler loads once per worker, not per file.
   `test/reset_global_state.ts` puts every `set_*_enabled` switch in `src/`

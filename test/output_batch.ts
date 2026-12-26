@@ -20,7 +20,7 @@ import {
 	current_lib_source_hash,
 	load_system_struct_names,
 	object_content_hash,
-	system_lib_fresh,
+	require_system_lib,
 	system_paths,
 } from "./system_lib";
 
@@ -363,7 +363,7 @@ async function build_batch(
 	const split =
 		!build_needs_objc(parsed.root, default_platform()) &&
 		!shadows_system(parsed.root, true) &&
-		system_lib_fresh(arch as "aarch64" | "c", audit);
+		require_system_lib(arch as "aarch64" | "c", audit);
 	const options = { arch: arch as "aarch64" | "c", audit };
 	const build_checked = () =>
 		split

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 
-import { system_paths } from "./system_lib";
+import { require_system_lib } from "./system_lib";
 
 const execPromise = util.promisify(exec);
 
@@ -29,8 +29,7 @@ function resolve_tsx(): string {
  *
  * The build runs in a child `tsx` process (fresh module state): a pre-existing
  * aarch64 codegen divergence can otherwise be triggered by state in the vitest
- * main process. C-backend tests always link their object; aarch64 falls back
- * to single-TU if its object couldn't be built.
+ * main process.
  */
 /** Age (ms) after which a leaked scratch dir is pruned (another concurrent
  *  vitest run may legitimately own a younger one). */
@@ -90,10 +89,9 @@ export default async function setup(): Promise<void> {
 	// stop the run: proceeding would leave stale/unbuilt objects that the
 	// freshness test's mid-suite self-heal then rebuilds while other workers
 	// are linking — the rebuild/worker race behind the 1–27 spurious
-	// link/audit failures on the first run after a core edit. (Expected
-	// fallbacks — the aarch64 codegen divergence that can make the system asm
-	// unassembleable — are handled inside ensure_system_lib, which removes the
-	// object and exits 0; only unexpected errors get here.)
+	// link/audit failures on the first run after a core edit. That includes a
+	// library clang rejects: every test would still pass by compiling the
+	// library itself, only much more slowly.
 	// The GUI variant (Controls + the ObjC frameworks, macOS only) builds in a
 	// second worker alongside the first: it is the slowest of the three.
 	const run = (args: string) =>
@@ -102,22 +100,14 @@ export default async function setup(): Promise<void> {
 		await Promise.all([run(""), ...(process.platform === "darwin" ? [run(" gui")] : [])]);
 	} catch (e) {
 		throw new Error(
-			`[system_lib] prebuild worker failed — fix the state in test/out/system_lib (or delete it; the next run rebuilds) and re-run:\n${(e as Error).message?.split("\n").slice(0, 8).join("\n")}`,
+			`[system_lib] prebuild worker failed — fix the state in test/out/system_lib (or delete it; the next run rebuilds) and re-run:\n${(e as Error).message?.split("\n").slice(0, 16).join("\n")}`,
 		);
 	}
 	// Both audit variants are prebuilt; a test links the one matching its own
 	// audit flag (mixing the halves makes the audit counter meaningless).
-	const c = system_paths("c", true);
-	const a64 = system_paths("aarch64", true);
-	const c_plain = system_paths("c", false);
-	const a64_plain = system_paths("aarch64", false);
-	console.log(
-		`[system_lib] C object: ${fs.existsSync(c.obj) ? "built" : "missing"}` +
-			`${fs.existsSync(c_plain.obj) ? "" : " (plain missing)"}; ` +
-			`aarch64 object: ${fs.existsSync(a64.obj) ? "built" : "missing (single-TU fallback)"}` +
-			`${fs.existsSync(a64_plain.obj) ? "" : " (plain missing)"}` +
-			(process.platform === "darwin"
-				? `; GUI objects: ${fs.existsSync(system_paths("c", true, true).obj) && fs.existsSync(system_paths("aarch64", true, true).obj) ? "built" : "missing (single-TU fallback)"}`
-				: ""),
-	);
+	for (const arch of ["c", "aarch64"] as const) {
+		require_system_lib(arch, true);
+		require_system_lib(arch, false);
+		require_system_lib(arch, true, true);
+	}
 }

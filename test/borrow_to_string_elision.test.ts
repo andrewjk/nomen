@@ -9,7 +9,7 @@ import { set_borrow_to_string_elision_enabled } from "../src/check/utils/string_
 import { get_library } from "../src/lib";
 import parse from "../src/parse";
 import check_output from "./check_output";
-import { load_system_fn_names, load_system_struct_names, system_lib_fresh } from "./system_lib";
+import { load_system_fn_names, load_system_struct_names, require_system_lib } from "./system_lib";
 
 // These inspect functions the test programs never call.
 beforeAll(() => {
@@ -46,7 +46,7 @@ async function run_program(input: string, name: string, expected: string) {
 	// is treated like a MISSING one: single TU — pairing a stale system.o
 	// with a fresh user TU is the struct-layout-crash hazard.
 	const split_available = (arch: "aarch64" | "c") =>
-		!build_needs_objc(parsed_a64.root, default_platform()) && system_lib_fresh(arch, true);
+		!build_needs_objc(parsed_a64.root, default_platform()) && require_system_lib(arch, true);
 	for (const arch of ["aarch64", "c"] as const) {
 		const options = { arch, audit: true };
 		const root = arch === "aarch64" ? parsed_a64.root : parsed_c.root;

@@ -6,7 +6,7 @@ import build_and_check_output from "./build_and_check_output";
 import check_output from "./check_output";
 import { output_batch } from "./output_batch";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
-import { load_system_struct_names, system_lib_fresh } from "./system_lib";
+import { load_system_struct_names, require_system_lib } from "./system_lib";
 
 describe("aarch64_churn", () => {
 	const opts = { arch: "aarch64", audit: false } as const;
@@ -1008,7 +1008,7 @@ pub func main = (Init init) {
 			// Same split policy as build_and_check_output: user TU against the
 			// prebuilt system object when the cached build is fresh for this
 			// arch+audit pair, single TU otherwise.
-			const split = system_lib_fresh(arch, true);
+			const split = require_system_lib(arch, true);
 			const result = split
 				? build(parsed.root, {
 						arch,

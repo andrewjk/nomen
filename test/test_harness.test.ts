@@ -16,6 +16,8 @@ import {
 import {
 	current_lib_source_hash,
 	ensure_system_lib,
+	require_system_lib,
+	set_system_lib_dir,
 	system_lib_fresh,
 	system_paths,
 } from "./system_lib.ts";
@@ -517,7 +519,7 @@ describe("system_lib_fresh", () => {
 	// prebuilt system.o must only ever be LINKED into fresh user TUs when it was
 	// built from the CURRENT System library source. A stale object (a library
 	// edit the prebuild worker never rebuilt — failed worker, watch session) must
-	// be treated exactly like a missing one: single-TU fallback.
+	// be treated exactly like a missing one: an error, never a slower build.
 
 	test("prebuilt system objects are fresh after the globalSetup prebuild", () => {
 		expect(current_lib_source_hash()).toMatch(/^[0-9a-f]{16}$/);
@@ -529,15 +531,20 @@ describe("system_lib_fresh", () => {
 	});
 
 	test("a stale/missing library-source marker disables the split, and a warm rebuild self-heals it", async () => {
-		// Perturb the PLAIN C variant only: audited-variant objects are read by
-		// every other test's split decision, and those runs must stay on the fast
-		// split path.
+		// A copy: other workers are linking the real one.
+		const copy = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-system-lib-"));
+		for (const arch of ["c", "aarch64"]) {
+			fs.cpSync(path.resolve("test/out/system_lib", arch), path.join(copy, arch), {
+				recursive: true,
+			});
+		}
+		const shared = set_system_lib_dir(copy);
 		const plain = system_paths("c", false);
-		const recorded = fs.readFileSync(plain.libhash, "utf8");
 		try {
 			// A marker from a DIFFERENT library state → not fresh.
 			fs.writeFileSync(plain.libhash, "0123456789abcdef");
 			expect(system_lib_fresh("c", false)).toBe(false);
+			expect(() => require_system_lib("c", false)).toThrow("missing or out of date");
 
 			// A missing marker (crash between the object rename and the marker
 			// write) → not fresh too, never "trust the old object".
@@ -551,14 +558,15 @@ describe("system_lib_fresh", () => {
 			expect(fs.readFileSync(plain.libhash, "utf8")).toBe(current_lib_source_hash());
 			expect(system_lib_fresh("c", false)).toBe(true);
 
-			// A missing object is the classic single-TU fallback.
+			// A missing object is never fresh.
 			const held = `${plain.obj}.held`;
 			fs.renameSync(plain.obj, held);
 			expect(system_lib_fresh("c", false)).toBe(false);
 			fs.renameSync(held, plain.obj);
 			expect(system_lib_fresh("c", false)).toBe(true);
 		} finally {
-			fs.writeFileSync(plain.libhash, recorded);
+			set_system_lib_dir(shared);
+			fs.rmSync(copy, { recursive: true, force: true });
 		}
 	});
 });
