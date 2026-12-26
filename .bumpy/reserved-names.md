@@ -3,4 +3,4 @@ nomen-lang: patch
 nomen: patch
 ---
 
-Fix: functions, globals, types and fields can be named like C's (`div`, `puts`, `stat`, `errno`)
+Fix: names can match C's (`div`, `puts`, `stat`, `errno`) or start with `_nomen_`

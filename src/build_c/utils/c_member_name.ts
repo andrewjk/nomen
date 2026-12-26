@@ -1,8 +1,9 @@
 import { is_c_word } from "../../build_common/reserved_names.ts";
+import { escape_c_word } from "./c_function_name.ts";
 
 /** A struct member's name in C: a keyword or macro (`double`, `EOF`) is escaped. */
 export function c_member_name(name: string): string {
-	return is_c_word(name) ? `_nomen_${name}` : name;
+	return is_c_word(name) ? escape_c_word(name) : name;
 }
 
 /**

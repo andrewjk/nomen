@@ -1291,12 +1291,6 @@ Each write is right, but the prover can't show it (2026-12-25):
 - `if r.low < 100 { r.high = 100 }`, with `high >= low` on the field: a guard on a field
   isn't used for its sibling.
 
-## C backend: a name that starts with `_nomen_`
-
-`var _nomen_double = 1` beside `var double = 2` is a redefinition in C, because `double` is
-written as `_nomen_double`. Escaping the first as well needs `c_function_name` to be
-applied only once per name; some callers apply it twice.
-
 ## aarch64 backend: a `main` that takes `Init` leaks 32 bytes
 
 `pub func main = (Init init) { }` shows one 32-byte leak under `leaks --atExit`; the C

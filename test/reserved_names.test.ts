@@ -481,3 +481,30 @@ pub func main = () {
 	"0 false 2 3 4 s4! 10 7 true 8 3\n0\n7\n0\n",
 	{ audit: true, raw: true },
 );
+
+// Alone: file-scope names, and a `main` that reads its `Init`.
+batch.test(
+	"names that start with _nomen_",
+	`
+import System
+struct P {
+	var int double
+	var int _nomen_double
+}
+func _nomen_abs = (int _nomen_x, out int) { return _nomen_x + 1 }
+func abs = (int x, out int) { return x + 2 }
+var _nomen_pool_mu = 3
+pub func main = (Init _nomen_init_data) {
+	var _nomen_double = 1
+	var double = 2
+	_nomen_double += 10
+	double += 20
+	const _nomen_argv = _nomen_init_data.argc
+	const p = P(5, 6)
+	Console.write("\\{_nomen_double} \\{double} \\{p.double} \\{p._nomen_double} \\{_nomen_abs(1)} \\{abs(1)} \\{_nomen_argv} \\{_nomen_pool_mu}")
+}
+`,
+	"nomen_prefixed_names",
+	"11 22 5 6 2 3 1 3",
+	{ alone: true, js: true, raw: true },
+);

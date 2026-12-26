@@ -162,7 +162,10 @@ import build_c_node from "./build_c/build_node.ts";
 import { reset_ns_tmp_counter } from "./build_c/build_operation_node.ts";
 import type BuildStatus from "./build_c/BuildStatus.ts";
 import { prune_unreachable_c_functions } from "./build_c/prune_c_functions.ts";
-import c_function_name, { set_escaped_globals } from "./build_c/utils/c_function_name.ts";
+import c_function_name, {
+	set_escaped_globals,
+	set_program_names,
+} from "./build_c/utils/c_function_name.ts";
 import { escape_member_uses } from "./build_c/utils/c_member_name.ts";
 import { set_c_typedef_mangling } from "./build_c/utils/c_type.ts";
 import { flat_lines, join_lines, split_lines } from "./build_common/asm_lines.ts";
@@ -186,6 +189,7 @@ import default_platform from "./default_platform.ts";
 import BaseNode from "./nodes/BaseNode.ts";
 import { child_nodes } from "./nodes/child_nodes.ts";
 import type FunctionNode from "./nodes/FunctionNode.ts";
+import type MatchNode from "./nodes/MatchNode.ts";
 import RawNode from "./nodes/RawNode.ts";
 import type RootNode from "./nodes/RootNode.ts";
 import type BuildResult from "./types/BuildResult.ts";
@@ -218,6 +222,25 @@ function user_globals(root: BaseNode): string[] {
 		const decl = node as BaseNode & { name?: string; is_library?: boolean };
 		return decl.node_type === "declare" && !decl.is_library && decl.name ? [decl.name] : [];
 	});
+}
+
+/** Every name the program itself declares or mentions, if one of them starts
+ *  with `_nomen_`. (None does in almost every program: `[]` then.) */
+function program_names(root: BaseNode): Set<string> {
+	const names = new Set<string>();
+	const visit = (node: BaseNode): void => {
+		const named = node as BaseNode & { name?: unknown; value?: unknown; cases?: unknown };
+		if (typeof named.name === "string") names.add(named.name);
+		if (node.node_type === "value") names.add(named.value as string);
+		if (node.node_type === "match") {
+			for (const arm of (node as MatchNode).cases) for (const p of arm.params ?? []) names.add(p);
+		}
+		for (const child of child_nodes(node)) visit(child);
+	};
+	for (const node of (root as RootNode).statements ?? []) {
+		if (!(node as { is_library?: boolean }).is_library) visit(node);
+	}
+	return [...names].some((name) => name.startsWith("_nomen_")) ? names : new Set();
 }
 
 /** The member names of every struct, trait and enum payload in the build. */
@@ -419,6 +442,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 	set_c_typedef_mangling(false);
 	// (The assembly's are data labels: asm_register_labels.ts.)
 	set_escaped_globals(options.arch === "aarch64" ? [] : user_globals(root));
+	set_program_names(program_names(root));
 
 	// Reset the C backend's module-level temp counters so two builds in the
 	// same process are byte-identical (the NIR emission tests require this;
