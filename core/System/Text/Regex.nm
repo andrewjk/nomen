@@ -290,7 +290,7 @@ pub mv struct CompiledRegex {
 		var caps = rx_new_caps(self)
 		var start = 0
 		const end = rx_search(self, input, false, ref caps, ref start)
-		if end >= 0 {
+		if start >= 0 && end >= start {
 			dst.found = true
 			dst.start = start
 			dst.end = end

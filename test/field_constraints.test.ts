@@ -354,3 +354,52 @@ test("a divisor keeps what is known of it through a wider cast only", () => {
 	// 256 becomes 0.
 	expect(errors(source("int", "int8"))).toContain(DIVISOR);
 });
+
+describe("writing one field keeps what is known of the others", () => {
+	const program = (body: string) => `mv struct P {
+	var int a = 0
+	var int b = 0
+	mv xs = List<int>()
+}
+func f = (ref P p, int i, int n, out int) {
+	${body}
+	return 0
+}`;
+
+	test.each([
+		"if p.a >= 0 && p.a < p.xs.length { p.b = n\n\t\treturn p.xs.at(p.a) }",
+		"if i >= 0 && i < p.xs.length { p.b = n\n\t\treturn p.xs.at(i) }",
+	])("kept: %s", (body) => {
+		expect(errors(program(body))).toEqual([]);
+	});
+
+	test.each([
+		"if p.a >= 0 && p.a < p.xs.length { p.a = n\n\t\treturn p.xs.at(p.a) }",
+		"if i >= 0 && i < p.xs.length { p.xs = List<int>()\n\t\treturn p.xs.at(i) }",
+		"if p.a >= 0 && p.a < p.xs.length { p = P()\n\t\treturn p.xs.at(p.a) }",
+		"const k = p.a\n\tif k >= 0 && k < p.xs.length { p.a = n\n\t\treturn p.xs.at(p.a) }",
+		"if i >= 0 && p.a <= p.xs.length && i < p.a { p.a = 100\n\t\tif i < p.a { return p.xs.at(i) } }",
+	])("dropped: %s", (body) => {
+		expect(errors(program(body))).toHaveLength(1);
+	});
+});
+
+test("a guard that returns says something of both sides", () => {
+	const source = (guard: string, amount = 1, before = "") => `mv struct P {
+	var int size: size >= 0 = 0
+	mv items = List<int>()
+	func drop = (ref self, int i, int n) {
+		var k = i
+		if ${guard} { return }
+		${before}
+		self.size -= ${amount}
+	}
+}`;
+	const unproved = ["Constraint cannot be verified: size"];
+	expect(errors(source("k < 0 || k >= self.size"))).toEqual([]);
+	expect(errors(source("k < 0 || k >= self.size", 1, "self.items.push(k)"))).toEqual([]);
+	expect(errors(source("k < 0 || k >= self.size", 2))).toEqual(unproved);
+	expect(errors(source("k < 0 && k >= self.size"))).toEqual(unproved);
+	expect(errors(source("k < 0 || k > self.size"))).toEqual(unproved);
+	expect(errors(source("k < 0 || k >= self.size", 1, "self.size = 0"))).not.toEqual([]);
+});

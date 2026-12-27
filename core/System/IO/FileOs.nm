@@ -134,21 +134,23 @@ internal struct FileOs {
 		var bits = 0
 		var seconds = 0
 		var nanoseconds = 0
+		var size = 0
 		#if META.platform == "linux" {
 			bits = halves[14] as int
 			seconds = longs[14]
 			nanoseconds = words[30] as int
-			info.size = longs[5]
+			size = longs[5]
 			info.device = longs[17]
 			info.inode = longs[4]
 		} else {
 			bits = halves[2] as int
 			seconds = longs[6]
 			nanoseconds = longs[7]
-			info.size = longs[12]
+			size = longs[12]
 			info.device = words[0] as int
 			info.inode = longs[1]
 		}
+		info.size = if size > 0 -> size else -> 0
 		info.mode = bits & 0o7777
 		info.type_bits = bits & 0o170000
 		info.modified = DateTime(seconds, nanoseconds, 0)

@@ -482,6 +482,9 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	// bytes that the sorted list still owns, so `return_slots` frees the slab without
 	// destroying what it last held.
 	internal func borrow_slots = (ref self { items }, int count) {
+		if count < 0 {
+			panic("List: negative count")
+		}
 		self.items.init_view(calloc(count, T_SIZE), count)
 		self.length = count
 	}

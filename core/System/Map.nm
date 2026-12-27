@@ -601,6 +601,9 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	 * absent.
 	 **/
 	pub func remove = (ref self { keys, used, values }, TK key) {
+		if self.length == 0 {
+			return
+		}
 		var int cap = self.keys.cap
 		if cap == 0 {
 			return

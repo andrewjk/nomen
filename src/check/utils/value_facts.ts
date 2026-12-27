@@ -13,7 +13,12 @@ import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
 import compound_index_bounds from "./compound_index_bounds.ts";
 import { evaluate_numeric_or_bool, literal_text } from "./evaluate_const_condition.ts";
-import { expr_to_string, int_literal, shift_offset_expr } from "./flow_bounds.ts";
+import {
+	expr_to_string,
+	int_literal,
+	invalidate_token_facts,
+	shift_offset_expr,
+} from "./flow_bounds.ts";
 import { starts_counter, stays_in_range, subtracted_range } from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
@@ -377,6 +382,34 @@ function without_name(exprs: string[] | undefined, name: string): string[] {
 	return (exprs ?? []).filter((e) => !own.test(e));
 }
 
+/** The path of `target` if it is one of the fields of the struct in `decl`: `p.a`. */
+function own_field(target: BaseNode, decl: StackValue, status: CheckStatus): string | undefined {
+	const path = target.node_type === "access" ? expr_to_string(target) : undefined;
+	const [root, ...fields] = path?.split(".") ?? [];
+	if (root !== decl.name || fields.length !== 1) return undefined;
+	return status.structs.some((s) => s.name === decl.type.name) ? path : undefined;
+}
+
+/**
+ * Forget what other variables' facts say of the place a write to `target`, in
+ * `decl`, changes: `n > p.a` once `p.a` is set, but not `n > p.b`.
+ */
+export function forget_written_place(
+	target: BaseNode,
+	decl: StackValue,
+	status: CheckStatus,
+): void {
+	const field = own_field(target, decl, status);
+	invalidate_token_facts(field ?? decl.name, status);
+	if (!field) return;
+	const is_changed = (expr: string | undefined) =>
+		expr !== undefined && without_name([expr], field).length === 0;
+	for (const v of status.values) {
+		if (is_changed(v.alias_of)) v.alias_of = undefined;
+		if (is_changed(v.defined_as)) v.defined_as = undefined;
+	}
+}
+
 /**
  * The path facts of a struct variable that a write to `target`, one of its own
  * fields, leaves true: those on its other fields.
@@ -386,18 +419,16 @@ export function sibling_field_facts(
 	decl: StackValue,
 	status: CheckStatus,
 ): Map<string, PathBounds> | undefined {
-	const written = target.node_type === "access" ? expr_to_string(target) : undefined;
-	if (!decl.path_bounds || !written || written.split(".").length !== 2) return undefined;
-	if (written.split(".")[0] !== decl.name) return undefined;
-	if (!status.structs.some((s) => s.name === decl.type.name)) return undefined;
+	const written = own_field(target, decl, status);
+	if (!decl.path_bounds || !written) return undefined;
 	const kept = new Map<string, PathBounds>();
 	for (const [path, facts] of decl.path_bounds) {
 		if (path === written || path.startsWith(`${written}.`)) continue;
 		kept.set(path, {
-			upper: without_name(facts.upper, decl.name),
-			lower: without_name(facts.lower, decl.name),
-			upper_inclusive: without_name(facts.upper_inclusive, decl.name),
-			lower_inclusive: without_name(facts.lower_inclusive, decl.name),
+			upper: without_name(facts.upper, written),
+			lower: without_name(facts.lower, written),
+			upper_inclusive: without_name(facts.upper_inclusive, written),
+			lower_inclusive: without_name(facts.lower_inclusive, written),
 			range_lower: facts.range_lower,
 			range_upper: facts.range_upper,
 		});

@@ -76,7 +76,7 @@ pub mv struct QueryParams: Stringable {
 			if self.names.at_or_panic(i) == name {
 				var _ = self.names.remove_at_or_panic(i)
 				var _ = self.values.remove_at_or_panic(i)
-				self.length -= 1
+				self.length = self.names.length
 			}
 		}
 	}

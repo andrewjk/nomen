@@ -1139,11 +1139,21 @@ Nothing takes such a constraint as a fact, so no bounds check relies on it (2026
 otherwise. `check_init_order.ts` finds this, but is only asked about constrained fields
 (2026-12-27).
 
-## A library method's writes to its own constrained fields aren't proved
+## A program can overwrite a library container's length
 
-`prove` (`src/check/utils/assigned_constraint.ts`) reports a write in the library only if
-it is certainly wrong, as for every constraint there. So `length >= 0` is checked in a
-program's struct and trusted in `List` (2026-12-27).
+`xs.length = 100` on an empty `List` compiles, and then so does `xs.at(50)`, which reads
+past the end. `Map`, `Set`, `Queue`, `LinkedList.count` and the rest are the same, and so is
+`ref xs.length` as an argument. `readonly` isn't the fix: every function that pushes to a
+`ref List` would have to declare `out: xs.length += …`. It needs an error for a direct write
+only, from outside the library (2026-12-27).
+
+## A library method's indexes aren't proved
+
+A write to a constrained field is proved in the library as in a program, but a parameter's
+constraint (an `at` index, a divisor) is reported there only if it is certainly wrong.
+Without that exemption the library has 994 errors, most of them about indexes:
+`is_inside_core_method` in `check_function_call.ts` and `check_operation_node.ts`
+(2026-12-27).
 
 ## "Not satisfied" for a slice that is sometimes valid
 

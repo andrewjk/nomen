@@ -154,6 +154,9 @@ pub mv struct SortedMap<TK: OrderedElement, TV>: Copyable, KeyBorrowable<TK, TV>
 	 * absent.
 	 **/
 	pub func remove = (ref self { keys, tree, values }, TK key) {
+		if self.length == 0 {
+			return
+		}
 		const node = self.find_place(key)
 		if node < 0 {
 			return

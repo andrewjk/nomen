@@ -66,7 +66,6 @@ import {
 	track_assignment_bounds,
 	apply_return_bounds_to_var,
 	call_return_bounds,
-	invalidate_token_facts,
 	expr_to_string,
 	is_writable_binding,
 	record_fresh_list_length,
@@ -108,7 +107,11 @@ import {
 	is_value_struct_conformer,
 } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import { record_field_facts, sibling_field_facts } from "./utils/value_facts.ts";
+import {
+	forget_written_place,
+	record_field_facts,
+	sibling_field_facts,
+} from "./utils/value_facts.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
 	type BorrowInfo,
@@ -1038,7 +1041,7 @@ export default function check_assignment_node(
 		// Offset-token invalidation: any stored fact on OTHER variables
 		// referencing this name as an offset operand (`j < n - d`) is stale
 		// once `d` is reassigned — sweep it before re-tracking.
-		invalidate_token_facts(left_value.name, status);
+		forget_written_place(assign.left_value, left_value, status);
 		// The name was reassigned: place stamps naming it (`items[i]` — the
 		// stamped index no longer describes the slot the borrow points into)
 		// and `!=` disjointness facts on it die.

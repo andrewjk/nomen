@@ -16,6 +16,9 @@ pub mv struct HandleBuffer<T>: Copyable {
 	readonly int cap: cap >= 0 = 0
 
 	internal func alloc_int = (ref self {}, int size, out int: out >= size && self.cap = size) {
+		if size < 0 {
+			panic("Buffer: negative size")
+		}
 		self.cap = size
 		self.data = calloc(size, 8)
 		return self.cap

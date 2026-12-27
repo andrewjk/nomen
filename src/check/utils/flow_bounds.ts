@@ -2107,6 +2107,8 @@ export function apply_negated_bounds(
 		}
 	}
 
+	mirror_onto_path(var_name, rel, expr, status);
+
 	if (rel === "<" || rel === "<=") {
 		if (rel === "<=") {
 			if (!var_decl.upper_bound_inclusive_exprs) var_decl.upper_bound_inclusive_exprs = [];
@@ -2136,6 +2138,20 @@ export function apply_negated_bounds(
 		}
 		var_decl.lower_bound_expr = expr;
 	}
+}
+
+/** `i < xs.length` also says `xs.length > i`: record it with the path's own facts. */
+function mirror_onto_path(name: string, rel: string, path: string, status: CheckStatus) {
+	if (!/^[A-Za-z_]\w*$/.test(name) || !/^[A-Za-z_]\w*(\.\w+)+$/.test(path)) return;
+	const root = status.values.findLast((v) => v.name === path.split(".")[0]);
+	if (!root) return;
+	const entry: PathBounds = { ...root.path_bounds?.get(path) };
+	const list = (
+		{ "<": "lower", "<=": "lower_inclusive", ">": "upper", ">=": "upper_inclusive" } as const
+	)[rel as "<" | "<=" | ">" | ">="];
+	if (entry[list]?.includes(name)) return;
+	entry[list] = [...(entry[list] ?? []), name];
+	root.path_bounds = new Map(root.path_bounds).set(path, entry);
 }
 
 /**

@@ -448,7 +448,7 @@ class Asker {
 	}
 }
 
-const MEMORY_FIELDS = new Set(["length", "cap"]);
+const MEMORY_FIELDS = new Set(["length", "cap", "count"]);
 
 function value_range(type: StackValue["type"] | undefined) {
 	return type && !type.is_array ? value_range_of(type.name) : undefined;

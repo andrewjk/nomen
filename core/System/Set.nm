@@ -233,6 +233,9 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	 * Remove the value equal to `value`, if present.
 	 **/
 	pub func remove = (ref self { slots, used }, T value) {
+		if self.length == 0 {
+			return
+		}
 		var int cap = self.slots.cap
 		if cap == 0 {
 			return

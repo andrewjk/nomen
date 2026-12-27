@@ -15,7 +15,6 @@ import OperationNode, { type Operator } from "../../nodes/OperationNode.ts";
 import type ParameterNode from "../../nodes/ParameterNode.ts";
 import type Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
-import { is_inside_core_method } from "../check_function_call.ts";
 import { proves_contract } from "../check_return_contract.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { invalidate_borrows_of_store } from "./borrow.ts";
@@ -154,7 +153,7 @@ function prove(
 		const about = `${name}\n  ${expression_to_source(declared)}`;
 		if (result === false) {
 			add_error(status, "constraint_not_satisfied", `Constraint not satisfied: ${about}`, start);
-		} else if (!is_inside_core_method(status)) {
+		} else {
 			add_error(
 				status,
 				"constraint_not_verified",
@@ -320,7 +319,7 @@ export function check_ref_argument_constraints(
 	status: CheckStatus,
 ): void {
 	const owed = constraints_on(arg, status);
-	if (!owed.length || is_inside_core_method(status)) return;
+	if (!owed.length) return;
 	const known = clone_status(status);
 	known.values.push({
 		declaration: "const",
