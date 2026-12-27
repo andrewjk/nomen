@@ -8265,6 +8265,12 @@ Four lifetime rules apply on top of it:
   struct can go to different tasks. Types that synchronise themselves (`Atomic`,
   `Locked`, `Mutex`, `Channel`, `Task`, `Nursery`, and structs made only of them)
   can be lent to any number of tasks.
+- **Two tasks writing the same global is a warning.** A global isn't passed to a
+  task, so no lend stops this. The compiler follows the functions each task calls
+  and warns when two that can run at once write the same global, or when a loop
+  starts several that do. Writes in a `with`, or after a `Mutex` is locked, don't
+  count, and neither do types that synchronise themselves. It doesn't report one
+  task reading what another writes.
 - **Detach owns its captures.** A detached daemon is never joined, so
   `.detach()` rejects every shared (non-`mv`) capture. To share app-lifetime
   state, declare it at the root scope. Globals are exempt because they live as

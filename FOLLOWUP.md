@@ -986,30 +986,17 @@ test to run there.
 Linking against musl fails before that: the C runtime's fibers call
 `swapcontext`, which musl doesn't have.
 
-## A task that writes an ordinary global races
+## Task races on a global: what the warning misses
 
-```nomen
-var names = List<string>()
-func add = (string name) { names.push(name.copy()) }
+Two tasks that write the same global at once get a warning (`task_races.ts`). It says
+nothing about (2026-12-28):
 
-async {
-	Thread(add("a")).start()
-	Thread(add("b")).start()    // accepted: both write `names` at once
-}
-```
+- one task, or the block's own code, reading or writing what another task writes
+- tasks started in a nursery passed to another function, or detached in different functions
+- two writes under two different locks, or after an `unlock()`
+- a call through a function value, which could be any function
 
-A variable lent by `ref` belongs to one task (`task_lends.ts`), but globals aren't
-checked. `call_writes` in `callee_effects.ts` already lists the globals a call writes,
-so reporting them where a task is made is about 60–80 lines. It needs a decision first,
-because it would also reject two correct patterns:
-
-- a plain global guarded by a separate `Mutex` (`mu.lock(); n += 1; mu.unlock()`).
-  Writes inside `with(mu)` could be exempt; `lock`/`unlock` pairs need flow analysis.
-- one task that writes a global which is read only after the block.
-
-It could start as a warning. It also wouldn't cover the block's own code writing a
-global that a task reads. Two `.detach()`ed tasks given the same global by `ref` are the
-same hole.
+Making it an error needs flow analysis for `lock`/`unlock` pairs, or it would reject correct code.
 
 ## Stale values and constraints: cases still accepted
 

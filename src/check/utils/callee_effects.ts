@@ -49,6 +49,28 @@ export interface GlobalWrite {
 	may_null: boolean;
 	/** The fields a method that only grows them grows (`List.push`). */
 	grows?: string[];
+	/** The call that writes, for a write through its receiver or a `ref` argument. */
+	by?: BaseNode;
+	/** Under a lock: in a `with`, or after a call that takes one. */
+	is_locked?: boolean;
+}
+
+/** A `Thread(…)` or `Coroutine(…)` a function makes. */
+export interface TaskMade {
+	start: number;
+	/** The globals it writes itself, and the functions it runs. */
+	writes: GlobalWrite[];
+	edges: CallEdge[];
+	/** The `async` block it is made in, if any. */
+	block?: BaseNode;
+	is_detached: boolean;
+	/** The nodes around it, outermost first. */
+	stack: BaseNode[];
+	/** Counts tasks made and waited for, to order one against another. */
+	made_at: number;
+	/** When it is waited for, and the nodes around that. */
+	waited_at?: number;
+	waited_in?: BaseNode[];
 }
 
 export interface Touch extends Place {
@@ -67,6 +89,8 @@ interface CallEdge {
 	is_value?: boolean;
 	/** Run by a task this function waits for: one it starts in an `async` block. */
 	is_awaited?: boolean;
+	/** Made under a lock (see GlobalWrite). */
+	is_locked?: boolean;
 }
 
 interface Summary {
@@ -76,6 +100,7 @@ interface Summary {
 	locks: Touch[];
 	view_reads: Touch[];
 	edges: CallEdge[];
+	tasks: TaskMade[];
 	/** Calls through a function value: it may be any function. */
 	calls_unknown: boolean;
 	setup: SetupEffects;
@@ -106,6 +131,7 @@ interface Local {
 }
 
 const summaries = new WeakMap<FunctionNode, Summary>();
+const LOCKING = new Set(["lock", "try_lock"]);
 
 /** The program's mutable globals, by name. Undefined for a shadowed name. */
 export function mutable_global(name: string, status: CheckStatus) {
@@ -115,7 +141,7 @@ export function mutable_global(name: string, status: CheckStatus) {
 		: undefined;
 }
 
-function is_library_start(start: number | undefined, status: CheckStatus): boolean {
+export function is_library_start(start: number | undefined, status: CheckStatus): boolean {
 	const boundary = status.library_boundary;
 	return boundary !== undefined && start !== undefined && start >= boundary;
 }
@@ -130,6 +156,8 @@ export function has_mutable_globals(status: CheckStatus): boolean {
 /** Read every function's body as written, before any of them is checked. */
 export function summarize_functions(status: CheckStatus): void {
 	for (const func of user_functions(status)) summary_of(func, status);
+	const root = status.stack[0];
+	if (root) top_summaries.set(root, summarize(top_statements(status, 0), new Map(), status, true));
 }
 
 /**
@@ -176,6 +204,7 @@ function summarize(
 		locks: [],
 		view_reads: [],
 		edges: [],
+		tasks: [],
 		calls_unknown: false,
 		setup: {
 			uses: [],
@@ -200,7 +229,16 @@ function summarize(
 	let awaited = false;
 	/** The `Thread(…)` a `.start()` starts, and a lambda that is what it runs. */
 	let started: BaseNode | undefined;
+	let detached: BaseNode | undefined;
 	let task_body: BaseNode | undefined;
+	/** The code being walked holds a lock. */
+	let is_locked = false;
+	/** The `async` block around the walk, and every node around it. */
+	let block: BaseNode | undefined;
+	const stack: BaseNode[] = [];
+	let clock = 0;
+	/** The tasks a variable holds: `const t = Thread(…).start()`. */
+	const held = new Map<string, TaskMade[]>();
 
 	const place_of = (node: BaseNode | undefined, scope: Map<string, Local>): Place | undefined => {
 		if (!node) return undefined;
@@ -262,6 +300,7 @@ function summarize(
 		scope: Map<string, Local>,
 		value?: BaseNode,
 		grows?: string[],
+		by?: BaseNode,
 	): void => {
 		const target = storage_of(node, scope);
 		if (target?.place.global === undefined) return;
@@ -269,11 +308,12 @@ function summarize(
 		if (target.name && scope.has(target.name) && !scope.get(target.name)!.aliases) return;
 		const path = [target.place.global, ...target.place.path].join(".");
 		const may_null = !!value && !never_null(value, status);
-		(later ? out.later_writes : out.writes).push({ path, may_null, grows });
+		(later ? out.later_writes : out.writes).push({ path, may_null, grows, by, is_locked });
 	};
 
 	const add_edge = (edge: CallEdge): void => {
 		edge.callees = edge.callees.filter(is_user);
+		edge.is_locked = is_locked;
 		if (edge.callees.length)
 			out.edges.push(later ? { ...edge, is_value: true, is_awaited: awaited } : edge);
 	};
@@ -283,6 +323,12 @@ function summarize(
 	};
 
 	const visit = (node: BaseNode, scope: Map<string, Local>): void => {
+		stack.push(node);
+		visit_node(node, scope);
+		stack.pop();
+	};
+
+	const visit_node = (node: BaseNode, scope: Map<string, Local>): void => {
 		switch (node.node_type) {
 			case "func": {
 				// A lambda, or a nested function: its body belongs to this one,
@@ -291,13 +337,14 @@ function summarize(
 				setup.kept.push(func);
 				const inner = new Map(scope);
 				for (const p of func.params) inner.set(p.name, { type: p.type });
-				const before = [in_async, awaited] as const;
+				const before = [in_async, awaited, is_locked] as const;
 				awaited &&= node === task_body;
 				in_async = false;
+				is_locked = false;
 				later++;
 				visit_all(func.statements, inner);
 				later--;
-				[in_async, awaited] = before;
+				[in_async, awaited, is_locked] = before;
 				return;
 			}
 			case "struct":
@@ -307,7 +354,9 @@ function summarize(
 				return;
 			case "declare": {
 				const decl = node as DeclarationNode;
+				const made = out.tasks.length;
 				if (decl.value) visit(decl.value, scope);
+				held.set(decl.name, out.tasks.slice(made));
 				const written = decl.type?.name ? decl.type : undefined;
 				const type = written ?? type_of(decl.value, scope);
 				const is_class = !!type && !!status.structs.find((s) => s.name === type.name)?.is_class;
@@ -366,12 +415,13 @@ function summarize(
 				return;
 			}
 			case "async_block": {
-				const block = node as AsyncBlockNode;
-				const before = in_async;
-				visit_all([block.timeout], scope);
+				const async_block = node as AsyncBlockNode;
+				const before = [in_async, block] as const;
+				visit_all([async_block.timeout], scope);
 				in_async = true;
-				visit_all(block.statements, new Map(scope));
-				in_async = before;
+				block = node;
+				visit_all(async_block.statements, new Map(scope));
+				[in_async, block] = before;
 				return;
 			}
 			case "func_call": {
@@ -424,6 +474,13 @@ function summarize(
 				if (info && hold?.value?.node_type === "access") {
 					const place = place_of((hold.value as AccessNode).target, scope);
 					if (place && (!later || awaited)) out.locks.push({ ...place, start: node.start });
+				}
+				if (info) {
+					const before = is_locked;
+					is_locked = true;
+					visit_all(child_nodes(node), new Map(scope));
+					is_locked = before;
+					return;
 				}
 				break;
 			}
@@ -484,12 +541,35 @@ function summarize(
 		}
 	};
 
+	const make_task = (call: FunctionCallNode, scope: Map<string, Local>): void => {
+		const before = [out.writes.length, out.later_writes.length, out.edges.length] as const;
+		in_task(call.params, scope, call === started);
+		const [body] = call.params;
+		if (!body) return;
+		// The arguments of `Thread(work(next()))` are evaluated here, not in the task.
+		const runs = body.node_type === "access" ? (body as AccessNode).access : body;
+		const is_lambda = body.node_type === "func";
+		out.tasks.push({
+			start: call.start,
+			writes: [...out.writes.slice(before[0]), ...out.later_writes.slice(before[1])].filter(
+				(w) => is_lambda || w.by === runs,
+			),
+			edges: out.edges
+				.slice(before[2])
+				.filter((e) => is_lambda || e.start === body.start || e.start === runs.start),
+			block,
+			is_detached: call === detached,
+			stack: stack.slice(),
+			made_at: clock++,
+		});
+	};
+
 	const call_free = (call: FunctionCallNode, scope: Map<string, Local>): void => {
 		const struct = status.structs.find((s) => s.name === call.name);
-		if (is_spawnable_construction(struct)) in_task(call.params, scope, call === started);
+		if (is_spawnable_construction(struct)) make_task(call, scope);
 		else visit_all(call.params, scope);
 		for (const i of call.ref_param_indices ?? []) {
-			if (call.params[i]) write(call.params[i], scope);
+			if (call.params[i]) write(call.params[i], scope, undefined, undefined, call);
 		}
 		const args = call.params.map((p) => place_of(p, scope));
 		if (scope.has(call.name) || program_global(call.name, status)) {
@@ -537,10 +617,21 @@ function summarize(
 	): void => {
 		// `Thread(…).start()`, or a nursery's `pool.start(Thread(…))`.
 		if (call.name === "start") started = call.params[0] ?? access.target;
+		if (call.name === "detach") detached = access.target;
+		const made = out.tasks.length;
 		visit(access.target, scope);
+		if (call.name === "wait" || call.name === "result") {
+			const { target } = access;
+			const named =
+				target.node_type === "value" ? held.get((target as ValueNode).value) : undefined;
+			for (const task of named ?? out.tasks.slice(made)) {
+				task.waited_at ??= clock++;
+				task.waited_in ??= stack.slice();
+			}
+		}
 		visit_all(call.params, scope);
 		for (const i of call.ref_param_indices ?? []) {
-			if (call.params[i]) write(call.params[i], scope);
+			if (call.params[i]) write(call.params[i], scope, undefined, undefined, call);
 		}
 		const target_name =
 			access.target.node_type === "value" ? (access.target as ValueNode).value : undefined;
@@ -565,8 +656,10 @@ function summarize(
 		const mutators = methods.filter((f) => f.params[0]?.is_self_param && changes_self(f));
 		if (mutators.length) {
 			const grows = mutators.length === methods.length ? grown_fields(mutators) : [];
-			write(access.target, scope, undefined, grows.length ? grows : undefined);
+			write(access.target, scope, undefined, grows.length ? grows : undefined, call);
 		}
+		// Held from here on, as far as this can tell.
+		if (LOCKING.has(call.name) && find_struct(type, status)?.name === "Mutex") is_locked = true;
 		const args = call.params.map((p) => place_of(p, scope));
 		visit_defaults(methods.filter(is_user));
 		const is_static = !!named_type && !methods.some((f) => f.params[0]?.is_self_param);
@@ -782,6 +875,7 @@ export function writes_of_calls_in(node: BaseNode, status: CheckStatus): GlobalW
 	return [...later_writes, ...writes_of(edges, calls_unknown, status)];
 }
 
+const top_summaries = new WeakMap<object, Summary>();
 const everywhere = new WeakMap<object, GlobalWrite[]>();
 const in_destructors = new WeakMap<object, GlobalWrite[]>();
 
@@ -806,15 +900,19 @@ export function writes_anywhere(status: CheckStatus): GlobalWrite[] {
 
 /** The writes of the statements outside any function, from `start` on. */
 export function writes_at_top(status: CheckStatus, start: number): GlobalWrite[] {
+	const nodes = top_statements(status, start);
+	const { writes, later_writes, edges, calls_unknown } = summarize(nodes, new Map(), status, true);
+	return [...writes, ...later_writes, ...writes_of(edges, calls_unknown, status)];
+}
+
+function top_statements(status: CheckStatus, start: number): BaseNode[] {
 	const root = status.stack[0] as { statements?: BaseNode[] };
-	const nodes = (root.statements ?? []).filter(
+	return (root.statements ?? []).filter(
 		(n) =>
 			!["func", "struct", "extend", "trait", "enum"].includes(n.node_type) &&
 			n.start >= start &&
 			!is_library_start(n.start, status),
 	);
-	const { writes, later_writes, edges, calls_unknown } = summarize(nodes, new Map(), status, true);
-	return [...writes, ...later_writes, ...writes_of(edges, calls_unknown, status)];
 }
 
 /** What the program's own destructors write: they run without a call. */
@@ -823,6 +921,28 @@ export function destructor_writes(status: CheckStatus): GlobalWrite[] {
 		const callees = user_functions(status).filter((f) => f.name === "#destroy" && !f.is_derived);
 		return callees.length ? writes_of([{ callees, args: [], start: 0 }], false, status) : [];
 	});
+}
+
+/** The tasks each function makes, and the program's own statements. */
+export function tasks_made(root: BaseNode, status: CheckStatus): TaskMade[][] {
+	const top = top_summaries.get(root);
+	return [...user_functions(status).map((f) => summary_of(f, status)), ...(top ? [top] : [])].map(
+		(s) => s.tasks,
+	);
+}
+
+/** The globals a task writes with no lock held, by path. */
+export function unlocked_writes(task: TaskMade, status: CheckStatus): Set<string> {
+	const funcs = reachable(
+		task.edges.filter((e) => !e.is_locked),
+		status,
+		(e) => !!e.is_locked,
+	);
+	const writes = [...funcs].flatMap((f) => {
+		const { writes, later_writes } = summary_of(f, status);
+		return [...writes, ...later_writes];
+	});
+	return new Set([...task.writes, ...writes].filter((w) => !w.is_locked).map((w) => w.path));
 }
 
 type TouchKind = "locks" | "view_reads";

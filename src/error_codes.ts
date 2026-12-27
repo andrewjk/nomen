@@ -466,6 +466,7 @@ export const ERROR_CODES = {
 	switch_expression_case: "error",
 	switch_value_discarded: "warning",
 	takes_no_type_arguments: "error",
+	task_race: "warning",
 	task_result_discarded: "error",
 	task_returned_from_async: "error",
 	task_shares_temporary: "error",

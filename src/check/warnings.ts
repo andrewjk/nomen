@@ -22,6 +22,7 @@ import { drop_ref_self_quick_fix, field_set_quick_fix } from "./utils/field_effe
 import find_parking_under_lock from "./utils/lock_parking.ts";
 import { find_plain_parameters } from "./utils/plain_parameters.ts";
 import type QuickFix from "./utils/QuickFix.ts";
+import find_task_races from "./utils/task_races.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 
@@ -75,6 +76,11 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 		for (const { start, message } of find_parking_under_lock(stmt, status)) {
 			add_warning(status, "waits_while_locked", message, start);
 		}
+	}
+
+	// Tasks that write the same global at once (utils/task_races.ts).
+	for (const { start, message } of find_task_races(root, status)) {
+		add_warning(status, "task_race", message, start);
 	}
 
 	// Per-function: unused params/locals and `var`-never-changed. Analyse every

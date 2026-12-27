@@ -24,7 +24,7 @@ Nothing from these projects was built or run for these pages. Statements about t
 
 ## Bugs found in Nomen
 
-I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-27 all are fixed except two: tasks can still write the same ordinary global, and writing a field can still break the constraint of a field that names it (`high: high >= low`, then writing `low`). A field's own constraint is now checked on every write. Those, and rarer forms of the others, are in [FOLLOWUP.md](../../FOLLOWUP.md).
+I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-28 all are fixed except two: tasks can still write the same ordinary global (now a warning), and writing a field can still break the constraint of a field that names it (`high: high >= low`, then writing `low`). A field's own constraint is now checked on every write. Those, and rarer forms of the others, are in [FOLLOWUP.md](../../FOLLOWUP.md).
 
 | Bug                                                                                                                                                                                                   | Effect                                            | Found through                                             |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------- |

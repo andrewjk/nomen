@@ -74,7 +74,7 @@ export function is_self_synchronised(
 }
 
 /** The type a field path leads to and every type on the way, root first. */
-function types_on_path(type: Type | undefined, path: string[], status: CheckStatus): Type[] {
+export function types_on_path(type: Type | undefined, path: string[], status: CheckStatus): Type[] {
 	const out: Type[] = [];
 	let current = type;
 	for (const field of [undefined, ...path]) {
