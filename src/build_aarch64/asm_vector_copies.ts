@@ -121,11 +121,13 @@ export function propagate_vector_copies_lines(input: string[]): string[] {
 
 	const info = (j: number): LineInfo => {
 		const t = out[j].trim();
-		if (!t || dead[j] || t.startsWith(".") || t.startsWith("//")) return { kind: "skip" };
+		if (!t || dead[j] || t.startsWith("//")) return { kind: "skip" };
+		// Labels before directives: a loop's own label starts with a dot too.
 		const label = /^([\w.$]+):/.exec(t);
 		if (label) {
 			return named.has(label[1]) || t !== `${label[1]}:` ? { kind: "stop" } : { kind: "skip" };
 		}
+		if (t.startsWith(".")) return { kind: "skip" };
 		const ins = parse_asm_instruction_shared(t, j + 1);
 		if (!ins || ends_straight_line(ins.op)) return { kind: "stop" };
 		const sp = t.search(/\s/);

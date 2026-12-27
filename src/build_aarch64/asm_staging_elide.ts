@@ -34,6 +34,7 @@
  */
 
 import { flat_lines, join_lines, split_lines } from "../build_common/asm_lines.ts";
+import { is_directive } from "./asm_classify.ts";
 import {
 	analyze_function_at_lines,
 	function_chunk_start,
@@ -152,7 +153,7 @@ function scan_middle(
 		const t = lines[k].trim();
 		const mid = parsed[k];
 		if (!mid) {
-			if (!t || t.startsWith("//") || t.startsWith(".") || is_alias_line(t)) {
+			if (!t || t.startsWith("//") || is_directive(t) || is_alias_line(t)) {
 				k++;
 				continue;
 			}

@@ -1,4 +1,4 @@
-import { ends_straight_line } from "./asm_classify.ts";
+import { ends_straight_line, is_directive } from "./asm_classify.ts";
 import { parse_asm_instruction_shared } from "./lift_asm.ts";
 
 /**
@@ -112,7 +112,7 @@ function spare_free(lines: string[], s: number, l: number, t: number): boolean {
 	for (let j = s; j <= l; j++) if (fp_nums(strip(lines[j])).includes(t)) return false;
 	for (let j = l + 1; j < lines.length; j++) {
 		const x = strip(lines[j]);
-		if (!x || x.startsWith(".")) continue;
+		if (!x || is_directive(x)) continue;
 		if (/^[\w.$]+:$/.test(x)) return false;
 		const op = x.split(/\s/)[0];
 		if (op === "ret") return true;
@@ -135,7 +135,7 @@ function forward_chunk(lines: string[]): boolean {
 	};
 	for (let i = 0; i < lines.length; i++) {
 		const t = strip(lines[i]);
-		if (!t || t.startsWith(".")) continue;
+		if (!t || is_directive(t)) continue;
 		if (/^[\w.$]+:$/.test(t)) {
 			reset();
 			continue;

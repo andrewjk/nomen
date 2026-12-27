@@ -50,7 +50,7 @@
  */
 
 import { flat_lines, join_lines, split_lines } from "../build_common/asm_lines.ts";
-import { is_panic_stub } from "./asm_classify.ts";
+import { is_directive, is_panic_stub } from "./asm_classify.ts";
 import {
 	analyze_function_at_lines,
 	function_chunk_start,
@@ -318,6 +318,18 @@ export function build_tables(code_or_lines: string | string[]): {
 	return { parsed, labels, jumps };
 }
 
+/** Whether line `t` is one of the compiler's labels that nothing in the cycle
+ *  [h, e] names (`.while_update_0:`). Only the cycle itself can jump into it,
+ *  so such a label is only reached from the line above. */
+function only_fallen_into(lines: string[], h: number, e: number, t: string): boolean {
+	if (!/^\.[\w.$]+:$/.test(t)) return false;
+	const name = t.slice(0, -1);
+	for (let k = h; k <= e; k++) {
+		if (lines[k].includes(name) && lines[k].trim() !== t) return false;
+	}
+	return true;
+}
+
 /**
  * Phase 2 — hoist one in-cycle `fmov dX, #imm` to the preheader under a
  * fresh register, renaming the in-cycle reads the fmov reaches. One per
@@ -424,7 +436,8 @@ function hoist_one_fmov(input: string[]): string[] | null {
 			const c = parsed[k];
 			if (!c) {
 				const t = lines[k].trim();
-				if (!t || t.startsWith("//") || t.startsWith(".")) continue;
+				if (!t || t.startsWith("//") || is_directive(t) || only_fallen_into(lines, h, e, t))
+					continue;
 				scope_unsafe = true; // a label: another path may skip the fmov
 				break;
 			}
@@ -554,7 +567,8 @@ function hoist_one_int_const(input: string[]): string[] | null {
 			const c = parsed[k];
 			if (!c) {
 				const t = lines[k].trim();
-				if (!t || t.startsWith("//") || t.startsWith(".")) continue;
+				if (!t || t.startsWith("//") || is_directive(t) || only_fallen_into(lines, h, e, t))
+					continue;
 				scope_unsafe = true;
 				break;
 			}

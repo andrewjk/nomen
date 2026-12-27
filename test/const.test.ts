@@ -259,6 +259,20 @@ describe("const_remat", () => {
 		expect(fdiv).toBe("fdiv d17, d19, d0");
 	});
 
+	test("a label the loop jumps to ends the constant's reach", () => {
+		// Past `.skip_0`, d18 may hold what an earlier pass left there.
+		const lines = SPECTRAL_LOOP.flatMap((l) =>
+			l === "adr x3, _float_op_4"
+				? ["tbz x24, #0, .skip_0", l]
+				: l === "fmov d0, x25"
+					? [".skip_0:", l]
+					: l === "fadd d8, d8, d16"
+						? [l, "fadd d18, d8, d8"]
+						: [l],
+		);
+		expect(remat(lines)).toContain("fdiv d17, d18, d0");
+	});
+
 	test("kill-switch restores the text byte-identically", () => {
 		const asm = SPECTRAL_LOOP.join("\n");
 		const saved = const_remat_enabled();

@@ -56,6 +56,13 @@ function known(op: string): boolean {
 	return op in MNEMONICS || UNCONDITIONAL.has(op) || dotless_cond_branch(op);
 }
 
+/** Whether a trimmed line is an assembler directive (`.p2align 2`). The labels
+ *  the compiler makes start with a dot too (`.for_2_rot:`), and a scan that
+ *  takes one for a directive walks into or out of a loop. */
+export function is_directive(line: string): boolean {
+	return line[0] === "." && !/^[\w.$]+:/.test(line);
+}
+
 /** Whether `op` may write memory (a call may: the callee can). */
 export function may_write_memory(op: string): boolean {
 	return !known(op) || WRITES.has(op) || CALLS.has(op);
