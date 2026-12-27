@@ -1112,3 +1112,11 @@ After `t.commit()` or `mv t`, a block that declares its own `t`
 mv" on the second one. Moves are tracked by name (`moved_variables`,
 `src/check/utils/moved_variables.ts`), and a declaration in an inner scope doesn't
 take the name back (2026-12).
+
+## aarch64: a variable named like an enum reads as the enum
+
+Given `enum Shade { case light, case dark }` and a struct `Box` with an `int light`,
+`func f = (Box Shade, out int) => Shade.light` returns 0 (the case's number) on aarch64,
+and so does a local `const Shade = Box(9)`. C and JS print the field (2026-12-27). The
+aarch64 backend looks the name up in `status.enums` without asking whether a variable
+hides it.

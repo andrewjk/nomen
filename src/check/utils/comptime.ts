@@ -1999,7 +1999,9 @@ export function rewrite_meta_name_chains(
 				// would fold `META.is_struct(T)` to a wrong `false` before the
 				// specialization ever sees it.
 				const known =
-					!!get_built_in_type(type_name) || !!resolve_declared_struct(type_name, status);
+					!!get_built_in_type(type_name) ||
+					!!resolve_declared_struct(type_name, status) ||
+					status.enums.some((e) => e.name === type_name);
 				if (!known) return n;
 				if (!status.type_params.includes(type_name)) {
 					if (predicate.name === "name") return comptime_string(n.start, type_name);

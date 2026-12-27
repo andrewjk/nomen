@@ -457,7 +457,9 @@ export default function check_function_call(
 	// glue), as do its constructions (`T()`, or a synthesized default);
 	// its other free-function calls name the same callee in every
 	// specialization, so they are gated like any other body's.
-	const free_call = node.node_type === "func_call" && !target_type && func.name !== "#init";
+	// (An enum's method is a function by now, but it was called through its type.)
+	const free_call =
+		node.node_type === "func_call" && !target_type && func.name !== "#init" && !func.enum_method_of;
 	if (
 		!status.allow_internal &&
 		!(node as { synthesized_access?: boolean }).synthesized_access &&

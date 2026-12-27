@@ -3928,6 +3928,16 @@ function infer_arg_type(node: import("../nodes/BaseNode.ts").default, status: Ch
 	if (node.node_type === "access") {
 		const access = node as import("../nodes/AccessNode.ts").default;
 		const inner = access.access;
+		// `id(Color.red)`: a case is of its enum's type.
+		if (access.target.node_type === "value") {
+			const name = (access.target as import("../nodes/ValueNode.ts").default).value;
+			const shadowed = status.values.some((v) => v.name === name);
+			const owner = shadowed ? undefined : status.enums.findLast((e) => e.name === name);
+			const label = (inner as { name?: string }).name;
+			if (owner && !owner.type_params?.length && owner.cases.some((c) => c.name === label)) {
+				return new Type(name);
+			}
+		}
 		if (inner.node_type === "access_field") {
 			const direct = (inner as import("../nodes/AccessFieldNode.ts").default).type;
 			if (direct?.name) return direct;

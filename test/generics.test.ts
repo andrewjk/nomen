@@ -3057,5 +3057,34 @@ pub func main = () {
 			"42 hi!\n",
 			{ raw: true, js: true },
 		);
+
+		batch.test(
+			"an enum case says what type a generic is called with",
+			`
+import System
+
+enum Shade: Stringable {
+	case light
+	case dark
+}
+
+enum Mark: Equatable, Stringable {
+	case dot
+	case ring(int r)
+}
+
+func same<T> = (T a, T b, out string) {
+	return META.name(T) + " \\{a} \\{a == b}"
+}
+
+pub func main = () {
+	Console.write_line(same(Shade.light, Shade.dark))
+	Console.write_line(same(Mark.ring(2), Mark.ring(2)))
+}
+`,
+			"generic_enum_case_argument",
+			"Shade Shade.light false\nMark Mark.ring(r=2) true\n",
+			{ raw: true, js: true },
+		);
 	});
 });
