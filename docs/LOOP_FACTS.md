@@ -70,6 +70,19 @@ error list changes, so the generated code never depends on a trial. A trial
 runs after the real check, on an isolated status, so whatever the body declares
 program-wide already exists.
 
+### Stored values
+
+`var found = -1`, then `found = i` in the loop: no fact from before the loop says
+`found < xs.length`, but it was true then and it is true of `i`. So the body's own
+check notes the bounds of each value it stores in an outer integer
+(`record_loop_store`), and those that also held before the loop join the
+candidates (`note_stores`).
+
+These are also wanted after the loop. `keep_stored_facts` keeps one if the trial
+settled on it and it holds at every way out: at each `break`, and once the
+condition has run, which may change something itself. The cost is a trial for a
+loop that stores a bounded value, though not for one that only steps a counter.
+
 A body that declares functions or types, has an `async` block, or hides an
 outer name gets no trial. Loops nested more than two deep inside a trial aren't
 tried again.
@@ -91,4 +104,5 @@ nullable it assigns possibly null.
 - The candidates are comparisons. A non-zero or disjointness fact that every
   pass keeps is still forgotten; guard it inside the loop.
 - A fact is only a candidate if it was known before the loop. `i <= s.length`
-  isn't found when the loop starts from `i = 0`.
+  isn't found when the loop starts from `i = 0`. (A bound on a value that the loop
+  stores, other than by a step like `i += 1`, is one too.)

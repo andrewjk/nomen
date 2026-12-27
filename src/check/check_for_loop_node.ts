@@ -45,6 +45,8 @@ import { mark_nullable_assigned, mark_nulled, widen_loop_entry } from "./utils/l
 import {
 	check_null_entry,
 	keep_reset_paths,
+	keep_stored_facts,
+	note_stores,
 	prepare_trial,
 	settle_trial,
 	snapshot_facts,
@@ -853,6 +855,8 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		];
 	}
 	for_status.loop_continues = [];
+	for_status.loop_breaks = undefined;
+	for_status.loop_stores = [];
 	const borrows = enter_loop_borrows(for_status, body_base);
 	const facts_before = snapshot_facts(for_status);
 	widen_loop_entry(for_loop, for_status);
@@ -864,6 +868,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 		check_node(for_loop.update, for_status);
 		for_loop.update = scope_loop_update(for_loop.update, for_status);
 	}
+	note_stores(trial, for_status, status);
 	settle_trial(trial, for_status);
 	check_null_entry(trial, for_status, status);
 
@@ -888,6 +893,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 	mark_nulled(for_loop, for_status, status);
 	keep_loop_invariant_paths(for_loop, exact_before, for_status, status);
 	keep_reset_paths(trial, exact_before, status);
+	keep_stored_facts(trial, status);
 }
 
 /**

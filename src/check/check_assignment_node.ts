@@ -81,6 +81,7 @@ import is_place from "./utils/is_place.ts";
 import { lift_literal_arms } from "./utils/lift_literals.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import { note_retaken } from "./utils/loop_borrows.ts";
+import { record_loop_store } from "./utils/loop_induction.ts";
 import { value_may_be_null } from "./utils/may_be_null.ts";
 import { move_variable } from "./utils/moved_variables.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
@@ -1112,6 +1113,9 @@ export default function check_assignment_node(
 				// A fresh no-argument List constructor re-seeds the exact
 				// length at 0 (mirroring the declaration path).
 				record_fresh_list_length(left_value.name, assign.right_value, status);
+				if (assign.left_value.node_type === "value" && !self_snapshot) {
+					record_loop_store(left_value, status);
+				}
 			}
 		}
 		// `p.a = n`: what is known of the number holds for the field.

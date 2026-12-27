@@ -41,4 +41,5 @@ export default function check_break_or_continue_node(
 	}
 	if (found) note_loop_exit(node.node_type as "break" | "continue", status);
 	if (node.node_type === "continue") status.loop_continues?.push(clone_status(status));
+	else status.loop_breaks?.push(clone_status(status));
 }

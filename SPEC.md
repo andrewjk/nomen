@@ -870,6 +870,19 @@ func lower_bound = (int[] xs, int value, out int) {
 }
 ```
 
+A variable that a loop stores an index in is bounded by whatever bounds both the
+index and the starting value, inside the loop and after it:
+
+```
+func last_of = (int[] xs, int value, out int: out < xs.length) {
+    var found = -1
+    for i of 0..xs.length {
+        if xs.at(i) == value { found = i }
+    }
+    return found             // OK — -1 and i are both below xs.length
+}
+```
+
 Null checks work the same way. `x != null` narrows `x` in the arm where the
 test is true, and `x == null` narrows it in the arm where the test is false. One
 guard can cover several bindings, and the facts carry into either arm:

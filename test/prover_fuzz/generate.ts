@@ -294,6 +294,44 @@ export function generate_unit(seed: number, id: number): Unit {
 		];
 	};
 
+	/** Remember an index from a loop, and read at it inside or afterwards. */
+	const remembered = (s: Scope): Stmt[] => {
+		const list = pick(s.lists);
+		const [found, i] = [fresh("found"), fresh("i")];
+		const kept = { ...s, ints: [...s.ints, found], mutable: [...s.mutable, found] };
+		const inner = { ...kept, ints: [...kept.ints, i], in_loop: true };
+		const store = (value: Expr): Stmt => ({
+			k: "if",
+			cond: any_cond(inner),
+			body: [
+				{ k: "set", name: found, op: "=", value },
+				...(chance(0.25) ? [...maybe_change(inner, 0.3), { k: "break" } as Stmt] : []),
+			],
+		});
+		const read_back: Stmt = {
+			k: "if",
+			cond: cmp(">=", ref(found), num(nearly(0, -1))),
+			body: [add_read(chance(0.93) ? list : pick(s.lists), ref(found))],
+		};
+		return [
+			{ k: "var", name: found, value: nearly(num(-1), num(0), ref(pick(s.ints))) },
+			{
+				k: "for",
+				name: i,
+				from: num(0),
+				to: nearly(len(list), len(pick(s.lists))),
+				body: [
+					store(nearly(ref(i), bin("+", ref(i), num(1)))),
+					...(chance(0.2) ? [store(index(inner, 1))] : []),
+					...(chance(0.3) ? [read_back] : []),
+					...maybe_change(inner, 0.15),
+				],
+			},
+			...maybe_change(kept, 0.15),
+			read_back,
+		];
+	};
+
 	/** `ys.at(y * w + x)`, where a list's length is, or may be, `w * h`. */
 	const grid = (s: Scope): Stmt[] => {
 		const list = pick(s.lists);
@@ -317,7 +355,7 @@ export function generate_unit(seed: number, id: number): Unit {
 
 	/** Guard and read, in one of the shapes the checker reasons about. */
 	const probe = (s: Scope, depth: number): Stmt[] => {
-		if (depth > 0 && chance(0.35)) return pick([search, countdown, grid])(s);
+		if (depth > 0 && chance(0.35)) return pick([search, countdown, grid, remembered])(s);
 		const list = pick(s.lists);
 		const e = index(s);
 		const c = guard(e, list, s);

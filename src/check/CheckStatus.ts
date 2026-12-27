@@ -178,6 +178,10 @@ export default interface CheckStatus {
 	/** The loops around this point, outermost first (utils/loop_borrows.ts). */
 	loop_borrows?: import("./utils/loop_borrows.ts").LoopBorrows[];
 	loop_continues?: CheckStatus[];
+	/** In a loop trial: the state at each `break` out of the loop on trial. */
+	loop_breaks?: CheckStatus[];
+	/** What was known of each value the loop's body stored in a variable. */
+	loop_stores?: import("./utils/loop_induction.ts").LoopStore[];
 
 	/**
 	 * Dotted access paths (`o.inner`, `box.next`) that MAY BE NULL in the

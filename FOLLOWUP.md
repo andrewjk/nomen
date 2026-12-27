@@ -1061,12 +1061,6 @@ It could start as a warning. It also wouldn't cover the block's own code writing
 global that a task reads. Two `.detach()`ed tasks given the same global by `ref` are the
 same hole.
 
-## Constraint checker: an index kept from a search loop
-
-Rejected, but safe: `var found = -1`, then `found = i` in the loop, then `return found`
-with `out < xs.length`. No fact covers both the start value and the later one; return
-from the loop instead.
-
 ## Stale values and constraints: cases still accepted
 
 Left over from the fixes in `src/check/utils/callee_effects.ts`,

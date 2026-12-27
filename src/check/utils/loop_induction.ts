@@ -57,6 +57,16 @@ export interface LoopTrial {
 	first_error: number;
 	/** The facts every pass keeps, once worked out. */
 	kept?: KeptFacts;
+	/** Facts that hold for the values the body stores, and held before the loop. */
+	stored?: Fact[];
+}
+
+/** A value stored in a variable by a loop's body, and the bounds known of it. */
+export interface LoopStore {
+	name: string;
+	/** `< xs.length`, each an operator and what it compares with. */
+	bounds: [Operator, string][];
+	range_lower?: number;
 }
 
 /** One forgotten fact, as the comparison it states. */
@@ -155,6 +165,94 @@ export function settle_trial(trial: LoopTrial | undefined, status: CheckStatus):
 	}
 }
 
+/** Note what is known of the value just stored in `target`, if a loop is on. */
+export function record_loop_store(target: StackValue, status: CheckStatus): void {
+	if (!status.loop_stores || !INTEGERS.test(target.type.name) || target.type.is_array) return;
+	const all = (op: Operator, exprs: string[] | undefined): [Operator, string][] =>
+		(exprs ?? []).map((e) => [op, e]);
+	status.loop_stores.push({
+		name: target.name,
+		bounds: [
+			...all("<", target.upper_bound_exprs),
+			...all("<=", target.upper_bound_inclusive_exprs),
+			...all("<=", target.alias_of ? [target.alias_of] : undefined),
+			...all(">", target.lower_bound_exprs),
+			...all(">=", target.lower_bound_inclusive_exprs),
+		],
+		range_lower: target.range_lower,
+	});
+}
+
+/**
+ * After the body's check: what is known of a value it stores in a variable from
+ * outside (`found = i`) may be true of the start value too (`var found = -1`,
+ * which is below any length). No fact from before the loop says so, but the
+ * trial can check it like the others.
+ */
+export function note_stores(
+	trial: LoopTrial | undefined,
+	body: CheckStatus,
+	status: CheckStatus,
+): void {
+	const stores = body.loop_stores ?? [];
+	// A loop inside another: they are values of the outer body too.
+	status.loop_stores?.push(...stores);
+	if (!trial || !stores.length) return;
+	const is_outer = (name: string): boolean => {
+		const i = trial.entry.values.findLastIndex((v) => v.name === name);
+		return i >= 0 && i < status.values.length && status.values[i].name === name;
+	};
+	const before = { ...trial.entry, values: trial.before.slice() };
+	const found = new Map<string, Fact>();
+	const add = (name: string, op: Operator, bound: string): void => {
+		const value = parse_bound(bound);
+		const text = `${name} ${op} ${bound}`;
+		if (!value || found.has(text)) return;
+		const names = new Set<string>();
+		collect_names(value, names);
+		if (names.has(name) || ![...names].every((n) => /^-?\d/.test(n) || is_outer(n))) return;
+		const condition = new OperationNode(0, op, string_to_node(name), value);
+		if (is_proved(condition, before)) found.set(text, { text, condition });
+	};
+	for (const name of new Set(stores.map((s) => s.name))) {
+		if (!is_outer(name)) continue;
+		const own = stores.filter((s) => s.name === name);
+		for (const [op, bound] of own.flatMap((s) => s.bounds)) add(name, op, bound);
+		const start = trial.before.findLast((v) => v.name === name)?.range_lower;
+		const lowest = Math.min(...[start, ...own.map((s) => s.range_lower)].map((n) => n ?? NaN));
+		if (Number.isSafeInteger(lowest)) add(name, ">=", String(lowest));
+	}
+	trial.stored = [...found.values()];
+}
+
+/**
+ * After the loop, and after what it changes is forgotten: the facts about stored
+ * values that every pass keeps and that hold at every way out.
+ */
+export function keep_stored_facts(trial: LoopTrial | undefined, status: CheckStatus): void {
+	if (!trial?.stored?.length) return;
+	const { settled, facts, exits } = kept_facts(trial);
+	const conditions = trial.loop.node_type === "while" ? 1 : 0;
+	if (!settled || !exits || exits.length < breaks_of(trial.loop) + conditions) return;
+	for (const fact of trial.stored) {
+		if (!facts.some((f) => f.text === fact.text)) continue;
+		if (exits.every((exit) => is_proved(fact.condition, exit))) {
+			apply_bounds(fact.condition, status);
+		}
+	}
+}
+
+/** How many `break`s leave `loop` itself. */
+function breaks_of(loop: BaseNode): number {
+	let count = 0;
+	const visit = (node: BaseNode): void => {
+		if (node.node_type === "break") count++;
+		if (node.node_type !== "for" && node.node_type !== "while") child_nodes(node).forEach(visit);
+	};
+	child_nodes(loop).forEach(visit);
+	return count;
+}
+
 interface KeptFacts {
 	/** Whether `facts` was proved again from itself alone. */
 	settled: boolean;
@@ -163,15 +261,20 @@ interface KeptFacts {
 	errors: CompileError[];
 	/** The errors left when every fact from before the loop is assumed. */
 	trusting?: CompileError[];
+	/** With `facts` assumed: the state at each `break`, and once the condition has run. */
+	exits?: CheckStatus[];
 }
 
 function kept_facts(trial: LoopTrial): KeptFacts {
 	if (trial.kept) return trial.kept;
 	const out: KeptFacts = { settled: false, facts: forgotten_facts(trial), errors: [] };
+	const texts = new Set(out.facts.map((f) => f.text));
+	out.facts.push(...(trial.stored ?? []).filter((f) => !texts.has(f.text)));
 	for (let round = 0; out.facts.length && round < MAX_ROUNDS && !out.settled; round++) {
 		const result = run_trial(trial, out.facts);
 		out.errors = result.errors;
 		out.trusting ??= result.errors;
+		out.exits = result.exits;
 		out.settled = result.kept.length === out.facts.length;
 		out.facts = result.kept;
 	}
@@ -280,16 +383,19 @@ function collect_names(node: BaseNode, names: Set<string>): void {
 function run_trial(
 	trial: LoopTrial,
 	facts: Fact[],
-): { errors: CompileError[]; kept: Fact[]; ends: CheckStatus[] } {
+): { errors: CompileError[]; kept: Fact[]; ends: CheckStatus[]; exits: CheckStatus[] } {
 	const loop = clone_node(trial.loop) as ForLoopNode | WhileLoopNode;
 	const status = isolated(trial.entry);
 	const base = status.values.length;
 	for (const fact of facts) apply_bounds(fact.condition, status);
+	const exits: CheckStatus[] = [];
+	status.loop_breaks = [];
 
 	if (loop.node_type === "while") {
 		const condition = (loop as WhileLoopNode).condition;
 		check_node(condition, status);
 		status.allocations.length = 0;
+		exits.push(clone_status(status));
 		narrow_condition((loop as WhileLoopNode).condition, status, true, { is_loop: true });
 	}
 	check_block_node(loop as unknown as BlockNode, status);
@@ -302,7 +408,9 @@ function run_trial(
 		if (loop.update) check_node(clone_node(loop.update), end);
 		kept = kept.filter((f) => is_proved(f.condition, end));
 	}
-	return { errors: status.errors, kept, ends };
+	const breaks = status.loop_breaks;
+	for (const end of breaks) end.values.length = base;
+	return { errors: status.errors, kept, ends, exits: [...breaks, ...exits] };
 }
 
 function is_proved(condition: OperationNode, status: CheckStatus): boolean {
@@ -312,6 +420,7 @@ function is_proved(condition: OperationNode, status: CheckStatus): boolean {
 /** A copy of `status` to check the loop's copy in, one trial deeper. */
 function isolated(status: CheckStatus): CheckStatus {
 	const copy = isolated_status(status);
+	copy.loop_stores = undefined;
 	copy.loop_exit_moves = { base: copy.values.length, broke: new Set(), continued: new Set() };
 	copy.loop_trial_depth = (status.loop_trial_depth ?? 0) + 1;
 	copy.loop_continues = [];

@@ -19,6 +19,8 @@ import { mark_nullable_assigned, mark_nulled, widen_loop_entry } from "./utils/l
 import {
 	check_null_entry,
 	keep_reset_paths,
+	keep_stored_facts,
+	note_stores,
 	prepare_trial,
 	settle_trial,
 	snapshot_facts,
@@ -40,6 +42,8 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	let while_status = clone_status(status);
 	while_status.loop_exit_moves = { base: body_base, broke: new Set(), continued: new Set() };
 	while_status.loop_continues = [];
+	while_status.loop_breaks = undefined;
+	while_status.loop_stores = [];
 	const borrows = enter_loop_borrows(while_status, body_base);
 	const facts_before = snapshot_facts(while_status);
 	widen_loop_entry(while_loop, while_status);
@@ -79,6 +83,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 		check_node(while_loop.update, while_status);
 		while_loop.update = scope_loop_update(while_loop.update, while_status);
 	}
+	note_stores(trial, while_status, status);
 	settle_trial(trial, while_status);
 	check_null_entry(trial, while_status, status);
 
@@ -105,6 +110,7 @@ export default function check_while_loop_node(while_loop: WhileLoopNode, status:
 	mark_nulled(while_loop, while_status, status);
 	keep_loop_invariant_paths(while_loop, exact_before, while_status, status);
 	keep_reset_paths(trial, exact_before, status);
+	keep_stored_facts(trial, status);
 
 	// A loop that ends because its condition failed leaves the negation
 	// true (e.g. `while idx >= cap` → after: idx < cap). A `break` leaves

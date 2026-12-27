@@ -124,6 +124,8 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// a nested loop replaces the list with its own.
 		loop_trial_depth: status.loop_trial_depth,
 		loop_continues: status.loop_continues,
+		loop_breaks: status.loop_breaks,
+		loop_stores: status.loop_stores,
 		loop_borrows: status.loop_borrows,
 		// Deferred return-bounds: deep-copy — an entry recorded inside a
 		// branch is consumed by the declaration in that same branch; an
