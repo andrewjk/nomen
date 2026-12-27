@@ -322,6 +322,15 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 		enforce_detach_owns_captures(node.target as FunctionCallNode, status);
 	}
 
+	// `(a.plus(b)).total()`: the parentheses change nothing about whose the result is.
+	const receiver = ungroup(node.target);
+	if (
+		receiver.node_type === "func_call" ||
+		(receiver.node_type === "access" && (receiver as AccessNode).access.node_type === "access_func")
+	) {
+		node.target = receiver;
+	}
+
 	// A call whose result is a mv struct (e.g. `build_norm(units).length`)
 	// must not stay inline as the receiver: the returned struct's heap
 	// resources (container buffers, class fields) are reclaimed by a

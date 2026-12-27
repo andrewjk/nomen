@@ -41,11 +41,13 @@ import { move_on_last_use_enabled } from "../check/utils/last_use.ts";
 import { is_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import type { NirExpr } from "../nir/nir.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
+import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import AnonStructNode from "../nodes/AnonStructNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import { owns_its_closures } from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
@@ -428,25 +430,19 @@ function get_self_param(node: BaseNode, status: BuildStatus): BaseNode | null {
 	return null;
 }
 
-/** Whether the RHS expression names the variable anywhere (its access
- *  receiver, or a free-call argument) — such a RHS reads the displaced
- *  value, so the displaced reclaim must run AFTER the RHS is built. */
+/** The struct a variable of this type holds, if values of it own their memory. */
+function owning_struct(type: Type | undefined, status: BuildStatus): StructNode | undefined {
+	if (!type) return undefined;
+	const name = type.type_args?.length ? mono_type_name(type) : type.name;
+	return status.structs.find((s) => s.name === name && s.is_owning && !s.is_class);
+}
+
+/** Whether the RHS expression names the variable anywhere — such a RHS
+ *  reads the displaced value, so the displaced reclaim must run AFTER the
+ *  RHS is built. */
 function rhs_references_var(rhs: BaseNode, name: string): boolean {
-	if (rhs.node_type === "access") {
-		const target = (rhs as AccessNode).target;
-		if (target.node_type === "value" && (target as ValueNode).value === name) return true;
-	}
-	if (rhs.node_type === "func_call") {
-		const call = rhs as FunctionCallNode;
-		for (const p of call.params ?? []) {
-			if (p.node_type === "value" && (p as ValueNode).value === name) return true;
-			if (p.node_type === "access") {
-				const target = (p as AccessNode).target;
-				if (target.node_type === "value" && (target as ValueNode).value === name) return true;
-			}
-		}
-	}
-	return false;
+	if (rhs.node_type === "value" && (rhs as ValueNode).value === name) return true;
+	return child_nodes(rhs).some((child) => rhs_references_var(child, name));
 }
 
 /**
@@ -2454,8 +2450,16 @@ function build_assignment_inner(
 				// fresh value — the donor keeps its state, so its scope-exit
 				// destroy must stay live. Marking it moved set the runtime
 				// owns-flag and the flag-guarded cleanup skipped the free:
-				// one leaked buffer per `dst = src.copy()`.
-				if (!is_fresh_copy_call(node.right_value)) {
+				// one leaked buffer per `dst = src.copy()`. A `mv out` method
+				// (`r = a.mul(b)`) returns a value of its own too, as does a
+				// function returning an owning struct (`r = join(a, b)`).
+				const { node_type, access } = node.right_value as AccessNode;
+				const returns_owned =
+					node_type === "access"
+						? access.node_type === "access_func" &&
+							!!(access as AccessFunctionCallNode).owned_return
+						: node_type === "func_call" && !!owning_struct(variable_type(name, status), status);
+				if (!returns_owned && !is_fresh_copy_call(node.right_value)) {
 					const self_param = get_self_param(node.right_value, status);
 					if (self_param && self_param.node_type === "value") {
 						const self_name = (self_param as ValueNode).value;

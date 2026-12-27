@@ -763,6 +763,16 @@ export default function check_operation_node(op: OperationNode, status: CheckSta
 	const custom_op = find_custom_operator(op, left_type, right_type, status);
 	if (custom_op) {
 		const func = custom_op.func;
+		const returned = func.return_type;
+		if (
+			!left_type.is_array &&
+			!returned.is_array &&
+			!returned.is_nullable &&
+			returned.name !== "string" &&
+			type_owns_heap(returned, status)
+		) {
+			return rewrite_owning_operator(op, func.name, status);
+		}
 		// For array types, preserve the element type in the result
 		if (left_type.is_array && func.return_type.name === "Array") {
 			op.type = new Type(left_type.name);
@@ -1216,6 +1226,22 @@ function rewrite_ordering_operator(
 	op.left_value = new AccessNode(op.left_value.start, op.left_value, call);
 	op.right_value = new ValueNode(op.start, "0");
 	return check_operation_node(op, status);
+}
+
+/**
+ * `a + b` whose result owns memory (a `BigInt`) is the method call
+ * `a.add(b)`: a call's result and operands are named, freed and moved in every
+ * position one can appear. The node becomes the call in place.
+ */
+function rewrite_owning_operator(op: OperationNode, method: string, status: CheckStatus): boolean {
+	const bare = (node: BaseNode): BaseNode =>
+		node.node_type === "grouped" ? bare((node as GroupedNode).value) : node;
+	const call = new AccessFunctionCallNode(op.start, method, undefined, [bare(op.right_value)]);
+	const access = new AccessNode(op.start, bare(op.left_value), call);
+	for (const key of Object.keys(op)) delete (op as unknown as Record<string, unknown>)[key];
+	Object.assign(op, access);
+	Object.setPrototypeOf(op, Object.getPrototypeOf(access));
+	return check_node(op, status);
 }
 
 /** Is either side of `op` the literal `null`? */

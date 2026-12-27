@@ -47,6 +47,7 @@ import AnonStructNode from "../nodes/AnonStructNode.ts";
 import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import DeclarationNode, { owns_its_closures } from "../nodes/DeclarationNode.ts";
 import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
@@ -2132,7 +2133,8 @@ function build_assignment_inner(
 					// eagerly reclaim the discarded old value and KEEP the
 					// variable so its new value is freed at scope exit.
 					const rhs_is_free_factory =
-						node.right_value.node_type === "func_call" && !rhs_references_var(node, lhs_name);
+						node.right_value.node_type === "func_call" &&
+						(struct_type?.is_owning === true || !rhs_references_var(node, lhs_name));
 					// A `mv out T` METHOD (`t = t2.start()`, `l = l2.pop()`) —
 					// STRUCT_PLAN_3 Phase R tranche 2: an owned method return is
 					// an ownership TRANSFER of a value the callee owns, never an
@@ -2177,20 +2179,27 @@ function build_assignment_inner(
 						rhs_is_fresh_copy ||
 						rhs_is_field_move
 					) {
-						// A self-referencing fresh copy (`p = p.copy()`) READS the
-						// displaced value — materialize the copy into a temp BEFORE
+						// A fresh value made from the old one (`p = p.copy()`,
+						// `r = r.mul(r)`, `a = join(a, b)`) READS the
+						// displaced value — materialize it into a temp BEFORE
 						// the displaced reclaim (the `s = s + "x"` treatment), then
 						// reclaim, then store. Freeing before the call would strdup
 						// freed fields (a use-after-free); keeping the historical
 						// no-reclaim order leaked the old value's fields.
-						if (rhs_is_fresh_copy && rhs_references_var(node, lhs_name)) {
+						if (
+							!node.swap &&
+							struct_type &&
+							(rhs_is_fresh_copy || rhs_is_owned_method_return || rhs_is_free_factory) &&
+							!is_fresh_constructor(node, status) &&
+							rhs_references_var(node, lhs_name)
+						) {
 							const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 							const temp = `_tcopy_${id}`;
-							status.code += `{ struct ${struct_type!.name} ${temp} = `;
+							status.code += `{ struct ${struct_type.name} ${temp} = `;
 							emit_rhs_value(node.right_value, nir_rhs, status);
 							status.code += `;\n`;
-							release_recorded_string_fields(status, struct_type!, lhs_name);
-							if (needs_destroy) emit_displaced_destroys(status, struct_type!, lhs_name);
+							release_recorded_string_fields(status, struct_type, lhs_name);
+							if (needs_destroy) emit_displaced_destroys(status, struct_type, lhs_name);
 							status.code += `${c_function_name(lhs_name)} = ${temp};\n}\n`;
 							if (!status.c_field_override_depth) status.c_stmt_ends_block = true;
 							return;
@@ -2773,22 +2782,9 @@ export function nullable_value_flag_expr(value: BaseNode, status: BuildStatus): 
  * receiver, an access target, or an argument), so eagerly freeing the old LHS
  * value before building the RHS would be a use-after-free. */
 function rhs_references_var(node: AssignmentNode, name: string): boolean {
-	const rhs = node.right_value;
-	if (rhs.node_type === "access") {
-		const target = (rhs as AccessNode).target;
-		if (target.node_type === "value" && (target as ValueNode).value === name) return true;
-	}
-	if (rhs.node_type === "func_call") {
-		const call = rhs as import("../nodes/FunctionCallNode.ts").default;
-		for (const p of call.params ?? []) {
-			if (p.node_type === "value" && (p as ValueNode).value === name) return true;
-			if (p.node_type === "access") {
-				const target = (p as AccessNode).target;
-				if (target.node_type === "value" && (target as ValueNode).value === name) return true;
-			}
-		}
-	}
-	return false;
+	const names = (n: BaseNode): boolean =>
+		(n.node_type === "value" && (n as ValueNode).value === name) || child_nodes(n).some(names);
+	return names(node.right_value);
 }
 
 function is_fresh_constructor(node: AssignmentNode, status: BuildStatus): boolean {
