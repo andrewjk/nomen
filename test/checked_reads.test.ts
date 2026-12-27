@@ -72,6 +72,63 @@ test("a check with another bound or another index stays", () => {
 	expect(checks(["sub x5, x5, #1", "cmp x5, #20"])).toBe(2);
 });
 
+test("a signed two-sided check the path already made goes", () => {
+	const kept = (between: string[], second: string[]): string[] =>
+		reuse([
+			"cmp x5, #0",
+			"b.lt L9",
+			"cmp x5, x6",
+			"b.ge L9",
+			"ldr x3, [x4, x5, lsl #3]",
+			...between,
+			...second,
+			"ldr x0, [x7, x5, lsl #3]",
+			"add x0, x0, x3",
+			"b L10",
+			"L9:",
+			"mov x0, #1",
+			"L10:",
+		]).filter((l) => l.startsWith("b."));
+	const again = ["cmp x5, #0", "b.lt L9", "cmp x5, x6", "b.ge L9"];
+	expect(kept([], again)).toHaveLength(2);
+	// 0 <= x5 < x6 answers the unsigned form too, and the swapped one.
+	expect(kept([], ["cmp x5, x6", "b.hs L9"])).toHaveLength(2);
+	expect(kept([], ["cmp x6, x5", "b.le L9"])).toHaveLength(2);
+	// Not the opposite test, another bound, or an index that moved.
+	expect(kept([], ["cmp x5, x6", "b.lt L9"])).toHaveLength(3);
+	expect(kept([], ["cmp x5, x8", "b.ge L9"])).toHaveLength(3);
+	expect(kept(["sub x5, x5, #1"], again)).toHaveLength(4);
+	// Both ways round an `if` have made the test; it stays when one moved x5.
+	expect(kept(["cbz x3, L3", "str x3, [x8]", "L3:"], again)).toHaveLength(2);
+	expect(kept(["cbz x3, L3", "sub x5, x5, #1", "L3:"], again)).toHaveLength(4);
+});
+
+test("a test made on one way in, or before a loop, stays", () => {
+	const one_way = reuse([
+		"ldr x3, [x4]",
+		"cbz x3, L3",
+		"cmp x5, x6",
+		"b.ge L9",
+		"L3:",
+		"cmp x5, x6",
+		"b.ge L9",
+		"ldr x0, [x4, x5, lsl #3]",
+		"L9:",
+	]);
+	expect(one_way.filter((l) => l === "b.ge L9")).toHaveLength(2);
+	const loop = reuse([
+		"cmp x5, x6",
+		"b.ge L9",
+		"L3:",
+		"ldr x3, [x4, x5, lsl #3]",
+		"add x5, x5, #1",
+		"cmp x5, x6",
+		"b.lt L3",
+		"L9:",
+	]);
+	expect(loop.filter((l) => l.startsWith("b."))).toHaveLength(2);
+});
+
 test("panics wait past the end of their function, one for each message", () => {
 	const panic = (name: string): string[] => [
 		"mov x0, #2",
@@ -100,6 +157,38 @@ test("panics wait past the end of their function, one for each message", () => {
 	]);
 	const out = restore(parked);
 	expect(out.filter((l) => l === "svc #0x80")).toHaveLength(4);
+	expect(out.indexOf("ret")).toBeLessThan(out.indexOf("svc #0x80"));
+});
+
+test("a panic both sides of a check reach moves in the second round", () => {
+	const input = [
+		"f:",
+		"cmp x1, #0",
+		"b.lt .Lp",
+		"cmp x1, x2",
+		"b.lt .La",
+		".Lp:",
+		"mov x0, #2",
+		"adr x1, _str_one",
+		"mov x2, #19",
+		"mov x16, #4",
+		"svc #0x80",
+		"mov x0, #1",
+		"mov x16, #1",
+		"svc #0x80",
+		".La:",
+		"mov x0, x1",
+		"ret",
+	];
+	const { park, park_labelled, restore } = cold_panics();
+	expect(park(input)).toEqual(input);
+	const parked = park_labelled(input);
+	expect(parked.slice(0, parked.indexOf("ret")).filter((l) => /^b\.|svc/.test(l))).toEqual([
+		"b.lt .Lpanic_0",
+		"b.ge .Lpanic_0",
+	]);
+	const out = restore(parked);
+	expect(out.filter((l) => l === "svc #0x80")).toHaveLength(2);
 	expect(out.indexOf("ret")).toBeLessThan(out.indexOf("svc #0x80"));
 });
 

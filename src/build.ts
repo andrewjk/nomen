@@ -1263,6 +1263,8 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// So does a value pushed across an inlined loop (see
 		// asm_push_loops.ts).
 		step(push_loops_lines);
+		// Panics with a label can move now, where no pushes around them are left.
+		step(panics.park_labelled);
 		// A second forwarding round: the dead-move, FP-DCE and rotation
 		// passes above leave store/reload pairs adjacent that were not when
 		// the first round ran.
@@ -1364,6 +1366,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// With its copies folded, a value staged through the stack no longer
 		// shares its register with what is read in between.
 		step(push_pop_forward_lines);
+		step(panics.park_rest);
 		// The slot passes above leave frame stores nothing reads: drop them
 		// before the frame drop looks at the function.
 		step(eliminate_dead_fp_values_lines);

@@ -23,9 +23,9 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  *     ldrb w0, [x16, x6]
  *     sub x0, x1, x0
  *
- * Values are numbered along each path: a block with one way in starts from
- * what that way knows, any other starts from nothing. Two instructions that
- * do the same to the same numbers make the same value.
+ * Values are numbered along each path: a block starts from what every way in
+ * agrees on (nothing at a loop's top, which its own end leads to). Two
+ * instructions that do the same to the same numbers make the same value.
  *
  * - A load or arithmetic whose value a register still holds goes, or becomes
  *   a copy of that register. Any store, call or unknown instruction forgets every load.
@@ -33,8 +33,9 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  *   and lost it since, if its own register is free until then: the copy moves
  *   to the block's start. (`if t.at(i) + 1 < v { v = t.at(i) + 1 }` works the
  *   sum out again in the register that held it.)
- * - `cmp i, n; b.hs L` goes when the path already passed the same test. A
- *   register known to hold a small constant is compared as that constant.
+ * - `cmp i, n; b.hs L` goes when the path already passed the same test, and so
+ *   do the signed tests of `i < 0 || i >= n`. A register known to hold a small
+ *   constant is compared as that constant.
  *
  * Kill-switch: `set_value_reuse_enabled(false)`.
  */
@@ -51,20 +52,35 @@ const LOAD_RE = /^(ldr|ldur|ldrb|ldrh|ldrsb|ldrsh|ldrsw) ([xw])(\d+), \[([^\]=@]
 const LOAD_PAIR_RE = /^ldp x(\d+), x(\d+), \[(x\d+|sp)(?:, #(-?\d+))?\]$/;
 const MOVE_RE = /^mov x(\d+), (x\d+|sp|xzr|#-?\d+)$/;
 const COMPARE_RE = /^cmp (x\d+), (x\d+|#\d+)$/;
-const RANGE_BRANCH_RE = /^b\.(hs|lo) ([\w.$]+)$/;
+const RANGE_BRANCH_RE = /^b\.(hs|lo|hi|ls|lt|ge|gt|le) ([\w.$]+)$/;
+/** For `cmp a, b; b.<cond>`: the comparison (u: unsigned, s: signed), whether its
+ *  sides are swapped (b < a), and whether the branch is taken when it holds. */
+const RANGE_CONDITIONS: Record<string, [kind: "u" | "s", swapped: boolean, taken: boolean]> = {
+	lo: ["u", false, true],
+	hs: ["u", false, false],
+	hi: ["u", true, true],
+	ls: ["u", true, false],
+	lt: ["s", false, true],
+	ge: ["s", false, false],
+	gt: ["s", true, true],
+	le: ["s", true, false],
+};
 /** Leaves memory and every general register it doesn't name first alone. */
 const NO_STORE_RE =
 	/^(?:cmp|cmn|tst|ccmp|ccmn|fcmpe?|csel|cset|cinc|cneg|csinc|csinv|csneg|b|cbn?z|tbn?z|movk?|movz|movn|adrp?|adds|subs|ands|bic|orn|clz|rbit|rev|sxt[bh]|uxt[bhw]|ubfiz|sbfiz|f\w+|scvtf|ucvtf|ldr\w*|ldur|ldp)(?:\.\w+)?(?: |$)/;
 const MAX_IMMEDIATE = 4095;
 const MAX_ROUNDS = 4;
+/** Values carried past a join: enough for the code around it, and a bound on the
+ *  work a very long function makes. */
+const MAX_JOINED = 400;
 
 interface Known {
 	/** Register → value number. */
 	regs: Map<string, string>;
 	/** Expression over value numbers → value number. */
 	values: Map<string, string>;
-	/** `a|b`: a < b, both unsigned. */
-	lower: Set<string>;
+	/** `u a|b`: a < b unsigned; `s a|b`: a < b signed; with a `!`, not so. */
+	facts: Set<string>;
 	memory: number;
 }
 
@@ -118,6 +134,38 @@ function forget(k: Known, t: string, instr: AsmInstruction | null): void {
 	if (!NO_STORE_RE.test(t) && !PURE_RE.test(t)) k.memory = ++counter;
 }
 
+/** Whether `a < b` (`kind`: unsigned or signed) is known to hold, known not to, or
+ *  neither. */
+function known_order(k: Known, kind: "u" | "s", a: string, b: string): boolean | undefined {
+	if (k.facts.has(`${kind} ${a}|${b}`)) return true;
+	if (k.facts.has(`!${kind} ${a}|${b}`)) return false;
+	// From 0 up to a signed bound is below it unsigned too.
+	if (kind === "u" && k.facts.has(`!s ${a}|#0`) && k.facts.has(`s ${a}|${b}`)) return true;
+	return undefined;
+}
+
+/** What every one of `ways` knows. */
+function common(ways: Known[]): Known {
+	const [first, ...rest] = ways;
+	const same = rest.every((w) => w.memory === first.memory);
+	const k: Known = {
+		regs: new Map(),
+		values: new Map(),
+		facts: new Set(),
+		memory: same ? first.memory : ++counter,
+	};
+	for (const [reg, v] of first.regs) {
+		if (rest.every((w) => w.regs.get(reg) === v)) k.regs.set(reg, v);
+	}
+	if (first.values.size <= MAX_JOINED) {
+		for (const [key, v] of first.values) {
+			if (rest.every((w) => w.values.get(key) === v)) k.values.set(key, v);
+		}
+	}
+	for (const fact of first.facts) if (rest.every((w) => w.facts.has(fact))) k.facts.add(fact);
+	return k;
+}
+
 /** value_reuse over lines: returns `input` itself when nothing changed. */
 export function value_reuse_lines(input: string[]): string[] {
 	if (!value_reuse_on) return input;
@@ -150,7 +198,9 @@ function reuse(lines: string[], start: number, end: number): boolean {
 	a.blocks.forEach((b, i) => b.succ.forEach((s) => preds[s].push(i)));
 	const outs: (Known | undefined)[] = a.blocks.map(() => undefined);
 	/** What a block's own branch proves on each way out. */
-	const proves: ({ to: number; fact: string } | undefined)[] = a.blocks.map(() => undefined);
+	const proves: ({ to: number; fact: string; otherwise: string } | undefined)[] = a.blocks.map(
+		() => undefined,
+	);
 	let changed = false;
 	const set = (i: number, text: string): void => {
 		lines[start + i] = text;
@@ -159,20 +209,30 @@ function reuse(lines: string[], start: number, end: number): boolean {
 	};
 	for (let bi = 0; bi < a.blocks.length; bi++) {
 		const block = a.blocks[bi];
-		const from = bi > 0 && preds[bi].length === 1 ? preds[bi][0] : -1;
-		const before = from >= 0 ? outs[from] : undefined;
-		const k: Known = before
-			? {
-					regs: new Map(before.regs),
-					values: new Map(before.values),
-					lower: new Set(before.lower),
-					memory: before.memory,
-				}
-			: { regs: new Map(), values: new Map(), lower: new Set(), memory: ++counter };
-		if (before && proves[from]?.to === bi) k.lower.add(proves[from].fact);
+		const ways: Known[] = [];
+		for (const p of bi > 0 ? preds[bi] : []) {
+			const out = outs[p];
+			// A way in from further down (a loop) knows nothing yet, and both ways
+			// out of one branch prove nothing.
+			if (p >= bi || !out) {
+				ways.length = 0;
+				break;
+			}
+			const once = preds[bi].indexOf(p) === preds[bi].lastIndexOf(p);
+			const facts = new Set(out.facts);
+			if (once && proves[p]?.to === bi) facts.add(proves[p].fact);
+			else if (once && proves[p]?.otherwise) facts.add(proves[p].otherwise);
+			ways.push({ ...out, facts });
+		}
+		const before = ways.length > 0;
+		const k: Known = !before
+			? { regs: new Map(), values: new Map(), facts: new Set(), memory: ++counter }
+			: ways.length > 1
+				? common(ways)
+				: { ...ways[0], regs: new Map(ways[0].regs), values: new Map(ways[0].values) };
 		const on_entry = new Map(k.regs);
 		const copies: string[] = [];
-		let compare: { at: number; fact: string } | undefined;
+		let compare: { at: number; left: string; right: string } | undefined;
 		for (let i = block.start; i <= block.end; i++) {
 			if (a.kind[i] !== "instr" || t[i] === "") continue;
 			const text = t[i];
@@ -236,26 +296,24 @@ function reuse(lines: string[], start: number, end: number): boolean {
 					const n = right.startsWith("#") ? Number(right.slice(1)) : -1;
 					if (n >= 0 && n <= MAX_IMMEDIATE) set(i, `cmp ${cmp[1]}, ${right}`);
 				}
-				compare = { at: i, fact: `${left}|${right}` };
+				compare = { at: i, left, right };
 				continue;
 			}
 			const branch = RANGE_BRANCH_RE.exec(text);
 			if (branch && compare && i === block.end) {
 				const at = labels.get(branch[2]);
-				const { fact } = compare;
+				const [kind, swapped, taken] = RANGE_CONDITIONS[branch[1]];
+				const sides = [compare.left, compare.right];
+				if (swapped) sides.reverse();
+				const known = known_order(k, kind, sides[0], sides[1]);
 				const only = t.slice(compare.at + 1, i).every((l) => l === "");
-				if (
-					branch[1] === "hs" &&
-					only &&
-					k.lower.has(fact) &&
-					dead_from(chunk, labels, i + 1, flags_probe)
-				) {
+				if (known === !taken && only && dead_from(chunk, labels, i + 1, flags_probe)) {
 					set(compare.at, "");
 					set(i, "");
-				} else if (branch[1] === "hs") {
-					proves[bi] = { to: bi + 1, fact };
 				} else if (at !== undefined && a.line_block[at] >= 0) {
-					proves[bi] = { to: a.line_block[at], fact };
+					const fact = `${kind} ${sides[0]}|${sides[1]}`;
+					const [on, off] = taken ? [fact, `!${fact}`] : [`!${fact}`, fact];
+					proves[bi] = { to: a.line_block[at], fact: on, otherwise: off };
 				}
 				continue;
 			}
