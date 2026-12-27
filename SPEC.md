@@ -3650,8 +3650,8 @@ captures them once, when the lambda value is created:
   can only be moved: initializing or assigning a function-typed variable from one
   transfers it.
 - `ref`/`var` borrows, views, arrays, and raw pointers can't be captured.
-- A lambda inside another lambda can capture copied values from outside both, but
-  not moved ones.
+- A lambda inside another lambda can capture copied values and strings from outside
+  both, but not the moved ones: the outer lambda may run more than once.
 
 ```
 pub func main = () {
@@ -7287,7 +7287,8 @@ Two mistakes are caught for you:
 
 - Taking a lock that an enclosing `with` already holds is a compile error,
   because it would deadlock. So is calling a function that takes it, directly or
-  through the functions it calls.
+  through the functions it calls, and waiting for a task that does (one started in
+  an `async` block inside the `with`, or by a function called there).
 - Waiting inside a `with` body (a channel `receive`, a task's `result` or
   `wait`, or a `sleep_ms`) is a warning. The lock stays held while the task
   waits, so every other task that needs it waits too.

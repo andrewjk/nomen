@@ -144,9 +144,15 @@ export function capture_rejection(value: StackValue, status: CheckStatus): strin
 		}
 	}
 	if (is_owning_struct_type_requiring_move(type, status) && value.is_param && !value.is_moved) {
-		return "capturing a borrowed mv-struct parameter comes later";
+		return is_string(type)
+			? "it is a borrowed parameter --> capture a copy ('const s = name.copy()'), or take it as 'mv'"
+			: "capturing a borrowed mv-struct parameter comes later";
 	}
 	return undefined;
+}
+
+function is_string(type: Type): boolean {
+	return type.name === "string" && !type.is_array && !type.is_view;
 }
 
 /**
@@ -185,10 +191,13 @@ export function maybe_record_capture(
 	// each needs it to build the environment of the one inside it.
 	const outer = (status.outer_closures ?? []).filter((o) => decl_index < o.value_base);
 	const is_move = capture_is_move(decl_value, status) || undefined;
+	// A string is copied into each environment (every call of the outer lambda
+	// makes the inner one its own copy). Anything else would be moved out of the
+	// outer lambda's environment, which works once, and that may run again.
 	const unsupported =
 		capture_rejection(decl_value, status) ??
-		(outer.length && is_move
-			? "moving it through the lambda around this one comes later"
+		(outer.length && is_move && !is_string(decl_value.type)
+			? "it would be moved out of the lambda around this one, which may run more than once --> pass it to the inner lambda as a parameter"
 			: undefined);
 	if (unsupported) {
 		// Report once per (lambda, name) — type_from_value may run repeatedly
