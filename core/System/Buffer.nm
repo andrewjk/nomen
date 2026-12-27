@@ -74,6 +74,21 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 		memset(self.data, 0, len * 4)
 	}
 
+	// The 32-bit word at index `i` of another block, at address `slab`: how a
+	// container reads the table it is moving out of.
+	internal inline func load_u32_from = (self, uint64 slab, int i, out uint32) {
+		#if META.arch == "c" {
+			#raw {
+				return ((unsigned int*)(unsigned long long)slab)[i];
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				ldr w0, [x1, x2, lsl #2]
+			}
+		}
+	}
+
 	internal inline func load_u32 = (self, int i: i >= 0 && i < self.cap, out uint32) {
 		#if META.arch == "c" {
 			#raw {
@@ -129,6 +144,34 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 				dup v2.4s, w2
 				cmeq v0.4s, v0.4s, v2.4s
 				cmeq v1.4s, v1.4s, v2.4s
+				uzp1 v0.8h, v0.8h, v1.8h
+				xtn v0.8b, v0.8h
+				fmov x0, d0
+				and x0, x0, #0x0101010101010101
+			}
+		}
+	}
+
+	/**
+	 * Internal: `match_u32` for the value 0: which of the 8 words from `i` are empty.
+	 **/
+	internal inline func match_empty = (self, int i: i >= 0 && i < self.cap, out uint64) {
+		#if META.arch == "c" {
+			#raw {
+				typedef unsigned int words __attribute__((vector_size(32), aligned(4), may_alias));
+				typedef unsigned char bytes __attribute__((vector_size(8)));
+				words w = *(words*)((unsigned int*)(unsigned long long)self->data + i);
+				union { bytes b; unsigned long long all; } eq = { __builtin_convertvector(w == 0, bytes) };
+				return eq.all & 0x0101010101010101ULL;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				ldr x0, [x19, #8]
+				add x0, x0, x1, lsl #2
+				ldp q0, q1, [x0]
+				cmeq v0.4s, v0.4s, #0
+				cmeq v1.4s, v1.4s, #0
 				uzp1 v0.8h, v0.8h, v1.8h
 				xtn v0.8b, v0.8h
 				fmov x0, d0

@@ -29,6 +29,7 @@ import { is_overloaded, mangled_label } from "../check/utils/function_overload.t
 import { is_int_literal, to_decimal_string } from "../int_literal.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
+import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import FunctionNode from "../nodes/FunctionNode.ts";
 import RootNode from "../nodes/RootNode.ts";
 import StructNode from "../nodes/StructNode.ts";
@@ -170,6 +171,32 @@ function init_enum_shorthand_field_default(
 		emit_asm(status, `mov x1, #${case_index}\n`);
 		emit_typed_store(status, "x1", base_reg, offset, 8);
 	}
+	return true;
+}
+
+/**
+ * A default that is an empty value struct (`Buffer<T> keys = Buffer<T>()`) is built in the
+ * field itself, not in a temp that is then copied. With no arguments there is nothing to
+ * evaluate between setting the destination and the call. Returns false for anything else.
+ */
+function init_empty_value_default(
+	field: DeclarationNode,
+	offset: number,
+	status: BuildStatus,
+): boolean {
+	const call = field.value as unknown as FunctionCallNode;
+	const struct = status.structs.find((s) => s.name === field.type.name && !s.is_simple_type);
+	if (!struct || struct.is_class || call.name !== struct.name) return false;
+	if (call.params.length > 0 || call.field_overrides?.length) return false;
+	const old_buffer = status.struct_return_buffer;
+	const old_slot = status.return_buffer_stack_offset;
+	emit_asm(status, `add x8, x19, #${offset}\n`);
+	status.struct_return_buffer = "x8";
+	status.return_buffer_stack_offset = undefined;
+	build_node(field.value as BaseNode, status);
+	ensure_newline(status);
+	status.struct_return_buffer = old_buffer;
+	status.return_buffer_stack_offset = old_slot;
 	return true;
 }
 
@@ -1370,6 +1397,7 @@ function build_init_function(node: StructNode, status: BuildStatus, label?: stri
 				// leaves x0 pointing at the return-value temp. Copy the
 				// result word-by-word into the field slot. self lives in
 				// x19, so it survives the call.
+				if (init_empty_value_default(field, offset, status)) continue;
 				build_node(field.value, status);
 				ensure_newline(status);
 				const field_struct = status.structs.find(
@@ -1955,6 +1983,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 				// Run the constructor and copy the return-value temp into
 				// the field slot. self lives in x19, so it survives the
 				// call (which clobbers x0 with the temp address).
+				if (init_empty_value_default(field, offset, status)) continue;
 				build_node(field.value, status);
 				ensure_newline(status);
 				const field_struct = status.structs.find(

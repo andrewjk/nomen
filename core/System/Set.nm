@@ -101,7 +101,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 					}
 					hits = hits & (hits - 1)
 				}
-				if self.used.match_u32(g, 0) != 0 {
+				if self.used.match_empty(g) != 0 {
 					return false
 				}
 				g = (g + 8) & last
@@ -143,7 +143,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 					}
 					hits = hits & (hits - 1)
 				}
-				if self.used.match_u32(g, 0) != 0 {
+				if self.used.match_empty(g) != 0 {
 					return 0
 				}
 				g = (g + 8) & last
@@ -183,7 +183,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 					}
 					hits = hits & (hits - 1)
 				}
-				if self.used.match_u32(g, 0) != 0 {
+				if self.used.match_empty(g) != 0 {
 					return fallback
 				}
 				g = (g + 8) & last
@@ -262,10 +262,10 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 			const last = cap - 8
 			var g = idx & last
 			var next = g
-			var full = self.used.match_u32(g, 0) == 0
+			var full = self.used.match_empty(g) == 0
 			while full {
 				next = (next + 8) & last
-				full = self.used.match_u32(next, 0) == 0
+				full = self.used.match_empty(next) == 0
 				var k = next
 				while k < next + 8; k += 1 {
 					const tag = self.used.load_u32(k)
@@ -373,7 +373,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 					}
 					hits = hits & (hits - 1)
 				}
-				const free = self.used.match_u32(g, 0)
+				const free = self.used.match_empty(g)
 				if free != 0 {
 					return g + self.used.first_match(free)
 				}
@@ -402,10 +402,10 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 			return i
 		}
 		var g = (h as int) & (cap - 8)
-		var free = self.used.match_u32(g, 0)
+		var free = self.used.match_empty(g)
 		while free == 0 {
 			g = (g + 8) & (cap - 8)
-			free = self.used.match_u32(g, 0)
+			free = self.used.match_empty(g)
 		}
 		return g + self.used.first_match(free)
 	}
@@ -427,9 +427,10 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	// form re-inserted via `self.add(mv v)`, re-hashing every value and
 	// re-comparing values on every probed slot.
 	internal func rehash = (ref self { slots, used }, int new_cap) {
-		var Buffer<T> old_slots = mv self.slots swap Buffer<T>()
-		var Buffer<int> old_used = mv self.used swap Buffer<int>()
-		var int old_cap = old_slots.cap
+		// The old block is only read from and freed, so its addresses are enough.
+		const old_slots = self.slots.data
+		const old_used = self.used.data
+		const old_cap = self.slots.cap
 
 		// One zeroed block: the values, then the tags.
 		self.slots.init_view(calloc(new_cap, T_SIZE + 4), new_cap)
@@ -439,15 +440,13 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 		// runs, since every one of them lives on in the new block.
 		var i = 0
 		while i < old_cap; i += 1 {
-			const h = old_used.load_u32(i)
+			const h = self.used.load_u32_from(old_used, i)
 			if h != 0 {
 				const idx = self.free_slot(h, new_cap)
 				self.used.store_u32(idx, h)
-				self.slots.put_slot(idx, old_slots.data, i)
+				self.slots.put_slot(idx, old_slots, i)
 			}
 		}
-		free(old_slots.data)
-		old_slots.clear_view()
-		old_used.clear_view()
+		free(old_slots)
 	}
 }

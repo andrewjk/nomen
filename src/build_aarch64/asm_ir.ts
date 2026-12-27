@@ -493,6 +493,13 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 for (const op of ["fcmeq", "fcmgt", "fcmge", "cmeq", "cmgt", "cmge", "cmhi", "cmhs"]) {
 	MNEMONICS[op] = { shapes: [["f", "f", "f"]] };
 }
+// `cmeq v0.4s, v1.4s, #0` (Buffer.match_empty).
+MNEMONICS.cmeq = {
+	shapes: [
+		["f", "f", "f"],
+		["f", "f", "i"],
+	],
+};
 for (const op of ["fmax", "fmin", "fabd", "bit", "bif", "bsl", "umaxp", "uzp1"]) {
 	MNEMONICS[op] = { shapes: [["f", "f", "f"]] };
 }

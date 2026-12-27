@@ -202,7 +202,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 						}
 						hits = hits & (hits - 1)
 					}
-					const free = self.used.match_u32(g, 0)
+					const free = self.used.match_empty(g)
 					if free != 0 {
 						idx = g + self.used.first_match(free)
 						break
@@ -255,7 +255,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 						}
 						hits = hits & (hits - 1)
 					}
-					const free = self.used.match_u32(g, 0)
+					const free = self.used.match_empty(g)
 					if free != 0 {
 						idx = g + self.used.first_match(free)
 						break
@@ -452,7 +452,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 					}
 					hits = hits & (hits - 1)
 				}
-				if self.used.match_u32(g, 0) != 0 {
+				if self.used.match_empty(g) != 0 {
 					return 0
 				}
 				g = (g + 8) & last
@@ -494,7 +494,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 					}
 					hits = hits & (hits - 1)
 				}
-				if self.used.match_u32(g, 0) != 0 {
+				if self.used.match_empty(g) != 0 {
 					return fallback
 				}
 				g = (g + 8) & last
@@ -578,7 +578,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 					}
 					hits = hits & (hits - 1)
 				}
-				if self.used.match_u32(g, 0) != 0 {
+				if self.used.match_empty(g) != 0 {
 					return false
 				}
 				g = (g + 8) & last
@@ -644,10 +644,10 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			const last = cap - 8
 			var g = idx & last
 			var next = g
-			var full = self.used.match_u32(g, 0) == 0
+			var full = self.used.match_empty(g) == 0
 			while full {
 				next = (next + 8) & last
-				full = self.used.match_u32(next, 0) == 0
+				full = self.used.match_empty(next) == 0
 				var k = next
 				while k < next + 8; k += 1 {
 					const tag = self.used.load_u32(k)
@@ -802,7 +802,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 					}
 					hits = hits & (hits - 1)
 				}
-				const free = self.used.match_u32(g, 0)
+				const free = self.used.match_empty(g)
 				if free != 0 {
 					return g + self.used.first_match(free)
 				}
@@ -831,10 +831,10 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 			return i
 		}
 		var g = (h as int) & (cap - 8)
-		var free = self.used.match_u32(g, 0)
+		var free = self.used.match_empty(g)
 		while free == 0 {
 			g = (g + 8) & (cap - 8)
-			free = self.used.match_u32(g, 0)
+			free = self.used.match_empty(g)
 		}
 		return g + self.used.first_match(free)
 	}
@@ -868,10 +868,11 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	// `self.set(mv k, mv v)`, re-hashing every key and re-comparing keys on
 	// every probed slot.
 	internal func rehash = (ref self { keys, used, values }, int new_cap) {
-		var Buffer<TK> old_keys = mv self.keys swap Buffer<TK>()
-		var Buffer<TV> old_values = mv self.values swap Buffer<TV>()
-		var Buffer<int> old_used = mv self.used swap Buffer<int>()
-		var int old_cap = old_keys.cap
+		// The old block is only read from and freed, so its addresses are enough.
+		const old_keys = self.keys.data
+		const old_values = self.values.data
+		const old_used = self.used.data
+		const old_cap = self.keys.cap
 
 		// One zeroed block: the keys, the values, then the tags.
 		self.keys.init_view(calloc(new_cap, TK_SIZE + TV_SIZE + 4), new_cap)
@@ -882,17 +883,14 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 		// `#destroy` runs, since every one of them lives on in the new block.
 		var i = 0
 		while i < old_cap; i += 1 {
-			const h = old_used.load_u32(i)
+			const h = self.used.load_u32_from(old_used, i)
 			if h != 0 {
 				const idx = self.free_slot(h, new_cap)
 				self.used.store_u32(idx, h)
-				self.keys.put_slot(idx, old_keys.data, i)
-				self.values.put_slot(idx, old_values.data, i)
+				self.keys.put_slot(idx, old_keys, i)
+				self.values.put_slot(idx, old_values, i)
 			}
 		}
-		free(old_keys.data)
-		old_keys.clear_view()
-		old_values.clear_view()
-		old_used.clear_view()
+		free(old_keys)
 	}
 }

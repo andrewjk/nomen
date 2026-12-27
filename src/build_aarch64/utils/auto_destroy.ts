@@ -2463,10 +2463,19 @@ export function emit_field_destroys(
 							emit_base_ptr(status, decl_name, is_class_parent);
 						}
 						emit_asm(status, `add x0, x0, #${actual_offset}\n`);
+						// A buffer with no block has nothing to free: containers that
+						// were never filled, and views they cleared, skip the call.
+						const skip = buffer_skip_label(field_struct, status);
+						if (skip) {
+							const data = get_field_offset(field_struct.name, "data", status);
+							emit_asm(status, `ldr x9, [x0, #${data}]\n`);
+							emit_asm(status, `cbz x9, ${skip}\n`);
+						}
 						emit_asm(
 							status,
 							`bl ${resolve_struct_name(field_struct.name, field.type.type_args, status)}_destroy\n`,
 						);
+						if (skip) emit_asm(status, `${skip}:\n`);
 					}
 				}
 				if (field_has_explicit_destroy) {
@@ -2556,6 +2565,16 @@ export function emit_field_destroys(
 			}
 		}
 	}
+}
+
+/** A label to jump to when a `Buffer`/`HandleBuffer` field holds no block; undefined for
+ *  any other struct. */
+function buffer_skip_label(struct: StructNode, status: BuildStatus): string | undefined {
+	if (!struct.is_library) return undefined;
+	if (struct.generic_name !== "Buffer" && struct.generic_name !== "HandleBuffer") return undefined;
+	if (!struct.fields.some((f) => f.name === "data" && f.type.name === "uint64")) return undefined;
+	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
+	return `.Lskip_empty_buffer_${id}`;
 }
 
 function emit_nested_field_destroys(
