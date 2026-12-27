@@ -34,11 +34,11 @@ pub mv struct BigInt {
 	/**
 	 * The sign: 0 for zero, 1 for positive, -1 for negative.
 	 **/
-	var sign = 0
+	readonly sign = 0
 	/**
 	 * The number of 64-bit limbs in use.
 	 **/
-	var len = 0
+	readonly len = 0
 	/**
 	 * The 64-bit limbs of the magnitude, least significant first (internal storage).
 	 **/

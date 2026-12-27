@@ -28,11 +28,11 @@ pub mv struct Graph<T>: Enumerable<T>, SlotBorrowable<T> {
 	/**
 	 * The number of nodes.
 	 **/
-	var node_count = 0
+	readonly node_count = 0
 	/**
 	 * The number of edges.
 	 **/
-	var edge_count = 0
+	readonly edge_count = 0
 
 	/**
 	 * Store `value` as a new node with no edges; its index is the node count before the

@@ -5,7 +5,7 @@ pub mv struct List<T>: Viewable, Enumerable<T>, Indexable<T>, Appendable<T>, Cop
 	/**
 	 * The number of elements in the list.
 	 **/
-	var int length: length >= 0 = 0
+	readonly int length: length >= 0 = 0
 	/**
 	 * The backing storage. Use the list's methods rather than touching it directly.
 	 **/

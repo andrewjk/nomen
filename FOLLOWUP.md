@@ -1139,14 +1139,6 @@ Nothing takes such a constraint as a fact, so no bounds check relies on it (2026
 otherwise. `check_init_order.ts` finds this, but is only asked about constrained fields
 (2026-12-27).
 
-## A program can overwrite a library container's length
-
-`xs.length = 100` on an empty `List` compiles, and then so does `xs.at(50)`, which reads
-past the end. `Map`, `Set`, `Queue`, `LinkedList.count` and the rest are the same, and so is
-`ref xs.length` as an argument. `readonly` isn't the fix: every function that pushes to a
-`ref List` would have to declare `out: xs.length += …`. It needs an error for a direct write
-only, from outside the library (2026-12-27).
-
 ## A library method's indexes aren't proved
 
 A write to a constrained field is proved in the library as in a program, but a parameter's

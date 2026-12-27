@@ -9,7 +9,7 @@ middle.
 
 **Members:**
 
-- `var int length: length >= 0 = 0` — The number of elements in the list.
+- `readonly int length: length >= 0 = 0` — The number of elements in the list.
 - `func push = (ref self { chunks, items, stage }, mv T value, out: self.length += 1)` — Append `value` to the end of the list. Existing elements never move, so references to them stay valid. The value moves into the list.
 - `func at = (self, int i: i >= 0 && i < self.length, ref out T)` — The element at index `i`. The index must be provably within `[0, length)`; use `at_or`, `at_or_null` or `at_or_panic` when it can't be proven at compile time.
 - `func at_or = (self, int i, T fallback, ref out T)` — The element at index `i`, or `fallback` when `i` is out of range.

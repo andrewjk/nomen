@@ -18,8 +18,8 @@ copyable `ArenaRef<T>` handles.
 
 **Members:**
 
-- `var free_count = 0` — The number of freed slots available for reuse.
-- `var int count: count >= 0 = 0` — The number of slots ever allocated (live or freed).
+- `readonly free_count = 0` — The number of freed slots available for reuse.
+- `readonly int count: count >= 0 = 0` — The number of slots ever allocated (live or freed).
 - `func #init = (ref self { free_indices, generations, values })` — A fresh arena with no slots.
 - `func alloc = (ref self { generations, values }, mv T value, out ArenaRef<T>)` — Store `value` in a slot (reusing a freed slot when one is available) and return a handle to it.
 - `func free = (ref self { free_indices, generations, values }, ArenaRef<T> handle)` — Relinquish the slot `handle` points at (its value is reclaimed), bumping the generation so every outstanding handle to that slot becomes stale.

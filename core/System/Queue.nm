@@ -19,7 +19,7 @@ pub mv struct Queue<T>: Enumerable<T>, Copyable, SlotBorrowable<T> {
 	/**
 	 * The number of elements in the queue.
 	 **/
-	var int length: length >= 0 = 0
+	readonly int length: length >= 0 = 0
 	/**
 	 * The ring's slots (internal storage).
 	 **/

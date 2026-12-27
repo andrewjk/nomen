@@ -14,7 +14,7 @@ const a = ages.get_or("dee", 0)
 
 **Members:**
 
-- `var int length: length >= 0 = 0` — The number of entries in the map.
+- `readonly int length: length >= 0 = 0` — The number of entries in the map.
 - `func #init = (ref self, ...[TK, TV] pairs)` — A map holding the given `[key, value]` pairs: `Map<string, int>(["a", 1], ["b", 2])`, or `Map(["a", 1], ["b", 2])` with the types inferred from the first pair. With no pairs it is an empty map. A repeated key keeps its last value.
 - `func set = (ref self { keys, used, values }, mv TK key, mv TV value)` — Store `value` under `key`, replacing (and freeing) any value already there. The key and value move into the map.
 - `func add = (ref self { keys, used, values }, mv TK key, TV amount)` — Add `amount` to the value stored under `key`, storing `amount` when the key is absent: one probe for the counting shape `m.set(k, m.get_or(k, 0) + 1)`, which probes twice. The value type must be a number (an int or float type).

@@ -28,7 +28,7 @@ pub mv struct Tree<T>: Enumerable<T>, SlotBorrowable<T> {
 	/**
 	 * The number of nodes.
 	 **/
-	var int count: count >= 0 = 0
+	readonly int count: count >= 0 = 0
 
 	/**
 	 * Store `value` as a new node with no parent or children; its index is the node count

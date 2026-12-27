@@ -14,7 +14,7 @@ const fresh = !seen.has("b")
 
 **Members:**
 
-- `var int length: length >= 0 = 0` — The number of values in the set.
+- `readonly int length: length >= 0 = 0` — The number of values in the set.
 - `func add = (ref self { slots, used }, mv T value)` — Add `value` to the set. When an equal value is already present the set keeps one of the two (the length is unchanged). The value moves into the set.
 - `func has = (self, T value, out bool)` — Whether the set contains a value equal to `value`.
 - `func get = (self, T key, ref out T)` — The stored value equal to `key`, or a zero value when it is not in the set. Prefer `get_or` or `get_or_panic` when a missing value must be told apart from a stored zero.

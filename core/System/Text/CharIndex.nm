@@ -44,7 +44,7 @@ pub mv struct CharIndex {
 	/**
 	 * The number of characters in the text.
 	 **/
-	var char_count = 0
+	readonly char_count = 0
 
 	/**
 	 * Index `source` in one pass. The text is borrowed, not copied, so it must outlive the

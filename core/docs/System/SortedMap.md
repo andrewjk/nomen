@@ -20,7 +20,7 @@ const next = stock.key_after("apple")   // "pear"
 
 **Members:**
 
-- `var int length: length >= 0 = 0` — The number of entries in the map.
+- `readonly int length: length >= 0 = 0` — The number of entries in the map.
 - `func #init = (ref self, ...[TK, TV] pairs)` — A map holding the given `[key, value]` pairs, as for `Map`. A repeated key keeps its last value.
 - `func set = (ref self { keys, tree, values }, mv TK key, mv TV value)` — Store `value` under `key`, replacing (and freeing) any value already there. The key and value move into the map; a key that equals one already there is dropped.
 - `func add = (ref self { keys, tree, values }, mv TK key, TV amount)` — Add `amount` to the value stored under `key`, storing `amount` when the key is absent. The value type must be a number (an int or float type).

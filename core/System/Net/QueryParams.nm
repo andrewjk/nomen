@@ -14,7 +14,7 @@ pub mv struct QueryParams: Stringable {
 	/**
 	 * How many there are, counting each repeat of a name.
 	 **/
-	pub var int length: length >= 0 = 0
+	pub readonly int length: length >= 0 = 0
 	/**
 	 * The names (internal storage).
 	 **/

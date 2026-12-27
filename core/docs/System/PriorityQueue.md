@@ -20,7 +20,7 @@ while due.length > 0 {
 
 **Members:**
 
-- `var int length: length >= 0 = 0` — The number of values in the queue.
+- `readonly int length: length >= 0 = 0` — The number of values in the queue.
 - `func push = (ref self { arrivals, priorities, values }, mv T value, mv TP priority, out: self.length += 1)` — Add `value` with the given priority. Both move into the queue.
 - `func pop = (ref self { arrivals, priorities, values }, mv out T: self.length -= 1)` — Remove and return the value with the smallest priority. Panics with "queue is empty" when there is none: check `length` first, or use `pop_or_null`. Read its priority first, with `first_priority`, when you need that too.
 - `func pop_or_null = (ref self { arrivals, priorities, values }, mv out T?)` — Remove and return the value with the smallest priority, or `null` when the queue is empty.

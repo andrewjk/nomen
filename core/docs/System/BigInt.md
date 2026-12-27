@@ -15,8 +15,8 @@ r.mul_to(a, a, ref scratch)
 
 **Members:**
 
-- `var sign = 0` — The sign: 0 for zero, 1 for positive, -1 for negative.
-- `var len = 0` — The number of 64-bit limbs in use.
+- `readonly sign = 0` — The sign: 0 for zero, 1 for positive, -1 for negative.
+- `readonly len = 0` — The number of 64-bit limbs in use.
 - `func #init = (ref self {})` — Zero.
 - `func #init = (ref self { digits }, int val)` — The value `val`.
 - `func cmp = (self, BigInt other, out int)` — Compare with `other`: -1 when this is smaller, 0 when equal, 1 when larger.

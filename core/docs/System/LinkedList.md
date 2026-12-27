@@ -9,7 +9,7 @@ nodes, and -1 means "no node".
 **Members:**
 
 - `var int head = -1` — The index of the first node added, or -1 when the list is empty.
-- `var int count: count >= 0 = 0` — The number of nodes.
+- `readonly int count: count >= 0 = 0` — The number of nodes.
 - `func add = (ref self { nexts, prevs, values }, mv T value, out: self.count += 1)` — Store `value` as a new, unlinked node; its index is the node count before the call. The first node added becomes `head`. The value moves into the list.
 - `func set_next = (ref self { nexts, prevs }, int idx, int next, out: self.count += 0)` — Link node `next` after node `idx` (also setting `next`'s previous link to `idx`). Pass -1 for no next node. Panics when `idx` is out of range.
 - `func set_previous = (ref self { nexts, prevs }, int idx, int prev, out: self.count += 0)` — Link node `prev` before node `idx` (also setting `prev`'s next link to `idx`). Pass -1 for no previous node. Panics when `idx` is out of range.

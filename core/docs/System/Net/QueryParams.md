@@ -15,7 +15,7 @@ const page = QueryParams.parse(text).get_or_null("page") ?? "1"
 
 **Members:**
 
-- `var int length: length >= 0 = 0` — How many there are, counting each repeat of a name.
+- `readonly int length: length >= 0 = 0` — How many there are, counting each repeat of a name.
 - `func #init = (ref self)` — No parameters yet.
 - `func parse = (string text, out QueryParams)` — Read `text`, such as `q=tea&page=2`. A `+` is a space, and a name without `=` has the value "". Anything can be read, so a `%` that isn't followed by two hex digits is kept.
 - `func add = (ref self { names, values }, string name, string value)` — Add `name` with `value` at the end, after any of the same name.

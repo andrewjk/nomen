@@ -23,7 +23,7 @@ pub mv struct PriorityQueue<T, TP: OrderedElement>: Copyable {
 	/**
 	 * The number of values in the queue.
 	 **/
-	var int length: length >= 0 = 0
+	readonly int length: length >= 0 = 0
 	/**
 	 * The values, in heap order (internal storage).
 	 **/

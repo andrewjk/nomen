@@ -2739,6 +2739,7 @@ export function struct_at_path(path: string, status: CheckStatus): StructLike | 
  */
 export function readonly_int_fields_of(path: string, status: CheckStatus): string[] {
 	const struct = struct_at_path(path, status);
+	if (is_library_struct(struct)) return [];
 	return (struct?.fields ?? [])
 		.filter((f) => f.is_readonly && (!f.type?.name || is_int_type(f.type.name)))
 		.map((f) => `${path}.${f.name}`);
@@ -2747,9 +2748,12 @@ export function readonly_int_fields_of(path: string, status: CheckStatus): strin
 /**
  * How the field at the end of a dotted path (`arr.length`, `b.s.extent`,
  * `self.items.cap`) may change: `const` (never after construction),
- * `readonly` (only through its own struct's methods), `var`, or `none`
- * when the struct has no such field. undefined when the path's type
+ * `readonly` (only through its own struct's methods, which declare it), `var`,
+ * or `none` when the struct has no such field. undefined when the path's type
  * doesn't resolve to a struct.
+ *
+ * A library container's `readonly length` counts as `var`: a function that pushes
+ * to a `ref List` needn't declare it, so a call that doesn't may have changed it.
  */
 export function field_kind(
 	path: string,
@@ -2758,7 +2762,20 @@ export function field_kind(
 	const field = field_at_path(path, status);
 	if (!field) return field === null ? "none" : undefined;
 	if (field.declaration === "const") return "const";
-	return field.is_readonly ? "readonly" : "var";
+	if (!field.is_readonly) return "var";
+	const owner = struct_at_path(path.slice(0, path.lastIndexOf(".")), status);
+	return is_library_struct(owner) ? "var" : "readonly";
+}
+
+/** A buffer's `cap` is held to the rule: the library declares every change to it. */
+function is_library_struct(struct: object | undefined): boolean {
+	const { is_library, name, generic_name } = (struct ?? {}) as {
+		is_library?: boolean;
+		name?: string;
+		generic_name?: string;
+	};
+	const is_buffer = ["Buffer", "HandleBuffer"].includes(generic_name ?? name ?? "");
+	return !!is_library && !is_buffer;
 }
 
 /** The field a dotted path ends in; null if its struct has none by that name. */

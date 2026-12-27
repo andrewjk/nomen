@@ -1403,8 +1403,13 @@ Effects](#length-effects)). A function that calls such a method on a `ref`
 parameter declares it too. This way a signature alone tells you which calls
 leave facts about the field intact.
 
-Writing a `readonly` field from outside its type is an error. So is passing it
-to a `ref` parameter there, since the function could write it:
+The library's containers are the exception. A function that pushes to
+a `ref List<int>` doesn't have to declare that `length` changes, so a call that
+declares nothing may have changed it, as for a `var` field.
+
+Writing a `readonly` field from outside its type is an error. So is swapping a
+value into it, or passing it to a `ref` parameter there, since the function
+could write it:
 
 ```
 struct Counter {
@@ -1415,6 +1420,9 @@ var c = Counter()
 c.count = 5
 // Error: Cannot assign to readonly field 'count' from outside Counter
 ```
+
+A container's `length` or `count` is `readonly`, since an index is checked
+against it: use `push`, `pop` or `clear` instead of `xs.length = 0`.
 
 This covers the field's whole value. From outside the declaring type, you can't
 assign a field nested inside a `readonly` one (`s.tally.n = 0`) or call a

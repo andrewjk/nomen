@@ -38,7 +38,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	/**
 	 * The number of elements in the list.
 	 **/
-	var int length: length >= 0 = 0
+	readonly int length: length >= 0 = 0
 	/**
 	 * The first storage chunk (internal; use the methods).
 	 **/

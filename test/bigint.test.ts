@@ -1550,6 +1550,7 @@ func rand_limb = (ref uint64 state, out uint64) {
 
 // x := n random limbs with a nonzero top limb, as a positive value.
 func make = (ref BigInt x, int n, ref uint64 state) {
+	x.set_ones(n)
 	x.ensure(n + 1)
 	var i = 0
 	while i < n; i += 1 {
@@ -1558,8 +1559,6 @@ func make = (ref BigInt x, int n, ref uint64 state) {
 	if x.get(n - 1) == 0 {
 		x.set(n - 1, 1)
 	}
-	x.len = n
-	x.sign = 1
 }
 
 // True when x holds exactly the canonical positive value whose limbs are
@@ -2400,10 +2399,10 @@ var BigInt back_${tag} = BigInt()
 back_${tag}.add_to(qb_${tag}, r_${tag})
 var BigInt ra_${tag} = BigInt()
 ra_${tag}.copy_from(r_${tag})
-ra_${tag}.sign = 1
+ra_${tag}.finish_sign(1)
 var BigInt ba_${tag} = BigInt()
 ba_${tag}.copy_from(${b})
-ba_${tag}.sign = 1
+ba_${tag}.finish_sign(1)
 var int ok_${tag} = 1
 if back_${tag}.cmp(${a}) != 0 {
 	ok_${tag} = 0
