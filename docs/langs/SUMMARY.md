@@ -24,7 +24,7 @@ Nothing from these projects was built or run for these pages. Statements about t
 
 ## Bugs found in Nomen
 
-I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-26 all are fixed except two: tasks can still write the same ordinary global, and writing a field can still break the constraint of a field that names it. Those, and rarer forms of the others, are in [FOLLOWUP.md](../../FOLLOWUP.md).
+I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-27 all are fixed except two: tasks can still write the same ordinary global, and writing a field can still break the constraint of a field that names it (`high: high >= low`, then writing `low`). A field's own constraint is now checked on every write. Those, and rarer forms of the others, are in [FOLLOWUP.md](../../FOLLOWUP.md).
 
 | Bug                                                                                                                                                                                                   | Effect                                            | Found through                                             |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------- |
@@ -36,7 +36,7 @@ I reproduced each of these with Nomen `213c5d78c`. As of 2026-12-26 all are fixe
 | A parameter constraint is lost when the function is called through a function value, or through a trait that lacks it                                                                                 | Bad reads and crashes                             | [QUOD](QUOD.md)                                           |
 | Two tasks may write the same `ref` or global                                                                                                                                                          | Crashes and lost updates                          | [IYI](IYI.md)                                             |
 | Locking the same `Locked` again through a helper function                                                                                                                                             | Hangs, with no report                             | [WITH](WITH.md)                                           |
-| Writing one field can break another field's constraint                                                                                                                                                | No bad read today; blocks named constrained types | [VX](VX.md), [RATTLE](RATTLE.md)                          |
+| Writing one field can break another field's constraint                                                                                                                                                | No bad read: such a constraint is never used as a fact | [VX](VX.md), [RATTLE](RATTLE.md)                          |
 | `nomen test` silently skips a `test_*` function with extra parameters                                                                                                                                 | A test you think runs doesn't                     | [NUTRIA](NUTRIA.md)                                       |
 | Two valid programs fail to build on C: a function named `div`, and a nullable string global with a value                                                                                              | Build error                                       | [VERA](VERA.md), [BUILDLANG](BUILDLANG.md)                |
 
@@ -112,7 +112,7 @@ Item 32 paid for itself at once: its first runs found three ways to read out of 
 | 21  | Learn more loop facts from the loop's shape: binary search, two ends, counting down **Done.**                                                                    | M    | [FIRE](FIRE.md)                                   |
 | 22  | Prove `y * w + x`, once wrap is handled **Done.**                                                                                                                | S–M  | [ZED](ZED.md)                                     |
 | 23  | Name what a returned view borrows from (`from a, b`)                                                                                                             | M    | [MK](MK.md), [GOOSE](GOOSE.md)                    |
-| 24  | Field constraints that hold on every write and count as facts on every read, then named constrained types †. A rule across two fields needs a way to change both | M    | [RATTLE](RATTLE.md), [OMEGA](OMEGA.md)            |
+| 24  | Field constraints that hold on every write and count as facts on every read, then named constrained types † **Done,** except a rule across two fields, which needs a way to change both | M    | [RATTLE](RATTLE.md), [OMEGA](OMEGA.md)            |
 | 25  | `checked mv struct`: a value that must be finished explicitly, not just dropped **Done:** final methods.                                                         | M    | [KORU](KORU.md), [GIG](GIG.md), [MAXON](MAXON.md) |
 | 26  | An opt-in "does not allocate" or "does not wait" promise that shows the call chain breaking it                                                                   | M    | [HALE](HALE.md), [SWEAT](SWEAT.md), [H](H.md)     |
 | 27  | Tasks that write separate parts of one array                                                                                                                     | M–L  | [BEND](BEND.md), [ENT](ENT.md)                    |
@@ -246,7 +246,7 @@ Grouped by what they are mainly about. "Take" is the best idea on each page.
 4. Items 9, 11 and 13. They are small and help at once.
 5. Items 15 to 17, then property tests (18).
 6. Items 21 and 22, once the prover handles wrap.
-7. Item 24, then named constrained types.
+7. Item 24, then named constrained types. **Done.**
 8. A design note for item 26 before anything larger on effects.
 
 ## Keeping this current

@@ -354,6 +354,39 @@ describe("declaring a named type", () => {
 	});
 });
 
+describe("a match on every value", () => {
+	const f = (arms: string) =>
+		errors(
+			`type Q = int: self >= 1 && self <= 3\nfunc f = (Q q, out int) {\n\tmatch q {\n${arms}\n\t}\n}`,
+		);
+	const arm = (pattern: string) => `\t\tcase ${pattern} {\n\t\t\treturn 1\n\t\t}`;
+
+	test("needs no `case _`", () => {
+		expect(f([arm("1"), arm("2"), arm("3")].join("\n"))).toEqual([]);
+		expect(f([arm("3"), arm("1, 2")].join("\n"))).toEqual([]);
+		expect(f([arm("1..3"), arm("3")].join("\n"))).toEqual([]);
+	});
+
+	test("one missing", () => {
+		expect(f([arm("1"), arm("3")].join("\n"))).toEqual([
+			"Non-exhaustive match: missing cases — add a 'case _' arm",
+		]);
+	});
+
+	test("one behind a guard", () => {
+		expect(
+			errors(`type Q = int: self >= 1 && self <= 3
+func f = (Q q, int k, out int) => match q {
+	case 1 -> 1
+	case 2 && k > 5 -> 2
+	case 3 -> 3
+}`),
+		).toEqual([
+			"Non-exhaustive match: the guarded or refined arms leave values unmatched — add an arm for them (or 'case _')",
+		]);
+	});
+});
+
 describe("named types run", () => {
 	const batch = output_batch("named_types");
 
@@ -382,7 +415,7 @@ func days = (Month m, out int) {
 		case 4, 6, 9, 11 {
 			return 30
 		}
-		case _ {
+		case 1, 3, 5, 7, 8, 10, 12 {
 			return 31
 		}
 	}
@@ -391,7 +424,7 @@ func days = (Month m, out int) {
 func word = (Step s, out string) => match s {
 	case -1 -> "back"
 	case 0 -> "stay"
-	case _ -> "on"
+	case 1 -> "on"
 }
 
 func parse_month = (int n, out Month?) {

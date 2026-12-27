@@ -33,13 +33,13 @@ What to take, in order:
 | --- | ---------------------------------------------------- | ------ | ----------------------------------------------------------- |
 | 1   | Property tests with shrinking and replay             | M      | Mostly library work; no new syntax                          |
 | 2   | Virtual time and a deterministic scheduler for tests | M      | Makes concurrency tests exact instead of timing-based       |
-| 3   | Constraints that feed `match` exhaustiveness         | S      | We already have the facts; the match check ignores them     |
-| 4   | Named constrained types (`type Month = …`)           | M      | Stops the same constraint being repeated in every signature |
+| 3   | Constraints that feed `match` exhaustiveness **Done.** | S      | A `match` that covers a known range needs no fallback arm   |
+| 4   | Named constrained types (`type Month = …`) **Done.** | M      | Stops the same constraint being repeated in every signature |
 | 5   | Capability limits on dependencies                    | M      | A dependency can do anything today, including call C        |
 | 6   | Declared services (`needs` / `provide`)              | L      | The largest idea; do a design first                         |
 | 7   | Caching checks and test results                      | L      | Biggest day-to-day gain, but a compiler architecture change |
 
-None of the seven has been started in Nomen as of 2026-12-25. Items 1 to 4 are
+As of 2026-12-27, items 3 and 4 are done and the others haven't been started. Items 1 to 4 are
 also in the ranking across all languages in [SUMMARY.md](SUMMARY.md). Smaller
 items are listed [further down](#smaller-things-worth-taking).
 
@@ -211,10 +211,13 @@ item 6. Code on real `Thread`s stays outside it.
 **Blood.** `Month` is `u8 where self >= 1 && self <= 12`, and a match covering 1
 to 12 needs no fallback arm.
 
-**Nomen today.** The same function is rejected _(ran)_:
+**Nomen now.** Done (2026-12-27), for integers whose lower and upper bounds are
+known from a constraint, a guard or their type:
 
 ```nomen
-func quarter = (int m: m >= 1 && m <= 12, out string) {
+type Month = uint8: self >= 1 && self <= 12
+
+func quarter = (Month m, out string) {
 	return match m {
 		case 1..=3 -> "Q1"
 		case 4..=6 -> "Q2"
@@ -222,14 +225,9 @@ func quarter = (int m: m >= 1 && m <= 12, out string) {
 		case 10..=12 -> "Q4"
 	}
 }
-// Error: Non-exhaustive match: the guarded or refined arms leave values unmatched
 ```
 
-**Take it.** The checker already knows `1 <= m <= 12`. When matching an integer
-with known lower and upper bounds, check that the arms cover that interval. It
-works for guards as well as parameter constraints, and an arm wholly outside the
-range can be reported as unreachable. The facts must
-hold on every loop pass, or a match could be left with no arm to run.
+An arm wholly outside the range isn't reported as unreachable.
 
 ## 4. Named constrained types
 
@@ -238,13 +236,11 @@ range is a compile error, a guard proves a runtime value, `Month(n)` traps, and
 `Month.check(n)` returns an `Option`. The compiler also uses the spare values:
 `Option<Month>` is one byte, where `Option<u8>` is two.
 
-**Nomen today.** Constraints attach to one parameter, field or variable at a
-time, so `int port: port > 0 && port < 65536` is repeated in every signature.
-
-**Take it,** as a name for a constraint we can already check:
+**Nomen now.** Done (2026-12-27), as a name for a constraint the checker already
+proves:
 
 ```nomen
-type Month = uint8: self >= 1 && self <= 12     // proposed
+type Month = uint8: self >= 1 && self <= 12
 
 func quarter = (Month m, out string) { ... }
 const m = Month.check(n) ?? return              // the runtime path: Month?
@@ -252,11 +248,21 @@ const m = Month.check(n) ?? return              // the runtime path: Month?
 
 - It expands to the base type plus the constraint, so the existing proof code
   does the work.
-- A `Month` read from a field or a list carries its facts. Today those have to
-  be proved again.
-- Leave out the trapping `Month(n)`; it goes against "prove it or handle it".
+- A `Month` read from a parameter, field, variable or result carries its facts.
+- There is no trapping `Month(n)`; it goes against "prove it or handle it".
+- `List<Month>` is an error for now. [FOLLOWUP.md](../../FOLLOWUP.md) says what it
+  needs.
 - The smaller nullable layout could come later. It relates to the FOLLOWUP entry
   on sub-word nullable scalars.
+
+**A `Length` for the library.** `type Length = int: self >= 0` would replace 34
+constraints in `core/System`, 17 of them fields. It isn't worth it: the fields already
+give the same fact, each saving is a few characters, and 78 more constraints are
+indexes, which also need `< self.length` or `< self.cap`. A named type can't say that,
+since it can't name a container. A form that could (`type Index(n) = int: self >= 0 &&
+self < n`) would only shorten a parameter. It would earn its place on stored indexes,
+such as a graph's edges, which is [GOOSE.md](GOOSE.md) item 1 and needs a container
+that never shrinks.
 
 ## 5. Capability limits on dependencies
 

@@ -146,7 +146,8 @@ func from_input = (int n) {
 ```
 
 There is no `Month(n)` or `n as Month`. Use one for a parameter, field, variable or
-result only, not an element or type argument (`List<Month>` is an error).
+result only, not an element or type argument (`List<Month>` is an error). A `match`
+whose arms cover every value of a `Month` needs no `case _`.
 
 A function with a constrained parameter can't be used as a function value, and a
 method can't constrain a parameter more than its trait does: a call through

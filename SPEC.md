@@ -770,7 +770,7 @@ func quarter = (Month m, out string) {
         case 1..=3 -> "Q1"
         case 4..=6 -> "Q2"
         case 7..=9 -> "Q3"
-        case _ -> "Q4"
+        case 10..=12 -> "Q4"
     }
 }
 ```
@@ -4333,7 +4333,7 @@ const result = match x {
 }
 ```
 
-Each `case` value is type-checked against the type of the matched value. A branch is either `->` followed by an expression, or a `{ }` block. When you use a `match` as a value and the type has no fixed set of cases (such as `int`), you need a `case _` arm. Enums and `bool` can be exhaustive without one. A `case _` arm must be the last arm, and you can have only one.
+Each `case` value is type-checked against the type of the matched value. A branch is either `->` followed by an expression, or a `{ }` block. When you use a `match` as a value and the type has no fixed set of cases (such as `int`), you need a `case _` arm. Enums and `bool` can be exhaustive without one, and so can an integer whose arms cover every value its constraint or a guard allows (see [Named Constrained Types](#named-constrained-types)). A `case _` arm must be the last arm, and you can have only one.
 
 You can match enums with the shorthand syntax:
 

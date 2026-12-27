@@ -21,6 +21,7 @@ import block_always_returns from "./utils/always_returns.ts";
 import { payload_edges, report_invalidated_borrow } from "./utils/borrow.ts";
 import { edge_fields, merge_borrows } from "./utils/borrow_edges.ts";
 import clone_status from "./utils/clone_status.ts";
+import complete_int_match from "./utils/complete_int_match.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
 import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_error_arms.ts";
@@ -101,6 +102,8 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		// cascading unknown-case arm checks.
 		return;
 	}
+
+	if (!match_node.from_try) complete_int_match(match_node, match_type, status);
 
 	// Guards, or-patterns, nested/struct patterns and ranges lower into
 	// plain one-level matches and `if`s before the arms are checked.
