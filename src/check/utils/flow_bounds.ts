@@ -1179,7 +1179,8 @@ export function clear_bounds(name: string, status: CheckStatus) {
  * into bounds on the caller's LHS variable.
  *
  * Returns a new OperationNode tree (shallow clone where needed) with:
- *   - ValueNode("out") replaced with ValueNode(lhs_name)
+ *   - ValueNode("out") replaced with ValueNode(lhs_name), or with what the
+ *     map has for `out`
  *   - ValueNode(param_name) replaced with the matching arg expression
  */
 export function substitute_constraint(
@@ -1194,7 +1195,7 @@ export function substitute_constraint(
 	if (node.node_type === "value") {
 		const vn = node as ValueNode;
 		if (vn.value === "out") {
-			return new ValueNode(vn.start, lhs_name, vn.type);
+			return param_to_arg.get("out") ?? new ValueNode(vn.start, lhs_name, vn.type);
 		}
 		const arg = param_to_arg.get(vn.value);
 		if (arg) return arg;

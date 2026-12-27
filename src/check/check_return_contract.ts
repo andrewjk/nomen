@@ -16,7 +16,9 @@ import {
 	declared_returned_field,
 	expr_to_string,
 	set_known_path_value,
+	substitute_constraint,
 } from "./utils/flow_bounds.ts";
+import proves_linearly from "./utils/linear_proof.ts";
 import { overflow_note, parse_bound } from "./utils/overflow.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import value_facts, { field_facts } from "./utils/value_facts.ts";
@@ -92,6 +94,10 @@ export function proves_contract(
 		status.values.push(out, ...field_facts(term, value, out, status));
 		const result = evaluate_const_condition(term, status);
 		status.values.length = outer;
+		if (result === undefined || result === "unsafe") {
+			const names = new Map([["out", value]]);
+			if (proves_linearly(substitute_constraint(term, "out", names), status)) return true;
+		}
 		return result === "unsafe" ? false : result;
 	};
 	return holds(contract);

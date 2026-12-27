@@ -1185,15 +1185,6 @@ could regenerate them and compare, but `collect_docs` checks each file against t
 library, which takes minutes for all 90; it would have to parse only. Or they could be
 built only for the site and not be tracked.
 
-## Constraints on writes: valid programs that aren't proved
-
-Each write is right, but the prover can't show it (2026-12-25):
-
-- `if n >= 0 && n <= x { x = x - n }`, with `var int x: x >= 0`: it doesn't turn `n <= x`
-  into `x - n >= 0`.
-- `if r.low < 100 { r.high = 100 }`, with `high >= low` on the field: a guard on a field
-  isn't used for its sibling.
-
 ## C backend: a returned view in an array literal
 
 `const t = [doc.head(), "x"]`, where `head` is `(self, out view string)`, passes

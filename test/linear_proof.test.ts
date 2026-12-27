@@ -207,6 +207,53 @@ describe("indexes that may be out of bounds", () => {
 	});
 });
 
+test("a midpoint is only below hi if hi - lo fits", () => {
+	const mid = (guard: string) => `func mid = (int lo, int hi: ${guard}, out int: out < hi) {
+	return lo + (hi - lo) / 2
+}`;
+	expect(errors(mid("lo >= 0 && lo < hi"))).toEqual([]);
+	expect(errors(mid("lo < hi"))).toEqual(["Return constraint cannot be verified: out"]);
+});
+
+describe("constrained writes that take several facts", () => {
+	const take = (guard: string, write: string) => `struct Account {
+	var int x: x >= 0
+}
+func take = (ref Account a, int n) {
+	if ${guard} { ${write} }
+}`;
+	const raise = (guard: string, write = "r.high = 100") => `struct Range {
+	var int low
+	var int high: high >= low
+}
+func raise = (ref Range r, Range other, int n) {
+	if ${guard} { ${write} }
+}`;
+
+	test.each([
+		take("n >= 0 && n <= a.x", "a.x = a.x - n"),
+		take("n >= 0 && n <= a.x", "a.x -= n"),
+		raise("r.low < 100"),
+		raise("r.low <= 100"),
+		raise("100 >= r.low"),
+	])("%s", (source) => {
+		expect(errors(source)).toEqual([]);
+	});
+
+	test.each([
+		take("n >= 0", "a.x = a.x - n"),
+		// `a.x - n` may be too big for a very negative n, and wrap.
+		take("n <= a.x", "a.x = a.x - n"),
+		take("n >= 0 && n <= a.x", "a.x = a.x - n - 1"),
+		raise("r.low <= 101"),
+		raise("other.low < 100"),
+		raise("r.high < 100"),
+		raise("r.low < 100", "r.low = n; r.high = 100".replace("; ", "\n\t\t")),
+	])("rejected: %s", (source) => {
+		expect(errors(source)).toEqual([expect.stringMatching(/^Constraint cannot be verified/)]);
+	});
+});
+
 output_batch("linear_proof").test(
 	"searches, countdowns and grids read the right elements",
 	`import System
