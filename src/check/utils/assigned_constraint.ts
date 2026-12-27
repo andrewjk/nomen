@@ -18,8 +18,10 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import { is_inside_core_method } from "../check_function_call.ts";
 import { proves_contract } from "../check_return_contract.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { invalidate_borrows_of_store } from "./borrow.ts";
 import clone_status from "./clone_status.ts";
 import evaluate_const_condition from "./evaluate_const_condition.ts";
+import { field_can_displace } from "./field_effects.ts";
 import {
 	apply_bounds,
 	clear_bounds,
@@ -258,19 +260,24 @@ function initial_constraint(decl: DeclarationNode): Owed[] {
 
 /**
  * `mv place swap value` writes `value` to `place`: prove its constraints, and
- * forget what was known of the old value. Runs once that has been read.
+ * forget what was known of the old value, borrows of it included. Runs once
+ * that has been read; `taken_by` is the variable that now has it.
  */
 export function check_swapped_in(
 	place: BaseNode,
 	value: BaseNode,
 	status: CheckStatus,
 	assigned?: BaseNode,
+	taken_by?: string,
 ): void {
 	place = ungroup(place);
 	const root = root_name(place);
 	const decl = root ? status.values.findLast((v) => v.name === root) : undefined;
 	if (!root || !decl) return;
 	const type = type_from_value_node(place, status);
+	if (is_field(place) && field_can_displace(type, status)) {
+		invalidate_borrows_of_store(status, place as AccessNode, taken_by);
+	}
 	const owed = constraints_on(place, status);
 	// `value` is read before the assignment that this is part of.
 	const reads_assigned = !!assigned && reads(value, root_name(assigned));
@@ -284,6 +291,10 @@ export function check_swapped_in(
 	decl.path_bounds = kept;
 	invalidate_token_facts(root, status);
 	if (place.node_type === "access") record_field_facts(place, known, status);
+}
+
+function is_field(place: BaseNode): boolean {
+	return place.node_type === "access" && (place as AccessNode).access.node_type === "access_field";
 }
 
 function root_name(place: BaseNode): string | undefined {

@@ -1,5 +1,6 @@
 import add_error from "../../add_error.ts";
 import { element_load_aliases_destroy_state } from "../../build_common/destroy_analysis.ts";
+import { mono_type_name } from "../../build_common/mono_name.ts";
 import {
 	call_returns_borrow,
 	is_owned_scrutinee,
@@ -12,6 +13,7 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import { edges_of, set_edges, type BorrowEdge } from "./borrow_edges.ts";
+import { is_box_type } from "./box.ts";
 import { is_indexable } from "./indexable.ts";
 import { note_invalidation } from "./loop_borrows.ts";
 import { is_class_type, is_owning_ref_type } from "./ownership.ts";
@@ -631,12 +633,14 @@ function invalidate_view_fields_of(v: StackValue, owner: string, status: CheckSt
  * A store to a field (`h.name = "x"`) frees what the field held: invalidate
  * the borrows that point into it. One taken from another field stays valid; one
  * whose path isn't known (`h.label()`) doesn't. Callers skip fields that own
- * nothing.
- *
- * Boxed instances borrowed with `ref` are left alone: replacing the box
- * they came from is allowed today.
+ * nothing, and pass the binding that took the old value out in `taken_by`: it
+ * owns that now.
  */
-export function invalidate_borrows_of_store(status: CheckStatus, stored: AccessNode) {
+export function invalidate_borrows_of_store(
+	status: CheckStatus,
+	stored: AccessNode,
+	taken_by?: string,
+) {
 	const owner = ultimate_owner(stored, status);
 	if (!owner) return;
 	const via = borrowed_via_of(stored, status);
@@ -653,22 +657,50 @@ export function invalidate_borrows_of_store(status: CheckStatus, stored: AccessN
 		return steps.slice(0, shared).every((step, i) => step === path[i]);
 	};
 	const hits = (v: StackValue): boolean => {
-		if (v.name === written || v.has_view_borrows) return false;
+		if (v.name === written || v.name === taken_by || v.has_view_borrows) return false;
 		const is_text = v.type?.is_view || (v.type?.name === "string" && !v.type.is_array);
 		return edges_of(v).some((e) => {
 			if (e.owner !== owner) return false;
 			if (is_text) return overlaps(e.via);
-			// An element moves only when what holds it is replaced.
-			if (!e.is_element || !e.via || !path.length) return false;
-			return path_steps(e.via).length >= path.length && overlaps(e.via);
+			if (!e.via || !path.length) return false;
+			const steps = path_steps(e.via);
+			if (steps.length < path.length || !overlaps(e.via)) return false;
+			// An element moves only when what holds it is replaced, and what a
+			// box holds is freed with the box. A plain field stays where it is.
+			return !!e.is_element || passes_box(owner, steps, path.length, status);
 		});
 	};
 	invalidate(hits, owner, status);
 	for (const v of status.values) {
-		if (v.name === written) continue;
+		if (v.name === written || v.name === taken_by) continue;
 		const paths = v.view_field_paths?.get(owner);
 		if (!paths || paths.some(overlaps)) invalidate_view_fields_of(v, owner, status);
 	}
+}
+
+/** Whether one of the fields `owner.<steps>` goes through, from the `from`th on, is a `Box`. */
+function passes_box(owner: string, steps: string[], from: number, status: CheckStatus): boolean {
+	let type = status.values.findLast((v) => v.name === owner)?.type;
+	for (const [i, step] of steps.entries()) {
+		type = field_type_of(type, step, status);
+		if (!type) return false;
+		if (i + 1 >= from && is_box_type(mono_type_name(type), status.structs)) return true;
+	}
+	return false;
+}
+
+/** The type of field `name` of a struct, or of the one a `Box` holds. */
+function field_type_of(
+	type: Type | undefined,
+	name: string,
+	status: CheckStatus,
+): Type | undefined {
+	if (!type?.name || type.is_array) return undefined;
+	const mono = mono_type_name(type);
+	const struct = status.structs.find((s) => s.name === mono);
+	const held = is_box_type(mono, status.structs) ? struct!.fields[0].type : undefined;
+	if (held) return field_type_of(held, name, status);
+	return struct?.fields.find((f) => f.name === name)?.type;
 }
 
 /** `items[0].name` → items, name: a store through one index may be to any. */

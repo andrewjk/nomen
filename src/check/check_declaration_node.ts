@@ -1590,7 +1590,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		// adds the same funneled bounds the nested path relies on.
 		if (decl.value) {
 			apply_return_bounds_to_var(decl.name, call_return_bounds(decl.value), status);
-			if (decl.swap) check_swapped_in(decl.value, decl.swap, status);
+			if (decl.swap) check_swapped_in(decl.value, decl.swap, status, undefined, decl.name);
 		}
 	}
 }

@@ -1774,7 +1774,13 @@ export default function check_assignment_node(
 		const left_type = type_from_value_node(assign.left_value, status);
 		const swap_type = type_from_value_node(assign.swap, status);
 		check_type_and_value_match(left_type, swap_type, undefined, status, assign.swap.start, "swap");
-		check_swapped_in(assign.right_value, assign.swap, status, assign.left_value);
+		check_swapped_in(
+			assign.right_value,
+			assign.swap,
+			status,
+			assign.left_value,
+			assign.left_value.node_type === "value" ? (assign.left_value as ValueNode).value : undefined,
+		);
 	}
 
 	return true;

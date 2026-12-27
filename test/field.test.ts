@@ -422,8 +422,8 @@ pub func main = (Init init) {
 	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
 	var Box<Inner> b = item.spare
 	touch(ref item)
-	item.spare = mv Box<Inner>(mv Inner())
 	Console.write("\\{b.n}")
+	item.spare = mv Box<Inner>(mv Inner())
 }
 `;
 
@@ -526,8 +526,8 @@ pub func main = (Init init) {
 	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
 	var Box<Inner> o = item.other
 	touch(ref item)
-	item.other = mv Box<Inner>(mv Inner())
 	Console.write("\\{o.n}")
+	item.other = mv Box<Inner>(mv Inner())
 }
 `);
 			expect(r.errors).toEqual([]);
@@ -609,8 +609,8 @@ pub func main = (Init init) {
 				PROGRAM.replace(" { inner }", "").replace(
 					`	var Box<Inner> b = item.spare
 	touch(ref item)
-	item.spare = mv Box<Inner>(mv Inner())
-	Console.write("\\{b.n}")`,
+	Console.write("\\{b.n}")
+	item.spare = mv Box<Inner>(mv Inner())`,
 					`	touch(ref item)
 	item.spare = mv Box<Inner>(mv Inner())
 	Console.write("\\{item.spare.n}")`,
