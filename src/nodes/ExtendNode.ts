@@ -40,6 +40,8 @@ export default class ExtendNode extends BaseNode {
 	is_class: boolean;
 	/** The `#{...}` template when the target name was a comptime splice. */
 	comptime_name?: string;
+	/** `extend struct List<T>`: the target's own type parameters, if spelled. */
+	type_params: string[] = [];
 	functions: FunctionNode[] = [];
 	/** Trait names the target conforms to via this extend (out-of-line). */
 	traits: string[] = [];

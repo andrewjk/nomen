@@ -15,7 +15,7 @@ export interface ReadonlySegment {
 
 /**
  * Whether the function being checked is a method of `struct` — its body, an
- * `extend`, or a monomorphized clone (`func.scope` names the owner; one
+ * `extend` in its own package, or a monomorphized clone (`func.scope` names the owner; one
  * instance's method may write another's, as `copy` does). Only those may write
  * its readonly fields.
  */
@@ -29,7 +29,7 @@ export function inside_declaring_type(
 	const owner = enclosing_func?.scope as
 		| { node_type?: string; name?: string; generic_name?: string }
 		| undefined;
-	if (!struct || owner?.node_type !== "struct") return false;
+	if (!struct || owner?.node_type !== "struct" || enclosing_func?.is_extension) return false;
 	return (owner.generic_name ?? owner.name) === (struct.generic_name ?? struct.name);
 }
 

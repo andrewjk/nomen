@@ -84,6 +84,8 @@ export const ERROR_CODES = {
 	cannot_destructure_value: "error",
 	cannot_extend_unknown: "error",
 	cannot_extend_with_extend: "error",
+	extend_lifecycle: "error",
+	extend_type_parameters: "error",
 	cannot_hoist_expression: "error",
 	cannot_infer_null_array_element: "error",
 	cannot_infer_type_arguments: "error",

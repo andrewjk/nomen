@@ -958,10 +958,16 @@ function c_param_decl(
  * specialization, so the user TU emits just these.
  */
 export function build_struct_user_specializations(node: StructNode, status: BuildStatus) {
-	const funcs = node.functions.filter((f) => f.method_specialization === "user");
+	const funcs = node.functions.filter((f) => f.is_extension || f.method_specialization === "user");
 	if (!funcs.length) return;
 	for (const func of funcs) ensure_runtime_for_method(func, status);
-	emit_library_code(node.is_library, () => build_struct_functions(node, status, false, funcs));
+	const [added, specialized] = [true, false].map((x) =>
+		funcs.filter((f) => !!f.is_extension === x),
+	);
+	emit_library_code(node.is_library, () =>
+		build_struct_functions(node, status, false, specialized),
+	);
+	emit_library_code(false, () => build_struct_functions(node, status, false, added));
 }
 
 function build_struct_functions(
@@ -974,6 +980,11 @@ function build_struct_functions(
 	const old_current_struct = status.current_struct;
 	status.current_struct = node;
 	for (let func of only ?? node.functions) {
+		if (func.is_extension && !only) {
+			// The program's own code, in a library struct.
+			emit_library_code(false, () => build_struct_functions(node, status, skip_init, [func]));
+			continue;
+		}
 		if (func.name === "#init" && !func.has_body) {
 			continue;
 		}
@@ -1403,7 +1414,12 @@ function build_struct_functions(
 
 		status.code += `\n{\n`;
 		const body_start = status.code.length;
-		emit_c_trace(status, func_label_name, `${node.name}.${func.name}`, node.is_library);
+		emit_c_trace(
+			status,
+			func_label_name,
+			`${node.name}.${func.name}`,
+			node.is_library && !func.is_extension,
+		);
 
 		// D3 transfer: a `mv string` method parameter owns its buffer —
 		// declare its runtime owns-flag up front (mirrors build_function_node's

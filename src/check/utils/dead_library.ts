@@ -307,6 +307,32 @@ export function check_on_demand(
 	return skippable(func, true) && !raw_names.some((names) => names.has(name));
 }
 
+/** Methods the compiler calls when a type has them, whoever declared them. */
+const OPTIONAL_HOOKS = new Set([
+	"compare",
+	"copy",
+	"destroy",
+	"drop",
+	"equals",
+	"hash",
+	"iter",
+	"next",
+	"to_string",
+]);
+
+/**
+ * The same for a method the program adds to a library generic
+ * (FunctionNode.is_extension). The library makes instances of its own
+ * (`List<BigInt>`) that the program never uses, and an extension that works
+ * for the program's may not for those.
+ */
+export function extension_on_demand(
+	func: FunctionNode,
+	trait_members: ReadonlySet<string>,
+): boolean {
+	return !OPTIONAL_HOOKS.has(func.name) && !trait_members.has(func.name) && skippable(func, true);
+}
+
 /** The names the raw blocks in `funcs` use (see add_raw_names). */
 export function raw_names_in(funcs: FunctionNode[]): Set<string> {
 	const names = new Set<string>();

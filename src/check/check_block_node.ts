@@ -31,6 +31,7 @@ import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/com
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
 import { forget_globals_after_destroy } from "./utils/global_facts.ts";
+import { package_of } from "./utils/is_visible.ts";
 import { check_reserved_marker_name } from "./utils/marker_traits.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import {
@@ -1257,7 +1258,36 @@ function apply_extensions(block: BlockNode, status: CheckStatus) {
 			continue;
 		}
 		ext.scope = target;
+		if (ext.type_params.length && ext.type_params.join() !== target.type_params.join()) {
+			const declared = target.type_params.length ? `<${target.type_params.join(", ")}>` : "";
+			add_error(
+				status,
+				"extend_type_parameters",
+				`'${ext.name}' declares its type parameters differently --> write 'extend struct ${ext.name}${declared}'`,
+				ext.start,
+			);
+			continue;
+		}
+		const is_outside =
+			ext.namespace !== undefined &&
+			target.namespace !== undefined &&
+			package_of(ext.namespace, status.package_roots) !==
+				package_of(target.namespace, status.package_roots);
 		for (const func of ext.functions) {
+			if (is_outside) {
+				if (func.name.startsWith("#")) {
+					add_error(
+						status,
+						"extend_lifecycle",
+						`'${func.name}' decides how a '${ext.name}' is made or destroyed, so another package can't add it --> write a function that makes one`,
+						func.start,
+					);
+					continue;
+				}
+				func.is_extension = true;
+				const own = target.functions.filter((f) => f.name === func.name && !f.is_extension);
+				if (own.length === 1) own[0].keeps_plain_label = true;
+			}
 			target.functions.push(func);
 		}
 		for (let i = 0; i < ext.traits.length; i++) {
@@ -1271,6 +1301,7 @@ function apply_extensions(block: BlockNode, status: CheckStatus) {
 				continue;
 			}
 			target.traits.push(ext.traits[i]);
+			(target.extended_traits ??= new Map()).set(ext.traits[i], ext);
 			target.trait_args.push(ext.trait_args[i]);
 		}
 	}

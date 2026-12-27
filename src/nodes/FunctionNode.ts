@@ -79,6 +79,19 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 */
 	method_specialization?: "library" | "user";
 	/**
+	 * A method an `extend` in another package adds (a program's `extend struct
+	 * List<T>`): it is outside code, so it can't write the type's `readonly`
+	 * fields. A System struct's are per-program code, emitted like its "user"
+	 * specializations.
+	 */
+	is_extension?: boolean;
+	/**
+	 * A method that has overloads only because another package's `extend` adds
+	 * some: it keeps its plain label, which the prebuilt library and raw
+	 * bodies call it by.
+	 */
+	keeps_plain_label?: boolean;
+	/**
 	 * For a specialization: its generic's `name@start`, so a backend can emit
 	 * the clone in the generic's own scope (the JS backend nests a function's
 	 * local structs and functions inside it).

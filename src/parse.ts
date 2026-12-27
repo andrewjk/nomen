@@ -646,6 +646,8 @@ export function resolve_linked_types(source: string, library: Library, file_path
 		} else if (DECL_KEYWORDS.includes(value)) {
 			pending_func = false;
 			if (i + 1 >= tokens.length) continue;
+			// `extend struct BigInt` names the library's type, not one of its own.
+			if (tokens[i - 1]?.value === "extend") continue;
 			// `class` too: a user class shadowing a library CLASS (e.g. a
 			// sizing example `class Box` against System's `Box<T>` —
 			// STRUCT_PLAN_3 B2) must not pull the library declaration in

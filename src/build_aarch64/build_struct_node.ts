@@ -1537,7 +1537,12 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
 	const func_name = is_overloaded(node, "#init")
 		? mangled_label(func, node.name)
 		: `${node.name}_init`;
-	trace_function(status, func_name, `${node.name}.${func.name}`, node.is_library);
+	trace_function(
+		status,
+		func_name,
+		`${node.name}.${func.name}`,
+		node.is_library && !func.is_extension,
+	);
 
 	const old_scoped_declarations = status.scoped_declarations;
 
@@ -2177,7 +2182,7 @@ function build_custom_init_function(node: StructNode, func: FunctionNode, status
  * specialization, so the user TU emits just these.
  */
 export function build_struct_user_specializations(node: StructNode, status: BuildStatus) {
-	const funcs = node.functions.filter((f) => f.method_specialization === "user");
+	const funcs = node.functions.filter((f) => f.is_extension || f.method_specialization === "user");
 	if (!funcs.length) return;
 	for (const func of funcs) ensure_runtime_for_method_a64(func, status);
 	status.current_struct = node;
@@ -2329,7 +2334,12 @@ function build_struct_functions(node: StructNode, status: BuildStatus, only?: Fu
 			const stack_placeholder = `STACK_SIZE_${func_label}`;
 
 			emit_asm(status, `.p2align 2\n`);
-			trace_function(status, func_label, `${node.name}.${func.name}`, node.is_library);
+			trace_function(
+				status,
+				func_label,
+				`${node.name}.${func.name}`,
+				node.is_library && !func.is_extension,
+			);
 			emit_asm(status, `${func_label}:\n`);
 			emit_method_export(func_label, status);
 			emit_asm(status, `stp x29, x30, [sp, #-16]!\n`);

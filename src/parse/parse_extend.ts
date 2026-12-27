@@ -7,7 +7,9 @@ import add_to_parent from "./utils/add_to_parent.ts";
 import class_retired_error from "./utils/class_retired_error.ts";
 import consume from "./utils/consume.ts";
 import consume_comptime_name from "./utils/consume_comptime_name.ts";
+import consume_name from "./utils/consume_name.ts";
 import expect from "./utils/expect.ts";
+import expect_close_angle from "./utils/expect_close_angle.ts";
 import get_index from "./utils/get_index.ts";
 import peek_current from "./utils/peek_current.ts";
 
@@ -19,6 +21,9 @@ import peek_current from "./utils/peek_current.ts";
  * (STRUCT_PLAN_3 Phase R): it emits the one retirement error and continues
  * as a struct extend, since the declaration it names parses as a mv
  * struct too.
+ *
+ * A generic target may name its type parameters as it declares them (`extend
+ * struct List<T>`).
  *
  * An optional `: Trait1, Trait2` list after the name makes the target
  * conform to the listed traits out of line (Rust-style `impl Trait for
@@ -61,6 +66,12 @@ export default function parse_extend(
 	}
 	const node = new ExtendNode(start, visibility, name);
 	if (comptime_name !== undefined) node.comptime_name = comptime_name;
+
+	if (accept("<", status)) {
+		do node.type_params.push(consume_name(status));
+		while (accept(",", status));
+		expect_close_angle(status);
+	}
 
 	if (accept(":", status)) {
 		// Mirror parse_struct's conformance list: each entry is a trait name

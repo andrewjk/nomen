@@ -43,7 +43,7 @@ import {
 } from "./utils/comptime.ts";
 import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
 import { synthesize_copy_method } from "./utils/copy_synthesis.ts";
-import { check_on_demand, raw_names_in } from "./utils/dead_library.ts";
+import { check_on_demand, extension_on_demand, raw_names_in } from "./utils/dead_library.ts";
 import { DERIVED_BOUNDS } from "./utils/derived_bounds.ts";
 import {
 	monomorphize_enum,
@@ -1122,6 +1122,16 @@ export function monomorphize(
 		}
 	}
 
+	if (mono_struct.is_library && root_node?.pending_mono_methods) {
+		const added = cloned_methods.filter((f) => f.is_extension);
+		if (added.length) {
+			const trait_members = new Set(status.traits.flatMap((t) => t.functions.map((f) => f.name)));
+			for (const cloned of added) {
+				cloned.checked_on_demand = extension_on_demand(cloned, trait_members);
+			}
+		}
+	}
+
 	const init_return_type = new Type(generic_struct.name);
 	init_return_type.type_args = flat_args.map((t) => {
 		const copy = new Type(t.name, t.is_static, t.is_array, t.length);
@@ -1525,7 +1535,7 @@ export function check_mono_method(
 		// A System template's errors are kept apart: check.ts reports them
 		// only when the program has none of its own.
 		errors: struct.is_library ? (root.library_instance_errors ??= []) : status.errors,
-		is_library_instance: struct.is_library || undefined,
+		is_library_instance: (struct.is_library && !func.is_extension) || undefined,
 		function_emission_names: status.function_emission_names,
 		allow_internal: status.allow_internal,
 		library_boundary: status.library_boundary,

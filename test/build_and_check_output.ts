@@ -5,6 +5,8 @@ import { expect } from "vite-plus/test";
 import build, { build_needs_objc, default_platform } from "../src/build";
 import { get_library } from "../src/lib";
 import BaseNode from "../src/nodes/BaseNode";
+import type ExtendNode from "../src/nodes/ExtendNode";
+import type StructNode from "../src/nodes/StructNode";
 import { build_cache_key, load_build, save_build } from "./build_cache";
 import check_output from "./check_output";
 import parse_with_imports, { parse_raw } from "./parse_with_imports";
@@ -32,6 +34,15 @@ export function shadows_system(root: { statements: BaseNode[] }, top_level_only 
 				node.node_type === "bitset") &&
 			!(node as { is_library?: boolean }).is_library &&
 			system_lib.types.has((node as unknown as { name: string }).name)
+		) {
+			return true;
+		}
+		// A trait an `extend` adds to a library type belongs in its trait table.
+		const extend = node as unknown as ExtendNode;
+		if (
+			node.node_type === "extend" &&
+			extend.traits.length &&
+			(extend.scope as StructNode | undefined)?.is_library
 		) {
 			return true;
 		}

@@ -63,6 +63,8 @@ export default class StructNode extends BaseNode {
 	/** On a monomorphized struct (`List_int`): the generic it was stamped
 	 *  from (`List`) — the name diagnostics show the user. */
 	generic_name?: string;
+	/** The `extend` that added each trait an extension did: whose names it sees. */
+	extended_traits?: Map<string, BaseNode>;
 	/**
 	 * On a generic template: each method as it stood before the template's
 	 * own check (keyed by the template method). `monomorphize` clones a mono

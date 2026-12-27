@@ -227,6 +227,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 			add_error(status, "unknown_trait", `Unknown trait: ${trait_name}`, struct.start);
 			continue;
 		}
+		const from = struct.extended_traits?.get(trait_name) ?? struct;
 		// The conformance clause names the trait like any type reference:
 		// an `internal` trait (System's `Appendable`) is out of reach from
 		// another package. A mono clone re-runs this with no source to gate.
@@ -237,8 +238,8 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 			!is_visible(
 				decl_namespace(trait),
 				trait.visibility,
-				struct.namespace,
-				struct.file_id !== undefined ? status.namespace_imports?.get(struct.file_id) : undefined,
+				from.namespace,
+				from.file_id !== undefined ? status.namespace_imports?.get(from.file_id) : undefined,
 				status.package_roots,
 			)
 		) {

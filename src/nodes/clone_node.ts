@@ -624,6 +624,8 @@ export default function clone_node(node: BaseNode): BaseNode {
 			c.unit_result = n.unit_result;
 			c.result_error_types = n.result_error_types?.map(clone_type);
 			c.is_library = n.is_library;
+			c.is_extension = n.is_extension;
+			c.keeps_plain_label = n.keeps_plain_label;
 			// `inline` must survive monomorphization: the aarch64 backend
 			// skips standalone emission of inline funcs and splices their
 			// bodies at call sites, so a mono clone without the flag would
@@ -754,6 +756,7 @@ export default function clone_node(node: BaseNode): BaseNode {
 			const n = node as ExtendNode;
 			const c = new ExtendNode(n.start, n.visibility, n.name, n.is_class);
 			c.functions = n.functions.map((f) => clone_node(f) as FunctionNode);
+			c.type_params = n.type_params.slice();
 			c.traits = n.traits.slice();
 			c.trait_args = n.trait_args.map((args) => args?.map(clone_type));
 			c.scope = n.scope;

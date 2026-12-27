@@ -13,6 +13,8 @@ import { C_SEMANTICS_FLAGS } from "../../src/c_flags.ts";
 import { type Library } from "../../src/lib.ts";
 import type BaseNode from "../../src/nodes/BaseNode.ts";
 import { child_nodes } from "../../src/nodes/child_nodes.ts";
+import type ExtendNode from "../../src/nodes/ExtendNode.ts";
+import type StructNode from "../../src/nodes/StructNode.ts";
 import parse from "../../src/parse.ts";
 
 const execFile_async = promisify(execFile);
@@ -330,6 +332,15 @@ export function shadows_system(root: BaseNode, library: Library | undefined): bo
 			(nt === "struct" || nt === "trait" || nt === "enum" || nt === "bitset") &&
 			!(node as { is_library?: boolean }).is_library &&
 			library.types.has((node as unknown as { name: string }).name)
+		) {
+			return true;
+		}
+		// A trait an `extend` adds to a library type belongs in its trait table.
+		const extend = node as unknown as ExtendNode;
+		if (
+			node.node_type === "extend" &&
+			extend.traits.length &&
+			(extend.scope as StructNode | undefined)?.is_library
 		) {
 			return true;
 		}

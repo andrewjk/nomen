@@ -224,7 +224,8 @@ program, the System library, or one dependency):
 Struct members default to `pub`; trait members are exported with their trait.
 
 `readonly` limits writes, not visibility: the field reads at its declared
-visibility, but only its declaring struct (and its `extend`s) can assign it.
+visibility, but only its declaring struct (and its `extend`s in the same package) can assign it.
+`extend struct List<T> { ... }` adds methods to a library type.
 `const` fields are immutable everywhere.
 
 ### Imports

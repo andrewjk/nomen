@@ -2528,6 +2528,41 @@ const m = p.manhattan()
 
 An `extend` block can come before or after its target type, and can target a type from another module, including standard library types. Redeclaring a method name with the same parameter types is a duplicate error. Overloads with different parameter types are allowed. A method in an `extend` block can call one in the struct body, and the reverse.
 
+To extend a generic type, name its type parameters as it declares them:
+
+```
+import System
+
+extend struct List<T> {
+    func second_or = (self, T other, out T) {
+        if self.length > 1 {
+            return self.at(1)
+        }
+        return other
+    }
+}
+
+var xs = List<int>()
+xs.push(1)
+xs.push(2)
+Console.write("\{xs.second_or(0)}")   // 2
+```
+
+An `extend` of a type from another package, such as the standard library, is
+outside code. It can use what the type makes public, but it can't write its
+`readonly` fields, reach its `internal` ones, or add an `#init`:
+
+```
+import System
+
+extend struct List<T> {
+    func forget = (ref self) {
+        self.length = 0
+        // Error: Cannot assign to readonly field 'length' from outside List
+    }
+}
+```
+
 An `extend` can also make an existing type implement traits: list them after `:`. The required methods can be in this `extend` block, another one, or the struct body:
 
 ```

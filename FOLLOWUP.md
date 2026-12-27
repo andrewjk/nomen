@@ -1241,3 +1241,13 @@ for each set of overrides. File operations would also have to go through a few s
 `foreign func` or start another process, and `..` or a symlink gets past a prefix check. A policy
 build could refuse foreign functions outside System and block processes. It is close to
 "Capability limits on dependencies" in [BLOOD.md](./docs/langs/BLOOD.md).
+
+## JS: a library type can't be used through a trait an `extend` gives it
+
+`extend struct List<T> : Shown { … }` works on C and aarch64. On JS, passing the
+list as a `Shown` compiles and then throws `js backend: unsupported feature:
+trait method shown`: a library type's value has no
+`$type` table for `__dispatch` (`src/build_js/runtime.ts`) to look in. Calling
+the method directly (`xs.shown()`) works. The ones the
+runtime models itself (`List`, `Map`) are plain JS arrays and maps, so a fix would
+pick their table by the value's JS class.

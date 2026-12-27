@@ -214,7 +214,10 @@ export function mangled_label(func: FunctionNode, struct_name: string): string {
 	if (func.is_copy_shell_init) return `${struct_name}__copy_init`;
 	const non_self = func.params.filter((p) => !p.is_self_param);
 	const func_name = sanitize_label(func.name);
-	if (non_self.length === 0) return `${struct_name}_${func_name}`;
+	if (func.keeps_plain_label) return `${struct_name}_${func_name}`;
+	if (non_self.length === 0) {
+		return `${struct_name}_${func_name}${func.is_extension ? "__" : ""}`;
+	}
 	const suffix = non_self.map((p) => p.type.name || "any").join("_");
 	// A DOUBLE underscore separates the method name from its parameter types:
 	// a single `_` makes an overloaded `append(string)` spell exactly like a

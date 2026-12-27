@@ -4,6 +4,7 @@ import { is_box_type } from "../check/utils/box.ts";
 import type AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import type FunctionNode from "../nodes/FunctionNode.ts";
 import type RootNode from "../nodes/RootNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
@@ -132,6 +133,21 @@ function build_method_call(
 			access.params,
 			access.ref_param_indices,
 			(arg_exprs) => `${expr(target, status)}.${name}(${arg_exprs.join(", ")})`,
+		);
+	}
+
+	// A method the program adds to a library type, native or not.
+	const added = (access as { resolved_function?: FunctionNode }).resolved_function;
+	const added_to = added?.is_extension && (added.scope as StructNode | undefined);
+	if (added && added_to && added_to.is_library) {
+		return call_with_refs(status, access.params, access.ref_param_indices, (arg_exprs) =>
+			library_method_call(
+				added_to,
+				added,
+				access.is_static ? undefined : target,
+				arg_exprs,
+				status,
+			),
 		);
 	}
 
