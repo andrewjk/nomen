@@ -1120,3 +1120,13 @@ Given `enum Shade { case light, case dark }` and a struct `Box` with an `int lig
 and so does a local `const Shade = Box(9)`. C and JS print the field (2026-12-27). The
 aarch64 backend looks the name up in `status.enums` without asking whether a variable
 hides it.
+
+## A field's constraint isn't known where the field is read
+
+`var int pos: pos >= 0` says nothing when `px.at(r.pos)` is checked, so each use needs a
+guard, `r.pos >= 0` included. It could be a fact there, but only once every write is
+checked. These two aren't (2026-12-27), and are bugs in themselves:
+
+- `var ref x = r.pos`, then `x = -1`.
+- `R<int>(n, 1)` for a generic `struct R<T>` with a constrained field; `R(n)` is checked
+  when `R` isn't generic.

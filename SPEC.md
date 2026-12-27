@@ -798,6 +798,8 @@ The compiler can also prove some index expressions from facts about their parts:
   `x >= 0` too.
 - **Not zero.** An integer that is at least 0 and isn't 0 is at least 1. So
   `i == 0 || xs.at(i - 1) == x` verifies for a counter that starts at 0.
+- **Lengths.** The `length`, `cap`, `count` and `size` of a library container are
+  never negative. Those of your own structs may be: guard them with `>= 0`.
 - **Mask.** `x & m` with a literal `m >= 0` is in `0..m`.
 - **Division.** `e / c` with a literal `c >= 1` is non-negative when `e` is, and
   below `e` when `e > 0` and `c >= 2`. So `xs.at(xs.length / 2)` needs only

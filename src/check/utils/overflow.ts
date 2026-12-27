@@ -9,7 +9,7 @@ import {
 	expr_to_string,
 	field_at_path,
 	string_to_node,
-	struct_at_path,
+	is_container_path,
 } from "./flow_bounds.ts";
 
 /**
@@ -356,10 +356,7 @@ class Asker {
 		if (!SIZE_FIELDS.has(field)) return undefined;
 		if (up && !MEMORY_FIELDS.has(field)) return undefined;
 		// A program's own struct may keep any number in a field called `length`.
-		const owner = struct_at_path(path.slice(0, dot), this.status) as
-			| { is_library?: boolean; is_simple_type?: boolean }
-			| undefined;
-		if (owner && !owner.is_simple_type && !owner.is_library) return undefined;
+		if (!is_container_path(path.slice(0, dot), this.status)) return undefined;
 		return up ? LENGTH_MAX : 0;
 	}
 

@@ -315,3 +315,28 @@ pub func main = () {
 	"0 2 3\n7531\n3 5 -1",
 	{ raw: true },
 );
+test("a struct's own length field, method or copy isn't an index until it is above zero", () => {
+	const read = (first: string, index: string, guard = "") => `struct Ruler {
+	var int length
+	func count = (self, out int) => self.length
+	func own = (self, int[] px, out int) {
+		if ${guard && "self.length >= 0 && "}self.length < px.length { return px.at(self.length) }
+		return 0
+	}
+}
+func f = (Ruler r, int[] px, out int) {
+	${first}
+	if ${guard}${index} < px.length { return px.at(${index}) }
+	return 0
+}`;
+	const unproved = "Parameter constraint cannot be verified: index";
+	for (const [first, index] of [
+		["", "r.length"],
+		["const n = r.length", "n"],
+		["const n = r.count()", "n"],
+	]) {
+		expect(errors(read(first, index))).toEqual([unproved, unproved]);
+		expect(errors(read(first, index, `${index} >= 0 && `))).toEqual([]);
+	}
+});
+

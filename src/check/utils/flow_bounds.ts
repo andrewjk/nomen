@@ -746,7 +746,7 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 function raise_floor_past_zero(path: string, decl: StackValue, start: number, status: CheckStatus) {
 	if (path !== decl.name) {
 		// A container's own count is never negative.
-		if (!NON_NEGATIVE_FIELDS.has(path.slice(path.lastIndexOf(".") + 1))) return;
+		if (!is_container_size(path, status)) return;
 	} else if (!decl.type || decl.type.is_array || !is_int_type(decl.type.name)) {
 		return;
 	} else if (!known_nonnegative(decl) || (decl.range_upper ?? Infinity) <= 1) {
@@ -1522,8 +1522,7 @@ export function track_assignment_bounds(
 		const field_str = expr_to_string(value, status);
 		if (field_str) {
 			decl.alias_of = field_str;
-			const last = field_str.split(".").at(-1);
-			if (last && NON_NEGATIVE_FIELDS.has(last)) {
+			if (is_container_size(field_str, status)) {
 				if (!decl.upper_bound_inclusive_exprs) decl.upper_bound_inclusive_exprs = [];
 				if (!decl.upper_bound_inclusive_exprs.includes(field_str)) {
 					decl.upper_bound_inclusive_exprs.push(field_str);
@@ -2580,6 +2579,40 @@ export function readonly_int_fields_of(path: string, status: CheckStatus): strin
 	return (struct?.fields ?? [])
 		.filter((f) => f.is_readonly && (!f.type?.name || is_int_type(f.type.name)))
 		.map((f) => `${path}.${f.name}`);
+/**
+ * Whether `path` is a container's own count (`xs.length`), which is never
+ * negative. A program's own struct may keep any number in a field called `length`.
+ */
+export function is_container_size(path: string, status: CheckStatus): boolean {
+	const dot = path.lastIndexOf(".");
+	if (dot < 0 || !NON_NEGATIVE_FIELDS.has(path.slice(dot + 1))) return false;
+	return is_container_path(path.slice(0, dot), status);
+}
+
+/**
+ * Whether whatever is at `path` is a container. While a call's constraints are
+ * checked, its parameters are in scope beside the caller's names, and a fact may be
+ * about either `self`: both have to be one.
+ */
+export function is_container_path(path: string, status: CheckStatus): boolean {
+	const [root, ...rest] = path.split(".");
+	return status.values
+		.filter((v) => v.name === root)
+		.every((v) => {
+			let type: Type | undefined = v.type;
+			for (const name of rest) {
+				type = find_struct(type, status)?.fields.find((f) => f.name === name)?.type;
+			}
+			return is_container(find_struct(type, status));
+		});
+}
+
+/** Whether a struct is the library's (or none was found: a view or an array). */
+export function is_container(struct: object | undefined): boolean {
+	const owner = struct as { is_library?: boolean; is_simple_type?: boolean } | undefined;
+	return !owner || !!owner.is_simple_type || !!owner.is_library;
+}
+
 }
 
 /**

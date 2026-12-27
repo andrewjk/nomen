@@ -10,6 +10,10 @@ import type StackValue from "../StackValue.ts";
 import {
 	known_nonnegative,
 	expr_to_string,
+	find_struct,
+	is_container,
+	is_container_path,
+	is_container_size,
 	known_path_value,
 	lookup_buffer_cap,
 	numeric_interval,
@@ -1414,8 +1418,7 @@ function is_nonnegative_access(
 				const field_path = m[1];
 				const offset_str = m[2];
 				if (!field_path.includes(".")) return false;
-				const last = field_path.split(".").at(-1);
-				if (last && NON_NEGATIVE_FIELDS.has(last)) {
+				if (is_container_size(field_path, status)) {
 					if (!offset_str) return true;
 					const off = parseInt(offset_str.replace(/\s+/g, ""), 10);
 					return off >= 0;
@@ -1426,13 +1429,12 @@ function is_nonnegative_access(
 	}
 	if (node.node_type !== "access") return false;
 	const access = node as AccessNode;
-	if (access.access.node_type === "access_field") {
-		return NON_NEGATIVE_FIELDS.has((access.access as AccessFieldNode).name);
-	}
-	if (access.access.node_type === "access_func") {
-		return NON_NEGATIVE_FIELDS.has((access.access as { name: string }).name);
-	}
-	return false;
+	const kind = access.access.node_type;
+	if (kind !== "access_field" && kind !== "access_func") return false;
+	if (!NON_NEGATIVE_FIELDS.has((access.access as { name: string }).name)) return false;
+	const path = expr_to_string(access.target, status);
+	if (path) return is_container_path(path, status);
+	return is_container(find_struct(type_from_value_node(access.target, status), status));
 }
 
 /** Does `node` evaluate to the compile-time integer 0 (literal or const)? */

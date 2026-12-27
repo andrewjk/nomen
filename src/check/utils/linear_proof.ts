@@ -8,6 +8,7 @@ import { NON_NEGATIVE_FIELDS } from "./evaluate_const_condition.ts";
 import {
 	expr_to_string,
 	field_at_path,
+	is_container_size,
 	numeric_interval,
 	type ReturnBounds,
 	string_to_node,
@@ -230,7 +231,8 @@ class Prover {
 			return !!type?.name && !type.is_array && !type.is_nullable && is_int_type(type.name);
 		}
 		const field = field_at_path(name, this.status);
-		if (!field) return false;
+		// (A string's length isn't a declared field.)
+		if (!field) return is_container_size(name, this.status);
 		// (An inferred field, `var length = 0`, may not have been given its type yet.)
 		const { type } = field;
 		if (!type?.name) return NON_NEGATIVE_FIELDS.has(name.slice(name.lastIndexOf(".") + 1));
