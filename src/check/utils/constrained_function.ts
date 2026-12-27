@@ -3,7 +3,9 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import { expression_to_source } from "../../nodes/expression_to_source.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type ParameterNode from "../../nodes/ParameterNode.ts";
+import type TraitNode from "../../nodes/TraitNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { is_library_start } from "./callee_effects.ts";
 import clone_status from "./clone_status.ts";
 import evaluate_const_condition from "./evaluate_const_condition.ts";
 import { apply_bounds, path_to_node, substitute_constraint } from "./flow_bounds.ts";
@@ -74,4 +76,29 @@ export function check_override_constraints(
 			param.start,
 		);
 	}
+}
+
+/**
+ * `xs.at(i)` where `xs` is an `Indexable<int>`. A library trait may leave a bound
+ * to the types that have it (`List.at` knows its length), so nothing can check it here.
+ */
+export function reject_unchecked_trait_call(
+	func: FunctionNode,
+	trait: TraitNode,
+	start: number,
+	status: CheckStatus,
+): void {
+	if (!trait.is_library || is_library_start(status.current_function?.start, status)) return;
+	const override = status.structs
+		.filter((s) => s.traits.includes(trait.name))
+		.flatMap((s) => s.functions.filter((f) => f.name === func.name))
+		.find((f) => f.params.some((p, i) => p.constraint && !func.params[i]?.constraint));
+	if (!override) return;
+	const param = constrained_param(override)!;
+	add_error(
+		status,
+		"constraint_lost_in_conversion",
+		`'${func.name}' can't be called through '${trait.name}': the types that have it constrain '${param.name}', and the trait doesn't, so the call wouldn't be checked --> take a type that states the constraint, such as 'List<T>'`,
+		start,
+	);
 }

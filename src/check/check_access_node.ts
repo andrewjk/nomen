@@ -38,6 +38,7 @@ import {
 } from "./utils/borrow.ts";
 import { is_box_type } from "./utils/box.ts";
 import { case_mono_for_construction } from "./utils/case_enum.ts";
+import { reject_unchecked_trait_call } from "./utils/constrained_function.ts";
 import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
 import { element_copy_accessor, element_copy_advice } from "./utils/element_copy.ts";
@@ -1566,6 +1567,7 @@ export function check_access_function_node(
 			// conformer, stamp the concrete class so both backends lower a
 			// direct `<Class>_<method>` call instead of the vtable dispatch.
 			if (func) {
+				reject_unchecked_trait_call(func, trait, node.start, status);
 				stamp_devirtualized_trait_call(node, target, target_type.name, trait, status);
 			}
 		}

@@ -217,3 +217,77 @@ pub func main = (Init init) {
 		).toEqual(["parameter_constraint_not_verified"]);
 	});
 });
+
+// A library trait's `at` states no bound, since only the type knows its length.
+describe("a library trait whose types constrain the method", () => {
+	const all = (source: string) => codes(`${source}\npub func main = () {\n}\n`);
+
+	test.each([
+		[
+			"at",
+			`func f = (Indexable<int> xs, out int) { return xs.at(4000) }
+`,
+		],
+		[
+			"at, with a guard that has no length",
+			`func f = (Enumerable<int> xs, int i, out int) {
+	if i >= 0 {
+		return xs.at(i)
+	}
+	return 0
+}
+`,
+		],
+		[
+			"set",
+			`func f = (ref Indexable<int> xs) { xs.set(4000, 1) }
+`,
+		],
+		[
+			"a field",
+			`mv struct H {
+	mv Indexable<int> xs
+	func g = (self, out int) => self.xs.at(9)
+}
+`,
+		],
+		[
+			"a variable",
+			`func f = () {
+	const Indexable<int> xs = List<int>()
+	Console.write_line("\\{xs.at(5)}")
+}
+`,
+		],
+	])("can't be called through the trait: %s", (_, source) => {
+		expect(all(source)).toEqual(["constraint_lost_in_conversion"]);
+	});
+
+	test.each([
+		[
+			"a method that checks",
+			`func f = (ref Indexable<int> xs) { xs.set_or_panic(4000, 1) }
+`,
+		],
+		[
+			"the type itself",
+			`func f = (List<int> xs, int i, out int) {
+	if i >= 0 && i < xs.length {
+		return xs.at(i)
+	}
+	return 0
+}
+`,
+		],
+		[
+			"a program's trait with no constraint",
+			`trait Pick {
+	func at = (self, int i, out int)
+}
+func f = (Pick p, out int) => p.at(4000)
+`,
+		],
+	])("accepted: %s", (_, source) => {
+		expect(all(source)).toEqual([]);
+	});
+});

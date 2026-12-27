@@ -1519,6 +1519,17 @@ struct Three : Picker {
 		).toEqual(["stricter_than_trait"]);
 	});
 
+	test("an index through a library trait", () => {
+		expect(
+			codes(
+				compile_module(`
+func fifth = (Indexable<int> xs, out int) => xs.at(4)
+// Error: 'at' can't be called through 'Indexable'
+`),
+			),
+		).toEqual(["constraint_lost_in_conversion"]);
+	});
+
 	test("a view read again on the next pass", () => {
 		expect(
 			codes(

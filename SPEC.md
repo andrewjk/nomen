@@ -2605,6 +2605,15 @@ struct Three : Picker {
 }
 ```
 
+`Indexable` and `Enumerable` are the exception. Their `at` and `set` state no
+bound, because only the type knows its length, so they can't be called through
+the trait. Take a `List<T>` instead, or call `set_or_panic`:
+
+```
+func fifth = (Indexable<int> xs, out int) => xs.at(4)
+// Error: 'at' can't be called through 'Indexable'
+```
+
 ### Extension Methods
 
 An `extend` block adds methods to a struct outside its body. You can add only methods, since new fields would change the type's layout. The added methods behave exactly like ones declared in the struct: same dispatch, same visibility, and same overloading rules.
