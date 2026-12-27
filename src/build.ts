@@ -1465,6 +1465,10 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// What all the folds above left computed and unread (see
 		// asm_late_dce.ts).
 		step(late_dce_lines);
+		// By now a register may be free around a loop's back edge for a vector
+		// slot that didn't get one.
+		step(vector_slot_promote_lines);
+		step(propagate_vector_copies_lines);
 		// Matching float work in a loop body goes two lanes at a time (see
 		// asm_fp_pairs.ts). Once the passes above have cleared its copies.
 		step(fp_pairs_lines);
