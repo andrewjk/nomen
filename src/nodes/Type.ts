@@ -161,6 +161,12 @@ export default class Type {
 	case_name?: string;
 
 	/**
+	 * The named type this was written as (`Month`), when the checker replaced
+	 * it with its base type (check/utils/named_types.ts). Only for showing.
+	 */
+	named_type?: string;
+
+	/**
 	 * True when this type is an array (stack or heap). Reads from
 	 * `storage_kind`. Setting `is_array = true` promotes a plain type to a
 	 * `stack_array` (or leaves a `heap_array` as heap). Setting it to a

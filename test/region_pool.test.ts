@@ -437,9 +437,7 @@ test("a base fold refuses a multi-declared base written inside the loop", () => 
 	// `s0 + j` reaches the fold through its hoisted `_param` (AST names:
 	// plain `s0`) while the loop's writes carry the site key (`s0@N`), so
 	// the write went unseen and the bracket folded the ENTRY `s0` into the
-	// pointer — every later access read `[fold, j]` from a stale base. User
-	// code can't prove this index in bounds (library code isn't asked to),
-	// so the build runs past that one check error and the asm is read.
+	// pointer — every later access read `[fold, j]` from a stale base.
 	const source = `
 import System
 
@@ -465,10 +463,7 @@ pub func main = () {
 }
 `;
 	const parsed = parse_raw(source, { arch: "aarch64" });
-	expect(parsed.errors.length).toBeGreaterThan(0);
-	for (const e of parsed.errors) {
-		expect(e.message).toMatch(/^Parameter constraint cannot be verified/);
-	}
+	expect(parsed.errors).toEqual([]);
 	const code = build(parsed.root, { arch: "aarch64", optimize: true }).code;
 	const fn = code.slice(code.indexOf("\nf:"), code.indexOf("\n_main:"));
 	// The fold preload: `add <fold>, <pin>, <base>, lsl #3` ahead of the

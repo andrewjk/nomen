@@ -29,6 +29,7 @@ import { BOX_MARKER } from "./utils/box.ts";
 import { summarize_functions } from "./utils/callee_effects.ts";
 import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/comptime.ts";
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
+import { starts_late } from "./utils/declared_facts.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
 import { forget_globals_after_destroy } from "./utils/global_facts.ts";
 import { package_of } from "./utils/is_visible.ts";
@@ -486,7 +487,9 @@ function gather_top_level_consts(block: BlockNode, status: CheckStatus) {
 			type: decl.type,
 			is_set: !!decl.value,
 			start: decl.start,
+			constraint: decl.constraint,
 			is_global: true,
+			is_set_late: starts_late(decl.value, status) || undefined,
 			is_hoisted: true,
 		});
 	}

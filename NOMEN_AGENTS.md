@@ -129,6 +129,25 @@ wrap, so `i + j < n` doesn't prove `i + j >= 0`: write `i < n - j`, or bind
 `const k = i + j` and guard `k`. `px.at(y * w + x)` needs `px.length == w * h`,
 `x` and `y` in range, and numeric limits on `w` and `h` (`w <= 10000`).
 
+Name a constraint you repeat with `type`; `self` is the value. A named type is its
+base type plus the constraint, so it passes as a plain `uint8`, and arithmetic on it
+gives a `uint8`:
+
+```nomen
+type Month = uint8: self >= 1 && self <= 12
+
+func show = (Month m) {
+	Console.write("\{m}")
+}
+func from_input = (int n) {
+	const m = Month.check(n) ?? return // Month?, null if n is out of range
+	show(m)
+}
+```
+
+There is no `Month(n)` or `n as Month`. Use one for a parameter, field, variable or
+result only, not an element or type argument (`List<Month>` is an error).
+
 A function with a constrained parameter can't be used as a function value, and a
 method can't constrain a parameter more than its trait does: a call through
 either wouldn't check it. A call that may write a global drops what you proved

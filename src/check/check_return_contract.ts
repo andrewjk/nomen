@@ -1,5 +1,4 @@
 import add_error from "../add_error.ts";
-import string_literal_length from "../build_common/string_literal_length.ts";
 import type AccessNode from "../nodes/AccessNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
@@ -15,7 +14,6 @@ import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import {
 	declared_returned_field,
 	expr_to_string,
-	set_known_path_value,
 	substitute_constraint,
 } from "./utils/flow_bounds.ts";
 import proves_linearly from "./utils/linear_proof.ts";
@@ -76,11 +74,6 @@ export function proves_contract(
 	is_hidden: (term: BaseNode) => boolean,
 ): boolean | undefined {
 	const out = value_facts(value, type, "out", status);
-	if (value.node_type === "value" && (value as ValueNode).value.startsWith('"')) {
-		const length = string_literal_length((value as ValueNode).value);
-		if (length !== undefined) set_known_path_value(out, "out.length", length);
-	}
-
 	const outer = status.values.length;
 	const holds = (term: BaseNode): boolean | undefined => {
 		if (term.node_type === "op" && (term as OperationNode).op === "&&") {

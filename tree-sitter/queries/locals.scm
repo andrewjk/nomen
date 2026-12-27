@@ -56,6 +56,9 @@
 (trait_declaration
   name: (type_identifier) @local.definition.type)
 
+(named_type_declaration
+  name: (type_identifier) @local.definition.type)
+
 ; References
 
 (identifier) @local.reference

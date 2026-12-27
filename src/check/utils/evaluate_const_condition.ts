@@ -7,7 +7,7 @@ import OperationNode from "../../nodes/OperationNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
-import { compare, declared_terms, implies } from "./declared_facts.ts";
+import { compare, declared_terms, implies, limits_of } from "./declared_facts.ts";
 import {
 	field_at_path,
 	known_nonnegative,
@@ -245,6 +245,7 @@ function evaluate_operation(
 		}
 		const of_float = compare_float(op, status);
 		if (of_float !== "not float") return of_float;
+		if (limits_prove(op, status)) return true;
 		// Numeric range path: evaluate the comparison using the variable's
 		// proven numeric interval [lower, upper) and the right side's numeric
 		// value. This handles offset accesses like `arr.at(i - 1)` and loop
@@ -1272,6 +1273,36 @@ function evaluate_operation(
 				return undefined;
 		}
 	}
+}
+
+/** Whether the known limits of the value being checked prove a comparison. */
+function limits_prove(
+	{ op, left_value, right_value }: OperationNode,
+	status: CheckStatus,
+): boolean {
+	const entry = (node: BaseNode) =>
+		node.node_type === "value"
+			? status.values.findLast((v) => v.name === (node as ValueNode).value)
+			: undefined;
+	const limits = (node: BaseNode) => {
+		if (node.node_type !== "access") return entry(node)?.known_limits;
+		const { target, access } = node as AccessNode;
+		const is_length =
+			access.node_type === "access_field" && (access as AccessFieldNode).name === "length";
+		return is_length ? entry(target)?.known_length : undefined;
+	};
+	const [left, right] = [limits(left_value), limits(right_value)];
+	if (!left && !right) return false;
+	const ends = (known: typeof left, node: BaseNode) => {
+		if (known) return known;
+		return limits_of(node, status);
+	};
+	const [a, b] = [ends(left, left_value), ends(right, right_value)];
+	if (op === "<" || op === "<=") {
+		return a?.upper !== undefined && b?.lower !== undefined && compare(a.upper, op, b.lower);
+	}
+	if (op !== ">" && op !== ">=") return false;
+	return a?.lower !== undefined && b?.upper !== undefined && compare(a.lower, op, b.upper);
 }
 
 /**

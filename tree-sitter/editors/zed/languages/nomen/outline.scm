@@ -21,6 +21,11 @@
   "trait" @context
   name: (_) @name) @item
 
+(named_type_declaration
+  (modifier)* @context
+  "type" @context
+  name: (_) @name) @item
+
 (extend_declaration
   "extend" @context
   name: (_) @name) @item

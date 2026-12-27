@@ -116,6 +116,10 @@ module.exports = grammar({
 		[$._expression, $.hook_declaration],
 		// `final = 2` or `final func …`
 		[$.modifier, $._modifier_name],
+		// `type = 6` or `type Month = …`
+		[$._modifier_name, $.named_type_declaration],
+		// `(type)` or `(type T, …)`
+		[$._modifier_name, $.type_parameter_declaration],
 		// type-only vs named parameter
 	],
 
@@ -134,6 +138,7 @@ module.exports = grammar({
 				$.struct_declaration,
 				$.extend_declaration,
 				$.trait_declaration,
+				$.named_type_declaration,
 				$.enum_declaration,
 				$.enum_case,
 				$.variable_declaration,
@@ -180,9 +185,9 @@ module.exports = grammar({
 				choice("pub", "internal", "private", "inline", "unsafe", "foreign", "checked", "final"),
 			),
 
-		// `final` and `checked` are ordinary names unless a declaration follows
-		// (`final = 2`).
-		_modifier_name: (_) => choice("final", "checked"),
+		// `final`, `checked` and `type` are ordinary names unless a declaration
+		// follows (`final = 2`).
+		_modifier_name: (_) => choice("final", "checked", "type"),
 
 		// --- functions ---
 
@@ -336,6 +341,17 @@ module.exports = grammar({
 				optional(field("type_parameters", $.type_parameters)),
 				optional(field("traits", $.trait_list)),
 				field("body", $.block),
+			),
+
+		// `type Month = uint8: self >= 1 && self <= 12`
+		named_type_declaration: ($) =>
+			seq(
+				repeat($.modifier),
+				"type",
+				field("name", alias($.identifier, $.type_identifier)),
+				"=",
+				field("base", $._type),
+				$.constraint,
 			),
 
 		enum_declaration: ($) =>

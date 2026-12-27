@@ -20,6 +20,7 @@ import {
 	writes_of_calls_in,
 	type GlobalWrite,
 } from "./callee_effects.ts";
+import { forget_late_globals } from "./declared_facts.ts";
 import {
 	clear_bounds,
 	forget_paths_under,
@@ -76,7 +77,9 @@ function forget_written(writes: GlobalWrite[], status: CheckStatus): void {
 
 /** The start of a function's body: other functions may have run since. */
 export function forget_globals_at_entry(func: FunctionNode, status: CheckStatus): void {
-	if (func.is_library || !has_mutable_globals(status)) return;
+	if (func.is_library) return;
+	if (func.name !== "main" || func.is_closure) forget_late_globals(status);
+	if (!has_mutable_globals(status)) return;
 	// `main` runs once, right after the program's own statements.
 	const is_main = func.name === "main" && !func.is_closure;
 	forget_written(is_main ? writes_at_top(status, func.start) : writes_anywhere(status), status);

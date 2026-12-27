@@ -76,6 +76,8 @@
 
 "unsafe" @keyword.storage.modifier
 
+"with" @keyword
+
 "async" @keyword.control
 
 [

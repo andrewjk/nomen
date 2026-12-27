@@ -730,6 +730,12 @@ export function generate_unit(seed: number, id: number): Unit {
 		scope.ints.push(`${s}.i`, `${s}.j`);
 		scope.mutable.push(`${s}.i`, `${s}.j`);
 	}
+	if (chance(0.15)) {
+		const v = fresh("v");
+		body.push({ k: "var", name: v, value: num(small()), low: true });
+		scope.ints.push(v, v);
+		scope.mutable.push(v);
+	}
 	const outer = chance(0.25) ? any_cond(scope) : undefined;
 	const probes = Array.from({ length: 1 + int(2) }, () => [
 		...maybe_change(scope, 0.15),

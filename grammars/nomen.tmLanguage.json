@@ -149,6 +149,14 @@
 					"match": "\\b(?:func|struct|trait|enum|error|bitset)\\b"
 				},
 				{
+					"comment": "A named type: `type Month = uint8: ...`.",
+					"match": "\\b(type)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*=)",
+					"captures": {
+						"1": { "name": "storage.type.nm" },
+						"2": { "name": "entity.name.type.nm" }
+					}
+				},
+				{
 					"comment": "Comptime type parameter (SPEC 'Type Parameters'): `type` is a CONTEXTUAL keyword — parsed only in parameter position (`type T` / `T: type`) and legal as an identifier elsewhere (`var type = 5`), so it is matched positionally instead of joining the keyword lists. This arm is the `type T` spelling; the `T: type` arm below captures the whole spelling so the lookbehind stays fixed-length.",
 					"name": "storage.type.nm",
 					"match": "\\btype(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\b)"

@@ -20,6 +20,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import type StackValue from "./StackValue.ts";
 import {
 	check_initial_constraint,
 	check_swapped_in,
@@ -35,6 +36,7 @@ import check_merged_missing_return from "./utils/check_merged_missing_return.ts"
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
 import { prepare_global_store } from "./utils/computed_globals.ts";
+import { declared_terms, starts_late } from "./utils/declared_facts.ts";
 import { trait_decl_concrete_struct } from "./utils/devirtualize.ts";
 import { copy_early_exit_operand, mark_early_exit_transfer } from "./utils/early_exit_operand.ts";
 import { element_read_needs_copy, element_read_owner_error } from "./utils/element_read_copy.ts";
@@ -552,6 +554,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			decl_key: (decl.decl_key ??= {}),
 			literal: const_literal(decl),
 			constraint: decl.constraint,
+			known_terms: known_terms_of(declaration, decl, status),
 			func_params: decl.func_params?.map((p) => ({
 				name: p.name,
 				type: p.type,
@@ -559,6 +562,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			})),
 			func_return_type: decl.func_return_type,
 			is_global: !in_function(status),
+			is_set_late: (!in_function(status) && starts_late(decl.value, status)) || undefined,
 			// A func-typed binding initialized from a capturing closure (or
 			// from a local that already owns one) owns a heap descriptor and
 			// is move-only (CLOSURE.md Phase 2c). Initializing from another
@@ -1545,6 +1549,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			decl_key: (decl.decl_key ??= {}),
 			literal: const_literal(decl),
 			constraint: decl.constraint,
+			known_terms: known_terms_of(declaration, decl, status),
 			decl_depth: status.scope_depth,
 			borrow_depth: pushed_borrow_depth,
 			...edge_fields(borrowed_edges(borrow_src, status, is_view)),
@@ -1566,6 +1571,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			is_slot_walk_item: is_slot_walk_value(decl.value) || undefined,
 			is_writable_loop_borrow: (is_ref_keyword && decl.writable_loop_borrow) || undefined,
 			is_global: !in_function(status),
+			is_set_late: (!in_function(status) && starts_late(decl.value, status)) || undefined,
 			// Devirtualization (PERF_PLAN item 11): a trait-typed local built
 			// from one known conformer — provable only while the whole-function
 			// rebind scan clears the name (see trait_decl_concrete_struct).
@@ -1596,6 +1602,17 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			if (decl.swap) check_swapped_in(decl.value, decl.swap, status, undefined, decl.name);
 		}
 	}
+}
+
+/** What stays true of a `const`: nothing can write to it. */
+function known_terms_of(
+	declaration: string,
+	decl: DeclarationNode,
+	status: CheckStatus,
+): StackValue["known_terms"] {
+	if (declaration !== "const" || !decl.value || decl.type?.is_array) return undefined;
+	const terms = declared_terms(decl.value, status);
+	return terms.length ? terms : undefined;
 }
 
 /**

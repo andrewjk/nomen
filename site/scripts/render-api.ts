@@ -34,7 +34,7 @@ const GITHUB = "https://github.com/andrewjk/nomen/blob/main/core";
 // The routes serve /docs/[a]/[b]/[c] (src/lib/api-server.ts).
 const MAX_DEPTH = 3;
 
-const TYPE_KINDS = new Set(["struct", "trait", "enum", "bitset"]);
+const TYPE_KINDS = new Set(["struct", "trait", "enum", "bitset", "type"]);
 
 // --- Highlighting ------------------------------------------------------------
 
@@ -205,6 +205,7 @@ const KIND_LABEL: Record<DocEntry["kind"], string> = {
 	trait: "trait",
 	enum: "enum",
 	bitset: "bitset",
+	type: "type",
 	func: "function",
 	const: "constant",
 };

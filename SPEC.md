@@ -757,6 +757,80 @@ func middle = (int[] xs, out int) {
 }
 ```
 
+#### Named Constrained Types
+
+`type` gives a base type and a constraint a name, so the constraint doesn't have
+to be repeated. `self` is the value:
+
+```
+type Month = uint8: self >= 1 && self <= 12
+
+func quarter = (Month m, out string) {
+    return match m {
+        case 1..=3 -> "Q1"
+        case 4..=6 -> "Q2"
+        case 7..=9 -> "Q3"
+        case _ -> "Q4"
+    }
+}
+```
+
+`Month m` means `uint8 m: m >= 1 && m <= 12`, so everything above applies to it. A
+`Month` goes anywhere a `uint8` does. The other way, the value has to be proved, by
+a literal, a guard or `check`:
+
+```
+type Month = uint8: self >= 1 && self <= 12
+
+func set_alarm = (Month m) {
+    Console.write("\{m}")
+}
+
+func from_input = (int n, uint8 k) {
+    set_alarm(5)                        // OK, 1 <= 5 <= 12
+
+    const m = Month.check(n) ?? return  // a Month?, null if n isn't one
+    set_alarm(m)
+
+    if k >= 1 && k <= 12 {
+        set_alarm(k)                    // OK — the guard proves it
+    }
+}
+```
+
+```
+type Month = uint8: self >= 1 && self <= 12
+
+func next = (Month m, out Month) {
+    return m + 1       // Error: Return constraint cannot be verified: out
+}
+```
+
+`check` takes any `int` when the base type is narrower than 64 bits, and the base
+type otherwise. There is no `Month(n)`: a value out of range would have to stop the
+program. Nor does `n as Month` compile, since a cast checks nothing.
+
+- The base is an integer type, a float type, `string`, or another named type, whose
+  constraint is added to: `type Summer = Month: self >= 6 && self <= 8`.
+- The constraint compares `self`, or `self.length` for a `string`, with constants,
+  using `<`, `<=`, `>` and `>=` joined by `&&`. An integer can also be `!= 0`.
+- A parameter, field or variable can add a constraint of its own:
+  `Month m: m > 3`.
+- It is declared at the top level of a file, and is private to its namespace unless
+  it is `pub` or `internal`, like any type. `type` is still a name you can use.
+
+A named type is the type of a parameter, a field, a variable or a result, and may be
+nullable there (`Month?`). It can't be the type of an element, a type argument, an
+enum's payload or part of a function type, because nothing would check the values
+put there. Use the base type, and `check` where a value is read:
+
+```
+type Month = uint8: self >= 1 && self <= 12
+
+func f = (List<Month> months) {    // Error: 'Month' can only be the type of a parameter
+}
+```
+
 #### How Constraints Are Evaluated
 
 Constraints are checked at every use. When the value is a compile-time constant

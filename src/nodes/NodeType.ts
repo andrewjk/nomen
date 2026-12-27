@@ -30,6 +30,7 @@ export type NodeType =
 	| "continue"
 	| "enum"
 	| "bitset"
+	| "named_type"
 	| "panic"
 	| "todo"
 	| "return"

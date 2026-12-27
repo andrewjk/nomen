@@ -20,7 +20,8 @@ export type Cond =
 	| { k: "not"; a: Cond };
 
 export type Stmt =
-	| { k: "var"; name: string; value: Expr }
+	/** With `low`, declared as a `Least`, a named type that is at least 0. */
+	| { k: "var"; name: string; value: Expr; low?: boolean }
 	/** A struct of two ints. With `low`, its `i` is declared `i >= 0`. */
 	| { k: "new"; name: string; fields: [Expr, Expr]; low?: boolean }
 	/** A method of a `low` struct that sets `j`, but declares only what it does to `i`. */
@@ -114,7 +115,7 @@ function print_stmt(s: Stmt, t: string): string[] {
 	const inner = `${t}\t`;
 	switch (s.k) {
 		case "var":
-			return [`${t}var ${s.name} = ${strip(print_expr(s.value))}`];
+			return [`${t}var ${s.low ? "Least " : ""}${s.name} = ${strip(print_expr(s.value))}`];
 		case "new":
 			return [
 				`${t}var ${s.name} = ${s.low ? "Low" : "Pos"}(${s.fields.map((f) => strip(print_expr(f))).join(", ")})`,
@@ -180,6 +181,7 @@ export function print_program(
 ): { source: string; lines: [number, number][] } {
 	const parts = [
 		"import System",
+		"type Least = int: self >= 0",
 		"struct Pos {\n\tvar int i\n\tvar int j\n}",
 		"struct Low {\n\tvar int i: i >= 0\n\tvar int j",
 		"\tfunc touch = (ref self, int n, out: self.i += 0) {\n\t\tself.j = n\n\t}\n}",

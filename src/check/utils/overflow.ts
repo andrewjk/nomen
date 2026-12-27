@@ -1,9 +1,11 @@
-import { get_built_in_type } from "../../built_in_types.ts";
+import { get_built_in_type, is_int_type } from "../../built_in_types.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import type CastNode from "../../nodes/CastNode.ts";
 import OperationNode, { type Operator } from "../../nodes/OperationNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
+import { declared_terms, is_call, is_unwrap, unwrapped } from "./declared_facts.ts";
 import {
 	call_return_bounds,
 	expr_to_string,
@@ -12,6 +14,7 @@ import {
 	declared_range,
 	is_container_path,
 } from "./flow_bounds.ts";
+import type_from_value_node from "./type_from_value_node.ts";
 
 /**
  * Integer arithmetic wraps (SPEC, "Integer Overflow"), so `i >= 0 && j >= 0`
@@ -247,12 +250,18 @@ class Asker {
 		node = ungroup(node);
 		const literal = literal_of(node);
 		if (literal !== undefined) return literal;
+		if (is_unwrap(node)) return this.limit(unwrapped(node), up);
 		if (node.node_type === "op") return this.op_limit(node as OperationNode, up);
+		if (node.node_type === "cast") return this.cast_limit(node as CastNode, up);
 
 		const known: number[] = [];
 		const note = (n: number | undefined) => {
 			if (n !== undefined && Number.isFinite(n)) known.push(n);
 		};
+		for (const { op, limit, of_length } of declared_terms(node, this.status)) {
+			if (of_length || !Number.isInteger(limit) || op === "!=" || (op[0] === "<") !== up) continue;
+			note(op.length === 2 ? limit : up ? limit - 1 : limit + 1);
+		}
 		note(this.path_limit(node, up));
 		const facts = this.facts_of(node);
 		if (facts) {
@@ -299,10 +308,35 @@ class Asker {
 		}
 	}
 
+	/** A cast between integer types keeps the value if the new type can hold it. */
+	private cast_limit(node: CastNode, up: boolean): number | undefined {
+		const to = is_int_type(node.target_type.name) && value_range(node.target_type);
+		if (!to || node.target_type.is_nullable) return undefined;
+		const from = type_from_value_node(node.value, this.status);
+		const next = new Asker(this.status, this.before, this.depth + 1);
+		const is_int = !!from && is_int_type(from.name) && !from.is_array;
+		const lower = is_int ? next.limit(node.value, false) : undefined;
+		const upper = is_int ? next.limit(node.value, true) : undefined;
+		// (A 64-bit value of the other sign is a different number here.)
+		const floor = lower ?? (is_int && value_range(from)?.lower === 0 ? 0 : undefined);
+		const fits_below = floor !== undefined && floor >= to.lower;
+		const fits_above = upper !== undefined && upper <= to.upper;
+		if (fits_below && fits_above) return up ? upper : floor;
+		if (to.bits < 64) return up ? to.upper : to.lower;
+		return !up && to.lower === 0 ? 0 : undefined;
+	}
+
 	private op_limit(node: OperationNode, up: boolean): number | undefined {
 		const { op, left_value: a, right_value: b } = node;
 		if (!a || !b) return undefined;
 		const next = new Asker(this.status, this.before, this.depth + 1);
+		if (op === "??" || (op === "!!" && is_call(a))) {
+			// Either side may be the value.
+			const l = next.limit(a, up);
+			const r = next.limit(b, up);
+			if (l === undefined || r === undefined) return undefined;
+			return up ? Math.max(l, r) : Math.min(l, r);
+		}
 		if (op === "+" || op === "-") {
 			for (const direction of ["up", "down"] as const) {
 				if (!stays_in_range(direction, op, a, b, this.status, this.before, this.depth + 1)) {
@@ -450,7 +484,7 @@ class Asker {
 
 const MEMORY_FIELDS = new Set(["length", "cap", "count"]);
 
-function value_range(type: StackValue["type"] | undefined) {
+export function value_range(type: StackValue["type"] | undefined) {
 	return type && !type.is_array ? value_range_of(type.name) : undefined;
 }
 

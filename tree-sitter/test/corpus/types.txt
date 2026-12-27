@@ -83,3 +83,55 @@ var func? (int) close_node = null
       (type_identifier))
     (identifier)
     (null)))
+
+================================================================================
+Named types
+================================================================================
+
+type Month = uint8: self >= 1 && self <= 12
+
+pub type Name = string: self.length > 0
+
+const type = 5
+
+type = 6
+
+type.x()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (named_type_declaration
+    (type_identifier)
+    (type_identifier)
+    (constraint
+      (binary_expression
+        (binary_expression
+          (self)
+          (number))
+        (binary_expression
+          (self)
+          (number)))))
+  (named_type_declaration
+    (modifier)
+    (type_identifier)
+    (type_identifier)
+    (constraint
+      (binary_expression
+        (member_expression
+          (self)
+          (field_identifier))
+        (number))))
+  (variable_declaration
+    (declaration_kind)
+    (identifier)
+    (number))
+  (assignment_statement
+    (identifier)
+    (number))
+  (expression_statement
+    (call_expression
+      (member_expression
+        (identifier)
+        (field_identifier))
+      (argument_list))))

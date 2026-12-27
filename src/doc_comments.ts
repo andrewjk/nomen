@@ -124,6 +124,7 @@ function is_declaration_prefix(gap: string): boolean {
 // attachment is by position.
 function collect_documentable(root: RootNode, out: BaseNode[]): void {
 	for (const stmt of root.statements) collect_node(stmt, out);
+	for (const type of root.named_types ?? []) collect_node(type, out);
 }
 
 function collect_node(node: BaseNode, out: BaseNode[]): void {
@@ -162,6 +163,7 @@ function collect_node(node: BaseNode, out: BaseNode[]): void {
 		}
 		case "func":
 		case "declare":
+		case "named_type":
 			out.push(node);
 			break;
 	}

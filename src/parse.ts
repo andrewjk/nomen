@@ -371,6 +371,7 @@ const STAMPED_NODE_TYPES = new Set([
 	"trait",
 	"enum",
 	"bitset",
+	"named_type",
 	"declare",
 	"extend",
 	"import",
@@ -643,6 +644,8 @@ export function resolve_linked_types(source: string, library: Library, file_path
 				if (body.names.size) closed.push({ start: body.start, end: i, names: body.names });
 			}
 			pending_func = false;
+		} else if (value === "type" && tokens[i + 2]?.value === "=") {
+			user_defined.add(tokens[i + 1].value);
 		} else if (DECL_KEYWORDS.includes(value)) {
 			pending_func = false;
 			if (i + 1 >= tokens.length) continue;

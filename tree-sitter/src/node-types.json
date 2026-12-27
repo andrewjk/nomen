@@ -190,6 +190,10 @@
         "named": true
       },
       {
+        "type": "named_type_declaration",
+        "named": true
+      },
+      {
         "type": "pragma_error",
         "named": true
       },
@@ -1873,6 +1877,46 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "named_type_declaration",
+    "named": true,
+    "fields": {
+      "base": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_type",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "constraint",
+          "named": true
+        },
+        {
+          "type": "modifier",
+          "named": true
+        }
+      ]
     }
   },
   {

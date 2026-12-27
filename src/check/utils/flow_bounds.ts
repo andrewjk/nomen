@@ -14,12 +14,14 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
+import { add_declared_facts, limits_of } from "./declared_facts.ts";
 import { enumerable_shape_of } from "./enumerable.ts";
 import evaluate_const_condition from "./evaluate_const_condition.ts";
 import proves_linearly, { proved_bounds } from "./linear_proof.ts";
 import {
 	highest,
 	lowest,
+	value_range,
 	MAX_STEP,
 	offset_stays_in_range,
 	starts_counter,
@@ -1509,6 +1511,30 @@ export function track_assignment_bounds(
 ) {
 	const decl = status.values.findLast((v) => v.name === var_name);
 	if (!decl) return;
+	const before = reassigned_self_bounds && { name: var_name, facts: reassigned_self_bounds };
+	// (Read before the variable's own facts change under them.)
+	const is_int = is_int_type(decl.type?.name ?? "") && !decl.type.is_array;
+	const limits = is_int ? limits_of(value, status, before) : {};
+	track_value_bounds(decl, value, status, reassigned_self_bounds);
+	// (What any value of the type is says nothing new.)
+	const own = value_range(decl.type);
+	const { lower, upper } = limits;
+	if (lower !== undefined && lower !== own?.lower) {
+		decl.range_lower = Math.max(decl.range_lower ?? -Infinity, lower);
+	}
+	if (upper !== undefined && upper !== own?.upper) {
+		decl.range_upper = Math.min(decl.range_upper ?? Infinity, upper + 1);
+	}
+	add_declared_facts(decl, value, limits, status);
+}
+
+function track_value_bounds(
+	decl: StackValue,
+	value: BaseNode,
+	status: CheckStatus,
+	reassigned_self_bounds?: BoundsSnapshot,
+) {
+	const var_name = decl.name;
 
 	if (value.node_type === "value" && value.is_moved) {
 		carry_moved_facts((value as ValueNode).value, decl, status);
@@ -2621,7 +2647,10 @@ export function declared_range(path: string, status: CheckStatus): NumberRange {
 	if (!names.length) return {};
 	const ranges = status.values
 		.filter((v) => v.name === root)
-		.map((v) => range_of_field(v.type, names, status));
+		.map((v) => {
+			const range = range_of_field(v.type, names, status);
+			return v.is_set_late ? with_zero(range) : range;
+		});
 	if (!ranges.length) return {};
 	const lowers = ranges.map((r) => r.lower ?? -Infinity);
 	const uppers = ranges.map((r) => r.upper ?? Infinity);
@@ -2629,6 +2658,14 @@ export function declared_range(path: string, status: CheckStatus): NumberRange {
 		lower: finite(Math.min(...lowers)),
 		upper: finite(Math.max(...uppers)),
 		is_nonzero: ranges.every((r) => r.is_nonzero),
+	};
+}
+
+/** What is left of a range if the value may be 0 instead. */
+function with_zero({ lower, upper }: NumberRange): NumberRange {
+	return {
+		lower: lower === undefined ? undefined : Math.min(lower, 0),
+		upper: upper === undefined ? undefined : Math.max(upper, 0),
 	};
 }
 
@@ -2656,7 +2693,8 @@ function constrained_range(field: DeclarationNode): NumberRange {
 	const range = { lower: -Infinity, upper: Infinity };
 	let is_nonzero = false;
 	const { type } = field;
-	if (type?.is_nullable || type?.is_array || (type?.name && !is_int_type(type.name))) return {};
+	// (Of a field that may be null, this is the range of a value that isn't.)
+	if (type?.is_array || (type?.name && !is_int_type(type.name))) return {};
 	const is_field = (node: BaseNode) =>
 		node.node_type === "value" && (node as ValueNode).value === field.name;
 	const visit = (node: BaseNode | undefined): void => {

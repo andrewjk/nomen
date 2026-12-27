@@ -4,6 +4,7 @@ import BaseNode from "./BaseNode.ts";
 import type BlockNode from "./BlockNode.ts";
 import type FunctionNode from "./FunctionNode.ts";
 import ImportNode from "./ImportNode.ts";
+import type NamedTypeNode from "./NamedTypeNode.ts";
 import type StructNode from "./StructNode.ts";
 
 export default class RootNode extends BaseNode implements BlockNode {
@@ -76,6 +77,14 @@ export default class RootNode extends BaseNode implements BlockNode {
 	 * offsets back to `.nm` file/line for debug info (docs/DEBUGGING.md).
 	 */
 	source?: string;
+
+	/**
+	 * The program's named types (`type Month = uint8: ...`), and where each was
+	 * named, for the editor. The checker takes the declarations out of
+	 * `statements` (check/utils/named_types.ts).
+	 */
+	named_types?: NamedTypeNode[];
+	named_type_uses?: { start: number; type: NamedTypeNode }[];
 
 	constructor(imports?: ImportNode[], statements?: BaseNode[]) {
 		super("root", 0);

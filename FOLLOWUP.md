@@ -1252,9 +1252,42 @@ the method directly (`xs.shown()`) works. The ones the
 runtime models itself (`List`, `Map`) are plain JS arrays and maps, so a fix would
 pick their table by the value's JS class.
 
+## A named type can't be the type of an element
+
+`List<Month>`, `Month[]`, `[Month, int]`, `Map<string, Month>`, an enum's payload and a
+type argument are errors (`named_type_not_allowed_here`). To allow them, every write of
+an element would have to be proved, and today a container is told only its base type:
+a `List<Month>` would be the same `List<uint8>` that `push` takes any `uint8` for. What
+it needs (2026-12-27):
+
+- A container type of its own (`List_Month`), whose `T` parameters and results carry the
+  constraint, so each `push` proves it and each `at` gives it as a fact.
+- That type kept apart from `List<uint8>` in both directions: a `ref List<uint8>` to one
+  could store any `uint8`. A read-only borrow could convert.
+- `[1, 2]` proved element by element, and not inferred as `uint8[]` first.
+- Every way to make an element nobody wrote rejected unless zero is allowed: `var
+  Month[3] ms`, `Map.get` on a missing key, `T()`.
+- The rest of the writes: `for ref x of xs`, `ref xs.at(i)`, `swap`, `json_decode_into`,
+  and the library's raw bodies, which store elements the checker never sees.
+
 ## A float guard that exits proves too much for NaN
 
 After `if x < 0.0 { return }`, `x >= 0.0` is taken as proved, but NaN gets there too. So a
 `float: self >= 0.0` can hold NaN. (`Share.check(x)` tests the constraint itself, so it
 gives null.) No integer or index fact comes from a float, so nothing reads bad memory
 (2026-12-27).
+
+## A constraint isn't a fact through a trait
+
+A trait's field may have a constraint its conformer's field lacks, so reading `t.m` through
+the trait proves nothing. If conformers had to declare the same one, as they do for a
+`var` field a trait's holder writes, it could (2026-12-27).
+
+## A global may be read before it is set
+
+`var first = early()` runs `early` before the globals below it have their values. On C and
+aarch64 it reads zeros, on JS it throws. A number's constraint isn't taken as a fact in
+such a function (`is_set_late` in `src/check/StackValue.ts`), but a container's length
+still is: with `const xs = Array.with(1, 5)` below, `early` can read `xs.at(0)` through a
+null pointer. It should be an error to call a function there that reads a later global
+(2026-12-28).

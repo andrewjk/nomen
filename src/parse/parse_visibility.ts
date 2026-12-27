@@ -4,6 +4,7 @@ import parse_declaration from "./parse_declaration.ts";
 import parse_enum from "./parse_enum.ts";
 import parse_extend from "./parse_extend.ts";
 import parse_function from "./parse_function.ts";
+import parse_named_type, { starts_named_type } from "./parse_named_type.ts";
 import parse_struct from "./parse_struct.ts";
 import parse_trait from "./parse_trait.ts";
 import type ParseStatus from "./ParseStatus.ts";
@@ -131,6 +132,14 @@ export default function parse_visibility(
 		}
 		case "bitset": {
 			parse_bitset(visibility, status);
+			break;
+		}
+		case "type": {
+			if (starts_named_type(status, status.i + 1)) {
+				parse_named_type(visibility, status);
+				break;
+			}
+			visibility_not_allowed(status);
 			break;
 		}
 		case "trait": {
@@ -274,13 +283,17 @@ export default function parse_visibility(
 		}
 
 		default: {
-			add_error(
-				status,
-				"visibility_not_allowed",
-				`Visibility can only be set for const, var, mv, readonly, struct, trait or func`,
-				get_index(status),
-			);
-			consume(status);
+			visibility_not_allowed(status);
 		}
 	}
+}
+
+function visibility_not_allowed(status: ParseStatus): void {
+	add_error(
+		status,
+		"visibility_not_allowed",
+		`Visibility can only be set for const, var, mv, readonly, struct, trait, type or func`,
+		get_index(status),
+	);
+	consume(status);
 }

@@ -8,6 +8,7 @@ import type DeclarationNode from "../../src/nodes/DeclarationNode.ts";
 import type EnumNode from "../../src/nodes/EnumNode.ts";
 import type FunctionNode from "../../src/nodes/FunctionNode.ts";
 import type ParameterNode from "../../src/nodes/ParameterNode.ts";
+import type RootNode from "../../src/nodes/RootNode.ts";
 import type StructNode from "../../src/nodes/StructNode.ts";
 import type TraitNode from "../../src/nodes/TraitNode.ts";
 import type Type from "../../src/nodes/Type.ts";
@@ -26,7 +27,7 @@ export interface DocMember {
 
 /** A documented top-level declaration. */
 export interface DocEntry {
-	kind: "struct" | "trait" | "enum" | "bitset" | "func" | "const";
+	kind: "struct" | "trait" | "enum" | "bitset" | "type" | "func" | "const";
 	name: string;
 	/** `::`-joined namespace from the file's folder (`System::Text`). */
 	namespace: string;
@@ -321,6 +322,11 @@ function collect_items(
 				break;
 			}
 		}
+	}
+	// (The checker takes these out of the statements.)
+	for (const t of (root_node as unknown as RootNode).named_types ?? []) {
+		if (t.visibility !== "pub" || t.start >= text.length) continue;
+		items.push(entry("type", t, t.name, line_header(text, t.start)));
 	}
 	return items;
 }

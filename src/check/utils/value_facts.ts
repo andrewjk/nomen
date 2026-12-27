@@ -1,3 +1,4 @@
+import string_literal_length from "../../build_common/string_literal_length.ts";
 import { is_float_type, is_int_type } from "../../built_in_types.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
@@ -12,11 +13,13 @@ import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
 import compound_index_bounds from "./compound_index_bounds.ts";
+import { add_declared_facts, limits_of } from "./declared_facts.ts";
 import { evaluate_numeric_or_bool, literal_text } from "./evaluate_const_condition.ts";
 import {
 	expr_to_string,
 	int_literal,
 	invalidate_token_facts,
+	set_known_path_value,
 	shift_offset_expr,
 } from "./flow_bounds.ts";
 import { starts_counter, stays_in_range, subtracted_range } from "./overflow.ts";
@@ -347,7 +350,7 @@ export default function value_facts(
 			...nested_rb.lower_inclusive,
 		];
 	}
-	return {
+	const facts: StackValue = {
 		declaration: "const",
 		name,
 		type,
@@ -374,6 +377,14 @@ export default function value_facts(
 		lower_bound_expr,
 		alias_of,
 	};
+	if (param.node_type === "value" && (param as ValueNode).value.startsWith('"')) {
+		const length = string_literal_length((param as ValueNode).value);
+		if (length !== undefined) set_known_path_value(facts, `${name}.length`, length);
+	}
+	if (is_int_type(type?.name ?? "")) facts.known_limits = limits_of(param, status);
+	if (type?.name === "string" && !type.is_array) facts.known_length = {};
+	add_declared_facts(facts, param, facts.known_limits ?? {}, status);
+	return facts;
 }
 
 /** Bounds that mention a changed variable may be about its old value. */

@@ -12,6 +12,7 @@ import {
 	move_on_last_use_enabled,
 	scan_function_literal_element_moves,
 } from "./check/utils/last_use.ts";
+import { expand_named_types } from "./check/utils/named_types.ts";
 import { fold_pragma_ifs } from "./check/utils/pragma.ts";
 import { rename_shadowing_names, source_name } from "./check/utils/shadowed_names.ts";
 import emit_warnings from "./check/warnings.ts";
@@ -132,6 +133,7 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 		},
 		status,
 	);
+	if (root.node_type === "root") expand_named_types(root_node, status);
 	rename_shadowing_names(root);
 	// One walk counts the declared type names and stamps move-on-last-use
 	// for bracket-literal elements (`[t, c]`): pure syntax/position analysis

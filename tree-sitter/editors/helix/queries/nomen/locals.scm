@@ -47,6 +47,9 @@
 (async_block
   name: (identifier) @local.definition)
 
+(with_binding
+  name: (identifier) @local.definition)
+
 (struct_declaration
   name: (type_identifier) @local.definition)
 
@@ -54,6 +57,9 @@
   name: (type_identifier) @local.definition)
 
 (trait_declaration
+  name: (type_identifier) @local.definition)
+
+(named_type_declaration
   name: (type_identifier) @local.definition)
 
 ; References

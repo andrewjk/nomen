@@ -21,7 +21,7 @@ pub if true {
 		const expected = [
 			test_error(
 				input,
-				"Visibility can only be set for const, var, mv, readonly, struct, trait or func",
+				"Visibility can only be set for const, var, mv, readonly, struct, trait, type or func",
 				2,
 				1,
 			),

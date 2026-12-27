@@ -231,7 +231,7 @@ function skip_group(tokens: Token[], i: number): number {
 }
 
 const DECLARATION_STARTS = new Set(
-	"pub internal func inline struct mv enum error bitset checked trait extend import const var # @ }".split(
+	"pub internal func inline struct mv enum error bitset checked trait type extend import const var # @ }".split(
 		" ",
 	),
 );

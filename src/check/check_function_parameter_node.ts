@@ -1,4 +1,5 @@
 import add_error from "../add_error.ts";
+import { is_scalar_type } from "../built_in_types.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import ParameterNode from "../nodes/ParameterNode.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
@@ -8,6 +9,7 @@ import type StackValue from "./StackValue.ts";
 import { is_box_type } from "./utils/box.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
+import { terms_about } from "./utils/declared_facts.ts";
 import { validate_field_set } from "./utils/field_effects.ts";
 import { apply_bounds } from "./utils/flow_bounds.ts";
 import { coercion_value } from "./utils/fold_int_constant.ts";
@@ -230,7 +232,11 @@ export default function check_function_parameter_node(
 
 	// Type-check the constraint expression (if any)
 	if (param.constraint) {
+		// (It is about the value: there is nothing to prove of a null.)
+		const { is_null } = bound;
+		bound.is_null = undefined;
 		check_node(param.constraint, status);
+		bound.is_null = is_null;
 		const constraint_type = type_from_value_node(param.constraint as BaseNode, status);
 		if (constraint_type.name && constraint_type.name !== "bool") {
 			add_error(
@@ -248,5 +254,10 @@ export default function check_function_parameter_node(
 		// Writing through a `ref` has to leave the caller a value that satisfies
 		// it. (On `self` it is what the method needs, not what it leaves.)
 		if (param.type.is_ref && !param.is_self_param) bound.constraint = param.constraint;
+		const { name } = param.type;
+		const is_plain = !param.type.is_array && (is_scalar_type(name) || name === "string");
+		if (is_plain && !param.type.is_ref && bound.declaration === "const") {
+			bound.known_terms = terms_about(param.constraint, param.name);
+		}
 	}
 }

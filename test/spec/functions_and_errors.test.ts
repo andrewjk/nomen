@@ -819,6 +819,29 @@ fill(3)
 		});
 	});
 
+	describe("spec: constraints - named types", () => {
+		const month = "type Month = uint8: self >= 1 && self <= 12\n";
+
+		test("arithmetic gives the base type", () => {
+			const errors = compile_module(`${month}
+func next = (Month m, out Month) {
+    return m + 1       // Error: Return constraint cannot be verified: out
+}
+func main = () {
+}`);
+			expect(errors.map((e) => e.code)).toEqual(["return_constraint_not_verified"]);
+		});
+
+		test("not the type of an element", () => {
+			const errors = compile_module(`${month}
+func f = (List<Month> months) {    // Error: 'Month' can only be the type of a parameter
+}
+func main = () {
+}`);
+			expect(errors.map((e) => e.code)).toEqual(["named_type_not_allowed_here"]);
+		});
+	});
+
 	describe("spec: constraints - fields", () => {
 		test("field constraints propagated to init", () => {
 			const input = `

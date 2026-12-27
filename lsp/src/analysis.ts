@@ -1,4 +1,5 @@
 import { source_name } from "../../src/check/utils/shadowed_names.ts";
+import { clone_type } from "../../src/check/utils/tuple_struct.ts";
 import type_name from "../../src/check/utils/type_name.ts";
 import type AccessFunctionCallNode from "../../src/nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../src/nodes/AccessNode.ts";
@@ -12,6 +13,7 @@ import type BranchNode from "../../src/nodes/BranchNode.ts";
 import type CastNode from "../../src/nodes/CastNode.ts";
 import type DeclarationNode from "../../src/nodes/DeclarationNode.ts";
 import type EnumNode from "../../src/nodes/EnumNode.ts";
+import { expression_to_source } from "../../src/nodes/expression_to_source.ts";
 import type ExtendNode from "../../src/nodes/ExtendNode.ts";
 import type ForLoopNode from "../../src/nodes/ForLoopNode.ts";
 import type FunctionCallNode from "../../src/nodes/FunctionCallNode.ts";
@@ -51,6 +53,7 @@ export type DefKind =
 	| "trait"
 	| "enum"
 	| "bitset"
+	| "type"
 	| "case";
 
 /** A named declaration, located at the offset of its name in the parse source. */
@@ -214,6 +217,14 @@ export function all_members(
 	return members;
 }
 
+/** The type as it was written: `Month?`, not the `uint8?` it stands for. */
+function named_type_name(type: Type): string {
+	if (!type.named_type) return type_name(type);
+	const written = clone_type(type);
+	written.name = type.named_type;
+	return type_name(written);
+}
+
 class Builder {
 	source: string;
 	defs: Def[] = [];
@@ -232,6 +243,7 @@ class Builder {
 
 	run(root: RootNode): void {
 		for (const statement of root.statements || []) this.collect(statement);
+		this.collect_named_types(root);
 		this.scopes.push(new Map());
 		for (const statement of root.statements || []) this.walk(statement);
 		this.scopes.pop();
@@ -280,6 +292,27 @@ class Builder {
 				}
 				break;
 			}
+		}
+	}
+
+	/** `type Month = uint8: ...`: the checker keeps these, and their uses, apart. */
+	private collect_named_types(root: RootNode): void {
+		for (const node of root.named_types ?? []) {
+			const constraint = node.constraint ? `: ${expression_to_source(node.constraint)}` : "";
+			const def = this.add_def({
+				name: node.name,
+				kind: "type",
+				start: node.name_start,
+				length: node.name.length,
+				signature: `${visibility_prefix(node.visibility)}type ${node.name} = ${named_type_name(node.base)}${constraint}`,
+				doc: node.doc,
+				visibility: node.visibility,
+			});
+			this.type_info(node.name).def = def;
+		}
+		for (const { start, type } of root.named_type_uses ?? []) {
+			const def = this.types.get(type.name)?.def;
+			if (def && this.word_at(start) === type.name) this.add_ref(start, type.name.length, def);
 		}
 	}
 
@@ -483,7 +516,10 @@ class Builder {
 		const params = node.params.map((p) => this.param_signature(p));
 		if (node.return_type?.name) {
 			const mode = node.returns_borrow ? "ref " : node.returns_move ? "mv " : "";
-			params.push(`${mode}out ${type_name(node.return_type)}`);
+			const name = node.return_constraint
+				? named_type_name(node.return_type)
+				: type_name(node.return_type);
+			params.push(`${mode}out ${name}`);
 		}
 		const type_params = node.type_params?.length ? `<${node.type_params.join(", ")}>` : "";
 		const visibility = visibility_prefix(node.visibility);
@@ -501,7 +537,8 @@ class Builder {
 					? "var "
 					: "";
 		const spread = node.is_variadic ? "..." : "";
-		return `${prefix}${spread}${this.type_text(node.type)} ${node.name}${set}`.trim();
+		const type = this.type_text(node.type, !!node.constraint);
+		return `${prefix}${spread}${type} ${node.name}${set}`.trim();
 	}
 
 	/** The declared field set suffix (FIELD_EFFECTS.md): `{}` for "displaces
@@ -517,18 +554,19 @@ class Builder {
 	private declaration_signature(node: DeclarationNode): string {
 		const visibility = visibility_prefix(node.visibility);
 		const kind = node.is_readonly ? "readonly" : node.declaration;
-		const type = this.type_text(node.type);
+		const type = this.type_text(node.type, !!node.constraint);
 		return `${visibility}${kind} ${type} ${source_name(node.name)}`.replace(/\s+/g, " ").trim();
 	}
 
-	private type_text(type: Type | undefined): string {
+	/** (A type without its constraint is only the base: `const n = month`.) */
+	private type_text(type: Type | undefined, is_constrained = false): string {
 		if (!type?.name) return "";
 		if (type.func_params) {
 			const params = type.func_params.map((p) => this.param_signature(p));
 			if (type.func_return_type?.name) params.push(`out ${type_name(type.func_return_type)}`);
 			return `func (${params.join(", ")})`;
 		}
-		return type_name(type);
+		return is_constrained ? named_type_name(type) : type_name(type);
 	}
 
 	// --- Bodies --------------------------------------------------------------

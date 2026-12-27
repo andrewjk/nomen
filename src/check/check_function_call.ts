@@ -3219,6 +3219,8 @@ function check_argument_constraint(
 	receiver: ConstraintReceiver,
 	status: CheckStatus,
 ): boolean {
+	// A null has nothing to satisfy: the constraint is about the value.
+	if (arg?.node_type === "value" && (arg as ValueNode).value === "null") return true;
 	const arg_start = arg?.start ?? receiver.start;
 	const saved_values_length = status.values.length;
 	const names = new Map<string, BaseNode>();

@@ -28,6 +28,7 @@ import parse_function_call_parameter from "./parse_function_call_parameter.ts";
 import parse_if_else from "./parse_if_else.ts";
 import parse_import from "./parse_import.ts";
 import parse_match, { parse_try } from "./parse_match.ts";
+import parse_named_type, { starts_named_type } from "./parse_named_type.ts";
 import parse_panic_or_todo from "./parse_panic_or_todo.ts";
 import parse_pragma_error from "./parse_pragma_error.ts";
 import parse_pragma_for from "./parse_pragma_for.ts";
@@ -201,6 +202,16 @@ export default function parse_statement(status: ParseStatus) {
 			}
 			case "bitset": {
 				parse_bitset(default_visibility(status), status);
+				break;
+			}
+			case "type": {
+				// Contextual: `type Month = ...` names a type; any other
+				// `type` is a name.
+				if (starts_named_type(status, status.i)) {
+					parse_named_type(default_visibility(status), status);
+				} else {
+					parse_statement_start(status);
+				}
 				break;
 			}
 			case "trait": {

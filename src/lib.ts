@@ -179,7 +179,8 @@ function extract_type_names(source: string): string[] {
 		const m = trimmed.match(
 			/^(?:pub|internal) (?:checked )?(?:mv )?(?:struct|class|trait|enum|bitset|error) (\w+)/,
 		);
-		if (m) names.push(m[1]);
+		const named = m ?? trimmed.match(/^(?:pub|internal) type (\w+) =/);
+		if (named) names.push(named[1]);
 	}
 	return names;
 }
