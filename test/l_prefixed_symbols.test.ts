@@ -7,6 +7,7 @@ import { describe, expect, test } from "vite-plus/test";
 
 import build from "../src/build";
 import { rename_macho_local_functions_lines } from "../src/build_aarch64/asm_macho_labels";
+import { postprocess_macos_for_user } from "../src/build_common/postprocess_macos";
 import build_and_check_output from "./build_and_check_output";
 import { parse_raw } from "./parse_with_imports";
 import { postprocess_macos } from "./postprocess";
@@ -153,4 +154,18 @@ describe("L-prefixed function labels", () => {
 			"// calls Lsum",
 		]);
 	});
+});
+
+test("a string that spells a System function's name keeps its text", () => {
+	const code = `bl shown
+_str_1: .asciz "shown"
+_str_2: .asciz "a \\"shown\\" b"
+adr x0, shown
+`;
+	expect(postprocess_macos_for_user(code, false, ["shown"])).toBe(`bl _shown
+_str_1: .asciz "shown"
+_str_2: .asciz "a \\"shown\\" b"
+adrp x0, _shown@GOTPAGE
+ldr x0, [x0, _shown@GOTPAGEOFF]
+`);
 });

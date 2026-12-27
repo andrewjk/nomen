@@ -54,6 +54,12 @@ export function postprocess_macos_for_user(
 	system_fn_names: string[],
 ): string {
 	code = postprocess_macos(code, audit, "aarch64");
+	// A string that spells a System function's name (`"shown"`) isn't a reference.
+	const strings: string[] = [];
+	code = code.replace(STRING_DATA, (_, directive: string, text: string) => {
+		strings.push(text);
+		return `${directive}"${strings.length - 1}"`;
+	});
 	// A name the user TU defines itself (`func rotr` beside System's unexported
 	// `rotr`, which the program can't see) is the user's own function. In a
 	// whole-program build only imported namespaces are compiled, so the two
@@ -75,5 +81,9 @@ export function postprocess_macos_for_user(
 			`adrp $1, _${name}@GOTPAGE\nldr $1, [$1, _${name}@GOTPAGEOFF]`,
 		);
 	}
-	return code;
+	return code.replace(STRING_DATA, (_, directive: string, at: string) => {
+		return `${directive}"${strings[Number(at)]}"`;
+	});
 }
+
+const STRING_DATA = /(\.(?:asciz|ascii|string)[ \t]+)"((?:[^"\\\n]|\\.)*)"/g;
