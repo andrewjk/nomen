@@ -2,6 +2,7 @@ import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type AssignmentNode from "../../nodes/AssignmentNode.ts";
+import type AsyncBlockNode from "../../nodes/AsyncBlockNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
@@ -64,6 +65,8 @@ interface CallEdge {
 	start: number;
 	/** Not a call: a function value, which something may call later. */
 	is_value?: boolean;
+	/** Run by a task this function waits for: one it starts in an `async` block. */
+	is_awaited?: boolean;
 }
 
 interface Summary {
@@ -161,6 +164,13 @@ function summarize(
 	const top_scope = new Map(outer);
 	/** How many lambdas deep the walk is. */
 	let later = 0;
+	/** Inside an `async` block, which waits for the tasks it starts. */
+	let in_async = false;
+	/** The code being walked runs in such a task. */
+	let awaited = false;
+	/** The `Thread(…)` a `.start()` starts, and a lambda that is what it runs. */
+	let started: BaseNode | undefined;
+	let task_body: BaseNode | undefined;
 
 	const place_of = (node: BaseNode | undefined, scope: Map<string, Local>): Place | undefined => {
 		if (!node) return undefined;
@@ -234,7 +244,8 @@ function summarize(
 
 	const add_edge = (edge: CallEdge): void => {
 		edge.callees = edge.callees.filter(is_user);
-		if (edge.callees.length) out.edges.push(later ? { ...edge, is_value: true } : edge);
+		if (edge.callees.length)
+			out.edges.push(later ? { ...edge, is_value: true, is_awaited: awaited } : edge);
 	};
 
 	const visit_all = (list: (BaseNode | undefined)[], scope: Map<string, Local>): void => {
@@ -249,9 +260,13 @@ function summarize(
 				const func = node as FunctionNode;
 				const inner = new Map(scope);
 				for (const p of func.params) inner.set(p.name, { type: p.type });
+				const before = [in_async, awaited] as const;
+				awaited &&= node === task_body;
+				in_async = false;
 				later++;
 				visit_all(func.statements, inner);
 				later--;
+				[in_async, awaited] = before;
 				return;
 			}
 			case "struct":
@@ -313,10 +328,16 @@ function summarize(
 				return;
 			}
 			case "spawn": {
-				// Runs in a task of its own.
-				later++;
-				visit((node as SpawnNode).call, scope);
-				later--;
+				in_task([(node as SpawnNode).call], scope, true);
+				return;
+			}
+			case "async_block": {
+				const block = node as AsyncBlockNode;
+				const before = in_async;
+				visit_all([block.timeout], scope);
+				in_async = true;
+				visit_all(block.statements, new Map(scope));
+				in_async = before;
 				return;
 			}
 			case "func_call": {
@@ -366,7 +387,7 @@ function summarize(
 				const hold = (node as unknown as { statements: DeclarationNode[] }).statements[0];
 				if (info && hold?.value?.node_type === "access") {
 					const place = place_of((hold.value as AccessNode).target, scope);
-					if (place && !later) out.locks.push({ ...place, start: node.start });
+					if (place && (!later || awaited)) out.locks.push({ ...place, start: node.start });
 				}
 				break;
 			}
@@ -376,13 +397,21 @@ function summarize(
 		visit_all(child_nodes(node), inner);
 	};
 
+	/** `Thread(work(n))` runs `work` in a task of its own. */
+	const in_task = (nodes: BaseNode[], scope: Map<string, Local>, starts: boolean): void => {
+		const before = [awaited, task_body] as const;
+		awaited = starts && in_async && (!later || awaited);
+		task_body = nodes[0];
+		later++;
+		visit_all(nodes, scope);
+		later--;
+		[awaited, task_body] = before;
+	};
+
 	const call_free = (call: FunctionCallNode, scope: Map<string, Local>): void => {
 		const struct = status.structs.find((s) => s.name === call.name);
-		// `Thread(work(n))` starts `work` in a task of its own.
-		const spawns = is_spawnable_construction(struct);
-		if (spawns) later++;
-		visit_all(call.params, scope);
-		if (spawns) later--;
+		if (is_spawnable_construction(struct)) in_task(call.params, scope, call === started);
+		else visit_all(call.params, scope);
 		for (const i of call.ref_param_indices ?? []) {
 			if (call.params[i]) write(call.params[i], scope);
 		}
@@ -415,6 +444,8 @@ function summarize(
 		call: AccessFunctionCallNode,
 		scope: Map<string, Local>,
 	): void => {
+		// `Thread(…).start()`, or a nursery's `pool.start(Thread(…))`.
+		if (call.name === "start") started = call.params[0] ?? access.target;
 		visit(access.target, scope);
 		visit_all(call.params, scope);
 		for (const i of call.ref_param_indices ?? []) {
@@ -519,12 +550,16 @@ function never_null(value: BaseNode, status: CheckStatus): boolean {
 }
 
 /** Every function reachable from `edges`, by calls and by function values. */
-function reachable(edges: CallEdge[], status: CheckStatus, calls_only = false): Set<FunctionNode> {
+function reachable(
+	edges: CallEdge[],
+	status: CheckStatus,
+	skip: (edge: CallEdge) => boolean = () => false,
+): Set<FunctionNode> {
 	const seen = new Set<FunctionNode>();
 	const pending = [...edges];
 	while (pending.length) {
 		const edge = pending.pop()!;
-		if (calls_only && edge.is_value) continue;
+		if (skip(edge)) continue;
 		for (const callee of edge.callees) {
 			if (seen.has(callee)) continue;
 			seen.add(callee);
@@ -545,7 +580,7 @@ function writes_of(
 	status: CheckStatus,
 	now = false,
 ): GlobalWrite[] {
-	let funcs = reachable(edges, status, now);
+	let funcs = reachable(edges, status, now ? (e) => !!e.is_value : undefined);
 	if (!now && (calls_unknown || [...funcs].some((f) => summary_of(f, status).calls_unknown))) {
 		funcs = new Set(user_functions(status));
 	}
@@ -670,7 +705,9 @@ const DEEPEST_PATH = 6;
  * calls: a callee's `jobs` is whatever the call passed for it.
  */
 export function touches_of(func: FunctionNode, kind: TouchKind, status: CheckStatus): Touch[] {
-	const funcs = [func, ...reachable(summary_of(func, status).edges, status, true)];
+	// Waiting for a task that takes a lock is taking it.
+	const skip = (e: CallEdge) => !!e.is_value && !(kind === "locks" && e.is_awaited);
+	const funcs = [func, ...reachable(summary_of(func, status).edges, status, skip)];
 	const found = new Map(funcs.map((f) => [f, new Map<string, Touch>()]));
 	const add = (into: FunctionNode, touch: Touch): boolean => {
 		const key = `${touch.param ?? touch.global}.${touch.path.join(".")}`;
@@ -683,7 +720,7 @@ export function touches_of(func: FunctionNode, kind: TouchKind, status: CheckSta
 		changed = false;
 		for (const f of funcs) {
 			for (const edge of summary_of(f, status).edges) {
-				if (edge.is_value) continue;
+				if (skip(edge)) continue;
 				for (const callee of edge.callees) {
 					for (const touch of [...(found.get(callee)?.values() ?? [])]) {
 						const here = in_caller(touch, edge.args);

@@ -27,6 +27,7 @@ export default function check_async_block_node(node: AsyncBlockNode, status: Che
 		...(status.nursery_scope_depths ?? []),
 		status.scope_depth + 1,
 	];
+	block_status.locks_held_by_async = status.with_targets?.slice();
 	// The R3 freeze frame: borrowed roots are const from their construction
 	// until this block exits. The frame rides the block's cloned status, so
 	// it is discarded at the brace — the enclosing scope never sees it.

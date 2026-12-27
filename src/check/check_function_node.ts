@@ -20,6 +20,7 @@ import clone_status from "./utils/clone_status.ts";
 import { collect_rebound_names } from "./utils/devirtualize.ts";
 import { derive_receiver_field_set, ensure_ref_param_write } from "./utils/field_effects.ts";
 import { check_destroy_views, forget_globals_at_entry } from "./utils/global_facts.ts";
+import { runs_in_started_task } from "./utils/global_facts.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
 import { has_captures, promote_static_array_literals } from "./utils/static_array_literals.ts";
@@ -200,8 +201,13 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// fed by) the caller's pending entries.
 	function_status.pending_return_bounds = undefined;
 	// A lambda or nested function runs later, not while an enclosing
-	// `with` holds its lock: taking the same lock in its body is fine.
-	function_status.with_targets = undefined;
+	// `with` holds its lock: taking the same lock in its body is fine. (Unless
+	// it is a task that the `async` block inside that `with` waits for.)
+	function_status.with_targets = runs_in_started_task(func, status)
+		? status.locks_held_by_async?.slice()
+		: undefined;
+	function_status.locks_held_by_async = undefined;
+	function_status.started_task = undefined;
 	if (!func.is_closure) function_status.loop_borrows = undefined;
 	// Unsafe context: an `unsafe func` body is one big unsafe region —
 	// `ptr T` values, `p[i]` indexing and pointer casts are legal in it.

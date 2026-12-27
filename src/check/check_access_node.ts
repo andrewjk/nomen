@@ -117,7 +117,13 @@ export default function check_access_node(node: AccessNode, status: CheckStatus)
 			resolve_type_arg_names(arg, status);
 		}
 	}
+	const outer_task = status.started_task;
+	if (node.access.node_type === "access_func" && node.access.name === "start") {
+		// `Thread(…).start()`, or a nursery's `pool.start(Thread(…))`.
+		status.started_task = (node.access as AccessFunctionCallNode).params[0] ?? node.target;
+	}
 	const ok = check_access_node_inner(node, status);
+	status.started_task = outer_task;
 	// A `T` read out of a nullable or array type argument's instantiation is
 	// its wrapper struct: unwrap it to the real type (generic_arg_wrap.ts).
 	if (ok) {

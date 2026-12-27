@@ -12,6 +12,8 @@ export default function clone_status(status: CheckStatus): CheckStatus {
 		// or loop body must still see them (check_function_node resets this
 		// for a lambda's body, which runs later).
 		with_targets: status.with_targets?.slice(),
+		locks_held_by_async: status.locks_held_by_async,
+		started_task: status.started_task,
 		types: status.types,
 		expected_type: status.expected_type,
 		// Clone values, so that we can check whether is_set is set in all branches.

@@ -205,7 +205,9 @@ function global_places(
 
 /**
  * A call inside `with(jobs)` to a function that locks `jobs` itself waits
- * for a lock its own caller holds, forever.
+ * for a lock its own caller holds, forever. So does waiting for a task that
+ * takes it: one the function starts in an `async` block, or one started in an
+ * `async` block inside the `with`.
  */
 export function check_relock(
 	node: FunctionCallNode | AccessFunctionCallNode,
@@ -214,13 +216,28 @@ export function check_relock(
 	receiver: BaseNode | undefined,
 	status: CheckStatus,
 ): void {
-	if (!status.with_targets?.length || func.is_library || status.spawned_call === node) return;
+	// A task's own `with`s don't matter to it: only those held until the `async`
+	// block it starts in has waited for it.
+	const in_task = status.spawned_call === node;
+	const is_awaited = in_task && runs_in_started_task(node, status);
+	if (in_task && !is_awaited) return;
+	const held = in_task ? status.locks_held_by_async : status.with_targets;
+	if (!held?.length || func.is_library) return;
 	const args = func.params[0]?.is_self_param ? [place_of(receiver), ...places] : places;
 	for (const lock of touches_of(func, "locks", status)) {
 		const base = lock.global !== undefined ? [lock.global] : args[lock.param!];
 		if (!base) continue;
 		const target = [...base, ...lock.path].join(".");
-		if (!status.with_targets.includes(target)) continue;
+		if (!held.includes(target)) continue;
+		if (in_task) {
+			add_error(
+				status,
+				"lock_already_held",
+				`This task locks '${target}', which the 'with' around the 'async' block holds until the task ends, so both would wait forever --> start the task after the 'with' block`,
+				node.start,
+			);
+			return;
+		}
 		add_error(
 			status,
 			"lock_already_held",
@@ -229,6 +246,12 @@ export function check_relock(
 		);
 		return;
 	}
+}
+
+/** Whether `node` is what the `Thread(…)` now being started runs: a call or a lambda. */
+export function runs_in_started_task(node: BaseNode, status: CheckStatus): boolean {
+	const task = status.started_task as FunctionCallNode | undefined;
+	return task?.node_type === "func_call" && task.params[0] === node;
 }
 
 /**

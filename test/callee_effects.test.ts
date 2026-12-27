@@ -569,6 +569,56 @@ pub func main = (Init init) {
 		).toEqual(["lock_already_held"]);
 	});
 
+	const JOBS = `
+const jobs = Locked(0)
+const other = Locked(0)
+func work = (Locked<int> lock) {
+	with(lock) (ref n) {
+		n += 1
+	}
+}
+func wait_for = (Locked<int> lock) {
+	async {
+		Thread(work(lock)).start()
+	}
+}
+`;
+	const in_main = (body: string) =>
+		codes(`${JOBS}
+pub func main = (Init init) {
+${body}
+}
+`);
+
+	test.each([
+		["a helper that waits for a task taking it", "with(jobs) (ref n) {\nwait_for(jobs)\nn += 1\n}"],
+		[
+			"a task the block waits for",
+			"with(jobs) (ref n) {\nasync {\nThread(work(jobs)).start()\n}\nn += 1\n}",
+		],
+		[
+			"a named nursery",
+			"with(jobs) (ref n) {\nasync pool {\npool.start(Thread(work(jobs)))\n}\nn += 1\n}",
+		],
+		[
+			"a lambda task",
+			"with(jobs) (ref n) {\nasync {\nThread(() => work(jobs)).start()\n}\nn += 1\n}",
+		],
+	])("%s", (_name, body) => {
+		expect(in_main(body)).toEqual(["lock_already_held"]);
+	});
+
+	test.each([
+		["another lock", "with(jobs) (ref n) {\nwait_for(other)\nn += 1\n}"],
+		["after the with", "with(jobs) (ref n) {\nn += 1\n}\nwait_for(jobs)"],
+		[
+			"a with inside the async block",
+			"async {\nwith(jobs) (ref n) {\nThread(work(jobs)).start()\nn += 1\n}\n}",
+		],
+	])("no deadlock: %s", (_name, body) => {
+		expect(in_main(body)).toEqual([]);
+	});
+
 	test("through two methods", () => {
 		expect(
 			codes(`

@@ -281,6 +281,10 @@ export default interface CheckStatus {
 	 * last — a nested `with` on one of them would deadlock.
 	 */
 	with_targets?: string[];
+	/** Those an enclosing `with` holds while the innermost `async` block waits. */
+	locks_held_by_async?: string[];
+	/** The `Thread(…)` that the `.start()` being checked starts. */
+	started_task?: import("../nodes/BaseNode.ts").default;
 	/** The call a `Thread(f(x))` wraps, while it is checked: it runs later. */
 	spawned_call?: import("../nodes/BaseNode.ts").default;
 	/**
