@@ -1656,3 +1656,22 @@ Console.write("\\{text}|\\{lower}|\\{upper}|\\{"".to_lowercase()}|\\{"LIT".to_lo
 		{ audit: true },
 	);
 });
+
+describe("the known length of a string literal", () => {
+	const check_body = (body: string): string[] =>
+		parse_raw(`import System\n\npub func main = () {\n${body}\n}\n`).errors.map((e) => e.code);
+
+	test.each([
+		["at its declaration", `\tconst s = "\\n\\n"\n\ts.at(2)`],
+		["after an assignment", `\tvar s = "abc"\n\ts = "\\n\\n"\n\ts.at(2)`],
+	])("an escape is one byte: %s", (_, body) => {
+		expect(check_body(body)).toEqual(["parameter_constraint_not_satisfied"]);
+		expect(check_body(body.replace("at(2)", "at(1)"))).toEqual([]);
+	});
+
+	test("a loop over one with escapes and wide characters", () => {
+		expect(check_body(`\tconst s = "\\n\\té"\n\tfor i of 0..s.length {\n\t\ts.at(i)\n\t}`)).toEqual(
+			[],
+		);
+	});
+});

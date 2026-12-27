@@ -1,6 +1,7 @@
 import add_error from "../add_error.ts";
 import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
+import string_literal_length from "../build_common/string_literal_length.ts";
 import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
 import { ALL_FLOAT_TYPES, ALL_INT_TYPES } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -1146,7 +1147,7 @@ export default function check_assignment_node(
 			(assign.right_value as any).value.endsWith('"')
 		) {
 			const lit = (assign.right_value as any).value;
-			const len = lit.length - 2; // strip surrounding quotes
+			const len = string_literal_length(lit);
 			left_value.type.length = new ValueNode(
 				assign.right_value.start,
 				len.toString(),

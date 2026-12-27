@@ -2,6 +2,7 @@ import add_error from "../add_error.ts";
 import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
+import string_literal_length from "../build_common/string_literal_length.ts";
 import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
 import { get_built_in_type, is_int_type, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -1140,7 +1141,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			(decl.value as any).value.endsWith('"')
 		) {
 			const lit = (decl.value as any).value;
-			const len = lit.length - 2; // strip surrounding quotes
+			const len = string_literal_length(lit);
 			decl.type.length = new ValueNode(decl.value.start, len.toString(), new Type("int"));
 		}
 
