@@ -1184,10 +1184,3 @@ built only for the site and not be tracked.
 `const t = [doc.head(), "x"]`, where `head` is `(self, out view string)`, passes
 `nomen check` and fails in clang: the literal is built as `nomen_string t[]` from a
 `nomen_view` (2026-12-26).
-
-## The cancel watchdog may read a finished task
-
-`__nomen_cwatch_main` (`src/build_common/cancel_watch_runtime.ts`) reads the future a
-parked fiber waits for, holding `__nomen_fq_mu`. `__nomen_fiber_schedule` claims a
-fiber without that lock, so the fiber can wake and free the future in between. Found by
-reading (2026-12-26); it needs a cancelled task that is overdue at that moment.

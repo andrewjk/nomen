@@ -55,6 +55,20 @@ static void __nomen_cwatch_start(void);
 /** The watchdog: spliced after the fiber registry and the cancel wake. */
 export function cancel_watch_dog(): string {
 	return `static long long __nomen_cwatch_grace = 0;
+// Set while the watchdog reads the futures parked fibers wait for.
+static int __nomen_cwatch_scanning = 0;
+// A fiber is back from its wait and may free the future. A scan that began
+// first may have read park_obj, so let it finish; one that begins later reads
+// NULL. (Waking a fiber doesn't take fq_mu, so being PARKED under it doesn't
+// mean that it stays so.)
+static void __nomen_fiber_unpark_future(struct nomen_fiber *self) {
+	self->park_kind = NULL;
+	self->park_obj = NULL;
+	if (__atomic_load_n(&__nomen_cwatch_scanning, __ATOMIC_SEQ_CST)) {
+		pthread_mutex_lock(&__nomen_fq_mu);
+		pthread_mutex_unlock(&__nomen_fq_mu);
+	}
+}
 static long long __nomen_cwatch_now_ms(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -82,8 +96,8 @@ static void *__nomen_cwatch_main(void *arg) {
 		long long now = __nomen_cwatch_now_ms();
 		const char *stuck = NULL;
 		// A waiter keeps its future alive while it is listed: a thread drops
-		// its record before returning, and a fiber still PARKED under fq_mu
-		// has not been woken from the wait.
+		// its record before returning, and a woken fiber clears park_obj and
+		// then waits for this scan (__nomen_fiber_unpark_future).
 		pthread_mutex_lock(&__nomen_cwait_mu);
 		for (struct nomen_cancel_wait *w = __nomen_cwait_head; w && !stuck; w = w->next) {
 			if (__nomen_cwatch_overdue(w->f, now)) stuck = w->f->name;
@@ -91,6 +105,7 @@ static void *__nomen_cwatch_main(void *arg) {
 		pthread_mutex_unlock(&__nomen_cwait_mu);
 		if (!stuck) {
 			pthread_mutex_lock(&__nomen_fq_mu);
+			__atomic_store_n(&__nomen_cwatch_scanning, 1, __ATOMIC_SEQ_CST);
 			for (struct nomen_fiber *fb = __nomen_fiber_all; fb && !stuck; fb = fb->all_next) {
 				// Read once: a woken fiber clears it.
 				const char *kind = fb->park_kind;
@@ -99,6 +114,7 @@ static void *__nomen_cwatch_main(void *arg) {
 				struct nomen_future *f = (struct nomen_future *)fb->park_obj;
 				if (f && __nomen_cwatch_overdue(f, now)) stuck = f->name;
 			}
+			__atomic_store_n(&__nomen_cwatch_scanning, 0, __ATOMIC_SEQ_CST);
 			pthread_mutex_unlock(&__nomen_fq_mu);
 		}
 		if (stuck) {

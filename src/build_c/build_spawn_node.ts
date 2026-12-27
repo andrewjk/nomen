@@ -994,7 +994,7 @@ static __attribute__((noinline)) void __nomen_fiber_park_on_future(struct nomen_
 		pthread_mutex_unlock(&f->mu);
 		if (join) __nomen_fiber_pause();
 		else __nomen_fiber_pause_cancellable();
-		self->park_kind = NULL;
+		__nomen_fiber_unpark_future(self);
 		pthread_mutex_lock(&f->mu);
 		// Still listed when the wake was not the completion's: unlink.
 		struct nomen_fiber **p = &f->fiber_waiters;

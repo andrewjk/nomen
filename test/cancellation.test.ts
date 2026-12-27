@@ -197,6 +197,52 @@ pub func main = () {
 			});
 		}
 
+		// The watchdog looks at the task a parked coroutine waits for, here while
+		// that takes its time to stop. The coroutine frees it once it wakes, which
+		// has to be after the watchdog is done with it: `npm run test:sanitize --
+		// --thread cancellation` reports it if not.
+		batch.test(
+			"a coroutine waits for a task that is slow to stop",
+			`
+import System
+
+func slow = (int n, out int) {
+	var i = n
+	while !Task.current_cancelled() {
+		i = (i + 1) % 1000
+	}
+	const start = Time.now_ms()
+	while Time.now_ms() - start < 80 {
+		i = (i + 1) % 1000
+	}
+	return i
+}
+
+func outer = (int n, out int) {
+	var total = 0
+	for k of 0 .. 3 {
+		async {
+			var t = Coroutine(slow(n)).start()
+			t.cancel()
+			t.wait()
+			total += 1
+		}
+	}
+	return total
+}
+
+pub func main = () {
+	async {
+		var o = Coroutine(outer(1)).start()
+		Console.write_line("\\{o.result() !! 0}")
+	}
+}
+`,
+			"cancel_watch_slow",
+			"3\n",
+			{ raw: true },
+		);
+
 		batch.test(
 			"a task that checks its cancellation is never reported",
 			`
