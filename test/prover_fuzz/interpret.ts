@@ -115,6 +115,7 @@ export function run_unit(unit: Unit, input: Input): Outcome {
 					case "/":
 						return wrap(a / b);
 					case "%":
+						if (b === 0n) throw new Violated({ what: `${print_expr(e)} divides by 0` });
 						return a % b;
 					case "&":
 						return a & b;

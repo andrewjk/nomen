@@ -353,9 +353,78 @@ export function generate_unit(seed: number, id: number): Unit {
 		];
 	};
 
+	/** Go round a list with `i = (i + 1) % xs.length`. */
+	const wrapped = (s: Scope): Stmt[] => {
+		const list = pick(s.lists);
+		const [w, i] = [fresh("w"), fresh("i")];
+		const kept = { ...s, ints: [...s.ints, w], mutable: [...s.mutable, w] };
+		const inner = { ...kept, ints: [...kept.ints, i], in_loop: true };
+		const next = bin(nearly("+", "-"), ref(w), num(nearly(1, 2, 3)));
+		const step: Stmt = {
+			k: "set",
+			name: w,
+			op: "=",
+			value: bin("%", next, nearly(len(list), len(pick(s.lists)), num(3))),
+		};
+		const at = add_read(chance(0.93) ? list : pick(s.lists), ref(w));
+		const body = chance(0.7) ? [at, step] : [step, at];
+		return [
+			{ k: "var", name: w, value: nearly(num(0), num(1), ref(pick(s.ints))) },
+			{
+				k: "if",
+				cond: cmp(nearly(">", ">=", "!="), len(list), num(0)),
+				body: [
+					{
+						k: "for",
+						name: i,
+						from: num(0),
+						to: num(7),
+						body: [...body, ...maybe_change(inner, 0.2)],
+					},
+					...maybe_change(kept, 0.15),
+					...(chance(0.4) ? [at] : []),
+				],
+			},
+		];
+	};
+
+	/** Count up to a limit, perhaps stopping early, and use the count afterwards. */
+	const counted = (s: Scope): Stmt[] => {
+		const list = pick(s.lists);
+		const n = fresh("n");
+		const kept = { ...s, ints: [...s.ints, n], mutable: [...s.mutable, n] };
+		const inner = { ...kept, in_loop: true };
+		const go = cmp(
+			nearly("<", "<=", "!="),
+			ref(n),
+			nearly(len(list), len(pick(s.lists)), ref("a")),
+		);
+		const stop: Stmt = { k: "if", cond: any_cond(inner), body: [{ k: "break" }] };
+		return [
+			{ k: "var", name: n, value: nearly(num(0), num(1), ref(pick(s.ints))) },
+			{
+				k: "while",
+				cond: chance(0.5) ? go : both(go, any_cond(inner)),
+				body: [
+					...(chance(0.4) ? [stop] : []),
+					...maybe_change(inner, 0.15),
+					{ k: "set", name: n, op: "+=", value: num(nearly(1, 2)) },
+				],
+			},
+			...maybe_change(kept, 0.15),
+			{
+				k: "if",
+				cond: cmp(nearly(">", ">="), ref(n), num(0)),
+				body: [add_read(list, nearly(bin("-", ref(n), num(1)), ref(n)))],
+			},
+		];
+	};
+
 	/** Guard and read, in one of the shapes the checker reasons about. */
 	const probe = (s: Scope, depth: number): Stmt[] => {
-		if (depth > 0 && chance(0.35)) return pick([search, countdown, grid, remembered])(s);
+		if (depth > 0 && chance(0.35)) {
+			return pick([search, countdown, grid, remembered, wrapped, counted])(s);
+		}
 		const list = pick(s.lists);
 		const e = index(s);
 		const c = guard(e, list, s);
