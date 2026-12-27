@@ -9,6 +9,7 @@ import {
 	is_float_type,
 	is_int_type,
 	is_negatable_type,
+	UINT_TYPES,
 } from "../built_in_types.ts";
 import { is_int_literal, parse_int_literal, parse_int_literal_bigint } from "../int_literal.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -33,6 +34,7 @@ import OperationNode, { type Operator } from "../nodes/OperationNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import { is_early_exit_op } from "../parse/utils/lower_early_exits.ts";
+import { can_implicit_cast } from "./check_cast_node.ts";
 import { is_inside_core_method } from "./check_function_call.ts";
 import { monomorphize } from "./check_function_call_node.ts";
 import check_if_else_node from "./check_if_else_node.ts";
@@ -46,7 +48,12 @@ import { member_case_name } from "./utils/error_member.ts";
 import { keep_left_first } from "./utils/eval_order.ts";
 import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
 import flatten_string_concat from "./utils/flatten_string_concat.ts";
-import { expr_to_string, restore_all_bounds, snapshot_all_bounds } from "./utils/flow_bounds.ts";
+import {
+	expr_to_string,
+	is_never_zero,
+	restore_all_bounds,
+	snapshot_all_bounds,
+} from "./utils/flow_bounds.ts";
 import fold_int_constant, {
 	coercion_value,
 	fits_int_type,
@@ -1263,6 +1270,19 @@ function operator_to_func_name(op: string): string | undefined {
 	}
 }
 
+/** The value under any parentheses and casts that keep it (`n as int` of an `int32`). */
+function uncast(node: BaseNode, status: CheckStatus): BaseNode {
+	node = ungroup(node);
+	if (node.node_type !== "cast") return node;
+	const { value, target_type } = node as CastNode;
+	const from = type_from_value_node(value, status);
+	const to = target_type.name;
+	const is_wider = can_implicit_cast(from.name, to);
+	// A negative number doesn't survive becoming unsigned, whatever the width.
+	const loses_sign = UINT_TYPES.includes(to) && !UINT_TYPES.includes(from.name);
+	return from.name === to || (is_wider && !loses_sign) ? uncast(value, status) : node;
+}
+
 /**
  * Verify the declared parameter contract of an operator function against the
  * operation's right operand (`a OP b`): the non-self parameter is bound to
@@ -1288,8 +1308,20 @@ function verify_operator_param_constraint(
 	const other_param = func.params.find((p) => !p.is_self_param && p.constraint);
 	if (!other_param?.constraint) return;
 	const saved_values_length = status.values.length;
-	const arg_name = value_from_value_node(op.right_value);
-	const arg_decl = arg_name ? status.values.findLast((v) => v.name === arg_name) : undefined;
+	const right = uncast(op.right_value, status);
+	const root_name = right.node_type === "access" ? value_from_value_node(right) : undefined;
+	const path = root_name ? expr_to_string(right, status) : undefined;
+	const root = path ? status.values.findLast((v) => v.name === root_name) : undefined;
+	// What is known of `r.n` is kept by its path: the lists on `r` don't say which
+	// field they are about.
+	const facts = path ? root?.path_bounds?.get(path) : undefined;
+	const arg_decl =
+		right.node_type === "value"
+			? status.values.findLast((v) => v.name === (right as ValueNode).value)
+			: undefined;
+	const is_nonzero = path
+		? !!root?.nonzero_exprs?.includes(path) || is_never_zero(path, status)
+		: !!arg_decl?.nonzero_exprs?.length;
 	status.values.push({
 		declaration: "const",
 		name: other_param.name,
@@ -1297,21 +1329,17 @@ function verify_operator_param_constraint(
 		is_set: true,
 		const_value:
 			arg_decl?.const_value ??
-			(op.right_value.node_type === "value" &&
-			/^[+-]?\d+$/.test((op.right_value as ValueNode).value)
-				? parseInt((op.right_value as ValueNode).value, 10)
+			(right.node_type === "value" && /^[+-]?\d+$/.test((right as ValueNode).value)
+				? parseInt((right as ValueNode).value, 10)
 				: undefined),
-		range_lower: arg_decl?.range_lower,
-		range_upper: arg_decl?.range_upper,
-		upper_bound_exprs: arg_decl?.upper_bound_exprs,
-		lower_bound_exprs: arg_decl?.lower_bound_exprs,
-		upper_bound_inclusive_exprs: arg_decl?.upper_bound_inclusive_exprs,
-		lower_bound_inclusive_exprs: arg_decl?.lower_bound_inclusive_exprs,
-		nonzero_exprs: arg_decl?.nonzero_exprs?.map(() => other_param.name),
-		alias_of:
-			!arg_name && op.right_value.node_type === "access"
-				? expr_to_string(op.right_value, status)
-				: undefined,
+		range_lower: arg_decl?.range_lower ?? facts?.range_lower,
+		range_upper: arg_decl?.range_upper ?? facts?.range_upper,
+		upper_bound_exprs: arg_decl?.upper_bound_exprs ?? facts?.upper,
+		lower_bound_exprs: arg_decl?.lower_bound_exprs ?? facts?.lower,
+		upper_bound_inclusive_exprs: arg_decl?.upper_bound_inclusive_exprs ?? facts?.upper_inclusive,
+		lower_bound_inclusive_exprs: arg_decl?.lower_bound_inclusive_exprs ?? facts?.lower_inclusive,
+		nonzero_exprs: is_nonzero ? [other_param.name] : undefined,
+		alias_of: path,
 	});
 	// Push self so the constraint can reference self fields.
 	const self_path = expr_to_string(op.left_value, status);

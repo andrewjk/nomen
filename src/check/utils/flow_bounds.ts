@@ -2336,6 +2336,10 @@ function change_field(
 		decl.path_bounds = map;
 	}
 	invalidate_token_facts(len_path, status, k !== undefined && k >= 0);
+	// `!= 0` survives growth only from above zero: -1 may grow to 0.
+	if (!(k !== undefined && k >= 0 && is_never_negative(len_path, status))) {
+		decl.nonzero_exprs = decl.nonzero_exprs?.filter((e) => e !== len_path);
+	}
 	// A snapshot (`const n = xs.length`) still holds the OLD value: its own
 	// facts stay true of it, but it no longer equals the field, so the link
 	// that lets its facts stand for the field's is cut.
@@ -2528,6 +2532,7 @@ function field_paths_under(path: string, status: CheckStatus): Set<string> {
 		scan(v.lower_bound_exprs);
 		scan(v.lower_bound_inclusive_exprs);
 		scan([v.upper_bound_expr, v.lower_bound_expr, v.alias_of]);
+		scan(v.nonzero_exprs);
 		if (v.path_bounds) scan([...v.path_bounds.keys()]);
 	}
 	// A const field never changes after construction; a missing field has

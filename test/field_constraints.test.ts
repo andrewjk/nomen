@@ -12,6 +12,7 @@ const errors = (source: string): string[] =>
 	);
 
 const INDEX = "Parameter constraint cannot be verified: index";
+const DIVISOR = "Parameter constraint cannot be verified: divisor";
 
 /** Reads `xs` at `index`, guarded from above only. */
 const reads = (fields: string, index = "r.pos", before = "") => `struct R {
@@ -106,6 +107,41 @@ struct Out {
 		expect(errors(source(""))).toEqual([INDEX]);
 		expect(errors(source(": pos >= 0"))).toEqual([]);
 	});
+
+	test("a divisor", () => {
+		const divides = (constraint: string, by = "r.n", before = "") => `struct R {
+	var int n${constraint}
+	var int m
+}
+func f = (R r, int k, out int) {
+	${before}
+	return k / ${by}
+}`;
+		expect(errors(divides(": n > 0"))).toEqual([]);
+		expect(errors(divides(": n != 0"))).toEqual([]);
+		expect(errors(divides(": n < 0"))).toEqual([]);
+		expect(errors(divides(": n > 0", "n", "const n = r.n"))).toEqual([]);
+		expect(errors(divides(": n >= 0"))).toEqual([DIVISOR]);
+		expect(errors(divides(": n != 1"))).toEqual([DIVISOR]);
+		expect(errors(divides(": n > 0", "(r.n - 1)"))).toEqual([DIVISOR]);
+		expect(errors(divides(": n > 0", "n", "var n = r.n\n\tn -= 1"))).toEqual([DIVISOR]);
+	});
+});
+
+test("a guard on one field says nothing of another", () => {
+	const divides = (guard: string, by: string) => `struct R {
+	var int n
+	var int m
+}
+func f = (R r, int k, out int) {
+	if ${guard} { return k / ${by} }
+	return 0
+}`;
+	expect(errors(divides("r.n != 0", "r.n"))).toEqual([]);
+	expect(errors(divides("r.n > 0", "(r.n)"))).toEqual([]);
+	expect(errors(divides("r.n != 0", "r.m"))).toEqual([DIVISOR]);
+	expect(errors(divides("r.n > 0", "r.m"))).toEqual([DIVISOR]);
+	expect(errors(divides("r.n > 0", "(r.m)"))).toEqual([DIVISOR]);
 });
 
 test("a generic struct's constructor checks its arguments", () => {
@@ -242,6 +278,46 @@ pub func main = () {
 	{ raw: true },
 );
 
+describe("a declared effect speaks only for its own field", () => {
+	const program = (body: string) => `struct P {
+	var int a: a >= 0 = 0
+	var int b = 0
+	readonly int c = 0
+	func set = (ref self, int n, out: self.a += 0) {
+		if self.a < 9 { self.a += 1 }
+		self.b = n
+	}
+	func at = (self, int i: i >= 0 && i < self.a, out int) => i
+	func at_c = (self, int i: i >= 0 && i < self.c, out int) => i
+}
+func set_b = (ref P p, int n, out: p.a += 0) { p.b = n }
+func f = (ref P p, int[] xs, int i, out int) {
+	var t = 0
+	${body}
+	return t
+}`;
+
+	test.each([
+		"if i >= 0 && i < p.a { p.set(100)\n\t\treturn p.at(i) }",
+		"if i >= 0 && i < p.c { p.set(100)\n\t\treturn p.at_c(i) }",
+		"if p.a != 0 { p.set(0)\n\t\treturn 9 / p.a }",
+		"if i >= 0 && i < p.a { for j of 0..3 { t += p.at(i)\n\t\tp.set(100) } }",
+	])("kept: %s", (body) => {
+		expect(errors(program(body))).toEqual([]);
+	});
+
+	const in_range = "p.b >= 0 && p.b < xs.length";
+	test.each([
+		[INDEX, `if ${in_range} { p.set(100)\n\t\treturn xs.at(p.b) }`],
+		[INDEX, `if ${in_range} { set_b(ref p, 100)\n\t\treturn xs.at(p.b) }`],
+		[INDEX, `if ${in_range} { for j of 0..3 { t += xs.at(p.b)\n\t\tp.set(100) } }`],
+		[INDEX, `if ${in_range} { for j of 0..3 { p.set(100) }\n\t\treturn xs.at(p.b) }`],
+		[DIVISOR, "if p.b != 0 { p.set(0)\n\t\treturn 9 / p.b }"],
+	])("dropped (%s): %s", (message, body) => {
+		expect(errors(program(body))).toEqual([message]);
+	});
+});
+
 test("adding to a field that is at least 0 may wrap", () => {
 	const adds = (body: string) => `struct R {
 	const int cap: cap > 0
@@ -250,4 +326,31 @@ test("adding to a field that is at least 0 may wrap", () => {
 }`;
 	expect(errors(adds("if self.n < self.cap { self.n += 1 }"))).toEqual([]);
 	expect(errors(adds("self.n += 1"))).toEqual(["Constraint cannot be verified: n"]);
+});
+
+test("a call may make a field zero again", () => {
+	const source = (call: string) => `struct R {
+	var int n = 0
+	func set = (ref self, int n) { self.n = n }
+	func get = (self, out int) => self.n
+}
+func f = (ref R r, int k, out int) {
+	if r.n != 0 {
+		${call}
+		return k / r.n
+	}
+	return 0
+}`;
+	expect(errors(source("r.get()"))).toEqual([]);
+	expect(errors(source("r.set(0)"))).toEqual([DIVISOR]);
+});
+
+test("a divisor keeps what is known of it through a wider cast only", () => {
+	const source = (type: string, cast: string) => `func f = (${type} n, int k, out int) {
+	if n != 0 { return k / (n as ${cast}) }
+	return 0
+}`;
+	expect(errors(source("int32", "int"))).toEqual([]);
+	// 256 becomes 0.
+	expect(errors(source("int", "int8"))).toContain(DIVISOR);
 });
