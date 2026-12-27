@@ -285,7 +285,10 @@ test("stable list truncate -- aarch64 destroy_at zeroes small slots with stores"
 		const body = aarch64_function(result.code, `Buffer_${elem}_destroy_at`);
 		expect(body, elem).not.toContain("bl _memset");
 	}
-	expect(aarch64_function(result.code, "Buffer_P72_destroy_at")).toContain("bl _memset");
+	// Bigger ones clear in place too (asm_inline_copies.ts).
+	const body = aarch64_function(result.code, "Buffer_P72_destroy_at");
+	expect(body).not.toContain("bl _memset");
+	expect(body).toContain("stp q16, q16, [x0, #32]");
 });
 
 /** The body of `StableList_<elem>_truncate` — the asm label's lines, or the

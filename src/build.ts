@@ -38,6 +38,7 @@ import { fp_pairs_lines } from "./build_aarch64/asm_fp_pairs.ts";
 import { fp_values_early_lines, fp_values_lines } from "./build_aarch64/asm_fp_values.ts";
 import { global_copy_prop_lines } from "./build_aarch64/asm_global_copy_prop.ts";
 import { convert_loop_invariant_branches_lines } from "./build_aarch64/asm_if_convert.ts";
+import { inline_copies_lines } from "./build_aarch64/asm_inline_copies.ts";
 import { remove_inline_rebinds_lines } from "./build_aarch64/asm_inline_rebind.ts";
 import { thread_jumps_lines } from "./build_aarch64/asm_jump_thread.ts";
 import { rewrite_large_frame_offsets_lines } from "./build_aarch64/asm_large_frame.ts";
@@ -1476,6 +1477,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		// take the last read of a slot.
 		step(fp_values_lines);
 		step(unread_stores_lines);
+		// Small structs are copied and cleared in place, not by calls (see
+		// asm_inline_copies.ts).
+		step(inline_copies_lines);
 		// Values parked in callee-saved registers that no call crosses move
 		// to scratch ones, saves and all (see asm_save_free_regs.ts).
 		step(save_free_regs_lines);

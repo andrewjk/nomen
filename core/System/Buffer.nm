@@ -865,7 +865,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 				ldp x4, x3, [sp], #16
 				mov x0, x4
 				mov x1, #0
-				mov x2, x3
+				mov x2, #T_SIZE
 				bl _memset
 				.Lbuffer_take_T_end:
 			}
