@@ -42,7 +42,7 @@ pub mv struct Map<TK: Hashable + Equatable, TV>: Copyable, KeyBorrowable<TK, TV>
 	/**
 	 * The number of entries in the map.
 	 **/
-	var length = 0
+	var int length: length >= 0 = 0
 	/**
 	 * The key slots of the hash table (internal storage; unused slots hold no key).
 	 **/

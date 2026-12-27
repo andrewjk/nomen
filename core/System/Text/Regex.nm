@@ -2565,7 +2565,7 @@ pub mv struct RegexMatch {
 	/**
 	 * The match's length in bytes.
 	 **/
-	var length = 0
+	var int length: length >= 0 = 0
 	/**
 	 * The matched text ("" when not found).
 	 **/

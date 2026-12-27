@@ -17,7 +17,7 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	/**
 	 * The number of values in the set.
 	 **/
-	var length = 0
+	var int length: length >= 0 = 0
 	/**
 	 * The value slots of the hash table (internal storage).
 	 **/

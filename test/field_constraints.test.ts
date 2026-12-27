@@ -11,6 +11,103 @@ const errors = (source: string): string[] =>
 		(e) => e.message.split("\n")[0],
 	);
 
+const INDEX = "Parameter constraint cannot be verified: index";
+
+/** Reads `xs` at `index`, guarded from above only. */
+const reads = (fields: string, index = "r.pos", before = "") => `struct R {
+	${fields}
+}
+func f = (ref R r, int[] xs, int n, out int) {
+	${before}
+	if ${index} < xs.length { return xs.at(${index}) }
+	return 0
+}`;
+
+describe("a field's constraint is a fact", () => {
+	test.each([
+		["at least zero", reads("var int pos: pos >= 0")],
+		["the other way round", reads("var int pos: 0 <= pos")],
+		["one of several", reads("var int pos: pos < 9 && pos > 0")],
+		["a const field", reads("const int pos: pos >= 0")],
+		[
+			"less than its least value",
+			`struct R {
+	var int pos: pos >= 2
+}
+func f = (R r, int[] xs, out int) {
+	if r.pos < xs.length { return xs.at(r.pos - 2) }
+	return 0
+}`,
+		],
+		["through a local", reads("var int pos: pos >= 0", "p", "const p = r.pos")],
+		["after a write", reads("var int pos: pos >= 0", "r.pos", "if n >= 0 { r.pos = n }")],
+		[
+			"of a field's field",
+			`${reads("var int pos: pos >= 0")}
+struct Q {
+	var R r
+}
+func g = (Q q, int[] xs, out int) {
+	if q.r.pos < xs.length { return xs.at(q.r.pos) }
+	return 0
+}`,
+		],
+		[
+			"in its own method",
+			`struct R {
+	var int pos: pos >= 0
+	func read = (self, int[] xs, out int) {
+		if self.pos < xs.length { return xs.at(self.pos) }
+		return 0
+	}
+}`,
+		],
+		[
+			"in a generic struct",
+			`struct R<T> {
+	var int pos: pos >= 0
+	var T t
+}
+func f = (R<int> r, int[] xs, out int) {
+	if r.pos < xs.length { return xs.at(r.pos) }
+	return 0
+}`,
+		],
+	])("%s", (_, source) => {
+		expect(errors(source)).toEqual([]);
+	});
+
+	test.each([
+		["no constraint", reads("var int pos")],
+		["another field's", reads("var int pos\n\tvar int other: other >= 0")],
+		["one that allows less", reads("var int pos: pos >= -1")],
+		["less than its least value", reads("var int pos: pos >= 0", "r.pos - 1")],
+		["either of two", reads("var int pos: pos >= 0 || pos == -5")],
+		// Writing `low` doesn't check `pos` again.
+		["against another field", reads("var int low: low >= 0\n\tvar int pos: pos >= low")],
+		["negated", reads("var int pos: !(pos >= 0)")],
+	])("not from %s", (_, source) => {
+		expect(errors(source)).toEqual([INDEX]);
+	});
+
+	test("a callee's own `self` doesn't lend its constraint", () => {
+		const source = (inner: string) => `struct In {
+	var int pos${inner}
+	func read = (self, int[] xs, out int) {
+		if self.pos < xs.length { return xs.at(self.pos) }
+		return 0
+	}
+}
+struct Out {
+	var int pos: pos >= 0
+	var In inner
+	func read = (self, int[] xs, out int) => self.inner.read(xs)
+}`;
+		expect(errors(source(""))).toEqual([INDEX]);
+		expect(errors(source(": pos >= 0"))).toEqual([]);
+	});
+});
+
 test("a generic struct's constructor checks its arguments", () => {
 	const makes = (call: string) => `struct R<T> {
 	var int pos: pos >= 0
@@ -144,3 +241,13 @@ pub func main = () {
 	"1 a 3 10 1.0 -7\n5 bc 3 20 2.5 -7",
 	{ raw: true },
 );
+
+test("adding to a field that is at least 0 may wrap", () => {
+	const adds = (body: string) => `struct R {
+	const int cap: cap > 0
+	var int n: n >= 0 = 0
+	func add = (ref self) { ${body} }
+}`;
+	expect(errors(adds("if self.n < self.cap { self.n += 1 }"))).toEqual([]);
+	expect(errors(adds("self.n += 1"))).toEqual(["Constraint cannot be verified: n"]);
+});

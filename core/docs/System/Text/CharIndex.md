@@ -9,7 +9,7 @@ A run of consecutive same-width multi-byte characters
 - `var int byte_index` — The byte offset where the run starts.
 - `var int char_start` — The character index where the run starts.
 - `var int width` — The UTF-8 length of each character in the run.
-- `var int count` — The number of characters in the run.
+- `var int count: count >= 0` — The number of characters in the run.
 
 ## `mv struct CharIndex`
 

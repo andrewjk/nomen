@@ -189,6 +189,9 @@ export function run_unit(unit: Unit, input: Input): Outcome {
 			case "new":
 				env.set(s.name, { i: expr(s.fields[0], env), j: expr(s.fields[1], env) });
 				return;
+			case "touch":
+				assign(`${s.name}.j`, expr(s.value, env), env);
+				return;
 			case "set": {
 				const value = expr(s.value, env);
 				const old = s.op === "=" ? 0n : (lookup(s.name, env) as bigint);

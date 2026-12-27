@@ -6,6 +6,7 @@ import type AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import { clone_type } from "../../nodes/clone_node.ts";
+import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
 import OperationNode from "../../nodes/OperationNode.ts";
 import Type from "../../nodes/Type.ts";
@@ -29,7 +30,6 @@ import type_from_value_node from "./type_from_value_node.ts";
 
 // Container fields whose values are always >= 0. Mirrors the same set in
 // evaluate_const_condition.ts (kept duplicated to avoid a circular import).
-const NON_NEGATIVE_FIELDS = new Set(["length", "cap", "count", "size"]);
 
 /**
  * Snapshot of the flow-sensitive bound fields on a StackValue, captured
@@ -746,8 +746,7 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
  */
 function raise_floor_past_zero(path: string, decl: StackValue, start: number, status: CheckStatus) {
 	if (path !== decl.name) {
-		// A container's own count is never negative.
-		if (!is_container_size(path, status)) return;
+		if (!is_never_negative(path, status)) return;
 	} else if (!decl.type || decl.type.is_array || !is_int_type(decl.type.name)) {
 		return;
 	} else if (!known_nonnegative(decl) || (decl.range_upper ?? Infinity) <= 1) {
@@ -1446,7 +1445,7 @@ function mentions(expr: string, name: string): boolean {
 function is_nonzero(node: BaseNode, status: CheckStatus): boolean {
 	const path = expr_to_string(node, status);
 	const decl = path && status.values.findLast((v) => v.name === path.split(".")[0]);
-	return !!decl && !!decl.nonzero_exprs?.includes(path);
+	return !!decl && (!!decl.nonzero_exprs?.includes(path) || is_never_zero(path, status));
 }
 
 function push_new(arr: string[] | undefined, expr: string): string[] {
@@ -1520,7 +1519,7 @@ export function track_assignment_bounds(
 
 	// 1) Field-access alias: `var int cap = self.keys.cap` → cap alias_of "self.keys.cap"
 	//    Lets bounds on `cap` flow through to verifications involving `self.keys.cap".
-	//    For non-negative fields (length/cap/count/size), also record explicit
+	//    For fields declared to be at least zero, also record explicit
 	//    inclusive bounds (`cap <= self.keys.cap`, `cap >= self.keys.cap`) and a
 	//    `range_lower = 0`. The alias alone is lossy: an if-else reconciliation
 	//    that copies the if-branch's state can lose `e <= text.length` for a
@@ -1534,7 +1533,8 @@ export function track_assignment_bounds(
 		const field_str = expr_to_string(value, status);
 		if (field_str) {
 			decl.alias_of = field_str;
-			if (is_container_size(field_str, status)) {
+			if (is_never_zero(field_str, status)) decl.nonzero_exprs = [decl.name];
+			if (is_never_negative(field_str, status)) {
 				if (!decl.upper_bound_inclusive_exprs) decl.upper_bound_inclusive_exprs = [];
 				if (!decl.upper_bound_inclusive_exprs.includes(field_str)) {
 					decl.upper_bound_inclusive_exprs.push(field_str);
@@ -2563,7 +2563,7 @@ function unchanged_fields(
 
 type StructLike = {
 	name: string;
-	fields: import("../../nodes/DeclarationNode.ts").default[];
+	fields: DeclarationNode[];
 };
 
 export function find_struct(
@@ -2580,20 +2580,109 @@ export function find_struct(
 	);
 }
 
-/**
- * Whether `path` is a container's own count (`xs.length`), which is never
- * negative. A program's own struct may keep any number in a field called `length`.
- */
-export function is_container_size(path: string, status: CheckStatus): boolean {
-	const dot = path.lastIndexOf(".");
-	if (dot < 0 || !NON_NEGATIVE_FIELDS.has(path.slice(dot + 1))) return false;
-	return is_container_path(path.slice(0, dot), status);
+/** The least and greatest a number can be, where either is known. */
+interface NumberRange {
+	lower?: number;
+	upper?: number;
+	/** Declared `!= 0`. */
+	is_nonzero?: boolean;
 }
 
 /**
- * Whether whatever is at `path` is a container. While a call's constraints are
- * checked, its parameters are in scope beside the caller's names, and a fact may be
- * about either `self`: both have to be one.
+ * What the declaration of the field at `path` says of its value: `length >= 0`
+ * holds for `xs.length` wherever it is read, since every write has to prove it.
+ *
+ * While a call's constraints are checked, its parameters are in scope beside the
+ * caller's names, and a fact may be about either `self`: both have to say it.
+ */
+export function declared_range(path: string, status: CheckStatus): NumberRange {
+	const [root, ...names] = path.split(".");
+	if (!names.length) return {};
+	const ranges = status.values
+		.filter((v) => v.name === root)
+		.map((v) => range_of_field(v.type, names, status));
+	if (!ranges.length) return {};
+	const lowers = ranges.map((r) => r.lower ?? -Infinity);
+	const uppers = ranges.map((r) => r.upper ?? Infinity);
+	return {
+		lower: finite(Math.min(...lowers)),
+		upper: finite(Math.max(...uppers)),
+		is_nonzero: ranges.every((r) => r.is_nonzero),
+	};
+}
+
+/** The same for the field that `names` leads to from a value of type `type`. */
+export function range_of_field(
+	type: Type | undefined,
+	names: string[],
+	status: CheckStatus,
+): NumberRange {
+	for (const [i, name] of names.entries()) {
+		if (!type || type.is_nullable) return {};
+		// (A string's length is built in: it has no declaration to say so.)
+		const is_string = type.name === "string" && !type.is_array;
+		if (is_string) return name === "length" ? { lower: 0 } : {};
+		const field = find_struct(type, status)?.fields.find((f) => f.name === name);
+		if (!field) return {};
+		if (i === names.length - 1) return constrained_range(field);
+		type = field.type;
+	}
+	return {};
+}
+
+/** The parts of a field's constraint that compare it with a number. */
+function constrained_range(field: DeclarationNode): NumberRange {
+	const range = { lower: -Infinity, upper: Infinity };
+	let is_nonzero = false;
+	const { type } = field;
+	if (type?.is_nullable || type?.is_array || (type?.name && !is_int_type(type.name))) return {};
+	const is_field = (node: BaseNode) =>
+		node.node_type === "value" && (node as ValueNode).value === field.name;
+	const visit = (node: BaseNode | undefined): void => {
+		while (node?.node_type === "grouped") node = (node as unknown as { value: BaseNode }).value;
+		if (node?.node_type !== "op") return;
+		const { op, left_value, right_value } = node as OperationNode;
+		if (op === "&&") {
+			visit(left_value);
+			visit(right_value);
+			return;
+		}
+		if (!left_value || !right_value) return;
+		const flipped = is_field(right_value);
+		if (!flipped && !is_field(left_value)) return;
+		const n = int_literal(flipped ? left_value : right_value);
+		if (n === undefined || !Number.isSafeInteger(n)) return;
+		const is = op === "==" ? op : /^[<>]=?$/.test(op) && flipped ? flip_comparison(op) : op;
+		if (is === "!=" && n === 0) is_nonzero = true;
+		if (is === ">" || is === ">=" || is === "==") {
+			range.lower = Math.max(range.lower, is === ">" ? n + 1 : n);
+		}
+		if (is === "<" || is === "<=" || is === "==") {
+			range.upper = Math.min(range.upper, is === "<" ? n - 1 : n);
+		}
+	};
+	visit(field.constraint);
+	is_nonzero ||= range.lower > 0 || range.upper < 0;
+	return { lower: finite(range.lower), upper: finite(range.upper), is_nonzero };
+}
+
+function finite(n: number): number | undefined {
+	return Number.isFinite(n) ? n : undefined;
+}
+
+/** Whether the field at `path` is declared to be at least zero. */
+export function is_never_negative(path: string, status: CheckStatus): boolean {
+	return (declared_range(path, status).lower ?? -1) >= 0;
+}
+
+/** Whether the field at `path` is declared not to be zero. */
+export function is_never_zero(path: string, status: CheckStatus): boolean {
+	return !!declared_range(path, status).is_nonzero;
+}
+
+/**
+ * Whether what is at `path` is a library container, whose length counts things in
+ * memory. (Both, where two values have the name: see `declared_range`.)
  */
 export function is_container_path(path: string, status: CheckStatus): boolean {
 	const [root, ...rest] = path.split(".");
@@ -2604,14 +2693,12 @@ export function is_container_path(path: string, status: CheckStatus): boolean {
 			for (const name of rest) {
 				type = find_struct(type, status)?.fields.find((f) => f.name === name)?.type;
 			}
-			return is_container(find_struct(type, status));
+			const owner = find_struct(type, status) as
+				| { is_library?: boolean; is_simple_type?: boolean }
+				| undefined;
+			// (None is found for an array or a view.)
+			return !owner || !!owner.is_simple_type || !!owner.is_library;
 		});
-}
-
-/** Whether a struct is the library's (or none was found: a view or an array). */
-export function is_container(struct: object | undefined): boolean {
-	const owner = struct as { is_library?: boolean; is_simple_type?: boolean } | undefined;
-	return !owner || !!owner.is_simple_type || !!owner.is_library;
 }
 
 /** The struct a dotted path's value is an instance of. */

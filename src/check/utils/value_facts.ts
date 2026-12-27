@@ -1,5 +1,4 @@
 import { is_int_type } from "../../built_in_types.ts";
-import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -13,11 +12,7 @@ import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
 import compound_index_bounds from "./compound_index_bounds.ts";
-import {
-	evaluate_numeric_or_bool,
-	literal_text,
-	NON_NEGATIVE_FIELDS,
-} from "./evaluate_const_condition.ts";
+import { evaluate_numeric_or_bool, literal_text } from "./evaluate_const_condition.ts";
 import { expr_to_string, int_literal, shift_offset_expr } from "./flow_bounds.ts";
 import { starts_counter, stays_in_range, subtracted_range } from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
@@ -259,26 +254,17 @@ export default function value_facts(
 			}
 		}
 	} else if (param.node_type === "access") {
-		// A non-negative field/method access arg like `xs.length`,
-		// `buf.cap`, `list.count()` is always >= 0, and an equality-style
+		// A field arg like `xs.length` or `buf.cap` may be declared to be
+		// >= 0, and an equality-style
 		// constraint (`count <= self.length`) can match it directly. Carry
 		// the access string as an alias so the constraint evaluator can
 		// recognise the non-negativity through the parameter name (the
 		// aliasing is also used by the alias-through-arithmetic path for
 		// `end <= self.length` against `end.alias_of = "text.length"`).
 		const access = param as AccessNode;
-		let field_name: string | undefined;
-		if (access.access.node_type === "access_field") {
-			field_name = (access.access as AccessFieldNode).name;
-		} else if (access.access.node_type === "access_func") {
-			field_name = (access.access as { name: string }).name;
-		}
 		// (A field is a place, so facts about `self.xs.length` meet a constraint
 		// on the parameter `self.xs` is passed for.)
-		if (
-			access.access.node_type === "access_field" ||
-			(field_name && NON_NEGATIVE_FIELDS.has(field_name))
-		) {
+		if (access.access.node_type === "access_field") {
 			alias_of = expr_to_string(param, status);
 		}
 		// A field-path argument like `p.a` carries the bounds recorded for

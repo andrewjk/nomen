@@ -23,7 +23,7 @@ pub mv struct SortedMap<TK: OrderedElement, TV>: Copyable, KeyBorrowable<TK, TV>
 	/**
 	 * The number of entries in the map.
 	 **/
-	var length = 0
+	var int length: length >= 0 = 0
 	/**
 	 * Each node's key (internal storage).
 	 **/

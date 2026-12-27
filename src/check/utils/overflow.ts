@@ -9,6 +9,7 @@ import {
 	expr_to_string,
 	field_at_path,
 	string_to_node,
+	declared_range,
 	is_container_path,
 } from "./flow_bounds.ts";
 
@@ -346,18 +347,18 @@ class Asker {
 		return undefined;
 	}
 
-	/** What a container's own size field says: `xs.length` is a length in memory. */
+	/** What a field's constraint says, and that `xs.length` is a length in memory. */
 	private path_limit(node: BaseNode, up: boolean): number | undefined {
 		if (node.node_type !== "access") return undefined;
 		const path = expr_to_string(node, this.status);
 		const dot = path?.lastIndexOf(".") ?? -1;
 		if (!path || dot < 0) return undefined;
-		const field = path.slice(dot + 1);
-		if (!SIZE_FIELDS.has(field)) return undefined;
-		if (up && !MEMORY_FIELDS.has(field)) return undefined;
+		const { lower, upper } = declared_range(path, this.status);
+		if (!up) return lower;
 		// A program's own struct may keep any number in a field called `length`.
-		if (!is_container_path(path.slice(0, dot), this.status)) return undefined;
-		return up ? LENGTH_MAX : 0;
+		const is_length =
+			MEMORY_FIELDS.has(path.slice(dot + 1)) && is_container_path(path.slice(0, dot), this.status);
+		return is_length ? Math.min(upper ?? LENGTH_MAX, LENGTH_MAX) : upper;
 	}
 
 	/** How far `node` can step in one direction because something lies beyond it. */
@@ -447,7 +448,6 @@ class Asker {
 	}
 }
 
-const SIZE_FIELDS = new Set(["length", "cap", "count", "size"]);
 const MEMORY_FIELDS = new Set(["length", "cap"]);
 
 function value_range(type: StackValue["type"] | undefined) {

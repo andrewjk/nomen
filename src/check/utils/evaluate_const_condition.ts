@@ -10,10 +10,9 @@ import type StackValue from "../StackValue.ts";
 import {
 	known_nonnegative,
 	expr_to_string,
-	find_struct,
-	is_container,
-	is_container_path,
-	is_container_size,
+	is_never_negative,
+	is_never_zero,
+	range_of_field,
 	known_path_value,
 	lookup_buffer_cap,
 	numeric_interval,
@@ -899,6 +898,9 @@ function evaluate_operation(
 				// The guard fact itself: the var's own canonical path. Dotted
 				// paths ("self.count") store on the base var keyed by path.
 				if (decl.nonzero_exprs?.includes(var_name)) return true;
+				// A field, or the parameter it is passed for, that is declared so.
+				const path = decl.name === var_name ? decl.alias_of : var_name;
+				if (path && /^\w+(\.\w+)+$/.test(path) && is_never_zero(path, status)) return true;
 				const numeric = (e: string | undefined): number | undefined =>
 					e !== undefined && /^-?\d+$/.test(e) ? parseInt(e, 10) : undefined;
 				for (const l of decl.lower_bound_exprs ?? []) {
@@ -1384,10 +1386,8 @@ export function literal_text(node: BaseNode, status: CheckStatus): string | unde
 	return is_enum ? `${owner}_${(access as AccessFieldNode).name}` : undefined;
 }
 
-export const NON_NEGATIVE_FIELDS = new Set(["length", "cap", "count", "size"]);
-
 /**
- * Does `node` read a container's length/capacity, which is always >= 0?
+ * Does `node` read a field that is declared to be >= 0, as a container's length is?
  *
  * Handles three forms:
  *   - A direct field/method access (`xs.length`, `buf.cap`, `list.count()`).
@@ -1418,7 +1418,7 @@ function is_nonnegative_access(
 				const field_path = m[1];
 				const offset_str = m[2];
 				if (!field_path.includes(".")) return false;
-				if (is_container_size(field_path, status)) {
+				if (is_never_negative(field_path, status)) {
 					if (!offset_str) return true;
 					const off = parseInt(offset_str.replace(/\s+/g, ""), 10);
 					return off >= 0;
@@ -1429,12 +1429,12 @@ function is_nonnegative_access(
 	}
 	if (node.node_type !== "access") return false;
 	const access = node as AccessNode;
-	const kind = access.access.node_type;
-	if (kind !== "access_field" && kind !== "access_func") return false;
-	if (!NON_NEGATIVE_FIELDS.has((access.access as { name: string }).name)) return false;
-	const path = expr_to_string(access.target, status);
-	if (path) return is_container_path(path, status);
-	return is_container(find_struct(type_from_value_node(access.target, status), status));
+	if (access.access.node_type !== "access_field") return false;
+	const path = expr_to_string(access, status);
+	if (path?.includes(".")) return is_never_negative(path, status);
+	const type = type_from_value_node(access.target, status);
+	const { name } = access.access as AccessFieldNode;
+	return (range_of_field(type, [name], status).lower ?? -1) >= 0;
 }
 
 /** Does `node` evaluate to the compile-time integer 0 (literal or const)? */

@@ -8,7 +8,7 @@ slots are filled yourself; most code should use `List` instead.
 
 **Members:**
 
-- `readonly cap = 0` — The number of slots. Read-only: only the buffer's own methods change it.
+- `readonly int cap: cap >= 0 = 0` — The number of slots. Read-only: only the buffer's own methods change it.
 - `func alloc = (ref self {}, int size, out int: out >= size && self.cap = size)` — Allocate `size` zeroed slots, replacing the current storage, and return the new capacity. Panics if `size` is negative.
 - `func grow = (ref self {}, int needed, out int: out >= needed && self.cap += 0)` — Grow to at least `needed` slots, keeping existing slots' contents, and return the new capacity.
 - `func load = (self, int i: i >= 0 && i < self.cap, ref out T)` — The value in slot `i` (a copy for strings and other owning values).

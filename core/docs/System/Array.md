@@ -6,7 +6,7 @@ A fixed-length array of values, created with a literal (`[1, 2, 3]`) and address
 
 **Members:**
 
-- `const int length` — The number of elements. Fixed when the array is created.
+- `const int length: length >= 0` — The number of elements. Fixed when the array is created.
 - `func #init = (self, ...T items)` — An array holding `items` in order (what an array literal like `[1, 2, 3]` creates).
 - `func at = (self, int index: index >= 0 && index < self.length, ref out T)` — The element at `index`. The index must be provably within `[0, length)`; use `at_or`, `at_or_null` or `at_or_panic` when it can't be proven at compile time.
 - `func first = (self: self.length > 0, ref out T)` — The first element. The array must be provably non-empty.

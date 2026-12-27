@@ -17,7 +17,7 @@ while jobs.length > 0 {
 
 **Members:**
 
-- `var length = 0` — The number of elements in the queue.
+- `var int length: length >= 0 = 0` — The number of elements in the queue.
 - `func push = (ref self { items }, mv T value, out: self.length += 1)` — Add `value` at the back. The value moves into the queue.
 - `func push_front = (ref self { items }, mv T value, out: self.length += 1)` — Add `value` at the front, so it is the next one `pop` returns. The value moves into the queue.
 - `func pop = (ref self { items }, mv out T: self.length -= 1)` — Remove and return the front element. Panics with "queue is empty" when there is none: check `length` first, or use `pop_or_null`.

@@ -737,7 +737,7 @@ describe("const and readonly fields under undeclared calls", () => {
 	// Buffer.grow's shape: the new capacity starts at the old one and only
 	// ever rises (a literal for an empty buffer, doubling), so `+= 0` holds.
 	test("a local that only rises from a snapshot verifies a never-shrinks effect", () => {
-		const grow = (bump: string) =>
+		const grow = (bump: string, constraint = ": size >= 0") =>
 			pool(
 				`pub func grow = (ref self, int needed, out: self.size += 0) {
 					if self.size >= needed {
@@ -751,9 +751,11 @@ describe("const and readonly fields under undeclared calls", () => {
 					self.size = next
 				}`,
 				"",
-			);
+			).replace("size = 0", `int size${constraint} = 0`);
 		expect(errors_of(grow("*= 2"))).toEqual([]);
 		expect(errors_of(grow("-= 1")).join(" ")).toContain("may shrink by any amount");
+		// Doubling a negative size would shrink it.
+		expect(errors_of(grow("*= 2", "")).join(" ")).toContain("may shrink by any amount");
 	});
 });
 

@@ -16,6 +16,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import {
 	expr_to_string,
 	field_kind,
+	is_never_negative,
 	type LengthChange,
 	readonly_int_fields_of,
 } from "./utils/flow_bounds.ts";
@@ -42,6 +43,8 @@ type State = {
 
 interface Ctx {
 	target: string;
+	/** The target is declared so (`length >= 0`). */
+	is_never_negative: boolean;
 	exits: { lo: number; eq?: string }[];
 	loops: { breaks: State[]; conts: State[] }[];
 }
@@ -62,7 +65,12 @@ export default function check_length_effects(func: FunctionNode, status: CheckSt
 	for (const effect of func.length_effects) {
 		const target = expr_to_string(effect.left_value);
 		if (!target) continue;
-		const ctx: Ctx = { target, exits: [], loops: [] };
+		const ctx: Ctx = {
+			target,
+			is_never_negative: is_never_negative(target, status),
+			exits: [],
+			loops: [],
+		};
 		const end = walk_all(func.statements, { lo: 0, snaps: new Map() }, ctx);
 		if (end) ctx.exits.push(end);
 
@@ -274,8 +282,7 @@ function walk(node: BaseNode, st: State, ctx: Ctx): State {
 			if (name) {
 				const off = value ? target_offset(value, ctx) : undefined;
 				if (off !== undefined && st.lo !== -Infinity) {
-					const field = ctx.target.slice(ctx.target.lastIndexOf(".") + 1);
-					st.snaps.set(name, { lo: st.lo + off, nonneg: off >= 0 && NON_NEGATIVE.has(field) });
+					st.snaps.set(name, { lo: st.lo + off, nonneg: off >= 0 && ctx.is_never_negative });
 				} else {
 					st.snaps.delete(name);
 				}
@@ -304,9 +311,6 @@ function walk(node: BaseNode, st: State, ctx: Ctx): State {
 	if (st && changes) st = apply_changes(changes, st, ctx);
 	return st;
 }
-
-/** Integer fields that are never negative (as flow_bounds assumes). */
-const NON_NEGATIVE = new Set(["length", "cap", "count", "size"]);
 
 /**
  * The if-branch state, with the upper bound its condition proves on a
@@ -419,7 +423,7 @@ function check_readonly_writes(func: FunctionNode, status: CheckStatus) {
 			"changes_readonly_field",
 			`'${func.name}' changes readonly field '${path}' without declaring it --> add 'out: ${path} = …' (or '+= k' / '-= k') to its signature`,
 			at,
-			declare_effect_quick_fix(func, path),
+			declare_effect_quick_fix(func, path, status),
 		);
 	};
 	const visit = (node: BaseNode | undefined | null) => {
@@ -454,8 +458,17 @@ function check_readonly_writes(func: FunctionNode, status: CheckStatus) {
  * `+= k` / `-= k` from the smallest net change. Undefined when the change
  * can't be pinned down (a store of a local, or an unknown call).
  */
-export function infer_effect(func: FunctionNode, target: string): string | undefined {
-	const ctx: Ctx = { target, exits: [], loops: [] };
+export function infer_effect(
+	func: FunctionNode,
+	target: string,
+	status: CheckStatus,
+): string | undefined {
+	const ctx: Ctx = {
+		target,
+		is_never_negative: is_never_negative(target, status),
+		exits: [],
+		loops: [],
+	};
 	const end = walk_all(func.statements, { lo: 0, snaps: new Map() }, ctx);
 	if (end) ctx.exits.push(end);
 	if (ctx.exits.length === 0) return undefined;
@@ -478,8 +491,12 @@ export function infer_effect(func: FunctionNode, target: string): string | undef
  * effect to the signature's `out` slot (` && …` after a contract, `: …`
  * after a bare return type, or a new `, out: …` before the `)`).
  */
-function declare_effect_quick_fix(func: FunctionNode, path: string): QuickFix | undefined {
-	const effect = infer_effect(func, path);
+function declare_effect_quick_fix(
+	func: FunctionNode,
+	path: string,
+	status: CheckStatus,
+): QuickFix | undefined {
+	const effect = infer_effect(func, path, status);
 	if (effect === undefined) return undefined;
 	const term = `${path} ${effect}`;
 	const title = `Declare \`out: ${term}\``;

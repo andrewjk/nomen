@@ -21,7 +21,10 @@ export type Cond =
 
 export type Stmt =
 	| { k: "var"; name: string; value: Expr }
-	| { k: "new"; name: string; fields: [Expr, Expr] }
+	/** A struct of two ints. With `low`, its `i` is declared `i >= 0`. */
+	| { k: "new"; name: string; fields: [Expr, Expr]; low?: boolean }
+	/** A method of a `low` struct that sets `j`, but declares only what it does to `i`. */
+	| { k: "touch"; name: string; value: Expr }
 	| { k: "set"; name: string; op: "=" | "+=" | "-="; value: Expr }
 	| { k: "if"; cond: Cond; body: Stmt[]; else?: Stmt[] }
 	| { k: "while"; cond: Cond; body: Stmt[] }
@@ -113,7 +116,11 @@ function print_stmt(s: Stmt, t: string): string[] {
 		case "var":
 			return [`${t}var ${s.name} = ${strip(print_expr(s.value))}`];
 		case "new":
-			return [`${t}var ${s.name} = Pos(${s.fields.map((f) => strip(print_expr(f))).join(", ")})`];
+			return [
+				`${t}var ${s.name} = ${s.low ? "Low" : "Pos"}(${s.fields.map((f) => strip(print_expr(f))).join(", ")})`,
+			];
+		case "touch":
+			return [`${t}${s.name}.touch(${strip(print_expr(s.value))})`];
 		case "set":
 			return [`${t}${s.name} ${s.op} ${strip(print_expr(s.value))}`];
 		case "if":
@@ -171,8 +178,13 @@ export function print_program(
 	units: Unit[],
 	main: string[] = [],
 ): { source: string; lines: [number, number][] } {
-	const parts = ["import System", "struct Pos {\n\tvar int i\n\tvar int j\n}"];
-	let line = 6;
+	const parts = [
+		"import System",
+		"struct Pos {\n\tvar int i\n\tvar int j\n}",
+		"struct Low {\n\tvar int i: i >= 0\n\tvar int j",
+		"\tfunc touch = (ref self, int n, out: self.i += 0) {\n\t\tself.j = n\n\t}\n}",
+	];
+	let line = parts.join("\n").split("\n").length + 1;
 	const lines: [number, number][] = [];
 	for (const u of units) {
 		const text = print_unit(u);

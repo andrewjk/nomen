@@ -65,5 +65,5 @@ A Regex.find result: whether the pattern matched, where, and what
 - `var found = false` — Whether the pattern matched.
 - `var start = 0` — The byte offset where the match starts (0 when not found).
 - `var end = 0` — The byte offset just past the match (0 when not found).
-- `var length = 0` — The match's length in bytes.
+- `var int length: length >= 0 = 0` — The match's length in bytes.
 - `mv text = ""` — The matched text ("" when not found).

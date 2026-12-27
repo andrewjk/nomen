@@ -8,7 +8,7 @@ and -1 means "no node".
 
 **Members:**
 
-- `var count = 0` — The number of nodes.
+- `var int count: count >= 0 = 0` — The number of nodes.
 - `func add = (ref self { lefts, parents, rights, values }, mv T value, out: self.count += 1)` — Store `value` as a new node with no parent or children; its index is the node count before the call.
 - `func set_left = (ref self { lefts, parents }, int idx, int left, out: self.count += 0)` — Make node `left` the left child of node `idx` (and set its parent). Panics when an index is out of range.
 - `func set_right = (ref self { parents, rights }, int idx, int right, out: self.count += 0)` — Make node `right` the right child of node `idx` (and set its parent). Panics when an index is out of range.

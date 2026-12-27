@@ -6,7 +6,7 @@ A growable, ordered list of values (`push`/`pop`/`at`)
 
 **Members:**
 
-- `var length = 0` — The number of elements in the list.
+- `var int length: length >= 0 = 0` — The number of elements in the list.
 - `func push = (ref self { items }, mv T value, out: self.length += 1)` — Append `value` to the end of the list, growing the storage when it is full. The value moves into the list.
 - `func pop = (ref self { items }, mv out T: self.length -= 1)` — Remove and return the last element. The list must not be empty (check `length` first).
 - `func at = (self, int i: i >= 0 && i < self.length, ref out T)` — The element at index `i`. The index must be provably within `[0, length)`; use `at_or`, `at_or_null` or `at_or_panic` when it can't be proven at compile time.

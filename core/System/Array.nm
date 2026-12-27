@@ -5,7 +5,7 @@ pub struct Array<T>: Viewable {
 	/**
 	 * The number of elements. Fixed when the array is created.
 	 **/
-	pub const int length
+	pub const int length: length >= 0
 
 	/**
 	 * An array holding `items` in order (what an array literal like `[1, 2, 3]` creates).

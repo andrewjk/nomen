@@ -612,6 +612,57 @@ func widen = (ref Range r, int n) {
 Only the constraint of the field being written is checked. Writing `r.low` above
 doesn't check `high` again.
 
+Since every write is checked, a comparison between the field and a number is a fact
+wherever the field is read. The library declares its lengths this way, and so can
+you:
+
+```
+struct Cursor {
+    var int pos: pos >= 0 = 0
+}
+
+func current = (Cursor c, int[] xs, out int) {
+    if c.pos < xs.length {
+        return xs.at(c.pos)    // OK — the constraint says pos >= 0
+    }
+    return 0
+}
+```
+
+Since [integers wrap](#integer-overflow), adding to such a field needs an upper
+bound: `self.pos += 1` alone could end up negative.
+
+```
+struct Ring {
+    const int cap: cap > 0
+    var int count: count >= 0 = 0
+
+    func add = (ref self) {
+        if self.count < self.cap {
+            self.count += 1        // OK — count + 1 <= cap
+        }
+    }
+}
+```
+
+A constraint that names another field (`high >= low`) isn't used as a fact, since
+writing the other field may break it. Nor is one with `||`.
+
+A new struct's memory holds whatever was there before. So a custom `#init` has to
+assign a constrained field that has no default on every path, before anything reads
+it:
+
+```
+struct Meter {
+    var int count: count > 0
+    func #init = (ref self, int n) {   // Error: some path doesn't assign it
+        if n > 0 {
+            self.count = n
+        }
+    }
+}
+```
+
 #### Variable Constraints
 
 A variable's constraint is checked when it is initialized and again on each write. A compound assignment is checked on its result:
@@ -750,8 +801,9 @@ The compiler can prove facts from these:
   every pass keeps it. A variable the loop never changes keeps all its facts, and
   a counter that only grows by small literal steps stays at or above where it
   started. Anything else must be true again each time the body starts over.
-- **Length facts.** A value read from `.length`, `.count`, `.cap`, or `.size` is
-  known to be `>= 0`. So comparing a saved length against another length is
+- **Field constraints.** A field declared with `count >= 0` is at least 0 wherever
+  it is read (see [Field Constraints](#field-constraints)). The library's lengths
+  are declared so. So comparing a saved length against another length is
   enough to prove an index is in bounds:
 
 ```
@@ -798,8 +850,6 @@ The compiler can also prove some index expressions from facts about their parts:
   `x >= 0` too. So `i = (i + 1) % xs.length` keeps an index in range.
 - **Not zero.** An integer that is at least 0 and isn't 0 is at least 1. So
   `i == 0 || xs.at(i - 1) == x` verifies for a counter that starts at 0.
-- **Lengths.** The `length`, `cap`, `count` and `size` of a library container are
-  never negative. Those of your own structs may be: guard them with `>= 0`.
 - **Mask.** `x & m` with a literal `m >= 0` is in `0..m`.
 - **Division.** `e / c` with a literal `c >= 1` is non-negative when `e` is, and
   below `e` when `e > 0` and `c >= 2`. So `xs.at(xs.length / 2)` needs only

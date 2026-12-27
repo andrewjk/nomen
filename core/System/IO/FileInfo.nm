@@ -13,7 +13,7 @@ pub struct FileInfo {
 	/**
 	 * The file's length in bytes. For anything but a file, it depends on the platform.
 	 **/
-	pub var size = 0
+	pub var int size: size >= 0 = 0
 	/**
 	 * When the contents last changed, in UTC.
 	 **/

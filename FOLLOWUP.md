@@ -1121,15 +1121,29 @@ and so does a local `const Shade = Box(9)`. C and JS print the field (2026-12-27
 aarch64 backend looks the name up in `status.enums` without asking whether a variable
 hides it.
 
-## A field's constraint isn't known where the field is read
+## A `ref` to a number field is a copy
 
-`var int pos: pos >= 0` says nothing when `px.at(r.pos)` is checked, so each use needs a
-guard, `r.pos >= 0` included. It could be a fact there, but only once every write is
-checked. These two aren't (2026-12-27), and are bugs in themselves:
+`var ref x = r.pos`, then `x = -1`, compiles and changes only `x`: a `ref` binding to a
+number is a copy on every backend. So does one to what a `ref out int` method returns. It
+should be an error, as it is for a spelled type (`ref int x = r.pos`) (2026-12-27).
 
-- `var ref x = r.pos`, then `x = -1`.
-- `R<int>(n, 1)` for a generic `struct R<T>` with a constrained field; `R(n)` is checked
-  when `R` isn't generic.
+## A constraint on part of a struct field isn't always kept
+
+With `var P p: p.i >= 0`, a method of `P` called as `r.p.neg()` may set `i` to -1, and
+`json_decode_into` decodes into `p` without checking. (A `ref r.p` argument is checked.)
+Nothing takes such a constraint as a fact, so no bounds check relies on it (2026-12-27).
+
+## `#init` may skip a field that has no constraint
+
+`if b { self.n = 4 }` counts as assigning `n`, and leaves it holding whatever was in memory
+otherwise. `check_init_order.ts` finds this, but is only asked about constrained fields
+(2026-12-27).
+
+## A library method's writes to its own constrained fields aren't proved
+
+`prove` (`src/check/utils/assigned_constraint.ts`) reports a write in the library only if
+it is certainly wrong, as for every constraint there. So `length >= 0` is checked in a
+program's struct and trusted in `List` (2026-12-27).
 
 ## "Not satisfied" for a slice that is sometimes valid
 

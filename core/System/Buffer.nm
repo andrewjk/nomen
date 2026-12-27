@@ -28,7 +28,7 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	// on it to fold `i >= 0 && i < buf.cap` into one unsigned compare for
 	// scalar-element buffers (emit_bounds_cond_branch; owning elements take
 	// compiler-specialized alloc bodies instead), so keep it in any new writer.
-	readonly cap = 0
+	readonly int cap: cap >= 0 = 0
 
 	// Allocation / sizing primitives are `unsafe` Nomen single-sourced for
 	// both backends. They run once per container op (never per element), so

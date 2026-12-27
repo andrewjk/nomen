@@ -70,7 +70,7 @@ pub mv struct Arena<T> {
 	 * The number of slots ever allocated (live or freed).
 	 **/
 	// High-water mark: every index < count has a slot (live or free).
-	var count = 0
+	var int count: count >= 0 = 0
 
 	/**
 	 * A fresh arena with no slots.

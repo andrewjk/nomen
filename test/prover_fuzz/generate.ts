@@ -42,6 +42,8 @@ interface Scope {
 	/** Lists this function may change. */
 	changeable: string[];
 	in_loop: boolean;
+	/** Structs with a constrained field and a `touch` method. */
+	low?: string[];
 }
 
 export function generate_unit(seed: number, id: number): Unit {
@@ -178,6 +180,9 @@ export function generate_unit(seed: number, id: number): Unit {
 				() => ({ k: "set", name: pick(s.mutable), op: pick(["+=", "-="]), value: num(small()) }),
 				() => ({ k: "set", name: pick(s.mutable), op: "=", value: index(s, 1) }),
 			);
+		}
+		if (s.low?.length) {
+			options.push(() => ({ k: "touch", name: pick(s.low!), value: index(s, 1) }));
 		}
 		if (s.changeable.length) {
 			options.push(
@@ -719,7 +724,9 @@ export function generate_unit(seed: number, id: number): Unit {
 	}
 	if (chance(0.2)) {
 		const s = fresh("s");
-		body.push({ k: "new", name: s, fields: [ref("a"), ref("b")] });
+		const low = chance(0.5);
+		body.push({ k: "new", name: s, fields: [low ? num(small()) : ref("a"), ref("b")], low });
+		if (low) scope.low = [s];
 		scope.ints.push(`${s}.i`, `${s}.j`);
 		scope.mutable.push(`${s}.i`, `${s}.j`);
 	}

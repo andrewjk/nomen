@@ -109,7 +109,9 @@ an `if` guard or a provable initializer), or the compiler reports
 parameters of the auto-generated `#init`. A constrained variable, field or `ref`
 parameter is checked again at every write: assignments, `+=` (on the result),
 swaps, and each arm of an `if`/`switch`/`match` value. It can only be passed by
-`ref` to a parameter that has the same constraint, or a stricter one.
+`ref` to a parameter that has the same constraint, or a stricter one. In return, a
+comparison with a number is a fact wherever the field is read: with `var int pos: pos >= 0`,
+`if r.pos < xs.length { xs.at(r.pos) }` needs no lower guard.
 
 A constraint can use comparisons, `&&`, `||`, `!`, parentheses, `+ - * /` and
 fields. `%`, bitwise operators, calls and `null` tests are errors in one.
