@@ -8,7 +8,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import block_always_returns from "./utils/always_returns.ts";
 import { merge_borrows } from "./utils/borrow_edges.ts";
 import clone_status from "./utils/clone_status.ts";
-import evaluate_const_condition from "./utils/evaluate_const_condition.ts";
+import { certain_outcome } from "./utils/evaluate_const_condition.ts";
 import { merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
 import { merge_null_state } from "./utils/may_be_null.ts";
 import {
@@ -98,7 +98,7 @@ export default function check_if_else_node(if_else: IfElseNode, status: CheckSta
 	restore_allocations(status, condition_allocations);
 
 	// Evaluate the condition at compile time if possible
-	const const_cond = evaluate_const_condition(if_else.condition, status);
+	const const_cond = certain_outcome(if_else.condition, status);
 	const if_reachable = const_cond !== false;
 	const else_reachable = const_cond !== true;
 	const has_else = !!if_else.else_branch;

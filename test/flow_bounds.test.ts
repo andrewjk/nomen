@@ -1119,3 +1119,39 @@ func f = (Pair q, out int) {
 		"parameter_constraint_not_verified",
 	]);
 });
+
+// Found by the prover fuzzer (seed 14303987): a condition that the range of `a`
+// allows but doesn't prove was taken to be false, and its body never to run.
+describe("a branch that may run changes what is known after it", () => {
+	const read_after = (condition: string, change = "xs.clear()") =>
+		parse_with_imports(`
+func read = (ref List<int> xs, int a, out int) {
+	if a < 0 || a >= xs.length { return 0 }
+	if ${condition} { ${change} }
+	return xs.at(a)
+}
+pub func main = () {
+	var xs = List<int>()
+	Console.write_line("\\{read(ref xs, 0)}")
+}
+`).errors.map((e) => e.message.split("\n")[0]);
+
+	test.each([
+		"a >= 1",
+		"a >= 2",
+		"a > 0",
+		"a != 0",
+		"a < 3",
+		"1 <= a",
+		"a >= 1 && a < 9",
+		"!(a < 1)",
+		"!(a >= 1)",
+	])("%s", (condition) => {
+		expect(read_after(condition)).toEqual(["Parameter constraint cannot be verified: i"]);
+		expect(read_after(condition, 'Console.write_line("kept")')).toEqual([]);
+	});
+
+	test("a condition no value meets", () => {
+		expect(read_after("a >= 0 && a <= -1")).toEqual([]);
+	});
+});

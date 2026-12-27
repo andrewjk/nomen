@@ -165,9 +165,32 @@ function equal_paths(path: string, status: CheckStatus): Set<string> {
 	return found;
 }
 
+/** Set while `certain_outcome` asks. */
+let only_certain = false;
+
+/**
+ * Whether a condition always holds or never does. `evaluate_const_condition` is
+ * asked whether a constraint is met, so it also says false of `a >= 1` when `a`
+ * is known to start at 0: some value fails it. An `if` on that may well run.
+ */
+export function certain_outcome(
+	node: import("../../nodes/BaseNode.ts").default,
+	status: CheckStatus,
+): boolean | undefined {
+	const before = only_certain;
+	only_certain = true;
+	try {
+		const result = evaluate_const_condition(node, status);
+		return result === "unsafe" ? undefined : result;
+	} finally {
+		only_certain = before;
+	}
+}
+
 /**
  * Try to evaluate a condition at compile time.
- * Returns `true` if always true, `false` if always false, `undefined` if unknown.
+ * Returns `true` if always true, `false` if it can fail (see
+ * `certain_outcome`), `undefined` if unknown.
  */
 export default function evaluate_const_condition(
 	node: import("../../nodes/BaseNode.ts").default,
@@ -1088,8 +1111,8 @@ function evaluate_operation(
 			case "<":
 				// v + c < r  ⟺  max(v + c) < r  (strict)
 				if (max_v < r) return true;
-				if (max_v >= r) return max_v === r ? "unsafe" : false;
-				return undefined;
+				if (max_v === r) return "unsafe";
+				return only_certain && !(min_v >= r_max) ? undefined : false;
 			case "<=":
 				if (max_v <= r) return true;
 				return undefined;
@@ -1098,8 +1121,8 @@ function evaluate_operation(
 				return undefined;
 			case ">=":
 				if (min_v >= r_max) return true;
-				if (min_v < r) return min_v === r ? "unsafe" : false;
-				return undefined;
+				if (min_v >= r) return undefined;
+				return only_certain && !(max_v < r) ? undefined : false;
 			default:
 				return undefined;
 		}
