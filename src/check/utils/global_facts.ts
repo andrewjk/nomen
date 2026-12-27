@@ -50,7 +50,9 @@ function forget_written(writes: GlobalWrite[], status: CheckStatus): void {
 		invalidate_borrows_of(status, name, fields.length ? [fields.join(".")] : undefined);
 		revert_hoisted_element_borrows(status, name);
 		if (grows) {
-			for (const field of grows) grow_field(`${path}.${field}`, status);
+			const paths = grows.map((field) => `${path}.${field}`);
+			forget_paths_under(path, status, true, paths);
+			for (const field of paths) grow_field(field, status);
 			continue;
 		}
 		forget_paths_under(path, status);

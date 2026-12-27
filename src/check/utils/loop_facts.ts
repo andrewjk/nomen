@@ -75,7 +75,9 @@ function widen_receiver(node: AccessNode, status: CheckStatus): void {
 		forget_paths_under(path, status, undeclared);
 		return;
 	}
-	for (const field of grown) grow_field(`${path}.${field}`, status);
+	const paths = grown.map((field) => `${path}.${field}`);
+	forget_paths_under(path, status, true, paths);
+	for (const field of paths) grow_field(field, status);
 }
 
 /**

@@ -983,8 +983,9 @@ minus `k`, and it may be any amount higher. At the call site, every lower bound
 on the length shifts by `k` and every upper bound is dropped. A shrink also
 drops facts that compared other values against the old length. A `ref self`
 method or `ref` parameter that declares no effect may change any of its fields
-by any amount, so everything known about its fields is dropped. `out` with no
-return type (`out:`) carries only effects.
+by any amount, so everything known about its fields is dropped. An effect speaks
+only for the field it names: facts about the others are dropped too. `out` with
+no return type (`out:`) carries only effects.
 
 Effects work on any integer field, not just `length`. A container that counts
 with `self.extent` declares `out: self.extent += 1`, and facts from its

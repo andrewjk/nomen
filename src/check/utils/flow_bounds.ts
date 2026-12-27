@@ -2387,8 +2387,9 @@ function change_field(
  *   bound derived before the call shifts by k, an exact length becomes a
  *   floor, and a shrink kills symbolic and others' facts.
  * - `= e` replaces every fact with the new value (exact for a literal).
- * - A `ref self` / `ref` argument with no declared effect on it may change
- *   its length by any amount: every `.length` / `.count` fact dies.
+ * - An effect speaks only for the field it names. The call may change every other
+ *   field of a `ref self` / `ref` argument by any amount, so what is known of those
+ *   dies, except of `const` and `readonly` ones (see unchanged_fields).
  */
 export function apply_length_effects(
 	func: {
@@ -2431,7 +2432,7 @@ export function apply_length_effects(
 		if (fp.is_ref || fp.type?.is_ref) ref_params.push(fp.name);
 	}
 
-	const declared = new Set<string>();
+	const declared: string[] = [];
 	for (const effect of func.length_effects ?? []) {
 		const lhs = expr_to_string(effect.left_value);
 		if (!lhs) continue;
@@ -2442,12 +2443,12 @@ export function apply_length_effects(
 		// maps the leading parameter name onto the caller's path.
 		const head = root.split(".")[0];
 		const base = param_paths.get(head);
-		declared.add(head);
 		if (!base) continue;
 		const path = base + root.slice(head.length);
 		const amount = substitute_constraint(effect.right_value, "_return", param_args);
 		const lit = int_literal(amount) ?? numeric_point(amount, status);
 		const len_path = `${path}.${field}`;
+		declared.push(len_path);
 		if (effect.operator === undefined) {
 			const expr = lit === undefined ? expr_to_string(amount, status) : undefined;
 			change_field(path, field, undefined, status, { literal: lit, expr });
@@ -2469,7 +2470,6 @@ export function apply_length_effects(
 	}
 
 	for (const name of ref_params) {
-		if (declared.has(name)) continue;
 		const path = param_paths.get(name)!;
 		const under = field_paths_under(path, status);
 		// The enclosing function's own declared targets matter to its body
@@ -2478,6 +2478,7 @@ export function apply_length_effects(
 			.map((e) => expr_to_string(e.left_value))
 			.filter((t): t is string => !!t);
 		const kept = unchanged_fields(path, [...under, ...targets], status);
+		for (const field of declared) kept.add(field);
 		// `ref b.n`: the callee may set the field itself.
 		if (name !== "self" && path.includes(".") && field_kind(path, status) !== undefined) {
 			under.add(path);
@@ -2724,12 +2725,18 @@ export function forget_loop_changed_paths(loop: BaseNode, status: CheckStatus) {
 
 /**
  * Forget every fact on `path`'s own fields and those under it. With
- * `undeclared`, the change is by a callee that declares no length effect, so
- * the fields it would have to declare are left alone.
+ * `undeclared`, the change is one a callee's signature doesn't declare, so
+ * the fields it would have to declare are left alone, as are the `declared` ones.
  */
-export function forget_paths_under(path: string, status: CheckStatus, undeclared = false) {
+export function forget_paths_under(
+	path: string,
+	status: CheckStatus,
+	undeclared = false,
+	declared: string[] = [],
+) {
 	const fields = field_paths_under(path, status);
 	const kept = undeclared ? unchanged_fields(path, fields, status) : new Set<string>();
+	for (const field of declared) kept.add(field);
 	// `path` is itself a field a store replaces (`b.n = …`).
 	if (field_kind(path, status) !== undefined) fields.add(path);
 	for (const f of fields) {
