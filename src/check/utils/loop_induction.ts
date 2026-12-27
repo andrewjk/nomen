@@ -476,6 +476,36 @@ function forgotten_facts(trial: LoopTrial): Fact[] {
 			for (const e of b.upper_inclusive ?? []) add(path, "<=", e);
 		}
 	}
+	// `a = (a + 1) % xs.length` keeps `a` in range, if it starts there.
+	const start = { ...trial.entry, values: trial.before };
+	for (const [name, divisor] of remainders(trial.loop, trial.entry)) {
+		for (const [op, right] of [
+			["<", divisor],
+			[">=", "0"],
+		] as const) {
+			const value = parse_bound(right);
+			const holds = value && new OperationNode(0, op, string_to_node(name), value);
+			if (holds && is_proved(holds, start)) add(name, op, right);
+		}
+	}
+	return out;
+}
+
+/** Each variable the loop sets to a remainder, and what it divides by. */
+function remainders(loop: BaseNode, status: CheckStatus): [string, string][] {
+	const out: [string, string][] = [];
+	const visit = (node: BaseNode): void => {
+		if (node.node_type === "assign") {
+			const { left_value, right_value, operator } = node as AssignmentNode;
+			const value = right_value as OperationNode;
+			if (!operator && left_value.node_type === "value" && value?.node_type === "op") {
+				const divisor = value.op === "%" && expr_to_string(value.right_value, status);
+				if (divisor) out.push([(left_value as ValueNode).value, divisor]);
+			}
+		}
+		for (const child of child_nodes(node)) visit(child);
+	};
+	visit(loop);
 	return out;
 }
 

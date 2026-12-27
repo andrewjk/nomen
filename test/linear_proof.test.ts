@@ -110,6 +110,58 @@ const PROVED: [string, string][] = [
 	return t
 }`,
 	],
+	[
+		"an index that wraps around",
+		`func spin = (List<int> xs, int k, out int) {
+	var a = 0
+	var total = 0
+	if xs.length > 0 {
+		for i of 0..9 {
+			total += xs.at(a)
+			a = (a + 1) % xs.length
+		}
+	}
+	return total
+}`,
+	],
+	[
+		"a counter used after its loop",
+		`func scan = (string s, out int) {
+	var j = 0
+	while j < s.length && s.at(j) != ' ' {
+		j += 1
+	}
+	view word = s.slice(0, j)
+	return word.length
+}`,
+	],
+	[
+		"a counter used after a loop with a break",
+		`func scan = (List<int> xs, out int) {
+	var j = 0
+	while j < xs.length {
+		if xs.at(j) == 0 { break }
+		j += 1
+	}
+	if j > 0 { return xs.at(j - 1) }
+	return 0
+}`,
+	],
+	[
+		"the start of a row, outside the loop over it",
+		`func row = (int[] px, int w, int h, out int) {
+	var total = 0
+	if w > 0 && h > 0 && ${SMALL} && w * h <= px.length {
+		for y of 0..h {
+			const start = y * w
+			for x of 0..w {
+				total += px.at(start + x)
+			}
+		}
+	}
+	return total
+}`,
+	],
 ];
 
 const UNPROVED: [string, string][] = [
@@ -191,6 +243,123 @@ const UNPROVED: [string, string][] = [
 	return -1
 }`,
 	],
+	[
+		"wrapping round an empty list",
+		`func spin = (List<int> xs, int k, out int) {
+	var a = 0
+	var total = 0
+	if xs.length > 0 {
+		for i of 0..9 {
+			total += xs.at(a)
+			a = (a + 1) % 7
+		}
+	}
+	return total
+}`,
+	],
+	[
+		"wrapping an index that starts anywhere",
+		`func spin = (List<int> xs, int k, out int) {
+	var a = k
+	var total = 0
+	if xs.length > 0 {
+		for i of 0..9 {
+			total += xs.at(a)
+			a = (a + 1) % xs.length
+		}
+	}
+	return total
+}`,
+	],
+	[
+		"wrapping backwards",
+		`func spin = (List<int> xs, int k, out int) {
+	var a = 0
+	var total = 0
+	if xs.length > 0 {
+		for i of 0..9 {
+			total += xs.at(a)
+			a = (a - 1) % xs.length
+		}
+	}
+	return total
+}`,
+	],
+	[
+		"wrapping, but set to something else as well",
+		`func spin = (List<int> xs, int k, out int) {
+	var a = 0
+	var total = 0
+	if xs.length > 0 {
+		for i of 0..9 {
+			total += xs.at(a)
+			a = (a + 1) % xs.length
+			if total > 5 { a = k }
+		}
+	}
+	return total
+}`,
+	],
+	[
+		"a counter that steps by two, after its loop",
+		`func scan = (List<int> xs, out int) {
+	var j = 0
+	while j < xs.length {
+		j += 2
+	}
+	if j > 0 { return xs.at(j - 1) }
+	return 0
+}`,
+	],
+	[
+		"a counter that steps twice, after its loop",
+		`func scan = (List<int> xs, out int) {
+	var j = 0
+	while j < xs.length {
+		j += 1
+		if xs.length > 3 { j += 1 }
+	}
+	if j > 0 { return xs.at(j - 1) }
+	return 0
+}`,
+	],
+	[
+		"a counter after its loop, once the list has shrunk",
+		`func scan = (ref List<int> xs, out int) {
+	var j = 0
+	while j < xs.length {
+		j += 1
+		const _gone = xs.remove_at_or_panic(0)
+	}
+	if j > 0 { return xs.at(j - 1) }
+	return 0
+}`,
+	],
+	[
+		"a counter after its loop, at the end itself",
+		`func scan = (List<int> xs, out int) {
+	var j = 0
+	while j < xs.length {
+		j += 1
+	}
+	return xs.at(j)
+}`,
+	],
+	[
+		"one row too many",
+		`func row = (int[] px, int w, int h, out int) {
+	var total = 0
+	if w > 0 && h > 0 && ${SMALL} && w * h <= px.length {
+		for y of 0..(h + 1) {
+			const start = y * w
+			for x of 0..w {
+				total += px.at(start + x)
+			}
+		}
+	}
+	return total
+}`,
+	],
 ];
 
 describe("indexes that take several facts to prove", () => {
@@ -213,6 +382,31 @@ test("a midpoint is only below hi if hi - lo fits", () => {
 }`;
 	expect(errors(mid("lo >= 0 && lo < hi"))).toEqual([]);
 	expect(errors(mid("lo < hi"))).toEqual(["Return constraint cannot be verified: out"]);
+});
+
+test("a struct's own length field, method or copy isn't an index until it is above zero", () => {
+	const read = (first: string, index: string, guard = "") => `struct Ruler {
+	var int length
+	func count = (self, out int) => self.length
+	func own = (self, int[] px, out int) {
+		if ${guard && "self.length >= 0 && "}self.length < px.length { return px.at(self.length) }
+		return 0
+	}
+}
+func f = (Ruler r, int[] px, out int) {
+	${first}
+	if ${guard}${index} < px.length { return px.at(${index}) }
+	return 0
+}`;
+	const unproved = "Parameter constraint cannot be verified: index";
+	for (const [first, index] of [
+		["", "r.length"],
+		["const n = r.length", "n"],
+		["const n = r.count()", "n"],
+	]) {
+		expect(errors(read(first, index))).toEqual([unproved, unproved]);
+		expect(errors(read(first, index, `${index} >= 0 && `))).toEqual([]);
+	}
 });
 
 test("a struct's own length field may be negative", () => {
@@ -295,6 +489,27 @@ func sum_down = (int[] xs, out int) {
 	return total
 }
 
+func spin = (int[] xs, int times, out int) {
+	var a = 0
+	var total = 0
+	if xs.length > 0 {
+		for i of 0..times {
+			total = total * 10 + xs.at(a)
+			a = (a + 1) % xs.length
+		}
+	}
+	return total
+}
+
+func first_word = (string s, out int) {
+	var j = 0
+	while j < s.length && s.at(j) != ' ' {
+		j += 1
+	}
+	view word = s.slice(0, j)
+	return word.length
+}
+
 func cell = (int[] px, int w, int h, int x, int y, out int) {
 	if ${SMALL} && ${INSIDE} && px.length == w * h { return px.at(y * w + x) }
 	return -1
@@ -307,36 +522,12 @@ pub func main = () {
 	list.push(4)
 	list.push(6)
 	Console.write_line("\\{lower_bound(list, 1)} \\{lower_bound(list, 5)} \\{lower_bound(list, 9)}")
-	Console.write_line("\\{sum_down(xs)}")
+	Console.write_line("\\{sum_down(xs)} \\{spin(xs, 6)}")
+	Console.write_line("\\{first_word("two words")} \\{first_word("one")} \\{first_word("")}")
 	Console.write_line("\\{cell(xs, 2, 2, 1, 0)} \\{cell(xs, 2, 2, 0, 1)} \\{cell(xs, 2, 2, 2, 1)}")
 }
 `,
 	"linear_proof",
-	"0 2 3\n7531\n3 5 -1",
+	"0 2 3\n7531 135713\n3 3 0\n3 5 -1",
 	{ raw: true },
 );
-test("a struct's own length field, method or copy isn't an index until it is above zero", () => {
-	const read = (first: string, index: string, guard = "") => `struct Ruler {
-	var int length
-	func count = (self, out int) => self.length
-	func own = (self, int[] px, out int) {
-		if ${guard && "self.length >= 0 && "}self.length < px.length { return px.at(self.length) }
-		return 0
-	}
-}
-func f = (Ruler r, int[] px, out int) {
-	${first}
-	if ${guard}${index} < px.length { return px.at(${index}) }
-	return 0
-}`;
-	const unproved = "Parameter constraint cannot be verified: index";
-	for (const [first, index] of [
-		["", "r.length"],
-		["const n = r.length", "n"],
-		["const n = r.count()", "n"],
-	]) {
-		expect(errors(read(first, index))).toEqual([unproved, unproved]);
-		expect(errors(read(first, index, `${index} >= 0 && `))).toEqual([]);
-	}
-});
-

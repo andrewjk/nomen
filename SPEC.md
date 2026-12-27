@@ -795,7 +795,7 @@ The compiler can also prove some index expressions from facts about their parts:
   can ask for it (`List<int> b: b.length == a.length`): each call then has to
   prove the lengths equal, with a guard like this one or a contract of its own.
 - **Remainder.** `x % n` is below `n` when `n > 0`, and non-negative when
-  `x >= 0` too.
+  `x >= 0` too. So `i = (i + 1) % xs.length` keeps an index in range.
 - **Not zero.** An integer that is at least 0 and isn't 0 is at least 1. So
   `i == 0 || xs.at(i - 1) == x` verifies for a counter that starts at 0.
 - **Lengths.** The `length`, `cap`, `count` and `size` of a library container are
@@ -869,6 +869,20 @@ func lower_bound = (int[] xs, int value, out int) {
         if xs.at(mid) < value { lo = mid + 1 } else { hi = mid }
     }
     return lo
+}
+```
+
+A counter that a loop steps by 1 while it is below a limit is at most that limit
+afterwards, even if the loop ends early:
+
+```
+func first_word = (string s, out int) {
+    var end = 0
+    while end < s.length && s.at(end) != ' ' {
+        end += 1
+    }
+    view word = s.slice(0, end)     // OK — end <= s.length
+    return word.length
 }
 ```
 

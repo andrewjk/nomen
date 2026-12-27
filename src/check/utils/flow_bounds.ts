@@ -14,7 +14,8 @@ import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
 import { enumerable_shape_of } from "./enumerable.ts";
-import { proved_bounds } from "./linear_proof.ts";
+import evaluate_const_condition from "./evaluate_const_condition.ts";
+import proves_linearly, { proved_bounds } from "./linear_proof.ts";
 import {
 	highest,
 	lowest,
@@ -1437,6 +1438,17 @@ export function collect_return_length(
 	return result;
 }
 
+/** Whether a bound names the variable: said of its old value, it isn't one of the new. */
+function mentions(expr: string, name: string): boolean {
+	return (expr.match(/[A-Za-z_][\w.]*/g) ?? []).some((path) => path.split(".")[0] === name);
+}
+
+function is_nonzero(node: BaseNode, status: CheckStatus): boolean {
+	const path = expr_to_string(node, status);
+	const decl = path && status.values.findLast((v) => v.name === path.split(".")[0]);
+	return !!decl && !!decl.nonzero_exprs?.includes(path);
+}
+
 function push_new(arr: string[] | undefined, expr: string): string[] {
 	const out = arr ?? [];
 	if (!out.includes(expr)) out.push(expr);
@@ -1546,6 +1558,14 @@ export function track_assignment_bounds(
 		const op = value as OperationNode;
 		if (op.op === "%") {
 			const right_const = int_literal(op.right_value);
+			// `a = (a + 1) % xs.length`, with a divisor that is above zero.
+			const divisor = expr_to_string(op.right_value, status);
+			const low = lowest(op.right_value, status) ?? -1;
+			const above_zero = low > 0 || (low === 0 && is_nonzero(op.right_value, status));
+			if (divisor && above_zero && !mentions(divisor, var_name)) {
+				decl.upper_bound_exprs = push_new(decl.upper_bound_exprs, divisor);
+				if ((lowest(op.left_value, status, before) ?? -1) >= 0) decl.range_lower = 0;
+			}
 			// The remainder takes the dividend's sign: `-1 % 3` is `-1`.
 			const floor = (n: number) => ((lowest(op.left_value, status, before) ?? -1) >= 0 ? 0 : 1 - n);
 			if (right_const !== undefined && right_const > 0) {
@@ -2559,26 +2579,6 @@ export function find_struct(
 	);
 }
 
-/** The struct a dotted path's value is an instance of. */
-export function struct_at_path(path: string, status: CheckStatus): StructLike | undefined {
-	const parts = path.split(".");
-	let type = status.values.findLast((v) => v.name === parts[0])?.type;
-	for (let i = 1; i < parts.length; i++) {
-		type = find_struct(type, status)?.fields.find((f) => f.name === parts[i])?.type;
-	}
-	return find_struct(type, status);
-}
-
-/**
- * The readonly integer fields of the struct at `path` (`b.cap` for a
- * Buffer `b`): what replacing the value at `path` changes behind any fact
- * on them.
- */
-export function readonly_int_fields_of(path: string, status: CheckStatus): string[] {
-	const struct = struct_at_path(path, status);
-	return (struct?.fields ?? [])
-		.filter((f) => f.is_readonly && (!f.type?.name || is_int_type(f.type.name)))
-		.map((f) => `${path}.${f.name}`);
 /**
  * Whether `path` is a container's own count (`xs.length`), which is never
  * negative. A program's own struct may keep any number in a field called `length`.
@@ -2613,6 +2613,26 @@ export function is_container(struct: object | undefined): boolean {
 	return !owner || !!owner.is_simple_type || !!owner.is_library;
 }
 
+/** The struct a dotted path's value is an instance of. */
+export function struct_at_path(path: string, status: CheckStatus): StructLike | undefined {
+	const parts = path.split(".");
+	let type = status.values.findLast((v) => v.name === parts[0])?.type;
+	for (let i = 1; i < parts.length; i++) {
+		type = find_struct(type, status)?.fields.find((f) => f.name === parts[i])?.type;
+	}
+	return find_struct(type, status);
+}
+
+/**
+ * The readonly integer fields of the struct at `path` (`b.cap` for a
+ * Buffer `b`): what replacing the value at `path` changes behind any fact
+ * on them.
+ */
+export function readonly_int_fields_of(path: string, status: CheckStatus): string[] {
+	const struct = struct_at_path(path, status);
+	return (struct?.fields ?? [])
+		.filter((f) => f.is_readonly && (!f.type?.name || is_int_type(f.type.name)))
+		.map((f) => `${path}.${f.name}`);
 }
 
 /**
@@ -2986,6 +3006,7 @@ export function forget_loop_assigned_bounds(
 		}
 	};
 	walk(loop, false);
+	const reached = condition ? limits_reached(condition, sites, moves, status) : [];
 	// `j += step` only goes up when `step` is non-negative and stays put.
 	const fixed = (name: string) => !moves.has(name) && !addends.some(([n]) => n === name);
 	const steps = addends.map(([name, addend]) => {
@@ -3054,6 +3075,47 @@ export function forget_loop_assigned_bounds(
 		}
 		invalidate_token_facts(name, status);
 	}
+	for (const { decl, limit } of reached) {
+		decl.upper_bound_inclusive_exprs = push_new(decl.upper_bound_inclusive_exprs, limit);
+	}
+}
+
+/**
+ * `while j < s.length && …; j += 1` from a `j` that is at most `s.length`: one
+ * step from below the limit reaches it at most, so `j <= s.length` afterwards
+ * too, however the loop ends. (Forgotten again by the caller if the loop
+ * changes the limit itself.)
+ */
+function limits_reached(
+	condition: BaseNode,
+	sites: Map<string, { count: number; unit_step: boolean }>,
+	moves: Map<string, "up" | "down" | "any">,
+	status: CheckStatus,
+): { decl: StackValue; limit: string }[] {
+	if (condition.node_type === "grouped") {
+		return limits_reached((condition as GroupedNodeLike).value, sites, moves, status);
+	}
+	if (condition.node_type !== "op") return [];
+	const op = condition as OperationNode;
+	if (op.op === "&&") {
+		return [op.left_value, op.right_value].flatMap((c) => limits_reached(c, sites, moves, status));
+	}
+	if (op.op !== "<" && op.op !== ">") return [];
+	const [counter, bound] =
+		op.op === "<" ? [op.left_value, op.right_value] : [op.right_value, op.left_value];
+	if (counter.node_type !== "value") return [];
+	const name = (counter as ValueNode).value;
+	const site = sites.get(name);
+	const decl = status.values.findLast((v) => v.name === name);
+	if (!decl?.is_counter || moves.get(name) !== "up") return [];
+	if (site?.count !== 1 || !site.unit_step) return [];
+	const limit = expr_to_string(bound, status);
+	if (!limit || [...moves.keys()].some((moved) => mentions(limit, moved))) return [];
+	if (!offset_stays_in_range(bound, status)) return [];
+	const within = new OperationNode(op.start, "<=", counter, bound);
+	return evaluate_const_condition(within, status) === true || proves_linearly(within, status)
+		? [{ decl, limit }]
+		: [];
 }
 
 /** `name ± k` with a `k` that a counter could keep adding (overflow.ts). */

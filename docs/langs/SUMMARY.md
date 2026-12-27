@@ -109,8 +109,8 @@ Item 32 paid for itself at once: its first runs found three ways to read out of 
 
 | #   | Idea                                                                                                                                                             | Size | Seen in                                           |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
-| 21  | Learn more loop facts from the loop's shape: binary search, two ends, counting down                                                                              | M    | [FIRE](FIRE.md)                                   |
-| 22  | Prove `y * w + x`, once wrap is handled                                                                                                                          | S–M  | [ZED](ZED.md)                                     |
+| 21  | Learn more loop facts from the loop's shape: binary search, two ends, counting down **Done.**                                                                    | M    | [FIRE](FIRE.md)                                   |
+| 22  | Prove `y * w + x`, once wrap is handled **Done.**                                                                                                                | S–M  | [ZED](ZED.md)                                     |
 | 23  | Name what a returned view borrows from (`from a, b`)                                                                                                             | M    | [MK](MK.md), [GOOSE](GOOSE.md)                    |
 | 24  | Field constraints that hold on every write and count as facts on every read, then named constrained types †. A rule across two fields needs a way to change both | M    | [RATTLE](RATTLE.md), [OMEGA](OMEGA.md)            |
 | 25  | `checked mv struct`: a value that must be finished explicitly, not just dropped **Done:** final methods.                                                         | M    | [KORU](KORU.md), [GIG](GIG.md), [MAXON](MAXON.md) |

@@ -83,6 +83,13 @@ settled on it and it holds at every way out: at each `break`, and once the
 condition has run, which may change something itself. The cost is a trial for a
 loop that stores a bounded value, though not for one that only steps a counter.
 
+### A counter after its loop
+
+`while j < s.length && …; j += 1` leaves `j <= s.length`, whichever way it ends: one
+step from below the limit reaches it at most. `limits_reached` keeps that if it held
+before the loop, `j` has no other assignment, and nothing assigns a name in the limit.
+A loop that changes the list itself forgets it again (`forget_loop_changed_paths`).
+
 A body that declares functions or types, has an `async` block, or hides an
 outer name gets no trial. Loops nested more than two deep inside a trial aren't
 tried again.

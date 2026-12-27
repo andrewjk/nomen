@@ -1881,6 +1881,8 @@ function lhs_field_access_owning(access: AccessNode, status: CheckStatus): boole
 function is_self_shifted(value: AssignmentNode["right_value"], name: string): boolean {
 	if (value.node_type !== "op") return false;
 	const op = value as OperationNode;
+	// `a = (a + 1) % n` asks what `a` was, for the sign of the remainder.
+	if (op.op === "%") return true;
 	if (op.op !== "+" && op.op !== "-") return false;
 	const is_int_literal = (n: BaseNode) =>
 		n.node_type === "value" && /^[+-]?\d+$/.test((n as ValueNode).value);
