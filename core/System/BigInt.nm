@@ -15,9 +15,9 @@ const DIV_BZ_MIN_LIMBS = 120
 const DIV_BZ_BASE_LIMBS = 60
 
 /**
- * An arbitrary-precision signed integer, for values too large for `int`. Arithmetic writes
- * into an existing value (`r.add_to(a, b)` sets `r` to `a + b`), so a loop can reuse its
- * storage instead of allocating a new number each step.
+ * An arbitrary-precision signed integer, for values too large for `int`. The operators
+ * (`a + b`, `a < b`) make a new number each time. In a hot loop, write into an existing one
+ * instead (`r.add_to(a, b)` sets `r` to `a + b`), which reuses its storage.
  *
  * ```
  * var a = BigInt(1)
@@ -80,7 +80,8 @@ pub mv struct BigInt {
 	// from the magnitude so a stale stored sign can never leak into a
 	// comparison or a producer.
 	internal func eff_sign = (self, out int) {
-		if self.len == 1 && self.get(0) == 0 {
+		// `BigInt()` has no limbs yet.
+		if self.len == 0 || (self.len == 1 && self.get(0) == 0) {
 			return 0
 		}
 		if self.sign < 0 {
@@ -1035,9 +1036,14 @@ pub mv struct BigInt {
 	}
 
 	/**
+	 * Whether this is the same number as `other`.
+	 **/
+	pub func #op_eq = (self, BigInt other, out bool) => self.cmp(other) == 0
+
+	/**
 	 * Compare with `other`: -1 when this is smaller, 0 when equal, 1 when larger.
 	 **/
-	pub func cmp = (self, BigInt other, out int) {
+	pub func #op_cmp = (self, BigInt other, out int) {
 		const int sself = self.eff_sign()
 		const int sother = other.eff_sign()
 		if sself != sother {
@@ -1130,6 +1136,60 @@ pub mv struct BigInt {
 		}
 		self.mag_sub_to(b, a)
 		self.sign = sb
+	}
+
+	/**
+	 * `a + b`, as a new number.
+	 **/
+	pub func #op_add = (self, BigInt other, mv out BigInt) {
+		var r = BigInt()
+		r.add_to(self, other)
+		return mv r
+	}
+
+	/**
+	 * `a - b`, as a new number.
+	 **/
+	pub func #op_sub = (self, BigInt other, mv out BigInt) {
+		var r = BigInt()
+		r.sub_to(self, other)
+		return mv r
+	}
+
+	/**
+	 * `a * b`, as a new number.
+	 **/
+	pub func #op_mul = (self, BigInt other, mv out BigInt) {
+		var r = BigInt()
+		var scratch = BigInt()
+		r.mul_to(self, other, ref scratch)
+		return mv r
+	}
+
+	/**
+	 * `a / b`, as a new number. Truncates toward zero, like `int` division. Panics when `b` is zero.
+	 **/
+	pub func #op_div = (self, BigInt other, mv out BigInt) {
+		if other.eff_sign() == 0 {
+			panic("division by zero")
+		}
+		var r = BigInt()
+		var remainder = BigInt()
+		r.div_to(self, other, ref remainder)
+		return mv r
+	}
+
+	/**
+	 * `a % b`, as a new number. Takes the sign of `a`, like `int`. Panics when `b` is zero.
+	 **/
+	pub func #op_mod = (self, BigInt other, mv out BigInt) {
+		if other.eff_sign() == 0 {
+			panic("division by zero")
+		}
+		var r = BigInt()
+		var remainder = BigInt()
+		r.div_to(self, other, ref remainder)
+		return mv remainder
 	}
 
 	/**
@@ -1443,6 +1503,10 @@ pub mv struct BigInt {
 		// The product's sign, computed before anything can alias-mutate the
 		// operands (self may alias a or b).
 		const int mul_sign = a.eff_sign() * b.eff_sign()
+		if mul_sign == 0 {
+			self.set_zero()
+			return
+		}
 		if a.len == 1 || b.len == 1 {
 			var uint64 sv
 			var int other_len
@@ -1650,6 +1714,11 @@ pub mv struct BigInt {
 	 * division: the quotient takes the sign of `a * b` and the remainder the sign of `a`.
 	 **/
 	pub func div_to = (ref self { digits }, BigInt a, BigInt b, ref BigInt remainder) {
+		if a.eff_sign() == 0 {
+			self.set_zero()
+			remainder.set_zero()
+			return
+		}
 		if b.len >= DIV_BZ_MIN_LIMBS && a.len - b.len >= DIV_BZ_MIN_LIMBS {
 			self.div_bz(a, b, ref remainder, a.eff_sign() * b.eff_sign(), a.eff_sign())
 			return

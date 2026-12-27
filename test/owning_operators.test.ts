@@ -270,3 +270,44 @@ pub func main = () {
 		{ raw: true },
 	);
 });
+
+run(
+	"BigInt operators",
+	`import System
+
+func factorial = (int n, mv out BigInt) {
+	var r = BigInt(1)
+	var i = 2
+	while i <= n; i += 1 {
+		r *= BigInt(i)
+	}
+	return mv r
+}
+
+pub func main = () {
+	const a = BigInt(17)
+	const b = BigInt(-5)
+	Console.write_line("\\{a + b} \\{a - b} \\{a * b} \\{a / b} \\{a % b} \\{b % a}")
+	Console.write_line("\\{a == b} \\{a != b} \\{a < b} \\{a >= b} \\{a == BigInt(17)}")
+	Console.write_line("\\{factorial(30)} \\{factorial(30) / factorial(28)}")
+	var c = a + b * a - BigInt(1)
+	c += BigInt(100)
+	c -= a
+	c = c * c + c
+	Console.write_line("\\{c} \\{a + a} \\{a - a} \\{a}")
+	const zero = BigInt()
+	Console.write_line("\\{zero == BigInt(0)} \\{zero + a} \\{a * zero} \\{zero - a} \\{zero / a} \\{zero < a}")
+	if a + b == BigInt(12) && a * a > BigInt(288) {
+		Console.write_line("ok")
+	}
+}
+`,
+	"bigint_operators",
+	`12 22 -85 -3 2 -5
+false true false true true
+265252859812191058636308480000000 870
+210 34 0 17
+true 17 0 -17 0 true
+ok`,
+	{ raw: true },
+);

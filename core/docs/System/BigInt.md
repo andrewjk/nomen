@@ -2,9 +2,9 @@
 
 ## `mv struct BigInt`
 
-An arbitrary-precision signed integer, for values too large for `int`. Arithmetic writes
-into an existing value (`r.add_to(a, b)` sets `r` to `a + b`), so a loop can reuse its
-storage instead of allocating a new number each step.
+An arbitrary-precision signed integer, for values too large for `int`. The operators
+(`a + b`, `a < b`) make a new number each time. In a hot loop, write into an existing one
+instead (`r.add_to(a, b)` sets `r` to `a + b`), which reuses its storage.
 
 ```
 var a = BigInt(1)
@@ -19,7 +19,13 @@ r.mul_to(a, a, ref scratch)
 - `readonly len = 0` — The number of 64-bit limbs in use.
 - `func #init = (ref self {})` — Zero.
 - `func #init = (ref self { digits }, int val)` — The value `val`.
-- `func cmp = (self, BigInt other, out int)` — Compare with `other`: -1 when this is smaller, 0 when equal, 1 when larger.
+- `func #op_eq = (self, BigInt other, out bool)` — Whether this is the same number as `other`.
+- `func #op_cmp = (self, BigInt other, out int)` — Compare with `other`: -1 when this is smaller, 0 when equal, 1 when larger.
+- `func #op_add = (self, BigInt other, mv out BigInt)` — `a + b`, as a new number.
+- `func #op_sub = (self, BigInt other, mv out BigInt)` — `a - b`, as a new number.
+- `func #op_mul = (self, BigInt other, mv out BigInt)` — `a * b`, as a new number.
+- `func #op_div = (self, BigInt other, mv out BigInt)` — `a / b`, as a new number. Truncates toward zero, like `int` division. Panics when `b` is zero.
+- `func #op_mod = (self, BigInt other, mv out BigInt)` — `a % b`, as a new number. Takes the sign of `a`, like `int`. Panics when `b` is zero.
 - `func add_to = (ref self { digits }, BigInt a, BigInt b)` — Set this to `a + b`.
 - `func sub_to = (ref self { digits }, BigInt a, BigInt b)` — Set this to `a - b`.
 - `func mul_to = (ref self { digits }, BigInt a, BigInt b, ref BigInt scratch)` — Set this to `a * b`. `scratch` is working space; it must be a different value from this, `a` and `b`. This may be the same value as `a` or `b`.

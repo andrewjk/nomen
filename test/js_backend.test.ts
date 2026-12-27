@@ -1623,6 +1623,22 @@ Console.write("q=\\{q.to_digit()} r=\\{r.to_digit()}\\n")
 		);
 	});
 
+	test("BigInt arithmetic past one limb", async () => {
+		await js_output(
+			"js_bigint_arithmetic",
+			`
+var a = BigInt(1)
+var i = 0
+while i < 100; i += 1 {
+	a = a + a
+}
+const b = a * a - BigInt(1)
+Console.write("\\{a} \\{b / a} \\{b % a} \\{b > a} \\{BigInt() - a}\\n")
+`,
+			"1267650600228229401496703205376 1267650600228229401496703205375 1267650600228229401496703205375 true -1267650600228229401496703205376\n",
+		);
+	});
+
 	test("an unavailable library feature warns and the program continues", async () => {
 		await js_output(
 			"js_skip_native_only",
