@@ -159,7 +159,8 @@ commands look for that. Neither is part of `npm test`.
   It runs for 5 minutes (`-- --minutes N`) from a random seed, which it prints.
   `-- --seed N --units 1` replays one. It needs no lock.
 
-**Run them before merging** a change to:
+**Run them before a release**, not per commit, per batch or before merging. Which
+ones depends on what changed since the last release:
 
 | Changed                                                       | Run                          |
 | ------------------------------------------------------------- | ---------------------------- |
@@ -168,8 +169,8 @@ commands look for that. Neither is part of `npm test`.
 | Destructors, moves or allocation in codegen, or the C runtime | `test:sanitize -- --address` |
 | Tasks, channels, locks or the coroutine runtime               | `test:sanitize -- --thread`  |
 
-Nothing else needs them. Once per batch is enough, as with the full suite; use a
-filter while working. If you skip one that applies, say so in your report.
+Nothing else needs them. To check a fix for something they found, replay only that
+seed (`-- --seed N --units 1`) or test (a filter), not the whole run.
 
 - **A finding you fix gets an ordinary test** that the program is rejected (or
   prints the right thing), so `npm test` keeps it fixed. One you don't fix goes in
