@@ -1213,3 +1213,39 @@ could name parameters (`from a`, `from self.items, fallback`), where a result is
 every argument, and the view return in "Borrowed-or-owned string fields need multi-source view
 returns" above is the same clause. The cost is that a public signature names a field, maybe a
 private one, and that it is optional lifetime syntax, which Nomen otherwise doesn't have.
+
+## Overriding System functions in tests, and to limit file access
+
+A build could replace a System function without changing any signature: to send files to a
+temp folder, make an open fail on demand, fix the clock, or refuse paths outside a folder
+(discussed 2026-12-24, not started; the syntax is a placeholder):
+
+```
+override func File.open = (ref self {}, string path, string mode, out Result<bool, FileError>) {
+    if !path.starts_with("/app/data/") {
+        panic("file access denied: \{path}")
+    }
+    return original(path, mode)
+}
+```
+
+- One function at a time, with `original` to call the one it replaces. Passed to the build, as in
+  `nomen test --override mocks.nm`.
+- The signature has to match exactly, field set and constraints included, and the build lists the
+  overrides in use.
+- Only the top-level project can supply them, or a dependency could replace `File` for everyone.
+- An override covers the whole program, so a test that wants its own behaviour needs state the
+  override reads ("fail the next open").
+
+Start with tests only, with `File.open` and the clock as the first two cases. Randomness, the
+environment and processes are the next targets.
+
+**The main cost:** System is compiled ahead of time and its functions call each other, so
+`File.read_all` would keep calling the original `open`. It needs a rebuilt, cached copy of System
+for each set of overrides. File operations would also have to go through a few shared functions:
+`File.delete` and `File.rename` never call `open`.
+
+**Limiting file access** is a guardrail, not a sandbox. A program can declare its own
+`foreign func` or start another process, and `..` or a symlink gets past a prefix check. A policy
+build could refuse foreign functions outside System and block processes. It is close to
+"Capability limits on dependencies" in [BLOOD.md](./docs/langs/BLOOD.md).
