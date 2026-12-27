@@ -1347,6 +1347,7 @@ static void __nomen_io_expire(void) {
 		struct nomen_fiber *due[64];
 		int count = 0;
 		long long now = __nomen_io_now_ms();
+		__atomic_fetch_add(&__nomen_wakes_begun, 1, __ATOMIC_SEQ_CST);
 		pthread_mutex_lock(&__nomen_io_mu);
 		for (int i = 0; i < __nomen_io_slots_cap && count < 64; i++) {
 			struct nomen_io_waiter *w = __nomen_io_slots[i];
@@ -1364,6 +1365,7 @@ static void __nomen_io_expire(void) {
 		}
 		pthread_mutex_unlock(&__nomen_io_mu);
 		for (int i = 0; i < count; i++) __nomen_fiber_schedule(due[i]);
+		__atomic_fetch_add(&__nomen_wakes_done, 1, __ATOMIC_SEQ_CST);
 		if (count < 64) return;
 	}
 }
@@ -1408,8 +1410,11 @@ static void *__nomen_io_poller(void *arg) {
 				while (read(__nomen_io_pipe[0], buf, sizeof(buf)) > 0) {}
 				continue;
 			}
+			__atomic_fetch_add(&__nomen_wakes_begun, 1, __ATOMIC_SEQ_CST);
 			pthread_mutex_lock(&__nomen_io_mu);
 			int was_active = w->active;
+			// (Once unlocked, the fd's next user may take the slot over.)
+			struct nomen_fiber *woken = w->fiber;
 			if (was_active && __nomen_io_slots && fd < __nomen_io_slots_cap &&
 			    __nomen_io_slots[fd] == w) {
 				w->active = 0;
@@ -1422,7 +1427,8 @@ static void *__nomen_io_poller(void *arg) {
 #endif
 			}
 			pthread_mutex_unlock(&__nomen_io_mu);
-			if (was_active) __nomen_fiber_schedule(w->fiber);
+			if (was_active) __nomen_fiber_schedule(woken);
+			__atomic_fetch_add(&__nomen_wakes_done, 1, __ATOMIC_SEQ_CST);
 		}
 		if (__nomen_io_quitting) break;
 		if (next) __nomen_io_expire();
@@ -1621,6 +1627,7 @@ static int __nomen_deadlock_fired = 0;
 // Caller holds __nomen_pool_mu (it stays held): evaluate everything except
 // the pool counters under fq_mu (+ io_mu), and count parked fibers.
 static int __nomen_deadlock_stuck_locked(int *parked_out) {
+	long long wakes_done = __atomic_load_n(&__nomen_wakes_done, __ATOMIC_SEQ_CST);
 	pthread_mutex_lock(&__nomen_fq_mu);
 	int stuck = __atomic_load_n(&__nomen_runnable, __ATOMIC_SEQ_CST) == 0;
 	int parked = 0;
@@ -1644,6 +1651,8 @@ static int __nomen_deadlock_stuck_locked(int *parked_out) {
 	pthread_mutex_unlock(&__nomen_fq_mu);
 	// A timed park (ChannelSet.wait_for) will wake on its own.
 	if (__nomen_timers_pending()) stuck = 0;
+	// A wake under way at any point since the first line may have been missed.
+	if (__atomic_load_n(&__nomen_wakes_begun, __ATOMIC_SEQ_CST) != wakes_done) stuck = 0;
 	*parked_out = parked;
 	return stuck;
 }

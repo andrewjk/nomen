@@ -106,6 +106,12 @@ ${linkage}struct nomen_timer **__nomen_timer_heap = NULL;
 ${linkage}long long __nomen_timer_len = 0;
 ${linkage}long long __nomen_timer_cap = 0;
 ${linkage}int __nomen_timer_started = 0;
+// Wakes the timer thread and the netpoller have begun and finished. Between the
+// two, a wake is no longer pending and its coroutine isn't READY yet, so the
+// deadlock detector would see nothing left to run (a loaded machine can keep a
+// waker there for longer than the detector waits).
+${linkage}long long __nomen_wakes_begun = 0;
+${linkage}long long __nomen_wakes_done = 0;
 // Heap helpers; all run under __nomen_timer_mu.
 ${linkage}void __nomen_timer_put(long long i, struct nomen_timer *t) {
 	__nomen_timer_heap[i] = t;
@@ -171,6 +177,7 @@ ${linkage}void *__nomen_timer_thread(void *arg) {
 		long long now = __nomen_timer_now_ms();
 		while (__nomen_timer_len > 0 && __nomen_timer_heap[0]->deadline <= now) {
 			struct nomen_timer *t = __nomen_timer_heap[0];
+			__atomic_fetch_add(&__nomen_wakes_begun, 1, __ATOMIC_SEQ_CST);
 			__nomen_timer_unlink(t);
 			pthread_mutex_lock(t->mu);
 			struct nomen_fiber **w = t->head;
@@ -183,6 +190,7 @@ ${linkage}void *__nomen_timer_thread(void *arg) {
 				__nomen_fiber_schedule(t->fiber);
 			}
 			pthread_mutex_unlock(t->mu);
+			__atomic_fetch_add(&__nomen_wakes_done, 1, __ATOMIC_SEQ_CST);
 		}
 		long long next = __nomen_timer_len > 0 ? __nomen_timer_heap[0]->deadline : 0;
 		if (!next) {
