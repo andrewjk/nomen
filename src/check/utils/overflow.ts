@@ -7,6 +7,7 @@ import type StackValue from "../StackValue.ts";
 import {
 	call_return_bounds,
 	expr_to_string,
+	field_at_path,
 	string_to_node,
 	struct_at_path,
 } from "./flow_bounds.ts";
@@ -24,6 +25,8 @@ const LENGTH_MAX = 2 ** 48;
 const COUNTER_MAX = 2 ** 61;
 /** Sums are compared as doubles, so stay well inside 64 bits. */
 const WORD_LIMIT = 2 ** 62;
+/** Up to here a double holds every integer, so a product is exact. */
+const EXACT = 2 ** 52;
 /** The biggest step a counter may take and still never reach COUNTER_MAX. */
 export const MAX_STEP = 2 ** 16;
 const MAX_DEPTH = 4;
@@ -113,11 +116,17 @@ export function subtracted_range(
 	};
 }
 
-/** Why a sum of two numbers that are both at least zero isn't itself. */
+/** Why a sum of two numbers that are both at least zero isn't itself, or a product isn't known. */
 export function overflow_note(value: BaseNode, status: CheckStatus): string {
 	value = ungroup(value);
 	if (value.node_type !== "op") return "";
 	const { op, left_value, right_value } = value as OperationNode;
+	const products = [value, ungroup(left_value), ungroup(right_value)].filter(
+		(n) => n.node_type === "op" && (n as OperationNode).op === "*",
+	);
+	if (products.some((n) => highest(n, status) === undefined)) {
+		return `\n  The product may be too big for its type and wrap --> bound both parts from below and above, as in 'w >= 0 && w <= 10000'`;
+	}
 	if (op !== "+") return "";
 	const ask = new Asker(status, undefined, 0);
 	if (!((ask.limit(left_value, false) ?? -1) >= 0)) return "";
@@ -218,17 +227,17 @@ class Asker {
 		if (node.node_type !== "access") return undefined;
 		const path = expr_to_string(node, this.status);
 		const base = path && this.status.values.findLast((v) => v.name === path.split(".")[0]);
-		const entry = base ? base.path_bounds?.get(path) : undefined;
-		return (
-			entry && {
-				range_lower: entry.range_lower,
-				range_upper: entry.range_upper,
-				upper_bound_exprs: entry.upper,
-				lower_bound_exprs: entry.lower,
-				upper_bound_inclusive_exprs: entry.upper_inclusive,
-				lower_bound_inclusive_exprs: entry.lower_inclusive,
-			}
-		);
+		if (!base) return undefined;
+		const entry = base.path_bounds?.get(path);
+		return {
+			type: field_at_path(path, this.status)?.type,
+			range_lower: entry?.range_lower,
+			range_upper: entry?.range_upper,
+			upper_bound_exprs: entry?.upper,
+			lower_bound_exprs: entry?.lower,
+			upper_bound_inclusive_exprs: entry?.upper_inclusive,
+			lower_bound_inclusive_exprs: entry?.lower_inclusive,
+		};
 	}
 
 	/** The largest (`up`) or smallest value `node` can have, if known. */
@@ -303,6 +312,17 @@ class Asker {
 			const r = next.limit(b, op === "+" ? up : !up);
 			if (l === undefined || r === undefined) return undefined;
 			return op === "+" ? l + r : l - r;
+		}
+		if (op === "*") {
+			const ends = [a, b].map((n) => [next.limit(n, false), next.limit(n, true)]);
+			const corners = ends[0].flatMap((x) =>
+				ends[1].map((y) => (x === undefined || y === undefined ? NaN : x * y)),
+			);
+			const range = this.range_of(a, b);
+			const fits = corners.every(
+				(n) => Math.abs(n) <= EXACT && n >= range.lower && n <= range.upper,
+			);
+			return fits ? (up ? Math.max(...corners) : Math.min(...corners)) : undefined;
 		}
 		const divisor = literal_of(b);
 		if (op === "/" && divisor !== undefined && divisor >= 1) {
@@ -390,10 +410,11 @@ class Asker {
 	/** A bound of a wider type leaves no room: an `int32` may be at its own end. */
 	private same_type(facts: Facts, bound: BaseNode): boolean {
 		const own = value_range(facts.type);
-		if (!own) return facts.type === undefined;
+		if (!own) return !facts.type?.name;
 		const leaf = bound.node_type === "op" ? (bound as OperationNode).left_value : bound;
-		const other =
-			leaf.node_type === "value" ? value_range(this.facts_of(leaf)?.type) : value_range_of("int");
+		const type = this.facts_of(leaf)?.type;
+		const is_path = leaf.node_type === "access";
+		const other = is_path && !type?.name ? value_range_of("int") : value_range(type);
 		return !!other && other.bits === own.bits && (other.lower === 0) === (own.lower === 0);
 	}
 
@@ -450,7 +471,7 @@ function value_range_of(name: string): { bits: number; lower: number; upper: num
 export function parse_bound(expr: string): BaseNode | undefined {
 	const leaf = /^(-?\d+|[A-Za-z_]\w*(\.\w+)*)$/;
 	if (leaf.test(expr)) return string_to_node(expr);
-	const parts = /^(\S+) ([+-]) (\S+)$/.exec(expr);
+	const parts = /^(\S+) ([+*-]) (\S+)$/.exec(expr);
 	if (!parts || !leaf.test(parts[1]) || !leaf.test(parts[3])) return undefined;
 	return new OperationNode(
 		0,

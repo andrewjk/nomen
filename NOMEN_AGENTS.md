@@ -122,7 +122,8 @@ func safe = (string[] s, int i: i >= 0 && i < s.length, out string) {
 A constraint on `out` (`out int: out >= 0 && out < xs.length`) is checked at
 every `return`. `out <= xs.length` isn't an index; use `<` for that. Sums can
 wrap, so `i + j < n` doesn't prove `i + j >= 0`: write `i < n - j`, or bind
-`const k = i + j` and guard `k`.
+`const k = i + j` and guard `k`. `px.at(y * w + x)` needs `px.length == w * h`,
+`x` and `y` in range, and numeric limits on `w` and `h` (`w <= 10000`).
 
 A function with a constrained parameter can't be used as a function value, and a
 method can't constrain a parameter more than its trait does: a call through

@@ -803,11 +803,13 @@ The compiler can also prove some index expressions from facts about their parts:
   below `e` when `e > 0` and `c >= 2`. So `xs.at(xs.length / 2)` needs only
   `xs.length > 0`.
 - **Midpoint.** `lo + (hi - lo) / c` lies between `lo` and `hi` when
-  `lo <= hi`.
+  `0 <= lo <= hi`, and below `hi` when `lo < hi`.
 - **Reverse index.** `n - 1 - i` is below `n` when `i >= 0`, and non-negative
   when `i < n`.
 - **Sums.** `i + 1` is above 0 when `i >= 0`, and `i + j` is non-negative when
   both parts are, but only if the sum can't overflow.
+- **Rows and columns.** `y * w + x` is below `w * h` when `0 <= x < w` and
+  `0 <= y < h`, but only if `w * h` can't overflow.
 
 Integers wrap (see [Integer Overflow](#integer-overflow)), so the sum of two
 large positive numbers can be negative. The compiler uses a sum or a difference
@@ -836,6 +838,35 @@ func at_sum = (int[] xs, int i, int j, out int) {
         return xs.at(k)        // OK — the sum itself is checked
     }
     return 0
+}
+```
+
+A product needs its factors bounded, on both sides, by numbers. Without the
+first line of this guard, a `w` and an `h` of 2^32 would make `w * h` wrap to 0,
+the length of an empty array:
+
+```
+func pixel = (int[] px, int w, int h, int x, int y, out int) {
+    if w <= 10000 && h <= 10000 &&
+        x >= 0 && x < w && y >= 0 && y < h && px.length == w * h {
+        return px.at(y * w + x)
+    }
+    return 0
+}
+```
+
+Loops keep such facts when every pass does. In a binary search, `lo` only rises
+and `hi` only falls, so `mid` is always an index:
+
+```
+func lower_bound = (int[] xs, int value, out int) {
+    var lo = 0
+    var hi = xs.length
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if xs.at(mid) < value { lo = mid + 1 } else { hi = mid }
+    }
+    return lo
 }
 ```
 

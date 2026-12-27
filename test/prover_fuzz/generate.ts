@@ -211,8 +211,113 @@ export function generate_unit(seed: number, id: number): Unit {
 
 	const maybe_change = (s: Scope, p: number): Stmt[] => (chance(p) ? change(s) : []);
 
+	/** Mostly `right`, and otherwise something close to it. */
+	const nearly = <T>(right: T, ...wrong: T[]): T => (chance(0.88) ? right : pick(wrong));
+
+	/** Halve the part of `list` between two indexes. */
+	const search = (s: Scope): Stmt[] => {
+		const list = pick(s.lists);
+		const [lo, hi, mid] = [fresh("lo"), fresh("hi"), fresh("mid")];
+		const closed = chance(0.4);
+		const names = [lo, hi, mid];
+		const inner = {
+			...s,
+			ints: [...s.ints, ...names],
+			mutable: [...s.mutable, ...names],
+			in_loop: true,
+		};
+		const half = bin("/", bin("-", ref(hi), ref(lo)), num(nearly(2, 1, 3)));
+		const last = bin("-", len(list), num(1));
+		return [
+			{ k: "var", name: lo, value: nearly(num(0), num(1), num(-1), ref("a")) },
+			{ k: "var", name: hi, value: closed ? nearly(last, len(list)) : nearly(len(list), ref("b")) },
+			{
+				k: "while",
+				cond: cmp(nearly(closed ? "<=" : "<", closed ? "<" : "<="), ref(lo), ref(hi)),
+				body: [
+					{ k: "var", name: mid, value: bin("+", ref(lo), half) },
+					...maybe_change(inner, 0.15),
+					add_read(list, nearly(ref(mid), bin("+", ref(mid), num(1)), ref(hi))),
+					{
+						k: "if",
+						cond: any_cond(inner),
+						body: [
+							{ k: "set", name: lo, op: "=", value: nearly(bin("+", ref(mid), num(1)), ref(mid)) },
+						],
+						else: [
+							{
+								k: "set",
+								name: hi,
+								op: "=",
+								value: closed
+									? nearly(bin("-", ref(mid), num(1)), ref(mid))
+									: nearly(ref(mid), bin("+", ref(mid), num(1))),
+							},
+						],
+					},
+				],
+			},
+		];
+	};
+
+	/** Read backwards, from a count or from the last index; sometimes from both ends. */
+	const countdown = (s: Scope): Stmt[] => {
+		const list = pick(s.lists);
+		const [n, i] = [fresh("n"), fresh("i")];
+		const inner = {
+			...s,
+			ints: [...s.ints, n, i],
+			mutable: [...s.mutable, n, i],
+			in_loop: true,
+		};
+		const from_last = chance(0.4);
+		const start = from_last ? bin("-", len(list), num(nearly(1, 0))) : len(list);
+		const both_ends = chance(0.35);
+		const go = both_ends
+			? cmp(nearly("<", "<=", "!="), ref(i), ref(n))
+			: cmp(from_last ? nearly(">=", "!=") : nearly(">", ">="), ref(n), num(0));
+		const at = from_last ? ref(n) : bin("-", ref(n), num(nearly(1, 0, 2)));
+		return [
+			{ k: "var", name: n, value: start },
+			{ k: "var", name: i, value: num(nearly(0, 1, -1)) },
+			{
+				k: "while",
+				cond: go,
+				body: [
+					...maybe_change(inner, 0.2),
+					add_read(chance(0.93) ? list : pick(s.lists), at),
+					...(both_ends ? [add_read(list, ref(i))] : []),
+					{ k: "set", name: i, op: "+=", value: num(1) },
+					{ k: "set", name: n, op: nearly("-=", "+="), value: num(1) },
+				],
+			},
+		];
+	};
+
+	/** `ys.at(y * w + x)`, where a list's length is, or may be, `w * h`. */
+	const grid = (s: Scope): Stmt[] => {
+		const list = pick(s.lists);
+		const [w, h] = [ref("a"), ref("b")];
+		const [x, y] = [ref(pick(s.ints)), ref(pick(s.ints))];
+		const at = bin("+", nearly(bin("*", y, w), bin("*", y, h)), nearly(x, y));
+		const limits = [w, h]
+			.filter(() => chance(0.9))
+			.map((side) => cmp("<=", side, num(pick([4, 10000, 2 ** 31]))));
+		const inside = [cmp(">=", x, num(0)), cmp(">=", y, num(0))].filter(() => chance(0.94));
+		const below = [cmp(nearly("<", "<="), x, w), cmp(nearly("<", "<="), y, h)];
+		const size = bin("*", w, h);
+		const fits = chance(0.7)
+			? cmp(nearly("==", "<="), len(list), size)
+			: cmp(nearly("<=", ">="), size, len(list));
+		const guards: Cond[] = [...limits, ...inside, ...below, fits];
+		return [
+			{ k: "if", cond: guards.reduce(both), body: [...maybe_change(s, 0.2), add_read(list, at)] },
+		];
+	};
+
 	/** Guard and read, in one of the shapes the checker reasons about. */
 	const probe = (s: Scope, depth: number): Stmt[] => {
+		if (depth > 0 && chance(0.35)) return pick([search, countdown, grid])(s);
 		const list = pick(s.lists);
 		const e = index(s);
 		const c = guard(e, list, s);
@@ -543,6 +648,9 @@ const EDGES = [
 	MAX / 2n,
 	MAX / 2n + 1n,
 	MAX / 3n + 1n,
+	// Squared, these are 0 and past the end.
+	2n ** 32n,
+	2n ** 32n - 1n,
 ];
 
 /** Argument sets that aim at the edges of short lists and of `int`. */
@@ -550,9 +658,9 @@ export function generate_inputs(seed: number, count: number): Input[] {
 	const rand = rng(seed ^ 0x5bd1e995);
 	const int = (n: number): number => Math.floor(rand() * n);
 	const list = (): bigint[] => Array.from({ length: int(6) }, (_, i) => BigInt(i * 10 + 7));
-	return Array.from({ length: count }, () => ({
-		xs: list(),
-		ys: list(),
-		ints: PARAMS.map(() => (rand() < 0.85 ? BigInt(int(13) - 4) : EDGES[int(EDGES.length)])),
-	}));
+	return Array.from({ length: count }, () => {
+		const ints = PARAMS.map(() => (rand() < 0.85 ? BigInt(int(13) - 4) : EDGES[int(EDGES.length)]));
+		if (rand() < 0.08) ints[1] = ints[0];
+		return { xs: list(), ys: list(), ints };
+	});
 }

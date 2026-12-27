@@ -19,6 +19,7 @@ import AccessFunctionCallNode from "../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
+import { child_nodes } from "../nodes/child_nodes.ts";
 import { clone_type } from "../nodes/clone_node.ts";
 import DeclarationNode from "../nodes/DeclarationNode.ts";
 import { expression_to_source } from "../nodes/expression_to_source.ts";
@@ -111,6 +112,7 @@ import {
 } from "./utils/interp_arg_kinds.ts";
 import is_visible from "./utils/is_visible.ts";
 import { lift_literal_arms } from "./utils/lift_literals.ts";
+import proves_linearly from "./utils/linear_proof.ts";
 import { literal_array_length, literal_length_of } from "./utils/literal_length.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { may_store_param } from "./utils/may_store_param.ts";
@@ -3178,6 +3180,31 @@ interface ConstraintReceiver {
 }
 
 /**
+ * `constraint` with the caller's own expressions for the parameters it names, or
+ * undefined if one has none (it changed since, or was a value with no name).
+ */
+function in_callers_words(
+	constraint: BaseNode,
+	args: StackValue[],
+	arg_nodes: Map<string, BaseNode>,
+	self_id: string | undefined,
+): BaseNode | undefined {
+	const names = new Map<string, BaseNode>();
+	for (const { name } of args) {
+		const node = arg_nodes.get(name);
+		if (node) names.set(name.slice(ARGUMENT_PREFIX.length), node);
+	}
+	if (self_id && self_id !== SAVED_RECEIVER && /^[A-Za-z_]\w*(\.\w+)*$/.test(self_id)) {
+		names.set("self", string_to_node(self_id));
+	}
+	const is_known = (node: BaseNode): boolean =>
+		node.node_type === "value" && /^[A-Za-z_]/.test((node as ValueNode).value)
+			? names.has((node as ValueNode).value)
+			: child_nodes(node).every(is_known);
+	return is_known(constraint) ? substitute_constraint(constraint, "out", names) : undefined;
+}
+
+/**
  * Report the constraint of `func_param` unless the call proves it. `args` holds
  * the facts of the arguments so far, `arg_nodes` the arguments. `arg` is undefined
  * for a constraint on `self` itself. True if it is proved.
@@ -3269,8 +3296,12 @@ function check_argument_constraint(
 	});
 	status.values.push(...named, ...fields);
 
-	const satisfied = evaluate_const_condition(renamed, status);
+	let satisfied = evaluate_const_condition(renamed, status);
 	status.values.length = saved_values_length;
+	if (satisfied === undefined || satisfied === "unsafe") {
+		const actual = in_callers_words(constraint, args, arg_nodes, self_id);
+		if (actual && proves_linearly(actual, status)) satisfied = true;
+	}
 
 	const constraint_source = expression_to_source(constraint);
 	const suffix = constraint_source ? `\n  ${constraint_source}` : "";

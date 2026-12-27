@@ -14,7 +14,9 @@ import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import type { PathBounds } from "../StackValue.ts";
 import { enumerable_shape_of } from "./enumerable.ts";
+import { proved_bounds } from "./linear_proof.ts";
 import {
+	highest,
 	lowest,
 	MAX_STEP,
 	offset_stays_in_range,
@@ -221,7 +223,7 @@ export function extract_bound(
 			op.left_value.node_type === "value"
 				? (op.left_value as ValueNode).value
 				: expr_to_string(op.left_value, status);
-		const expr = expr_to_string(op.right_value, status);
+		const expr = expr_to_string(op.right_value, status) ?? product_text(op.right_value, status);
 		if (var_name && expr) return { var_name, op: op.op, expr };
 	}
 
@@ -231,9 +233,16 @@ export function extract_bound(
 		const expr = expr_to_string(op.left_value, status);
 		if (expr) {
 			// Flip the operator
-			const flipped = op.op === "<" ? ">" : op.op === "<=" ? ">=" : op.op === ">" ? "<" : "<=";
+			const flipped = flip_comparison(op.op);
 			return { var_name, op: flipped, expr };
 		}
+	}
+
+	// The same for a product (`w * h <= px.length`), whatever is on the other side.
+	const product = product_text(op.left_value, status);
+	const bounded = product && expr_to_string(op.right_value, status);
+	if (bounded && /^[A-Za-z_]\w*(\.\w+)*$/.test(bounded)) {
+		return { var_name: bounded, op: flip_comparison(op.op), expr: product };
 	}
 
 	// Literal OP access (`0 < f.ships.length`): the access is the bounded
@@ -242,12 +251,31 @@ export function extract_bound(
 		const var_name = expr_to_string(op.right_value, status);
 		const expr = expr_to_string(op.left_value, status);
 		if (var_name && expr) {
-			const flipped = op.op === "<" ? ">" : op.op === "<=" ? ">=" : op.op === ">" ? "<" : "<=";
+			const flipped = flip_comparison(op.op);
 			return { var_name, op: flipped, expr };
 		}
 	}
 
 	return undefined;
+}
+
+function flip_comparison(op: string): "<" | "<=" | ">" | ">=" {
+	return op === "<" ? ">" : op === "<=" ? ">=" : op === ">" ? "<" : "<=";
+}
+
+/**
+ * `w * h` as a bound's text, if neither the numbers' types nor what is known of
+ * them let it wrap: a product that may have is no bound at all. (Only
+ * linear_proof.ts reads these.)
+ */
+export function product_text(node: BaseNode, status?: CheckStatus): string | undefined {
+	while (node.node_type === "grouped") node = (node as unknown as { value: BaseNode }).value;
+	if (!status || node.node_type !== "op") return undefined;
+	const { op, left_value, right_value } = node as OperationNode;
+	if (op !== "*" || highest(node, status) === undefined) return undefined;
+	const factors = [left_value, right_value].map((n) => expr_to_string(n, status));
+	const are_plain = factors.every((f) => f && /^(\d+|[A-Za-z_]\w*(\.\w+)*)$/.test(f));
+	return are_plain ? factors.join(" * ") : undefined;
 }
 
 /**
@@ -1408,6 +1436,41 @@ export function collect_return_length(
 	return result;
 }
 
+function push_new(arr: string[] | undefined, expr: string): string[] {
+	const out = arr ?? [];
+	if (!out.includes(expr)) out.push(expr);
+	return out;
+}
+
+/**
+ * Shift a bound expression string (`base`, `base - a`, `base + a`) by a
+ * constant `c`, combining offsets numerically: `(base - a) + c` → `base - (a - c)`.
+ * This keeps bounds in a canonical `base ± offset` form so symbolic
+ * implication (evaluate_const_condition.ts) can compare them.
+ */
+export function shift_offset_expr(expr: string, c: number): string {
+	if (c === 0) return expr;
+	if (/^-?\d+$/.test(expr)) return String(parseInt(expr, 10) + c);
+	// Parse to a SIGNED offset so shifting combines correctly:
+	// "base - 5" → -5; "base + 3" → +3; "base" → 0.
+	let signed = 0;
+	let base = expr;
+	let m = expr.match(/^(\w+(?:\.\w+)*)\s*-\s*(\d+)$/);
+	if (m) {
+		base = m[1];
+		signed = -parseInt(m[2], 10);
+	} else {
+		m = expr.match(/^(\w+(?:\.\w+)*)\s*\+\s*(\d+)$/);
+		if (m) {
+			base = m[1];
+			signed = parseInt(m[2], 10);
+		}
+	}
+	const off = signed + c;
+	if (off === 0) return base;
+	return `${base} ${off > 0 ? "+" : "-"} ${Math.abs(off)}`;
+}
+
 /**
  * Track flow-sensitive knowledge gained from a declaration/assignment.
  * Currently handles:
@@ -1426,12 +1489,6 @@ export function collect_return_length(
  * in `status.values` would find an already-cleared StackValue. The snapshot
  * lets case (4) below see the original bounds (e.g. `i >= 0` ⇒ new `i >= N`).
  */
-function push_new(arr: string[] | undefined, expr: string): string[] {
-	const out = arr ?? [];
-	if (!out.includes(expr)) out.push(expr);
-	return out;
-}
-
 export function track_assignment_bounds(
 	var_name: string,
 	value: BaseNode,
@@ -1562,24 +1619,30 @@ export function track_assignment_bounds(
 						? reassigned_self_bounds
 						: status.values.findLast((v) => v.name === base_name);
 				if (base_decl) {
-					const shift = (exprs?: string[]) => {
-						const out: string[] = [];
-						for (const e of exprs ?? [])
-							out.push(`${e} ${offset >= 0 ? "+" : "-"} ${Math.abs(offset)}`);
-						return out;
+					const shift = (exprs?: string[]) =>
+						(exprs ?? []).map((e) => shift_offset_expr(e, offset));
+					// Moved away from a bound, it is still within it, which is what an
+					// `if` keeps when its other arm leaves the variable alone.
+					const shift_away = (exprs?: string[]) => {
+						const plain = (exprs ?? []).filter((e) => !e.includes(" "));
+						return [...new Set([...shift(exprs), ...plain])];
 					};
 					const sign = op.op;
 					const fits_up = stays_in_range("up", sign, left, right, status, before);
 					const fits_down = stays_in_range("down", sign, left, right, status, before);
 					if (fits_up) {
-						decl.lower_bound_exprs = shift(base_decl.lower_bound_exprs);
-						decl.lower_bound_inclusive_exprs = shift(base_decl.lower_bound_inclusive_exprs);
+						decl.lower_bound_exprs = (offset > 0 ? shift_away : shift)(base_decl.lower_bound_exprs);
+						decl.lower_bound_inclusive_exprs = (offset > 0 ? shift_away : shift)(
+							base_decl.lower_bound_inclusive_exprs,
+						);
 						if (base_decl.range_lower !== undefined)
 							decl.range_lower = base_decl.range_lower + offset;
 					}
 					if (fits_down) {
-						decl.upper_bound_exprs = shift(base_decl.upper_bound_exprs);
-						decl.upper_bound_inclusive_exprs = shift(base_decl.upper_bound_inclusive_exprs);
+						decl.upper_bound_exprs = (offset < 0 ? shift_away : shift)(base_decl.upper_bound_exprs);
+						decl.upper_bound_inclusive_exprs = (offset < 0 ? shift_away : shift)(
+							base_decl.upper_bound_inclusive_exprs,
+						);
 						if (base_decl.range_upper !== undefined)
 							decl.range_upper = base_decl.range_upper + offset;
 					}
@@ -1629,6 +1692,16 @@ export function track_assignment_bounds(
 		}
 	}
 
+	// Anything else that adds up (`lo + (hi - lo) / 2`, `y * w + x`): how it
+	// compares with the names it is made of, and with what bounds those.
+	if (value.node_type === "op" && !is_shifted_name(value as OperationNode)) {
+		if (is_int_type(decl.type?.name ?? "") && !names_in(value).has(var_name)) {
+			const found = proved_bounds(value, var_name, status);
+			apply_return_bounds_to_var(var_name, found, status);
+			if (found.lower_inclusive.includes("0")) decl.range_lower ??= 0;
+		}
+	}
+
 	// 5) Variable-to-variable: `var int x = y` / `x = y` — copy y's
 	//    flow-sensitive bounds onto x. This lets `if y > 0 { x = y }`
 	//    propagate y's lower bound onto x so subsequent uses of x carry
@@ -1657,6 +1730,22 @@ export function track_assignment_bounds(
 			}
 		}
 	}
+}
+
+/** `i + 1`, `2 + k`: the operand's own bounds, shifted, say all there is. */
+function is_shifted_name({ op, left_value, right_value }: OperationNode): boolean {
+	if (op !== "+" && op !== "-") return false;
+	const is_literal = (n: BaseNode) => int_literal(n) !== undefined;
+	return (
+		(is_literal(right_value) && left_value.node_type === "value") ||
+		(is_literal(left_value) && right_value.node_type === "value")
+	);
+}
+
+function names_in(node: BaseNode, names = new Set<string>()): Set<string> {
+	if (node.node_type === "value") names.add((node as ValueNode).value);
+	for (const child of child_nodes(node)) names_in(child, names);
+	return names;
 }
 
 export function int_literal(node: BaseNode): number | undefined {
@@ -1822,7 +1911,7 @@ function compares_path(op: OperationNode): boolean {
 			(side) =>
 				side.node_type === "access" ||
 				int_literal(side) !== undefined ||
-				(side.node_type === "op" && (side as OperationNode).op === "-"),
+				(side.node_type === "op" && ["-", "*"].includes((side as OperationNode).op)),
 		)
 	);
 }
@@ -1922,7 +2011,7 @@ export function apply_negated_bounds(
 	// the right-hand side too (and a literal on the left, `0 > x`, still
 	// reaches `x` this way).
 	if (!mirrored && op.left_value.node_type === "value" && op.right_value.node_type === "value") {
-		const flipped = op.op === "<" ? ">" : op.op === "<=" ? ">=" : op.op === ">" ? "<" : "<=";
+		const flipped = flip_comparison(op.op);
 		const swapped = new OperationNode(op.start, flipped, op.right_value, op.left_value, op.type);
 		apply_negated_bounds(swapped, status, refine_numeric, true);
 	}
@@ -1962,7 +2051,7 @@ export function apply_negated_bounds(
 	} else {
 		// expr OP var  →  flip then negate
 		// var originally was on the right; from var's perspective op is flipped
-		const flipped = op.op === "<" ? ">" : op.op === "<=" ? ">=" : op.op === ">" ? "<" : "<=";
+		const flipped = flip_comparison(op.op);
 		rel = flipped === "<" ? ">=" : flipped === "<=" ? ">" : flipped === ">" ? "<=" : "<";
 	}
 
@@ -2503,6 +2592,17 @@ export function field_kind(
 	path: string,
 	status: CheckStatus,
 ): "const" | "readonly" | "var" | "none" | undefined {
+	const field = field_at_path(path, status);
+	if (!field) return field === null ? "none" : undefined;
+	if (field.declaration === "const") return "const";
+	return field.is_readonly ? "readonly" : "var";
+}
+
+/** The field a dotted path ends in; null if its struct has none by that name. */
+export function field_at_path(
+	path: string,
+	status: CheckStatus,
+): StructLike["fields"][number] | null | undefined {
 	const parts = path.split(".");
 	if (parts.length < 2) return undefined;
 	let type = status.values.findLast((v) => v.name === parts[0])?.type;
@@ -2514,20 +2614,12 @@ export function field_kind(
 		if (t.is_array) {
 			const array = status.structs.find((s) => s.name === "Array");
 			if (!array || i !== parts.length - 1) return undefined;
-			const field = array.fields.find((f) => f.name === parts[i]);
-			if (!field) return "none";
-			return field.declaration === "const" ? "const" : field.is_readonly ? "readonly" : "var";
+			return array.fields.find((f) => f.name === parts[i]) ?? null;
 		}
-		const struct =
-			status.structs.find((s) => s.name === t.name) ??
-			(t.type_args?.length ? status.structs.find((s) => s.name === mono_type_name(t)) : undefined);
+		const struct = find_struct(t, status);
 		if (!struct) return undefined;
 		const field = struct.fields.find((f) => f.name === parts[i]);
-		if (!field) return "none";
-		if (i === parts.length - 1) {
-			if (field.declaration === "const") return "const";
-			return field.is_readonly ? "readonly" : "var";
-		}
+		if (!field || i === parts.length - 1) return field ?? null;
 		type = field.type;
 	}
 	return undefined;

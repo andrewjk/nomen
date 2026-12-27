@@ -103,8 +103,10 @@ function midpoint_bounds(op: OperationNode, status: CheckStatus): CompoundBounds
 	if (!lo_str || expr_to_string(diff.right_value, status) !== lo_str) return undefined;
 	const hi = diff.left_value;
 	if (!proves(hi, ">=", lo, status)) return undefined;
+	// (Below zero, `hi - lo` may be too big for its type, and wrap.)
+	if (!proves(lo, ">=", zero(), status)) return undefined;
 	return {
-		nonnegative: proves(lo, ">=", zero(), status),
+		nonnegative: true,
 		upper: strict_uppers(hi, status),
 	};
 }

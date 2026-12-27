@@ -44,7 +44,7 @@ In Nomen the range is `int n: n >= 0 && n <= 15`, and the table is a separate `t
 
 ## Worth adapting
 
-**1. Prove `y * width + x`.** _Small to medium._ Zed's design multiplies two known facts together once, so `0 <= x < w` and `0 <= y < h` give `y * w + x < h * w`. Nomen rejects this correct code _(ran)_:
+**1. Prove `y * width + x`.** _Done 2026-12-27, for sides with numeric limits_ (`src/check/utils/linear_proof.ts`). Zed's design multiplies two known facts together once, so `0 <= x < w` and `0 <= y < h` give `y * w + x < h * w`. Nomen rejected this code _(ran)_:
 
 ```nomen
 func cell = (int[] xs, int w, int h, int x, int y, out int) {

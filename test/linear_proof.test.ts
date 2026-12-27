@@ -1,0 +1,253 @@
+import { describe, expect, test } from "vite-plus/test";
+
+import { output_batch } from "./output_batch";
+import { parse_program } from "./parse_with_imports";
+
+// Indexes that are proved by putting several facts together
+// (src/check/utils/linear_proof.ts), and ones that look much the same but may be
+// out of bounds.
+
+const errors = (source: string): string[] =>
+	parse_program(`import System\n\n${source}\n\npub func main = () {\n}\n`).errors.map(
+		(e) => e.message.split("\n")[0],
+	);
+
+const search = (body: string, start = "0", end = "xs.length", condition = "lo < hi") => `
+func find = (List<int> xs, int v, out int) {
+	var lo = ${start}
+	var hi = ${end}
+	while ${condition} {
+${body}
+	}
+	return lo
+}`;
+
+const cell = (guard: string, index = "y * w + x", type = "int") => `
+func cell = (int[] px, ${type} w, ${type} h, ${type} x, ${type} y, out int) {
+	if ${guard} { return px.at(${index}) }
+	return -1
+}`;
+
+const SMALL = "w <= 10000 && h <= 10000";
+const INSIDE = "x >= 0 && x < w && y >= 0 && y < h";
+
+const PROVED: [string, string][] = [
+	[
+		"binary search over [lo, hi)",
+		search(`		const mid = lo + (hi - lo) / 2
+		if xs.at(mid) < v { lo = mid + 1 } else { hi = mid }`),
+	],
+	[
+		"binary search over [lo, hi]",
+		search(
+			`		const mid = lo + (hi - lo) / 2
+		if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 }`,
+			"0",
+			"xs.length - 1",
+			"lo <= hi",
+		),
+	],
+	[
+		"two ends",
+		search(
+			`		if xs.at(lo) == xs.at(hi) { return lo }
+		lo += 1
+		hi -= 1`,
+			"0",
+			"xs.length - 1",
+		),
+	],
+	[
+		"counting down",
+		`func sum = (int[] xs, out int) {
+	var total = 0
+	var n = xs.length
+	while n > 0 {
+		total += xs.at(n - 1)
+		n -= 1
+	}
+	return total
+}`,
+	],
+	[
+		"counting down in the update",
+		`func sum = (int[] xs, out int) {
+	var total = 0
+	var i = xs.length - 1
+	while i >= 0; i -= 1 {
+		total += xs.at(i)
+	}
+	return total
+}`,
+	],
+	["a grid", cell(`${SMALL} && ${INSIDE} && px.length == w * h`)],
+	["a grid with room to spare", cell(`${SMALL} && ${INSIDE} && w * h <= px.length`)],
+	["a grid, the other way round", cell(`${SMALL} && ${INSIDE} && px.length == w * h`, "x + w * y")],
+	["a grid by columns", cell(`${SMALL} && ${INSIDE} && px.length == w * h`, "x * h + y")],
+	["a grid of int32", cell(`${SMALL} && ${INSIDE} && px.length == w * h`, undefined, "int32")],
+	[
+		"a grid of a fixed width",
+		cell("x >= 0 && x < 40 && y >= 0 && y < 20 && px.length >= 800", "y * 40 + x"),
+	],
+	[
+		"a grid whose size has a name",
+		`func cell = (int[] px, int w, int h, int x, int y, out int) {
+	if w < 0 || h < 0 || w > 10000 || h > 10000 { return -1 }
+	const size = w * h
+	if px.length < size { return -1 }
+	if x < 0 || x >= w || y < 0 || y >= h { return -1 }
+	return px.at(y * w + x)
+}`,
+	],
+	[
+		"a grid in loops",
+		`func total = (int[] px, int w, int h, out int) {
+	if w < 0 || h < 0 || w > 10000 || h > 10000 || px.length != w * h { return -1 }
+	var t = 0
+	for y of 0 .. h {
+		for x of 0 .. w { t += px.at(y * w + x) }
+	}
+	return t
+}`,
+	],
+];
+
+const UNPROVED: [string, string][] = [
+	[
+		"a search that may look at xs.length",
+		search(
+			`		const mid = lo + (hi - lo) / 2
+		if xs.at(mid) < v { lo = mid + 1 } else { hi = mid - 1 }`,
+			"0",
+			"xs.length",
+			"lo <= hi",
+		),
+	],
+	[
+		"a search that starts below zero",
+		search(
+			`		const mid = lo + (hi - lo) / 2
+		if xs.at(mid) < v { lo = mid + 1 } else { hi = mid }`,
+			"-1",
+		),
+	],
+	[
+		"a search whose hi moves up",
+		search(`		const mid = lo + (hi - lo) / 2
+		if xs.at(mid) < v { hi = mid + 2 } else { hi = mid }`),
+	],
+	[
+		"counting down past the start",
+		`func sum = (int[] xs, out int) {
+	var total = 0
+	var n = xs.length
+	while n >= 0 {
+		total += xs.at(n - 1)
+		n -= 1
+	}
+	return total
+}`,
+	],
+	[
+		"counting down a list that shrinks",
+		`func sum = (ref List<int> xs, out int) {
+	var total = 0
+	var n = xs.length
+	while n > 0 {
+		total += xs.at(n - 1)
+		xs.clear()
+		n -= 1
+	}
+	return total
+}`,
+	],
+	// 2 ** 32 squared wraps to 0, which an empty array's length equals.
+	["a grid whose size may wrap", cell(`${INSIDE} && px.length == w * h`)],
+	[
+		"a grid of int32 whose size may wrap",
+		cell(`w <= 100000 && h <= 100000 && ${INSIDE} && px.length == w * h`, undefined, "int32"),
+	],
+	["a grid without x >= 0", cell(`${SMALL} && x < w && y >= 0 && y < h && px.length == w * h`)],
+	[
+		"a grid with y <= h",
+		cell(`${SMALL} && x >= 0 && x < w && y >= 0 && y <= h && px.length == w * h`),
+	],
+	[
+		"a grid with x <= w",
+		cell(`${SMALL} && x >= 0 && x <= w && y >= 0 && y < h && px.length == w * h`),
+	],
+	[
+		"a grid indexed by the wrong side",
+		cell(`${SMALL} && ${INSIDE} && px.length == w * h`, "y * h + x"),
+	],
+	[
+		"a grid whose width changed",
+		`func cell = (int[] px, int width, int h, int x, int y, out int) {
+	var w = width
+	if ${SMALL} && ${INSIDE} && px.length == w * h {
+		w += 1
+		return px.at(y * w + x)
+	}
+	return -1
+}`,
+	],
+];
+
+describe("indexes that take several facts to prove", () => {
+	test.each(PROVED)("%s", (_, source) => {
+		expect(errors(source)).toEqual([]);
+	});
+});
+
+describe("indexes that may be out of bounds", () => {
+	test.each(UNPROVED)("%s", (_, source) => {
+		const found = errors(source);
+		expect(found.length).toBeGreaterThan(0);
+		for (const e of found) expect(e).toMatch(/^Parameter constraint (cannot|not)/);
+	});
+});
+
+output_batch("linear_proof").test(
+	"searches, countdowns and grids read the right elements",
+	`import System
+
+func lower_bound = (List<int> xs, int v, out int) {
+	var lo = 0
+	var hi = xs.length
+	while lo < hi {
+		const mid = lo + (hi - lo) / 2
+		if xs.at(mid) < v { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
+}
+
+func sum_down = (int[] xs, out int) {
+	var total = 0
+	var n = xs.length
+	while n > 0 {
+		total = total * 10 + xs.at(n - 1)
+		n -= 1
+	}
+	return total
+}
+
+func cell = (int[] px, int w, int h, int x, int y, out int) {
+	if ${SMALL} && ${INSIDE} && px.length == w * h { return px.at(y * w + x) }
+	return -1
+}
+
+pub func main = () {
+	const xs = [1, 3, 5, 7]
+	var list = List<int>()
+	list.push(2)
+	list.push(4)
+	list.push(6)
+	Console.write_line("\\{lower_bound(list, 1)} \\{lower_bound(list, 5)} \\{lower_bound(list, 9)}")
+	Console.write_line("\\{sum_down(xs)}")
+	Console.write_line("\\{cell(xs, 2, 2, 1, 0)} \\{cell(xs, 2, 2, 0, 1)} \\{cell(xs, 2, 2, 2, 1)}")
+}
+`,
+	"linear_proof",
+	"0 2 3\n7531\n3 5 -1",
+	{ raw: true },
+);

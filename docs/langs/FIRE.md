@@ -50,7 +50,7 @@ These say the same thing. Fire proves the last line; Nomen accepts it whether or
 
 **1. Guess more loop facts.** _Medium; the best idea in this batch._ Both compilers propose facts about a loop and keep those that survive a round. Nomen proposes only what it knew before the loop. Fire also proposes facts from the loop's _shape_. Its [guide](https://github.com/justrach/firelang/blob/main/docs/language.md) lists them, and a [test file](https://github.com/justrach/firelang/tree/main/tests/language) holds each pattern together with a version that is off by one and must be rejected.
 
-I wrote the common ones in Nomen. All of these are correct, and all are rejected with "cannot be verified" _(ran)_:
+I wrote the common ones in Nomen. All of these are correct, and all were rejected with "cannot be verified" _(ran)_. Since 2026-12-27 the first three are proved (`src/check/utils/linear_proof.ts`):
 
 | Pattern          | Code                                                                 | Fact it needs              |
 | ---------------- | -------------------------------------------------------------------- | -------------------------- |

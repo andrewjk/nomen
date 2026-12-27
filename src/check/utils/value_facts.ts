@@ -18,7 +18,7 @@ import {
 	literal_text,
 	NON_NEGATIVE_FIELDS,
 } from "./evaluate_const_condition.ts";
-import { expr_to_string, int_literal } from "./flow_bounds.ts";
+import { expr_to_string, int_literal, shift_offset_expr } from "./flow_bounds.ts";
 import { starts_counter, stays_in_range, subtracted_range } from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
@@ -442,34 +442,6 @@ export function record_field_facts(target: BaseNode, value: BaseNode, status: Ch
 		range_upper: exact === undefined ? facts.range_upper : exact + 1,
 	});
 	decl.path_bounds = map;
-}
-
-/**
- * Shift a bound expression string (`base`, `base - a`, `base + a`) by a
- * constant `c`, combining offsets numerically: `(base - a) + c` → `base - (a - c)`.
- * This keeps bounds in a canonical `base ± offset` form so symbolic
- * implication (evaluate_const_condition.ts) can compare them.
- */
-function shift_offset_expr(expr: string, c: number): string {
-	if (c === 0) return expr;
-	// Parse to a SIGNED offset so shifting combines correctly:
-	// "base - 5" → -5; "base + 3" → +3; "base" → 0.
-	let signed = 0;
-	let base = expr;
-	let m = expr.match(/^(\w+(?:\.\w+)*)\s*-\s*(\d+)$/);
-	if (m) {
-		base = m[1];
-		signed = -parseInt(m[2], 10);
-	} else {
-		m = expr.match(/^(\w+(?:\.\w+)*)\s*\+\s*(\d+)$/);
-		if (m) {
-			base = m[1];
-			signed = parseInt(m[2], 10);
-		}
-	}
-	const off = signed + c;
-	if (off === 0) return base;
-	return `${base} ${off > 0 ? "+" : "-"} ${Math.abs(off)}`;
 }
 
 /**

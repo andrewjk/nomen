@@ -25,6 +25,7 @@ import {
 	string_to_node,
 } from "./flow_bounds.ts";
 import isolated_status from "./isolated_status.ts";
+import proves_linearly from "./linear_proof.ts";
 import { apply_nulled, nulled_since } from "./loop_facts.ts";
 import { exit_kind } from "./moved_variables.ts";
 import narrow_condition from "./narrow_condition.ts";
@@ -299,9 +300,13 @@ function run_trial(
 	for (const end of ends) {
 		end.values.length = base;
 		if (loop.update) check_node(clone_node(loop.update), end);
-		kept = kept.filter((f) => evaluate_const_condition(f.condition, end) === true);
+		kept = kept.filter((f) => is_proved(f.condition, end));
 	}
 	return { errors: status.errors, kept, ends };
+}
+
+function is_proved(condition: OperationNode, status: CheckStatus): boolean {
+	return evaluate_const_condition(condition, status) === true || proves_linearly(condition, status);
 }
 
 /** A copy of `status` to check the loop's copy in, one trial deeper. */
@@ -343,6 +348,9 @@ function forgotten_facts(trial: LoopTrial): Fact[] {
 			}
 			if (INTEGERS.test(v.type.name)) {
 				add_range(v.name, v.range_lower, v.range_upper);
+				// `var hi = xs.length`: still true as a bound once `hi` only falls.
+				add(v.name, "<=", v.alias_of);
+				add(v.name, ">=", v.alias_of);
 				for (const e of v.lower_bound_exprs ?? []) add(v.name, ">", e);
 				for (const e of v.lower_bound_inclusive_exprs ?? []) add(v.name, ">=", e);
 				for (const e of v.upper_bound_exprs ?? []) add(v.name, "<", e);

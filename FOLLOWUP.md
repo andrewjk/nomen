@@ -1206,12 +1206,3 @@ Each write is right, but the prover can't show it (2026-12-25):
 parked fiber waits for, holding `__nomen_fq_mu`. `__nomen_fiber_schedule` claims a
 fiber without that lock, so the fiber can wake and free the future in between. Found by
 reading (2026-12-26); it needs a cancelled task that is overdue at that moment.
-
-## Correct index code the prover rejects
-
-All of these are safe and fail with "Parameter constraint cannot be verified"
-(checked 2026-12-26): binary search (`mid = lo + (hi - lo) / 2`), a loop
-counting down with `xs.at(n - 1)`, and `px.at(y * w + x)` after guards on `x`,
-`y` and `px.length == w * h`. Ideas for each are in
-[docs/langs/FIRE.md](./docs/langs/FIRE.md) and
-[docs/langs/ZED.md](./docs/langs/ZED.md).

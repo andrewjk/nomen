@@ -52,7 +52,8 @@ arrays that the body swaps. `settle_trial` (src/check/utils/loop_induction.ts)
 recovers them. It only runs when the body's own check left an unproven access:
 
 1. **Candidates:** the pre-loop facts the widened status no longer proves, each
-   as a comparison (`prev.length >= len`, `d >= 0`).
+   as a comparison (`prev.length >= len`, `d >= 0`). A variable that starts as
+   another's value (`var hi = xs.length`) gives a bound on each side.
 2. **Trial:** assume them, check a copy of the body, and evaluate each at the
    body's end and at every `continue`, after the update clause.
 3. **Repeat** with those that were proved until none drops out (at most six
