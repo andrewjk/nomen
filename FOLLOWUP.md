@@ -1167,3 +1167,21 @@ With `func step = (int n, out int)`, `for step of 0..2 { total += step(step) }` 
 checker and runs on aarch64. The C backend names both `step`, and `clang` stops with "called
 object type 'long long' is not a function" (2026-12-27). Either the checker should reject the
 call or the C backend should rename the local.
+
+## arm64: what is left of the gap to Rust (measured 2026-12-27)
+
+Hand-edited assembly, millions of cycles, each row timed together. The machine was
+busy, so compare within a row only.
+
+- **nbody** (2,000,000 steps): ours 202, C 175, Rust 172. `advance` stores each
+  body's position and the next call loads it back, on the critical path. Inlining
+  the call alone: 202. Inlining it and carrying the last two bodies' positions in
+  the four float registers it leaves free: 194. Doing the square roots and divides
+  two at a time was worth about 4% on its own (496 to 477 at 5,000,000 steps).
+  Needs three things: inlining a function called once from a loop, carrying a
+  stored value round a loop to its next load, and pairing across loop iterations.
+- **mandelbrot**: ours 174, C 171, Rust 161. The stores to `zr` and `zi` are never
+  read once the arrays live in registers, but removing them changes nothing.
+- **Typed JSON**: `float.write_decimal` counts its zeros with branches. Counting
+  them without is slower on both backends (265 to 289, C 242 to 249), and shorter
+  code for `trailing_zeros`, `load_word` and `store_word` is no faster.
