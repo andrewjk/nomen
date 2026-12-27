@@ -215,6 +215,23 @@ test("a midpoint is only below hi if hi - lo fits", () => {
 	expect(errors(mid("lo < hi"))).toEqual(["Return constraint cannot be verified: out"]);
 });
 
+test("a struct's own length field may be negative", () => {
+	const between = (type: string, field: string, guard = "") => `struct Ruler {
+	var int length
+	var int count
+}
+func f = (${type} r, int[] px, int x, out int) {
+	if ${guard}x > r.${field} && x < px.length { return px.at(x) }
+	return 0
+}`;
+	const unproved = ["Parameter constraint cannot be verified: index"];
+	expect(errors(between("Ruler", "length"))).toEqual(unproved);
+	expect(errors(between("Ruler", "count"))).toEqual(unproved);
+	expect(errors(between("Ruler", "length", "r.length >= 0 && "))).toEqual([]);
+	expect(errors(between("List<int>", "length"))).toEqual([]);
+	expect(errors(between("string", "length"))).toEqual([]);
+});
+
 describe("constrained writes that take several facts", () => {
 	const take = (guard: string, write: string) => `struct Account {
 	var int x: x >= 0

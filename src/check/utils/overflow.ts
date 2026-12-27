@@ -354,13 +354,13 @@ class Asker {
 		if (!path || dot < 0) return undefined;
 		const field = path.slice(dot + 1);
 		if (!SIZE_FIELDS.has(field)) return undefined;
-		if (!up) return 0;
-		if (!MEMORY_FIELDS.has(field)) return undefined;
+		if (up && !MEMORY_FIELDS.has(field)) return undefined;
 		// A program's own struct may keep any number in a field called `length`.
 		const owner = struct_at_path(path.slice(0, dot), this.status) as
 			| { is_library?: boolean; is_simple_type?: boolean }
 			| undefined;
-		return !owner || owner.is_simple_type || owner.is_library ? LENGTH_MAX : undefined;
+		if (owner && !owner.is_simple_type && !owner.is_library) return undefined;
+		return up ? LENGTH_MAX : 0;
 	}
 
 	/** How far `node` can step in one direction because something lies beyond it. */
