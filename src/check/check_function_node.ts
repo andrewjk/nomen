@@ -24,6 +24,7 @@ import { runs_in_started_task } from "./utils/global_facts.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
 import { has_captures, promote_static_array_literals } from "./utils/static_array_literals.ts";
+import { check_returns_on_every_path } from "./utils/unset_values.ts";
 import { can_return_view_struct, struct_has_view_fields } from "./utils/view_fields.ts";
 
 /** Param/return types an `foreign func` may marshal in this first cut. */
@@ -379,6 +380,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	// A declared length effect (`out: self.length += 1`) must hold on
 	// every path through the body — callers rely on it.
 	check_length_effects(func, function_status);
+	check_returns_on_every_path(func, function_status);
 	// A `ref out T` function may only return what it can lend.
 	check_return_ownership(func, function_status);
 

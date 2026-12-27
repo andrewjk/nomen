@@ -648,6 +648,10 @@ struct Ring {
 A constraint that names another field (`high >= low`) isn't used as a fact, since
 writing the other field may break it. Nor is one with `||`.
 
+A value that no code set can't have a constrained field either, unless zero satisfies
+the constraint. So `var Meter[3] ms` needs a value, and `Map.get`, which gives a zeroed
+struct when the key is missing, is an error for such a struct: use `get_or`.
+
 A new struct's memory holds whatever was there before. So a custom `#init` has to
 assign a constrained field that has no default on every path, before anything reads
 it:
@@ -754,6 +758,16 @@ func half = (int[] xs, out int: out >= 0 && out <= xs.length) {
 func middle = (int[] xs, out int) {
     const m = half(xs)
     return xs.at(m)    // Error: Parameter constraint not satisfied: index
+}
+```
+
+Every path has to return, too. One that runs off the end has no result to prove:
+
+```
+func big = (int n, out int: out > 5) {   // Error: Missing return
+    if n > 5 {
+        return n
+    }
 }
 ```
 

@@ -86,6 +86,7 @@ import {
 import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
+import { check_unset_array } from "./utils/unset_values.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
 	held_view_fields,
@@ -1455,6 +1456,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		}
 
 		check_constraint(decl, status);
+		check_unset_array(decl, status);
 
 		// A class-variable copy (`ref Box q = p`) is an object-level alias: it
 		// shares p's instance, so it must NOT be destroyed at scope exit (the

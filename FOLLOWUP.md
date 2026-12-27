@@ -1270,6 +1270,20 @@ it needs (2026-12-27):
 - The rest of the writes: `for ref x of xs`, `ref xs.at(i)`, `swap`, `json_decode_into`,
   and the library's raw bodies, which store elements the checker never sees.
 
+## A function may end without returning
+
+`func f = (int n, out int) { if n > 3 { return 3 } }` compiles, and returns whatever is in
+the register otherwise. Only a body with no `return` at all is an error, or, since
+2026-12-27, one whose result carries a constraint (`check_returns_on_every_path` in
+`src/check/utils/unset_values.ts`). For a string or a class the garbage is a pointer, so
+the check should cover every function.
+
+## A struct can be set one field at a time from nothing
+
+`var P p`, then `p.m = 4`, counts as setting all of `p`. The other fields hold what was in
+memory on C and aarch64, and JS throws. It is an error only when a field has a
+constraint (`check_unset_field_write`) (2026-12-27).
+
 ## A float guard that exits proves too much for NaN
 
 After `if x < 0.0 { return }`, `x >= 0.0` is taken as proved, but NaN gets there too. So a

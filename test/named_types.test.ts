@@ -306,6 +306,66 @@ describe("an unproved value is rejected", () => {
 	});
 });
 
+// None of these are about named types, but each gave a constrained value nothing
+// had checked.
+describe("a value nothing set", () => {
+	const P = "struct P {\n\tvar int m: m >= 1\n\tvar int k: k >= 1\n}";
+
+	test("a fixed array starts at zero", () => {
+		expect(errors(`${P}\nfunc f = () {\n\tvar P[3] ps\n}`)).toEqual([
+			"Constraint not satisfied: m",
+		]);
+		const nested = "struct Q {\n\tvar P p\n}";
+		expect(errors(`${P}\n${nested}\nfunc f = () {\n\tvar Q[3] qs\n}`)).toEqual([
+			"Constraint not satisfied: m",
+		]);
+	});
+
+	test("zero may be a value it can have", () => {
+		expect(errors("struct Z {\n\tvar int m: m >= 0\n}\nfunc f = () {\n\tvar Z[3] zs\n}")).toEqual(
+			[],
+		);
+	});
+
+	test("a struct set one field at a time", () => {
+		expect(errors(`${P}\nfunc f = () {\n\tvar P p\n\tp.m = 4\n}`)).toEqual([
+			"Variable 'p' is not initialized",
+		]);
+	});
+
+	test("a missing key gives a zeroed struct", () => {
+		expect(errors(`${P}\nfunc f = (Map<string, P> ps) {\n\tconst p = ps.get("a")\n}`)).toEqual([
+			"Constraint not satisfied: m",
+		]);
+		expect(
+			errors(`${P}\nfunc f = (Map<string, P> ps) {\n\tconst p = ps.get_or("a", P(1, 1))\n}`),
+		).toEqual([]);
+	});
+
+	const MISSING =
+		"Missing return: some path ends without one, so the result might break a constraint";
+	test.each([
+		["an `if`", "if n > 0 {\n\t\treturn 3\n\t}"],
+		["a `switch`", "switch {\n\t\tcase n > 1 {\n\t\t\treturn 3\n\t\t}\n\t}"],
+		["a `match` on ranges", "match n {\n\t\tcase 1..=2 {\n\t\t\treturn 3\n\t\t}\n\t}"],
+		["a loop", "while n > 3 {\n\t\treturn 3\n\t}"],
+		[
+			"a loop with a way out",
+			"while true {\n\t\tif n > 3 {\n\t\t\tbreak\n\t\t}\n\t}\n\tif n > 9 {\n\t\treturn 3\n\t}",
+		],
+	])("%s that may not return", (_, body) => {
+		expect(errors(`func f = (int n, out Month) {\n\t${body}\n}`)).toEqual([MISSING]);
+	});
+
+	test.each([
+		["both sides of an `if`", "if n > 0 {\n\t\treturn 3\n\t} else {\n\t\treturn 4\n\t}"],
+		["an endless loop", "while true {\n\t\tif n > 3 {\n\t\t\treturn 3\n\t\t}\n\t}"],
+		["a panic", 'if n > 0 {\n\t\treturn 3\n\t}\n\tpanic("no")'],
+	])("%s returns", (_, body) => {
+		expect(errors(`func f = (int n, out Month) {\n\t${body}\n}`)).toEqual([]);
+	});
+});
+
 describe("where a named type can't be used", () => {
 	test.each([
 		["a list's elements", "func f = (List<Month> ms) {\n}"],

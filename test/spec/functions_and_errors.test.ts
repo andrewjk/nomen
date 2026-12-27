@@ -840,6 +840,18 @@ func main = () {
 }`);
 			expect(errors.map((e) => e.code)).toEqual(["named_type_not_allowed_here"]);
 		});
+
+		test("a result with a constraint needs a return on every path", () => {
+			const errors = compile_module(`
+func big = (int n, out int: out > 5) {   // Error: Missing return
+    if n > 5 {
+        return n
+    }
+}
+func main = () {
+}`);
+			expect(errors.map((e) => e.code)).toEqual(["missing_return"]);
+		});
 	});
 
 	describe("spec: constraints - fields", () => {

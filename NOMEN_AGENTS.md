@@ -149,6 +149,8 @@ There is no `Month(n)` or `n as Month`. Use one for a parameter, field, variable
 result only, not an element or type argument (`List<Month>` is an error). A `match`
 whose arms cover every value of a `Month` needs no `case _`.
 
+A function whose result has a constraint must `return` on every path.
+
 A function with a constrained parameter can't be used as a function value, and a
 method can't constrain a parameter more than its trait does: a call through
 either wouldn't check it. A call that may write a global drops what you proved

@@ -156,6 +156,7 @@ import { is_self_synchronised } from "./utils/task_lends.ts";
 import { is_value_struct_conformer } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
+import { check_zero_result } from "./utils/unset_values.ts";
 import value_facts, { field_facts, rename_path_bounds } from "./utils/value_facts.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import {
@@ -2543,6 +2544,7 @@ export default function check_function_call(
 	check_global_arguments(node, func, places, written, self_target, target_type, status);
 	check_relock(node, func, places, self_target, status);
 	forget_globals_after_call(func, node.params, target_type, status, node.start);
+	check_zero_result(func, node.start, status);
 
 	// Record known minimum capacity for Buffer after grow/alloc calls.
 	// This lets subsequent `buf.store_int(0, …)` verify `0 < buf.cap`, and

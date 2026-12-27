@@ -112,6 +112,7 @@ import {
 	is_value_struct_conformer,
 } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import { check_unset_field_write } from "./utils/unset_values.ts";
 import {
 	forget_written_place,
 	record_field_facts,
@@ -1025,6 +1026,9 @@ export default function check_assignment_node(
 	}
 	check_assigned_constraints(assign, status);
 	if (is_writable_binding(left_value)) {
+		if (!left_value.is_set) {
+			check_unset_field_write(assign.left_value, left_value.name, left_value.type, status);
+		}
 		left_value.is_set = true;
 		// For `i = i + 6` and the equivalent compound form `i += 6`, snapshot
 		// the LHS's current bounds BEFORE clearing so track_assignment_bounds
