@@ -426,9 +426,8 @@ pub mv struct Buffer<T>: Copyable, SlotBorrowable<T>, SlotStorable<T> {
 	// through this buffer as a transient view — INTERNAL (StableList's
 	// directory chunks): init the view, run the mono'd `store` (the per-
 	// element deep-copy specialization), then clear the view so the holder's
-	// teardown reclaims nothing. The holder passes a Buffer FIELD, never a
-	// local — a local owning Buffer would be auto-destroyed at scope exit
-	// and free the slab it only borrows.
+	// teardown reclaims nothing. The view must be cleared before its scope
+	// ends, or its destroy would free the slab it only borrows.
 	internal func store_in_slab = (
 		ref self {},
 		uint64 slab,

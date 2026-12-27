@@ -53,21 +53,10 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// points at never move.
 	internal mv chunks = Buffer<uint64>()
 	/**
-	 * Scratch view used while storing into later chunks (internal).
-	 **/
-	// A transient VIEW carrier for tail pushes: `push` points it at the
-	// target chunk slab, stores the value through it (deep-copy semantics via
-	// Buffer's specialized `store` — no staging relay, no byte copy), then
-	// clears it. A field (not a local) because an owning Buffer local is
-	// auto-destroyed at scope exit and would free the borrowed slab. Its own
-	// slab is always null, so its field destroy reclaims nothing.
-	internal var stage = Buffer<T>()
-
-	/**
 	 * Append `value` to the end of the list. Existing elements never move, so references to
 	 * them stay valid. The value moves into the list.
 	 **/
-	pub func push = (ref self { chunks, items, stage }, mv T value, out: self.length += 1) {
+	pub func push = (ref self { chunks, items }, mv T value, out: self.length += 1) {
 		if self.items.cap == 0 {
 			self.alloc_first(1)
 		}
@@ -80,11 +69,13 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 			}
 			self.ensure_chunk(dir_index)
 			// The typed store lands the value straight into the chunk slot
-			// through the view — deep-copy semantics via Buffer's specialized
+			// through a view that `store_in_slab` clears again (so the local's
+			// destroy frees nothing) — deep-copy semantics via Buffer's specialized
 			// `store`, no staging slot, no byte relay. Every T-value crossing
 			// stays inside Nomen's typed machinery.
 			const slots = self.chunk_slots(dir_index)
-			self.stage.store_in_slab(
+			var stage = Buffer<T>()
+			stage.store_in_slab(
 				self.chunks.load(dir_index),
 				slots,
 				self.chunk_slot(self.length, slots),
@@ -167,7 +158,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// (the in-place push contract). Byte-identical policy for extra=1: the same
 	// alloc/dir-grow/first-touch sequence push's inline branches performed.
 	internal func reserve = (
-		ref self { chunks, items, stage },
+		ref self { chunks, items },
 		int extra: extra >= 0,
 		out int: self.length += 0
 	) {
@@ -188,7 +179,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// empty chunks) — push's tail store and the in-place append both rely on
 	// the slab existing before a slot address is taken from it.
 	internal func ensure_chunk = (
-		ref self { chunks, items, stage },
+		ref self { chunks, items },
 		int dir_index,
 		out: self.length += 0
 	) {
@@ -231,7 +222,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// call's result straight through this address (sole ownership transfers
 	// into the slot — the chunk slab is calloc'd on first touch by
 	// `reserve`'s `ensure_chunk` before the slot address is taken).
-	internal func append_slot_ptr = (ref self { chunks, items, stage }, out ptr T) {
+	internal func append_slot_ptr = (ref self { chunks, items }, out ptr T) {
 		#if META.arch == "c" {
 			#raw {
 				unsigned long long idx = (unsigned long long)self->length;
@@ -420,12 +411,12 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// slots go through Buffer/HandleBuffer `replace` (the displaced-reclaim
 	// write; `set` cannot: HandleBuffer — the class-element mono of
 	// `items`/`stage` — has no `set`, only `replace`), tail slots through
-	// the `stage` view over the chunk slab, cleared before return so the
-	// field destroy reclaims nothing. This is the write counterpart of `at`
+	// a `stage` view over the chunk slab, cleared before its scope ends so
+	// its destroy reclaims nothing. This is the write counterpart of `at`
 	// for refill-style callers (json_decode_into's storage reuse); the
 	// append path is `push`, which owns the fresh slot.
 	pub func set = (
-		ref self { chunks, items, stage },
+		ref self { chunks, items },
 		int i: i >= 0 && i < self.length,
 		mv T value,
 		out: self.length += 0
@@ -435,9 +426,10 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		} else {
 			const dir_index = self.chunk_of(i)
 			const slots = self.chunk_slots(dir_index)
-			self.stage.init_view(self.chunks.load(dir_index), slots)
-			self.stage.replace(self.chunk_slot(i, slots), value)
-			self.stage.clear_view()
+			var stage = Buffer<T>()
+			stage.init_view(self.chunks.load(dir_index), slots)
+			stage.replace(self.chunk_slot(i, slots), value)
+			stage.clear_view()
 		}
 	}
 
@@ -446,7 +438,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	 * `i` is outside `[0, length)`.
 	 **/
 	pub func set_or_panic = (
-		ref self { chunks, items, stage },
+		ref self { chunks, items },
 		int i,
 		mv T value,
 		out: self.length += 0
@@ -473,7 +465,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// instead of re-allocating them. Beyond `length` the tail slots are
 	// zero, so a later push's fresh-slot store contract holds.
 	pub func truncate = (
-		ref self { chunks, items, stage },
+		ref self { chunks, items },
 		int n: n >= 0 && n <= self.length,
 		out: self.length = n
 	) {
@@ -492,9 +484,10 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				} else {
 					const dir_index = self.chunk_of(i)
 					const slots = self.chunk_slots(dir_index)
-					self.stage.init_view(self.chunks.load(dir_index), slots)
-					self.stage.destroy_at(self.chunk_slot(i, slots))
-					self.stage.clear_view()
+					var stage = Buffer<T>()
+					stage.init_view(self.chunks.load(dir_index), slots)
+					stage.destroy_at(self.chunk_slot(i, slots))
+					stage.clear_view()
 				}
 				i += 1
 			}
@@ -507,7 +500,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// chunk's, one memset apiece. Out of line from truncate, so a truncate
 	// that drops nothing (a refill to the same length) stays a short call.
 	internal func zero_tail = (
-		ref self { chunks, items, stage },
+		ref self { chunks, items },
 		int n: n >= 0 && n < self.length
 	) {
 		// The guard folds the body away for every element that owns
@@ -532,9 +525,10 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				if top > base * 2 {
 					top = base * 2
 				}
-				self.stage.init_view(self.chunks.load(dir_index), base)
-				self.stage.zero_range(lo - base, top - base)
-				self.stage.clear_view()
+				var stage = Buffer<T>()
+				stage.init_view(self.chunks.load(dir_index), base)
+				stage.zero_range(lo - base, top - base)
+				stage.clear_view()
 				lo = top
 			}
 		}
@@ -686,25 +680,24 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// The destroy is the WHOLE teardown — tails, then the three member
 	// buffers — and idempotent: `destroy_tails` refuses a drained directory,
 	// and every `Buffer.destroy` zeroes its `data`, so the caller-side field
-	// walk (the scope exit's `items`/`chunks`/`stage` destroys) lands on
+	// walk (the scope exit's `items`/`chunks` destroys) lands on
 	// zeroed words and reclaims nothing. That matters because `T_destroy`
 	// is what nested-container teardown calls per slot: a
 	// `StableList<StableList<float>>`'s destroy walks each row through
 	// `StableList_float_destroy`, which must reclaim the ROW's own slabs —
 	// the outer scope exit cannot see inside another container's slots (the
 	// tails-only shape leaked every inner slab; the FOLLOWUP entry).
-	func #destroy = (ref self { chunks, items, stage }) {
+	func #destroy = (ref self { chunks, items }) {
 		self.destroy_tails()
 		self.items.destroy()
 		self.chunks.destroy()
-		self.stage.destroy()
 	}
 
 	// Raw: destroy directory chunks 1.. — per chunk, `filled` slots + the
 	// slab, via `T_buffer_destroy` on a cap=filled view. Refuses a drained
 	// directory (`data == 0` — already destroyed): the destroy is
 	// idempotent end to end, so the caller-side field walk stays a no-op.
-	internal func destroy_tails = (ref self { chunks, items, stage }) {
+	internal func destroy_tails = (ref self { chunks, items }) {
 		#if META.arch == "c" {
 			#raw {
 				if (self->chunks.data == 0) {

@@ -3185,8 +3185,8 @@ Console.write("a=\\{a.name}/\\{a.protocols.length} b=\\{b.name}/\\{b.protocols.l
 		// DIRECTLY into the chunk slot through a transient Buffer view
 		// (`Buffer.store_in_slab`: init_view → the mono'd `store` → clear_view), so
 		// the staging slot, the byte relay, and its call pair are gone. The view is a
-		// FIELD carrier, not a local: an owning Buffer local is auto-destroyed at
-		// scope exit and would free the borrowed slab. Pinned here at the runtime
+		// local, cleared before its scope ends: a list carries no field for it, and
+		// its own destroy frees nothing. Pinned here at the runtime
 		// level (both backends, audit on — strings and mv structs across the chunk
 		// boundary) and at the emitted-code level (the direct view store, no relay).
 
@@ -3291,9 +3291,8 @@ Console.write("\\{nsum} \\{nums.length}\\n")
 			test("the C tail push calls the view store, not a stage relay", () => {
 				const code = build_c(PROGRAM);
 				expect(code).not.toContain("push_tail");
-				// The view store is called with the stage field carrier (a field,
-				// never a local — a local owning Buffer is auto-destroyed).
-				expect(code).toContain("Buffer_string_store_in_slab(&self->stage");
+				// The view is a local: every list would carry a field for it.
+				expect(code).not.toContain("self->stage");
 				const start = code.indexOf("void StableList_string_push");
 				expect(start).toBeGreaterThan(-1);
 				const end = code.indexOf("\nlong StableList_string_reserve", start);
