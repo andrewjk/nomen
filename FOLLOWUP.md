@@ -1130,3 +1130,9 @@ checked. These two aren't (2026-12-27), and are bugs in themselves:
 - `var ref x = r.pos`, then `x = -1`.
 - `R<int>(n, 1)` for a generic `struct R<T>` with a constrained field; `R(n)` is checked
   when `R` isn't generic.
+
+## "Not satisfied" for a slice that is sometimes valid
+
+After `if a >= 0 && a < i { a += 2`, `doc.slice(a, i)` is rejected with `Parameter constraint
+not satisfied: end`. It holds when `a` was at most `i - 2`, so the message should be `cannot be
+verified` (2026-12-27). Rejecting it is right.
