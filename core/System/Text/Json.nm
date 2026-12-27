@@ -438,7 +438,8 @@ func json_ser_value = (ref JsonTree tree { nodes, arena }, int n, ref StringBuil
  * field's name, or its `@rename("…")` value; `@skip` fields are ignored. Missing keys leave
  * the field as it was and unknown keys are skipped. Supports string, int, float and bool
  * fields, nested structs and `StableList<T>` arrays of those. A value of another kind than
- * its field (`null`, or a number for a string) is skipped, and the field stays as it was.
+ * its field (`null`, or a number for a string) is skipped, and so is one that breaks the
+ * field's constraint: the field stays as it was.
  *
  * Decoding into the same value again refills it in place, reusing list storage.
  **/
@@ -551,16 +552,28 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 			}
 			if hit && !skip_field && matched {
 				if field.type.name == "string" {
-					field.set(target, json_read_string_value(s, ref pos, len))
+					const value = json_read_string_value(s, ref pos, len)
+					if field.accepts(target, value) {
+						field.set(target, mv value)
+					}
 				}
 				if field.type.name == "int" {
-					field.set(target, json_read_int(s, ref pos, len))
+					const value = json_read_int(s, ref pos, len)
+					if field.accepts(target, value) {
+						field.set(target, value)
+					}
 				}
 				if field.type.name == "float" {
-					field.set(target, json_read_float(s, ref pos, len))
+					const value = json_read_float(s, ref pos, len)
+					if field.accepts(target, value) {
+						field.set(target, value)
+					}
 				}
 				if field.type.name == "bool" {
-					field.set(target, json_read_bool(s, ref pos, len))
+					const value = json_read_bool(s, ref pos, len)
+					if field.accepts(target, value) {
+						field.set(target, value)
+					}
 				}
 				if field.type.name == "StableList" {
 					json_decode_list_into(s, ref pos, len, ref field.get(target))

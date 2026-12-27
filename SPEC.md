@@ -6445,6 +6445,9 @@ func zero_ints = (mv Tagged c, mv out Tagged) {
   recursively.
 - `field.get(obj)` reads the field, with its concrete type.
 - `field.set(obj, value)` assigns it. It is a statement, not an expression.
+- `field.accepts(obj, value)` is the field's constraint, about `value`: whether
+  setting it would keep the constraint. Both arguments have to be variables. It is
+  `true` for a field without one. `json_decode_into` skips a value that fails it.
 
 Inside a generic body where `T` is not yet bound, the loop is **deferred**. It
 expands when the body is specialized and `T` is known, and each instantiation

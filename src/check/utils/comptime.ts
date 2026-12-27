@@ -33,6 +33,7 @@ import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type AttributeMeta from "../../types/AttributeMeta.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { substitute_constraint } from "./flow_bounds.ts";
 import { distribute_member, fold_member_pragmas, type PragmaConsts } from "./pragma.ts";
 import resolve_declared_type, {
 	type DeclaredTypeNode,
@@ -134,6 +135,9 @@ interface ComptimeField {
 	type_value?: Type;
 	/** The field's type exactly as declared — what `#{field.type}` copies. */
 	declared_type?: Type;
+	/** The field's constraint, and the names in it that mean the struct's fields. */
+	constraint?: BaseNode;
+	sibling_names?: string[];
 	/** The folded value for value bindings (int/string kinds). */
 	int_value?: number;
 	string_value?: string;
@@ -676,6 +680,8 @@ function reflected_items(
 			attrs: (f as unknown as { attrs?: AttributeMeta[] }).attrs,
 			type_value: reflect_type,
 			declared_type: raw_type,
+			constraint: f.constraint,
+			sibling_names: resolved.struct.fields.map((sibling) => sibling.name),
 		};
 	});
 }
@@ -1484,6 +1490,35 @@ function rewrite_binding_access(
 			const arg = rewrite(clone_node(unwrap_grouped(args[0])), false, bindings, status);
 			return new AccessNode(node.start, arg, new AccessFieldNode(access.access.start, field.name));
 		}
+		if (call.name === "accepts" && args.length === 2) {
+			// field.accepts(obj, v) -> the field's constraint, about `v`: whether
+			// `field.set(obj, v)` would keep it. `v` may be named more than once.
+			const [target, value] = args.map((arg) =>
+				rewrite(clone_node(unwrap_grouped(arg)), false, bindings, status),
+			);
+			if (target.node_type !== "value" || value.node_type !== "value") {
+				add_error(
+					status,
+					"unknown_for_binding_member",
+					`#for: '${binding}.accepts(obj, value)' takes two variables — store the value in one first`,
+					node.start,
+				);
+				return node;
+			}
+			if (!field.constraint) {
+				const literal = new ValueNode(node.start, "true");
+				literal.type = new Type("bool", true);
+				return literal;
+			}
+			const names = new Map<string, BaseNode>();
+			for (const name of field.sibling_names ?? []) {
+				const sibling = new AccessFieldNode(node.start, name);
+				names.set(name, new AccessNode(node.start, clone_node(target), sibling));
+			}
+			names.set(field.name, value);
+			const about = substitute_constraint(clone_node(field.constraint), "out", names);
+			return new GroupedNode(node.start, clone_node(about));
+		}
 		if (call.name === "set" && args.length === 2) {
 			if (!statement_position) {
 				add_error(
@@ -1501,6 +1536,8 @@ function rewrite_binding_access(
 			// top level.
 			const target = clone_node(unwrap_grouped(args[0]));
 			const value = rewrite(clone_node(unwrap_grouped(args[1])), false, bindings, status);
+			// (A call keeps `mv` as an argument position, an assignment on its value.)
+			if (call.move_param_indices?.includes(1)) value.is_moved = true;
 			return new AssignmentNode(
 				node.start,
 				new AccessNode(node.start, target, new AccessFieldNode(access.access.start, field.name)),
@@ -1510,7 +1547,7 @@ function rewrite_binding_access(
 		add_error(
 			status,
 			"unknown_for_binding_member",
-			`#for binding '${binding}' supports .name, .get(obj) and .set(obj, value) — not '.${call.name}'`,
+			`#for binding '${binding}' supports .name, .get(obj), .set(obj, value) and .accepts(obj, value) — not '.${call.name}'`,
 			access.access.start,
 		);
 		return node;
@@ -1559,7 +1596,7 @@ function rewrite_binding_access(
 	add_error(
 		status,
 		"unknown_for_binding_member",
-		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_nullable, .get(obj) and .set(obj, value) — not '.${field_name}'`,
+		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_nullable, .get(obj), .set(obj, value) and .accepts(obj, value) — not '.${field_name}'`,
 		access.access.start,
 	);
 	return node;

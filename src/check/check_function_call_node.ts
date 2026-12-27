@@ -854,6 +854,7 @@ export function monomorphize(
 		// Attributes ride the substitution — a reflected field's @Name must
 		// reach META.info over the mono instantiation too.
 		mono_field.attrs = field.attrs;
+		mono_field.constraint = field.constraint && clone_node(field.constraint);
 		// Substitute type params in field default values (e.g. Buffer<T>()
 		// becomes Buffer_int() when Tree<T> is monomorphized to Tree_int).
 		if (mono_field.value) {
@@ -1270,6 +1271,7 @@ export function monomorphize(
 		for (const field of mono_fields) {
 			if (!field.value) {
 				const param = new ParameterNode(field.start, field.name, field.type);
+				param.constraint = field.constraint;
 				// The synthesized init byte-copies each param into its field,
 				// so a field whose (substituted) type is a class OR a mv
 				// value struct (List<...>/Buffer/…/anything mv heap) must

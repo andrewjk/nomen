@@ -25,7 +25,8 @@ Decode the JSON object `text` into the struct `target`, field by field. A key ma
 field's name, or its `@rename("…")` value; `@skip` fields are ignored. Missing keys leave
 the field as it was and unknown keys are skipped. Supports string, int, float and bool
 fields, nested structs and `StableList<T>` arrays of those. A value of another kind than
-its field (`null`, or a number for a string) is skipped, and the field stays as it was.
+its field (`null`, or a number for a string) is skipped, and so is one that breaks the
+field's constraint: the field stays as it was.
 
 Decoding into the same value again refills it in place, reusing list storage.
 

@@ -10,6 +10,7 @@ import type ParameterNode from "../../nodes/ParameterNode.ts";
 import type StructNode from "../../nodes/StructNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import check_init_order from "./check_init_order.ts";
 
 interface FieldWrites {
 	/** Field names written on the tracked instance, directly or through any
@@ -96,7 +97,8 @@ function func_key(func: FunctionNode): string {
  *   - the instance flowing into a variadic/unknown parameter position.
  *
  * Fields assigned anywhere in a body — including inside if/loop branches —
- * count as assigned there; proving must-assign flow is left for later.
+ * count as assigned there, unless the field has a constraint: then every path
+ * has to assign it before it is read (check_init_order.ts).
  * Deferred bodies (nested funcs, lambdas, spawn/async) never run at
  * construction time, so assignments inside them never count.
  *
@@ -142,13 +144,55 @@ export default function check_init_assigns_all_fields(
 		// A defaulted field is seeded before the body runs (both backends).
 		if (field.value) continue;
 		const missed = judged.some((scan) => !scan.fields.has(field.name));
-		if (!missed) continue;
+		if (!missed) {
+			if (field.constraint) check_order(field.name, struct, inits, status);
+			continue;
+		}
 		add_error(
 			status,
 			"field_not_assigned",
 			`Field '${field.name}' is not assigned by '#init' and has no default`,
 			field.start,
 		);
+	}
+}
+
+function check_order(
+	field: string,
+	struct: StructNode,
+	inits: FunctionNode[],
+	status: CheckStatus,
+): void {
+	const follow = (call: BaseNode, root_name: string) => {
+		const ctx: WalkContext = {
+			root_name,
+			root_struct: struct,
+			aliases: new Set(),
+			status,
+			visiting: new Set(),
+			result: fresh_writes(),
+		};
+		const is_root = (node: BaseNode) => is_bare_root(node, root_name);
+		const method = call.node_type === "access" ? ((call as AccessNode).access as BaseNode) : call;
+		const { params } = method as AccessFunctionCallNode;
+		// (Passed twice, it would have two names.)
+		const is_receiver = call !== method && is_root((call as AccessNode).target);
+		const at = params?.findIndex(is_root) ?? -1;
+		if (!params || params.filter(is_root).length + Number(is_receiver) !== 1) return undefined;
+		const callee =
+			call === method
+				? resolve_free(call as unknown as { name: string }, params.length, ctx)
+				: resolve_method(method as AccessFunctionCallNode, call as AccessNode, ctx);
+		if (!callee) return undefined;
+		const has_self = !!callee.params[0]?.is_self_param;
+		const index = is_receiver ? 0 : at + Number(has_self);
+		const param = callee.params[index];
+		if (!param || param.is_variadic || (is_receiver && !has_self)) return undefined;
+		return { callee, at: index, is_alias: is_receiver || param_aliases_instance(param, status) };
+	};
+	for (const init of inits) {
+		const self_index = init.params.findIndex((p) => p.is_self_param);
+		if (self_index !== -1) check_init_order(init, self_index, field, follow, status);
 	}
 }
 
