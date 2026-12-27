@@ -28,11 +28,12 @@ import {
 
 test("collect_test_files discovers *.test.nm recursively and sorts", () => {
 	const files = collect_test_files("cli/test/fixtures");
-	expect(files.length).toBe(4);
+	expect(files.length).toBe(5);
 	expect(files[0].replace(/\\/g, "/")).toMatch(/calc\.test\.nm$/);
 	expect(files[1].replace(/\\/g, "/")).toMatch(/crash\.test\.nm$/);
-	expect(files[2].replace(/\\/g, "/")).toMatch(/fileio\.test\.nm$/);
-	expect(files[3].replace(/\\/g, "/")).toMatch(/spawn\.test\.nm$/);
+	expect(files[2].replace(/\\/g, "/")).toMatch(/equal\.test\.nm$/);
+	expect(files[3].replace(/\\/g, "/")).toMatch(/fileio\.test\.nm$/);
+	expect(files[4].replace(/\\/g, "/")).toMatch(/spawn\.test\.nm$/);
 });
 
 test("collect_test_files returns [] for a missing folder", () => {
@@ -326,6 +327,33 @@ test("run_test_file links the companion C file (spawn fixture)", async () => {
 	}
 }, 60_000);
 
+test("t.equal shows both sides of a failure", async () => {
+	for (const arch of ["aarch64", "c"] as const) {
+		const result = await run_test_file(
+			"cli/test/fixtures/equal.test.nm",
+			"core",
+			arch,
+			false,
+			undefined,
+			false,
+		);
+		expect(result.phase).toBeUndefined();
+		expect(result.leaks).toEqual([]);
+		expect(result.fails).toEqual([
+			{ test: "test_first_only", message: "got 3, expected 2" },
+			{ test: "test_uint8", message: "got 3, expected 4" },
+			{ test: "test_float", message: "got 0.30000000000000004, expected 0.3" },
+			{ test: "test_char", message: "got a, expected \\n" },
+			{ test: "test_string", message: 'got "ab\\n|", expected "ab "' },
+			{
+				test: "test_struct",
+				message: "the owner: got Named(name=Ann, age=3), expected Named(name=Bob, age=3)",
+			},
+			{ test: "test_enum", message: "got Shape.circle(r=3), expected Shape.dot" },
+		]);
+	}
+}, 90_000);
+
 test("run_test_file links aarch64 with System::IO and honors the CWD contract", async () => {
 	// Two contracts in one fixture:
 	// 1. aarch64 link: `import System::IO` pulls Tcp's
@@ -448,21 +476,27 @@ test("runTests lists files up front and streams each result as it lands", async 
 
 	// The header announces the file count, then the pre-run listing names
 	// every file BEFORE any result line.
-	const found = logs.findIndex((l) => l.includes("Found 4 test file(s)"));
+	const found = logs.findIndex((l) => l.includes("Found 5 test file(s)"));
 	expect(found).toBeGreaterThanOrEqual(0);
 	const listing = logs
-		.slice(found + 1, found + 6)
+		.slice(found + 1, found + 7)
 		.map(strip)
 		.filter((l) => l.includes(".test.nm"))
 		.map((l) => l.trim().replace(/.*fixtures\//, ""));
-	expect(listing).toEqual(["calc.test.nm", "crash.test.nm", "fileio.test.nm", "spawn.test.nm"]);
+	expect(listing).toEqual([
+		"calc.test.nm",
+		"crash.test.nm",
+		"equal.test.nm",
+		"fileio.test.nm",
+		"spawn.test.nm",
+	]);
 
 	// Every file reports exactly once (completion order), each header line
 	// carrying a done/total progress counter.
-	expect(logs.some((l) => strip(l).includes("[1/4]"))).toBe(true);
-	expect(logs.some((l) => strip(l).includes("[4/4]"))).toBe(true);
+	expect(logs.some((l) => strip(l).includes("[1/5]"))).toBe(true);
+	expect(logs.some((l) => strip(l).includes("[5/5]"))).toBe(true);
 	const reported = logs
-		.filter((l) => strip(l).includes("/4]"))
+		.filter((l) => strip(l).includes("/5]"))
 		.map(strip)
 		.map((l) =>
 			l
@@ -473,6 +507,7 @@ test("runTests lists files up front and streams each result as it lands", async 
 	expect(reported.sort()).toEqual([
 		"calc.test.nm",
 		"crash.test.nm",
+		"equal.test.nm",
 		"fileio.test.nm",
 		"spawn.test.nm",
 	]);

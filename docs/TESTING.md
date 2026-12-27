@@ -84,14 +84,21 @@ function receives one by reference.
 
 ```nomen
 t.expect(condition, message)   // pass/fail; no-op once this test has failed
+t.equal(actual, expected)      // like expect, but shows both when they differ
+t.equal(actual, expected, message) // the same, with a message before them
 t.fail(message)                // unconditional failure (e.g. an unreachable branch)
 t.assert(value, message)       // assert a nullable holds a value (see below)
 ```
 
 - `expect` is the workhorse: it increments `passed` on truthy, records a
   failure otherwise.
+- `equal` needs a type with `==` and `to_string`: a number, `bool`, `char`,
+  `string`, or a struct or enum that is `Equatable` and `Stringable`. It reports
+  `got 3, expected 2`, or `the owner: got "Bob", expected "Ann"` with a message.
+  Strings are quoted and line breaks in them are written `\n`, so that a stray space
+  shows and the record stays on one line.
 - After the first failure in a test, `has_failed` is set and every later
-  `expect` / `fail` / `assert` / `bench` in **that test** is a no-op. The next
+  `expect` / `equal` / `fail` / `assert` / `bench` in **that test** is a no-op. The next
   test resets `has_failed`. This keeps a single root cause from spamming a
   cascade of follow-on failures.
 - `t.has_failed` is public — read it to skip expensive post-mortem work:

@@ -6697,6 +6697,9 @@ pub func test_add = (ref Tester t) {
 ```
 
 - `t.expect(condition, "message")` records a pass, or a failure with the message.
+- `t.equal(actual, expected)` does the same for two equal values, and shows both
+  when they differ: `got 3, expected 2`. The type needs `==` and `to_string`. A
+  third argument is a message to put before them.
 - `t.fail("message")` always fails the test.
 - `t.assert(nullable, "message")` fails when the nullable value is null. It has
   an overload for each nullable primitive (`int?`, `string?`, `bool?`, ...).

@@ -177,6 +177,28 @@ pub mv struct Tester {
 	}
 
 	/**
+	 * Assert that two values are equal, showing both when they aren't. Does nothing once the
+	 * current test has already failed.
+	 *
+	 *	t.equal(add(1, 1), 2)              // got 3, expected 2
+	 *	t.equal(name, "Ann", "the owner")  // the owner: got "Bob", expected "Ann"
+	 *
+	 * Works for any type with `==` and `to_string`: numbers, `bool`, `char`, `string`, and
+	 * structs and enums that are `Equatable` and `Stringable`.
+	 **/
+	pub func equal<T> = (ref self {}, T actual, T expected, string message = "") {
+		if self.has_failed {
+			return
+		}
+		if actual == expected {
+			self.passed += 1
+			return
+		}
+		const quoted = META.name(T) == "string"
+		self.record_unequal(message, shown("\{actual}", quoted), shown("\{expected}", quoted))
+	}
+
+	/**
 	 * Record an unconditional failure. Useful for branches that should be
 	 * unreachable.
 	 *
@@ -335,6 +357,18 @@ pub mv struct Tester {
 	}
 
 	/**
+	 * Internal: record two values that should have been equal.
+	 **/
+	internal func record_unequal = (ref self {}, string message, string got, string wanted) {
+		const difference = "got " + got + ", expected " + wanted
+		if message.length == 0 {
+			self.record_failure(difference)
+			return
+		}
+		self.record_failure(message + ": " + difference)
+	}
+
+	/**
 	 * Internal: record a failed assertion with `message`.
 	 **/
 	internal func record_failure = (ref self {}, string message) {
@@ -343,4 +377,24 @@ pub mv struct Tester {
 		self.has_failed = true
 		Console.write_line("\\nomen|fail|" + self.current + "|" + message)
 	}
+}
+
+// A value on one line of a record: a string is quoted, so that spaces at its ends show.
+func shown = (string text, bool quoted, out string) {
+	var out_text = StringBuilder()
+	if quoted {
+		out_text.append("\"")
+	}
+	for i of 0..text.length {
+		match text.at(i) {
+			case '\n' { out_text.append("\\n") }
+			case '\r' { out_text.append("\\r") }
+			case '\t' { out_text.append("\\t") }
+			case _ { out_text.append(text.at(i)) }
+		}
+	}
+	if quoted {
+		out_text.append("\"")
+	}
+	return out_text.to_string()
 }

@@ -27,6 +27,7 @@ skipped, so a single root cause reports as a single failure. Check
 - `func end_test = (ref self {})` — Harness hook: finish the current test and report it.
 - `func any_failed = (self, out bool)` — Harness hook: whether any test in this file failed.
 - `func expect = (ref self {}, bool condition, string message)` — Record a passing or failing assertion. Does nothing once the current test has already failed.
+- `func equal<T> = (ref self {}, T actual, T expected, string message = "")` — Assert that two values are equal, showing both when they aren't. Does nothing once the current test has already failed.
 - `func fail = (ref self {}, string message)` — Record an unconditional failure. Useful for branches that should be unreachable.
 - `func assert = (ref self {}, int? value, string message)` — Assert that `value` is not null, failing the test with `message` otherwise.
 - `func assert = (ref self {}, uint? value, string message)` — Assert that `value` is not null, failing the test with `message` otherwise.

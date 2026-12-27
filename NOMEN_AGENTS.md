@@ -318,9 +318,10 @@ Print errors and progress with `Console.write_error_line`, not `write_line`.
 ## Tests
 
 A test is any `pub func <name> = (ref Tester t)` in a `*.test.nm` file. Assert
-with `t.expect(cond, "msg")` and benchmark with `t.bench("label", fn)`. A
-`test_…` function there with any other signature is an error; a helper needs
-another name, or no `pub`.
+with `t.equal(actual, expected)`, which shows both when they differ, or
+`t.expect(cond, "msg")`; benchmark with `t.bench("label", fn)`. A `test_…`
+function there with any other signature is an error; a helper needs another
+name, or no `pub`.
 
 ```nomen
 import System
@@ -333,7 +334,7 @@ func add_once = () {
 }
 
 pub func test_add = (ref Tester t) {
-	t.expect(add(1, 1) == 2, "1 + 1 should be 2")
+	t.equal(add(1, 1), 2)
 }
 
 pub func bench_add = (ref Tester t) {

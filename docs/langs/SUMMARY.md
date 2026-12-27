@@ -93,17 +93,17 @@ Item 32 paid for itself at once: its first runs found three ways to read out of 
 
 ### Third: tests
 
-| #   | Idea                                                                                         | Size | Seen in                                             |
-| --- | -------------------------------------------------------------------------------------------- | ---- | --------------------------------------------------- |
-| 15  | `t.equal(a, b)` showing both sides, then the parts of any failed condition, then snapshots   | S    | [POLAR](POLAR.md), [POMARLANG](POMARLANG.md)        |
-| 16  | Fail a test that asserts nothing                                                             | S    | [ENT](ENT.md), [NUTRIA](NUTRIA.md)                  |
-| 17  | Tests that must not compile, or must panic                                                   | S    | [NUTRIA](NUTRIA.md), [K1](K1.md), [CINCH](CINCH.md) |
-| 18  | Property tests that use a parameter's constraint as the range of inputs, edge values first † | S–M  | [NUTRIA](NUTRIA.md), [ENT](ENT.md)                  |
-| 19  | Seeded task order, as a first step to virtual time †                                         | M    | [IYI](IYI.md), [MK](MK.md)                          |
-| 20  | Model checker that calls the compiled `step` function and says what it didn't cover †        | S–M  | [ULTRA](ULTRA.md), [CINCH](CINCH.md)                |
-| 45  | Line and branch coverage, using clang's own on the C backend's output                        | S–M  | [MOONBIT](MOONBIT.md)                               |
-| 46  | Run a test once for every combination of outcomes its fakes can give                         | S    | [JACQUARD](JACQUARD.md)                             |
-| 47  | Skip a test file that passed and whose inputs haven't changed                                | M    | [BLAZE](BLAZE.md), [SILK](SILK.md)                  |
+| #   | Idea                                                                                                            | Size | Seen in                                             |
+| --- | --------------------------------------------------------------------------------------------------------------- | ---- | --------------------------------------------------- |
+| 15  | `t.equal(a, b)` showing both sides, then the parts of any failed condition, then snapshots **Done:** `t.equal`. | S    | [POLAR](POLAR.md), [POMARLANG](POMARLANG.md)        |
+| 16  | Fail a test that asserts nothing                                                                                | S    | [ENT](ENT.md), [NUTRIA](NUTRIA.md)                  |
+| 17  | Tests that must not compile, or must panic                                                                      | S    | [NUTRIA](NUTRIA.md), [K1](K1.md), [CINCH](CINCH.md) |
+| 18  | Property tests that use a parameter's constraint as the range of inputs, edge values first †                    | S–M  | [NUTRIA](NUTRIA.md), [ENT](ENT.md)                  |
+| 19  | Seeded task order, as a first step to virtual time †                                                            | M    | [IYI](IYI.md), [MK](MK.md)                          |
+| 20  | Model checker that calls the compiled `step` function and says what it didn't cover †                           | S–M  | [ULTRA](ULTRA.md), [CINCH](CINCH.md)                |
+| 45  | Line and branch coverage, using clang's own on the C backend's output                                           | S–M  | [MOONBIT](MOONBIT.md)                               |
+| 46  | Run a test once for every combination of outcomes its fakes can give                                            | S    | [JACQUARD](JACQUARD.md)                             |
+| 47  | Skip a test file that passed and whose inputs haven't changed                                                   | M    | [BLAZE](BLAZE.md), [SILK](SILK.md)                  |
 
 ### Fourth: the language
 

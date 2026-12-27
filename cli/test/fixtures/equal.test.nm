@@ -1,0 +1,64 @@
+import System
+import System::Test
+
+struct Point: Equatable, Stringable {
+	var int x
+	var int y
+}
+
+mv struct Named: Equatable, Stringable {
+	mv string name
+	var int age
+}
+
+enum Shape: Equatable, Stringable {
+	case dot
+	case circle(int r)
+}
+
+pub func test_same = (ref Tester t) {
+	const s = "kept"
+	const p = Point(1, 2)
+	t.equal(1 + 1, 2)
+	t.equal(1.5, 1.5)
+	t.equal('a', 'a')
+	t.equal(true, true)
+	t.equal("ke" + "pt", s)
+	t.equal(p, Point(1, 2))
+	t.equal(Named("Ann", 3), Named("Ann", 3))
+	t.equal(Shape.circle(3), Shape.circle(3))
+	t.equal(Shape.dot, Shape.dot)
+	t.equal(s, "kept", "still here")
+	t.equal(p.y, 2)
+}
+
+pub func test_first_only = (ref Tester t) {
+	t.equal(1 + 2, 2)
+	t.equal(4, 5)
+}
+
+pub func test_uint8 = (ref Tester t) {
+	const uint8 a = 3
+	t.equal(a, 4)
+}
+
+pub func test_float = (ref Tester t) {
+	t.equal(0.1 + 0.2, 0.3)
+}
+
+pub func test_char = (ref Tester t) {
+	t.equal('a', '\n')
+}
+
+// The spaces show, and the text stays on one line.
+pub func test_string = (ref Tester t) {
+	t.equal("a" + "b\n|", "ab ")
+}
+
+pub func test_struct = (ref Tester t) {
+	t.equal(Named("Ann", 3), Named("Bob", 3), "the owner")
+}
+
+pub func test_enum = (ref Tester t) {
+	t.equal(Shape.circle(3), Shape.dot)
+}
