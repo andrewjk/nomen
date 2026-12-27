@@ -511,14 +511,7 @@ module.exports = grammar({
 				optional(seq("else", field("alternative", $.block))),
 			),
 
-		pragma_switch: ($) =>
-			seq(
-				"#switch",
-				"{",
-				repeat($.pragma_case),
-				"}",
-				optional(seq("else", field("alternative", $.block))),
-			),
+		pragma_switch: ($) => seq("#switch", "{", repeat($.pragma_case), "}"),
 
 		pragma_case: ($) => seq("case", field("condition", $._expression), $._branch),
 

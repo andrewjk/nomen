@@ -46,8 +46,8 @@ hand-written code.
 ## Target Selection
 
 `#if <cond> { ... } else { ... }` and the multi-arm
-`#switch { case <cond> { ... } ... } else { ... }` (subject-less `case`,
-`else` outside the braces — the runtime switch grammar).
+`#switch { case <cond> { ... } ... case _ { ... } }` (subject-less `case`,
+`case _` as the last, catch-all arm — the runtime switch grammar).
 
 The condition grammar is structural (no name resolution): `META.arch`
 (`"c"` / `"aarch64"` / `"js"`), `META.platform` (host- or flag-derived),

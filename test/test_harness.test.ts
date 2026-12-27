@@ -616,8 +616,7 @@ test("a test in an #if arm is run only where that arm is selected", () => {
 #switch {
 	case META.arch == "c" { pub func test_arch = (ref Tester t) {} }
 	case META.arch == "js" { pub func test_js = (ref Tester t) {} }
-} else {
-	pub func test_arch = (ref Tester t) {}
+	case _ { pub func test_arch = (ref Tester t) {} }
 }
 pub func test_plain = (ref Tester t) {}
 `;

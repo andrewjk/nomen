@@ -416,7 +416,7 @@ nature:
 }
 ```
 
-Each raw arm names its target explicitly — **do not use `else` for a raw
+Each raw arm names its target explicitly — **do not use `else` (or `case _`) for a raw
 arm**. `else` means "every other target", and for `META.arch` that includes
 `"js"`, whose backend consumes neither native dialect (it ignores raw blocks
 wholesale): the `else` arm would put aarch64 assembly (or C) into a
@@ -455,7 +455,8 @@ a raw-only function's arm is missing).
 #switch {
     case META.arch == "aarch64" { ... }
     case META.arch == "c" { ... }
-} else { ... }
+    case _ { ... }
+}
 ```
 
 select code per compile target before checking (SPEC, "Compile-Time

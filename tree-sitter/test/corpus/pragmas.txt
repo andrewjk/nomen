@@ -51,8 +51,7 @@ Pragma switch
 #switch {
 	case META.arch == "aarch64" -> Console.write_line("arm")
 	case META.arch == "c" { Console.write_line("c target") }
-} else {
-	Console.write_line("other")
+	case _ { Console.write_line("other") }
 }
 
 --------------------------------------------------------------------------------
@@ -90,15 +89,17 @@ Pragma switch
             (argument_list
               (string
                 (string_content)))))))
-    (block
-      (expression_statement
-        (call_expression
-          (member_expression
-            (identifier)
-            (field_identifier))
-          (argument_list
-            (string
-              (string_content))))))))
+    (pragma_case
+      (identifier)
+      (block
+        (expression_statement
+          (call_expression
+            (member_expression
+              (identifier)
+              (field_identifier))
+            (argument_list
+              (string
+                (string_content)))))))))
 
 ================================================================================
 Pragma for and error

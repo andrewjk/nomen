@@ -109,12 +109,15 @@ function collect_tests(
 			};
 			if (directive === "if") {
 				i = collect_case(i + 2);
+				if (tokens[i]?.value === "else") i = collect_arm(find_brace(i), others);
 			} else {
 				i = find_brace(i) + 1;
-				while (tokens[i]?.value === "case") i = collect_case(i + 1);
+				while (tokens[i]?.value === "case") {
+					const catch_all = tokens[i + 1]?.value === "_";
+					i = catch_all ? collect_arm(find_brace(i), others) : collect_case(i + 1);
+				}
 				i++; // }
 			}
-			if (tokens[i]?.value === "else") i = collect_arm(find_brace(i), others);
 			continue;
 		}
 		if (value === "{") {

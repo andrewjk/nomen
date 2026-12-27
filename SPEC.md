@@ -6124,10 +6124,12 @@ For several arms, use `#switch`. You write it exactly like the runtime switch:
 #switch {
     case META.arch == "aarch64" -> Console.write_line("arm")
     case META.arch == "c" { Console.write_line("c target") }
-} else {
-    Console.write_line("other")
+    case _ -> Console.write_line("other")
 }
 ```
+
+As there, `case _` is the catch-all. It must be the last arm, and you can have
+only one. Without it, nothing is compiled when no case matches.
 
 For a single either-or choice, use `#if` with a bare `else`, like the runtime
 `if`:

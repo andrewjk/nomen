@@ -14,8 +14,7 @@ describe("compile_time_conditionals", () => {
 		#switch {
 			case META.arch == "aarch64" -> Console.write_line("arm")
 			case META.arch == "c" { Console.write_line("c target") }
-		} else {
-			Console.write_line("other")
+			case _ -> Console.write_line("other")
 		}
 	`;
 		expect(compile_main(body, { arch: "aarch64", platform: "macos" })).toEqual([]);

@@ -22,7 +22,8 @@ test("#switch: only the matching arm survives to the tree", () => {
 		#switch {
 			case META.arch == "aarch64" { func target_helper = (out int) { return 1 } }
 			case META.arch == "c" { func target_helper = (out int) { return 2 } }
-		} else { func target_helper = (out int) { return 3 } }
+			case _ { func target_helper = (out int) { return 3 } }
+		}
 		`,
 		{ arch: "c", platform: "macos" },
 	);
@@ -177,24 +178,47 @@ test("#elif no longer exists — the # dispatch rejects it", () => {
 	expect(parsed.errors.some((e) => e.message.includes("Expected #if, #switch"))).toBe(true);
 });
 
-test("#switch else arms sit outside the case braces", () => {
-	const parsed = parse_src(
-		`
-		func f = () {
-			#switch {
-				case META.arch == "c" {
-					var x = 1
-				} else {
-					var y = 2
-				}
-			}
+test("#switch: `case _` is selected when no other arm matches", () => {
+	const source = `
+		#switch {
+			case META.arch == "aarch64" { func arm = () {} }
+			case _ { func other = () {} }
 		}
-		`,
-		{ arch: "c", platform: "macos" },
-	);
-	expect(
-		parsed.errors.some((e) => e.message.includes("else arms sit outside the case braces")),
-	).toBe(true);
+	`;
+	const names = (arch: "c" | "aarch64") => {
+		const parsed = parse_src(source, { arch, platform: "macos" });
+		expect(parsed.errors).toEqual([]);
+		return parsed.root.statements
+			.filter((s) => s.node_type === "func" && !(s as any).is_library)
+			.map((s) => (s as any).name);
+	};
+	expect(names("aarch64")).toEqual(["arm"]);
+	expect(names("c")).toEqual(["other"]);
+});
+
+test("#switch: an `else` arm is an error, inside or after the braces", () => {
+	const inside = `case META.arch == "c" { var x = 1 } else { var y = 2 } }`;
+	const after = `case META.arch == "c" { var x = 1 } } else { var y = 2 }`;
+	for (const arms of [inside, after]) {
+		const parsed = parse_src(`func f = () { #switch { ${arms} }`, {
+			arch: "c",
+			platform: "macos",
+		});
+		expect(parsed.errors.map((e) => e.code)).toEqual(["switch_else_arms"]);
+		expect(parsed.errors[0].message).toContain("the catch-all is 'case _ { ... }'");
+	}
+});
+
+test("#switch: `case _` must be last and appear once", () => {
+	const codes = (arms: string) =>
+		parse_src(`#switch { ${arms} }`, { arch: "c", platform: "macos" }).errors.map((e) => e.code);
+	expect(codes(`case _ { func a = () {} } case META.arch == "c" { func b = () {} }`)).toEqual([
+		"catch_all_not_last",
+	]);
+	expect(codes(`case _ { func a = () {} } case _ { func b = () {} }`)).toEqual([
+		"catch_all_not_last",
+		"duplicate_catch_all_arm",
+	]);
 });
 
 test("#switch case arms accept the -> one-line form", () => {
@@ -204,7 +228,8 @@ test("#switch case arms accept the -> one-line form", () => {
 			#switch {
 				case META.arch == "c" -> Console.write_line("c")
 				case META.arch == "aarch64" -> Console.write_line("arm")
-			} else -> Console.write_line("other")
+				case _ -> Console.write_line("other")
+			}
 		}
 		`,
 		{ arch: "c", platform: "macos" },

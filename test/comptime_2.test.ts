@@ -27,8 +27,7 @@ describe("comptime_ints", () => {
 			case META.arch == "aarch64" && 1 + 1 == 3 -> nonexistent_dead()
 			case META.platform == "macos" -> Console.write_line("mac")
 			case 10 % 3 == 2 { Console.write_line("also true but unreachable") }
-		} else {
-			nonexistent_dead_too()
+			case _ -> nonexistent_dead_too()
 		}
 	`;
 		expect(compile_main(body, { arch: "c", platform: "macos" })).toEqual([]);
@@ -645,8 +644,9 @@ describe("comptime_members", () => {
 				case META.platform == "linux" {
 					pub func open = (self, out string) { return "linux" }
 				}
-			} else {
-				pub func open = (self, out string) { return "generic" }
+				case _ {
+					pub func open = (self, out string) { return "generic" }
+				}
 			}
 		}
 		func probe = (out string) {
@@ -656,6 +656,7 @@ describe("comptime_members", () => {
 	`;
 		expect(compile_main(body, { arch: "c", platform: "macos" })).toEqual([]);
 		expect(compile_main(body, { arch: "c", platform: "linux" })).toEqual([]);
+		expect(compile_main(body, { arch: "c", platform: "windows" })).toEqual([]);
 	});
 
 	batch.test(

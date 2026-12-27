@@ -20,12 +20,11 @@ import peek_current from "./utils/peek_current.ts";
  *
  *   #switch {
  *       case <condition> { ... }
- *       case <condition> { ... }
- *   } else { ... }
+ *       case _ { ... }
+ *   }
  *
  * `#switch` mirrors the runtime switch grammar exactly — subject-less,
- * `case`-prefixed conditions, `else` terminating the construct OUTSIDE the
- * braces — and needs no desugaring: a case condition IS a pragma condition,
+ * `case`-prefixed conditions, `case _` as the last, catch-all arm — and needs no desugaring: a case condition IS a pragma condition,
  * so compound conditions (`case META.arch == "c" || ...`) evaluate through
  * the same tiny grammar (`META.arch`/`META.platform`, string/bool literals,
  * `== != && || !`, parentheses).
@@ -67,31 +66,58 @@ export function parse_pragma_switch(status: ParseStatus): PragmaIfNode {
 
 	expect("{", status);
 
+	let has_catch_all = false;
 	while (accept("case", status)) {
+		// `case _` is the catch-all arm: a branch with no condition, like the
+		// `else` of an `#if`. As in a runtime switch, it is last and unique.
+		if (peek_current(status) === "_") {
+			const catch_all_start = get_index(status);
+			accept("_", status);
+			const block = parse_pragma_case_arm(status, pragma);
+			if (has_catch_all) {
+				add_error(
+					status,
+					"duplicate_catch_all_arm",
+					"Only one 'case _' arm is allowed",
+					catch_all_start,
+				);
+			} else {
+				pragma.branches.push({ condition: null, block });
+			}
+			has_catch_all = true;
+			if (peek_current(status) === "case") {
+				add_error(status, "catch_all_not_last", "'case _' must be the last arm", get_index(status));
+			}
+			continue;
+		}
 		const condition = parse_expression(status);
 		pragma.branches.push({ condition, block: parse_pragma_case_arm(status, pragma) });
 	}
-	if (peek_current(status) === "else") {
-		// The inside-the-braces spelling — point at the switch-shaped form.
-		add_error(
-			status,
-			"switch_else_arms",
-			`#switch else arms sit outside the case braces: '#switch { cases } else { ... }'`,
-			get_index(status),
-		);
-	}
+	reject_switch_else(status, pragma);
 
 	expect("}", status);
 
-	// `else` terminates the construct at the top level, exactly like the
-	// runtime switch (and the pragma stays on the stack while its arm
-	// parses, so declarations inside are legal).
-	if (accept("else", status)) {
-		pragma.branches.push({ condition: null, block: parse_pragma_case_arm(status, pragma) });
-	}
+	// The removed `#switch { cases } else { ... }` spelling.
+	reject_switch_else(status, pragma);
 
 	status.stack.pop();
 	return pragma;
+}
+
+/**
+ * Report an `else` arm of a `#switch`, inside or after its braces. The arm is
+ * still parsed as the catch-all, so nothing in it is reported a second time.
+ */
+function reject_switch_else(status: ParseStatus, pragma: PragmaIfNode): void {
+	if (peek_current(status) !== "else") return;
+	add_error(
+		status,
+		"switch_else_arms",
+		`'else' is not a #switch arm — the catch-all is 'case _ { ... }', last inside the braces`,
+		get_index(status),
+	);
+	accept("else", status);
+	pragma.branches.push({ condition: null, block: parse_pragma_case_arm(status, pragma) });
 }
 
 /**
