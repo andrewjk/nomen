@@ -77,7 +77,7 @@ pub struct Json {
 	 * Parse the JSON document `s` into `tree` and return the index of its root node. `tree`
 	 * is reset first, so any earlier document in it is discarded.
 	 **/
-	pub func parse = (string s, ref JsonTree tree { nodes, arena }, out int) {
+	pub func parse = (string s, ref JsonTree tree, out int) {
 		tree.reset()
 		tree.make_room(s.length)
 		var int pos = 0
@@ -88,7 +88,7 @@ pub struct Json {
 	/**
 	 * The JSON text of the node `root` in `tree` (and everything under it).
 	 **/
-	pub func stringify = (ref JsonTree tree { nodes, arena }, int root, out string) {
+	pub func stringify = (ref JsonTree tree, int root, out string) {
 		var sb = StringBuilder()
 		sb.ensure(tree.arena.length() + tree.nodes.length * 4 + 16)
 		json_ser_value(ref tree, root, ref sb)
@@ -113,7 +113,7 @@ func json_ws_end = (string s, int pos, int len, out int) {
 	return i
 }
 
-func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
+func json_parse_string = (string s, ref int pos, int len, ref JsonTree tree, out int) {
 	var int i = pos
 	i += 1
 	// Fast path: a string with no escapes is one copy of its bytes, with no
@@ -173,7 +173,7 @@ func json_number_char = (int code, out bool) {
 	return code == 46 || code == 101 || code == 69 || code == 43 || code == 45
 }
 
-func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
+func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree, out int) {
 	const start = pos
 	var i = pos
 	var negative = false
@@ -214,7 +214,7 @@ func json_parse_number = (string s, ref int pos, int len, ref JsonTree tree { no
 	return tree.alloc_number(s.slice(start, end), false, 0, value, long_whole)
 }
 
-func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
+func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree, out int) {
 	var int i = pos
 	var int code = s.at(i) as int
 	var kind = 0
@@ -232,7 +232,7 @@ func json_parse_literal = (string s, ref int pos, int len, ref JsonTree tree { n
 	return tree.alloc_kind(kind)
 }
 
-func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
+func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree, out int) {
 	pos = json_ws_end(s, pos, len)
 	var int i = pos
 	if i >= len {
@@ -262,7 +262,7 @@ func json_parse_value = (string s, ref int pos, int len, ref JsonTree tree { nod
 
 // A loop, not recursion: one frame for the whole array however long it is.
 // Each element links to the next (a fresh node's `next` is already -1).
-func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
+func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree, out int) {
 	var first = -1
 	var prev = -1
 	while true {
@@ -294,7 +294,7 @@ func json_parse_elements = (string s, ref int pos, int len, ref JsonTree tree { 
 }
 
 // A loop like json_parse_elements: each key links to the next.
-func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree { nodes, arena }, out int) {
+func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree, out int) {
 	var first = -1
 	var prev = -1
 	while true {
@@ -334,7 +334,7 @@ func json_parse_pairs = (string s, ref int pos, int len, ref JsonTree tree { nod
 	return first
 }
 
-func json_ser_list = (ref JsonTree tree { nodes, arena }, int first, ref StringBuilder sb {}) {
+func json_ser_list = (ref JsonTree tree, int first, ref StringBuilder sb) {
 	var n = first
 	while true {
 		json_ser_value(ref tree, n, ref sb)
@@ -346,7 +346,7 @@ func json_ser_list = (ref JsonTree tree { nodes, arena }, int first, ref StringB
 	}
 }
 
-func json_ser_pairs = (ref JsonTree tree { nodes, arena }, int first, ref StringBuilder sb {}) {
+func json_ser_pairs = (ref JsonTree tree, int first, ref StringBuilder sb) {
 	var n = first
 	while true {
 		json_append_quoted_view(ref sb, tree.get_text_view(n))
@@ -365,7 +365,7 @@ func json_ser_pairs = (ref JsonTree tree { nodes, arena }, int first, ref String
 	}
 }
 
-func json_ser_value = (ref JsonTree tree { nodes, arena }, int n, ref StringBuilder sb {}) {
+func json_ser_value = (ref JsonTree tree, int n, ref StringBuilder sb) {
 	if n < 0 || n >= tree.nodes.length {
 		panic("index out of range")
 	}
@@ -838,7 +838,7 @@ func json_read_string_value = (string s, ref int pos, int len, out string) {
 // majority of values), the whole literal lands as a bare memcpy between two
 // quote chars — no per-character dispatch, no allocation. The slow path is
 // `serialize`'s per-character escape, appended straight into `sb`.
-func json_append_quoted = (ref StringBuilder sb {}, string value) {
+func json_append_quoted = (ref StringBuilder sb, string value) {
 	var int len = value.length
 	var int i = 0
 	var bool plain = true
@@ -1090,7 +1090,7 @@ func json_skip_value = (string s, ref int pos, int len) {
 // Encode one value of type T — the mirror of json_decode_value_into. The
 // value is borrowed (`ref`) end to end: fields and element slots are read
 // where they live.
-func json_encode_element<T> = (ref T value, ref StringBuilder sb {}) {
+func json_encode_element<T> = (ref T value, ref StringBuilder sb) {
 	if META.name(T) == "string" {
 		json_append_quoted(ref sb, value)
 		return
@@ -1123,7 +1123,7 @@ func json_encode_element<T> = (ref T value, ref StringBuilder sb {}) {
 // A float as `float.to_string` writes it: the shortest decimal that reads
 // back as exactly the same double (`0.1`, `-65.613616999999977`, `1e-07`),
 // so encode then decode round-trips every finite value.
-func json_append_float = (ref StringBuilder sb {}, float v) {
+func json_append_float = (ref StringBuilder sb, float v) {
 	// JSON has no `inf` or `nan`: they encode as `null`.
 	var magnitude = v
 	if magnitude < 0.0 {
@@ -1136,7 +1136,7 @@ func json_append_float = (ref StringBuilder sb {}, float v) {
 	sb.append_float(v)
 }
 
-func json_encode_list<E> = (ref StableList<E> list, ref StringBuilder sb {}) {
+func json_encode_list<E> = (ref StableList<E> list, ref StringBuilder sb) {
 	sb.append_char('[')
 	var int i = 0
 	while i < list.length; i += 1 {
@@ -1159,7 +1159,7 @@ func json_encode_list<E> = (ref StableList<E> list, ref StringBuilder sb {}) {
 	sb.append_char(']')
 }
 
-func json_encode_into<T> = (ref T value, ref StringBuilder sb {}) {
+func json_encode_into<T> = (ref T value, ref StringBuilder sb) {
 	sb.append_char('{')
 	var bool first = true
 	#for field of META.info(T).fields {
@@ -1193,7 +1193,7 @@ func json_encode_into<T> = (ref T value, ref StringBuilder sb {}) {
 
 // `json_append_quoted` over a view (a tree node's decoded text): the plain
 // run lands as one bulk append, anything needing escapes goes per character.
-func json_append_quoted_view = (ref StringBuilder sb {}, view string value) {
+func json_append_quoted_view = (ref StringBuilder sb, view string value) {
 	var int len = value.length
 	var int i = 0
 	var bool plain = true
@@ -1219,7 +1219,7 @@ func json_append_quoted_view = (ref StringBuilder sb {}, view string value) {
 // Append `c` to a JSON string literal being built: `"` and `\` are escaped,
 // and so is every control character (below 0x20) — the short forms where
 // JSON has them, `\u00XX` otherwise (an ESC from a terminal colour code).
-func json_append_escaped = (ref StringBuilder sb {}, char c) {
+func json_append_escaped = (ref StringBuilder sb, char c) {
 	var int code = c as int
 	switch {
 		case code == 34 {
@@ -1299,7 +1299,7 @@ func json_hex4 = (string s, int i, int len, out int) {
 // `sb`, and return the index after it. `\uXXXX` is UTF-8 encoded, a
 // surrogate pair combining into one code point; a lone surrogate becomes
 // U+FFFD. An unknown or malformed escape appends its letter verbatim.
-func json_decode_escape = (string s, int i, int len, ref StringBuilder sb {}, out int) {
+func json_decode_escape = (string s, int i, int len, ref StringBuilder sb, out int) {
 	var char e = s.at(i)
 	var int ec = e as int
 	switch {
@@ -1351,7 +1351,7 @@ func json_decode_escape = (string s, int i, int len, ref StringBuilder sb {}, ou
 
 // Append `code` (a valid code point) to `sb` as UTF-8 — on the JS target,
 // whose strings are UTF-16, as its code units.
-func json_append_utf8 = (ref StringBuilder sb {}, int code) {
+func json_append_utf8 = (ref StringBuilder sb, int code) {
 	#if META.arch == "js" {
 		if code < 0x10000 {
 			sb.append_char(code as char)

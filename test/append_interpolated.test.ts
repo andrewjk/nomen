@@ -49,16 +49,16 @@ mv struct Holder {
 	}
 }
 
-func into = (ref StringBuilder out_sb {}, view string v, int n) {
+func into = (ref StringBuilder out_sb, view string v, int n) {
 	out_sb.append("[\\{v}] \\{v:>6}|\\{v:<6}| \\{n:<5}| 100% \\{n}% \\{n:x}\\n")
 }
 
-func early = (ref StringBuilder sb {}, out bool) {
+func early = (ref StringBuilder sb, out bool) {
 	sb.append("len \\{sb.length()} ")
 	return true
 }
 
-func show<T> = (ref StringBuilder sb {}, T value) {
+func show<T> = (ref StringBuilder sb, T value) {
 	sb.append("<\\{value}>")
 }
 

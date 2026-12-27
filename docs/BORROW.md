@@ -174,9 +174,9 @@ call on the owner invalidates every borrow rooted at it, even one that only
 writes an int field. A method can narrow this by declaring the fields it may
 displace — `func poke = (ref self {})` invalidates nothing, and
 `func replace = (ref self { data })` kills only borrows taken through
-`data` (see [FIELD_EFFECTS.md](./FIELD_EFFECTS.md); the same clause applies to
-free-function `ref` parameters). Un-annotated mutators keep the
-whole-receiver behavior.
+`data` (see [FIELD_EFFECTS.md](./FIELD_EFFECTS.md)). Un-annotated mutators keep
+the whole-receiver behavior, and passing the owner to a `ref` parameter always
+has it: only `self` can declare a set.
 
 Two shapes do NOT create invalidatable borrows:
 

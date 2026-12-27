@@ -146,15 +146,39 @@ test("keeps hyphenated import names intact", () => {
 });
 
 test("empty braces stay tight (blocks and declared field sets)", () => {
-	// `ref x {}` declares that a ref parameter displaces nothing; the space
+	// `ref self {}` declares that a method displaces nothing; the space
 	// inside is not cosmetic — `{ }` is not the canonical spelling.
-	expect(format("func f = (ref Item item {})\n")).toBe("func f = (ref Item item {})\n");
-	expect(format("func f = (ref Item item { })\n")).toBe("func f = (ref Item item {})\n");
+	expect(format("func f = (ref self {})\n")).toBe("func f = (ref self {})\n");
+	expect(format("func f = (ref self { })\n")).toBe("func f = (ref self {})\n");
 	// A non-empty set keeps its inner spaces.
-	expect(format("func f = (ref Item item { stats })\n")).toBe(
-		"func f = (ref Item item { stats })\n",
-	);
+	expect(format("func f = (ref self { stats })\n")).toBe("func f = (ref self { stats })\n");
 	expect(format("struct S {}\n")).toBe("struct S {}\n");
+});
+
+test("field sets are removed from every parameter but self", () => {
+	for (const [before, after] of [
+		["(ref Item item { stats }, int by)", "(ref Item item, int by)"],
+		[
+			"(ref self { a, b }, ref Map<int, Box<T>> m {})",
+			"(ref self { a, b }, ref Map<int, Box<T>> m)",
+		],
+		[
+			"(func(ref Item it {}) each, ref Item item { stats }, int n)",
+			"(func(ref Item it) each, ref Item item, int n)",
+		],
+		["(int i: i > 0 && f(i), ref Item item {})", "(int i: i > 0 && f(i), ref Item item)"],
+		["(\n\tref Item item {\n\t\ta,\n\t\tb\n\t},\n\tint n\n)", "(\n\tref Item item,\n\tint n\n)"],
+	]) {
+		expect(format(`func f = ${before}\n`)).toBe(`func f = ${after}\n`);
+	}
+	// A comment inside the braces isn't ours to drop.
+	const kept = "func f = (ref Item item { a /* why */ })\n";
+	expect(format(kept)).toBe(kept);
+	// Braces after a parameter list are the body's.
+	const body = "func f = (ref Item item) { item.n = 1 }\n";
+	expect(format(body)).toBe(body);
+	const value = "const g = func(ref Item item) { item.n = 1 }\n";
+	expect(format(value)).toBe(value);
 });
 
 test("trailing comments keep their column gap", () => {

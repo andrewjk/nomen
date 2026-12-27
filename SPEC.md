@@ -1225,11 +1225,10 @@ func reset = (ref int[] xs) {
 
 #### Declared Field Effects
 
-A `ref` parameter can declare which fields of the caller's variable it may
-replace, as a set in braces after the parameter name. The compiler checks the
-function body against this declaration. A call then invalidates only borrowed
-values taken through the declared fields. Borrows taken through other fields
-stay valid.
+A `ref self` method can declare which fields of its object it may replace, as a
+set in braces after `self`. The compiler checks the method body against this
+declaration. A call then invalidates only borrowed values taken through the
+declared fields. Borrows taken through other fields stay valid.
 
 ```
 mv struct Stats {
@@ -1239,51 +1238,67 @@ mv struct Stats {
 mv struct Item {
     var int weight
     mv Box<Stats> stats
-}
 
-func rebalance = (ref Item item { stats }) {
-    item.stats = mv Box<Stats>(mv Stats(0))
-}
+    func rebalance = (ref self { stats }) {
+        self.stats = mv Box<Stats>(mv Stats(0))
+    }
 
-func touch = (ref Item item {}, int by) {
-    item.weight = item.weight + by   // value-type fields never need declaring
+    func touch = (ref self {}, int by) {
+        self.weight = self.weight + by   // value-type fields never need declaring
+    }
 }
 
 var item = Item(1, mv Box<Stats>(mv Stats(2)))
 var s = item.stats        // borrow rooted at item, via stats
-touch(ref item, 1)                   // declared: {} — s stays live
-rebalance(ref item)                  // declared: { stats }
+item.touch(1)                        // declared: {} — s stays live
+item.rebalance()                     // declared: { stats }
 Console.write("\{s.hits}")          // Error: borrow 's' was invalidated
 ```
 
 List the fields inside the braces (`{ stats, cache }`). The empty set `{}` means
 no field is replaced, though the body can still write value-type storage. A
-`ref` parameter with no set may replace anything, so every borrow taken from the
-argument is invalidated. Plain `self` is read-only and has nothing to declare. A
-`ref self` method can take a set just like a `ref` parameter
-(`ref self { data }`).
+`ref self` method with no set may replace anything, so every borrow taken from
+the object is invalidated. Plain `self` is read-only and has nothing to declare.
 
-A function that only reads its argument needs neither `ref` nor a set. A plain
-parameter lends the argument read-only, and the call invalidates nothing. The
-compiler warns about a `ref` parameter that could be a plain one.
-
-The body is checked against three rules:
-
-The body is verified against the declaration by three local rules:
-
-1. A write through the parameter (`item.stats = ...`) must target a declared
-   field, unless the field is pure value storage (an `int`, or any field with no
-   heap data inside).
-2. Calling a mutating method on a field of the parameter (`item.stats.recount()`)
-   requires that field to be in the set.
-3. Passing the parameter to another `ref` parameter, or calling another
-   `ref self` method on it, requires the callee's set to be a subset of yours.
+Only `self` can have a set. A `ref` parameter may replace anything in what it is
+passed, so the call invalidates every borrow taken from the argument. To keep
+those borrows, make the function a method and declare what it replaces:
 
 ```
-func bad = (ref Item item {}) {
-    item.stats = mv Box<Stats>(mv Stats(0))
+func adjust = (ref Item item) {
+    item.touch(1)
 }
-// Error: 'bad' declares an empty field set, but the body writes item.stats
+
+var item = Item(1, mv Box<Stats>(mv Stats(2)))
+var s = item.stats
+adjust(ref item)
+Console.write("\{s.hits}")          // Error: borrow 's' was invalidated
+```
+
+A function that only reads its argument doesn't need `ref`. A plain parameter
+lends the argument read-only, and the call invalidates nothing. The compiler
+warns about a `ref` parameter that could be a plain one.
+
+The method body is checked against three rules:
+
+1. A write to a field (`self.stats = ...`) must target a declared field, unless
+   the field is pure value storage (an `int`, or any field with no heap data
+   inside).
+2. Calling a mutating method on a field (`self.stats.recount()`), or passing it
+   to a `ref` parameter, requires that field to be in the set.
+3. Calling another `ref self` method on `self` requires that method's set to be a
+   subset of yours. A method with a set can't pass `self` to a `ref` parameter,
+   which may replace anything.
+
+```
+mv struct Shelf {
+    mv Box<Stats> stats
+
+    func bad = (ref self {}) {
+        self.stats = mv Box<Stats>(mv Stats(0))
+    }
+}
+// Error: 'bad' declares an empty field set, but the body writes self.stats
 ```
 
 A trait method's declaration carries its set, and calls through the trait type
@@ -1298,7 +1313,7 @@ doesn't matter. A method's receiver counts as an argument, and so does a field
 of the same object:
 
 ```
-func move_in = (ref Item item { stats }, Item from) {
+func move_in = (ref Item item, Item from) {
     item.stats = mv Box<Stats>(mv Stats(from.weight))
 }
 
@@ -1309,13 +1324,11 @@ move_in(ref item, item)
 // Error: Aliasing: 'item' passed as both 'item' and 'from'
 ```
 
-Declared field sets relax this rule:
+A method that declares a [field set](#declared-field-effects) can share its
+object with a plain parameter:
 
-- A `ref` parameter with an empty set replaces nothing, so it can share its
-  object.
-- You can pass a part of the object alongside it if the set doesn't name that
-  part.
-- Two `ref` parameters can share an object if their sets don't overlap.
+- One with an empty set replaces nothing, so it can be passed its own object.
+- You can pass it a part of its object if the set doesn't name that part.
 
 You can also pass a System method its own receiver as a plain argument
 (`x.add_to(x, y)`).
@@ -3491,7 +3504,7 @@ func rest = (Hero hero) {
 
 An `Atomic` is there to be shared, so you can still change one through a read-only parameter.
 
-A `ref` parameter can list, in braces after its name, the fields it may replace (`ref Item item { stats }`). Then only the caller's borrows of those fields are invalidated. See [Declared Field Effects](#declared-field-effects).
+Passing something to a `ref` parameter invalidates every borrow the caller took from it. A `ref self` method can list the fields it may replace instead (`ref self { stats }`). See [Declared Field Effects](#declared-field-effects).
 
 #### Function-Typed Parameters (Higher-Order Functions)
 

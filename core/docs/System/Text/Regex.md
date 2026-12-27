@@ -24,14 +24,14 @@ const opens = tag.test("<b>bold</b>")
 - `func compile_ci = (string pattern, mv out CompiledRegex)` — `compile`, ignoring ASCII case.
 - `func test = (string pattern, string input, out bool)` — Whether `pattern` matches anywhere in `input`.
 - `func match = (string pattern, string input, mv out string)` — The first substring of `input` that matches `pattern`, or "" when there is none.
-- `func captures = (string pattern, string input, ref List<string> dst { items }, out bool)` — Match `pattern` anywhere in `input`. On a match, append the whole match followed by each capture group to `dst` ("" for a group that took no part) and return true. Returns false, leaving `dst` unchanged, when nothing matches. A repeated group reports its last repetition.
-- `func find = (string pattern, string input, ref RegexMatch dst { text })` — Find the first match of `pattern` in `input` and describe it in `dst`: whether it was found, its byte offsets and its text. `dst` is reset first, so it can be reused.
+- `func captures = (string pattern, string input, ref List<string> dst, out bool)` — Match `pattern` anywhere in `input`. On a match, append the whole match followed by each capture group to `dst` ("" for a group that took no part) and return true. Returns false, leaving `dst` unchanged, when nothing matches. A repeated group reports its last repetition.
+- `func find = (string pattern, string input, ref RegexMatch dst)` — Find the first match of `pattern` in `input` and describe it in `dst`: whether it was found, its byte offsets and its text. `dst` is reset first, so it can be reused.
 - `func count = (string pattern, string input, out int)` — The number of non-overlapping matches of `pattern` in `input`.
 - `func replace_all = (string pattern, string input, string replacement, out string)` — A copy of `input` with every non-overlapping match of `pattern` replaced by `replacement`.
 - `func test_ci = (string pattern, string input, out bool)` — `test`, ignoring ASCII case.
 - `func match_ci = (string pattern, string input, mv out string)` — `match`, ignoring ASCII case.
-- `func find_ci = (string pattern, string input, ref RegexMatch dst { text })` — `find`, ignoring ASCII case.
-- `func captures_ci = (string pattern, string input, ref List<string> dst { items }, out bool)` — `captures`, ignoring ASCII case.
+- `func find_ci = (string pattern, string input, ref RegexMatch dst)` — `find`, ignoring ASCII case.
+- `func captures_ci = (string pattern, string input, ref List<string> dst, out bool)` — `captures`, ignoring ASCII case.
 - `func count_ci = (string pattern, string input, out int)` — `count`, ignoring ASCII case.
 - `func replace_all_ci = (string pattern, string input, string replacement, out string)` — `replace_all`, ignoring ASCII case.
 
@@ -51,8 +51,8 @@ const n = digits.count("1 22 333")
 
 - `func test = (self, string input, out bool)` — Whether the pattern matches anywhere in `input`.
 - `func match = (self, string input, mv out string)` — The first substring of `input` that matches the pattern, or "" when there is none.
-- `func captures = (self, string input, ref List<string> dst { items }, out bool)` — Match anywhere in `input`. On a match, append the whole match followed by each capture group to `dst` ("" for a group that took no part) and return true. Returns false, leaving `dst` unchanged, when nothing matches. A repeated group reports its last repetition.
-- `func find = (self, string input, ref RegexMatch dst { text })` — Find the first match in `input` and describe it in `dst`: whether it was found, its byte offsets and its text. `dst` is reset first, so it can be reused.
+- `func captures = (self, string input, ref List<string> dst, out bool)` — Match anywhere in `input`. On a match, append the whole match followed by each capture group to `dst` ("" for a group that took no part) and return true. Returns false, leaving `dst` unchanged, when nothing matches. A repeated group reports its last repetition.
+- `func find = (self, string input, ref RegexMatch dst)` — Find the first match in `input` and describe it in `dst`: whether it was found, its byte offsets and its text. `dst` is reset first, so it can be reused.
 - `func count = (self, string input, out int)` — The number of non-overlapping matches in `input`.
 - `func replace_all = (self, string input, string replacement, out string)` — A copy of `input` with every non-overlapping match replaced by `replacement`.
 

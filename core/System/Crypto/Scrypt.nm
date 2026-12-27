@@ -135,7 +135,7 @@ func sc_words = (int count, mv out List<uint32>) {
 }
 
 // Fill x with the little-endian words of data from offset.
-func sc_load = (ref List<uint32> x { items }, view string data, int offset) {
+func sc_load = (ref List<uint32> x, view string data, int offset) {
 	for i of 0 .. x.length {
 		const p = offset + i * 4
 		const b0 = data.char_code_at_or(p, 0) as uint32
@@ -147,7 +147,7 @@ func sc_load = (ref List<uint32> x { items }, view string data, int offset) {
 }
 
 // Append x's words to sb as little-endian bytes.
-func sc_store = (ref StringBuilder sb {}, List<uint32> x) {
+func sc_store = (ref StringBuilder sb, List<uint32> x) {
 	for word of x {
 		sb.append_char((word & 0xFF) as char)
 		sb.append_char(((word >> 8) & 0xFF) as char)
@@ -160,9 +160,9 @@ func sc_store = (ref StringBuilder sb {}, List<uint32> x) {
 // y is scratch of x's size. BlockMix runs x -> y, then y -> x (n is even),
 // so no pass copies a result back.
 func sc_romix = (
-	ref List<uint32> x { items },
-	ref List<uint32> y { items },
-	ref List<uint32> v { items },
+	ref List<uint32> x,
+	ref List<uint32> y,
+	ref List<uint32> v,
 	int r,
 	int n
 ) {
@@ -187,7 +187,7 @@ func sc_romix = (
 }
 
 // Copy x into v at base.
-func sc_save = (ref List<uint32> v { items }, List<uint32> x, int base) {
+func sc_save = (ref List<uint32> v, List<uint32> x, int base) {
 	if base < 0 || base + x.length > v.length {
 		return
 	}
@@ -197,7 +197,7 @@ func sc_save = (ref List<uint32> v { items }, List<uint32> x, int base) {
 }
 
 // XOR the copy in v at base into x.
-func sc_mix_in = (ref List<uint32> x { items }, List<uint32> v, int base) {
+func sc_mix_in = (ref List<uint32> x, List<uint32> v, int base) {
 	if base < 0 || base + x.length > v.length {
 		return
 	}
@@ -211,7 +211,7 @@ func sc_mix_in = (ref List<uint32> x { items }, List<uint32> v, int base) {
 // results are written even blocks first, then odd ones.
 func sc_block_mix = (
 	List<uint32> x,
-	ref List<uint32> y { items },
+	ref List<uint32> y,
 	ref uint32[16] t,
 	int r
 ) {

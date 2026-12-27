@@ -16,8 +16,8 @@ const text = Json.stringify(ref tree, root)
 
 - `func serialize = (string value, mv out string)` — `value` as a quoted JSON string literal: `"`, `\` and control characters are escaped (`\n`, `\t`, `\r`, `\b`, `\f`, otherwise `\u00XX`).
 - `func deserialize = (string json, mv out string)` — The raw value of the JSON string literal `json` (quotes removed, escapes decoded).
-- `func parse = (string s, ref JsonTree tree { nodes, arena }, out int)` — Parse the JSON document `s` into `tree` and return the index of its root node. `tree` is reset first, so any earlier document in it is discarded.
-- `func stringify = (ref JsonTree tree { nodes, arena }, int root, out string)` — The JSON text of the node `root` in `tree` (and everything under it).
+- `func parse = (string s, ref JsonTree tree, out int)` — Parse the JSON document `s` into `tree` and return the index of its root node. `tree` is reset first, so any earlier document in it is discarded.
+- `func stringify = (ref JsonTree tree, int root, out string)` — The JSON text of the node `root` in `tree` (and everything under it).
 
 ## `func json_decode_into<T> = (string text, ref T target)`
 

@@ -20,7 +20,7 @@ next key.
 - `func set_text = (ref self { nodes, arena }, int idx, mv string text)` — Set node `idx`'s text to `text`, which moves into the tree (pass `s.copy()` to keep the original).
 - `func set_int = (ref self {}, int idx, int value)` — Make node `idx` the number `value` (an integer).
 - `func set_number = (ref self {}, int idx, float value)` — Make node `idx` the number `value`.
-- `func take_text = (ref self { nodes, arena }, int idx, ref StringBuilder sb {})` — Set node `idx`'s text to the contents of `sb`, leaving the builder empty.
+- `func take_text = (ref self { nodes, arena }, int idx, ref StringBuilder sb)` — Set node `idx`'s text to the contents of `sb`, leaving the builder empty.
 - `func set_kind = (ref self {}, int idx, int val)` — Set node `idx`'s kind (see the type's description for the codes).
 - `func set_child = (ref self {}, int idx, int val)` — Set node `idx`'s first child (first array element or first object key), or -1 for none.
 - `func set_next = (ref self {}, int idx, int val)` — Set the sibling after node `idx`, or -1 for none.

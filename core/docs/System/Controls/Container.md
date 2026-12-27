@@ -111,16 +111,16 @@ The container also provides the window-level event hooks behind `on_mouse_down`,
 - `func hit_test_index = (self, int cx, int cy, out int)` — `hit_test`, returning the control's node index instead (-1 if there is none).
 - `func fmt_frame = (self, int i, out string)` — The computed frame of node `i` as "x,y,w,h" (the root is 0).
 
-## `func nomen_layout_thunk = (ref Container grid { aligns, cols, dirty, dirty_idx, gaps, grows, h_kinds, h_vals, handles, kinds, measured_count, mh, mw, pads, pars, prh, prw, prx, pry, rh, rw, rx, ry, shrinks, spans, w_kinds, w_vals }, Window win)`
+## `func nomen_layout_thunk = (ref Container grid, Window win)`
 
 Entry point the layout engine calls to lay out a Container's tree
 
-## `func nomen_scroll_measure = (ref Container grid {}, int max_w, out [int, int])`
+## `func nomen_scroll_measure = (ref Container grid, int max_w, out [int, int])`
 
 Internal plumbing for scrollable layout: measure `grid` at width `max_w` with unbounded
 height and return `[width, height]`.
 
-## `func nomen_scroll_thunk = (ref Container grid { aligns, cols, dirty, dirty_idx, gaps, grows, h_kinds, h_vals, handles, kinds, measured_count, mh, mw, pads, pars, prh, prw, prx, pry, rh, rw, rx, ry, shrinks, spans, w_kinds, w_vals }, uint64 sv, uint64 doc, ref Window win {}, int first)`
+## `func nomen_scroll_thunk = (ref Container grid, uint64 sv, uint64 doc, ref Window win, int first)`
 
 Internal plumbing for scrollable layout, called from native code on each relayout: lays
 out the grid inside a scroll view's document view.

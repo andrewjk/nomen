@@ -1298,7 +1298,7 @@ pub mv struct BigInt {
 	// multiplies replace Karatsuba's three ~1/2-size ones. self = a*b; self
 	// may alias a or b (the parts are extracted before any write); scratch
 	// must not alias self, a, or b.
-	internal func mul_toom3 = (ref self { digits }, BigInt a, BigInt b, ref BigInt scratch { digits }) {
+	internal func mul_toom3 = (ref self { digits }, BigInt a, BigInt b, ref BigInt scratch) {
 		const int mul_sign = a.eff_sign() * b.eff_sign()
 		var int max_len = a.len
 		if b.len > max_len {
@@ -1439,7 +1439,7 @@ pub mv struct BigInt {
 	 * Set this to `a * b`. `scratch` is working space; it must be a different value from
 	 * this, `a` and `b`. This may be the same value as `a` or `b`.
 	 **/
-	pub func mul_to = (ref self { digits }, BigInt a, BigInt b, ref BigInt scratch { digits }) {
+	pub func mul_to = (ref self { digits }, BigInt a, BigInt b, ref BigInt scratch) {
 		// The product's sign, computed before anything can alias-mutate the
 		// operands (self may alias a or b).
 		const int mul_sign = a.eff_sign() * b.eff_sign()
@@ -1649,7 +1649,7 @@ pub mv struct BigInt {
 	 * Set this to `a / b` and `remainder` to `a % b`, truncating toward zero like `int`
 	 * division: the quotient takes the sign of `a * b` and the remainder the sign of `a`.
 	 **/
-	pub func div_to = (ref self { digits }, BigInt a, BigInt b, ref BigInt remainder { digits }) {
+	pub func div_to = (ref self { digits }, BigInt a, BigInt b, ref BigInt remainder) {
 		if b.len >= DIV_BZ_MIN_LIMBS && a.len - b.len >= DIV_BZ_MIN_LIMBS {
 			self.div_bz(a, b, ref remainder, a.eff_sign() * b.eff_sign(), a.eff_sign())
 			return
@@ -1748,7 +1748,7 @@ pub mv struct BigInt {
 		ref self { digits },
 		BigInt a,
 		BigInt b,
-		ref BigInt remainder { digits },
+		ref BigInt remainder,
 		int q_sign,
 		int r_sign,
 	) {
@@ -1799,7 +1799,7 @@ pub mv struct BigInt {
 	// Burnikel–Ziegler 2n/1n step: split into halves and do two 3n/2n
 	// steps. An odd n pads both operands by one limb (exact: the quotient
 	// is unchanged and the remainder shifts back down).
-	internal func div2n1n = (ref self { digits }, ref BigInt rem { digits }, BigInt a, BigInt b, int n) {
+	internal func div2n1n = (ref self { digits }, ref BigInt rem, BigInt a, BigInt b, int n) {
 		if n <= DIV_BZ_BASE_LIMBS || a.len - n <= DIV_BZ_BASE_LIMBS {
 			self.div_school(a, b, ref rem)
 			return
@@ -1843,7 +1843,7 @@ pub mv struct BigInt {
 	// b2 product — at most two add-backs for a normalized divisor.
 	internal func div3n2n = (
 		ref self { digits },
-		ref BigInt rem { digits },
+		ref BigInt rem,
 		BigInt a12,
 		BigInt a3,
 		BigInt b,
@@ -1887,7 +1887,7 @@ pub mv struct BigInt {
 	// Knuth's Algorithm D (and the single-limb fast path): the quadratic
 	// division, and the base case of div_bz. Uses remainder's internal
 	// buffer as working space.
-	internal func div_school = (ref self { digits }, BigInt a, BigInt b, ref BigInt remainder { digits }) {
+	internal func div_school = (ref self { digits }, BigInt a, BigInt b, ref BigInt remainder) {
 		const int q_sign = a.eff_sign() * b.eff_sign()
 		const int r_sign = a.eff_sign()
 		if b.len == 1 {
@@ -2450,7 +2450,7 @@ pub mv struct BigInt {
 	// every set bit. The two working values (self and `tmp`) trade roles at
 	// each step instead of copying, so limbs are copied at most once, at
 	// the end.
-	pub func pow_to = (ref self { digits }, BigInt base, int exp, ref BigInt scratch { digits }) {
+	pub func pow_to = (ref self { digits }, BigInt base, int exp, ref BigInt scratch) {
 		if exp <= 0 {
 			self.set_int(1)
 			return

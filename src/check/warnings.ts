@@ -18,17 +18,11 @@ import find_uncancellable_loops, {
 	UNCANCELLABLE_LOOP_MESSAGE,
 	uncancellable_sleep_loop_message,
 } from "./utils/cancel_loops.ts";
-import {
-	can_declare_field_set,
-	drop_ref_self_quick_fix,
-	field_set_quick_fix,
-} from "./utils/field_effects.ts";
+import { drop_ref_self_quick_fix, field_set_quick_fix } from "./utils/field_effects.ts";
 import find_parking_under_lock from "./utils/lock_parking.ts";
-import { is_owning_struct_value_type } from "./utils/ownership.ts";
 import { find_plain_parameters } from "./utils/plain_parameters.ts";
 import type QuickFix from "./utils/QuickFix.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
-import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 
 /**
@@ -104,18 +98,14 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 	}
 
 	// Declared field sets and idle references (FIELD_EFFECTS.md):
-	//  - a `ref` parameter that declares no heap field (an explicit `{}`, or an
-	//    un-annotated parameter whose body provably displaces none) can declare
-	//    `{}` so calls stop invalidating callers' borrows of the argument;
-	//  - one that is only read is better as a plain parameter, which lends the
-	//    argument read-only, unless something needs the `ref`
-	//    (utils/plain_parameters.ts). The calls change too, so no quick fix;
-	//  - a `ref self` receiver that never writes through itself should be a bare
-	//    `self` reader (the edit is local, so the warning carries a quick fix);
-	//  - an un-annotated parameter whose body DOES displace heap fields keeps
-	//    the wildcard, but the warning names the fields and carries a quick fix.
-	//    An un-annotated `ref self` mutator stays the accepted norm (zero
-	//    churn) — only its non-displacing cases are linted.
+	//  - a `ref self` receiver whose method provably replaces no heap field can
+	//    declare `{}` so calls stop invalidating callers' borrows; one that does
+	//    replace some keeps the wildcard without comment;
+	//  - one that never writes through itself should be a bare `self` reader (the
+	//    edit is local, so the warning carries a quick fix);
+	//  - a `ref` parameter that is only read is better as a plain parameter, which
+	//    lends the argument read-only, unless something needs the `ref`
+	//    (utils/plain_parameters.ts). The calls change too, so no quick fix.
 	if (status.ref_param_writes?.size) {
 		const plain = find_plain_parameters(user, status);
 		const entries = [...status.ref_param_writes.values()].sort(
@@ -128,137 +118,51 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 			// The `_`-prefix discard convention marks an intentionally unused
 			// parameter (e.g. an unimplemented trait stub's `_state`).
 			if (param.name.startsWith("_")) continue;
-			// Every advice below is a field set, which only a `ref` parameter
-			// (or receiver) can declare. A bare or `mv` parameter can still
-			// land here — a spawned function's params ride the task env by
-			// address — and suggesting `{}` there named a compile error.
+			// A bare or `mv` parameter can land here too: a spawned function's
+			// params ride the task env by address.
 			if (!param.is_self_param && !param.type?.is_ref) continue;
-			const owning = is_owning_struct_value_type(param.type, status);
-			// A `Box<T>` parameter must be `mv` or `ref`, so it can't be plain.
-			const box_param = is_box_type(param.type.name, status.structs);
-			const can_be_plain =
-				!entry.wrote &&
-				!param.is_self_param &&
-				!box_param &&
-				plain.signature_is_free(param) &&
-				plain.only_reads(param);
-			const fields = [...entry.fields].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-			// A `whole` event means a wildcard callee may change ANY field — so
-			// `{}` can never be suggested; the caller is silent only when the
-			// unknown comes from coarse library code.
-			const displaces = fields.length > 0 || entry.whole;
-
-			if (param.field_set !== undefined) {
-				// Only the empty set has a lint; a concrete set is doing its job.
-				if (param.field_set.length !== 0) continue;
-				if (entry.wrote) continue;
-				if (param.is_self_param) {
+			if (!param.is_self_param) {
+				// A `Box<T>` parameter must be `mv` or `ref`, so it can't be plain.
+				if (
+					!entry.wrote &&
+					!is_box_type(param.type.name, status.structs) &&
+					plain.signature_is_free(param) &&
+					plain.only_reads(param)
+				) {
 					add_warning(
 						status,
-						"receiver_never_mutated",
-						`Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'`,
-						param.name_start ?? param.start,
-						drop_ref_self_quick_fix(param),
-					);
-				} else if (can_be_plain) {
-					add_warning(
-						status,
-						"ref_parameter_empty_set_unused",
-						`Ref parameter '${param.name}' is only read — drop 'ref' and the field set here, and 'ref' where it is passed`,
+						"ref_parameter_never_written",
+						`Ref parameter '${param.name}' is only read — drop 'ref' here and where it is passed`,
 						param.name_start ?? param.start,
 					);
 				}
-				// A reader that needs its `ref` is exactly right with `{}`.
 				continue;
 			}
-
-			// Un-annotated parameter.
-			if (param.is_self_param) {
-				if (!entry.wrote) {
-					add_warning(
-						status,
-						"receiver_never_mutated",
-						`Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'`,
-						param.name_start ?? param.start,
-						drop_ref_self_quick_fix(param),
-					);
-				} else if (!displaces && !entry.func_name.startsWith("#")) {
-					// Lifecycle receivers (`#init`) keep their wildcard: there
-					// the empty set is the RESTRICTIVE spelling — it blocks
-					// forwarding `self` to wildcard helpers — so the advice
-					// would push users away from the permissive shape.
-					add_warning(
-						status,
-						"receiver_needs_empty_field_set",
-						`Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive`,
-						param.name_start ?? param.start,
-						field_set_quick_fix(param, []),
-					);
-				}
-				continue;
-			}
-
-			if (fields.length && can_declare_field_set(param.type)) {
-				const whole = entry.whole ? `; calls through the bare parameter may change any field` : "";
+			// A concrete set is doing its job.
+			if (param.field_set?.length) continue;
+			if (!entry.wrote) {
 				add_warning(
 					status,
-					"ref_parameter_undeclared_change",
-					`Ref parameter '${param.name}' changes ${fields
-						.map((f) => `'${f}'`)
-						.join(
-							", ",
-						)} through the alias without declaring it — add '{ ${fields.join(", ")} }' to narrow invalidation for callers${whole}`,
-					param.start,
-					field_set_quick_fix(param, fields),
-				);
-				continue;
-			}
-			if (displaces) {
-				// Unknown effect: silent when the coarse callee is library code
-				// (the design accepts coarse library mutators — there is
-				// nothing the caller can declare to improve it).
-				if (entry.library_unknown) continue;
-				// A scalar, string or function parameter has no fields: a field
-				// set is an error on it ("requires a struct-typed ref
-				// parameter"), so there is nothing to advise.
-				if (!can_declare_field_set(param.type)) continue;
-				add_warning(
-					status,
-					"ref_parameter_may_change_any",
-					`Ref parameter '${param.name}' may change any field of the aliased variable — declare a field set ('{ … }') to narrow invalidation for callers; calls through the bare parameter may change any field`,
-					param.start,
-				);
-				continue;
-			}
-			if (entry.wrote) {
-				// A scalar, string or function parameter can't declare a field
-				// set, and writing through it displaces no heap field anyway.
-				if (!can_declare_field_set(param.type)) continue;
-				// Scalar mutations only: `{}` is exact (they displace nothing).
-				add_warning(
-					status,
-					"ref_parameter_needs_empty_set",
-					`Ref parameter '${param.name}' displaces no heap field — declare an empty field set (${empty_field_set_spelling(param)}) so calls keep callers' borrows alive`,
-					param.start,
-					field_set_quick_fix(param, []),
-				);
-			} else if (can_be_plain) {
-				add_warning(
-					status,
-					"ref_parameter_never_written",
-					`Ref parameter '${param.name}' is only read — drop 'ref' here and where it is passed`,
+					"receiver_never_mutated",
+					`Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'`,
 					param.name_start ?? param.start,
+					drop_ref_self_quick_fix(param),
 				);
-			} else if (owning || box_param) {
-				// Something needs the `ref`, but no field is replaced through it.
-				add_warning(
-					status,
-					"ref_parameter_never_written",
-					`Ref parameter '${param.name}' is never written through — declare an empty field set (${empty_field_set_spelling(param)}) so calls keep callers' borrows alive`,
-					param.start,
-					field_set_quick_fix(param, []),
-				);
+				continue;
 			}
+			// A `whole` event means a wildcard callee may change ANY field, so
+			// `{}` can't be suggested. Lifecycle receivers (`#init`) keep their
+			// wildcard: there the empty set is the RESTRICTIVE spelling — it blocks
+			// forwarding `self` to wildcard helpers.
+			const displaces = entry.fields.size > 0 || entry.whole;
+			if (param.field_set || displaces || entry.func_name.startsWith("#")) continue;
+			add_warning(
+				status,
+				"receiver_needs_empty_field_set",
+				`Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive`,
+				param.name_start ?? param.start,
+				field_set_quick_fix(param, []),
+			);
 		}
 	}
 
@@ -658,10 +562,4 @@ function add_warning(
 		column: 0,
 		...(quick_fix ? { quick_fix } : {}),
 	});
-}
-
-/** The parameter as declared with an empty field set: `'ref Item item {}'`. */
-function empty_field_set_spelling(param: ParameterNode): string {
-	const type = type_name(param.type);
-	return `'${type.startsWith("ref ") ? type : `ref ${type}`} ${param.name} {}'`;
 }

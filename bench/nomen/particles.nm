@@ -25,7 +25,7 @@ func make = (int count, mv out Particles) {
 	return p
 }
 
-func step = (ref Particles p { x, y, vx, vy }, float dt) {
+func step = (ref Particles p, float dt) {
 	var i = 0
 	while i < p.x.length && i < p.y.length && i < p.vx.length && i < p.vy.length; i += 1 {
 		p.vx.set(i, p.vx.at(i) * 0.999)

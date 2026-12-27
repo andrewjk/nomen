@@ -64,10 +64,10 @@ test("printing a string keeps no number or list code", () => {
 		const live = labelled_functions(parsed.root)
 			.filter(({ func }) => !func.body_skipped)
 			.map(({ label }) => label);
-		// A `float` parameter doesn't make a float (StringBuilder.append,
+		// A `float` parameter does not make a float (StringBuilder.append,
 		// Buffer.store_float), and a skipped signature makes no `List<string>`.
 		expect(live).not.toContain("float_to_string");
-		expect(live).not.toContain("float_to_decimal");
+		expect(live).not.toContain("StringBuilder_append_binary");
 		expect(live.filter((label) => label.startsWith("List_string_"))).toEqual([]);
 	}
 });

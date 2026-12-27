@@ -124,8 +124,8 @@ Parameters
 ================================================================================
 
 func f = (
-	ref Item item { stats },
-	ref self {},
+	ref self { stats },
+	ref Item item,
 	...int numbers,
 	...[int, int] pairs,
 	type T,
@@ -139,14 +139,13 @@ func f = (
   (function_declaration
     (identifier)
     (parameter_list
+      (self_parameter
+        (field_set
+          (identifier)))
       (parameter
         (reference_type
           (type_identifier))
-        (identifier)
-        (field_set
-          (identifier)))
-      (self_parameter
-        (field_set))
+        (identifier))
       (variadic_parameter
         (type_identifier)
         (identifier))

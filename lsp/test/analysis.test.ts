@@ -121,33 +121,30 @@ mv struct Item {
 	mv Box<Stats> stats
 }
 
-func rebalance = (ref Item item { stats }) {
-	item.stats = mv Box<Stats>(Stats())
-}
-
-func touch = (ref Item item {}, int by) {
-	item.weight = item.weight + by
-}
-
 func wildcard = (ref Item item) {
 	item.stats = mv Box<Stats>(Stats())
 }
 
 mv struct Holder {
+	var int hits = 0
 	mv Box<Stats> data
 
 	pub func poke = (ref self { data }) {
 		self.data = mv Box<Stats>(Stats())
 	}
+
+	pub func touch = (ref self {}, int by) {
+		self.hits += by
+	}
 }
 `;
 		const { analysis } = index(source);
 		const func = (name: string) => analysis.defs.find((d) => d.kind === "func" && d.name === name);
-		expect(func("rebalance")?.signature).toEqual("func rebalance = (ref Item item { stats })");
-		expect(func("touch")?.signature).toEqual("func touch = (ref Item item {}, int by)");
-		// No declared set: a wildcard keeps the bare spelling.
 		expect(func("wildcard")?.signature).toEqual("func wildcard = (ref Item item)");
-		// A `ref self` receiver carries its set the same way.
+		// A `ref self` receiver carries its set.
+		expect(analysis.types.get("Holder")?.methods.get("touch")?.signature).toEqual(
+			"pub func touch = (ref self {}, int by)",
+		);
 		expect(analysis.types.get("Holder")?.methods.get("poke")?.signature).toEqual(
 			"pub func poke = (ref self { data })",
 		);

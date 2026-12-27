@@ -694,23 +694,27 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 		}
 	}
 
-	// Declared field set (FIELD_EFFECTS.md): `ref Item item { name }`. The set
-	// refines the MUTABLE borrow the `ref` spelling hands the callee, so it is
-	// only meaningful on a `ref` parameter — anything else is an error (the
-	// braces are still consumed so later errors stay in sync).
+	// Only a method's `ref self` declares a field set (FIELD_EFFECTS.md): any
+	// other function may replace anything in what it is passed. (The braces are
+	// still consumed so later errors stay in sync.)
 	if (peek_current(status) === "{") {
 		const set_start = get_index(status);
-		if (param.type.is_ref) {
-			parse_field_set(param, status);
-		} else {
-			parse_field_set_raw(status);
-			add_error(
-				status,
-				"field_set_needs_ref_parameter",
-				`a field set is only allowed on a 'ref' parameter — '${param.name}' is not a ref`,
-				set_start,
-			);
-		}
+		const set_end = parse_field_set_raw(status);
+		const name_end = (param.name_start ?? param.start) + param.name.length;
+		add_error(
+			status,
+			"field_set_needs_self",
+			`only a method's 'ref self' can declare a field set — remove it from '${param.name}' ('nomen format' does this), or make the function a method`,
+			set_start,
+			param.name_start === undefined || set_end === undefined
+				? undefined
+				: {
+						title: "Remove the field set",
+						replace_start: name_end,
+						replace_end: set_end,
+						replace_text: "",
+					},
+		);
 	}
 
 	// Parse parameter constraint: int x: x > 5
@@ -733,9 +737,9 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 }
 
 /**
- * The declared field set of a `ref` parameter (FIELD_EFFECTS.md):
+ * The declared field set of a `ref self` receiver (FIELD_EFFECTS.md):
  * `{ name, cache }`, `{}` (none — scalar writes only), or absent entirely
- * (wildcard — the parameter may displace anything). The set is stored on the
+ * (wildcard — the method may displace anything). The set is stored on the
  * ParameterNode with the source offsets the editor quick fix needs to extend
  * it in place. The caller has verified the current token is `{`.
  */
@@ -776,14 +780,15 @@ function parse_field_set(param: ParameterNode, status: ParseStatus) {
 /**
  * Error-recovery companion of `parse_field_set`: skip a brace set's tokens
  * without recording anything, after a set has already been rejected, so the
- * parameter list keeps parsing.
+ * parameter list keeps parsing. Returns the offset just past the `}`.
  */
-function parse_field_set_raw(status: ParseStatus) {
-	if (!accept("{", status)) return;
+function parse_field_set_raw(status: ParseStatus): number | undefined {
+	if (!accept("{", status)) return undefined;
 	while (status.i < status.tokens.length && peek_current(status) !== "}") {
 		status.i += 1;
 	}
-	accept("}", status);
+	const end = get_index(status) + 1;
+	return accept("}", status) ? end : undefined;
 }
 
 /**

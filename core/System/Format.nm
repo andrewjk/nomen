@@ -30,7 +30,7 @@ pub struct Format {
 	 **/
 	// `sb.append("\{x:.2}")` becomes a call of this (check/utils/split_append.ts): the
 	// digits go straight into the builder. The same goes for the two below.
-	pub func append_fixed = (ref StringBuilder sb {}, float value, view string spec) {
+	pub func append_fixed = (ref StringBuilder sb, float value, view string spec) {
 		var zero = false
 		var left = false
 		var width = 0
@@ -156,7 +156,7 @@ pub struct Format {
 	/**
 	 * Append `text` to `sb`, padded with spaces to `width` characters, as `pad` does.
 	 **/
-	pub func append_padded = (ref StringBuilder sb {}, view string text, int width) {
+	pub func append_padded = (ref StringBuilder sb, view string text, int width) {
 		for _ of text.length..width {
 			sb.append_char(' ')
 		}
@@ -169,7 +169,7 @@ pub struct Format {
 	/**
 	 * Append `value` to `sb` in base 10, padded with spaces to `width` characters.
 	 **/
-	pub func append_padded_int = (ref StringBuilder sb {}, int value, int width) {
+	pub func append_padded_int = (ref StringBuilder sb, int value, int width) {
 		var length = if value < 0 -> 2 else -> 1
 		var rem = value / 10
 		while rem != 0 {

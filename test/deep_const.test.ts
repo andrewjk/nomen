@@ -191,7 +191,7 @@ func set_int = (ref int n) {
 	n = 4
 }
 
-func set_leaf = (ref Box<Leaf> leaf {}) {
+func set_leaf = (ref Box<Leaf> leaf) {
 	leaf.v = 4
 }
 `;

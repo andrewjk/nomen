@@ -245,7 +245,6 @@ module.exports = grammar({
 				optional(field("attributes", $.attribute_list)),
 				optional(field("type", $._type)),
 				field("name", $._decl_name),
-				optional(field("effects", $.field_set)),
 				optional($.constraint),
 				optional(seq("=", field("default", $._expression))),
 			),
@@ -289,7 +288,7 @@ module.exports = grammar({
 
 		error_types: ($) => prec.right(sepBy1($._type)),
 
-		// `{ stats, cache }` — declared field effects on a `ref` parameter.
+		// `{ stats, cache }` — the fields a `ref self` method may replace.
 		field_set: ($) => seq("{", commaSep($.identifier), "}"),
 
 		constraint: ($) => seq(":", field("condition", $._expression)),

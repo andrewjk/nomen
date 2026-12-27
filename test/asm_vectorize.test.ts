@@ -108,7 +108,7 @@ mv struct Cloud {
 	mv x = List<float>()
 	mv v = List<float>()
 }
-func bounce = (ref Cloud c { x, v }, float dt) {
+func bounce = (ref Cloud c, float dt) {
 	var i = 0
 	while i < c.x.length && i < c.v.length; i += 1 {
 		c.x.set(i, c.x.at(i) + c.v.at(i) * dt)
@@ -117,7 +117,7 @@ func bounce = (ref Cloud c { x, v }, float dt) {
 		}
 	}
 }
-func ordered = (ref List<float> a { items }, ref List<float> b { items }) {
+func ordered = (ref List<float> a, ref List<float> b) {
 	var i = 0
 	while i < a.length && i < b.length; i += 1 {
 		var code = 0.0
@@ -140,7 +140,7 @@ func ordered = (ref List<float> a { items }, ref List<float> b { items }) {
 		b.set(i, b.at(i))
 	}
 }
-func masks = (ref List<int> a { items }, List<int> b, int k) {
+func masks = (ref List<int> a, List<int> b, int k) {
 	var i = 0
 	while i < a.length && i < b.length; i += 1 {
 		if b.at(i) > k && a.at(i) != 3 {
@@ -156,7 +156,7 @@ func scaled = (ref Array<float> a, float[] b, float k) {
 		a.set(i, a.at(i) * k + b.at(i))
 	}
 }
-func shifted = (ref List<int> a { items }) {
+func shifted = (ref List<int> a) {
 	var i = 0
 	while i + 1 < a.length; i += 1 {
 		a.set(i, a.at(i + 1) - a.at(i))

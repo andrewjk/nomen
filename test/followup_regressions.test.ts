@@ -281,7 +281,7 @@ Console.write("\\{arr(s)} \\{s}")
 batch.test(
 	"a range loop bound survives a call in the body",
 	`
-func tail = (List<string> lines, ref StringBuilder output {}, int count, out int) {
+func tail = (List<string> lines, ref StringBuilder output, int count, out int) {
 	var start = 0
 	const len = lines.length
 	if len > count {

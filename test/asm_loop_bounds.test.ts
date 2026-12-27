@@ -340,7 +340,7 @@ Console.write_line("\\{scatter(ref t)} \\{t.b.at_or(0, -1)} \\{t.b.at_or(1, -1)}
 	batch.test(
 		"an element each side of an if stores is read back right",
 		`
-func sides = (ref List<float> a { items }, float k) {
+func sides = (ref List<float> a, float k) {
 	var i = 0
 	while i < a.length; i += 1 {
 		if a.at(i) < k {

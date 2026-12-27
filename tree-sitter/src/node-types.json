@@ -1944,16 +1944,6 @@
           }
         ]
       },
-      "effects": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "field_set",
-            "named": true
-          }
-        ]
-      },
       "name": {
         "multiple": false,
         "required": true,

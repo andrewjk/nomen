@@ -244,33 +244,32 @@ mv struct Stats {
 mv struct Item {
     var int weight
     mv Box<Stats> stats
-}
 
-func rebalance = (ref Item item { stats }) {
-    item.stats = mv Box<Stats>(mv Stats(0))
-}
+    func rebalance = (ref self { stats }) {
+        self.stats = mv Box<Stats>(mv Stats(0))
+    }
 
-func touch = (ref Item item {}, int by) {
-    item.weight = item.weight + by
+    func touch = (ref self {}, int by) {
+        self.weight = self.weight + by
+    }
 }
 
 pub func main = () {
     var item = Item(1, mv Box<Stats>(mv Stats(2)))
     var s = item.stats
-    touch(ref item, 1)
+    item.touch(1)
     Console.write("\\{s.hits}")
 }
 `;
 
 		test("the declared set keeps sibling-field borrows alive", () => {
-			const clean = PROGRAM.replace("    rebalance(ref item)\n", "");
-			expect(compile_module(clean)).toEqual([]);
+			expect(compile_module(PROGRAM)).toEqual([]);
 		});
 
 		test("a declared mutator invalidates exactly its fields", () => {
 			const with_call = PROGRAM.replace(
-				`    touch(ref item, 1)\n`,
-				`    touch(ref item, 1)\n    rebalance(ref item)\n`,
+				"    item.touch(1)\n",
+				"    item.touch(1)\n    item.rebalance()\n",
 			);
 			const errors = compile_module(with_call);
 			expect(errors.some((e) => e.message.includes("was invalidated"))).toBe(true);
@@ -284,10 +283,10 @@ mv struct Stats {
 
 mv struct Item {
     mv Box<Stats> stats
-}
 
-func bad = (ref Item item {}) {
-    item.stats = mv Box<Stats>(mv Stats(0))
+    func bad = (ref self {}) {
+        self.stats = mv Box<Stats>(mv Stats(0))
+    }
 }
 
 pub func main = () {}
@@ -295,24 +294,26 @@ pub func main = () {}
 			const errors = compile_module(input);
 			expect(
 				errors.some((e) =>
-					e.message.includes("'bad' declares an empty field set, but the body writes item.stats"),
+					e.message.includes("'bad' declares an empty field set, but the body writes self.stats"),
 				),
 			).toBe(true);
 		});
 
-		test("a field set is only allowed on ref parameters", () => {
+		test("only ref self can have a field set", () => {
 			const input = `
 mv struct Stats {
     var int hits
 }
 
-func bad = (Stats item { hits }) {}
+func bad = (ref Stats item { hits }) {}
 
 pub func main = () {}
 `;
 			const errors = compile_module(input);
 			expect(
-				errors.some((e) => e.message.includes("a field set is only allowed on a 'ref' parameter")),
+				errors.some((e) =>
+					e.message.includes("only a method's 'ref self' can declare a field set"),
+				),
 			).toBe(true);
 		});
 
@@ -332,7 +333,7 @@ pub func main = () {}
 			);
 		});
 
-		test("an un-annotated ref parameter is a wildcard (whole-owner invalidation)", () => {
+		test("a ref parameter may replace anything (whole-owner invalidation)", () => {
 			const input = `
 mv struct Stats {
     var int hits
@@ -532,7 +533,7 @@ mv struct Item {
     mv Box<Stats> stats
 }
 
-func move_in = (ref Item item { stats }, Item from) {
+func move_in = (ref Item item, Item from) {
     item.stats = mv Box<Stats>(mv Stats(from.weight))
 }
 

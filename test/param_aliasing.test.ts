@@ -28,7 +28,7 @@ mv struct Bag {
 		self.n += src.items.length
 	}
 
-	pub func give = (self, ref Bag dst { items }) {
+	pub func give = (self, ref Bag dst) {
 		dst.items.push(mv Item())
 		dst.n += self.n
 	}
@@ -36,38 +36,37 @@ mv struct Bag {
 	pub func bump = (ref self {}, Bag src) {
 		self.n += src.n
 	}
+
+	pub func trade = (ref self {}, ref Bag other) {
+		self.n = other.n
+	}
 }
 
-func list_into = (ref List<Item> dst { items }, List<Item> src) {
+func list_into = (ref List<Item> dst, List<Item> src) {
 	if src.length > 0 {
 		dst.push(mv Item())
 	}
 }
 
-func list_from = (List<Item> src, ref List<Item> dst { items }) {
+func list_from = (List<Item> src, ref List<Item> dst) {
 	if src.length > 0 {
 		dst.push(mv Item())
 	}
 }
 
-func bag_into = (ref Bag dst { items }, List<Item> src) {
+func bag_into = (ref Bag dst, List<Item> src) {
 	dst.items.push(mv Item())
 	dst.n += src.length
 }
 
-func part_into = (Bag src, ref List<Item> dst { items }) {
+func part_into = (Bag src, ref List<Item> dst) {
 	dst.push(mv Item())
 	Console.write("\\{src.n}")
 }
 
-func both = (ref Bag x { items }, ref Bag y { items }) {
+func both = (ref Bag x, ref Bag y) {
 	x.items.push(mv Item())
 	y.items.push(mv Item())
-}
-
-func apart = (ref Bag x { items }, ref Bag y {}) {
-	x.items.push(mv Item())
-	y.n += 1
 }
 
 func swap_first = (ref string[] dst, string[] src) {
@@ -76,7 +75,7 @@ func swap_first = (ref string[] dst, string[] src) {
 	}
 }
 
-func swap_text = (ref Buffer<string> dst {}, Buffer<string> src) {
+func swap_text = (ref Buffer<string> dst, Buffer<string> src) {
 	if dst.cap > 0 && src.cap > 0 {
 		dst.set(0, "new".copy())
 	}
@@ -105,7 +104,9 @@ describe("parameter aliasing", () => {
 		["b.absorb(b)", "'b' passed as both 'self' and 'src'"],
 		["b.give(ref b)", "'b' passed as both 'self' and 'dst'"],
 		["both(ref b, ref b)", "'b' passed as both 'x' and 'y'"],
-		// A Buffer's elements aren't a field, so `{}` doesn't cover them.
+		// Only a receiver can say what it leaves alone.
+		["bag_into(ref b, b.other)", "'b' passed as 'dst' and 'b.other' as 'src' overlap"],
+		["b.trade(ref b)", "'b' passed as both 'self' and 'other'"],
 		["swap_text(ref q, q)", "'q' passed as both 'dst' and 'src'"],
 		["swap_first(ref s, s)", "'s' passed as both 'dst' and 'src'"],
 	]) {
@@ -114,13 +115,7 @@ describe("parameter aliasing", () => {
 		});
 	}
 
-	for (const call of [
-		"list_into(ref b.items, b.other)",
-		"bag_into(ref b, b.other)",
-		"b.fill(b.other)",
-		"b.bump(b)",
-		"apart(ref b, ref b)",
-	]) {
+	for (const call of ["list_into(ref b.items, b.other)", "b.fill(b.other)", "b.bump(b)"]) {
 		test(`${call} is allowed`, () => {
 			expect(errors(call)).toEqual([]);
 		});
@@ -128,6 +123,30 @@ describe("parameter aliasing", () => {
 });
 
 const batch = output_batch("param_aliasing");
+
+batch.test(
+	"a method can read one field while it replaces another",
+	`
+mv struct Pair {
+	mv left = List<int>()
+	mv right = List<int>()
+
+	func fill = (ref self { left }, List<int> from) {
+		for n of from {
+			self.left.push(n * 2)
+		}
+	}
+}
+
+var p = Pair()
+p.right.push(3)
+p.right.push(4)
+p.fill(p.right)
+Console.write("\\{p.left.length} \\{p.left.at_or_panic(1)}")
+`,
+	"receiver_and_its_field",
+	"2 8",
+);
 
 batch.test(
 	"a System method's receiver can be its operand",

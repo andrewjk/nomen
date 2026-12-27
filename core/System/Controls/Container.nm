@@ -2745,7 +2745,7 @@ pub mv struct Container: Control {
 /**
  * Entry point the layout engine calls to lay out a Container's tree
  **/
-pub func nomen_layout_thunk = (ref Container grid { aligns, cols, dirty, dirty_idx, gaps, grows, h_kinds, h_vals, handles, kinds, measured_count, mh, mw, pads, pars, prh, prw, prx, pry, rh, rw, rx, ry, shrinks, spans, w_kinds, w_vals }, Window win) {
+pub func nomen_layout_thunk = (ref Container grid, Window win) {
 	grid.layout(win)
 }
 
@@ -2756,7 +2756,7 @@ pub func nomen_layout_thunk = (ref Container grid { aligns, cols, dirty, dirty_i
 // The grid-side measure for the document dance, as a C-linkage free function (pure Nomen —
 // asm-emitted on aarch64) so the thunk's raw bodies can call it: constraints are the window's
 // content width minus the grid's own padding (the `layout_page` formula).
-pub func nomen_scroll_measure = (ref Container grid {}, int max_w, out [int, int]) {
+pub func nomen_scroll_measure = (ref Container grid, int max_w, out [int, int]) {
 	var bc = BoxConstraints()
 	bc.max_width = max_w
 	const Size cs = grid.measure(bc)
@@ -2778,10 +2778,10 @@ pub func nomen_scroll_measure = (ref Container grid {}, int max_w, out [int, int
 // blocks, so any Nomen statement here would be silently dropped
 // (FOLLOWUP.md) — the measure goes through nomen_scroll_measure instead.
 pub func nomen_scroll_thunk = (
-	ref Container grid { aligns, cols, dirty, dirty_idx, gaps, grows, h_kinds, h_vals, handles, kinds, measured_count, mh, mw, pads, pars, prh, prw, prx, pry, rh, rw, rx, ry, shrinks, spans, w_kinds, w_vals },
+	ref Container grid,
 	uint64 sv,
 	uint64 doc,
-	ref Window win {},
+	ref Window win,
 	int first
 ) {
 	#if META.arch == "c" && META.platform == "macos" {

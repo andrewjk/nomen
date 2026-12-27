@@ -41,7 +41,7 @@ function spend(budget: &mutable Budget, amount: UInt32) -> UInt32
 The nearest Nomen, which states the precondition and the result but can't mention the value on entry:
 
 ```nomen
-func spend = (ref Budget b {}, int amount: amount <= b.remaining, out int: out == b.remaining) {
+func spend = (ref Budget b, int amount: amount <= b.remaining, out int: out == b.remaining) {
 	b.remaining -= amount
 	return b.remaining
 }

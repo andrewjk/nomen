@@ -4,16 +4,29 @@ Written 2026-10-23. **Implemented 2026-11-07.** Tests:
 `test/field.test.ts`, `test/field.test.ts`,
 `test/spec/types_and_data.test.ts` ("spec: declared field effects").
 
-**Final syntax (2026-11-07): the keyword was dropped — the set is a bare
-brace group after the parameter name.** Every `mutates { … }` spelling below
-is superseded by:
+**Limited to `ref self` (2026-12-27).** Any `ref` parameter could declare a set
+until then; now only a method's receiver can. Passing an object to a function
+ends every borrow taken from it, and calling a method on it ends only those the
+method declares:
 
 ```
-ref Item item              // wildcard — may displace anything
-ref Item item { name }     // may displace `name` (and paths through it)
-ref Item item {}           // displaces nothing (value-type writes still OK)
-ref self { data }          // the same set on a method receiver
+ref self                   // wildcard — may displace anything
+ref self { name }          // may displace `name` (and paths through it)
+ref self {}                // displaces nothing (value-type writes still OK)
+ref Item item              // always a wildcard; a set here is an error
 ```
+
+The sets on other parameters were what made the feature a chore: they spread up
+the call chain, listed another type's private fields (one demo function named 27
+of `Container`'s), and lints asked for them. Trying it first showed the cost was
+small: nothing broke in the demos and benchmarks, and two `{}` methods in the
+library passed `self` on whole. A function that needs the precision becomes a
+method, and one that only reads takes a plain parameter. `nomen format` removes
+old sets. Two parameters with disjoint sets could share an object; that went too.
+
+**Final syntax (2026-11-07): the keyword was dropped — the set is a bare
+brace group.** Every `mutates { … }` spelling below is superseded by it, and
+where the text below speaks of `ref` parameters, read `ref self`.
 
 Bare braces are unambiguous (anonymous structs use `[ field = value ]`, and
 no other grammar produces `{` in a parameter list). The bare form also made
@@ -21,45 +34,29 @@ the `mutates nothing` spelling unnecessary: `{}` says "no fields" without a
 verb that contradicts an `int` write. Everything below is the design
 record; read `mutates { … }` as the brace set.
 
-**Lints (implemented).** The declaration is opt-in, so the check pass nudges
-authors toward the precise spelling; every warning carries a quick fix when
-the edit is local:
+**Lints (implemented).**
 
-- an un-annotated ref that provably displaces heap fields names them
-  (`add '{ field }'`) or, when the effect is unknown (a wildcard callee was
-  called/forwarded), says so without a fix. Unknown effects that come from
-  un-annotated LIBRARY mutators are silent: the caller cannot improve them
-  from its side, so the fix belongs in the library. The System library now
-  declares sets on every concrete `ref` parameter (see "Library
-  annotations"), so the silent fallback only covers third-party code and
-  trait-dispatched receivers. A direct self-recursive call is not an
-  unknown — it has the function's own effects;
-- an un-annotated ref that displaces nothing says `declare an empty field set
-  ('ref Item item {}')` — so calls
-  stop invalidating callers' borrows;
-- a ref that is only read, with `{}` or without, says to drop the `ref`: a
-  plain parameter lends the argument read-only and invalidates nothing (no
-  fix: the call sites would change too). It is held back, and the `{}` advice
-  stands, when something needs the `ref`: a borrow taken from the parameter
-  is changed (`const n = tree.nodes.at(0)`, `n.bump()`), the function lends
-  from it (`ref out T`), it is a `Box`, or the signature is fixed by a trait,
-  an event registration or use as a func value
+- a `ref self` method that writes only value storage is told to declare `{}`
+  (with a quick fix), so calls stop invalidating callers' borrows. One that DOES
+  displace heap fields stays a silent wildcard;
+- a `ref self` reader is told to use bare `self`, with a quick fix, whether or
+  not it declares `{}`;
+- a `ref` parameter that is only read says to drop the `ref`: a plain parameter
+  lends the argument read-only and invalidates nothing (no fix: the call sites
+  would change too). It is held back when something needs the `ref`: a borrow
+  taken from the parameter is changed (`const n = tree.nodes.at(0)`,
+  `n.bump()`), the function lends from it (`ref out T`), it is a `Box`, or the
+  signature is fixed by a trait, an event registration or use as a func value
   (`src/check/utils/plain_parameters.ts`);
 - **a `ref self` receiver on a concrete value struct derives `{}`** (landed
   2026-11-25): every field a Copyable struct can declare is value storage
-  (owning/string/view fields all force `mv struct`), so the wildcard
-  provably displaces nothing and the empty set is supplied instead of
-  asked for. The set is marked derived, so signatures and hovers still show
-  the author's text; forwarding the receiver through a caller's
-  `{}`-narrowed `ref` parameter just works. `mv struct` receivers keep the
-  wildcard and the lint (their sets are load-bearing), and lifecycle
-  receivers (`#init`) keep theirs too — there `{}` is the RESTRICTIVE
-  spelling (rule 3 would block forwarding `self` to wildcard helpers, the
-  shape the #init-completeness analysis follows);
-- an un-annotated `ref self` reader says "use bare `self`" with a local
-  quick fix (`ref self` → `self`); a `{}` receiver that is never written
-  through gets the same. A `ref self` that DOES displace heap fields stays a
-  silent wildcard (zero churn — annotated mutators are the opt-in);
+  (owning/string/view fields all force `mv struct`), so the wildcard provably
+  displaces nothing and the empty set is supplied instead of asked for. The set
+  is marked derived, so signatures and hovers still show the author's text.
+  `mv struct` receivers keep the wildcard and the lint (their sets are
+  load-bearing), and lifecycle receivers (`#init`) keep theirs too — there `{}`
+  is the RESTRICTIVE spelling (rule 3 would block forwarding `self` to helpers,
+  the shape the #init-completeness analysis follows);
 - `_`-prefixed parameters are exempt (the discard convention).
 
 The warning pass runs whenever the checker reports no USER-addressable
@@ -371,22 +368,20 @@ Decisions made 2026-10-23, with the alternatives and why they lost:
 
 ## Library annotations
 
-`core/System/**` declares a field set on every concrete `ref` parameter
-(including `ref self`), inferred bottom-up from the effects of the bodies and
-then reviewed: heap fields are named, a receiver that only touches value-type
-storage is `{}`, and an opaque raw (`#arch`) body conservatively declares
-every displaceable field of the type. Consequently borrowing a library container and then calling a
-mutator invalidates only the fields that mutator can displace, instead of the
-whole variable.
+`core/System/**` declares a field set on every concrete `ref self`, inferred
+bottom-up from the effects of the bodies and then reviewed: heap fields are
+named, a receiver that only touches value-type storage is `{}`, and an opaque
+raw (`#arch`) body conservatively declares every displaceable field of the type.
+Consequently borrowing a library container and then calling a mutator
+invalidates only the fields that mutator can displace, instead of the whole
+variable. `Window.run` has none: it passes itself to the app's handlers.
 
 Two deliberate exceptions remain wildcards:
 
 - **Trait `ref self` receivers.** A trait method's receiver state belongs to
   whichever conformer is dispatched; the trait cannot name fields it does not
   declare, and a fixed contract would wrongly constrain user implementations
-  (e.g. `App`). Concrete conformers still declare their own sets, and
-  trait-declared _state parameters_ (`ref SomeState state { … }`) narrow
-  normally.
+  (e.g. `App`). Concrete conformers still declare their own sets.
 - **Primitive receivers** (`ref self` on `string`/`int`/…) cannot carry a
   field set — the grammar requires a struct-typed parameter. These mutators
   displace only the primitive value itself, which has no named field.

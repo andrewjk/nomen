@@ -63,7 +63,7 @@ pub struct Regex {
 	pub func captures = (
 		string pattern,
 		string input,
-		ref List<string> dst { items },
+		ref List<string> dst,
 		out bool
 	) { const re = rx_build(pattern, false)
 		return re.captures(input, ref dst)
@@ -73,7 +73,7 @@ pub struct Regex {
 	 * Find the first match of `pattern` in `input` and describe it in `dst`: whether it was
 	 * found, its byte offsets and its text. `dst` is reset first, so it can be reused.
 	 **/
-	pub func find = (string pattern, string input, ref RegexMatch dst { text }) {
+	pub func find = (string pattern, string input, ref RegexMatch dst) {
 		const re = rx_build(pattern, false)
 		re.find(input, ref dst)
 	}
@@ -118,7 +118,7 @@ pub struct Regex {
 	/**
 	 * `find`, ignoring ASCII case.
 	 **/
-	pub func find_ci = (string pattern, string input, ref RegexMatch dst { text }) {
+	pub func find_ci = (string pattern, string input, ref RegexMatch dst) {
 		const re = rx_build(fold_pattern(pattern), false)
 		re.find(input, ref dst)
 	}
@@ -126,7 +126,7 @@ pub struct Regex {
 	/**
 	 * `captures`, ignoring ASCII case.
 	 **/
-	pub func captures_ci = (string pattern, string input, ref List<string> dst { items }, out bool) {
+	pub func captures_ci = (string pattern, string input, ref List<string> dst, out bool) {
 		const re = rx_build(fold_pattern(pattern), false)
 		return re.captures(input, ref dst)
 	}
@@ -227,7 +227,7 @@ pub mv struct CompiledRegex {
 	 * false, leaving `dst` unchanged, when nothing matches. A repeated group reports its
 	 * last repetition.
 	 **/
-	pub func captures = (self, string input, ref List<string> dst { items }, out bool) {
+	pub func captures = (self, string input, ref List<string> dst, out bool) {
 		var caps = rx_new_caps(self)
 		var start = 0
 		const end = rx_search(self, input, true, ref caps, ref start)
@@ -281,7 +281,7 @@ pub mv struct CompiledRegex {
 	// The compiled engine's bitmap prefilter is set only for a pattern that cannot match
 	// empty. The fallback engine's charset is not used here: a nullable pattern can match
 	// (emptily) at a position the charset would skip, and find reports where.
-	pub func find = (self, string input, ref RegexMatch dst { text }) {
+	pub func find = (self, string input, ref RegexMatch dst) {
 		dst.found = false
 		dst.start = 0
 		dst.end = 0
@@ -502,7 +502,7 @@ func rx_dot_lead = (RxProg p, out bool) {
 // consume, 64 codes a word.
 func rx_literal_plan = (
 	RxProg p,
-	ref StringBuilder lit {},
+	ref StringBuilder lit,
 	ref int lmin,
 	ref int lmax,
 	ref int u0,
@@ -690,7 +690,7 @@ func rx_new_caps = (CompiledRegex re, mv out RxCaps) {
 }
 
 // The end of a match starting exactly at `pos`, or -1.
-func rx_match_at = (CompiledRegex re, string input, int pos, ref RxCaps caps { slots, n }, out int) {
+func rx_match_at = (CompiledRegex re, string input, int pos, ref RxCaps caps, out int) {
 	if re.compiled {
 		rx_caps_reset(ref caps)
 		return rx_match_seq(re.prog, 0, input, pos, input.length, ref caps)
@@ -731,7 +731,7 @@ func rx_search = (
 	CompiledRegex re,
 	string input,
 	bool charset_ok,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	ref int start,
 	out int
 ) {
@@ -901,7 +901,7 @@ func fold_pattern = (string pattern, mv out string) {
 
 // fold a character class [cs..ce): copy its contents, adding the case
 // counterpart of every letter member and mirroring letter ranges.
-func fold_class = (string pattern, int cs, int ce, ref StringBuilder dst {}) {
+func fold_class = (string pattern, int cs, int ce, ref StringBuilder dst) {
 	dst.append_char('[')
 	var int i = cs + 1
 	if i < ce - 1 {
@@ -1028,7 +1028,7 @@ func collect_first_bytes = (
 	string pattern,
 	int pat_pos,
 	int pat_end,
-	ref StringBuilder sb {},
+	ref StringBuilder sb,
 	out int
 ) {
 	var depth = 0
@@ -1075,7 +1075,7 @@ func collect_first_bytes = (
 // atom — literal, escaped, class, or group — quantified with '?'/'*' is
 // nullable: what FOLLOWS it can also be first, so the scan continues past it.
 // A wildcard '.' or an empty alternative makes the set indeterminable.
-func alt_first_bytes = (string pattern, int start, int end, ref StringBuilder sb {}, out int) {
+func alt_first_bytes = (string pattern, int start, int end, ref StringBuilder sb, out int) {
 	var int i = start
 	while i < end {
 		var char c = pattern.at(i)
@@ -1315,7 +1315,7 @@ func add_class_chars = (
 	string pattern,
 	int start,
 	int end,
-	ref StringBuilder sb {}
+	ref StringBuilder sb
 ) { var int cs = start
 	if cs < end {
 		if pattern.at(cs) == '^' {
@@ -1370,7 +1370,7 @@ func match_here = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref List<int> caps { items },
+	ref List<int> caps,
 	out int: out <= in_len
 ) {
 	// Handle top-level alternation: a '|' at bracket/paren depth 0 splits the
@@ -1629,7 +1629,7 @@ func match_group_then_rest = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref List<int> caps { items },
+	ref List<int> caps,
 	out int
 ) {
 	var int g = group_index_at(pattern, atom_start)
@@ -1720,7 +1720,7 @@ func match_single_atom = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref List<int> caps { items },
+	ref List<int> caps,
 	out int
 ) {
 	var char pc = pattern.at(atom_start)
@@ -1902,7 +1902,7 @@ func match_counted = (
 	int lazy,
 	int count,
 	int in_len,
-	ref List<int> caps { items },
+	ref List<int> caps,
 	out int
 ) {
 	var can_stop = count >= min_count
@@ -2000,7 +2000,7 @@ func match_star = (
 	int min_count,
 	int lazy,
 	int in_len,
-	ref List<int> caps { items },
+	ref List<int> caps,
 	out int
 ) {
 	var char pc = pattern.at(atom_start)
@@ -2083,7 +2083,7 @@ func match_star_group = (
 	int min_count,
 	int lazy,
 	int in_len,
-	ref List<int> caps { items },
+	ref List<int> caps,
 	out int
 ) {
 	if lazy > 0 {
@@ -2152,7 +2152,7 @@ func match_group_iteration = (
 	int min_count,
 	int lazy,
 	int in_len,
-	ref List<int> caps { items },
+	ref List<int> caps,
 	out int
 ) {
 	var int g = group_index_at(pattern, atom_start)
@@ -2219,7 +2219,7 @@ func match_optional = (
 	int in_pos,
 	int lazy,
 	int in_len,
-	ref List<int> caps { items },
+	ref List<int> caps,
 	out int
 ) {
 	if lazy > 0 {
@@ -2492,7 +2492,7 @@ func group_index_at = (string pattern, int open_pos, out int) {
 // group_pos. A later span for the same group supersedes the earlier one, so
 // a repeated group reports its last iteration; a failed group records
 // (-1, -1) so stale spans from an abandoned attempt never surface.
-func record_capture = (ref List<int> caps { items }, int group, int start, int end) {
+func record_capture = (ref List<int> caps, int group, int start, int end) {
 	if group <= 0 {
 		return
 	}
@@ -2527,7 +2527,7 @@ func emit_captures_legacy = (
 	string input,
 	int groups,
 	List<int> caps,
-	ref List<string> dst { items }
+	ref List<string> dst
 ) {
 	var g = 1
 	while g <= groups; g += 1 {
@@ -2592,7 +2592,7 @@ func match_backref = (
 	int group,
 	int in_pos,
 	int in_len,
-	ref List<int> caps {},
+	ref List<int> caps,
 	out int
 ) {
 	var int at = last_capture_index(caps, group)
@@ -2628,7 +2628,7 @@ func match_star_backref = (
 	int min_count,
 	int lazy,
 	int in_len,
-	ref List<int> caps { items },
+	ref List<int> caps,
 	out int
 ) {
 	var int group = backref_group(pattern.at(atom_start + 1))
@@ -2750,7 +2750,7 @@ func matches_shorthand = (char c, char b, out bool) {
 // first-byte charset. Complement shorthands (S/D/W) match "anything else" —
 // not expressible as an inclusion set — so they return -1, which disables
 // the caller's prefilter.
-func shorthand_members = (char c, ref StringBuilder sb {}, out int) {
+func shorthand_members = (char c, ref StringBuilder sb, out int) {
 	var int kind = c as int
 	if kind == 83 || kind == 68 || kind == 87 {
 		return -1
@@ -2911,7 +2911,7 @@ func rx_table_cap = (int pat_len, out int) {
 
 // Reset the capture log for a new candidate position (the old engine built a
 // fresh List<int> per position; n = 0 is that fresh log, minus the heap).
-func rx_caps_reset = (ref RxCaps caps { n }) {
+func rx_caps_reset = (ref RxCaps caps) {
 	caps.n = 0
 }
 
@@ -2929,7 +2929,7 @@ func rx_last_capture = (RxCaps caps, int group, out int) {
 
 // Record a capture span (old record_capture): a later span supersedes an
 // earlier one; a failed group records (-1, -1).
-func rx_record = (ref RxCaps caps { slots, n }, int group, int start, int end) {
+func rx_record = (ref RxCaps caps, int group, int start, int end) {
 	if group <= 0 {
 		return
 	}
@@ -2993,7 +2993,7 @@ const RX_SA_PF_MAX_WEIGHT = 7
 // Fill `t` (256 byte masks, the start and final masks, the prefilter, then
 // each alternative's bit offset and length) and return 1, or 0 when the
 // pattern doesn't have the shape.
-func rx_shift_and = (RxProg p, ref Buffer<int> t {}, out int: t.cap += 0) {
+func rx_shift_and = (RxProg p, ref Buffer<int> t, out int: t.cap += 0) {
 	var int na = p.seq_nalt.load_int(0)
 	var int alt = p.seq_alt0.load_int(0)
 	var total = 0
@@ -3088,7 +3088,7 @@ func rx_shift_and = (RxProg p, ref Buffer<int> t {}, out int: t.cap += 0) {
 // starting at s has its byte s + k_a in that step's set, so while no match is
 // pending the matcher can jump to the next byte in the union of the chosen
 // sets (rx_sa_skip). Off (RX_SA_PF 0) when the union is too heavy to gain.
-func rx_sa_prefilter = (RxProg p, ref Buffer<int> t {}) {
+func rx_sa_prefilter = (RxProg p, ref Buffer<int> t) {
 	var int na = t.load_int(RX_SA_NALT)
 	var pf = 0
 	var kmin = 64
@@ -3480,7 +3480,7 @@ func rx_match_seq = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int: out <= in_len
 ) {
 	// Seq gate: when the whole seq must consume a byte (non-nullable, no
@@ -3551,7 +3551,7 @@ func rx_match_alt = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int: out <= in_len
 ) {
 	var int s0 = p.step0.load_int(alt)
@@ -3606,7 +3606,7 @@ func rx_single_atom = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int
 ) {
 	var int kind = p.atom_kind.load_int(atom)
@@ -3701,7 +3701,7 @@ func rx_group_then_rest = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int
 ) {
 	var int g = p.atom_v0.load_int(atom)
@@ -3769,7 +3769,7 @@ func rx_star = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int
 ) {
 	var int kind = p.atom_kind.load_int(atom)
@@ -3864,7 +3864,7 @@ func rx_group_iteration = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int
 ) {
 	var int g = p.atom_v0.load_int(atom)
@@ -3935,7 +3935,7 @@ func rx_star_group = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int
 ) {
 	if lazy > 0 {
@@ -3968,7 +3968,7 @@ func rx_star_backref = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int
 ) {
 	var int group = p.atom_v0.load_int(atom)
@@ -4023,7 +4023,7 @@ func rx_counted = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int
 ) {
 	var can_stop = count >= min_count
@@ -4072,7 +4072,7 @@ func rx_optional = (
 	string input,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps { slots, n },
+	ref RxCaps caps,
 	out int
 ) {
 	var int kind = p.atom_kind.load_int(atom)
@@ -4149,7 +4149,7 @@ func rx_backref = (
 	int group,
 	int in_pos,
 	int in_len,
-	ref RxCaps caps {},
+	ref RxCaps caps,
 	out int
 ) {
 	var int at = rx_last_capture(caps, group)
@@ -4186,7 +4186,7 @@ func rx_backref = (
 // Compile a whole pattern. Returns 0, or -1 when the pattern needs the
 // legacy engine (never for a well-formed source — tables are sized from the
 // pattern length; the -1 path is pure insurance).
-func rx_compile = (string pattern, ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, out int) {
+func rx_compile = (string pattern, ref RxProg p, out int) {
 	var int cap = rx_table_cap(pattern.length)
 	p.cap_seq = cap
 	p.cap_alt = cap
@@ -4225,7 +4225,7 @@ func rx_compile = (string pattern, ref RxProg p { seq_alt0, seq_nalt, nseq, cap_
 // Compile pattern[s..e) as a SEQ: split top-level alternation (the same scan
 // match_here does at every attempt, done once here), compile each piece as
 // an ALT. The seq header is pushed first and patched after its alts.
-func rx_compile_seq = (string pattern, int s, int e, ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, out int) {
+func rx_compile_seq = (string pattern, int s, int e, ref RxProg p, out int) {
 	if p.nseq >= p.cap_seq {
 		return -1
 	}
@@ -4278,7 +4278,7 @@ func rx_compile_seq = (string pattern, int s, int e, ref RxProg p { seq_alt0, se
 // chain) into seq_fb, collecting flags. Recursive so every table index is
 // a parameter (see rx_flags_at).
 func rx_seq_union = (
-	ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next },
+	ref RxProg p,
 	int alt,
 	int remaining,
 	int seq_id,
@@ -4315,7 +4315,7 @@ func rx_seq_union = (
 
 // Compile pattern[s..e) (one alternative — no top-level bars) as a linear
 // sequence of quantified-atom steps.
-func rx_compile_alt = (string pattern, int s, int e, ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, out int) {
+func rx_compile_alt = (string pattern, int s, int e, ref RxProg p, out int) {
 	if p.nalt >= p.cap_alt {
 		return -1
 	}
@@ -4573,7 +4573,7 @@ func rx_compile_alt = (string pattern, int s, int e, ref RxProg p { seq_alt0, se
 }
 
 // Append one atom to the atom tables. -1 on table overflow.
-func rx_push_atom = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, int kind, int v0, int v1, out int) {
+func rx_push_atom = (ref RxProg p, int kind, int v0, int v1, out int) {
 	if p.natom >= p.cap_atom {
 		return -1
 	}
@@ -4657,7 +4657,7 @@ func rx_parse_quant = (
 }
 
 // Set the bits of `code` in class slot `cls`.
-func rx_set_bit = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, int cls, int code: code >= 0 && code < 256) {
+func rx_set_bit = (ref RxProg p, int cls, int code: code >= 0 && code < 256) {
 	var int word = p.bits.load_int(cls * 4 + (code >> 6))
 	p.bits.store_int(cls * 4 + (code >> 6), word | (1 << (code & 63)))
 }
@@ -4666,7 +4666,7 @@ func rx_set_bit = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nste
 // The lowercase member set of shorthand class `kind`, expressed as bitmap
 // mutations: complement shorthands (uppercase) fill everything EXCEPT the
 // lowercase set — the same membership matches_shorthand computes.
-func rx_set_shorthand_bits = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, int cls, char e) {
+func rx_set_shorthand_bits = (ref RxProg p, int cls, char e) {
 	var int kind = e as int
 	var complement = false
 	if kind >= 65 && kind <= 90 {
@@ -4699,7 +4699,7 @@ func rx_set_shorthand_bits = (ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, 
 
 // A fresh class slot holding the membership set of shorthand escape `e`
 // (\d \w \s and their complements).
-func rx_build_shorthand_bits = (char e, ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, out int) {
+func rx_build_shorthand_bits = (char e, ref RxProg p, out int) {
 	if p.ncls >= p.cap_cls {
 		return -1
 	}
@@ -4717,7 +4717,7 @@ func rx_build_shorthand_bits = (char e, ref RxProg p { seq_alt0, seq_nalt, nseq,
 // (the same range char_in_class scans at runtime — same loop shape, same
 // boundaries). Negation is resolved here: the complement set, so the VM's
 // test is a single bitmap probe.
-func rx_build_class_bits = (string pattern, int cs, int ce, ref RxProg p { seq_alt0, seq_nalt, nseq, cap_seq, step0, nsteps, nalt, cap_alt, step_atom, step_q, step_lazy, step_min, step_max, nstep, cap_step, atom_kind, atom_v0, atom_v1, natom, cap_atom, bits, ncls, cap_cls, ngroups, dq, ds, de, nd, alt_fb, alt_flags, seq_fb, seq_flags, alt_next }, out int) {
+func rx_build_class_bits = (string pattern, int cs, int ce, ref RxProg p, out int) {
 	if p.ncls >= p.cap_cls {
 		return -1
 	}

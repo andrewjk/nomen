@@ -8,7 +8,7 @@ pub struct float32: Stringable {
 	 **/
 	pub func to_string = (self, mv out string) {
 		var sb = StringBuilder()
-		float.append_shortest(ref sb, self)
+		sb.append_float(self)
 		return sb.to_string()
 	}
 

@@ -62,7 +62,7 @@ const __crypto = { createPrivateKey, createPublicKey, sign: crypto_sign, verify:
 	return `${header}
 
 // float.to_string: the shortest text that reads back as the same value, in
-// the native backends' layout (core/System/float.nm append_decimal):
+// the native backends' layout (core/System/StringBuilder.nm append_digits):
 // fixed with at least one decimal for exponents -4..15, else d.ddde±XX.
 // toExponential() with no argument gives the shortest digits that read back
 // as x (the closest such, even on a tie) — what float.nm's Schubfach port

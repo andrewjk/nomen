@@ -60,7 +60,7 @@ pub mv struct Form {
 	 * Add the form to `grid` under `parent`, spanning `span` cells. The panel fills the
 	 * form's rect and the rows sit on top of it, inset to clear the title.
 	 **/
-	pub func add_to = (ref self {}, ref Container grid { aligns, cols, dirty, dirty_idx, gaps, grows, h_kinds, h_vals, handles, kinds, measured_count, mh, mw, pads, pars, prh, prw, prx, pry, rh, rw, rx, ry, shrinks, spans, w_kinds, w_vals }, int parent, int span) {
+	pub func add_to = (ref self {}, ref Container grid, int parent, int span) {
 		var int zs = grid.add_zstack(parent, span)
 		grid.add_to(zs, self.box.handle, 0, 0, 1, 1)
 		var int blk = grid.add_block_to(zs, 24, 1)
@@ -72,7 +72,7 @@ pub mv struct Form {
 	 * handle of a control you own) filling the rest, `control_h` tall. A form holds up to 4
 	 * rows.
 	 **/
-	pub func add_row = (ref self {}, ref Container grid { aligns, cols, dirty, dirty_idx, gaps, grows, h_kinds, h_vals, handles, kinds, measured_count, mh, mw, pads, pars, prh, prw, prx, pry, rh, rw, rx, ry, shrinks, spans, w_kinds, w_vals }, string label, uint64 control, int control_h) {
+	pub func add_row = (ref self {}, ref Container grid, string label, uint64 control, int control_h) {
 		var uint64 label_handle = 0
 		if self.rows == 0 {
 			self.l0.set_text(label)

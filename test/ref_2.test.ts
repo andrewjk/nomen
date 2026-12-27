@@ -554,7 +554,7 @@ func add_into = (ref string r, int n, int m, ref int got) {
 	got = r.length + n * m
 }
 
-func stitch = (ref string r, ref StringBuilder sb {}, ref string dst) {
+func stitch = (ref string r, ref StringBuilder sb, ref string dst) {
 	sb.append_string(r)
 	sb.append_string("!")
 	dst = sb.to_string()

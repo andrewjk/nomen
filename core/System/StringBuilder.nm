@@ -258,10 +258,292 @@ pub mv struct StringBuilder {
 	}
 
 	/**
-	 * Append `f` with the same text `float.to_string` produces.
+	 * Append `f` with the same text `float.to_string` produces: the shortest decimal that
+	 * reads back as exactly `f`, fixed for decimal exponents -4 to 15 (with at least one
+	 * decimal), `d.ddde±XX` otherwise, and "inf", "-inf", "nan".
 	 **/
+	// The digits come from Schubfach (R. Giulietti, "The Schubfach way to render
+	// doubles", 2020 — the JDK's DoubleToDecimal), ported straight: one 126-bit
+	// multiply against a table entry gives the decimal interval, and the
+	// shortest decimal inside it (the closest one, even on a tie) is read off
+	// without trial formatting. The old body tried `snprintf("%.*e", p)` +
+	// `strtod` for p = 0..16 and then re-parsed the `%e` text.
 	pub func append_float = (ref self {}, float f) {
-		float.append_shortest(ref self, f)
+		const bits = float.bits_of(f)
+		const t = bits & 0xFFFFFFFFFFFFF
+		const bq = ((bits >> 52) & 0x7FF) as int
+		const negative = (bits >> 63) != 0
+		if bq == 0x7FF {
+			switch {
+				case t != 0 {
+					self.append("nan")
+				}
+				case negative {
+					self.append("-inf")
+				}
+				case _ {
+					self.append("inf")
+				}
+			}
+			return
+		}
+		if negative {
+			self.append_char('-')
+		}
+		if bq == 0 && t == 0 {
+			self.append("0.0")
+			return
+		}
+		if bq == 0 {
+			// Subnormal: q is Q_MIN, and a significand below C_TINY (3) is
+			// scaled by ten so the interval still holds a decimal.
+			if t < 3 {
+				self.append_binary(-1074, t * 10, -1)
+			} else {
+				self.append_binary(-1074, t, 0)
+			}
+			return
+		}
+		// Normal: f = c * 2^-mq with the hidden bit restored.
+		const mq = 1075 - bq
+		const c = 0x10000000000000 | t
+		if mq > 0 && mq < 53 {
+			// An integer below 2^53 is its own shortest decimal.
+			const whole = c >> (mq as uint64)
+			if (whole << (mq as uint64)) == c {
+				self.append_digits(whole, 0)
+				return
+			}
+		}
+		self.append_binary(0 - mq, c, 0)
+	}
+
+	// Schubfach's toDecimal: append c * 2^q; dk shifts the exponent back for a
+	// subnormal whose significand was scaled by ten.
+	internal func append_binary = (ref self {}, int q, uint64 c, int dk) {
+		const odd = c & 1
+		const cb = c << 2
+		const cbr = cb + 2
+		var uint64 cbl = 0
+		var k = 0
+		if c != 0x10000000000000 || q == -1074 {
+			cbl = cb - 2
+			// floor(q * log10(2))
+			k = (q * 661971961083) >> 41
+		} else {
+			// The lower neighbour is closer at a power of two:
+			// floor(q * log10(2) + log10(3/4)).
+			cbl = cb - 1
+			k = (q * 661971961083 - 274743187321) >> 41
+		}
+		// h = q + floor(-k * log2(10)) + 2, between 1 and 4.
+		const h = (q + (((0 - k) * 913124641741) >> 38) + 2) as uint64
+		const at = (k + 324) * 2
+		const g1 = FLOAT_G.at(at)
+		const g0 = FLOAT_G.at(at + 1)
+		const vb = float.rop(g1, g0, cb << h)
+		const vbl = float.rop(g1, g0, cbl << h)
+		const vbr = float.rop(g1, g0, cbr << h)
+		const s = vb >> 2
+		if q == -1074 {
+			// A subnormal holds few significant bits, so its interval can hold
+			// a decimal several digits shorter than s (5e-324 for the smallest
+			// one) where Schubfach only looks one digit shorter. Widen p while
+			// a multiple of p is still inside, keeping the closest one.
+			var uint64 p = 10
+			var uint64 best = 0
+			while p <= s {
+				const lo = (s / p) * p
+				const hi = lo + p
+				const lo_in = (vbl + odd) <= (lo << 2)
+				const hi_in = ((hi << 2) + odd) <= vbr
+				if !lo_in && !hi_in {
+					break
+				}
+				switch {
+					case lo_in && hi_in {
+						const m = (lo + hi) << 1
+						if vb < m || (vb == m && ((lo / p) & 1) == 0) {
+							best = lo
+						} else {
+							best = hi
+						}
+					}
+					case lo_in {
+						best = lo
+					}
+					case _ {
+						best = hi
+					}
+				}
+				p = p * 10
+			}
+			if best != 0 {
+				self.append_digits(best, k + dk)
+				return
+			}
+		}
+		if s >= 100 {
+			// A decimal one digit shorter, when exactly one of s/10*10 and the
+			// next multiple of ten lies inside the interval.
+			const sp10 = 10 * float.mul_hi(s, 0x19999999999999A0)
+			const tp10 = sp10 + 10
+			const upin = (vbl + odd) <= (sp10 << 2)
+			const wpin = ((tp10 << 2) + odd) <= vbr
+			if upin != wpin {
+				if upin {
+					self.append_digits(sp10, k)
+				} else {
+					self.append_digits(tp10, k)
+				}
+				return
+			}
+		}
+		const t = s + 1
+		const uin = (vbl + odd) <= (s << 2)
+		const win = ((t << 2) + odd) <= vbr
+		if uin != win {
+			if uin {
+				self.append_digits(s, k + dk)
+			} else {
+				self.append_digits(t, k + dk)
+			}
+			return
+		}
+		// Both in: the closer one, the even one on a tie.
+		const mid = (s + t) << 1
+		if vb < mid || (vb == mid && (s & 1) == 0) {
+			self.append_digits(s, k + dk)
+		} else {
+			self.append_digits(t, k + dk)
+		}
+	}
+
+	// Append f * 10^e10 (f > 0) in `append_float`'s layout.
+	internal func append_digits = (ref self {}, uint64 digits, int e10) {
+		// The writer below stores whole 8-byte words, up to 48 bytes past the
+		// text's end, and keeps its digit scratch at 64-112: reserve it all.
+		if self.len + 112 > self.cap {
+			self.append_digits_grown(digits, e10)
+			return
+		}
+		self.write_digits(digits, e10)
+	}
+
+	// append_digits's rare half, on its own so the usual one makes no call
+	// but its last and needs no stack frame.
+	internal func append_digits_grown = (ref self {}, uint64 digits, int e10) {
+		self.ensure(self.length() + 112)
+		self.write_digits(digits, e10)
+	}
+
+	// Write f * 10^e10 (f > 0) at the end of the text, whose capacity holds 64
+	// more bytes. All 20 digit places of f are made at once, with no table
+	// and no divide loop: f splits into a 4-digit and two 8-digit parts, and
+	// each part becomes its ASCII bytes in one 64-bit word by SWAR (a lane
+	// per digit group, halved twice: x / 10000, then / 100, then / 10, each
+	// a multiply by a reciprocal). The leading and trailing zero digits are
+	// counted from those words with clz/ctz, so the digit count and the
+	// trailing-zero strip need no loop either. The layout is then a few
+	// word-sized copies out of the scratch digits (kept in the reserved
+	// slack), which over-copy into that slack.
+	internal func write_digits = (ref self {}, uint64 f, int e10) {
+		const q1 = f / 100000000
+		const lo = f - q1 * 100000000
+		const hi = q1 / 100000000
+		const mid = q1 - hi * 100000000
+		const w0 = float.digit_lanes(mid)
+		const w1 = float.digit_lanes(lo)
+		var h = hi
+		var hq = ((h * 10486) >> 20) & 0x7F
+		h = hq | ((h - hq * 100) << 16)
+		hq = ((h * 103) >> 10) & 0x000F000F
+		h = hq | ((h - hq * 10) << 8)
+		var uint64 ascii = 0x3030303030303030
+		// The scratch digits go in the reserved slack, 64 bytes past the text.
+		const dst = self.data + self.len as uint64
+		const buf = dst + 64
+		unsafe {
+			float.store_word(buf, h | 0x30303030)
+			float.store_word(buf + 4, w0 | ascii)
+			float.store_word(buf + 12, w1 | ascii)
+			float.store_word(buf + 20, ascii)
+			float.store_word(buf + 28, ascii)
+			float.store_word(buf + 36, ascii)
+			float.store_word(buf + 40, ascii)
+		}
+		var s = 0
+		switch {
+			case h != 0 -> s = float.trailing_zeros(h) >> 3
+			case w0 != 0 -> s = 4 + (float.trailing_zeros(w0) >> 3)
+			case _ -> s = 12 + (float.trailing_zeros(w1) >> 3)
+		}
+		var z = 0
+		switch {
+			case w1 != 0 -> z = float.leading_zeros(w1) >> 3
+			case w0 != 0 -> z = 8 + (float.leading_zeros(w0) >> 3)
+			case _ -> z = 16 + ((float.leading_zeros(h) - 32) >> 3)
+		}
+		const n = 20 - s - z
+		const exp = e10 + z + n - 1
+		const p = buf + s as uint64
+		var pos = 0
+		unsafe {
+			var text = dst as ptr char
+			const digits = p as ptr char
+			switch {
+				case exp >= 16 || exp < -4 {
+					text[0] = digits[0]
+					pos = 1
+					if n > 1 {
+						text[1] = '.'
+						float.copy_24(dst + 2, p + 1)
+						pos = n + 1
+					}
+					var mag = exp as uint64
+					text[pos] = 'e'
+					text[pos + 1] = '+'
+					if exp < 0 {
+						mag = (0 - exp) as uint64
+						text[pos + 1] = '-'
+					}
+					pos += 2
+					if mag >= 100 {
+						const hd = mag / 100
+						text[pos] = (48 + hd) as char
+						pos += 1
+						mag -= hd * 100
+					}
+					text[pos] = (48 + mag / 10) as char
+					text[pos + 1] = (48 + mag % 10) as char
+					pos += 2
+				}
+				case exp >= 0 {
+					const whole = exp + 1
+					float.store_word(dst, float.load_word(p))
+					float.store_word(dst + 8, float.load_word(p + 8))
+					if n > whole {
+						text[whole] = '.'
+						float.copy_24(dst + whole as uint64 + 1, p + whole as uint64)
+						pos = n + 1
+					} else {
+						float.store_word(dst + n as uint64, ascii)
+						float.store_word(dst + n as uint64 + 8, ascii)
+						text[whole] = '.'
+						text[whole + 1] = '0'
+						pos = whole + 2
+					}
+				}
+				case _ {
+					// "0." and up to four more zeros, then the digits.
+					float.store_word(dst, ascii)
+					text[1] = '.'
+					float.copy_24(dst + (1 - exp) as uint64, p)
+					pos = 1 - exp + n
+				}
+			}
+		}
+		self.len += pos
 	}
 
 	/**

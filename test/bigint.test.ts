@@ -1125,7 +1125,7 @@ func next_u64 = (ref uint64 state, out uint64) {
 // nonzero); interior limbs occasionally become 0 or 2^64-1 to stress
 // borrow chains across extreme limbs.
 func build_limbs = (
-	ref BigInt x { digits },
+	ref BigInt x,
 	int n_limbs,
 	uint64 top_min,
 	uint64 top_max,
@@ -1168,11 +1168,11 @@ func build_limbs = (
 // check(a, b): divmod, then verify b*q + r == a and 0 <= r < b. Returns 1
 // when both identities hold, 0 otherwise.
 func check_pair = (
-	ref BigInt a { digits },
-	ref BigInt b { digits },
-	ref BigInt s1 { digits },
-	ref BigInt s2 { digits },
-	ref BigInt s3 { digits },
+	ref BigInt a,
+	ref BigInt b,
+	ref BigInt s1,
+	ref BigInt s2,
+	ref BigInt s3,
 	out int,
 ) {
 	var BigInt q = BigInt()
@@ -1549,7 +1549,7 @@ func rand_limb = (ref uint64 state, out uint64) {
 }
 
 // x := n random limbs with a nonzero top limb, as a positive value.
-func make = (ref BigInt x { digits }, int n, ref uint64 state) {
+func make = (ref BigInt x, int n, ref uint64 state) {
 	x.ensure(n + 1)
 	var i = 0
 	while i < n; i += 1 {
@@ -1592,7 +1592,7 @@ func sentinel = (out uint64) {
 	return 16045690984503098046
 }
 
-func fill = (ref BigInt x { digits }, int n, ref uint64 state) {
+func fill = (ref BigInt x, int n, ref uint64 state) {
 	x.ensure(n + 1)
 	var i = 0
 	while i < n; i += 1 {
@@ -1601,7 +1601,7 @@ func fill = (ref BigInt x { digits }, int n, ref uint64 state) {
 	x.set(n, sentinel())
 }
 
-func copy_limbs = (ref BigInt dst { digits }, BigInt src, int n) {
+func copy_limbs = (ref BigInt dst, BigInt src, int n) {
 	dst.ensure(n + 1)
 	var i = 0
 	while i <= n; i += 1 {
@@ -1897,7 +1897,7 @@ Console.write("div \\{div_passed}/\\{div_total}\\n")
 				helpers +
 				`
 // r := a + b limb by limb (r has max_len + 1 limbs).
-func ref_add = (ref BigInt r { digits }, BigInt a, BigInt b, out int) {
+func ref_add = (ref BigInt r, BigInt a, BigInt b, out int) {
 	var n = a.len
 	if b.len > n {
 		n = b.len
@@ -1931,7 +1931,7 @@ func ref_add = (ref BigInt r { digits }, BigInt a, BigInt b, out int) {
 }
 
 // r := a - b limb by limb (requires |a| >= |b|).
-func ref_sub = (ref BigInt r { digits }, BigInt a, BigInt b, out int) {
+func ref_sub = (ref BigInt r, BigInt a, BigInt b, out int) {
 	const n = a.len
 	r.ensure(n + 1)
 	var uint64 c = 0
@@ -1958,7 +1958,7 @@ func ref_sub = (ref BigInt r { digits }, BigInt a, BigInt b, out int) {
 }
 
 // r := a * m limb by limb.
-func ref_mul_1 = (ref BigInt r { digits }, BigInt a, uint64 m, out int) {
+func ref_mul_1 = (ref BigInt r, BigInt a, uint64 m, out int) {
 	const n = a.len
 	r.ensure(n + 1)
 	var uint64 c = 0
@@ -2511,7 +2511,7 @@ Console.write("checked=\\{checked} bad=\\{bad}\\n")
 		batch.test(
 			"aliased products, a missing high half, and dividing back",
 			`
-func grow = (ref BigInt x { digits }, int limbs, uint64 seed) {
+func grow = (ref BigInt x, int limbs, uint64 seed) {
 	var m = BigInt()
 	m.set_u64(18446744073709551557)
 	var s = BigInt()

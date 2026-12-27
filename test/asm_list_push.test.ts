@@ -144,7 +144,7 @@ func table = (int n, mv out Table) {
 	}
 	return t
 }
-func split = (ref List<int> low { items }, ref List<int> high { items }, int n) {
+func split = (ref List<int> low, ref List<int> high, int n) {
 	for i of 0..n {
 		if i % 3 == 0 {
 			low.push(i)

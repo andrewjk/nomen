@@ -188,7 +188,7 @@ pub mv struct Sha256 {
 }
 
 // Append a 32-bit word to sb as four big-endian bytes.
-func append_word = (ref StringBuilder sb {}, int word) {
+func append_word = (ref StringBuilder sb, int word) {
 	const b0 = (word >> 24) & 0xFF
 	const b1 = (word >> 16) & 0xFF
 	const b2 = (word >> 8) & 0xFF

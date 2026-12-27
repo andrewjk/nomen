@@ -175,7 +175,7 @@ func cc_mac_data = (view string aad, view string ciphertext, out string) {
 	return sb.to_string()
 }
 
-func cc_pad16 = (ref StringBuilder sb {}, int length) {
+func cc_pad16 = (ref StringBuilder sb, int length) {
 	var n = length % 16
 	if n == 0 {
 		return
@@ -185,7 +185,7 @@ func cc_pad16 = (ref StringBuilder sb {}, int length) {
 	}
 }
 
-func cc_append_le64 = (ref StringBuilder sb {}, int value) {
+func cc_append_le64 = (ref StringBuilder sb, int value) {
 	for i of 0 .. 8 {
 		sb.append_char(((value >> (i * 8)) & 0xFF) as char)
 	}
@@ -459,7 +459,7 @@ func poly1305 = (view string key, view string message, out string) {
 	return sb.to_string()
 }
 
-func poly_append_le32 = (ref StringBuilder sb {}, int value) {
+func poly_append_le32 = (ref StringBuilder sb, int value) {
 	for i of 0 .. 4 {
 		sb.append_char(((value >> (i * 8)) & 0xFF) as char)
 	}

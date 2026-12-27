@@ -289,17 +289,17 @@ describe("io_cancelled", () => {
 import System
 import System::Net
 
-func accept_tcp = (ref Tcp listener {}, out string) {
+func accept_tcp = (ref Tcp listener, out string) {
 	var conn = listener.accept() !! return "tcp accept cancelled"
 	return "accepted"
 }
 
-func accept_http = (ref HttpServer server {}, out string) {
+func accept_http = (ref HttpServer server, out string) {
 	var conn = server.accept() !! return "http accept cancelled"
 	return "accepted"
 }
 
-func read_one = (ref HttpServer server {}, out string) {
+func read_one = (ref HttpServer server, out string) {
 	var conn = server.accept() !! return "accept cancelled"
 	var outcome = "request"
 	match conn.read_request() {

@@ -72,7 +72,7 @@ mv struct Handle {
 	}
 }
 
-func bump = (ref Handle h {}) {
+func bump = (ref Handle h) {
 	h.id += 1
 }
 
@@ -93,8 +93,7 @@ pub func main = () {
 	);
 
 	test("no '{}' advice for a spawned function's mv parameter", () => {
-		// The advice named a compile error: a field set is only allowed on a
-		// \`ref\` parameter.
+		// Only a `ref self` method can declare a field set.
 		const parsed = parse_program(`
 mv struct Handle {
 	pub var id = 0

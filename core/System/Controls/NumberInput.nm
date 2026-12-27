@@ -70,7 +70,7 @@ pub mv struct NumberInput {
 	// the box filling the row and the stepper at its intrinsic width.
 	// Hit-testing works through the usual grid.contains on the fields'
 	// handles.
-	pub func add_to = (ref self {}, ref Container grid { aligns, cols, dirty, dirty_idx, gaps, grows, h_kinds, h_vals, handles, kinds, measured_count, mh, mw, pads, pars, prh, prw, prx, pry, rh, rw, rx, ry, shrinks, spans, w_kinds, w_vals }, int parent, int span) {
+	pub func add_to = (ref self {}, ref Container grid, int parent, int span) {
 		var int hs = grid.add_hstack(parent, 6, span)
 		grid.add_to(hs, self.box.handle, 0, 24, 1, 1)
 		grid.add_to_intrinsic(hs, self.step.handle, 1)

@@ -165,7 +165,7 @@ moved out of the loop (`asm_cold_blocks.ts`). What's left there is partly
 `List.push`, a call per element with 17 instructions on its fast path.
 
 The json gap is
-spread over `float.to_decimal`, `json_ser_value` and `float.parse_at`. Float
+spread over `StringBuilder.append_binary`, `json_ser_value` and `float.parse_at`. Float
 to text costs 93 cycles a value on aarch64 against 63 on C (2026-12-21). It is
 limited by how long one value takes end to end, not by instruction count:
 removing a stack frame from the chain saves about 5 cycles, while folding
@@ -183,8 +183,8 @@ constants and shifts (444 → 403 instructions) saves 1.
   on aarch64 (2026-12-21): 1–5% fewer instructions (json-serde 334 → 327M,
   levenshtein 8371 → 7912M) and no change in cycles on any bench. Register
   moves are free on M-series cores.
-- Selecting between the two candidates in `float.to_decimal` instead of
-  branching to two `append_decimal` calls (2026-12-21): no change on either
+- Selecting between the two candidates in `StringBuilder.append_binary` instead of
+  branching to two `append_digits` calls (2026-12-21): no change on either
   backend, though the profile shows the branch's target as a hot spot.
 - A faster allocator (slab/bump): built, measured neutral on performance cores
   on every bench, reverted ([scratch/ALLOCATOR_PLAN.md](scratch/ALLOCATOR_PLAN.md)).
@@ -237,10 +237,10 @@ constants and shifts (444 → 403 instructions) saves 1.
   bound, hand-pairing sqrt/div into `.2d` (536→535), a single-writeback
   prologue for fibonacci, `-mcpu=native`.
 - Laying out a float's digits in registers instead of through scratch memory
-  (`float.write_decimal`, 2026-12-21): the word copies re-read digits across
+  (`StringBuilder.write_digits`, 2026-12-21): the word copies re-read digits across
   two earlier stores, but the shifts that replace them are slower, 63 → 91
   cycles a value on C and 102 → 120 on aarch64.
-- One append at the end of `float.to_decimal` instead of five early returns
+- One append at the end of `StringBuilder.append_binary` instead of five early returns
   (2026-12-21): 93 → 87 cycles a value on aarch64, but 63 → 70 on C.
 - Dropping `advance`'s prologue and epilogue on aarch64 nbody (2026-12-21): it
   saves seven FP registers, two x registers and an unused frame, but a hand

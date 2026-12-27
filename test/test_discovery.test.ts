@@ -41,7 +41,7 @@ pub func test_other_name = (ref Tester tester) {
 	tester.expect(true, "\\{quoted_source.length} { braces")
 }
 
-pub func test_field_set = (ref Tester t {}) {
+pub func test_field_set = (ref Tester t) {
 	t.expect(true, "field set")
 }
 
@@ -176,7 +176,7 @@ struct Suite {
 		]);
 		const benches = extract_bench_functions(`
 pub func test_not_a_bench = (ref Tester t) => t.expect(true, "t.bench(x, y)")
-pub func bench_label = (ref Tester t {}) {
+pub func bench_label = (ref Tester t) {
 	other.t.bench("no", nope)
 	t.bench("\\{name(1, ")")}, {", work,)
 }

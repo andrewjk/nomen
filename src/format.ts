@@ -90,12 +90,13 @@ export function format_source(
 	force = false,
 ): FormatResult {
 	const config = { ...default_format_options, ...options };
-	const lines = scan(source);
+	const current = strip_parameter_field_sets(source);
+	const lines = scan(current);
 
 	// Check the layout on its own: sorting imports and dropping redundant types
 	// mv tokens around on purpose, so they can't be part of the comparison.
 	const layout = render(lines, { ...config, strip_redundant_types: false });
-	const difference = token_difference(source, layout);
+	const difference = token_difference(current, layout);
 	if (difference && !force) return { code: source, changed: false, unsafe: difference };
 
 	if (config.sort_imports) sort_imports(lines);
@@ -411,6 +412,52 @@ function is_import(line: Line): boolean {
 }
 
 // --- Redundant types ---------------------------------------------------------
+
+/**
+ * Drop the field sets older versions allowed on any `ref` parameter:
+ *   `func touch = (ref Item item { stats }, int by)` → `(ref Item item, int by)`
+ *
+ * Only `ref self` can declare one now, and its set stays.
+ */
+function strip_parameter_field_sets(source: string): string {
+	const tokens = tokenize(source);
+	const cuts: [number, number][] = [];
+	for (let i = 0; i < tokens.length; i++) {
+		if (tokens[i].value !== "func") continue;
+		// `func name = (` / `func #init<T> = (`, or a function value `func (`.
+		let open = i + 1;
+		while (open < i + 24 && open < tokens.length && !/^[({})]$/.test(tokens[open].value)) open++;
+		if (tokens[open]?.value !== "(") continue;
+		let depth = 0;
+		// A constraint or default value may hold braces of its own.
+		let in_declaration = true;
+		for (let j = open; j < tokens.length; j++) {
+			const { value } = tokens[j];
+			if (depth === 1 && value === ",") in_declaration = true;
+			if (depth === 1 && (value === ":" || value === "=")) in_declaration = false;
+			if (value === "{" && depth === 1 && in_declaration && /^\w+$/.test(tokens[j - 1].value)) {
+				let close = j + 1;
+				while (/^(\w+|,)$/.test(tokens[close]?.value ?? "")) close++;
+				if (tokens[close]?.value === "}") {
+					const start = tokens[j - 1].i + tokens[j - 1].value.length;
+					const end = tokens[close].i + 1;
+					// (A comment in there is the author's to deal with.)
+					const plain = /^[\s\w,{}]*$/.test(source.slice(start, end));
+					if (tokens[j - 1].value !== "self" && plain) cuts.push([start, end]);
+					j = close;
+					continue;
+				}
+			}
+			if (OPENERS.has(value)) depth++;
+			else if (CLOSERS.has(value) && --depth === 0) break;
+		}
+	}
+	// Last first, so the earlier offsets still hold.
+	cuts.sort((a, b) => b[0] - a[0]);
+	let code = source;
+	for (const [start, end] of cuts) code = code.slice(0, start) + code.slice(end);
+	return code;
+}
 
 /**
  * Drop a declared type that the value repeats:

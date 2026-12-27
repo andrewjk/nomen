@@ -67,7 +67,7 @@ func before = (Customer a, Customer b, out bool) {
 	return a.cents > b.cents || a.cents == b.cents && a.name < b.name
 }
 
-func report = (ref List<Customer> customers { items }, mv out string) {
+func report = (ref List<Customer> customers, mv out string) {
 	customers.sort_by(before)
 	var sb = StringBuilder()
 	var rank = 0

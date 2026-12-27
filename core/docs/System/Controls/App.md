@@ -23,11 +23,11 @@ mv struct Hello: App {
 		self.grid = mv grid
 	}
 
-	pub func start = (ref self, ref Window win {}) {
+	pub func start = (ref self, ref Window win) {
 		win.set_content(ref self.grid)
 	}
 
-	func clicked = (ref self, ref Window win {}) {
+	func clicked = (ref self, ref Window win) {
 		self.btn.set_title("Thanks")
 	}
 }
@@ -45,11 +45,11 @@ closes, call `win.quit()` from `close_requested`.
 
 **Members:**
 
-- `func start = (ref self, ref Window win {})` — Called once before the window is shown. Register layout roots (`win.set_content`) here.
-- `func frame = (ref self, ref Window win {}, FrameEvents ev)` — Called every frame until the window closes, with that frame's input in `ev`. Poll values and react to input that no handler covers here.
-- `func handle_events = (ref self, ref Window win {})` — Runs the app's registered event handlers each frame, before `frame`. The compiler writes this for you from your `.on_<event>` registrations; don't override it.
-- `func run_handler = (ref self, int id, ref Window win {})` — Runs the handler with id `id` when a composite control (such as `Pagination`) reports an event. The compiler writes this for you; don't override it.
-- `func close_requested = (ref self, ref Window win {}, out bool)` — Called when the user clicks the window's close button. Return false to keep the window open (to ask about unsaved changes, say). The default allows the close. `win.close()` doesn't ask.
+- `func start = (ref self, ref Window win)` — Called once before the window is shown. Register layout roots (`win.set_content`) here.
+- `func frame = (ref self, ref Window win, FrameEvents ev)` — Called every frame until the window closes, with that frame's input in `ev`. Poll values and react to input that no handler covers here.
+- `func handle_events = (ref self, ref Window win)` — Runs the app's registered event handlers each frame, before `frame`. The compiler writes this for you from your `.on_<event>` registrations; don't override it.
+- `func run_handler = (ref self, int id, ref Window win)` — Runs the handler with id `id` when a composite control (such as `Pagination`) reports an event. The compiler writes this for you; don't override it.
+- `func close_requested = (ref self, ref Window win, out bool)` — Called when the user clicks the window's close button. Return false to keep the window open (to ask about unsaved changes, say). The default allows the close. `win.close()` doesn't ask.
 
 ## `mv struct FrameEvents`
 

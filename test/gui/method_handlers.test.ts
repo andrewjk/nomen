@@ -33,13 +33,13 @@ mv struct MethodApp : App {
 		self.go = mv go
 	}
 
-	func first = (ref self, ref Window win {}) {
+	func first = (ref self, ref Window win) {
 		self.clicks += 1
 		self.label.set_text("first")
 		self.go.on_click(self.second)
 	}
 
-	func second = (ref self, ref Window win {}) {
+	func second = (ref self, ref Window win) {
 		self.clicks += 1
 		self.label.set_text("second")
 		self.go.on_click(null)
@@ -48,7 +48,7 @@ mv struct MethodApp : App {
 	// Synthesize the click at the AppKit seam: performClick: fires the
 	// button's armed target/action (the ring recorder) synchronously — the
 	// NEXT frame's handle_clicks drain runs the arm.
-	pub func poke = (ref self, ref Window win {}) {
+	pub func poke = (ref self, ref Window win) {
 		#if META.arch == "c" && META.platform == "macos" {
 			#raw {
 				((void(*)(id, SEL, id))objc_msgSend)(
@@ -73,7 +73,7 @@ mv struct MethodApp : App {
 		}
 	}
 
-	pub func frame = (ref self, ref Window win {}, FrameEvents ev) {
+	pub func frame = (ref self, ref Window win, FrameEvents ev) {
 		self.frames += 1
 		if self.frames == 2 || self.frames == 4 || self.frames == 6 {
 			self.poke(ref win)
@@ -115,7 +115,7 @@ mv struct QuietApp : App {
 		self.go = mv go
 	}
 
-	func clicked = (ref self, ref Window win {}) {
+	func clicked = (ref self, ref Window win) {
 		self.clicks += 1
 	}
 }

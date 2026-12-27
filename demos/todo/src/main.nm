@@ -10,38 +10,10 @@ const WIN_H = 500
 // the app's #init — where everything is still a local (see GUI.md, "The App
 // run loop": composite `ref` wiring on fields would alias `self`).
 func add_todo = (
-	ref Container todos {
-		aligns,
-		cols,
-		dirty,
-		dirty_idx,
-		gaps,
-		grows,
-		h_kinds,
-		h_vals,
-		handles,
-		kinds,
-		measured_count,
-		mh,
-		mw,
-		pads,
-		pars,
-		prh,
-		prw,
-		prx,
-		pry,
-		rh,
-		rw,
-		rx,
-		ry,
-		shrinks,
-		spans,
-		w_kinds,
-		w_vals
-	},
+	ref Container todos,
 	Window content,
-	ref List<CheckBox> owned { items },
-	ref List<uint64> handles { items },
+	ref List<CheckBox> owned,
+	ref List<uint64> handles,
 	string text
 ) {
 	// Created against the DOCUMENT VIEW (`content`), not the window: the
@@ -130,13 +102,13 @@ mv struct TodoApp: App {
 	// scroll_to_top on the first post-show pass. The registration goes
 	// grid-side with scalar handles — one borrow of self per call (two
 	// `ref` borrows under one owner would trip the aliasing rule).
-	pub func start = (ref self, ref Window win {}) {
+	pub func start = (ref self, ref Window win) {
 		win.set_content(ref self.grid)
 		self.todos.set_document(self.scroll.handle, self.scroll.doc_handle())
 	}
 
 	// The Add button's click handler.
-	func add_clicked = (ref self, ref Window win {}) {
+	func add_clicked = (ref self, ref Window win) {
 		const string new_text = self.input.get_text()
 		if new_text != "" {
 			self.add_item(new_text)
@@ -151,7 +123,7 @@ mv struct TodoApp: App {
 	// the click through the dispatch window, translates into document
 	// coordinates (the rows live in the scrollable's content view), and
 	// hit-tests.
-	func todo_right_clicked = (ref self, ref Window win {}) {
+	func todo_right_clicked = (ref self, ref Window win) {
 		const [tx, ty] = content_click(self.scroll, win.click_x(), win.click_y())
 		if self.remove_todo_at(tx, ty) {
 			self.redance(ref win)
@@ -170,7 +142,7 @@ mv struct TodoApp: App {
 	// Re-run the document dance: the framework dances on RESIZE only; an
 	// add or delete changes the stack height right now. One `ref` borrow
 	// (the todos grid) + scalar handles, so no aliasing.
-	func redance = (ref self, ref Window win {}) {
+	func redance = (ref self, ref Window win) {
 		nomen_scroll_thunk(ref self.todos, self.scroll.handle, self.scroll.doc_handle(), ref win, 0)
 	}
 

@@ -17,7 +17,7 @@ const text = sb.to_string()
 
 - `func append_char = (ref self {}, char c)` — Append a single byte.
 - `func append_int = (ref self {}, int n)` — Append `n` in base 10, writing the digits straight into the buffer without creating an intermediate string.
-- `func append_float = (ref self {}, float f)` — Append `f` with the same text `float.to_string` produces.
+- `func append_float = (ref self {}, float f)` — Append `f` with the same text `float.to_string` produces: the shortest decimal that reads back as exactly `f`, fixed for decimal exponents -4 to 15 (with at least one decimal), `d.ddde±XX` otherwise, and "inf", "-inf", "nan".
 - `func append = (ref self {}, view string s)` — Append the bytes of `s` (borrowed; nothing is copied besides the bytes themselves).
 - `func append = (ref self {}, int n)` — Append `n` in base 10 (see `append_int`).
 - `func append = (ref self {}, float f)` — Append `f` as text (see `append_float`).

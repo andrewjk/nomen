@@ -12,7 +12,7 @@ import type GroupedNode from "../../nodes/GroupedNode.ts";
 import type ParameterNode from "../../nodes/ParameterNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { lending_args, unhoisted } from "./call_borrows.ts";
-import { declared_sets_disjoint, root_and_path_of } from "./field_effects.ts";
+import { root_and_path_of } from "./field_effects.ts";
 import { type_owns_heap } from "./ownership.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 import { held_views, struct_has_view_fields } from "./view_fields.ts";
@@ -191,20 +191,15 @@ function may_free_shared(a: PassedPlace, b: PassedPlace): boolean {
 	if (!set.length) return false;
 	// `b` is a part of `a`: only a declared field that overlaps it matters.
 	const rest = b.place.slice(a.place.length);
-	if (rest.length) return !declared_sets_disjoint(set, [rest.join(".")]);
-	if (b.lent) return true;
-	// `b` is the same object, or holds it. Through a `ref` with a declared
-	// set the callee may touch disjoint fields; a plain borrow reads them all.
-	if (is_ref(b.param) && a.place.length === b.place.length) {
-		return !declared_sets_disjoint(set, displaced_fields(b.param));
-	}
+	if (rest.length) return set.includes(rest[0]);
+	// `b` is the same object, or holds it.
 	return true;
 }
 
 /**
- * The fields a `ref` parameter declares it may displace, or undefined when it
- * may displace anything. A Buffer's elements aren't a field, so its set says
- * nothing about them (`Buffer<string>.set` frees the old string under `{}`).
+ * The fields a `ref self` receiver declares it may displace, or undefined when
+ * it (or any other `ref` parameter) may displace anything. A Buffer's elements
+ * aren't a field, so its set says nothing about them (`Buffer<string>.set` frees the old string under `{}`).
  */
 function displaced_fields(param: ParameterNode): string[] | undefined {
 	return /^(?:Handle)?Buffer(?:_|$)/.test(param.type.name) ? undefined : param.field_set;

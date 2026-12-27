@@ -19,21 +19,20 @@ import type QuickFix from "./QuickFix.ts";
 /**
  * Declared field sets (FIELD_EFFECTS.md).
  *
- * A `ref` parameter may declare the fields of the aliased variable it may
- * displace: `ref Item item { name }` (or `{}` for none). The declaration is
+ * A method may declare the fields of its receiver it may displace:
+ * `ref self { name }` (or `{}` for none). Only `ref self` can: any other `ref`
+ * parameter may displace anything in what it is passed. The declaration is
  * verified locally against the body — three rules, no body scans, no
  * call-graph:
- *   1. a write through the parameter (`item.name = …`) must target a
+ *   1. a write through the receiver (`self.name = …`) must target a
  *      declared field, unless the field is pure value storage;
- *   2. a mutator call on a field of the parameter (`item.items.push(…)`)
- *      requires that field to be declared;
- *   3. forwarding the parameter to another `ref` parameter (or calling a
- *      `ref self` method on the parameter itself) requires the callee's
- *      declared set to be a subset of the caller's.
- * An un-annotated `ref` parameter is a wildcard: every declared-set rule
- * passes (today's whole-owner invalidation), and the only consequence is a
- * lint warning when the body actually mutates a heap-bearing field through
- * it — the hook the editor quick fix uses to offer a set.
+ *   2. a mutator call on a field of the receiver (`self.items.push(…)`), or
+ *      passing one as a `ref` argument, requires that field to be declared;
+ *   3. calling another `ref self` method on the receiver requires the
+ *      callee's declared set to be a subset of the caller's, and passing the
+ *      receiver itself as a `ref` argument requires no set at all.
+ * An un-annotated `ref self` is a wildcard: every rule passes, and a call ends
+ * every borrow taken from the object.
  *
  * The same tracking answers the idle-ref lint: a `ref` parameter that is
  * never written through (not even by a forwarded mutable borrow) has no
@@ -57,12 +56,6 @@ export interface RefParamWrite {
 	fields: Set<string>;
 	/** An unknown effect: a wildcard callee may change any field. */
 	whole: boolean;
-	/**
-	 * The unknown effect came from an un-annotated LIBRARY method. The design
-	 * accepts coarse library mutators, so no lint is emitted for the caller
-	 * (it also blocks the `{}` suggestion — nothing is proven).
-	 */
-	library_unknown?: boolean;
 	/** ANY write through the alias (scalar writes included) — idle-ref lint. */
 	wrote: boolean;
 	/** The owning function is System-library code — never linted. */
@@ -119,13 +112,11 @@ export function record_undeclared_write(
 	param: ParameterNode,
 	func_name: string,
 	field: string | undefined,
-	library_unknown = false,
 ): void {
 	const entry = ensure_ref_param_write(status, param, func_name);
 	entry.wrote = true;
 	if (field === undefined) {
 		entry.whole = true;
-		if (library_unknown) entry.library_unknown = true;
 	} else {
 		entry.fields.add(field);
 	}
@@ -479,7 +470,7 @@ export function verify_field_effects_at_assignment(
 		if (!is_struct_type(param.type, status)) return;
 		if (declared === undefined) {
 			// No set covers it, so there is nothing to advise.
-			record_undeclared_write(status, param, func_name, undefined, true);
+			record_undeclared_write(status, param, func_name, undefined);
 			return;
 		}
 		add_field_effects_error(
@@ -562,7 +553,7 @@ export function verify_field_effects_at_receiver_call(
 		// name the fields (a `{}` callee displaces nothing; a wildcard callee
 		// is unknown).
 		if (callee_set === undefined) {
-			record_undeclared_write(status, param, func_name, undefined, !!callee.is_library);
+			record_undeclared_write(status, param, func_name, undefined);
 		} else {
 			for (const field of callee_set) {
 				record_undeclared_write(status, param, func_name, field);
@@ -592,10 +583,10 @@ export function verify_field_effects_at_receiver_call(
 }
 
 /**
- * Rule 3 at a `ref` argument: forwarding the current function's set-bound
- * parameter (or a field path into it) to another `ref` parameter requires
- * the callee's declared set to be a subset of the caller's. Wildcard callers
- * (un-annotated) pass everything.
+ * Rule 3 at a `ref` argument: a `ref` parameter may change anything in what
+ * it is passed, so a set-bound receiver can't be forwarded whole, and a field
+ * of it only when the set names that field. Wildcard callers (un-annotated)
+ * pass everything.
  */
 export function verify_field_effects_at_ref_arg(
 	argument: BaseNode,
@@ -619,19 +610,8 @@ export function verify_field_effects_at_ref_arg(
 	if (callee_func && callee_func === status.current_function) return;
 	const declared = param.field_set;
 	if (declared === undefined) {
-		// Wildcard caller: record the callee's effect so the lint can name it
-		// (a `{}` callee displaces nothing; a wildcard callee is unknown).
-		if (located.path.length) {
-			if (callee_param.field_set === undefined || callee_param.field_set.length > 0) {
-				record_undeclared_write(status, param, func_name, located.path[0]);
-			}
-		} else if (callee_param.field_set === undefined) {
-			record_undeclared_write(status, param, func_name, undefined, !!callee_func?.is_library);
-		} else {
-			for (const field of callee_param.field_set) {
-				record_undeclared_write(status, param, func_name, field);
-			}
-		}
+		// Wildcard caller: the callee may change anything in what it is passed.
+		record_undeclared_write(status, param, func_name, located.path[0]);
 		return;
 	}
 
@@ -651,42 +631,12 @@ export function verify_field_effects_at_ref_arg(
 		return;
 	}
 
-	if (callee_param.field_set === undefined) {
-		add_field_effects_error(
-			status,
-			"field_set_escapes",
-			`passing '${located.root}' to ref parameter '${callee_param.name}' escapes this function's declared fields — the callee declares no field set, so it may change any field of '${located.root}' ('${func_name}' narrows it to ${display_field_set(declared)}); declare a set on '${callee_param.name}' or widen this one`,
-			start,
-			undefined,
-		);
-		return;
-	}
-	const outside = callee_param.field_set.filter((f) => !declared.includes(f));
-	if (!outside.length) return;
+	const callee = callee_func?.name ? `'${callee_func.name}'` : "the function";
 	add_field_effects_error(
 		status,
 		"field_set_escapes",
-		`'${callee_param.name}' may change ${outside.map((f) => `'${f}'`).join(", ")} through '${located.root}', which '${func_name}' does not declare`,
+		`passing '${located.root}' to ref parameter '${callee_param.name}' may change any field of it, but '${func_name}' declares ${display_field_set(declared)} — make ${callee} a method that declares what it changes, or remove this set`,
 		start,
-		field_set_quick_fix(param, outside),
-	);
-}
-
-/**
- * Whether two declared field sets expose PROVABLY DISJOINT storage of an
- * aliased object — the gate for the aliasing relaxation: `attack(ref x, ref
- * x)` is allowed when both `ref` parameters declare sets and no field of one
- * set covers a field of the other (displacing `items` cannot dangle a borrow
- * taken through `other`). Either side missing a set is a wildcard — it may
- * displace anything, so it intersects everything and the aliasing rejection
- * stands (today's behavior). An empty set displaces nothing, so it is
- * disjoint with everything. Ownership parameters (`var`/`mv`) never
- * participate: they own the shared object, and no field precision makes
- * freeing it twice-aliased safe.
- */
-export function declared_sets_disjoint(a?: string[], b?: string[]): boolean {
-	if (a === undefined || b === undefined) return false; // wildcard displaces anything
-	return !a.some((fa) =>
-		b.some((fb) => fa === fb || fa.startsWith(`${fb}.`) || fb.startsWith(`${fa}.`)),
+		undefined,
 	);
 }

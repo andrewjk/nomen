@@ -200,7 +200,7 @@ pub mv struct Sha512 {
 }
 
 // Append a 64-bit word to sb as eight big-endian bytes.
-func append_word64 = (ref StringBuilder sb {}, uint64 word) {
+func append_word64 = (ref StringBuilder sb, uint64 word) {
 	var shift = 56
 	while shift >= 0; shift -= 8 {
 		const b = ((word >> (shift as uint64)) & 0xFF) as int

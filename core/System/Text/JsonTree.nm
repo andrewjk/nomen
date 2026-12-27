@@ -211,7 +211,7 @@ pub mv struct JsonTree {
 	// The parse path's store for an escaped string: the builder's bytes are appended
 	// to the arena and the builder is truncated, keeping its buffer for the next
 	// escaped string.
-	func take_text = (ref self { nodes, arena }, int idx, ref StringBuilder sb {}) {
+	func take_text = (ref self { nodes, arena }, int idx, ref StringBuilder sb) {
 		if idx < 0 || idx >= self.nodes.length {
 			panic("index out of range")
 		}

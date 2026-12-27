@@ -20,11 +20,11 @@
  * 		self.grid = mv grid
  * 	}
  *
- * 	pub func start = (ref self, ref Window win {}) {
+ * 	pub func start = (ref self, ref Window win) {
  * 		win.set_content(ref self.grid)
  * 	}
  *
- * 	func clicked = (ref self, ref Window win {}) {
+ * 	func clicked = (ref self, ref Window win) {
  * 		self.btn.set_title("Thanks")
  * 	}
  * }
@@ -63,14 +63,14 @@ pub trait App {
 	/**
 	 * Called once before the window is shown. Register layout roots (`win.set_content`) here.
 	 **/
-	func start = (ref self, ref Window win {}) {
+	func start = (ref self, ref Window win) {
 	}
 
 	/**
 	 * Called every frame until the window closes, with that frame's input in `ev`. Poll
 	 * values and react to input that no handler covers here.
 	 **/
-	func frame = (ref self, ref Window win {}, FrameEvents ev) {
+	func frame = (ref self, ref Window win, FrameEvents ev) {
 	}
 
 	/**
@@ -86,7 +86,7 @@ pub trait App {
 	// in this one slot — the App contract never grows with the event
 	// catalog. Conformers without registrations inherit this empty default
 	// (trait defaults have precedent: `Enumerable.length`).
-	func handle_events = (ref self, ref Window win {}) {
+	func handle_events = (ref self, ref Window win) {
 	}
 
 	/**
@@ -99,7 +99,7 @@ pub trait App {
 	// synthesized override, whose arms dispatch the id to the app's handler.
 	// The borrow flows down per call; nothing outlives it. Default-empty,
 	// like `handle_events`.
-	func run_handler = (ref self, int id, ref Window win {}) {
+	func run_handler = (ref self, int id, ref Window win) {
 	}
 
 	/**
@@ -107,7 +107,7 @@ pub trait App {
 	 * window open (to ask about unsaved changes, say). The default allows the close.
 	 * `win.close()` doesn't ask.
 	 **/
-	func close_requested = (ref self, ref Window win {}, out bool) {
+	func close_requested = (ref self, ref Window win, out bool) {
 		return true
 	}
 }

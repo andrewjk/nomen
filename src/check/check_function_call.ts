@@ -1070,11 +1070,9 @@ export default function check_function_call(
 				// A for-of body may not hand its iterated container out
 				// mutably (`grow(ref xs)` inside `for x of xs`).
 				enforce_not_iterated(ref_owner, status, param.start, root_and_path_of(param)?.path);
-				// Field-scoped invalidation (FIELD_EFFECTS.md): a callee that
-				// declares a field set (`{ … }`) on this parameter poisons only the
-				// borrows taken through those fields of the argument; an
-				// un-annotated parameter is a wildcard (whole owner).
-				invalidate_borrows_of(status, ref_owner, func_param?.field_set);
+				// Only a method's receiver can declare what it replaces
+				// (FIELD_EFFECTS.md), so every borrow from the argument ends.
+				invalidate_borrows_of(status, ref_owner);
 				// The callee may also WRITE a scalar ref argument (`ref int i`);
 				// a place stamp naming it (`items[i]`) and its `!=` facts die.
 				if (param_value) downgrade_place_stamps(param_value, status);

@@ -1185,3 +1185,31 @@ busy, so compare within a row only.
 - **Typed JSON**: `float.write_decimal` counts its zeros with branches. Counting
   them without is slower on both backends (265 to 289, C 242 to 249), and shorter
   code for `trailing_zeros`, `load_word` and `store_word` is no faster.
+
+## `from`: say which field a `ref out` method lends
+
+`var t = book.first()` borrows the whole of `book`, so any call that may replace a field of
+`book` ends the borrow, even `ref self { notes }` when `first` only ever returns something from
+`titles`. A direct borrow (`book.titles.at(0)`) keeps its field; a method call loses it, because
+only the body knows. The workarounds are `.copy()` and fetching it again.
+
+The method could say it (discussed 2026-12-27, not started):
+
+```
+pub func first = (self, ref out string from self.titles) {
+    return self.titles.at_or_panic(0)
+}
+```
+
+- A borrow from the call ends only when something listed after `from` may be replaced.
+- Every `return` has to come from a listed place, checked in the body.
+- With no `from`, nothing changes: the result borrows the whole object.
+- A trait method's implementation may list fewer places than the trait, never more.
+- Not braces: `{ titles }` already means "may replace `titles`".
+
+It only helps where the changing method declares its set (`ref self { notes }`). Passing the
+object to a `ref` parameter ends every borrow either way. Start with fields of `self`. Later it
+could name parameters (`from a`, `from self.items, fallback`), where a result is now tied to
+every argument, and the view return in "Borrowed-or-owned string fields need multi-source view
+returns" above is the same clause. The cost is that a public signature names a field, maybe a
+private one, and that it is optional lifetime syntax, which Nomen otherwise doesn't have.

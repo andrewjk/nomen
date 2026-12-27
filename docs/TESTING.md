@@ -60,7 +60,7 @@ never skipped silently.
 ### Discovery rules
 
 - A **test function** is a file-scope `pub func <name> = (ref Tester t)`. The
-  parameter can have any name, and an empty field set (`ref Tester t {}`).
+  parameter can have any name.
 - A function in a `*.test.nm` file that **looks like a test but isn't** is an
   error (`test_function_signature`): a `pub` function named `test_…` or
   `bench_…`, or taking only a `Tester`, that has other parameters, a result or

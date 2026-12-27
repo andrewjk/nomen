@@ -19,7 +19,7 @@ function server_program(port: number, request: string, respond: string, timeout_
 import System
 import System::Net
 
-func serve_one = (ref HttpServer server {}) {
+func serve_one = (ref HttpServer server) {
 	var conn = server.accept() !! return
 	${timeout_ms ? `conn.timeout_ms = ${timeout_ms}` : ""}
 	match conn.read_request() {
@@ -122,7 +122,7 @@ describe("HttpServer", () => {
 import System
 import System::Net
 
-func serve = (ref HttpServer server {}) {
+func serve = (ref HttpServer server) {
 	var conn = server.accept() !! return
 	conn.timeout_ms = 2000
 	while conn.keep_alive() {
@@ -238,7 +238,7 @@ ${sends.map((x) => `\t\tvar _ = c.send("${x}")`).join("\n")}
 import System
 import System::Net
 
-func serve = (ref HttpServer server {}) {
+func serve = (ref HttpServer server) {
 	var conn = server.accept() !! return
 	match conn.read_request() {
 		case .ok(req) {
@@ -274,7 +274,7 @@ pub func main = () {
 import System
 import System::Net
 
-func serve_one = (ref HttpServer server {}, string path) {
+func serve_one = (ref HttpServer server, string path) {
 	var conn = server.accept() !! return
 	match conn.read_request() {
 		case .ok(req) {
@@ -285,7 +285,7 @@ func serve_one = (ref HttpServer server {}, string path) {
 	}
 }
 
-func fetch = (ref HttpServer server {}, string path) {
+func fetch = (ref HttpServer server, string path) {
 	async {
 		const handler = Coroutine(serve_one(ref server, path)).start()
 		var c = Tcp.connect("127.0.0.1", 18124)
@@ -354,7 +354,7 @@ pub func main = () {
 import System
 import System::Net
 
-func serve = (ref HttpServer server {}, int count) {
+func serve = (ref HttpServer server, int count) {
 	var n = 0
 	while n < count {
 		var conn = server.accept() !! return
@@ -428,7 +428,7 @@ pub func main = () {
 import System
 import System::Net
 
-func serve = (ref HttpServer server {}, int count) {
+func serve = (ref HttpServer server, int count) {
 	var n = 0
 	while n < count {
 		var conn = server.accept() !! return

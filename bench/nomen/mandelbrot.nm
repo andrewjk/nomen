@@ -260,7 +260,7 @@ mv struct Md5 {
 }
 
 // Append a 32-bit word to sb as four little-endian bytes.
-func append_word = (ref StringBuilder sb {}, int w) {
+func append_word = (ref StringBuilder sb, int w) {
 	sb.append_char((w & 0xFF) as char)
 	sb.append_char(((w >> 8) & 0xFF) as char)
 	sb.append_char(((w >> 16) & 0xFF) as char)

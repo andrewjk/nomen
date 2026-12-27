@@ -74,14 +74,11 @@ paths:
   invalidate each other. One boundary: the same object may not arrive as
   two `ref` parameters of one call — `attack(ref list, ref list)` is
   rejected ("Aliasing: 'list' passed as both 'a' and 'b' — mutable
-  parameter aliasing can cause use-after-free") — UNLESS both parameters
-  declare field sets and the sets are provably disjoint (2026-11-09, the
-  declared-effects machinery: displacing `items` cannot dangle anything
-  borrowed through `other`). A wildcard parameter keeps the rejection; an
-  ownership (`var`/`mv`) parameter always rejects — it frees the shared
-  object, which no field precision makes safe. Aliasing freedom is a
-  local-alias affair, and now a declared-effect affair, not a signature
-  affair. The rule (`src/check/utils/param_aliasing.ts`) covers any pair
+  parameter aliasing can cause use-after-free"). From 2026-11-09 to
+  2026-12-27 two parameters with disjoint declared field sets were
+  accepted; now only `ref self` can declare a set, which still lets a method
+  take a part of its own object that its set doesn't name. The rule
+  (`src/check/utils/param_aliasing.ts`) covers any pair
   where one side can free: a plain borrow beside a `ref`, the receiver, and
   a field of the same object (`f(ref b, b.items)`), in either order.
 - **Box-field reads are borrows** rooted at the owner variable
@@ -310,8 +307,7 @@ pub func main = () {
 ```
 
 (The parameter-spelled version — `attack(ref list, ref list)` — is
-rejected for un-annotated params; with disjoint declared field sets on
-both parameters it is accepted — see the aliasing note above.)
+rejected — see the aliasing note above.)
 
 **2. Use-after-free caught at compile time** (`world.entities = new Vec;
 first_ref.hp`). Both halves, because Nomen's answer differs by shape. The
@@ -635,9 +631,9 @@ compile-time bounds contracts could extend to index-disjointness proofs
 2. **Mutable-in-Immutable** — the contract half shipped piecemeal (see the
    residuals note in FOLLOWUP.md). `world.entities[]`-and-nothing-else is
    spelled as a declared field set (`ref self { entities }` — body-verified,
-   signature-is-the-whole-truth), the call-site distinctness as the aliasing
-   relaxation for disjoint sets, and element-level mutation-without-
-   displacement as place-scoped List slot writes (2026-11-09). What remains
+   signature-is-the-whole-truth), the call-site distinctness as a receiver
+   sharing its object with a part its set doesn't name, and element-level
+   mutation-without-displacement as place-scoped List slot writes (2026-11-09). What remains
    is syntax-gated: declaration-level place effects (`{ entities[i] }`) so
    wrapper methods pass place precision through to callers, and the
    optimizer (noalias) half, which the C backend's per-pointer `restrict`
@@ -784,10 +780,9 @@ Mapped onto the lists above:
 - **Shortfall 5 (exclusivity):** Ante's `Mutate 'p` call-site
   distinctness is a place-precise refinement of Nomen's
   two-`ref`-param rejection — the gap over what Nomen has is precision,
-  not a missing guard. The precision piece landed 2026-11-09 for the
-  declared-shape: two aliased `ref` params with disjoint declared field
-  sets are accepted (`declared_sets_disjoint`); wildcards and ownership
-  params keep the rejection.
+  not a missing guard. Two aliased `ref` params with disjoint declared field
+  sets were accepted from 2026-11-09 until sets were limited to `ref self`
+  (2026-12-27).
 
 Not worth stealing, same as before plus: `imm`/`uniq` reference kinds
 (exclusivity via `mv` plus the async freeze covers Nomen; the want is

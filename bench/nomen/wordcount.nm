@@ -10,7 +10,7 @@ func next = (ref int seed, int below: below > 0, out int) {
 }
 
 // The word for a number: two letters for each digit in base 20.
-func append_word = (ref StringBuilder sb {}, int number, bool capital) {
+func append_word = (ref StringBuilder sb, int number, bool capital) {
 	const first = "bcdfghjklmnprstvwzbd"
 	const second = "aeiouaeiouaeiouaeiou"
 	var n = number

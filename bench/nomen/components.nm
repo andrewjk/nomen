@@ -31,7 +31,7 @@ func build_graph = (int nodes, int degree, mv out Graph) {
 }
 
 // One pass over every node; returns how many labels changed.
-func propagate = (Graph g, ref List<int> labels { items }, out int) {
+func propagate = (Graph g, ref List<int> labels, out int) {
 	var changed = 0
 	var v = 0
 	while v < labels.length && v + 1 < g.offsets.length {

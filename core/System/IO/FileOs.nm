@@ -73,7 +73,7 @@ internal struct FileOs {
 		int dir_fd,
 		string name,
 		bool follow,
-		ref FileInfo info {},
+		ref FileInfo info,
 		out int
 	) {
 		const result = calloc(1, 256)
@@ -105,7 +105,7 @@ internal struct FileOs {
 	/**
 	 * `read_info` for the open file `fd`.
 	 **/
-	internal unsafe func read_open_info = (int fd, ref FileInfo info {}, out int) {
+	internal unsafe func read_open_info = (int fd, ref FileInfo info, out int) {
 		const result = calloc(1, 256)
 		var failed = 0 as int32
 		#if META.platform == "linux" {
@@ -127,7 +127,7 @@ internal struct FileOs {
 	/**
 	 * Fill `info` from the `struct stat` (`struct statx` on Linux) at `result`.
 	 **/
-	internal unsafe func unpack_info = (uint64 result, ref FileInfo info {}) {
+	internal unsafe func unpack_info = (uint64 result, ref FileInfo info) {
 		const halves = result as ptr uint16
 		const words = result as ptr uint32
 		const longs = result as ptr int

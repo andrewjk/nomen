@@ -1316,7 +1316,7 @@ mv struct Scanner {
 	var hits = 0
 }
 
-func scan = (ref Scanner s {}, string text) {
+func scan = (ref Scanner s, string text) {
 	var i = 0
 	while i < text.length; i += 1 {
 		if text.at(i) == '<' {

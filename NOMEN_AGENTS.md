@@ -180,6 +180,9 @@ The return slot says who owns the result:
   `at`, `at_or`, `first`, `get`, … are `ref out`.
 
 Mutating the owner invalidates a `ref out` result; `.copy()` it to keep it.
+Passing the owner to a `ref` parameter counts as mutating all of it. A method
+can narrow that with the fields it may replace: `ref self { items }`, or
+`ref self {}` for none. No other parameter can have such a set.
 
 ### Nullable tracking is static
 

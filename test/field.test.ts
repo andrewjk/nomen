@@ -12,10 +12,11 @@ import parse_with_imports, { parse_raw, parse_program } from "./parse_with_impor
 
 describe("field_effects", () => {
 	/**
-	 * Declared field sets (docs/FIELD_EFFECTS.md): a `ref` parameter may declare
-	 * the fields it may displace — `ref Item item { name }`, `{}` for none. The
-	 * declaration is verified locally (three rules) and drives field-scoped
-	 * borrow invalidation at call sites; un-annotated parameters stay wildcards.
+	 * Declared field sets (docs/FIELD_EFFECTS.md): a method may declare the
+	 * fields of its receiver it may displace — `ref self { name }`, `{}` for
+	 * none. The declaration is verified locally (three rules) and drives
+	 * field-scoped borrow invalidation at call sites. An un-annotated `ref self`
+	 * is a wildcard, and so is every other `ref` parameter.
 	 */
 
 	function run(source: string): { errors: string[]; warnings: string[] } {
@@ -30,7 +31,7 @@ describe("field_effects", () => {
 		`Borrow '${borrow}' was invalidated by a mutation of its owner of '${owner}'; re-fetch it after the mutation`;
 
 	describe("parse: field sets", () => {
-		test("brace sets parse on ref params and ref self", () => {
+		test("brace sets parse on ref self", () => {
 			const r = run(`
 mv struct Box2 {
 	var int a = 0
@@ -40,20 +41,21 @@ mv struct Box2 {
 	func s = (ref self { a }) {
 		self.a = self.a + 1
 	}
-}
 
-func f = (ref Box2 x { a, b }) {
-	x.a = x.a + 1
-	x.b = x.b + 1
-}
-func g = (ref Box2 x {}) {
-	x.a = x.a + 1
+	func f = (ref self { a, b }) {
+		self.a = self.a + 1
+		self.b = self.b + 1
+	}
+
+	func g = (ref self {}) {
+		self.a = self.a + 1
+	}
 }
 
 pub func main = (Init init) {
 	var Box2 v = Box2()
-	f(ref v)
-	g(ref v)
+	v.f()
+	v.g()
 	v.s()
 }
 `);
@@ -64,38 +66,44 @@ pub func main = (Init init) {
 			const r = run(`
 mv struct Box2 {
 	var int a = 0
-}
 
-func f = (ref Box2 x { a, a }) {
-	x.a = x.a + 1
+	func f = (ref self { a, a }) {
+		self.a = self.a + 1
+	}
 }
 
 pub func main = (Init init) {
 	var Box2 v = Box2()
-	f(ref v)
+	v.f()
 }
 `);
 			expect(r.errors.some((m) => m.includes("Duplicate field 'a' in the field set"))).toBe(true);
 		});
 
-		test("a field set on a non-ref parameter is rejected", () => {
-			const r = run(`
+		test("a field set on any other parameter is rejected", () => {
+			for (const param of ["ref Box2 x { a }", "ref Box2 x {}", "Box2 x { a }", "ref int x {}"]) {
+				const source = `import System
+
 mv struct Box2 {
 	var int a = 0
 }
 
-func f = (Box2 x { a }) {
-	x.a = x.a + 1
+func f = (${param}, int by) {
+	Console.write("\\{by}")
 }
 
-pub func main = (Init init) {
-	var Box2 v = Box2()
-	f(v)
-}
-`);
-			expect(
-				r.errors.some((m) => m.includes("a field set is only allowed on a 'ref' parameter")),
-			).toBe(true);
+pub func main = (Init init) {}
+`;
+				const parsed = parse(source);
+				const error = parsed.errors.find((e) => e.code === "field_set_needs_self");
+				expect(error?.message, param).toBe(
+					"only a method's 'ref self' can declare a field set — remove it from 'x' ('nomen format' does this), or make the function a method",
+				);
+				const { replace_start, replace_end, replace_text } = error!.quick_fix!;
+				expect(source.slice(0, replace_start) + replace_text + source.slice(replace_end)).toBe(
+					source.replace(param, param.replace(/ \{.*/, "")),
+				);
+			}
 		});
 
 		test("a field set on a bare self is rejected", () => {
@@ -116,35 +124,19 @@ pub func main = (Init init) {
 			expect(r.errors.some((m) => m.includes("bare 'self' is a read-only receiver"))).toBe(true);
 		});
 
-		test("a field set requires a struct-typed ref parameter", () => {
-			const r = run(`
-func f = (ref int x {}) {
-	x = x + 1
-}
-
-pub func main = (Init init) {
-	var int n = 1
-	f(ref n)
-}
-`);
-			expect(
-				r.errors.some((m) => m.includes("a field set requires a struct-typed ref parameter")),
-			).toBe(true);
-		});
-
 		test("unknown field names are rejected", () => {
 			const r = run(`
 mv struct Box2 {
 	var int a = 0
-}
 
-func f = (ref Box2 x { nope }) {
-	x.a = x.a + 1
+	func f = (ref self { nope }) {
+		self.a = self.a + 1
+	}
 }
 
 pub func main = (Init init) {
 	var Box2 v = Box2()
-	f(ref v)
+	v.f()
 }
 `);
 			expect(r.errors.some((m) => m.includes("'Box2' has no field 'nope'"))).toBe(true);
@@ -319,11 +311,11 @@ pub func main = (Init init) {
 			);
 		});
 
-		test("a plain (value) struct receiver derives {} — no lint, composes with narrowed ref params", () => {
+		test("a plain (value) struct receiver derives {} — no lint, composes with narrowed callers", () => {
 			// Every field of a Copyable struct is value storage, so a wildcard
 			// `ref self` provably displaces nothing — the checker derives the
 			// empty set instead of asking for it: no lint, and the method is
-			// callable through a caller's `{}`-narrowed `ref` parameter.
+			// callable from a `{}`-narrowed one.
 			const r = run(`
 struct Pixel {
 	var int x
@@ -332,15 +324,15 @@ struct Pixel {
 	func set_x = (ref self, int v) {
 		self.x = v
 	}
-}
 
-func paint = (ref Pixel p {}) {
-	p.set_x(9)
+	func paint = (ref self {}) {
+		self.set_x(9)
+	}
 }
 
 pub func main = (Init init) {
 	var px = Pixel(1, 2)
-	paint(ref px)
+	px.paint()
 	Console.write("\\{px.x}")
 }
 `);
@@ -353,9 +345,8 @@ pub func main = (Init init) {
 		test("a view-field value struct keeps its wildcard — the field is displace-capable", () => {
 			// Views count as displace-capable (`field_can_displace`), so a value
 			// struct carrying one does NOT derive `{}`: the receiver stays a
-			// silent wildcard, and forwarding it through a `{}`-narrowed `ref`
-			// parameter is still rejected (the derivation must not make this
-			// compile).
+			// silent wildcard, and calling it from a `{}`-narrowed method is
+			// still rejected (the derivation must not make this compile).
 			const r = run(`
 struct Cursor {
 	var view string text
@@ -385,25 +376,25 @@ struct Cursor {
 	func rebind = (ref self) {
 		self.text = "xy"
 	}
-}
 
-func replot = (ref Cursor c {}) {
-	c.rebind()
+	func replot = (ref self {}) {
+		self.rebind()
+	}
 }
 
 pub func main = (Init init) {
 	var c = Cursor("abc")
-	replot(ref c)
+	c.replot()
 	Console.write("\\{c.text}")
 }
 `);
 			expect(forwarded.errors).toContain(
-				"calling 'rebind' may change any field of 'c' — the receiver declares no field set, but 'replot' narrows 'c' to an empty field set; declare a set on the receiver's parameter or widen this one",
+				"calling 'rebind' may change any field of 'self' — the receiver declares no field set, but 'replot' narrows 'self' to an empty field set; declare a set on the receiver's parameter or widen this one",
 			);
 		});
 	});
 
-	describe("free ref parameters", () => {
+	describe("owning receivers and ref parameters", () => {
 		const PROGRAM = `
 mv struct Inner {
 	var int n = 0
@@ -412,16 +403,16 @@ mv struct Inner {
 mv struct Item {
 	mv Box<Inner> inner
 	mv Box<Inner> spare
-}
 
-func touch = (ref Item item { inner }) {
-	item.inner = mv Box<Inner>(mv Inner())
+	func touch = (ref self { inner }) {
+		self.inner = mv Box<Inner>(mv Inner())
+	}
 }
 
 pub func main = (Init init) {
 	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
 	var Box<Inner> b = item.spare
-	touch(ref item)
+	item.touch()
 	Console.write("\\{b.n}")
 	item.spare = mv Box<Inner>(mv Inner())
 }
@@ -432,15 +423,25 @@ pub func main = (Init init) {
 			expect(r.errors).toEqual([]);
 		});
 
-		test("an un-annotated parameter still invalidates whole-owner", () => {
+		test("an un-annotated receiver invalidates whole-owner", () => {
 			const r = run(PROGRAM.replace(" { inner }", ""));
+			expect(r.errors).toEqual([INVALIDATED("b", "item")]);
+		});
+
+		test("passing the object to a function invalidates whole-owner", () => {
+			const r = run(
+				PROGRAM.replace(
+					"pub func main",
+					"func reset = (ref Item item) {\n\titem.touch()\n}\n\npub func main",
+				).replace("\titem.touch()\n\tConsole", "\treset(ref item)\n\tConsole"),
+			);
 			expect(r.errors).toEqual([INVALIDATED("b", "item")]);
 		});
 
 		test("rule 1: an undeclared heap-field write is an error", () => {
 			const r = run(PROGRAM.replace("{ inner }", "{}"));
 			expect(r.errors).toEqual([
-				"'touch' declares an empty field set, but the body writes item.inner",
+				"'touch' declares an empty field set, but the body writes self.inner",
 			]);
 		});
 
@@ -452,7 +453,7 @@ pub func main = (Init init) {
 			expect(fix?.title).toContain("'inner'");
 		});
 
-		test("rule 1: a whole-value reassignment through a set-bound parameter is an error", () => {
+		test("rule 1: a whole-value reassignment through a set-bound receiver is an error", () => {
 			const r = run(`
 mv struct Inner {
 	var int n = 0
@@ -460,18 +461,18 @@ mv struct Inner {
 
 mv struct Item {
 	mv Box<Inner> inner
-}
 
-func reset = (ref Item item {}) {
-	item = mv Item(mv Box<Inner>(mv Inner()))
+	func reset = (ref self {}) {
+		self = mv Item(mv Box<Inner>(mv Inner()))
+	}
 }
 
 pub func main = (Init init) {
 	var Item item = Item(mv Box<Inner>(mv Inner()))
-	reset(ref item)
+	item.reset()
 }
 `);
-			expect(r.errors.some((m) => m.includes("the body reassigns 'item'"))).toBe(true);
+			expect(r.errors.some((m) => m.includes("the body reassigns 'self'"))).toBe(true);
 		});
 
 		test("rule 2: a mutator on an undeclared field is an error", () => {
@@ -487,19 +488,19 @@ mv struct Inner {
 mv struct Item {
 	mv Box<Inner> inner
 	mv Box<Inner> other
-}
 
-func touch = (ref Item item {}) {
-	item.inner.bump()
+	func touch = (ref self {}) {
+		self.inner.bump()
+	}
 }
 
 pub func main = (Init init) {
 	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
-	touch(ref item)
+	item.touch()
 }
 `);
 			expect(
-				r.errors.some((m) => m.includes("the body calls a mutating method on item.inner")),
+				r.errors.some((m) => m.includes("the body calls a mutating method on self.inner")),
 			).toBe(true);
 		});
 
@@ -516,16 +517,16 @@ mv struct Inner {
 mv struct Item {
 	mv Box<Inner> inner
 	mv Box<Inner> other
-}
 
-func touch = (ref Item item { inner }) {
-	item.inner.bump()
+	func touch = (ref self { inner }) {
+		self.inner.bump()
+	}
 }
 
 pub func main = (Init init) {
 	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
 	var Box<Inner> o = item.other
-	touch(ref item)
+	item.touch()
 	Console.write("\\{o.n}")
 	item.other = mv Box<Inner>(mv Inner())
 }
@@ -533,19 +534,16 @@ pub func main = (Init init) {
 			expect(r.errors).toEqual([]);
 		});
 
-		test("rule 3: forwarding to a wider ref parameter is an error", () => {
+		test("rule 3: calling a wider method is an error", () => {
 			const r = run(
 				PROGRAM.replace(
-					`func touch = (ref Item item { inner }) {
-	item.inner = mv Box<Inner>(mv Inner())
-}`,
-					`func widen = (ref Item item { inner, spare }) {
-	item.spare = mv Box<Inner>(mv Inner())
-}
+					"self.inner = mv Box<Inner>(mv Inner())\n\t}",
+					`self.widen()
+	}
 
-func touch = (ref Item item { inner }) {
-	widen(ref item)
-}`,
+	func widen = (ref self { inner, spare }) {
+		self.spare = mv Box<Inner>(mv Inner())
+	}`,
 				),
 			);
 			expect(r.errors.some((m) => m.includes("'spare'") && m.includes("does not declare"))).toBe(
@@ -553,27 +551,32 @@ func touch = (ref Item item { inner }) {
 			);
 		});
 
-		test("rule 3: a wildcard callee is an error for a set-bound parameter", () => {
+		test("rule 3: a receiver with a set can't be passed to a ref parameter", () => {
+			const consume = "func consume = (ref Item item) {\n\titem.touch()\n}\n\npub func main";
 			const r = run(
-				PROGRAM.replace(
-					`func touch = (ref Item item { inner }) {
-	item.inner = mv Box<Inner>(mv Inner())
-}`,
-					`func consume = (ref Item item) {
-	item.inner = mv Box<Inner>(mv Inner())
-}
-
-func touch = (ref Item item { inner }) {
-	consume(ref item)
-}`,
+				PROGRAM.replace("self.inner = mv Box<Inner>(mv Inner())", "consume(ref self)").replace(
+					"pub func main",
+					consume,
 				),
 			);
-			expect(
-				r.errors.some(
-					(m) =>
-						m.includes("the callee declares no field set") && m.includes("may change any field"),
-				),
-			).toBe(true);
+			expect(r.errors).toEqual([
+				"passing 'self' to ref parameter 'item' may change any field of it, but 'touch' declares { inner } — make 'consume' a method that declares what it changes, or remove this set",
+			]);
+		});
+
+		test("rule 2: a field passed to a ref parameter has to be declared", () => {
+			const program = PROGRAM.replace(
+				"self.inner = mv Box<Inner>(mv Inner())",
+				"swap(ref self.inner)",
+			).replace(
+				"pub func main",
+				"func swap = (ref Box<Inner> inner) {\n\tinner.n = 3\n}\n\npub func main",
+			);
+			expect(run(program).errors).toEqual([]);
+			expect(run(program.replace("{ inner }", "{ spare }")).errors).toEqual([
+				"'touch' declares { spare }, but the body passes self.inner by reference",
+				INVALIDATED("b", "item"),
+			]);
 		});
 
 		test("rule 3: a subset callee passes", () => {
@@ -585,87 +588,23 @@ mv struct Inner {
 mv struct Item {
 	mv Box<Inner> inner
 	mv Box<Inner> spare
-}
 
-func narrow = (ref Item item { inner }) {
-	item.inner = mv Box<Inner>(mv Inner())
-}
+	func narrow = (ref self { inner }) {
+		self.inner = mv Box<Inner>(mv Inner())
+	}
 
-func touch = (ref Item item { inner, spare }) {
-	item.spare = mv Box<Inner>(mv Inner())
-	narrow(ref item)
+	func touch = (ref self { inner, spare }) {
+		self.spare = mv Box<Inner>(mv Inner())
+		self.narrow()
+	}
 }
 
 pub func main = (Init init) {
 	var Item item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
-	touch(ref item)
+	item.touch()
 }
 `);
 			expect(r.errors).toEqual([]);
-		});
-
-		test("wildcard hint: a body that mutates a heap field without a set warns", () => {
-			const r = run(
-				PROGRAM.replace(" { inner }", "").replace(
-					`	var Box<Inner> b = item.spare
-	touch(ref item)
-	Console.write("\\{b.n}")
-	item.spare = mv Box<Inner>(mv Inner())`,
-					`	touch(ref item)
-	item.spare = mv Box<Inner>(mv Inner())
-	Console.write("\\{item.spare.n}")`,
-				),
-			);
-			expect(r.errors).toEqual([]);
-			expect(r.warnings).toContain(
-				"Ref parameter 'item' changes 'inner' through the alias without declaring it — add '{ inner }' to narrow invalidation for callers",
-			);
-		});
-
-		test("idle-ref lint: a ref parameter with {} that is never written through warns", () => {
-			const r = run(`
-struct Item {
-	var int n
-}
-
-func read = (ref Item item {}, out int) {
-	return item.n
-}
-
-pub func main = (Init init) {
-	var Item item = Item(7)
-	Console.write("\\{read(ref item)}")
-}
-`);
-			expect(r.errors).toEqual([]);
-			expect(r.warnings).toContain(
-				"Ref parameter 'item' is only read — drop 'ref' and the field set here, and 'ref' where it is passed",
-			);
-		});
-
-		test("idle-ref lint: an owning reader with {} suggests a plain parameter", () => {
-			const r = run(`
-mv struct Inner {
-	var int n = 0
-}
-
-mv struct Item {
-	mv Box<Inner> inner
-}
-
-func read = (ref Item item {}, out int) {
-	return item.inner.n
-}
-
-pub func main = (Init init) {
-	var Item item = Item(mv Box<Inner>(mv Inner()))
-	Console.write("\\{read(ref item)}")
-}
-`);
-			expect(r.errors).toEqual([]);
-			expect(r.warnings).toContain(
-				"Ref parameter 'item' is only read — drop 'ref' and the field set here, and 'ref' where it is passed",
-			);
 		});
 
 		test("un-annotated owning reader suggests a plain parameter", () => {
@@ -714,25 +653,37 @@ pub func main = (Init init) {
 			);
 		});
 
-		test("un-annotated scalar mutator suggests {}", () => {
+		test("a function that changes its ref parameter gets no advice", () => {
 			const r = run(`
+mv struct Inner {
+	var int n = 0
+}
+
 mv struct Item {
 	var int n
+	mv Box<Inner> inner
 }
 
 func bump = (ref Item item) {
 	item.n = item.n + 1
 }
 
+func reset = (ref Item item) {
+	item.inner = mv Box<Inner>(mv Inner())
+}
+
+func forward = (ref Item item) {
+	reset(ref item)
+}
+
 pub func main = (Init init) {
-	var Item item = Item(0)
+	var Item item = Item(0, mv Box<Inner>(mv Inner()))
 	bump(ref item)
+	forward(ref item)
 }
 `);
 			expect(r.errors).toEqual([]);
-			expect(r.warnings).toContain(
-				"Ref parameter 'item' displaces no heap field — declare an empty field set ('ref Item item {}') so calls keep callers' borrows alive",
-			);
+			expect(r.warnings.filter((m) => m.includes("Ref parameter"))).toEqual([]);
 		});
 
 		test("a ref string forwarded to a ref callee gets no field-set advice", () => {
@@ -754,40 +705,6 @@ pub func main = (Init init) {
 			expect(r.warnings.filter((w) => w.includes("field"))).toEqual([]);
 		});
 
-		test("forwarding to a wildcard callee keeps the param unknown (no {} advice)", () => {
-			const r = run(`
-mv struct Item {
-	var int n
-	mv Box<Inner> inner
-}
-
-mv struct Inner {
-	var int x = 0
-}
-
-func reset = (ref Item item) {
-	item.inner = mv Box<Inner>(mv Inner())
-}
-
-func forward = (ref Item item) {
-	reset(ref item)
-}
-
-pub func main = (Init init) {
-	var Item item = Item(0, mv Box<Inner>(mv Inner()))
-	forward(ref item)
-}
-`);
-			expect(r.errors).toEqual([]);
-			const forward_warning = r.warnings.find(
-				(m) =>
-					m.includes("'forward'") ||
-					(m.includes("Ref parameter 'item'") && m.includes("any field")),
-			);
-			expect(forward_warning).toBeDefined();
-			expect(r.warnings.some((m) => m.includes("displaces no heap field"))).toBe(false);
-		});
-
 		test("forwarding the parameter as a ref argument counts as use", () => {
 			const r = run(`
 struct Item {
@@ -795,11 +712,11 @@ struct Item {
 	var int total
 }
 
-func nudge = (ref Item item {}) {
+func nudge = (ref Item item) {
 	item.count = item.count + 1
 }
 
-func forward = (ref Item item {}) {
+func forward = (ref Item item) {
 	nudge(ref item)
 }
 
@@ -877,11 +794,11 @@ pub func main = (Init init) {
 
 		test("not made for a trait method or a function used as a value", () => {
 			const trait_method = `trait Visitor {
-	func visit = (self, ref Tree tree {})
+	func visit = (self, ref Tree tree)
 }
 
 struct Printer: Visitor {
-	pub func visit = (self, ref Tree tree {}) {
+	pub func visit = (self, ref Tree tree) {
 		Console.write("\\{tree.size}")
 	}
 }`;
@@ -1075,15 +992,15 @@ mv struct Inner {
 mv struct Item {
 	mv Box<Inner> inner
 	mv Box<Inner> spare
-}
 
-func touch = (${param}) {
-	${body}
+	func touch = (${param}) {
+		${body}
+	}
 }
 
 pub func main = (Init init) {
 	var item = Item(mv Box<Inner>(mv Inner()), mv Box<Inner>(mv Inner()))
-	touch(ref item)
+	item.touch()
 }
 `;
 
@@ -1094,7 +1011,7 @@ pub func main = (Init init) {
 		const source = PROGRAM(param, body);
 		const first = parse(source, system, "/tmp/probe.nomen", { allow_internal: true });
 		// Same family selector as the inline tests below: this file's fixes edit
-		// parameter field sets (the lint warnings), and the checker's own
+		// receivers' field sets (the lint warnings), and the checker's own
 		// declared-set errors carry the same kind of fix.
 		const diag = [...first.errors, ...first.warnings].find(
 			(d) =>
@@ -1118,13 +1035,6 @@ pub func main = (Init init) {
 	}
 
 	describe("declared-effect quick fixes", () => {
-		test("un-annotated parameter: insert a new clause", () => {
-			const result = apply_quick_fix("ref Item item", "item.inner = mv Box<Inner>(mv Inner())");
-			expect(result.signature).toBe("func touch = (ref Item item { inner }) {");
-			expect(result.errors).toEqual([]);
-			expect(result.warning_gone).toBe(true);
-		});
-
 		test("ref self: the quick fix edits the receiver's set", () => {
 			const source = `import System
 
@@ -1175,39 +1085,17 @@ pub func main = (Init init) {
 
 		test("existing set: extend it inside the braces", () => {
 			const result = apply_quick_fix(
-				"ref Item item { spare }",
-				"item.inner = mv Box<Inner>(mv Inner())",
+				"ref self { spare }",
+				"self.inner = mv Box<Inner>(mv Inner())",
 			);
-			expect(result.signature).toBe("func touch = (ref Item item { spare, inner }) {");
+			expect(result.signature).toBe("	func touch = (ref self { spare, inner }) {");
 			expect(result.errors).toEqual([]);
 		});
 
 		test("empty braces: insert the fields inside them", () => {
-			const result = apply_quick_fix("ref Item item {}", "item.inner = mv Box<Inner>(mv Inner())");
-			expect(result.signature).toBe("func touch = (ref Item item { inner }) {");
+			const result = apply_quick_fix("ref self {}", "self.inner = mv Box<Inner>(mv Inner())");
+			expect(result.signature).toBe("	func touch = (ref self { inner }) {");
 			expect(result.errors).toEqual([]);
-		});
-
-		test("multi-field sets render comma-separated", () => {
-			const source = PROGRAM(
-				"ref Item item",
-				`	item.inner = mv Box<Inner>(mv Inner())
-	item.spare = mv Box<Inner>(mv Inner())`,
-			).replace("pub func main = (Init init) {", "pub func main = (Init init) {");
-			const first = parse(source, system, "/tmp/probe.nomen", { allow_internal: true });
-			// The declared-effect diagnostics this file tests: their quick fixes
-			// edit parameter field sets. Quick-fix-carrying lints with earlier
-			// source positions exist (the redundant-type-annotation lint), so the
-			// selector names the family instead of taking the first fix.
-			const diag = [...first.errors, ...first.warnings].find(
-				(d) =>
-					!!d.quick_fix &&
-					(d.message.startsWith("Ref parameter") ||
-						d.message.startsWith("Method receiver") ||
-						d.message.includes("but the body writes")),
-			);
-			// Two undeclared writes accumulate into one set with sorted fields.
-			expect(diag?.quick_fix?.insert_text).toBe(" { inner, spare }");
 		});
 
 		test("un-annotated scalar mutator: declare `{}`", () => {
@@ -1215,15 +1103,15 @@ pub func main = (Init init) {
 
 mv struct Item {
 	var int n
-}
 
-func touch = (ref Item item) {
-	item.n = item.n + 1
+	func touch = (ref self) {
+		self.n = self.n + 1
+	}
 }
 
 pub func main = (Init init) {
 	var Item item = Item(0)
-	touch(ref item)
+	item.touch()
 }
 `;
 			const first = parse(source, system, "/tmp/probe.nomen", { allow_internal: true });
@@ -1244,11 +1132,11 @@ pub func main = (Init init) {
 			const edited =
 				source.slice(0, fix.insert_offset!) + fix.insert_text + source.slice(fix.insert_offset!);
 			expect(edited.split("\n").find((l) => l.includes("func touch"))).toBe(
-				"func touch = (ref Item item {}) {",
+				"	func touch = (ref self {}) {",
 			);
 			const second = parse(edited, system, "/tmp/probe.nomen", { allow_internal: true });
 			expect(second.errors).toEqual([]);
-			expect(second.warnings.filter((w) => w.message.startsWith("Ref parameter"))).toEqual([]);
+			expect(second.warnings.filter((w) => w.message.startsWith("Method receiver"))).toEqual([]);
 		});
 
 		test("un-annotated ref self reader: quick fix uses bare self", () => {
