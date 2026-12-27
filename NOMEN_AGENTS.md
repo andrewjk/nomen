@@ -9,6 +9,8 @@ guide for coding agents working in it.
 nomen run                 # build + run src/main.nm
 nomen build               # build only (no run); emits build/
 nomen check               # parse + type-check only (fastest verification)
+nomen check --fix         # apply the compiler's safe fixes, then check again
+nomen check --json        # diagnostics as JSON, with positions and suggested edits
 nomen test                # discover and run every *.test.nm
 nomen format              # reformat every .nm file in place
 nomen docs                # generate markdown docs into docs/

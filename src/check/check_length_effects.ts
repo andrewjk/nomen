@@ -486,10 +486,16 @@ function declare_effect_quick_fix(func: FunctionNode, path: string): QuickFix | 
 	if (func.out_end !== undefined) {
 		return {
 			title,
+			changes_signature: true,
 			insert_offset: func.out_end,
 			insert_text: func.out_has_contract ? ` && ${term}` : `: ${term}`,
 		};
 	}
 	if (func.params_end === undefined) return undefined;
-	return { title, insert_offset: func.params_end, insert_text: `, out: ${term}` };
+	return {
+		title,
+		changes_signature: true,
+		insert_offset: func.params_end,
+		insert_text: `, out: ${term}`,
+	};
 }

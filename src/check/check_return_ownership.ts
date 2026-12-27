@@ -199,6 +199,7 @@ function drop_ref_quick_fix(func: FunctionNode, type: string): QuickFix | undefi
 	if (func.return_slot_start === undefined || func.out_start === undefined) return undefined;
 	return {
 		title: `Declare \`out ${type}\``,
+		changes_signature: true,
 		replace_start: func.return_slot_start,
 		replace_end: func.out_start,
 		replace_text: "",
@@ -230,6 +231,7 @@ export function missing_ref_out_warning(
 		func.out_start !== undefined
 			? {
 					title: `Declare \`ref out ${shown}\``,
+					changes_signature: true,
 					insert_offset: func.out_start,
 					insert_text: "ref ",
 				}

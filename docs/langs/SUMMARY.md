@@ -76,8 +76,8 @@ Item 32 paid for itself at once: its first runs found three ways to read out of 
 
 | #   | Idea                                                                                                                  | Size | Seen in                                             |
 | --- | --------------------------------------------------------------------------------------------------------------------- | ---- | --------------------------------------------------- |
-| 9   | `nomen check --json`: one object per diagnostic, with its code and any fix                                            | S    | [ZERO](ZERO.md), [KUJO](KUJO.md)                    |
-| 10  | `nomen check --fix`, applying only fixes labelled safe and rechecking after each                                      | S–M  | [MK](MK.md), [CINCH](CINCH.md), [LOM](LOM.md)       |
+| 9   | `nomen check --json`: one object per diagnostic, with its code and any fix **Done:** `nomen check --json`.            | S    | [ZERO](ZERO.md), [KUJO](KUJO.md)                    |
+| 10  | `nomen check --fix`, applying only fixes labelled safe and rechecking after each **Done:** `nomen check --fix`.       | S–M  | [MK](MK.md), [CINCH](CINCH.md), [LOM](LOM.md)       |
 | 11  | Suggest the right name for a wrong guess (`println`, `append`, `size`)                                                | S    | [THERA](THERA.md), [KOVA](KOVA.md), [K1](K1.md)     |
 | 12  | When a proof fails, show the known facts or an input that breaks it, and say "couldn't decide" when that is the truth | S–M  | [CLEVER](CLEVER.md), [BEND](BEND.md), [ZED](ZED.md) |
 | 13  | `nomen explain <code>`, from the data behind the errors page                                                          | S    | [MK](MK.md)                                         |

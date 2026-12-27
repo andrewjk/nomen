@@ -10,7 +10,7 @@ interface FileMarker {
 
 // Scan the joined source for `// file://<abs path>` headers inserted by join(),
 // recording the 1-based joined-source line number each header sits on.
-function find_file_markers(source: string): FileMarker[] {
+export function find_file_markers(source: string): FileMarker[] {
 	const markers: FileMarker[] = [];
 	let line = 1;
 	let i = 0;
@@ -52,6 +52,33 @@ function visual_start(line_text: string, col: number): number {
 		v += line_text[k] === "\t" ? TAB_WIDTH : 1;
 	}
 	return v;
+}
+
+export interface SourceLocation {
+	file: string;
+	line: number;
+	column: number;
+}
+
+/** Maps offsets in the joined `source` to a file, line and column (1-based, in
+ *  UTF-16 units). Undefined for an offset that isn't in a file. */
+export function source_locator(source: string): (offset: number) => SourceLocation | undefined {
+	const line_starts = [0];
+	for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) {
+		line_starts.push(i + 1);
+	}
+	const markers = find_file_markers(source);
+	return (offset) => {
+		if (!(offset >= 0 && offset <= source.length)) return undefined;
+		const line = line_starts.findLastIndex((start) => start <= offset) + 1;
+		const marker = markers.findLast((m) => m.joined_line < line);
+		if (!marker) return undefined;
+		return {
+			file: display_path(marker.abs_path),
+			line: line - marker.joined_line,
+			column: offset - line_starts[line - 1] + 1,
+		};
+	};
 }
 
 /** `file:line:col` for an error in the joined `source` (the joined-program

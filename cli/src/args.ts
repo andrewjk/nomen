@@ -25,8 +25,11 @@ export interface Args {
 	fast_math: boolean;
 	/** Accepted (and ignored) for `nomen lsp --stdio`, which editors pass. */
 	stdio?: boolean;
-	/** `nomen docs`: also write the structured model to `docs/api.json`. */
+	/** `nomen docs`: also write the structured model to `docs/api.json`.
+	 *  `nomen check`: print the diagnostics as JSON. */
 	json: boolean;
+	/** `nomen check`: apply the fixes that are safe, then check again. */
+	fix: boolean;
 	// Everything after a bare `--` on the command line — forwarded verbatim to
 	// the compiled program by `nomen run`. Lets a program receive its own argv
 	// (`nomen run --in app/main.nm -- arg1 arg2`).
@@ -67,6 +70,7 @@ const BOOLEAN_OPTIONS: Map<string, string> = new Map([
 	// `nomen lsp` always speaks over stdio; accept the flag editors append.
 	["stdio", "stdio"],
 	["json", "json"],
+	["fix", "fix"],
 ]);
 
 const DEFAULTS: Partial<Args> = {
@@ -78,6 +82,7 @@ const DEFAULTS: Partial<Args> = {
 	release: false,
 	fast_math: false,
 	json: false,
+	fix: false,
 };
 
 function set(args: Args, key: string, value: string | boolean): void {
@@ -227,7 +232,9 @@ export function print_help(): void {
 			"                          `nomen test` builds without it unless --debug is given)",
 			"  --fast-math             Allow FP reassociation (float loop reductions vectorize on aarch64)",
 			"  --check                 For `nomen format`: report files that would change",
-			"  --json                  For `nomen docs`: also write docs/api.json (the structured model)",
+			"  --json                  For `nomen check`: print the diagnostics as JSON",
+			"                          For `nomen docs`: also write docs/api.json (the structured model)",
+			"  --fix                   For `nomen check`: apply the fixes that are safe, then check again",
 			"  -h, --help              Show this help",
 		].join("\n"),
 	);

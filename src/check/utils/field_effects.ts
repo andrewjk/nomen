@@ -352,7 +352,7 @@ export function field_set_quick_fix(param: ParameterNode, fields: string[]): Qui
 	const title = has_field_set(param)
 		? `Add ${fields.map((f) => `'${f}'`).join(", ")} to the field set`
 		: `Declare \`${rendered}\``;
-	const fix: QuickFix = { title, param_start: param.start };
+	const fix: QuickFix = { title, changes_signature: true, param_start: param.start };
 	if (param.field_set !== undefined && param.field_set_span) {
 		const span = param.field_set_span;
 		if (param.field_set.length > 0) {
@@ -391,6 +391,7 @@ export function field_set_quick_fix(param: ParameterNode, fields: string[]): Qui
 export function drop_ref_self_quick_fix(param: ParameterNode): QuickFix {
 	return {
 		title: "Use bare `self`",
+		changes_signature: true,
 		param_start: param.start,
 		replace_start: param.start,
 		replace_end: param.start + "ref self".length,

@@ -14,9 +14,12 @@ import { apply_ownership_spellings } from "../../src/format_ownership.ts";
 import join from "../../src/join.ts";
 import { enable_library_scan_cache_for, get_library } from "../../src/lib.ts";
 import { find_project_root, strip_jsonc_comments } from "../../src/packages.ts";
+import type ParseResult from "../../src/types/ParseResult.ts";
 import { parse_args, print_help, type Args } from "./args.ts";
+import { JsonReport } from "./diagnostics_json.ts";
 import { run_docs } from "./docs.ts";
-import render_errors, { render_warnings } from "./format_errors.ts";
+import { fix_program, is_safe_fix, is_user_file } from "./fix_program.ts";
+import render_errors, { error_location, render_warnings } from "./format_errors.ts";
 import {
 	find_bundled,
 	find_bundled_audit_runtime,
@@ -83,6 +86,9 @@ function collect_nm_files(folder: string): string[] {
 	}
 	return out;
 }
+
+/** Collects the diagnostics when `nomen check --json` asked for them. */
+let json_report: JsonReport | undefined;
 
 const args: Args = parse_args();
 const command = args.command;
@@ -230,6 +236,18 @@ try {
 		print_help();
 		process.exit(1);
 	}
+	if (args.fix && mode !== "check") throw new Error("--fix is only for `nomen check`");
+	if (args.json && mode !== "check") {
+		throw new Error("--json is only for `nomen check` and `nomen docs`");
+	}
+	if (args.watch && (args.fix || args.json)) {
+		throw new Error(`--watch can't be combined with --${args.fix ? "fix" : "json"}`);
+	}
+	if (args.json) {
+		// The report is the only thing on stdout.
+		json_report = new JsonReport();
+		console.log = console.error;
+	}
 
 	// An explicit --in wins; otherwise discover what to compile from the
 	// working folder — a package.jsonc `entry`, or a lone .nm file.
@@ -290,6 +308,7 @@ try {
 		console.error("Path not found: " + args.in);
 		process.exitCode = 1;
 	}
+	if (json_report) process.stdout.write(json_report.render() + "\n");
 } catch (err) {
 	console.error(err instanceof Error ? err.message : err);
 	process.exitCode = 1;
@@ -493,6 +512,33 @@ function shouldProcessFile(filename: string) {
 	return path.extname(filename) === SUPPORTED_EXTENSION;
 }
 
+/** `nomen check --fix`: write the safe fixes, and return the check that follows. */
+function apply_safe_fixes(
+	input: string,
+	lib_dir: string | undefined,
+	check: (source: string) => ParseResult,
+): ParseResult {
+	const { parsed, applied, undone, files } = fix_program(input, check, (f) =>
+		is_user_file(f, lib_dir),
+	);
+	for (const [file, text] of files) fs.writeFileSync(file, text);
+	json_report?.add_fixed(applied);
+	for (const { diagnostic, title, source } of applied) {
+		console.log(`Fixed ${error_location(source, diagnostic)}: ${title}`);
+	}
+	for (const { diagnostic, title, source } of undone) {
+		console.log(`Undid ${error_location(source, diagnostic)}: ${title} (it led to another error)`);
+	}
+	const left = [...parsed.errors, ...parsed.warnings].filter((d) => d.quick_fix);
+	const signatures = left.filter((d) => !is_safe_fix(d.quick_fix)).length;
+	if (signatures) {
+		console.log(
+			`${signatures} more ${signatures === 1 ? "fix changes" : "fixes change"} a signature, so apply ${signatures === 1 ? "it" : "them"} yourself (see --json)`,
+		);
+	}
+	return parsed;
+}
+
 function processFile(filename: string, config: Config, mode: Mode, program_args: string[]) {
 	console.log("Processing", filename);
 
@@ -519,9 +565,19 @@ function processFile(filename: string, config: Config, mode: Mode, program_args:
 	// names; build_program compiles again in full should the build still
 	// reach one (src/compile_program.ts).
 	const parse_options = { arch, platform };
-	const parsed = parse_program(input, library, resolved, parse_options);
+	const parsed = args.fix
+		? apply_safe_fixes(input, config.lib, (source) =>
+				parse_program(source, library, resolved, parse_options),
+			)
+		: parse_program(input, library, resolved, parse_options);
 
 	let errors = parsed.errors;
+
+	if (json_report) {
+		json_report.add(parsed.source, errors, parsed.warnings);
+		if (errors.length) process.exitCode = 1;
+		return;
+	}
 
 	if (errors.length) {
 		console.error(render_errors(parsed.source, errors));

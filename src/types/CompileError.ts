@@ -35,8 +35,8 @@ export default interface CompileError {
 	 * Structured editor edit. Two families: declared-field-set diagnostics
 	 * (FIELD_EFFECTS.md — add or extend the field set (`{ … }`) on a `ref`
 	 * parameter), and ownership-spelling diagnostics (insert or rewrite the
-	 * `mv` keyword). Offsets share `start`'s coordinate space. The CLI ignores
-	 * it; the VSCode extension turns it into a quick fix.
+	 * `mv` keyword). Offsets share `start`'s coordinate space. See
+	 * QuickFix for who applies it.
 	 */
 	quick_fix?: QuickFix;
 }

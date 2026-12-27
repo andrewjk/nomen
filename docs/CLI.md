@@ -78,6 +78,58 @@ nomen check --in app/main.nm
 
 Parses and type checks, then stops. It's the quickest way to get feedback, in an editor or in CI. Prints `Checked in <ms>` on success.
 
+```bash
+nomen check --fix                  # apply the safe fixes, then check again
+nomen check --json                 # print the diagnostics as JSON
+```
+
+**`--fix`** writes the fixes the compiler suggests for your files, such as a missing `mv` or a `var` that could be `const`, then reports what's left. After each batch it checks the program again, and undoes a fix that leads to an error it can't fix. Fixes that change a function's signature are never applied: they are a promise to callers, so they are yours to make.
+
+**`--json`** prints one report on stdout and nothing else there:
+
+```json
+{
+	"version": 1,
+	"ok": true,
+	"files_checked": 1,
+	"errors": 0,
+	"warnings": 1,
+	"diagnostics": [
+		{
+			"severity": "warning",
+			"code": "variable_never_changed",
+			"message": "Variable 'm' is never changed, consider using const",
+			"file": "src/main.nm",
+			"line": 3,
+			"column": 6,
+			"url": "https://nomenlang.dev/errors#variable_never_changed",
+			"fix": {
+				"title": "Use `const`",
+				"safe": true,
+				"edits": [
+					{
+						"file": "src/main.nm",
+						"line": 3,
+						"column": 2,
+						"end_line": 3,
+						"end_column": 5,
+						"text": "const"
+					}
+				]
+			}
+		}
+	],
+	"fixed": []
+}
+```
+
+- Lines and columns count from 1, and columns count UTF-16 units. An edit replaces the text up to, but not including, its end.
+- `safe` is false for a fix that changes a signature.
+- `notes` lists related places, such as the call that instantiated a generic function. A diagnostic with no place in the source has no `file`, `line` or `column`.
+- `fixed` lists what `--fix` changed, when both are given. Positions are from before each change.
+- `version` goes up if a field is removed or changes meaning. New fields may appear at any time.
+- The exit status is 1 if there are errors. If nothing could be checked (a missing file, say), the reason is on stderr and stdout may be empty.
+
 ### `format`
 
 ```bash
@@ -189,7 +241,8 @@ Like `install`, but ignores the lock for every dependency, or just the one you n
 | `--filter <re>`      | `-f`  | `test`                          | Only run test files whose path matches this regular expression.                         |
 | `--jobs <n>`         | `-j`  | `test`                          | How many test files to run at once. Default: the number of CPUs.                        |
 | `--check`            |       | `format`                        | Report what would change without writing. (Not the same as the `check` command.)        |
-| `--json`             |       | `docs`                          | Also write `docs/api.json`.                                                             |
+| `--json`             |       | `check`, `docs`                 | `check`: print the diagnostics as JSON. `docs`: also write `docs/api.json`.             |
+| `--fix`              |       | `check`                         | Apply the safe fixes, then check again.                                                 |
 | `--help`             | `-h`  | all                             | Show the help.                                                                          |
 
 ### Targets
