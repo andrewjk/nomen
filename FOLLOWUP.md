@@ -1041,15 +1041,9 @@ written is checked"). Which rule to use is a design choice:
 
 1 is a compatible start: 4 could relax it later.
 
-## Borrows the checker still loses
+## A borrow from a method ends when another field changes
 
-Left after tying views to every source (2026-12-25). Each passes `nomen check` and
-can read freed memory:
-
-- **Tuples.** `[line, 1]` and `[doc.slice(0, 1), 1]` forget what their `view` parts
-  point into. (An array literal copies its views.)
-
-`h.label()` returning `self.name` is also invalidated by a store to an unrelated field
+`h.label()` returning `self.name` is invalidated by a store to an unrelated field
 of `h` that owns memory: callers read the signature, which doesn't name the field.
 
 ## Scanning loops still slower than C

@@ -38,7 +38,10 @@ export default function hoist_struct_params(
 		const is_data_enum =
 			!param_type.is_array &&
 			status.enums.some((e) => e.name === param_type.name && e.has_associated_data);
-		if (!is_struct && !is_data_enum) continue;
+		// A view is passed as a pair, as to any constructor, and an owned value it
+		// is taken from has to live as long as the tuple.
+		const is_view_arg = !!constructor.view_param_indices?.includes(i);
+		if (!is_struct && !is_data_enum && !is_view_arg) continue;
 
 		const declaration_name = `_param_${status.var_name_counter.value++}`;
 		const hoisted = new DeclarationNode(

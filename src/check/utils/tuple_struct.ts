@@ -47,6 +47,8 @@ export function sanitize_type_name(t: Type): string {
 		n += "_" + t.type_args.map(sanitize_type_name).join("_");
 	}
 	if (t.is_nullable) n += "_opt";
+	// A `view string` element isn't the owned one of `[string, int]`.
+	if (t.is_view) n = `view_${n}`;
 	return n;
 }
 

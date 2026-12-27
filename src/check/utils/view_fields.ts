@@ -210,6 +210,7 @@ export function held_views(node: BaseNode | undefined, status: CheckStatus): Hel
 		if (call.resolved_function && call.resolved_function.name !== "#init") {
 			return held_from_call(node, status);
 		}
+		if (call.name.startsWith("_Tuple_")) return held_from_tuple(call, status);
 		held.owners = ctor_call_view_borrow(call, status) ?? held.owners;
 		held.source_of = ctor_call_view_field_sources(call, status) ?? held.source_of;
 		const attributed = new Set(held.source_of.values());
@@ -259,6 +260,36 @@ export function held_views(node: BaseNode | undefined, status: CheckStatus): Hel
 	}
 	for (const field of status.invalidated_view_fields?.get(source.name) ?? []) {
 		if (below(field)) held.stale.add(field.slice(prefix.length));
+	}
+	return held;
+}
+
+/**
+ * What a tuple literal holds. An element may be a struct or tuple with `view`
+ * fields of its own, which a constructor's argument can't be.
+ */
+function held_from_tuple(call: FunctionCallNode, status: CheckStatus): HeldViews {
+	const held = held_views(undefined, status);
+	for (const [i, element] of call.params.entries()) {
+		const field = `_${i}`;
+		if (call.type?.tuple_types?.[i]?.is_view) {
+			const owners = view_source_borrows(element, status, call.allocations as DeclarationNode[]);
+			const names = [...owners.keys()].filter(Boolean);
+			join_held(held, {
+				...held_views(undefined, status),
+				owners,
+				source_of: new Map(names.length === 1 ? [[field, names[0]]] : []),
+				unattributed: new Set(names.length > 1 ? names : []),
+			});
+			continue;
+		}
+		const inner = held_views(element, status);
+		const below = (name: string) => `${field}.${name}`;
+		join_held(held, {
+			...inner,
+			source_of: new Map([...inner.source_of].map(([name, owner]) => [below(name), owner])),
+			stale: new Set([...inner.stale].map(below)),
+		});
 	}
 	return held;
 }

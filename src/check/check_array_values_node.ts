@@ -179,9 +179,15 @@ function inferred_nullable_element(array: ArrayValuesNode, value_types: Type[]):
  *
  * Strings and non-mv structs are ordinary by-value copies (views).
  */
-function check_tuple_element_ownership(array: ArrayValuesNode, status: CheckStatus): boolean {
+function check_tuple_element_ownership(
+	array: ArrayValuesNode,
+	slots: Type[],
+	status: CheckStatus,
+): boolean {
 	let rejected = false;
-	for (const value of array.values) {
+	for (const [i, value] of array.values.entries()) {
+		// A `view` slot only borrows the value.
+		if (slots[i]?.is_view) continue;
 		const vn = value as ValueNode;
 		if (vn.node_type !== "value") continue;
 		if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(vn.value) || vn.value === "null") continue;
@@ -243,6 +249,12 @@ function check_tuple_element_ownership(array: ArrayValuesNode, status: CheckStat
 	return rejected;
 }
 
+/** The elements passed to the tuple's constructor as views (see FunctionCallNode). */
+function view_slots(slots: Type[]): number[] | undefined {
+	const found = slots.flatMap((slot, i) => (slot.is_view ? [i] : []));
+	return found.length ? found : undefined;
+}
+
 function check_as_tuple(
 	array: ArrayValuesNode,
 	tuple_element_types: Type[],
@@ -294,15 +306,26 @@ function check_as_tuple(
 			value.start,
 			"tuple",
 		);
+		// The tuple would free text it doesn't own (as for a call's argument).
+		if (slot.name === "string" && !slot.is_view && !slot.is_array && vt.is_view) {
+			add_error(
+				status,
+				"cannot_pass_view",
+				`cannot store a 'view string' in a tuple's string element --> call .to_string() to make an owned copy`,
+				value.start,
+			);
+			result = false;
+		}
 	}
 
-	if (check_tuple_element_ownership(array, status)) result = false;
+	if (check_tuple_element_ownership(array, tuple_element_types, status)) result = false;
 
 	const struct_name = tuple_struct_name(tuple_element_types);
 	get_or_create_tuple_struct(tuple_element_types, status);
 
 	const constructor = new FunctionCallNode(array.start, struct_name);
 	constructor.params = array.values.slice();
+	constructor.view_param_indices = view_slots(tuple_element_types);
 	hoist_heap_array_literals(constructor, tuple_element_types, status);
 	hoist_struct_params(constructor, status);
 	const new_type = new Type(struct_name);
@@ -577,6 +600,7 @@ function replace_in_place(target: ArrayValuesNode, source: FunctionCallNode) {
 	(target as any).type_args = source.type_args;
 	(target as any).ref_param_indices = source.ref_param_indices;
 	(target as any).move_param_indices = source.move_param_indices;
+	(target as any).view_param_indices = source.view_param_indices;
 	(target as any).swap_params = source.swap_params;
 	(target as any).variadic_param_name = source.variadic_param_name;
 	(target as any).variadic_param_index = source.variadic_param_index;
@@ -922,13 +946,14 @@ function check_as_array_or_inferred_tuple(
 				);
 			}
 
-			if (check_tuple_element_ownership(array, status)) result = false;
+			if (check_tuple_element_ownership(array, elem_types, status)) result = false;
 
 			const struct_name = tuple_struct_name(elem_types);
 			get_or_create_tuple_struct(elem_types, status);
 
 			const constructor = new FunctionCallNode(array.start, struct_name);
 			constructor.params = array.values.slice();
+			constructor.view_param_indices = view_slots(elem_types);
 			hoist_struct_params(constructor, status);
 			const new_type = new Type(struct_name);
 			new_type.tuple_types = elem_types;
