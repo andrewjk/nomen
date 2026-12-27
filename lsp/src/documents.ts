@@ -6,6 +6,7 @@ import parse from "../../src/parse.ts";
 import type CompileError from "../../src/types/CompileError.ts";
 import { analyze } from "./analysis.ts";
 import type { Analysis } from "./analysis.ts";
+import { is_affected_by } from "./dependencies.ts";
 import { load_library } from "./library.ts";
 import { build_source_map } from "./source_map.ts";
 import type { SourceMap } from "./source_map.ts";
@@ -18,6 +19,9 @@ export interface DocumentAnalysis {
 	analysis: Analysis;
 	errors: CompileError[];
 	warnings: CompileError[];
+	/** The analysis with every library body included, once `references` has
+	 *  needed it (get_full_analysis). */
+	full?: Analysis;
 	/** Set when parsing threw outright, rather than reporting errors. */
 	fatal?: string;
 }
@@ -54,8 +58,16 @@ export function get_analysis(document: TextDocument): DocumentAnalysis {
  * Parse and index `text` as if it were `document`'s contents, without
  * caching — e.g. the document with a dangling `.` blanked out, so member
  * completion can resolve the receiver at unchanged offsets.
+ *
+ * System library functions the document can't reach are indexed without their
+ * bodies, which cost more to check than most documents; `library_bodies`
+ * includes them.
  */
-export function analyze_text(document: TextDocument, text: string): DocumentAnalysis {
+export function analyze_text(
+	document: TextDocument,
+	text: string,
+	library_bodies = false,
+): DocumentAnalysis {
 	const file_path = uri_to_path(document.uri);
 	const library = load_library(file_path);
 	const map = build_source_map(file_path, text, library);
@@ -67,6 +79,7 @@ export function analyze_text(document: TextDocument, text: string): DocumentAnal
 	try {
 		const parsed = parse(map.source.slice(0, map.user_end), library, file_path, {
 			entry_end: map.doc_end,
+			skip_dead_library: !library_bodies,
 		});
 		errors = attribute_end_of_input(parsed.errors, map, text, file_path);
 		warnings = parsed.warnings;
@@ -135,6 +148,16 @@ function attribute_end_of_input(
 	return out;
 }
 
+/**
+ * The document's analysis with the uses inside every System library body. The
+ * offsets match `get_analysis`, which leaves out the bodies it skipped.
+ */
+export function get_full_analysis(document: TextDocument): Analysis {
+	const state = get_analysis(document);
+	state.full ??= analyze_text(document, document.getText(), true).analysis;
+	return state.full;
+}
+
 /** The most recent error-free analysis of `document`, if there was one. */
 export function get_fallback_analysis(document: TextDocument): Analysis | undefined {
 	return clean_cache.get(document.uri);
@@ -149,4 +172,18 @@ export function forget_document(uri: string): void {
 export function invalidate_all(): void {
 	cache.clear();
 	clean_cache.clear();
+}
+
+/**
+ * Drop the cached analysis of `document` if a change to one of the `changed`
+ * files can alter it. Returns whether it needs analyzing again.
+ */
+export function invalidate_for(document: TextDocument, changed: string[]): boolean {
+	const state = cache.get(document.uri);
+	if (!state) return true;
+	const file_path = uri_to_path(document.uri);
+	const { dependencies } = state.map;
+	if (!changed.some((file) => is_affected_by(file_path, dependencies, file))) return false;
+	forget_document(document.uri);
+	return true;
 }

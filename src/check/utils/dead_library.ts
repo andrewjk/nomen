@@ -121,8 +121,14 @@ interface LibraryStruct {
 /**
  * Mark dead library bodies (`body_skipped`); returns how many. `raw_names`,
  * if given, collects the names the live raw blocks use (add_raw_names).
+ * `entry_end` is where the entry file's text ends, if known: what that file
+ * declares is live, even when it is itself a library file.
  */
-export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>): number {
+export function mark_dead_library_bodies(
+	root: BaseNode,
+	raw_names?: Set<string>,
+	entry_end = 0,
+): number {
 	const statements = (root as unknown as { statements?: BaseNode[] }).statements ?? [];
 	const units: Unit[] = [];
 	const used = new Set<string>();
@@ -231,7 +237,8 @@ export function mark_dead_library_bodies(root: BaseNode, raw_names?: Set<string>
 
 	const method_nodes = new Set<BaseNode>();
 	for (const st of statements) {
-		const library = !!(st as { is_library?: boolean }).is_library;
+		const in_entry = st.start >= 0 && st.start < entry_end;
+		const library = !!(st as { is_library?: boolean }).is_library && !in_entry;
 		if (st.node_type === "func") {
 			const func = st as unknown as FunctionNode;
 			const unit = new_unit(func);

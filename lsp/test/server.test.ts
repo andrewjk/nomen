@@ -4,7 +4,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 
 import { start_server } from "../src/server.ts";
 import LspClient from "./lsp_client.ts";
@@ -155,6 +155,68 @@ test("references include the declaration on request", async () => {
 		context: { includeDeclaration: false },
 	});
 	expect(without).toHaveLength(1);
+});
+
+test("references reach into System library bodies the document never names", async () => {
+	// `write` in `Console.write`: its other uses are in library functions
+	// this program can't reach, whose bodies diagnostics skip.
+	const locations = await client.request("textDocument/references", {
+		...at(14, 11),
+		context: { includeDeclaration: false },
+	});
+	const files = new Set(locations.map((l: any) => fileURLToPath(l.uri)));
+	expect(files.has(file)).toBe(true);
+	expect(files.size).toBeGreaterThan(1);
+});
+
+test("a changed file re-checks only the documents that read it, once", async () => {
+	// In a folder of its own, so the other tests' files don't affect it.
+	const app = path.join(dir, "watch", "app");
+	fs.mkdirSync(app, { recursive: true });
+	const main = path.join(app, "main.nm");
+	const module = path.join(app, "helper.nm");
+	const text = "func f = (out int) {\n\treturn helper()\n}\n";
+	fs.writeFileSync(main, text);
+	const main_uri = pathToFileURL(main).href;
+	const published = (of = main_uri) =>
+		client.notifications.filter(
+			(n) => n.method === "textDocument/publishDiagnostics" && n.params.uri === of,
+		);
+	const changed = (...files: string[]) =>
+		client.notify("workspace/didChangeWatchedFiles", {
+			changes: files.map((f) => ({ uri: pathToFileURL(f).href, type: 2 })),
+		});
+	const quiet = () => new Promise((done) => setTimeout(done, 1500));
+
+	client.notify("textDocument/didOpen", {
+		textDocument: { uri: main_uri, languageId: "nomen", version: 1, text },
+	});
+	await client.wait_for("textDocument/publishDiagnostics", (p) => p.uri === main_uri);
+	await quiet();
+	expect(published().at(-1)!.params.diagnostics).not.toEqual([]);
+	const before = published().length;
+	const others = published(uri).length;
+
+	// Programs in unrelated folders, and the document itself being saved.
+	const unrelated = path.join(dir, "out", "case", "main.nm");
+	changed(unrelated, path.join(path.dirname(unrelated), "package.jsonc"), main);
+	await quiet();
+	expect(published()).toHaveLength(before);
+
+	// A sibling is created, in a burst of events.
+	fs.writeFileSync(module, "func helper = (out int) {\n\treturn 1\n}\n");
+	for (let i = 0; i < 5; i++) changed(module, unrelated);
+	await vi.waitFor(() => expect(published().length).toBeGreaterThan(before), 30_000);
+	await quiet();
+	expect(published()).toHaveLength(before + 1);
+	expect(
+		published()
+			.at(-1)!
+			.params.diagnostics.filter((d: any) => d.severity === 1),
+	).toEqual([]);
+	expect(published(uri)).toHaveLength(others);
+
+	client.notify("textDocument/didClose", { textDocument: { uri: main_uri } });
 });
 
 test("code action applies the quick fix", async () => {

@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { get_library } from "../../src/lib.ts";
+import { build_library } from "../../src/lib.ts";
 import type { Library } from "../../src/lib.ts";
 import { parse_jsonc } from "./config.ts";
+import { contains } from "./dependencies.ts";
 
 const library_cache = new Map<string, Library>();
 
@@ -39,7 +40,7 @@ export function load_library(file_path: string): Library | undefined {
 	const cached = library_cache.get(lib_dir);
 	if (cached) return cached;
 	try {
-		const library = get_library(lib_dir);
+		const library = build_library(lib_dir);
 		library_cache.set(lib_dir, library);
 		return library;
 	} catch {
@@ -47,25 +48,12 @@ export function load_library(file_path: string): Library | undefined {
 	}
 }
 
-/** Drop the cached libraries that `changed` files belong to (all of them
- *  when a package.jsonc changed, since that can re-point `imports.System`).
- *  Returns whether anything was dropped. */
-export function forget_libraries_for(changed: string[]): boolean {
-	let dropped = false;
-	for (const file of changed) {
-		if (path.basename(file) === "package.jsonc") {
-			dropped = library_cache.size > 0 || dropped;
-			library_cache.clear();
-			return dropped;
-		}
-		for (const dir of library_cache.keys()) {
-			const rel = path.relative(dir, file);
-			if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
-			library_cache.delete(dir);
-			dropped = true;
-		}
+/** Drop the cached libraries that `changed` files belong to. Which library a
+ *  document uses is looked up afresh each time, so nothing else is cached. */
+export function forget_libraries_for(changed: string[]): void {
+	for (const dir of library_cache.keys()) {
+		if (changed.some((file) => contains(dir, file))) library_cache.delete(dir);
 	}
-	return dropped;
 }
 
 export function resolve_lib_dir(file_path: string): string | undefined {

@@ -35,7 +35,14 @@ import {
 } from "./analysis.ts";
 import type { Analysis, Def, TypeInfo } from "./analysis.ts";
 import { load_format_options } from "./config.ts";
-import { analyze_text, get_analysis, get_fallback_analysis, uri_to_path } from "./documents.ts";
+import { contains } from "./dependencies.ts";
+import {
+	analyze_text,
+	get_analysis,
+	get_fallback_analysis,
+	get_full_analysis,
+	uri_to_path,
+} from "./documents.ts";
 import type { DocumentAnalysis } from "./documents.ts";
 import { map_offset } from "./source_map.ts";
 
@@ -151,7 +158,14 @@ export function references(
 		const declaration = to_location(state, def.start, def.length);
 		if (declaration) locations.push(declaration);
 	}
-	for (const ref of refs_to(state.analysis, def)) {
+	// Library code uses the library's own names, never the program's.
+	const { map } = state;
+	const library_dir = map.dependencies.library_dir;
+	const in_library =
+		def.start >= map.user_end ||
+		(!!library_dir && contains(library_dir, uri_to_path(document.uri)));
+	const analysis = in_library ? get_full_analysis(document) : state.analysis;
+	for (const ref of refs_to(analysis, def)) {
 		const location = to_location(state, ref.start, ref.length);
 		if (location) locations.push(location);
 	}

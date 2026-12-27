@@ -5,6 +5,8 @@ import { resolve_src_module, strip_main_functions } from "../../src/join.ts";
 import type { Library } from "../../src/lib.ts";
 import { package_containing, packages_for, type ProjectPackages } from "../../src/packages.ts";
 import { resolve_linked_types } from "../../src/parse.ts";
+import { contains, empty_dependencies } from "./dependencies.ts";
+import type { Dependencies } from "./dependencies.ts";
 
 /** A slice of the combined parse source that came from one file on disk. */
 export interface SourceSegment {
@@ -21,6 +23,8 @@ export interface SourceMap {
 	/** Everything the user wrote (document + sibling modules). */
 	user_end: number;
 	segments: SourceSegment[];
+	/** The files and folders this source was read from. */
+	dependencies: Dependencies;
 }
 
 export interface FilePosition {
@@ -47,7 +51,8 @@ export function build_source_map(
 	const segments: SourceSegment[] = [{ start: 0, end: text.length, path: file_path }];
 
 	let user_source = text;
-	const { siblings, dependencies } = read_siblings(file_path, text, library);
+	const read = empty_dependencies(library?.dir);
+	const { siblings, dependencies } = read_siblings(file_path, text, library, read);
 	for (const sibling of siblings) {
 		const start = user_source.length + 1;
 		user_source += "\n" + sibling.text;
@@ -73,7 +78,13 @@ export function build_source_map(
 		}
 	}
 
-	return { source, doc_end: text.length, user_end: user_source.length, segments };
+	return {
+		source,
+		doc_end: text.length,
+		user_end: user_source.length,
+		segments,
+		dependencies: read,
+	};
 }
 
 /** Map a combined-source offset to the file and line/column it came from. */
@@ -109,11 +120,6 @@ export function position_at(text: string, offset: number): { line: number; chara
 		}
 	}
 	return { line, character: offset - line_start };
-}
-
-export function is_within(child: string, parent: string): boolean {
-	const rel = path.relative(parent, child);
-	return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
 const FILE_MARKER = "// file://";
@@ -183,6 +189,7 @@ function read_siblings(
 	file_path: string,
 	doc_text: string,
 	library: Library | undefined,
+	read: Dependencies,
 ): { siblings: SiblingSource[]; dependencies: SiblingSource[] } {
 	const packages = packages_for(file_path);
 	const dependencies: SiblingSource[] = [];
@@ -201,6 +208,7 @@ function read_siblings(
 	const push_file = (dir: string, full: string, text: string, base: string = dir) => {
 		if (seen.has(full)) return;
 		seen.add(full);
+		read.files.add(full);
 		// A dependency is a library: its `main` would collide with ours.
 		if (packages.installed.size && package_containing(full, packages)) {
 			text = strip_main_functions(text);
@@ -212,6 +220,7 @@ function read_siblings(
 	};
 
 	const add_siblings_in = (dir: string, exclude_base: string) => {
+		read.folders.add(dir);
 		let names: string[];
 		try {
 			names = fs.readdirSync(dir);
@@ -232,7 +241,7 @@ function read_siblings(
 	add_siblings_in(self_dir, self_base);
 
 	const parent_dir = path.dirname(self_dir);
-	const is_library_file = !!library?.dir && is_within(file_path, library.dir);
+	const is_library_file = !!library?.dir && contains(library.dir, file_path);
 	if (parent_dir !== self_dir && !is_library_file) {
 		add_siblings_in(parent_dir, "");
 	}
@@ -245,6 +254,9 @@ function read_siblings(
 	let test_src_dir: string | undefined;
 	if (!is_library_file && self_base.endsWith(".test.nm")) {
 		test_src_dir = resolve_src_module(self_dir);
+		// Either place a `src/` module can be, whether or not it exists yet.
+		read.folders.add(path.join(self_dir, "src"));
+		read.folders.add(path.join(parent_dir, "src"));
 		if (test_src_dir) {
 			let names: string[];
 			try {
@@ -269,13 +281,17 @@ function read_siblings(
 	pending.push({ dir: self_dir, text: doc_text, base: self_dir });
 	while (pending.length > 0) {
 		const current = pending.shift()!;
-		for (const { full, base } of project_imports(current.base, current.text, packages)) {
+		for (const { full, base } of project_imports(current.base, current.text, packages, read)) {
 			if (seen.has(full)) continue;
 			let text = read_file(full);
-			if (text === undefined) continue;
+			if (text === undefined) {
+				read.files.add(full);
+				read.unresolved = true;
+				continue;
+			}
 			// The compiler strips `main` from everything under the test's
 			// src module; mirror that for files found through its imports.
-			if (test_src_dir && is_within(full, test_src_dir)) {
+			if (test_src_dir && contains(test_src_dir, full)) {
 				text = strip_main_functions(text);
 			}
 			push_file(path.dirname(full), full, text, base);
@@ -301,6 +317,7 @@ function project_imports(
 	base_dir: string,
 	text: string,
 	packages: ProjectPackages,
+	read: Dependencies,
 ): { full: string; base: string }[] {
 	const targets: { full: string; base: string }[] = [];
 	const re = /^import(.*)$/gm;
@@ -321,6 +338,8 @@ function project_imports(
 		}
 		const rel = segments.join("/");
 		if (!rel && !pkg) continue;
+		// The import may name a folder, now or once it is created.
+		read.folders.add(path.resolve(base, rel));
 		let is_dir = false;
 		try {
 			is_dir = fs.statSync(path.resolve(base, rel)).isDirectory();

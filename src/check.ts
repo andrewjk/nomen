@@ -50,7 +50,7 @@ export default function check(
 		 *  (`main_Cell`), as if the name were declared twice, so its C
 		 *  struct and functions don't collide with the object's. */
 		reserved_type_names?: Iterable<string>;
-		/** See check_test_functions. */
+		/** See check_test_functions and mark_dead_library_bodies. */
 		entry_end?: number;
 	},
 ): CheckResult {
@@ -147,7 +147,7 @@ function check_program(root: BaseNode, options: Parameters<typeof check>[1]): Ch
 	// so a raw arm is visible as raw; see dead_library.ts).
 	if (options?.skip_dead_library) {
 		const raw_names = new Set<string>();
-		mark_dead_library_bodies(root, raw_names);
+		mark_dead_library_bodies(root, raw_names, options.entry_end);
 		if (root.node_type === "root") root_node.raw_names = raw_names;
 	}
 	status.root_type_namespaces = root_type_namespaces(root);

@@ -10,7 +10,7 @@ import {
 	createConnection,
 } from "vscode-languageserver/node.js";
 
-import { forget_document, invalidate_all, uri_to_path } from "./documents.ts";
+import { forget_document, invalidate_all, invalidate_for, uri_to_path } from "./documents.ts";
 import {
 	code_actions,
 	code_lenses,
@@ -185,11 +185,14 @@ export function start_server(
 	});
 
 	connection.onDidChangeWatchedFiles((params) => {
-		// A sibling module, library file or package.jsonc changed on disk:
-		// re-analyze every open document (re-reading any affected library).
-		forget_libraries_for(params.changes.map((c) => uri_to_path(c.uri)));
-		invalidate_all();
-		for (const document of documents.all()) publish(document);
+		// A module, library file or package.jsonc changed on disk: re-analyze
+		// the open documents it can affect. A build or a checkout changes many
+		// files at once, so wait until they stop.
+		const changed = params.changes.map((c) => uri_to_path(c.uri));
+		forget_libraries_for(changed);
+		for (const document of documents.all()) {
+			if (invalidate_for(document, changed)) schedule(document);
+		}
 	});
 
 	documents.onDidOpen((event) => publish(event.document));
