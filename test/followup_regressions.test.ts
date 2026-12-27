@@ -1322,8 +1322,9 @@ while d < codes.length; d += 1 {
 }
 Console.write("\\{codes.at(best)}")
 `);
+		// (`best` is known to be at least -1, which isn't enough.)
 		expect(parsed.errors.map((e) => e.message.split("\n")[0])).toEqual([
-			"Parameter constraint cannot be verified: i",
+			"Parameter constraint not satisfied: i",
 		]);
 	});
 
