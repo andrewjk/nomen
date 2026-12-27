@@ -32,11 +32,36 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 	 * of the two (the length is unchanged). The value moves into the set.
 	 **/
 	pub func add = (ref self { slots, used }, mv T value) {
+		// A value already present needs no call: everything that can call (the
+		// first allocation, growth, the insert) is `add_insert`, reached last,
+		// so nothing has to survive a call here (see `Map.add`).
+		const h = hash_tag(value.hash())
+		var idx = -1
+		const cap = self.slots.cap
+		if cap > 0 {
+			idx = self.find_slot(value, h, cap)
+			if self.used.load_u32(idx) != 0 {
+				// An owning duplicate is still ours to free (it arrived `mv`),
+				// so it takes the slot and the old equal value is reclaimed. A
+				// non-owning one just drops.
+				if T_TAKES_OWNERSHIP {
+					self.slots.destroy_at(idx)
+					self.slots.store_take(idx, value)
+				}
+				return
+			}
+		}
+		self.add_insert(mv value, h, idx)
+	}
+
+	// `add`'s miss path. `h` is the value's hash tag and `probed` the empty slot
+	// `add` found for it (-1 when the table was unallocated); the slot is probed
+	// again only when the table is allocated or grows here.
+	internal func add_insert = (ref self { slots, used }, mv T value, uint32 h, int probed) {
 		var int cap = self.slots.cap
+		var idx = probed
 		// The first insert allocates through rehash: an empty set's load
-		// test (0 >= 0) passes, and rehash allocates the empty
-		// table. Keeping the alloc out of line keeps it (and the registers it
-		// needs) out of every insert's prologue.
+		// test (0 >= 0) passes, and rehash allocates the empty table.
 		// `new_cap` is annotated: a generic mono body is not re-checked, so an
 		// inferred `cap * 2` would reach the C backend untyped.
 		if self.length * 4 >= cap * 3 {
@@ -46,37 +71,25 @@ pub mv struct Set<T: Hashable + Equatable>: Copyable, SlotWalkable {
 			}
 			self.rehash(new_cap)
 			cap = self.slots.cap
+			idx = -1
 		}
-		const h = hash_tag(value.hash())
-		var int idx = self.find_slot(value, h, cap)
-		// An equal value is already present: an owning duplicate is still
-		// ours to free (it arrived `mv`), so it takes the slot and the old
-		// equal value is reclaimed — a non-owning one just drops.
-		// The constant test is outermost so it folds away (with the load)
-		// for values that own nothing.
+		if idx < 0 {
+			idx = self.free_slot(h, cap)
+		}
+		self.used.store_u32(idx, h)
+		// The value arrives owned (`mv T value`): a value-struct element
+		// moves into the fresh slot (store_take — the caller's storage is
+		// zeroed, no deep copy) when it OWNS resources; a non-owning value
+		// struct is a legal bare argument and keeps the copying store, a
+		// string's by-value pair keeps the deep-copying store (the caller
+		// still owns its buffer), and a class/trait handle is a pointer
+		// store either way.
 		if T_TAKES_OWNERSHIP {
-			if self.used.load_u32(idx) != 0 {
-				self.slots.destroy_at(idx)
-				self.slots.store_take(idx, value)
-				return
-			}
+			self.slots.store_take(idx, value)
+		} else {
+			self.slots.store(idx, value)
 		}
-		if self.used.load_u32(idx) == 0 {
-			self.used.store_u32(idx, h)
-			// The value arrives owned (`mv T value`): a value-struct element
-			// moves into the fresh slot (store_take — the caller's storage is
-			// zeroed, no deep copy) when it OWNS resources; a non-owning value
-			// struct is a legal bare argument and keeps the copying store, a
-			// string's by-value pair keeps the deep-copying store (the caller
-			// still owns its buffer), and a class/trait handle is a pointer
-			// store either way.
-			if T_TAKES_OWNERSHIP {
-				self.slots.store_take(idx, value)
-			} else {
-				self.slots.store(idx, value)
-			}
-			self.length += 1
-		}
+		self.length += 1
 	}
 
 	/**
