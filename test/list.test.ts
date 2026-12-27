@@ -2092,7 +2092,7 @@ pub func main = (Init init) {
 			expect(seq).not.toContain("List_Rec_push");
 		});
 
-		test("aarch64 backend loads the ctor destination from the spilled slot", async () => {
+		test("aarch64 backend constructs into the slot address", async () => {
 			const input = `
 import System
 
@@ -2116,11 +2116,11 @@ pub func main = (Init init) {
 			const code = result.code ?? "";
 			const main_start = code.indexOf("\n_main:\n");
 			const main_body = code.slice(main_start, code.indexOf(".p2align", main_start));
-			// The in-place sequence: reserve, the slot address spilled, the ctor
-			// destination loaded from the spill, the ctor called, the length bump.
+			// The in-place sequence: reserve, the slot address kept in a spare
+			// register, the ctor called on it, the length bump.
 			expect(main_body).toContain("bl _List_Rec_reserve");
 			expect(main_body).toContain("bl _List_Rec_append_slot_ptr");
-			expect(main_body).toMatch(/str x0, \[x29, #\d+\]\n[\s\S]*?bl Rec_init/);
+			expect(main_body).toMatch(/mov (x\d+), x0\n[\s\S]*?mov x0, \1\nbl Rec_init/);
 			expect(main_body).toContain("add x10, x10, #1");
 			// The hoisted lowering is gone.
 			expect(main_body).not.toContain("bl _List_Rec_push");

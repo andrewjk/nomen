@@ -4,6 +4,7 @@ import build from "../src/build.ts";
 import { set_copy_fold_enabled } from "../src/build_aarch64/asm_copy_fold.ts";
 import { set_save_free_regs_enabled } from "../src/build_aarch64/asm_save_free_regs.ts";
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch.ts";
+import { set_store_carry_enabled } from "../src/build_aarch64/asm_store_carry.ts";
 import { set_auto_method_inline_enabled } from "../src/build_aarch64/utils/scan_inline_candidates.ts";
 import { output_batch } from "./output_batch";
 import { parse_raw } from "./parse_with_imports.ts";
@@ -108,8 +109,9 @@ Console.write("\\{apply(4, multiply)}")
 );
 
 test("slot var args read their slot directly (no x0 round-trip)", () => {
-	// Slot scratch would move k into a register: this pins the slot read.
+	// These would move k into a register: this pins the slot read.
 	set_slot_scratch_enabled(false);
+	set_store_carry_enabled(false);
 	let code: string;
 	try {
 		code = compile(`
@@ -122,6 +124,7 @@ pub func main = () {
 `);
 	} finally {
 		set_slot_scratch_enabled(true);
+		set_store_carry_enabled(true);
 	}
 	const main = code.slice(code.indexOf("_main:"), code.indexOf("_string_interpolate"));
 	// k loads straight into the operand register.

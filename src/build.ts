@@ -106,6 +106,7 @@ import { forward_fp_reloads_lines } from "./build_aarch64/asm_spill_forward.ts";
 import { rehome_splice_registers_lines } from "./build_aarch64/asm_splice_regs.ts";
 import { rehome_splice_slots_lines } from "./build_aarch64/asm_splice_slots.ts";
 import { elide_stack_staging_lines } from "./build_aarch64/asm_staging_elide.ts";
+import { store_carry_lines } from "./build_aarch64/asm_store_carry.ts";
 import { forward_stores_to_loads_lines } from "./build_aarch64/asm_store_forward.ts";
 import {
 	set_tail_targets,
@@ -1387,6 +1388,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(zero_branch_lines);
 		// Its `tbz xN, #0` proves a value even.
 		step(last_sign_fixups_lines);
+		// A value stored through a pointer and read back soon after stays in a
+		// register (see asm_store_carry.ts).
+		step(store_carry_lines);
 		// A scan that compares each element with the one before keeps that
 		// one in a register (see asm_previous_element.ts).
 		step(previous_element_lines);

@@ -6,6 +6,7 @@ import build from "../src/build";
 import { set_copy_fold_enabled } from "../src/build_aarch64/asm_copy_fold";
 import { set_leaf_general_slots_enabled } from "../src/build_aarch64/asm_leaf_param_regs";
 import { set_slot_scratch_enabled } from "../src/build_aarch64/asm_slot_scratch";
+import { set_store_carry_enabled } from "../src/build_aarch64/asm_store_carry";
 import { set_store_forward_enabled } from "../src/build_aarch64/asm_store_forward";
 import { set_forwarding_enabled } from "../src/build_aarch64/forward";
 import { get_library } from "../src/lib";
@@ -45,6 +46,7 @@ function compile_both(source: string): { off: string; on: string } {
 	// arms, so the shapes this pass removes are still there to anchor.
 	set_copy_fold_enabled(false);
 	set_store_forward_enabled(false);
+	set_store_carry_enabled(false);
 	set_leaf_general_slots_enabled(false);
 	set_slot_scratch_enabled(false);
 	set_forwarding_enabled(false);
@@ -53,6 +55,7 @@ function compile_both(source: string): { off: string; on: string } {
 	const on = compile(source);
 	set_copy_fold_enabled(true);
 	set_store_forward_enabled(true);
+	set_store_carry_enabled(true);
 	set_leaf_general_slots_enabled(true);
 	set_slot_scratch_enabled(true);
 	return { off, on };
@@ -126,12 +129,14 @@ test("kill switch restores the pre-tranche output byte-for-byte", () => {
 	const on_again = (() => {
 		set_copy_fold_enabled(false);
 		set_store_forward_enabled(false);
+		set_store_carry_enabled(false);
 		set_leaf_general_slots_enabled(false);
 		set_slot_scratch_enabled(false);
 		set_forwarding_enabled(true);
 		const code = compile(`${ESTIMATE}`);
 		set_copy_fold_enabled(true);
 		set_store_forward_enabled(true);
+		set_store_carry_enabled(true);
 		set_leaf_general_slots_enabled(true);
 		set_slot_scratch_enabled(true);
 		return code;
