@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import { parse_args } from "../cli/src/args";
-import { collect_docs, run_docs } from "../cli/src/docs";
+import { collect_docs, docs_pages, run_docs } from "../cli/src/docs";
 import { outfile_for, project_root_for } from "../cli/src/paths";
 import build from "../src/build";
 import { get_library } from "../src/lib";
@@ -248,6 +248,62 @@ pub enum Side: Stringable {
 		run_docs(dir);
 		expect(fs.existsSync(path.join(dir, "docs", "hi.md"))).toBe(true);
 		expect(fs.existsSync(path.join(dir, "src", "docs"))).toBe(false);
+	});
+
+	test("generic methods and #if members are listed", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nomen-docs-members-"));
+		try {
+			fs.writeFileSync(
+				path.join(dir, "Tool.nm"),
+				`/** A tool **/
+pub struct Tool {
+	pub func pick<T> = (self, T value, out T) {
+		return value
+	}
+	#if META.arch == "c" {
+		pub func native = (self, out int) => 1
+	} else {
+		pub func other = (self, out int) => 2
+	}
+}
+
+#if META.arch == "c" {
+	/** Only on C **/
+	pub func on_c = (out int) => 1
+}
+`,
+			);
+			const model = collect_docs(dir);
+			expect(model.entries.map((e) => e.name)).toEqual(["Tool", "on_c"]);
+			expect(model.entries[0].members.map((m) => m.signature)).toEqual([
+				"func pick<T> = (self, T value, out T)",
+				"func native = (self, out int)",
+			]);
+		} finally {
+			fs.rmSync(dir, { recursive: true });
+		}
+	});
+
+	// Out of date? `npx tsx cli/src/index.ts docs --in core && npx vp fmt core/docs`,
+	// and delete the page of a file that is gone.
+	test("core/docs is what the library's source generates", () => {
+		const root = path.resolve("core/docs");
+		// (All the formatter changes is how code is indented, and `*this*`.)
+		const lines = (text: string) =>
+			text
+				.split("\n")
+				.map((line) => line.trim().replace(/(?<![*\w])\*(\w+)\*(?![*\w])/g, "_$1_"))
+				.join("\n")
+				.trim();
+		const tracked = fs
+			.readdirSync(root, { recursive: true, encoding: "utf8" })
+			.filter((file) => file.endsWith(".md"))
+			.map((file) => file.split(path.sep).join("/"));
+		const pages = docs_pages(collect_docs("core"));
+		expect(tracked.sort()).toEqual([...pages.keys()].sort());
+		for (const [file, markdown] of pages) {
+			expect(lines(fs.readFileSync(path.join(root, file), "utf8")), file).toBe(lines(markdown));
+		}
 	});
 
 	test("--json is a boolean option", () => {

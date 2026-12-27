@@ -3,8 +3,11 @@ import path from "node:path";
 
 import add_error from "./add_error.ts";
 import check from "./check.ts";
+import type CheckStatus from "./check/CheckStatus.ts";
 import { collect_spawned_starts } from "./check/utils/comptime.ts";
 import { ns_is_ancestor_or_self } from "./check/utils/namespaces.ts";
+import { fold_pragma_ifs } from "./check/utils/pragma.ts";
+import default_platform from "./default_platform.ts";
 import { attach_doc_comments } from "./doc_comments.ts";
 import { library_dir_prefixes, type Library } from "./lib.ts";
 import RootNode from "./nodes/RootNode.ts";
@@ -43,11 +46,14 @@ export default function parse(
 		/** Where the entry file's own text ends, when unmarked text of other
 		 *  files follows it (the editor's joined source). */
 		entry_end?: number;
+		/** Only this file's declarations, unchecked and without the library code
+		 *  they use: what documentation needs. */
+		declarations_only?: boolean;
 	},
 ): ParseResult {
 	let user_source_length = source.length;
 	if (library) {
-		source = resolve_linked_types(source, library, file_path);
+		if (!options?.declarations_only) source = resolve_linked_types(source, library, file_path);
 		// When the file being checked is itself part of the System library,
 		// treat ALL of its declarations as trusted library internals.
 		// Otherwise checking a core data-structure file directly spuriously
@@ -151,10 +157,19 @@ export default function parse(
 		);
 	}
 
+	if (options?.declarations_only) {
+		// (A bad condition is reported when the file is checked.)
+		const consts = {
+			arch: options.arch ?? "c",
+			platform: options.platform ?? default_platform(),
+		};
+		fold_pragma_ifs(root, consts, { errors: [] as CompileError[] } as CheckStatus);
+	}
+
 	// No point type checking if the syntax is busted
-	if (status.errors.length) {
+	if (status.errors.length || options?.declarations_only) {
 		return {
-			ok: false,
+			ok: !status.errors.length,
 			root,
 			errors: format_errors(source, status.errors, root),
 			warnings: [],

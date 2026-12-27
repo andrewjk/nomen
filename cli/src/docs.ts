@@ -65,7 +65,7 @@ export function collect_docs(explicit_in?: string): DocModel {
 		const text = fs.readFileSync(file, "utf8");
 		let parsed;
 		try {
-			parsed = parse(text, library, file);
+			parsed = parse(text, library, file, { declarations_only: true });
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			warnings.push(`could not parse ${path.relative(root, file)} (${msg})`);
@@ -86,6 +86,21 @@ export function collect_docs(explicit_in?: string): DocModel {
 	return { root: docs_root, out_root, entries, warnings };
 }
 
+/** The page for each documented source file, by its path under the docs folder. */
+export function docs_pages(model: DocModel): Map<string, string> {
+	const by_file = new Map<string, DocEntry[]>();
+	for (const entry of model.entries) {
+		const list = by_file.get(entry.file) ?? [];
+		list.push(entry);
+		by_file.set(entry.file, list);
+	}
+	const pages = new Map<string, string>();
+	for (const [file, entries] of by_file) {
+		pages.set(file.replace(/\.nm$/, ".md"), render_markdown(file, entries));
+	}
+	return pages;
+}
+
 /**
  * `nomen docs`: write one markdown file per source file into `<root>/docs/`,
  * mirroring the source tree (and, with `json`, the whole model to
@@ -101,16 +116,11 @@ export function run_docs(explicit_in?: string, options: { json?: boolean } = {})
 	for (const w of model.warnings) console.log(`  warning: ${w}`);
 
 	const out_root = model.out_root ?? path.join(model.root, "docs");
-	const by_file = new Map<string, DocEntry[]>();
-	for (const entry of model.entries) {
-		const list = by_file.get(entry.file) ?? [];
-		list.push(entry);
-		by_file.set(entry.file, list);
-	}
-	for (const [file, entries] of by_file) {
-		const out_path = path.join(out_root, file.replace(/\.nm$/, ".md"));
+	const pages = docs_pages(model);
+	for (const [file, markdown] of pages) {
+		const out_path = path.join(out_root, file);
 		fs.mkdirSync(path.dirname(out_path), { recursive: true });
-		fs.writeFileSync(out_path, render_markdown(file, entries));
+		fs.writeFileSync(out_path, markdown);
 	}
 	if (options.json) {
 		fs.mkdirSync(out_root, { recursive: true });
@@ -120,7 +130,7 @@ export function run_docs(explicit_in?: string, options: { json?: boolean } = {})
 
 	const warns = model.warnings.length;
 	console.log(
-		`Wrote ${by_file.size} doc file(s)${options.json ? " and api.json" : ""} to ${out_root}` +
+		`Wrote ${pages.size} doc file(s)${options.json ? " and api.json" : ""} to ${out_root}` +
 			(warns ? ` with ${warns} warning(s)` : ""),
 	);
 }
