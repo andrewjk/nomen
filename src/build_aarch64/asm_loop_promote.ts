@@ -853,15 +853,20 @@ function promote_loop_slots_impl(input: string[], late: boolean): string[] {
 		}
 
 		// Promotion registers: unused as any operand inside the cycle.
+		// A `wN` operand occupies `xN`, so both names count as used.
 		const cycle_regs = new Set<string>();
+		const use = (name: string): void => {
+			cycle_regs.add(name);
+			if (/^w\d/.test(name)) cycle_regs.add(`x${name.slice(1)}`);
+		};
 		for (let j = headIdx + 1; j < end; j++) {
 			const instr = parsed[j];
 			if (!instr) continue;
 			for (const o of instr.operands) {
-				if (o.kind === "reg") cycle_regs.add(o.name);
+				if (o.kind === "reg") use(o.name);
 				else if (o.kind === "mem") {
-					cycle_regs.add(o.base);
-					if (o.offset?.kind === "reg") cycle_regs.add(o.offset.name);
+					use(o.base);
+					if (o.offset?.kind === "reg") use(o.offset.name);
 				}
 			}
 		}
@@ -887,7 +892,7 @@ function promote_loop_slots_impl(input: string[], late: boolean): string[] {
 				const live = fa.a.live_in[blk];
 				for (const reg of EXTRA_PROMO_REGS) {
 					if (promo.length >= wanted) break;
-					if (cycle_regs.has(reg) || cycle_regs.has(`w${reg.slice(1)}`)) continue;
+					if (cycle_regs.has(reg)) continue;
 					if (xw_live(live, reg)) continue;
 					promo.push(reg);
 				}

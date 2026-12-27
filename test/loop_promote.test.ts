@@ -68,6 +68,14 @@ test("carry slot renames into x16 with entry load and exit sync", () => {
 	expect(out).not.toContain("cset x0, hs");
 });
 
+test("a register the loop only names as wN is not free", () => {
+	const loop = CARRY_LOOP.flatMap((l) => (l === "cset x0, hs" ? [l, "mov w5, w16"] : [l]));
+	const out = promote(loop);
+	expect(out).toContain("mov w5, w16");
+	expect(out).toContain("ldr x17, [x29, #288]");
+	expect(out).not.toContain("ldr x16, [x29, #288]");
+});
+
 test("cycles without exit targets are left alone", () => {
 	const out = promote([
 		"_f:",
