@@ -1,5 +1,6 @@
-import { describe, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
+import build_and_check_output from "./build_and_check_output";
 import { output_batch } from "./output_batch";
 
 const batch = output_batch("linkedlist");
@@ -213,4 +214,17 @@ for i of 0 .. list.count {
 		"ll_struct",
 		"1,2 3,4 5,6",
 	);
+});
+
+test("linking to a node that does not exist panics", async () => {
+	for (const link of ["set_next(0, 1)", "set_next(0, -2)", "set_previous(0, 99)"]) {
+		const input = `
+var list = LinkedList<int>()
+list.add(7)
+list.${link}
+`;
+		await expect(build_and_check_output(input, "ll_missing_node", "")).rejects.toThrow(
+			"index out of range",
+		);
+	}
 });
