@@ -3314,18 +3314,7 @@ export function mark_moved_if_struct(
 ) {
 	if (value?.node_type !== "value") return;
 	const var_name = value.value;
-	let var_type = value.type;
-	// A monomorphized method body is never re-checked, so a bare variable's
-	// ValueNode.type can be unset (e.g. `return dst` inside List<T>.copy).
-	// Resolve the type from the declaration so the moved-marking below still
-	// fires — otherwise the return-path scope-exit cleanup destroys the
-	// returned mv struct after its bytes were copied into the sret
-	// buffer, leaving the caller with freed backing storage.
-	if (!var_type?.name) {
-		var_type = all_scope_frames(status)
-			.flat()
-			.find((d) => d.name === var_name)?.type;
-	}
+	const var_type = value.type;
 	if (!var_type) return;
 	// Search every scope frame: a `mv`/`return` inside an if/loop body must
 	// still recognize (and mark) locals declared in enclosing scopes.

@@ -840,10 +840,10 @@ export function expand_pragma_fors_in_list(
 		}
 		const iterations = expand_pragma_for(stmt as PragmaForNode, status, mono_context);
 		if (iterations === null) {
-			// This hook runs ONLY where clones are never re-checked — a loop
-			// that still defers here never will (the substitution did not
-			// rename its iterable's head). That is a compile error, never a
-			// silent drop.
+			// This runs on a specialization's finished clone — a loop that
+			// still defers here never will (the substitution did not rename
+			// its iterable's head). That is a compile error, never a silent
+			// drop.
 			add_error(
 				status,
 				"for_specialization_cannot_defer",

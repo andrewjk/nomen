@@ -90,9 +90,8 @@ let auto_memo_leaf = new WeakMap<FunctionNode, Map<number, boolean>>();
 
 /**
  * Struct methods by name, for calls that carry no `resolved_function`
- * stamp. Generic-struct mono bodies are cloned from the unchecked generic
- * body and never re-checked (monomorphize), so every call inside
- * `Map_int_int.find_slot` arrives unstamped. Such a call splices through
+ * stamp: some calls in generic-struct mono bodies (`self.at(i)` in
+ * `List_int.at_or`) arrive without one. Such a call splices through
  * only when EVERY concrete method of that name does — a cost model, so the
  * name-level answer only has to be conservative, not exact.
  */

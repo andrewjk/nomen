@@ -201,19 +201,11 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			!shadowed && status.closure_env?.has(node.name)
 				? status.closure_env.get(node.name)!
 				: c_function_name(node.name);
-		// Preferred signature source: the ENCLOSING function's own parameter
-		// (same name) — its func-typed signature is substituted with concrete
-		// types by monomorphization. The synthesized callee on the call node
-		// is cloned but never re-checked, so in a generic body it can still
-		// carry `T`; fall back to it, then to the argument types.
-		const enclosing_param = status.current_function?.params.find((p) => p.name === node.name);
-		// A zero-argument signature has no func_params: it is still the
-		// parameter's (empty), not a same-named free function's.
-		const sig_params = enclosing_param ? (enclosing_param.func_params ?? []) : func?.params;
+		const sig_params = func?.params;
 		// First NON-EMPTY name wins: an out-less signature may stamp an
 		// empty-named return Type, which must read as void.
 		const ret_c = c_return_type(
-			[enclosing_param?.func_return_type, func?.return_type, node.type].find((t) => !!t?.name),
+			[func?.return_type, node.type].find((t) => !!t?.name),
 			status,
 		);
 		build_func_value_call(func?.return_type, status, (flag) => {
@@ -436,16 +428,7 @@ function build_function_call(node: FunctionCallNode, status: BuildStatus) {
 			continue;
 		}
 
-		let param_type = type_from_value_node(node.params[i]);
-		// A constructor call deferred in a generic body (`Bag<T>(List<T>())`,
-		// cloned into a mono method that is never re-checked) carries no type:
-		// its (already specialized) name is the struct it builds.
-		if (!param_type.name && node.params[i].node_type === "func_call") {
-			const ctor_name = (node.params[i] as FunctionCallNode).name;
-			if (status.structs.find((s) => s.name === ctor_name && !s.is_generic && !s.is_class)) {
-				param_type = new Type(ctor_name);
-			}
-		}
+		const param_type = type_from_value_node(node.params[i]);
 
 		// STRUCT_PLAN_3 B4/T2 — a value-struct conformer argument to a
 		// `mv Trait` parameter is boxed at the call site: the callee owns

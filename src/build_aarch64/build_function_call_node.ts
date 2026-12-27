@@ -566,13 +566,7 @@ export function build_function_call(node: FunctionCallNode, status: BuildStatus)
 		// for side-effect order but stores each at its positional slot.
 		const param_slots: number[] = [];
 		let total_visible_slots = 0;
-		// The signature's parameters, from the enclosing function's own
-		// parameter when it has one: in a generic body the synthesized callee
-		// is cloned but never re-checked, so it can still carry `T`.
-		const enclosing_param = status.current_function?.params.find((p) => p.name === node.name);
-		const sig = (
-			enclosing_param ? enclosing_param.func_params : node.resolved_function?.params
-		)?.filter((p) => !p.is_self_param);
+		const sig = node.resolved_function?.params.filter((p) => !p.is_self_param);
 		const is_nullable_scalar_arg = (i: number) =>
 			!!node.nullable_param_indices?.includes(i) && is_nullable_scalar_type(sig?.[i]?.type, status);
 		// A fat string is a (ptr, len) pair, a nullable scalar a (value, flag)
