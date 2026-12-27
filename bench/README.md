@@ -113,7 +113,9 @@ spawns threads, Go runs under `GOMAXPROCS=1` and Rust under
   meant as 100% but read as 1%, which ran faster but held a 131,072-slot
   table (3.4 MB peak, against 2.2 MB now). Nomen's `Map`, Go's map and Rust's
   `hashbrown` run at their default loads.
-- **json-serde / json-serde-typed**: see the note above.
+- **json-serde / json-serde-typed**: see the note above. Every version parses
+  floats exactly. That is the default in Go, Zig and Nomen; Rust's `serde_json`
+  is approximate unless its `float_roundtrip` feature is on, so it is.
 - **spectral-norm**: one running total per row, `u[j]` divided by the matrix
   term, which is worked out in full for every element.
 - **nbody**: `mass * mag` once per body in a pair, bodies stored inline.
