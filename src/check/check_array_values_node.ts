@@ -708,6 +708,43 @@ function check_owning_struct_array_elements(
 }
 
 /**
+ * A string array frees its elements, so a `view string` element, which only
+ * borrows its text, is copied in: `[doc.head()]` stores `doc.head().to_string()`.
+ */
+function own_view_elements(array: ArrayValuesNode, elem_type: Type, status: CheckStatus): void {
+	if (elem_type.name !== "string" || elem_type.is_view || elem_type.is_array) return;
+	for (let i = 0; i < array.values.length; i++) {
+		const value = array.values[i];
+		const type = type_from_value_node(value, status);
+		if (type.name !== "string" || !type.is_view || type.is_array) continue;
+		const at = status.allocations.length;
+		let view = value;
+		if (value.node_type !== "value") {
+			// (Checking the element again as the call's target could hoist it twice.)
+			const name = `_param_${status.var_name_counter.value++}`;
+			const temp = new DeclarationNode(
+				value.start,
+				"private",
+				"const",
+				name,
+				clone_type(type),
+				value,
+			);
+			status.allocations.push(temp);
+			status.values.push({ declaration: "const", name, type: clone_type(type) });
+			view = new ValueNode(value.start, name, clone_type(type));
+		}
+		const copy = new AccessFunctionCallNode(value.start, "to_string");
+		array.values[i] = new AccessNode(value.start, view, copy);
+		const old_expected = status.expected_type;
+		status.expected_type = undefined;
+		check_node(array.values[i], status);
+		keep_values_first(array.values, i, at, status);
+		status.expected_type = old_expected;
+	}
+}
+
+/**
  * Validate an array literal where each element should be a tuple, given the
  * tuple's element type (`elem_type` is a single tuple type — not array).
  * Each value is materialized into a tuple constructor in place, and the
@@ -961,6 +998,8 @@ function check_as_array_or_inferred_tuple(
 	} else {
 		array_item_type = new Type(array.type.name);
 	}
+
+	if (result && !old_expected?.is_view) own_view_elements(array, array_item_type, status);
 
 	for (let i = 0; i < value_types.length; i++) {
 		const value = array.values[i];

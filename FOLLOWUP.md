@@ -1178,9 +1178,3 @@ and were out of date until they were regenerated on 2026-12-25. A test
 could regenerate them and compare, but `collect_docs` checks each file against the whole
 library, which takes minutes for all 90; it would have to parse only. Or they could be
 built only for the site and not be tracked.
-
-## C backend: a returned view in an array literal
-
-`const t = [doc.head(), "x"]`, where `head` is `(self, out view string)`, passes
-`nomen check` and fails in clang: the literal is built as `nomen_string t[]` from a
-`nomen_view` (2026-12-26).

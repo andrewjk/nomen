@@ -18,6 +18,7 @@ import { release_moved_heap_array } from "./build_assignment_node.ts";
 import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
+import { c_view_string_arg } from "./utils/view_value.ts";
 
 export default function build_let_node(node: LetNode, status: BuildStatus) {
 	// Parentheses around a branching expression (`a && (b || f(x[i]))`, where
@@ -100,6 +101,12 @@ export default function build_let_node(node: LetNode, status: BuildStatus) {
 	}
 	if (status.return_assign && !joins_through_branches) {
 		status.code += `${status.return_assign} = `;
+		// `view v = if c -> doc.head() else -> "none"`: a `string` arm is borrowed.
+		const target = status.variable_types?.get(status.return_assign);
+		if (target?.is_view && target.name === "string" && !target.is_array) {
+			c_view_string_arg(node.value, status);
+			return;
+		}
 		// Mixed string-join normalization: when the enclosing match/switch/if
 		// expression has both owned (interpolation/concat/call) and non-owned
 		// branches, strdup the non-owned values so the join variable owns its
