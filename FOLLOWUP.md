@@ -1251,3 +1251,10 @@ trait method shown`: a library type's value has no
 the method directly (`xs.shown()`) works. The ones the
 runtime models itself (`List`, `Map`) are plain JS arrays and maps, so a fix would
 pick their table by the value's JS class.
+
+## A float guard that exits proves too much for NaN
+
+After `if x < 0.0 { return }`, `x >= 0.0` is taken as proved, but NaN gets there too. So a
+`float: self >= 0.0` can hold NaN. (`Share.check(x)` tests the constraint itself, so it
+gives null.) No integer or index fact comes from a float, so nothing reads bad memory
+(2026-12-27).

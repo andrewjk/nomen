@@ -1133,3 +1133,13 @@ pub func main = () {
 		expect(e).toEqual([]);
 	});
 });
+
+test("a float above 3 isn't at least 4", () => {
+	const f = (guard: string) =>
+		parse_program(
+			`import System\n\nfunc need = (float m: m >= 4) {\n}\nfunc f = (float n) {\n\tif ${guard} {\n\t\tneed(n)\n\t}\n}\n\npub func main = () {\n}\n`,
+		).errors.map((e) => e.code);
+	expect(f("n > 3")).toEqual(["parameter_constraint_not_verified"]);
+	expect(f("n > 4")).toEqual([]);
+	expect(f("n >= 4.5")).toEqual([]);
+});

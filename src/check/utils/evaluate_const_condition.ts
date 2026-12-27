@@ -7,7 +7,9 @@ import OperationNode from "../../nodes/OperationNode.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
+import { compare, declared_terms, implies } from "./declared_facts.ts";
 import {
+	field_at_path,
 	known_nonnegative,
 	expr_to_string,
 	is_never_negative,
@@ -241,6 +243,8 @@ function evaluate_operation(
 		for (const side of [op.left_value, op.right_value]) {
 			if (!offset_stays_in_range(side, status)) return undefined;
 		}
+		const of_float = compare_float(op, status);
+		if (of_float !== "not float") return of_float;
 		// Numeric range path: evaluate the comparison using the variable's
 		// proven numeric interval [lower, upper) and the right side's numeric
 		// value. This handles offset accesses like `arr.at(i - 1)` and loop
@@ -1268,6 +1272,53 @@ function evaluate_operation(
 				return undefined;
 		}
 	}
+}
+
+/**
+ * A float against a number. The rules for integers don't hold here: `x > 3`
+ * doesn't make `x` at least 4, nor `x < 5` at most 4.
+ */
+function compare_float(op: OperationNode, status: CheckStatus): boolean | undefined | "not float" {
+	const flipped = is_number(op.left_value);
+	const [side, other] = flipped ? [op.right_value, op.left_value] : [op.left_value, op.right_value];
+	if (!is_number(other)) return "not float";
+	const path =
+		side.node_type === "value" ? (side as ValueNode).value : expr_to_string(side, status);
+	if (!path) return "not float";
+	const entry = status.values.findLast((v) => v.name === path);
+	const type = entry?.type ?? (path.includes(".") ? field_at_path(path, status)?.type : undefined);
+	if (!type || type.is_array || !ALL_FLOAT_TYPES.includes(type.name)) return "not float";
+
+	const FLIP = { "<": ">", "<=": ">=", ">": "<", ">=": "<=" } as const;
+	const is = op.op as keyof typeof FLIP;
+	const wanted = {
+		op: flipped ? FLIP[is] : is,
+		limit: Number((other as ValueNode).value),
+		of_length: false,
+	};
+	if (typeof entry?.const_value === "number") {
+		return compare(entry.const_value, wanted.op, wanted.limit);
+	}
+	const facts = entry ?? status.values.findLast((v) => v.name === path.split(".")[0]);
+	const of_path = entry ? undefined : facts?.path_bounds?.get(path);
+	const known = ([kind, exprs]: [keyof typeof FLIP, string[] | undefined]) =>
+		(exprs ?? [])
+			.filter((e) => /^[+-]?\d+(\.\d+)?$/.test(e))
+			.map((e) => ({ op: kind, limit: Number(e), of_length: false }));
+	const terms = (
+		[
+			["<", entry ? entry.upper_bound_exprs : of_path?.upper],
+			["<=", entry ? entry.upper_bound_inclusive_exprs : of_path?.upper_inclusive],
+			[">", entry ? entry.lower_bound_exprs : of_path?.lower],
+			[">=", entry ? entry.lower_bound_inclusive_exprs : of_path?.lower_inclusive],
+		] as [keyof typeof FLIP, string[] | undefined][]
+	).flatMap(known);
+	terms.push(...(declared_terms(side, status) as typeof terms).filter((t) => !t.of_length));
+	return terms.some((t) => implies(t, wanted)) ? true : undefined;
+}
+
+function is_number(node: BaseNode): boolean {
+	return node.node_type === "value" && /^[+-]?\d+(\.\d+)?$/.test((node as ValueNode).value);
 }
 
 /**

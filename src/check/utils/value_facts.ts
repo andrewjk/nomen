@@ -1,4 +1,4 @@
-import { is_int_type } from "../../built_in_types.ts";
+import { is_float_type, is_int_type } from "../../built_in_types.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -107,7 +107,7 @@ export default function value_facts(
 				if (range_upper !== undefined) upper_bound_exprs = [String(range_upper)];
 			}
 		}
-	} else if (param.node_type === "op") {
+	} else if (param.node_type === "op" && !is_float_type(type?.name ?? "")) {
 		// Offset access like `arr.at(i - 1)` / `arr.at(i + 1)`: take the
 		// base variable's proven bounds and shift them by the constant.
 		const pop = param as OperationNode;

@@ -1,6 +1,7 @@
 import BaseNode from "../nodes/BaseNode.ts";
 import Type from "../nodes/Type.ts";
 import type { BorrowEdge } from "./utils/borrow_edges.ts";
+import type { DeclaredTerm } from "./utils/declared_facts.ts";
 
 /**
  * Flow-sensitive bounds for one dotted access path on a StackValue (see
@@ -79,11 +80,30 @@ export default interface StackValue {
 	 */
 	constraint?: BaseNode;
 	/**
+	 * Comparisons with a number that hold for as long as this does: for a
+	 * parameter that can't be written, its constraint, and for a `const`, what
+	 * its value was declared to be (utils/declared_facts.ts).
+	 */
+	known_terms?: DeclaredTerm[];
+	/**
+	 * A global whose first value takes running code (`var x = f()`): what runs
+	 * before that reads 0, whatever its constraint says.
+	 */
+	is_set_late?: boolean;
+	/**
 	 * For for-loop variables from a range (e.g. `for i of 0 .. n`),
 	 * the evaluated lower and upper bounds (upper is exclusive).
 	 */
 	range_lower?: number;
 	range_upper?: number;
+	/**
+	 * On the entry a constraint is evaluated against (value_facts): the least and
+	 * greatest it can be. They only prove: a `uint8` may be 0, which says nothing
+	 * of whether this one is.
+	 */
+	known_limits?: { lower?: number; upper?: number };
+	/** The same for the length of a string. */
+	known_length?: { lower?: number; upper?: number };
 	/**
 	 * A 64-bit integer that started near zero and has only taken small steps
 	 * since: it can't have wrapped, though nothing says how big it is
