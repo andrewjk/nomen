@@ -223,6 +223,19 @@ export function peephole_function_body(code: string, label: string): string {
 	return code.slice(0, start + 1) + peephole_optimize(code.slice(start + 1));
 }
 
+const VECTOR_SAVED_RE = /\b[vqdsb](8|9|1[0-5])\b/g;
+
+/**
+ * The callee-saved float registers a function's body names. The vector loops
+ * (neon_emit.ts) and raw assembly use v8–v15 as scratch without claiming them,
+ * and a caller may hold a float in d8–d15 across the call.
+ */
+function vector_saves(body: string): Set<string> {
+	const regs = new Set<string>();
+	for (const m of body.matchAll(VECTOR_SAVED_RE)) regs.add(`d${m[1]}`);
+	return regs;
+}
+
 export default function build_function_node(node: FunctionNode, status: BuildStatus) {
 	if (node.is_generic) return;
 	if (node.body_skipped) {
@@ -1570,9 +1583,9 @@ export default function build_function_node(node: FunctionNode, status: BuildSta
 	status.force_heap_strings = old_force_heap;
 	status.reassigned_vars = old_reassigned_vars;
 
-	const loop_regs_used = status.callee_saved_regs_used
-		? [...status.callee_saved_regs_used].sort()
-		: [];
+	const loop_regs = new Set(status.callee_saved_regs_used);
+	for (const reg of vector_saves(status.code)) loop_regs.add(reg);
+	const loop_regs_used = [...loop_regs].sort();
 	// Restore the ENCLOSING function's state (previously cleared to undefined,
 	// which dropped an outer function's claimed registers when a nested
 	// function was built mid-body — its prologue saves went missing).

@@ -62,7 +62,9 @@ import { emit_var_load, emit_var_store } from "./utils/stack_var.ts";
  * accumulator, which the counted loop (if any) keeps accumulating into.
  *
  * Register discipline: the vector loop contains NO calls, so the
- * caller-saved scratches x9–x17 and v0–v15 are stable across iterations;
+ * scratches x9–x17 and v0–v15 are stable across iterations (the prologue
+ * saves the d8–d15 a function names, and one that holds a float of the
+ * function's own is swapped for a free v24–v31: see claim_scratch);
  * the loop never touches callee-saved registers, promoted-variable
  * registers (x19-x28 / d8-d11 pools), or the frame-slot machinery — the
  * only frame access is the standard `emit_var_store` for the induction
@@ -99,9 +101,45 @@ const BUFFER_PTR_REGS = ["x11", "x12", "x13", "x15", "x16"];
 const REDUCTION_REGS = ["v2", "v3"];
 /** Per-lane temp result registers (planner caps at 8 temps). */
 const TEMP_REGS = ["v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19"];
+/** The register each of v8–v15 stands for in the loop being emitted. */
+let scratch_regs: string[] = [];
+const scratch = (n: number): string => scratch_regs[n - 8] ?? `v${n}`;
+
+/**
+ * Choose the loop's v8–v15 scratch. A float the function keeps in d8–d15 can
+ * live across the loop, so its register is left alone and a v24–v31 that holds
+ * nothing takes its place. Whatever is live here was written earlier in the
+ * function's text or is bound to a register, so those are the ones in use.
+ * False when there aren't enough: the loop stays scalar.
+ */
+function claim_scratch(plan: NeonPlan, status: BuildStatus): boolean {
+	const taken = new Set<number>();
+	// An earlier loop's splat (a load of dN, then `dup vN.2d, vN.d[0]`) is done
+	// with its register.
+	const text = status.code.replace(/[^\n]*\n+dup v(\d+)\.2d, v\1\.d\[0\]/g, "");
+	for (const m of text.matchAll(/\bd(\d+)\b/g)) taken.add(Number(m[1]));
+	const bound = [
+		...(status.register_allocations?.values() ?? []),
+		...[...(status.nir_site_allocs?.values() ?? [])].map((a) => a.reg),
+		...(status.slp_pair_vregs ?? []),
+	];
+	for (const reg of bound) if (/^[dv]/.test(reg)) taken.add(Number(reg.slice(1)));
+	const spare = [31, 30, 29, 28, 27, 26, 25, 24].filter((n) => !taken.has(n));
+	const regs: string[] = [];
+	// v8 only parks a fused multiply-add's sum.
+	for (let n = 8; n <= 15; n++) {
+		const own = !taken.has(n) || (n === 8 && !plan.fma_contract);
+		const reg = own ? n : spare.shift();
+		if (reg === undefined) return false;
+		regs.push(`v${reg}`);
+	}
+	scratch_regs = regs;
+	return true;
+}
+
 /** Nested binary spill registers by depth (depth 1 → v14 … depth 4 → v11). */
 function spill_reg(depth: number): string {
-	return `v${15 - depth}`;
+	return scratch(15 - depth);
 }
 
 function lane_reg_of(name: string, plan: NeonPlan): string {
@@ -169,7 +207,7 @@ function peel_cells(plan: NeonPlan, acc_regs: Map<string, string>): Map<string, 
 
 /** Operand slot for lane-op depth `depth` (0 → v15 … 4 → v11). */
 function peel_slot(depth: number): string {
-	return `v${15 - depth}`;
+	return scratch(15 - depth);
 }
 
 /**
@@ -180,7 +218,8 @@ function peel_slot(depth: number): string {
  * rebuilding the scalar (slot load / promoted d-reg / bit-pattern param
  * move) plus a dup per reference per group.
  */
-const SCALAR_SPLAT_REGS = ["v9", "v10"];
+const MAX_SPLATS = 2;
+const splat_reg = (n: number): string => scratch(9 + n);
 
 function scalar_splat_reg(
 	e: Extract<NeonLaneExpr, { k: "scalar" }>,
@@ -188,8 +227,8 @@ function scalar_splat_reg(
 ): string | null {
 	const held = splats.get(e.name);
 	if (held) return held;
-	if (splats.size >= SCALAR_SPLAT_REGS.length) return null;
-	const reg = SCALAR_SPLAT_REGS[splats.size];
+	if (splats.size >= MAX_SPLATS) return null;
+	const reg = splat_reg(splats.size);
 	splats.set(e.name, reg);
 	return reg;
 }
@@ -277,7 +316,7 @@ function emit_lane_expr(
 						"v0",
 						splats,
 					);
-					emit_asm(status, `mov v8.16b, v0.16b\n`);
+					emit_asm(status, `mov ${scratch(8)}.16b, v0.16b\n`);
 					emit_lane_expr(
 						mul.left,
 						status,
@@ -303,8 +342,8 @@ function emit_lane_expr(
 					);
 					emit_asm(status, `mov v1.16b, v0.16b\n`);
 					emit_asm(status, `mov v0.16b, ${spill_reg(depth + 1)}.16b\n`);
-					emit_asm(status, `${e.op === "+" ? "fmla" : "fmls"} v8.2d, v0.2d, v1.2d\n`);
-					emit_asm(status, `mov ${target}.16b, v8.16b\n`);
+					emit_asm(status, `${e.op === "+" ? "fmla" : "fmls"} ${scratch(8)}.2d, v0.2d, v1.2d\n`);
+					emit_asm(status, `mov ${target}.16b, ${scratch(8)}.16b\n`);
 					return;
 				}
 			}
@@ -673,8 +712,8 @@ function materialize_splats(plan: NeonPlan, status: BuildStatus): Map<string, st
 	}
 	for (const e of scalars) scalar_splat_reg(e, splats);
 	for (const e of lits) {
-		if (splats.size >= SCALAR_SPLAT_REGS.length) break;
-		splats.set(`#${(e.node as ValueNode).value}`, SCALAR_SPLAT_REGS[splats.size]);
+		if (splats.size >= MAX_SPLATS) break;
+		splats.set(`#${(e.node as ValueNode).value}`, splat_reg(splats.size));
 	}
 	for (const [key, reg] of splats) {
 		const e = key.startsWith("#")
@@ -819,6 +858,7 @@ function reduction_mnemonic(op: NeonLaneStmt & { kind: "reduction" }, plan: Neon
  * loop (last-ulp differences are the documented fast_math contract).
  */
 export function emit_neon_vector_loop(plan: NeonPlan, status: BuildStatus): boolean | "complete" {
+	if (!claim_scratch(plan, status)) return false;
 	const saved_d0 = status.float_result_in_d0;
 	status.float_result_in_d0 = false;
 	const shift = plan.elem.shift;
