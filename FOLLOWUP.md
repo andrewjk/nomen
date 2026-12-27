@@ -1136,3 +1136,10 @@ checked. These two aren't (2026-12-27), and are bugs in themselves:
 After `if a >= 0 && a < i { a += 2`, `doc.slice(a, i)` is rejected with `Parameter constraint
 not satisfied: end`. It holds when `a` was at most `i - 2`, so the message should be `cannot be
 verified` (2026-12-27). Rejecting it is right.
+
+## C: a call to a function a local variable hides doesn't compile
+
+With `func step = (int n, out int)`, `for step of 0..2 { total += step(step) }` passes the
+checker and runs on aarch64. The C backend names both `step`, and `clang` stops with "called
+object type 'long long' is not a function" (2026-12-27). Either the checker should reject the
+call or the C backend should rename the local.
