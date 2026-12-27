@@ -361,13 +361,30 @@ export function buffer_method(
 
 /** BigInt's raw per-limb accessors, over the `digits` Buffer (a JS array).
  *  `data_ptr` hands back the array itself, so the loop-hoisted `get_at`/
- *  `set_at` forms index it directly. */
+ *  `set_at` forms index it directly. The arithmetic itself, which the native
+ *  backends do over limb pointers, runs on JS's own big integers. */
 export function bigint_method(name: string, self: string, args: string[]): string | undefined {
 	switch (name) {
 		case "get":
 			return `${self}.digits[Number(${args[0]})]`;
 		case "set":
 			return `(${self}.digits[Number(${args[0]})] = ${args[1]})`;
+		case "add_to":
+			return `__big_set(${self}, __big(${args[0]}) + __big(${args[1]}))`;
+		case "sub_to":
+			return `__big_set(${self}, __big(${args[0]}) - __big(${args[1]}))`;
+		case "mul_to":
+			return `__big_set(${self}, __big(${args[0]}) * __big(${args[1]}))`;
+		case "div_to":
+			return `__big_div(${self}, ${args[0]}, ${args[1]}, ${args[2]})`;
+		case "pow_to":
+			return `__big_set(${self}, ${args[1]} <= 0n ? 1n : __big(${args[0]}) ** ${args[1]})`;
+		case "copy_from":
+			return `__big_set(${self}, __big(${args[0]}))`;
+		case "cmp":
+			return `__big_cmp(${self}, ${args[0]})`;
+		case "to_string":
+			return `__big(${self}).toString()`;
 		case "data_ptr":
 			return `${self}.digits`;
 		case "get_at":

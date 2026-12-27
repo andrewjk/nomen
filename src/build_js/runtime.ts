@@ -419,6 +419,37 @@ function __array_with(value, count) {
 
 // --- Buffer (a JS array stands in for the native slab) --------------------
 
+// A Nomen BigInt (sign, limb count, 64-bit limbs) as a JS bigint, and back.
+function __big(n) {
+	let v = 0n;
+	for (let i = Number(n.len) - 1; i >= 0; i--) v = (v << 64n) | BigInt.asUintN(64, n.digits[i]);
+	return n.sign < 0n ? -v : v;
+}
+
+function __big_set(n, v) {
+	n.sign = v < 0n ? -1n : v > 0n ? 1n : 0n;
+	let rest = v < 0n ? -v : v;
+	let len = 0;
+	do {
+		n.digits[len++] = BigInt.asUintN(64, rest);
+		rest >>= 64n;
+	} while (rest);
+	n.len = BigInt(len);
+}
+
+function __big_div(n, a, b, remainder) {
+	const x = __big(a);
+	const y = __big(b);
+	__big_set(n, x / y);
+	__big_set(remainder, x % y);
+}
+
+function __big_cmp(a, b) {
+	const x = __big(a);
+	const y = __big(b);
+	return x < y ? -1n : x > y ? 1n : 0n;
+}
+
 // 128/64 unsigned division (BigInt.div128): the native form saturates when
 // the high word is at least the divisor.
 function __div128(hi, lo, d) {
