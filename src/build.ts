@@ -98,7 +98,7 @@ import { rematerialize_constants_lines } from "./build_aarch64/asm_remat.ts";
 import { save_free_regs_lines } from "./build_aarch64/asm_save_free_regs.ts";
 import { shared_constants_lines } from "./build_aarch64/asm_shared_constants.ts";
 import { shrink_wrap_lines } from "./build_aarch64/asm_shrink_wrap.ts";
-import { sign_fixups_lines } from "./build_aarch64/asm_sign_fixups.ts";
+import { last_sign_fixups_lines, sign_fixups_lines } from "./build_aarch64/asm_sign_fixups.ts";
 import { slot_copies_lines } from "./build_aarch64/asm_slot_copies.ts";
 import { rewrite_slot_pushes_lines } from "./build_aarch64/asm_slot_push.ts";
 import { keep_slots_in_scratch_lines } from "./build_aarch64/asm_slot_scratch.ts";
@@ -1386,7 +1386,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		step(value_reuse_lines);
 		step(zero_branch_lines);
 		// Its `tbz xN, #0` proves a value even.
-		step(sign_fixups_lines);
+		step(last_sign_fixups_lines);
 		// A scan that compares each element with the one before keeps that
 		// one in a register (see asm_previous_element.ts).
 		step(previous_element_lines);

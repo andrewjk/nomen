@@ -29,6 +29,16 @@ import { parse_asm_instruction_shared } from "./lift_asm.ts";
  *     cmp x5, #0
  *     cneg x0, x0, lt
  *
+ * Any other remainder takes the low bits of `n` or of `-n`, whichever isn't
+ * negative. That is as many instructions, but each waits on fewer before it, which
+ * tells where one remainder feeds the next (a random number generator's seed).
+ * The last run does it, once nothing more can be learned of `n`:
+ *
+ *     negs x2, x5
+ *     and x0, x5, #15
+ *     and x2, x2, #15
+ *     csneg x0, x0, x2, mi
+ *
  * Which registers can't be negative is followed forwards through each
  * function: a register is known at a label when it is known on every way in.
  * Known even (`while n % 2 == 0`) is enough to halve without a correction.
@@ -261,18 +271,33 @@ function facts_at_blocks(a: Analysis, t: string[]): (Facts | undefined)[] {
 
 /** sign_fixups over lines: returns `input` itself when nothing changed. */
 export function sign_fixups_lines(input: string[]): string[] {
+	return sign_fixups(input, false);
+}
+
+/** The same, with the remainders of values that may be negative done too. */
+export function last_sign_fixups_lines(input: string[]): string[] {
+	return sign_fixups(input, true);
+}
+
+function sign_fixups(input: string[], final: boolean): string[] {
 	if (!sign_fixups_on) return input;
 	const lines = input.slice();
 	let changed = false;
 	for (const [start, end, closed] of closed_chunk_bounds(input)) {
 		let found = false;
 		for (let i = start; i < end && !found; i++) found = ADD_BIAS_RE.test(code(input[i]));
-		if (found && fix(lines, start, end, closed)) changed = true;
+		if (found && fix(lines, start, end, closed, final)) changed = true;
 	}
 	return changed ? flat_lines(lines.filter((l, i) => l !== "" || input[i] === "")) : input;
 }
 
-function fix(lines: string[], start: number, end: number, closed: boolean): boolean {
+function fix(
+	lines: string[],
+	start: number,
+	end: number,
+	closed: boolean,
+	final: boolean,
+): boolean {
 	const t = lines.slice(start, end).map(code);
 	const labels = new Map<string, number>();
 	t.forEach((l, i) => {
@@ -340,6 +365,15 @@ function fix(lines: string[], start: number, end: number, closed: boolean): bool
 		temps.delete(sub[1]);
 		if (![...temps].every((r) => dead(r, last + 1))) continue;
 		if (!known("positive", n, i) && !only_tested(t, labels, sub[1], last)) {
+			const spare = [...temps].find((r) => r !== sub[1] && r !== n);
+			if (k > 1 && final && sign && spare && dead_from(t, labels, last + 1, flags_probe)) {
+				const low = (1n << BigInt(k)) - 1n;
+				edits.push([i, `negs ${spare}, ${n}`], [bias_at, `and ${sub[1]}, ${n}, #${low}`]);
+				edits.push([third, `and ${spare}, ${spare}, #${low}`]);
+				edits.push([last, `csneg ${sub[1]}, ${sub[1]}, ${spare}, mi`]);
+				i = last;
+				continue;
+			}
 			// The low bit, with the sign of `n`.
 			if (k !== 1 || sub[1] === n || !dead_from(t, labels, last + 1, flags_probe)) continue;
 			edits.push([i, ""], [bias_at, `and ${sub[1]}, ${n}, #1`]);

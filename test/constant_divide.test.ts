@@ -184,7 +184,7 @@ pub func main = (Init init) {
 			const f = body(name);
 			expect(f).not.toMatch(/sdiv|udiv|smulh/);
 			expect(f).toMatch(/asr x\d+, x\d+, #12/);
-			expect(f).toMatch(/and x\d+, x\d+, #0xfffffffffffff000/);
+			expect(f).toMatch(/csneg x\d+, x\d+, x\d+, mi/);
 		}
 		const u = body("uhalves");
 		expect(u).not.toMatch(/sdiv|udiv/);

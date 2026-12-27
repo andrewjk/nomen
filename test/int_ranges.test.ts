@@ -94,12 +94,12 @@ describe("int ranges", () => {
 	test("a non-negative dividend divides unsigned", () => {
 		const f = asm_of("lcg_sum");
 		expect(f).toMatch(/and x\d+, x\d+, #0x7fffffff/);
-		expect(f).not.toMatch(/asr x\d+, x\d+, #63/);
+		expect(f).not.toMatch(/asr x\d+, x\d+, #63|csneg/);
 	});
 
 	test("a local that may go negative keeps the signed form", () => {
 		expect(asm_of("goes_negative")).toMatch(/asr x\d+, x\d+, #63/);
-		expect(asm_of("signed_items")).toMatch(/asr x\d+, x\d+, #63/);
+		expect(asm_of("signed_items")).toMatch(/csneg x\d+, x\d+, x\d+, mi/);
 	});
 
 	batch.test(

@@ -411,6 +411,8 @@ export const MNEMONICS: Record<string, MnemonicSig> = {
 	cset: { shapes: [["r", "c"]], readsFlags: true },
 	csel: { shapes: [["r", "r", "r", "c"]], readsFlags: true },
 	csinc: { shapes: [["r", "r", "r", "c"]], readsFlags: true },
+	csneg: { shapes: [["r", "r", "r", "c"]], readsFlags: true },
+	negs: { shapes: [["r", "r"]], setsFlags: true },
 	ldr: {
 		shapes: [
 			["r", "m"],

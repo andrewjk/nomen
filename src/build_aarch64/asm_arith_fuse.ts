@@ -18,6 +18,13 @@
  *     mul x0, x1, x2               msub x3, x1, x2, x4
  *     sub x3, x4, x0        →
  *
+ *   A constant added from the register that held the multiplier takes a
+ *   register that is free there instead:
+ *
+ *     mul x0, x0, x2               mov x9, #12345
+ *     mov x2, #12345        →      madd x0, x0, x2, x9
+ *     add x0, x0, x2
+ *
  * Multiply by a constant one off a power of two (`h * 33`):
  *
  *     mov x0, #33                  add x1, x13, x13, lsl #5
@@ -55,6 +62,7 @@ const AND_RE = /^and (x\d+), (x\d+), #(0x[0-9a-fA-F]+|\d+)$/;
 const MUL_RE = /^mul (x\d+), (x\d+), (x\d+)$/;
 const MOV_IMM_RE = /^mov (x\d+), #(\d+)$/;
 const ADD_SUB_RE = /^(add|sub) (x\d+), (x\d+), (x\d+)$/;
+const FREE_REGS = ["x9", "x10", "x11", "x12", "x13", "x14", "x15", "x7", "x6", "x5", "x4", "x3"];
 /** A constant load: touches only its own register (movk keeps its other bits). */
 const CONST_LOAD_RE = /^(?:mov|movz|movn|movk) (x\d+), #/;
 
@@ -159,6 +167,27 @@ export function arith_fuse_lines(input: string[]): string[] {
 		}
 		const mul = MUL_RE.exec(t);
 		if (mul) {
+			const load = next_code(i + 1);
+			const addend = MOV_IMM_RE.exec(code(lines[load] ?? ""));
+			const reused = addend?.[1];
+			if (reused && reused !== mul[1] && (reused === mul[2] || reused === mul[3])) {
+				const at = next_code(load + 1);
+				const sum = ADD_SUB_RE.exec(code(lines[at] ?? ""));
+				const pair = [sum?.[3], sum?.[4]];
+				const fits = sum?.[1] === "add" && pair.includes(mul[1]) && pair.includes(reused);
+				if (sum && fits && dead_after(at, mul[1], sum[2]) && dead_after(at, reused, sum[2])) {
+					const free = FREE_REGS.find(
+						(r) => !mul.includes(r) && dead_from(lines, labels, at + 1, reg_probe(r)),
+					);
+					if (free) {
+						lines[i] = "";
+						lines[load] = `mov ${free}, #${addend[2]}`;
+						lines[at] = `madd ${sum[2]}, ${mul[2]}, ${mul[3]}, ${free}`;
+						changed = true;
+						continue;
+					}
+				}
+			}
 			// Constant loads into other registers may sit between the two
 			// (the addend's `mov x2, #12345` of an LCG step): they write
 			// neither the product nor the multiply's sources, so the fused

@@ -67,7 +67,7 @@ const RANGE_CONDITIONS: Record<string, [kind: "u" | "s", swapped: boolean, taken
 };
 /** Leaves memory and every general register it doesn't name first alone. */
 const NO_STORE_RE =
-	/^(?:cmp|cmn|tst|ccmp|ccmn|fcmpe?|csel|cset|cinc|cneg|csinc|csinv|csneg|b|cbn?z|tbn?z|movk?|movz|movn|adrp?|adds|subs|ands|bic|orn|clz|rbit|rev|sxt[bh]|uxt[bhw]|ubfiz|sbfiz|f\w+|scvtf|ucvtf|ldr\w*|ldur|ldp)(?:\.\w+)?(?: |$)/;
+	/^(?:cmp|cmn|tst|ccmp|ccmn|fcmpe?|csel|cset|cinc|c?negs?|csinc|csinv|csneg|b|cbn?z|tbn?z|movk?|movz|movn|adrp?|adds|subs|ands|bic|orn|clz|rbit|rev|sxt[bh]|uxt[bhw]|ubfiz|sbfiz|f\w+|scvtf|ucvtf|ldr\w*|ldur|ldp)(?:\.\w+)?(?: |$)/;
 const MAX_IMMEDIATE = 4095;
 const MAX_ROUNDS = 4;
 /** Values carried past a join: enough for the code around it, and a bound on the
