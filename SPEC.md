@@ -1558,7 +1558,22 @@ pub mv struct Session {
 }
 ```
 
-For now, a value that must be finished can't be a container or array element,
+A `List` can hold values that must be finished, and then the list must be
+emptied: take it with a [`for mv` loop](#for-loop) and finish
+each value in the body, or move it on. Leaving that loop early is an error, and so
+are methods that could drop an element unfinished, such as `clear` and `set`
+(`pop` and `remove_at` are fine, as they hand the value to you):
+
+```
+func commit_all = (mv List<Transaction> open) {
+    for mv t of open {
+        t.commit()
+    }
+}
+```
+
+A value that must be finished can't be replaced (`t = Transaction(3)`) before it
+is finished. For now it can't be an element of an array or another container,
 nullable, or captured by a closure, because nothing could finish it there.
 
 ### Owning Structs
@@ -4454,6 +4469,26 @@ for ref s of scores {
 Your own `Enumerable` types can't lend their elements in place, so `for ref`
 over one is an error. Loop over the indices instead, and write back through the
 type's methods.
+
+`for mv x of list` takes the list, and the body owns each element in turn, first
+to last. You can move `x` on, and it ends with the pass if you don't. The list
+can't be used after the loop. Leaving the loop early destroys the elements that
+are left:
+
+```
+var names = List<string>()
+names.push("Ada")
+names.push("Grace")
+var long_names = List<string>()
+for mv name of names {
+    if name.length > 3 {
+        long_names.push(mv name)
+    }
+}
+```
+
+It works with a `List`: a variable you own, a call's result, or a field you may
+move out.
 
 A loop can have an update clause:
 

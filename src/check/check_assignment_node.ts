@@ -84,6 +84,7 @@ import { note_retaken } from "./utils/loop_borrows.ts";
 import { record_loop_store } from "./utils/loop_induction.ts";
 import { value_may_be_null } from "./utils/may_be_null.ts";
 import { move_variable } from "./utils/moved_variables.ts";
+import { report_overwritten } from "./utils/must_end.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
 import {
@@ -430,11 +431,17 @@ export default function check_assignment_node(
 	for (let n = assign.left_value; n?.node_type === "access"; n = (n as AccessNode).target) {
 		(n as AccessNode).is_assign_lhs = true;
 	}
+	const was_set =
+		assign.left_value.node_type !== "value" ||
+		!!status.values.findLast((v) => v.name === (assign.left_value as ValueNode).value)?.is_set;
 	if (!check_node(assign.left_value, status)) {
 		status.is_assignment_target = false;
 		return false;
 	}
 	status.is_assignment_target = false;
+	if (!is_compound && !reinit_after_move && was_set) {
+		report_overwritten(assign.left_value, type_from_value_node(assign.left_value, status), status);
+	}
 
 	// A field store through a container's element accessor (`l.at(0).x += 1`
 	// on a `List<Point>`) would write a copy of the element.

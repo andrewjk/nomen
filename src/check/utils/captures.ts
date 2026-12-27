@@ -4,7 +4,7 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
-import { finisher_list, must_end_struct } from "./must_end.ts";
+import { finisher_list, must_end_element, must_end_struct } from "./must_end.ts";
 import { is_class_type, is_owning_struct_type_requiring_move } from "./ownership.ts";
 import { struct_has_view_fields } from "./view_fields.ts";
 
@@ -111,6 +111,10 @@ export function capture_rejection(value: StackValue, status: CheckStatus): strin
 	// A value that must be finished (utils/must_end.ts) would be dropped with
 	// the closure, unfinished.
 	const must_end = must_end_struct(type, status);
+	const element = must_end_element(type, status);
+	if (element) {
+		return `each ${element.name} in it must be finished with ${finisher_list(element)}, and a closure would drop them unfinished`;
+	}
 	if (must_end) {
 		return `a ${must_end.name} must be finished with ${finisher_list(must_end)}, and a closure would drop it unfinished`;
 	}

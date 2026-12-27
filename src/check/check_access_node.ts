@@ -74,6 +74,7 @@ import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_ar
 import { is_indexable_slot_write, keeps_element_borrows } from "./utils/indexable.ts";
 import is_visible from "./utils/is_visible.ts";
 import { note_view_field_read } from "./utils/loop_borrows.ts";
+import { report_dropped_elements } from "./utils/must_end.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
@@ -124,6 +125,10 @@ export default function check_access_node(node: AccessNode, status: CheckStatus)
 	}
 	const ok = check_access_node_inner(node, status);
 	status.started_task = outer_task;
+	if (ok && node.access.node_type === "access_func") {
+		const list = type_from_value_node(node.target, status);
+		report_dropped_elements(list, node.access.name, status, node.access.start);
+	}
 	// A `T` read out of a nullable or array type argument's instantiation is
 	// its wrapper struct: unwrap it to the real type (generic_arg_wrap.ts).
 	if (ok) {

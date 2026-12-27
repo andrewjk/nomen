@@ -223,9 +223,9 @@ var ints = List<int>()
 		]);
 	});
 
-	test.each(["var", "mv"])("'for %s' names the two forms", (word) => {
-		expect(errors_of(`${setup}for ${word} x of ints {\n}\n`)).toEqual([
-			`a loop item can't be '${word}' — write 'for ref x of …' to change the elements, or 'for x of …' to read them`,
+	test("'for var' names the other forms", () => {
+		expect(errors_of(`${setup}for var x of ints {\n}\n`)).toEqual([
+			"a loop item can't be 'var' — write 'for ref x of …' to change the elements, 'for x of …' to read them, or 'for mv x of …' to take them",
 		]);
 	});
 

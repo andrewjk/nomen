@@ -21,6 +21,7 @@ import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
 import WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import { destructure_field } from "../parse/parse_declaration.ts";
+import mark_moved from "../parse/utils/mark_moved.ts";
 import check_block_node from "./check_block_node.ts";
 import { element_slot_load } from "./check_declaration_node.ts";
 import { instantiate_generic_type } from "./check_function_call_node.ts";
@@ -52,6 +53,7 @@ import {
 	snapshot_facts,
 } from "./utils/loop_induction.ts";
 import { exit_kind, reconcile_loop_moves } from "./utils/moved_variables.ts";
+import { TAKEN_LIST } from "./utils/must_end.ts";
 import { is_owning_struct_type } from "./utils/ownership.ts";
 import scope_loop_update from "./utils/scope_loop_update.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
@@ -484,7 +486,121 @@ function lower_pattern(for_loop: ForLoopNode, status: CheckStatus): void {
 	for_loop.statements.unshift(...reads);
 }
 
+/**
+ * `for mv x of list` takes the list and hands the body each element to own:
+ *
+ *   { var __take_N = mv list
+ *     __take_N.reverse()
+ *     while __take_N.length > 0 {
+ *         const x = __take_N.pop()
+ *         <body>
+ *     } }
+ *
+ * Leaving early destroys what is left, except elements that must be finished:
+ * then leaving early is an error (report_left_in_loop).
+ */
+function desugar_taking_loop(for_loop: ForLoopNode, status: CheckStatus): void {
+	const parent = status.stack.at(-1) as BlockNode | undefined;
+	const index =
+		parent && Array.isArray(parent.statements) ? parent.statements.indexOf(for_loop) : -1;
+	if (index === -1) return;
+	const list = ungroup(for_loop.list);
+	const { start } = list;
+	const type = taken_list_type(list, status);
+	const is_list =
+		type && !type.is_array && !type.is_nullable && !type.is_view && is_list_type(type);
+	if (type && !is_list) {
+		add_error(
+			status,
+			"moved_iteration_not_available",
+			"'for mv' takes the elements of a List, and this isn't one --> write 'for x of …' to read them",
+			for_loop.item.start,
+		);
+		return;
+	}
+	const is_call =
+		list.node_type === "func_call" ||
+		(list.node_type === "access" && (list as AccessNode).access.node_type === "access_func");
+	if (!is_call) mark_moved(list);
+
+	const name = `${TAKEN_LIST}${status.var_name_counter.value++}`;
+	const call = (method: string): AccessNode =>
+		new AccessNode(
+			start,
+			new ValueNode(start, name),
+			new AccessFunctionCallNode(start, method, new Type(""), []),
+		);
+	const length = new AccessNode(
+		start,
+		new ValueNode(start, name),
+		new AccessFieldNode(start, "length"),
+	);
+	const item = new DeclarationNode(
+		for_loop.item.start,
+		"private",
+		"const",
+		for_loop.item.value,
+		undefined,
+		call("pop"),
+	);
+	const loop = new WhileLoopNode(
+		for_loop.start,
+		new OperationNode(start, ">", length, new ValueNode(start, "0")),
+		[item, ...for_loop.statements],
+		for_loop.update,
+	);
+	loop.takes_from = name;
+	const own = new DeclarationNode(start, "private", "var", name, undefined, list);
+	if (!is_call && list.node_type === "access") {
+		// A field can only be moved out in the block that declares its owner
+		// (partial_moves.ts): take it here, and let the enclosing block's walk
+		// check the loop next.
+		parent!.statements.splice(
+			index,
+			1,
+			own,
+			new NestedBlockNode(for_loop.start, [call("reverse"), loop]),
+		);
+		check_node(own, status);
+		return;
+	}
+	const block = new NestedBlockNode(for_loop.start, [own, call("reverse"), loop]);
+	parent!.statements[index] = block;
+	check_node(block, status);
+}
+
+function is_list_type(type: Type): boolean {
+	return type.name === "List" || type.name.startsWith("List_");
+}
+
+/** The type of the list a `for mv` loop takes, or undefined when it has an error
+ *  (which the lowered loop's declaration reports). A field's or a call's type is
+ *  known only once it is checked, so a copy of it is. */
+function taken_list_type(list: BaseNode, status: CheckStatus): Type | undefined {
+	if (list.node_type === "range" || list.node_type === "array") {
+		const type = new Type("");
+		type.is_array = true;
+		return type;
+	}
+	let type = type_from_value_node(list, status);
+	if (list.node_type !== "value") {
+		const errors = status.errors.length;
+		const warnings = status.warnings?.length ?? 0;
+		const copy = clone_node(list);
+		const ok = check_node(copy, clone_status(status));
+		if (!ok) type = new Type("");
+		else type = type_from_value_node(copy, status);
+		status.errors.splice(errors);
+		status.warnings?.splice(warnings);
+	}
+	return type?.name || type?.is_array ? type : undefined;
+}
+
 export default function check_for_loop_node(for_loop: ForLoopNode, status: CheckStatus) {
+	if (for_loop.item_is_moved) {
+		desugar_taking_loop(for_loop, status);
+		return;
+	}
 	if (for_loop.list.node_type === "array" && for_loop.pattern) lower_pattern(for_loop, status);
 	if (hoist_literal_list(for_loop, status)) return;
 	// Desugar array value-iteration:

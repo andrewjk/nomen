@@ -39,7 +39,7 @@ import { wrapped_type_arg } from "./utils/generic_arg_wrap.ts";
 import { ungroup } from "./utils/hoist_array_temp.ts";
 import { holds_literal, lift_literal_arms, lift_literals } from "./utils/lift_literals.ts";
 import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
-import { report_unended } from "./utils/must_end.ts";
+import { report_left_in_loop, report_unended } from "./utils/must_end.ts";
 import {
 	borrowed_param_transfer_error,
 	is_owning_struct_type_requiring_move,
@@ -90,6 +90,7 @@ export default function check_return_node(ret: ReturnNode, status: CheckStatus) 
 		"return",
 		returned,
 	);
+	report_left_in_loop("return", status, ret.start);
 	return result;
 }
 

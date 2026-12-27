@@ -22,14 +22,16 @@ export default function parse_for_loop(status: ParseStatus) {
 	// `for ref x of arr` — mutable element access (copy-out/copy-back for
 	// arrays). `for x of arr` is const by default.
 	const item_is_ref = accept("ref", status);
+	// `for mv x of list` takes the list and owns each element.
+	const item_is_moved = !item_is_ref && accept("mv", status);
 	const modifier = peek_current(status);
-	if (!item_is_ref && (modifier === "var" || modifier === "const" || modifier === "mv")) {
+	if (!item_is_ref && (modifier === "var" || modifier === "const")) {
 		add_error(
 			status,
 			"loop_item_modifier",
 			modifier === "const"
 				? "a loop item is already const — remove 'const'"
-				: `a loop item can't be '${modifier}' — write 'for ref x of …' to change the elements, or 'for x of …' to read them`,
+				: `a loop item can't be 'var' — write 'for ref x of …' to change the elements, 'for x of …' to read them, or 'for mv x of …' to take them`,
 			start,
 		);
 		accept(modifier, status);
@@ -50,6 +52,14 @@ export default function parse_for_loop(status: ParseStatus) {
 			status,
 			"ref_pattern_not_supported",
 			"'ref' can't bind a '[a, b]' pattern: its names are read-only borrows",
+			start,
+		);
+	}
+	if (pattern && item_is_moved) {
+		add_error(
+			status,
+			"moved_pattern_not_supported",
+			"'mv' can't take a '[a, b]' pattern apart: write 'for mv x of …' and take its parts in the loop",
 			start,
 		);
 	}
@@ -78,6 +88,7 @@ export default function parse_for_loop(status: ParseStatus) {
 	if (expect("{", status)) {
 		const for_loop = new ForLoopNode(for_start, item, list, undefined, update);
 		for_loop.item_is_ref = item_is_ref && !pattern;
+		for_loop.item_is_moved = item_is_moved && !pattern;
 		for_loop.pattern = pattern;
 
 		status.stack.push(for_loop);

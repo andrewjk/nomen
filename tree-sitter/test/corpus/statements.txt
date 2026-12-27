@@ -261,6 +261,8 @@ for i of 0..10 { }
 
 for [key, _] of ages { }
 
+for mv t of open { }
+
 --------------------------------------------------------------------------------
 
 (source_file
@@ -306,6 +308,10 @@ for [key, _] of ages { }
         (identifier))
       (destructuring_element
         (identifier)))
+    (identifier)
+    (block))
+  (for_statement
+    (identifier)
     (identifier)
     (block)))
 

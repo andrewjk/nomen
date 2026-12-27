@@ -891,60 +891,6 @@ Recorded 2026-12-12, when `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Scrypt`,
   and the calls stayed: the inline splice doesn't seem to apply to a small
   pure `uint32` helper.
 
-## Leftovers from checking generic struct methods per instantiation
-
-`monomorphize` now checks every mono method clone (`check_mono_method`).
-One thing was left:
-
-- The backends still carry fallbacks for mono bodies that were never
-  checked (comments saying "never re-checked" in
-  `build_c/build_function_call_node.ts`, `build_c/build_declaration_node.ts`,
-  `build_aarch64/build_declaration_node.ts`,
-  `build_aarch64/utils/scan_inline_candidates.ts`,
-  `build_aarch64/utils/auto_destroy.ts`, and the `#for` hook in
-  `check/utils/comptime.ts`). They should now be dead; remove each one
-  with a test run on both backends.
-
-## Possible false deadlock exit on a loaded machine
-
-`test/coroutines.test.ts > a lock held across a park unlocks on whichever worker
-resumes` failed once on the C backend in a full run at a load average near 150
-(2026-12-26) with `fatal error: all tasks are asleep - deadlock! (idle worker)`,
-and passed 3 of 3 runs afterwards. Six tasks were parked on one mutex, held by a
-task the dump didn't list. The program (8 coroutines looping lock,
-`Time.sleep_ms(1)`, unlock) can't deadlock.
-
-Not reproduced; the likely cause, from reading the code: a waker stops counting as
-pending before its fiber is READY. `Time.sleep_ms` parks on a timer, and
-`__nomen_timer_thread` (`src/build_common/channel_set_runtime.ts`) calls
-`__nomen_timer_unlink`, which lowers the count `__nomen_timers_pending` reads,
-before `__nomen_fiber_schedule`. The detector (`__nomen_deadlock_check` and
-`__nomen_deadlock_check_worker`, in both backends' `build_spawn_node.ts`) looks
-again only once, 10 ms later, so a timer thread descheduled in between for longer
-looks like a deadlock and the program exits with 2. The netpoller has the same gap:
-it clears a waiter's `active` before scheduling its fiber.
-
-To confirm, put a sleep of over 10 ms between the two calls. The fix would be to
-count a wake as pending until its fiber is READY.
-
-## Flaky: https loopback failure test leaks under load
-
-`test/http.test.ts > Https > https on a refused port, and a plain-text server,
-fail with connect and tls` reported `LEAK: 1 allocation(s)` once in a cold
-full run at a load average near 100 (2026-12-15), and passes alone. The
-program races a TLS handshake against a coroutine serving plain text on a
-fixed port (18094); some interleaving of the failed handshake leaks one
-allocation. Likely a real leak on a timing-dependent TLS error path in
-System/Net/Http.nm, not a test-harness problem.
-
-Seen again above a load average of 200 (2026-12-23). Likely cause:
-`nomen_tls_close` (core/System/Net/Tls.nm) cancels the connection and drops
-its own reference, but the state-changed handler holds another until
-Network.framework reports `cancelled` on the connection's queue. A program that
-exits first never frees the state. The server side already waits
-(`nomen_tls_await_last_ref`); the client could do the same before its release,
-at the cost of a short wait in `close`.
-
 ## Flaky: `TerminalView` "runs a program on a pty" under load
 
 Failed once in a full run (the last line, `got:ok`, was missing, though the exit
@@ -1010,14 +956,18 @@ debug and release), but have only run on macOS. Still to do: run one on
 Linux, including one with coroutines, and check the call counts and the
 reports (docs/CLI.md, "Tracing").
 
-## Values that must be finished can't be held in containers
+## Values that must be finished: containers other than `List`
 
-A type with a `final func` and no `#destroy` can be a local, a parameter, or a
-field of a struct whose own finishers move it out. It can't yet be a list or
-array element, nullable, or captured by a closure: nothing would make the
-holder take each value out and finish it. `report_must_end_holder`
-(`src/check/utils/must_end.ts`) rejects these; captures are checked in
-`src/check/utils/captures.ts`.
+A type with a `final func` and no `#destroy` can be a local, a parameter, a `List`
+element (emptied with `for mv`), or a field of a struct whose own finishers move it
+out. It can't yet be an element of an array or another container, nullable, or
+captured by a closure: nothing would make the holder take each value out and finish
+it. `report_must_end_holder` (`src/check/utils/must_end.ts`) rejects these; captures
+are checked in `src/check/utils/captures.ts`. `for mv` itself only takes a `List`
+(`desugar_taking_loop` in `src/check/check_for_loop_node.ts`).
+
+Still accepted: reading a field straight off a call that makes such a value
+(`begin().name`) drops the value unfinished.
 
 Related limit: `mv x.field` (a partial move, `src/check/utils/partial_moves.ts`)
 only works in the block that declares `x`, not inside a nested `if` or loop.
@@ -1079,9 +1029,6 @@ Left over from the fixes in `src/check/utils/callee_effects.ts`,
 - **A method of an unknown type.** The walk reads bodies before they are checked. Where it
   can't tell a receiver's type, it assumes any method of that name, so an unrelated
   method that writes a global can drop facts it doesn't need to.
-- **Waiting for a thread that wants a held lock.** Inside `with(jobs)`, a call to a helper
-  whose `async` block starts and joins a thread that locks `jobs` never returns.
-  `lock_already_held` skips calls made in another task, so it doesn't report this.
 
 ## A field's constraint isn't checked when a field it names is written
 
@@ -1118,13 +1065,8 @@ written is checked"). Which rule to use is a design choice:
 Left after tying views to every source (2026-12-25). Each passes `nomen check` and
 can read freed memory:
 
-- **Tuples and array literals.** `[line, 1]` and `[doc.slice(0, 1), 1]` forget what
-  their `view` parts point into.
-- **A replaced box.** `ref q = h.box` stays readable after `h.box = mv Box<T>(…)`.
-  `test/field.test.ts` stores `item.spare` while it is borrowed, so rejecting it
-  means changing those programs.
-- **A field moved out with `swap`.** `const old = mv h.name swap "x"` keeps the bytes
-  alive only as long as `old`. A view of `h.name` taken earlier isn't tied to `old`.
+- **Tuples.** `[line, 1]` and `[doc.slice(0, 1), 1]` forget what their `view` parts
+  point into. (An array literal copies its views.)
 
 `h.label()` returning `self.name` is also invalidated by a store to an unrelated field
 of `h` that owns memory: callers read the signature, which doesn't name the field.
@@ -1163,10 +1105,10 @@ run on a Linux machine. `test/time.test.ts` is the test to run there.
   standard time (New York in 1874 was -04:56:02) is up to a minute off what the native
   backends give.
 
-## A lambda inside a lambda can't capture a moved value from outside both
+## A new variable named like a moved one counts as moved
 
-A string, owning struct or closure is moved into the lambda that captures it, and
-`maybe_record_capture` (`src/check/utils/captures.ts`) only passes copied captures
-through the outer lambda ("moving it through the lambda around this one comes
-later"). For a string, the single-lambda message about a borrowed parameter also
-calls it an "mv-struct" (2026-12).
+After `t.commit()` or `mv t`, a block that declares its own `t`
+(`for i of 0..2 { const t = begin(); t.commit() }`) reports "Variable 't' used after
+mv" on the second one. Moves are tracked by name (`moved_variables`,
+`src/check/utils/moved_variables.ts`), and a declaration in an inner scope doesn't
+take the name back (2026-12).

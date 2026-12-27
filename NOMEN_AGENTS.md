@@ -402,6 +402,7 @@ switch {
 for i of 0 .. 10 { ... }       // exclusive range
 for item of array { ... }      // item is const
 for ref item of array { ... }  // writes to item change the element
+for mv item of list { ... }    // takes the list; the body owns each item
 for x of set { ... }           // a Set's values, in no set order
 for [key, value] of map { ... } // `_` skips one; `for x of map` is an error
 while cond { ... }
@@ -496,8 +497,9 @@ A method taking `mv self` consumes its receiver (`b.into_text()` moves `b`).
 doesn't run after it. A type with finishers and no `#destroy` must reach a
 finisher (or be moved on, e.g. `_ = mv t`) on every path — forgetting is an
 error. It can be a field only of a struct whose finishers move it out and
-finish it (`const tx = mv self.tx`), and not an element, nullable or closure
-capture yet.
+finish it (`const tx = mv self.tx`), or an element of a `List`, which must then
+be emptied (`for mv t of open { t.commit() }`, with no early `break`/`return`).
+It can't be an array element, nullable or a closure capture yet.
 
 `mv x.field` moves one field out of an owned value (a partial move) in the
 block that declares `x`, for types without a `#destroy` (or in a finisher).

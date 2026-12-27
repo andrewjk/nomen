@@ -327,6 +327,8 @@ export const ERROR_CODES = {
 	missing_ref_out: "warning",
 	missing_return: "error",
 	moved_inside_loop: "error",
+	moved_iteration_not_available: "error",
+	moved_pattern_not_supported: "error",
 	must_finish_value_held: "error",
 	must_finish_value_in_field: "error",
 	mutable_parameter_aliasing: "error",

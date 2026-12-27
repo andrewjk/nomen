@@ -4,7 +4,7 @@ import ContinueNode from "../nodes/ContinueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import clone_status from "./utils/clone_status.ts";
 import { note_loop_exit } from "./utils/loop_borrows.ts";
-import { report_unended } from "./utils/must_end.ts";
+import { report_left_in_loop, report_unended } from "./utils/must_end.ts";
 
 export default function check_break_or_continue_node(
 	node: BreakNode | ContinueNode,
@@ -29,6 +29,8 @@ export default function check_break_or_continue_node(
 			node.node_type === "break" ? "break" : "continue",
 		);
 	}
+
+	if (found && node.node_type === "break") report_left_in_loop("break", status, node.start);
 
 	if (!found) {
 		const description = node.node_type.substring(0, 1).toUpperCase() + node.node_type.substring(1);

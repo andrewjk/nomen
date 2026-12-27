@@ -457,7 +457,7 @@ mv struct Forgets {
 
 func f = (Tx[] a) {
 	var Tx? n = null
-	const l = List<Tx>()
+	const l = StableList<Tx>()
 }
 
 func g = () {
@@ -470,9 +470,9 @@ func g = () {
 			"Holder holds a Tx, which must be finished with commit() or rollback() — give Holder a 'final func' that moves it out and finishes it",
 			"Kept holds a Tx, which must be finished with commit() or rollback() — give Kept a 'final func' that moves it out and finishes it, instead of a #destroy",
 			"'self.tx' must be finished before it goes out of scope — move it out ('const tx = mv self.tx') and call commit() or rollback() on it",
-			"A Tx can't be held in 'Tx[]' yet — it must be finished with commit() or rollback(), so keep it in a local or parameter",
-			"A Tx can't be held in 'Tx?' yet — it must be finished with commit() or rollback(), so keep it in a local or parameter",
-			"A Tx can't be held in 'List<Tx>' yet — it must be finished with commit() or rollback(), so keep it in a local or parameter",
+			"A Tx can't be held in 'Tx[]' yet — it must be finished with commit() or rollback(), so keep it in a local, a parameter or a List",
+			"A Tx can't be held in 'Tx?' yet — it must be finished with commit() or rollback(), so keep it in a local, a parameter or a List",
+			"A Tx can't be held in 'StableList<Tx>' yet — it must be finished with commit() or rollback(), so keep it in a local, a parameter or a List",
 			"Cannot capture 't' in a closure: a Tx must be finished with commit() or rollback(), and a closure would drop it unfinished",
 		]);
 	});

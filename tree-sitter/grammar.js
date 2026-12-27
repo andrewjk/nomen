@@ -446,7 +446,7 @@ module.exports = grammar({
 		for_statement: ($) =>
 			seq(
 				"for",
-				optional("ref"),
+				optional(choice("ref", "mv")),
 				field("binding", choice($.identifier, $.destructuring_pattern)),
 				"of",
 				field("iterable", $._expression),

@@ -35,6 +35,7 @@ import { check_reserved_marker_name } from "./utils/marker_traits.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import {
 	finisher_list,
+	must_end_element,
 	must_end_struct,
 	never_falls_through,
 	report_unended,
@@ -628,6 +629,17 @@ function report_discarded_unended(child: BlockNode["statements"][number], status
 		child.node_type === "access"
 			? ((child as AccessNode).access as { type?: Type })?.type
 			: (child as { type?: Type }).type;
+	if (status.is_library_instance) return;
+	const element = must_end_element(t, status);
+	if (element) {
+		add_error(
+			status,
+			"value_not_finished",
+			`This list of ${element.name} is dropped without finishing what is in it — loop over it with 'for mv x of …', or discard it on purpose with '_ = …'`,
+			child.start,
+		);
+		return;
+	}
 	const struct = must_end_struct(t, status);
 	if (!struct) return;
 	add_error(

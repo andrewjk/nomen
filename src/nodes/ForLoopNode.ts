@@ -11,6 +11,8 @@ export default class ForLoopNode extends BaseNode implements BlockNode {
 	/** `for ref x of arr` — the user wants mutable element access. For arrays
 	 *  this desugars to copy-out / mutate / copy-back via .at()/.set(). */
 	item_is_ref?: boolean;
+	/** `for mv x of list` — the loop takes the list and owns each element. */
+	item_is_moved?: boolean;
 	/** `for [a, b] of pairs` — the names bound from each element (`_` skips
 	 *  one). The checker lowers it: to the key and value of a `Map`, else to a
 	 *  destructuring of the element at the top of the body. */

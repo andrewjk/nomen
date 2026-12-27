@@ -176,7 +176,7 @@ export default function check_declaration_node(decl: DeclarationNode, status: Ch
 		decl.type = new Type("func");
 	}
 	// Fields report from check_struct_node; this covers locals.
-	if (status.stack.at(-1)?.node_type !== "struct") {
+	if (status.stack.at(-1)?.node_type !== "struct" && !decl.is_ref_binding) {
 		report_must_end_holder(decl.type, status, decl.start);
 	}
 	return result;
