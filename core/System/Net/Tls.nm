@@ -216,6 +216,8 @@ pub mv struct Tls {
 					extern int nw_error_get_error_domain(nw_error_t error);
 					extern void nw_release(void *object);
 
+					#include <fcntl.h>
+					#include <poll.h>
 					#include <pthread.h>
 
 					typedef struct nomen_tls {
@@ -300,6 +302,8 @@ pub mv struct Tls {
 							t->err = 2;
 							return t;
 						}
+						// (`close` drains it.)
+						fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL, 0) | O_NONBLOCK);
 						t->pipe_r = fds[0];
 						t->pipe_w = fds[1];
 						char portstr[16];
@@ -319,6 +323,7 @@ pub mv struct Tls {
 						atomic_fetch_add(&t->refs, 1);
 						nw_connection_set_state_changed_handler(t->conn, ^(nw_connection_state_t state, nw_error_t error) {
 							if (state == 5) {
+								nomen_tls_signal(t);
 								nomen_tls_release(t);
 								return;
 							}
@@ -404,11 +409,31 @@ pub mv struct Tls {
 						return r;
 					}
 
+					static void nomen_tls_drain(int fd) {
+						char b[64];
+						while (read(fd, b, sizeof(b)) > 0) {}
+					}
+
+					// Wait (briefly, polling `pipe_r`, which every callback signals)
+					// until only the caller's reference to an object is left: a cancel
+					// runs its callbacks on the object's queue, and the memory should
+					// be gone when close returns, not some time after.
+					static void nomen_tls_await_last_ref(_Atomic long long *refs, int pipe_r) {
+						for (int i = 0; i < 100 && atomic_load(refs) > 1; i++) {
+							struct pollfd p = { pipe_r, POLLIN, 0 };
+							poll(&p, 1, 20);
+							nomen_tls_drain(pipe_r);
+						}
+					}
+
 					static void nomen_tls_close(nomen_tls *t) {
 						if (!t) return;
 						// Without a connection (the pipe failed) no handler holds a
 						// reference; with one, the cancel lets the handler release.
-						if (t->conn) nomen_tls_fail(t);
+						if (t->conn) {
+							nomen_tls_fail(t);
+							nomen_tls_await_last_ref(&t->refs, t->pipe_r);
+						}
 						nomen_tls_release(t);
 					}
 
@@ -426,8 +451,6 @@ pub mv struct Tls {
 					// for the same MacTypes reason as above.
 					__asm__(".linker_option \"-framework\", \"Security\"");
 					__asm__(".linker_option \"-framework\", \"CoreFoundation\"");
-					#include <fcntl.h>
-					#include <poll.h>
 					#include <pthread.h>
 					typedef const void *nomen_cf_t;
 					typedef long long nomen_cf_index;
@@ -724,11 +747,6 @@ pub mv struct Tls {
 						(void)write(fd, &b, 1);
 					}
 
-					static void nomen_tls_drain(int fd) {
-						char b[64];
-						while (read(fd, b, sizeof(b)) > 0) {}
-					}
-
 					static void nomen_tls_server_release(nomen_tls_server *s) {
 						if (!s || atomic_fetch_sub(&s->refs, 1) != 1) return;
 						for (int i = 0; i < s->npending; i++) {
@@ -743,18 +761,6 @@ pub mv struct Tls {
 						if (s->pipe_w >= 0) close(s->pipe_w);
 						pthread_mutex_destroy(&s->mu);
 						free(s);
-					}
-
-					// Wait (briefly, polling `pipe_r`, which every callback signals)
-					// until only the caller's reference to an object is left: a cancel
-					// runs its callbacks on the object's queue, and the memory should
-					// be gone when close returns, not some time after.
-					static void nomen_tls_await_last_ref(_Atomic long long *refs, int pipe_r) {
-						for (int i = 0; i < 100 && atomic_load(refs) > 1; i++) {
-							struct pollfd p = { pipe_r, POLLIN, 0 };
-							poll(&p, 1, 20);
-							nomen_tls_drain(pipe_r);
-						}
 					}
 
 					// The HttpServer lets go: stop listening (the listener's cancelled
