@@ -75,6 +75,21 @@ test("a store after a label becomes the register too", () => {
 	expect(out).toEqual(lines(fn([".L1:", "mov x15, x0", "mov x1, x15"])));
 });
 
+test("a 32-bit slot becomes a register, unless it is read at another width", () => {
+	const slot = (load: string): string[] =>
+		lines(
+			keep_leaf_slots_in_registers(
+				fn(["str w0, [x29, #8]", "mov w0, w1", "cbz x0, .L2", load, ".L2:"]),
+			),
+		);
+	const out = slot("ldr w2, [x29, #8]").join("\n");
+	expect(out).toMatch(/mov w(\d+), w0\n[^]*mov w2, w\1\n/);
+	expect(out).not.toContain("[x29");
+	for (const load of ["ldr x2, [x29, #8]", "ldrsw x2, [x29, #8]", "ldrb w2, [x29, #9]"]) {
+		expect(slot(load)).toContain("str w0, [x29, #8]");
+	}
+});
+
 test("an overlapping pair access keeps the slot", () => {
 	const asm = fn([
 		"str x0, [x29, #0]",

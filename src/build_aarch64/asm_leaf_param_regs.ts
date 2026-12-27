@@ -40,8 +40,9 @@ import {
  *
  * - every access to the slot is a 64-bit `str xA, [x29, #N]` or
  *   `ldr xR, [x29, #N]`, or half of a pair of them (a string's pointer and
- *   length load as `ldp x0, x1, [x29, #N]`), and nothing else in the
- *   function touches its bytes (sub-width accesses disqualify it);
+ *   length load as `ldp x0, x1, [x29, #N]`), or every one is a 32-bit
+ *   `str wA`/`ldr wR` (a `uint32` local), and nothing else in the function
+ *   touches its bytes (mixed or narrower accesses disqualify it);
  * - x29 is never used as an address source (`add xK, x29, …` could hand
  *   the slot to a pointer);
  * - the register is named nowhere in the function.
@@ -288,8 +289,9 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 			continue;
 		}
 		let kind: Access["kind"] = "other";
-		if (m[1] === "str" && m[2][0] === "x" && t === `str ${m[2]}, [x29, #${off}]`) kind = "str";
-		if (m[1] === "ldr" && m[2][0] === "x" && t === `ldr ${m[2]}, [x29, #${off}]`) kind = "ldr";
+		const whole = m[2][0] === "x" || (m[2][0] === "w" && general_slots_on);
+		if (m[1] === "str" && whole && t === `str ${m[2]}, [x29, #${off}]`) kind = "str";
+		if (m[1] === "ldr" && whole && t === `ldr ${m[2]}, [x29, #${off}]`) kind = "ldr";
 		accesses.push({ line: i, kind, reg: m[2], off, size });
 	}
 	// The prologue: lines before the first label or branch.
@@ -335,7 +337,9 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 	for (const [off, list] of slots) {
 		const stores = list.filter((a) => a.kind === "str");
 		const loads = list.filter((a) => a.kind === "ldr");
-		if (stores.length === 0 || loads.length === 0 || off + 8 > reached) continue;
+		const { size } = list[0];
+		if (stores.length === 0 || loads.length === 0 || off + size > reached) continue;
+		if (list.some((a) => a.size !== size)) continue;
 		if (!general_slots_on) {
 			// The original rule: one store, in the prologue, before every
 			// load, of a register still holding its entry value.
@@ -354,9 +358,10 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 			}
 			if (clobbered) continue;
 		}
-		// Nothing else may touch the slot's 8 bytes.
+		// Nothing else may touch the slot's bytes.
 		const overlap = accesses.some(
-			(a) => !stores.includes(a) && !loads.includes(a) && a.off < off + 8 && off < a.off + a.size,
+			(a) =>
+				!stores.includes(a) && !loads.includes(a) && a.off < off + size && off < a.off + a.size,
 		);
 		if (overlap) continue;
 		// The register is the slot: every store writes it, every load
@@ -365,11 +370,13 @@ function rewrite_function(lines: string[], start: number, end: number): boolean 
 		const spare = SPARE_REGS.find((r) => !used.has(r));
 		if (!spare) break;
 		used.add(spare);
+		// A 32-bit move clears the rest of the register, as a 32-bit load does.
+		const slot = size === 4 ? spare.replace("x", "w") : spare;
 		for (const st of stores) {
-			rewrite(st, `mov ${spare}, ${st.reg}`);
+			rewrite(st, `mov ${slot}, ${st.reg}`);
 		}
 		for (const l of loads) {
-			rewrite(l, `mov ${l.reg}, ${spare}`);
+			rewrite(l, `mov ${l.reg}, ${slot}`);
 		}
 		changed = true;
 	}
