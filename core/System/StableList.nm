@@ -7,10 +7,14 @@
 // Stable grow-only arrays; v2. Interior slot ADDRESSES survive `push`.
 //
 // Storage is CHUNKED so that no slot address ever moves: chunk 0 is the
-// `items` Buffer, allocated once at exactly 256 slots and never resized;
-// chunks 1.. live in the `chunks` directory as raw slab pointers (each
-// `calloc`'d once at 256 slots). The directory itself may realloc — it holds
-// slab ADDRESSES, which survive the move. That is what lets `slot_ptr`
+// `items` Buffer, allocated once and never resized; chunks 1.. live in the
+// `chunks` directory as raw slab pointers, each allocated once. The chunks
+// double, so a short list is small and a long one has few of them: chunk 0
+// has F slots (a power of two, 4 unless `reserve` asked for more), and
+// directory entry c holds the F << c elements from index F << c on. The
+// highest set bit of an index therefore names its chunk (`chunk_of`). The
+// directory itself may realloc: it holds slab ADDRESSES, which survive the
+// move. That is what lets `slot_ptr`
 // exist: `ref T x = sl.at(i)` binds the slot itself, the checker's `push`
 // exemption keeps the alias alive across pushes, and writes through it land
 // in the list. The list only ever appends (`push`) — no `pop`/`remove_at` —
@@ -38,14 +42,14 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	/**
 	 * The first storage chunk (internal; use the methods).
 	 **/
-	// Chunk 0: an exact-cap 256-slot slab, allocated on first push, never
+	// Chunk 0: a slab of a power-of-two size, allocated on first push, never
 	// grown — a realloc would move its slots and invalidate `slot_ptr` aliases.
 	internal var items = Buffer<T>()
 	/**
 	 * The directory of later storage chunks (internal).
 	 **/
-	// Directory of chunk-1.. slab addresses (uint64 words, `calloc`'d slabs of
-	// 256 T_SIZE bytes). The directory's slot array may realloc; the slabs it
+	// Directory of chunk-1.. slab addresses (uint64 words; entry c is a slab of
+	// `items.cap << c` slots, 0 until it is needed). The directory's slot array may realloc; the slabs it
 	// points at never move.
 	internal mv chunks = Buffer<uint64>()
 	/**
@@ -65,12 +69,12 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	 **/
 	pub func push = (ref self { chunks, items, stage }, mv T value, out: self.length += 1) {
 		if self.items.cap == 0 {
-			self.alloc_first()
+			self.alloc_first(1)
 		}
 		if self.length < self.items.cap {
 			self.items.store(self.length, value)
 		} else {
-			var int dir_index = self.length / 256 - 1
+			const dir_index = self.chunk_of(self.length)
 			if dir_index >= self.chunks.cap {
 				self.chunks.grow(dir_index + 1)
 			}
@@ -79,25 +83,77 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 			// through the view — deep-copy semantics via Buffer's specialized
 			// `store`, no staging slot, no byte relay. Every T-value crossing
 			// stays inside Nomen's typed machinery.
+			const slots = self.chunk_slots(dir_index)
 			self.stage.store_in_slab(
 				self.chunks.load(dir_index),
-				256,
-				self.length % 256,
+				slots,
+				self.chunk_slot(self.length, slots),
 				value
 			)
 		}
 		self.length += 1
 	}
 
-	// Chunk 0. An append writes its whole slot before `length` covers it, so
-	// the slots need zeroing only for the destroy walk that skips empty ones,
-	// which elements that own nothing don't have. A list of a few wide structs
-	// paid more for clearing 256 slots than for filling its own.
-	internal func alloc_first = (ref self { items }, out: self.length += 0) {
+	// Chunk 0, with room for at least `needed` elements. An append writes its
+	// whole slot before `length` covers it, so the slots need zeroing only for
+	// the destroy walk that skips empty ones, which elements that own nothing
+	// don't have.
+	internal func alloc_first = (ref self { items }, int needed, out: self.length += 0) {
+		var size = 4
+		while size < needed; size *= 2 { }
 		if T_IS_PLAIN {
-			self.items.alloc_unset(256)
+			self.items.alloc_unset(size)
 		} else {
-			self.items.alloc(256)
+			self.items.alloc(size)
+		}
+	}
+
+	// The directory entry holding element `i`, which is past chunk 0: how many
+	// places its highest set bit is above chunk 0's size.
+	internal func chunk_of = (self, int i, out int: out >= 0) {
+		#if META.arch == "c" {
+			#raw {
+				return __builtin_clzll((unsigned long long)self->items.cap) -
+					__builtin_clzll((unsigned long long)i);
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				// x19 = self, x1 = i.
+				ldr x0, [x19, #32]
+				clz x0, x0
+				clz x1, x1
+				sub x0, x0, x1
+			}
+		}
+	}
+
+	// How many slots directory entry `c` has, and the index of its first element.
+	internal func chunk_slots = (self, int c, out int: out > 0) {
+		#if META.arch == "c" {
+			#raw {
+				return self->items.cap << c;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				ldr x0, [x19, #32]
+				lsl x0, x0, x1
+			}
+		}
+	}
+
+	// Element `i`'s slot in its directory entry, which has `slots` slots.
+	internal func chunk_slot = (self, int i, int slots, out int: out >= 0 && out < slots) {
+		#if META.arch == "c" {
+			#raw {
+				return i - slots;
+			}
+		}
+		#if META.arch == "aarch64" {
+			#raw {
+				sub x0, x1, x2
+			}
 		}
 	}
 
@@ -116,11 +172,10 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		out int: self.length += 0
 	) {
 		if self.items.cap == 0 {
-			self.alloc_first()
+			self.alloc_first(self.length + extra)
 		}
 		if self.length + extra > self.items.cap {
-			var int last = self.length + extra - 1
-			var int dir_index = last / 256 - 1
+			const dir_index = self.chunk_of(self.length + extra - 1)
 			if dir_index >= self.chunks.cap {
 				self.chunks.grow(dir_index + 1)
 			}
@@ -141,7 +196,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 			#raw {
 				if (((unsigned long long*)self->chunks.data)[dir_index] == 0) {
 					((unsigned long long*)self->chunks.data)[dir_index] =
-						(unsigned long long)calloc(256, T_SIZE);
+						(unsigned long long)calloc(self->items.cap << dir_index, T_SIZE);
 				}
 			}
 		}
@@ -159,7 +214,8 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				ldr x10, [x9, x20, lsl #3]
 				cmp x10, #0
 				b.ne .Lsl_ec_have
-				mov x0, #256
+				ldr x0, [x19, #32]
+				lsl x0, x0, x20
 				mov x1, #T_SIZE
 				bl _calloc
 				ldr x9, [x19, #48]
@@ -179,11 +235,12 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		#if META.arch == "c" {
 			#raw {
 				unsigned long long idx = (unsigned long long)self->length;
-				if (idx < 256) {
+				unsigned long long first = (unsigned long long)self->items.cap;
+				if (idx < first) {
 					return (T*)(unsigned long long)self->items.data + idx;
 				}
-				unsigned long long chunk = ((unsigned long long*)self->chunks.data)[idx / 256 - 1];
-				return (T*)chunk + (idx % 256);
+				int c = __builtin_clzll(first) - __builtin_clzll(idx);
+				return (T*)((unsigned long long*)self->chunks.data)[c] + (idx - (first << c));
 			}
 		}
 		#if META.arch == "aarch64" {
@@ -195,19 +252,19 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				// Buffer mono is {_vt, data, cap} = 24 bytes).
 				ldr x9, [x0, #8]
 				ldr x10, [x0, #24]
-				cmp x9, #256
-				b.lt .Lsl_as_c0
-				and x11, x9, #255
-				lsr x12, x9, #8
-				sub x12, x12, #1
+				ldr x11, [x0, #32]
+				cmp x9, x11
+				b.lt .Lsl_as_have
+				clz x12, x11
+				clz x13, x9
+				sub x12, x12, x13
 				ldr x13, [x0, #48]
 				ldr x10, [x13, x12, lsl #3]
-				b .Lsl_as_have
-				.Lsl_as_c0:
-				mov x11, x9
+				lsl x11, x11, x12
+				sub x9, x9, x11
 				.Lsl_as_have:
 				mov x12, #T_SIZE
-				madd x0, x11, x12, x10
+				madd x0, x9, x12, x10
 			}
 		}
 	}
@@ -231,27 +288,31 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	internal func load_tail = (self, int i, ref out T) {
 		#if META.arch == "c" {
 			#raw {
-				// i >= 256 (past chunk 0): shift and mask, not a signed divide.
-				long long dir_index = (long long)((unsigned long long)i >> 8) - 1L;
-				long long slot = i & 255L;
+				// i is past chunk 0: chunk_of, chunk_slots and chunk_slot, inline.
+				int c = __builtin_clzll((unsigned long long)self->items.cap) -
+					__builtin_clzll((unsigned long long)i);
+				long long slots = self->items.cap << c;
 				struct T_buffer _tmp;
 				_tmp._vt = 0;
-				_tmp.data = ((unsigned long long*)self->chunks.data)[dir_index];
-				_tmp.cap = 256;
-				return T_load_from(&_tmp, slot);
+				_tmp.data = ((unsigned long long*)self->chunks.data)[c];
+				_tmp.cap = slots;
+				return T_load_from(&_tmp, i - slots);
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw {
-				// x19 = self, x1 = i (>= 256, past chunk 0). The slot's bitwise
+				// x19 = self, x1 = i (past chunk 0). The slot's bitwise
 				// borrow load, inline (load_from's per-kind switch against the
 				// chunk slab — T_FAT/T_SIZE fold the switch away): `string` returns
 				// the fat pair in x0/x1, composites over 8 bytes go through the x8
 				// sret buffer (this function's own, passed through), scalars are
 				// width-matched into x0 (and moved to d0 for a float).
-				lsr x10, x1, #8
-				and x1, x1, #255
-				sub x10, x10, #1
+				ldr x9, [x19, #32]
+				clz x10, x9
+				clz x11, x1
+				sub x10, x10, x11
+				lsl x9, x9, x10
+				sub x1, x1, x9
 				ldr x11, [x19, #48]
 				ldr x12, [x11, x10, lsl #3]
 				mov x14, #T_FAT
@@ -372,9 +433,10 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 		if i < self.items.cap {
 			self.items.replace(i, value)
 		} else {
-			var int dir_index = i / 256 - 1
-			self.stage.init_view(self.chunks.load(dir_index), 256)
-			self.stage.replace(i % 256, value)
+			const dir_index = self.chunk_of(i)
+			const slots = self.chunk_slots(dir_index)
+			self.stage.init_view(self.chunks.load(dir_index), slots)
+			self.stage.replace(self.chunk_slot(i, slots), value)
 			self.stage.clear_view()
 		}
 	}
@@ -428,9 +490,10 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				if i < self.items.cap {
 					self.items.destroy_at(i)
 				} else {
-					var int dir_index = i / 256 - 1
-					self.stage.init_view(self.chunks.load(dir_index), 256)
-					self.stage.destroy_at(i % 256)
+					const dir_index = self.chunk_of(i)
+					const slots = self.chunk_slots(dir_index)
+					self.stage.init_view(self.chunks.load(dir_index), slots)
+					self.stage.destroy_at(self.chunk_slot(i, slots))
 					self.stage.clear_view()
 				}
 				i += 1
@@ -462,14 +525,14 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				lo = top
 			}
 			while lo < hi {
-				// Past chunk 0 (lo >= 256): the chunk's base slot, and the
-				// tail's end within it.
-				const base = (lo >> 8) << 8
+				// Past chunk 0: the chunk's first index is also its size.
+				const dir_index = self.chunk_of(lo)
+				const base = self.chunk_slots(dir_index)
 				var top = hi
-				if top > base + 256 {
-					top = base + 256
+				if top > base * 2 {
+					top = base * 2
 				}
-				self.stage.init_view(self.chunks.load((lo >> 8) - 1), 256)
+				self.stage.init_view(self.chunks.load(dir_index), base)
 				self.stage.zero_range(lo - base, top - base)
 				self.stage.clear_view()
 				lo = top
@@ -497,19 +560,22 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	internal func slot_ptr_tail = (self, int i, out ptr T) {
 		#if META.arch == "c" {
 			#raw {
-				// i >= 256 (past chunk 0): shift and mask, not a signed divide.
-				long long dir_index = (long long)((unsigned long long)i >> 8) - 1L;
-				long long slot = i & 255L;
-				return (T*)(unsigned long long)((unsigned long long*)self->chunks.data)[dir_index] + slot;
+				// i is past chunk 0: chunk_of, chunk_slots and chunk_slot, inline.
+				int c = __builtin_clzll((unsigned long long)self->items.cap) -
+					__builtin_clzll((unsigned long long)i);
+				return (T*)((unsigned long long*)self->chunks.data)[c] + (i - (self->items.cap << c));
 			}
 		}
 		#if META.arch == "aarch64" {
 			#raw {
 				// x19 = self, x1 = i — the slot address, returned in x0.
-				// i >= 256 (past chunk 0): shift and mask, not a divide.
-				lsr x10, x1, #8
-				and x1, x1, #255
-				sub x10, x10, #1
+				// i is past chunk 0: chunk_of, chunk_slots and chunk_slot, inline.
+				ldr x9, [x19, #32]
+				clz x10, x9
+				clz x11, x1
+				sub x10, x10, x11
+				lsl x9, x9, x10
+				sub x1, x1, x9
 				ldr x11, [x19, #48]
 				ldr x12, [x11, x10, lsl #3]
 				mov x13, #T_SIZE
@@ -528,6 +594,9 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// rely on check-time call-arg hoisting for struct element types.
 	pub func copy = (self, out StableList<T>) {
 		var dst = StableList<T>()
+		if self.length > 0 {
+			dst.reserve(self.length)
+		}
 		var i = 0
 		while i < self.length {
 			switch {
@@ -610,7 +679,7 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 	// destroys it — exactly once), then `alloc(0)` retires the empty slab so
 	// the field destroy walks zero slots. Directory chunks: raw loop, each
 	// destroyed through a view whose cap is the chunk's FILL count (never
-	// its 256 capacity — uninitialized slots hold zeroes, and a user
+	// its capacity — uninitialized slots hold zeroes, and a user
 	// `#destroy` over zeroed elements is garbage). The directory's own slot
 	// array is reclaimed by the ordinary field destroy (plain free — pointer
 	// words own nothing).
@@ -648,12 +717,13 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 					if (slab == 0) {
 						continue;
 					}
-					long long filled = self->length - (c + 1L) * 256L;
+					long long slots = self->items.cap << c;
+					long long filled = self->length - slots;
 					if (filled < 0L) {
 						filled = 0L;
 					}
-					if (filled > 256L) {
-						filled = 256L;
+					if (filled > slots) {
+						filled = slots;
 					}
 					struct T_buffer _tmp;
 					_tmp._vt = 0;
@@ -667,8 +737,8 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 			#raw {
 				// x19 = self. Per allocated directory slab (every entry up to
 				// chunks.cap — truncate keeps slabs past `length`, zeroed), a
-				// cap=filled view on the stack, filled = clamp(length - (c+1)*256,
-				// 0, 256), and `bl T_buffer_destroy`. Refuses a drained
+				// cap=filled view on the stack, filled = clamp(length - slots,
+				// 0, slots), and `bl T_buffer_destroy`. Refuses a drained
 				// directory (the destroy is idempotent end to end).
 				sub sp, sp, #48
 				ldr x9, [x19, #48]
@@ -683,11 +753,11 @@ pub mv struct StableList<T>: Enumerable<T>, Indexable<T>, StableIndexable, Appen
 				ldr x10, [x9, x21, lsl #3]
 				cbz x10, .Lsl_dt_next
 				ldr x11, [x19, #8]
-				add x12, x21, #1
-				sub x11, x11, x12, lsl #8
+				ldr x12, [x19, #32]
+				lsl x12, x12, x21
+				sub x11, x11, x12
 				cmp x11, #0
 				csel x11, x11, xzr, gt
-				mov x12, #256
 				cmp x11, x12
 				csel x11, x11, x12, lt
 				str xzr, [sp]

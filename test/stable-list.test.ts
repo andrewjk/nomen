@@ -182,7 +182,7 @@ Console.write("\\{cells.at_or_panic(0).value}!")
 		"99!",
 	);
 
-	// 300 elements = chunk 0 (256) + one directory chunk (44 filled).
+	// 300 elements: chunk 0 and several directory chunks, the last part filled.
 	// Chunk 0 is reclaimed by the field destroy (constructed-slot guard),
 	// the directory chunk through the cap=filled view — every element
 	// destroyed exactly once, no uninitialized-slot walks.
@@ -229,7 +229,7 @@ Console.write("\\{first} \\{total} \\{names.length}")
 		"xy 600 300",
 	);
 
-	// Past chunk 0 (index >= 256) the element load is a raw tail path: a
+	// Past chunk 0 the element load is a raw tail path: a
 	// float element must come back in d0 (it used to land in x0 only, so
 	// aarch64 read garbage), and a 3-word struct through the sret buffer.
 	batch.test(
@@ -396,7 +396,7 @@ Console.write(" first=\\{xs.at_or_panic(0)}")
 		"len=1 first=a len=2 tail=z first=q",
 	);
 
-	// 300 elements = chunk 0 (256 slots) + one tail slab. Truncating to
+	// 300 elements end partway through a tail slab (256 to 511). Truncating to
 	// 260 destroys the 40 tail slots but keeps the slab, the next push
 	// lands in the retained slab's slot 4 (fresh-slot store over the
 	// zeroed slot), and set(260, …) is the tail replace path.

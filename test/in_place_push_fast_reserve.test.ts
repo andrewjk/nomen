@@ -10,9 +10,8 @@ import { parse_raw } from "./parse_with_imports";
 // `items.data + length * stride` and reserve / append_slot_ptr are not
 // called; otherwise they are, exactly as before. The program crosses every
 // boundary the guard decides on: List growth (4, 8, 16, ...), StableList's
-// first push (cap 0), the chunk-0 edge (256) and the directory chunks past
-// it, a truncate back into chunk 0 (cap stays 256, so the refill takes the
-// inline path again), the donor-declaration form, a field-path receiver and
+// first push (cap 0), the chunk-0 edge (4) and the directory chunks past
+// it, a truncate and refill, the donor-declaration form, a field-path receiver and
 // string elements.
 const PROGRAM = `import System
 

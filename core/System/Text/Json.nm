@@ -79,6 +79,7 @@ pub struct Json {
 	 **/
 	pub func parse = (string s, ref JsonTree tree { nodes, arena }, out int) {
 		tree.reset()
+		tree.make_room(s.length)
 		var int pos = 0
 		var int len = s.length
 		return json_parse_value(s, ref pos, len, ref tree)

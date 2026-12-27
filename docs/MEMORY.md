@@ -370,7 +370,7 @@ and rejects any borrow that would escape to a shallower (outer) scope:
   it can't be assigned to a variable that outlives the receiver.
 - `return h.c` (returning a borrow rooted at a LOCAL from a function) is
   rejected. A borrow rooted at `self`, however, IS returnable — `return
-self.c` / `return self.items.at_or_panic(i)` re-root the result at the
+  self.c` / `return self.items.at_or_panic(i)` re-root the result at the
   receiver argument at the call site (the same convention as `view T`
   returns), which is what makes `state.node(idx)` accessors sound
   (test/place_borrows.test.ts).
@@ -418,8 +418,9 @@ scope with balanced frees).
 
 **`StableList<T>` element borrows survive `push` — including interior slot
 addresses.** The container is chunked: chunk 0 (`items`) is allocated once
-at exactly 256 slots and never resized; chunks 1.. live in a directory as
-raw slab pointers (each `calloc`'d once at 256 slots). No slab ever moves,
+(4 slots, or a larger power of two when `reserve` asks for it) and never
+resized; chunks 1.. live in a directory as raw slab pointers, each allocated
+once and twice the size of the one before. No slab ever moves,
 so `slot_ptr` exists: `ref T x = sl.at(i)` binds the slot itself, the alias
 survives any number of pushes, and writes through it land in the list. The
 container is append-only — no `pop`/`set`/`remove_at` — because displacing

@@ -12,10 +12,10 @@ import { parse_raw } from "./parse_with_imports";
 // with stores up to 64 bytes.
 
 // Scalars of 1, 2, 4 and 8 bytes, plain structs of several widths, strings
-// and an owning struct — truncated within chunk 0 and across the chunk-0
-// boundary (256 slots), refilled, and checked against the kept prefix; then
-// a three-chunk list cut to nothing (no-op, inside the last chunk, to the
-// boundary, to empty). The string and owning-struct lists run under audit,
+// and an owning struct — truncated within a chunk and across chunk edges,
+// refilled, and checked against the kept prefix; then
+// a longer list cut to nothing (no-op, inside the last chunk, to a chunk's
+// edge, to empty). The string and owning-struct lists run under audit,
 // so a skipped reclaim would show as a leak.
 const PROGRAM = `import System
 
@@ -78,7 +78,7 @@ pub func main = () {
 	var p72s = StableList<P72>()
 	var round = 0
 	while round < 3; round += 1 {
-		// Fill across the chunk-0 boundary (256 slots), keep a prefix, refill.
+		// Fill several chunks, keep a prefix, refill.
 		const count = 300 + round * 7
 		var i = bytes.length
 		while i < count; i += 1 {
@@ -147,9 +147,8 @@ pub func main = () {
 		Console.write_line("\\{keep} \\{bytes.length} \\{p72s.length} \\{sum}")
 	}
 
-	// Three chunks (700 slots): a truncate that drops nothing, one inside
-	// the last chunk, one to the exact chunk-0 boundary (spanning two
-	// directory chunks), a refill, and a truncate to empty.
+	// Several chunks (700 slots): a truncate that drops nothing, one inside
+	// the last chunk, one to a chunk's edge, a refill, and a truncate to empty.
 	var big = StableList<int>()
 	var k = 0
 	while k < 700; k += 1 {

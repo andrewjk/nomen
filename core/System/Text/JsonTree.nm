@@ -122,6 +122,14 @@ pub mv struct JsonTree {
 		self.arena.truncate(0)
 	}
 
+	// Make room for a document of `bytes` bytes. A node takes several of them
+	// (its text, a separator, spaces), so the pool's first chunk usually holds the
+	// whole document.
+	internal func make_room = (ref self { nodes, arena }, int bytes: bytes >= 0) {
+		self.nodes.reserve(bytes / 8 + 1)
+		self.arena.ensure(bytes)
+	}
+
 	/**
 	 * Set node `idx`'s text to `text`, which moves into the tree (pass `s.copy()` to keep
 	 * the original).
