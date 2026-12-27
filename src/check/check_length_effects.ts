@@ -4,6 +4,7 @@ import type BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import type ForLoopNode from "../nodes/ForLoopNode.ts";
+import type FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type IfElseNode from "../nodes/IfElseNode.ts";
 import type MatchNode from "../nodes/MatchNode.ts";
@@ -200,6 +201,32 @@ function target_offset(node: BaseNode, ctx: Ctx): number | undefined {
 }
 
 function walk(node: BaseNode, st: State, ctx: Ctx): State {
+	st = walk_node(node, st, ctx);
+	for (const { place, value } of swaps_in(node)) {
+		if (!st) return null;
+		const written = expr_to_string(place);
+		if (written === ctx.target) {
+			st = { lo: -Infinity, eq: expr_to_string(value), snaps: st.snaps };
+		} else if (written && ctx.target.startsWith(`${written}.`)) st = unknown(st);
+	}
+	return st;
+}
+
+/** What `mv place swap value` in this statement or call leaves in each `place`. */
+function swaps_in(node: BaseNode): { place: BaseNode; value: BaseNode }[] {
+	if (node.node_type === "declare") {
+		const { value: place, swap } = node as DeclarationNode;
+		return place && swap ? [{ place, value: swap }] : [];
+	}
+	if (node.node_type === "assign") {
+		const { right_value, swap } = node as AssignmentNode;
+		return swap ? [{ place: right_value, value: swap }] : [];
+	}
+	const { params, swap_params } = node as Partial<FunctionCallNode>;
+	return [...(swap_params ?? [])].map(([i, value]) => ({ place: params![i], value }));
+}
+
+function walk_node(node: BaseNode, st: State, ctx: Ctx): State {
 	if (!st) return null;
 	switch (node.node_type) {
 		case "func":
@@ -441,6 +468,15 @@ function check_readonly_writes(func: FunctionNode, status: CheckStatus) {
 			if (lhs && !illegal && roots.has(lhs.split(".")[0])) {
 				if (field_kind(lhs, status) === "readonly") report(lhs, node.start);
 				for (const f of readonly_int_fields_of(lhs, status)) report(f, node.start);
+			}
+		}
+		for (const { place } of swaps_in(node)) {
+			const path = expr_to_string(place);
+			const is_reported = status.errors.some(
+				(e) => e.start === place.start && e.code === "cannot_assign_readonly",
+			);
+			if (path && !is_reported && field_kind(path, status) === "readonly") {
+				report(path, node.start);
 			}
 		}
 		for (const c of (node as { length_changes?: LengthChange[] }).length_changes ?? []) {

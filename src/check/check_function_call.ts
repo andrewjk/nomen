@@ -141,7 +141,7 @@ import {
 import { check_param_aliasing, place_of } from "./utils/param_aliasing.ts";
 import { check_partial_move } from "./utils/partial_moves.ts";
 import { reject_read_only_change } from "./utils/read_only.ts";
-import { readonly_field_on_path } from "./utils/readonly_path.ts";
+import { readonly_field_on_path, reject_swapped_field } from "./utils/readonly_path.ts";
 import lint_regex_pattern from "./utils/regex_pattern_lint.ts";
 import {
 	enforce_not_iterated,
@@ -1803,6 +1803,7 @@ export default function check_function_call(
 					add_error(status, "borrowed_parameter_transfer", swap_param_error, param.start);
 				}
 				if (param.node_type === "access") reject_read_only_change(param, status, param.start);
+				reject_swapped_field(param, status, param.start);
 				check_node(swap_expr, status);
 				const swap_type = type_from_value_node(swap_expr, status);
 				check_type_and_value_match(

@@ -69,6 +69,7 @@ import {
 } from "./utils/ownership.ts";
 import { check_partial_move } from "./utils/partial_moves.ts";
 import { read_only_root, reject_read_only_change } from "./utils/read_only.ts";
+import { reject_swapped_field } from "./utils/readonly_path.ts";
 import reassigned_with_other_length, { is_whole_assigned } from "./utils/reassigned_array.ts";
 import reject_pointer_type from "./utils/reject_pointer_type.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
@@ -1590,6 +1591,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		// adds the same funneled bounds the nested path relies on.
 		if (decl.value) {
 			apply_return_bounds_to_var(decl.name, call_return_bounds(decl.value), status);
+			if (decl.swap) reject_swapped_field(decl.value, status, decl.value.start);
 			if (decl.swap) check_swapped_in(decl.value, decl.swap, status, undefined, decl.name);
 		}
 	}

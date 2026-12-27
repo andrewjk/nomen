@@ -96,7 +96,11 @@ import {
 } from "./utils/ownership.ts";
 import { check_partial_move } from "./utils/partial_moves.ts";
 import { reject_read_only_change } from "./utils/read_only.ts";
-import { readonly_field_on_path } from "./utils/readonly_path.ts";
+import {
+	inside_declaring_type,
+	readonly_field_on_path,
+	reject_swapped_field,
+} from "./utils/readonly_path.ts";
 import { replaces_ref_array } from "./utils/replaces_ref_array.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
@@ -1469,12 +1473,6 @@ export default function check_assignment_node(
 			//    monomorphized clones (`func.scope` names the owner).
 			const is_const_field = field?.declaration === "const" && !field.is_view_keyword;
 			if (field && (is_const_field || field.is_readonly)) {
-				const enclosing_func = status.stack.findLast((n) => n.node_type === "func") as
-					| FunctionNode
-					| undefined;
-				const owner = enclosing_func?.scope as { node_type?: string; name?: string } | undefined;
-				const inside_declaring_type =
-					!!owner && owner.node_type === "struct" && owner.name === struct?.name;
 				if (is_const_field) {
 					add_error(
 						status,
@@ -1484,7 +1482,7 @@ export default function check_assignment_node(
 					);
 					return false;
 				}
-				if (!inside_declaring_type) {
+				if (!inside_declaring_type(struct, status)) {
 					add_error(
 						status,
 						"cannot_assign_readonly",
@@ -1779,6 +1777,7 @@ export default function check_assignment_node(
 	if (assign.swap) {
 		if (assign.right_value.node_type === "access") {
 			reject_read_only_change(assign.right_value, status, assign.right_value.start);
+			reject_swapped_field(assign.right_value, status, assign.right_value.start);
 		}
 		check_node(assign.swap, status);
 		const left_type = type_from_value_node(assign.left_value, status);

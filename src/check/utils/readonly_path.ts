@@ -1,3 +1,4 @@
+import add_error from "../../add_error.ts";
 import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -13,19 +14,23 @@ export interface ReadonlySegment {
 }
 
 /**
- * Whether the function being checked is a method of the struct named
- * `struct_name` — its body, an `extend`, or a monomorphized clone
- * (`func.scope` names the owner). Only those may write its readonly fields.
+ * Whether the function being checked is a method of `struct` — its body, an
+ * `extend`, or a monomorphized clone (`func.scope` names the owner; one
+ * instance's method may write another's, as `copy` does). Only those may write
+ * its readonly fields.
  */
 export function inside_declaring_type(
-	struct_name: string | undefined,
+	struct: { name?: string; generic_name?: string } | undefined,
 	status: CheckStatus,
 ): boolean {
 	const enclosing_func = status.stack.findLast((n) => n.node_type === "func") as
 		| FunctionNode
 		| undefined;
-	const owner = enclosing_func?.scope as { node_type?: string; name?: string } | undefined;
-	return !!owner && owner.node_type === "struct" && owner.name === struct_name;
+	const owner = enclosing_func?.scope as
+		| { node_type?: string; name?: string; generic_name?: string }
+		| undefined;
+	if (!struct || owner?.node_type !== "struct") return false;
+	return (owner.generic_name ?? owner.name) === (struct.generic_name ?? struct.name);
 }
 
 /**
@@ -48,10 +53,34 @@ export function readonly_field_on_path(
 		const target_type = type_from_value_node(access.target, status);
 		const struct = status.structs.findLast((s) => s.name === target_type.name);
 		const field = struct?.fields.find((f) => f.name === field_access.name);
-		if (field?.is_readonly && !inside_declaring_type(struct?.name, status)) {
+		if (field?.is_readonly && !inside_declaring_type(struct, status)) {
 			return { field: field.name, struct_name: struct!.name, start: field_access.start };
 		}
 		cursor = access.target;
 	}
 	return undefined;
+}
+
+/** `mv place swap value` writes `place`: an error for a `const` field, or a readonly one. */
+export function reject_swapped_field(place: BaseNode, status: CheckStatus, start: number): void {
+	if (place.node_type !== "access") return;
+	const { target, access } = place as AccessNode;
+	if (access.node_type !== "access_field") return;
+	const { name } = access as AccessFieldNode;
+	const owner = type_from_value_node(target, status);
+	const field = status.structs
+		.findLast((s) => s.name === owner.name)
+		?.fields.find((f) => f.name === name);
+	if (field?.declaration === "const" && !field.is_view_keyword) {
+		add_error(status, "cannot_assign_const", `Cannot assign to const field: ${name}`, start);
+		return;
+	}
+	const readonly_segment = readonly_field_on_path(place, status);
+	if (!readonly_segment) return;
+	add_error(
+		status,
+		"cannot_assign_readonly",
+		`Cannot assign to readonly field '${readonly_segment.field}' from outside ${readonly_segment.struct_name}`,
+		start,
+	);
 }
