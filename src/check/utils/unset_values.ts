@@ -46,11 +46,10 @@ export function check_unset_field_write(
 	status: CheckStatus,
 ): void {
 	if (target?.node_type !== "access" || !type || type.is_array) return;
-	if (!constrained_field(type, status, false)) return;
 	add_error(
 		status,
 		"variable_not_initialized",
-		`Variable '${name}' is not initialized`,
+		`Variable '${name}' is not initialized: setting one field leaves the others with no value --> make it with '${type_name(type)}(…)'`,
 		target.start,
 	);
 }
@@ -76,15 +75,23 @@ export function check_returns_on_every_path(func: FunctionNode, status: CheckSta
 	if (!func.has_body || func.is_arrow_body || func.unit_result) return;
 	// (Native code for other targets only: the backend has its own version.)
 	if (!func.statements.length) return;
-	if (!func.return_type?.name || func.name === "#init" || func.name === "#destroy") return;
-	if (!func.return_constraint && !constrained_field(func.return_type, status, false)) return;
+	const returns = func.return_type?.name;
+	if (!returns || returns === "void" || returns === "?") return;
+	if (func.name === "#init" || func.name === "#destroy") return;
+	// (A `let` gives a function that doesn't declare one a type too.)
+	if (func.return_type_start === undefined && !func.statements.some(returns_value)) return;
 	if (!reaches_end(func.statements)) return;
 	add_error(
 		status,
 		"missing_return",
-		`Missing return: some path ends without one, so the result might break a constraint`,
+		`Missing return: some path through the function ends without one`,
 		func.start,
 	);
+}
+
+function returns_value(node: BaseNode): boolean {
+	if (node.node_type === "return") return !!(node as ReturnNode).value;
+	return node.node_type !== "func" && child_nodes(node).some(returns_value);
 }
 
 /**
