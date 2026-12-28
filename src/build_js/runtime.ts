@@ -728,6 +728,11 @@ function __array_at_or_panic(list, i) {
 	return list[index];
 }
 
+// Map.get and Set.get: a zero value when the key is absent.
+function __get_or_zero(table, key, zero) {
+	return table.has(key) ? table.get(key) : zero();
+}
+
 function __map_get(map, key) {
 	if (!map.has(key)) __panic("map key not found");
 	return map.get(key);

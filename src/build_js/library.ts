@@ -200,7 +200,6 @@ export function set_method(name: string, set: string, args: string[]): string | 
 			return `${set}.add(${args[0]})`;
 		case "has":
 			return `${set}.has(${args[0]})`;
-		case "get":
 		case "get_or_panic":
 			return `__set_get(${set}, ${args[0]})`;
 		case "get_or":
@@ -231,7 +230,6 @@ export function map_method(name: string, map: string, args: string[]): string | 
 		case "add":
 		case "add_lent":
 			return `__map_add(${map}, ${args[0]}, ${args[1]})`;
-		case "get":
 		case "get_or_panic":
 		// The checker's element borrow (`m.get_or_panic(k).field` and `ref v =
 		// m.get_or_panic(k)` lower to `get_ptr`): the value object is the alias.

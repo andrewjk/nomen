@@ -1,9 +1,13 @@
+import { mono_type_name } from "../build_common/mono_name.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
+import Type from "../nodes/Type.ts";
+import type ValueNode from "../nodes/ValueNode.ts";
 import { boxed_param_signature, emit_ref_prologue } from "./build_function_node.ts";
 import { emit, emit_function_statements, expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { library_base_name } from "./library.ts";
 import { init_body_label, init_label, js_name, type_label, user_method_label } from "./names.ts";
 import { copy_if_value_struct } from "./types.ts";
 
@@ -138,6 +142,38 @@ export function struct_init_expression(
 		struct.name,
 		init_index,
 	)}(__self${args_text}); return __self; })()`;
+}
+
+const EMPTY: Record<string, string> = {
+	List: "[]",
+	StableList: "[]",
+	Map: "new __VMap()",
+	Set: "new __VSet()",
+};
+
+/** A value whose memory is all zeros on the native backends: a struct's declared
+ *  defaults don't apply, and an enum is its first case. */
+export function zeroed_value(type: Type | undefined, status: BuildStatus): string {
+	if (!type?.name || type.is_nullable || type.is_nullable_array) return "null";
+	if (type.is_array) {
+		const length =
+			type.length?.node_type === "value" ? (type.length as ValueNode).value : undefined;
+		if (type.elem || !length || !/^\d+$/.test(length)) return "[]";
+		return `Array.from({ length: ${length} }, () => (${zeroed_value(new Type(type.name), status)}))`;
+	}
+	const name = mono_type_name(type);
+	const container = EMPTY[library_base_name(name) ?? ""];
+	if (container) return container;
+	if (status.bitsets.some((b) => b.name === name)) return "0n";
+	const fields = (list: { name: string; type: Type }[]) =>
+		list.filter((f) => f.name).map((f) => `${f.name}: ${zeroed_value(f.type, status)}`);
+	const enum_node = status.enums.find((e) => e.name === name);
+	if (enum_node) return `{ ${["$tag: 0", ...fields(enum_node.cases[0].params)].join(", ")} }`;
+	const struct = status.structs.find(
+		(s) => s.name === name && !s.is_simple_type && !s.is_class && !s.is_generic,
+	);
+	if (!struct) return zero_value(name);
+	return `{ ${[`$type: ${type_label(name)}`, ...fields(struct.fields)].join(", ")} }`;
 }
 
 function zero_value(type_name: string): string {

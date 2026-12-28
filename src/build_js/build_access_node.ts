@@ -9,6 +9,7 @@ import type RootNode from "../nodes/RootNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import { expr } from "./build_node.ts";
+import { zeroed_value } from "./build_struct_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import call_with_refs from "./call_with_refs.ts";
 import { enum_case_value } from "./enums.ts";
@@ -384,6 +385,11 @@ function build_method_call(
 		const mapped = list_method(name, expr(target, status), stored_args(access.params, status));
 		if (mapped !== undefined) return mapped;
 	}
+	if (name === "get" && (native_type === "Set" || native_type === "Map")) {
+		const stored = container_type_arg(target_stamp, native_type === "Map" ? 1 : 0, status);
+		const [key] = stored_args(access.params, status);
+		return `__get_or_zero(${expr(target, status)}, ${key}, () => (${zeroed_value(stored, status)}))`;
+	}
 	if (native_type === "Set") {
 		const mapped = set_method(name, expr(target, status), stored_args(access.params, status));
 		if (mapped !== undefined) return mapped;
@@ -605,10 +611,19 @@ function unsupported(what: string): string {
 /** The element type of a `List<T>` receiver: the stamped type argument, or
  *  the List mono's source argument. */
 function list_element_name(list_type: Type | undefined, status: BuildStatus): string {
-	const mono = list_type?.type_args?.length
+	return container_type_arg(list_type, 0, status)?.name ?? "";
+}
+
+/** A container receiver's type argument at `index`. */
+function container_type_arg(
+	type: Type | undefined,
+	index: number,
+	status: BuildStatus,
+): Type | undefined {
+	const mono = type?.type_args?.length
 		? undefined
-		: [...status.structs, ...status.library_structs].find((s) => s.name === list_type?.name);
-	return (list_type?.type_args?.[0] ?? mono?.source_type_args?.[0])?.name ?? "";
+		: [...status.structs, ...status.library_structs].find((s) => s.name === type?.name);
+	return type?.type_args?.[index] ?? mono?.source_type_args?.[index];
 }
 
 function list_element_struct(
