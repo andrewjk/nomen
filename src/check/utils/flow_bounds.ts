@@ -1558,7 +1558,8 @@ function track_value_bounds(
 	if (value.node_type === "access") {
 		const field_str = expr_to_string(value, status);
 		if (field_str) {
-			decl.alias_of = field_str;
+			// (Nothing else can name the temporary an element is taken out of.)
+			if (!field_str.startsWith("_unwrap_")) decl.alias_of = field_str;
 			if (is_never_zero(field_str, status)) decl.nonzero_exprs = [decl.name];
 			if (is_never_negative(field_str, status)) {
 				if (!decl.upper_bound_inclusive_exprs) decl.upper_bound_inclusive_exprs = [];

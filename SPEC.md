@@ -833,17 +833,28 @@ program. Nor does `n as Month` compile, since a cast checks nothing.
 - It is declared at the top level of a file, and is private to its namespace unless
   it is `pub` or `internal`, like any type. `type` is still a name you can use.
 
-A named type is the type of a parameter, a field, a variable or a result, and may be
-nullable there (`Month?`). It can't be the type of an element, a type argument, an
-enum's payload or part of a function type, because nothing would check the values
-put there. Use the base type, and `check` where a value is read:
+A named type can also be the type of an element: `List<Month>`, `Month[]`,
+`Map<string, Month>`, `[Month, int]`, an enum's payload or any other type argument.
+Each value is proved where it is put in, and known to be a `Month` where it is read:
 
 ```
 type Month = uint8: self >= 1 && self <= 12
 
-func f = (List<Month> months) {    // Error: 'Month' can only be the type of a parameter
+func add = (ref List<Month> months, uint8 k) {
+    months.push(3)
+    months.push(k)             // Error: Parameter constraint cannot be verified: value
 }
 ```
+
+- `List<Month>` and `List<uint8>` are different types, and neither can be used as the
+  other: something that takes a `ref List<uint8>` could put any `uint8` in it.
+- An element can't be borrowed to write to (`for ref m of months`). Use `set`.
+- What gives a zero for a missing value (`Map.get`, `var Month[3] ms`) is an error,
+  unless zero is allowed. Use `get_or`.
+- An element takes 16 bytes, or 24 for a `string`, rather than the base type's size.
+- `json_decode_into` and `json_encode` don't support elements of a named type.
+
+A cast, a function type (`func (Month)`) and a variadic parameter can't use one.
 
 #### How Constraints Are Evaluated
 

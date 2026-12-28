@@ -29,15 +29,15 @@ They differ in what they put on top:
 
 What to take, in order:
 
-| #   | Idea                                                 | Effort | Why                                                         |
-| --- | ---------------------------------------------------- | ------ | ----------------------------------------------------------- |
-| 1   | Property tests with shrinking and replay             | M      | Mostly library work; no new syntax                          |
-| 2   | Virtual time and a deterministic scheduler for tests | M      | Makes concurrency tests exact instead of timing-based       |
+| #   | Idea                                                   | Effort | Why                                                         |
+| --- | ------------------------------------------------------ | ------ | ----------------------------------------------------------- |
+| 1   | Property tests with shrinking and replay               | M      | Mostly library work; no new syntax                          |
+| 2   | Virtual time and a deterministic scheduler for tests   | M      | Makes concurrency tests exact instead of timing-based       |
 | 3   | Constraints that feed `match` exhaustiveness **Done.** | S      | A `match` that covers a known range needs no fallback arm   |
-| 4   | Named constrained types (`type Month = …`) **Done.** | M      | Stops the same constraint being repeated in every signature |
-| 5   | Capability limits on dependencies                    | M      | A dependency can do anything today, including call C        |
-| 6   | Declared services (`needs` / `provide`)              | L      | The largest idea; do a design first                         |
-| 7   | Caching checks and test results                      | L      | Biggest day-to-day gain, but a compiler architecture change |
+| 4   | Named constrained types (`type Month = …`) **Done.**   | M      | Stops the same constraint being repeated in every signature |
+| 5   | Capability limits on dependencies                      | M      | A dependency can do anything today, including call C        |
+| 6   | Declared services (`needs` / `provide`)                | L      | The largest idea; do a design first                         |
+| 7   | Caching checks and test results                        | L      | Biggest day-to-day gain, but a compiler architecture change |
 
 As of 2026-12-27, items 3 and 4 are done and the others haven't been started. Items 1 to 4 are
 also in the ranking across all languages in [SUMMARY.md](SUMMARY.md). Smaller
@@ -250,8 +250,8 @@ const m = Month.check(n) ?? return              // the runtime path: Month?
   does the work.
 - A `Month` read from a parameter, field, variable or result carries its facts.
 - There is no trapping `Month(n)`; it goes against "prove it or handle it".
-- `List<Month>` is an error for now. [FOLLOWUP.md](../../FOLLOWUP.md) says what it
-  needs.
+- `List<Month>` proves each value put in (2026-12-28). An element takes 16 bytes for
+  now; see [FOLLOWUP.md](../../FOLLOWUP.md).
 - The smaller nullable layout could come later. It relates to the FOLLOWUP entry
   on sub-word nullable scalars.
 

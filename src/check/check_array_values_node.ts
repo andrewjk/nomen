@@ -262,10 +262,15 @@ function check_as_tuple(
 		// `[A, B]` with `A` bound to `int?`) holds the wrapper. A value of the
 		// real type (`null`, an unwrapped call result) is checked as that
 		// type, then wrapped going in, as a `T` argument is.
-		const inner =
+		let inner =
 			!slot.is_array && !slot.is_nullable && !slot.is_nullable_array
 				? wrapped_type_arg(slot.name)
 				: undefined;
+		// (One of a named type has a constraint, which is proved of the value itself.)
+		if (inner?.named_type) {
+			array.values[i] = wrap_slot_value(array.values[i], slot.name);
+			inner = undefined;
+		}
 		status.expected_type = inner ?? slot;
 		const hoisted_before = status.allocations.length;
 		if (!check_node(array.values[i], status)) {

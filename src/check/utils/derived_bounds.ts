@@ -3,9 +3,9 @@ import { get_built_in_type } from "../../built_in_types.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { is_box_type } from "./box.ts";
-import { wrapped_type_arg } from "./generic_arg_wrap.ts";
 import type_has_ordering from "./type_has_ordering.ts";
 import type_name from "./type_name.ts";
+import { written_type } from "./wrapped_args.ts";
 
 /**
  * Bounds the compiler DERIVES instead of reading a declared conformance: a
@@ -73,7 +73,7 @@ function is_ordered_element(element: Type, status: CheckStatus): boolean {
 }
 
 function ordered_element_message(owner: string, element: Type): string {
-	const written = wrapped_type_arg(element.name ?? "") ?? element;
+	const written = written_type(element);
 	const shown = type_name(written);
 	return `${owner} compares '${shown}' with '<', which '${shown}' doesn't define — use a number, char, string or a struct that declares '#op_cmp'`;
 }

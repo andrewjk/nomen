@@ -41,6 +41,7 @@ import resolve_declared_type, {
 	resolve_declared_enum,
 	resolve_declared_struct,
 } from "./resolve_declared_type.ts";
+import { WRAPPED } from "./wrapped_args.ts";
 
 /** The fold consts for generated code's member pragmas (the main fold ran
  *  at check() start, before any generation existed). */
@@ -1295,7 +1296,13 @@ function classify_type_name(
 		}
 	}
 	return {
-		is_struct: !!declared && !is_builtin && !generic_spelling && !mono_container,
+		// (Nor is an element of a named type one: its struct is only how it is stored.)
+		is_struct:
+			!!declared &&
+			!is_builtin &&
+			!generic_spelling &&
+			!mono_container &&
+			!WRAPPED.get(declared.name)?.named_type,
 		is_container: generic_spelling || mono_container,
 	};
 }

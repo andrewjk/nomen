@@ -59,6 +59,7 @@ import check_func_argument_signature from "./utils/check_func_argument_signature
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
+import { add_declared_facts } from "./utils/declared_facts.ts";
 import { container_accessor_call } from "./utils/element_copy.ts";
 import { enumerable_shape_of } from "./utils/enumerable.ts";
 import {
@@ -3289,7 +3290,12 @@ function check_argument_constraint(
 			path_bounds: synthetic_path_bounds,
 		});
 		if (/^[A-Za-z_]\w*(\.\w+)*$/.test(self_id)) {
-			arg_nodes = new Map(arg_nodes).set("self", string_to_node(self_id));
+			const node = string_to_node(self_id);
+			arg_nodes = new Map(arg_nodes).set("self", node);
+			// What a string was declared to hold: `w.name.at(0)` for a `name` with a length.
+			if (self_type.name === "string") {
+				add_declared_facts(status.values.at(-1)!, node, {}, status);
+			}
 		}
 	}
 	const renamed = substitute_constraint(constraint, "out", names);

@@ -106,6 +106,7 @@ import type_has_ordering from "./utils/type_has_ordering.ts";
 import type_name from "./utils/type_name.ts";
 import value_from_value_node from "./utils/value_from_value_node.ts";
 import { struct_has_view_fields, view_fields_invalidated } from "./utils/view_fields.ts";
+import { written_type } from "./utils/wrapped_args.ts";
 import { WRAPPED } from "./utils/wrapped_args.ts";
 
 export default function check_access_node(node: AccessNode, status: CheckStatus): boolean {
@@ -199,12 +200,15 @@ function makes_call(node: BaseNode | undefined): boolean {
  */
 function restore_wrapped_type_args(node: AccessNode): void {
 	const type = node.access.type;
-	if (!type?.type_args?.some((a) => wrapped_type_arg(a.name) && !a.is_array && !a.is_nullable)) {
-		return;
-	}
+	// (An element of a named type is spelled as its wrapper from the start.)
+	const inner_of = (a: Type): Type | undefined => {
+		const inner = !a.is_array && !a.is_nullable ? wrapped_type_arg(a.name) : undefined;
+		return inner?.named_type ? undefined : inner;
+	};
+	if (!type?.type_args?.some(inner_of)) return;
 	const restored = clone_type(type);
 	restored.type_args = type.type_args.map((a) => {
-		const inner = !a.is_array && !a.is_nullable ? wrapped_type_arg(a.name) : undefined;
+		const inner = inner_of(a);
 		return inner ? clone_type(inner) : a;
 	});
 	node.access.type = restored;
@@ -1861,7 +1865,7 @@ export function check_access_function_node(
 		// A nullable or array element instantiates the container on its
 		// wrapper struct (generic_arg_wrap.ts): the copy story is the wrapper's.
 		const arg = elem_arg ?? source_arg;
-		const user_arg = (arg && wrapped_type_arg(arg.name)) ?? arg;
+		const user_arg = arg && written_type(arg);
 		const wrapper =
 			elem_arg && type_arg_needs_wrapper(container, elem_arg)
 				? wrap_type_arg(container, elem_arg, status).name
@@ -1876,7 +1880,7 @@ export function check_access_function_node(
 			// A nullable element's array stores the same wrapper slots
 			// (`int?[]`), so the copied slots ARE the array: no unwrap.
 			const inner = wrapped_type_arg(wrapper);
-			const slot_array = !!inner?.is_nullable && !inner.is_array;
+			const slot_array = !!(inner?.is_nullable || inner?.named_type) && !inner.is_array;
 			if (!slot_array && !wrapper_unwraps_to_array(wrapper, status.structs)) {
 				add_error(
 					status,
@@ -1940,10 +1944,11 @@ export function check_access_function_node(
 		for (const index of eq_guarded_params(eq_generic, eq_func)) {
 			const elem_name = eq_args[index]?.name;
 			if (elem_name && !type_has_equality(elem_name, status.structs, status)) {
+				const shown = type_name(written_type(new Type(elem_name)));
 				add_error(
 					status,
 					"elements_not_equatable",
-					`${eq_generic.name}<${elem_name}>.${node.name}() compares elements with '==', which '${elem_name}' doesn't define — declare '#op_eq' on it or conform it to 'Equatable'`,
+					`${eq_generic.name}<${shown}>.${node.name}() compares elements with '==', which '${shown}' doesn't define — declare '#op_eq' on it or conform it to 'Equatable'`,
 					node.start,
 				);
 				return false;
@@ -1953,10 +1958,11 @@ export function check_access_function_node(
 		for (const index of eq_guarded_params(eq_generic, eq_func, "ORDER")) {
 			const elem_name = eq_args[index]?.name;
 			if (elem_name && !type_has_ordering(elem_name, status.structs, status)) {
+				const shown = type_name(written_type(new Type(elem_name)));
 				add_error(
 					status,
 					"elements_not_ordered",
-					`${eq_generic.name}<${elem_name}>.${node.name}() compares elements with '<', which '${elem_name}' doesn't define — declare '#op_cmp' on it, or pass an ordering to 'sort_by'`,
+					`${eq_generic.name}<${shown}>.${node.name}() compares elements with '<', which '${shown}' doesn't define — declare '#op_cmp' on it, or pass an ordering to 'sort_by'`,
 					node.start,
 				);
 				return false;

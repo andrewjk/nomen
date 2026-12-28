@@ -13,6 +13,8 @@ import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { find_struct } from "./flow_bounds.ts";
 import reaches_end from "./reaches_end.ts";
+import type_name from "./type_name.ts";
+import { wrapped_type_arg } from "./wrapped_args.ts";
 
 /*
  * Every read of a constrained field takes its constraint as a fact, so a value
@@ -58,10 +60,13 @@ export function check_zero_result(func: FunctionNode, start: number, status: Che
 	if (!func.returns_type_param_zero || !returns_zero(func)) return;
 	const field = constrained_field(func.return_type, status, true);
 	if (!field) return;
+	const gives = wrapped_type_arg(func.return_type.name)
+		? "a zero"
+		: `a '${type_name(func.return_type)}' with every field zero`;
 	add_error(
 		status,
 		"constraint_not_satisfied",
-		`Constraint not satisfied: ${field.name}\n  ${expression_to_source(field.constraint!)}\n  '${func.name}' gives a '${func.return_type.name}' with every field zero when there is nothing to find --> use '${func.name}_or' with a fallback`,
+		`Constraint not satisfied: ${field.name}\n  ${expression_to_source(field.constraint!)}\n  '${func.name}' gives ${gives} when there is nothing to find --> use '${func.name}_or' with a fallback`,
 		start,
 	);
 }

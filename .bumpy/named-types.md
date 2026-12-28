@@ -3,4 +3,4 @@ nomen-lang: minor
 nomen: minor
 ---
 
-Feat: name a constrained type, `type Month = uint8: self >= 1 && self <= 12`
+Feat: named constrained types, `type Month = uint8: self >= 1 && self <= 12`, and `List<Month>`

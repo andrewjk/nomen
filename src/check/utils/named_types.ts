@@ -1,5 +1,6 @@
 import add_error from "../../add_error.ts";
 import {
+	get_built_in_type,
 	is_built_in_type,
 	is_float_type,
 	is_int_type,
@@ -14,6 +15,7 @@ import BranchNode from "../../nodes/BranchNode.ts";
 import CastNode from "../../nodes/CastNode.ts";
 import { is_ast_node } from "../../nodes/child_nodes.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
+import type EnumNode from "../../nodes/EnumNode.ts";
 import { expression_to_source } from "../../nodes/expression_to_source.ts";
 import type ForLoopNode from "../../nodes/ForLoopNode.ts";
 import FunctionCallNode from "../../nodes/FunctionCallNode.ts";
@@ -25,9 +27,11 @@ import OperationNode, { type Operator } from "../../nodes/OperationNode.ts";
 import ParameterNode from "../../nodes/ParameterNode.ts";
 import ReturnNode from "../../nodes/ReturnNode.ts";
 import type RootNode from "../../nodes/RootNode.ts";
+import type StructNode from "../../nodes/StructNode.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { named_slot_struct } from "./generic_arg_wrap.ts";
 import is_visible from "./is_visible.ts";
 import { namespace_rank } from "./namespaces.ts";
 import { matches_qualifier } from "./resolve_declared_type.ts";
@@ -48,6 +52,8 @@ interface NamedType {
 	terms: Term[];
 	/** The functions `Month.check` calls, for library and for program code. */
 	checks: Map<boolean, string>;
+	/** The structs that hold one as an element: `Month`, and `Month?`. */
+	slots: Map<boolean, string>;
 }
 
 /** Where a reference is written, for finding what it names. */
@@ -76,10 +82,15 @@ const TYPE_DECLARATIONS = new Set(["struct", "enum", "bitset", "trait"]);
  * `uint8 m: m >= 1 && m <= 12`. A named type is proved and trusted exactly where
  * an inline constraint is, because after this pass it is one.
  *
- * So the name can only be used where a constraint can be: parameters, fields,
- * variables and results. Anywhere else (`List<Month>`, `n as Month`, a function
- * type) nothing would check the values, so it is an error rather than the base
- * type under another name.
+ * An element (`List<Month>`, `Month[]`, `[Month, int]`, an enum's payload) has no
+ * constraint of its own, so it is held in a generated struct whose one field has
+ * it: `struct _Wrap_Month_uint8 { var uint8 value: value >= 1 && value <= 12 }`.
+ * The checker already puts an `int?` element in such a struct, and takes it out
+ * again, without the program seeing it (generic_arg_wrap.ts). So each value put in
+ * is proved as a field is, and each one read has the constraint as a fact.
+ *
+ * Anywhere else (`n as Month`, a function type) nothing would check the values, so
+ * it is an error rather than the base type under another name.
  */
 export function expand_named_types(root: RootNode, status: CheckStatus): void {
 	const declared = root.statements.filter((n) => n.node_type === "named_type") as NamedTypeNode[];
@@ -101,7 +112,8 @@ class Expander {
 	private resolved = new Map<NamedTypeNode, NamedType | undefined>();
 	private seen = new Set<object>();
 	private reported = new Set<string>();
-	private added: FunctionNode[] = [];
+	private added: BaseNode[] = [];
+	private slot_names = new Set<string>();
 
 	constructor(
 		private root: RootNode,
@@ -208,7 +220,7 @@ class Expander {
 			);
 			return undefined;
 		}
-		return { node, base: name, terms, checks: new Map() };
+		return { node, base: name, terms, checks: new Map(), slots: new Map() };
 	}
 
 	private terms_of(node: BaseNode, base: string, context: Context): Term[] | undefined {
@@ -409,6 +421,9 @@ class Expander {
 	}
 
 	private expand_node(node: BaseNode, context: Context): void {
+		for (const arg of (node as { type_args?: Type[] }).type_args ?? []) {
+			if (!has_shape(arg)) this.hold_in_slot(arg, context);
+		}
 		switch (node.node_type) {
 			case "func":
 				this.expand_function(node as FunctionNode, context);
@@ -422,6 +437,13 @@ class Expander {
 			}
 			case "access":
 				this.expand_check(node as AccessNode, context);
+				break;
+			case "enum":
+				for (const { params } of (node as EnumNode).cases) {
+					for (const { type } of params) {
+						if (type && !has_shape(type)) this.hold_in_slot(type, context);
+					}
+				}
 				break;
 			case "cast": {
 				const type = (node as CastNode).target_type;
@@ -527,27 +549,80 @@ class Expander {
 		const node = this.find(type.name, type.qualifier, context, start);
 		if (!node) return undefined;
 		this.record_use(node, start);
-		return this.resolve(node) ?? { node, base: node.base.name, terms: [], checks: new Map() };
+		return (
+			this.resolve(node) ?? {
+				node,
+				base: node.base.name,
+				terms: [],
+				checks: new Map(),
+				slots: new Map(),
+			}
+		);
+	}
+
+	/** Make an element's type, if it is a named one, the struct that holds one. */
+	private hold_in_slot(type: Type, context: Context): void {
+		const named = this.named(type, context);
+		if (!named) return;
+		type.name = this.slot(named, !!type.is_nullable);
+		type.qualifier = undefined;
+		type.is_nullable = undefined;
+	}
+
+	/**
+	 * The struct that holds an element, made on first use. Its name has the base type
+	 * in it, so what it stands for is the same in every program.
+	 */
+	private slot({ node, base, terms, slots }: NamedType, is_nullable: boolean): string {
+		const existing = slots.get(is_nullable);
+		if (existing) return existing;
+		const start = node.start;
+		const inner = new Type(base);
+		inner.is_nullable = is_nullable || undefined;
+		inner.named_type = node.name;
+		const stem = `_Wrap_${node.name}_${base}${is_nullable ? "_opt" : ""}`;
+		let name = stem;
+		for (let i = 2; this.slot_names.has(name); i++) name = `${stem}_${i}`;
+		this.slot_names.add(name);
+		slots.set(is_nullable, name);
+		const struct = named_slot_struct(name, inner, start);
+		(struct.fields[0] as DeclarationNode).constraint = terms.length
+			? constraint_for(terms, "value", start)
+			: undefined;
+		// It is a key where its base is one, and in the same order.
+		const base_struct = this.others.get(base)?.find((n) => n.node_type === "struct");
+		for (const trait of (base_struct as StructNode | undefined)?.traits ?? []) {
+			if (trait === "Hashable" || trait === "Equatable") struct.traits.push(trait);
+		}
+		if (!is_nullable && base !== "bool" && get_built_in_type(base)) {
+			struct.functions.push(comparison_of(name, start));
+		}
+		this.added.push(struct);
+		return name;
 	}
 
 	/** Report every named type in a type nothing would check it in. */
 	private reject_type(type: Type, context: Context): void {
+		if (type.is_array || type.is_view) this.hold_in_slot(type, context);
 		const named = this.named(type, context);
 		if (named) {
 			const { name } = named.node;
-			const elements = type.is_array || type.is_view;
 			this.reject(
 				type,
 				named,
-				`'${name}' can only be the type of a parameter, field, variable or result${
-					elements ? ", not of elements" : ""
-				}\n  Nothing would check its constraint here --> use its base type, '${named.base}', and '${name}.check' where a value is read`,
+				`'${name}' can't be the type of a cast, a function type or a variadic parameter\n  Nothing would check its constraint here --> use its base type, '${named.base}', and '${name}.check' where a value is read`,
 			);
 		}
 		if (type.case_enum && this.nodes.has(type.case_enum)) {
 			const found = this.find(type.case_enum, type.qualifier, context, type.start);
 			if (found) this.report(`Named type '${type.case_enum}' has no cases`, type.start ?? 0);
 		}
+		const elements = [
+			...(type.type_args ?? []),
+			...(type.tuple_types ?? []),
+			...(type.enum_cases ?? []).flatMap((c) => c.types),
+		];
+		for (const element of elements) if (!has_shape(element)) this.hold_in_slot(element, context);
 		const parts: unknown[] = [
 			type.type_args,
 			type.tuple_types,
@@ -802,6 +877,39 @@ function constraint_for(terms: Term[], name: string, start: number): BaseNode {
 		return new OperationNode(start, term.op, source, limit) as BaseNode;
 	});
 	return parts.reduce((left, right) => new OperationNode(start, "&&", left, right));
+}
+
+/**
+ *   func #op_cmp = (self, _Wrap_Month_uint8 other, out int) {
+ *       if self.value < other.value { return -1 }
+ *       if self.value > other.value { return 1 }
+ *       return 0
+ *   }
+ */
+function comparison_of(slot: string, start: number): FunctionNode {
+	const self = new ParameterNode(start, "self", new Type(slot));
+	self.is_self_param = true;
+	const value_of = (name: string) =>
+		new AccessNode(start, new ValueNode(start, name), new AccessFieldNode(start, "value"));
+	const give = (text: string) =>
+		new ReturnNode(start, new ValueNode(start, text, literal_type(text)));
+	const when = (op: Operator, text: string) =>
+		new IfElseNode(
+			start,
+			new OperationNode(start, op, value_of("self"), value_of("other")),
+			new BranchNode(start, [give(text)]),
+		);
+	const func = new FunctionNode(
+		start,
+		"pub",
+		"cmp",
+		new Type("int"),
+		[self, new ParameterNode(start, "other", new Type(slot))],
+		[when("<", "-1"), when(">", "1"), give("0")],
+	);
+	func.has_body = true;
+	func.has_return = true;
+	return func;
 }
 
 function literal_type(text: string): Type {

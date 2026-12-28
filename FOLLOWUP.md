@@ -1252,23 +1252,17 @@ the method directly (`xs.shown()`) works. The ones the
 runtime models itself (`List`, `Map`) are plain JS arrays and maps, so a fix would
 pick their table by the value's JS class.
 
-## A named type can't be the type of an element
+## An element of a named type is bigger than it needs to be
 
-`List<Month>`, `Month[]`, `[Month, int]`, `Map<string, Month>`, an enum's payload and a
-type argument are errors (`named_type_not_allowed_here`). To allow them, every write of
-an element would have to be proved, and today a container is told only its base type:
-a `List<Month>` would be the same `List<uint8>` that `push` takes any `uint8` for. What
-it needs (2026-12-27):
+A `Month` in a `List<Month>` takes 16 bytes, not 1: it is held in a generated struct
+(`_Wrap_Month_uint8`, `src/check/utils/named_types.ts`), and a struct starts with a
+vtable word. An `int?` element has the same cost. Structs like these could do without
+the word, but the containers' raw bodies assume a struct has one (2026-12-28).
 
-- A container type of its own (`List_Month`), whose `T` parameters and results carry the
-  constraint, so each `push` proves it and each `at` gives it as a fact.
-- That type kept apart from `List<uint8>` in both directions: a `ref List<uint8>` to one
-  could store any `uint8`. A read-only borrow could convert.
-- `[1, 2]` proved element by element, and not inferred as `uint8[]` first.
-- Every way to make an element nobody wrote rejected unless zero is allowed: `var
-  Month[3] ms`, `Map.get` on a missing key, `T()`.
-- The rest of the writes: `for ref x of xs`, `ref xs.at(i)`, `swap`, `json_decode_into`,
-  and the library's raw bodies, which store elements the checker never sees.
+JSON can't read such an element (it is skipped, or an error if zero isn't allowed) or write it, because
+`json_decode_list_into` and `json_encode_element` choose by `META.name(T)`. They
+would need to look at the base type, and use the constraint to skip a bad value, as
+they do for a field.
 
 ## A function may end without returning
 

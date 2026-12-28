@@ -195,6 +195,7 @@ function source_level_type(type: Type, status: CheckStatus, depth = 0): Type {
 
 function source_level_arg(arg: Type, status: CheckStatus, depth: number): Type {
 	const wrapped = wrapped_type_arg(arg.name);
+	if (wrapped?.named_type) return arg;
 	if (wrapped) return source_level_type(wrapped, status, depth);
 	if (!arg.type_args?.length) {
 		const mono = status.structs.find(

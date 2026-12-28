@@ -12,7 +12,6 @@ import type Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
-import { wrapped_type_arg } from "./generic_arg_wrap.ts";
 import { ungroup } from "./hoist_array_temp.ts";
 import {
 	is_owning_struct_type_requiring_move,
@@ -21,6 +20,7 @@ import {
 } from "./ownership.ts";
 import { clone_type } from "./tuple_struct.ts";
 import type_name from "./type_name.ts";
+import { written_type } from "./wrapped_args.ts";
 
 /**
  * Whether a value of `type` has exactly one owner and no implicit copy: a
@@ -220,7 +220,7 @@ export function reject_borrowed_unwrap(
 	status: CheckStatus,
 ): void {
 	if (!is_move_only(payload, status)) return;
-	const what = type_name(wrapped_type_arg(payload!.name) ?? payload!);
+	const what = type_name(written_type(payload!));
 	const value = ungroup(operand);
 	if (value.node_type === "value") {
 		if ((value as ValueNode).takes_temp || (value as ValueNode).is_moved) return;

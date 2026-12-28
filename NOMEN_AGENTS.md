@@ -145,8 +145,8 @@ func from_input = (int n) {
 }
 ```
 
-There is no `Month(n)` or `n as Month`. Use one for a parameter, field, variable or
-result only, not an element or type argument (`List<Month>` is an error). A `match`
+There is no `Month(n)` or `n as Month`. `List<Month>` proves each value put in; it isn't
+a `List<uint8>`, and its elements can't be borrowed to write to (use `set`). A `match`
 whose arms cover every value of a `Month` needs no `case _`.
 
 A function whose result has a constraint must `return` on every path.

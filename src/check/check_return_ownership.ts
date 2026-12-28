@@ -14,6 +14,7 @@ import type Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import type QuickFix from "./utils/QuickFix.ts";
+import { wrapped_type_arg } from "./utils/wrapped_args.ts";
 
 /**
  * Which values a function can LEND (hand back without the caller owning
@@ -219,7 +220,7 @@ export function missing_ref_out_warning(
 	if (func.returns_borrow || func.returns_move || !func.has_body || func.is_foreign) return;
 	const type = func.return_type;
 	if (!type?.name || SCALARS.has(type.name) || type.is_view || type.is_pointer) return;
-	if (func.name.startsWith("#")) return;
+	if (func.name.startsWith("#") || SCALARS.has(wrapped_type_arg(type.name)?.name ?? "")) return;
 	const values = return_values(func);
 	if (values.length === 0) return;
 	const lender = new Lender(func);

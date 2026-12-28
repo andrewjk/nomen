@@ -26,6 +26,12 @@ export function with_bound_wrappers<R>(names: Iterable<string>, fn: () => R): R 
 	}
 }
 
+/** `type` as the program wrote it. (A named one is written as its wrapper: `type_name`.) */
+export function written_type(type: Type): Type {
+	const inner = wrapped_type_arg(type.name);
+	return inner && !inner.named_type ? inner : type;
+}
+
 /** The type argument a wrapper struct stands for, if `name` is one (and the
  *  body under check isn't instantiated on it). */
 export function wrapped_type_arg(name: string | undefined): Type | undefined {

@@ -330,7 +330,19 @@ export function nullable_slot_element(type: Type | undefined): Type | undefined 
 	if (!type?.is_array || type.elem || type.is_nullable) return undefined;
 	const inner = wrapped_type_arg(type.name);
 	if (inner?.is_nullable_array) return inner;
-	return inner?.is_nullable && !inner.is_array ? inner : undefined;
+	return (inner?.is_nullable || inner?.named_type) && !inner.is_array ? inner : undefined;
+}
+
+/** The struct that holds an element of a named type (named_types.ts), whose base is `inner`. */
+export function named_slot_struct(name: string, inner: Type, start: number): StructNode {
+	WRAPPED.set(name, inner);
+	const owns = inner.name === "string";
+	if (owns) OWNING.add(name);
+	const field = new DeclarationNode(start, "pub", owns ? "mv" : "var", "value", clone_type(inner));
+	const struct = new StructNode(start, "pub", name, [], [field], []);
+	struct.is_synthetic = true;
+	struct.is_owning = owns;
+	return struct;
 }
 
 /**

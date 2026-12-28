@@ -366,11 +366,152 @@ describe("a value nothing set", () => {
 	});
 });
 
+describe("an element of a named type", () => {
+	const ENUM = "enum E {\n\tcase on(Month m)\n\tcase off\n}";
+	const PAIR = "struct Pair<A, B> {\n\tvar A a\n\tvar B b\n}";
+	const f = (params: string, ...lines: string[]) =>
+		`func f = (${params}) {\n${lines.map((line) => `\t${line}\n`).join("")}}`;
+
+	test.each([
+		["a list's", f("List<Month> ms", "need(ms.at_or_panic(0))", "for m of ms {", "need(m)", "}")],
+		[
+			"an array's",
+			f("Month[] ms: ms.length > 0", "need(ms.at(0))", "for m of ms {", "need(m)", "}"),
+		],
+		[
+			"a nested array's",
+			f("Array<Array<Month>> ms", "for r of ms {", "for m of r {", "need(m)", "}", "}"),
+		],
+		["a tuple's", f("[Month, int] t", "need(t._0)", "const [m, n] = t", "need(m)")],
+		["a map's", f("Map<Month, Month> ms", "for [k, v] of ms {", "need(k)", "need(v)", "}")],
+		[
+			"an enum's",
+			`${ENUM}\n${f("E e", "match e {", "case .on(m) {", "need(m)", "}", "case .off {", "}", "}")}`,
+		],
+		[
+			"a nullable one",
+			f("List<Month?> ms", "const m = ms.at_or_panic(0)", "if m != null {", "need(m)", "}"),
+		],
+		["a channel's", f("ref Channel<Month> c", "need(c.receive() !! 2)")],
+		["one of a generic struct's", `${PAIR}\n${f("Pair<Month, int> p", "need(p.a)")}`],
+		["a copy's", f("List<Month> ms", "const c = ms.copy()", "need(c.at_or_panic(0))")],
+	])("%s is known to be in range", (_, source) => {
+		expect(errors(`${NEED}\n${source}`)).toEqual([]);
+	});
+
+	test("an index", () => {
+		const source = `type Ix = int: self >= 0 && self < 4
+type Name = string: self.length > 0
+func f = (List<Ix> is, int[4] xs, List<Name> names) {
+	for i of is {
+		const x = xs.at(i)
+	}
+	for n of names {
+		const c = n.at(0)
+	}
+	const n = names.at_or_panic(0)
+	const c = n.at(0)
+}`;
+		expect(errors(source)).toEqual([]);
+	});
+
+	const VALUE_UNPROVED = "Parameter constraint cannot be verified: value";
+	const VALUE_FAILS = "Parameter constraint not satisfied: value";
+	test.each([
+		["pushed", f("ref List<Month> ms, uint8 k", "ms.push(k)"), VALUE_UNPROVED],
+		["pushed, a literal", f("ref List<Month> ms", "ms.push(13)"), VALUE_FAILS],
+		["pushed on a copy", f("List<Month> ms", "var c = ms.copy()", "c.push(0)"), VALUE_FAILS],
+		[
+			"set in an array",
+			f("ref Month[] ms: ms.length > 0, uint8 k", "ms.set(0, k)"),
+			VALUE_UNPROVED,
+		],
+		["in an array literal", f("", "const Month[] ms = [1, 0]"), VALUE_FAILS],
+		["in a nested literal", f("", "const Array<Array<Month>> ms = [[1], [0]]"), VALUE_FAILS],
+		["in a filled array", f("uint8 k", "const ms = Array<Month>.with(k, 3)"), VALUE_UNPROVED],
+		["in a tuple", "func f = (uint8 k, out [Month, int]) {\n\treturn [k, 2]\n}", VALUE_UNPROVED],
+		["in a payload", `${ENUM}\n${f("uint8 k", "const e = E.on(k)")}`, VALUE_UNPROVED],
+		[
+			"in an option",
+			"func f = (uint8 k, out Option<Month>) {\n\treturn .some(k)\n}",
+			VALUE_UNPROVED,
+		],
+		["a map's value", f("ref Map<string, Month> ms, uint8 k", 'ms.set("a", k)'), VALUE_UNPROVED],
+		["a map's key", f("ref Map<Month, int> ms, uint8 k", "ms.set(k, 1)"), VALUE_UNPROVED],
+		["a fallback", f("List<Month> ms, uint8 k", "const m = ms.at_or(0, k)"), VALUE_UNPROVED],
+		["a nullable one", f("ref List<Month?> ms, uint8 k", "ms.push(k)"), VALUE_UNPROVED],
+		["sent", f("ref Channel<Month> c, uint8 k", "c.send(k)"), VALUE_UNPROVED],
+		[
+			"a generic struct's field",
+			`${PAIR}\n${f("ref Pair<Month, int> p, uint8 k", "p.a = k")}`,
+			"Constraint cannot be verified: value",
+		],
+		[
+			"what a lambda returns",
+			`func apply<T> = (T x, func (T a, out T) g, out T) {\n\treturn g(x)\n}\n${f("Month m", "const r = apply<Month>(m, (a) => 0)")}`,
+			VALUE_FAILS,
+		],
+		[
+			"made by a generic body",
+			`func make<T> = (out T) {\n\treturn T()\n}\n${f("", "const m = make<Month>()")}`,
+			VALUE_FAILS,
+		],
+		[
+			"written through `ref`",
+			`func z = (ref uint8 q) {\n\tq = 0\n}\n${f("ref Month[] ms: ms.length > 0", "z(ref ms.at(0))")}`,
+			"Constraint cannot be verified: value",
+		],
+		["a fixed array nobody filled", f("", "var Month[3] ms"), "Constraint not satisfied: value"],
+		[
+			"a missing key's",
+			f("Map<string, Month> ms", 'const m = ms.get("a")'),
+			"Constraint not satisfied: value",
+		],
+	])("%s has to be proved", (_, source, message) => {
+		expect(errors(source)).toContain(message);
+	});
+
+	test.each([
+		["a list of the base type", f("List<uint8> b", "y(b)"), "List<uint8>", "List<Month>"],
+		["one passed as the base type", f("List<Month> m", "z(m)"), "List<Month>", "List<uint8>"],
+		["a copy of one", f("List<Month> m", "z(m.copy())"), "List<Month>", "List<uint8>"],
+		["a list of another named type", f("List<Hour> h", "y(h)"), "List<Hour>", "List<Month>"],
+	])("%s isn't the same type", (_, source, given, wanted) => {
+		const y =
+			"type Hour = uint8: self <= 23\nfunc y = (List<Month> m) {\n}\nfunc z = (List<uint8> b) {\n}";
+		expect(errors(`${y}\n${source}`)).toEqual([
+			`Type mismatch in param: ${given} (expected ${wanted})`,
+		]);
+	});
+
+	test.each([
+		[
+			"a list",
+			f("ref List<Month> ms", "for ref m of ms {", "m = 0", "}"),
+			"ref_iteration_not_available",
+		],
+		[
+			"a list's element",
+			f("ref List<Month> ms: ms.length > 0", "ref m = ms.at(0)", "m = 0"),
+			"ref_to_copy",
+		],
+		[
+			"an array",
+			f("", "var Month[2] ms = [1, 2]", "for ref m of ms {", "m = 0", "}"),
+			"ref_iteration_not_supported_over",
+		],
+	])("can't be borrowed to write to: %s", (_, source, code) => {
+		expect(codes(source)).toContain(code);
+	});
+
+	test.each(["List<Month>", "List<int>", "List<uint8?>"])("a cast can't make a %s", (type) => {
+		expect(codes(f("List<uint8> b", `const c = b as ${type}`))).toEqual(["cannot_cast"]);
+	});
+});
+
 describe("where a named type can't be used", () => {
 	test.each([
-		["a list's elements", "func f = (List<Month> ms) {\n}"],
-		["an array's elements", "func f = (Month[] ms) {\n}"],
-		["a tuple", "func f = (out [Month, int]) {\n\treturn [1, 2]\n}"],
+		["a variadic parameter", "func f = (...Month ms) {\n}"],
 		["a function type", "func f = (func (Month) g) {\n}"],
 		["a cast", "func f = (uint8 n) {\n\tconst m = n as Month\n}"],
 		["a constructor", "func f = () {\n\tconst m = Month(5)\n}"],
@@ -379,7 +520,6 @@ describe("where a named type can't be used", () => {
 			"a type argument",
 			"func z = (type T, out T) {\n\treturn T()\n}\nfunc f = () {\n\tconst m = z(Month)\n}",
 		],
-		["an enum's payload", "enum E {\n\tcase on(Month m)\n}"],
 	])("%s", (_, source) => {
 		expect(codes(source)).toContain("named_type_not_allowed_here");
 	});
@@ -515,6 +655,116 @@ pub func main = () {
 		"named_types_run",
 		"0:no 1:31 12:31 13:no 257:no -255:no 12 1 1 back stay on none ann true 0.5",
 		// (A named type can only be declared at the top level of a file.)
+		{ js: true, raw: true, alone: true },
+	);
+
+	batch.test(
+		"elements of a named type",
+		`import System
+
+${MONTH}
+type Name = string: self.length > 0
+type Share = float: self >= 0.0 && self <= 1.0
+
+enum Event {
+	case on(Month m, int k)
+	case off
+}
+mv struct Year {
+	mv List<Month> months
+	var Month[3] fixed
+}
+struct Pair<T> {
+	var T a
+	var T b
+}
+func quarter = (Month m, out int) {
+	return (m as int - 1) / 3 + 1
+}
+func both = (out [Month, int]) {
+	return [7, 2]
+}
+func total = (List<Month> ms, out int) {
+	var t = 0
+	for m of ms {
+		t += quarter(m)
+	}
+	return t
+}
+func first_of<T> = (List<T> xs, T other, out T) {
+	return xs.at_or(0, other)
+}
+func describe = (Event e, out string) {
+	match e {
+		case .on(m, k) {
+			return "on \\{quarter(m)} \\{k}"
+		}
+		case .off {
+			return "off"
+		}
+	}
+}
+
+pub func main = () {
+	var ms = List<Month>()
+	for n of [12, 1, 40, 7] {
+		const m = Month.check(n)
+		if m != null {
+			ms.push(m)
+		}
+	}
+	Console.write("\\{ms.length} \\{total(ms)} \\{ms.at_or(0, 1)} ")
+	ms.sort()
+	for m of ms {
+		Console.write("\\{m},")
+	}
+	ms.set_or_panic(0, 5)
+	if ms.length > 1 {
+		ms.set(1, 6)
+	}
+	Console.write(" \\{ms.at_or_panic(0)} \\{ms.contains(6)} \\{ms.index_of(12)} \\{first_of(ms, 3)} ")
+	const copy = ms.copy()
+	Console.write("\\{copy.length} \\{copy.at_or_null(9) ?? 2} \\{ms.pop()} ")
+	const [m, k] = both()
+	Console.write("\\{quarter(m)} \\{k} \\{describe(.on(4, 9))} \\{describe(.off)} ")
+	var by = Map<Month, string>()
+	by.set(3, "mar")
+	Console.write("\\{by.get_or(3, "none")} \\{by.get_or(4, "none")} ")
+	var hs = Map<string, Month>()
+	hs.set("a", 8)
+	Console.write("\\{hs.get_or("a", 1)} \\{hs.get_or("b", 1)} ")
+	var set = Set<Month>()
+	set.add(3)
+	set.add(3)
+	Console.write("\\{set.length} ")
+	const Month[] arr = [3, 4]
+	var sum = 0
+	for a of arr {
+		sum += quarter(a)
+	}
+	Console.write("\\{sum} \\{arr.at(1)} ")
+	var ns = List<Name>()
+	ns.push("abc")
+	ns.push("de")
+	for n of ns {
+		Console.write("\\{n.length}\\{n}")
+	}
+	var os = List<Month?>()
+	os.push(null)
+	os.push(4)
+	for o of os {
+		Console.write(" \\{o ?? 9}")
+	}
+	const p = Pair<Month>(3, 4)
+	Console.write(" \\{quarter(p.b)} ")
+	const y = Year(mv ms, [1, 2, 3])
+	Console.write("\\{y.months.length} \\{y.fixed.at(2)} ")
+	var fs = List<Share>()
+	fs.push(0.5)
+	Console.write("\\{fs.at_or(0, 1.0)}")
+}`,
+		"named_type_elements",
+		"3 8 12 1,7,12, 5 true 2 5 3 2 12 3 2 on 2 9 off mar none 8 1 1 3 4 3abc2de 9 4 2 2 3 0.5",
 		{ js: true, raw: true, alone: true },
 	);
 });

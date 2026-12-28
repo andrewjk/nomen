@@ -62,7 +62,6 @@ import {
 	unwrap_generic_call,
 	wrap_args_for_params,
 	wrap_type_arg,
-	wrapped_type_arg,
 } from "./utils/generic_arg_wrap.ts";
 import is_plain_element from "./utils/is_plain_element.ts";
 import is_sendable_type from "./utils/is_sendable_type.ts";
@@ -102,6 +101,7 @@ import type_has_equality from "./utils/type_has_equality.ts";
 import type_has_ordering from "./utils/type_has_ordering.ts";
 import type_name from "./utils/type_name.ts";
 import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.ts";
+import { written_type } from "./utils/wrapped_args.ts";
 import { with_bound_wrappers } from "./utils/wrapped_args.ts";
 
 /**
@@ -829,8 +829,7 @@ export function monomorphize(
 				(!!arg_enum && arg_enum.traits.includes(bound));
 			if (!conforms) {
 				// A wrapped argument reports as written (`int?`, not its wrapper).
-				const wrapped = wrapped_type_arg(arg_name);
-				const shown = wrapped ? type_name(wrapped) : arg_name;
+				const shown = type_name(written_type(new Type(arg_name)));
 				add_error(
 					status,
 					"type_argument_not_conform",

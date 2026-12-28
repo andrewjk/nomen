@@ -832,13 +832,15 @@ func main = () {
 			expect(errors.map((e) => e.code)).toEqual(["return_constraint_not_verified"]);
 		});
 
-		test("not the type of an element", () => {
+		test("an element is proved where it is put in", () => {
 			const errors = compile_module(`${month}
-func f = (List<Month> months) {    // Error: 'Month' can only be the type of a parameter
+func add = (ref List<Month> months, uint8 k) {
+    months.push(3)
+    months.push(k)             // Error: Parameter constraint cannot be verified: value
 }
 func main = () {
 }`);
-			expect(errors.map((e) => e.code)).toEqual(["named_type_not_allowed_here"]);
+			expect(errors.map((e) => e.code)).toEqual(["parameter_constraint_not_verified"]);
 		});
 
 		test("a result with a constraint needs a return on every path", () => {

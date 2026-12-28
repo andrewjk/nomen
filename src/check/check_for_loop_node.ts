@@ -112,7 +112,10 @@ function returned_element(
  */
 function unwrap_element(elem: Type | undefined): Type | undefined {
 	const wrapped = wrapped_type_arg(elem?.name);
-	return wrapped && !elem?.is_nullable && !elem?.is_array ? clone_type(wrapped) : elem;
+	if (!wrapped || elem?.is_nullable || elem?.is_array) return elem;
+	const inner = clone_type(wrapped);
+	inner.named_type = wrapped.named_type;
+	return inner;
 }
 
 // Display name for the `'ref' iteration` diagnostic: spell the container the
@@ -903,7 +906,7 @@ export default function check_for_loop_node(for_loop: ForLoopNode, status: Check
 				add_error(
 					for_status,
 					"ref_iteration_not_supported_over",
-					`'ref' iteration is not supported over an array of nullable elements — index explicitly (for i of 0..xs.length) and use .set to write back`,
+					`'ref' iteration is not supported over an array of ${slot_elem.named_type ? `'${slot_elem.named_type}'` : "nullable elements"} — index explicitly (for i of 0..xs.length) and use .set to write back`,
 					for_loop.item.start,
 				);
 			} else if (slot_elem) {
@@ -1099,6 +1102,8 @@ function element_type_is_borrowable(t: Type, status: CheckStatus): boolean {
  * the element is a plain binding target (not nullable, an array or a view).
  */
 function slot_borrowable(list: BaseNode, elem: Type, status: CheckStatus): boolean {
+	// (One of a named type is inside the struct that proves what is written to it.)
+	if (elem.named_type) return false;
 	if (elem.is_nullable || elem.is_array || elem.is_view) return false;
 	if (value_from_value_node(list) === "?") return false;
 	const probe = new AccessFunctionCallNode(list.start, "at", new Type(""), [
