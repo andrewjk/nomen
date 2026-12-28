@@ -682,15 +682,6 @@ relates to `Stringable.to_string`); whether it carries a cause chain
 (`source()` in Rust's terms); and whether `HttpError`, `FileError` etc. in
 `core/` should adopt it in the same change.
 
-## HttpServer: TLS and protocol gaps
-
-Server-side HTTPS (`HttpServer.listen_tls`, core/System/Net/Tls.nm) works
-on macOS through Network.framework's listener (TLS 1.2 and 1.3) and elsewhere
-through dlopen'd OpenSSL over the accepted socket. Still open:
-
-- **The OpenSSL server path has only run on macOS** (`--platform linux` with
-  Homebrew's libssl, as the client path did), not on a real Linux machine.
-
 ## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 
 `is_headerless` drops the vtable word from non-owning nullable wrappers whose
@@ -900,9 +891,7 @@ discards the output under extreme load (2026-12-24).
   (`adr`/`adrp`/`.quad`); across the benchmark corpus it misses none, but a
   routine reached some other way would lose its symbol.
 - **AArch64 backend on Linux**: `--arch aarch64 --platform linux` builds
-  assemble and link (checked with `zig cc -target aarch64-linux-gnu.2.36`
-  over the benchmarks, about 105 library test programs and the whole
-  System object), but none has been RUN on Linux yet. Known limits:
+  link and run ("Linux: what has been run" below). Known limits:
   - The atomics are LSE (`swpal`, `ldaddal`), so a binary that uses
     channels or atomics needs an ARMv8.1 CPU (not a Cortex-A53/A72, e.g.
     a Raspberry Pi 4). ARMv8.0 would need `ldxr`/`stxr` loops or
@@ -912,12 +901,8 @@ discards the output under extreme load (2026-12-24).
   - The test harness (`test/system_lib.ts`, `postprocess_macos`) reads
     Mach-O `.globl _name` exports, so the suite's AArch64 half can't run
     on a Linux host.
-  - That link check ran before the merge to `main`, on a base 175 commits
-    older. It hasn't been repeated over the newer library code (`Signal`,
-    `FileLock`, the reworked `Console`), which may hold macOS-only calls or
-    constants. `test/asm_elf.test.ts` only assembles five benchmarks, so it
-    wouldn't catch one: relink the library test programs and the System
-    object with `NOMEN_CC` (docs/AARCH64.md).
+  - `test/asm_elf.test.ts` only assembles five benchmarks, so it wouldn't catch
+    a macOS-only call or constant in the library.
 - **C column info**: C debug info is line-only (`-gno-column-info`). Clang
   records the column of each C expression, not of the statement, so
   `#line` plus indentation can't carry the Nomen column; it would need the
@@ -1137,6 +1122,20 @@ come from a field's own value only (`record_field_facts`, `value_facts.ts`).
 ## An element of a named type is bigger than it needs to be
 
 A `Month` in a `List<Month>` takes 16 bytes, not 1: it is held in a generated struct
-(`_Wrap_Month_uint8`, `src/check/utils/named_types.ts`), and a struct starts with a
-vtable word. An `int?` element has the same cost. Structs like these could do without
-the word, but the containers' raw bodies assume a struct has one (2026-12-28).
+(`_Wrap_Month_uint8`, `src/check/utils/named_types.ts`), which has a vtable word and is
+padded to 8 bytes. An `int?` element of a generic has the same cost when it would fit
+in 8 bytes without the word. Looked at on 2026-12-28 and left: it only costs memory, and
+a mistake in either way of fixing it corrupts memory.
+
+- **Make the struct small.** `is_headerless` drops the word, but
+  `get_or_create_wrapper_struct` turns it off at 8 bytes or less, because the AArch64
+  container bodies read `T_SIZE > 8` as "a struct, passed by address". Each of those
+  (Buffer, List, Array, StableList, Channel, Task) would test `T_IS_AGGREGATE` and gain a
+  path that copies 1, 2, 4 or 8 bytes by address. `layout_struct_size` would pad to the
+  field's own alignment, and any struct copy in the backend that moves whole words would
+  write past a 1-byte slot.
+- **Remove the struct before the build** (native backends, non-null named types over a
+  number, `char` or `bool`). Instantiate raw bodies, `T_SIZE` and the flags on the base
+  type at check time (`substitute_raw_in_node`), then rewrite the checked tree: the
+  wrapper's type becomes the base, its constructor call its argument, `.value` its target,
+  and `cmp`/`hash`/`==` the base's own. No assembly changes, so try this first.
