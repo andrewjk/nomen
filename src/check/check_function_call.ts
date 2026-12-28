@@ -37,7 +37,11 @@ import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import type StackValue from "./StackValue.ts";
-import { check_ref_argument_constraints } from "./utils/assigned_constraint.ts";
+import {
+	check_receiver_constraints,
+	check_ref_argument_constraints,
+	receiver_constraints,
+} from "./utils/assigned_constraint.ts";
 import {
 	body_may_store,
 	can_hold_async_scoped,
@@ -1034,7 +1038,7 @@ export default function check_function_call(
 				const name = func.params[k + self_offset]?.name;
 				if (name) args.set(name, arg);
 			}
-			check_ref_argument_constraints(param, func_param, func.name, args, status);
+			check_ref_argument_constraints(param, func_param, func, args, status);
 		}
 		// What the callee is given, before that is forgotten. (Unless a later
 		// argument writes it first.)
@@ -2708,7 +2712,9 @@ export default function check_function_call(
 	// is bounded by a count field) can mutate it freely — the exact
 	// fact dies for that receiver too (guard-derived bounds keep today's
 	// behavior).
+	const owed = receiver_constraints(func, self_target, status);
 	apply_length_effects(func, self_path, node.params, self_offset, status, node);
+	check_receiver_constraints(owed, func, self_target, node.start, status);
 	if (!func.params.some((p) => p.is_self_param)) {
 		for (const p of node.params) {
 			if (p.node_type !== "value") continue;

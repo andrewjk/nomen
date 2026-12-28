@@ -10,6 +10,7 @@ import { child_nodes } from "../../nodes/child_nodes.ts";
 import clone_node, { clone_type } from "../../nodes/clone_node.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import { expression_to_source } from "../../nodes/expression_to_source.ts";
+import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type LetNode from "../../nodes/LetNode.ts";
 import OperationNode, { type Operator } from "../../nodes/OperationNode.ts";
 import type ParameterNode from "../../nodes/ParameterNode.ts";
@@ -25,6 +26,7 @@ import {
 	apply_bounds,
 	clear_bounds,
 	expr_to_string,
+	find_struct,
 	forget_scalar_facts,
 	invalidate_token_facts,
 	substitute_constraint,
@@ -68,7 +70,11 @@ function constraints_on(target: BaseNode, status: CheckStatus): Owed[] {
 		if (place.node_type === "value") {
 			const { value: name } = place as ValueNode;
 			const at = status.values.findLastIndex((v) => v.name === name);
-			const constraint = status.values[at]?.constraint;
+			const found = status.values[at];
+			const constraint =
+				found?.constraint && found.is_param && status.current_function
+					? lasting_constraint(found.constraint, status.current_function)
+					: found?.constraint;
 			// A nearer declaration may hide a name that the constraint uses.
 			const is_hidden = (used: string) => status.values.findLastIndex((v) => v.name === used) > at;
 			if (constraint) add(place, name, constraint, hidden_names(constraint, is_hidden));
@@ -96,6 +102,22 @@ function constraints_on(target: BaseNode, status: CheckStatus): Owed[] {
 		}
 		add(place, name, constraint, names);
 	}
+}
+
+/**
+ * A parameter's constraint less what `func` declares it changes: after
+ * `out: xs.length -= 1`, `xs.length > 0` was only needed at the start.
+ */
+function lasting_constraint(constraint: BaseNode, func: FunctionNode): BaseNode | undefined {
+	const changed = (func.length_effects ?? [])
+		.map((effect) => expr_to_string(effect.left_value))
+		.filter((target) => target !== undefined);
+	if (!changed.length) return constraint;
+	const is_changed = (node: BaseNode): boolean =>
+		changed.some((target) => target === expr_to_string(node)) || child_nodes(node).some(is_changed);
+	const terms = terms_of(constraint).filter((term) => !is_changed(term));
+	if (!terms.length) return undefined;
+	return terms.reduce((left, right) => new OperationNode(left.start, "&&", left, right));
 }
 
 /** Stand-ins for the names in `constraint` that mean something else here. */
@@ -314,7 +336,7 @@ function reads(node: BaseNode, name: string | undefined): boolean {
 export function check_ref_argument_constraints(
 	arg: BaseNode,
 	param: ParameterNode | undefined,
-	callee: string,
+	callee: FunctionNode,
 	args: Map<string, BaseNode>,
 	status: CheckStatus,
 ): void {
@@ -329,9 +351,10 @@ export function check_ref_argument_constraints(
 		decl_depth: status.scope_depth,
 	});
 	const promised: string[] = [];
-	if (param?.constraint) {
+	const lasting = param?.constraint && lasting_constraint(param.constraint, callee);
+	if (param && lasting) {
 		const names = new Map(args).set(param.name, new ValueNode(0, "out"));
-		const promise = substitute_constraint(clone_node(param.constraint), "out", names);
+		const promise = substitute_constraint(clone_node(lasting), "out", names);
 		apply_bounds(promise, known);
 		promised.push(...terms_of(promise).map(expression_to_source));
 	}
@@ -346,14 +369,103 @@ export function check_ref_argument_constraints(
 		add_error(
 			status,
 			"constraint_not_verified",
-			`Constraint cannot be verified: ${name}\n  ${text}\n  '${callee}' may write any value to it through 'ref' --> give its parameter the same constraint, or pass a copy and check it before storing it back`,
+			`Constraint cannot be verified: ${name}\n  ${text}\n  '${callee.name}' may write any value to it through 'ref' --> give its parameter the same constraint, or pass a copy and check it before storing it back`,
 			arg.start,
 		);
 	}
 }
 
-function terms_of(constraint: BaseNode): BaseNode[] {
+export function terms_of(constraint: BaseNode): BaseNode[] {
 	const { op, left_value, right_value } = constraint as OperationNode;
 	if (constraint.node_type !== "op" || op !== "&&") return [constraint];
 	return [...terms_of(left_value), ...terms_of(right_value)];
+}
+
+/**
+ * The constraints that a `ref self` method could break by changing `receiver`,
+ * in the caller's words. They hold before the call, so are recorded as facts for
+ * its declared effects to change (`push` leaves `xs.length > 0` true).
+ */
+export function receiver_constraints(
+	func: FunctionNode,
+	receiver: BaseNode | undefined,
+	status: CheckStatus,
+): Owed[] {
+	const self = func.params[0];
+	if (!receiver || !self?.is_self_param || !(self.is_ref || self.type.is_ref)) return [];
+	const owed = constraints_on(receiver, status);
+	for (const { constraint } of owed) {
+		const names = new Map([["out", receiver]]);
+		apply_bounds(substitute_constraint(constraint, "out", names), status);
+	}
+	return owed;
+}
+
+/** Once the effects of the call are applied. */
+export function check_receiver_constraints(
+	owed: Owed[],
+	func: FunctionNode,
+	receiver: BaseNode | undefined,
+	start: number,
+	status: CheckStatus,
+): void {
+	if (!receiver || !owed.length) return;
+	const type = type_from_value_node(receiver, status);
+	const is_kept = (term: BaseNode): boolean => {
+		if (proves_contract(term, receiver, type, status, () => false) === true) return true;
+		const fields = fields_read(term);
+		const own = find_struct(type, status)?.fields ?? [];
+		return (
+			!!fields?.length &&
+			fields.every((name) => own.some((f) => f.name === name) && leaves_field(func, name, status))
+		);
+	};
+	for (const { name, declared, constraint } of owed) {
+		if (terms_of(constraint).every(is_kept)) continue;
+		add_error(
+			status,
+			"constraint_not_verified",
+			`Constraint cannot be verified: ${name}\n  ${expression_to_source(declared)}\n  '${func.name}' may change it --> call it on a copy, and check that before storing it back`,
+			start,
+		);
+	}
+}
+
+/** The fields of `out` that `term` reads; undefined if it reads it whole. */
+function fields_read(term: BaseNode): string[] | undefined {
+	const is_out = (node: BaseNode) =>
+		node.node_type === "value" && (node as ValueNode).value === "out";
+	if (is_out(term)) return undefined;
+	if (term.node_type === "access") {
+		const { target, access } = term as AccessNode;
+		if (is_out(target)) {
+			return access.node_type === "access_field" ? [(access as AccessFieldNode).name] : undefined;
+		}
+	}
+	const inner = child_nodes(term).map(fields_read);
+	return inner.includes(undefined) ? undefined : (inner.flat() as string[]);
+}
+
+/**
+ * Whether the body of a method shows that it leaves `self.field` alone: it is
+ * only read, and `self` isn't passed on, or used other than for its fields.
+ */
+function leaves_field(func: FunctionNode, field: string, status: CheckStatus): boolean {
+	if (!func.has_body || status.traits.some((t) => t.functions.includes(func))) {
+		return false;
+	}
+	const is_self = (node: BaseNode) =>
+		node.node_type === "value" && (node as ValueNode).value === "self";
+	const is_harmless = (node: BaseNode): boolean => {
+		if (node.node_type === "raw" || is_self(node)) return false;
+		if (node.node_type === "access") {
+			const { target, access } = node as AccessNode;
+			if (is_self(target)) {
+				if (access.node_type !== "access_field") return false;
+				return (access as AccessFieldNode).name !== field;
+			}
+		}
+		return child_nodes(node).every(is_harmless);
+	};
+	return func.statements.every(is_harmless);
 }
