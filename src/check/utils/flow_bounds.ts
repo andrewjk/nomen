@@ -1,5 +1,5 @@
 import { mono_type_name } from "../../build_common/mono_name.ts";
-import { is_int_type, is_scalar_type } from "../../built_in_types.ts";
+import { is_float_type, is_int_type, is_scalar_type } from "../../built_in_types.ts";
 import AccessFieldNode from "../../nodes/AccessFieldNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type AssignmentNode from "../../nodes/AssignmentNode.ts";
@@ -416,7 +416,7 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 					">=": "<",
 				};
 				const nop = NEGATED[iop.op];
-				if (nop) {
+				if (nop && !compares_floats(iop, status)) {
 					apply_bounds(
 						new OperationNode(condition.start, nop, iop.left_value, iop.right_value, iop.type),
 						status,
@@ -1937,6 +1937,16 @@ export function numeric_interval(
 	return undefined;
 }
 
+/** Whether `op` orders floats: every such comparison with a NaN fails, so that
+ *  one does says nothing. */
+function compares_floats(op: OperationNode, status: CheckStatus): boolean {
+	if (!["<", "<=", ">", ">="].includes(op.op)) return false;
+	return [op.left_value, op.right_value].some((side) => {
+		const type = side && type_from_value_node(side, status);
+		return !!type?.name && !type.is_array && is_float_type(type.name);
+	});
+}
+
 /** The comparison that holds when the keyed one fails. */
 const OPPOSITE: Partial<Record<string, OperationNode["op"]>> = {
 	"<": ">=",
@@ -2004,6 +2014,7 @@ export function apply_negated_bounds(
 		return;
 	}
 	if (op.op === "&&") return;
+	if (compares_floats(op, status)) return;
 	// A path against a literal or another path (`xs.length < 3` failing, or
 	// `xs.length != 3`): the code below keeps facts on plain variables only, so
 	// record the opposite comparison the way a guard's body would.
