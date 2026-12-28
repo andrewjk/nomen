@@ -24,6 +24,260 @@
 
 
 
+
+## 0.19.0
+<sub>2026-12-28</sub>
+
+-  *(minor)* - Feat: source-level debugging (#line, DWARF, source maps, nomen debug, nomen test --debug)
+-  *(minor)* - Feat: event handlers can be methods (btn.on_click(self.clicked)), registered anywhere
+-  *(minor)* - Feat: `_ = expr` discards a value; discarded owned values are destroyed right after the statement
+-  *(minor)* - Feat: `mv self` methods, `final func` finishers, and partial moves (`mv x.field`) of owned values
+-  *(minor)*
+  Fix: reject moving a borrowed value into an `mv` parameter; C no longer leaks a swapped-out field
+
+  BREAKING: such a move no longer compiles; declare the source parameter `mv`, or pass `x.copy()`.
+  BREAKING: a string from `xs.at(i)` can't be moved or captured by a closure; use `s.copy()`
+  BREAKING: a method that changes `self` ends what it borrowed from `self`; read it before
+-  *(minor)* - Feat: Math gains abs, min, max, clamp, rounding, trigonometry, pow, is_nan and more
+-  *(minor)* - Feat: for [a, b] of pairs destructures each element
+-  *(minor)* - Feat: List gains sort, sort_by, reverse, insert, index_of and clear
+-  *(minor)* - Feat: for [key, value] of map, for x of set, and Map.keys, Map.values and Set.to_list
+-  *(minor)* - Feat: `parse` and `parse_or_null` on every number type; null unless it is all one number
+-  *(minor)*
+  Fix: assigning to a plain loop item is an error for strings and structs too, as it was for ints
+  BREAKING: `for x of xs { x = … }` no longer replaces a string or struct element; write `for ref x of xs`
+-  *(minor)* - Feat: AArch64 builds for Linux (--arch aarch64 --platform linux, NOMEN_CC for cross builds)
+-  *(minor)* - Feat: `--trace` times each function and counts its allocations, with Perfetto and flame graph output
+-  *(minor)* - Feat: `init.argv` holds every program argument, not just the first 16
+-  *(minor)*
+  !Feat: System::Stream is split into System::IO (files) and System::Net (HTTP, TCP, TLS)
+  BREAKING: replace `import System::Stream` with `import System::IO`, `import System::Net` or both
+-  *(minor)*
+  !Feat: Path, File.info/copy/append_all, Directory.create_all/remove_all/walk
+  BREAKING: `Directory.list` returns a sorted `List<string>`, not one string with a name per line
+-  *(minor)*
+  !Fix: File's methods are snake_case, and report failed writes and reads of directories
+  BREAKING: rename readAll, writeAll, readLine, writeLine, readChunk, writeChunk to read_all, write_all, …
+  BREAKING: `read_all` on an open File reads on from the current position, not from the start
+-  *(minor)*
+  Fix: constraints on `out` are checked at each return, and `<=` bounds or wrapping sums prove no index
+  BREAKING: `i + j < n` no longer proves `i + j >= 0`; write `i < n - j`, or guard `const k = i + j`
+-  *(minor)*
+  Fix: reject `#destroy` reading a `view` field, and a helper that relocks a lock its caller holds
+  BREAKING: keep an owned copy of anything `#destroy` reads from a `view` field
+-  *(minor)*
+  Fix: constraints can't be lost by calling through a function value or a trait
+  BREAKING: wrap a constrained function in one that checks; put a method's constraint on its trait
+  BREAKING: `at` and `set` can't be called through `Indexable` or `Enumerable`: take a `List<T>`
+-  *(minor)*
+  Fix: catch borrows a loop invalidates, slices beside a `ref`, and stale facts about globals
+  BREAKING: guard a `var` global again after a call that may change it, or copy it to a `const`
+  BREAKING: a string, slice or element can't be passed beside a `ref` to what holds it; pass a copy
+  BREAKING: moving a view's source, or changing any variable or field it may come from, ends it
+  BREAKING: a method can't keep a `view` it was passed in `self`; set the field where its source is
+  BREAKING: a closure can't capture a struct with `view` fields; capture an owned copy of the text
+-  *(minor)* - Feat: generic calls infer a type from a lambda's result, as in map_all(sizes, (n) => n * 2)
+-  *(minor)* - Feat: Duration, Instant and DateTime, with formatting, parsing, local time and Time.sleep
+-  *(minor)* - Feat: warn when a `ref` parameter is only read and could be a plain one
+-  *(minor)* - Feat: Queue, PriorityQueue and SortedMap
+-  *(minor)*
+  Fix: plain parameters, plain `self` and `const` locals can no longer be changed through their fields
+  BREAKING: declare a parameter `ref` (or a method `ref self`) if it changes what it was passed
+-  *(minor)* - Feat: `Gzip`, `Zlib` and `Deflate`
+-  *(minor)* - Feat: `Csv` reads and writes comma-separated values
+-  *(minor)* - Feat: `Logger`, and `Console.write_error` for standard error
+-  *(minor)* - Feat: `Url` and `QueryParams`; `Http` sends queries, logins and IPv6 hosts correctly
+-  *(minor)* - Feat: `Uuid`, random (`v4`) or in time order (`v7`)
+-  *(minor)*
+  Fix: constraints on variables, fields and `ref` parameters are proved at every write
+  BREAKING: guard unknown values, match constraints across `ref`; no `%`, calls or `null` in them
+  BREAKING: a trait has to declare the constraints its types put on its `var` fields
+  BREAKING: a method can't be called on a field if it may break the field's constraint: use a copy
+-  *(minor)*
+  Fix: `nomen test` runs every test, and reports a test function it can't run
+  BREAKING: in a `*.test.nm` file, rename a `pub test_…` helper that isn't a test, or drop its `pub`
+-  *(minor)*
+  Fix: a variable lent to a task by `ref` is that task's alone, and `ref int` tasks compile
+  BREAKING: a second task or the block using it is rejected; use another `async` block or `Locked<T>`
+-  *(minor)*
+  Fix: changing a struct or enum `match` payload changes the matched value
+  BREAKING: to change the payload of an element, bind it first (`ref x = xs.at(i)`), then match `x`
+  BREAKING: read a payload before you replace the matched variable, not after
+-  *(minor)*
+  Feat: pass structs with `view` fields to functions, and return ones that borrow from arguments
+  BREAKING: a method can't store a `view` it was passed in `self`; set the field at the call site
+-  *(minor)*
+  Feat: loop over your own `Iterable` types; `split` and the new `lines` give views without copying
+  BREAKING: `split` returns a `TextSplit` of views, not a list; add `.to_list()` to index or keep it
+-  *(minor)*
+  Feat: parse numbers from a `view string`, look one up, or count it with `Map.add`
+  Fix: a `view` field now works when its struct is declared after its use
+-  *(minor)*
+  Fix: a `mv enum` can't be used after `f(mv p)`
+  BREAKING: pass `p.copy()` to keep using the enum after the call
+-  *(minor)* - Feat: generic functions can return a nullable or an array through a function argument
+-  *(minor)*
+  Fix: a constraint on `self` is checked at every call
+  BREAKING: guard calls such as `list.first()`, or use `at_or`, when the value may be empty
+-  *(minor)*
+  Fix: a call must prove a constraint like `b.length == a.length`, which was never checked
+  BREAKING: guard such a call with `if b.length == a.length`, or put the constraint on the caller too
+-  *(minor)*
+  Fix: `at(xs, 0, drop(ref xs))` is rejected: a later argument may undo what a constraint relied on
+  BREAKING: call the function that changes the list first, then check the index and pass the result
+-  *(minor)* - Feat: `nomen check --json` for tools, and `--fix` to apply the fixes that are safe
+-  *(minor)*
+  Feat: binary search, loops that count down and `px.at(y * w + x)` now prove their indexes
+  Feat: an index stored in a loop (`found = i`) keeps its bounds after the loop
+  Feat: `i = (i + 1) % xs.length`, and a counter used after its loop, now prove as indexes
+  BREAKING: `lo + (hi - lo) / 2` is only known to be below `hi` if `lo >= 0`; guard that too
+-  *(minor)* - Feat: `t.equal(actual, expected)` in tests, showing both values when they differ
+-  *(minor)*
+  Feat: a field's constraint is known wherever it is read, so `var int pos: pos >= 0` proves an index
+  BREAKING: your own `length`, `count`, `cap` or `size` may be negative: declare it with `>= 0`
+-  *(minor)*
+  Fix: reject reading a borrow of a box after it is replaced, or of a field after `mv … swap`
+  BREAKING: read the borrow before the change, or borrow again after it
+-  *(minor)* - Feat: `for mv x of list` takes a list's elements; lists can hold values that must be finished
+-  *(minor)*
+  Fix: check constrained fields in generic constructors, `#init` and `json_decode_into`
+  Feat: add `field.accepts(obj, value)`, `.is_constrained` and `.copy(obj)` to `#for` over fields
+  BREAKING: `#init` has to assign a field with no default on every path, before it is read
+-  *(minor)*
+  Fix: a container's `length` or `count` can't be set from outside, which let indexes out of bounds
+  BREAKING: `xs.length = 0` is an error: use `clear`, `pop` or `push`
+-  *(minor)* - Feat: `extend` works on every library type, and can name type parameters (`extend struct List<T>`)
+-  *(minor)*
+  Feat: only `ref self` can declare the fields it may replace, and `nomen format` removes other sets
+  BREAKING: a `ref` parameter can't have a field set; make the function a method to keep borrows alive
+-  *(minor)* - Feat: `BigInt` has `+`, `-`, `*`, `/`, `%`, `==` and `!=`
+-  *(minor)* - Feat: named constrained types, `type Month = uint8: self >= 1 && self <= 12`, and `List<Month>`
+-  *(minor)* - Feat: a `match` that covers a constrained integer's range needs no `case _`
+-  *(minor)*
+  Fix: no value is left unset: not a result, a struct made field by field, or a field in `#init`
+  BREAKING: a function with a result must return on every path
+  BREAKING: make a struct with its constructor, not `var P p` and then one field at a time
+-  *(minor)* - Feat: warn when two tasks may write the same global at the same time
+-  *(minor)*
+  Fix: `#switch` takes `case _` as its catch-all, like `switch` and `match`
+  BREAKING: `#switch { ... } else { ... }` is an error; write the `else` as a last `case _ { ... }`
+-  *(minor)*
+  Fix: a global can't be used before it is set
+
+  BREAKING: a call that runs before a global it uses is set is an error; declare the global above it
+-  *(minor)*
+  Feat: a constraint on a trait's field is a fact when the field is read through the trait
+  BREAKING: a type's field needs the constraint that its trait gives the field
+-  *(minor)* - Feat: `view t = page.title` borrows a whole string from a field or variable, with no copy
+-  *(patch)* - Fix: aarch64 foreign calls pass several or mixed float arguments in float registers
+-  *(patch)* - Fix: aarch64 returns a computed float? intact, and f() ?? x reads a bool? right
+-  *(patch)* - Fix: a lambda body starting with a parenthesis, like (a) => (a + 1) * 2, parses whole
+-  *(patch)* - Fix: macOS console programs no longer load AppKit, so small ones launch about twice as fast
+-  *(patch)* - Fix: the C backend can call a `foreign func` that no header it includes declares
+-  *(patch)*
+  Fix: `if xs.length < 3 { return }` and `i == 0 || xs.at(i - 1)` now prove the index is in range
+  Fix: `if start < i` also proves `i > start`, so `text.slice(start, i)` needs no second check
+-  *(patch)* - Fix: C builds for Linux that use files or processes compile
+-  *(patch)* - Fix: reading a `Box` through a plain parameter no longer makes it read-only everywhere else
+-  *(patch)* - Fix: reading a field from a type, like Circle.sides, is a clear error, not a failed build
+-  *(patch)* - Fix: faster loops over strings and fixed-size arrays, on both native backends
+-  *(patch)* - Fix: C builds can call a method on an operator's result, as in (a + b).length()
+-  *(patch)* - Fix: JS runs `!self.method()` in generic structs, and reads LinkedList and Tree loop items
+-  *(patch)* - Fix: `map.set` with a struct key and a value built in the call compiles in C
+-  *(patch)* - Fix: chained string calls on a loop item compile in C
+-  *(patch)* - Fix: a private function inside a file-scope `#if` can be called from its own file
+-  *(patch)* - Fix: JS runs `char.is_digit` and the like, and `Map([key, value])` with pairs
+-  *(patch)* - Fix: `Map(["key", "value"])` with one pair works out its types
+-  *(patch)* - Fix: aarch64 compiles methods with variadic parameters, and keeps both halves of a pair
+-  *(patch)* - Fix: a variadic call leaves the strings you pass usable and frees the ones it builds
+-  *(patch)* - Fix: names can match C's (`div`, `puts`, `stat`, `errno`) or start with `_nomen_`
+-  *(patch)* - Fix: file-scope strings, enums, arrays and structs can be computed by calls and branches
+-  *(patch)* - Fix: `if` values work in compound assignments in C and as arguments of overloaded functions
+-  *(patch)* - Fix: `nomen docs` lists the methods of an enum with it
+-  *(patch)* - Fix: JS `List.set_or_panic` and `remove_at_or_panic` panic on a bad index
+-  *(patch)* - Fix: `for x of result !! fallback` compiles
+-  *(patch)* - Fix: a lambda inside a lambda can capture numbers, strings and plain structs from outside both
+-  *(patch)* - Fix: aarch64 programs keep buffered output when they panic
+-  *(patch)* - Fix: names `unix` and `linux` compile in C on Linux
+-  *(patch)* - Fix: C builds of a `view string` variable that starts as a literal, or as one in a branch
+-  *(patch)* - Fix: programs build faster, GUI ones most of all, as unused library functions are dropped early
+-  *(patch)* - Fix: a GUI program can have types named like the ones in Apple's headers (`Point`, `Marker`)
+-  *(patch)* - Fix: format a float to fixed decimals (`\{x:.2}`) 2 to 4 times faster
+-  *(patch)* - Fix: values of `if`/`match` arms and `&&`/`||` operands run left to right in C builds
+-  *(patch)* - Fix: append interpolated text to a `StringBuilder` without building a string first
+-  *(patch)* - Fix: faster `&&`/`||` values, methods returning structs and register use on ARM
+-  *(patch)* - Fix: `char_code_at_or_panic` works on the JS backend
+-  *(patch)* - Fix: negative `int8`/`int16`/`int32` array elements keep their sign in arm64 builds
+-  *(patch)* - Fix: aarch64: a tuple built from a call, as in `[take(), 4]`, no longer frees its result twice
+-  *(patch)* - Fix: faster `Map` and `Set`: 8 slots checked at a time, and one allocation per table
+-  *(patch)* - Fix: `remove` on a map or set of structs could clear memory past the slot on ARM
+-  *(patch)* - Fix: `const x = x.next()` in an inner scope reads the outer `x`, not the new one
+-  *(patch)* - Fix: C: an Array and a List can share a name in sibling scopes
+-  *(patch)* - Fix: aarch64: a global can be named like an instruction (`b`, `add`, `ret`)
+-  *(patch)* - Fix: the editor grammar accepts variables named `checked`
+-  *(patch)* - Fix: aarch64: constructing a struct from two `mv enum` values no longer crashes
+-  *(patch)* - Fix: C: calls of function parameters and arrow lambdas compile as statements
+-  *(patch)* - Fix: C: a `ref` argument's change is seen by later arguments in the same expression
+-  *(patch)* - Fix: destructuring a returned tuple no longer runs an extra `#destroy`
+-  *(patch)*
+  Fix: `xs.at(5 - i)` is no longer accepted because `i` is in range
+  BREAKING: guard the result itself, such as `const j = 5 - i`, then `if j >= 0 && j < xs.length`
+-  *(patch)*
+  Fix: a guard on one field no longer proves a constraint on another
+  BREAKING: check the field the constraint names: `if q.a < 10` before a call that needs `p.a < 10`
+-  *(patch)* - Fix: out-of-range nodes and edges in `Graph`, `Tree` and `LinkedList` links panic
+-  *(patch)* - Fix: `nomen test` runs files with tests in an unselected `#if` arm
+-  *(patch)* - Fix: JS: left-aligned decimals, as in `\{x:<8.1}`, no longer throw
+-  *(patch)*
+  Fix: a list changed in one branch, or `a % n` of a negative `a`, no longer proves an index
+  BREAKING: guard an index again after a branch that changes its list, and check `a >= 0` for `a % n`
+-  *(patch)* - Fix: a growing map no longer destroys the `Box`, trait and `#destroy` values it holds
+-  *(patch)* - Fix: the editor only re-checks files a change can affect, and checks them faster
+-  *(patch)* - Fix: a generic call can infer its type from an enum case, as in `same(Color.red, c)`
+-  *(patch)* - Fix: a rare crash when a coroutine waits for a cancelled task that is slow to stop
+-  *(patch)* - Fix: a `view string` in an array literal: a C build error, and a bad free on aarch64
+-  *(patch)* - Fix: `nomen docs` left out generic methods, and is much faster
+-  *(patch)* - Fix: changes in an `if a >= 1 { ... }` body could be ignored, allowing an unchecked index
+-  *(patch)* - Fix: reject waiting for a task that needs a lock the surrounding `with` holds
+-  *(patch)* - Fix: a program with sleeping or waiting tasks no longer exits as deadlocked on a busy machine
+-  *(patch)* - Fix: closing an HTTPS client connection frees it before returning, not some time after
+-  *(patch)* - Fix: short StableLists use far less memory, and typed JSON decoding is up to twice as fast
+-  *(patch)*
+  Fix: a call that declares an effect on one field no longer keeps facts about the others
+  BREAKING: guard again after such a call, declare the other effect, or make the field `readonly`
+-  *(patch)* - Fix: dividing by a field needs a guard on that field, after any call that may change it
+-  *(patch)* - Fix: faster arm64 programs: fewer bounds checks, structs copied inline, quicker `% 2^k`
+-  *(patch)* - Fix: a failed guard bounds both of its sides, and setting one field keeps facts about the others
+-  *(patch)* - Fix: arm64 programs no longer mix up float array values from one pass of a loop to the next
+-  *(patch)* - Fix: arm64 vector loops no longer overwrite floats their function or its caller is keeping
+-  *(patch)* - Fix: `swap` can't write a `const` or `readonly` field, and a generic struct can write its own
+-  *(patch)* - Fix: on JS, `BigInt` could not compare numbers or compute past 64 bits
+-  *(patch)* - Fix: `a = b.add(a)` on an owning type could free `a` before reading it; operators on them leaked
+-  *(patch)* - Fix: `LinkedList.set_next` and `set_previous` panic on a node that does not exist
+-  *(patch)* - Fix: an escape such as `\n` counted as two bytes, so `at` could read past a string's end
+-  *(patch)* - Fix: a guard such as `x > 3` on a float no longer proves `x >= 4`
+-  *(patch)* - Fix: a tuple's `view` is tied to its source, and one beside a number is built correctly
+-  *(patch)* - Fix: `as` no longer turns a `List<uint8>` into a `List<int>`
+-  *(patch)* - Fix: a struct with a field like `int?[3]` builds on the C backend
+-  *(patch)* - Fix: `Map.get` and `Set.get` give a zero for a missing key on JS, as elsewhere
+-  *(patch)* - Fix: a file-scope `var int[2] xs` without a value links when functions use it
+-  *(patch)* - Fix: on aarch64, a variable named like an enum no longer reads as the enum
+-  *(patch)* - Fix: on C, calling a function that a local variable hides now compiles
+-  *(patch)* - Fix: on JS, a trait's default methods work, and so do library types that `extend` gives a trait
+-  *(patch)* - Fix: a task started after a coroutine waited could get the wrong parent, or crash
+-  *(patch)*
+  Fix: `x < 0.0` being false no longer proves `x >= 0.0`, since `x` may be NaN
+  BREAKING: a float guard that exits has to be written `if !(x >= 0.0) { return }`
+-  *(patch)* - Fix: a borrow from a method that returns a field lasts while other fields change
+-  *(patch)* - Fix: a new variable with the name of a moved one no longer counts as moved
+-  *(patch)*
+  Fix: `var ref x = r.pos` on a number is an error, not a silent copy
+  BREAKING: write to the field itself (`r.pos = 1`), or drop the `ref` to keep a copy
+-  *(patch)* - Fix: a slice end that is valid for some values is "cannot be verified", not "not satisfied"
+-  *(patch)* - Fix: on Linux, coroutines that wait on sockets or processes, and tasks on aarch64, no longer crash
+-  *(patch)* - Fix: C panics print to stderr, and a `%` in the message no longer crashes the program
+-  *(patch)* - Fix: aarch64 panics could print another panic's message, or the wrong number of bytes
+
 ## 0.18.2
 <sub>2026-12-24</sub>
 

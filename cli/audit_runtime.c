@@ -66,6 +66,15 @@ void nomen_trace_alloc(size_t size);
 #define nomen_trace_alloc(size) ((void)0)
 #endif
 
+// Under AddressSanitizer (test/sanitize.ts) the header is off limits to the
+// program: `xs[-1]` would otherwise land in it and look like valid memory. This
+// file isn't instrumented, so its own reads of the header still work.
+#if defined(NOMEN_AUDIT_ASAN)
+void __asan_poison_memory_region(void const volatile *addr, size_t size);
+#else
+#define __asan_poison_memory_region(addr, size) ((void)0)
+#endif
+
 static void *audit_alloc(size_t size) {
 	nomen_audit_header *header = (nomen_audit_header *)malloc(size + sizeof(nomen_audit_header));
 	if (!header) return 0;
@@ -75,6 +84,7 @@ static void *audit_alloc(size_t size) {
 	if (audit_trace()) fprintf(stderr, "ALLOC %p %llu\n", (void *)(header + 1), (unsigned long long)size);
 	__atomic_add_fetch(&nomen_malloc_count, 1, __ATOMIC_SEQ_CST);
 	nomen_trace_alloc(size);
+	__asan_poison_memory_region(header, sizeof(*header));
 	return (void *)(header + 1);
 }
 
