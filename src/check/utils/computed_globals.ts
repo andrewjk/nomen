@@ -5,6 +5,7 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import clone_node from "../../nodes/clone_node.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
+import { expression_to_source } from "../../nodes/expression_to_source.ts";
 import Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import check_node from "../check_node.ts";
@@ -17,13 +18,14 @@ import { clone_type } from "./tuple_struct.ts";
  * native builds swap it in (build_common/split_computed_globals.ts).
  */
 export interface GlobalStore {
-	value: BaseNode;
+	/** (None for `var int[2] zs`: its storage starts as zeros.) */
+	value?: BaseNode;
 	allocations: BaseNode[];
 	/** The struct whose `value` field is the variable's storage. */
 	wrapper?: Type;
 	/** That field's type. */
 	type?: Type;
-	/** An array literal: one only `main` reads can stay a local there. */
+	/** A fixed array: one only `main` reads can stay a local there. */
 	is_fixed?: boolean;
 }
 
@@ -48,10 +50,11 @@ export function prepare_global_store(
 	status: CheckStatus,
 ): (() => void) | undefined {
 	if (status.arch === "js" || status.stack.some((n) => n.node_type !== "root")) return undefined;
-	if (decl.is_library || !decl.value || LOCALS.has(decl)) return undefined;
+	if (decl.is_library || LOCALS.has(decl)) return undefined;
 	// (Checked again: its value no longer is as written.)
 	if (STORES.has(decl)) return undefined;
 	if (decl.declaration !== "var" && decl.declaration !== "const") return undefined;
+	if (!decl.value) return () => store_zeroed_array(decl, status);
 	if (decl.value.node_type === "value" || decl.value.node_type === "func") return undefined;
 	const written = clone_node(decl.value);
 	return () => {
@@ -93,6 +96,25 @@ export function prepare_global_store(
 				is_fixed,
 			});
 	};
+}
+
+/** `var int[2] zs`, whose elements start as zeros. */
+function store_zeroed_array(decl: DeclarationNode, status: CheckStatus): void {
+	const { type } = decl;
+	if (!type?.is_array || !type.length || type.elem || type.is_view || type.is_ref) return;
+	if (!status.traits.some((t) => t.name === "Copyable")) return;
+	const inner = clone_type(type);
+	inner.is_const_ref = false;
+	const length = expression_to_source(type.length).replace(/\W/g, "_");
+	inner.length = Object.assign(clone_node(type.length), { start: decl.start });
+	const name = `${type_arg_wrapper_name(inner)}_${length}`;
+	const wrapper = get_or_create_wrapper_struct(inner, status, name).name;
+	STORES.set(decl, {
+		allocations: [],
+		wrapper: new Type(wrapper),
+		type: inner,
+		is_fixed: true,
+	});
 }
 
 function store_choice(decl: DeclarationNode, written: BaseNode, status: CheckStatus): void {

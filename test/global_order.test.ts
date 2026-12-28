@@ -274,4 +274,48 @@ pub func main = () {
 		// (File-scope globals.)
 		{ js: true, raw: true, alone: true },
 	);
+
+	batch.test(
+		"a fixed array without a value starts at zero",
+		`import System
+
+type Ix = int: self >= 0 && self < 4
+struct P {
+	var int a
+	var int b
+}
+var int[2] zs
+var int[2] ys
+var bool[3] bs
+var float[2] fs
+var uint8[4] us
+var P[2] ps
+var string[2] ss
+var int?[2] os
+var Ix[2] xs
+
+func bump = () {
+	zs.set(1, zs.at(1) + 5)
+	bs.set(2, true)
+	ps.set(1, P(3, 4))
+	ss.set(1, "a\\{zs.at(1)}")
+	os.set(1, 7)
+}
+func show = () {
+	Console.write("\\{zs.at(0)} \\{zs.at(1)} \\{ys.at(1)} \\{bs.at(1)} \\{bs.at(2)} \\{fs.at(1)} \\{us.at(3)} ")
+	Console.write("\\{ps.at(0).a} \\{ps.at(1).b} [\\{ss.at(0)}] \\{ss.at(1)} \\{os.at(0) ?? 9} \\{os.at(1) ?? 9} \\{xs.at(1)} ")
+}
+pub func main = () {
+	bump()
+	bump()
+	show()
+	Console.write("\\{zs.length}")
+	for s of ss {
+		Console.write("\\{s}")
+	}
+}`,
+		"global_order_zeroed_arrays",
+		"0 10 0 false true 0.0 0 0 4 [] a10 9 7 0 2a10",
+		{ js: true, raw: true, alone: true },
+	);
 });
