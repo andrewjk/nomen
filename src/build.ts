@@ -183,6 +183,7 @@ import { create_debug_state, finalize_c_lines } from "./build_common/debug_info.
 import emission_label from "./build_common/emission_label.ts";
 import { localize_moved_params } from "./build_common/localize_moved_params.ts";
 import { optimize_asm_lines } from "./build_common/optimize_asm.ts";
+import { rename_hidden_functions } from "./build_common/rename_hidden_functions.ts";
 import { reorder_minmax_updates } from "./build_common/reorder_minmax_updates.ts";
 import { reroot_carried_adds } from "./build_common/reroot_carried_adds.ts";
 import { split_computed_globals } from "./build_common/split_computed_globals.ts";
@@ -391,6 +392,7 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 				`"${options.arch ?? "c"}" — parse once per target`,
 		);
 	}
+	if (options.arch !== "aarch64") rename_hidden_functions(root);
 	if (options.arch === "js") {
 		return build_js(root, {
 			target: options.js_target,
