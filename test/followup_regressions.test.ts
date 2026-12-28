@@ -3276,4 +3276,42 @@ pub func main = (Init init) {
 			});
 		}
 	});
+
+	// arm64 gave messages that differ only in punctuation one label, so both
+	// printed the last, and counted an escape as two bytes and `é` as one.
+	test("a panic prints its own message, whole, whatever characters it has", () => {
+		const source = `import System
+
+func fail = (int kind) {
+	if kind == 1 { panic("same a!") }
+	if kind == 2 { panic("same a?") }
+	if kind == 3 { todo("same a_") }
+	if kind == 4 { panic("same a ") }
+	if kind == 5 { panic("tab\\t, \\"quotes\\", \\\\ and \\x41B") }
+	if kind == 6 { panic("café 日本 🎉") }
+	if kind == 7 { panic("") }
+}
+
+pub func main = (Init init) {
+	fail(init.argv.length)
+}`;
+		const messages = [
+			"same a!",
+			"same a?",
+			"same a_",
+			"same a ",
+			'tab\t, "quotes", \\ and AB',
+			"café 日本 🎉",
+			"",
+		];
+		for (const arch of ["aarch64", "c"] as const) {
+			const run_program = build_panic_program(source, "panic_characters", arch);
+			messages.forEach((message, i) => {
+				const run = run_program(...Array<string>(i).fill("x"));
+				const label = `${arch}: ${message}`;
+				expect(run.status, label).toBe(1);
+				expect(run.stderr, label).toBe(`${message}\n`);
+			});
+		}
+	});
 });

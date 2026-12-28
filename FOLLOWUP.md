@@ -1139,14 +1139,3 @@ a mistake in either way of fixing it corrupts memory.
   type at check time (`substitute_raw_in_node`), then rewrite the checked tree: the
   wrapper's type becomes the base, its constructor call its argument, `.value` its target,
   and `cmp`/`hash`/`==` the base's own. No assembly changes, so try this first.
-
-## arm64: two panic messages can print wrongly
-
-Seen on 2026-12-28 (also in 0.18.2), in `src/build_aarch64/build_panic_node.ts` and
-`build_todo_node.ts`. C is right in both cases.
-
-- **The wrong message.** The label keeps only letters and digits, so `panic("same a!")`
-  and `panic("same a?")` share one, and both print whichever was built last.
-- **The wrong length.** It is counted in source characters, so an escape prints bytes
-  past the end of the message, and a character such as `é` cuts the end off.
-  `string_literal_length` counts it properly.

@@ -7,6 +7,7 @@ import build_node from "./build_node.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
 import { emit_enum_payload_strdups_at } from "./utils/auto_destroy.ts";
 import { emit_asm, ensure_newline } from "./utils/code_buffer.ts";
+import emit_panic from "./utils/emit_panic.ts";
 import { allocate_stack_space, emit_var_address } from "./utils/stack_var.ts";
 import { emit_struct_copy, get_enum_size, get_struct_size } from "./utils/struct_layout.ts";
 
@@ -14,26 +15,6 @@ let cast_temp_counter = 0;
 
 export function reset_cast_temp_counter() {
 	cast_temp_counter = 0;
-}
-
-/**
- * The checked case cast's variant-mismatch panic — the build_panic_node
- * shape (write syscall + exit syscall, a status.strings label) with a
- * per-site label so two casts in one function don't collide.
- */
-function emit_case_cast_panic(status: BuildStatus) {
-	const msg = CASE_CAST_PANIC_MESSAGE + "\\n";
-	const label = `_str_ecast_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
-	status.strings!.set(label, `"${msg}"`);
-	const len = msg.length - 1;
-	emit_asm(status, `mov x0, #2\n`);
-	emit_asm(status, `adr x1, ${label}\n`);
-	emit_asm(status, `mov x2, #${len}\n`);
-	emit_asm(status, `mov x16, #4\n`);
-	emit_asm(status, `svc #0x80\n`);
-	emit_asm(status, `mov x0, #1\n`);
-	emit_asm(status, `mov x16, #1\n`);
-	emit_asm(status, `svc #0x80\n`);
 }
 
 export default function build_cast_node(node: CastNode, status: BuildStatus) {
@@ -75,7 +56,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 					const skip = `.Lecast_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 					emit_asm(status, `cmp x0, #${tag}\n`);
 					emit_asm(status, `b.eq ${skip}\n`);
-					emit_case_cast_panic(status);
+					emit_panic(status, CASE_CAST_PANIC_MESSAGE);
 					emit_asm(status, `${skip}:\n`);
 				}
 				return;
@@ -96,7 +77,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 				emit_asm(status, `mov x10, #${tag}\n`);
 				emit_asm(status, `cmp x9, x10\n`);
 				emit_asm(status, `b.eq ${skip}\n`);
-				emit_case_cast_panic(status);
+				emit_panic(status, CASE_CAST_PANIC_MESSAGE);
 				emit_asm(status, `${skip}:\n`);
 				// Copy the case-size prefix (the mono's whole layout) into the
 				// scratch, then deep-copy the payloads in place: the result is
