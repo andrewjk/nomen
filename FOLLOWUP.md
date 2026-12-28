@@ -797,17 +797,6 @@ open questions are `+`-joined multiple bounds (as on structs), bounds on
 bound (strict, like Rust, is the point). Needs parser, checker, SPEC and
 tree-sitter coverage.
 
-## errno read across a park on Linux release builds
-
-Recorded 2026-12-08; fixed 2026-12-09 without a Linux machine to run it on.
-glibc's `__errno_location` is `const`, so clang could reuse errno's address
-across a park. The C netpoller runtime (`build_spawn_node.ts`) now redefines
-`errno` on Linux to go through a noinline helper whose result an empty
-volatile asm hides, and `test/coroutines.test.ts` checks the redirect lands
-ahead of the library code. Still to do: build a release binary on Linux, read
-its disassembly for a Tcp send loop, and confirm `__nomen_errno_location` is
-called after each park.
-
 ## Cancellation-loop warning: misses
 
 The warning (src/check/utils/cancel_loops.ts) finds task code by function
@@ -938,14 +927,6 @@ discards the output under extreme load (2026-12-24).
   are not, and there are no `names` (identifiers keep their Nomen names,
   except JS reserved words, which get a `$` prefix).
 
-## `--trace` untested on Linux at run time
-
-Traced programs build and link for `--arch aarch64` and `--arch c` with
-`--platform linux` (checked with `zig cc -target aarch64-linux-gnu.2.36`,
-debug and release), but have only run on macOS. Still to do: run one on
-Linux, including one with coroutines, and check the call counts and the
-reports (docs/CLI.md, "Tracing").
-
 ## Values that must be finished: containers other than `List`
 
 A type with a `final func` and no `#destroy` can be a local, a parameter, a `List`
@@ -964,17 +945,16 @@ only works in the block that declares `x`, not inside a nested `if` or loop.
 Allowing it there needs runtime flags per field, so that `x`'s teardown knows
 which fields are left.
 
-## System::IO on Linux has only been cross-compiled
+## Linux: what has been run, and what hasn't
 
-`FileOs` (core/System/IO/FileOs.nm) reads file info with `statx` on Linux and
-picks its own flag and errno values there. Its struct offsets and flags were
-checked against glibc's and musl's headers for x86_64 and arm64 (`zig cc`), and
-programs using all of it link for both with glibc, on the C and AArch64
-backends, but none has run on a Linux machine. `test/file_system.test.ts` is the
-test to run there.
+On 2026-12-28 the programs in the tests for time, files, crypto, TCP, HTTP and TLS
+serving, coroutines, channels, cancellation, atomics, daemons and processes (176),
+and `--trace`, ran correctly on Debian 13 arm64, on both native backends. They were
+cross-compiled with `zig cc -target aarch64-linux-gnu.2.36`. x86_64 has only been
+compiled, and nothing runs these on Linux automatically.
 
-Linking against musl fails before that: the C runtime's fibers call
-`swapcontext`, which musl doesn't have.
+Linking against musl fails: the C runtime's fibers call `swapcontext`, which musl
+doesn't have.
 
 ## Task races on a global: what the warning misses
 
@@ -1049,14 +1029,6 @@ no way to read a moment in another place's time, or to add days to a local time 
 have daylight saving followed. It would take a `TimeZone` type that reads the TZif
 files in `/usr/share/zoneinfo` (and something else on Windows and JS, where `Intl`
 knows them), and `TimeOs.local_offset` is the function it would stand in for.
-
-## Time on Linux has only been cross-compiled
-
-`TimeOs` (core/System/Time.nm) picks its clock ids by platform and reads `tm_gmtoff`
-at byte 40 of `struct tm`. Those, and `struct timespec`, were checked with static
-asserts against glibc's and musl's headers for x86_64 and arm64 (`zig cc`), and a
-program using them links for both with glibc (C) and for arm64 (AArch64), but none has
-run on a Linux machine. `test/time.test.ts` is the test to run there.
 
 ## JS backend: time gaps
 

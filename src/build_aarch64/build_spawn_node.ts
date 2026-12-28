@@ -91,8 +91,10 @@ static struct nomen_fiber *__nomen_fiber_try_pop(void);
 static int __nomen_fiber_pending(void);
 ${fiber_runqueue_decls("")}static void __nomen_fiber_run_here(struct nomen_fiber *f);
 struct nomen_future {
-	pthread_mutex_t mu;
-	pthread_cond_t cv;
+	// Assembly reads the fields after these at fixed offsets, so both take
+	// the same room everywhere (a mutex is 64 bytes on macOS, 48 on Linux).
+	union { pthread_mutex_t mu; char mu_room[64]; };
+	union { pthread_cond_t cv; char cv_room[48]; };
 	int done;
 	int refs;
 	unsigned long long *cancel_flag;
@@ -302,6 +304,10 @@ int __nomen_future_is_done(struct nomen_future *f) {
 	return done;
 }
 void __nomen_future_release(struct nomen_future *f) {
+	// (What the assembly in core/System relies on.)
+	_Static_assert(__builtin_offsetof(struct nomen_future, refs) == 116, "refs moved");
+	_Static_assert(__builtin_offsetof(struct nomen_future, result_slot) == 128, "result_slot moved");
+	_Static_assert(__builtin_offsetof(struct nomen_future, owner_args) == 136, "owner_args moved");
 	pthread_mutex_lock(&f->mu);
 	int last = --f->refs == 0;
 	pthread_mutex_unlock(&f->mu);
@@ -1110,7 +1116,7 @@ static void *__nomen_io_poller(void *arg) {
 		}
 		for (int i = 0; i < n; i++) {
 			struct nomen_io_waiter *w = (struct nomen_io_waiter *)evs[i].data.ptr;
-			int fd = evs[i].data.fd;
+			int fd = w ? w->fd : -1;
 #endif
 			if (!w) {
 				// The wake pipe (shutdown, or a new deadline to time): drain it.
@@ -1190,7 +1196,6 @@ static struct nomen_io_waiter *__nomen_io_register(int fd, int want_write, struc
 		struct epoll_event ev;
 		ev.events = EPOLLIN;
 		ev.data.ptr = NULL;
-		ev.data.fd = __nomen_io_pipe[0];
 		epoll_ctl(__nomen_io_epfd, EPOLL_CTL_ADD, __nomen_io_pipe[0], &ev);
 #endif
 		pthread_create(&__nomen_io_thread, NULL, __nomen_io_poller, NULL);
@@ -1221,8 +1226,8 @@ static struct nomen_io_waiter *__nomen_io_register(int fd, int want_write, struc
 #else
 	struct epoll_event ev;
 	ev.events = want_write ? EPOLLOUT : EPOLLIN;
+	// (The fd comes from w: data is a union, so it can't hold both.)
 	ev.data.ptr = w;
-	ev.data.fd = fd;
 	epoll_ctl(__nomen_io_epfd, EPOLL_CTL_ADD, fd, &ev);
 #endif
 	pthread_mutex_unlock(&__nomen_io_mu);

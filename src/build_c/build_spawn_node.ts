@@ -1402,7 +1402,7 @@ static void *__nomen_io_poller(void *arg) {
 		}
 		for (int i = 0; i < n; i++) {
 			struct nomen_io_waiter *w = (struct nomen_io_waiter *)evs[i].data.ptr;
-			int fd = evs[i].data.fd;
+			int fd = w ? w->fd : -1;
 #endif
 			if (!w) {
 				// The wake pipe (shutdown, or a new deadline to time): drain it.
@@ -1482,7 +1482,6 @@ static struct nomen_io_waiter *__nomen_io_register(int fd, int want_write, struc
 		struct epoll_event ev;
 		ev.events = EPOLLIN;
 		ev.data.ptr = NULL;
-		ev.data.fd = __nomen_io_pipe[0];
 		epoll_ctl(__nomen_io_epfd, EPOLL_CTL_ADD, __nomen_io_pipe[0], &ev);
 #endif
 		pthread_create(&__nomen_io_thread, NULL, __nomen_io_poller, NULL);
@@ -1513,8 +1512,8 @@ static struct nomen_io_waiter *__nomen_io_register(int fd, int want_write, struc
 #else
 	struct epoll_event ev;
 	ev.events = want_write ? EPOLLOUT : EPOLLIN;
+	// (The fd comes from w: data is a union, so it can't hold both.)
 	ev.data.ptr = w;
-	ev.data.fd = fd;
 	epoll_ctl(__nomen_io_epfd, EPOLL_CTL_ADD, fd, &ev);
 #endif
 	pthread_mutex_unlock(&__nomen_io_mu);

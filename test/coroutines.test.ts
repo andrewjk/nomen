@@ -292,6 +292,37 @@ describe("errno_park", () => {
 	});
 });
 
+// Nothing runs these on Linux automatically, so check the text that broke there.
+describe("the runtime on Linux", () => {
+	const system = get_library(path.resolve(import.meta.dirname, "../core"));
+	const runtime = (arch: "c" | "aarch64"): string => {
+		const source = `import System
+pub func main = () {
+	const ok = Tcp.send_all_until(1, "x", 0)
+	Console.write_line("\\{ok}")
+}
+`;
+		const options = { allow_internal: true, arch, platform: "linux" };
+		const tree = parse(source, system, undefined, options);
+		expect(tree.errors).toEqual([]);
+		const built = build(tree.root, { arch, platform: "linux" });
+		return arch === "c" ? built.headers : built.companion!;
+	};
+
+	// epoll's data is a union: storing the fd in it overwrites the pointer.
+	test.each(["c", "aarch64"] as const)("epoll keeps only the waiter's address (%s)", (arch) => {
+		const text = runtime(arch);
+		expect(text).toContain("ev.data.ptr = w;");
+		expect(text).not.toContain("data.fd");
+	});
+
+	// A mutex is 64 bytes on macOS and 48 on Linux, and assembly reads the
+	// fields after it at fixed offsets.
+	test("a future is laid out as on macOS (aarch64)", () => {
+		expect(runtime("aarch64")).toContain("union { pthread_mutex_t mu; char mu_room[64]; };");
+	});
+});
+
 describe("sleep_park", () => {
 	// Time.sleep_ms parks a coroutine on the timer (its worker runs other
 	// coroutines meanwhile) and stops early when the task is cancelled.
