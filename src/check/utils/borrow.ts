@@ -17,6 +17,7 @@ import { is_box_type } from "./box.ts";
 import { is_indexable } from "./indexable.ts";
 import { note_invalidation } from "./loop_borrows.ts";
 import { is_class_type, is_owning_ref_type } from "./ownership.ts";
+import { returned_field } from "./returned_field.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 import value_from_value_node from "./value_from_value_node.ts";
 
@@ -319,10 +320,15 @@ export function borrowed_via_of(node: BaseNode, status: CheckStatus): string | u
 			return field ? (tail ? `${tail}.${field}` : field) : tail;
 		}
 		if (access.access.node_type === "access_func") {
-			// A borrow-returning method roots at its receiver's path; a bare
-			// variable receiver contributes no field, so the borrow stays
-			// unstamped (conservatively invalidated by every mutator).
-			return borrowed_via_of(access.target, status);
+			// A borrow-returning method roots at its receiver's path, and at the
+			// field below it that its body returns, if it is always the same one.
+			// With neither, the borrow stays unstamped (conservatively
+			// invalidated by every mutator).
+			const tail = borrowed_via_of(access.target, status);
+			const field = is_partial_path(access.target, status)
+				? undefined
+				: returned_field(access, status);
+			return tail && field ? `${tail}.${field}` : (field ?? tail);
 		}
 		return undefined;
 	}
@@ -336,7 +342,7 @@ export function borrowed_via_of(node: BaseNode, status: CheckStatus): string | u
 /**
  * Whether the path to `node` skips a step: a call's result is somewhere below
  * its receiver, but not where (`h.nested()` may be `h.inner`), so a field
- * after it can't be added to the path.
+ * after it can't be added to the path. (Unless its body shows where.)
  */
 export function is_partial_path(node: BaseNode, status: CheckStatus): boolean {
 	if (node.node_type === "value") {
@@ -345,7 +351,8 @@ export function is_partial_path(node: BaseNode, status: CheckStatus): boolean {
 	}
 	if (node.node_type !== "access") return node.node_type === "func_call";
 	const { target, access } = node as AccessNode;
-	return access.node_type === "access_func" || is_partial_path(target, status);
+	if (is_partial_path(target, status)) return true;
+	return access.node_type === "access_func" && !returned_field(node as AccessNode, status);
 }
 
 /**
