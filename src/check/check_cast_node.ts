@@ -1,5 +1,6 @@
 import add_error from "../add_error.ts";
 import { enum_copy_is_deep } from "../build_common/box_clone.ts";
+import { mono_type_name } from "../build_common/mono_name.ts";
 import {
 	ALL_FLOAT_TYPES,
 	ALL_INT_TYPES,
@@ -8,6 +9,7 @@ import {
 	type_bits,
 } from "../built_in_types.ts";
 import CastNode from "../nodes/CastNode.ts";
+import type Type from "../nodes/Type.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import { case_base_conversion_direction } from "./utils/case_enum.ts";
@@ -31,6 +33,14 @@ export function can_implicit_cast(from: string, to: string): boolean {
 	if (from_idx !== -1 && SIGNED_FLOAT_TYPES.includes(to)) return true;
 	if (UINT_TYPES.includes(from) && SIGNED_FLOAT_TYPES.includes(to)) return true;
 	return false;
+}
+
+/** Whether two types of one name are one type: `List<int>` isn't a `List<uint8>`. */
+function has_same_layout(from: Type, to: Type): boolean {
+	const element = (type: Type) => (type.elem ? type_name(type) : "");
+	if (!!from.is_array !== !!to.is_array || element(from) !== element(to)) return false;
+	if (!from.type_args?.length || !to.type_args?.length) return true;
+	return mono_type_name(from) === mono_type_name(to);
 }
 
 export default function check_cast_node(node: CastNode, status: CheckStatus) {
@@ -63,7 +73,7 @@ export default function check_cast_node(node: CastNode, status: CheckStatus) {
 		);
 		return;
 	}
-	if (from === to) return;
+	if (from === to && has_same_layout(value_type, node.target_type)) return;
 
 	// `unsafe` pointer casts: integer ↔ `ptr T`, and `string` → `ptr char`
 	// (the fat string's data pointer). These fabricate/discard references,
