@@ -1,4 +1,5 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
+import { get_built_in_type } from "../built_in_types.ts";
 import type EnumNode from "../nodes/EnumNode.ts";
 
 /**
@@ -39,4 +40,24 @@ export default function find_enum(
 	return (
 		status.enums.find((e) => e.name === name) ?? status.enums.find((e) => e.source_name === name)
 	);
+}
+
+/**
+ * The enum that `Name.case` reads, or undefined if `Name` is a variable that
+ * hides it (`func f = (Box Shade) => Shade.light`): a variable has a type, and
+ * it isn't the enum.
+ */
+export function find_target_enum(
+	type_name: string | undefined,
+	target_name: string | undefined,
+	status: BuildStatus,
+): EnumNode | undefined {
+	const by_type = find_enum(type_name, status);
+	if (by_type) return by_type;
+	const is_variable =
+		!!type_name &&
+		type_name !== target_name &&
+		(!!get_built_in_type(type_name) ||
+			[...status.structs, ...status.traits].some((t) => t.name === type_name));
+	return is_variable ? undefined : find_enum(target_name, status);
 }

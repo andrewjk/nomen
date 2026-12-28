@@ -1,5 +1,6 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import decode_char_literal from "../build_common/decode_char_literal.ts";
+import { find_target_enum } from "../build_common/find_enum.ts";
 import { is_int_literal, to_decimal_string } from "../int_literal.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
@@ -59,7 +60,7 @@ function resolve_static_value(
 			const field = access.access as AccessFieldNode;
 			if (access.target.node_type === "value") {
 				const target = access.target as ValueNode;
-				const enum_node = status.enums.find((e) => e.name === target.value);
+				const enum_node = find_target_enum(target.type?.name, target.value, status);
 				if (enum_node) {
 					const idx = enum_node.cases.findIndex((c) => c.name === field.name);
 					if (idx >= 0) return String(enum_node.cases[idx].tag_index ?? idx);

@@ -1,7 +1,7 @@
 import type BuildStatus from "../build_c/BuildStatus.ts";
 import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import { struct_needs_destroy } from "../build_common/destroy_analysis.ts";
-import find_enum, { find_enum_for_case } from "../build_common/find_enum.ts";
+import { find_enum_for_case, find_target_enum } from "../build_common/find_enum.ts";
 import { is_fixed_array } from "../build_common/layout.ts";
 import { mono_struct_name, mono_type_name, resolve_mono_type } from "../build_common/mono_name.ts";
 import { move_enum_payload_arg, moved_enum } from "../build_common/moved_enum.ts";
@@ -695,9 +695,9 @@ export function emit_address_of(node: BaseNode, status: BuildStatus) {
 		// value, not a field of a variable named `Shape`: build it, which
 		// leaves the address of a tag+payload temp in x0.
 		if (access.access.node_type === "access_field" && access.target.node_type === "value") {
-			const enum_node = status.enums.find(
-				(e) => e.name === (access.target as ValueNode).value && e.has_associated_data,
-			);
+			const { value, type } = access.target as ValueNode;
+			const named = find_target_enum(type?.name, value, status);
+			const enum_node = named?.has_associated_data ? named : undefined;
 			const case_name = (access.access as AccessFieldNode).name;
 			if (
 				enum_node?.cases.some((c) => c.name === case_name) &&
@@ -1851,7 +1851,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 		return;
 	}
 
-	const enum_node = find_enum(target_type?.name, status) ?? find_enum(target_name, status);
+	const enum_node = find_target_enum(target_type?.name, target_name, status);
 	if (enum_node) {
 		const enum_case = enum_node.cases.find((c) => c.name === access_field.name);
 		if (enum_case) {
@@ -1876,7 +1876,7 @@ function build_access_field(node: AccessNode, status: BuildStatus) {
 	}
 
 	// Check for enum payload field access (e.g., insect.count)
-	const enum_candidate = find_enum(target_type?.name, status) ?? find_enum(target_name, status);
+	const enum_candidate = find_target_enum(target_type?.name, target_name, status);
 	const enum_with_data = enum_candidate?.has_associated_data ? enum_candidate : undefined;
 	if (enum_with_data) {
 		for (const c of enum_with_data.cases) {
@@ -2644,7 +2644,7 @@ function build_access_method(
 	}
 	const target_name =
 		node.target.node_type === "value" ? (node.target as ValueNode).value : target_type?.name;
-	const enum_node = find_enum(target_type?.name, status) ?? find_enum(target_name, status);
+	const enum_node = find_target_enum(target_type?.name, target_name, status);
 	// Borrow-position `to_string()` elision (STRING_PLAN tranche 3): the
 	// checker verified the consumer takes the receiver's bytes as a plain
 	// `string` borrow and cannot mutate them — pass the receiver's (ptr, len)
