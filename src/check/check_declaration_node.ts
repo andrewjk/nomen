@@ -220,6 +220,10 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 	// keyword is preserved on the node; `declaration` is normalized to `const`
 	// below (a ref binding is not reassignable) and the alias semantics ride on
 	// `class_alias_of`, exactly like the historical silent `var Box q = p`.
+	const is_local = !["struct", "trait", "enum"].includes(
+		(decl.scope as BaseNode | undefined)?.node_type ?? "",
+	);
+	if (decl.type.is_ref && decl.value && is_local) check_spelled_ref(decl, status);
 	const is_ref_keyword = decl.declaration === "ref" || !!decl.is_ref_binding;
 	// Narrowed, view-free declaration kind for the StackValue and backends.
 	// A `view` binding is normalized to `const` (immutable slice). A `ref`
@@ -1055,13 +1059,16 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 				pointee.is_pointer = true;
 				(slot_load as AccessFunctionCallNode).type = pointee;
 			} else {
-				if (decl.type.name && !is_class_type(decl.type.name, status)) {
+				// (An inferred type isn't on the declaration yet.)
+				const value_type = decl.value && type_from_value_node(decl.value, status);
+				const bound = decl.type.name ? decl.type : value_type;
+				if (bound?.name && !is_class_type(bound.name, status)) {
 					// The `view` suggestion is only real for types that HAVE
 					// slices (string/array) — `view P` is not a binding form
 					// for a value struct or scalar, so the fallback names the
 					// actual fixes: a plain binding, or `Box<T>` if the alias
 					// (shared writes) was the point.
-					const sliceable = decl.type.name === "string" || decl.type.is_array;
+					const sliceable = bound.name === "string" || bound.is_array;
 					const copy_read = element_copy_read_name(decl.value, status);
 					add_error(
 						status,
@@ -1069,8 +1076,8 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 						copy_read
 							? `'ref' can't alias the copy '${copy_read}' returns — borrow the element with '.at(i)', or use a plain binding`
 							: sliceable
-								? `'ref' binds an alias to a heap-resident instance (a Box<T>); use 'view' for a slice of '${decl.type.name}'`
-								: `'ref' binds an alias to a heap-resident instance (a Box<T>) — use a plain binding, or 'Box<${decl.type.name}>' if you need an alias`,
+								? `'ref' binds an alias to a heap-resident instance (a Box<T>); use 'view' for a slice of '${bound.name}'`
+								: `'ref' binds an alias to a heap-resident instance (a Box<T>) — use a plain binding, or 'Box<${bound.name}>' if you need an alias`,
 						decl.start,
 					);
 				}
@@ -1920,6 +1927,25 @@ function is_owning_value_struct(type: Type, status: CheckStatus): boolean {
  */
 function af_is_destructure_temp(target_name: string): boolean {
 	return !!target_name && target_name.startsWith("_tuple_dst_");
+}
+
+/** `var ref P q = p` names another variable, which has to hold a struct: anything
+ *  else has no address to give. */
+function check_spelled_ref(decl: DeclarationNode, status: CheckStatus): void {
+	const { name, is_array } = decl.type;
+	const has_address =
+		is_array ||
+		is_class_type(name, status) ||
+		status.traits.some((t) => t.name === name) ||
+		(decl.value!.node_type === "value" &&
+			status.structs.some((s) => s.name === name && !s.is_simple_type));
+	if (has_address || element_slot_load(decl.value, status)) return;
+	add_error(
+		status,
+		"ref_to_copy",
+		`'ref' can't alias this: only a variable that holds a struct, a Box or an element ('.at(i)') has an address to share --> use a plain binding, or change it where it is`,
+		decl.start,
+	);
 }
 
 /**

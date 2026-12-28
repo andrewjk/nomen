@@ -206,7 +206,8 @@ export default function parse_declaration(
 				}
 				const inferred = new Type("");
 				if (modifier === "view") inferred.is_view = true;
-				else inferred.is_ref = true;
+				// `var ref x = …` is `ref x = …`.
+				else decl.is_ref_binding = true;
 				decl.type = inferred;
 				decl.type_start = undefined;
 			} else {
