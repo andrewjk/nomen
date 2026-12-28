@@ -1,7 +1,7 @@
 import add_error from "../../add_error.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
-import { invalidate_view_borrows_of } from "./borrow.ts";
+import { invalidate_string_borrows_of, invalidate_view_borrows_of } from "./borrow.ts";
 
 /*
  * `moved_variables` holds a key for each moved variable or field: its name and
@@ -102,6 +102,7 @@ export function intersect_moved_variables(
 export function move_variable(name: string, status: CheckStatus): void {
 	record_move(name, status);
 	invalidate_view_borrows_of(status, name);
+	invalidate_string_borrows_of(status, name);
 }
 
 export function persist_moved_variables(status: CheckStatus, moved: Set<string> | undefined): void {

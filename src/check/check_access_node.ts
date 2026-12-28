@@ -2123,7 +2123,9 @@ export function check_access_function_node(
 			);
 			return false;
 		}
-		if (owner && !keeps_element_borrows(target_type.name, func, status)) {
+		// (`self.reset()` ends what the method borrowed from `self`, too.)
+		const changed = owner ?? (root_and_path_of(target)?.root === "self" ? "self" : undefined);
+		if (changed && !keeps_element_borrows(target_type.name, func, status)) {
 			// Field-scoped invalidation (FIELD_EFFECTS.md): a mutator call on a
 			// field-path receiver (`z.animals.push(…)`) is confined under that
 			// field of the root — the callee cannot name the root — so only
@@ -2148,9 +2150,9 @@ export function check_access_function_node(
 					via_prefix: receiver_path ? receiver_path.path.join(".") : "",
 					index: place_index_arg(node),
 				};
-				invalidate_borrows_of(status, owner, fields, place, through);
+				invalidate_borrows_of(status, changed, fields, place, through);
 			} else {
-				invalidate_borrows_of(status, owner, fields, undefined, through);
+				invalidate_borrows_of(status, changed, fields, undefined, through);
 			}
 		}
 	}

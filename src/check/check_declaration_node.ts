@@ -77,6 +77,7 @@ import reassigned_with_other_length, { is_whole_assigned } from "./utils/reassig
 import reject_pointer_type from "./utils/reject_pointer_type.ts";
 import { enforce_root_not_frozen } from "./utils/spawn_region.ts";
 import { note_static_array_candidate } from "./utils/static_array_literals.ts";
+import { reject_borrowed_string_move } from "./utils/take_owned.ts";
 import {
 	boxable_branch_trait_name,
 	boxing_owns_error,
@@ -1411,7 +1412,11 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 
 		// `var X b = mv a` (no swap) transfers ownership: the source `a` is moved
 		// and may not be used again until reassigned. (A swap revalidates it.)
-		if (decl.value?.node_type === "value" && decl.value.is_moved) {
+		if (
+			decl.value?.node_type === "value" &&
+			decl.value.is_moved &&
+			!reject_borrowed_string_move(decl.value as ValueNode, status)
+		) {
 			// B3: a bare (non-`mv`) parameter of an owning mv struct type is a
 			// borrow — no ownership transfer out of it is sound, swap or not
 			// (the swap revalidates the callee's copy, not the caller's original).

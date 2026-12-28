@@ -12,7 +12,7 @@ import { const_literal, enclosing_const_declaration } from "./utils/literal_cons
 import { note_borrow_read } from "./utils/loop_borrows.ts";
 import { is_moved } from "./utils/moved_variables.ts";
 import { is_partially_moved } from "./utils/partial_moves.ts";
-import { reject_borrowed_payload_move } from "./utils/take_owned.ts";
+import { reject_borrowed_payload_move, reject_borrowed_string_move } from "./utils/take_owned.ts";
 import { enforce_not_lent_by_ref } from "./utils/task_lends.ts";
 import type_from_value from "./utils/type_from_value.ts";
 
@@ -177,6 +177,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	if (node.is_moved && decl_value?.case_binding_of && reject_borrowed_payload_move(node, status)) {
 		return false;
 	}
+	if (node.is_moved && reject_borrowed_string_move(node, status)) return false;
 	// Assigning the borrow itself replaces it; assigning through it (`e.fuel =
 	// 3`) writes to what it points at.
 	const is_replaced = status.is_assignment_target && status.access_target !== node;

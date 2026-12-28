@@ -4,6 +4,7 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
+import { is_string_borrow } from "./borrow.ts";
 import { record_move } from "./moved_variables.ts";
 import { finisher_list, must_end_element, must_end_struct } from "./must_end.ts";
 import { is_class_type, is_owning_struct_type_requiring_move } from "./ownership.ts";
@@ -146,6 +147,9 @@ export function capture_rejection(value: StackValue, status: CheckStatus): strin
 		if (value.is_param && !value.is_moved) {
 			return "capturing a borrowed class parameter comes later";
 		}
+	}
+	if (is_string_borrow(value)) {
+		return `it is borrowed from '${value.borrowed_from}' --> capture a copy ('const s = ${value.name}.copy()')`;
 	}
 	if (is_owning_struct_type_requiring_move(type, status) && value.is_param && !value.is_moved) {
 		return is_string(type)

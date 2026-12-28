@@ -156,7 +156,11 @@ import {
 import { place_name } from "./utils/split_swaps.ts";
 import { maybe_mark_borrow_to_string_arg } from "./utils/string_mutation_scan.ts";
 import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
-import { borrows_coalesce, reject_borrowed_coalesce } from "./utils/take_owned.ts";
+import {
+	borrows_coalesce,
+	reject_borrowed_coalesce,
+	reject_borrowed_string_move,
+} from "./utils/take_owned.ts";
 import { is_self_synchronised } from "./utils/task_lends.ts";
 import { is_value_struct_conformer } from "./utils/trait_slot.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
@@ -1572,6 +1576,9 @@ export default function check_function_call(
 					param.start,
 				);
 			}
+		}
+		if (has_mov_keyword && param.node_type === "value") {
+			reject_borrowed_string_move(param as ValueNode, status);
 		}
 		// `f(mv r)` of a `ref` binding (an element borrow, a `with` binding):
 		// the alias is not the owner — the slot still holds the value and its

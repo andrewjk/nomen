@@ -1,4 +1,7 @@
-import { collect_expression_branch_values } from "../../build_common/string_return_analysis.ts";
+import {
+	call_returns_borrow,
+	collect_expression_branch_values,
+} from "../../build_common/string_return_analysis.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
@@ -142,8 +145,13 @@ function field_sources(node: AccessNode, status: CheckStatus, as_place: boolean)
 	}
 	const field = (node.access as { name?: string }).name;
 	const partial = is_partial_path(node.target, status);
+	// (`m.get_or_panic(k).tag`, with the call moved to a temporary: it is
+	// somewhere in `m`, but not at `m.tag`. A known slot is a place: `[0].tag`.)
+	const is_hoisted = status.allocations.some(
+		(d) => node.target.node_type === "value" && d.name === (node.target as ValueNode).value,
+	);
 	return sources_of(node.target, status, true).map((s) => {
-		if (partial || !field) return s;
+		if (partial || !field || (is_hoisted && !s.via?.endsWith("]"))) return s;
 		return { ...s, via: s.via ? `${s.via}.${field}` : field };
 	});
 }
@@ -168,7 +176,10 @@ function call_sources(
 			})),
 		];
 	}
-	const named = borrow_owner_of(node, status) !== undefined;
+	const named =
+		borrow_owner_of(node, status) !== undefined ||
+		// (`xs.at(0).tag`: the element stays in its slot, whatever it holds.)
+		(as_place && call_returns_borrow(node));
 	if (!result || (!named && !lends_result(node, status))) {
 		return as_place && is_temporary_value(node) ? [{ depth: status.scope_depth }] : [];
 	}
@@ -236,7 +247,9 @@ function receiver_sources(node: AccessNode, status: CheckStatus): BorrowSource[]
 	// (A type's name: a static function has no receiver.)
 	if (!decl && target.node_type === "value" && !/^_(?:recv|param)_\d/.test(root ?? "")) return [];
 	if (!decl) return sources_of(target, status, true);
-	const owner = borrow_owner_of(node, status);
+	const owner =
+		borrow_owner_of(node, status) ??
+		(call_returns_borrow(node) ? (decl.borrowed_from ?? decl.name) : undefined);
 	if (only_lends_views(decl, status)) return held_sources(decl, undefined);
 	const depth = decl.borrow_depth ?? decl.decl_depth ?? 0;
 	const via = element_borrow_place_via(node, status) ?? borrowed_via_of(node, status);

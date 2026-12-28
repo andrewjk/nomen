@@ -368,6 +368,8 @@ export function declared_fields_cover_path(
 ): boolean {
 	if (!path) return true;
 	if (!fields?.length) return false;
+	// `[0].tag` is in the owner's own storage, which any field may be about.
+	if (path.startsWith("[")) return true;
 	// `[` continues a path too: a declared field `items` covers borrows taken
 	// through `items[0]` (displacing the container displaces every slot).
 	return fields.some((f) => path === f || path.startsWith(`${f}.`) || path.startsWith(`${f}[`));
@@ -409,18 +411,14 @@ export function element_borrow_place_via(
 	return `${borrowed_via_of(value, status) ?? ""}${suffix}`;
 }
 
-/** Split a stamped via into its field path and place index (`items[0]` → `items` + `0`; `items` → `items` + undefined). */
-function split_place_via(via: string | undefined): { path: string; index?: string } {
-	if (!via) return { path: "" };
-	const m = /^(.*?)(?:\[([^\]]+)\])?$/.exec(via)!;
-	return { path: m[1], index: m[2] };
-}
-
-/** Whether an element borrow's stamped via lives under the mutated receiver path (bare receiver → `""` matches pure-index stamps). */
-function via_under_prefix(via: string | undefined, prefix: string): boolean {
-	const { path, index } = split_place_via(via);
-	if (index === undefined) return false; // unindexed element borrow — not place-matched
-	return path === prefix;
+/**
+ * The index of the slot of the container at `path` that a borrow points into:
+ * `0` for `items[0]` or `items[0].tag` and the path `items` (`""` is the owner
+ * itself). Undefined when the borrow isn't known to be in one slot of it.
+ */
+function slot_index(via: string | undefined, path: string): string | undefined {
+	if (!via?.startsWith(`${path}[`)) return undefined;
+	return via.slice(path.length + 1, via.indexOf("]", path.length));
 }
 
 /**
@@ -431,12 +429,11 @@ function via_under_prefix(via: string | undefined, prefix: string): boolean {
  * (the conservative default, identical to today's behavior).
  */
 function place_index_disjoint(
-	via: string | undefined,
+	stamped: string,
 	index: BaseNode | undefined,
 	status: CheckStatus,
 ): boolean {
-	const stamped = split_place_via(via).index;
-	if (stamped === undefined || !index) return false;
+	if (!index) return false;
 	if (/^-?\d+$/.test(stamped)) {
 		if (index.node_type === "value") {
 			const v = (index as ValueNode).value;
@@ -463,13 +460,10 @@ function place_index_disjoint(
 export function downgrade_place_stamps(name: string, status: CheckStatus) {
 	for (const v of status.values) {
 		const edges = edges_of(v);
-		if (edges.some((e) => split_place_via(e.via).index === name)) {
+		if (edges.some((e) => e.via?.includes(`[${name}]`))) {
 			set_edges(
 				v,
-				edges.map((e) => {
-					const { path, index } = split_place_via(e.via);
-					return index === name ? { ...e, via: path || undefined } : e;
-				}),
+				edges.map((e) => ({ ...e, via: e.via?.split(`[${name}]`)[0] || undefined })),
 			);
 		}
 		if (v.disjoint_with?.delete(name) && v.disjoint_with.size === 0) {
@@ -620,6 +614,21 @@ export function invalidate_view_borrows_of(status: CheckStatus, owner: string, f
 	}
 }
 
+/** Whether `v` names a string that something else owns (`const s = xs.at(0)`). */
+export function is_string_borrow(v: StackValue): boolean {
+	const { type } = v;
+	return type?.name === "string" && !type.is_view && !type.is_array && !!v.borrowed_from;
+}
+
+/** `owner` was moved: its new owner may free the strings borrowed from it. */
+export function invalidate_string_borrows_of(status: CheckStatus, owner: string): void {
+	invalidate(
+		(v) => is_string_borrow(v) && edges_of(v).some((e) => e.owner === owner),
+		owner,
+		status,
+	);
+}
+
 /** Reject later reads of the `view` fields of `v` that point into `owner`. */
 function invalidate_view_fields_of(v: StackValue, owner: string, status: CheckStatus) {
 	if (!v.has_view_borrows || !v.view_field_owners?.has(owner)) return;
@@ -764,24 +773,10 @@ export function invalidate_borrows_of(
 ) {
 	const dies = (e: BorrowEdge): boolean => {
 		if (e.owner !== owner) return false;
-		if (place && e.is_element && via_under_prefix(e.via, place.via_prefix)) {
-			// Place-scoped: survive only when the slot written is provably
-			// a different one.
-			return !place_index_disjoint(e.via, place.index, status);
-		}
-		if (
-			fields !== undefined &&
-			fields.length > 0 &&
-			e.is_element &&
-			split_place_via(e.via).index !== undefined &&
-			split_place_via(e.via).path === ""
-		) {
-			// A pure-index stamp (`[0]` — bare-receiver slot borrow) under a
-			// NON-modeled mutator: the stamp carries no field, and the
-			// borrow aliases the receiver's own storage, which any declared
-			// set of that receiver's methods names → poisoned.
-			return true;
-		}
+		const slot = place && e.is_element ? slot_index(e.via, place.via_prefix) : undefined;
+		// Place-scoped: survive only when the slot written is provably a
+		// different one.
+		if (slot !== undefined) return !place_index_disjoint(slot, place!.index, status);
 		return fields === undefined || declared_fields_cover_path(fields, e.via);
 	};
 	invalidate(
