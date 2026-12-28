@@ -2633,6 +2633,8 @@ export function find_struct(
 	return (
 		(type.is_array ? status.structs.find((s) => s.name === "Array") : undefined) ??
 		status.structs.find((s) => s.name === type.name) ??
+		// (Its fields' constraints hold for every type that conforms.)
+		status.traits.find((t) => t.name === type.name) ??
 		(type.type_args?.length
 			? status.structs.find((s) => s.name === mono_type_name(type))
 			: undefined)

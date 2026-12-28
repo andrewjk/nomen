@@ -23,6 +23,7 @@ import {
 } from "./check_function_call_node.ts";
 import check_function_node from "./check_function_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
+import { terms_of } from "./utils/assigned_constraint.ts";
 import {
 	BOX_MARKER,
 	check_box_referable_shape,
@@ -874,6 +875,22 @@ function check_trait_conformance(
 			substitution.set("#self", struct.name);
 		}
 
+		// A read through the trait takes the trait's constraint as a fact.
+		for (const declared of trait.fields) {
+			const field = declared.constraint && struct.fields.find((f) => f.name === declared.name);
+			if (!field) continue;
+			const own = field.constraint ? terms_of(field.constraint).map(expression_to_source) : [];
+			if (terms_of(declared.constraint!).every((t) => own.includes(expression_to_source(t)))) {
+				continue;
+			}
+			add_error(
+				status,
+				"trait_field_constraint",
+				`Trait '${trait.source_name ?? trait.name}' declares a constraint on '${field.name}' that '${struct.source_name ?? struct.name}' doesn't, so a read through the trait couldn't rely on it --> give '${field.name}' the same constraint`,
+				field.start,
+			);
+		}
+
 		// A write through the trait is checked against the trait's constraint.
 		for (const field of struct.fields) {
 			const declared = trait.fields.find((f) => f.name === field.name);
@@ -883,7 +900,7 @@ function check_trait_conformance(
 			add_error(
 				status,
 				"trait_field_constraint",
-				`'${field.name}' has a constraint that trait '${trait.name}' doesn't declare, so a write through the trait could break it --> give the trait's '${field.name}' the same constraint`,
+				`'${field.name}' has a constraint that trait '${trait.source_name ?? trait.name}' doesn't declare, so a write through the trait could break it --> give the trait's '${field.name}' the same constraint`,
 				field.start,
 			);
 		}
