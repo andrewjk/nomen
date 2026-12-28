@@ -294,7 +294,7 @@ describe("an unproved value is rejected", () => {
 		[
 			"a trait's field its conformer doesn't constrain",
 			`${NEED}\ntrait T {\n\tvar Month m\n}\nstruct S: T {\n\tvar uint8 m\n}\nfunc f = (T t) {\n\tneed(t.m)\n}`,
-			UNPROVED,
+			"Trait 'T' declares a constraint on 'm' that 'S' doesn't, so a read through the trait couldn't rely on it --> give 'm' the same constraint",
 		],
 		[
 			"a global that code sets, read before that code runs",
@@ -329,7 +329,7 @@ describe("a value nothing set", () => {
 
 	test("a struct set one field at a time", () => {
 		expect(errors(`${P}\nfunc f = () {\n\tvar P p\n\tp.m = 4\n}`)).toEqual([
-			"Variable 'p' is not initialized",
+			"Variable 'p' is not initialized: setting one field leaves the others with no value --> make it with 'P(…)'",
 		]);
 	});
 
@@ -342,8 +342,7 @@ describe("a value nothing set", () => {
 		).toEqual([]);
 	});
 
-	const MISSING =
-		"Missing return: some path ends without one, so the result might break a constraint";
+	const MISSING = "Missing return: some path through the function ends without one";
 	test.each([
 		["an `if`", "if n > 0 {\n\t\treturn 3\n\t}"],
 		["a `switch`", "switch {\n\t\tcase n > 1 {\n\t\t\treturn 3\n\t\t}\n\t}"],

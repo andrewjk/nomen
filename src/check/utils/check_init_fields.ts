@@ -97,8 +97,8 @@ function func_key(func: FunctionNode): string {
  *   - the instance flowing into a variadic/unknown parameter position.
  *
  * Fields assigned anywhere in a body — including inside if/loop branches —
- * count as assigned there, unless the field has a constraint: then every path
- * has to assign it before it is read (check_init_order.ts).
+ * count as assigned there; then every path has to assign the field before it is
+ * read (check_init_order.ts).
  * Deferred bodies (nested funcs, lambdas, spawn/async) never run at
  * construction time, so assignments inside them never count.
  *
@@ -121,6 +121,7 @@ export default function check_init_assigns_all_fields(
 	const trusted = !!struct.is_library || !!status.allow_internal;
 	const visiting = new Set<string>();
 	const judged: FieldWrites[] = [];
+	let gave_up = false;
 	for (const init of inits) {
 		const self_index = init.params.findIndex((p) => p.is_self_param);
 		if (self_index === -1) continue;
@@ -136,6 +137,7 @@ export default function check_init_assigns_all_fields(
 				`Cannot verify that '#init' assigns every field: ${writes.reason ?? "the body cannot be fully analyzed"}. Assign fields directly or call resolvable helpers, or declare field defaults.`,
 				init.start,
 			);
+			gave_up = true;
 			continue;
 		}
 		judged.push(writes);
@@ -145,7 +147,7 @@ export default function check_init_assigns_all_fields(
 		if (field.value) continue;
 		const missed = judged.some((scan) => !scan.fields.has(field.name));
 		if (!missed) {
-			if (field.constraint) check_order(field.name, struct, inits, status);
+			if (!gave_up) check_order(field, struct, inits, status);
 			continue;
 		}
 		add_error(
@@ -158,7 +160,7 @@ export default function check_init_assigns_all_fields(
 }
 
 function check_order(
-	field: string,
+	field: DeclarationNode,
 	struct: StructNode,
 	inits: FunctionNode[],
 	status: CheckStatus,

@@ -1031,11 +1031,6 @@ written is checked"). Which rule to use is a design choice:
 
 1 is a compatible start: 4 could relax it later.
 
-## A borrow from a method ends when another field changes
-
-`h.label()` returning `self.name` is invalidated by a store to an unrelated field
-of `h` that owns memory: callers read the signature, which doesn't name the field.
-
 ## Scanning loops still slower than C
 
 From `nomen-language-index` (`bench.py --work`), against `clang -O3`:
@@ -1070,40 +1065,6 @@ run on a Linux machine. `test/time.test.ts` is the test to run there.
   standard time (New York in 1874 was -04:56:02) is up to a minute off what the native
   backends give.
 
-## A new variable named like a moved one counts as moved
-
-After `t.commit()` or `mv t`, a block that declares its own `t`
-(`for i of 0..2 { const t = begin(); t.commit() }`) reports "Variable 't' used after
-mv" on the second one. Moves are tracked by name (`moved_variables`,
-`src/check/utils/moved_variables.ts`), and a declaration in an inner scope doesn't
-take the name back (2026-12).
-
-## aarch64: a variable named like an enum reads as the enum
-
-Given `enum Shade { case light, case dark }` and a struct `Box` with an `int light`,
-`func f = (Box Shade, out int) => Shade.light` returns 0 (the case's number) on aarch64,
-and so does a local `const Shade = Box(9)`. C and JS print the field (2026-12-27). The
-aarch64 backend looks the name up in `status.enums` without asking whether a variable
-hides it.
-
-## A `ref` to a number field is a copy
-
-`var ref x = r.pos`, then `x = -1`, compiles and changes only `x`: a `ref` binding to a
-number is a copy on every backend. So does one to what a `ref out int` method returns. It
-should be an error, as it is for a spelled type (`ref int x = r.pos`) (2026-12-27).
-
-## A constraint on part of a struct field isn't always kept
-
-With `var P p: p.i >= 0`, a method of `P` called as `r.p.neg()` may set `i` to -1, and
-`json_decode_into` decodes into `p` without checking. (A `ref r.p` argument is checked.)
-Nothing takes such a constraint as a fact, so no bounds check relies on it (2026-12-27).
-
-## `#init` may skip a field that has no constraint
-
-`if b { self.n = 4 }` counts as assigning `n`, and leaves it holding whatever was in memory
-otherwise. `check_init_order.ts` finds this, but is only asked about constrained fields
-(2026-12-27).
-
 ## A library method's indexes aren't proved
 
 A write to a constrained field is proved in the library as in a program, but a parameter's
@@ -1111,19 +1072,6 @@ constraint (an `at` index, a divisor) is reported there only if it is certainly 
 Without that exemption the library has 994 errors, most of them about indexes:
 `is_inside_core_method` in `check_function_call.ts` and `check_operation_node.ts`
 (2026-12-27).
-
-## "Not satisfied" for a slice that is sometimes valid
-
-After `if a >= 0 && a < i { a += 2`, `doc.slice(a, i)` is rejected with `Parameter constraint
-not satisfied: end`. It holds when `a` was at most `i - 2`, so the message should be `cannot be
-verified` (2026-12-27). Rejecting it is right.
-
-## C: a call to a function a local variable hides doesn't compile
-
-With `func step = (int n, out int)`, `for step of 0..2 { total += step(step) }` passes the
-checker and runs on aarch64. The C backend names both `step`, and `clang` stops with "called
-object type 'long long' is not a function" (2026-12-27). Either the checker should reject the
-call or the C backend should rename the local.
 
 ## arm64: what is left of the gap to Rust (measured 2026-12-27)
 
@@ -1207,15 +1155,12 @@ for each set of overrides. File operations would also have to go through a few s
 build could refuse foreign functions outside System and block processes. It is close to
 "Capability limits on dependencies" in [BLOOD.md](./docs/langs/BLOOD.md).
 
-## JS: a library type can't be used through a trait an `extend` gives it
+## A constraint on part of a struct field isn't known when the part is read
 
-`extend struct List<T> : Shown { … }` works on C and aarch64. On JS, passing the
-list as a `Shown` compiles and then throws `js backend: unsupported feature:
-trait method shown`: a library type's value has no
-`$type` table for `__dispatch` (`src/build_js/runtime.ts`) to look in. Calling
-the method directly (`xs.shown()`) works. The ones the
-runtime models itself (`List`, `Map`) are plain JS arrays and maps, so a fix would
-pick their table by the value's JS class.
+With `var P p: p.i >= 0`, every write keeps `r.p.i >= 0`, but a read of it doesn't
+use that: passing `r.p.i` where `n >= 0` is needed is rejected, and so is
+`r.xs.at(0)` with `mv List<int> xs: xs.length > 0`. A guard gets round it. Facts
+come from a field's own value only (`record_field_facts`, `value_facts.ts`).
 
 ## An element of a named type is bigger than it needs to be
 
@@ -1223,35 +1168,3 @@ A `Month` in a `List<Month>` takes 16 bytes, not 1: it is held in a generated st
 (`_Wrap_Month_uint8`, `src/check/utils/named_types.ts`), and a struct starts with a
 vtable word. An `int?` element has the same cost. Structs like these could do without
 the word, but the containers' raw bodies assume a struct has one (2026-12-28).
-
-JSON can't read such an element (it is skipped, or an error if zero isn't allowed) or write it, because
-`json_decode_list_into` and `json_encode_element` choose by `META.name(T)`. They
-would need to look at the base type, and use the constraint to skip a bad value, as
-they do for a field.
-
-## A function may end without returning
-
-`func f = (int n, out int) { if n > 3 { return 3 } }` compiles, and returns whatever is in
-the register otherwise. Only a body with no `return` at all is an error, or, since
-2026-12-27, one whose result carries a constraint (`check_returns_on_every_path` in
-`src/check/utils/unset_values.ts`). For a string or a class the garbage is a pointer, so
-the check should cover every function.
-
-## A struct can be set one field at a time from nothing
-
-`var P p`, then `p.m = 4`, counts as setting all of `p`. The other fields hold what was in
-memory on C and aarch64, and JS throws. It is an error only when a field has a
-constraint (`check_unset_field_write`) (2026-12-27).
-
-## A float guard that exits proves too much for NaN
-
-After `if x < 0.0 { return }`, `x >= 0.0` is taken as proved, but NaN gets there too. So a
-`float: self >= 0.0` can hold NaN. (`Share.check(x)` tests the constraint itself, so it
-gives null.) No integer or index fact comes from a float, so nothing reads bad memory
-(2026-12-27).
-
-## A constraint isn't a fact through a trait
-
-A trait's field may have a constraint its conformer's field lacks, so reading `t.m` through
-the trait proves nothing. If conformers had to declare the same one, as they do for a
-`var` field a trait's holder writes, it could (2026-12-27).

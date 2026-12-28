@@ -6,6 +6,7 @@ import type AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import type BlockNode from "../../nodes/BlockNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
+import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type IfElseNode from "../../nodes/IfElseNode.ts";
 import type MatchNode from "../../nodes/MatchNode.ts";
@@ -30,25 +31,26 @@ class EarlyRead extends Error {
 }
 
 /**
- * A new struct's memory holds whatever was there before, so the constraint of a
- * field that `#init` has to set is only true once it has. Every path has to set
- * it, and nothing before that may read it: not directly, nor by copying `self` or
+ * A new struct's memory holds whatever was there before, until `#init` sets it.
+ * Every path has to set the field, and nothing before that may read it: not directly, nor by copying `self` or
  * passing it to a function that reads the field.
  */
 export default function check_init_order(
 	init: FunctionNode,
 	self_index: number,
-	field: string,
+	declared: DeclarationNode,
 	follow: Follow,
 	status: CheckStatus,
 ): void {
+	const field = declared.name;
+	const has = declared.constraint ? "has a constraint" : "has no default";
 	try {
 		const ends = new InitWalk(field, follow, []).run_function(init, self_index);
 		if (ends === "unset") {
 			add_error(
 				status,
 				"field_not_assigned",
-				`Field '${field}' has a constraint, but some path through '#init' doesn't assign it --> assign it on every path, or give it a default`,
+				`Field '${field}' ${has}, but some path through '#init' doesn't assign it --> assign it on every path, or give it a default`,
 				init.start,
 			);
 		}
@@ -57,7 +59,7 @@ export default function check_init_order(
 		add_error(
 			status,
 			"field_not_assigned",
-			`Field '${field}' may be read before '#init' assigns it, so its constraint might not hold yet --> assign it first, or give it a default`,
+			`Field '${field}' may be read before '#init' assigns it${declared.constraint ? ", so its constraint might not hold yet" : ""} --> assign it first, or give it a default`,
 			e.at,
 		);
 	}

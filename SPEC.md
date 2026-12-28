@@ -652,9 +652,12 @@ A value that no code set can't have a constrained field either, unless zero sati
 the constraint. So `var Meter[3] ms` needs a value, and `Map.get`, which gives a zeroed
 struct when the key is missing, is an error for such a struct: use `get_or`.
 
+A field that is a struct keeps its constraint too. A method that may change the part it
+names can't be called on the field: call it on a copy, check the copy, and store it back.
+
 A new struct's memory holds whatever was there before. So a custom `#init` has to
-assign a constrained field that has no default on every path, before anything reads
-it:
+assign every field that has no default, with a constraint or not, on every path and
+before anything reads it:
 
 ```
 struct Meter {
@@ -715,7 +718,9 @@ func run = () {
 ```
 
 A trait's field can be written through the trait, so when a type's `var` field has
-a constraint, the trait has to declare the same one.
+a constraint, the trait has to declare the same one. In the other direction, a constraint
+on a trait's field has to be on every type's field, so it is a fact when the field is read
+through the trait.
 
 #### Result Constraints
 
@@ -761,10 +766,10 @@ func middle = (int[] xs, out int) {
 }
 ```
 
-Every path has to return, too. One that runs off the end has no result to prove:
+Every path has to return, in any function with a result:
 
 ```
-func big = (int n, out int: out > 5) {   // Error: Missing return
+func big = (int n, out int) {   // Error: Missing return
     if n > 5 {
         return n
     }
@@ -1916,6 +1921,9 @@ func first_then_add = (ref Shelf s, out string) {
     return first        // Error: Borrow 'first' was invalidated by a mutation of its owner of 's'
 }
 ```
+
+When every `return` in the method gives the same field of `self`, only a change to that
+field ends the borrow. Changing another field doesn't.
 
 A `ref out` body that returns a new value is an error, since nothing would free
 it:
@@ -5267,6 +5275,8 @@ if n != 0 {
   a guard (`if n != 0`, `if n > 0`, or a clamp) or use a value that is provably
   non-zero.
 - Float division by zero has no constraint. It gives IEEE ±inf or NaN.
+- NaN fails every ordered comparison, so `x < 0.0` being false doesn't prove `x >= 0.0`.
+  To leave early, write the guard as `if !(x >= 0.0) { return }`.
 - The built-in integer types declare this contract on their operator functions
   (`#op_div = (self, int divisor: divisor != 0, out
   int)`). These declarations only state the contract. Arithmetic on these types
@@ -6673,11 +6683,17 @@ func zero_ints = (mv Tagged c, mv out Tagged) {
 - `field.is_struct` is a compile-time bool. It is true when the field is a
   struct that is neither built-in nor a container, which tells you to decode it
   recursively.
+- `field.is_constrained` is a compile-time bool: whether the field has a constraint.
 - `field.get(obj)` reads the field, with its concrete type.
+- `field.copy(obj)` reads a copy of it, which can be changed and stored with `field.set`.
 - `field.set(obj, value)` assigns it. It is a statement, not an expression.
 - `field.accepts(obj, value)` is the field's constraint, about `value`: whether
   setting it would keep the constraint. Both arguments have to be variables. It is
   `true` for a field without one. `json_decode_into` skips a value that fails it.
+
+`META.is_named_type(T)` is true when `T` is an element of a
+[named type](#named-constrained-types). Its one field in `META.info(T).fields` is the
+value, with the type's constraint.
 
 Inside a generic body where `T` is not yet bound, the loop is **deferred**. It
 expands when the body is specialized and `T` is known, and each instantiation

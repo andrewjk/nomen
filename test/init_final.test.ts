@@ -194,7 +194,7 @@ mv struct Outer {
 }
 
 var inner = Inner(42)
-var Outer outer
+var outer = Outer(Inner(1))
 outer.child = mv inner
 Console.write("\\{outer.child.value}")
 `,

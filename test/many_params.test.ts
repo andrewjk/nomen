@@ -183,7 +183,7 @@ Console.write("\\{varsum8(1, 2, 3, 4, 5, 6, 7, 8, 1000, 2000, 3000)}")
 struct VSum {
   var int fixed_total
   var int var_count
-  var int var_first
+  var int var_first = 0
 
   func #init = (ref self, int a, int b, int c, int d, int e, int f, int g, ...int rest) {
     self.fixed_total = a + b + c + d + e + f + g

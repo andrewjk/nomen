@@ -201,7 +201,7 @@ describe("storing a view argument", () => {
 		const init = (params: string, body: string) =>
 			errors(
 				`struct Keep {
-	var view string text
+	var view string text = "none"
 	func #init = (ref self, ${params}) {
 		${body}
 	}

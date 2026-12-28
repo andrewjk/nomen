@@ -516,7 +516,7 @@ describe("structs", () => {
 mv struct Person {
   var int age = 0
 }
-var Person p
+var p = Person()
 p.age = 25
 Console.write("\\{p.age}")
 `,

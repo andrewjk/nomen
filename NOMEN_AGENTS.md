@@ -149,7 +149,9 @@ There is no `Month(n)` or `n as Month`. `List<Month>` proves each value put in; 
 a `List<uint8>`, and its elements can't be borrowed to write to (use `set`). A `match`
 whose arms cover every value of a `Month` needs no `case _`.
 
-A function whose result has a constraint must `return` on every path.
+A function with a result must `return` on every path, and `#init` must set every field
+that has no default. Make a struct with its constructor, never one field at a time.
+For floats, `x < 0.0` being false proves nothing (NaN): write `if !(x >= 0.0) { return }`.
 
 A function with a constrained parameter can't be used as a function value, and a
 method can't constrain a parameter more than its trait does: a call through

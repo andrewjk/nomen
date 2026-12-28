@@ -1497,6 +1497,18 @@ function rewrite_binding_access(
 			const arg = rewrite(clone_node(unwrap_grouped(args[0])), false, bindings, status);
 			return new AccessNode(node.start, arg, new AccessFieldNode(access.access.start, field.name));
 		}
+		if (call.name === "copy" && args.length === 1) {
+			// field.copy(obj) -> obj.<field>, or a deep copy of one that owns something.
+			const arg = rewrite(clone_node(unwrap_grouped(args[0])), false, bindings, status);
+			const read = new AccessNode(
+				node.start,
+				arg,
+				new AccessFieldNode(access.access.start, field.name),
+			);
+			const type = resolve_declared_struct(field.type_name, status) as StructNode | undefined;
+			if (!type?.is_owning && !type?.functions.some((f) => f.name === "copy")) return read;
+			return new AccessNode(node.start, read, new AccessFunctionCallNode(node.start, "copy"));
+		}
 		if (call.name === "accepts" && args.length === 2) {
 			// field.accepts(obj, v) -> the field's constraint, about `v`: whether
 			// `field.set(obj, v)` would keep it. `v` may be named more than once.
@@ -1554,7 +1566,7 @@ function rewrite_binding_access(
 		add_error(
 			status,
 			"unknown_for_binding_member",
-			`#for binding '${binding}' supports .name, .get(obj), .set(obj, value) and .accepts(obj, value) — not '.${call.name}'`,
+			`#for binding '${binding}' supports .name, .get(obj), .copy(obj), .set(obj, value) and .accepts(obj, value) — not '.${call.name}'`,
 			access.access.start,
 		);
 		return node;
@@ -1591,6 +1603,9 @@ function rewrite_binding_access(
 		literal.type = new Type("bool", true);
 		return literal;
 	}
+	// comptime bool: the field has a constraint, so what changes it in place has
+	// to be checked (`field.accepts`) before it is stored.
+	if (field_name === "is_constrained") return comptime_bool(node.start, !!field.constraint);
 	if (field_name === "type") {
 		add_error(
 			status,
@@ -1603,10 +1618,14 @@ function rewrite_binding_access(
 	add_error(
 		status,
 		"unknown_for_binding_member",
-		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_nullable, .get(obj), .set(obj, value) and .accepts(obj, value) — not '.${field_name}'`,
+		`#for binding '${binding}' supports .name, .type.name, .type.arg_count, .type.args[i], .is_struct, .is_scalar, .is_nullable, .is_constrained, .get(obj), .copy(obj), .set(obj, value) and .accepts(obj, value) — not '.${field_name}'`,
 		access.access.start,
 	);
 	return node;
+}
+
+function comptime_bool(start: number, value: boolean): ValueNode {
+	return new ValueNode(start, value ? "true" : "false", new Type("bool", true));
 }
 
 /** A comptime string literal node: a checked-shape static string value. */
@@ -2033,6 +2052,7 @@ export function rewrite_meta_name_chains(
 				(predicate.name === "name" ||
 					predicate.name === "is_struct" ||
 					predicate.name === "is_container" ||
+					predicate.name === "is_named_type" ||
 					predicate.name === "is_scalar")
 			) {
 				let type_name = (arg as ValueNode).value;
@@ -2056,6 +2076,9 @@ export function rewrite_meta_name_chains(
 						);
 						literal.type = new Type("bool", true);
 						return literal;
+					}
+					if (predicate.name === "is_named_type") {
+						return comptime_bool(n.start, !!WRAPPED.get(type_name)?.named_type);
 					}
 					const kind = classify_type_name(type_name, status);
 					const value = predicate.name === "is_struct" ? kind.is_struct : kind.is_container;

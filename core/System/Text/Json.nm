@@ -439,7 +439,8 @@ func json_ser_value = (ref JsonTree tree, int n, ref StringBuilder sb) {
  * the field as it was and unknown keys are skipped. Supports string, int, float and bool
  * fields, nested structs and `StableList<T>` arrays of those. A value of another kind than
  * its field (`null`, or a number for a string) is skipped, and so is one that breaks the
- * field's constraint: the field stays as it was.
+ * field's constraint: the field stays as it was. An element of a named type that breaks the
+ * type's constraint is left out of its list.
  *
  * Decoding into the same value again refills it in place, reusing list storage.
  **/
@@ -465,7 +466,7 @@ pub func json_encode<T> = (ref T value, out string) {
 	// A record's encoding is rarely under a few hundred bytes; starting there
 	// skips the builder's 16, 32, 64... doubling reallocs.
 	sb.ensure(256)
-	json_encode_element(ref value, ref sb)
+	json_encode_element(value, ref sb)
 	return sb.to_string()
 }
 
@@ -576,10 +577,28 @@ func json_decode_object_into<T> = (string s, ref int pos, int len, ref T target)
 					}
 				}
 				if field.type.name == "StableList" {
-					json_decode_list_into(s, ref pos, len, ref field.get(target))
+					if field.is_constrained {
+						// Decoded apart: only the whole value can be checked.
+						var value = field.copy(target)
+						json_decode_list_into(s, ref pos, len, ref value)
+						if field.accepts(target, value) {
+							field.set(target, mv value)
+						}
+					} else {
+						json_decode_list_into(s, ref pos, len, ref field.get(target))
+					}
 				}
 				if field.is_struct {
-					json_decode_object_into(s, ref pos, len, ref field.get(target))
+					if field.is_constrained {
+						// Decoded apart: only the whole value can be checked.
+						var value = field.copy(target)
+						json_decode_object_into(s, ref pos, len, ref value)
+						if field.accepts(target, value) {
+							field.set(target, mv value)
+						}
+					} else {
+						json_decode_object_into(s, ref pos, len, ref field.get(target))
+					}
 				}
 			}
 		}
@@ -633,90 +652,161 @@ func json_decode_list_into<E> = (string s, ref int pos, int len, ref StableList<
 			continue
 		}
 		const elem_start = p
-		if idx < list.length {
-			// REFILL the slot at idx — the comptime dispatch folds to one
-			// arm per specialization, exactly like the fresh arms below.
-			if META.name(E) == "string" {
-				pos = p
-				list.set(idx, json_read_string_value(s, ref pos, len))
-				p = pos
-			}
-			if META.name(E) == "int" {
-				var end = p
-				list.set(idx, json_int_at(s, p, len, ref end))
-				p = end
-			}
-			if META.name(E) == "float" {
-				var end = p
-				list.set(idx, json_float_at(s, p, len, ref end))
-				p = end
-			}
-			if META.name(E) == "bool" {
-				var end = p
-				list.set(idx, json_bool_at(s, p, len, ref end))
-				p = end
-			}
-			if META.is_container(E) {
-				ref elem = list.at(idx)
-				pos = p
-				json_decode_list_into(s, ref pos, len, ref elem)
-				p = pos
-			}
-			if META.is_struct(E) {
-				ref elem = list.at(idx)
-				pos = p
-				json_decode_object_into(s, ref pos, len, ref elem)
-				p = pos
+		if META.is_named_type(E) {
+			// The element is held in a struct whose one field has the type's
+			// constraint. A value that breaks it is left out of the list.
+			#for field of META.info(E).fields {
+				if field.type.name == "string" {
+					pos = p
+					const value = json_read_string_value(s, ref pos, len)
+					p = pos
+					if field.accepts(list, value) {
+						if idx < list.length {
+							list.set(idx, E(mv value))
+						} else {
+							list.push(E(mv value))
+						}
+					} else {
+						if p != elem_start {
+							continue
+						}
+					}
+				}
+				if field.type.name == "int" {
+					var end = p
+					const value = json_int_at(s, p, len, ref end)
+					p = end
+					if field.accepts(list, value) {
+						if idx < list.length {
+							list.set(idx, E(value))
+						} else {
+							list.push(E(value))
+						}
+					} else {
+						if p != elem_start {
+							continue
+						}
+					}
+				}
+				if field.type.name == "float" {
+					var end = p
+					const value = json_float_at(s, p, len, ref end)
+					p = end
+					if field.accepts(list, value) {
+						if idx < list.length {
+							list.set(idx, E(value))
+						} else {
+							list.push(E(value))
+						}
+					} else {
+						if p != elem_start {
+							continue
+						}
+					}
+				}
+				if field.type.name == "bool" {
+					var end = p
+					const value = json_bool_at(s, p, len, ref end)
+					p = end
+					if field.accepts(list, value) {
+						if idx < list.length {
+							list.set(idx, E(value))
+						} else {
+							list.push(E(value))
+						}
+					} else {
+						if p != elem_start {
+							continue
+						}
+					}
+				}
 			}
 		} else {
-			var item = E()
-			if META.name(E) == "string" {
-				pos = p
-				item = json_read_string_value(s, ref pos, len)
-				p = pos
-			}
-			if META.name(E) == "int" {
-				var end = p
-				item = json_int_at(s, p, len, ref end)
-				p = end
-			}
-			if META.name(E) == "float" {
-				var end = p
-				item = json_float_at(s, p, len, ref end)
-				p = end
-			}
-			if META.name(E) == "bool" {
-				var end = p
-				item = json_bool_at(s, p, len, ref end)
-				p = end
-			}
-			if META.is_container(E) {
-				pos = p
-				json_decode_list_into(s, ref pos, len, ref item)
-				p = pos
-			}
-			if META.is_struct(E) {
-				pos = p
-				json_decode_object_into(s, ref pos, len, ref item)
-				p = pos
-			}
-			if META.is_struct(E) {
-				list.push(mv item)
-			}
-			if META.is_container(E) {
-				list.push(mv item)
-			}
-			if META.name(E) == "string" {
-				list.push(mv item)
-			}
-			if META.name(E) == "int" {
-				list.push(item)
-			}
-			if META.name(E) == "float" {
-				list.push(item)
-			}
-			if META.name(E) == "bool" {
-				list.push(item)
+			if idx < list.length {
+				// REFILL the slot at idx — the comptime dispatch folds to one
+				// arm per specialization, exactly like the fresh arms below.
+				if META.name(E) == "string" {
+					pos = p
+					list.set(idx, json_read_string_value(s, ref pos, len))
+					p = pos
+				}
+				if META.name(E) == "int" {
+					var end = p
+					list.set(idx, json_int_at(s, p, len, ref end))
+					p = end
+				}
+				if META.name(E) == "float" {
+					var end = p
+					list.set(idx, json_float_at(s, p, len, ref end))
+					p = end
+				}
+				if META.name(E) == "bool" {
+					var end = p
+					list.set(idx, json_bool_at(s, p, len, ref end))
+					p = end
+				}
+				if META.is_container(E) {
+					ref elem = list.at(idx)
+					pos = p
+					json_decode_list_into(s, ref pos, len, ref elem)
+					p = pos
+				}
+				if META.is_struct(E) {
+					ref elem = list.at(idx)
+					pos = p
+					json_decode_object_into(s, ref pos, len, ref elem)
+					p = pos
+				}
+			} else {
+				var item = E()
+				if META.name(E) == "string" {
+					pos = p
+					item = json_read_string_value(s, ref pos, len)
+					p = pos
+				}
+				if META.name(E) == "int" {
+					var end = p
+					item = json_int_at(s, p, len, ref end)
+					p = end
+				}
+				if META.name(E) == "float" {
+					var end = p
+					item = json_float_at(s, p, len, ref end)
+					p = end
+				}
+				if META.name(E) == "bool" {
+					var end = p
+					item = json_bool_at(s, p, len, ref end)
+					p = end
+				}
+				if META.is_container(E) {
+					pos = p
+					json_decode_list_into(s, ref pos, len, ref item)
+					p = pos
+				}
+				if META.is_struct(E) {
+					pos = p
+					json_decode_object_into(s, ref pos, len, ref item)
+					p = pos
+				}
+				if META.is_struct(E) {
+					list.push(mv item)
+				}
+				if META.is_container(E) {
+					list.push(mv item)
+				}
+				if META.name(E) == "string" {
+					list.push(mv item)
+				}
+				if META.name(E) == "int" {
+					list.push(item)
+				}
+				if META.name(E) == "float" {
+					list.push(item)
+				}
+				if META.name(E) == "bool" {
+					list.push(item)
+				}
 			}
 		}
 		// An element its reader can't read (`[1 x]`, `[0x10]`, `[tru]`)
@@ -1088,9 +1178,9 @@ func json_skip_value = (string s, ref int pos, int len) {
 // -- encode -----------------------------------------------------------------
 
 // Encode one value of type T — the mirror of json_decode_value_into. The
-// value is borrowed (`ref`) end to end: fields and element slots are read
-// where they live.
-func json_encode_element<T> = (ref T value, ref StringBuilder sb) {
+// value is borrowed end to end: fields and element slots are read where they
+// live. (Not through `ref`, which could break a field's constraint.)
+func json_encode_element<T> = (T value, ref StringBuilder sb) {
 	if META.name(T) == "string" {
 		json_append_quoted(ref sb, value)
 		return
@@ -1112,11 +1202,16 @@ func json_encode_element<T> = (ref T value, ref StringBuilder sb) {
 		return
 	}
 	if META.is_container(T) {
-		json_encode_list(ref value, ref sb)
+		json_encode_list(value, ref sb)
 		return
 	}
 	if META.is_struct(T) {
-		json_encode_into(ref value, ref sb)
+		json_encode_into(value, ref sb)
+	}
+	if META.is_named_type(T) {
+		#for field of META.info(T).fields {
+			json_encode_element(field.get(value), ref sb)
+		}
 	}
 }
 
@@ -1136,7 +1231,7 @@ func json_append_float = (ref StringBuilder sb, float v) {
 	sb.append_float(v)
 }
 
-func json_encode_list<E> = (ref StableList<E> list, ref StringBuilder sb) {
+func json_encode_list<E> = (StableList<E> list, ref StringBuilder sb) {
 	sb.append_char('[')
 	var int i = 0
 	while i < list.length; i += 1 {
@@ -1154,12 +1249,12 @@ func json_encode_list<E> = (ref StableList<E> list, ref StringBuilder sb) {
 		// store convention landed, so a `ref string` element borrow is
 		// spelled like any other).
 		ref elem = list.at(i)
-		json_encode_element(ref elem, ref sb)
+		json_encode_element(elem, ref sb)
 	}
 	sb.append_char(']')
 }
 
-func json_encode_into<T> = (ref T value, ref StringBuilder sb) {
+func json_encode_into<T> = (T value, ref StringBuilder sb) {
 	sb.append_char('{')
 	var bool first = true
 	#for field of META.info(T).fields {
@@ -1185,7 +1280,7 @@ func json_encode_into<T> = (ref T value, ref StringBuilder sb) {
 			// encoded object.
 			json_append_quoted(ref sb, key)
 			sb.append_char(':')
-			json_encode_element(ref field.get(value), ref sb)
+			json_encode_element(field.get(value), ref sb)
 		}
 	}
 	sb.append_char('}')

@@ -215,7 +215,7 @@ var int x = p.name
 mv struct Person {
   var int age
 }
-var Person p
+var p = Person(1)
 p.age = "hi"
 `;
 		const expected = [
@@ -230,7 +230,7 @@ p.age = "hi"
 mv struct Person {
   var int age
 }
-var Person p
+var p = Person(1)
 p.age = Array(1, 2)
 `;
 		const expected = [
@@ -245,7 +245,7 @@ p.age = Array(1, 2)
 mv struct Person {
   var Array<int> ages
 }
-var Person p
+var p = Person(Array(1))
 p.ages = 3
 `;
 		const expected = [
