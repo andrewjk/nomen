@@ -214,3 +214,75 @@ describe("accepted", () => {
 		expect(codes(source)).toEqual([]);
 	});
 });
+
+test("a rejected move is reported once", () => {
+	const { errors } = parse_program(`import System
+
+func f = (List<string> xs: xs.length > 0) {
+	const t = xs.at(0)
+	const w = mv t
+	Console.write_line(w)
+}
+pub func main = () {
+}
+`);
+	expect(errors.map((e) => e.code)).toEqual(["borrows_payload_still"]);
+});
+
+describe("a string that was moved into a variable is its own", () => {
+	test.each([
+		[
+			"from a match payload",
+			`mv enum Res { case ok(string text) case fail }
+func f = (mv Res p, out string) {
+	var res = "none"
+	match mv p {
+		case .ok(v) {
+			var w = mv v
+			res = mv w
+		}
+		case .fail { res = "failed" }
+	}
+	return res
+}
+`,
+		],
+		[
+			"from a field",
+			`func f = (ref N n, ref List<string> xs) {
+	var w = mv n.tag swap ""
+	n.tag = "z"
+	xs.push(mv w)
+}
+`,
+		],
+		[
+			"from a loop item",
+			`func f = (mv List<string> xs, ref List<string> ys) {
+	for mv x of xs {
+		const w = mv x
+		ys.push(mv w)
+	}
+}
+`,
+		],
+	])("%s", (_, source) => {
+		expect(codes(source)).toEqual([]);
+	});
+});
+
+describe("an array's loop item", () => {
+	test.each([
+		["is copied into a call", [], "xs.push(mv p)"],
+		["is copied into a variable that is set", [], 'var w = "a"\n\t\tw = mv p\n\t\txs.push(mv w)'],
+		["can't be moved to a new variable", ["borrows_payload_still"], "mv u = p\n\t\txs.push(mv u)"],
+	])("%s", (_, expected, body) => {
+		expect(
+			codes(`func f = (Array<string> ps, ref List<string> xs) {
+	for p of ps {
+		${body}
+	}
+}`),
+		).toEqual(expected);
+	});
+});

@@ -1577,15 +1577,16 @@ export default function check_function_call(
 				);
 			}
 		}
-		if (has_mov_keyword && param.node_type === "value") {
+		const is_borrowed_string =
+			has_mov_keyword &&
+			param.node_type === "value" &&
 			reject_borrowed_string_move(param as ValueNode, status);
-		}
 		// `f(mv r)` of a `ref` binding (an element borrow, a `with` binding):
 		// the alias is not the owner — the slot still holds the value and its
 		// owner frees it — so nothing can transfer through it.
 		if (has_mov_keyword && param_value && func_param.is_moved) {
 			const binding = status.values.findLast((v) => v.name === param_value);
-			if (binding?.is_ref_binding) {
+			if (binding?.is_ref_binding && !is_borrowed_string) {
 				add_error(
 					status,
 					"mv_of_ref",

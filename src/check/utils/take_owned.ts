@@ -250,23 +250,6 @@ export function reject_borrowed_unwrap(
  * (`mv v`, `return v`, `-> v`) needs a match that owns the value: reports a
  * match that doesn't, and returns true.
  */
-/**
- * `mv t` of a string that `t` only borrows (`const t = xs.at(0)`,
- * `view t = n.tag`): its owner would free it too.
- */
-export function reject_borrowed_string_move(value: ValueNode, status: CheckStatus): boolean {
-	if (value.is_case_move || value.takes_temp) return false;
-	const binding = status.values.findLast((v) => v.name === value.value);
-	if (!binding || binding.case_binding_of || !is_string_borrow(binding)) return false;
-	add_error(
-		status,
-		"borrows_payload_still",
-		`'${value.value}' is borrowed from '${binding.borrowed_from}', which still owns it, so it cannot be moved --> use '${value.value}.copy()'`,
-		value.start,
-	);
-	return true;
-}
-
 export function reject_borrowed_payload_move(value: ValueNode, status: CheckStatus): boolean {
 	if (value.is_case_move || value.takes_temp) return false;
 	// The arm `r!!`/`try` generates: reject_borrowed_unwrap reported it.
@@ -281,6 +264,34 @@ export function reject_borrowed_payload_move(value: ValueNode, status: CheckStat
 		status,
 		"borrows_payload_still",
 		`'${value.value}' borrows its payload from ${from}, which still owns it, so it cannot be moved --> ${fix}`,
+		value.start,
+	);
+	return true;
+}
+
+/**
+ * `mv t` of a string that `t` only borrows (`const t = xs.at(0)`,
+ * `view t = n.tag`): its owner would free it too.
+ */
+export function reject_borrowed_string_move(
+	value: ValueNode,
+	status: CheckStatus,
+	to_variable = false,
+): boolean {
+	if (value.is_case_move || value.takes_temp) return false;
+	const binding = status.values.findLast((v) => v.name === value.value);
+	if (!binding || binding.case_binding_of || !is_string_borrow(binding)) return false;
+	// `for p of array { xs.push(mv p) }` gives away a copy: the array keeps its
+	// own. A variable (`mv u = p`) would share the array's string instead.
+	if (!to_variable && binding.is_loop_item && !binding.is_ref_binding) return false;
+	const is_reported = status.errors.some(
+		(e) => e.code === "borrows_payload_still" && e.start === value.start,
+	);
+	if (is_reported) return true;
+	add_error(
+		status,
+		"borrows_payload_still",
+		`'${value.value}' is borrowed from '${binding.borrowed_from}', which still owns it, so it cannot be moved --> use '${value.value}.copy()'`,
 		value.start,
 	);
 	return true;

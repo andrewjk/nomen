@@ -1421,10 +1421,11 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 
 		// `var X b = mv a` (no swap) transfers ownership: the source `a` is moved
 		// and may not be used again until reassigned. (A swap revalidates it.)
+		// (`mv u = t` is only marked as a move after its value was checked.)
 		if (
 			decl.value?.node_type === "value" &&
 			decl.value.is_moved &&
-			!reject_borrowed_string_move(decl.value as ValueNode, status)
+			!reject_borrowed_string_move(decl.value as ValueNode, status, true)
 		) {
 			// B3: a bare (non-`mv`) parameter of an owning mv struct type is a
 			// borrow — no ownership transfer out of it is sound, swap or not
@@ -1555,7 +1556,9 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		]);
 		const edges = lent
 			? lent.flatMap((s) => (s.owner === undefined ? [] : [{ ...s, owner: s.owner }]))
-			: borrowed_edges(borrow_src, status, is_view);
+			: borrow_src?.is_moved && decl.type.name === "string" && !decl.type.is_array && !is_view
+				? [] // `var w = mv v` owns the string `v` gave up.
+				: borrowed_edges(borrow_src, status, is_view);
 		reject_same_scope_redeclaration(decl, status);
 		status.values.push({
 			declaration: declaration,
