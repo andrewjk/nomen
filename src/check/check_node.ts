@@ -67,6 +67,7 @@ import type CheckStatus from "./CheckStatus.ts";
 import { mark_holds_async_scoped } from "./utils/async_scoped_escape.ts";
 import { evaluate_comptime, rewrite_meta_name_chains } from "./utils/comptime.ts";
 import { forget_globals_after_destroy } from "./utils/global_facts.ts";
+import { forget_moves_from } from "./utils/moved_variables.ts";
 import name_branch_string from "./utils/name_branch_string.ts";
 
 export default function check_node(node: BaseNode, status: CheckStatus): boolean {
@@ -282,6 +283,7 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 			check_block_node(node as import("../nodes/NestedBlockNode.ts").default, status);
 			if (with_info) status.with_targets?.pop();
 			status.values.length = values_len;
+			forget_moves_from(values_len, status);
 			break;
 		}
 		case "pragma_for": {

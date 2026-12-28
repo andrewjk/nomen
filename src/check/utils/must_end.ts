@@ -8,6 +8,7 @@ import type WhileLoopNode from "../../nodes/WhileLoopNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import { expr_to_string } from "./flow_bounds.ts";
+import { is_moved, moved_from_key } from "./moved_variables.ts";
 import { clone_type } from "./tuple_struct.ts";
 
 /**
@@ -141,7 +142,7 @@ export function report_overwritten(place: BaseNode, type: Type, status: CheckSta
 	const func = status.current_function as FunctionNode | undefined;
 	// A constructor's stores are the first ones.
 	if (func?.name === "#init" && text.startsWith("self.")) return;
-	if (status.moved_variables?.has(text)) return;
+	if (is_moved(text, status)) return;
 	const bare = clone_type(type);
 	bare.is_ref = false;
 	const needs = must_end_how(bare, text, status);
@@ -216,7 +217,7 @@ export function report_unended(
 		// Borrowed bindings own nothing: bare/`ref` params, `ref` locals.
 		if (v.is_param && !v.is_moved) continue;
 		if (v.is_ref_binding || v.is_slot_borrow) continue;
-		if (status.moved_variables?.has(v.name)) continue;
+		if (is_moved(v.name, status)) continue;
 		const where =
 			exit === "scope"
 				? "before it goes out of scope"
@@ -253,7 +254,7 @@ function report_unended_fields(
 		status.structs.findLast((s) => s.name === name) ??
 		status.structs.findLast((s) => s.name === self.type.name);
 	for (const field of owner?.fields ?? []) {
-		if (status.moved_variables?.has(`self.${field.name}`)) continue;
+		if (is_moved(`self.${field.name}`, status)) continue;
 		const inner = must_end_struct(field.type, status);
 		const needs = must_end_how(field.type, field.name, status);
 		if (!needs) continue;
@@ -334,11 +335,12 @@ export function report_partially_ended(
 ): void {
 	if (contributors.length < 2 || status.is_library_instance) return;
 	const somewhere = new Set<string>();
-	for (const set of contributors) for (const name of set ?? []) somewhere.add(name);
-	for (const name of somewhere) {
-		if (contributors.every((set) => set?.has(name))) continue;
-		if (status.moved_variables?.has(name)) continue;
-		const v = status.values.findLast((x) => x.name === name);
+	for (const set of contributors) for (const key of set ?? []) somewhere.add(key);
+	for (const key of somewhere) {
+		if (contributors.every((set) => set?.has(key))) continue;
+		if (status.moved_variables?.has(key)) continue;
+		const { name, index } = moved_from_key(key);
+		const v = name.includes(".") ? undefined : status.values[index];
 		if (!v || (v.is_param && !v.is_moved)) continue;
 		const struct = must_end_struct(v.type, status);
 		const needs = must_end_how(v.type, name, status);

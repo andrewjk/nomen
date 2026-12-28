@@ -68,7 +68,7 @@ import is_sendable_type from "./utils/is_sendable_type.ts";
 import is_visible from "./utils/is_visible.ts";
 import isolated_status from "./utils/isolated_status.ts";
 import materialize_type from "./utils/materialize_type.ts";
-import { move_variable } from "./utils/moved_variables.ts";
+import { is_moved, move_variable } from "./utils/moved_variables.ts";
 import bind_named_args, { has_named_args } from "./utils/named_args.ts";
 import { accessor_context, decl_namespace } from "./utils/namespaces.ts";
 import {
@@ -568,7 +568,7 @@ function check_function_call_node_inner(node: FunctionCallNode, status: CheckSta
 			// A moved func value (its descriptor was transferred to another
 			// owner) cannot be called — same use-after-mv rule as a plain
 			// value read (check_value_node).
-			if (status.moved_variables?.has(node.name)) {
+			if (is_moved(node.name, status)) {
 				add_error(status, "use_after_mv", `Variable '${node.name}' used after mv`, node.start);
 				return false;
 			}
@@ -2193,7 +2193,7 @@ function check_magic_ctor_fn_value(
 				zero_arg_error();
 				return false;
 			}
-			if (status.moved_variables?.has(value.value)) {
+			if (is_moved(value.value, status)) {
 				add_error(status, "use_after_mv", `Variable '${value.value}' used after mv`, first.start);
 				return false;
 			}

@@ -13,6 +13,7 @@ import ValueNode from "../../nodes/ValueNode.ts";
 import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { ungroup } from "./hoist_array_temp.ts";
+import { forget_move } from "./moved_variables.ts";
 import {
 	is_owning_struct_type_requiring_move,
 	struct_needs_destroy,
@@ -303,7 +304,7 @@ export function take_yielded_variable(node: LetNode, status: CheckStatus): boole
 		read.value.is_moved = true;
 	}
 	node.value = bind_taken(read.value, status);
-	if (back) status.moved_variables?.delete(read.value.value);
+	if (back) forget_move(read.value.value, status);
 	return true;
 }
 

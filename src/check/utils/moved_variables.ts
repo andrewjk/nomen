@@ -3,31 +3,59 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { invalidate_view_borrows_of } from "./borrow.ts";
 
+/*
+ * `moved_variables` holds a key for each moved variable or field: its name and
+ * which of `values` it is, so that a variable declared later with the same name
+ * has nothing to do with it. A partial move is of `root.field`
+ * (utils/partial_moves.ts).
+ */
+
+export function move_key(name: string, status: CheckStatus): string {
+	const dot = name.indexOf(".");
+	const root = dot < 0 ? name : name.slice(0, dot);
+	return `${status.values.findLastIndex((v) => v.name === root)}:${name}`;
+}
+
+/** The name in a key, and the place in `values` of the variable it's about. */
+export function moved_from_key(key: string): { name: string; index: number } {
+	const colon = key.indexOf(":");
+	return { name: key.slice(colon + 1), index: Number(key.slice(0, colon)) };
+}
+
+/** Whether `name`, a variable or `root.field`, has been moved. */
+export function is_moved(name: string, status: CheckStatus): boolean {
+	return !!status.moved_variables?.size && status.moved_variables.has(move_key(name, status));
+}
+
+export function record_move(name: string, status: CheckStatus): void {
+	(status.moved_variables ??= new Set()).add(move_key(name, status));
+}
+
+/** `name` has a new value. */
+export function forget_move(name: string, status: CheckStatus): void {
+	status.moved_variables?.delete(move_key(name, status));
+}
+
+/** The variables declared from `base` on are out of scope. */
+export function forget_moves_from(base: number, status: CheckStatus): void {
+	for (const key of status.moved_variables ?? []) {
+		if (moved_from_key(key).index >= base) status.moved_variables!.delete(key);
+	}
+}
+
 /**
- * The moved names in `scoped_status` whose innermost declaration predates
- * `scope_base` (the enclosing scope's `values` length when the clone was
- * taken) — i.e. names that refer to a variable visible OUTSIDE the cloned
- * region. `moved_variables` is keyed by name, not by declaration, so a
- * body-local declaration that shadows (or merely reuses) an enclosing name
- * would otherwise leak its move past the declaration's own scope and move
- * the enclosing scope's unrelated variable.
+ * The moves in `scoped` of variables declared before `scope_base` (the enclosing
+ * scope's `values` length when the clone was taken), so visible outside it.
  */
 export function outer_scope_moved(
 	scoped: CheckStatus,
 	scope_base: number,
 ): Set<string> | undefined {
-	if (!scoped.moved_variables?.size) return undefined;
-	let filtered: Set<string> | undefined;
-	for (const name of scoped.moved_variables) {
-		// A partial move is keyed `root.field` (utils/partial_moves.ts).
-		const root = name.includes(".") ? name.slice(0, name.indexOf(".")) : name;
-		const idx = scoped.values.findLastIndex((v) => v.name === root);
-		if (idx >= 0 && idx < scope_base) {
-			filtered ??= new Set();
-			filtered.add(name);
-		}
-	}
-	return filtered;
+	const outer = [...(scoped.moved_variables ?? [])].filter((key) => {
+		const { index } = moved_from_key(key);
+		return index >= 0 && index < scope_base;
+	});
+	return outer.length ? new Set(outer) : undefined;
 }
 
 /**
@@ -72,7 +100,7 @@ export function intersect_moved_variables(
  * is the new owner's now, which can free it without `name` being mentioned.
  */
 export function move_variable(name: string, status: CheckStatus): void {
-	(status.moved_variables ??= new Set()).add(name);
+	record_move(name, status);
 	invalidate_view_borrows_of(status, name);
 }
 
@@ -190,8 +218,9 @@ export function reconcile_loop_moves(
 	if (body_kind === undefined || body_kind === "continue") {
 		for (const name of at_end ?? []) repeats.add(name);
 	}
-	for (const name of repeats) {
-		if (status.moved_variables?.has(name)) continue;
+	for (const key of repeats) {
+		if (status.moved_variables?.has(key)) continue;
+		const { name } = moved_from_key(key);
 		add_error(
 			status,
 			"moved_inside_loop",

@@ -10,6 +10,7 @@ import { reject_constrained_function_value } from "./utils/constrained_function.
 import { find_mono_enum, monomorphize_enum } from "./utils/enum_mono.ts";
 import { const_literal, enclosing_const_declaration } from "./utils/literal_const.ts";
 import { note_borrow_read } from "./utils/loop_borrows.ts";
+import { is_moved } from "./utils/moved_variables.ts";
 import { is_partially_moved } from "./utils/partial_moves.ts";
 import { reject_borrowed_payload_move } from "./utils/take_owned.ts";
 import { enforce_not_lent_by_ref } from "./utils/task_lends.ts";
@@ -107,7 +108,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 		}
 	}
 
-	if (status.moved_variables?.has(node.value)) {
+	if (is_moved(node.value, status)) {
 		add_error(status, "use_after_mv", `Variable '${node.value}' used after mv`, node.start);
 		return false;
 	}
@@ -181,7 +182,7 @@ export default function check_value_node(node: ValueNode, status: CheckStatus): 
 	const is_replaced = status.is_assignment_target && status.access_target !== node;
 	// A payload goes with the matched variable when that is moved.
 	if (decl_value?.case_binding_of && !decl_value.borrow_invalidated && !is_replaced) {
-		const taken = edges_of(decl_value).find((e) => status.moved_variables?.has(e.owner));
+		const taken = edges_of(decl_value).find((e) => is_moved(e.owner, status));
 		if (taken) {
 			decl_value.borrow_invalidated = true;
 			decl_value.invalidated_by = taken.owner;

@@ -22,6 +22,7 @@ import { derive_receiver_field_set, ensure_ref_param_write } from "./utils/field
 import { check_destroy_views, forget_globals_at_entry } from "./utils/global_facts.ts";
 import { runs_in_started_task } from "./utils/global_facts.ts";
 import materialize_type from "./utils/materialize_type.ts";
+import { record_move } from "./utils/moved_variables.ts";
 import { nrvo_with_fields } from "./utils/nrvo_fields.ts";
 import { has_captures, promote_static_array_literals } from "./utils/static_array_literals.ts";
 import { check_returns_on_every_path } from "./utils/unset_values.ts";
@@ -393,8 +394,7 @@ export default function check_function_node(func: FunctionNode, status: CheckSta
 	if (func.is_closure && func.captures?.length) {
 		for (const cap of func.captures) {
 			if (!cap.is_move) continue;
-			if (!status.moved_variables) status.moved_variables = new Set();
-			status.moved_variables.add(cap.name);
+			record_move(cap.name, status);
 		}
 	}
 

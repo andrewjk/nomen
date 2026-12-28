@@ -117,7 +117,7 @@ import proves_linearly from "./utils/linear_proof.ts";
 import { literal_array_length, literal_length_of } from "./utils/literal_length.ts";
 import materialize_type from "./utils/materialize_type.ts";
 import { may_store_param } from "./utils/may_store_param.ts";
-import { move_variable } from "./utils/moved_variables.ts";
+import { is_moved, move_variable } from "./utils/moved_variables.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
 	accessor_context,
@@ -1621,7 +1621,7 @@ export default function check_function_call(
 							`cannot transfer ownership out of parameter '${param_value}' — a bare string parameter is a borrow; use '${param_value}.copy()', or declare it 'mv' (and pass it with 'mv' at the call site)`,
 							param.start,
 						);
-					} else if (!status.moved_variables?.has(param_value)) {
+					} else if (!is_moved(param_value, status)) {
 						enforce_root_not_frozen(param_value, status, param.start);
 						move_variable(param_value, status);
 					}

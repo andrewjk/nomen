@@ -75,6 +75,7 @@ import { hoist_array_temp, is_owned_array_call, ungroup } from "./utils/hoist_ar
 import { is_indexable_slot_write, keeps_element_borrows } from "./utils/indexable.ts";
 import is_visible from "./utils/is_visible.ts";
 import { note_view_field_read } from "./utils/loop_borrows.ts";
+import { is_moved } from "./utils/moved_variables.ts";
 import { report_dropped_elements } from "./utils/must_end.ts";
 import bind_named_args from "./utils/named_args.ts";
 import {
@@ -240,7 +241,7 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 	forward_wrapper_access(node, status);
 	if (field_of_value && !node.partial_move) {
 		const key = `${(node.target as ValueNode).value}.${(node.access as AccessFieldNode).name}`;
-		if (status.moved_variables?.has(key)) {
+		if (is_moved(key, status)) {
 			add_error(status, "use_after_mv", `Variable '${key}' used after mv`, node.start);
 			return false;
 		}

@@ -6,6 +6,7 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { is_moved, move_key, record_move } from "./moved_variables.ts";
 
 /**
  * Partial moves: `mv root.field` (no swap) takes one field out of a value the
@@ -39,7 +40,7 @@ export function check_partial_move(
 	// Calls can be checked more than once (overload resolution, re-checks,
 	// sometimes on a throwaway status clone): re-record, don't re-judge.
 	if (access.partial_move) {
-		(status.moved_variables ??= new Set()).add(`${root}.${field}`);
+		record_move(`${root}.${field}`, status);
 		return {};
 	}
 	const binding = status.values.findLast((v) => v.name === root);
@@ -83,10 +84,10 @@ export function check_partial_move(
 		};
 	}
 	const key = `${root}.${field}`;
-	if (status.moved_variables?.has(key) || status.moved_variables?.has(root)) {
+	if (is_moved(key, status) || is_moved(root, status)) {
 		return { error: { code: "use_after_mv", message: `Variable '${key}' used after mv` } };
 	}
-	(status.moved_variables ??= new Set()).add(key);
+	record_move(key, status);
 	access.partial_move = true;
 	return {};
 }
@@ -94,7 +95,6 @@ export function check_partial_move(
 /** Whether any field of `root` has been moved out. */
 export function is_partially_moved(root: string, status: CheckStatus): boolean {
 	if (!status.moved_variables?.size) return false;
-	const prefix = `${root}.`;
-	for (const name of status.moved_variables) if (name.startsWith(prefix)) return true;
-	return false;
+	const prefix = `${move_key(root, status)}.`;
+	return [...status.moved_variables].some((key) => key.startsWith(prefix));
 }

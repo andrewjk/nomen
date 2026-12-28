@@ -4,6 +4,7 @@ import type FunctionNode from "../../nodes/FunctionNode.ts";
 import Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
+import { record_move } from "./moved_variables.ts";
 import { finisher_list, must_end_element, must_end_struct } from "./must_end.ts";
 import { is_class_type, is_owning_struct_type_requiring_move } from "./ownership.ts";
 import { struct_has_view_fields } from "./view_fields.ts";
@@ -65,8 +66,7 @@ export function move_closure_source(node: BaseNode | undefined, status: CheckSta
 	if (!name) return;
 	const sv = status.values.findLast((v) => v.name === name);
 	if (!sv?.owns_closure) return;
-	if (!status.moved_variables) status.moved_variables = new Set();
-	status.moved_variables.add(name);
+	record_move(name, status);
 	// Stamp the node so the backends route it through the existing mv
 	// machinery (splice/mark-moved) rather than copying the descriptor.
 	(node as { is_moved?: boolean }).is_moved = true;

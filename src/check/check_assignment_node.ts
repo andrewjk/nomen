@@ -83,7 +83,7 @@ import { lock_escape_message, lock_root_of } from "./utils/lock_borrow.ts";
 import { note_retaken } from "./utils/loop_borrows.ts";
 import { record_loop_store } from "./utils/loop_induction.ts";
 import { value_may_be_null } from "./utils/may_be_null.ts";
-import { move_variable } from "./utils/moved_variables.ts";
+import { forget_move, is_moved, move_variable } from "./utils/moved_variables.ts";
 import { report_overwritten } from "./utils/must_end.ts";
 import { mv_type_error } from "./utils/mv_rule.ts";
 import null_chain_field_copy_error from "./utils/null_chain_field_copy.ts";
@@ -430,9 +430,9 @@ export default function check_assignment_node(
 	if (
 		!is_compound &&
 		assign.left_value.node_type === "value" &&
-		status.moved_variables?.has((assign.left_value as ValueNode).value)
+		is_moved((assign.left_value as ValueNode).value, status)
 	) {
-		status.moved_variables.delete((assign.left_value as ValueNode).value);
+		forget_move((assign.left_value as ValueNode).value, status);
 		reinit_after_move = true;
 		const donor_node = status.move_donor_nodes?.get((assign.left_value as ValueNode).value);
 		if (donor_node) donor_node.donor_reinit = true;
