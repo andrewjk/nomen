@@ -390,6 +390,14 @@ function __parse_float32_or_null(text) {
 	return Number.isFinite(v) && !Number.isFinite(narrow) ? null : narrow;
 }
 
+// A list or a map with a trait an \`extend\` gives it (library_traits.ts).
+function __with_type(value, table) {
+	if (value && typeof value === "object" && !value.$type) {
+		Object.defineProperty(value, "$type", { value: table });
+	}
+	return value;
+}
+
 function __dispatch(self, name, ...args) {
 	const table = self && self.$type;
 	const fn = table && table[name];
@@ -759,6 +767,10 @@ function __sb_take_since(sb, mark) {
 // store, and closure capture. JS objects are by reference, so the builders
 // wrap those transfers in this deep clone.
 function __copy(value) {
+	const out = __copy_value(value);
+	return value && value.$type ? __with_type(out, value.$type) : out;
+}
+function __copy_value(value) {
 	if (Array.isArray(value)) return value.map(__copy);
 	if (value instanceof __VMap) return new __VMap([...value].map(([k, v]) => [__copy(k), __copy(v)]));
 	if (value instanceof __VSet) return new __VSet([...value].map(__copy));

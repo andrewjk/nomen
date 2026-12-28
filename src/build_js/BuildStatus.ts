@@ -94,6 +94,10 @@ export default interface BuildStatus {
 	/** On-demand library lowering: emitted code, pending declarations, and the
 	 *  set of declarations already emitted. */
 	library_code: string;
+	/** An `extend` gives a library type a trait (library_traits.ts). */
+	has_extended_library?: boolean;
+	/** The method tables of the library types it gives one, by name. */
+	library_tables: Map<string, string>;
 	library_method_queue: { struct: StructNode; func: FunctionNode }[];
 	library_init_queue: StructNode[];
 	library_function_queue: FunctionNode[];
@@ -113,6 +117,7 @@ export function create_status(root: BaseNode): BuildStatus {
 		traits: [],
 		temp: 0,
 		library_code: "",
+		library_tables: new Map(),
 		library_method_queue: [],
 		library_init_queue: [],
 		library_function_queue: [],

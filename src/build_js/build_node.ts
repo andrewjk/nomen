@@ -20,6 +20,7 @@ import type ReturnNode from "../nodes/ReturnNode.ts";
 import type SpawnNode from "../nodes/SpawnNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type TodoNode from "../nodes/TodoNode.ts";
+import type TraitNode from "../nodes/TraitNode.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import type WhileLoopNode from "../nodes/WhileLoopNode.ts";
 import build_access_node from "./build_access_node.ts";
@@ -43,13 +44,16 @@ import build_operation_node from "./build_operation_node.ts";
 import build_panic_node from "./build_panic_node.ts";
 import build_return_node from "./build_return_node.ts";
 import build_struct_node from "./build_struct_node.ts";
+import { build_trait_defaults } from "./build_struct_node.ts";
 import { build_switch_expression } from "./build_switch_node.ts";
 import { build_switch_statement } from "./build_switch_node.ts";
 import build_todo_node from "./build_todo_node.ts";
 import build_value_node from "./build_value_node.ts";
 import build_while_loop_node from "./build_while_loop_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
+import { with_trait_table } from "./library_traits.ts";
 import { source_map_marker } from "./source_map.ts";
+import { stamped_type } from "./types.ts";
 
 /** A source-map marker in front of a call expression in a debug build:
  *  the debugger can then stop on, and step into, each call of a statement
@@ -242,6 +246,14 @@ export function branch_body(
 
 /** Emit the JS expression text for a Nomen expression node. */
 export function expr(node: BaseNode, status: BuildStatus): string {
+	const text = expr_text(node, status);
+	const makes_value =
+		node.node_type === "func_call" ||
+		(node.node_type === "access" && (node as AccessNode).access.node_type === "access_func");
+	return makes_value ? with_trait_table(text, stamped_type(node), status) : text;
+}
+
+function expr_text(node: BaseNode, status: BuildStatus): string {
 	switch (node.node_type) {
 		case "value":
 			return build_value_node(node as ValueNode, status);
@@ -360,9 +372,11 @@ export function stmt(node: BaseNode, status: BuildStatus): void {
 		case "struct":
 			build_struct_node(node as StructNode, status);
 			return;
+		case "trait":
+			build_trait_defaults(node as TraitNode, status);
+			return;
 		case "enum":
 		case "bitset":
-		case "trait":
 		case "extend":
 		case "import":
 			// Declarations with no JS emission. Using their members falls back

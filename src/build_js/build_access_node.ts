@@ -9,7 +9,7 @@ import type RootNode from "../nodes/RootNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
 import type Type from "../nodes/Type.ts";
 import { expr } from "./build_node.ts";
-import { zeroed_value } from "./build_struct_node.ts";
+import { default_methods, zeroed_value } from "./build_struct_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import call_with_refs from "./call_with_refs.ts";
 import { enum_case_value } from "./enums.ts";
@@ -30,7 +30,7 @@ import {
 	string_builder_method,
 } from "./library.ts";
 import { is_native_library_type, library_method, library_method_call } from "./library_queue.ts";
-import { user_call_label, user_method_label } from "./names.ts";
+import { method_label, user_call_label, user_method_label } from "./names.ts";
 import { copy_if_value_struct, stamped_type } from "./types.ts";
 import { kind_of, type_name_of } from "./types.ts";
 
@@ -149,6 +149,19 @@ function build_method_call(
 				arg_exprs,
 				status,
 			),
+		);
+	}
+
+	// A method the receiver's type takes from a trait as it is.
+	const from = status.traits.find((t) => !!added && t.functions.includes(added));
+	const through_trait = status.traits.some((t) => t.name === target_type);
+	if (from && !through_trait && default_methods(from).includes(added!)) {
+		return call_with_refs(
+			status,
+			access.params,
+			access.ref_param_indices,
+			(arg_exprs) =>
+				`${method_label(from.name, name)}(${[expr(target, status), ...arg_exprs].join(", ")})`,
 		);
 	}
 

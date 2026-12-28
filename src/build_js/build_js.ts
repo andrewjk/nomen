@@ -56,7 +56,8 @@ export default function build_js(root: BaseNode, options?: JsBuildOptions): Buil
 	// Library code referenced by the program is lowered on demand into its own
 	// top-level buffer (function declarations hoist, so it can precede `main()`).
 	emit_library_queue(status);
-	let code = `${runtime(options?.target ?? "node")}${status.library_code}${status.code}`;
+	const tables = [...status.library_tables].map(([name, table]) => `const ${name} = ${table};\n`);
+	let code = `${runtime(options?.target ?? "node")}${tables.join("")}${status.library_code}${status.code}`;
 	let source_map: string | undefined;
 	if (status.debug_map) {
 		const mapped = finalize_source_map(code, status.debug_map, options?.debug?.file);
@@ -106,6 +107,7 @@ function collect_types(root: BaseNode, status: BuildStatus): void {
 		if (node.node_type === "struct") {
 			if (is_library) status.library_structs.push(node as StructNode);
 			else status.structs.push(node as StructNode);
+			if (is_library && (node as StructNode).extended_traits) status.has_extended_library = true;
 		}
 		if (node.node_type === "enum") {
 			status.enums.push(node as EnumNode);

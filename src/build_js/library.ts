@@ -414,6 +414,10 @@ export function stable_list_method(name: string, list: string, args: string[]): 
 			return `__list_at_or(${list}, ${args[0]}, ${args[1]})`;
 		case "at_or_null":
 			return `__at_or_null(${list}, ${args[0]})`;
+		case "set":
+			return `(${list}[Number(${args[0]})] = ${args[1]})`;
+		case "truncate":
+			return `(${list}.length = Math.min(${list}.length, Number(${args[0]})))`;
 		case "copy":
 			return `__copy(${list})`;
 	}

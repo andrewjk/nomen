@@ -2,13 +2,21 @@ import { mono_type_name } from "../build_common/mono_name.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import type StructNode from "../nodes/StructNode.ts";
+import type TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
 import type ValueNode from "../nodes/ValueNode.ts";
 import { boxed_param_signature, emit_ref_prologue } from "./build_function_node.ts";
 import { emit, emit_function_statements, expr } from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { library_base_name } from "./library.ts";
-import { init_body_label, init_label, js_name, type_label, user_method_label } from "./names.ts";
+import {
+	init_body_label,
+	init_label,
+	js_name,
+	method_label,
+	type_label,
+	user_method_label,
+} from "./names.ts";
 import { copy_if_value_struct } from "./types.ts";
 
 /**
@@ -75,6 +83,9 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		table_names.add(func.name);
 		methods.push(`${js_name(func.name)}: ${user_method_label(node, func)}`);
 	}
+	for (const [name, label] of trait_defaults(node.traits, status)) {
+		if (!table_names.has(name)) methods.push(`${js_name(name)}: ${label}`);
+	}
 	emit(status, `const ${type_label(node.name)} = { ${methods.join(", ")} };`);
 
 	// `#init` bodies run from the constructor IIFE (see init_body_label); they
@@ -86,8 +97,34 @@ export default function build_struct_node(node: StructNode, status: BuildStatus)
 		});
 }
 
+/** Emit the methods a trait gives a body: every type that has the trait and
+ *  doesn't write its own shares them, since they call the rest through `self`. */
+export function build_trait_defaults(trait: TraitNode, status: BuildStatus): void {
+	for (const func of default_methods(trait)) {
+		emit_method(undefined, func, status, method_label(trait.name, func.name));
+	}
+}
+
+/** The name and label of each method that `traits` give a body. */
+export function trait_defaults(traits: string[], status: BuildStatus): [string, string][] {
+	return traits.flatMap((name) => {
+		const trait = status.traits.find((t) => t.name === name);
+		if (!trait) return [];
+		return default_methods(trait).map((f): [string, string] => [
+			f.name,
+			method_label(trait.name, f.name),
+		]);
+	});
+}
+
+/** (A generic trait's are copied to each type that has it.) */
+export function default_methods(trait: TraitNode): FunctionNode[] {
+	if (trait.is_library || trait.type_params.length) return [];
+	return trait.functions.filter((f) => f.has_body && !f.is_generic && !f.name.startsWith("#"));
+}
+
 function emit_method(
-	struct: StructNode,
+	struct: StructNode | undefined,
 	func: FunctionNode,
 	status: BuildStatus,
 	label?: string,
@@ -99,7 +136,7 @@ function emit_method(
 	status.ref_params = new Set();
 	status.slot_aliases = undefined;
 	const params = func.params.map((param) => boxed_param_signature(param, status)).join(", ");
-	emit(status, `function ${label ?? user_method_label(struct, func)}(${params}) {`);
+	emit(status, `function ${label ?? user_method_label(struct!, func)}(${params}) {`);
 	status.indent += 1;
 	for (const param of func.params) emit_ref_prologue(param, status);
 	emit_function_statements(func.statements, status, func);
