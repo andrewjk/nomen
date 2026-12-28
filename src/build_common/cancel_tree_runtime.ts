@@ -16,8 +16,9 @@ export function cancel_cell_runtime(): string {
 	return `// A new task's cancel cell { flag, parent cell, refs, deadline }, parented
 // on the constructing task's cell. The deadline (absolute CLOCK_REALTIME ms,
 // 0 for none) is an \`async(timeout = N)\` block's: past it the cell reads as
-// cancelled.
-static unsigned long long *__nomen_cancel_cell_new(void) {
+// cancelled. Not inlined: a coroutine that starts a task after a park would
+// read a stale thread-local address (see __nomen_set_cancel_flag).
+static __attribute__((noinline)) unsigned long long *__nomen_cancel_cell_new(void) {
 	unsigned long long *c = (unsigned long long *)malloc(4 * sizeof(unsigned long long));
 	unsigned long long *parent = __nomen_current_cancel_flag;
 	c[0] = 0;

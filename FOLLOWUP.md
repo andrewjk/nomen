@@ -691,16 +691,6 @@ through dlopen'd OpenSSL over the accepted socket. Still open:
 - **The OpenSSL server path has only run on macOS** (`--platform linux` with
   Homebrew's libssl, as the client path did), not on a real Linux machine.
 
-## tcp_scale segfaults about 1 run in 100 (C backend)
-
-`test/tcp.test.ts` "many concurrent fiber connections echo on few workers"
-(test/out/c/tcp_scale) segfaulted once in a full-suite run. Rerunning the
-binary crashes roughly 1 in 30–150 runs, and a build from 758085c0 (before the
-netpoller deadlines) crashes at the same rate, so it predates them. It doesn't
-reproduce under lldb (timing), and macOS wrote no crash report for it. 64
-client fibers and 64 handler fibers on few workers; suspect a fiber/netpoller
-wake race.
-
 ## Headerless wrappers for sub-word nullable scalars (`bool?`, `char?`, `int8?`, …)
 
 `is_headerless` drops the vtable word from non-owning nullable wrappers whose
