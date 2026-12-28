@@ -6,6 +6,7 @@ import build_node from "./build_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import c_function_name from "./utils/c_function_name.ts";
 import c_type from "./utils/c_type.ts";
+import panic_code from "./utils/panic_code.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 
 export default function build_cast_node(node: CastNode, status: BuildStatus) {
@@ -31,7 +32,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 	// ownership (`<Enum>_copy` deep-copies the active case's payloads; no
 	// move-zero, no moved stamping). `base_to_case` compares the value's tag
 	// against the case's ORIGINAL declaration index first and panics on
-	// variant mismatch — printf + exit, the build_panic_node shape. A
+	// variant mismatch — the build_panic_node shape. A
 	// zero-payload case is a bare tag word on both sides (no `.tag` field,
 	// no copy function): narrowing compares the word itself, widening is the
 	// same bits. Function scope only: the statement expression needs a
@@ -61,7 +62,7 @@ export default function build_cast_node(node: CastNode, status: BuildStatus) {
 				// typedef-mangled); the mono value's tag equals it (tag_index).
 				const tag_constant = `${parent}_${mono.cases[0]?.name ?? ""}`;
 				const tag_expr = parent_enum.has_associated_data ? `${temp}.tag` : temp;
-				status.code += `if (${tag_expr} != ${tag_constant}) { printf("${CASE_CAST_PANIC_MESSAGE}\\n"); exit(EXIT_FAILURE); }\n`;
+				status.code += `if (${tag_expr} != ${tag_constant}) { ${panic_code(CASE_CAST_PANIC_MESSAGE)}}\n`;
 				if (parent_enum.has_associated_data) {
 					status.code += `${dst_c}_copy(*(${dst_c} *)&${temp}); })\n`;
 				} else {

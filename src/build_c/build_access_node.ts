@@ -71,6 +71,7 @@ import {
 import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import is_decaying_array_arg, { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import deep_array_copy_c from "./utils/deep_array_copy.ts";
+import panic_code from "./utils/panic_code.ts";
 import { with_ref_nullable_args } from "./utils/ref_nullable_args.ts";
 import { with_ref_string_args } from "./utils/ref_string_args.ts";
 import { emit_boxed_value_struct_c, try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
@@ -394,7 +395,7 @@ function build_plain_array_checked_read(
 		status.code += `; (${in_range}) ? ${plain.recv}[${index}] : _atf_${id}; })`;
 		return true;
 	}
-	status.code += `; if (!(${in_range})) { printf("index out of range\\n"); exit(EXIT_FAILURE); } `;
+	status.code += `; if (!(${in_range})) { ${panic_code("index out of range")}} `;
 	status.code += `${plain.recv}[${index}]; })`;
 	return true;
 }

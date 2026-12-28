@@ -3189,35 +3189,91 @@ Console.write("\\{apply(func (ref P p, ref int n) {
 		{ js: true },
 	);
 
+	/** Build `source` as its own program, and return a way to run it. */
+	function build_panic_program(source: string, name: string, arch: "aarch64" | "c") {
+		const parsed = parse_raw(source, { arch });
+		expect(parsed.errors).toEqual([]);
+		const result = build(parsed.root, { arch, audit: false });
+		const folder = path.resolve("test", "out", arch, name);
+		fs.mkdirSync(folder, { recursive: true });
+		const ext = process.platform === "darwin" ? ".m" : ".c";
+		const files = [path.join(folder, arch === "aarch64" ? "main.s" : `main${ext}`)];
+		fs.writeFileSync(files[0], postprocess_macos(result.code, false, arch));
+		if (result.headers) fs.writeFileSync(path.join(folder, "main.h"), result.headers);
+		if (result.companion) {
+			files.push(path.join(folder, `main_companion${ext}`));
+			fs.writeFileSync(files[1], result.companion);
+		}
+		const out = path.join(folder, "main.out");
+		execSync(`clang${C_SEMANTICS_FLAGS_STR} -o ${out} ${files.join(" ")}`);
+		return (...args: string[]) => spawnSync(out, args, { encoding: "utf-8", timeout: 30_000 });
+	}
+
 	test("a panic keeps the output written before it", () => {
 		for (const arch of ["aarch64", "c"] as const) {
-			const parsed = parse_raw(
+			const run = build_panic_program(
 				`import System
 pub func main = () {
 	Console.write_line("before")
 	const xs = List<int>()
 	Console.write_line("\\{xs.at_or_panic(3)}")
 }`,
-				{ arch },
-			);
-			expect(parsed.errors).toEqual([]);
-			const result = build(parsed.root, { arch, audit: false });
-			const folder = path.resolve("test", "out", arch, "panic_keeps_output");
-			fs.mkdirSync(folder, { recursive: true });
-			const ext = process.platform === "darwin" ? ".m" : ".c";
-			const files = [path.join(folder, arch === "aarch64" ? "main.s" : `main${ext}`)];
-			fs.writeFileSync(files[0], postprocess_macos(result.code, false, arch));
-			if (result.headers) fs.writeFileSync(path.join(folder, "main.h"), result.headers);
-			if (result.companion) {
-				files.push(path.join(folder, `main_companion${ext}`));
-				fs.writeFileSync(files[1], result.companion);
-			}
-			const out = path.join(folder, "main.out");
-			execSync(`clang${C_SEMANTICS_FLAGS_STR} -o ${out} ${files.join(" ")}`);
-			const run = spawnSync(out, { encoding: "utf-8", timeout: 30_000 });
+				"panic_keeps_output",
+				arch,
+			)();
 			expect(run.status, arch).toBe(1);
-			expect(run.stdout, arch).toContain("before");
-			expect(run.stdout + run.stderr, arch).toContain("index out of range");
+			expect(run.stdout, arch).toBe("before\n");
+			expect(run.stderr, arch).toBe("index out of range\n");
+		}
+	});
+
+	// C used the message as `printf`'s format, so a `%` in it could crash the
+	// program, and printed it to stdout.
+	test("every kind of panic prints its message as it is, to stderr", () => {
+		const source = `import System
+
+mv enum Res {
+	case err(string message)
+	case ok(int value)
+}
+
+func fail = (int kind) {
+	if kind == 1 {
+		panic("50%s done %d%% %n")
+	}
+	if kind == 2 {
+		todo("100%s later %n")
+	}
+	if kind == 3 {
+		var Res r = Res.err("boom".copy())
+		var Res.ok narrow = r as Res.ok
+	}
+	if kind == 4 {
+		const int[3] numbers = [1, 2, 3]
+		Console.write_line("\\{numbers.at_or_panic(kind)}")
+	}
+}
+
+pub func main = (Init init) {
+	Console.write_line("before")
+	fail(init.argv.length)
+}`;
+		const messages = [
+			"50%s done %d%% %n",
+			"100%s later %n",
+			"base to case conversion: the value carries a different variant",
+			"index out of range",
+		];
+		for (const arch of ["aarch64", "c"] as const) {
+			const run_program = build_panic_program(source, "panic_messages", arch);
+			// `argv` starts with the program, so its length is one more.
+			messages.forEach((message, i) => {
+				const run = run_program(...Array<string>(i).fill("x"));
+				const label = `${arch}: ${message}`;
+				expect(run.status, label).toBe(1);
+				expect(run.stdout, label).toBe("before\n");
+				expect(run.stderr, label).toBe(`${message}\n`);
+			});
 		}
 	});
 });

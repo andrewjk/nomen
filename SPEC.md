@@ -6973,8 +6973,8 @@ pub func main = (Init init) {
 }
 ```
 
-A normal return exits with status 0. `panic("message")` prints the message and
-ends the program with a non-zero status, and `todo("...")` does the same. A test
+A normal return exits with status 0. `panic("message")` prints the message to
+stderr and ends the program with a non-zero status, and `todo("...")` does the same. A test
 file (below) needs no `main`, because the test harness supplies one.
 
 ## Testing
