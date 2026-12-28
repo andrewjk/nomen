@@ -1118,12 +1118,15 @@ function evaluate_operation(
 		const max_v = vhi! - 1 + offset;
 		const min_v = vlo! + offset;
 
+		// It may hold for some values of a range on the right, and not for others.
+		const is_doubtful = only_certain || r_max > r;
+
 		switch (op.op) {
 			case "<":
 				// v + c < r  ⟺  max(v + c) < r  (strict)
 				if (max_v < r) return true;
 				if (max_v === r) return "unsafe";
-				return only_certain && !(min_v >= r_max) ? undefined : false;
+				return is_doubtful && !(min_v >= r_max) ? undefined : false;
 			case "<=":
 				if (max_v <= r) return true;
 				return undefined;
@@ -1133,7 +1136,7 @@ function evaluate_operation(
 			case ">=":
 				if (min_v >= r_max) return true;
 				if (min_v >= r) return undefined;
-				return only_certain && !(max_v < r) ? undefined : false;
+				return is_doubtful && !(max_v < r) ? undefined : false;
 			default:
 				return undefined;
 		}
