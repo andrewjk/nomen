@@ -15,6 +15,7 @@ import FunctionNode from "../nodes/FunctionNode.ts";
 import LetNode from "../nodes/LetNode.ts";
 import NestedBlockNode from "../nodes/NestedBlockNode.ts";
 import type ParameterNode from "../nodes/ParameterNode.ts";
+import type RootNode from "../nodes/RootNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
@@ -29,9 +30,9 @@ import { BOX_MARKER } from "./utils/box.ts";
 import { summarize_functions } from "./utils/callee_effects.ts";
 import { rewrite_meta_name_chains, expand_file_scope_pragmas } from "./utils/comptime.ts";
 import { synthesize_copy_methods } from "./utils/copy_synthesis.ts";
-import { starts_late } from "./utils/declared_facts.ts";
 import { synthesize_enum_methods } from "./utils/enum_methods.ts";
 import { forget_globals_after_destroy } from "./utils/global_facts.ts";
+import { check_global_order } from "./utils/global_order.ts";
 import { package_of } from "./utils/is_visible.ts";
 import { check_reserved_marker_name } from "./utils/marker_traits.ts";
 import materialize_type from "./utils/materialize_type.ts";
@@ -217,7 +218,10 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	rewrite_meta_name_chains(node.statements, status);
 	if (push_body) status.stack.pop();
 
-	if (node.node_type === "root") summarize_functions(status);
+	if (node.node_type === "root") {
+		summarize_functions(status);
+		check_global_order(node as RootNode, status);
+	}
 
 	// The arm of an if/switch/match EXPRESSION yields its last `let`
 	// statement (a `->` value): that value is used — bound, returned,
@@ -489,7 +493,6 @@ function gather_top_level_consts(block: BlockNode, status: CheckStatus) {
 			start: decl.start,
 			constraint: decl.constraint,
 			is_global: true,
-			is_set_late: starts_late(decl.value, status) || undefined,
 			is_hoisted: true,
 		});
 	}

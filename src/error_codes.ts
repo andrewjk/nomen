@@ -282,6 +282,7 @@ export const ERROR_CODES = {
 	generic_needs_instantiation: "error",
 	generic_type_needs_arguments: "error",
 	global_argument_changed: "error",
+	global_used_before_set: "error",
 	if_case_needs_literal_name: "error",
 	if_condition_not_bool: "error",
 	if_expression_needs_else: "error",

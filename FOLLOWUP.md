@@ -1296,12 +1296,3 @@ gives null.) No integer or index fact comes from a float, so nothing reads bad m
 A trait's field may have a constraint its conformer's field lacks, so reading `t.m` through
 the trait proves nothing. If conformers had to declare the same one, as they do for a
 `var` field a trait's holder writes, it could (2026-12-27).
-
-## A global may be read before it is set
-
-`var first = early()` runs `early` before the globals below it have their values. On C and
-aarch64 it reads zeros, on JS it throws. A number's constraint isn't taken as a fact in
-such a function (`is_set_late` in `src/check/StackValue.ts`), but a container's length
-still is: with `const xs = Array.with(1, 5)` below, `early` can read `xs.at(0)` through a
-null pointer. It should be an error to call a function there that reads a later global
-(2026-12-28).

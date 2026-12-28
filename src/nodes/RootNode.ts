@@ -22,6 +22,9 @@ export default class RootNode extends BaseNode implements BlockNode {
 	/** Root namespaces of the project's dependencies (package boundaries). */
 	package_namespaces?: string[];
 
+	/** The variables whose values take no running code, each after those it uses. */
+	ready_globals?: BaseNode[];
+
 	/**
 	 * The target this tree was checked for. Checking is target-specific —
 	 * `#if META.arch` arms are spliced in and generic library types

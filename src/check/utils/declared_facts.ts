@@ -8,7 +8,7 @@ import type OperationNode from "../../nodes/OperationNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
-import { find_struct, forget_scalar_facts } from "./flow_bounds.ts";
+import { find_struct } from "./flow_bounds.ts";
 import { type Before, highest, lowest } from "./overflow.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 
@@ -45,8 +45,7 @@ export function declared_terms(node: BaseNode, status: CheckStatus): DeclaredTer
 			if (literal) return literal;
 			const decl = status.values.findLast((v) => v.name === name);
 			if (!decl) return [];
-			const terms = [...terms_about(decl.constraint, name), ...(decl.known_terms ?? [])];
-			return decl.is_set_late ? terms.filter(allows_zero) : terms;
+			return [...terms_about(decl.constraint, name), ...(decl.known_terms ?? [])];
 		}
 		case "access": {
 			const { target, access } = node as AccessNode;
@@ -56,8 +55,7 @@ export function declared_terms(node: BaseNode, status: CheckStatus): DeclaredTer
 			const type = type_from_value_node(target, status);
 			if (!type?.name || type.is_nullable || type.is_array) return [];
 			const field = find_struct(type, status)?.fields.find((f) => f.name === name);
-			const terms = terms_about(field?.constraint, name);
-			return is_set_late(target, status) ? terms.filter(allows_zero) : terms;
+			return terms_about(field?.constraint, name);
 		}
 		case "func_call":
 		case "access_func":
@@ -123,47 +121,6 @@ function promised(call: BaseNode): DeclaredTerm[] {
 	return terms_about((call as FunctionCallNode).return_contract, "_return");
 }
 
-/** Whether something read through `node` may not have its first value yet. */
-function is_set_late(node: BaseNode, status: CheckStatus): boolean {
-	while (node.node_type === "access") node = (node as AccessNode).target;
-	if (node.node_type !== "value") return false;
-	const { value: name } = node as ValueNode;
-	return !!status.values.findLast((v) => v.name === name)?.is_set_late;
-}
-
-/**
- * Whether a global with this first value reads 0 until the code before it has
- * run: anything but a constant needs code to work it out.
- */
-export function starts_late(value: BaseNode | undefined, status: CheckStatus): boolean {
-	switch (value?.node_type) {
-		case "value": {
-			const { value: text } = value as ValueNode;
-			if (/^[+-]?[\d"']/.test(text) || text === "true" || text === "false") return false;
-			const decl = status.values.findLast((v) => v.name === text);
-			return decl?.declaration !== "const" || !decl.is_global || !!decl.is_set_late;
-		}
-		case "grouped":
-			return starts_late((value as unknown as { value: BaseNode }).value, status);
-		case "op": {
-			const { left_value, right_value } = value as OperationNode;
-			return [left_value, right_value].some((side) => !!side && starts_late(side, status));
-		}
-	}
-	return true;
-}
-
-/** Whatever set a late global hasn't run yet in a function called before it. */
-export function forget_late_globals(status: CheckStatus): void {
-	for (const v of status.values) {
-		if (!v.is_global || !v.is_set_late || v.type?.is_array) continue;
-		if (is_int_type(v.type?.name ?? "") || is_float_type(v.type?.name ?? "")) {
-			forget_scalar_facts(v.name, status);
-			v.known_terms = v.known_terms?.filter(allows_zero);
-		}
-	}
-}
-
 /** The parts of `constraint` that compare `name`, or its length, with a number. */
 export function terms_about(constraint: BaseNode | undefined, name: string): DeclaredTerm[] {
 	while (constraint?.node_type === "grouped") {
@@ -199,10 +156,6 @@ function subject(node: BaseNode, name: string): "value" | "length" | undefined {
 	const is_length =
 		access.node_type === "access_field" && (access as AccessFieldNode).name === "length";
 	return is_length && subject(target, name) === "value" ? "length" : undefined;
-}
-
-function allows_zero({ op, limit }: DeclaredTerm): boolean {
-	return compare(0, op, limit);
 }
 
 export function compare(value: number, op: DeclaredTerm["op"], limit: number): boolean {

@@ -20,8 +20,10 @@ export default function build_root_node(root: RootNode, status: BuildStatus): vo
 	// A variable's value may use a type declared below it, or one the checker added
 	// (`_Wrap_int_opt`), so the types come first.
 	const types = root.statements.filter(is_type);
-	const rest = root.statements.filter((s) => !is_type(s));
-	for (const statement of [...types, ...rest]) {
+	// So may code that runs before a constant is reached (check/utils/global_order.ts).
+	const ready = (root.ready_globals ?? []).filter((s) => root.statements.includes(s));
+	const rest = root.statements.filter((s) => !is_type(s) && !ready.includes(s));
+	for (const statement of [...types, ...ready, ...rest]) {
 		if (is_library(statement)) {
 			// Library file-scope constants (e.g. the regex engine's opcode
 			// numbers) are plain values any lowered body may reference —

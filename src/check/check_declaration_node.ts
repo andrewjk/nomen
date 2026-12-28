@@ -36,7 +36,7 @@ import check_merged_missing_return from "./utils/check_merged_missing_return.ts"
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
 import check_type_exists from "./utils/check_type_exists.ts";
 import { prepare_global_store } from "./utils/computed_globals.ts";
-import { declared_terms, starts_late } from "./utils/declared_facts.ts";
+import { declared_terms } from "./utils/declared_facts.ts";
 import { trait_decl_concrete_struct } from "./utils/devirtualize.ts";
 import { copy_early_exit_operand, mark_early_exit_transfer } from "./utils/early_exit_operand.ts";
 import { element_read_needs_copy, element_read_owner_error } from "./utils/element_read_copy.ts";
@@ -563,7 +563,6 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			})),
 			func_return_type: decl.func_return_type,
 			is_global: !in_function(status),
-			is_set_late: (!in_function(status) && starts_late(decl.value, status)) || undefined,
 			// A func-typed binding initialized from a capturing closure (or
 			// from a local that already owns one) owns a heap descriptor and
 			// is move-only (CLOSURE.md Phase 2c). Initializing from another
@@ -1573,7 +1572,6 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			is_slot_walk_item: is_slot_walk_value(decl.value) || undefined,
 			is_writable_loop_borrow: (is_ref_keyword && decl.writable_loop_borrow) || undefined,
 			is_global: !in_function(status),
-			is_set_late: (!in_function(status) && starts_late(decl.value, status)) || undefined,
 			// Devirtualization (PERF_PLAN item 11): a trait-typed local built
 			// from one known conformer — provable only while the whole-function
 			// rebind scan clears the name (see trait_decl_concrete_struct).

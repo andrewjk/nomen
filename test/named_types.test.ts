@@ -298,8 +298,8 @@ describe("an unproved value is rejected", () => {
 		],
 		[
 			"a global that code sets, read before that code runs",
-			`${NEED}\nfunc one = (out Month) {\n\treturn 1\n}\nvar Month now = one()\nfunc f = () {\n\tneed(now)\n}`,
-			UNPROVED,
+			`${NEED}\nvar first = early()\nvar Month now = one()\nfunc one = (out Month) {\n\treturn 1\n}\nfunc early = (out int) {\n\tneed(now)\n\treturn 1\n}`,
+			"'early' uses 'now', which isn't set yet when this runs --> move the declaration of 'now' above it",
 		],
 	])("%s", (_, source, message) => {
 		expect(errors(source)).toContain(message);

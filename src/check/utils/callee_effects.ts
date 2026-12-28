@@ -78,6 +78,23 @@ interface Summary {
 	edges: CallEdge[];
 	/** Calls through a function value: it may be any function. */
 	calls_unknown: boolean;
+	setup: SetupEffects;
+}
+
+/** What matters to a global that isn't set yet (global_setup.ts). */
+export interface SetupEffects {
+	/** The program's globals it names, and those a lambda in it does. */
+	uses: string[];
+	later_uses: string[];
+	/** The program's structs it makes. */
+	makes: string[];
+	/** The functions and lambdas it gives to calls that run them, and the ones
+	 *  that are only kept. */
+	run: FunctionNode[];
+	kept: FunctionNode[];
+	/** Calls a function that is held in a variable or a field. */
+	calls_held: boolean;
+	calls_library: boolean;
 }
 
 /** What a name in scope stands for. */
@@ -160,6 +177,19 @@ function summarize(
 		view_reads: [],
 		edges: [],
 		calls_unknown: false,
+		setup: {
+			uses: [],
+			later_uses: [],
+			makes: [],
+			run: [],
+			kept: [],
+			calls_held: false,
+			calls_library: false,
+		},
+	};
+	const { setup } = out;
+	const use_global = (name: string): void => {
+		if (program_global(name, status)) (later ? setup.later_uses : setup.uses).push(name);
 	};
 	const top_scope = new Map(outer);
 	/** How many lambdas deep the walk is. */
@@ -258,6 +288,7 @@ function summarize(
 				// A lambda, or a nested function: its body belongs to this one,
 				// since only this one can call it or hand it on.
 				const func = node as FunctionNode;
+				setup.kept.push(func);
 				const inner = new Map(scope);
 				for (const p of func.params) inner.set(p.name, { type: p.type });
 				const before = [in_async, awaited] as const;
@@ -294,6 +325,9 @@ function summarize(
 				const assign = node as AssignmentNode;
 				visit(assign.right_value, scope);
 				if (assign.left_value.node_type !== "value") visit(assign.left_value, scope);
+				else if (!scope.has((assign.left_value as ValueNode).value)) {
+					use_global((assign.left_value as ValueNode).value);
+				}
 				write(assign.left_value, scope, assign.right_value);
 				if (assign.swap) {
 					visit(assign.swap, scope);
@@ -361,6 +395,8 @@ function summarize(
 				const value = node as ValueNode;
 				if (scope.has(value.value)) return;
 				if (value.is_moved) write(value, scope);
+				use_global(value.value);
+				setup.kept.push(...named_function(value.value, status));
 				add_edge({
 					callees: status.functions.filter((f) => f.name === value.value),
 					args: [],
@@ -408,6 +444,46 @@ function summarize(
 		[awaited, task_body] = before;
 	};
 
+	/** A default that a call may leave to the callee. */
+	const visit_defaults = (callees: FunctionNode[]): void => {
+		for (const { params } of callees.filter(is_user)) {
+			visit_all(
+				params.map((p) => p.default_value),
+				new Map(),
+			);
+		}
+	};
+
+	/** (What a caller gives for its parameter is counted where it is given.) */
+	const is_param = (name: string, scope: Map<string, Local>): boolean =>
+		scope.get(name)?.place?.param !== undefined;
+
+	/** The functions among a call's arguments. */
+	const hand_over = (
+		args: BaseNode[],
+		callees: FunctionNode[],
+		scope: Map<string, Local>,
+		runs_all = false,
+	): void => {
+		for (const [i, arg] of args.entries()) {
+			const name = arg.node_type === "value" ? (arg as ValueNode).value : undefined;
+			const given =
+				arg.node_type === "func"
+					? [arg as FunctionNode]
+					: name && !scope.has(name)
+						? named_function(name, status)
+						: [];
+			const runs =
+				runs_all ||
+				callees.some((f) => {
+					const param = f.params[i + (f.params[0]?.is_self_param ? 1 : 0)];
+					return !!param?.func_params && runs_param(f, param.name, status);
+				});
+			(runs ? setup.run : setup.kept).push(...given);
+			if (runs && name && !given.length && !is_param(name, scope)) setup.calls_held = true;
+		}
+	};
+
 	const call_free = (call: FunctionCallNode, scope: Map<string, Local>): void => {
 		const struct = status.structs.find((s) => s.name === call.name);
 		if (is_spawnable_construction(struct)) in_task(call.params, scope, call === started);
@@ -416,12 +492,24 @@ function summarize(
 			if (call.params[i]) write(call.params[i], scope);
 		}
 		const args = call.params.map((p) => place_of(p, scope));
+		if (scope.has(call.name) || program_global(call.name, status)) {
+			if (!is_param(call.name, scope)) setup.calls_held = true;
+			use_global(call.name);
+		}
+		if (struct && !struct.is_library) {
+			setup.makes.push(struct.name);
+			visit_all(
+				struct.fields.map((f) => f.value),
+				new Map(),
+			);
+		}
 		if (scope.has(call.name)) {
 			// A function held in a parameter or variable.
 			out.calls_unknown = true;
 			return;
 		}
 		if (call.name.startsWith("_string_interpolate")) {
+			setup.calls_library = true;
 			add_edge({
 				callees: methods_named("to_string", undefined, status),
 				args: [],
@@ -432,6 +520,9 @@ function summarize(
 		const callees = struct
 			? struct.functions.filter((f) => f.name === "#init")
 			: status.functions.filter((f) => f.name === call.name);
+		if (!struct && !callees.some(is_user)) setup.calls_library = true;
+		visit_defaults(callees);
+		hand_over(call.params, callees, scope, is_spawnable_construction(struct));
 		add_edge({
 			callees: call.resolved_function ? [call.resolved_function] : callees,
 			args: struct ? [undefined, ...args] : args,
@@ -461,15 +552,23 @@ function summarize(
 		const owner = find_struct(type, status);
 		if (owner?.fields.some((f) => f.name === call.name && f.func_params)) {
 			out.calls_unknown = true;
+			setup.calls_held = true;
 			return;
 		}
 		const methods = all_methods_named(call.name, type, status);
+		if (!methods.some(is_user)) {
+			setup.calls_library = true;
+			// (`button.click()` calls what the button was given.)
+			if (owner?.fields.some((f) => f.func_params)) setup.calls_held = true;
+		}
+		hand_over(call.params, methods, scope);
 		const mutators = methods.filter((f) => f.params[0]?.is_self_param && changes_self(f));
 		if (mutators.length) {
 			const grows = mutators.length === methods.length ? grown_fields(mutators) : [];
 			write(access.target, scope, undefined, grows.length ? grows : undefined);
 		}
 		const args = call.params.map((p) => place_of(p, scope));
+		visit_defaults(methods.filter(is_user));
 		const is_static = !!named_type && !methods.some((f) => f.params[0]?.is_self_param);
 		add_edge({
 			callees: call.resolved_function ? [call.resolved_function] : methods,
@@ -480,6 +579,35 @@ function summarize(
 
 	visit_all(nodes, top_scope);
 	return out;
+}
+
+/** Whether `func` may call the function it is given as `name`, rather than keep it. */
+function runs_param(
+	func: FunctionNode,
+	name: string,
+	status: CheckStatus,
+	seen: FunctionNode[] = [],
+): boolean {
+	if (seen.includes(func)) return false;
+	const inner = [...seen, func];
+	const visit = (node: BaseNode): boolean => {
+		if (node.node_type === "func_call" && (node as FunctionCallNode).name === name) return true;
+		if (node.node_type === "func_call" || node.node_type === "access_func") {
+			const call = node as FunctionCallNode;
+			const i = call.params.findIndex(
+				(p) => p.node_type === "value" && (p as ValueNode).value === name,
+			);
+			const callees =
+				i < 0 ? [] : [...status.functions, ...status.structs.flatMap((s) => s.functions)];
+			for (const f of callees) {
+				if (f.name !== call.name) continue;
+				const param = f.params[i + (f.params[0]?.is_self_param ? 1 : 0)];
+				if (param?.func_params && runs_param(f, param.name, status, inner)) return true;
+			}
+		}
+		return child_nodes(node).some(visit);
+	};
+	return (func.statements ?? []).some(visit);
 }
 
 function changes_self(func: FunctionNode): boolean {
@@ -740,4 +868,26 @@ function in_caller(place: Place, args: (Place | undefined)[]): Place | undefined
 	if (place.param === undefined) return { global: place.global, path: place.path };
 	const arg = args[place.param];
 	return arg && { ...arg, path: [...arg.path, ...place.path] };
+}
+
+/** What running `nodes`, statements of the program itself, does to its globals. */
+export function setup_effects(nodes: BaseNode[], status: CheckStatus) {
+	const { setup, edges } = summarize(nodes, new Map(), status, true);
+	return { ...setup, calls: calls_of(edges) };
+}
+
+/** The same for calling a function, or a lambda. */
+export function setup_effects_of(func: FunctionNode, status: CheckStatus) {
+	if (func.is_closure || !func.name) {
+		// (Its own statements, which `summarize` would take for a lambda's.)
+		const scope = new Map<string, Local>(func.params.map((p) => [p.name, { type: p.type }]));
+		const { setup, edges } = summarize(func.statements ?? [], scope, status);
+		return { ...setup, calls: calls_of(edges) };
+	}
+	const { setup, edges } = summary_of(func, status);
+	return { ...setup, calls: calls_of(edges) };
+}
+
+function calls_of(edges: CallEdge[]): FunctionNode[] {
+	return edges.filter((e) => !e.is_value).flatMap((e) => e.callees);
 }

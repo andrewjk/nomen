@@ -3421,6 +3421,19 @@ pub func main = () {
 }
 ```
 
+Globals are set in order, from the top of the file down. Constants and plain numbers
+come first, wherever they are. Anything else must be declared above the code that
+uses it, including through a function it calls:
+
+```
+var first = early()        // Error: 'early' uses 'names', which isn't set yet when this runs
+const names = List<string>()
+
+func early = (out int) {
+    return names.length
+}
+```
+
 Any call may change a `var` global, so the compiler drops what a guard proved
 about one (a bound, a null check, a non-zero divisor, a borrow into it) at each
 call that may write it, directly or through the functions it calls. A function

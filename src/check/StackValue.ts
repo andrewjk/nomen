@@ -86,11 +86,6 @@ export default interface StackValue {
 	 */
 	known_terms?: DeclaredTerm[];
 	/**
-	 * A global whose first value takes running code (`var x = f()`): what runs
-	 * before that reads 0, whatever its constraint says.
-	 */
-	is_set_late?: boolean;
-	/**
 	 * For for-loop variables from a range (e.g. `for i of 0 .. n`),
 	 * the evaluated lower and upper bounds (upper is exclusive).
 	 */

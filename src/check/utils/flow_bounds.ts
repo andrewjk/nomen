@@ -2647,10 +2647,7 @@ export function declared_range(path: string, status: CheckStatus): NumberRange {
 	if (!names.length) return {};
 	const ranges = status.values
 		.filter((v) => v.name === root)
-		.map((v) => {
-			const range = range_of_field(v.type, names, status);
-			return v.is_set_late ? with_zero(range) : range;
-		});
+		.map((v) => range_of_field(v.type, names, status));
 	if (!ranges.length) return {};
 	const lowers = ranges.map((r) => r.lower ?? -Infinity);
 	const uppers = ranges.map((r) => r.upper ?? Infinity);
@@ -2658,14 +2655,6 @@ export function declared_range(path: string, status: CheckStatus): NumberRange {
 		lower: finite(Math.min(...lowers)),
 		upper: finite(Math.max(...uppers)),
 		is_nonzero: ranges.every((r) => r.is_nonzero),
-	};
-}
-
-/** What is left of a range if the value may be 0 instead. */
-function with_zero({ lower, upper }: NumberRange): NumberRange {
-	return {
-		lower: lower === undefined ? undefined : Math.min(lower, 0),
-		upper: upper === undefined ? undefined : Math.max(upper, 0),
 	};
 }
 
