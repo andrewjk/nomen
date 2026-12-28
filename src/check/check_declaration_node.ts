@@ -28,7 +28,7 @@ import {
 } from "./utils/assigned_constraint.ts";
 import { deepest, edge_fields } from "./utils/borrow_edges.ts";
 import { is_box_type } from "./utils/box.ts";
-import { borrowed_edges, value_borrow_depth } from "./utils/call_borrows.ts";
+import { borrowed_edges, lent_string_sources, value_borrow_depth } from "./utils/call_borrows.ts";
 import { borrows_closure, move_closure_source, value_owns_closure } from "./utils/captures.ts";
 import { case_base_conversion_direction } from "./utils/case_enum.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
@@ -1004,7 +1004,15 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		//     view must opt in explicitly — either with the `view` keyword
 		//     (`view hi = ...`) or a `view` type modifier (`var view T v = ...`).
 		//     This keeps the borrow semantics visible at the declaration site.
-		if (is_view_keyword && decl.value && !decl.type.is_view) {
+		//   - `view t = n.tag` lends a whole string: `t` is a `string` its owner
+		//     still frees, as `const t = xs.at(0)` is.
+		const lent = is_view_keyword ? lent_string_sources(decl.value, status) : undefined;
+		if (lent) {
+			decl.type = clone_type(decl.type);
+			decl.type.is_view = false;
+			decl.is_lent_string = true;
+		}
+		if (is_view_keyword && decl.value && !decl.type.is_view && !lent) {
 			add_error(
 				status,
 				"view_binding_requires",
@@ -1172,7 +1180,8 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			decl.value?.node_type === "value" &&
 			!decl.value.is_moved &&
 			!(decl.value as ValueNode).is_enum_shorthand &&
-			!is_ref_keyword
+			!is_ref_keyword &&
+			!lent
 		) {
 			// A `ref` source (`var c = p` over `ref Named p`) is copied all
 			// the same: the binding is not an alias (drop_inferred_value_ref).
@@ -1289,13 +1298,13 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 						`cannot destructure '${field_type.name}' out of an array element — bind the element first (\`var e = pairs.at(i)\`) or read the field with .copy()`,
 						decl.value.start,
 					);
-				} else if (!decl.value.is_moved && field_is_trait) {
+				} else if (lent || (!decl.value.is_moved && field_is_trait)) {
 					// A plain read of a trait field: a borrow of its handle.
 				} else if (!decl.value.is_moved && !temp_rhs) {
 					add_error(
 						status,
 						"cannot_copy_owning_field",
-						`cannot copy '${field_type.name}' out of field '${field_name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${field_type.name === "string" ? ", or .copy() for a deep copy" : ""}`,
+						`cannot copy '${field_type.name}' out of field '${field_name}' by value — it owns heap resources; use 'mv ... swap <replacement>'${field_type.name === "string" ? ", .copy() for a deep copy, or 'view' to borrow it" : ""}`,
 						decl.value.start,
 					);
 				} else if (access_field.swap_follows) {
@@ -1541,9 +1550,12 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 		const borrow_src = decl.value ? generic_unwrap_source(decl.value) : undefined;
 		const is_view = !!decl.type.is_view;
 		const pushed_borrow_depth = deepest([
-			borrow_src && value_borrow_depth(borrow_src, status, is_view),
+			!borrow_src || lent ? undefined : value_borrow_depth(borrow_src, status, is_view),
 			...[...held.owners.values()].map((info) => info.depth ?? status.scope_depth),
 		]);
+		const edges = lent
+			? lent.flatMap((s) => (s.owner === undefined ? [] : [{ ...s, owner: s.owner }]))
+			: borrowed_edges(borrow_src, status, is_view);
 		reject_same_scope_redeclaration(decl, status);
 		status.values.push({
 			declaration: declaration,
@@ -1565,7 +1577,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			known_terms: known_terms_of(declaration, decl, status),
 			decl_depth: status.scope_depth,
 			borrow_depth: pushed_borrow_depth,
-			...edge_fields(borrowed_edges(borrow_src, status, is_view)),
+			...edge_fields(edges),
 			...held_view_fields(held),
 			class_alias_of: class_alias_src,
 			is_ref_binding: is_ref_keyword || undefined,

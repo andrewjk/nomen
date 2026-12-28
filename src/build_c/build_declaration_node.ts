@@ -1128,10 +1128,11 @@ function build_declaration(
 			!!move_swap_owner_struct &&
 			owns_strings_uniformly(move_swap_owner_struct);
 		const is_borrow_field_string =
-			node.type.name === "string" &&
-			node.declaration === "var" &&
-			val_is_field_access &&
-			!is_move_swap_field_string;
+			!!node.is_lent_string ||
+			(node.type.name === "string" &&
+				node.declaration === "var" &&
+				val_is_field_access &&
+				!is_move_swap_field_string);
 		if (is_borrow_only_string || is_borrow_field_string) {
 			if (!status.string_borrow_vars) status.string_borrow_vars = new Set();
 			status.string_borrow_vars.add(node.name);

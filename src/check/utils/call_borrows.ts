@@ -1,5 +1,6 @@
 import {
 	call_returns_borrow,
+	is_borrow_accessor_carrier,
 	collect_expression_branch_values,
 } from "../../build_common/string_return_analysis.ts";
 import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
@@ -370,6 +371,36 @@ export function borrows_from_caller(node: BaseNode, status: CheckStatus): boolea
 		if (!value?.is_param || !value.type?.is_view || !result) return false;
 		return could_hold(value.type, result, status);
 	});
+}
+
+/**
+ * What `view t = n.tag` borrows, when the value is a whole string that something
+ * else owns: a field, a variable, or what a `ref out` call lends. Undefined for
+ * any other value, and for a string that nothing would keep alive.
+ */
+export function lent_string_sources(
+	node: BaseNode | undefined,
+	status: CheckStatus,
+): BorrowSource[] | undefined {
+	if (!node || node.is_moved || is_dying_temporary(node, status)) return undefined;
+	const type = type_from_value_node(node, status);
+	if (type?.name !== "string" || type.is_array || type.is_view) return undefined;
+	const is_place =
+		node.node_type === "access"
+			? !call_of(node) || lends_result(node, status)
+			: node.node_type === "value" &&
+				status.values.some((v) => v.name === (node as ValueNode).value);
+	if (!is_place) return undefined;
+	// Replacing the string frees it, so a store to it ends the borrow.
+	return sources_of(node, status, true).map((s) => ({ ...s, is_element: true }));
+}
+
+/** `is_temporary_value`, except for a hidden variable that only holds a borrow. */
+function is_dying_temporary(node: BaseNode, status: CheckStatus): boolean {
+	if (!is_temporary_value(node)) return false;
+	const root = root_and_path_of(node)?.root;
+	const carrier = status.allocations.findLast((d) => d.name === root);
+	return !carrier || !is_borrow_accessor_carrier(carrier);
 }
 
 /** Whether `node` is a method call on a struct with no storage of its own to lend. */

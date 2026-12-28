@@ -551,7 +551,8 @@ Console.write_line("with newline")
 `string` is **mv**, so copies are explicit:
 
 - `var b = a` (two string variables) needs `mv b = a` or `a.copy()`.
-- `return self.field` and `var s = obj.field` need `.copy()`.
+- `var s = obj.field` needs `.copy()`. To only read it, borrow: `view s = obj.field`.
+- `return self.field` from an `out string` function copies it for you.
 - Storing a bare `string` parameter in a string field needs `.copy()`.
 - `xs.push(s)` / `m.set(k, v)` need `mv` or `.copy()`.
 

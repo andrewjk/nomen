@@ -1852,7 +1852,7 @@ value, the error message names the fix.
 | Type                                                | Binding / assignment — creates an owner                                                                      | Argument pass — a read unless the parameter spells `mv`                                                  | Lambda capture — taken once, at creation                    | Destructure / element read                                                                                                                                                                     |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Scalars (`int`, `float`, `bool`, `char`)            | copy                                                                                                         | copy                                                                                                     | copied at capture — a later write to the source is not seen | copies out                                                                                                                                                                                     |
-| `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                     | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read; `.at(i)` lends the element (`ref out`)                                                                                               |
+| `string`                                            | move only: `mv t = s`, or `t = s.copy()`                                                                     | bare copies; a `mv string` parameter + `mv s` takes ownership                                            | moved — the donor is invalidated                            | needs `mv` / `.copy()` when the source outlives the read, or `view` to borrow; `.at(i)` lends the element (`ref out`)                                                                          |
 | copyable `struct` (value-only tuples, anon structs) | copies the fields                                                                                            | copy                                                                                                     | copied at capture                                           | binds views into the source                                                                                                                                                                    |
 | `mv struct`, `mv enum`, owning tuple                | move only: `mv`, or `.copy()` where the type has one                                                         | bare is a read-only borrow; `mv` transfers and invalidates the donor                                     | moved — the donor is invalidated                            | owning fields need `mv` (or `.copy()` the base first); a temporary right-hand side moves implicitly; an element read (`a.at(i)`, `list.at(i)`, `map.get_or_panic(k)`) needs `.copy()` or `ref` |
 | `Box<T>`                                            | move only: `mv t = b`                                                                                        | no bare form — the parameter itself spells `mv` (transfer) or `ref` (alias)                              | moved — the donor is invalidated                            | — (field access is transparent through the box)                                                                                                                                                |
@@ -5646,6 +5646,39 @@ both const views, and `var view string v` is a mutable view:
 var view string greeting = "hello world"
 var view hi = greeting.slice(0, 5)   // mutable view, re-pointable
 hi = greeting.slice(6, 11)
+```
+
+#### Borrowing a whole string
+
+A string field can't be copied into a local without saying so. If you only want to
+read it, `view` borrows it where it is, with no copy:
+
+```
+mv struct Page {
+    mv title = "untitled"
+    mv string? author = null
+}
+
+func describe = (Page page) {
+    view title = page.title
+    view author = page.author
+    if author != null {
+        Console.write_line("\{title} by \{author}")
+    }
+}
+```
+
+This works for a field, a variable, or anything a `ref out` call lends
+(`xs.at(0)`). The result is a `string` (or `string?`), so you can pass it to any
+function that reads one. Its owner still frees it, so you can't move it, store it
+or capture it in a closure without a `.copy()`. As with a slice, changing or moving
+the source ends the borrow:
+
+```
+var page = Page()
+view title = page.title
+page.title = "new"
+Console.write_line(title)   // Error: Borrow 'title' was invalidated by a mutation of its owner
 ```
 
 #### User-defined sliceable containers
