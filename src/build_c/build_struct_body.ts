@@ -5,6 +5,7 @@ import { has_flag_name, is_nullable_struct_type } from "../build_common/nullable
 import { packed_own_fields, packed_trait_extra_fields } from "../build_common/struct_packing.ts";
 import type BaseNode from "../nodes/BaseNode.ts";
 import type BlockNode from "../nodes/BlockNode.ts";
+import { clone_type } from "../nodes/clone_node.ts";
 import type FunctionNode from "../nodes/FunctionNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
@@ -244,8 +245,12 @@ export function field_c_type(type: Type, status: BuildStatus): string {
  * fields (forward-declared pointers), array fields, generics, and primitives.
  */
 function embedded_value_struct(type: Type, status: BuildStatus): StructNode | undefined {
-	if (type.is_ref || type.is_array || type.is_view || type.is_array_heap) return undefined;
-	const mono_name = mono_type_name(type);
+	if (type.is_ref || type.is_view || type.is_array_heap) return undefined;
+	// (A fixed array field holds its elements: `struct P items[3]`.)
+	if (type.is_array && (!type.length || type.elem)) return undefined;
+	const element = clone_type(type);
+	element.is_array = false;
+	const mono_name = mono_type_name(element);
 	const s = status.structs.find((n) => n.name === mono_name && !n.is_simple_type && !n.is_generic);
 	if (!s || s.is_class) return undefined;
 	return s;
