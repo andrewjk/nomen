@@ -15,9 +15,9 @@ import accept from "./utils/accept.ts";
 import add_to_parent from "./utils/add_to_parent.ts";
 import consume from "./utils/consume.ts";
 import consume_comptime_name from "./utils/consume_comptime_name.ts";
-import consume_name from "./utils/consume_name.ts";
 import expect from "./utils/expect.ts";
 import expect_close_angle from "./utils/expect_close_angle.ts";
+import parse_type_params from "./utils/parse_type_params.ts";
 import get_index from "./utils/get_index.ts";
 import { take_attributes } from "./utils/parse_attributes.ts";
 
@@ -54,13 +54,7 @@ export default function parse_struct(
 	struct.attrs = take_attributes(status);
 
 	if (accept("<", status)) {
-		struct.type_params.push(consume_name(status));
-		struct.type_param_bounds.push(parse_optional_type_param_bound(status));
-		while (accept(",", status)) {
-			struct.type_params.push(consume_name(status));
-			struct.type_param_bounds.push(parse_optional_type_param_bound(status));
-		}
-		expect_close_angle(status);
+		parse_type_params(struct, status);
 	}
 
 	const old_namespace = status.namespace;
@@ -120,19 +114,6 @@ export function parse_optional_trait_args(status: ParseStatus): Type[] | undefin
 	return args;
 }
 
-// Parse an optional trait bound on a struct type parameter: the `: Control`
-// in `struct Container<T: Control>`. Returns the bound trait name, or empty
-// string when the param is unbounded. Multiple bounds may be listed,
-// `+`-separated (`<T: A + B>`); each is stored so the checker can validate
-// conformance at monomorphization.
-function parse_optional_type_param_bound(status: ParseStatus): string[] {
-	if (!accept(":", status)) return [];
-	const bounds: string[] = [consume(status)];
-	while (accept("+", status)) {
-		bounds.push(consume(status));
-	}
-	return bounds;
-}
 
 // Synthesize the `<Name>Handle` twin for a struct carrying the `#handle`
 // hook (see the struct-close synthesis in parse_struct): a NON-mv struct —

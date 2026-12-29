@@ -44,7 +44,6 @@ import {
 import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
 import { synthesize_copy_method } from "./utils/copy_synthesis.ts";
 import { check_on_demand, extension_on_demand, raw_names_in } from "./utils/dead_library.ts";
-import { DERIVED_BOUNDS } from "./utils/derived_bounds.ts";
 import {
 	monomorphize_enum,
 	enforce_case_payload_ownership,
@@ -98,10 +97,9 @@ import { clone_type } from "./utils/tuple_struct.ts";
 import type_from_value from "./utils/type_from_value.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
+import { check_bounded_body, check_type_bounds } from "./utils/type_bounds.ts";
 import type_has_ordering from "./utils/type_has_ordering.ts";
-import type_name from "./utils/type_name.ts";
 import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.ts";
-import { written_type } from "./utils/wrapped_args.ts";
 import { with_bound_wrappers } from "./utils/wrapped_args.ts";
 
 /**
@@ -796,49 +794,12 @@ export function monomorphize(
 		substitution.set(generic_struct.type_params[i], flat_args[i].name);
 	}
 
-	// Enforce trait bounds on type params (`struct Container<T: Control>`):
-	// each concrete type arg must conform to every bound declared on its
-	// param. A bound is satisfied when the arg is a struct/class whose
-	// `traits` include the bound trait name. Primitives and non-conforming
-	// structs are rejected here, at the point the generic is instantiated.
-	const bounds_parallel =
-		generic_struct.type_param_bounds.length === generic_struct.type_params.length;
-	for (let i = 0; i < generic_struct.type_params.length; i++) {
-		const bounds = bounds_parallel ? generic_struct.type_param_bounds[i] : [];
-		if (!bounds || bounds.length === 0) continue;
-		const arg_name = flat_args[i].name;
-		const arg_struct = status.structs.findLast((s) => s.name === arg_name);
-		const arg_enum = arg_struct ? undefined : status.enums.findLast((e) => e.name === arg_name);
-		for (const bound of bounds) {
-			// A derived bound (`Channel<T: ChannelElement>`): the compiler
-			// decides what satisfies it; nothing declares it.
-			const derived = DERIVED_BOUNDS.get(bound);
-			if (derived) {
-				if (!derived.holds(flat_args[i], status)) {
-					add_error(
-						status,
-						"derived_bound_not_satisfied",
-						derived.message(generic_struct.name, flat_args[i]),
-						type_args[i].start ?? generic_struct.start,
-					);
-				}
-				continue;
-			}
-			const conforms =
-				(!!arg_struct && arg_struct.traits.includes(bound)) ||
-				(!!arg_enum && arg_enum.traits.includes(bound));
-			if (!conforms) {
-				// A wrapped argument reports as written (`int?`, not its wrapper).
-				const shown = type_name(written_type(new Type(arg_name)));
-				add_error(
-					status,
-					"type_argument_not_conform",
-					`Type argument '${shown}' does not conform to bound '${bound}' for type parameter '${generic_struct.type_params[i]}' of ${generic_struct.name}`,
-					type_args[i].start ?? generic_struct.start,
-				);
-			}
-		}
-	}
+	check_type_bounds(
+		generic_struct,
+		flat_args,
+		(i) => type_args[i].start ?? generic_struct.start,
+		status,
+	);
 
 	const mono_fields = generic_struct.fields.map((field) => {
 		const resolved_type = substitute_type(field.type, substitution);
@@ -1027,6 +988,7 @@ export function monomorphize(
 			cloned.return_type = substitute_type(cloned.return_type, substitution);
 			for (const param of cloned.params) substitute_param_signature(param, substitution);
 			cloned.type_params = [...func.type_params];
+			cloned.type_param_bounds = func.type_param_bounds;
 			cloned.is_generic = true;
 			cloned.method_template = { func, substitution };
 			cloned.checked = true;
@@ -3663,6 +3625,34 @@ function specialize_function(
 		call_node.params.splice(type_arg_indices[k], 1);
 	}
 
+	const args = generic_func.type_params.map((tp) => new Type(substitution.get(tp)!));
+	check_function_bounds(generic_func, status);
+	if (!check_type_bounds(generic_func, args, () => call_node.start, status)) return null;
+	return instantiate_function(generic_func, substitution, suffix_parts, call_node, status);
+}
+
+/**
+ * Check a generic function's body against its type parameters' bounds, once:
+ * at its declaration, or at the first call when that comes earlier.
+ */
+export function check_function_bounds(generic_func: FunctionNode, status: CheckStatus): void {
+	check_bounded_body(
+		generic_func,
+		(substitution, trial) =>
+			instantiate_function(generic_func, substitution, [...substitution.values()], undefined, trial),
+		status,
+	);
+}
+
+/** The specialization of `generic_func` over `substitution`, made and checked
+ *  the first time (`call_node`: the call that needs it). */
+function instantiate_function(
+	generic_func: FunctionNode,
+	substitution: Map<string, string>,
+	suffix_parts: string[],
+	call_node: FunctionCallNode | undefined,
+	status: CheckStatus,
+): FunctionNode | null {
 	for (let i = 0; i < generic_func.params.length; i++) {
 		const param = generic_func.params[i];
 		const generic_struct = status.structs.findLast((s) => s.name === param.type.name);
@@ -3804,7 +3794,7 @@ function specialize_function(
 	};
 
 	with_bound_wrappers(function_type_bindings.values(), () =>
-		check_instantiation(cloned, root_status, call_node, substitution),
+		check_instantiation(generic_func, cloned, root_status, call_node, substitution),
 	);
 
 	return (
@@ -4688,7 +4678,36 @@ export function specialize_method(
 		return null;
 	}
 
-	const specialized_name = `${generic_method.name}_${type_params.map((tp) => substitution.get(tp)).join("_")}`;
+	const args = type_params.map((tp) => new Type(substitution.get(tp)!));
+	check_method_bounds(generic_method, owner, status);
+	if (!check_type_bounds(generic_method, args, () => call_node.start, status)) return null;
+	return instantiate_method(generic_method, owner, substitution, call_node, status);
+}
+
+/** `check_function_bounds` for a generic method of the concrete struct `owner`. */
+export function check_method_bounds(
+	generic_method: FunctionNode,
+	owner: StructNode,
+	status: CheckStatus,
+): void {
+	check_bounded_body(
+		generic_method.method_template?.func ?? generic_method,
+		(substitution, trial) =>
+			instantiate_method(generic_method, owner, substitution, undefined, trial),
+		status,
+	);
+}
+
+/** The specialization of `generic_method` on `owner` over `substitution`, made
+ *  and checked the first time (`call_node`: the call that needs it). */
+function instantiate_method(
+	generic_method: FunctionNode,
+	owner: StructNode,
+	substitution: Map<string, string>,
+	call_node: FunctionCallNode | undefined,
+	status: CheckStatus,
+): FunctionNode {
+	const specialized_name = `${generic_method.name}_${generic_method.type_params.map((tp) => substitution.get(tp)).join("_")}`;
 	// A mono first materialized inside a block's cloned scope can be
 	// materialized again by a sibling block (a second object of the same
 	// name); only the copy in the root's statements is emitted, so the clone
@@ -4713,7 +4732,8 @@ export function specialize_method(
 	const template = generic_method.method_template;
 	const full_substitution = new Map(template?.substitution ?? []);
 	for (const [k, v] of substitution) full_substitution.set(k, v);
-	const cloned = clone_node(template?.func ?? generic_method) as FunctionNode;
+	const template_func = template?.func ?? generic_method;
+	const cloned = clone_node(template_func) as FunctionNode;
 	cloned.method_template = undefined;
 	cloned.method_specialization = from_library ? "library" : "user";
 	cloned.name = specialized_name;
@@ -4775,7 +4795,7 @@ export function specialize_method(
 		comptime_type_bindings: method_type_bindings,
 	};
 	with_bound_wrappers(substitution.values(), () =>
-		check_instantiation(cloned, root_status, call_node, substitution),
+		check_instantiation(template_func, cloned, root_status, call_node, substitution),
 	);
 	return cloned;
 }
@@ -4788,14 +4808,17 @@ export function specialize_method(
  * innermost first, as the checks unwind.
  */
 function check_instantiation(
+	generic: FunctionNode,
 	cloned: FunctionNode,
 	root_status: CheckStatus,
-	call_node: FunctionCallNode,
+	call_node: FunctionCallNode | undefined,
 	substitution: Map<string, string>,
 ): void {
 	const before = root_status.errors.length;
 	check_function_node(cloned, root_status);
-	if (root_status.errors.length === before) return;
+	// (The body doesn't fit its own bounds: that was reported.)
+	if (generic.bounds_failed) root_status.errors.length = before;
+	if (root_status.errors.length === before || !call_node) return;
 	const bindings = [...substitution].map(([name, type]) => `${name} = ${type}`).join(", ");
 	for (let i = before; i < root_status.errors.length; i++) {
 		const error = root_status.errors[i];

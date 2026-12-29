@@ -1,0 +1,240 @@
+import add_error from "../../add_error.ts";
+import type BaseNode from "../../nodes/BaseNode.ts";
+import clone_node from "../../nodes/clone_node.ts";
+import type FunctionNode from "../../nodes/FunctionNode.ts";
+import type RootNode from "../../nodes/RootNode.ts";
+import StructNode from "../../nodes/StructNode.ts";
+import type TraitNode from "../../nodes/TraitNode.ts";
+import Type from "../../nodes/Type.ts";
+import type CompileError from "../../types/CompileError.ts";
+import { substitute_param_signature, substitute_type } from "../check_function_call_node.ts";
+import type CheckStatus from "../CheckStatus.ts";
+import { DERIVED_BOUNDS } from "./derived_bounds.ts";
+import is_visible from "./is_visible.ts";
+import { decl_namespace } from "./namespaces.ts";
+import type_name from "./type_name.ts";
+import { written_type } from "./wrapped_args.ts";
+
+/** A generic struct or function: type parameters, and each one's trait bounds. */
+interface Bounded {
+	name: string;
+	start: number;
+	type_params: string[];
+	/** Parallel to `type_params`, or empty when none has a bound. */
+	type_param_bounds: string[][];
+}
+
+export function has_bounds(node: Bounded): boolean {
+	return node.type_param_bounds.some((bounds) => bounds.length > 0);
+}
+
+/**
+ * Each bound must be a trait the declaration can see: like a conformance
+ * clause, it can't name an `internal` trait of another package (System's
+ * derived `ChannelElement`).
+ */
+export function check_bound_names(
+	node: Bounded & { namespace?: string; file_id?: number },
+	status: CheckStatus,
+): void {
+	for (const bound of node.type_param_bounds.flat()) {
+		const trait = status.traits.find((t) => t.name === bound);
+		if (!trait) {
+			add_error(status, "unknown_trait_bound", `Unknown trait bound: ${bound}`, node.start);
+			continue;
+		}
+		if (
+			!status.allow_internal &&
+			trait.visibility !== "pub" &&
+			!is_visible(
+				decl_namespace(trait),
+				trait.visibility,
+				node.namespace,
+				node.file_id !== undefined ? status.namespace_imports?.get(node.file_id) : undefined,
+				status.package_roots,
+			)
+		) {
+			add_error(
+				status,
+				"cannot_access_type",
+				`Can't access ${trait.visibility} type: ${bound}`,
+				node.start,
+			);
+		}
+	}
+}
+
+/**
+ * Report each type argument that doesn't meet its parameter's bounds, where
+ * the generic is instantiated. `args` are flattened, one per type parameter;
+ * `start_of` is where to report the nth.
+ */
+export function check_type_bounds(
+	generic: Bounded,
+	args: (Type | undefined)[],
+	start_of: (index: number) => number,
+	status: CheckStatus,
+): boolean {
+	let ok = true;
+	for (const [i, param] of generic.type_params.entries()) {
+		const arg = args[i];
+		if (!arg) continue;
+		const arg_struct = status.structs.findLast((s) => s.name === arg.name);
+		const conformer = arg_struct ?? status.enums.findLast((e) => e.name === arg.name);
+		for (const bound of generic.type_param_bounds[i] ?? []) {
+			// A derived bound (`Channel<T: ChannelElement>`): the compiler
+			// decides what satisfies it; nothing has to declare it.
+			const derived = DERIVED_BOUNDS.get(bound);
+			if (derived ? derived.holds(arg, status) : conformer?.traits.includes(bound)) continue;
+			ok = false;
+			if (derived) {
+				add_error(
+					status,
+					"derived_bound_not_satisfied",
+					derived.message(generic.name, arg),
+					start_of(i),
+				);
+				continue;
+			}
+			// A wrapped argument reports as written (`int?`, not its wrapper).
+			const shown = type_name(written_type(new Type(arg.name)));
+			add_error(
+				status,
+				"type_argument_not_conform",
+				`Type argument '${shown}' does not conform to bound '${bound}' for type parameter '${param}' of ${generic.name}`,
+				start_of(i),
+			);
+		}
+	}
+	return ok;
+}
+
+/**
+ * Check a bounded generic function's body once, against its bounds alone
+ * (`func same<T: Equatable>`): `instantiate` checks a copy with a stand-in for
+ * each type parameter, a struct that has its bounds' methods and nothing else.
+ * Whatever the body needs beyond that is an error in the body, whoever calls
+ * it. Nothing made for the stand-ins outlives the check.
+ *
+ * An `mv` type can't always be used where the stand-in can (a plain parameter
+ * can't be returned), so each instantiation's body is still checked.
+ */
+export function check_bounded_body(
+	func: FunctionNode,
+	instantiate: (substitution: Map<string, string>, trial: CheckStatus) => void,
+	status: CheckStatus,
+): void {
+	if (func.bounds_checked || !has_bounds(func)) return;
+	func.bounds_checked = true;
+	const before = status.errors.length;
+	check_bound_names(func, status);
+	const traits = func.type_param_bounds.map((bounds) =>
+		bounds.flatMap((b) => status.traits.find((t) => t.name === b) ?? []),
+	);
+	for (const trait of traits.flat()) {
+		if (!trait.type_params.length) continue;
+		add_error(
+			status,
+			"generic_trait_bound",
+			`'${trait.name}' takes type arguments, so it can't bound a function's type parameter`,
+			func.start,
+		);
+	}
+	if (status.errors.length > before) {
+		// No call can meet these: treat the parameters as unbounded.
+		for (const bounds of func.type_param_bounds) bounds.length = 0;
+		return;
+	}
+
+	const marker = `__bound_${func.start}`;
+	const is_ours = (node: BaseNode | { name?: string }) =>
+		!!(node as { name?: string }).name?.includes(marker);
+	const substitution = new Map(func.type_params.map((tp) => [tp, `${tp}${marker}`]));
+	const trial: CheckStatus = { ...status, errors: [], warnings: [], type_params: [] };
+	for (const [i, tp] of func.type_params.entries()) {
+		status.structs.push(stand_in(substitution.get(tp)!, traits[i] ?? [], func));
+	}
+	instantiate(substitution, trial);
+
+	// Drop what was made for the stand-ins: their specializations and instances.
+	const root = status.stack[0] as RootNode;
+	const drop = (list: (BaseNode | { name?: string })[] | undefined) => {
+		if (!list?.some(is_ours)) return;
+		const kept = list.filter((n) => !is_ours(n));
+		list.length = 0;
+		for (const n of kept) list.push(n);
+	};
+	for (const list of [status.structs, status.enums, status.functions, status.traits]) drop(list);
+	drop(root.statements);
+	for (const node of [...status.structs, ...root.statements]) {
+		if (node.node_type === "struct") drop((node as StructNode).functions);
+	}
+	for (const name of root.mono_structs?.keys() ?? []) {
+		if (name.includes(marker)) root.mono_structs!.delete(name);
+	}
+	if (root.pending_mono_methods) {
+		const kept = root.pending_mono_methods.filter((p) => !is_ours(p.struct) && !is_ours(p.func));
+		root.pending_mono_methods.length = 0;
+		for (const p of kept) root.pending_mono_methods.push(p);
+	}
+
+	if (!trial.errors.length) return;
+	func.bounds_failed = true;
+	for (const error of trial.errors) {
+		status.errors.push(describe(error, func, marker));
+	}
+}
+
+/** The struct a bounded body is checked with in place of a type parameter. */
+function stand_in(name: string, traits: TraitNode[], func: FunctionNode): StructNode {
+	const struct = new StructNode(
+		func.start,
+		"pub",
+		name,
+		traits.map((t) => t.name),
+	);
+	struct.is_synthetic = true;
+	struct.is_library = func.is_library;
+	const substitution = new Map([["#self", name]]);
+	for (const trait of traits) {
+		struct.fields.push(...trait.fields.map((f) => clone_node(f) as (typeof trait.fields)[0]));
+		for (const method of trait.functions) {
+			if (struct.functions.some((f) => f.name === method.name)) continue;
+			// Only the signature: what the body does is up to the type.
+			const copy = clone_node(method) as FunctionNode;
+			copy.visibility = "pub";
+			copy.statements = [];
+			copy.type_params = method.type_params.filter((tp) => tp !== "#self");
+			copy.is_generic = copy.type_params.length > 0;
+			copy.checked = true;
+			copy.scope = struct;
+			copy.return_type = substitute_type(copy.return_type, substitution);
+			for (const param of copy.params) {
+				if (!param.is_self_param) {
+					substitute_param_signature(param, substitution);
+					continue;
+				}
+				const type = new Type(name);
+				type.is_ref = param.type.is_ref;
+				param.type = type;
+			}
+			struct.functions.push(copy);
+		}
+	}
+	return struct;
+}
+
+/** An error from the check with stand-ins, in terms of the type parameters. */
+function describe(error: CompileError, func: FunctionNode, marker: string): CompileError {
+	const named = func.type_params.filter((tp) => error.message.includes(tp + marker));
+	let message = error.message.replaceAll(marker, "");
+	if (named.length) {
+		message = message.replace(/ — declare '#op_cmp'.*$/, "");
+		const known = named.map((tp) => {
+			const bounds = func.type_param_bounds[func.type_params.indexOf(tp)] ?? [];
+			return bounds.length ? `'${tp}' is only known to be ${bounds.join(" + ")}` : `'${tp}' has no bound`;
+		});
+		message += ` (${known.join(", ")})`;
+	}
+	return { ...error, message, instantiated: undefined };
+}

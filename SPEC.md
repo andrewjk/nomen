@@ -2124,6 +2124,53 @@ const m = Maker()
 m.make()    // Error: Cannot infer 'V' for generic method Maker.make
 ```
 
+### Trait Bounds
+
+A type parameter can require traits: `<T: Stringable>`, joined with `+` for more
+than one. A type argument that doesn't conform is an error where the generic is
+used, not somewhere inside it:
+
+```
+func describe<T: Stringable> = (T value, out string) {
+    return "<" + value.to_string() + ">"
+}
+
+struct Point {
+    var int x
+}
+
+const five = describe(5)
+const p = describe(Point(1))
+// Error: Type argument 'Point' does not conform to bound 'Stringable' for type parameter 'T' of describe
+```
+
+Structs, functions and methods can have bounds, and a type parameter without one
+takes any type.
+
+A function or method with a bound has its body checked against its bounds, even
+if nothing calls it. The body can use what the bounds provide and nothing else
+that depends on the type, so changing the body can't break a caller whose types
+conform:
+
+```
+func same<T: Equatable> = (T a, T b, out bool) {
+    return a == b
+}
+
+func before<T: Equatable> = (T a, T b, out bool) {
+    return a < b    // Error: No operator < defined for type T ('T' is only known to be Equatable)
+}
+```
+
+The body of a function with no bounds is checked for each type it is called
+with instead.
+
+- Bounds don't say whether a type is an `mv struct`. A body that copies a
+  parameter works for `int` but not for `List<int>`, and the error shows up
+  when it's called with one.
+- A trait that takes type arguments, such as `Iterable<T>`, can't bound a
+  function's type parameter.
+
 ### Anonymous Structs
 
 An anonymous struct is an inline set of named fields written `[ field = value, ... ]`. It has no declared name; the compiler generates one. Literals with the same field names and types share that type, whatever order the fields are written in.

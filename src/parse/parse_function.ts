@@ -18,7 +18,6 @@ import consume from "./utils/consume.ts";
 import consume_comptime_name from "./utils/consume_comptime_name.ts";
 import consume_name from "./utils/consume_name.ts";
 import expect from "./utils/expect.ts";
-import expect_close_angle from "./utils/expect_close_angle.ts";
 import get_index from "./utils/get_index.ts";
 import own_array_param from "./utils/own_array_param.ts";
 import { take_attributes } from "./utils/parse_attributes.ts";
@@ -30,6 +29,7 @@ import {
 	parse_func_type_signature,
 	reject_void_type,
 } from "./utils/parse_func_type.ts";
+import parse_type_params from "./utils/parse_type_params.ts";
 import peek_current from "./utils/peek_current.ts";
 import peek_next from "./utils/peek_next.ts";
 
@@ -165,11 +165,7 @@ export default function parse_function(
 	}
 
 	if (accept("<", status)) {
-		func.type_params.push(consume_name(status));
-		while (accept(",", status)) {
-			func.type_params.push(consume_name(status));
-		}
-		expect_close_angle(status);
+		parse_type_params(func, status);
 	}
 
 	if (expect("=", status) && expect("(", status)) {
@@ -628,6 +624,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 			param.is_comptime_type = true;
 			if (!func.type_params.includes(param.name)) {
 				func.type_params.push(param.name);
+				func.type_param_bounds.push([]);
 			}
 			if (accept(":", status)) {
 				add_error(

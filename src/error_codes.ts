@@ -280,6 +280,7 @@ export const ERROR_CODES = {
 	generic_enum_methods_unsupported: "error",
 	generic_enum_needs_type_arguments: "error",
 	generic_needs_instantiation: "error",
+	generic_trait_bound: "error",
 	generic_type_needs_arguments: "error",
 	global_argument_changed: "error",
 	global_used_before_set: "error",

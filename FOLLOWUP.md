@@ -775,18 +775,21 @@ labeled jump must run the destroys of every scope it leaves, not just the
 innermost loop's. Small on its own; if loop values (previous section) land,
 `break outer value` should work too.
 
-## Trait bounds on generic function type parameters
+## Trait bounds: what is left
 
-Only struct type parameters may carry trait bounds (docs/GENERICS.md); a
-generic function's `T` is unconstrained, so a misfit surfaces inside the
-body, with only an "instantiated with" note pointing at the call. Allowing `func describe_all<T: Stringable> = ...`
-would check conformance at the call ("Cat does not conform to Stringable",
-at the call site) and check the body against the trait's methods once,
-independent of any instantiation. Reuses the struct-parameter bound check;
-open questions are `+`-joined multiple bounds (as on structs), bounds on
-`type T` parameters, and whether the body may still call methods outside the
-bound (strict, like Rust, is the point). Needs parser, checker, SPEC and
-tree-sitter coverage.
+Functions and methods take bounds, and their bodies are checked against them
+(`src/check/utils/type_bounds.ts`). Not done:
+
+- A bounded struct's methods (`struct Box<T: Named>`) are still checked per
+  instantiation, so they can use more than the bound provides.
+- A generic trait can't bound a function (`T: Iterable<int>`), and `type T`
+  parameters and trait type parameters take no bounds.
+- Bounds don't say whether `T` is an `mv struct`, so a body that copies a
+  parameter still fails only when it's called with one.
+- There is no bound for arithmetic. If generic maths comes up, add one `Numeric`
+  for types whose `+`, `-` and `*` take and return the same type, not a trait
+  per operator: `Duration * int` and `DateTime - DateTime` would need Rust's
+  `Add<Rhs, Output = …>`.
 
 ## Cancellation-loop warning: misses
 

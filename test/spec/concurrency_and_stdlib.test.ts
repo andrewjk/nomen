@@ -1051,4 +1051,29 @@ m.make()
 			).toBe(true);
 		});
 	});
+
+	describe("spec: trait bounds", () => {
+		test("a type argument must conform, and a body keeps to its bounds", () => {
+			const input = `
+func describe<T: Stringable> = (T value, out string) {
+    return "<" + value.to_string() + ">"
+}
+
+struct Point {
+    var int x
+}
+
+const five = describe(5)
+const p = describe(Point(1))
+
+func before<T: Equatable> = (T a, T b, out bool) {
+    return a < b
+}
+`;
+			expect(compile_module(input).map((e) => e.message)).toEqual([
+				"Type argument 'Point' does not conform to bound 'Stringable' for type parameter 'T' of describe",
+				"No operator < defined for type T ('T' is only known to be Equatable)",
+			]);
+		});
+	});
 });

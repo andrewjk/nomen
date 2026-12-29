@@ -101,6 +101,32 @@ func default_of<T> = (T seed, out T) {
           (argument_list))))))
 
 ================================================================================
+Trait bounds
+================================================================================
+
+func same<T: Hashable + Equatable, U> = (T a, U b)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)
+        (type_identifier)
+        (type_identifier))
+      (type_parameter
+        (type_identifier)))
+    (parameter_list
+      (parameter
+        (type_identifier)
+        (identifier))
+      (parameter
+        (type_identifier)
+        (identifier)))))
+
+================================================================================
 Borrowed return
 ================================================================================
 

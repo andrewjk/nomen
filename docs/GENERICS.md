@@ -59,7 +59,7 @@ Parsing is split across `src/parse/`:
 | Struct `<T: Bound>`    | `src/parse/parse_struct.ts`   | `:` then `+`-separated trait names. `type_params` and `type_param_bounds` stay parallel. |
 | Struct `: Trait<Args>` | `src/parse/parse_struct.ts`   | Conformance args parsed into the parallel `trait_args` array.                            |
 | Trait `<T>`            | `src/parse/parse_trait.ts`    | No bounds supported on trait type params.                                                |
-| Function `<T>`         | `src/parse/parse_function.ts` | No bounds supported on function type params.                                             |
+| Function `<T: Bound>`  | `src/parse/parse_function.ts` | The same helper as structs (`parse/utils/parse_type_params.ts`).                          |
 | Type-args at use sites | `src/parse/parse_type.ts`     | `List<int>`, `Map<string, int>`. `Array<T>` is rewritten to the internal array form.     |
 
 ### The `>>` tokenizer problem
@@ -118,6 +118,13 @@ For `struct Container<T: Control>`:
   `src/check/check_function_call_node.ts`): each concrete type arg is looked
   up among known structs and required to include every bound in its `traits`
   list. Primitives and non-conforming structs are rejected at the call site.
+
+Functions and methods share both checks (`src/check/utils/type_bounds.ts`), and
+their bodies are also checked once against the bounds alone
+(`check_bounded_body`): a throwaway specialization binds each type parameter to
+a stand-in struct that has its bounds' members and nothing else. Its errors are
+reported in terms of `T`, and everything made for the stand-ins is dropped
+afterwards. A struct's bounds don't restrict its methods' bodies this way.
 
 ### Generic free-function bodies are deferred
 
@@ -380,8 +387,8 @@ clone:
 
 - **No `type` parameters on methods** (rejected at parse). A method can declare
   its own `<U>`.
-- **No bounds on trait or function type params.** Only struct type params
-  accept `: Bound`. `trait Foo<T: Bar>` and `func f<T: Bar>` are not supported.
+- **No bounds on trait type params.** `trait Foo<T: Bar>` is not supported, and
+  a function's bound can't be a generic trait (`T: Iterable<int>`).
   (A `type` parameter takes no constraint — gate on the bound type with the
   comptime META predicates instead.)
 - **`type` arguments accept instantiations.** `zero(List<int>)` names the

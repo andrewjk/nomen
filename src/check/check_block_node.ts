@@ -1393,6 +1393,7 @@ function resolve_signature_type_names(
 		for (const child of child_nodes(node)) resolve_body_names(child, type_params);
 	};
 	const resolve_function = (func: FunctionNode, owner?: BaseNode, owner_params: string[] = []) => {
+		resolve_bounds(func.type_param_bounds);
 		const type_params = [...owner_params, ...(func.type_params ?? [])];
 		if (owner) status.stack.push(owner);
 		status.stack.push(func);
@@ -1409,6 +1410,15 @@ function resolve_signature_type_names(
 			.filter((t) => t.source_name && t.source_name !== t.name)
 			.map((t) => t.source_name!),
 	);
+	const resolve_bounds = (type_param_bounds: string[][] | undefined) => {
+		for (const bounds of type_param_bounds ?? []) {
+			for (let i = 0; i < bounds.length; i++) {
+				if (!relabelled_traits.has(bounds[i])) continue;
+				const declared = resolve_declared_type(bounds[i], status);
+				if (declared) bounds[i] = declared.name;
+			}
+		}
+	};
 	for (const child of block.statements) {
 		// A conformance clause (`struct Dog: Speaker`) names the trait like
 		// any type reference: a relabelled trait (`run_Speaker`, declared in
@@ -1421,13 +1431,7 @@ function resolve_signature_type_names(
 				const declared = resolve_declared_type(conformer.traits[i], status);
 				if (declared) conformer.traits[i] = declared.name;
 			}
-			for (const bounds of (conformer as StructNode).type_param_bounds ?? []) {
-				for (let i = 0; i < bounds.length; i++) {
-					if (!relabelled_traits.has(bounds[i])) continue;
-					const declared = resolve_declared_type(bounds[i], status);
-					if (declared) bounds[i] = declared.name;
-				}
-			}
+			resolve_bounds((conformer as StructNode).type_param_bounds);
 		}
 		if (child.node_type === "func") {
 			resolve_function(child as FunctionNode);

@@ -44,7 +44,7 @@ import check_cast_node from "./check_cast_node.ts";
 import check_declaration_node from "./check_declaration_node.ts";
 import check_enum_node from "./check_enum_node.ts";
 import check_for_loop_node from "./check_for_loop_node.ts";
-import check_function_call_node from "./check_function_call_node.ts";
+import check_function_call_node, { check_function_bounds } from "./check_function_call_node.ts";
 import check_function_node from "./check_function_node.ts";
 import check_if_else_node from "./check_if_else_node.ts";
 import check_index_node from "./check_index_node.ts";
@@ -131,6 +131,7 @@ export default function check_node(node: BaseNode, status: CheckStatus): boolean
 		}
 		case "func": {
 			check_function_node(node as FunctionNode, status);
+			check_function_bounds(node as FunctionNode, status);
 			break;
 		}
 		case "declare": {

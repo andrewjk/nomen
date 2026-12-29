@@ -20,6 +20,7 @@ import {
 	monomorphize,
 	substitute_type,
 	synthesize_generic_trait_defaults,
+	check_method_bounds,
 } from "./check_function_call_node.ts";
 import check_function_node from "./check_function_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
@@ -48,6 +49,7 @@ import {
 import { resolve_type_arg_names } from "./utils/resolve_declared_type.ts";
 import is_spawnable_construction from "./utils/spawnable.ts";
 import { is_owned_heap_array } from "./utils/tuple_struct.ts";
+import { check_bound_names } from "./utils/type_bounds.ts";
 import type_from_value from "./utils/type_from_value.ts";
 import type_name from "./utils/type_name.ts";
 
@@ -332,39 +334,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 	// requires each named bound to be a known trait. The actual conformance
 	// check (that a concrete type arg conforms to the bound) happens at
 	// monomorphization, once the type args are known.
-	const bounds_parallel = struct.type_param_bounds.length === struct.type_params.length;
-	for (let i = 0; i < struct.type_params.length; i++) {
-		const bounds = bounds_parallel ? struct.type_param_bounds[i] : [];
-		for (const bound of bounds) {
-			const trait = status.traits.find((t) => t.name === bound);
-			if (!trait) {
-				add_error(status, "unknown_trait_bound", `Unknown trait bound: ${bound}`, struct.start);
-				continue;
-			}
-			// A bound names the trait like the conformance clause does: an
-			// `internal` one (System's derived `ChannelElement`) is out of reach
-			// from another package.
-			if (
-				!struct.generic_name &&
-				!status.allow_internal &&
-				trait.visibility !== "pub" &&
-				!is_visible(
-					decl_namespace(trait),
-					trait.visibility,
-					struct.namespace,
-					struct.file_id !== undefined ? status.namespace_imports?.get(struct.file_id) : undefined,
-					status.package_roots,
-				)
-			) {
-				add_error(
-					status,
-					"cannot_access_type",
-					`Can't access ${trait.visibility} type: ${bound}`,
-					struct.start,
-				);
-			}
-		}
-	}
+	if (!struct.generic_name) check_bound_names(struct, status);
 
 	const values_length_before_fields = status.values.length;
 	const spelling_folded_fields = new Set<string>();
@@ -605,6 +575,7 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 			continue;
 		}
 		check_function_node(func, status);
+		if (func.type_params.length && !struct.type_params.length) check_method_bounds(func, struct, status);
 	}
 
 	// A custom #init that skips a non-defaulted field leaves it as raw

@@ -236,6 +236,13 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 */
 	is_synthesized_copy?: boolean;
 	type_params: string[] = [];
+	/** Each type parameter's trait bounds (`<T: Equatable>`), parallel to
+	 *  `type_params` (see StructNode.type_param_bounds). */
+	type_param_bounds: string[][] = [];
+	/** The body was checked against those bounds (type_bounds.ts), and whether
+	 *  that found errors: an instantiation's own then only repeat them. */
+	bounds_checked?: boolean;
+	bounds_failed?: boolean;
 	/**
 	 * A generic METHOD copied onto a monomorphized struct keeps its pristine
 	 * template and the struct's own bindings (`T -> int`), so each call can

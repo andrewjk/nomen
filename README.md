@@ -710,6 +710,15 @@ struct Holder<T: Named> {
 }
 ```
 
+Functions can require them too, and then the body can only use what the traits
+provide:
+
+```nomen
+func same<T: Equatable> = (T a, T b, out bool) {
+    return a == b
+}
+```
+
 A generic function infers its type arguments from the call, so you don't write them:
 
 ```nomen

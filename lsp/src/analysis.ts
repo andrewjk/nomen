@@ -506,7 +506,7 @@ class Builder {
 	// --- Signatures ----------------------------------------------------------
 
 	private type_signature(node: StructNode | TraitNode, kind: DefKind): string {
-		const params = node.type_params?.length ? `<${node.type_params.join(", ")}>` : "";
+		const params = type_params_text(node as StructNode);
 		const traits = node.node_type === "struct" ? (node as StructNode).traits : [];
 		const conforms = traits.length ? `: ${traits.join(", ")}` : "";
 		return `${visibility_prefix(node.visibility)}${kind} ${node.name}${params}${conforms}`;
@@ -521,7 +521,7 @@ class Builder {
 				: type_name(node.return_type);
 			params.push(`${mode}out ${name}`);
 		}
-		const type_params = node.type_params?.length ? `<${node.type_params.join(", ")}>` : "";
+		const type_params = type_params_text(node);
 		const visibility = visibility_prefix(node.visibility);
 		return `${visibility}func ${node.name}${type_params} = (${params.join(", ")})`;
 	}
@@ -1023,4 +1023,17 @@ class Builder {
 function make_type(name: string | undefined): Type | undefined {
 	if (!name) return undefined;
 	return { name } as Type;
+}
+
+/** `<TK: Hashable + Equatable, TV>`, or nothing without type parameters. */
+function type_params_text(node: {
+	type_params?: string[];
+	type_param_bounds?: string[][];
+}): string {
+	if (!node.type_params?.length) return "";
+	const params = node.type_params.map((name, i) => {
+		const bounds = node.type_param_bounds?.[i] ?? [];
+		return bounds.length ? `${name}: ${bounds.join(" + ")}` : name;
+	});
+	return `<${params.join(", ")}>`;
 }
