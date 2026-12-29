@@ -36,6 +36,7 @@ export const ERROR_CODES = {
 	borrowed_until_async: "error",
 	borrows_array_declare: "error",
 	borrows_payload_still: "error",
+	bounds_need_plus: "error",
 	box_not_supported: "error",
 	box_parameter_needs_mv: "error",
 	box_trait_cannot_hold: "error",

@@ -2187,6 +2187,9 @@ func first<T: Comparable> = (T a, T b, out T) {
 }
 ```
 
+Bounds are joined with `+`. A comma starts the next type parameter, so
+`<T: Comparable, Copyable>` is an error.
+
 The body of a function with no bounds is checked for each type it is called
 with instead. A `pub` one that orders values of an unbounded type parameter
 (`a < b`) gets a warning, because its callers can't see that it needs an order:

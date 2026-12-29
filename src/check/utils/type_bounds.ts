@@ -68,6 +68,33 @@ export function check_bound_names(
 }
 
 /**
+ * `<T: Comparable, Copyable>` declares a second type parameter named
+ * `Copyable`, where a second bound was meant: say so, and carry on as if it had
+ * been joined with `+`.
+ */
+export function reject_comma_bounds(node: Bounded, status: CheckStatus): void {
+	for (let i = 1; i < node.type_params.length; i++) {
+		const name = node.type_params[i];
+		const bounds = node.type_param_bounds[i - 1];
+		if (!bounds?.length || node.type_param_bounds[i]?.length) continue;
+		if (!status.traits.some((t) => (t.source_name ?? t.name) === name)) continue;
+		bounds.push(name);
+		const param = node.type_params[i - 1];
+		const end = (node as { type_param_ends?: number[] }).type_param_ends?.[i];
+		add_error(
+			status,
+			"bounds_need_plus",
+			`'${name}' is a trait, not a type parameter --> join bounds with '+': '${param}: ${bounds.join(" + ")}'`,
+			end !== undefined ? end - name.length : node.start,
+		);
+		node.type_params.splice(i, 1);
+		node.type_param_bounds.splice(i, 1);
+		(node as { type_param_ends?: number[] }).type_param_ends?.splice(i, 1);
+		i--;
+	}
+}
+
+/**
  * Report each type argument that doesn't meet its parameter's bounds, where
  * the generic is instantiated. `args` are flattened, one per type parameter;
  * `start_of` is where to report the nth.

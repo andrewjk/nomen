@@ -50,6 +50,7 @@ import resolve_declared_type, { resolve_type_arg_names } from "./utils/resolve_d
 import { split_append } from "./utils/split_append.ts";
 import { split_swaps } from "./utils/split_swaps.ts";
 import { bind_trait_defaults_for_all } from "./utils/trait_defaults.ts";
+import { reject_comma_bounds } from "./utils/type_bounds.ts";
 import type_name from "./utils/type_name.ts";
 
 export default function check_block_node(node: BlockNode, status: CheckStatus) {
@@ -130,6 +131,14 @@ export default function check_block_node(node: BlockNode, status: CheckStatus) {
 	// source order, and regardless of whether the extend sits before or after
 	// the struct (or extends a library type appended after user source).
 	apply_extensions(node, status);
+
+	// Every trait is known now, and nothing generic has been used yet.
+	for (const child of node.statements) {
+		if (child.node_type !== "func" && child.node_type !== "struct") continue;
+		const generic = child as FunctionNode | StructNode;
+		reject_comma_bounds(generic, status);
+		for (const func of (generic as StructNode).functions ?? []) reject_comma_bounds(func, status);
+	}
 
 	// Every type is registered and labelled now: resolve each signature's
 	// relabelled type names in its own namespace, so a call checked before

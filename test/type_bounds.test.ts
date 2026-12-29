@@ -360,6 +360,34 @@ pub func main = () {}
 		if (!message.startsWith("Function")) expect(found[0]).toContain("'T' can be an mv struct");
 	});
 
+	test("bounds are joined with '+', not a comma", () => {
+		const f = `
+func f<T: Comparable, Copyable> = (T a, T b, out T) {
+	if a > b {
+		return a.copy()
+	}
+	return b.copy()
+}
+struct Kit<K: Hashable, Equatable, V> {
+	var int n
+	func same<U: Stringable, Equatable> = (self, U a, out bool) {
+		return a == a
+	}
+}
+pub func main = () {
+	const kit = Kit<int, bool>(1)
+	Console.write("\\{f(1, 2)} \\{kit.same(1)}")
+}
+`;
+		const text = (name: string, all: string) =>
+			`'${name}' is a trait, not a type parameter --> join bounds with '+': '${all}'`;
+		expect(errors(f)).toEqual([
+			`2: ${text("Copyable", "T: Comparable + Copyable")}`,
+			`8: ${text("Equatable", "K: Hashable + Equatable")}`,
+			`10: ${text("Equatable", "U: Stringable + Equatable")}`,
+		]);
+	});
+
 	test("Comparable needs an order", () => {
 		const f = `
 func f<T: Comparable> = (T a, T b, out bool) {
