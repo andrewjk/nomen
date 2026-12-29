@@ -163,6 +163,7 @@ import {
 } from "./utils/take_owned.ts";
 import { is_self_synchronised } from "./utils/task_lends.ts";
 import { is_value_struct_conformer } from "./utils/trait_slot.ts";
+import { is_stand_in } from "./utils/type_bounds.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_name from "./utils/type_name.ts";
 import { check_zero_result } from "./utils/unset_values.ts";
@@ -1472,8 +1473,9 @@ export default function check_function_call(
 		// specialized function) is spelled once for every T: the template's
 		// spelling is the contract, so a concrete owning T never demands an
 		// `mv` the template couldn't write (mirrors the mv-param stand-down
-		// in check_function_parameter_node).
-		const demand_mv = !status.is_mono_body_recheck;
+		// in check_function_parameter_node). A bounded body's own check does
+		// demand it: its stand-in types own memory (type_bounds.ts).
+		const demand_mv = !status.is_mono_body_recheck || is_stand_in(func_param.type.name);
 		if (
 			demand_mv &&
 			func_param.is_moved &&

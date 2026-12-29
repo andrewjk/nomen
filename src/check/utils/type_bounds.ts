@@ -2,8 +2,9 @@ import add_error from "../../add_error.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import clone_node from "../../nodes/clone_node.ts";
-import type FunctionNode from "../../nodes/FunctionNode.ts";
+import FunctionNode from "../../nodes/FunctionNode.ts";
 import type OperationNode from "../../nodes/OperationNode.ts";
+import ParameterNode from "../../nodes/ParameterNode.ts";
 import type RootNode from "../../nodes/RootNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import type TraitNode from "../../nodes/TraitNode.ts";
@@ -118,8 +119,8 @@ export function check_type_bounds(
  * Whatever the body needs beyond that is an error in the body, whoever calls
  * it. Nothing made for the stand-ins outlives the check.
  *
- * An `mv` type can't always be used where the stand-in can (a plain parameter
- * can't be returned), so each instantiation's body is still checked.
+ * A stand-in owns memory, as an `mv struct` argument would: the body can read or
+ * move it, but not copy it unless it is `Copyable`.
  */
 export function check_bounded_body(
 	func: FunctionNode,
@@ -157,7 +158,7 @@ export function check_bounded_body(
 		return;
 	}
 
-	const { errors, marker } = check_with_stand_ins(func, traits, instantiate, status);
+	const { errors, marker } = check_with_stand_ins(func, traits, instantiate, status, true);
 	if (!errors.length) return;
 	func.bounds_failed = true;
 	for (const error of errors) status.errors.push(describe(error, func, marker));
@@ -173,7 +174,7 @@ function find_unbounded_orderings(
 	instantiate: (substitution: Map<string, string>, trial: CheckStatus) => void,
 	status: CheckStatus,
 ): NonNullable<RootNode["unbounded_orderings"]> {
-	const { errors, marker } = check_with_stand_ins(func, [], instantiate, status);
+	const { errors, marker } = check_with_stand_ins(func, [], instantiate, status, false);
 	return func.type_params.flatMap((param) => {
 		const error = errors.find(
 			(e) =>
@@ -196,22 +197,25 @@ const ORDERINGS = new Set(["<", "<=", ">", ">="]);
 
 /**
  * Check a copy of `func` over a stand-in for each type parameter (`traits`: what
- * each one has), and drop everything made for them. The errors name a stand-in
- * by its parameter's name followed by `marker`.
+ * each one has; `owning`: whether they own memory), and drop everything made for
+ * them. The errors name a stand-in by its parameter's name followed by `marker`.
  */
 function check_with_stand_ins(
 	func: FunctionNode,
 	traits: TraitNode[][],
 	instantiate: (substitution: Map<string, string>, trial: CheckStatus) => void,
 	status: CheckStatus,
+	owning: boolean,
 ): { errors: CompileError[]; marker: string } {
-	const marker = `__bound_${func.start}`;
+	const marker = `${STAND_IN}${func.start}`;
 	const is_ours = (node: BaseNode | { name?: string }) =>
 		!!(node as { name?: string }).name?.includes(marker);
 	const substitution = new Map(func.type_params.map((tp) => [tp, `${tp}${marker}`]));
 	const trial: CheckStatus = { ...status, errors: [], warnings: [], type_params: [] };
 	for (const [i, tp] of func.type_params.entries()) {
-		status.structs.push(stand_in(substitution.get(tp)!, traits[i] ?? [], func));
+		const struct = stand_in(substitution.get(tp)!, traits[i] ?? [], func);
+		if (owning) make_owning(struct, func);
+		status.structs.push(struct);
 	}
 	instantiate(substitution, trial);
 
@@ -241,6 +245,13 @@ function check_with_stand_ins(
 		(e, i, all) => all.findIndex((o) => o.start === e.start && o.message === e.message) === i,
 	);
 	return { errors, marker };
+}
+
+const STAND_IN = "__bound_";
+
+/** Whether `name` is a stand-in's, or a type made from one (`List` of it). */
+export function is_stand_in(name: string | undefined): boolean {
+	return !!name?.includes(STAND_IN);
 }
 
 /** The struct a bounded body is checked with in place of a type parameter. */
@@ -282,14 +293,48 @@ function stand_in(name: string, traits: TraitNode[], func: FunctionNode): Struct
 	return struct;
 }
 
+/** Make a stand-in own memory: an `mv struct` with something to release. */
+function make_owning(struct: StructNode, func: FunctionNode): void {
+	struct.is_owning = true;
+	const self = new ParameterNode(func.start, "self", new Type(struct.name));
+	self.is_self_param = true;
+	self.type.is_ref = true;
+	const destroy = new FunctionNode(func.start, "pub", "#destroy", new Type("void"), [self]);
+	destroy.folded_away_raws = 1;
+	destroy.checked = true;
+	destroy.scope = struct;
+	struct.functions.push(destroy);
+}
+
+/** What a body does wrong when it treats a value that can own memory as one that can't. */
+const OWNERSHIP_ERRORS = new Set<string | undefined>([
+	"borrowed_parameter_transfer",
+	"cannot_copy_string",
+	"element_read_needs_copy",
+	"instantiates_owning_type",
+	"missing_mv_keyword",
+]);
+
 /** An error from the check with stand-ins, in terms of the type parameters. */
 function describe(error: CompileError, func: FunctionNode, marker: string): CompileError {
 	const named = func.type_params.filter((tp) => error.message.includes(tp + marker));
+	const bounds_of = (tp: string) => func.type_param_bounds[func.type_params.indexOf(tp)] ?? [];
 	let message = error.message.replaceAll(marker, "");
-	if (named.length) {
+	const returns_param =
+		error.code === "cannot_return_borrowed" && func.type_params.includes(func.return_type.name);
+	if (returns_param || OWNERSHIP_ERRORS.has(error.code)) {
+		message = message.replace(/mv struct type '/, "type '").replace("it owns", "it can own");
+		const params = named.length ? named : func.type_params;
+		const known = params.map((tp) =>
+			bounds_of(tp).includes("Copyable")
+				? `'${tp}' can be an mv struct`
+				: `'${tp}' can be an mv struct, and isn't known to be Copyable`,
+		);
+		message += ` (in '${func.name}', ${known.join(", ")})`;
+	} else if (named.length) {
 		message = message.replace(/ — declare '#op_cmp'.*$/, "");
 		const known = named.map((tp) => {
-			const bounds = func.type_param_bounds[func.type_params.indexOf(tp)] ?? [];
+			const bounds = bounds_of(tp);
 			return bounds.length
 				? `'${tp}' is only known to be ${bounds.join(" + ")}`
 				: `'${tp}' has no bound`;

@@ -43,6 +43,7 @@ import {
 } from "./utils/comptime.ts";
 import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
 import { synthesize_copy_method } from "./utils/copy_synthesis.ts";
+import { copyable_bindings } from "./utils/copyable_bound.ts";
 import { check_on_demand, extension_on_demand, raw_names_in } from "./utils/dead_library.ts";
 import {
 	monomorphize_enum,
@@ -974,6 +975,7 @@ export function monomorphize(
 		const source = generic_struct.pristine_functions?.get(func) ?? func;
 		const cloned = clone_node(source) as FunctionNode;
 		cloned.checked = false;
+		cloned.copyable_types = copyable_bindings(generic_struct, substitution);
 		// The System templates' `return 0` zero value (Map.get's miss). User
 		// templates don't get it: a zero string or struct isn't a usable value.
 		if (
@@ -3702,6 +3704,7 @@ function instantiate_function(
 	// the checker's library trust still covers the body.
 	cloned.is_specialization = true;
 	cloned.specialization_of = specialization_key(generic_func);
+	cloned.copyable_types = copyable_bindings(generic_func, substitution);
 
 	// R4 erasure: `type` parameters have no runtime representation — the
 	// specialization's signature drops them, so every downstream consumer
@@ -4740,7 +4743,12 @@ function instantiate_method(
 	const full_substitution = new Map(template?.substitution ?? []);
 	for (const [k, v] of substitution) full_substitution.set(k, v);
 	const template_func = template?.func ?? generic_method;
+	const owner_generic = status.structs.find((s) => s.is_generic && s.name === owner.generic_name);
 	const cloned = clone_node(template_func) as FunctionNode;
+	cloned.copyable_types = [
+		...copyable_bindings(template_func, substitution),
+		...(owner_generic ? copyable_bindings(owner_generic, full_substitution) : []),
+	];
 	cloned.method_template = undefined;
 	cloned.method_specialization = from_library ? "library" : "user";
 	cloned.name = specialized_name;

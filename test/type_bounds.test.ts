@@ -65,10 +65,10 @@ func count<T: Equatable> = (List<T> xs, T wanted, out int) {
 	return n
 }
 
-func distinct<T: Hashable + Equatable> = (List<T> xs, out int) {
+func distinct<T: Hashable + Equatable + Copyable> = (List<T> xs, out int) {
 	var seen = Set<T>()
 	for x of xs {
-		seen.add(x)
+		seen.add(x.copy())
 	}
 	return seen.length
 }
@@ -159,11 +159,11 @@ struct Grade: Comparable {
 	}
 }
 
-func larger<T: Comparable> = (T a, T b, out T) {
+func larger<T: Comparable + Copyable> = (T a, T b, out T) {
 	if a > b {
-		return a
+		return a.copy()
 	}
-	return b
+	return b.copy()
 }
 
 func in_order<T: Comparable> = (List<T> xs, out bool) {
@@ -197,6 +197,168 @@ pub func main = () {
 		"2 2.5 b\n3 2\nfalse fig true\n",
 		{ raw: true },
 	);
+
+	batch.test(
+		"a body moves its values, or copies them with Copyable",
+		`import System
+
+struct Size {
+	var int n
+}
+
+enum Mark {
+	case none
+	case at(int n)
+}
+
+mv enum Note {
+	case none
+	case text(string s)
+}
+
+mv struct Bag {
+	mv string name
+	mv xs = List<int>()
+
+	func #op_cmp = (self, Bag other, out int) {
+		return self.xs.length - other.xs.length
+	}
+}
+
+mv struct Slot<V: Copyable> {
+	mv V v
+
+	func get = (self, out V) {
+		return self.v.copy()
+	}
+
+	func put<U: Copyable> = (self, ref List<V> vs, ref List<U> us, U u) {
+		vs.push(self.v.copy())
+		us.push(u.copy())
+	}
+}
+
+func dup<T: Copyable> = (T a, out T) {
+	return a.copy()
+}
+
+func dup_twice<T: Copyable> = (T a, out T) {
+	const once = dup(a)
+	return once.copy()
+}
+
+func add<T: Copyable> = (ref List<T> xs, T a) {
+	xs.push(a.copy())
+	xs.push(a.copy())
+}
+
+func largest<T: Comparable + Copyable> = (List<T> xs, T least, out T) {
+	var best = least.copy()
+	for x of xs {
+		if best < x {
+			best = x.copy()
+		}
+	}
+	return best
+}
+
+func larger<T: Comparable> = (mv T a, mv T b, out T) {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+pub func main = () {
+	var size = Size(3)
+	const other = dup(size)
+	size.n = 4
+	const mark = match dup(Mark.at(5)) {
+		case .at(n) -> n
+		case .none -> 0
+	}
+	Console.write_line("\\{dup(1)} \\{dup(2.5)} \\{dup('c')} \\{dup(true)} \\{size.n}\\{other.n} \\{mark}")
+
+	var bag = Bag("one".copy())
+	bag.xs.push(7)
+	var again = dup_twice(bag)
+	again.xs.push(8)
+	Console.write_line("\\{bag.name} \\{bag.xs.length} \\{again.name} \\{again.xs.length}")
+
+	const word = "a" + "b"
+	var words = List<string>()
+	add(ref words, word)
+	var bags = List<Bag>()
+	add(ref bags, bag)
+	Console.write_line("\\{word} \\{words.length} \\{bag.name} \\{bags.length}")
+
+	Console.write_line("\\{largest(words, "aa")} \\{largest(bags, again).name}")
+	const top = larger(mv bag, mv again)
+	Console.write_line("\\{top.xs.length} \\{larger(1, 2)} \\{larger("x", "y")}")
+	const note = dup(Note.text("hi".copy()))
+	match note {
+		case .text(s) -> Console.write_line(s)
+		case .none -> Console.write_line("none")
+	}
+	const slot = Slot<string>("s".copy())
+	var numbers = List<int>()
+	slot.put(ref words, ref numbers, 9)
+	Console.write_line("\\{slot.get()} \\{words.length}\\{numbers.length} \\{Slot<int>(6).get()}")
+}
+`,
+		"type_bounds_copyable",
+		"1 2.5 c true 43 5\none 1 one 2\nab 2 one 2\nab one\n2 2 y\nhi\ns 31 6\n",
+		{ raw: true },
+	);
+
+	test("Copyable needs a type that can be copied", () => {
+		const f = `
+mv struct Holder {
+	mv Box<Rock> rock
+}
+struct Odd {
+	var int n
+	func copy = (self, out int) {
+		return self.n
+	}
+}
+func dup<T: Copyable> = (T a, out T) {
+	return a.copy()
+}
+pub func main = () {
+	const holder = Holder(Box<Rock>(Rock(1)))
+	const a = dup(holder)
+	const b = dup(Odd(1))
+	const c = dup([1, 2])
+}
+`;
+		const why = "use a number, string, enum, plain struct, or an mv struct with a deep 'copy()'";
+		expect(errors(f)).toEqual([
+			`16: dup copies its values, and 'Holder' can't be copied — ${why}`,
+			`17: dup copies its values, and 'Odd' can't be copied — ${why}`,
+			`18: dup copies its values, and 'Array<int>' can't be copied — ${why}`,
+		]);
+	});
+
+	test.each([
+		["return a", "Equatable", "cannot transfer ownership out of parameter 'a'"],
+		["return a", "Equatable + Copyable", "cannot transfer ownership out of parameter 'a'"],
+		["return a.copy()", "Equatable", "Function not found: T.copy"],
+		["const x = a\n\treturn b", "Equatable", "cannot copy 'T' by value"],
+		["xs.push(a)\n\treturn b", "Equatable", "Missing 'mv' keyword for mv parameter 'value'"],
+		["for x of xs {\n\t\treturn x\n\t}\n\treturn b", "Equatable", "cannot return a borrowed"],
+	])("a body can't copy what it only borrows: %s (%s)", (body, bound, message) => {
+		const f = `
+func f<T: ${bound}> = (ref List<T> xs, T a, mv T b, out T) {
+	${body}
+}
+pub func main = () {}
+`;
+		const found = errors(f);
+		expect(found.length).toBe(1);
+		expect(found[0]).toContain(message);
+		if (!message.startsWith("Function")) expect(found[0]).toContain("'T' can be an mv struct");
+	});
 
 	test("Comparable needs an order", () => {
 		const f = `
@@ -374,11 +536,11 @@ pub func main = () {
 
 	test("nothing made for the check stays in the program", () => {
 		const input = `import System
-func f<T: Hashable + Equatable> = (T a, out int) {
+func f<T: Hashable + Equatable + Copyable> = (T a, out int) {
 	var xs = List<T>()
-	xs.push(a)
+	xs.push(a.copy())
 	var seen = Set<T>()
-	seen.add(a)
+	seen.add(a.copy())
 	return xs.length + seen.length
 }
 pub func main = () {

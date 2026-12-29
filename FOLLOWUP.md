@@ -784,14 +784,30 @@ Functions and methods take bounds, and their bodies are checked against them
   instantiation, so they can use more than the bound provides.
 - A generic trait can't bound a function (`T: Iterable<int>`), and `type T`
   parameters and trait type parameters take no bounds.
-- Bounds don't say whether `T` is an `mv struct`, so a body that copies a
-  parameter still fails only when it's called with one.
+- An array or nullable argument doesn't meet `Copyable`: the body holds its
+  wrapper, and `a.copy()` gives the inner value rather than a wrapper.
 - A generic struct's methods are checked against their own bounds, and get the
   `generic_needs_bound` warning, only once something calls them.
 - There is no bound for arithmetic. If generic maths comes up, add one `Numeric`
   for types whose `+`, `-` and `*` take and return the same type, not a trait
   per operator: `Duration * int` and `DateTime - DateTime` would need Rust's
   `Add<Rhs, Output = …>`.
+
+## A copied string returned in a tuple leaks on aarch64
+
+`func pair = (self, string v, int u, out [string, int]) { return [v.copy(), u] }`,
+bound with `const [v, u] = q.pair("a" + "b", 9)`, leaks one allocation under
+`--audit` on aarch64. The C backend frees it.
+
+## An unbounded generic can empty its caller's value
+
+In `func add<T> = (ref List<T> xs, T a) { xs.push(a) }`, `a` is only borrowed, but
+called with an `mv struct` that owns memory, `push` takes it and leaves the
+caller's variable empty, with no error (both backends; nothing is freed twice).
+Outside a generic it is "Missing 'mv' keyword". `check_function_call.ts` stops
+asking for `mv` in instantiated bodies (`demand_mv`), because one body serves every
+`T`. A bounded body is checked as if `T` owns memory, so it does get the error. An
+unbounded one could get it when the argument is a plain parameter of an owning type.
 
 ## Cancellation-loop warning: misses
 

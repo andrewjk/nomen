@@ -30,6 +30,7 @@ import check_function_call_node, {
 	substitute_type,
 } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
+import { replace_node } from "./check_operation_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import {
 	invalidate_borrows_of,
@@ -40,6 +41,7 @@ import { is_box_type } from "./utils/box.ts";
 import { case_mono_for_construction } from "./utils/case_enum.ts";
 import { reject_unchecked_trait_call } from "./utils/constrained_function.ts";
 import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
+import { is_value_copy } from "./utils/copyable_bound.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
 import { element_copy_accessor, element_copy_advice } from "./utils/element_copy.ts";
 import { is_array_element_borrow } from "./utils/element_read_copy.ts";
@@ -128,6 +130,7 @@ export default function check_access_node(node: AccessNode, status: CheckStatus)
 	}
 	const ok = check_access_node_inner(node, status);
 	status.started_task = outer_task;
+	if (!node.access) return ok; // (`a.copy()` became `a`.)
 	if (ok && node.access.node_type === "access_func") {
 		const list = type_from_value_node(node.target, status);
 		report_dropped_elements(list, node.access.name, status, node.access.start);
@@ -278,6 +281,11 @@ function check_access_node_inner(node: AccessNode, status: CheckStatus): boolean
 			Object.setPrototypeOf(node, Object.getPrototypeOf(rewritten));
 			return check_node(node, status);
 		}
+	}
+
+	if (is_value_copy(node, target_type, status)) {
+		replace_node(node, node.target);
+		return true;
 	}
 
 	// Nullable base tracking (FOLLOWUP "Nullable bases are not null-tracked"):

@@ -1805,7 +1805,7 @@ function check_null_array_coalesce(
 
 /** Turn `target` into `source` in place (every field), so parents holding
  *  `target` see the new node. */
-function replace_node(target: BaseNode, source: BaseNode): void {
+export function replace_node(target: BaseNode, source: BaseNode): void {
 	for (const key of Object.keys(target)) delete (target as any)[key];
 	Object.assign(target, source);
 	Object.setPrototypeOf(target, Object.getPrototypeOf(source));

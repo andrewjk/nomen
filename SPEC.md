@@ -2162,6 +2162,31 @@ func before<T: Equatable> = (T a, T b, out bool) {
 }
 ```
 
+A bounded type can always be an `mv struct`, so the body can read a value or move
+it, but not copy it. To return or store a parameter, take it as `mv`, or add
+`Copyable` and call `.copy()`. For a type such as `int`, `.copy()` is just the
+value:
+
+```
+func larger<T: Comparable + Copyable> = (T a, T b, out T) {
+    if a > b {
+        return a.copy()
+    }
+    return b.copy()
+}
+
+func either<T: Comparable> = (mv T a, mv T b, out T) {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+func first<T: Comparable> = (T a, T b, out T) {
+    return a    // Error: cannot transfer ownership out of parameter 'a'
+}
+```
+
 The body of a function with no bounds is checked for each type it is called
 with instead. A `pub` one that orders values of an unbounded type parameter
 (`a < b`) gets a warning, because its callers can't see that it needs an order:
@@ -2170,9 +2195,9 @@ declare `T: Comparable`.
 - `Comparable` is met by every type that `<` orders, with nothing to declare:
   numbers, `char`, `string`, and structs with [`#op_cmp`](#operator-overloading).
   `Equatable`, `Hashable` and `Stringable` have to be declared.
-- Bounds don't say whether a type is an `mv struct`. A body that copies a
-  parameter works for `int` but not for `List<int>`, and the error shows up
-  when it's called with one.
+- `Copyable` is met by every type that can be copied, also with nothing to
+  declare: numbers, `string`, enums, plain structs, and an `mv struct` with a
+  deep `copy()`. Arrays and nullables don't meet it.
 - A trait that takes type arguments, such as `Iterable<T>`, can't bound a
   function's type parameter.
 
@@ -5271,11 +5296,11 @@ struct Version {
     }
 }
 
-func larger<T: Comparable> = (T a, T b, out T) {
+func larger<T: Comparable + Copyable> = (T a, T b, out T) {
     if a > b {
-        return a
+        return a.copy()
     }
-    return b
+    return b.copy()
 }
 
 const a = Version(1, 2)

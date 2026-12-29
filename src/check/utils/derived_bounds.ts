@@ -3,6 +3,7 @@ import { get_built_in_type } from "../../built_in_types.ts";
 import type Type from "../../nodes/Type.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import { is_box_type } from "./box.ts";
+import { is_copyable } from "./copyable_bound.ts";
 import type_has_ordering from "./type_has_ordering.ts";
 import type_name from "./type_name.ts";
 import { written_type } from "./wrapped_args.ts";
@@ -25,6 +26,7 @@ interface DerivedBound {
 export const DERIVED_BOUNDS: ReadonlyMap<string, DerivedBound> = new Map([
 	["ChannelElement", { holds: is_channel_element, message: channel_element_message }],
 	["Comparable", { holds: is_comparable, message: comparable_message }],
+	["Copyable", { holds: is_copyable, message: copyable_message }],
 ]);
 
 /**
@@ -76,4 +78,9 @@ function comparable_message(owner: string, element: Type): string {
 	const written = written_type(element);
 	const shown = type_name(written);
 	return `${owner} compares '${shown}' with '<', which '${shown}' doesn't define — use a number, char, string or a struct that declares '#op_cmp'`;
+}
+
+function copyable_message(owner: string, element: Type): string {
+	const shown = type_name(written_type(element));
+	return `${owner} copies its values, and '${shown}' can't be copied — use a number, string, enum, plain struct, or an mv struct with a deep 'copy()'`;
 }

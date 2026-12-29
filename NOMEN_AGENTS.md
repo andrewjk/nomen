@@ -411,8 +411,10 @@ struct all of `<`, `<=`, `>` and `>=`, in generic code too.
 
 A type parameter can require traits: `func same<T: Equatable> = (T a, T b, out
 bool)`, or `<T: Hashable + Equatable>`. The body may then use only what those
-traits provide. `Comparable` (for `<`) is met by any type with an order; the
-others must be declared. Prefer a bound on a `pub` generic: callers see what it needs.
+traits provide. `Comparable` (for `<`) is met by any type with an order, and
+`Copyable` by any that can be copied; the others must be declared. `T` can be an
+`mv struct`: to return or store a parameter, take `mv T a`, or add `+ Copyable`
+and write `a.copy()`. Prefer a bound on a `pub` generic: callers see what it needs.
 
 A method can take its own type parameters. Each call binds them from the
 arguments, the expected type, or types you write (`p.map<string>(f)`):

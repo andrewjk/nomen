@@ -121,6 +121,9 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	 * target — rejected in check_function_node.
 	 */
 	folded_away_raws?: number;
+	/** On a specialization: what its `Copyable` type parameters are bound to
+	 *  (check/utils/copyable_bound.ts). */
+	copyable_types?: string[];
 	/**
 	 * True for an `foreign func` declaration: a body-less function whose body
 	 * is a C-library symbol call. The backends emit a marshalling adapter
