@@ -1033,7 +1033,9 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 			// non-heap RHS, load_T strdups slot copies) — the bare local's
 			// bytes transfer raw and the caller's destroy frees them; a
 			// strdup here would orphan the donor's heap copy.
-			!owns_strings_uniformly(return_struct)
+			!owns_strings_uniformly(return_struct) &&
+			// (Its own copies already: a tuple's.)
+			!status.current_function?.is_synthesized_copy
 		) {
 			for (const field of direct_string_fields(return_struct)) {
 				if (returned_recorded_string_fields?.has(field.name)) continue;

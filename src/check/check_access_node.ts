@@ -22,6 +22,7 @@ import ValueNode from "../nodes/ValueNode.ts";
 import { element_slot_load, slot_load_primitive } from "./check_declaration_node.ts";
 import check_function_call from "./check_function_call.ts";
 import check_function_call_node, {
+	check_late_method,
 	flatten_nested_generic_arg,
 	instantiate_generic_type,
 	monomorphize,
@@ -41,6 +42,7 @@ import { is_box_type } from "./utils/box.ts";
 import { case_mono_for_construction } from "./utils/case_enum.ts";
 import { reject_unchecked_trait_call } from "./utils/constrained_function.ts";
 import { type_arg_blocks_copy } from "./utils/copy_blocking.ts";
+import { synthesize_copy_method } from "./utils/copy_synthesis.ts";
 import { is_value_copy } from "./utils/copyable_bound.ts";
 import { stamp_devirtualized_trait_call } from "./utils/devirtualize.ts";
 import { element_copy_accessor, element_copy_advice } from "./utils/element_copy.ts";
@@ -1542,6 +1544,17 @@ export function check_access_function_node(
 	}
 
 	if (!func) {
+		// A tuple written in a body is made after the pass that gives structs
+		// their `copy`.
+		if (
+			node.name === "copy" &&
+			struct?.name.startsWith("_Tuple_") &&
+			!struct.functions.some((f) => f.name === "copy")
+		) {
+			synthesize_copy_method(struct, status);
+			const copy = struct.functions.find((f) => f.name === "copy");
+			if (copy && !copy.checked) check_late_method(copy, struct, status);
+		}
 		// No exact overload (a generic one's parameters don't compare by
 		// type yet): prefer one taking this many arguments.
 		const named = struct?.functions.filter((f) => f.name === node.name) ?? [];

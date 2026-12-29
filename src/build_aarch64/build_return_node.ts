@@ -1376,7 +1376,12 @@ function build_function_return(node: ReturnNode, status: BuildStatus, nir_value?
 				// strdup non-heap RHS, load_T strdups slot copies) — the bare
 				// local's bytes transfer raw and the caller's destroy frees
 				// them; a strdup here would orphan the donor's heap copy.
-				if (bare_local_return && !owns_strings_uniformly(ret_struct)) {
+				// (A generated `copy` returns its own copies already: a tuple's.)
+				if (
+					bare_local_return &&
+					!owns_strings_uniformly(ret_struct) &&
+					!status.current_function?.is_synthesized_copy
+				) {
 					let skip_fields: Set<string> | undefined;
 					const prefix = `${(node.value as ValueNode).value}.`;
 					for (const key of status.heap_string_fields ?? []) {

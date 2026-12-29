@@ -3671,6 +3671,7 @@ function build_assignment_inner(
 					((is_class_target || is_owning_target) &&
 						!first_init_write &&
 						!displace_reclaimed &&
+						!node.displaced_is_alias &&
 						!displaced_may_be_rodata) ||
 					!!status.heap_string_fields?.has(tracked_key);
 				const offset = get_field_offset(target_type.name, field_name, status);

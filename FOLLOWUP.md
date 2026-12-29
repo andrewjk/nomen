@@ -793,14 +793,6 @@ Functions and methods take bounds, and their bodies are checked against them
   per operator: `Duration * int` and `DateTime - DateTime` would need Rust's
   `Add<Rhs, Output = …>`.
 
-## A list of tuples that hold a string is misread
-
-`List<[string, int]>`: after `ps.push(["a".copy(), 1])`, `ref p = ps.at(0)` gives a
-garbage number for `p._1` on aarch64 (C prints 1). With `[int, string]` or
-`[string, string]`, reading the string crashes (SIGBUS). `[int, int]` works. On C,
-`const [a, b] = ps.at(0)` frees the list's string as well as reading it
-(`AUDIT-STALE-FREE`).
-
 ## An unbounded generic can empty its caller's value
 
 In `func add<T> = (ref List<T> xs, T a) { xs.push(a) }`, `a` is only borrowed, but

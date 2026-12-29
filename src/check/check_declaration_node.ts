@@ -3,6 +3,7 @@ import { is_branch_expression } from "../build_common/branching_join.ts";
 import { mono_type_name } from "../build_common/mono_name.ts";
 import { is_nullable_scalar_type } from "../build_common/nullable_scalar.ts";
 import string_literal_length from "../build_common/string_literal_length.ts";
+import { call_returns_borrow } from "../build_common/string_return_analysis.ts";
 import { collect_expression_branch_values } from "../build_common/string_return_analysis.ts";
 import { get_built_in_type, is_int_type, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
@@ -474,14 +475,15 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			status.expected_type = old_expected_type;
 
 			// A destructuring temp (`_tuple_dst_N = pairs.at(i)`) byte-copies
-			// an ARRAY ELEMENT: its owning fields are still owned by the array
-			// slot, so record the provenance — the binding gate below must not
+			// an ELEMENT of an array, `List` or `Map` (`ref out`): its owning
+			// fields are still owned by the slot, so record the provenance — the binding gate below must not
 			// infer a transfer from it.
 			if (
 				decl.name.startsWith("_tuple_dst_") &&
 				decl.value?.node_type === "access" &&
 				(decl.value as AccessNode).access.node_type === "access_func" &&
-				(type_from_value_node((decl.value as AccessNode).target, status)?.is_array ?? false)
+				((type_from_value_node((decl.value as AccessNode).target, status)?.is_array ?? false) ||
+					call_returns_borrow(decl.value))
 			) {
 				if (!status.tuple_dst_from_array) status.tuple_dst_from_array = new Set();
 				status.tuple_dst_from_array.add(decl.name);
@@ -704,14 +706,15 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 			}
 
 			// A destructuring temp (`_tuple_dst_N = pairs.at(i)`) byte-copies
-			// an ARRAY ELEMENT: its owning fields are still owned by the array
-			// slot, so record the provenance — the binding gate below must not
+			// an ELEMENT of an array, `List` or `Map` (`ref out`): its owning
+			// fields are still owned by the slot, so record the provenance — the binding gate below must not
 			// infer a transfer from it.
 			if (
 				decl.name.startsWith("_tuple_dst_") &&
 				decl.value?.node_type === "access" &&
 				(decl.value as AccessNode).access.node_type === "access_func" &&
-				(type_from_value_node((decl.value as AccessNode).target, status)?.is_array ?? false)
+				((type_from_value_node((decl.value as AccessNode).target, status)?.is_array ?? false) ||
+					call_returns_borrow(decl.value))
 			) {
 				if (!status.tuple_dst_from_array) status.tuple_dst_from_array = new Set();
 				status.tuple_dst_from_array.add(decl.name);
@@ -1295,7 +1298,7 @@ function check_declaration_node_inner(decl: DeclarationNode, status: CheckStatus
 					add_error(
 						status,
 						"cannot_destructure_out",
-						`cannot destructure '${field_type.name}' out of an array element — bind the element first (\`var e = pairs.at(i)\`) or read the field with .copy()`,
+						`cannot destructure '${field_type.name}' out of an element that still owns it — destructure a copy (\`pairs.at(i).copy()\`), or bind the element in place (\`ref e = pairs.at(i)\`)`,
 						decl.value.start,
 					);
 				} else if (lent || (!decl.value.is_moved && field_is_trait)) {

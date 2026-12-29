@@ -774,12 +774,17 @@ export function build_constructor_params(
 	}
 
 	const has_args = fc.params.length > 0;
+	// (`[s.copy(), 7]`: an access isn't always stamped with its own type.)
+	const arg_types = fc.params.map((p) => {
+		const own = (p as ValueNode).type;
+		return own?.name ? own : type_from_value_node(p);
+	});
 	// Fat-string args consume TWO AAPCS slots (ptr, len pair); so does every
 	// `view T` argument (the universal pair ABI), matching the init
 	// prologue's two-slot consumption per view field. A nullable SCALAR
 	// field argument (`int? f`) is a (value, flag) pair — also two slots.
 	const by_ref = fc.params.map(
-		(p, i) => !!fc.ref_param_indices?.includes(i) && !(p as ValueNode).type?.is_array,
+		(p, i) => !!fc.ref_param_indices?.includes(i) && !arg_types[i]?.is_array,
 	);
 	const arg_pair: boolean[] = [];
 	const arg_is_view: boolean[] = [];
@@ -788,12 +793,12 @@ export function build_constructor_params(
 	const ctor_callee_params = fc.resolved_function?.params?.filter((p) => !p.is_self_param);
 	for (let i = 0; i < fc.params.length; i++) {
 		const p = fc.params[i];
-		const pt = (p as any).type?.name || "";
+		const pt = arg_types[i]?.name || "";
 		const lit =
 			p.node_type === "value" && typeof (p as ValueNode).value === "string"
 				? ((p as ValueNode).value as string).startsWith('"')
 				: false;
-		const is_view = !!(p as any).type?.is_view;
+		const is_view = !!arg_types[i]?.is_view;
 		// Nullable scalar detection: the checker stamped the callee param
 		// index; prefer the callee param type, then the argument's static
 		// type (a bare `int?` arg). A non-null scalar lifted into an `int?`
@@ -804,7 +809,7 @@ export function build_constructor_params(
 			const cp = ctor_callee_params?.[i];
 			if (cp && is_nullable_scalar_type(cp.type, status)) {
 				nullable_scalar = true;
-			} else if (is_nullable_scalar_type((p as any).type, status)) {
+			} else if (is_nullable_scalar_type(arg_types[i], status)) {
 				nullable_scalar = true;
 			} else if (!cp) {
 				// Auto-ctor: the i-th arg maps to the i-th required (no-default)
@@ -817,7 +822,7 @@ export function build_constructor_params(
 		}
 		// A string ARRAY (`Array<string>` / `string[]`, also typed
 		// name="string") is one buffer-pointer slot, as in the callee prologue.
-		const is_string_pair = pt === "string" && !(p as any).type?.is_array;
+		const is_string_pair = pt === "string" && !arg_types[i]?.is_array;
 		const is_pair = !by_ref[i] && (is_string_pair || lit || is_view || nullable_scalar);
 		arg_pair.push(is_pair);
 		arg_is_view.push(is_view);
@@ -838,7 +843,7 @@ export function build_constructor_params(
 	}
 	for (let i = fc.params.length - 1; i >= 0; i--) {
 		const param = fc.params[i];
-		const param_type = (param as any).type?.name || "";
+		const param_type = arg_types[i]?.name || "";
 		if (by_ref[i]) {
 			emit_address_of(param, status);
 			ensure_newline(status);
@@ -947,7 +952,7 @@ export function build_constructor_params(
 		} else if (
 			// A heap `Array<T>` argument is the buffer pointer itself (its
 			// type name keys the ELEMENT struct, not a by-address struct).
-			(param as any).type?.storage_kind !== "heap_array" &&
+			arg_types[i]?.storage_kind !== "heap_array" &&
 			(!!status.structs.find((s) => s.name === param_type && !s.is_simple_type) ||
 				!!status.enums.find((e) => e.name === param_type && e.has_associated_data))
 		) {
@@ -1522,8 +1527,14 @@ function build_declaration(
 						rest = rest.slice(1);
 					}
 					if (!element) continue;
+					// (A nested literal can be hoisted to a temp that's moved in.)
 					const owned = rest.length
-						? element.node_type === "func_call"
+						? element.node_type === "func_call" ||
+							(element.node_type === "value" &&
+								!!element.is_moved &&
+								recorded_tuple_fields(status, String((element as ValueNode).value)).has(
+									rest.join("."),
+								))
 						: tuple_return_owned_element(element, status);
 					const needs_copy = !rest.length && !owned && element.node_type !== "value";
 					if (owned || needs_copy) {

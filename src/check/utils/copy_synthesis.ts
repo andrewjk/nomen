@@ -459,6 +459,8 @@ function build_copy(struct: StructNode, status: CheckStatus): FunctionNode {
 			// and tuple/anon fields still do.
 			assign.displaced_is_alias = true;
 		}
+		// A tuple's constructor keeps the string it's given, so the seed is `self`'s.
+		if (struct.name.startsWith("_Tuple_")) assign.displaced_is_alias = true;
 		statements.push(assign);
 	}
 	statements.push(new ReturnNode(-1, new ValueNode(-1, "c")));

@@ -79,7 +79,7 @@ describe("array_of_tuples", () => {
 `;
 			expect(
 				compile_main(input).some((e) =>
-					e.message.includes("cannot destructure 'string' out of an array element"),
+					e.message.includes("cannot destructure 'string' out of an element"),
 				),
 			).toBe(true);
 		});
