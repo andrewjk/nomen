@@ -61,6 +61,7 @@ import { value_owns_closure } from "./utils/captures.ts";
 import check_func_argument_signature from "./utils/check_func_argument_signature.ts";
 import check_merged_missing_return from "./utils/check_merged_missing_return.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { is_checked_operand } from "./utils/checked_operands.ts";
 import { array_elements_copyable } from "./utils/copy_synthesis.ts";
 import { add_declared_facts } from "./utils/declared_facts.ts";
 import { container_accessor_call } from "./utils/element_copy.ts";
@@ -738,6 +739,7 @@ export default function check_function_call(
 	const given: GivenArgument[] = [];
 	const proven: ProvenConstraint[] = [];
 	const check_constraint = (param: ParameterNode, constraint: BaseNode, arg?: BaseNode): void => {
+		if (is_checked_operand(node)) return;
 		const holds = check_argument_constraint(
 			param,
 			constraint,

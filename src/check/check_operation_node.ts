@@ -42,6 +42,7 @@ import check_node from "./check_node.ts";
 import { hoist_compared_chain } from "./check_null_access_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import check_type_and_value_match from "./utils/check_type_and_value_match.ts";
+import { with_checked_operands } from "./utils/checked_operands.ts";
 import { enum_method_name } from "./utils/enum_methods.ts";
 import { find_mono_enum } from "./utils/enum_mono.ts";
 import { member_case_name } from "./utils/error_member.ts";
@@ -1223,9 +1224,10 @@ function rewrite_ordering_operator(
 		return false;
 	}
 	const call = new AccessFunctionCallNode(op.start, "cmp", undefined, [op.right_value]);
+	const operands = [op.left_value, op.right_value];
 	op.left_value = new AccessNode(op.left_value.start, op.left_value, call);
 	op.right_value = new ValueNode(op.start, "0");
-	return check_operation_node(op, status);
+	return with_checked_operands(operands, () => check_operation_node(op, status));
 }
 
 /**
@@ -1238,10 +1240,11 @@ function rewrite_owning_operator(op: OperationNode, method: string, status: Chec
 		node.node_type === "grouped" ? bare((node as GroupedNode).value) : node;
 	const call = new AccessFunctionCallNode(op.start, method, undefined, [bare(op.right_value)]);
 	const access = new AccessNode(op.start, bare(op.left_value), call);
+	const operands = [op.left_value, op.right_value];
 	for (const key of Object.keys(op)) delete (op as unknown as Record<string, unknown>)[key];
 	Object.assign(op, access);
 	Object.setPrototypeOf(op, Object.getPrototypeOf(access));
-	return check_node(op, status);
+	return with_checked_operands(operands, () => check_node(op, status));
 }
 
 /** Is either side of `op` the literal `null`? */
