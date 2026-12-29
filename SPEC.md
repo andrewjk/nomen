@@ -8783,9 +8783,9 @@ field is `AsyncScoped` too, and your types can opt in with `: AsyncScoped`. An
 - It can't be assigned to a variable declared outside the block, moved into one
   by a method (`outer.push(t)`, a field's `outer.tasks.push(t)`, a `ref`
   parameter's `list.push(t)`) or by a function through a `ref` argument that can
-  hold it (`stash(ref outer, mv t)`), or returned out of it. A function's body
-  decides whether it stores: one that only reads the `ref` argument
-  (`peek(ref outer, mv t)` calling `t.result()`) is fine.
+  hold it (`stash(ref outer, mv t)`), or returned out of it. The signature
+  decides, whatever the body does: a function that only reads the container
+  should take it without `ref` (`peek(outer, mv t)`), which is fine.
 - A closure that captures a task follows the same rules, and so does a variable
   bound to one. A function may return a task that started in its caller's block,
   as `pool.start(...)` and `Task.race` do.

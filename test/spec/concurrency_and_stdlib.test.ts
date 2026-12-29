@@ -406,7 +406,7 @@ func wait_on = (ref uint64 total, mv Task<uint64> t) {
 	total += t.result() !! 0
 }
 
-func peek = (ref List<Task<uint64>> outer, mv Task<uint64> t) {
+func peek = (List<Task<uint64>> outer, mv Task<uint64> t) {
 	Console.write_line("\\{outer.length} \\{t.result() !! 0}")
 }
 
@@ -415,8 +415,12 @@ func hand_on = (ref List<Task<uint64>> outer, mv Task<uint64> t) {
 	stash(ref outer, mv x)
 }
 
-func peek_on = (ref List<Task<uint64>> outer, mv Task<uint64> t) {
-	peek(ref outer, mv t)
+func peek_on = (List<Task<uint64>> outer, mv Task<uint64> t) {
+	peek(outer, mv t)
+}
+
+func clear_it = (ref List<Task<uint64>> outer, mv Task<uint64> t) {
+	outer.clear()
 }
 
 pub func main = () {
@@ -427,19 +431,22 @@ pub func main = () {
 		stash(ref outer, mv t)
 		var u = Thread(compute(2)).start()
 		wait_on(ref total, mv u)
-		peek(ref outer, Thread(compute(3)).start())
+		peek(outer, Thread(compute(3)).start())
 		hand_on(ref outer, Thread(compute(4)).start())
-		peek_on(ref outer, Thread(compute(5)).start())
+		peek_on(outer, Thread(compute(5)).start())
+		clear_it(ref outer, Thread(compute(6)).start())
 	}
 }
 `;
 			const found = messages(input).filter((m) => m.includes("outlives the 'async' block"));
-			// `stash` and `hand_on` (through a local and another call) store
-			// the task; `peek` and `peek_on` only read the list.
-			expect(found).toEqual([
-				"'outer' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block",
-				"'outer' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block",
-			]);
+			// The signature decides: `clear_it` doesn't store the task but
+			// could. `peek` and `peek_on` take the list without `ref`.
+			expect(found).toEqual(
+				["stash", "hand_on", "clear_it"].map(
+					(name) =>
+						`'outer' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block (if '${name}' only reads 'outer', declare it without 'ref')`,
+				),
+			);
 		});
 
 		test("a closure capturing a task can't be stored through a ref argument", () => {
@@ -465,7 +472,7 @@ mv struct Later {
 `;
 			const found = messages(input).filter((m) => m.includes("outlives the 'async' block"));
 			expect(found).toEqual([
-				"'later' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block",
+				"'later' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block (if 'keep' only reads 'outer', declare it without 'ref')",
 			]);
 		});
 

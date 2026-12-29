@@ -43,7 +43,6 @@ import {
 	receiver_constraints,
 } from "./utils/assigned_constraint.ts";
 import {
-	body_may_store,
 	can_hold_async_scoped,
 	declared_outside_block,
 	holds_async_scoped,
@@ -3051,12 +3050,12 @@ export function stack_array_arg(func_param: ParameterNode | undefined, param_typ
  * be moved into a container that outlives the `async` block it belongs to:
  * `outer.push(t)` or `stash(ref outer, mv t)` inside the block keeps the task
  * past the join that waits for it, the same escape as `outer = t`. The
- * container is the receiver, or a `ref` argument, whose root variable is
- * declared outside the innermost `async` block (a parameter counts) and whose
- * type can hold the value — `wait_on(ref count, mv t)` with an `int` count
- * is fine — and, for a user function, whose body can store the value into it
- * (body_may_store). Library code is trusted (the combinators keep their
- * inputs).
+ * container is a `ref self` receiver, or a `ref` argument, whose root variable
+ * is declared outside the innermost `async` block (a parameter counts) and
+ * whose type can hold the value: `wait_on(ref count, mv t)` with an `int` count
+ * is fine. The signature alone decides, so an edit to the callee's body can't
+ * break its callers; one that only reads the container takes it without `ref`.
+ * Library code is trusted (the combinators keep their inputs).
  */
 function enforce_async_scoped_receiver(
 	node: FunctionCallNode | AccessFunctionCallNode,
@@ -3066,42 +3065,36 @@ function enforce_async_scoped_receiver(
 	status: CheckStatus,
 ) {
 	if (!status.nursery_scope_depths?.length || status.current_function?.is_library) return;
-	// The containers this call can store into.
-	// `index` is the callee parameter it binds (-1: a receiver with no
-	// `self` parameter to read the body through).
-	const containers: { name: string; type: Type | undefined; index: number }[] = [];
+	// The containers this call can store into (`param`: the callee's name for
+	// one passed as an argument).
+	const containers: { name: string; type: Type | undefined; param?: string }[] = [];
 	const receiver = root_name(self_target);
 	if (self_target && declared_outside_block(receiver, status)) {
-		const self_index = func.params.findIndex((p) => p.is_self_param);
-		containers.push({
-			name: receiver!,
-			type: type_from_value_node(self_target, status),
-			index: self_index,
-		});
+		const self_param = func.params.find((p) => p.is_self_param);
+		if (!self_param || self_param.is_ref || self_param.type.is_ref) {
+			containers.push({ name: receiver!, type: type_from_value_node(self_target, status) });
+		}
 	}
 	for (const [i, arg] of node.params.entries()) {
 		const func_param = func.params[i + self_offset];
 		if (!func_param?.type.is_ref || func_param.is_self_param) continue;
 		const name = root_name(arg);
 		if (declared_outside_block(name, status)) {
-			containers.push({ name: name!, type: func_param.type, index: i + self_offset });
+			containers.push({ name: name!, type: func_param.type, param: func_param.name });
 		}
 	}
-	const holding = containers.filter((c) => can_hold_async_scoped(c.type, status));
-	if (holding.length === 0) return;
+	const into = containers.find((c) => can_hold_async_scoped(c.type, status));
+	if (!into) return;
+	const hint = into.param
+		? ` (if '${func.name}' only reads '${into.param}', declare it without 'ref')`
+		: "";
 	for (const [i, arg] of node.params.entries()) {
 		const func_param = func.params[i + self_offset];
 		if (!func_param?.is_moved || !holds_async_scoped(arg, status)) continue;
-		// The callee's body decides which containers the value can reach
-		// (`peek(ref outer, mv t)` that only reads `outer` keeps it).
-		const into = holding.find(
-			(c) => c.index < 0 || body_may_store(func, i + self_offset, [c.index], status),
-		);
-		if (!into) continue;
 		add_error(
 			status,
 			"outlives_async_block",
-			`'${into.name}' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block`,
+			`'${into.name}' outlives the 'async' block this task belongs to — the block waits for its tasks; keep the task in a value declared inside the block${hint}`,
 			arg.start,
 		);
 	}
