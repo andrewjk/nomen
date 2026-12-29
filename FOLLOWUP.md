@@ -786,6 +786,8 @@ Functions and methods take bounds, and their bodies are checked against them
   parameters and trait type parameters take no bounds.
 - Bounds don't say whether `T` is an `mv struct`, so a body that copies a
   parameter still fails only when it's called with one.
+- A generic struct's methods are checked against their own bounds, and get the
+  `generic_needs_bound` warning, only once something calls them.
 - There is no bound for arithmetic. If generic maths comes up, add one `Numeric`
   for types whose `+`, `-` and `*` take and return the same type, not a trait
   per operator: `Duration * int` and `DateTime - DateTime` would need Rust's

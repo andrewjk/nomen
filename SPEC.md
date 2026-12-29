@@ -2163,7 +2163,9 @@ func before<T: Equatable> = (T a, T b, out bool) {
 ```
 
 The body of a function with no bounds is checked for each type it is called
-with instead.
+with instead. A `pub` one that orders values of an unbounded type parameter
+(`a < b`) gets a warning, because its callers can't see that it needs an order:
+declare `T: Comparable`.
 
 - `Comparable` is met by every type that `<` orders, with nothing to declare:
   numbers, `char`, `string`, and structs with [`#op_cmp`](#operator-overloading).

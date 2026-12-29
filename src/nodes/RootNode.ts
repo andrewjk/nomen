@@ -89,6 +89,14 @@ export default class RootNode extends BaseNode implements BlockNode {
 	named_types?: NamedTypeNode[];
 	named_type_uses?: { start: number; type: NamedTypeNode }[];
 
+	/**
+	 * Where `pub` generics order values of an unbounded type parameter with `<`
+	 * (check/utils/type_bounds.ts), for a warning: they ask more of their callers
+	 * than their signatures say. Kept here because a generic method's template
+	 * leaves the tree before the warnings run.
+	 */
+	unbounded_orderings?: { func: FunctionNode; param: string; start: number }[];
+
 	constructor(imports?: ImportNode[], statements?: BaseNode[]) {
 		super("root", 0);
 		this.imports = imports || [];

@@ -279,6 +279,7 @@ export const ERROR_CODES = {
 	generated_extend_not_merged: "error",
 	generic_enum_methods_unsupported: "error",
 	generic_enum_needs_type_arguments: "error",
+	generic_needs_bound: "warning",
 	generic_needs_instantiation: "error",
 	generic_trait_bound: "error",
 	generic_type_needs_arguments: "error",

@@ -311,6 +311,46 @@ func f<T: ${bound}> = (T a, T b, out bool) {
 		expect(errors(f + MAIN)).toEqual([`2: ${message}`]);
 	});
 
+	test("a pub generic that orders an unbounded type is told to declare it", () => {
+		const warnings = (body: string) =>
+			(parse_program(`import System${body}`).warnings ?? []).filter(
+				(w) => w.code === "generic_needs_bound",
+			);
+		const input = (visibility: string, params: string, compare: string) => `
+${visibility}func pick<${params}> = (T a, T b, U c, U d, out bool) {
+	return ${compare}
+}
+pub func main = () {
+	Console.write("\\{pick(1, 2, 3, 4)}")
+}
+`;
+		const found = warnings(input("pub ", "T, U", "c < d"));
+		expect(found.map((w) => w.message)).toEqual([
+			"'pick' orders 'U' values, but its signature doesn't say so — declare 'U: Comparable'",
+		]);
+		const fix = found[0].quick_fix!;
+		const source = `import System${input("pub ", "T, U", "c < d")}`;
+		const at = source.indexOf("U>") + 1;
+		expect([fix.insert_offset, fix.insert_text]).toEqual([at, ": Comparable"]);
+
+		const method = `
+pub struct Kit {
+	pub var int n
+	pub func less<T> = (self, T a, T b, out bool) {
+		return a < b
+	}
+}
+pub func main = () {}
+`;
+		expect(warnings(method).map((w) => w.message)).toEqual([
+			"'less' orders 'T' values, but its signature doesn't say so — declare 'T: Comparable'",
+		]);
+
+		expect(warnings(input("pub ", "T, U: Comparable", "c < d"))).toEqual([]);
+		expect(warnings(input("", "T, U", "c < d"))).toEqual([]);
+		expect(warnings(input("pub ", "T, U", "c == d"))).toEqual([]);
+	});
+
 	test("a trait declared in a function body bounds a function there", () => {
 		const input = `import System
 pub func main = () {

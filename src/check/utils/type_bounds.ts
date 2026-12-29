@@ -1,7 +1,9 @@
 import add_error from "../../add_error.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import { child_nodes } from "../../nodes/child_nodes.ts";
 import clone_node from "../../nodes/clone_node.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
+import type OperationNode from "../../nodes/OperationNode.ts";
 import type RootNode from "../../nodes/RootNode.ts";
 import StructNode from "../../nodes/StructNode.ts";
 import type TraitNode from "../../nodes/TraitNode.ts";
@@ -124,8 +126,17 @@ export function check_bounded_body(
 	instantiate: (substitution: Map<string, string>, trial: CheckStatus) => void,
 	status: CheckStatus,
 ): void {
-	if (func.bounds_checked || !has_bounds(func)) return;
+	if (func.bounds_checked || !func.type_params.length) return;
 	func.bounds_checked = true;
+	if (!has_bounds(func)) {
+		if (func.visibility === "pub" && !func.is_library && orders_values(func)) {
+			const root = status.stack[0] as RootNode;
+			(root.unbounded_orderings ??= []).push(
+				...find_unbounded_orderings(func, instantiate, status),
+			);
+		}
+		return;
+	}
 	const before = status.errors.length;
 	check_bound_names(func, status);
 	const traits = func.type_param_bounds.map((bounds) =>
@@ -146,6 +157,54 @@ export function check_bounded_body(
 		return;
 	}
 
+	const { errors, marker } = check_with_stand_ins(func, traits, instantiate, status);
+	if (!errors.length) return;
+	func.bounds_failed = true;
+	for (const error of errors) status.errors.push(describe(error, func, marker));
+}
+
+/**
+ * Where the body of an unbounded generic orders values of a type parameter with
+ * `<`, for the warning that its signature should ask for `Comparable`. Each
+ * parameter's first use only.
+ */
+function find_unbounded_orderings(
+	func: FunctionNode,
+	instantiate: (substitution: Map<string, string>, trial: CheckStatus) => void,
+	status: CheckStatus,
+): NonNullable<RootNode["unbounded_orderings"]> {
+	const { errors, marker } = check_with_stand_ins(func, [], instantiate, status);
+	return func.type_params.flatMap((param) => {
+		const error = errors.find(
+			(e) =>
+				e.code === "no_operator_for_type" &&
+				/^No operator [<>]/.test(e.message) &&
+				e.message.includes(`type ${param}${marker}`),
+		);
+		return error ? [{ func, param, start: error.start }] : [];
+	});
+}
+
+function orders_values(node: BaseNode, seen = new Set<BaseNode>()): boolean {
+	if (seen.has(node)) return false;
+	seen.add(node);
+	if (node.node_type === "op" && ORDERINGS.has(String((node as OperationNode).op))) return true;
+	return child_nodes(node).some((child) => orders_values(child, seen));
+}
+
+const ORDERINGS = new Set(["<", "<=", ">", ">="]);
+
+/**
+ * Check a copy of `func` over a stand-in for each type parameter (`traits`: what
+ * each one has), and drop everything made for them. The errors name a stand-in
+ * by its parameter's name followed by `marker`.
+ */
+function check_with_stand_ins(
+	func: FunctionNode,
+	traits: TraitNode[][],
+	instantiate: (substitution: Map<string, string>, trial: CheckStatus) => void,
+	status: CheckStatus,
+): { errors: CompileError[]; marker: string } {
 	const marker = `__bound_${func.start}`;
 	const is_ours = (node: BaseNode | { name?: string }) =>
 		!!(node as { name?: string }).name?.includes(marker);
@@ -177,17 +236,11 @@ export function check_bounded_body(
 		root.pending_mono_methods.length = 0;
 		for (const p of kept) root.pending_mono_methods.push(p);
 	}
-
-	if (!trial.errors.length) return;
-	func.bounds_failed = true;
 	// (A struct's operator is checked again as a call, which repeats its operands' errors.)
-	const seen = new Set<string>();
-	for (const error of trial.errors) {
-		const key = `${error.start} ${error.message}`;
-		if (seen.has(key)) continue;
-		seen.add(key);
-		status.errors.push(describe(error, func, marker));
-	}
+	const errors = trial.errors.filter(
+		(e, i, all) => all.findIndex((o) => o.start === e.start && o.message === e.message) === i,
+	);
+	return { errors, marker };
 }
 
 /** The struct a bounded body is checked with in place of a type parameter. */

@@ -239,6 +239,9 @@ export default class FunctionNode extends BaseNode implements BlockNode, Returni
 	/** Each type parameter's trait bounds (`<T: Equatable>`), parallel to
 	 *  `type_params` (see StructNode.type_param_bounds). */
 	type_param_bounds: string[][] = [];
+	/** The source offset where each type parameter's name ends, for adding a
+	 *  bound (-1 for a `type T` parameter, which can't have one). */
+	type_param_ends: number[] = [];
 	/** The body was checked against those bounds (type_bounds.ts), and whether
 	 *  that found errors: an instantiation's own then only repeat them. */
 	bounds_checked?: boolean;

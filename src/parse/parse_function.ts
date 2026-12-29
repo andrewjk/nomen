@@ -625,6 +625,7 @@ function parse_function_parameter(parent: BaseNode, func: FunctionNode, status: 
 			if (!func.type_params.includes(param.name)) {
 				func.type_params.push(param.name);
 				func.type_param_bounds.push([]);
+				func.type_param_ends.push(-1);
 			}
 			if (accept(":", status)) {
 				add_error(

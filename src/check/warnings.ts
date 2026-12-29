@@ -103,6 +103,10 @@ export default function emit_warnings(root: BaseNode, status: CheckStatus): void
 		}
 	}
 
+	// A `pub` generic that orders an unbounded `T` (utils/type_bounds.ts): a
+	// caller only learns what it needs from an error inside it.
+	warn_unbounded_orderings(root as RootNode, status);
+
 	// Declared field sets and idle references (FIELD_EFFECTS.md):
 	//  - a `ref self` receiver whose method provably replaces no heap field can
 	//    declare `{}` so calls stop invalidating callers' borrows; one that does
@@ -198,6 +202,26 @@ function dedupe_warnings(warnings: CompileError[]): CompileError[] {
 }
 
 // --- Unused functions --------------------------------------------------------
+
+function warn_unbounded_orderings(root: RootNode, status: CheckStatus): void {
+	for (const { func, param, start } of root.unbounded_orderings ?? []) {
+		const end = func.type_param_ends[func.type_params.indexOf(param)];
+		add_warning(
+			status,
+			"generic_needs_bound",
+			`'${func.name}' orders '${param}' values, but its signature doesn't say so — declare '${param}: Comparable'`,
+			start,
+			end >= 0
+				? {
+						title: `Declare '${param}: Comparable'`,
+						changes_signature: true,
+						insert_offset: end,
+						insert_text: ": Comparable",
+					}
+				: undefined,
+		);
+	}
+}
 
 function warn_unused_function(
 	func: FunctionNode,
