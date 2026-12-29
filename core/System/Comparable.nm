@@ -1,0 +1,14 @@
+// A bound the compiler DERIVES (src/check/utils/derived_bounds.ts): whatever `<`
+// orders satisfies it, as for `List.sort`, whether or not the type declares it.
+/**
+ * A trait for values that `<`, `<=`, `>` and `>=` put in order: numbers, `char`,
+ * `string`, and any struct with `#op_cmp`, which doesn't need to declare it. Use it
+ * as a bound: `func larger<T: Comparable>`.
+ **/
+pub trait Comparable {
+	/**
+	 * Negative when `self` comes before `other`, zero when they are equal in order, and
+	 * positive when `self` comes after.
+	 **/
+	func #op_cmp = (self, #self other, out int)
+}

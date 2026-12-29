@@ -180,7 +180,12 @@ export function check_bounded_body(
 
 	if (!trial.errors.length) return;
 	func.bounds_failed = true;
+	// (A struct's operator is checked again as a call, which repeats its operands' errors.)
+	const seen = new Set<string>();
 	for (const error of trial.errors) {
+		const key = `${error.start} ${error.message}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
 		status.errors.push(describe(error, func, marker));
 	}
 }
@@ -232,7 +237,9 @@ function describe(error: CompileError, func: FunctionNode, marker: string): Comp
 		message = message.replace(/ — declare '#op_cmp'.*$/, "");
 		const known = named.map((tp) => {
 			const bounds = func.type_param_bounds[func.type_params.indexOf(tp)] ?? [];
-			return bounds.length ? `'${tp}' is only known to be ${bounds.join(" + ")}` : `'${tp}' has no bound`;
+			return bounds.length
+				? `'${tp}' is only known to be ${bounds.join(" + ")}`
+				: `'${tp}' has no bound`;
 		});
 		message += ` (${known.join(", ")})`;
 	}

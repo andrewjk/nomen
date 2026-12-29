@@ -575,7 +575,8 @@ export default function check_struct_node(struct: StructNode, status: CheckStatu
 			continue;
 		}
 		check_function_node(func, status);
-		if (func.type_params.length && !struct.type_params.length) check_method_bounds(func, struct, status);
+		if (func.type_params.length && !struct.type_params.length)
+			check_method_bounds(func, struct, status);
 	}
 
 	// A custom #init that skips a non-defaulted field leaves it as raw
@@ -883,10 +884,12 @@ function check_trait_conformance(
 
 			if (overrides.length === 0) {
 				if (!trait_func.has_body) {
+					// (`Comparable` asks for the operator, which is parsed as `cmp`.)
+					const required = trait.name === "Comparable" ? "#op_cmp" : trait_func.name;
 					add_error(
 						status,
 						"type_not_conform_trait_missing",
-						`Type '${struct.source_name ?? struct.name}' does not conform to trait '${trait.name}': missing required method '${trait_func.name}'`,
+						`Type '${struct.source_name ?? struct.name}' does not conform to trait '${trait.name}': missing required method '${required}'`,
 						struct.start,
 					);
 				}

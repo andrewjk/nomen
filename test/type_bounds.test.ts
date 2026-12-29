@@ -139,6 +139,86 @@ pub func main = () {
 		{ raw: true },
 	);
 
+	batch.test(
+		"Comparable is met by anything with an order",
+		`import System
+
+struct Version {
+	var int major
+
+	func #op_cmp = (self, Version other, out int) {
+		return self.major - other.major
+	}
+}
+
+struct Grade: Comparable {
+	var int points
+
+	func #op_cmp = (self, Grade other, out int) {
+		return other.points - self.points
+	}
+}
+
+func larger<T: Comparable> = (T a, T b, out T) {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func in_order<T: Comparable> = (List<T> xs, out bool) {
+	var i = 1
+	while i < xs.length; i += 1 {
+		if xs.at(i) < xs.at(i - 1) {
+			return false
+		}
+	}
+	return true
+}
+
+func sorted_first<T: Comparable + Stringable> = (ref List<T> xs, out string) {
+	xs.sort()
+	if xs.length > 0 {
+		return xs.at(0).to_string()
+	}
+	return "empty"
+}
+
+pub func main = () {
+	Console.write_line("\\{larger(1, 2)} \\{larger(2.5, 1.5)} \\{larger('a', 'b')}")
+	Console.write_line("\\{larger(Version(3), Version(2)).major} \\{larger(Grade(3), Grade(2)).points}")
+	var names = List<string>()
+	names.push("pear")
+	names.push("fig")
+	Console.write_line("\\{in_order(names)} \\{sorted_first(ref names)} \\{in_order(names)}")
+}
+`,
+		"type_bounds_comparable",
+		"2 2.5 b\n3 2\nfalse fig true\n",
+		{ raw: true },
+	);
+
+	test("Comparable needs an order", () => {
+		const f = `
+func f<T: Comparable> = (T a, T b, out bool) {
+	return a < b
+}
+struct Claimed: Comparable {
+	var int n
+}
+pub func main = () {
+	const a = f(Rock(1), Rock(2))
+	const b = f(true, false)
+}
+`;
+		const why = "use a number, char, string or a struct that declares '#op_cmp'";
+		expect(errors(f)).toEqual([
+			"5: Type 'Claimed' does not conform to trait 'Comparable': missing required method '#op_cmp'",
+			`9: f compares 'Rock' with '<', which 'Rock' doesn't define — ${why}`,
+			`10: f compares 'bool' with '<', which 'bool' doesn't define — ${why}`,
+		]);
+	});
+
 	test("a type argument that doesn't conform is an error at the call", () => {
 		const f = `
 func f<T: Equatable> = (T a, T b, out bool) {

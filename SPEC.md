@@ -115,8 +115,8 @@ reserved.
 
 The System traits that have a special meaning to the compiler are reserved type
 names: `Appendable`, `AsyncScoped`, `BoxReferable`, `ChannelElement`,
-`Copyable`, `Disposable`, `Drainable`, `Enumerable`, `Equatable`, `Hashable`,
-`Indexable`, `Iterable`, `OrderedElement`, `Sendable`, `SlotBorrowable`,
+`Comparable`, `Copyable`, `Disposable`, `Drainable`, `Enumerable`, `Equatable`, `Hashable`,
+`Indexable`, `Iterable`, `Sendable`, `SlotBorrowable`,
 `Spawnable`, `StableIndexable`, and `WeakReferable`. You can't declare a trait, struct, or enum with one of these
 names, at file scope or inside a function, because conforming to your type
 would trigger the compiler's rules for System's trait. Conform to System's
@@ -2165,6 +2165,9 @@ func before<T: Equatable> = (T a, T b, out bool) {
 The body of a function with no bounds is checked for each type it is called
 with instead.
 
+- `Comparable` is met by every type that `<` orders, with nothing to declare:
+  numbers, `char`, `string`, and structs with [`#op_cmp`](#operator-overloading).
+  `Equatable`, `Hashable` and `Stringable` have to be declared.
 - Bounds don't say whether a type is an `mv struct`. A body that copies a
   parameter works for `int` but not for `List<int>`, and the error shows up
   when it's called with one.
@@ -5249,8 +5252,9 @@ matching `#op_*` function, the assignment calls that function.
 comes before `other`, zero when they are equal in order, and a positive `int`
 when `self` comes after. This one function gives you all four ordering
 operators: `a < b` means `a.cmp(b) < 0`, and likewise for `<=`, `>` and `>=`.
-They also work in generic code, so a generic `larger<T>` or a sort can order any
-struct that declares it:
+They also work in generic code: every type that has an order meets the
+`Comparable` bound (see [Trait Bounds](#trait-bounds)), so `larger` or a sort can
+order any struct that declares it:
 
 ```
 struct Version {
@@ -5265,7 +5269,7 @@ struct Version {
     }
 }
 
-func larger<T> = (T a, T b, out T) {
+func larger<T: Comparable> = (T a, T b, out T) {
     if a > b {
         return a
     }

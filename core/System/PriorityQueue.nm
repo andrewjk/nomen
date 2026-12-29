@@ -19,7 +19,7 @@
 // `2i + 2`. Entries move by `Buffer.shift`, which hands the bytes over, so
 // nothing is copied while a heap is rearranged. Each entry is numbered as it
 // arrives, to keep equal priorities in order.
-pub mv struct PriorityQueue<T, TP: OrderedElement>: Copyable {
+pub mv struct PriorityQueue<T, TP: Comparable>: Copyable {
 	/**
 	 * The number of values in the queue.
 	 **/

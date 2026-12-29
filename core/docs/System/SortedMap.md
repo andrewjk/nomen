@@ -1,6 +1,6 @@
 # SortedMap
 
-## `mv struct SortedMap<TK: OrderedElement, TV>: Copyable, KeyBorrowable<TK, TV>, SlotWalkable`
+## `mv struct SortedMap<TK: Comparable, TV>: Copyable, KeyBorrowable<TK, TV>, SlotWalkable`
 
 A map that keeps its entries in key order: a loop, `keys` and `values` go from the smallest
 key to the largest, and it can find the first, last and nearest keys. Looking a key up,

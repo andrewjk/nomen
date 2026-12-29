@@ -24,7 +24,7 @@ interface DerivedBound {
 
 export const DERIVED_BOUNDS: ReadonlyMap<string, DerivedBound> = new Map([
 	["ChannelElement", { holds: is_channel_element, message: channel_element_message }],
-	["OrderedElement", { holds: is_ordered_element, message: ordered_element_message }],
+	["Comparable", { holds: is_comparable, message: comparable_message }],
 ]);
 
 /**
@@ -66,13 +66,13 @@ function channel_element_message(owner: string, element: Type): string {
 	return `${owner}<${shown}> is not supported — a channel carries a number, bool, char, an enum, string, a struct, an array, a nullable or a Box; send an index or id and keep the value elsewhere`;
 }
 
-/** What `SortedMap` can take as a key and `PriorityQueue` as a priority: a type `<` orders. */
-function is_ordered_element(element: Type, status: CheckStatus): boolean {
+/** `Comparable` (the bound on `SortedMap`'s key and `PriorityQueue`'s priority): a type `<` orders. */
+function is_comparable(element: Type, status: CheckStatus): boolean {
 	if (element.is_array || element.is_nullable) return false;
 	return type_has_ordering(element.name ?? "", status.structs, status);
 }
 
-function ordered_element_message(owner: string, element: Type): string {
+function comparable_message(owner: string, element: Type): string {
 	const written = written_type(element);
 	const shown = type_name(written);
 	return `${owner} compares '${shown}' with '<', which '${shown}' doesn't define — use a number, char, string or a struct that declares '#op_cmp'`;

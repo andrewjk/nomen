@@ -1,6 +1,6 @@
 # PriorityQueue
 
-## `mv struct PriorityQueue<T, TP: OrderedElement>: Copyable`
+## `mv struct PriorityQueue<T, TP: Comparable>: Copyable`
 
 A queue that gives back the value with the smallest priority first. Values with equal
 priorities come out in the order they went in. `push` and `pop` take time proportional to

@@ -94,10 +94,10 @@ import synthesize_lambda_name from "./utils/synthesize_lambda_name.ts";
 import { specialize_task_result } from "./utils/task_result.ts";
 import { bind_trait_defaults } from "./utils/trait_defaults.ts";
 import { clone_type } from "./utils/tuple_struct.ts";
+import { check_bounded_body, check_type_bounds } from "./utils/type_bounds.ts";
 import type_from_value from "./utils/type_from_value.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import type_has_equality from "./utils/type_has_equality.ts";
-import { check_bounded_body, check_type_bounds } from "./utils/type_bounds.ts";
 import type_has_ordering from "./utils/type_has_ordering.ts";
 import validate_spawn_args_sendable from "./utils/validate_spawn_args_sendable.ts";
 import { with_bound_wrappers } from "./utils/wrapped_args.ts";
@@ -2283,6 +2283,7 @@ export function substitute_type(type: Type, substitution: Map<string, string>): 
 		return out;
 	}
 	const new_type = new Type(resolved_name, type.is_static, type.is_array, type.length);
+	new_type.start = type.start;
 	// Keep an `Array<T>`'s heap storage (the constructor's `is_array` makes
 	// every array a stack one, so a generic `Array<T> other` param lowered
 	// to a raw `T*`).
@@ -3639,7 +3640,13 @@ export function check_function_bounds(generic_func: FunctionNode, status: CheckS
 	check_bounded_body(
 		generic_func,
 		(substitution, trial) =>
-			instantiate_function(generic_func, substitution, [...substitution.values()], undefined, trial),
+			instantiate_function(
+				generic_func,
+				substitution,
+				[...substitution.values()],
+				undefined,
+				trial,
+			),
 		status,
 	);
 }

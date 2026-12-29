@@ -19,7 +19,7 @@
 // its key and value in slot `i` of `keys` and `values`. The nodes fill slots 0
 // to `length - 1`; `remove` moves the last one into the gap it leaves. A side is
 // 0 for left (smaller keys) and 1 for right.
-pub mv struct SortedMap<TK: OrderedElement, TV>: Copyable, KeyBorrowable<TK, TV>, SlotWalkable {
+pub mv struct SortedMap<TK: Comparable, TV>: Copyable, KeyBorrowable<TK, TV>, SlotWalkable {
 	/**
 	 * The number of entries in the map.
 	 **/
