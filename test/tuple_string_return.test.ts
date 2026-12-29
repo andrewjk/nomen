@@ -262,3 +262,55 @@ pub func main = (Init init) {
 		{ raw: true },
 	);
 });
+
+// The tuple belongs to the caller after a method call too, and a binding that's
+// reassigned later takes its string rather than a copy of it.
+batch.test(
+	"strings destructured from a method's tuple are freed",
+	`
+import System
+
+error Bad {
+	case zero
+}
+struct Q {
+	var int n
+	func pair = (self, string v, string w, out [string, [string, int]]) {
+		return [v.copy(), [w + "!", self.n]]
+	}
+	func opt = (self, int k, out [string, int] ! Bad) {
+		if k > 0 {
+			return ["ok\\{k}", k]
+		}
+		return Bad.zero
+	}
+}
+func free_pair = (string v, int k, out [string, int]) {
+	return [v.copy(), k]
+}
+func three = (Q q, out string) {
+	const [a, r] = q.pair("x", "y")
+	return a
+}
+pub func main = () {
+	const q = Q(1)
+	var i = 0
+	while i < 3; i += 1 {
+		const [a, r] = q.pair("ab", "cd")
+		if i == 1 {
+			continue
+		}
+		var [c, d] = q.pair("ef", "gh")
+		c = "z\\{i}"
+		Console.write_line("\\{a}\\{r._0}\\{r._1} \\{c}\\{d._0}")
+	}
+	var [f, k] = free_pair("one", 1)
+	f = "f\\{k}"
+	const [s, n] = q.opt(0) !! ["no".copy(), 7]
+	Console.write_line("\\{f} \\{s}\\{n} \\{three(q)}")
+}
+`,
+	"tuple_method_destructure",
+	"abcd!1 z0gh!\nabcd!1 z2gh!\nf1 no7 x\n",
+	{ raw: true },
+);

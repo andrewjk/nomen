@@ -573,6 +573,9 @@ function build_declaration(
 			let owned: string[] = [];
 			if (temp_init?.node_type === "op" && (temp_init as OperationNode).op === "!!") {
 				owned = paths;
+			} else if (temp_init?.node_type === "access" && is_producer_call(temp_init)) {
+				// A method's result is owned like a free call's (`ps.at(0)` is a borrow).
+				owned = paths;
 			} else if (temp_init?.node_type === "func_call" && m) {
 				const call = temp_init as FunctionCallNode;
 				if (!String(call.name ?? "").startsWith("_Tuple_")) {

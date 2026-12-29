@@ -1547,6 +1547,7 @@ function build_declaration(
 		}
 	}
 
+	let owns_tuple_field = false;
 	if (
 		(node.declaration === "var" || node.declaration === "const") &&
 		node.type.name === "string" &&
@@ -1573,9 +1574,14 @@ function build_declaration(
 				temp_is_join ||
 				(temp_init?.node_type === "func_call" &&
 					!String((temp_init as FunctionCallNode).name ?? "").startsWith("_Tuple_") &&
-					!!(temp_init as FunctionCallNode).type?.name?.startsWith("_Tuple_"));
+					!!(temp_init as FunctionCallNode).type?.name?.startsWith("_Tuple_")) ||
+				// A method's result is owned like a free call's (`ps.at(0)` is a borrow).
+				((temp_init as BaseNode | undefined)?.node_type === "access" &&
+					!!temp_decl?.type?.name?.startsWith("_Tuple_") &&
+					is_producer_call(temp_init));
 			if (temp_is_tuple_call) {
 				mark_heap_string(status, node.name);
+				owns_tuple_field = true;
 				binding_value.is_moved = true;
 			} else if (temp_init?.type?.name?.startsWith("_Tuple_") && m) {
 				// A joined temp (`!!` / match yielding a tuple) has no
@@ -1589,6 +1595,7 @@ function build_declaration(
 					!!status.heap_strings?.has(src_name)
 				) {
 					mark_heap_string(status, node.name);
+					owns_tuple_field = true;
 				} else if (
 					param &&
 					param.node_type !== "value" &&
@@ -1599,6 +1606,7 @@ function build_declaration(
 					// so the binding owns this buffer — without the mark it
 					// leaked.
 					mark_heap_string(status, node.name);
+					owns_tuple_field = true;
 				}
 			}
 		}
@@ -4952,7 +4960,8 @@ function build_declaration(
 				// an owned copy of the field's pair instead of the borrow.
 				emit_init_value(node.value, nir_init, status);
 				ensure_newline(status);
-				emit_strdup_string(status);
+				// (A destructured field was handed over: a copy would strand it.)
+				if (!owns_tuple_field) emit_strdup_string(status);
 				emit_var_store(status, "x0", node.name, size);
 				mark_heap_string(status, node.name);
 				status.last_result_is_heap = false;

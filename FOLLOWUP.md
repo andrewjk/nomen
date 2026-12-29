@@ -793,11 +793,13 @@ Functions and methods take bounds, and their bodies are checked against them
   per operator: `Duration * int` and `DateTime - DateTime` would need Rust's
   `Add<Rhs, Output = …>`.
 
-## A copied string returned in a tuple leaks on aarch64
+## A list of tuples that hold a string is misread
 
-`func pair = (self, string v, int u, out [string, int]) { return [v.copy(), u] }`,
-bound with `const [v, u] = q.pair("a" + "b", 9)`, leaks one allocation under
-`--audit` on aarch64. The C backend frees it.
+`List<[string, int]>`: after `ps.push(["a".copy(), 1])`, `ref p = ps.at(0)` gives a
+garbage number for `p._1` on aarch64 (C prints 1). With `[int, string]` or
+`[string, string]`, reading the string crashes (SIGBUS). `[int, int]` works. On C,
+`const [a, b] = ps.at(0)` frees the list's string as well as reading it
+(`AUDIT-STALE-FREE`).
 
 ## An unbounded generic can empty its caller's value
 
