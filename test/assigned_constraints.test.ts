@@ -737,6 +737,30 @@ pub func main = () {}`).errors.map((e) => e.message.split("\n")[0]);
 		expect(reads(body)).toEqual([]);
 	});
 
+	test("a field plus a number is bounded, unless it could wrap", () => {
+		const reads_field = (field: string, guard: string): string[] =>
+			errors_of(`
+struct P {
+	var int max: max >= 0 && max <= 1000
+	var ${field}
+}
+func f = (P p, int[] xs, out int) {
+	if ${guard} { return xs.at(p.i) }
+	return 0
+}`);
+		const limited = "int i: i >= 0 && i <= max";
+		expect(reads_field(limited, "p.i + 1 < xs.length")).toEqual([]);
+		expect(reads_field(limited, "xs.length > p.i + 1")).toEqual([]);
+		expect(reads_field(limited, "p.i - 1 < xs.length")).toEqual([INDEX]);
+		expect(reads_field("int i: i >= 0", "p.i + 1 < xs.length")).toEqual([INDEX]);
+		expect(reads_field("int8 i: i >= 0", "p.i + 1 < 5 && xs.length > 5")).toEqual([INDEX]);
+	});
+
+	test("lengths can be compared with an offset on either side", () => {
+		const lengths = "func f = (int[] a, int[] b) { if a.length - 2 >= b.length - 1 { return } }";
+		expect(errors_of(lengths)).toEqual([]);
+	});
+
 	test("a field that equals a number is bounded by it", () => {
 		const reads_field = (guard: string): string[] =>
 			errors_of(`

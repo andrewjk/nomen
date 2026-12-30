@@ -24,6 +24,7 @@ import {
 	value_range,
 	MAX_STEP,
 	offset_stays_in_range,
+	parse_bound,
 	starts_counter,
 	stays_in_range,
 	subtracted_range,
@@ -406,7 +407,12 @@ function record_sum_bound(
  * Apply extracted bounds to the status's values.
  * Call this when entering an if/while body where the condition establishes bounds.
  */
-export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop = false) {
+export function apply_bounds(
+	condition: BaseNode,
+	status: CheckStatus,
+	is_loop = false,
+	is_moved = false,
+) {
 	// Handle && conditions (e.g. j >= 0 && j < list.length)
 	if (condition.node_type === "op") {
 		const op = condition as OperationNode;
@@ -576,9 +582,12 @@ export function apply_bounds(condition: BaseNode, status: CheckStatus, is_loop =
 		}
 	}
 
+	// (Once: `a.length < b.length - 1` can be moved back again.)
+	const shifted = is_moved ? undefined : without_path_offset(condition, status);
+	if (shifted) apply_bounds(shifted, status, is_loop, true);
 	const bound = extract_bound(condition, status);
 	if (!bound) {
-		apply_shifted_bound(condition, status, is_loop);
+		if (!shifted) apply_shifted_bound(condition, status, is_loop);
 		return;
 	}
 	// A bound against a const defined as `x ± k` holds against its definition
@@ -1071,6 +1080,46 @@ function variable_floor(node: BaseNode, status: CheckStatus): number | undefined
 	const name = (node as ValueNode).value;
 	if (!/^[A-Za-z_]\w*$/.test(name)) return undefined;
 	return status.values.findLast((v) => v.name === name)?.range_lower;
+}
+
+/**
+ * Whether adding `offset` to a field, or taking it away, can't wrap, by what the field's
+ * own struct compares it with: `pos: pos >= 0 && pos <= xs.length`.
+ */
+function is_far_from_limits(field: BaseNode, offset: number, status: CheckStatus): boolean {
+	const path = expr_to_string(field, status);
+	const type = path ? field_at_path(path, status)?.type : undefined;
+	if (!type || type.is_array || type.is_nullable || (type.name || "int") !== "int") return false;
+	const is_within = (op: "<=" | ">=", n: number) =>
+		proves_linearly(new OperationNode(0, op, field, new ValueNode(0, `${n}`), type), status);
+	return Math.abs(offset) <= MAX_STEP && is_within("<=", FAR) && is_within(">=", -FAR);
+}
+
+/** Longer than any array, and far below where an `int` wraps. */
+const FAR = 2 ** 50;
+
+/** `r.pos < xs.length - 1` for `r.pos + 1 < xs.length`, if neither can wrap. */
+function without_path_offset(condition: BaseNode, status: CheckStatus): BaseNode | undefined {
+	if (condition.node_type !== "op") return undefined;
+	const { start, type } = condition as OperationNode;
+	let { op, left_value: left, right_value: right } = condition as OperationNode;
+	if (op !== "<" && op !== "<=" && op !== ">" && op !== ">=") return undefined;
+	// `xs.length > r.pos + 1`
+	if (left.node_type !== "op") [op, left, right] = [flip_comparison(op), right, left];
+	if (left.node_type !== "op") return undefined;
+	const sum = left as OperationNode;
+	const offset = int_literal(sum.right_value);
+	if ((sum.op !== "+" && sum.op !== "-") || offset === undefined) return undefined;
+	if (sum.left_value.node_type !== "access") return undefined;
+	const limit = expr_to_string(right, status);
+	if (!limit || !/^(-?\d+|[A-Za-z_][\w.]*( [+-] \d+)?)$/.test(limit)) return undefined;
+	const moved = parse_bound(shift_offset_expr(limit, sum.op === "+" ? -offset : offset));
+	// (The new one is checked by `extract_bound`.)
+	if (!moved || !offset_stays_in_range(right, status)) return undefined;
+	if (!offset_stays_in_range(left, status) && !is_far_from_limits(sum.left_value, offset, status)) {
+		return undefined;
+	}
+	return new OperationNode(start, op, sum.left_value, moved, type);
 }
 
 export function apply_shifted_bound(condition: BaseNode, status: CheckStatus, is_loop = false) {
