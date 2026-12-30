@@ -1,7 +1,7 @@
 import add_error from "../add_error.ts";
 import { call_returns_borrow, is_owned_scrutinee } from "../build_common/string_return_analysis.ts";
 import { structs_named } from "../build_common/structs_named.ts";
-import { is_scalar_type } from "../built_in_types.ts";
+import { is_int_type, is_scalar_type } from "../built_in_types.ts";
 import AccessFieldNode from "../nodes/AccessFieldNode.ts";
 import AccessNode from "../nodes/AccessNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
@@ -27,6 +27,7 @@ import { find_mono_enum } from "./utils/enum_mono.ts";
 import { root_and_path_of } from "./utils/field_effects.ts";
 import rewrite_flat_error_arms, { reject_flat_error_arms } from "./utils/flat_error_arms.ts";
 import { merge_path_bounds, merge_scalar_bounds } from "./utils/flow_bounds.ts";
+import fold_int_constant from "./utils/fold_int_constant.ts";
 import { unwrap_case_bindings } from "./utils/generic_arg_wrap.ts";
 import lower_match_patterns, { has_rich_patterns } from "./utils/match_patterns.ts";
 import { merge_null_state } from "./utils/may_be_null.ts";
@@ -110,9 +111,20 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 	// plain one-level matches and `if`s before the arms are checked.
 	// A `string` scrutinee lowers too: its literal arms become `==` tests,
 	// since neither backend can switch on a string.
-	const string_scrutinee =
-		match_type?.name === "string" && !match_type.is_array && match_node.cases.length > 0;
-	if (!match_node.from_try && (has_rich_patterns(match_node) || string_scrutinee)) {
+	// So does a number matched against a variable, which a C `case` can't name.
+	const tests_by_equality =
+		!!match_type &&
+		!match_type.is_array &&
+		match_node.cases.length > 0 &&
+		(match_type.name === "string" ||
+			(is_int_type(match_type.name) &&
+				match_node.cases.some(
+					(c) =>
+						c.match_value.node_type === "value" &&
+						status.values.some((v) => v.name === (c.match_value as ValueNode).value) &&
+						fold_int_constant(c.match_value, status) === undefined,
+				)));
+	if (!match_node.from_try && (has_rich_patterns(match_node) || tests_by_equality)) {
 		// Value position: under a binding or assignment, or every arm yields
 		// (a `->` arm, or a block ending in `let`) — `return match …` sits
 		// directly in its function's block on the stack.
@@ -126,9 +138,9 @@ export default function check_match_node(match_node: MatchNode, status: CheckSta
 		const is_value =
 			(!!parent && !is_block_node(parent)) ||
 			(arms_yield &&
-				!(string_scrutinee && !has_rich_patterns(match_node) && !match_node.else_branch));
+				!(tests_by_equality && !has_rich_patterns(match_node) && !match_node.else_branch));
 		lower_match_patterns(match_node, match_type, status, is_value);
-		if (has_rich_patterns(match_node) || (string_scrutinee && match_node.cases.length > 0)) {
+		if (has_rich_patterns(match_node) || (tests_by_equality && match_node.cases.length > 0)) {
 			// The lowering reported; type the match as its consumer expects so
 			// the report isn't followed by a cascade of mismatches.
 			if (status.expected_type?.name) match_node.return_type = clone_type(status.expected_type);
