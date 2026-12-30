@@ -1,0 +1,721 @@
+import System
+import check
+import check::utils
+import runtime
+
+// Loop-invariant element promotion: an array element the loop reads and
+// writes at an address that does not change keeps its value in a register
+// for the whole loop, loaded once before it and stored once after it.
+//
+// The `loops` benchmark's kernel accumulates into one element per inner loop:
+//
+//     for j of 0..100000 { a.set(i, a.at(i) + (j as int32) % u) }
+//
+// Every iteration loads `a[i]`, adds, and stores it back, so the next
+// iteration's load waits on the store-to-load forwarding round trip. clang
+// keeps `a[i]` in a register instead (LICM + register promotion), and so
+// does this pass:
+//
+//     cmp x16, x0                       cmp x16, x0
+//     b.ge L.end                        b.ge L.end
+//   L.top:                              ldr w17, [x9, x15, lsl #2]
+//     lsl x1, x15, #2                 L.top:
+//     ldr w1, [x9, x1]          →       mov w1, w17
+//     …                                 …
+//     lsl x1, x15, #2                   mov w17, w2
+//     str w2, [x9, x1]                  add x16, x16, #1
+//     add x16, x16, #1                  cmp x16, x0
+//     cmp x16, x0                       b.lt L.top
+//     b.lt L.top                        str w17, [x9, x15, lsl #2]
+//   L.end:                            L.end:
+//
+// Shape: a rotated loop (asm_loop_carry's find_loops) — header label only
+// the back-edge jumps to, a straight-line body (no labels, branches,
+// calls or directives), a CONDITIONAL back-edge as its last instruction,
+// and a preheader that falls into the header.
+//
+// Soundness:
+// - Every memory access in the body is a load or store of one element M,
+//   all of the same width (32 or 64 bits), and there is at least one
+//   store. No other instruction in the body touches memory and there is
+//   no call, so nothing else can read or write M while the loop runs and
+//   no aliasing question arises.
+// - M's address is the same in every iteration: a base register the body
+//   never defines, plus either an immediate or an index register the body
+//   never defines, optionally shifted — directly (`[xB, xY, lsl #s]`) or
+//   through a body temp defined as `lsl xT, xY, #s` / `mov xT, xY`
+//   (`[xB, xT]`). The canonical (base, index, shift) triple must match
+//   across all accesses.
+// - The carry register C is caller-saved, never named by the body, and not
+//   live into the header, so only the inserted instructions read or write
+//   it. Loads become moves out of C with the load's own extension (`mov
+//   wD, wC` zero-extends like `ldr w`, `sxtw xD, wC` like `ldrsw`); stores
+//   become `mov wC, wS` / `mov xC, xS`, which keep exactly the bits the
+//   store would have written.
+// - The entry load sits right before the header: only the preheader's
+//   fall-through reaches it (the header label's only reference is the
+//   back-edge), after the entry test, and it reads the element the first
+//   iteration would. The sync store sits right after the back-edge, before
+//   any label, so only the loop's exit reaches it, and it writes C — the
+//   last value the loop stored, or the entry value — back to M. The base
+//   and index registers still hold their loop values there.
+// - The address temps left dead are removed by asm_loop_carry's exact-
+//   liveness sweep (pure register arithmetic only, inside the body).
+//
+// Kill-switch: `set_element_promote_enabled(false)`.
+pub var element_promote_on = false
+pub var CONDITIONAL_BACK_RE = 0
+pub var MEM_RE__build_aarch64_asm_element_promote = 0
+
+pub func init_build_aarch64_asm_element_promote = () {
+	element_promote_on = true
+	CONDITIONAL_BACK_RE = regex(
+		441,
+		"^b\\.(?:eq|ne|hs|lo|cs|cc|mi|pl|vs|vc|hi|ls|ge|lt|gt|le) (\\S+)$",
+		"",
+	)
+	MEM_RE__build_aarch64_asm_element_promote = regex(
+		442,
+		"^(ldr|ldrsw|str) ([xw](?:\\d+|zr)), \\[(x\\d+)(?:, (?:#(\\d+)|(x\\d+)(?:, lsl #(\\d))?))?\\]$",
+		"",
+	)
+}
+
+pub func element_promote_enabled = (out bool) {
+	return element_promote_on
+}
+
+pub func set_element_promote_enabled = (bool enabled_) {
+	element_promote_on = enabled_
+}
+
+pub func regs_named__build_aarch64_asm_element_promote = (string t, mv out Dict) {
+	var out_ = Dict()
+	const list = regexes.match_all(regex(308, "\\b[xw](\\d+)\\b", "g"), t)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		out_.add_id(strs.place("x\{strs.at(m, 1)}"))
+	}
+	return mv out_
+}
+
+pub func x_of = (string r, out string) {
+	return (if regexes.test(
+		regex(356, "^w\\d+$", ""),
+		r,
+	) -> "x\{text_slice(r, 1)}" else -> r.copy())
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote = (int lines, int loop_, out int) {
+	const back = code(strs.at(lines, loop_pool.at(loop_).back))
+	if !regexes.test(CONDITIONAL_BACK_RE, back) {
+		return 0
+	}
+	const named_ = dicts.brief(dicts.new())
+	var defined = Dict()
+	var parsed = List<int>()
+	const int list = loop_pool.at(loop_).body
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const k = ints.number_at(list, i)
+		const t = code(strs.at(lines, k))
+		const list2 = regs_named__build_aarch64_asm_element_promote(t)
+		var entry = list2.next(-1)
+		while entry >= 0; entry = list2.next(entry) {
+			const r = list2.key_id(entry)
+			const unused = dicts.add_id(named_, r)
+		}
+		const instr = parse_asm_instruction_shared(strs.at(lines, k).copy(), k + 1)
+		if instr == 0 {
+			return 0
+		}
+		parsed.push(instr)
+		const list3 = exact_defs(instr)
+		const lent_list3 = LentStrs(id = list3)
+		var i2 = 0
+		while i2 < strs.length(list3); i2 += 1 {
+			const d = strs.at(list3, i2).copy()
+			defined.add_id(strs.place(x_of(d)))
+		}
+		const int list4 = asm_label_pool.at(instr).operands
+		var i3 = 0
+		while i3 < ints.length(list4); i3 += 1 {
+			const o = ints.at(list4, i3)
+			if (parsed_mem_pool.at(o).kind as int) == N_mem && parsed_mem_pool.at(o).writeback != 0 {
+				defined.add_id(parsed_mem_pool.at(o).base)
+			}
+		}
+	}
+	var sym = Dict()
+	const accesses = ints.brief(ints.new())
+	{
+		var n = 0
+		while n < ints.length(loop_pool.at(loop_).body); n += 1 {
+			const k2 = ints.number_at(loop_pool.at(loop_).body, n)
+			const t2 = code(strs.at(lines, k2))
+			const instr2 = parsed.at_or(n, 0)
+			const has_mem = plan_loop__build_aarch64_asm_element_promote__some(asm_label_pool.at(instr2).operands)
+			if has_mem {
+				const m = regexes.exec(MEM_RE__build_aarch64_asm_element_promote, t2)
+				const lent_m = LentStrs(id = m)
+				if m == 0 {
+					return 0
+				}
+				const op = strs.place_at(m, 1)
+				const reg_place = strs.place_at(m, 2)
+				const reg = strs.text(reg_place).copy()
+				const base = strs.place_at(m, 3)
+				const imm_ = strs.place_at(m, 4)
+				const idx = strs.place_at(m, 5)
+				const lsl = strs.place_at(m, 6)
+				if defined.has_id(base) {
+					return 0
+				}
+				if op != N_str && reg.ends_with("zr") {
+					return 0
+				}
+				var addr = 0
+				if has_name(idx) {
+					const v = plan_loop__build_aarch64_asm_element_promote__value(defined, sym, idx)
+					if v == 0 {
+						return 0
+					}
+					addr = make_addr(
+						base = base,
+						index = (sym2_pool.at(v).reg as int),
+						shift = sym2_pool.at(v).shift + (if lsl != 0 -> text_to_number(strs.text(lsl)) else -> 0),
+						imm = 0,
+					)
+				} else {
+					addr = make_addr(
+						base = base,
+						index = 0,
+						shift = 0,
+						imm = (if imm_ != 0 -> text_to_number(strs.text(imm_)) else -> 0),
+					)
+				}
+				ints.push(accesses, make_access(line = k2, kind = op, reg = reg_place, addr = addr))
+			}
+			// The defs this instruction makes (after its own reads above).
+			const lsl_m = regexes.exec(regex(443, "^lsl (x\\d+), (x\\d+), #(\\d+)$", ""), t2)
+			const lent_lsl_m = LentStrs(id = lsl_m)
+			const mov_m = regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), t2)
+			const lent_mov_m = LentStrs(id = mov_m)
+			var brief1 = LentStrs(id = 0)
+			const defs_ = plan_loop__build_aarch64_asm_element_promote__map(brief1.hold(exact_defs(instr2)))
+			switch {
+				case lsl_m != 0 {
+					const v2 = plan_loop__build_aarch64_asm_element_promote__value(
+						defined,
+						sym,
+						strs.place_at(lsl_m, 2),
+					)
+					if v2 != 0 {
+						sym.set_id(
+							strs.place_at(lsl_m, 1),
+							make_sym2_reg_shift(
+								reg = (sym2_pool.at(v2).reg as int),
+								shift = sym2_pool.at(v2).shift + text_to_number(strs.at(lsl_m, 3)),
+							),
+						)
+					} else {
+						const unused5 = sym.delete_id(strs.place_at(lsl_m, 1))
+					}
+				}
+				case mov_m != 0 {
+					const v3 = plan_loop__build_aarch64_asm_element_promote__value(
+						defined,
+						sym,
+						strs.place_at(mov_m, 2),
+					)
+					if v3 != 0 {
+						sym.set_id(strs.place_at(mov_m, 1), v3)
+					} else {
+						const unused7 = sym.delete_id(strs.place_at(mov_m, 1))
+					}
+				}
+				case _ {
+					var i4 = 0
+					while i4 < defs_.length; i4 += 1 {
+						const d2 = defs_.at_or(i4, 0)
+						const unused8 = sym.delete_id(d2)
+					}
+				}
+			}
+
+		}
+	}
+	if ints.length(accesses) == 0 || !plan_loop__build_aarch64_asm_element_promote__some_2(accesses) {
+		return 0
+	}
+	var i5 = 0
+	while i5 < ints.length(accesses); i5 += 1 {
+		const a = ints.at(accesses, i5)
+		if (access_pool.at(a).kind as int) != N_str || strs.text(access_pool.at(a).reg).ends_with("zr") {
+			continue
+		}
+		const n2 = ints.index_of(loop_pool.at(loop_).body, access_pool.at(a).line)
+		const width = (if code_at(strs.text(access_pool.at(a).reg), 0) == 119 -> 4 else -> 8)
+		const src = store_source(
+			lines,
+			loop_pool.at(loop_).body,
+			n2,
+			x_of(strs.text(access_pool.at(a).reg)),
+			width,
+		)
+		access_pool.edit(a).reg = ((if width == 4 -> strs.place("w\{text_slice(src, 1)}") else -> strs.place(src))) as int32
+	}
+	const int a0 = access_pool.at(ints.at(accesses, 0)).addr
+	if !plan_loop__build_aarch64_asm_element_promote__every(accesses, a0) {
+		return 0
+	}
+	// One width: a 64-bit access is an x register (ldrsw reads 4 bytes).
+	const width2 = plan_loop__build_aarch64_asm_element_promote__width_of(ints.at(accesses, 0))
+	if !plan_loop__build_aarch64_asm_element_promote__every_2(accesses, width2) {
+		return 0
+	}
+	if width2 == 8 && plan_loop__build_aarch64_asm_element_promote__some_3(accesses) {
+		return 0
+	}
+	// The entry load and sync store need an encodable address form.
+	switch {
+		case addr_pool.at(a0).index != 0 {
+			const log = (if width2 == 8 -> 3 else -> 2)
+			if addr_pool.at(a0).shift != 0 && addr_pool.at(a0).shift != log {
+				return 0
+			}
+			if (addr_pool.at(a0).base as int) == (addr_pool.at(a0).index as int) {
+				return 0
+			}
+		}
+		case modulo(addr_pool.at(a0).imm, width2) != 0 || addr_pool.at(a0).imm > (4095 * width2) {
+			return 0
+		}
+	}
+	return make_plan2(
+		loop = loop_,
+		accesses = accesses,
+		addr = a0,
+		width = width2,
+		named = named_,
+		carry = 1,
+	)
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem {
+			return true
+		}
+	}
+	return false
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote__value = (
+	Dict defined,
+	Dict sym,
+	int r,
+	out int
+) {
+	var kept = 0
+	if !defined.has_id(r) {
+		return make_sym2_reg_shift(reg = r, shift = 0)
+	}
+	return (if keep(ref kept, sym.get_id(r)) != 0 -> kept else -> 0)
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		made.push(strs.place(x_of(strs.at(list, i))))
+	}
+	return mv made
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote__some_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if (access_pool.at(a).kind as int) == N_str {
+			return true
+		}
+	}
+	return false
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote__same = (int a0, int a, out bool) {
+	return (addr_pool.at(a).base as int) == (addr_pool.at(a0).base as int) && (addr_pool.at(a).index as int) == (addr_pool.at(a0).index as int) && addr_pool.at(a).shift == addr_pool.at(a0).shift && addr_pool.at(a).imm == addr_pool.at(a0).imm
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote__every = (int list, int a0, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if !(plan_loop__build_aarch64_asm_element_promote__same(a0, access_pool.at(a).addr)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote__width_of = (int a, out int) {
+	return (if (access_pool.at(a).kind as int) == N_ldrsw || code_at(
+		strs.text(access_pool.at(a).reg),
+		0,
+	) == 119 -> 4 else -> 8)
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote__every_2 = (int list, int width, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if !(plan_loop__build_aarch64_asm_element_promote__width_of(a) == width) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func plan_loop__build_aarch64_asm_element_promote__some_3 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if (access_pool.at(a).kind as int) == N_ldrsw {
+			return true
+		}
+	}
+	return false
+}
+
+// The register whose bits a store of `reg` (x view) writes, traced back
+//  through the copies feeding it inside the body: `mov xS, xA` keeps all
+//  bits, and for a 32-bit store `sxtw xS, wA` / `mov wS, wA` keep the low
+//  word. The source must not be redefined between its copy and the store.
+//  Storing the source instead leaves the copy chain dead for the sweep.
+pub func store_source = (int lines, int body, int n, string reg, int width, out string) {
+	var kept = 0
+	var cur = reg.copy()
+	var at_ = n
+	{
+		var hops = 0
+		while hops < 8; hops += 1 {
+			var def = -1
+			{
+				var k = at_ - 1
+				while k >= 0; k -= 1 {
+					const instr = parse_asm_instruction_shared(
+						strs.at(lines, ints.number_at(body, k)).copy(),
+						ints.number_at(body, k) + 1,
+					)
+					var brief1 = LentStrs(id = 0)
+					if instr != 0 && store_source__some(brief1.hold(exact_defs(instr)), cur) {
+						def = k
+						break
+					}
+
+				}
+			}
+			if def < 0 {
+				return cur.copy()
+			}
+			const t = code(strs.at(lines, ints.number_at(body, def)))
+			var brief2 = LentStrs(id = 0)
+			const m = (if keep(
+				ref kept,
+				strs.renew(kept, regexes.exec(regex(444, "^mov x(\\d+), x(\\d+)$", ""), t)),
+			) != 0 -> kept else -> (if width == 4 -> brief2.hold(regexes.exec(regex(445, "^(?:sxtw x|mov w)(\\d+), w(\\d+)$", ""), t)) else -> 0))
+			if m == 0 || "x\{strs.at(m, 1)}" != cur {
+				return cur.copy()
+			}
+			const src = "x\{strs.at(m, 2)}"
+			// The source keeps its value from the copy down to the store.
+			{
+				var k2 = def + 1
+				while k2 < n; k2 += 1 {
+					const instr2 = parse_asm_instruction_shared(
+						strs.at(lines, ints.number_at(body, k2)).copy(),
+						ints.number_at(body, k2) + 1,
+					)
+					var brief3 = LentStrs(id = 0)
+					if instr2 == 0 || store_source__some_2(brief3.hold(exact_defs(instr2)), src) {
+						return cur.copy()
+					}
+
+				}
+			}
+			cur = src.copy()
+			at_ = def
+
+		}
+	}
+	return cur.copy()
+}
+
+pub func store_source__some = (int list, string cur, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.at(list, i).copy()
+		if x_of(d) == cur {
+			return true
+		}
+	}
+	return false
+}
+
+pub func store_source__some_2 = (int list, string src, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.at(list, i).copy()
+		if x_of(d) == src {
+			return true
+		}
+	}
+	return false
+}
+
+// Drop `sxtw xS, wS` lines in the promoted loop whose result only the
+//  carry's update `mov wC, wS` reads: that move keeps the low word, which
+//  the extension leaves unchanged. Every read of xS from the extension to
+//  the register's next definition — which must come later in the body, so
+//  the value dies inside the iteration — must be such a move.
+pub func drop_self_extensions = (int lines, string label, string carry, out int) {
+	const head = sweep_dead__find_index(lines, label)
+	if head < 0 {
+		return lines
+	}
+	var body = List<int>()
+	{
+		var k = head + 1
+		while k < strs.length(lines); k += 1 {
+			const t = code(strs.at(lines, k))
+			// The plan's body had no live labels (find_loops), only the
+			// unreferenced ones the scan skips.
+			if t == "" || t.ends_with(":") {
+				continue
+			}
+			if regexes.test(CONDITIONAL_BACK_RE, t) {
+				break
+			}
+			body.push(k)
+
+		}
+	}
+	const cw = "w\{text_slice(carry, 1)}"
+	var drop = Dict()
+	{
+		var d = 0
+		while d < body.length; d += 1 {
+			const m = regexes.exec(
+				regex(446, "^sxtw x(\\d+), w(\\d+)$", ""),
+				code(strs.at(lines, body.at_or(d, NO_INT))),
+			)
+			const lent_m = LentStrs(id = m)
+			if m == 0 || strs.place_at(m, 1) != strs.place_at(m, 2) {
+				continue
+			}
+			const xs = "x\{strs.at(m, 1)}"
+			{
+				var k2 = d + 1
+				while k2 < body.length; k2 += 1 {
+					const t2 = code(strs.at(lines, body.at_or(k2, NO_INT)))
+					const instr = parse_asm_instruction_shared(
+						strs.at(lines, body.at_or(k2, NO_INT)).copy(),
+						body.at_or(k2, NO_INT) + 1,
+					)
+					if instr == 0 {
+						break
+					}
+					var brief1 = LentStrs(id = 0)
+					const reads_ = drop_self_extensions__some(brief1.hold(reads_of(instr)), xs)
+					if reads_ && t2 != "mov \{cw}, w\{strs.at(m, 1)}" {
+						break
+					}
+					var brief2 = LentStrs(id = 0)
+					if drop_self_extensions__some(brief2.hold(exact_defs(instr)), xs) {
+						drop.add_id(body.at_or(d, NO_INT))
+						break
+					}
+
+				}
+			}
+
+		}
+	}
+	return (if drop.size() == 0 -> lines else -> sweep_dead__filter(lines, drop))
+}
+
+pub func drop_self_extensions__some = (int list, string xs, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.at(list, i).copy()
+		if x_of(r) == xs {
+			return true
+		}
+	}
+	return false
+}
+
+pub func addr_text = (int a, out string) {
+	if addr_pool.at(a).index != 0 {
+		return (if addr_pool.at(a).shift == 0 -> "[\{strs.text(addr_pool.at(a).base)}, \{strs.text(addr_pool.at(a).index)}]" else -> "[\{strs.text(addr_pool.at(a).base)}, \{strs.text(addr_pool.at(a).index)}, lsl #\{addr_pool.at(a).shift}]")
+	}
+	return (if addr_pool.at(a).imm == 0 -> "[\{strs.text(addr_pool.at(a).base)}]" else -> "[\{strs.text(addr_pool.at(a).base)}, #\{addr_pool.at(a).imm}]")
+}
+
+// element promotion over lines: returns `input` itself when nothing changed.
+pub func element_promote_lines = (int input, out int) {
+	var kept = ""
+	var kept2 = ""
+	if !element_promote_on {
+		return input
+	}
+	var plans = List<int>()
+	const list = find_loops(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const loop_ = ints.at(list, i)
+		const plan = plan_loop__build_aarch64_asm_element_promote(input, loop_)
+		if plan == 0 {
+			continue
+		}
+		const fa = analyze_function_at_lines(input, loop_pool.at(loop_).head)
+		if fa == 0 {
+			continue
+		}
+		var p = loop_pool.at(loop_).head - 1
+		while p >= 0 && code(strs.at(input, p)) == "" {
+			p -= 1
+		}
+		const f = p - a_offset_rec_pool.at(fa).offset
+		if f < 0 || ints.number_at(
+			analysis_pool.at((a_offset_rec_pool.at(fa).a as int)).line_block,
+			f,
+		) == NO_INT || ints.number_at(analysis_pool.at((a_offset_rec_pool.at(fa).a as int)).line_block, f) < 0 {
+			continue
+		}
+		const live = live_before(
+			a_offset_rec_pool.at(fa).a,
+			analysis_pool.at((a_offset_rec_pool.at(fa).a as int)).live_in,
+			f,
+		)
+		const lent_live = LentInts(id = live)
+		const carry = element_promote_lines__find(CANDIDATES, plan, live)
+		if !has_text(carry) {
+			continue
+		}
+		plans.push(with_plan2_carry(copy_plan2(plan), strs.place(carry)))
+	}
+	if plans.length == 0 {
+		return input
+	}
+	var insert_before = Dict()
+	var insert_after = Dict()
+	var replace = Dict()
+	var i2 = 0
+	while i2 < plans.length; i2 += 1 {
+		const plan2 = plans.at_or(i2, 0)
+		var brief1 = LentStrs(id = 0)
+		const indent_ = (if keep_some(
+			ref kept,
+			strs.at(
+				brief1.hold(regexes.match(
+					regex(272, "^\\s*", ""),
+					strs.at(
+						input,
+						access_pool.at(ints.at(plan2_pool.at(plan2).accesses, 0)).line,
+					).copy(),
+				)),
+				0,
+			),
+		) -> kept.copy() else -> "")
+		const c = (if plan2_pool.at(plan2).width == 8 -> strs.text(plan2_pool.at(plan2).carry).copy() else -> "w\{text_slice(strs.text(plan2_pool.at(plan2).carry), 1)}")
+		const where = addr_text(plan2_pool.at(plan2).addr)
+		insert_before.set_id(
+			loop_pool.at(plan2_pool.at(plan2).loop).head,
+			strs.with(strs.new(), "\{indent_}ldr \{c}, \{where}"),
+		)
+		const int list2 = plan2_pool.at(plan2).accesses
+		var i3 = 0
+		while i3 < ints.length(list2); i3 += 1 {
+			const a = ints.at(list2, i3)
+			const int r_place = access_pool.at(a).reg
+			const r = strs.text(r_place).copy()
+			var text = NO_STR.copy()
+			switch {
+				case (access_pool.at(a).kind as int) == N_str {
+					text = (if r_place == N_wzr || r_place == N_xzr -> "mov \{c}, #0" else -> "mov \{c}, \{r}")
+				}
+				case (access_pool.at(a).kind as int) == N_ldrsw {
+					text = "sxtw \{r}, \{c}"
+				}
+				case _ {
+					text = "mov \{r}, \{c}"
+				}
+			}
+			replace.set_id(access_pool.at(a).line, strs.place("\{indent_}\{text}"))
+		}
+		insert_after.set_id(
+			loop_pool.at(plan2_pool.at(plan2).loop).back,
+			strs.with(strs.new(), "\{indent_}str \{c}, \{where}"),
+		)
+	}
+	var out_ = strs.brief(strs.new())
+	{
+		var i4 = 0
+		while i4 < strs.length(input); i4 += 1 {
+			const before = insert_before.get_id(i4)
+			if before != 0 {
+				const unused4 = strs.extend(out_, before)
+			}
+			strs.push(
+				out_,
+				(if keep_some(
+					ref kept2,
+					strs.text(replace.get_id(i4)),
+				) -> kept2.copy() else -> strs.at(input, i4).copy()),
+			)
+			const after_ = insert_after.get_id(i4)
+			if after_ != 0 {
+				const unused5 = strs.extend(out_, after_)
+			}
+
+		}
+	}
+	var i5 = 0
+	while i5 < plans.length; i5 += 1 {
+		const plan3 = plans.at_or(i5, 0)
+		out_ = sweep_dead(
+			out_,
+			strs.text(loop_pool.at((plan2_pool.at(plan3).loop as int)).label).copy(),
+		)
+		if plan2_pool.at(plan3).width == 4 {
+			out_ = drop_self_extensions(
+				out_,
+				strs.text(loop_pool.at((plan2_pool.at(plan3).loop as int)).label).copy(),
+				strs.text(plan2_pool.at(plan3).carry).copy(),
+			)
+		}
+	}
+	return out_
+}
+
+pub func element_promote_lines__find = (int list, int plan, int live, out string) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r_place = strs.place_at(list, i)
+		const r = strs.text(r_place).copy()
+		if !dicts.has_id(
+			plan2_pool.at(plan).named,
+			r_place,
+		) && r_place != (addr_pool.at((plan2_pool.at(plan).addr as int)).base as int) && r_place != (addr_pool.at((plan2_pool.at(plan).addr as int)).index as int) && !xw_live(live, r) {
+			return strs.at(list, i).copy()
+		}
+	}
+	return NO_STR.copy()
+}

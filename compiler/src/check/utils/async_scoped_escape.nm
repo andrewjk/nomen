@@ -1,0 +1,158 @@
+import System
+import build_common
+import runtime
+
+// Helpers for the `AsyncScoped` escape checks (SPEC, "AsyncScoped"): a
+// started `Task`, or anything holding one, must not outlive the `async`
+// block it was made in.
+// A function type: any func-typed slot can hold a closure.
+pub func is_func_type = (int type_, out bool) {
+	// A struct field keeps only the name (`var func (out int) f`).
+	return type_pool.at(type_).func_return_type != 0 || type_pool.at(type_).func_params != 0 || (type_pool.at(type_).name as int) == N_func
+}
+
+// Can a value of this type hold an `AsyncScoped` value? True for an
+// `AsyncScoped` type itself, a generic instantiation over one
+// (`List<Task<int>>`), a struct with such a field (or array of them), and a
+// function type (a closure may capture a task).
+pub func can_hold_async_scoped = (int type_, int status, int visited = 0, out bool) {
+	const visited2 = if visited == 0 -> dicts.brief(dicts.new()) else -> visited
+	if type_ == 0 {
+		return false
+	}
+	if is_func_type(type_) {
+		return true
+	}
+	if is_async_scoped_type(type_pool.at(type_).name, status) {
+		return true
+	}
+	if can_hold_async_scoped__some(type_pool.at(type_).type_args, status, visited2) {
+		return true
+	}
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	).at_or(0, 0)
+	if struct_ == 0 || dicts.has_id(visited2, node_pool.at(struct_).name) {
+		return false
+	}
+	const unused = dicts.add_id(visited2, node_pool.at(struct_).name)
+	if can_hold_async_scoped__some(
+		struct_node_pool.at(struct_).source_type_args,
+		status,
+		visited2,
+	) {
+		return true
+	}
+	// A func field of a struct not checked yet keeps its signature on the
+	// declaration (`var func (out int) f`).
+	return can_hold_async_scoped__some_2(node_extra_pool.at(struct_).fields, status, visited2)
+}
+
+pub func can_hold_async_scoped__some = (int list, int status, int visited, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if can_hold_async_scoped(t, status, visited) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func can_hold_async_scoped__some_2 = (int list, int status, int visited, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if node_extra_pool.at(f2).func_return_type != 0 || can_hold_async_scoped(
+			node_pool.at(f2).type_,
+			status,
+			visited,
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+// Does this value hold an `AsyncScoped` value: a task (or struct holding
+// one), a closure that captures one, or a variable bound to such a closure?
+pub func holds_async_scoped = (int node, int status, out bool) {
+	if node == 0 {
+		return false
+	}
+	if (node_pool.at(node).node_type as int) == N_func {
+		var brief1 = LentInts(id = 0)
+		const captures = (if function_node_pool.at(node).captures != 0 -> (function_node_pool.at(node).captures as int) else -> brief1.hold(ints.new()))
+		return holds_async_scoped__some(captures, status)
+	}
+	if (node_pool.at(node).node_type as int) == N_value && holds_by_name(
+		node_pool.at(node).value_text,
+		status,
+	) {
+		return true
+	}
+	return is_async_scoped_type(type_pool.at(type_from_value_node(node, status)).name, status)
+}
+
+pub func holds_async_scoped__some = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if is_async_scoped_type(
+			type_pool.at((name_type_is_move_rec_pool.at(c).type_ as int)).name,
+			status,
+		) || holds_by_name(name_type_is_move_rec_pool.at(c).name, status) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func holds_by_name = (int name, int status, out bool) {
+	return !(!stack_value_pool.at(ultimate_owner__find_last(
+		status_pool.at(status).values,
+		name,
+	)).holds_async_scoped)
+}
+
+// The variable at the root of `a`, `a.b.c` or `ref a`, if any.
+pub func root_name = (int node, out string) {
+	var n = node
+	while n != 0 && (node_pool.at(n).node_type as int) == N_access {
+		n = (node_pool.at(n).target as int)
+	}
+	if (node_pool.at(n).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int name_place = node_pool.at(n).value_text
+	const name = strs.text(name_place).copy()
+	return (if name_place == N_null -> NO_STR.copy() else -> name.copy())
+}
+
+// Is `name` declared outside the innermost `async` block (a parameter counts)?
+pub func declared_outside_block = (int name, int status, out bool) {
+	const scope_depth = ints.last_number(status_pool.at(status).nursery_scope_depths)
+	if scope_depth == NO_INT || name == 0 {
+		return false
+	}
+	const decl = ultimate_owner__find_last(status_pool.at(status).values, name)
+	return decl != 0 && (if stack_value_pool.at(decl).decl_depth != NO_INT -> stack_value_pool.at(decl).decl_depth else -> 0) < scope_depth
+}
+
+// Record that a variable holds a closure capturing a task, so moving the
+// variable on is checked like moving the task.
+pub func mark_holds_async_scoped = (int name, int value, int status) {
+	// A task is caught by its type; only a closure (or a binding of one)
+	// needs the flag.
+	if (node_pool.at(value).node_type as int) != N_func && (node_pool.at(value).node_type as int) != N_value {
+		return
+	}
+	if !holds_async_scoped(value, status) {
+		return
+	}
+	const decl = ultimate_owner__find_last(status_pool.at(status).values, name)
+	if decl != 0 {
+		stack_value_pool.edit(decl).holds_async_scoped = true
+	}
+}

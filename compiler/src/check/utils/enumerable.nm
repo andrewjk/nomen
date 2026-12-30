@@ -1,0 +1,176 @@
+import System
+import build_aarch64
+import build_common
+import nodes
+import parse
+import runtime
+
+pub var cache = 0
+
+pub func init_enumerable = () {
+	cache = dicts.new()
+}
+
+pub func enumerable_shape = (int struct_, out int) {
+	if !strs.includes_place(node_extra_pool.at(struct_).traits, N_Enumerable) {
+		return 0
+	}
+	const cached = dicts.get_id(cache, struct_)
+	if cached != 0 {
+		return (if cached != 0 -> cached else -> 0)
+	}
+	const found_ = bounded_at(struct_)
+	const unused = dicts.set_id(cache, struct_, (if found_ != 0 -> found_ else -> 0))
+	return found_
+}
+
+// The error for an `Enumerable` conformer whose `at` doesn't bound its index
+// by one of its own int fields: `for x of` would have no count to iterate to.
+// Reported once, on the declaration (not on each monomorphization).
+pub func check_enumerable_bound = (int struct_, int status) {
+	if !strs.includes_place(
+		node_extra_pool.at(struct_).traits,
+		N_Enumerable,
+	) || has_name(struct_node_pool.at(struct_).generic_name) {
+		return
+	}
+	if !check_for_loop_node__some(node_extra_pool.at(struct_).functions) {
+		return
+	}
+	if bounded_at(struct_) != 0 {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"enumerable_at_unbounded",
+		"Type '\{(if node_extra_pool.at(struct_).source_name != 0 -> strs.text(node_extra_pool.at(struct_).source_name).copy() else -> strs.text(node_pool.at(struct_).name).copy())}' conforms to 'Enumerable' but its 'at' doesn't bound the index by one of its int fields --> declare it as 'at = (self, int i: i >= 0 && i < self.count, ref out T)'",
+		node_pool.at(struct_).start,
+	)
+}
+
+pub func bounded_at = (int struct_, out int) {
+	var found_ = 0
+	const int list = node_extra_pool.at(struct_).functions
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f = ints.at(list, i)
+		if (node_pool.at(f).name as int) != N_at || node_shared_pool.at(f).is_static {
+			continue
+		}
+		if !parse_function__some(node_shared_pool.at(f).params) {
+			continue
+		}
+		const params = copy_protocol_method__filter(node_shared_pool.at(f).params)
+		const lent_params = LentInts(id = params)
+		if ints.length(params) != 1 || (type_pool.at((node_pool.at(ints.at(
+			params,
+			0,
+		)).type_ as int)).name as int) != N_int {
+			continue
+		}
+		const field = self_field_read(
+			mixed.node(node_shared_pool.at(ints.at(params, 0)).constraint),
+			struct_,
+		)
+		if has_text(field) {
+			found_ = make_enumerable_shape_at_count_field(at = f, count_field = strs.place(field))
+			break
+		}
+	}
+	return found_
+}
+
+// The struct of a value's type (generic, mono or plain), if it is Enumerable.
+pub func enumerable_shape_of = (int type_, int status, out int) {
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE {
+		return 0
+	}
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	).at_or(0, 0)
+	const shape = (if struct_ != 0 -> enumerable_shape(struct_) else -> 0)
+	return (if shape != 0 && struct_ != 0 -> with_enumerable_shape_struct_(
+		copy_enumerable_shape(shape),
+		struct_,
+	) else -> 0)
+}
+
+// The first `self.<path>` a contract reads, as a dotted path below `self`:
+// an int field of `struct` (`self.count` → "count"), or a field chain
+// (`self.items.length` → "items.length", a container wrapping a `List`).
+pub func self_field_read = (int node, int struct_, out string) {
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return NO_STR.copy()
+	}
+	const chain = (if mixed.text_place(any_node_type(node)) == N_access -> field_chain(mixed.as_node(node)) else -> 0)
+	const lent_chain = LentStrs(id = chain)
+	if chain != 0 && strs.place_at(chain, 0) == N_self && strs.length(chain) >= 2 {
+		const field = self_field_read__find(node_extra_pool.at(struct_).fields, chain)
+		const is_int_ = (if field != 0 -> tri(((type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_int) || (!has_name(type_pool.at((node_pool.at(field).type_ as int)).name))) else -> 0)
+		if field != 0 && (strs.length(chain) > 2 || is_int_ == TRI_TRUE) {
+			return strs.join_places(strs.slice_places(chain, 1), ".")
+		}
+	}
+	const list = object_keys(node)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const key = strs.place_at(list, i)
+		if key == N_parent || key == N_scope || key == N_type {
+			continue
+		}
+		const v = object_get(node, key)
+		var brief1 = LentInts(id = 0)
+		var brief2 = LentInts(id = 0)
+		const items = (if mixed.is_array(v) -> (if mixed.has_items(v) -> mixed.items_of(v) else -> brief1.hold(mixed.items_of(v))) else -> brief2.hold(ints.with(
+			ints.new(),
+			v,
+		)))
+		var i2 = 0
+		while i2 < ints.length(items); i2 += 1 {
+			const item = ints.at(items, i2)
+			if mixed.truthy(item) && mixed.kind_at(item) == N_object && object_has(
+				item,
+				N_node_type,
+			) {
+				const found_ = self_field_read(mixed.node(mixed.as_node(item)), struct_)
+				if has_text(found_) {
+					return found_.copy()
+				}
+			}
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func self_field_read__find = (int list, int chain, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == strs.place_at(chain, 1) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// `self.a.b` → ["self", "a", "b"]; undefined for anything but field reads.
+pub func field_chain = (int node, out int) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		return strs.with_place(strs.new(), node_pool.at(node).value_text)
+	}
+	if (node_pool.at(node).node_type as int) != N_access {
+		return 0
+	}
+	const access = node
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field {
+		return 0
+	}
+	const head = field_chain(node_pool.at(access).target)
+	const lent_head = LentStrs(id = head)
+	return (if head != 0 -> strs.with_place(
+		strs.duplicate(head),
+		node_pool.at((node_pool.at(access).access as int)).name,
+	) else -> 0)
+}

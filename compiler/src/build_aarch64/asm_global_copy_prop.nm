@@ -1,0 +1,483 @@
+import System
+import runtime
+
+pub var enabled = false
+// Shifted- and extended-register ALU forms (`add x7, x9, x1, lsl #6`),
+//  which the structured renderer can't reproduce: every register after
+//  the destination is a read (all of them for the flag-only forms), so
+//  the x names there are substituted as text.
+pub var SHIFTED_ALU_RE = 0
+// A load or store of one register at a scaled address: only the address.
+pub var SCALED_MEM_RE = 0
+pub var SHIFTED_CMP_RE = 0
+
+pub func init_build_aarch64_asm_global_copy_prop = () {
+	enabled = true
+	SHIFTED_ALU_RE = regex(
+		526,
+		"^(\\s*)(add|adds|sub|subs|and|ands|orr|eor|bic|orn|eon) (x\\d+), ([^[/]*)$",
+		"",
+	)
+	SCALED_MEM_RE = regex(
+		527,
+		"^(\\s*(?:ldr|str)[a-z]* [xwdsq]\\w+, )\\[(x\\d+, x\\d+, lsl #\\d)\\]$",
+		"",
+	)
+	SHIFTED_CMP_RE = regex(528, "^(\\s*)(cmp|cmn|tst) ([^[/]*)$", "")
+}
+
+pub func set_global_copy_prop_enabled = (bool on_) {
+	enabled = on_
+}
+
+pub func kill = (int copies, string reg) {
+	const sib = sibling_reg(reg)
+	var entry = dicts.next(copies, -1)
+	while entry >= 0; entry = dicts.next(copies, entry) {
+		const d_place = dicts.key_id(copies, entry)
+		const d = strs.text(d_place).copy()
+		const s = strs.text(dicts.value(copies, entry)).copy()
+		if d == reg || d == sib || s == reg || s == sib {
+			const unused = dicts.delete_id(copies, d_place)
+		}
+	}
+}
+
+pub func meet = (int a, int b, out int) {
+	if a == 0 {
+		return (if b == 0 -> 0 else -> dicts.duplicate(b))
+	}
+	if b == 0 {
+		return dicts.duplicate(a)
+	}
+	const out_ = dicts.new()
+	var entry = dicts.next(a, -1)
+	while entry >= 0; entry = dicts.next(a, entry) {
+		const d = dicts.key_id(a, entry)
+		const s = dicts.value(a, entry)
+		if s == dicts.get_id(b, d) {
+			const unused = dicts.set_id(out_, d, s)
+		}
+	}
+	return out_
+}
+
+pub func same = (int a, int b, out bool) {
+	if a == 0 || b == 0 {
+		return a == b
+	}
+	if dicts.size(a) != dicts.size(b) {
+		return false
+	}
+	var entry = dicts.next(a, -1)
+	while entry >= 0; entry = dicts.next(a, entry) {
+		const d = dicts.key_id(a, entry)
+		const s = dicts.value(a, entry)
+		if s != dicts.get_id(b, d) {
+			return false
+		}
+	}
+	return true
+}
+
+// Function bodies: a label right after `.p2align` (any `.globl` between)
+//  up to the next such label or a `.data`/`.text` line.
+pub func function_ranges = (int lines, mv out List<int>) {
+	var starts = List<int>()
+	var stops = Dict()
+	var prev = ""
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			if !has_text(t) || t.starts_with("//") {
+				continue
+			}
+			if t.starts_with(".data") || t.starts_with(".text") {
+				stops.add_id(i)
+			}
+			if regexes.test(regex(217, "^[\\w.$]+:$", ""), t) && prev.starts_with(".p2align") {
+				starts.push(i)
+			}
+			if !t.starts_with(".globl") {
+				prev = t.copy()
+			}
+
+		}
+	}
+	var out_ = List<int>()
+	{
+		var k = 0
+		while k < starts.length; k += 1 {
+			var end = (if (k + 1) < starts.length -> starts.at_or(
+				k + 1,
+				NO_INT,
+			) else -> strs.length(lines))
+			{
+				var i2 = starts.at_or(k, NO_INT) + 1
+				while i2 < end; i2 += 1 {
+					if stops.has_id(i2) {
+						end = i2
+						break
+					}
+
+				}
+			}
+			out_.push(new_tuple_nn(starts.at_or(k, NO_INT), end))
+
+		}
+	}
+	return mv out_
+}
+
+// Applies one instruction to the copy state; returns the substituted
+//  line text (or the original) when `rewrite` is set.
+pub func step__build_aarch64_asm_global_copy_prop = (
+	int copies,
+	string text,
+	int line_no,
+	bool rewrite_,
+	out string
+) {
+	var kept = ""
+	var kept2 = ""
+	const t = text_trim(text)
+	if !has_text(t) || t.starts_with("//") || t.starts_with(".") || regexes.test(
+		regex(217, "^[\\w.$]+:$", ""),
+		t,
+	) {
+		return text.copy()
+	}
+	const instr = parse_asm_instruction(text, line_no)
+	if instr == 0 || regexes.test(
+		regex(525, "^(bl|blr|svc)$", ""),
+		strs.text(asm_label_pool.at(instr).op),
+	) {
+		dicts.clear(copies)
+		return text.copy()
+	}
+	var out_ = text.copy()
+	const defs_ = exact_defs__build_aarch64_asm_coalesce(instr)
+	if rewrite_ && dicts.size(copies) > 0 {
+		var brief1 = LentStrs(id = 0)
+		const indent_ = (if keep_some(
+			ref kept,
+			strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), text)), 0),
+		) -> kept.copy() else -> "")
+		if !has_writeback_mem(instr) && !has_substitution_conflict(
+			instr,
+			defs_,
+		) && render(instr, indent_) == text {
+			var changed = false
+			const mv_ = mov_copy_operands(instr)
+			const list = reads_of__build_aarch64_asm_coalesce(instr)
+			var i = 0
+			while i < list.length; i += 1 {
+				const r = list.at_or(i, 0)
+				if !is_xfam(strs.text(reg_read_pool.at(r).reg)) {
+					continue
+				}
+				// Copies are x-to-x (all 64 bits equal), so a w read of the
+				// destination takes the source's w view.
+				const x_src = (if code_at(
+					strs.text(reg_read_pool.at(r).reg),
+					0,
+				) == 119 -> strs.text(dicts.get_id(copies, strs.find_place("x\{text_slice(strs.text(reg_read_pool.at(r).reg), 1)}"))).copy() else -> NO_STR.copy())
+				const src = (if x_src != NO_STR -> "w\{text_slice(x_src, 1)}" else -> strs.text(dicts.get_id(
+					copies,
+					reg_read_pool.at(r).reg,
+				)).copy())
+				if src == NO_STR {
+					continue
+				}
+				// `mov xS, xD` with D == S stays (no self move).
+				if mv_ != 0 && src == strs.text(dst_src_rec_pool.at(mv_).dst) {
+					continue
+				}
+				switch {
+					case (parsed_mem_pool.at((reg_read_pool.at(r).operand as int)).kind as int) == N_reg {
+						parsed_mem_pool.edit((reg_read_pool.at(r).operand as int)).name = strs.place(src) as int32
+					}
+					case (parsed_mem_pool.at((reg_read_pool.at(r).operand as int)).kind as int) == N_mem {
+						if (parsed_mem_pool.at((reg_read_pool.at(r).operand as int)).base as int) == (reg_read_pool.at(r).reg as int) {
+							parsed_mem_pool.edit((reg_read_pool.at(r).operand as int)).base = strs.place(src) as int32
+						}
+						if (parsed_mem_pool.at((parsed_mem_pool.at((reg_read_pool.at(r).operand as int)).offset as int)).kind as int) == N_reg && (parsed_mem_pool.at((parsed_mem_pool.at((reg_read_pool.at(r).operand as int)).offset as int)).name as int) == (reg_read_pool.at(r).reg as int) {
+							parsed_mem_pool.edit((parsed_mem_pool.at((reg_read_pool.at(r).operand as int)).offset as int)).name = strs.place(src) as int32
+						}
+					}
+					case _ {
+						continue
+					}
+				}
+				changed = true
+			}
+			if changed {
+				out_ = render(instr, indent_)
+			}
+		} else {
+			out_ = substitute_shifted(text, copies)
+		}
+	}
+	var i2 = 0
+	while i2 < defs_.length; i2 += 1 {
+		const d = strs.text(defs_.at_or(i2, 0)).copy()
+		kill(copies, d)
+	}
+	// A memory operand with writeback moves its base.
+	const int list2 = asm_label_pool.at(instr).operands
+	var i3 = 0
+	while i3 < ints.length(list2); i3 += 1 {
+		const o = ints.at(list2, i3)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem && parsed_mem_pool.at(o).writeback != 0 {
+			kill(copies, strs.text(parsed_mem_pool.at(o).base))
+		}
+	}
+	const mv_2 = mov_copy_operands(instr)
+	if mv_2 != 0 && regexes.test(
+		regex(215, "^x\\d+$", ""),
+		strs.text(dst_src_rec_pool.at(mv_2).dst),
+	) && regexes.test(regex(215, "^x\\d+$", ""), strs.text(dst_src_rec_pool.at(mv_2).src)) && (dst_src_rec_pool.at(mv_2).dst as int) != N_x30 && (dst_src_rec_pool.at(mv_2).src as int) != N_x30 {
+		const unused = dicts.set_id(
+			copies,
+			dst_src_rec_pool.at(mv_2).dst,
+			(if keep_some(
+				ref kept2,
+				strs.text(dicts.get_id(copies, dst_src_rec_pool.at(mv_2).src)),
+			) -> strs.place(kept2) else -> (dst_src_rec_pool.at(mv_2).src as int)),
+		)
+	}
+	return out_.copy()
+}
+
+pub func substitute_shifted = (string text, int copies, out string) {
+	const a = regexes.exec(SHIFTED_ALU_RE, text)
+	const lent_a = LentStrs(id = a)
+	if a != 0 {
+		return "\{strs.at(a, 1)}\{strs.at(a, 2)} \{strs.at(a, 3)}, \{substitute_shifted__sub(copies, strs.at(a, 4).copy())}"
+	}
+	const m = regexes.exec(SCALED_MEM_RE, text)
+	const lent_m = LentStrs(id = m)
+	if m != 0 {
+		return "\{strs.at(m, 1)}[\{substitute_shifted__sub(copies, strs.at(m, 2).copy())}]"
+	}
+	const c = regexes.exec(SHIFTED_CMP_RE, text)
+	const lent_c = LentStrs(id = c)
+	if c != 0 {
+		return "\{strs.at(c, 1)}\{strs.at(c, 2)} \{substitute_shifted__sub(copies, strs.at(c, 3).copy())}"
+	}
+	return text.copy()
+}
+
+pub func substitute_shifted__replace = (string text, int pattern, int copies, out string) {
+	var kept = ""
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const r_place = strs.place_at(found, 0)
+		const r = strs.text(r_place).copy()
+		made += text_slice(text, from, match_index(found))
+		made += (if keep_some(
+			ref kept,
+			strs.text(dicts.get_id(copies, r_place)),
+		) -> kept.copy() else -> r.copy())
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func substitute_shifted__sub = (int copies, string rest, out string) {
+	return substitute_shifted__replace(rest, regex(289, "\\bx\\d+\\b", "g"), copies)
+}
+
+pub func propagate = (int lines, int start, int end, out bool) {
+	const a = analyze_cfg(strs.join_places(strs.slice_places(lines, start, end), "\n"))
+	if a == 0 || ints.length(analysis_pool.at(a).blocks) == 0 {
+		return false
+	}
+	const int blocks = analysis_pool.at(a).blocks
+	const preds = check_function_balance__map(blocks)
+	const lent_preds = LentInts(id = preds)
+	var i = -1
+	var i2 = 0
+	while i2 < ints.length(blocks); i2 += 1 {
+		i += 1
+		const b = ints.at(blocks, i2)
+		const int list = block_pool.at(b).succ
+		var i3 = 0
+		while i3 < ints.length(list); i3 += 1 {
+			const s = ints.number_at(list, i3)
+			ints.push(ints.at(preds, s), i)
+		}
+	}
+	const ins = live_after_lines__map(blocks)
+	const lent_ins = LentInts(id = ins)
+	const outs = live_after_lines__map(blocks)
+	const lent_outs = LentInts(id = outs)
+	ints.set(ins, 0, dicts.new())
+	var changed = true
+	var rounds = 0
+	while changed {
+		if (bump(ref rounds, 1) + 1) > 50 {
+			return false
+		}
+		changed = false
+		{
+			var bi = 0
+			while bi < ints.length(blocks); bi += 1 {
+				var inn = (if bi == 0 -> dicts.new() else -> 0)
+				if bi != 0 {
+					const list2 = ints.at(preds, bi)
+					var i4 = 0
+					while i4 < ints.length(list2); i4 += 1 {
+						const p = ints.number_at(list2, i4)
+						inn = meet(inn, ints.at(outs, p))
+					}
+				}
+				// The entry block can also be a loop head: meet with its back edges.
+				if bi == 0 {
+					const list3 = ints.at(preds, bi)
+					var i5 = 0
+					while i5 < ints.length(list3); i5 += 1 {
+						const p2 = ints.number_at(list3, i5)
+						inn = meet(inn, ints.at(outs, p2))
+					}
+				}
+				ints.set(ins, bi, inn)
+				if inn == 0 {
+					continue
+				}
+				const st = dicts.duplicate(inn)
+				propagate__run(blocks, a, lines, start, bi, st, false)
+				if !same(ints.at(outs, bi), st) {
+					ints.set(outs, bi, st)
+					changed = true
+				}
+
+			}
+		}
+	}
+	var any = false
+	{
+		var bi2 = 0
+		while bi2 < ints.length(blocks); bi2 += 1 {
+			const inn2 = ints.at(ins, bi2)
+			if inn2 == 0 || dicts.size(inn2) == 0 {
+				continue
+			}
+			const before = strs.join_places(
+				strs.slice_places(
+					lines,
+					start + block_pool.at(ints.at(blocks, bi2)).start,
+					(start + block_pool.at(ints.at(blocks, bi2)).end) + 1,
+				),
+				"\n",
+			)
+			var brief1 = LentDict(id = 0)
+			propagate__run(blocks, a, lines, start, bi2, brief1.hold(dicts.duplicate(inn2)), true)
+			const after_ = strs.join_places(
+				strs.slice_places(
+					lines,
+					start + block_pool.at(ints.at(blocks, bi2)).start,
+					(start + block_pool.at(ints.at(blocks, bi2)).end) + 1,
+				),
+				"\n",
+			)
+			if before != after_ {
+				any = true
+			}
+
+		}
+	}
+	// Copies made and used inside one block are the coalescer's job; a
+	// block entered with no copies still has its own, so run those too.
+	{
+		var bi3 = 0
+		while bi3 < ints.length(blocks); bi3 += 1 {
+			const inn3 = ints.at(ins, bi3)
+			if inn3 == 0 || dicts.size(inn3) != 0 {
+				continue
+			}
+			const before2 = strs.join_places(
+				strs.slice_places(
+					lines,
+					start + block_pool.at(ints.at(blocks, bi3)).start,
+					(start + block_pool.at(ints.at(blocks, bi3)).end) + 1,
+				),
+				"\n",
+			)
+			var brief2 = LentDict(id = 0)
+			propagate__run(blocks, a, lines, start, bi3, brief2.hold(dicts.new()), true)
+			const after_2 = strs.join_places(
+				strs.slice_places(
+					lines,
+					start + block_pool.at(ints.at(blocks, bi3)).start,
+					(start + block_pool.at(ints.at(blocks, bi3)).end) + 1,
+				),
+				"\n",
+			)
+			if before2 != after_2 {
+				any = true
+			}
+
+		}
+	}
+	return any
+}
+
+pub func propagate__run = (
+	int blocks,
+	int a,
+	int lines,
+	int start,
+	int bi,
+	int state,
+	bool rewrite_
+) {
+	const b = ints.at(blocks, bi)
+	{
+		var i = block_pool.at(b).start
+		while i <= block_pool.at(b).end; i += 1 {
+			if strs.place_at(analysis_pool.at(a).kind, i) != N_instr {
+				continue
+			}
+			const nt = step__build_aarch64_asm_global_copy_prop(
+				state,
+				strs.at(lines, start + i).copy(),
+				(start + i) + 1,
+				rewrite_,
+			)
+			if rewrite_ {
+				strs.set_place(lines, start + i, strs.place(nt))
+			}
+
+		}
+	}
+}
+
+pub func global_copy_prop_lines = (int input, out int) {
+	if !enabled {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	var any = false
+	const list = function_ranges(lines)
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const s = tuple_nn_pool.at(parts_).f0
+		const e = tuple_nn_pool.at(parts_).f1
+		if propagate(lines, s, e) {
+			any = true
+		}
+	}
+	return (if any -> lines else -> input)
+}

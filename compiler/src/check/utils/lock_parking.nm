@@ -1,0 +1,90 @@
+import System
+import nodes
+import runtime
+
+// Instance methods that wait, by the receiver's type (its mono name's base).
+pub var WAITING_METHODS = 0
+// Static calls that wait: `Time.sleep(…)`, `Task.sleep_ms(…)`.
+pub var WAITING_STATICS = 0
+
+pub func init_lock_parking = () {
+	WAITING_METHODS = dicts.of_pairs(
+		N_Channel,
+		dicts.of_keys(N_receive, N_receive_for),
+		N_ChannelSet,
+		dicts.of_keys(N_wait, N_wait_for),
+		N_Task,
+		dicts.of_keys(N_result, N_wait),
+	)
+	WAITING_STATICS = dicts.of_pairs(
+		N_Time,
+		dicts.of_keys(N_sleep, N_sleep_ms),
+		N_Task,
+		dicts.of_keys(N_sleep, N_sleep_ms),
+	)
+}
+
+// Calls written directly in a `with` body that wait — a channel receive, a
+// task result, a sleep — while the block holds its lock: every other task
+// that needs the lock waits too (and if the awaited task needs it, neither
+// finishes). A nested function or lambda runs later, outside the lock, so
+// its body is skipped; a waiting call inside a function the body calls is
+// not seen.
+pub func find_parking_under_lock = (int root, int status, mv out List<int>) {
+	var found_ = List<int>()
+	find_parking_under_lock__walk(status, ref found_, root, NO_STR)
+	return mv found_
+}
+
+pub func find_parking_under_lock__walk = (int status, ref List<int> found_, int node, string lock) {
+	var lock2 = lock.copy()
+	if (node_pool.at(node).node_type as int) == N_func {
+		lock2 = NO_STR.copy()
+	}
+	const int info = node_extra_pool.at(node).with_info
+	if (node_pool.at(node).node_type as int) == N_block && info != 0 {
+		lock2 = strs.text(with_info_pool.at(info).target_text).copy()
+	}
+	if has_text(lock2) && (node_pool.at(node).node_type as int) == N_access {
+		const name = waiting_call(node, status)
+		if has_text(name) {
+			found_.push(make_lock_parking_start_message(
+				start = node_pool.at(node).start,
+				message = "'\{name}' waits while '\{lock2}' is locked — every other task that needs the lock waits too; copy what you need out and wait after the 'with' block",
+			))
+		}
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		find_parking_under_lock__walk(status, ref found_, child, lock2)
+	}
+}
+
+// The call's name when `access` is a waiting call (`ch.receive()`).
+pub func waiting_call = (int access, int status, out string) {
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_func {
+		return NO_STR.copy()
+	}
+	const int name_place = node_pool.at((node_pool.at(access).access as int)).name
+	const name = strs.text(name_place).copy()
+	const int target = node_pool.at(access).target
+	if (node_pool.at(target).node_type as int) == N_value {
+		const statics = dicts.get_id(WAITING_STATICS, node_pool.at(target).value_text)
+		if dicts.has_id(statics, name_place) {
+			return "\{strs.text(node_pool.at(target).value_text)}.\{name}"
+		}
+	}
+	const type_ = type_from_value_node(target, status)
+	var brief1 = LentStrs(id = 0)
+	const base = strs.place_at(
+		brief1.hold(text_split(strs.text(type_pool.at(type_).name).copy(), "_")),
+		0,
+	)
+	if has_name(base) && dicts.has_id(dicts.get_id(WAITING_METHODS, base), name_place) {
+		return name.copy()
+	}
+	return NO_STR.copy()
+}

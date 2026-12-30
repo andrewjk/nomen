@@ -1,0 +1,682 @@
+import System
+import build_common
+import runtime
+
+// One register per float constant.
+//
+// Every use of a literal loads it into a register of its own, and the passes
+// that move those loads out of loops (asm_remat.ts, asm_load_cse.ts) move each
+// one separately. An unrolled loop that multiplies by `0.01` six times holds
+// six copies of it, and the values it works on go without:
+//
+//     fmov d18, #0.5                      fmov d18, #0.5
+//     fmov d19, #0.5                      fmov d19, #0.5        (now unread)
+//     loop:                          →    loop:
+//     fadd d1, d1, d18                    fadd d1, d1, d18
+//     fadd d2, d2, d19                    fadd d2, d2, d18
+//
+// This follows which registers hold which constant along every path, and makes
+// each read of one use a single register among those that hold it there: the one
+// written least often in the function, so usually one loaded ahead of the loop.
+// asm_fp_dce.ts then drops the copies nothing reads.
+//
+// Knowing the constants also turns a product by two into a sum, which is ready
+// a cycle sooner and leaves the 2.0 unread:
+//
+//     fmul d17, d19, d8              →    fadd d17, d8, d8
+//
+// Soundness:
+// - A register counts as holding a constant only where every path there last
+//   wrote that constant's bits to it, so reading another that also counts gives
+//   the same operand. 0.0 and -0.0 are different constants.
+// - A constant is an `fmov` immediate, `xzr`, or the load of a word of the
+//   compiler's own literal pool, right after the address is formed.
+// - A call leaves d8–d15 alone and nothing else. A line the parser doesn't
+//   know, and one whose registers it may change in a way not listed here,
+//   forget what they might touch.
+// - `2.0 * x` and `x + x` are the same bits for every x: both are the exact
+//   double, rounded once, and both hand on a NaN's payload.
+// - Only reads of a whole d-register or of lane 0 are renamed.
+// - A function piece that other code jumps into the middle of is left alone.
+//
+// Kill-switch: `set_shared_constants_enabled(false)`.
+pub var shared_constants_on = false
+// Instructions that write their first operand, and only read the others.
+pub var FIRST_IS_RESULT = 0
+// Those that write no FP register.
+pub var ONLY_READS = 0
+pub var FP_TOKEN_RE__build_aarch64_asm_shared_constants = 0
+pub var READ_RE__build_aarch64_asm_shared_constants = 0
+pub var memo__build_aarch64_asm_shared_constants = 0
+
+pub func init_build_aarch64_asm_shared_constants = () {
+	shared_constants_on = true
+	var brief1 = LentStrs(id = 0)
+	FIRST_IS_RESULT = add_strs(
+		dicts.new(),
+		brief1.hold(text_split(
+			"fadd fsub fmul fdiv fsqrt fneg fabs fmadd fmsub fnmadd fnmsub fnmul fmax fmin fmaxnm " + "fminnm fabd fcsel fmov fcvt fcvtzs fcvtzu scvtf ucvtf dup faddp",
+			" ",
+		)),
+	)
+	var brief2 = LentStrs(id = 0)
+	ONLY_READS = add_strs(dicts.new(), brief2.hold(text_split("fcmp fcmpe str stur stp", " ")))
+	FP_TOKEN_RE__build_aarch64_asm_shared_constants = regex(478, "\\b[vqdshb](\\d+)\\b", "g")
+	READ_RE__build_aarch64_asm_shared_constants = regex(
+		748,
+		"\\b(?:d(\\d+)\\b|v(\\d+)(\\.d\\[0\\]))",
+		"g",
+	)
+	memo__build_aarch64_asm_shared_constants = new_chunk_memo()
+}
+
+pub func shared_constants_enabled = (out bool) {
+	return shared_constants_on
+}
+
+pub func set_shared_constants_enabled = (bool enabled_) {
+	shared_constants_on = enabled_
+}
+
+// The constant a line loads, as [register, name].
+pub func constant_at__build_aarch64_asm_shared_constants = (int m, int i, Dict doubles, out int) {
+	var kept = ""
+	var kept2 = ""
+	const t = code__build_aarch64_asm_fp_values(strs.at(chunk_model_pool.at(m).lines, i))
+	const immediate_ = regexes.exec(
+		regex(749, "^fmov d(\\d+), (?:#(-?[\\d.]+(?:e[-+]?\\d+)?)|xzr)$", ""),
+		t,
+	)
+	const lent_immediate_ = LentStrs(id = immediate_)
+	if immediate_ != 0 {
+		return new_tuple_ns(
+			text_to_number(strs.at(immediate_, 1)),
+			(if keep_some(
+				ref kept2,
+				double_text((if keep_some(
+					ref kept,
+					strs.at(immediate_, 2),
+				) -> kept.copy() else -> "0")),
+			) -> strs.place(kept2) else -> N_NaN),
+		)
+	}
+	const load = regexes.exec(regex(750, "^ldr d(\\d+), \\[(x\\d+)\\]$", ""), t)
+	const lent_load = LentStrs(id = load)
+	if load == 0 {
+		return 0
+	}
+	const parts_ = constant_at__build_aarch64_asm_shared_constants__before(m, i)
+	const last = strs.text(tuple_sn_pool.at(parts_).f0).copy()
+	const at_ = tuple_sn_pool.at(parts_).f1
+	var label = ""
+	if last.starts_with("adr \{strs.at(load, 2)}, ") {
+		label = text_slice(last, last.index_of(",") + 2)
+	} else {
+		const low = regexes.exec(regex(751, "^add (x\\d+), \\1, ([\\w.$]+)@PAGEOFF$", ""), last)
+		const lent_low = LentStrs(id = low)
+		if strs.place_at(low, 1) != strs.place_at(load, 2) {
+			return 0
+		}
+		if strs.text(tuple_sn_pool.at(constant_at__build_aarch64_asm_shared_constants__before(
+			m,
+			at_,
+		)).f0) == "adrp \{strs.at(load, 2)}, \{strs.at(low, 2)}@PAGE" {
+			label = strs.at(low, 2).copy()
+		}
+	}
+	const value = doubles.get_id(strs.find_place(label))
+	return (if value == 0 || value == N_NaN -> 0 else -> new_tuple_ns(
+		text_to_number(strs.at(load, 1)),
+		value,
+	))
+}
+
+pub func constant_at__build_aarch64_asm_shared_constants__before = (int m, int k, out int) {
+	var k2 = k
+	while true {
+		k2 -= 1
+		if !(k2 >= 0 && strs.place_at(chunk_model_pool.at(m).kind, k2) == N_skip) {
+			break
+		}
+	}
+	return new_tuple_sn(
+		(if k2 >= 0 && strs.place_at(
+			chunk_model_pool.at(m).kind,
+			k2,
+		) == N_instr -> strs.place(code__build_aarch64_asm_fp_values(strs.at(chunk_model_pool.at(m).lines, k2))) else -> 1),
+		k2,
+	)
+}
+
+// Moves `state` past line i.
+pub func step__build_aarch64_asm_shared_constants = (int m, int i, int state, int constant_) {
+	if strs.place_at(chunk_model_pool.at(m).kind, i) != N_instr {
+		return
+	}
+	const p = ints.at(chunk_model_pool.at(m).parsed, i)
+	const t = code__build_aarch64_asm_fp_values(strs.at(chunk_model_pool.at(m).lines, i))
+	switch {
+		case constant_ != 0 {
+			strs.set_place(state, tuple_ns_pool.at(constant_).f0, tuple_ns_pool.at(constant_).f1)
+		}
+		case p == 0 {
+			const unused = strs.fill(state, NO_STR)
+		}
+		case (asm_label_pool.at(p).op as int) == N_bl || (asm_label_pool.at(p).op as int) == N_blr || (asm_label_pool.at(p).op as int) == N_svc {
+			{
+				var r = 0
+				while r < 32; r += 1 {
+					if r < 8 || r > 15 {
+						strs.set_place(state, r, 0)
+					}
+
+				}
+			}
+		}
+		case !dicts.has_id(ONLY_READS, asm_label_pool.at(p).op) {
+			const copy_ = regexes.exec(regex(492, "^fmov d(\\d+), d(\\d+)$", ""), t)
+			const lent_copy_ = LentStrs(id = copy_)
+			if copy_ != 0 {
+				strs.set_place(
+					state,
+					text_to_number(strs.at(copy_, 1)),
+					strs.place_at(state, text_to_number(strs.at(copy_, 2))),
+				)
+				return
+			}
+			var brief1 = LentStrs(id = 0)
+			const written = (if dicts.has_id(
+				FIRST_IS_RESULT,
+				asm_label_pool.at(p).op,
+			) -> strs.at(brief1.hold(text_split(t, ",")), 0).copy() else -> t.copy())
+			const list = regexes.match_all(FP_TOKEN_RE__build_aarch64_asm_shared_constants, written)
+			const lent_list = LentInts(id = list)
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const r2 = ints.at(list, i2)
+				strs.set_place(state, text_to_number(strs.at(r2, 1)), 0)
+			}
+		}
+	}
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants = (
+	string chunk,
+	Dict doubles,
+	out string
+) {
+	var kept = 0
+	const m = fp_model(chunk)
+	if m == 0 || ints.length(chunk_model_pool.at(m).blocks) == 0 {
+		return NO_STR.copy()
+	}
+	const constants = rewrite_chunk__build_aarch64_asm_shared_constants__map(
+		chunk_model_pool.at(m).lines,
+		m,
+		doubles,
+	)
+	const names_ = rewrite_chunk__build_aarch64_asm_shared_constants__map_2(rewrite_chunk__build_aarch64_asm_shared_constants__filter(constants))
+	const lent_names_ = LentStrs(id = names_)
+	if dict_plus_all(
+		Dict(),
+		strs.places(names_),
+	).size() == strs.length(names_) && !strs.includes_place(names_, N_2) {
+		return NO_STR.copy()
+	}
+	// What every path to a block's start agrees on.
+	const at_start = live_after_lines__map(chunk_model_pool.at(m).blocks)
+	const lent_at_start = LentInts(id = at_start)
+	ints.set(
+		at_start,
+		0,
+		strs.from_places(rewrite_chunk__build_aarch64_asm_shared_constants__map_3(ints.take_list(ints.of_length(
+			32,
+			0,
+		)))),
+	)
+	var work = list_of(0)
+	{
+		var b = list_pop_number(ref work)
+		while b != NO_INT; b = list_pop_number(ref work) {
+			const state = strs.duplicate(ints.at(at_start, b))
+			const lent_state = LentStrs(id = state)
+			{
+				var i = block_pool.at(ints.at(chunk_model_pool.at(m).blocks, b)).start
+				while i <= block_pool.at(ints.at(chunk_model_pool.at(m).blocks, b)).end; i += 1 {
+					step__build_aarch64_asm_shared_constants(m, i, state, constants.at_or(i, 0))
+
+				}
+			}
+			const int list = block_pool.at(ints.at(chunk_model_pool.at(m).blocks, b)).succ
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const next = ints.number_at(list, i2)
+				const known_ = ints.at(at_start, next)
+				const met = (if known_ != 0 -> rewrite_chunk__build_aarch64_asm_shared_constants__map_4(
+					known_,
+					state,
+				) else -> strs.duplicate(state))
+				if known_ != 0 && rewrite_chunk__build_aarch64_asm_shared_constants__every(
+					met,
+					known_,
+				) {
+					continue
+				}
+				ints.set(at_start, next, met)
+				work.push(next)
+			}
+
+		}
+	}
+	// Registers written least, then first, come first.
+	var brief1 = LentInts(id = 0)
+	const writes_ = live_after_lines__map(brief1.hold(ints.of_length(32, 0)))
+	const lent_writes_ = LentInts(id = writes_)
+	const first = rewrite_chunk__build_aarch64_asm_shared_constants__map_5(ints.take_list(ints.of_length(
+		32,
+		0,
+	)))
+	const lent_first = LentInts(id = first)
+	var i3 = -1
+	const int list2 = chunk_model_pool.at(m).lines
+	var i4 = 0
+	while i4 < strs.length(list2); i4 += 1 {
+		i3 += 1
+		const line = strs.at(list2, i4).copy()
+		const p = ints.at(chunk_model_pool.at(m).parsed, i3)
+		if strs.place_at(
+			chunk_model_pool.at(m).kind,
+			i3,
+		) != N_instr || p == 0 || dicts.has_id(ONLY_READS, asm_label_pool.at(p).op) {
+			continue
+		}
+		var brief2 = LentStrs(id = 0)
+		const list3 = regexes.match_all(
+			FP_TOKEN_RE__build_aarch64_asm_shared_constants,
+			strs.at(
+				brief2.hold(text_split(code__build_aarch64_asm_fp_values(line), ",")),
+				0,
+			).copy(),
+		)
+		const lent_list3 = LentInts(id = list3)
+		var i5 = 0
+		while i5 < ints.length(list3); i5 += 1 {
+			const r = ints.at(list3, i5)
+			ints.set(
+				writes_,
+				text_to_number(strs.at(r, 1)),
+				ints.number_at(writes_, text_to_number(strs.at(r, 1))) + 1,
+			)
+			ints.set(
+				first,
+				text_to_number(strs.at(r, 1)),
+				number_min(ints.number_at(first, text_to_number(strs.at(r, 1))), i3),
+			)
+		}
+	}
+	const order_ = rewrite_chunk__build_aarch64_asm_shared_constants__sort(
+		rewrite_chunk__build_aarch64_asm_shared_constants__map_6(ints.take_list(ints.of_length(
+			32,
+			0,
+		))),
+		writes_,
+		first,
+	)
+	const lent_order_ = LentInts(id = order_)
+	// A product by a register holding 2.0, as a sum; else the line itself.
+	var out_ = strs.places(chunk_model_pool.at(m).lines)
+	var changed = false
+	var b2 = -1
+	const int list4 = chunk_model_pool.at(m).blocks
+	var i6 = 0
+	while i6 < ints.length(list4); i6 += 1 {
+		b2 += 1
+		const block_ = ints.at(list4, i6)
+		const state2 = (if keep(
+			ref kept,
+			ints.at(at_start, b2),
+		) != 0 -> strs.duplicate(kept) else -> 0)
+		const lent_state2 = LentStrs(id = state2)
+		if state2 == 0 {
+			continue
+		}
+		{
+			var i7 = block_pool.at(block_).start
+			while i7 <= block_pool.at(block_).end; i7 += 1 {
+				const p2 = ints.at(chunk_model_pool.at(m).parsed, i7)
+				if strs.place_at(
+					chunk_model_pool.at(m).kind,
+					i7,
+				) == N_instr && p2 != 0 && (dicts.has_id(FIRST_IS_RESULT, asm_label_pool.at(p2).op) || dicts.has_id(ONLY_READS, asm_label_pool.at(p2).op)) {
+					const line2 = rewrite_chunk__build_aarch64_asm_shared_constants__doubled(
+						strs.at(chunk_model_pool.at(m).lines, i7).copy(),
+						state2,
+					)
+					const from = (if dicts.has_id(
+						ONLY_READS,
+						asm_label_pool.at(p2).op,
+					) -> 0 else -> line2.index_of(","))
+					const renamed = rewrite_chunk__build_aarch64_asm_shared_constants__replace(
+						text_slice(line2, from),
+						READ_RE__build_aarch64_asm_shared_constants,
+						state2,
+						order_,
+					)
+					if line2 != strs.at(
+						chunk_model_pool.at(m).lines,
+						i7,
+					) || renamed != text_slice(line2, from) {
+						list_set(ref out_, i7, strs.place(text_slice(line2, 0, from) + renamed), 0)
+						changed = true
+					}
+				}
+				step__build_aarch64_asm_shared_constants(m, i7, state2, constants.at_or(i7, 0))
+
+			}
+		}
+	}
+	return (if changed -> strs.join_places(out_, "\n") else -> NO_STR.copy())
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__map = (
+	int list,
+	int m,
+	Dict doubles,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const _ = strs.at(list, i).copy()
+		const i2 = i
+		made.push((if strs.place_at(
+			chunk_model_pool.at(m).kind,
+			i2,
+		) == N_instr -> constant_at__build_aarch64_asm_shared_constants(m, i2, doubles) else -> 0))
+	}
+	return mv made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__filter = (
+	List<int> list,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		if c != 0 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__map_2 = (List<int> list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		strs.push_place(made, tuple_ns_pool.at(c).f1)
+	}
+	return made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__map_3 = (
+	List<int> list,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(0)
+	}
+	return mv made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__map_4 = (int list, int state, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const v = strs.at(list, i).copy()
+		const r = i
+		strs.push(made, (if v == strs.at(state, r) -> v.copy() else -> NO_STR.copy()))
+	}
+	return made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__every = (
+	int list,
+	int known_,
+	out bool
+) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const v = strs.at(list, i).copy()
+		const r = i
+		if !(v == strs.at(known_, r)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__map_5 = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		ints.push(made, 0x3FFFFFFFFFFFFFFF)
+	}
+	return made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__map_6 = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const _ = list.at_or(i, NO_INT)
+		const r = i
+		ints.push(made, r)
+	}
+	return made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__sort = (
+	int list,
+	int writes_,
+	int first,
+	out int
+) {
+	var kept = NO_INT
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.number_at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.number_at(made, j)
+			const b = value
+			if (if keep(
+				ref kept,
+				ints.number_at(writes_, a) - ints.number_at(writes_, b),
+			) != 0 -> kept else -> (if ints.number_at(first, a) < ints.number_at(first, b) -> -1 else -> 1)) <= 0 {
+				break
+			}
+			const moved = ints.number_at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__doubled = (
+	string line,
+	int state,
+	out string
+) {
+	const t = code__build_aarch64_asm_fp_values(line)
+	const scalar = regexes.exec(regex(752, "^fmul (d\\d+), d(\\d+), d(\\d+)$", ""), t)
+	const lent_scalar = LentStrs(id = scalar)
+	if scalar != 0 {
+		const to = strs.at(scalar, 1).copy()
+		const a_place = strs.place_at(scalar, 2)
+		const a = strs.text(a_place).copy()
+		const b_place = strs.place_at(scalar, 3)
+		const b = strs.text(b_place).copy()
+		const x = (if strs.place_at(
+			state,
+			text_to_number(strs.text(b_place)),
+		) == N_2 -> a.copy() else -> (if strs.place_at(state, text_to_number(strs.text(a_place))) == N_2 -> b.copy() else -> NO_STR.copy()))
+		return (if x == NO_STR -> line.copy() else -> "fadd \{to}, d\{x}, d\{x}")
+	}
+	const lanes = regexes.exec(
+		regex(753, "^fmul (v\\d+\\.2d), (v\\d+\\.2d), v(\\d+)\\.d\\[0\\]$", ""),
+		t,
+	)
+	const lent_lanes = LentStrs(id = lanes)
+	if lanes == 0 || strs.place_at(state, text_to_number(strs.at(lanes, 3))) != N_2 {
+		return line.copy()
+	}
+	return "fadd \{strs.at(lanes, 1)}, \{strs.at(lanes, 2)}, \{strs.at(lanes, 2)}"
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__find = (
+	int list,
+	int state,
+	int held,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.number_at(list, i)
+		if held == strs.place_at(state, x) {
+			return ints.number_at(list, i)
+		}
+	}
+	return NO_INT
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__replace_each = (
+	int state,
+	int order_,
+	string all,
+	int d,
+	int v,
+	int lane,
+	out string
+) {
+	const held = strs.place_at(state, mixed.to_number((if d != 0 -> d else -> v)))
+	if held == 0 {
+		return all.copy()
+	}
+	const r = rewrite_chunk__build_aarch64_asm_shared_constants__find(order_, state, held)
+	return (if d == 0 -> "v\{r}\{mixed.show(lane)}" else -> "d\{r}")
+}
+
+pub func rewrite_chunk__build_aarch64_asm_shared_constants__replace = (
+	string text,
+	int pattern,
+	int state,
+	int order_,
+	out string
+) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		made += text_slice(text, from, match_index(found))
+		made += rewrite_chunk__build_aarch64_asm_shared_constants__replace_each(
+			state,
+			order_,
+			strs.at(found, 0),
+			mixed.text_at(strs.place_at(found, 1)),
+			mixed.text_at(strs.place_at(found, 2)),
+			mixed.text_at(strs.place_at(found, 3)),
+		)
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+// shared_constants over lines: returns `input` itself when nothing changed.
+pub func shared_constants_lines = (int input, out int) {
+	if !shared_constants_on {
+		return input
+	}
+	const doubles = collect_double_labels(input)
+	const cache_ = chunk_memo(memo__build_aarch64_asm_shared_constants)
+	const out_ = strs.brief(strs.new())
+	var changed = false
+	const list = closed_chunk_bounds(input)
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const start = tuple_nnb_pool.at(parts_).f0
+		const end = tuple_nnb_pool.at(parts_).f1
+		const closed = tuple_nnb_pool.at(parts_).f2
+		const lines = strs.slice(input, start, end)
+		const lent_lines = LentStrs(id = lines)
+		if closed && shared_constants_lines__some(lines) {
+			const chunk = join_lines(lines)
+			// The pool lies outside the function: its values are part of the key.
+			var brief1 = LentStrs(id = 0)
+			const used = dict_plus_all(
+				Dict(),
+				strs.places(brief1.hold(regexes.match(regex(755, "\\b_float_\\w+", "g"), chunk))),
+			).key_list()
+			const key = "\{strs.join_places(shared_constants_lines__map(used, doubles), " ")}\n\{chunk}"
+			var text = strs.text(dicts.get_id(cache_, strs.find_place(key))).copy()
+			if text == NO_STR {
+				text = rewrite_chunk__build_aarch64_asm_shared_constants(chunk, doubles)
+				const unused = dicts.set_id(cache_, strs.place(key), strs.place(text))
+			}
+			if text != NO_STR {
+				changed = true
+				const list2 = split_lines(text)
+				const lent_list2 = LentStrs(id = list2)
+				var i2 = 0
+				while i2 < strs.length(list2); i2 += 1 {
+					const l = strs.place_at(list2, i2)
+					strs.push_place(out_, l)
+				}
+				continue
+			}
+		}
+		var i3 = 0
+		while i3 < strs.length(lines); i3 += 1 {
+			const l2 = strs.place_at(lines, i3)
+			strs.push_place(out_, l2)
+		}
+	}
+	return (if changed -> out_ else -> input)
+}
+
+pub func shared_constants_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(regex(754, "^\\s*(?:ldr|fmov) d", ""), l) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func shared_constants_lines__map = (List<int> list, Dict doubles, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const l_place = list.at_or(i, 0)
+		const l = strs.text(l_place).copy()
+		made.push(strs.place("\{l}=\{strs.text(doubles.get_id(l_place))}"))
+	}
+	return mv made
+}

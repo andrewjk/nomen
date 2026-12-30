@@ -1,0 +1,544 @@
+import System
+import check::utils
+import runtime
+
+// Vector copy propagation on straight-line code.
+//
+// Store-to-load forwarding (`asm_vector_forward.ts`) turns each reload of
+// a cell into a copy from the register that holds it, and that copy is
+// usually read once and then overwritten:
+//
+//     mov v13.16b, v4.16b               (gone)
+//     fadd v14.2d, v13.2d, v13.2d  →    fadd v14.2d, v4.2d, v4.2d
+//     mov v13.16b, v0.16b               (gone)
+//     fmul v15.2d, v14.2d, v13.2d       fmul v15.2d, v14.2d, v0.2d
+//
+// For each `mov vD.16b, vS.16b`, reads of vD (any spelling) on the lines
+// after it become reads of vS, while neither register is redefined. When
+// vD is then wholly redefined, nothing can read the copy, and it goes.
+//
+// Soundness:
+// - The scan stops at a label something jumps to, at any branch, call or
+//   return, and at a line it can't parse: the copy stays (the renamed
+//   reads before that point still read the same value).
+// - It stops, keeping the copy, at any write to vS, and at a write to vD
+//   that also reads it: a lane-indexed destination (`mov v13.d[0], x0`)
+//   or an accumulating op (`fmla`, `bsl`, `ins`, …).
+// - Only operands after the destination(s) are renamed.
+//
+// Kill-switch: `set_vector_copy_prop_enabled(false)`.
+pub var copy_prop_on = false
+pub var COPY_RE__build_aarch64_asm_vector_copies = 0
+// Ops whose destination is also an input.
+pub var ACCUM_RE = 0
+
+pub func init_build_aarch64_asm_vector_copies = () {
+	copy_prop_on = true
+	COPY_RE__build_aarch64_asm_vector_copies = regex(488, "^mov v(\\d+)\\.16b, v(\\d+)\\.16b$", "")
+	ACCUM_RE = regex(
+		855,
+		"^(fmla|fmls|mla|mls|bsl|bit|bif|ins|tbx|sdot|udot|fcmla|fmlal|fmlal2|fmlsl|fmlsl2|sqrdmlah|sqrdmlsh|smlal|smlal2|umlal|umlal2|smlsl|smlsl2|umlsl|umlsl2|sadalp|uadalp|sri|sli|srsra|ursra|ssra|usra)$",
+		"",
+	)
+}
+
+pub func set_vector_copy_prop_enabled = (bool enabled_) {
+	copy_prop_on = enabled_
+}
+
+// Split an operand list at top-level commas (brackets and braces nest).
+pub func split_operands__build_aarch64_asm_vector_copies = (string s, mv out List<int>) {
+	var out_ = List<int>()
+	var depth = 0
+	var cur = ""
+	var i = 0
+	while i < s.length; i += 1 {
+		const ch = text_at(s, i)
+		if ch == "[" || ch == "{" {
+			depth += 1
+		}
+		if ch == "]" || ch == "}" {
+			depth -= 1
+		}
+		if ch == "," && depth == 0 {
+			out_.push(strs.place(text_trim(cur)))
+			cur = ""
+			continue
+		}
+		cur += ch
+	}
+	if has_text(text_trim(cur)) {
+		out_.push(strs.place(text_trim(cur)))
+	}
+	return mv out_
+}
+
+// How many leading operands an instruction writes.
+pub func def_count = (string op, string first, out int) {
+	if regexes.test(regex(856, "^(st|cmp|cmn|tst|ccmp|ccmn|fcmp|fcmpe|fccmp|fccmpe)", ""), op) {
+		return 0
+	}
+	if op == "ldp" || op == "ldnp" || op == "ldpsw" {
+		return 2
+	}
+	return (if first != NO_STR && regexes.test(regex(857, "^[a-z]+\\d+", ""), first) -> 1 else -> 0)
+}
+
+pub func vector_num = (string operand, out int) {
+	const m = regexes.exec(regex(858, "^\\{?\\s*[vqdsbh](\\d+)\\b", ""), operand)
+	const lent_m = LentStrs(id = m)
+	return (if m != 0 -> text_to_number(strs.at(m, 1)) else -> NO_INT)
+}
+
+pub func reg_re__build_aarch64_asm_vector_copies = (int n, out int) {
+	return regexes.compile("\\b([vqdsbh])\{n}\\b", "g")
+}
+
+pub func mentions__build_aarch64_asm_vector_copies = (int ops, int n, out bool) {
+	const re = reg_re__build_aarch64_asm_vector_copies(n)
+	return mentions__build_aarch64_asm_vector_copies__some(ops, re)
+}
+
+pub func mentions__build_aarch64_asm_vector_copies__some_each = (int re, string o, out bool) {
+	regexes.set_last_index(re, 0)
+	return regexes.test(re, o)
+}
+
+pub func mentions__build_aarch64_asm_vector_copies__some = (int list, int re, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		if mentions__build_aarch64_asm_vector_copies__some_each(re, strs.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rename__build_aarch64_asm_vector_copies = (int ops, int from, int to, out int) {
+	return rename__build_aarch64_asm_vector_copies__map(ops, from, to)
+}
+
+pub func rename__build_aarch64_asm_vector_copies__map = (int list, int from, int to, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const o = strs.at(list, i).copy()
+		strs.push(
+			made,
+			regexes.replace(reg_re__build_aarch64_asm_vector_copies(from), o, "$1\{to}"),
+		)
+	}
+	return made
+}
+
+pub func propagate_vector_copies_lines = (int input, out int) {
+	if !copy_prop_on {
+		return input
+	}
+	if !propagate_vector_copies_lines__some(input) {
+		return input
+	}
+	// Labels something names: only those can be entered other than by
+	// falling into them.
+	var named_ = Dict()
+	var i = 0
+	while i < strs.length(input); i += 1 {
+		const l = strs.at(input, i).copy()
+		const t = text_trim(l)
+		if regexes.test(regex(2, "^[\\w.$]+:", ""), t) {
+			continue
+		}
+		const list = regexes.match_all(regex(285, "[A-Za-z_.$][\\w.$]*", "g"), t)
+		const lent_list = LentInts(id = list)
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const m = ints.at(list, i2)
+			named_.add_id(strs.place_at(m, 0))
+		}
+	}
+	var out_ = strs.places(input)
+	var dead = ints.take_list(ints.of_length(strs.length(input), 0))
+	var changed = false
+	// From line `from`, is register `n` dead: wholly rewritten before any
+	// read, on straight-line code? (A stop first: it may be live.)
+	// Forward: reads of the copy read its source; a copy nothing reads goes.
+	// Backward: `op vS, …` then `mov vD, vS`, with vS dead after its reads
+	// that follow: `op` writes vD instead, those reads read vD, and the copy
+	// goes. Nothing may read or write vD between `op` and the copy (it would
+	// see the new value), or write it before vS's last read.
+	{
+		var i3 = 0
+		while i3 < out_.length; i3 += 1 {
+			if dead.at_or(i3, NO_INT) != 0 {
+				continue
+			}
+			const copy_ = regexes.exec(
+				COPY_RE__build_aarch64_asm_vector_copies,
+				text_trim(strs.text(out_.at_or(i3, 0))),
+			)
+			const lent_copy_ = LentStrs(id = copy_)
+			if copy_ == 0 {
+				continue
+			}
+			const d = text_to_number(strs.at(copy_, 1))
+			const s = text_to_number(strs.at(copy_, 2))
+			if d == s {
+				list_set(ref dead, i3, 1)
+				changed = true
+				continue
+			}
+			if propagate_vector_copies_lines__retarget(ref out_, ref dead, named_, i3, d, s) {
+				changed = true
+				continue
+			}
+			if propagate_vector_copies_lines__forward(ref out_, ref dead, named_, i3, d, s) {
+				changed = true
+			}
+
+		}
+	}
+	if !changed {
+		return input
+	}
+	return propagate_vector_copies_lines__filter(out_, dead)
+}
+
+pub func propagate_vector_copies_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(COPY_RE__build_aarch64_asm_vector_copies, text_trim(l)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func propagate_vector_copies_lines__some_2 = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = strs.text(list.at_or(i, 0)).copy()
+		if o.starts_with("{") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func propagate_vector_copies_lines__info = (
+	List<int> out_,
+	List<int> dead,
+	Dict named_,
+	int j,
+	out int
+) {
+	const t = text_trim(strs.text(out_.at_or(j, 0)))
+	if !has_text(t) || dead.at_or(j, NO_INT) != 0 || t.starts_with("//") {
+		return make_kind_op_def_ops_rec_kind(kind = N_skip)
+	}
+	// Labels before directives: a loop's own label starts with a dot too.
+	const label = regexes.exec(regex(304, "^([\\w.$]+):", ""), t)
+	const lent_label = LentStrs(id = label)
+	if label != 0 {
+		return (if named_.has_id(strs.place_at(
+			label,
+			1,
+		)) || t != "\{strs.at(label, 1)}:" -> make_kind_op_def_ops_rec_kind(kind = N_stop) else -> make_kind_op_def_ops_rec_kind(kind = N_skip))
+	}
+	if t.starts_with(".") {
+		return make_kind_op_def_ops_rec_kind(kind = N_skip)
+	}
+	const ins = parse_asm_instruction_shared(t, j + 1)
+	if ins == 0 || ends_straight_line(strs.text(asm_label_pool.at(ins).op)) {
+		return make_kind_op_def_ops_rec_kind(kind = N_stop)
+	}
+	const sp = regexes.search(regex(463, "\\s", ""), t)
+	const op = (if sp < 0 -> t.copy() else -> text_slice(t, 0, sp))
+	const ops = if sp < 0 -> List<int>() else -> split_operands__build_aarch64_asm_vector_copies(text_slice(
+		t,
+		sp + 1,
+	))
+	// Multi-register lists (`ld1 {v0.2d, v1.2d}`) are beyond the model.
+	if propagate_vector_copies_lines__some_2(ops) {
+		return make_kind_op_def_ops_rec_kind(kind = N_stop)
+	}
+	const ndef = def_count(op, strs.text(ops.at_or(0, 0)))
+	const def_ops = strs.brief(strs.from_places(list_slice(ops, 0, ndef)))
+	const writes_ = ints.brief(ints.new())
+	const partial = ints.brief(ints.new())
+	var i = 0
+	while i < strs.length(def_ops); i += 1 {
+		const o = strs.at(def_ops, i).copy()
+		const n = vector_num(o)
+		if n == NO_INT {
+			continue
+		}
+		if regexes.test(ACCUM_RE, op) || o.contains("[") {
+			ints.push(partial, n)
+		} else {
+			ints.push(writes_, n)
+		}
+	}
+	return make_kind_op_def_ops_rec(
+		kind = N_ins,
+		op = strs.place(op),
+		def_ops = def_ops,
+		reads = strs.brief(strs.from_places(list_slice(ops, ndef))),
+		writes = writes_,
+		partial = partial,
+	)
+}
+
+pub func propagate_vector_copies_lines__text_of = (string op, int def_ops, int reads_, out string) {
+	return "\{op} \{strs.join_places(list_joined(strs.places(def_ops), strs.places(reads_)), ", ")}"
+}
+
+pub func propagate_vector_copies_lines__retarget = (
+	ref List<int> out_,
+	ref List<int> dead,
+	Dict named_,
+	int i,
+	int d,
+	int s,
+	out bool
+) {
+	var k = i - 1
+	while k >= 0; k -= 1 {
+		const l = propagate_vector_copies_lines__info(out_, dead, named_, k)
+		if (kind_op_def_ops_rec_pool.at(l).kind as int) == N_skip {
+			continue
+		}
+		if (kind_op_def_ops_rec_pool.at(l).kind as int) == N_stop {
+			return false
+		}
+		if mentions__build_aarch64_asm_vector_copies(
+			kind_op_def_ops_rec_pool.at(l).reads,
+			d,
+		) || ints.includes(kind_op_def_ops_rec_pool.at(l).writes, d) || ints.includes(kind_op_def_ops_rec_pool.at(l).partial, d) {
+			return false
+		}
+		if ints.includes(kind_op_def_ops_rec_pool.at(l).partial, s) {
+			return false
+		}
+		if ints.includes(kind_op_def_ops_rec_pool.at(l).writes, s) {
+			break
+		}
+
+	}
+	if k < 0 {
+		return false
+	}
+	const producer = propagate_vector_copies_lines__info(out_, dead, named_, k)
+	if (kind_op_def_ops_rec_pool.at(producer).kind as int) != N_ins || ints.length(kind_op_def_ops_rec_pool.at(producer).writes) != 1 {
+		return false
+	}
+	var edits = Dict()
+	var j = k + 1
+	while j < out_.length; j += 1 {
+		if j == i {
+			continue
+		}
+		const l2 = propagate_vector_copies_lines__info(out_, dead, named_, j)
+		if (kind_op_def_ops_rec_pool.at(l2).kind as int) == N_skip {
+			continue
+		}
+		if (kind_op_def_ops_rec_pool.at(l2).kind as int) == N_stop {
+			return false
+		}
+		if ints.includes(
+			kind_op_def_ops_rec_pool.at(l2).partial,
+			s,
+		) || ints.includes(kind_op_def_ops_rec_pool.at(l2).partial, d) {
+			return false
+		}
+		const reads_s = mentions__build_aarch64_asm_vector_copies(
+			kind_op_def_ops_rec_pool.at(l2).reads,
+			s,
+		)
+		if j < i && mentions__build_aarch64_asm_vector_copies(
+			kind_op_def_ops_rec_pool.at(l2).reads,
+			d,
+		) {
+			return false
+		}
+		if reads_s {
+			var brief1 = LentStrs(id = 0)
+			edits.set_id(
+				j,
+				strs.place(propagate_vector_copies_lines__text_of(
+					strs.text(kind_op_def_ops_rec_pool.at(l2).op),
+					kind_op_def_ops_rec_pool.at(l2).def_ops,
+					brief1.hold(rename__build_aarch64_asm_vector_copies(
+						kind_op_def_ops_rec_pool.at(l2).reads,
+						s,
+						d,
+					)),
+				)),
+			)
+		}
+		if ints.includes(kind_op_def_ops_rec_pool.at(l2).writes, s) {
+			break
+		}
+		if ints.includes(kind_op_def_ops_rec_pool.at(l2).writes, d) {
+			return false
+		}
+
+	}
+	if j >= out_.length {
+		return false
+	}
+	var brief2 = LentStrs(id = 0)
+	list_set(
+		ref out_,
+		k,
+		strs.place(propagate_vector_copies_lines__text_of(
+			strs.text(kind_op_def_ops_rec_pool.at(producer).op),
+			brief2.hold(rename__build_aarch64_asm_vector_copies(
+				kind_op_def_ops_rec_pool.at(producer).def_ops,
+				s,
+				d,
+			)),
+			kind_op_def_ops_rec_pool.at(producer).reads,
+		)),
+		0,
+	)
+	var entry = edits.next(-1)
+	while entry >= 0; entry = edits.next(entry) {
+		const m = edits.key_id(entry)
+		const text = edits.value(entry)
+		list_set(ref out_, m, text, 0)
+	}
+	list_set(ref dead, i, 1)
+	return true
+}
+
+pub func propagate_vector_copies_lines__l_writes_d = (
+	List<int> out_,
+	List<int> dead,
+	Dict named_,
+	int j,
+	int d,
+	out bool
+) {
+	const l = propagate_vector_copies_lines__info(out_, dead, named_, j)
+	return (kind_op_def_ops_rec_pool.at(l).kind as int) == N_ins && ints.includes(
+		kind_op_def_ops_rec_pool.at(l).writes,
+		d,
+	)
+}
+
+pub func propagate_vector_copies_lines__dead_from = (
+	List<int> out_,
+	List<int> dead,
+	Dict named_,
+	int from,
+	int n,
+	out bool
+) {
+	{
+		var j = from
+		while j < out_.length; j += 1 {
+			const l = propagate_vector_copies_lines__info(out_, dead, named_, j)
+			if (kind_op_def_ops_rec_pool.at(l).kind as int) == N_skip {
+				continue
+			}
+			if (kind_op_def_ops_rec_pool.at(l).kind as int) == N_stop {
+				return false
+			}
+			if mentions__build_aarch64_asm_vector_copies(
+				kind_op_def_ops_rec_pool.at(l).reads,
+				n,
+			) || ints.includes(kind_op_def_ops_rec_pool.at(l).partial, n) {
+				return false
+			}
+			if ints.includes(kind_op_def_ops_rec_pool.at(l).writes, n) {
+				return true
+			}
+
+		}
+	}
+	return false
+}
+
+pub func propagate_vector_copies_lines__forward = (
+	ref List<int> out_,
+	ref List<int> dead,
+	Dict named_,
+	int i,
+	int d,
+	int s,
+	out bool
+) {
+	var edits = Dict()
+	var j = i + 1
+	var end = "live"
+	while j < out_.length; j += 1 {
+		const l = propagate_vector_copies_lines__info(out_, dead, named_, j)
+		if (kind_op_def_ops_rec_pool.at(l).kind as int) == N_skip {
+			continue
+		}
+		if (kind_op_def_ops_rec_pool.at(l).kind as int) == N_stop {
+			break
+		}
+		if ints.includes(
+			kind_op_def_ops_rec_pool.at(l).partial,
+			d,
+		) || ints.includes(kind_op_def_ops_rec_pool.at(l).partial, s) {
+			break
+		}
+		if mentions__build_aarch64_asm_vector_copies(kind_op_def_ops_rec_pool.at(l).reads, d) {
+			var brief1 = LentStrs(id = 0)
+			edits.set_id(
+				j,
+				strs.place(propagate_vector_copies_lines__text_of(
+					strs.text(kind_op_def_ops_rec_pool.at(l).op),
+					kind_op_def_ops_rec_pool.at(l).def_ops,
+					brief1.hold(rename__build_aarch64_asm_vector_copies(
+						kind_op_def_ops_rec_pool.at(l).reads,
+						d,
+						s,
+					)),
+				)),
+			)
+		}
+		if ints.includes(kind_op_def_ops_rec_pool.at(l).writes, s) {
+			end = "s"
+			break
+		}
+		if ints.includes(kind_op_def_ops_rec_pool.at(l).writes, d) {
+			end = "dead"
+			break
+		}
+
+	}
+	var entry = edits.next(-1)
+	while entry >= 0; entry = edits.next(entry) {
+		const k = edits.key_id(entry)
+		const text = edits.value(entry)
+		list_set(ref out_, k, text, 0)
+	}
+	const gone = end == "dead" || (end == "s" && !propagate_vector_copies_lines__l_writes_d(
+		out_,
+		dead,
+		named_,
+		j,
+		d,
+	) && propagate_vector_copies_lines__dead_from(out_, dead, named_, j + 1, d))
+	if gone {
+		list_set(ref dead, i, 1)
+	}
+	return edits.size() > 0 || gone
+}
+
+pub func propagate_vector_copies_lines__filter = (List<int> list, List<int> dead, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < list.length; i += 1 {
+		const _ = strs.text(list.at_or(i, 0)).copy()
+		const i2 = i
+		if dead.at_or(i2, NO_INT) == 0 {
+			strs.push_place(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}

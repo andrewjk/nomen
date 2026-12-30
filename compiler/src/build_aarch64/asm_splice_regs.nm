@@ -1,0 +1,493 @@
+import System
+import build_common
+import runtime
+
+// Splice parameter re-homing.
+//
+// An inline splice (build_inline_method / build_inline_function) parks its
+// self and params in x19–x22, saving the host's value around the body:
+//
+//     str x20, [sp, #-16]!
+//     mov x20, x1
+//     ... body reads x20 ...
+//     ldr x20, [sp], #16
+//
+// Nested splices stack these pairs, and every restore is a store-to-load
+// round trip the next use of the register waits on (Map.get_or spliced into
+// LRU.get carried seven pairs around a four-load probe loop).
+//
+// When the region between such a pair makes no call, never addresses sp
+// directly, has no jump in or out, and writes the register before reading
+// it, the body's register can be any free caller-saved one instead. This
+// pass renames it to one that appears nowhere else in the function and
+// deletes the pair, so the host's value never leaves its register.
+pub var PUSH_RE__build_aarch64_asm_splice_regs = 0
+pub var POP_RE__build_aarch64_asm_splice_regs = 0
+pub var SAVE_RE__build_aarch64_asm_splice_regs = 0
+// Caller-saved registers the splice body may take over. Not x16/x17: they
+// are the intra-statement scratch pool, which later passes (loop slot
+// promotion) take without a liveness check.
+pub var SPARE_REGS__build_aarch64_asm_splice_regs = 0
+// A def of the register that reads nothing but other registers / literals.
+pub var DEF_OPS = 0
+
+pub func init_build_aarch64_asm_splice_regs = () {
+	PUSH_RE__build_aarch64_asm_splice_regs = regex(794, "^(str|stp) .*\\[sp, #-16\\]!$", "")
+	POP_RE__build_aarch64_asm_splice_regs = regex(795, "^(ldr|ldp) .*\\[sp\\], #16$", "")
+	SAVE_RE__build_aarch64_asm_splice_regs = regex(
+		796,
+		"^str (x(?:19|2[0-2])), \\[sp, #-16\\]!$",
+		"",
+	)
+	SPARE_REGS__build_aarch64_asm_splice_regs = strs.of_places(
+		N_x15,
+		N_x14,
+		N_x13,
+		N_x12,
+		N_x7,
+		N_x6,
+		N_x5,
+		N_x4,
+		N_x3,
+	)
+	var brief1 = LentStrs(id = 0)
+	DEF_OPS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_mov,
+			N_ldr,
+			N_ldrb,
+			N_ldrh,
+			N_ldrsw,
+			N_add,
+			N_sub,
+			N_and,
+			N_orr,
+			N_eor,
+			N_lsl,
+			N_lsr,
+			N_asr,
+			N_mul,
+			N_madd,
+			N_msub,
+			N_neg,
+			N_adr,
+			N_adrp,
+		)),
+	)
+}
+
+pub func label_of__build_aarch64_asm_splice_regs = (string line, out string) {
+	const m = regexes.exec(regex(216, "^([\\w.$]+):$", ""), line)
+	const lent_m = LentStrs(id = m)
+	return (if m != 0 -> strs.at(m, 1).copy() else -> NO_STR.copy())
+}
+
+pub func branch_target__build_aarch64_asm_splice_regs = (string line, out string) {
+	const m = regexes.exec(regex(797, "^(?:b(?:\\.\\w+)?|cbn?z|tbn?z)\\s+(.*)$", ""), line)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return NO_STR.copy()
+	}
+	const parts_ = strs.take_places(text_split(strs.at(m, 1).copy(), ","))
+	return text_trim(strs.text(parts_.at_or(parts_.length - 1, 0)))
+}
+
+pub func reg_re = (string reg, out int) {
+	return regexes.compile("\\b[xw]\{text_slice(reg, 1)}\\b", "")
+}
+
+pub func reg_re_g = (string reg, out int) {
+	return regexes.compile("\\b([xw])\{text_slice(reg, 1)}\\b", "g")
+}
+
+// A spare not named in lines (i, j) and dead just after the push at i,
+//  by exact liveness over the function as it now stands.
+pub func dead_spare = (int lines, int i, int j, out string) {
+	var kept = NO_INT
+	const candidates = dead_spare__filter(SPARE_REGS__build_aarch64_asm_splice_regs, i, j, lines)
+	if candidates.length == 0 {
+		return NO_STR.copy()
+	}
+	const entry = analyze_function_at_lines(lines, i)
+	if entry == 0 {
+		return NO_STR.copy()
+	}
+	if (if keep(
+		ref kept,
+		ints.number_at(
+			analysis_pool.at((a_offset_rec_pool.at(entry).a as int)).line_block,
+			i - a_offset_rec_pool.at(entry).offset,
+		),
+	) != NO_INT -> kept else -> -1) < 0 {
+		return NO_STR.copy()
+	}
+	// The call model reads x0–x8 at every `bl`; the arg slots here are
+	// never written for the call (the emitter loads args right before it),
+	// so exclude the candidate from those adds — staging-elide's verdict.
+	// Likewise `svc` reads x0–x17 in the model, but the kernel reads only
+	// the syscall argument registers (x0–x5, x16): a panic's exit call in
+	// the body must not pin x6/x7/x12–x15.
+	return dead_spare__find(candidates, entry, i)
+}
+
+pub func dead_spare__filter_each = (int i, int j, int lines, string r, out bool) {
+	const re = reg_re(r)
+	{
+		var k = i + 1
+		while k < j; k += 1 {
+			if regexes.test(re, strs.at(lines, k)) {
+				return false
+			}
+
+		}
+	}
+	return true
+}
+
+pub func dead_spare__filter = (int list, int i2, int j, int lines, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		if dead_spare__filter_each(i2, j, lines, strs.at(list, i)) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func dead_spare__find_each = (int entry, int i, string r, out bool) {
+	var brief1 = LentStrs(id = 0)
+	const exclude = mask_from_names(brief1.hold(strs.with_place(strs.new(), strs.place(r))))
+	const lent_exclude = LentInts(id = exclude)
+	const reads_ = (if regexes.test(regex(798, "^x[345]$", ""), r) -> 0 else -> exclude)
+	const live_in = compute_live_in(a_offset_rec_pool.at(entry).a, exclude, reads_)
+	const lent_live_in = LentInts(id = live_in)
+	var brief2 = LentInts(id = 0)
+	return !xw_live(
+		brief2.hold(live_before(
+			a_offset_rec_pool.at(entry).a,
+			live_in,
+			i - a_offset_rec_pool.at(entry).offset,
+			exclude,
+			reads_,
+		)),
+		r,
+	)
+}
+
+pub func dead_spare__find = (List<int> list, int entry, int i2, out string) {
+	var i = 0
+	while i < list.length; i += 1 {
+		if dead_spare__find_each(entry, i2, strs.text(list.at_or(i, 0)).copy()) {
+			return strs.text(list.at_or(i, 0)).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Rewrite one function's lines [start, end). Returns whether it changed.
+//  `jumps_to` maps each label to the lines (program-wide) that branch to it.
+pub func rehome_function = (int lines, int start, int end, Dict jumps_to, out bool) {
+	// Registers already named anywhere in the function are off limits.
+	var used = Dict()
+	{
+		var i = start
+		while i < end; i += 1 {
+			const list = regexes.match_all(
+				regex(308, "\\b[xw](\\d+)\\b", "g"),
+				rehome_function__text(lines, i),
+			)
+			const lent_list = LentInts(id = list)
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const m = ints.at(list, i2)
+				used.add_id(strs.place("x\{strs.at(m, 1)}"))
+			}
+
+		}
+	}
+	// Spares handed to earlier regions, by the line span they live in:
+	// disjoint regions may share one.
+	var taken = Dict()
+	var changed = false
+	// Innermost pairs first: nested splices all park self in x19, and an
+	// outer rename would turn the inner pair into a save of the spare.
+	{
+		var i3 = end - 1
+		while i3 >= start; i3 -= 1 {
+			const sm = regexes.exec(
+				SAVE_RE__build_aarch64_asm_splice_regs,
+				rehome_function__text(lines, i3),
+			)
+			const lent_sm = LentStrs(id = sm)
+			if sm == 0 {
+				continue
+			}
+			const reg_place = strs.place_at(sm, 1)
+			const reg = strs.text(reg_place).copy()
+			// The matching restore: the pop that brings sp back to this depth.
+			var depth = 0
+			var j = -1
+			var ok = true
+			{
+				var k = i3 + 1
+				while k < end && ok; k += 1 {
+					const t = rehome_function__text(lines, k)
+					if t == "" {
+						continue
+					}
+					if regexes.test(PUSH_RE__build_aarch64_asm_splice_regs, t) {
+						depth += 1
+						continue
+					}
+					if regexes.test(POP_RE__build_aarch64_asm_splice_regs, t) {
+						if depth == 0 {
+							if t == "ldr \{reg}, [sp], #16" {
+								j = k
+							} else {
+								ok = false
+							}
+							break
+						}
+						depth -= 1
+						continue
+					}
+					// Calls clobber the spare registers; direct sp addressing would
+					// shift once the pair goes; a return leaves the region.
+					if regexes.test(
+						regex(799, "^(bl|blr|ret|br)\\b", ""),
+						t,
+					) || regexes.test(regex(313, "\\bsp\\b", ""), t) {
+						ok = false
+					}
+
+				}
+			}
+			if !ok || j < 0 {
+				continue
+			}
+			// Single entry and exit: no jump from outside to a label inside, and
+			// no jump from inside to a label outside.
+			var inside_ = Dict()
+			{
+				var k2 = i3 + 1
+				while k2 < j; k2 += 1 {
+					const l = label_of__build_aarch64_asm_splice_regs(rehome_function__text(
+						lines,
+						k2,
+					))
+					if has_text(l) {
+						inside_.add_id(strs.place(l))
+					}
+
+				}
+			}
+			var entry = inside_.next(-1)
+			while entry >= 0; entry = inside_.next(entry) {
+				const l2 = inside_.key_id(entry)
+				const list2 = jumps_to.get_id(l2)
+				var i4 = 0
+				while i4 < ints.length(list2); i4 += 1 {
+					const from = ints.number_at(list2, i4)
+					if from <= i3 || from >= j {
+						ok = false
+					}
+				}
+			}
+			{
+				var k3 = i3 + 1
+				while k3 < j && ok; k3 += 1 {
+					const target = branch_target__build_aarch64_asm_splice_regs(rehome_function__text(
+						lines,
+						k3,
+					))
+					if target != NO_STR && !inside_.has_id(strs.find_place(target)) {
+						ok = false
+					}
+
+				}
+			}
+			if !ok {
+				continue
+			}
+			// The first mention must be a plain def that doesn't read the
+			// register (the old value is dead inside the region), with no label
+			// before it.
+			const rre = reg_re(reg)
+			var first = -1
+			{
+				var k4 = i3 + 1
+				while k4 < j; k4 += 1 {
+					const t2 = rehome_function__text(lines, k4)
+					if has_text(label_of__build_aarch64_asm_splice_regs(t2)) {
+						break
+					}
+					if !regexes.test(rre, t2) {
+						continue
+					}
+					const m2 = regexes.exec(regex(800, "^(\\w+) ([xw]\\d+), (.*)$", ""), t2)
+					const lent_m2 = LentStrs(id = m2)
+					if m2 != 0 && dicts.has_id(
+						DEF_OPS,
+						strs.place_at(m2, 1),
+					) && reg_place == strs.place_at(m2, 2) && !regexes.test(rre, strs.at(m2, 3)) {
+						first = k4
+					}
+					break
+
+				}
+			}
+			if first < 0 {
+				continue
+			}
+			var spare = rehome_function__find(
+				SPARE_REGS__build_aarch64_asm_splice_regs,
+				used,
+				taken,
+				j,
+				i3,
+			)
+			// Every spare is named somewhere in the function: one that the
+			// region never names and that is dead where the region starts
+			// still works — single entry/exit and no mention inside mean its
+			// value at the pop is its value at the push, so dead before is
+			// dead after too.
+			if !has_text(spare) {
+				spare = dead_spare(lines, i3, j)
+			}
+			if !has_text(spare) {
+				continue
+			}
+			const spans = taken.get_id(strs.find_place(spare))
+			if spans != 0 {
+				ints.push(spans, new_tuple_nn(i3, j))
+			} else {
+				taken.set_id(strs.place(spare), ints.with(ints.new(), new_tuple_nn(i3, j)))
+			}
+			const g = reg_re_g(reg)
+			{
+				var k5 = i3 + 1
+				while k5 < j; k5 += 1 {
+					if regexes.test(rre, rehome_function__text(lines, k5)) {
+						strs.set(
+							lines,
+							k5,
+							rehome_function__replace(strs.at(lines, k5).copy(), g, spare),
+						)
+					}
+
+				}
+			}
+			strs.set_place(lines, i3, 1)
+			strs.set_place(lines, j, 1)
+			changed = true
+
+		}
+	}
+	return changed
+}
+
+pub func rehome_function__text = (int lines, int i, out string) {
+	return text_trim(strs.at(lines, i))
+}
+
+pub func rehome_function__some = (int list, int j, int i2, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const a = tuple_nn_pool.at(parts_).f0
+		const b = tuple_nn_pool.at(parts_).f1
+		if a <= j && i2 <= b {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rehome_function__find = (int list, Dict used, Dict taken, int j, int i2, out string) {
+	var kept = 0
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.place_at(list, i)
+		var brief1 = LentInts(id = 0)
+		if !used.has_id(r) && !rehome_function__some(
+			(if keep(ref kept, taken.get_id(r)) != 0 -> kept else -> brief1.hold(ints.new())),
+			j,
+			i2,
+		) {
+			return strs.at(list, i).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func rehome_function__replace = (string text, int pattern, string spare, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const _m = strs.at(found, 0).copy()
+		const p = strs.at(found, 1).copy()
+		made += text_slice(text, from, match_index(found))
+		const text_340 = "\{p}\{text_slice(spare, 1)}"
+		made += text_340
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func rehome_splice_registers = (string code_, out string) {
+	return join_lines(rehome_splice_registers_lines(split_lines(code_)))
+}
+
+// rehome_splice_registers over lines: returns `input` itself when nothing changed.
+pub func rehome_splice_registers_lines = (int input, out int) {
+	if !lines_include(input, "[sp, #-16]!") {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	// Function entries: a frame-record push straight after a label, alias or
+	// directive (a raw block's own fp/lr push is not one), so the "named
+	// nowhere else" test covers the whole function.
+	const entries = function_entries(lines)
+	var jumps_to = Dict()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			const target = branch_target__build_aarch64_asm_splice_regs(t)
+			if target != NO_STR {
+				const list = jumps_to.get_id(strs.find_place(target))
+				if list != 0 {
+					ints.push(list, i)
+				} else {
+					jumps_to.set_id(strs.place(target), ints.with(ints.new(), i))
+				}
+			}
+
+		}
+	}
+	var any = false
+	{
+		var c = 0
+		while c < entries.length; c += 1 {
+			const end = (if (c + 1) < entries.length -> entries.at_or(
+				c + 1,
+				NO_INT,
+			) else -> strs.length(lines))
+			if rehome_function(lines, entries.at_or(c, NO_INT), end, jumps_to) {
+				any = true
+			}
+
+		}
+	}
+	return (if any -> lines else -> input)
+}

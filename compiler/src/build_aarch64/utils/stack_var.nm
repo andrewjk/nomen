@@ -1,0 +1,561 @@
+import System
+import check::utils
+import runtime
+
+// Large-frame layout (finding: "lay out large fixed arrays above scalar
+// locals"). The frame is a bump allocator in emission order, so a big stack
+// array declared early pushes every later scalar slot (loop counters, temps)
+// past the `[x29, #imm]` range: asm_large_frame then rewrites each access
+// through an x16/x17 shim, and the slot passes (loop promotion, store
+// forwarding, select registers) refuse the function.
+//
+// When an allocation of at least LARGE_SLOT_BYTES lands in a frame, a
+// SCALAR_RESERVE_BYTES region is bumped FIRST and the big block goes after
+// it. Later small allocations (<= RESERVE_MAX_SLOT bytes) draw from that
+// reserve — still a bump, still disjoint from everything else — until it
+// can't fit one, after which they fall back to the main bump for good. Only
+// the offsets change; every access is emitted exactly as before.
+//
+// The reserve is keyed by the frame's `stack_offsets` map (each function /
+// synthesized-method frame installs a fresh one), so a nested frame build
+// never draws from its parent's reserve, and the reserve must lie inside the
+// current bump (`end <= stack_size`) to be used. Scope frames copy the map
+// (enter_scope_frame), so they hand the reserve along with
+// `share_scalar_reserve`.
+//
+// Kill switch: `set_large_frame_layout_enabled(false)` restores pure bump order.
+pub var large_frame_layout_on = false
+pub const LARGE_SLOT_BYTES = 2048
+pub const SCALAR_RESERVE_BYTES = 1024
+pub const RESERVE_MAX_SLOT = 16
+pub var scalar_reserves = 0
+// The line a prologue carries after its `sub sp, sp, #F`: `offset:size` of
+//  the frame's separately allocated objects. An address taken inside one
+//  never reaches another. Not every object is listed.
+pub const FRAME_OBJECTS = "// frame_objects "
+pub var frame_objects = 0
+
+pub func init_build_aarch64_stack_var = () {
+	large_frame_layout_on = true
+	scalar_reserves = dicts.new()
+	frame_objects = dicts.new()
+}
+
+pub func set_large_frame_layout_enabled = (bool enabled_) {
+	large_frame_layout_on = enabled_
+}
+
+pub func large_frame_layout_enabled = (out bool) {
+	return large_frame_layout_on
+}
+
+// Carry a frame's scalar reserve from one `stack_offsets` map to another
+//  map of the SAME frame (a scope frame's copy, or back to the enclosing map
+//  on scope exit when the reserve was created inside the scope).
+pub func share_scalar_reserve = (int from, int to) {
+	if from == 0 || to == 0 || from == to {
+		return
+	}
+	const reserve = dicts.get_id(scalar_reserves, from)
+	if reserve != 0 && !dicts.has_id(scalar_reserves, to) {
+		const unused = dicts.set_id(scalar_reserves, to, reserve)
+	}
+	const objects = dicts.get_id(frame_objects, from)
+	if objects != 0 && !dicts.has_id(frame_objects, to) {
+		const unused2 = dicts.set_id(frame_objects, to, objects)
+	}
+}
+
+pub func note_object = (int status, int offset, int size, out int) {
+	const int frame = status_pool.at(status).stack_offsets
+	if frame != 0 && size > 0 {
+		const list = dicts.get_id(frame_objects, frame)
+		if list != 0 {
+			ints.push(list, new_tuple_nn(offset, size))
+		} else {
+			const unused = dicts.set_id(
+				frame_objects,
+				frame,
+				ints.with(ints.new(), new_tuple_nn(offset, size)),
+			)
+		}
+	}
+	return offset
+}
+
+// The prologue's frame reservation, with its objects.
+pub func frame_reservation = (int status, int total_stack, out string) {
+	if total_stack <= 0 {
+		return "// no stack needed"
+	}
+	const objects = (if status_pool.at(status).stack_offsets != 0 -> dicts.get_id(
+		frame_objects,
+		status_pool.at(status).stack_offsets,
+	) else -> 0)
+	const facts = (if has_number(ints.length_or_none(objects)) -> "\n\{FRAME_OBJECTS}\{strs.join_places(frame_reservation__map(objects), " ")}" else -> "")
+	return "sub sp, sp, #\{total_stack}\{facts}"
+}
+
+pub func frame_reservation__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const o = tuple_nn_pool.at(parts_).f0
+		const s = tuple_nn_pool.at(parts_).f1
+		made.push(strs.place("\{o}:\{s}"))
+	}
+	return mv made
+}
+
+pub func bump_ = (int status, int size, int alignment, out int) {
+	if !has_number(status_pool.at(status).stack_size) {
+		status_pool.edit(status).stack_size = 0
+	}
+	const aligned_size = ceil_div(status_pool.at(status).stack_size, alignment) * alignment
+	status_pool.edit(status).stack_size = aligned_size + size
+	return aligned_size
+}
+
+pub func allocate_stack_space = (int status, int size, int alignment = 8, out int) {
+	const int frame = status_pool.at(status).stack_offsets
+	if !large_frame_layout_on || frame == 0 {
+		return note_object(status, bump_(status, size, alignment), size)
+	}
+	const reserve = dicts.get_id(scalar_reserves, frame)
+	if reserve != 0 && size <= RESERVE_MAX_SLOT && alignment <= 16 {
+		if !scalar_reserve_pool.at(reserve).exhausted && scalar_reserve_pool.at(reserve).end <= (if status_pool.at(status).stack_size != NO_INT -> status_pool.at(status).stack_size else -> 0) {
+			const at_ = ceil_div(scalar_reserve_pool.at(reserve).next, alignment) * alignment
+			if (at_ + size) <= scalar_reserve_pool.at(reserve).end {
+				scalar_reserve_pool.edit(reserve).next = at_ + size
+				return note_object(status, at_, size)
+			}
+		}
+		scalar_reserve_pool.edit(reserve).exhausted = true
+		return note_object(status, bump_(status, size, alignment), size)
+	}
+	if reserve == 0 && size >= LARGE_SLOT_BYTES {
+		const start = bump_(status, SCALAR_RESERVE_BYTES, 16)
+		const unused = dicts.set_id(
+			scalar_reserves,
+			frame,
+			make_scalar_reserve(
+				next = start,
+				end = start + SCALAR_RESERVE_BYTES,
+				exhausted = false,
+			),
+		)
+	}
+	return note_object(status, bump_(status, size, alignment), size)
+}
+
+pub func get_stack_offset = (int status, int name, out int) {
+	return dicts.number_id(status_pool.at(status).stack_offsets, name)
+}
+
+// Load a stack slot into a promoted (callee-saved) register with the slot's
+// width. A sub-word slot (bool/char/int8 = strb, int16 = strh, int32 = str w)
+// must be loaded with the matching ldrb/ldrh/ldr w — a full-width `ldr` picks
+// up dirty stack bytes above the slot and a bool can read as true regardless
+// of its stored value. A signed int is sign-extended (ldrsb/ldrsh/ldrsw), as
+// every other load of it is: the register is read whole (`cmp x23, #0`), so a
+// zero-extended -1 would read as 4294967295.
+pub func emit_promoted_load = (int status, string reg, int offset, int type_name_) {
+	const size = aarch64_size(type_name_)
+	const w = text_replace(reg, "x", "w")
+	const signed_ = is_signed_int_type(type_name_)
+	switch {
+		case size == 1 {
+			emit_asm(
+				status,
+				(if signed_ -> "ldrsb \{reg}, [x29, #\{offset}]\n" else -> "ldrb \{w}, [x29, #\{offset}]\n"),
+			)
+		}
+		case size == 2 {
+			emit_asm(
+				status,
+				(if signed_ -> "ldrsh \{reg}, [x29, #\{offset}]\n" else -> "ldrh \{w}, [x29, #\{offset}]\n"),
+			)
+		}
+		case size == 4 {
+			emit_asm(
+				status,
+				(if signed_ -> "ldrsw \{reg}, [x29, #\{offset}]\n" else -> "ldr \{w}, [x29, #\{offset}]\n"),
+			)
+		}
+		case _ {
+			emit_asm(status, "ldr \{reg}, [x29, #\{offset}]\n")
+		}
+	}
+}
+
+// Write a promoted (callee-saved) register back to its stack slot with the
+// slot's width. A full-width `str` into a sub-word slot clobbers the adjacent
+// stack bytes — whatever variable lives there gets corrupted.
+pub func emit_promoted_store = (int status, string reg, int offset, int type_name_) {
+	const size = aarch64_size(type_name_)
+	switch {
+		case size == 1 {
+			emit_asm(status, "strb \{text_replace(reg, "x", "w")}, [x29, #\{offset}]\n")
+		}
+		case size == 2 {
+			emit_asm(status, "strh \{text_replace(reg, "x", "w")}, [x29, #\{offset}]\n")
+		}
+		case size == 4 {
+			emit_asm(status, "str \{text_replace(reg, "x", "w")}, [x29, #\{offset}]\n")
+		}
+		case _ {
+			emit_asm(status, "str \{reg}, [x29, #\{offset}]\n")
+		}
+	}
+}
+
+pub func is_local_ref_var = (int name, int status, out bool) {
+	return !(!dicts.has_id(
+		status_pool.at(status).function_ref_params,
+		name,
+	)) && !dicts.has_id(status_pool.at(status).function_param_regs, name)
+}
+
+pub func emit_var_address = (int status, string reg, string name) {
+	var kept = ""
+	// A captured name inside a capturing lambda (CLOSURE.md Phase 2) lives in
+	// the heap env, not this frame — its address is `env + field offset`. Must
+	// come first: `stack_offsets` doesn't know the name, so the global/data
+	// fallback below would emit `adr reg, name` for a stack local.
+	if dicts.has_id(
+		status_pool.at(status).closure_env_offsets,
+		strs.find_place(name),
+	) && status_pool.at(status).closure_env_slot != NO_INT {
+		emit_asm(status, "ldr \{reg}, [x29, #\{status_pool.at(status).closure_env_slot}]\n")
+		const off = dicts.number_id(
+			status_pool.at(status).closure_env_offsets,
+			strs.find_place(name),
+		)
+		if off != 0 {
+			emit_asm(status, "add \{reg}, \{reg}, #\{off}\n")
+		}
+		return
+	}
+	const alloc_reg_place = dicts.get_id(
+		status_pool.at(status).register_allocations,
+		strs.find_place(name),
+	)
+	const alloc_reg = strs.text(alloc_reg_place).copy()
+	if has_name(alloc_reg_place) {
+		// Variable is in a register - spill it to stack so address is valid.
+		// The spill must use the slot's width: a full-width `str` into a
+		// sub-word slot (bool/char/int8/int16/int32) clobbers the adjacent
+		// stack bytes.
+		const offset = dicts.number_id(status_pool.at(status).stack_offsets, strs.find_place(name))
+		if offset != NO_INT {
+			const decl = unwrapped_temp__find(
+				status_pool.at(status).scoped_declarations,
+				strs.find_place(name),
+			)
+			const type_name_ = (if keep_text(
+				ref kept,
+				(if has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) -> strs.text(type_pool.at((node_pool.at(decl).type_ as int)).name).copy() else -> strs.text(type_pool.at(dicts.get_id(
+					status_pool.at(status).variable_types,
+					strs.find_place(name),
+				)).name).copy()),
+			) -> kept.copy() else -> "")
+			if has_text(type_name_) {
+				emit_promoted_store(status, alloc_reg, offset, strs.find_place(type_name_))
+			} else {
+				emit_asm(status, "str \{alloc_reg}, [x29, #\{offset}]\n")
+			}
+		}
+	}
+	const offset2 = dicts.number_id(status_pool.at(status).stack_offsets, strs.find_place(name))
+	if offset2 != NO_INT {
+		if dicts.has_id(status_pool.at(status).function_struct_param_slots, strs.find_place(name)) {
+			// A spilled struct param's slot holds the POINTER to the caller's
+			// struct (by-address convention) — the "address of the variable" is
+			// the slot's VALUE, not the slot's address.
+			emit_asm(status, "ldr \{reg}, [x29, #\{offset2}]\n")
+		} else {
+			emit_asm(status, "add \{reg}, x29, #\{offset2}\n")
+		}
+	} else {
+		const param_reg_place = dicts.get_id(
+			status_pool.at(status).function_param_regs,
+			strs.find_place(name),
+		)
+		const param_reg = strs.text(param_reg_place).copy()
+		if has_name(param_reg_place) {
+			// Variable is in a callee-saved register — mv it to the target reg
+			emit_asm(status, "mov \{reg}, \{param_reg}\n")
+		} else {
+			emit_asm(status, "adr \{reg}, \{name}\n")
+		}
+	}
+}
+
+pub func emit_deref_var_address = (int status, string reg, string name) {
+	emit_var_address(status, reg, name)
+	if is_local_ref_var(strs.find_place(name), status) {
+		emit_asm(status, "ldr \{reg}, [\{reg}]\n")
+	}
+}
+
+pub func emit_var_load = (int status, string reg, string name, int size) {
+	if name == "null" {
+		emit_asm(status, "mov \{reg}, #0\n")
+		return
+	}
+	// A captured name lives in the closure env, not this frame
+	// (CLOSURE.md). Load the env pointer, then the field. For a fat
+	// string (16 bytes) read the len half first and overwrite the base with
+	// the ptr half.
+	if dicts.has_id(
+		status_pool.at(status).closure_env_offsets,
+		strs.find_place(name),
+	) && status_pool.at(status).closure_env_slot != NO_INT {
+		const off = dicts.number_id(
+			status_pool.at(status).closure_env_offsets,
+			strs.find_place(name),
+		)
+		emit_asm(status, "ldr \{reg}, [x29, #\{status_pool.at(status).closure_env_slot}]\n")
+		switch {
+			case size == 16 && reg.starts_with("x") {
+				const n = digits_value(text_substring(reg, 1), 10)
+				emit_asm(status, "ldr x\{n + 1}, [\{reg}, #\{off + 8}]\n")
+				emit_asm(status, "ldr \{reg}, [\{reg}, #\{off}]\n")
+			}
+			case size == 1 {
+				emit_asm(status, "ldrb \{text_replace(reg, "x", "w")}, [\{reg}, #\{off}]\n")
+			}
+			case size == 2 {
+				emit_asm(status, "ldrh \{text_replace(reg, "x", "w")}, [\{reg}, #\{off}]\n")
+			}
+			case size == 4 {
+				emit_asm(status, "ldr \{text_replace(reg, "x", "w")}, [\{reg}, #\{off}]\n")
+			}
+			case _ {
+				emit_asm(status, "ldr \{reg}, [\{reg}, #\{off}]\n")
+			}
+		}
+		return
+	}
+	const alloc_reg_place = dicts.get_id(
+		status_pool.at(status).register_allocations,
+		strs.find_place(name),
+	)
+	const alloc_reg = strs.text(alloc_reg_place).copy()
+	if has_name(alloc_reg_place) {
+		switch {
+			case alloc_reg.starts_with("d") && reg.starts_with("d") {
+				if reg != alloc_reg {
+					emit_asm(status, "fmov \{reg}, \{alloc_reg}\n")
+				}
+			}
+			case alloc_reg.starts_with("d") {
+				emit_asm(status, "fmov \{reg}, \{alloc_reg}\n")
+			}
+			case reg != alloc_reg {
+				emit_asm(status, "mov \{reg}, \{alloc_reg}\n")
+			}
+		}
+		return
+	}
+	const offset = dicts.number_id(status_pool.at(status).stack_offsets, strs.find_place(name))
+	if offset != NO_INT {
+		// Fat string slot (16 bytes): mv the (ptr, len) pair. Only the
+		// plain base-register form is supported (x-registers). ldp/stp
+		// simm7-scaled range tops out at +504 — split beyond it.
+		if size == 16 && reg.starts_with("x") {
+			const n2 = digits_value(text_substring(reg, 1), 10)
+			if (offset + 8) > 504 {
+				emit_asm(status, "ldr \{reg}, [x29, #\{offset}]\n")
+				emit_asm(status, "ldr x\{n2 + 1}, [x29, #\{offset + 8}]\n")
+			} else {
+				emit_asm(status, "ldp \{reg}, x\{n2 + 1}, [x29, #\{offset}]\n")
+			}
+			return
+		}
+		switch {
+			case size == 1 {
+				emit_asm(status, "ldrb \{text_replace(reg, "x", "w")}, [x29, #\{offset}]\n")
+			}
+			case size == 2 {
+				emit_asm(status, "ldrh \{text_replace(reg, "x", "w")}, [x29, #\{offset}]\n")
+			}
+			case size == 4 {
+				emit_asm(status, "ldr \{text_replace(reg, "x", "w")}, [x29, #\{offset}]\n")
+			}
+			case _ {
+				emit_asm(status, "ldr \{reg}, [x29, #\{offset}]\n")
+			}
+		}
+	} else {
+		const param_reg_place = dicts.get_id(
+			status_pool.at(status).function_param_regs,
+			strs.find_place(name),
+		)
+		const param_reg = strs.text(param_reg_place).copy()
+		if has_name(param_reg_place) {
+			if reg != param_reg {
+				emit_asm(status, "mov \{reg}, \{param_reg}\n")
+			}
+		} else {
+			emit_asm(status, "adr \{reg}, \{name}\n")
+			switch {
+				case size == 1 {
+					emit_asm(status, "ldrb \{text_replace(reg, "x", "w")}, [\{reg}]\n")
+				}
+				case size == 2 {
+					emit_asm(status, "ldrh \{text_replace(reg, "x", "w")}, [\{reg}]\n")
+				}
+				case size == 4 {
+					emit_asm(status, "ldr \{text_replace(reg, "x", "w")}, [\{reg}]\n")
+				}
+				case _ {
+					emit_asm(status, "ldr \{reg}, [\{reg}]\n")
+				}
+			}
+		}
+	}
+}
+
+pub func emit_var_store = (int status, string reg, string name, int size) {
+	// A captured name lives in the closure env (CLOSURE.md): store
+	// into its field. Use x9 as the env base (callers treat x0 as the value).
+	if dicts.has_id(
+		status_pool.at(status).closure_env_offsets,
+		strs.find_place(name),
+	) && status_pool.at(status).closure_env_slot != NO_INT {
+		const off = dicts.number_id(
+			status_pool.at(status).closure_env_offsets,
+			strs.find_place(name),
+		)
+		emit_asm(status, "ldr x9, [x29, #\{status_pool.at(status).closure_env_slot}]\n")
+		switch {
+			case size == 16 && reg.starts_with("x") {
+				const n = digits_value(text_substring(reg, 1), 10)
+				emit_asm(status, "str \{reg}, [x9, #\{off}]\n")
+				emit_asm(status, "str x\{n + 1}, [x9, #\{off + 8}]\n")
+			}
+			case size == 1 {
+				emit_asm(status, "strb \{text_replace(reg, "x", "w")}, [x9, #\{off}]\n")
+			}
+			case size == 2 {
+				emit_asm(status, "strh \{text_replace(reg, "x", "w")}, [x9, #\{off}]\n")
+			}
+			case size == 4 {
+				emit_asm(status, "str \{text_replace(reg, "x", "w")}, [x9, #\{off}]\n")
+			}
+			case _ {
+				emit_asm(status, "str \{reg}, [x9, #\{off}]\n")
+			}
+		}
+		return
+	}
+	const alloc_reg_place = dicts.get_id(
+		status_pool.at(status).register_allocations,
+		strs.find_place(name),
+	)
+	const alloc_reg = strs.text(alloc_reg_place).copy()
+	if has_name(alloc_reg_place) {
+		switch {
+			case alloc_reg.starts_with("d") && reg.starts_with("d") {
+				if reg != alloc_reg {
+					emit_asm(status, "fmov \{alloc_reg}, \{reg}\n")
+				}
+			}
+			case alloc_reg.starts_with("d") {
+				emit_asm(status, "fmov \{alloc_reg}, \{reg}\n")
+			}
+			case reg != alloc_reg {
+				emit_asm(status, "mov \{alloc_reg}, \{reg}\n")
+			}
+		}
+		return
+	}
+	const offset = dicts.number_id(status_pool.at(status).stack_offsets, strs.find_place(name))
+	if offset != NO_INT {
+		// Fat string slot (16 bytes): store the (ptr, len) pair. Split
+		// beyond the ldp/stp +504 range.
+		if size == 16 && reg.starts_with("x") {
+			const n2 = digits_value(text_substring(reg, 1), 10)
+			if (offset + 8) > 504 {
+				emit_asm(status, "str \{reg}, [x29, #\{offset}]\n")
+				emit_asm(status, "str x\{n2 + 1}, [x29, #\{offset + 8}]\n")
+			} else {
+				emit_asm(status, "stp \{reg}, x\{n2 + 1}, [x29, #\{offset}]\n")
+			}
+			return
+		}
+		switch {
+			case size == 1 {
+				emit_asm(status, "strb \{text_replace(reg, "x", "w")}, [x29, #\{offset}]\n")
+			}
+			case size == 2 {
+				emit_asm(status, "strh \{text_replace(reg, "x", "w")}, [x29, #\{offset}]\n")
+			}
+			case size == 4 {
+				emit_asm(status, "str \{text_replace(reg, "x", "w")}, [x29, #\{offset}]\n")
+			}
+			case _ {
+				emit_asm(status, "str \{reg}, [x29, #\{offset}]\n")
+			}
+		}
+	} else {
+		const param_reg_place = dicts.get_id(
+			status_pool.at(status).function_param_regs,
+			strs.find_place(name),
+		)
+		const param_reg = strs.text(param_reg_place).copy()
+		if has_name(param_reg_place) {
+			emit_asm(status, "mov \{param_reg}, \{reg}\n")
+		} else {
+			if (size == 16 || dicts.has_id(
+				status_pool.at(status).string_globals,
+				strs.find_place(name),
+			)) && regexes.test(regex(215, "^x\\d+$", ""), reg) {
+				// A module-scope string global: store the fat pair.
+				const n3 = digits_value(text_substring(reg, 1), 10)
+				emit_asm(status, "adr x9, \{name}\n")
+				emit_asm(status, "stp \{reg}, x\{n3 + 1}, [x9]\n")
+				return
+			}
+			emit_asm(status, "adr x1, \{name}\n")
+			switch {
+				case size == 1 {
+					emit_asm(status, "strb \{text_replace(reg, "x", "w")}, [x1]\n")
+				}
+				case size == 2 {
+					emit_asm(status, "strh \{text_replace(reg, "x", "w")}, [x1]\n")
+				}
+				case size == 4 {
+					emit_asm(status, "str \{text_replace(reg, "x", "w")}, [x1]\n")
+				}
+				case _ {
+					emit_asm(status, "str \{reg}, [x1]\n")
+				}
+			}
+		}
+	}
+}
+
+// Save the fat (x0, x1) return pair at [x29, #offset]. The stp/ldp simm7
+// scaled range tops out at +504 — split into the 12-bit-scaled str/ldr
+// halves beyond it.
+pub func emit_return_pair_save = (int status, int offset) {
+	if (offset + 8) > 504 {
+		emit_asm(status, "str x0, [x29, #\{offset}]\n")
+		emit_asm(status, "str x1, [x29, #\{offset + 8}]\n")
+		return
+	}
+	emit_asm(status, "stp x0, x1, [x29, #\{offset}]\n")
+}
+
+// Restore the fat (x0, x1) return pair from [x29, #offset].
+pub func emit_return_pair_restore = (int status, int offset) {
+	if (offset + 8) > 504 {
+		emit_asm(status, "ldr x0, [x29, #\{offset}]\n")
+		emit_asm(status, "ldr x1, [x29, #\{offset + 8}]\n")
+		return
+	}
+	emit_asm(status, "ldp x0, x1, [x29, #\{offset}]\n")
+}

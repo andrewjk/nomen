@@ -1,0 +1,51 @@
+import System
+import runtime
+
+/** The string is UTF-8 already: a byte at a time. **/
+pub func utf8_bytes_at = (
+	string text,
+	int i,
+	out int
+) => ints.with(ints.brief(ints.new()), code_at(text, i))
+
+pub func units_of = (int bytes, out int) => 1
+
+/** How many bytes the character that starts at `i` has. **/
+pub func char_width = (string text, int i, out int) {
+	const first = code_at(text, i)
+	return switch {
+		case first >= 240 -> 4
+		case first >= 224 -> 3
+		case first >= 192 -> 2
+		case _ -> 1
+	}
+}
+
+pub func only_char_code = (string text, out int) {
+	if text.length == 0 || char_width(text, 0) != text.length {
+		return NO_INT
+	}
+	const first = code_at(text, 0)
+	var code = switch {
+		case first >= 240 -> first & 7
+		case first >= 224 -> first & 15
+		case first >= 192 -> first & 31
+		case _ -> first
+	}
+	for i of 1..text.length {
+		code = code << 6 | (code_at(text, i) & 63)
+	}
+	return code
+}
+
+/** Columns count UTF-16 units, as editors do and as the TypeScript version did. **/
+pub func columns_between = (string source, int start, int end, out int) {
+	var count = 0
+	for i of start..end {
+		const byte = code_at(source, i)
+		if byte < 128 || byte >= 192 {
+			count += if byte >= 240 -> 2 else -> 1
+		}
+	}
+	return count
+}

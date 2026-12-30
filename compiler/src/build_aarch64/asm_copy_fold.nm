@@ -1,0 +1,552 @@
+import System
+import runtime
+
+pub var copy_fold_on = false
+pub var MOV_RR_RE = 0
+pub var COPY_RE = 0
+pub var PURE_DEF_RE = 0
+pub var PAIR_LOAD_RE = 0
+pub var PUSH_RE = 0
+pub var POP_RE = 0
+pub var ADD_IMM_RE__build_aarch64_asm_copy_fold = 0
+pub var STORE_VIA_RE = 0
+pub var MOV_IMM_RE__build_aarch64_asm_copy_fold = 0
+// Lines that only read their register operands and leave memory alone
+// apart from a plain store: nothing a retargeted result has to step over.
+pub var READ_ONLY_RE = 0
+pub const MAX_BETWEEN = 3
+pub const MAX_READS = 10
+pub var ZERO_TEST_RE = 0
+
+pub func init_build_aarch64_asm_copy_fold = () {
+	copy_fold_on = true
+	MOV_RR_RE = regex(235, "^mov (x\\d+), (x\\d+)$", "")
+	COPY_RE = regex(384, "^mov ([xw])(\\d+), \\1(\\d+)$", "")
+	PURE_DEF_RE = regex(
+		385,
+		"^(add|sub|mov|and|orr|eor|lsl|lsr|asr|mul|madd|msub|neg|mvn|sdiv|udiv|umulh|smulh|ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ubfx|sbfx) ([xw])(\\d+), (.*)$",
+		"",
+	)
+	PAIR_LOAD_RE = regex(386, "^ldp (x\\d+), (x\\d+), \\[(x\\d+)((?:, #\\d+)?)\\]$", "")
+	PUSH_RE = regex(387, "^str x(\\d+), \\[sp, #-16\\]!$", "")
+	POP_RE = regex(388, "^ldr x(\\d+), \\[sp\\], #16$", "")
+	ADD_IMM_RE__build_aarch64_asm_copy_fold = regex(389, "^add x(\\d+), (x\\d+|sp), #(\\d+)$", "")
+	STORE_VIA_RE = regex(390, "^(str|strb|strh) ([xw])(\\d+|zr), \\[x(\\d+)(?:, #(\\d+))?\\]$", "")
+	MOV_IMM_RE__build_aarch64_asm_copy_fold = regex(391, "^mov [xw](\\d+), #-?\\d+$", "")
+	READ_ONLY_RE = regex(
+		392,
+		"^(?:cmp|cmn|tst|ccmp|ccmn|str|strb|strh|stp) (?!.*(?:\\]!|\\],)).*$",
+		"",
+	)
+	ZERO_TEST_RE = regex(393, "^cbn?z [xw]\\d+, (\\S+)$", "")
+}
+
+pub func copy_fold_enabled = (out bool) {
+	return copy_fold_on
+}
+
+pub func set_copy_fold_enabled = (bool enabled_) {
+	copy_fold_on = enabled_
+}
+
+pub func code__build_aarch64_asm_copy_fold = (string line, out string) {
+	const at_ = line.index_of("//")
+	return text_trim((if at_ < 0 -> line.copy() else -> text_slice(line, 0, at_)))
+}
+
+// An instruction line: not a label, a directive or a transfer of control.
+pub func plain = (string t, out bool) {
+	return t != "" && !regexes.test(
+		LABEL_RE,
+		t,
+	) && !t.starts_with(".") && !line_ends_straight_line(t)
+}
+
+// A pre- or post-indexed address also writes its base register.
+pub func writes_back = (string operands, out bool) {
+	return regexes.test(regex(394, "\\]!|\\],", ""), operands)
+}
+
+pub func fixed_ = (int n, out bool) {
+	return n == N_29 || n == N_30 || n == N_31
+}
+
+// From line `at`, make every read of register `d` name `r` instead, which holds
+// the same value: the lines to change, or undefined when a read can't be
+// changed, or `r` is written while `d` is still read.
+pub func rename_reads__build_aarch64_asm_copy_fold = (
+	int lines,
+	int labels,
+	int at_,
+	string d,
+	string r,
+	out int
+) {
+	const out_ = dicts.brief(dicts.new())
+	const reads_d = regexes.compile("\\b([xw])\{d}\\b", "g")
+	const names_d = regexes.compile("\\b[xw]\{d}\\b", "")
+	const names_r = regexes.compile("\\b[xw]\{r}\\b", "")
+	var seen = 0
+	{
+		var i = at_
+		while i < strs.length(lines); i += 1 {
+			const t = code__build_aarch64_asm_copy_fold(strs.at(lines, i))
+			if t == "" {
+				continue
+			}
+			if bump(ref seen, 1) >= MAX_READS {
+				return (if rename_reads__build_aarch64_asm_copy_fold__d_dead(
+					lines,
+					labels,
+					d,
+					i,
+				) -> out_ else -> 0)
+			}
+			if regexes.test(READ_ONLY_RE, t) {
+				if regexes.test(names_d, t) {
+					const unused = dicts.set_id(
+						out_,
+						i,
+						strs.place(regexes.replace(reads_d, t, "$1\{r}")),
+					)
+				}
+				continue
+			}
+			const test = regexes.exec(ZERO_TEST_RE, t)
+			const lent_test = LentStrs(id = test)
+			if test != 0 {
+				if regexes.test(names_d, t) {
+					const unused2 = dicts.set_id(
+						out_,
+						i,
+						strs.place(regexes.replace(reads_d, t, "$1\{r}")),
+					)
+				}
+				const target = dicts.number_id(labels, strs.place_at(test, 1))
+				if target == NO_INT || !rename_reads__build_aarch64_asm_copy_fold__d_dead(
+					lines,
+					labels,
+					d,
+					target,
+				) {
+					return 0
+				}
+				continue
+			}
+			const def = regexes.exec(PURE_DEF_RE, t)
+			const lent_def = LentStrs(id = def)
+			if def == 0 || writes_back(strs.at(def, 4)) {
+				return (if rename_reads__build_aarch64_asm_copy_fold__d_dead(
+					lines,
+					labels,
+					d,
+					i,
+				) -> out_ else -> 0)
+			}
+			if regexes.test(names_d, strs.at(def, 4)) {
+				const unused3 = dicts.set_id(
+					out_,
+					i,
+					strs.place("\{strs.at(def, 1)} \{strs.at(def, 2)}\{strs.at(def, 3)}, \{regexes.replace(reads_d, strs.at(def, 4), "$1\{r}")}"),
+				)
+			}
+			if d == strs.text(strs.place_at(def, 3)) {
+				return out_
+			}
+			if regexes.test(names_r, "\{strs.at(def, 2)}\{strs.at(def, 3)}") {
+				return (if rename_reads__build_aarch64_asm_copy_fold__d_dead(
+					lines,
+					labels,
+					d,
+					i + 1,
+				) -> out_ else -> 0)
+			}
+
+		}
+	}
+	return 0
+}
+
+pub func rename_reads__build_aarch64_asm_copy_fold__d_dead = (
+	int lines,
+	int labels,
+	string d,
+	int from,
+	out bool
+) {
+	const held = reg_probe("x\{d}")
+	return dead_from(
+		lines,
+		labels,
+		from,
+		(string a0, string a1, out string) => call_held_ss_s(held, a0, a1),
+	)
+}
+
+// copy_fold over lines: returns `input` itself when nothing changed.
+pub func copy_fold_lines = (int input, out int) {
+	var kept = ""
+	var kept2 = ""
+	if !copy_fold_on {
+		return input
+	}
+	const lines = strs.duplicate(input)
+	const labels = dicts.new()
+	const lent_labels = LentDict(id = labels)
+	var twice = Dict()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const m = regexes.exec(LABEL_RE, code__build_aarch64_asm_copy_fold(strs.at(lines, i)))
+			const lent_m = LentStrs(id = m)
+			if m == 0 {
+				continue
+			}
+			if dicts.has_id(labels, strs.place_at(m, 1)) {
+				twice.add_id(strs.place_at(m, 1))
+			}
+			const unused2 = dicts.set_id(labels, strs.place_at(m, 1), i)
+
+		}
+	}
+	var entry = twice.next(-1)
+	while entry >= 0; entry = twice.next(entry) {
+		const name = twice.key_id(entry)
+		const unused3 = dicts.delete_id(labels, name)
+	}
+	var changed = false
+	// mov xA, xB ; readers of xA  →  readers of xB   (xA redefined or dead after)
+	{
+		var i2 = 0
+		while i2 < strs.length(lines); i2 += 1 {
+			const t = code__build_aarch64_asm_copy_fold(strs.at(lines, i2))
+			if t == "" {
+				continue
+			}
+			const j = copy_fold_lines__next_code(lines, i2 + 1)
+			if j >= strs.length(lines) {
+				break
+			}
+			const u = code__build_aarch64_asm_copy_fold(strs.at(lines, j))
+			// mov xA, xB ; ldr xA, [xA, …]  →  ldr xA, [xB, …]
+			const mv_ = regexes.exec(MOV_RR_RE, t)
+			const lent_mv_ = LentStrs(id = mv_)
+			if mv_ != 0 && strs.place_at(
+				mv_,
+				1,
+			) != strs.place_at(mv_, 2) && !fixed_(strs.find_place(text_slice(strs.at(mv_, 1), 1))) {
+				const pair = regexes.exec(PAIR_LOAD_RE, u)
+				const lent_pair = LentStrs(id = pair)
+				if pair != 0 && strs.place_at(
+					pair,
+					3,
+				) == strs.place_at(mv_, 1) && (strs.place_at(pair, 1) == strs.place_at(mv_, 1) || strs.place_at(pair, 2) == strs.place_at(mv_, 1)) {
+					strs.set_place(lines, i2, 1)
+					strs.set(
+						lines,
+						j,
+						"ldp \{strs.at(pair, 1)}, \{strs.at(pair, 2)}, [\{strs.at(mv_, 2)}\{strs.at(pair, 4)}]",
+					)
+					changed = true
+					continue
+				}
+				const use = regexes.exec(PURE_DEF_RE, u)
+				const lent_use = LentStrs(id = use)
+				if use != 0 && "x\{strs.at(use, 3)}" == strs.at(
+					mv_,
+					1,
+				) && !writes_back(strs.at(use, 4)) {
+					const from = text_slice(strs.at(mv_, 2), 1)
+					const names_ = regexes.compile("\\b([xw])\{strs.at(use, 3)}\\b", "g")
+					if regexes.test(names_, strs.at(use, 4)) {
+						strs.set_place(lines, i2, 1)
+						strs.set(
+							lines,
+							j,
+							"\{strs.at(use, 1)} \{strs.at(use, 2)}\{strs.at(use, 3)}, \{regexes.replace(names_, strs.at(use, 4), "$1\{from}")}",
+						)
+						changed = true
+						continue
+					}
+				}
+			}
+			// add xA, xB, #a ; add xA, xA, #b  →  add xA, xB, #(a+b)
+			const a1 = regexes.exec(ADD_IMM_RE__build_aarch64_asm_copy_fold, t)
+			const lent_a1 = LentStrs(id = a1)
+			if a1 != 0 && !fixed_(strs.place_at(a1, 1)) {
+				const a2 = regexes.exec(ADD_IMM_RE__build_aarch64_asm_copy_fold, u)
+				const lent_a2 = LentStrs(id = a2)
+				if a2 != 0 && strs.place_at(
+					a2,
+					1,
+				) == strs.place_at(a1, 1) && strs.at(a2, 2) == "x\{strs.at(a1, 1)}" {
+					const sum = text_to_number(strs.at(a1, 3)) + text_to_number(strs.at(a2, 3))
+					if sum < 4096 {
+						strs.set_place(lines, i2, 1)
+						strs.set(lines, j, "add x\{strs.at(a1, 1)}, \{strs.at(a1, 2)}, #\{sum}")
+						changed = true
+						continue
+					}
+				}
+			}
+			// ldr xA, [sp], #16 ; str xA, [sp, #-16]!  →  ldr xA, [sp]
+			const popped = regexes.exec(POP_RE, t)
+			const lent_popped = LentStrs(id = popped)
+			if popped != 0 {
+				const repush = regexes.exec(PUSH_RE, u)
+				const lent_repush = LentStrs(id = repush)
+				if repush != 0 && strs.place_at(repush, 1) == strs.place_at(popped, 1) {
+					strs.set_place(lines, i2, 1)
+					strs.set(lines, j, "ldr x\{strs.at(popped, 1)}, [sp]")
+					changed = true
+					continue
+				}
+			}
+			// str xA, [sp, #-16]! … ldr xA, [sp], #16  →  (nothing)
+			const push_ = regexes.exec(PUSH_RE, t)
+			const lent_push_ = LentStrs(id = push_)
+			// str xA, [sp, #-16]! ; ldr xA, [sp]  →  the push alone
+			if push_ != 0 && u == "ldr x\{strs.at(push_, 1)}, [sp]" {
+				strs.set_place(lines, j, 1)
+				changed = true
+				continue
+			}
+			// str xA, [sp, #-16]! ; add xA, xA, #k ; stores via [xA, #o] ;
+			// ldr xA, [sp], #16  →  the stores at [xA, #o+k]
+			const bump_ = (if push_ != 0 -> regexes.exec(
+				ADD_IMM_RE__build_aarch64_asm_copy_fold,
+				u,
+			) else -> 0)
+			const lent_bump_ = LentStrs(id = bump_)
+			if push_ != 0 && bump_ != 0 && strs.place_at(
+				bump_,
+				1,
+			) == strs.place_at(push_, 1) && strs.at(bump_, 2) == "x\{strs.at(push_, 1)}" {
+				const k = text_to_number(strs.at(bump_, 3))
+				var stores = List<int>()
+				var m2 = copy_fold_lines__next_code(lines, j + 1)
+				var pop_at = -1
+				while m2 < strs.length(lines) && stores.length <= 8 {
+					const v = code__build_aarch64_asm_copy_fold(strs.at(lines, m2))
+					const pop = regexes.exec(POP_RE, v)
+					const lent_pop = LentStrs(id = pop)
+					if pop != 0 && strs.place_at(pop, 1) == strs.place_at(push_, 1) {
+						pop_at = m2
+						break
+					}
+					const st = regexes.exec(STORE_VIA_RE, v)
+					const lent_st = LentStrs(id = st)
+					if st != 0 && strs.place_at(
+						st,
+						4,
+					) == strs.place_at(push_, 1) && strs.place_at(st, 3) != strs.place_at(push_, 1) {
+						const size = (if strs.place_at(
+							st,
+							1,
+						) == N_strb -> 1 else -> (if strs.place_at(st, 1) == N_strh -> 2 else -> (if strs.place_at(st, 2) == N_x -> 8 else -> 4)))
+						const off = text_to_number((if keep_some(
+							ref kept,
+							strs.at(st, 5),
+						) -> kept.copy() else -> "0")) + k
+						if modulo(off, size) != 0 || exact_div(off, size) >= 4096 {
+							break
+						}
+						stores.push(m2)
+						m2 = copy_fold_lines__next_code(lines, m2 + 1)
+						continue
+					}
+					const imm_ = regexes.exec(MOV_IMM_RE__build_aarch64_asm_copy_fold, v)
+					const lent_imm_ = LentStrs(id = imm_)
+					if imm_ != 0 && strs.place_at(imm_, 1) != strs.place_at(push_, 1) {
+						m2 = copy_fold_lines__next_code(lines, m2 + 1)
+						continue
+					}
+					break
+				}
+				if pop_at >= 0 {
+					var i3 = 0
+					while i3 < stores.length; i3 += 1 {
+						const s = stores.at_or(i3, NO_INT)
+						const st2 = regexes.exec(
+							STORE_VIA_RE,
+							code__build_aarch64_asm_copy_fold(strs.at(lines, s)),
+						)
+						const lent_st2 = LentStrs(id = st2)
+						const off2 = text_to_number((if keep_some(
+							ref kept2,
+							strs.at(st2, 5),
+						) -> kept2.copy() else -> "0")) + k
+						strs.set(
+							lines,
+							s,
+							"\{strs.at(st2, 1)} \{strs.at(st2, 2)}\{strs.at(st2, 3)}, [x\{strs.at(st2, 4)}, #\{off2}]",
+						)
+					}
+					strs.set_place(lines, i2, 1)
+					strs.set_place(lines, j, 1)
+					strs.set_place(lines, pop_at, 1)
+					changed = true
+					continue
+				}
+			}
+			if push_ != 0 {
+				const names_2 = regexes.compile("\\b[xw]\{strs.at(push_, 1)}\\b", "")
+				var k2 = j
+				{
+					var seen = 0
+					while seen < (MAX_BETWEEN + 2) && k2 < strs.length(lines); k2 = copy_fold_lines__next_code(
+						lines,
+						k2 + 1,
+					) {
+						const v2 = code__build_aarch64_asm_copy_fold(strs.at(lines, k2))
+						const pop2 = regexes.exec(POP_RE, v2)
+						const lent_pop2 = LentStrs(id = pop2)
+						if pop2 != 0 && strs.place_at(pop2, 1) == strs.place_at(push_, 1) {
+							strs.set_place(lines, i2, 1)
+							strs.set_place(lines, k2, 1)
+							changed = true
+							break
+						}
+						if !plain(v2) || regexes.test(
+							names_2,
+							v2,
+						) || regexes.test(regex(313, "\\bsp\\b", ""), v2) {
+							break
+						}
+						seen += 1
+					}
+				}
+				continue
+			}
+			// OP xD, … ; (readers of xD) ; mov xR, xD  →  OP xR, …   (xD dead after)
+			const def = regexes.exec(PURE_DEF_RE, t)
+			const lent_def = LentStrs(id = def)
+			if def == 0 || writes_back(strs.at(def, 4)) || fixed_(strs.place_at(def, 3)) {
+				continue
+			}
+			// A 32-bit definition zero-extends; `mov xR, xD` copies all 64 bits
+			// of that, and so does the same definition into wR.
+			if strs.place_at(def, 1) == N_mov && strs.place_at(def, 2) == N_w {
+				continue
+			}
+			const d_names = regexes.compile("\\b([xw])\{strs.at(def, 3)}\\b", "g")
+			var between = List<int>()
+			var k3 = j
+			var to = ""
+			while k3 < strs.length(lines) && between.length <= MAX_BETWEEN {
+				const v3 = code__build_aarch64_asm_copy_fold(strs.at(lines, k3))
+				const copy_ = regexes.exec(COPY_RE, v3)
+				const lent_copy_ = LentStrs(id = copy_)
+				// (After a 32-bit definition, `mov wR, wD` copies all of it too.)
+				if copy_ != 0 && strs.place_at(
+					copy_,
+					3,
+				) == strs.place_at(def, 3) && strs.place_at(copy_, 2) != strs.place_at(def, 3) && (strs.place_at(copy_, 1) == N_x || strs.place_at(def, 2) == N_w) {
+					to = strs.at(copy_, 2).copy()
+					break
+				}
+				// A line in between may read the result, or define something else.
+				if !regexes.test(READ_ONLY_RE, v3) {
+					const other = regexes.exec(PURE_DEF_RE, v3)
+					const lent_other = LentStrs(id = other)
+					if other == 0 || strs.place_at(
+						other,
+						3,
+					) == strs.place_at(def, 3) || writes_back(strs.at(other, 4)) {
+						break
+					}
+				}
+				between.push(k3)
+				k3 = copy_fold_lines__next_code(lines, k3 + 1)
+			}
+			if to == "" || fixed_(strs.find_place(to)) {
+				copy_fold_lines__fold_reads(lines, labels, ref changed, i2)
+				continue
+			}
+			const r_names = regexes.compile("\\b[xw]\{to}\\b", "")
+			const later = (if copy_fold_lines__some(
+				between,
+				r_names,
+				lines,
+			) -> 0 else -> rename_reads__build_aarch64_asm_copy_fold(lines, labels, k3 + 1, strs.at(def, 3).copy(), to))
+			if later == 0 {
+				copy_fold_lines__fold_reads(lines, labels, ref changed, i2)
+				continue
+			}
+			strs.set(lines, i2, "\{strs.at(def, 1)} \{strs.at(def, 2)}\{to}, \{strs.at(def, 4)}")
+			var i4 = 0
+			while i4 < between.length; i4 += 1 {
+				const b = between.at_or(i4, NO_INT)
+				strs.set(
+					lines,
+					b,
+					regexes.replace(
+						d_names,
+						code__build_aarch64_asm_copy_fold(strs.at(lines, b)),
+						"$1\{to}",
+					),
+				)
+			}
+			var entry2 = dicts.next(later, -1)
+			while entry2 >= 0; entry2 = dicts.next(later, entry2) {
+				const at_ = dicts.key_id(later, entry2)
+				const text = dicts.value(later, entry2)
+				strs.set_place(lines, at_, text)
+			}
+			strs.set_place(lines, k3, 1)
+			changed = true
+
+		}
+	}
+	return (if changed -> lines else -> input)
+}
+
+pub func copy_fold_lines__next_code = (int lines, int from, out int) {
+	var j = from
+	while j < strs.length(lines) && code__build_aarch64_asm_copy_fold(strs.at(lines, j)) == "" {
+		j += 1
+	}
+	return j
+}
+
+pub func copy_fold_lines__fold_reads = (int lines, int labels, ref bool changed, int i) {
+	const mv_ = regexes.exec(MOV_RR_RE, code__build_aarch64_asm_copy_fold(strs.at(lines, i)))
+	const lent_mv_ = LentStrs(id = mv_)
+	if mv_ == 0 || strs.place_at(mv_, 1) == strs.place_at(mv_, 2) {
+		return
+	}
+	const parts_ = new_tuple_ss(
+		strs.place(text_slice(strs.at(mv_, 1), 1)),
+		strs.place(text_slice(strs.at(mv_, 2), 1)),
+	)
+	const int d_place = tuple_ss_pool.at(parts_).f0
+	const d = strs.text(d_place).copy()
+	const int r_place = tuple_ss_pool.at(parts_).f1
+	const r = strs.text(r_place).copy()
+	if fixed_(d_place) || fixed_(r_place) {
+		return
+	}
+	const reads_ = rename_reads__build_aarch64_asm_copy_fold(lines, labels, i + 1, d, r)
+	if reads_ == 0 {
+		return
+	}
+	var entry = dicts.next(reads_, -1)
+	while entry >= 0; entry = dicts.next(reads_, entry) {
+		const at_ = dicts.key_id(reads_, entry)
+		const text = dicts.value(reads_, entry)
+		strs.set_place(lines, at_, text)
+	}
+	strs.set_place(lines, i, 1)
+	changed = true
+}
+
+pub func copy_fold_lines__some = (List<int> list, int r_names, int lines, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const b = list.at_or(i, NO_INT)
+		if regexes.test(r_names, code__build_aarch64_asm_copy_fold(strs.at(lines, b))) {
+			return true
+		}
+	}
+	return false
+}

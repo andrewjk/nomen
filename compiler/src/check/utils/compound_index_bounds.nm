@@ -1,0 +1,349 @@
+import System
+import nodes
+import runtime
+
+// Bounds for index arguments the offset path can't summarize, each proved
+// from simpler facts about its operands (asked of the same prover, in the
+// caller's scope):
+//
+// - `x % n`: `< n` when `n > 0`; `>= 0` when also `x >= 0` (the remainder
+//   takes the dividend's sign).
+// - `x & m` with a literal `m >= 0`: in `[0, m]`.
+// - `e / c` with a literal `c >= 1`: `>= 0` and `<= e` when `e >= 0`; `< e` when
+//   `e > 0` (so `xs.length / 2` indexes `xs`), and below every strict
+//   upper bound of a non-negative `e`.
+// - `lo + (hi - lo) / c`: in `[lo, hi]` when `hi >= lo`, so `>= 0` when
+//   `lo >= 0` and below every strict upper bound of `hi`.
+// - `a + k` with a guard fact `a <= L - c` and `k < c`, for non-negative `L`
+//   and `c` (so `L - c` didn't wrap): `< L`, and `>= 0` when both operands are.
+// - `n - c - i` (or `n - i - c`) with a literal `c >= 1`: `< n` when
+//   `i >= 0`; `>= 0` when `i <= n - c`. The reverse index `xs.length - 1 - i`.
+pub func compound_index_bounds = (int node, int status, out int) {
+	var kept = 0
+	var node2 = node
+	node2 = ungroup__compound_index_bounds(node2)
+	if (node_pool.at(node2).node_type as int) != N_op {
+		return 0
+	}
+	const op = node2
+	match (operation_node_pool.at(op).op as int) {
+		case N_993 {
+			return remainder_bounds(op, status)
+		}
+		case N_1025 {
+			return mask_bounds(op)
+		}
+		case N_992 {
+			return quotient_bounds(op, status)
+		}
+		case N_840 {
+			return (if keep(
+				ref kept,
+				midpoint_bounds(op, status),
+			) != 0 -> kept else -> sum_bounds(op, status))
+		}
+		case N_841 {
+			return reverse_bounds(op, status)
+		}
+		case _ {
+		}
+	}
+	return 0
+}
+
+pub func remainder_bounds = (int op, int status, out int) {
+	const divisor = ungroup__compound_index_bounds(node_pool.at(op).right_value)
+	const n = expr_to_string(divisor, status)
+	if !has_text(n) || !proves(divisor, N_988, zero(), status) {
+		return 0
+	}
+	return make_compound_bounds_nonnegative_upper(
+		nonnegative = proves(
+			ungroup__compound_index_bounds(node_pool.at(op).left_value),
+			N_989,
+			zero(),
+			status,
+		),
+		upper = strs.with_place(strs.brief(strs.new()), strs.place(n)),
+	)
+}
+
+pub func mask_bounds = (int op, out int) {
+	var kept = NO_INT
+	const m = (if keep(
+		ref kept,
+		literal(node_pool.at(op).right_value),
+	) != NO_INT -> kept else -> literal(node_pool.at(op).left_value))
+	if m == NO_INT || m < 0 {
+		return 0
+	}
+	return make_compound_bounds(
+		nonnegative = true,
+		upper = strs.with(strs.brief(strs.new()), "\{m + 1}"),
+		range_lower = 0,
+		range_upper = m + 1,
+	)
+}
+
+pub func quotient_bounds = (int op, int status, out int) {
+	const c = literal(node_pool.at(op).right_value)
+	if c == NO_INT || c < 1 {
+		return 0
+	}
+	const e = ungroup__compound_index_bounds(node_pool.at(op).left_value)
+	if !proves(e, N_989, zero(), status) {
+		return 0
+	}
+	const upper = strict_uppers(e, status)
+	const e_str = expr_to_string(e, status)
+	if c >= 2 && has_text(e_str) && proves(e, N_988, zero(), status) {
+		strs.push_place(upper, strs.place(e_str))
+	}
+	return make_compound_bounds_2(
+		nonnegative = true,
+		upper = upper,
+		upper_inclusive = (if has_text(e_str) -> strs.with_place(
+			strs.brief(strs.new()),
+			strs.place(e_str),
+		) else -> strs.brief(strs.new())),
+	)
+}
+
+pub func midpoint_bounds = (int op, int status, out int) {
+	var kept = NO_INT
+	// lo + (hi - lo) / c
+	const lo = ungroup__compound_index_bounds(node_pool.at(op).left_value)
+	const right = ungroup__compound_index_bounds(node_pool.at(op).right_value)
+	if (node_pool.at(right).node_type as int) != N_op {
+		return 0
+	}
+	const div = right
+	if (operation_node_pool.at(div).op as int) != N_992 || (if keep(
+		ref kept,
+		literal(node_pool.at(div).right_value),
+	) != NO_INT -> kept else -> 0) < 1 {
+		return 0
+	}
+	const diff_node = ungroup__compound_index_bounds(node_pool.at(div).left_value)
+	if (node_pool.at(diff_node).node_type as int) != N_op {
+		return 0
+	}
+	const diff = diff_node
+	if (operation_node_pool.at(diff).op as int) != N_841 {
+		return 0
+	}
+	const lo_str = expr_to_string(lo, status)
+	if !has_text(lo_str) || expr_to_string(node_pool.at(diff).right_value, status) != lo_str {
+		return 0
+	}
+	const int hi = node_pool.at(diff).left_value
+	if !proves(hi, N_989, lo, status) {
+		return 0
+	}
+	// (Below zero, `hi - lo` may be too big for its type, and wrap.)
+	if !proves(lo, N_989, zero(), status) {
+		return 0
+	}
+	return make_compound_bounds_nonnegative_upper(
+		nonnegative = true,
+		upper = strict_uppers(hi, status),
+	)
+}
+
+pub func sum_bounds = (int op, int status, out int) {
+	// a + k, where a guard left `a <= L - c` (or `a < L - c`) and `k < c`
+	// (or `k <= c`, for the strict form): then `a + k < L`. Either operand
+	// may carry the fact.
+	const a = ungroup__compound_index_bounds(node_pool.at(op).left_value)
+	const b = ungroup__compound_index_bounds(node_pool.at(op).right_value)
+	if (node_pool.at(a).node_type as int) != N_value || (node_pool.at(b).node_type as int) != N_value {
+		return 0
+	}
+	const upper = strs.brief(strs.new())
+	const list = tuple_hh_as_array(new_tuple_hh(new_tuple_hh(a, b), new_tuple_hh(b, a)))
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const int x = tuple_hh_pool.at(parts_).f0
+		const int k = tuple_hh_pool.at(parts_).f1
+		const decl = sum_bounds__find_last(status_pool.at(status).values, x)
+		const forms = list_of(
+			new_tuple_hs(stack_value_pool.at(decl).upper_bound_inclusive_exprs, N_986),
+			new_tuple_hs(stack_value_pool.at(decl).upper_bound_exprs, N_987),
+		)
+		var i2 = 0
+		while i2 < forms.length; i2 += 1 {
+			const parts_2 = forms.at_or(i2, 0)
+			const int exprs = tuple_hs_pool.at(parts_2).f0
+			const int k_rel = tuple_hs_pool.at(parts_2).f1
+			var i3 = 0
+			while i3 < strs.length(exprs); i3 += 1 {
+				const e = strs.at(exprs, i3).copy()
+				const m = regexes.match(regex(97, "^(.+) - ([A-Za-z_][\\w.]*)$", ""), e)
+				const lent_m = LentStrs(id = m)
+				if m == 0 || strs.includes_place(upper, strs.place_at(m, 1)) {
+					continue
+				}
+				const parts_3 = new_tuple_hh(
+					parse_bound(strs.at(m, 1).copy()),
+					path_node(strs.at(m, 2).copy()),
+				)
+				const int whole = tuple_hh_pool.at(parts_3).f0
+				const int part = tuple_hh_pool.at(parts_3).f1
+				if whole == 0 || !proves(whole, N_989, zero(), status) {
+					continue
+				}
+				if !proves(k, k_rel, part, status) {
+					continue
+				}
+				// Above a `k` that is at least zero, `c` is too.
+				if proves(k, N_989, zero(), status) || proves(part, N_989, zero(), status) {
+					strs.push_place(upper, strs.place_at(m, 1))
+				}
+			}
+		}
+		// Or `k < w`, where a guard left `w <= L - a`.
+		if !proves(x, N_989, zero(), status) {
+			continue
+		}
+		const list2 = room_through(k, strs.text(node_pool.at(x).value_text).copy(), status)
+		var i4 = 0
+		while i4 < list2.length; i4 += 1 {
+			const whole2_place = list2.at_or(i4, 0)
+			const whole2 = strs.text(whole2_place).copy()
+			if strs.includes_place(upper, whole2_place) {
+				continue
+			}
+			const limit = parse_bound(whole2)
+			if limit != 0 && proves(limit, N_989, zero(), status) {
+				strs.push_place(upper, whole2_place)
+			}
+		}
+	}
+	if strs.length(upper) == 0 {
+		return 0
+	}
+	return make_compound_bounds_nonnegative_upper(
+		nonnegative = proves(a, N_989, zero(), status) && proves(b, N_989, zero(), status),
+		upper = upper,
+	)
+}
+
+pub func sum_bounds__find_last = (int list, int x, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at(x).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func reverse_bounds = (int op, int status, out int) {
+	// n - c - i  or  n - i - c
+	const left = ungroup__compound_index_bounds(node_pool.at(op).left_value)
+	if (node_pool.at(left).node_type as int) != N_op {
+		return 0
+	}
+	const inner = left
+	if (operation_node_pool.at(inner).op as int) != N_841 {
+		return 0
+	}
+	var n = 0
+	var i = 0
+	var c = NO_INT
+	switch {
+		case keep(ref c, literal(node_pool.at(inner).right_value)) != NO_INT {
+			n = (node_pool.at(inner).left_value as int)
+			i = (node_pool.at(op).right_value as int)
+		}
+		case keep(ref c, literal(node_pool.at(op).right_value)) != NO_INT {
+			n = (node_pool.at(inner).left_value as int)
+			i = (node_pool.at(inner).right_value as int)
+		}
+		case _ {
+			return 0
+		}
+	}
+	if c < 1 || literal(i) != NO_INT {
+		return 0
+	}
+	const n_str = expr_to_string(n, status)
+	if !has_text(n_str) || !proves(i, N_989, zero(), status) {
+		return 0
+	}
+	// i <= n - c  ⟺  i < n - (c - 1)
+	const limit = (if c == 1 -> n else -> new_operation_node(
+		0,
+		N_841,
+		n,
+		new_value_node(0, "\{c - 1}"),
+	))
+	return make_compound_bounds_nonnegative_upper(
+		nonnegative = proves(i, N_986, limit, status),
+		upper = strs.with_place(strs.brief(strs.new()), strs.place(n_str)),
+	)
+}
+
+// Strict upper bounds already proved for a bare variable.
+pub func strict_uppers = (int node, int status, out int) {
+	var kept = 0
+	if (node_pool.at(node).node_type as int) != N_value {
+		return strs.brief(strs.new())
+	}
+	const decl = borrow_depth_of__find_last_2(status_pool.at(status).values, node)
+	return (if keep(
+		ref kept,
+		(if stack_value_pool.at(decl).upper_bound_exprs != 0 -> strs.brief(strs.duplicate(stack_value_pool.at(decl).upper_bound_exprs)) else -> 0),
+	) != 0 -> kept else -> strs.brief(strs.new()))
+}
+
+pub func proves = (int left, int cmp, int right, int status, out bool) {
+	if mixed.as_flag(evaluate_const_condition(new_operation_node(0, cmp, left, right), status)) {
+		return true
+	}
+	// Guard facts are stored on the left operand, so `lo <= hi` answers
+	// `hi >= lo` only in its own spelling.
+	const mirrored = (if cmp == N_986 -> ">" else -> (if cmp == N_987 -> ">=" else -> (if cmp == N_988 -> "<" else -> "<=")))
+	return mixed.as_flag(evaluate_const_condition(
+		new_operation_node(0, strs.place(mirrored), right, left),
+		status,
+	))
+}
+
+// Strip parentheses: `(hi - lo)` parses as a `grouped` node.
+pub func ungroup__compound_index_bounds = (int node, out int) {
+	var node2 = node
+	while (node_pool.at(node2).node_type as int) == N_grouped {
+		node2 = (node_pool.at(node2).value as int)
+	}
+	return node2
+}
+
+// `x.length` as the access chain the prover reads (a bare name stays a value).
+pub func path_node = (string path, out int) {
+	const parts_ = strs.take_places(text_split(path, "."))
+	var node = new_value_node(0, strs.text(parts_.at_or(0, 0)).copy())
+	const list = list_slice(parts_, 1)
+	var i = 0
+	while i < list.length; i += 1 {
+		const field = list.at_or(i, 0)
+		node = new_access_node(0, node, new_access_field_node(0, field))
+	}
+	return node
+}
+
+pub func zero = (out int) {
+	return new_value_node(0, "0")
+}
+
+pub func literal = (int node, out int) {
+	var node2 = node
+	node2 = ungroup__compound_index_bounds(node2)
+	if (node_pool.at(node2).node_type as int) != N_value {
+		return NO_INT
+	}
+	const v = strs.text(node_pool.at(node2).value_text).copy()
+	return (if regexes.test(regex(25, "^\\d+$", ""), v) -> digits_value(v, 10) else -> NO_INT)
+}

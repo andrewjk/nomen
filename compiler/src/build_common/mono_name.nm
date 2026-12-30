@@ -1,0 +1,141 @@
+import System
+import check::utils
+import nodes
+import runtime
+
+// Whether a generic type argument is a nullable or an array, which a generic
+// cannot take by name: a `T` substituted by name alone drops the `?` / `[]`,
+// and a nullable scalar or struct is not even one value (it travels with a
+// `_has` flag). Such an argument instantiates the generic on a one-element
+// struct wrapping it (`int?` → `_Wrap_int_opt { var int? value }`), which
+// every body — Nomen or raw — handles as an ordinary struct; the checker
+// wraps and unwraps at the user-facing boundary (`generic_arg_wrap.ts`).
+// `Array<T>` keeps its own element handling (nested rows, nullable
+// elements), so its arguments are never wrapped.
+pub func type_arg_needs_wrapper = (int generic_name, int arg, out bool) {
+	if generic_name == N_Array {
+		return false
+	}
+	if (type_pool.at(arg).name as int) == N_tuple || (type_pool.at(arg).name as int) == N_null || !has_name(type_pool.at(arg).name) {
+		return false
+	}
+	return !(!(type_pool.at(arg).is_nullable || type_is_array(arg) == TRI_TRUE || type_pool.at(arg).is_nullable_array))
+}
+
+// The wrapper struct's name for a type argument that needs one.
+pub func type_arg_wrapper_name = (int arg, out string) {
+	return "_Wrap_" + sanitize_type_name(arg)
+}
+
+// Whether `name` is a library mv container (or a mono of one) whose template
+// declares `Copyable` — List, StableList, Buffer, HandleBuffer, Map, Set —
+// so its `<Mono>_copy` is safe to call from the mv-`Buffer.load_T`
+// specialization. These own heap slabs their `#destroy` frees
+// unconditionally, and `copy` yields an independent slab, so a returned
+// element's field must be deep-copied or the caller's unconditional
+// container-field teardown double-frees the slot's slab. Read from the
+// template's conformance, not its name: a mono drops `Copyable` when one of
+// its arguments can't be copied, but it is still a container.
+//
+// `Map`/`Set` compose their `copy` from member `Buffer.copy` calls (and a
+// zero-pair `Map()`/`Set()` ctor); `StableList`'s library `copy` walks
+// `at`/`push` per element, so nested container elements recurse through
+// their own mono `copy` — the deep copy is as deep as the element chain.
+pub func is_load_deep_copy_container = (int name, int table, out bool) {
+	const struct_ = structs_named(status_pool.at(table).structs, name).at_or(0, 0)
+	if struct_ == 0 {
+		return false
+	}
+	const template = (if node_extra_pool.at(struct_).is_generic -> struct_ else -> (if has_name(struct_node_pool.at(struct_).generic_name) -> container_element_args__find(structs_named(
+		status_pool.at(table).structs,
+		struct_node_pool.at(struct_).generic_name,
+	)) else -> 0))
+	return (node_shared_pool.at(template).is_library as int) == TRI_TRUE && strs.includes_place(
+		node_extra_pool.at(template).traits,
+		N_Copyable,
+	)
+}
+
+pub func mono_type_name = (int type_or_name, int type_args = 0, out string) {
+	const name = (if mixed.kind_at(type_or_name) == N_string -> strs.text(mixed.text_place(type_or_name)).copy() else -> strs.text(type_pool.at(mixed.as_object(
+		type_or_name,
+		REC_TYPE,
+	)).name).copy())
+	const args = (if mixed.kind_at(type_or_name) == N_string -> type_args else -> (type_pool.at(mixed.as_object(
+		type_or_name,
+		REC_TYPE,
+	)).type_args as int))
+	// Recurse into the args so a NESTED instantiation
+	// (`Wrapper<List<int>>`) flattens all the way down (`Wrapper_List_int`)
+	// — a name-only `t.name` join would drop the inner args (`Wrapper_List`).
+	return (if has_number(ints.length_or_none(args)) -> "\{name}_\{strs.join_places(mono_type_name__map(args, strs.find_place(name)), "_")}" else -> name.copy())
+}
+
+pub func mono_type_name__map = (int list, int name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		made.push((if type_arg_needs_wrapper(
+			name,
+			t,
+		) -> strs.place(type_arg_wrapper_name(t)) else -> strs.place(mono_type_name(mixed.object(t, REC_TYPE)))))
+	}
+	return mv made
+}
+
+// Resolve a possibly-generic type to its registered monomorphized
+// StructNode. Strict by design: a field/param type carrying type args must
+// resolve to the mono struct (materialized at check time by
+// `instantiate_generic_type`); generics and simple types never match — the
+// bare generic has no emitted body, so treating it as a field struct would
+// emit calls to undefined symbols (`struct List` incomplete-type errors).
+pub func resolve_struct_type = (int type_, int table, out int) {
+	const named_ = structs_named(
+		status_pool.at(table).structs,
+		strs.find_place(mono_type_name(mixed.object(type_, REC_TYPE))),
+	)
+	return has_string_fields__find(named_)
+}
+
+// The monomorphized name of a generic type applied to concrete args, when a
+// non-generic mono struct is registered for it — otherwise the plain type
+// name. Used where a signature/field must name the mono struct ONLY if it
+// exists (the bare generic would be an incomplete type / undefined symbol).
+pub func mono_struct_name = (int type_, int table, out string) {
+	if !has_number(ints.length_or_none(type_pool.at(type_).type_args)) {
+		return strs.text(type_pool.at(type_).name).copy()
+	}
+	const mono_name = mono_type_name(mixed.object(type_, REC_TYPE))
+	return (if peek_access_type__find(structs_named(
+		status_pool.at(table).structs,
+		strs.find_place(mono_name),
+	)) != 0 -> mono_name.copy() else -> strs.text(type_pool.at(type_).name).copy())
+}
+
+// Rewrite a generic-annotated type (`Wrapper<List<int>>`) to a copy whose
+// name is the registered mono struct (`Wrapper_List_int`, args cleared),
+// so layout/size/dispatch resolution keyed by `type.name` sees the
+// concrete struct instead of the bare generic (whose type-param fields
+// have no concrete size). Returns the type unchanged when there is no
+// registered mono for it.
+pub func resolve_mono_type = (int type_, int table, out int) {
+	if !has_number(ints.length_or_none(type_pool.at(type_).type_args)) {
+		return type_
+	}
+	const mono = mono_struct_name(type_, table)
+	if mono == strs.text(type_pool.at(type_).name) {
+		return type_
+	}
+	const resolved = new_type(
+		strs.place(mono),
+		type_pool.at(type_).is_static,
+		type_is_array(type_) == TRI_TRUE,
+		type_pool.at(type_).length,
+	)
+	type_pool.edit(resolved).storage_kind = ((type_pool.at(type_).storage_kind as int)) as int32
+	type_pool.edit(resolved).is_ref = type_pool.at(type_).is_ref
+	type_pool.edit(resolved).is_const_ref = type_pool.at(type_).is_const_ref
+	type_pool.edit(resolved).is_nullable = type_pool.at(type_).is_nullable
+	return resolved
+}

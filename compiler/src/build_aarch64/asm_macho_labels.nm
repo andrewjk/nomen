@@ -1,0 +1,157 @@
+import System
+import runtime
+
+// Mach-O treats every symbol that starts with `L` as assembler-local: it
+// never reaches the object's symbol table, and `.globl` on one is an error
+// ("non-local symbol required"). A Nomen function whose label starts with
+// `L` — any method of `struct LRU` (`LRU_put`), a monomorphized `Lbox<int>`
+// (`Lbox_int_get`), a free `func Lsum` — therefore had no symbol: profilers
+// showed bare addresses, lldb couldn't break on it, and a free function's
+// `.globl` failed to assemble at all.
+//
+// On macOS/iOS each such label definition becomes `_<name>` — the symbol a
+// C compiler gives the function `<name>`, so tools display the source name —
+// and every reference follows (whole-token match over `[A-Za-z0-9_.$]`, the
+// way asm_local_labels renames): `bl`/`b`, `adr`/`adrp` + `@PAGE(OFF)`,
+// vtable `.quad`s, closure thunks, raw blocks. The `_<name> = <name>` export
+// alias the function and method builders emit would turn into a
+// self-reference, so it goes (the definition already carries that name), as
+// does a second `.globl _<name>`.
+//
+// Only whole-line label definitions are function labels here: the
+// backend's own control-flow labels start with `.` or are the bare
+// `end_N`-style shapes until asm_local_labels localizes them (late, after
+// this runs), and the returned-literal data labels (`Lnomen_rlit_N: .asciz
+// …`) share their line with the data.
+pub var FUNC_LABEL = 0
+pub var TOKEN = 0
+
+pub func init_build_aarch64_asm_macho_labels = () {
+	FUNC_LABEL = regex(679, "^(L[\\w$]*):\\s*$", "")
+	TOKEN = regex(285, "[A-Za-z_.$][\\w.$]*", "g")
+}
+
+pub func is_macho_platform = (int platform, out bool) {
+	return platform == N_macos || platform == N_ios
+}
+
+pub func rename_macho_local_functions_lines = (int lines, out int) {
+	var defined = Dict()
+	var rename_ = Dict()
+	var i = 0
+	while i < strs.length(lines); i += 1 {
+		const line = strs.at(lines, i).copy()
+		const m = regexes.exec(regex(20, "^([A-Za-z_.$][\\w.$]*):", ""), line)
+		const lent_m = LentStrs(id = m)
+		if m != 0 {
+			defined.add_id(strs.place_at(m, 1))
+		}
+	}
+	var i2 = 0
+	while i2 < strs.length(lines); i2 += 1 {
+		const line2 = strs.at(lines, i2).copy()
+		const m2 = regexes.exec(FUNC_LABEL, line2)
+		const lent_m2 = LentStrs(id = m2)
+		if m2 == 0 || (strs.place_at(m2, 1) != 0 && strs.at(m2, 1).starts_with("Lnomen_")) {
+			continue
+		}
+		const next = "_\{strs.at(m2, 1)}"
+		if defined.has_id(strs.find_place(next)) {
+			continue
+		}
+		rename_.set_id(strs.place_at(m2, 1), strs.place(next))
+	}
+	if rename_.size() == 0 {
+		return lines
+	}
+	const out_ = strs.brief(strs.new())
+	const renamed = dict_plus_all(Dict(), rename_.value_list())
+	var exported = Dict()
+	var i3 = 0
+	while i3 < strs.length(lines); i3 += 1 {
+		const line3_place = strs.place_at(lines, i3)
+		const line3 = strs.text(line3_place).copy()
+		const t = text_trim(line3)
+		// Comments and string directives carry no label references.
+		if t.starts_with("//") || t.starts_with(".asciz") || t.starts_with(".ascii") {
+			strs.push_place(out_, line3_place)
+			continue
+		}
+		// `_name = name`: the definition now carries `_name` itself.
+		const alias = regexes.exec(regex(680, "^_([\\w$]+)\\s*=\\s*([\\w$]+)$", ""), t)
+		const lent_alias = LentStrs(id = alias)
+		if alias != 0 && strs.place_at(
+			alias,
+			1,
+		) == strs.place_at(alias, 2) && rename_.has_id(strs.place_at(alias, 2)) {
+			continue
+		}
+		// String data (`_str_3: .asciz "LRU_put"`) keeps its bytes: only the
+		// text before the first quote is code.
+		const q = line3.index_of("\"")
+		const code_ = (if q < 0 -> line3.copy() else -> text_slice(line3, 0, q))
+		const next2 = rename_macho_local_functions_lines__replace(
+			code_,
+			TOKEN,
+			code_,
+			rename_,
+		) + (if q < 0 -> "" else -> text_slice(line3, q))
+		const globl = regexes.exec(regex(681, "^\\.globl\\s+(\\S+)$", ""), text_trim(next2))
+		const lent_globl = LentStrs(id = globl)
+		if globl != 0 && renamed.has_id(strs.place_at(globl, 1)) {
+			if exported.has_id(strs.place_at(globl, 1)) {
+				continue
+			}
+			exported.add_id(strs.place_at(globl, 1))
+		}
+		strs.push_place(out_, strs.place(next2))
+	}
+	return out_
+}
+
+pub func rename_macho_local_functions_lines__replace_each = (
+	string code_,
+	Dict rename_,
+	string tok,
+	int offset,
+	out string
+) {
+	var kept = ""
+	if offset > 0 && code_at(code_, offset - 1) == 35 {
+		return tok.copy()
+	}
+	return (if keep_some(
+		ref kept,
+		strs.text(rename_.get_id(strs.find_place(tok))),
+	) -> kept.copy() else -> tok.copy())
+}
+
+pub func rename_macho_local_functions_lines__replace = (
+	string text,
+	int pattern,
+	string code_,
+	Dict rename_,
+	out string
+) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		made += text_slice(text, from, match_index(found))
+		made += rename_macho_local_functions_lines__replace_each(
+			code_,
+			rename_,
+			strs.at(found, 0),
+			match_index(found),
+		)
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}

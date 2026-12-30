@@ -1,0 +1,1350 @@
+import System
+import build_aarch64::utils
+import build_c
+import build_c::utils
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// Destroy symbols already exported for env destructors, per build.
+pub var exported_destroys = 0
+
+pub func init_build_aarch64_build_magic_ctor = () {
+	exported_destroys = dicts.new()
+}
+
+// Allocate and zero the task's result cell. `Task.result()`'s register
+// path loads and zeroes a 16-byte pair (a fat string's ptr/len), so the
+// cell is never smaller than that even for an 8-byte or narrower scalar —
+// sizing it `sizeof(T)` would read and write past the allocation.
+pub func result_cell_c = (string slot_c_type, bool returns_value_, out string) {
+	const size = (if returns_value_ -> "(sizeof(\{slot_c_type}) > 16 ? sizeof(\{slot_c_type}) : 16)" else -> "16")
+	return "\ta->result_slot = (\{slot_c_type} *)malloc(\{size});\n\tmemset(a->result_slot, 0, \{size});\n"
+}
+
+// Mono struct methods are file-local asm labels: export an underscored
+//  global alias (once per program) so the companion's C call links. One that
+//  lives in the prebuilt System object is already exported there.
+pub func export_destroy = (int status, string fn) {
+	const struct_ = export_destroy__find(status_pool.at(status).structs, fn)
+	if struct_ != 0 && !should_emit_definition(
+		struct_,
+		status_pool.at(status).emit_mode,
+		status_pool.at(status).structs,
+		status_pool.at(status).system_struct_names,
+	) {
+		return
+	}
+	var exported = dicts.get_id(exported_destroys, status)
+	if exported == 0 {
+		exported = dicts.new()
+		const unused = dicts.set_id(exported_destroys, status, exported)
+	}
+	if dicts.has_id(exported, strs.find_place(fn)) {
+		return
+	}
+	const unused2 = dicts.add_id(exported, strs.place(fn))
+	emit_asm(status, ".globl _\{fn}\n_\{fn} = \{fn}\n")
+}
+
+pub func export_destroy__find = (int list, string fn, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if "\{strs.text(node_pool.at(s).name)}_destroy" == fn {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The `Spawnable` construction (the deferred-call special form — the library
+// `Thread(fn(args))` / `Coroutine(fn(args))`, or any other `Spawnable`
+// conformer; docs/ASYNC.md, "The construction special form"),
+// aarch64 backend: the per-site
+// trampoline and a constructor helper are emitted as C in the companion
+// file; the assembly stages the wrapped call's arguments and calls the
+// helper, which packs the env, allocates the future machinery, builds the
+// task closure, constructs the mono instance, and returns it.
+// A value-struct result of 9–16 bytes rides x0/x1 under AAPCS, but a Nomen
+// function writes every composite result through the x8 sret pointer. The
+// companion trampoline therefore calls it as returning this wrapper, padded
+// past 16 bytes, so the C call passes x8 (the callee writes the struct into
+// `.v`). Named per struct so every site's declaration of one callee agrees.
+// Returns the wrapper's C type and its (guarded) definition.
+pub func small_struct_result_wrapper = (
+	int function_return_type,
+	string c_ret_type,
+	int status,
+	out int
+) {
+	if !has_name(type_pool.at(function_return_type).name) || !c_ret_type.starts_with("struct ") {
+		return 0
+	}
+	if c_ret_type.ends_with("*") {
+		return 0
+	}
+	const name = mono_type_name(mixed.object(function_return_type, REC_TYPE))
+	// A payload enum (a `T ! E` result is the `Result` enum) returns through
+	// x8 exactly like a struct.
+	const size = (if is_data_enum__some(
+		status_pool.at(status).enums,
+		strs.find_place(name),
+	) -> get_enum_size(strs.find_place(name), status) else -> get_struct_size(strs.find_place(name), status))
+	if size <= 8 || size > 16 {
+		return 0
+	}
+	const tag = "__nomen_sret_\{name}"
+	const guard = "NOMEN_SRET_\{name}"
+	return make_type_definition_rec_type__definition(
+		type_ = strs.place("struct \{tag}"),
+		definition = strs.place("#ifndef \{guard}\n#define \{guard}\nstruct \{tag} {\n\t\{c_ret_type} v;\n\tunsigned long long _pad[2];\n};\n#endif\n"),
+	)
+}
+
+// The companion's C types for a task result. A payload enum (a `T ! E`
+// result is the `Result` enum) is carried as opaque words of its NATIVE
+// size: the companion's C enum struct uses 4-byte tags, so its size and
+// field offsets differ from the aarch64 layout (8-byte tags) — a composed
+// error set (`out T ! A, B`) came out 12 bytes in C against 24 natively,
+// and the trampoline read a register return the callee never made. The
+// trampoline only moves the value into the slot, so bytes are enough.
+pub func companion_task_c_types = (int function_return_type, int status, out int) {
+	const types = spawn_task_c_types(function_return_type, status, true)
+	const name = (if has_name(type_pool.at(function_return_type).name) -> mono_type_name(mixed.object(
+		function_return_type,
+		REC_TYPE,
+	)) else -> "")
+	const payload_enum = spawn_task_c_pool.at(types).returns_value && companion_task_c_types__some(
+		status_pool.at(status).enums,
+		strs.find_place(name),
+	)
+	if !payload_enum {
+		return with_spawn_task_c_definition(copy_spawn_task_c(types), 1)
+	}
+	const words = number_max(1, ceil_div(get_enum_size(strs.find_place(name), status), 8))
+	const tag = "__nomen_enum_words_\{name}"
+	const guard = "NOMEN_ENUM_WORDS_\{name}"
+	const type_ = "struct \{tag}"
+	return make_spawn_task_c_2(
+		returns_value = true,
+		c_ret_type = strs.place(type_),
+		slot_c_type = strs.place(type_),
+		definition = strs.place("#ifndef \{guard}\n#define \{guard}\n\{type_} {\n\tunsigned long long w[\{words}];\n};\n#endif\n"),
+	)
+}
+
+pub func companion_task_c_types__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if name == (node_pool.at(e).name as int) && enum_node_has_associated_data(e) && !node_extra_pool.at(e).is_generic {
+			return true
+		}
+	}
+	return false
+}
+
+pub func build_magic_ctor_node__build_aarch64_build_magic_ctor = (int node, int status) {
+	// `WeakHandle<T>(obj)` (STRUCT_PLAN_3 N3): a companion-C helper with the
+	// sret convention (x8 = &out, x0 = obj) writes the 16-byte handle VALUE;
+	// the declaration's struct-return machinery presets x8.
+	if function_call_node_pool.at(node).is_weak_ctor {
+		build_weak_ctor_a64(node, status)
+		return
+	}
+	const kind = spawn_ctor_class_name(node)
+	const info = spawn_instance_info(node, status)
+	const call = ints.at(node_shared_pool.at(node).params, 0)
+	const id = (if status_pool.at(status).spawn_counter != NO_INT -> status_pool.at(status).spawn_counter else -> 0)
+	status_pool.edit(status).spawn_counter = id + 1
+	ensure_concurrency_runtime_a64(status)
+	// Phase 3c: the zero-argument function-value form — the task closure is
+	// an adapter over the given closure (see the C backend's build_fn_value_ctor).
+	if function_call_node_pool.at(node).is_func_value_ctor {
+		build_fn_value_ctor_a64(node, status, id, kind, info)
+		return
+	}
+	const label = emission_label((if node_pool.at(call).resolved_function != 0 -> (node_pool.at(call).resolved_function as int) else -> call))
+	// A name the C library also defines (`log`, `sqrt`) gets a distinct C
+	// identifier, so the companion's declaration doesn't clash with libc's;
+	// an asm label binds it to the assembly's own (unrenamed) symbol.
+	const func_name = c_function_name(label)
+	const func_asm_label = (if func_name == label -> "" else -> " __asm__(\"\{label}\")")
+	const helper_name = "nomen_spawn_\{id}_ctor"
+	const tramp_name = "__nomen_spawn_\{id}_trampoline"
+	const desc_name = "__nomen_spawn_\{id}_descriptor"
+	const struct_name = "__nomen_spawn_\{id}_args"
+	const nursery_id = ints.last_number(status_pool.at(status).nursery_stack)
+	const nursery_off = (if nursery_id != NO_INT -> dicts.get_id(
+		status_pool.at(status).nursery_offsets,
+		nursery_id,
+	) else -> 0)
+	const capture = nursery_capture_a64(status, strs.find_place(kind))
+	// Arg C types (fat strings ride the 16-byte nomen_string pair; views the
+	// 16-byte nomen_view pair — both stage as two words; struct/class/trait
+	// args are POINTERS to the env's storage). The type comes from the
+	// CALLEE's declared parameter whenever it resolves (spawn_arg_types —
+	// the same source the C backend reads): an argument's own node type can
+	// differ (an int literal `21` for a `uint64` param lowers to `long`),
+	// which made two construction sites of one callee in the same TU emit
+	// conflicting forward declarations of it and clang rejected the
+	// companion.
+	//
+	// N1a R1 env-ownership classification per arg (mirrors the C backend's
+	// OwnedArg kinds):
+	//   - "string": duplicated at pack (`nomen_str_dup`), freed by the env
+	//     destructor — a raw pair copy would alias the caller's buffer.
+	//   - "view": the (ptr, len) pair is the borrow — stored as-is (the R3
+	//     freeze bounds the source inside a nursery).
+	//   - "struct-copy": a value struct the env OWNS — the helper mallocs a
+	//     copy (string fields strdup'd) and the destructor destroys + frees
+	//     it. This is the transfer shape (`mv T` params), the non-nursery
+	//     shape (no join to bound a borrow), and the mono-clone fallback
+	//     (clones never re-run the checker's region stamping).
+	//   - "struct-borrow": a region-checked borrow (the checker stamped
+	//     `region_borrowed_args` — a mv struct passed bare inside an
+	//     `async { }` block) — the helper stores the donor's pointer; the
+	//     env owns nothing and the R3 freeze keeps the donor const.
+	//   - "ref": the address of a scalar or fixed-size array lent by `ref`.
+	//   - "plain": a scalar word.
+	const arg_types = spawn_arg_types(call, status)
+	const region_borrowed = dict_plus_all(
+		Dict(),
+		ints.to_list(function_call_node_pool.at(call).region_borrowed_args),
+	)
+	var arg_classes = List<int>()
+	var arg_c_types = List<int>()
+	var struct_mono_names = List<int>()
+	var struct_owns = List<int>()
+	var struct_string_fieldss = List<int>()
+	var is_value_struct_arg_ = List<int>()
+	const callee_non_self_params = (if node_shared_pool.at((node_pool.at(call).resolved_function as int)).params != 0 -> copy_protocol_method__filter(node_shared_pool.at((node_pool.at(call).resolved_function as int)).params) else -> 0)
+	const lent_callee_non_self_params = LentInts(id = callee_non_self_params)
+	{
+		var i = 0
+		while i < ints.length(node_shared_pool.at(call).params); i += 1 {
+			const t = arg_types.at_or(i, 0)
+			const mono_name = mono_type_name(mixed.object(t, REC_TYPE))
+			const is_class = is_class_type__find(structs_named(
+				status_pool.at(status).structs,
+				strs.find_place(mono_name),
+			)) != 0
+			const is_trait = build_magic_ctor_node__build_aarch64_build_magic_ctor__find(
+				status_pool.at(status).traits,
+				strs.find_place(mono_name),
+			) != 0
+			const is_struct = branching_join__find_2(structs_named(
+				status_pool.at(status).structs,
+				strs.find_place(mono_name),
+			)) != 0
+			switch {
+				case (type_pool.at(t).name as int) == N_string && type_is_view(t) != TRI_TRUE && type_is_array(t) != TRI_TRUE {
+					// D3 transfer: a `mv string` argument to the wrapped call hands
+					// the buffer to the CALLEE — the env packs the pair raw and owns
+					// nothing (the callee's param teardown frees it). A plain string
+					// arg stays caller-owned: the env deep-copies it and the env
+					// destructor frees the copy.
+					const callee_mv_string = param_is_string_transfer(
+						node_pool.at(call).resolved_function,
+						ints.at(callee_non_self_params, i),
+					)
+					arg_classes.push((if callee_mv_string -> N_1488 else -> N_string))
+					arg_c_types.push(N_nomen_string)
+					struct_mono_names.push(1)
+					struct_owns.push((if false -> 1 else -> 0))
+					struct_string_fieldss.push(strs.new())
+					is_value_struct_arg_.push((if false -> 1 else -> 0))
+				}
+				case type_is_view(t) == TRI_TRUE && type_is_array(t) != TRI_TRUE {
+					arg_classes.push(N_view)
+					arg_c_types.push(N_nomen_view)
+					struct_mono_names.push(1)
+					struct_owns.push((if false -> 1 else -> 0))
+					struct_string_fieldss.push(strs.new())
+					is_value_struct_arg_.push((if false -> 1 else -> 0))
+				}
+				case type_is_array(t) == TRI_TRUE && type_is_view(t) != TRI_TRUE {
+					// Whatever it holds, an array rides as its address.
+					const is_lent = region_borrowed.has_id(i) && (type_pool.at(t).storage_kind as int) == N_stack_array
+					arg_classes.push((if is_lent -> N_ref else -> N_plain))
+					arg_c_types.push(N_1482)
+					struct_mono_names.push(1)
+					struct_owns.push((if false -> 1 else -> 0))
+					struct_string_fieldss.push(strs.new())
+					is_value_struct_arg_.push((if false -> 1 else -> 0))
+				}
+				case is_class || is_trait {
+					// A CLASS/TRAIT arg is a SHARED POINTER (the Sendable contract):
+					// the env stores the instance pointer as-is and owns nothing —
+					// malloc-copying (let alone freeing) a shared instance would
+					// corrupt every other holder.
+					arg_classes.push(N_plain)
+					arg_c_types.push(strs.place("struct \{mono_name} *"))
+					struct_mono_names.push(1)
+					struct_owns.push((if false -> 1 else -> 0))
+					struct_string_fieldss.push(strs.new())
+					is_value_struct_arg_.push((if false -> 1 else -> 0))
+				}
+				case is_struct {
+					const borrow = region_borrowed.has_id(i)
+					arg_classes.push((if borrow -> N_1723 else -> N_1724))
+					arg_c_types.push(strs.place("struct \{mono_name} *"))
+					is_value_struct_arg_.push((if true -> 1 else -> 0))
+					struct_mono_names.push(strs.place(mono_name))
+					const st = branching_join__find_2(structs_named(
+						status_pool.at(status).structs,
+						strs.find_place(mono_name),
+					))
+					if st != 0 {
+						struct_owns.push((if has_destroy(st) || struct_needs_auto_destroy(
+							st,
+							status,
+						) -> 1 else -> 0))
+						var brief1 = LentInts(id = 0)
+						struct_string_fieldss.push(validate_field_set__map(brief1.hold(emit_spawn_task_body__filter(node_extra_pool.at(st).fields))))
+					} else {
+						struct_owns.push((if false -> 1 else -> 0))
+						struct_string_fieldss.push(strs.new())
+					}
+				}
+				case region_borrowed.has_id(i) {
+					arg_classes.push(N_ref)
+					arg_c_types.push(N_1482)
+					struct_mono_names.push(1)
+					struct_owns.push((if false -> 1 else -> 0))
+					struct_string_fieldss.push(strs.new())
+					is_value_struct_arg_.push((if false -> 1 else -> 0))
+				}
+				case _ {
+					arg_classes.push(N_plain)
+					// A float rides an x register here (its bits, as everywhere in
+					// this backend's calls), so the helper and the trampoline carry
+					// the bits: a C `double` would read and pass d0 instead.
+					const ct = c_type(mono_name)
+					arg_c_types.push((if ct == "double" || ct == "float" -> N_1725 else -> strs.place(ct)))
+					struct_mono_names.push(1)
+					struct_owns.push((if false -> 1 else -> 0))
+					struct_string_fieldss.push(strs.new())
+					is_value_struct_arg_.push((if false -> 1 else -> 0))
+				}
+			}
+
+		}
+	}
+	const has_env_destroy = build_magic_ctor_node__build_aarch64_build_magic_ctor__some(arg_classes)
+	// A `mv x` struct argument MOVES into the env: the bytes transfer as-is
+	// (no string-field dups — the buffers go with them) and the donor's
+	// scope-exit destroy is dropped, so a moved socket or file handle is
+	// released exactly once, by the env destructor.
+	// When the callee won't tear the moved struct down (its body passes the
+	// param on), the env is the last owner and destroys it — but only via an
+	// explicit `#destroy`: auto destroys are emitted on demand and may not
+	// exist (see the env-destroy note below).
+	const env_destroys_moved = build_magic_ctor_node__build_aarch64_build_magic_ctor__map(
+		node_shared_pool.at(call).params,
+		status,
+		struct_mono_names,
+		call,
+	)
+	const moved_struct_arg = build_magic_ctor_node__build_aarch64_build_magic_ctor__map_2(
+		node_shared_pool.at(call).params,
+		arg_classes,
+		call,
+	)
+	const int return_type_name = type_pool.at((node_extra_pool.at(node).function_return_type as int)).name
+	const returns_value_ = !(!(has_name(return_type_name) && return_type_name != N_void && return_type_name != N_965))
+	const parts_ = companion_task_c_types(node_extra_pool.at(node).function_return_type, status)
+	const c_ret_type = strs.text(spawn_task_c_pool.at(parts_).c_ret_type).copy()
+	const int slot_c_type_place = spawn_task_c_pool.at(parts_).slot_c_type
+	const slot_c_type = strs.text(slot_c_type_place).copy()
+	const ret_definition = strs.text(spawn_task_c_pool.at(parts_).definition).copy()
+	const int mono_name2_place = mono_name_has_started_traits_rec_pool.at(info).mono_name
+	const mono_name2 = strs.text(mono_name2_place).copy()
+	// --- Companion C: trampoline + descriptor + constructor helper ---
+	var c = "// --- spawn construction site \{id} (\{kind}) ---\n"
+	c += ret_definition
+	const slot_free = result_slot_free_c(
+		node_extra_pool.at(node).function_return_type,
+		status,
+		"__nomen_spawn_\{id}_slot_free",
+		brief_held(hold(1, ints.with(ints.new(), status), 0)),
+	)
+	if has_text(slot_free) {
+		c += slot_free
+	}
+	// The generalized Awaitable instance is trait-dispatchable: the helper
+	// installs the class's traits table (foreign — the table lives in the
+	// emitted data segment; Thread/Coroutine keep their vtable-less emission).
+	if mono_name_has_started_traits_rec_pool.at(info).traits {
+		c += "extern void *\{mono_name2}_traits[];\n"
+	}
+	if has_env_destroy {
+		// The companion cannot see main.h, where build.ts emits
+		// nomen_str_dup — carry a guarded local definition.
+		c += "#ifndef NOMEN_STR_DUP\n#define NOMEN_STR_DUP\nstatic nomen_string nomen_str_dup(nomen_string s) {\n\tchar *p = (char *)malloc(s.len + 1);\n\tmemcpy(p, s.ptr, s.len);\n\tp[s.len] = 0;\n\tnomen_string r = { p, s.len };\n\treturn r;\n}\n#endif\n"
+	}
+	const sret_wrapper = small_struct_result_wrapper(
+		node_extra_pool.at(node).function_return_type,
+		c_ret_type,
+		status,
+	)
+	if sret_wrapper != 0 {
+		c += strs.text(type_definition_rec_pool.at(sret_wrapper).definition)
+	}
+	const text_315 = "\{(if type_definition_rec_pool.at(sret_wrapper).type_ != 0 -> strs.text(type_definition_rec_pool.at(sret_wrapper).type_).copy() else -> c_ret_type.copy())} \{func_name}("
+	c += text_315
+	{
+		var i2 = 0
+		while i2 < arg_c_types.length; i2 += 1 {
+			if i2 > 0 {
+				c += ", "
+			}
+			const text_322 = "\{strs.text(arg_c_types.at_or(i2, 0))}"
+			c += text_322
+
+		}
+	}
+	c += ")\{func_asm_label};\n"
+	c += "struct \{struct_name} {\n"
+	{
+		var i3 = 0
+		while i3 < arg_c_types.length; i3 += 1 {
+			const text_331 = "\t\{strs.text(arg_c_types.at_or(i3, 0))} arg\{i3};\n"
+			c += text_331
+
+		}
+	}
+	c += "\t\{slot_c_type} *result_slot;\n"
+	c += "\tunsigned long long *cancel_flag;\n"
+	c += "\tstruct nomen_future *future;\n"
+	c += "};\n"
+	// The env destructor (Phase 3d; N1a R1): frees each duplicated string,
+	// destroys + frees each env-owned struct copy. Borrowed/view args are
+	// skipped — the env aliases the donor and owns nothing.
+	if has_env_destroy {
+		// The aarch64-emitted destroys are plain AAPCS symbols; declare the
+		// ones the env calls (a compatible redeclaration is legal C).
+		{
+			var i4 = 0
+			while i4 < arg_c_types.length; i4 += 1 {
+				if (moved_struct_arg.at_or(i4, 0) == 1) && (env_destroys_moved.at_or(i4, 0) == 1) {
+					const fn = "\{strs.text(struct_mono_names.at_or(i4, 0))}_destroy"
+					const text_350 = "void \{fn}(struct \{strs.text(struct_mono_names.at_or(i4, 0))} *);\n"
+					c += text_350
+					export_destroy(status, fn)
+				}
+
+			}
+		}
+		c += "static void __nomen_spawn_\{id}_env_destroy(void *_p) {\n"
+		c += "\tstruct \{struct_name} *a = (struct \{struct_name} *)_p;\n"
+		{
+			var i5 = 0
+			while i5 < arg_c_types.length; i5 += 1 {
+				switch {
+					case arg_classes.at_or(i5, 0) == N_string {
+						c += "\tfree(a->arg\{i5}.ptr);\n"
+					}
+					case arg_classes.at_or(i5, 0) == N_1724 {
+						// A struct-copy whose struct OWNS heap data: the mono destroy
+						// may not exist (auto destroys are emitted on demand — e.g.
+						// List_int_destroy is generated only when something asked for
+						// it), so the shell is freed WITHOUT the destroy call. The
+						// copy's string-field strdups then leak — bounded, never
+						// unsound. (The checker routes mv structs to the
+						// region-checked borrow inside `async` and rejects them
+						// outside, so this arm only serves `mv`-param transfers.)
+						if (moved_struct_arg.at_or(
+							i5,
+							0,
+						) == 1) && (env_destroys_moved.at_or(i5, 0) == 1) {
+							const text_375 = "\t\{strs.text(struct_mono_names.at_or(i5, 0))}_destroy(a->arg\{i5});\n"
+							c += text_375
+						}
+						c += "\tfree(a->arg\{i5});\n"
+					}
+				}
+
+			}
+		}
+		c += "}\n"
+	}
+	// Trampoline: closure ABI — the code receives the closure itself; the
+	// packed args ride in env. Disposal happens at the future's last release.
+	c += "static void \{tramp_name}(struct nomen_closure *_c) {\n"
+	c += "\tstruct \{struct_name} *a = (struct \{struct_name} *)_c->env;\n"
+	c += "\t__nomen_set_cancel_flag(a->cancel_flag);\n"
+	if returns_value_ {
+		c += "\t\{c_ret_type} _r = \{func_name}("
+	} else {
+		c += "\t\{func_name}("
+	}
+	{
+		var i6 = 0
+		while i6 < arg_c_types.length; i6 += 1 {
+			if i6 > 0 {
+				c += ", "
+			}
+			c += "a->arg\{i6}"
+
+		}
+	}
+	c += (if sret_wrapper != 0 -> ").v;\n" else -> ");\n")
+	if returns_value_ {
+		c += "\t*(a->result_slot) = _r;\n"
+	}
+	c += "\t__nomen_set_cancel_flag(NULL);\n"
+	c += "\t__nomen_future_complete(a->future);\n"
+	c += "\t__nomen_future_release(a->future);\n"
+	c += "}\n"
+	c += "static struct nomen_closure \{desc_name} = { (void *)\{tramp_name}, NULL, 0, \{(if has_env_destroy -> "(void (*)(void *))__nomen_spawn_\{id}_env_destroy" else -> "NULL")} };\n"
+	// Constructor helper: packs env + machinery + closure into an instance
+	// of the mono spawn class. A CLASS instance is heap-allocated and
+	// returned by pointer; a value-struct spawnable (mv struct with
+	// `Spawnable` — STRUCT_PLAN_3 Phase R) is written through the sret `out`
+	// parameter (x0) — the same convention the WeakHandle construction
+	// uses, with the consuming context's struct-return machinery pointing
+	// the destination register.
+	const sret = !mono_name_has_started_traits_rec_pool.at(info).is_class
+	c += (if sret -> "void \{helper_name}(struct \{mono_name2} *out" else -> "void *\{helper_name}(")
+	{
+		var i7 = 0
+		while i7 < arg_c_types.length; i7 += 1 {
+			if i7 > 0 || sret {
+				c += ", "
+			}
+			const text_429 = "\{strs.text(arg_c_types.at_or(i7, 0))} arg\{i7}"
+			c += text_429
+
+		}
+	}
+	// capture.helper_params carries NO leading comma (a zero-argument
+	// wrapped call has an empty leading list — emitting it verbatim after
+	// `(` produced `ctor(, unsigned long long …)` and clang rejected it).
+	if capture != 0 {
+		if arg_c_types.length > 0 || sret {
+			c += ", "
+		}
+		c += strs.text(helper_params_field_stores_arg_count_rec_pool.at(capture).helper_params)
+	}
+	c += ") {\n"
+	c += "\tstruct \{struct_name} *a = (struct \{struct_name} *)malloc(sizeof(struct \{struct_name}));\n"
+	{
+		var i8 = 0
+		while i8 < arg_c_types.length; i8 += 1 {
+			match arg_classes.at_or(i8, 0) {
+				case N_string {
+					// The env owns a deep copy of each string arg (Phase 3d).
+					c += "\ta->arg\{i8} = nomen_str_dup(arg\{i8});\n"
+				}
+				case N_1724 {
+					{
+						// The env owns a malloc'd copy of the struct's bytes with its
+						// top-level string fields deep-copied (the transfer shape for
+						// `mv` params; the safe shape without a join). The donor
+						// arrives as a pointer (struct values travel by reference on
+						// this backend), so the copy is a pointee deref.
+						const st_name = strs.text(struct_mono_names.at_or(i8, 0)).copy()
+						c += "\ta->arg\{i8} = (struct \{st_name} *)malloc(sizeof(struct \{st_name}));\n"
+						c += "\t*a->arg\{i8} = *arg\{i8};\n"
+						if (moved_struct_arg.at_or(i8, 0) != 1) {
+							const list = struct_string_fieldss.at_or(i8, 0)
+							var i9 = 0
+							while i9 < strs.length(list); i9 += 1 {
+								const f = strs.at(list, i9).copy()
+								c += "\t{ nomen_string _t = nomen_str_dup(a->arg\{i8}->\{f}); a->arg\{i8}->\{f} = _t; }\n"
+							}
+						}
+					}
+				}
+				case _ {
+					// plain scalars, views (the pair IS the borrow), and
+					// region-checked borrows: store the word(s) as-is.
+					c += "\ta->arg\{i8} = arg\{i8};\n"
+				}
+			}
+
+		}
+	}
+	c += result_cell_c(slot_c_type, returns_value_)
+	c += "\ta->cancel_flag = __nomen_cancel_cell_new();\n"
+	c += "\tstruct nomen_future *f = (struct nomen_future *)calloc(1, sizeof(struct nomen_future));\n"
+	c += "\tpthread_mutex_init(&f->mu, NULL);\n"
+	c += "\tpthread_cond_init(&f->cv, NULL);\n"
+	c += "\tf->done = 0;\n"
+	c += "\tf->refs = 1;\n"
+	c += "\tf->cancel_flag = a->cancel_flag;\n"
+	c += "\tf->result_slot = a->result_slot;\n"
+	// The last release frees an unconsumed fat-string result (see the
+	// runtime's __nomen_future_release).
+	c += "\tf->slot_fat = \{(if slot_c_type_place == N_nomen_string -> 1 else -> 0)};\n"
+	const text_493 = "\tf->slot_free = \{(if has_text(slot_free) -> "__nomen_spawn_\{id}_slot_free" else -> "NULL")};\n"
+	c += text_493
+	c += "\tf->watch_fail = 0;\n"
+	const text_495 = "\tf->name = \{task_label_c(call)};\n\tf->cancel_seen = 0;\n"
+	c += text_495
+	c += "\tf->fiber_waiters = NULL;\n"
+	c += "\tf->owning_fiber = 0;\n"
+	c += "\ta->future = f;\n"
+	c += "\tstruct nomen_closure *cl = (struct nomen_closure *)malloc(sizeof(struct nomen_closure));\n"
+	c += "\t*cl = \{desc_name};\n"
+	c += "\tcl->env = a;\n"
+	c += "\tcl->owned = 1;\n"
+	c += "\tf->owner_args = cl;\n"
+	if sret {
+		// The sret destination IS the instance storage — no allocation.
+		c += "\tstruct \{mono_name2} *self = out;\n"
+	} else {
+		c += "\tstruct \{mono_name2} *self = (struct \{mono_name2} *)malloc(sizeof(struct \{mono_name2}));\n"
+	}
+	c += "\tmemset(self, 0, sizeof(struct \{mono_name2}));\n"
+	switch {
+		case mono_name_has_started_traits_rec_pool.at(info).traits {
+			c += "\tself->_vt = (void **)\{mono_name2}_traits;\n"
+		}
+		case sret {
+			c += "\tself->_vt = (void *)1;\n"
+		}
+	}
+	c += "\tself->task = (unsigned long long)cl;\n"
+	c += "\tself->result_slot = (unsigned long long)a->result_slot;\n"
+	c += "\tself->cancel_flag = (unsigned long long)a->cancel_flag;\n"
+	c += "\tself->future = (unsigned long long)f;\n"
+	if mono_name_has_started_traits_rec_pool.at(info).has_started {
+		c += "\tself->started = 0;\n"
+	}
+	if capture != 0 {
+		c += strs.join(helper_params_field_stores_arg_count_rec_pool.at(capture).field_stores, "")
+	}
+	if !sret {
+		c += "\treturn self;\n"
+	}
+	c += "}\n"
+	if !has_text(status_pool.at(status).file_scope_c) {
+		status_pool.edit(status).file_scope_c = ""
+	}
+	status_pool.edit(status).file_scope_c += c
+	// --- Assembly: build arg registers and call the constructor helper ---
+	emit_asm(status, "// spawn construction site \{id} (\{kind})\n")
+	// A value-struct spawnable takes the sret convention: x0 carries the
+	// destination address and the packed args shift to x1+. The destination
+	// is the consuming context's struct-return preset (a declaration or
+	// assignment names its own slot); an expression context gets a fresh
+	// temp whose address the value-struct convention leaves in x0. Capture
+	// args are Thread/Coroutine-only (both classes), so sret never shifts them.
+	const sret_dest = (if sret -> strs.text(status_pool.at(status).struct_return_buffer_var).copy() else -> NO_STR.copy())
+	const sret_temp = (if sret && !has_text(sret_dest) -> allocate_stack_space(
+		status,
+		get_struct_size(mono_name2_place, status),
+		8,
+	) else -> -1)
+	var arg_slot = List<int>()
+	var total_arg_slots = 0
+	{
+		var i10 = 0
+		while i10 < ints.length(node_shared_pool.at(call).params); i10 += 1 {
+			arg_slot.push(total_arg_slots)
+			total_arg_slots += (if arg_classes.at_or(
+				i10,
+				0,
+			) == N_string || arg_classes.at_or(i10, 0) == N_1488 || arg_classes.at_or(i10, 0) == N_view -> 2 else -> 1)
+
+		}
+	}
+	// The capture addresses ride as trailing helper arguments: the wrapped
+	// call's args fill the leading slots, the three frame addresses the last
+	// three (see nursery_capture_a64).
+	const capture_base_slot = total_arg_slots
+	if capture != 0 {
+		total_arg_slots += helper_params_field_stores_arg_count_rec_pool.at(capture).arg_count
+	}
+	if total_arg_slots == 0 {
+		build_magic_ctor_node__build_aarch64_build_magic_ctor__emit_sret_dest(
+			sret,
+			sret_dest,
+			status,
+			sret_temp,
+			"x0",
+		)
+		emit_asm(status, "bl _\{helper_name}\n")
+	} else {
+		const args_base = allocate_stack_space(status, total_arg_slots * 8, 16)
+		{
+			var i11 = 0
+			while i11 < ints.length(node_shared_pool.at(call).params); i11 += 1 {
+				emit_asm(status, "// Build arg\{i11}\n")
+				switch {
+					case (arg_classes.at_or(
+						i11,
+						0,
+					) == N_1724 || arg_classes.at_or(i11, 0) == N_1723) && (is_value_struct_arg_.at_or(i11, 0) == 1) {
+						// VALUE-struct args travel by REFERENCE on this backend: stage
+						// the donor's ADDRESS (a plain value read would yield the
+						// first word), for both the copy and the borrow shapes.
+						// Class/trait args keep the plain staging — build_node yields
+						// the instance POINTER, which is the value the env stores.
+						emit_struct_address_param(
+							ints.at(node_shared_pool.at(call).params, i11),
+							status,
+						)
+					}
+					case arg_classes.at_or(i11, 0) == N_view {
+						emit_view_string_arg(ints.at(node_shared_pool.at(call).params, i11), status)
+					}
+					case arg_classes.at_or(i11, 0) == N_ref {
+						// The address an ordinary call passes, an array's first element's.
+						const int callee_type = node_pool.at(ints.at(
+							callee_non_self_params,
+							i11,
+						)).type_
+						if !emit_fixed_array_arg(
+							ints.at(node_shared_pool.at(call).params, i11),
+							callee_type,
+							true,
+							status,
+							true,
+						) {
+							emit_address_of(ints.at(node_shared_pool.at(call).params, i11), status)
+						}
+					}
+					case _ {
+						build_node__build_aarch64_build_node(
+							ints.at(node_shared_pool.at(call).params, i11),
+							status,
+						)
+						// D3 transfer: materialize a non-heap donor (the env packs the
+						// pair raw and the wrapped callee frees it — rodata would
+						// crash its teardown).
+						if arg_classes.at_or(
+							i11,
+							0,
+						) == N_1488 && (node_pool.at(ints.at(node_shared_pool.at(call).params, i11)).node_type as int) == N_value && !dicts.has_id(status_pool.at(status).heap_strings, node_pool.at(ints.at(node_shared_pool.at(call).params, i11)).value_text) {
+							emit_strdup(status)
+						}
+					}
+				}
+				ensure_newline(status)
+				emit_asm(
+					status,
+					"str x0, [x29, #\{args_base + (arg_slot.at_or(i11, NO_INT) * 8)}]\n",
+				)
+				if arg_classes.at_or(
+					i11,
+					0,
+				) == N_string || arg_classes.at_or(i11, 0) == N_1488 || arg_classes.at_or(i11, 0) == N_view {
+					emit_asm(
+						status,
+						"str x1, [x29, #\{args_base + ((arg_slot.at_or(i11, NO_INT) + 1) * 8)}]\n",
+					)
+				}
+				// The env owns nothing for a transferred string — the wrapped
+				// callee's param teardown frees the buffer — so the donor's own
+				// scope-exit free is suppressed (flag-guarded for a conditional
+				// staging).
+				if arg_classes.at_or(i11, 0) == N_1488 {
+					const unused = transfer_string_donor(
+						status,
+						strs.text(node_pool.at(ints.at(
+							node_shared_pool.at(call).params,
+							i11,
+						)).value_text).copy(),
+					)
+				}
+				if (moved_struct_arg.at_or(i11, 0) == 1) {
+					mark_moved_if_struct(
+						mixed.node(ints.at(node_shared_pool.at(call).params, i11)),
+						status,
+					)
+				}
+
+			}
+		}
+		// The nursery capture slots hold FRAME ADDRESSES of the enclosing
+		// async block's tracking slots (nursery_offsets) — built after the
+		// wrapped-call args (only scratch x9 is touched).
+		if capture != 0 && nursery_off != 0 {
+			const addrs = list_of(
+				futures_off_count_off_cap_off_rec_pool.at(nursery_off).futures_off,
+				futures_off_count_off_cap_off_rec_pool.at(nursery_off).count_off,
+				futures_off_count_off_cap_off_rec_pool.at(nursery_off).cap_off,
+			)
+			{
+				var k = 0
+				while k < addrs.length; k += 1 {
+					emit_asm(status, "add x9, x29, #\{addrs.at_or(k, NO_INT)}\n")
+					emit_asm(
+						status,
+						"str x9, [x29, #\{args_base + ((capture_base_slot + k) * 8)}]\n",
+					)
+
+				}
+			}
+		}
+		// x0 is the sret destination under the value-struct convention, so
+		// seven register slots remain for the packed args.
+		const NUM_REG_ARGS_ = (if sret -> 7 else -> 8)
+		const overflow_count = number_max(0, total_arg_slots - NUM_REG_ARGS_)
+		if overflow_count > 0 {
+			const outgoing_size = ceil_div(overflow_count * 8, 16) * 16
+			emit_asm(status, "sub sp, sp, #\{outgoing_size}\n")
+			{
+				var k2 = 0
+				while k2 < overflow_count; k2 += 1 {
+					emit_asm(status, "ldr x9, [x29, #\{args_base + ((NUM_REG_ARGS_ + k2) * 8)}]\n")
+					emit_asm(status, "str x9, [sp, #\{k2 * 8}]\n")
+
+				}
+			}
+		}
+		build_magic_ctor_node__build_aarch64_build_magic_ctor__emit_sret_dest(
+			sret,
+			sret_dest,
+			status,
+			sret_temp,
+			"x0",
+		)
+		{
+			var s = 0
+			while s < number_min(total_arg_slots, NUM_REG_ARGS_); s += 1 {
+				emit_asm(
+					status,
+					"ldr x\{s + (if sret -> 1 else -> 0)}, [x29, #\{args_base + (s * 8)}]\n",
+				)
+
+			}
+		}
+		emit_asm(status, "bl _\{helper_name}\n")
+		if overflow_count > 0 {
+			const outgoing_size2 = ceil_div(overflow_count * 8, 16) * 16
+			emit_asm(status, "add sp, sp, #\{outgoing_size2}\n")
+		}
+	}
+	// The helper may clobber x0's sret address in its body's view — the
+	// value-struct convention leaves the instance's ADDRESS in x0 for the
+	// consuming context (the declaration slot or the fresh temp).
+	build_magic_ctor_node__build_aarch64_build_magic_ctor__emit_sret_dest(
+		sret,
+		sret_dest,
+		status,
+		sret_temp,
+		"x0",
+	)
+}
+
+pub func build_magic_ctor_node__build_aarch64_build_magic_ctor__find = (
+	int list,
+	int mono_name,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const tr = ints.at(list, i)
+		if mono_name == (node_pool.at(tr).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_magic_ctor_node__build_aarch64_build_magic_ctor__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		if c == N_string || c == N_1724 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func build_magic_ctor_node__build_aarch64_build_magic_ctor__map_each = (
+	int status,
+	List<int> struct_mono_names,
+	int call,
+	int _,
+	int i,
+	out bool
+) {
+	const st = branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		struct_mono_names.at_or(i, 0),
+	))
+	return st != 0 && has_destroy(st) && spawn_env_destroys_moved_arg(
+		call,
+		i,
+		node_pool.at(st).name,
+		status_pool.at(status).structs,
+		status_pool.at(status).traits,
+	)
+}
+
+pub func build_magic_ctor_node__build_aarch64_build_magic_ctor__map = (
+	int list,
+	int status,
+	List<int> struct_mono_names,
+	int call,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push((if build_magic_ctor_node__build_aarch64_build_magic_ctor__map_each(
+			status,
+			struct_mono_names,
+			call,
+			ints.at(list, i),
+			i,
+		) -> 1 else -> 0))
+	}
+	return mv made
+}
+
+pub func build_magic_ctor_node__build_aarch64_build_magic_ctor__map_2 = (
+	int list,
+	List<int> arg_classes,
+	int call,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		const i2 = i
+		made.push((if arg_classes.at_or(
+			i2,
+			0,
+		) == N_1724 && !(!ints.includes(node_extra_pool.at(call).move_param_indices, i2)) && (node_pool.at(p).node_type as int) == N_value -> 1 else -> 0))
+	}
+	return mv made
+}
+
+pub func build_magic_ctor_node__build_aarch64_build_magic_ctor__each = (int status, string fn) {
+	export_destroy(status, fn)
+}
+
+pub func build_magic_ctor_node__build_aarch64_build_magic_ctor__emit_sret_dest = (
+	bool sret,
+	string sret_dest,
+	int status,
+	int sret_temp,
+	string reg
+) {
+	if !sret {
+		return
+	}
+	if has_text(sret_dest) {
+		emit_var_address(status, reg, sret_dest)
+	} else {
+		emit_asm(status, "add \{reg}, x29, #\{sret_temp}\n")
+	}
+}
+
+// The Phase 3c function-value construction, aarch64 backend (see the C
+// backend's build_fn_value_ctor): the adapter env/trampoline/descriptor and
+// a constructor helper are emitted as companion C; the assembly builds the
+// function value (a lambda literal's descriptor or a func-typed local's
+// stored descriptor) into x0 and calls the helper, which wraps it and
+// returns the instance.
+pub func build_fn_value_ctor_a64 = (int node, int status, int id, string kind, int info) {
+	const fn_value = ints.at(node_shared_pool.at(node).params, 0)
+	const helper_name = "nomen_fnval_\{id}_ctor"
+	const struct_name = "__nomen_spawn_\{id}_args"
+	const tramp_name = "__nomen_spawn_\{id}_trampoline"
+	const desc_name = "__nomen_spawn_\{id}_descriptor"
+	const int mono_name_place = mono_name_has_started_traits_rec_pool.at(info).mono_name
+	const mono_name = strs.text(mono_name_place).copy()
+	const int return_type_name = type_pool.at((node_extra_pool.at(node).function_return_type as int)).name
+	const returns_value_ = !(!(has_name(return_type_name) && return_type_name != N_void && return_type_name != N_965))
+	const is_class_ret = (if returns_value_ -> is_class_type__find(structs_named(
+		status_pool.at(status).structs,
+		return_type_name,
+	)) != 0 else -> false)
+	const is_trait_ret = (if returns_value_ -> spawn_task_c_types__find(
+		status_pool.at(status).traits,
+		return_type_name,
+	) != 0 else -> false)
+	const is_struct_ret_ = (if returns_value_ -> in_place_arg_tree_ok__find(structs_named(
+		status_pool.at(status).structs,
+		return_type_name,
+	)) != 0 else -> false)
+	const parts_ = companion_task_c_types(node_extra_pool.at(node).function_return_type, status)
+	const c_ret_type = strs.text(spawn_task_c_pool.at(parts_).c_ret_type).copy()
+	const slot_c_type = strs.text(spawn_task_c_pool.at(parts_).slot_c_type).copy()
+	const ret_definition = strs.text(spawn_task_c_pool.at(parts_).definition).copy()
+	// A `string` result needs ownership care (see the C backend's
+	// build_fn_value_ctor): alias vs fresh is decided per capture for a
+	// LITERAL; opaque closures duplicate and leak the original
+	// (leak-never-dangle).
+	const dup_result = returns_value_ && return_type_name == N_string
+	const lambda = (if (node_pool.at(fn_value).node_type as int) == N_func -> fn_value else -> 0)
+	var brief1 = LentInts(id = 0)
+	const string_caps = if lambda != 0 -> build_fn_value_ctor__filter((if function_node_pool.at(lambda).captures != 0 -> (function_node_pool.at(lambda).captures as int) else -> brief1.hold(ints.new()))) else -> List<int>()
+	var result_store = NO_STR.copy()
+	var env_def = ""
+	switch {
+		case !dup_result {
+			result_store = "*(a->result_slot) = _r;"
+		}
+		case lambda != 0 && string_caps.length == 0 {
+			result_store = "*(a->result_slot) = _r;"
+		}
+		case lambda != 0 {
+			const env_name = emit_closure_env_type(lambda, status)
+			const checks = strs.join_places(build_fn_value_ctor__map(string_caps, env_name), " || ")
+			result_store = "*(a->result_slot) = (\{checks}) ? nomen_str_dup(_r) : _r;"
+			// The companion cannot see the env typedef (it lives in headers) —
+			// carry an identical definition (same field order/layout).
+			env_def = "struct \{env_name} {\n"
+			const int list = function_node_pool.at(lambda).captures
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const cap = ints.at(list, i)
+				const text_781 = "\t\{c_env_field_type(name_type_is_move_rec_pool.at(cap).type_, status)} \{c_function_name(strs.text(name_type_is_move_rec_pool.at(cap).name))};\n"
+				env_def += text_781
+			}
+			env_def += "};\n"
+		}
+		case _ {
+			result_store = "*(a->result_slot) = nomen_str_dup(_r);"
+		}
+	}
+	const dispose_fn = !returns_value_ || dup_result || is_wrapped_array_result(node_extra_pool.at(node).function_return_type) || (!is_class_ret && !is_trait_ret && !is_struct_ret_)
+	var c = "// --- function-value spawn construction site \{id} (\{kind}) ---\n"
+	// Trait vtable for the generalized Awaitable flavor (see the call form).
+	if mono_name_has_started_traits_rec_pool.at(info).traits {
+		c += "extern void *\{mono_name}_traits[];\n"
+	}
+	c += ret_definition
+	const slot_free = result_slot_free_c(
+		node_extra_pool.at(node).function_return_type,
+		status,
+		"__nomen_spawn_\{id}_slot_free",
+		brief_held(hold(2, ints.with(ints.new(), status), 0)),
+	)
+	if has_text(slot_free) {
+		c += slot_free
+	}
+	if has_text(env_def) {
+		c += env_def
+	}
+	if dup_result {
+		// The companion does not include main.h, where build.ts emits
+		// nomen_str_dup — carry a guarded local definition.
+		c += "#ifndef NOMEN_STR_DUP\n#define NOMEN_STR_DUP\nstatic nomen_string nomen_str_dup(nomen_string s) {\n\tchar *p = (char *)malloc(s.len + 1);\n\tmemcpy(p, s.ptr, s.len);\n\tp[s.len] = 0;\n\tnomen_string r = { p, s.len };\n\treturn r;\n}\n#endif\n"
+	}
+	const fn_sret_wrapper = small_struct_result_wrapper(
+		node_extra_pool.at(node).function_return_type,
+		c_ret_type,
+		status,
+	)
+	if fn_sret_wrapper != 0 {
+		c += strs.text(type_definition_rec_pool.at(fn_sret_wrapper).definition)
+	}
+	c += "struct \{struct_name} {\n"
+	c += "\tstruct nomen_closure *fn;\n"
+	c += "\t\{slot_c_type} *result_slot;\n"
+	c += "\tunsigned long long *cancel_flag;\n"
+	c += "\tstruct nomen_future *future;\n"
+	c += "};\n"
+	c += "static void \{tramp_name}(struct nomen_closure *_c) {\n"
+	c += "\tstruct \{struct_name} *a = (struct \{struct_name} *)_c->env;\n"
+	c += "\t__nomen_set_cancel_flag(a->cancel_flag);\n"
+	switch {
+		case returns_value_ && fn_sret_wrapper != 0 {
+			const text_823 = "\t\{c_ret_type} _r = ((\{strs.text(type_definition_rec_pool.at(fn_sret_wrapper).type_)} (*)(void *))a->fn->code)(a->fn->env).v;\n"
+			c += text_823
+			c += "\t\{result_store}\n"
+		}
+		case returns_value_ {
+			c += "\t\{c_ret_type} _r = ((\{c_ret_type} (*)(void *))a->fn->code)(a->fn->env);\n"
+			c += "\t\{result_store}\n"
+		}
+		case _ {
+			c += "\t((void (*)(void *))a->fn->code)(a->fn->env);\n"
+		}
+	}
+	c += "\t__nomen_set_cancel_flag(NULL);\n"
+	if dispose_fn {
+		c += "\t__nomen_closure_dispose(a->fn);\n"
+	}
+	c += "\t__nomen_future_complete(a->future);\n"
+	c += "\t__nomen_future_release(a->future);\n"
+	c += "}\n"
+	c += "static struct nomen_closure \{desc_name} = { (void *)\{tramp_name}, NULL, 0, NULL };\n"
+	const fnval_capture = nursery_capture_a64(status, strs.find_place(kind))
+	// Value-struct spawnables take the sret convention (see the call form):
+	// the instance is written through the leading `out` parameter. Phase R
+	// tranche 2: Thread/Coroutine are value structs, so captures and sret DO
+	// co-occur (the call form's slot staging already handled both; the
+	// fn-value form stages captures in x2-x4 below).
+	const fnval_sret = !mono_name_has_started_traits_rec_pool.at(info).is_class
+	if fnval_sret {
+		const text_850 = "void \{helper_name}(struct \{mono_name} *out, struct nomen_closure *fn\{(if fnval_capture != 0 -> ", \{strs.text(helper_params_field_stores_arg_count_rec_pool.at(fnval_capture).helper_params)}" else -> "")}) {\n"
+		c += text_850
+	} else {
+		const text_852 = "void *\{helper_name}(struct nomen_closure *fn\{(if fnval_capture != 0 -> ", \{strs.text(helper_params_field_stores_arg_count_rec_pool.at(fnval_capture).helper_params)}" else -> "")}) {\n"
+		c += text_852
+	}
+	c += "\tstruct \{struct_name} *a = (struct \{struct_name} *)malloc(sizeof(struct \{struct_name}));\n"
+	c += "\ta->fn = fn;\n"
+	c += result_cell_c(slot_c_type, returns_value_)
+	c += "\ta->cancel_flag = __nomen_cancel_cell_new();\n"
+	c += "\tstruct nomen_future *f = (struct nomen_future *)calloc(1, sizeof(struct nomen_future));\n"
+	c += "\tpthread_mutex_init(&f->mu, NULL);\n"
+	c += "\tpthread_cond_init(&f->cv, NULL);\n"
+	c += "\tf->done = 0;\n"
+	c += "\tf->refs = 1;\n"
+	c += "\tf->cancel_flag = a->cancel_flag;\n"
+	c += "\tf->result_slot = a->result_slot;\n"
+	// dup_result is exactly "the result is a fat string" here; the last
+	// release frees it when never consumed.
+	c += "\tf->slot_fat = \{(if dup_result -> 1 else -> 0)};\n"
+	const text_868 = "\tf->slot_free = \{(if has_text(slot_free) -> "__nomen_spawn_\{id}_slot_free" else -> "NULL")};\n"
+	c += text_868
+	c += "\tf->watch_fail = 0;\n"
+	const text_870 = "\tf->name = \{task_label_c(fn_value)};\n\tf->cancel_seen = 0;\n"
+	c += text_870
+	c += "\tf->fiber_waiters = NULL;\n"
+	c += "\tf->owning_fiber = 0;\n"
+	c += "\ta->future = f;\n"
+	c += "\tstruct nomen_closure *cl = (struct nomen_closure *)malloc(sizeof(struct nomen_closure));\n"
+	c += "\t*cl = \{desc_name};\n"
+	c += "\tcl->env = a;\n"
+	c += "\tcl->owned = 1;\n"
+	c += "\tf->owner_args = cl;\n"
+	if fnval_sret {
+		// The sret destination IS the instance storage — no allocation.
+		c += "\tstruct \{mono_name} *self = out;\n"
+	} else {
+		c += "\tstruct \{mono_name} *self = (struct \{mono_name} *)malloc(sizeof(struct \{mono_name}));\n"
+	}
+	c += "\tmemset(self, 0, sizeof(struct \{mono_name}));\n"
+	switch {
+		case mono_name_has_started_traits_rec_pool.at(info).traits {
+			c += "\tself->_vt = (void **)\{mono_name}_traits;\n"
+		}
+		case fnval_sret {
+			c += "\tself->_vt = (void *)1;\n"
+		}
+	}
+	c += "\tself->task = (unsigned long long)cl;\n"
+	c += "\tself->result_slot = (unsigned long long)a->result_slot;\n"
+	c += "\tself->cancel_flag = (unsigned long long)a->cancel_flag;\n"
+	c += "\tself->future = (unsigned long long)f;\n"
+	if mono_name_has_started_traits_rec_pool.at(info).has_started {
+		c += "\tself->started = 0;\n"
+	}
+	if fnval_capture != 0 {
+		c += strs.join(
+			helper_params_field_stores_arg_count_rec_pool.at(fnval_capture).field_stores,
+			"",
+		)
+	}
+	if !fnval_sret {
+		c += "\treturn self;\n"
+	}
+	c += "}\n"
+	if !has_text(status_pool.at(status).file_scope_c) {
+		status_pool.edit(status).file_scope_c = ""
+	}
+	status_pool.edit(status).file_scope_c += c
+	// --- Assembly: the function value into x0, call the helper ---
+	emit_asm(status, "// function-value spawn construction site \{id} (\{kind})\n")
+	const int resolved_fn = node_pool.at(fn_value).resolved_function
+	switch {
+		case (node_pool.at(fn_value).node_type as int) == N_func {
+			// A lambda literal: the definition + descriptor.
+			build_node__build_aarch64_build_node(fn_value, status)
+		}
+		case resolved_fn != 0 {
+			// A named function / capture-free declaration lambda: its
+			// thunk-backed static descriptor.
+			const desc = materialize_func_value_a64(resolved_fn, status)
+			emit_descriptor_address(status, "x0", desc)
+		}
+		case _ {
+			// A func-typed local: the stored descriptor, MOVED into the task.
+			build_node__build_aarch64_build_node(fn_value, status)
+		}
+	}
+	ensure_newline(status)
+	// A func-typed LOCAL was moved into the task: its scope-exit
+	// free-if-owned arm must skip it.
+	if (node_pool.at(fn_value).node_type as int) == N_value && node_shared_pool.at(fn_value).is_moved {
+		const int name = node_pool.at(fn_value).value_text
+		if status_pool.at(status).moved == 0 {
+			status_pool.edit(status).moved = dicts.new() as int32
+		}
+		const unused = dicts.add_id(status_pool.at(status).moved, name)
+	}
+	// The sret destination (declaration/assignment preset, or a fresh temp
+	// for expression contexts) occupies x0 at the call; the function value
+	// shifts to x1.
+	const fnval_sret_dest = (if fnval_sret -> strs.text(status_pool.at(status).struct_return_buffer_var).copy() else -> NO_STR.copy())
+	const fnval_sret_temp = (if fnval_sret && !has_text(fnval_sret_dest) -> allocate_stack_space(
+		status,
+		get_struct_size(mono_name_place, status),
+		8,
+	) else -> -1)
+	switch {
+		case fnval_sret {
+			const fnval_park = allocate_stack_space(status, 8, 8)
+			emit_asm(status, "str x0, [x29, #\{fnval_park}]\n")
+			build_fn_value_ctor_a64__emit_fnval_sret_dest(
+				fnval_sret,
+				fnval_sret_dest,
+				status,
+				fnval_sret_temp,
+				"x0",
+			)
+			emit_asm(status, "ldr x1, [x29, #\{fnval_park}]\n")
+			if fnval_capture != 0 {
+				// Phase R tranche 2: Thread/Coroutine are value structs, so sret and
+				// the nursery capture now co-occur — the capture frame addresses
+				// ride as trailing helper args (x2-x4).
+				const fnval_nursery_id = ints.last_number(status_pool.at(status).nursery_stack)
+				const fnval_off = (if fnval_nursery_id != NO_INT -> dicts.get_id(
+					status_pool.at(status).nursery_offsets,
+					fnval_nursery_id,
+				) else -> 0)
+				if fnval_off != 0 {
+					emit_asm(
+						status,
+						"add x2, x29, #\{futures_off_count_off_cap_off_rec_pool.at(fnval_off).futures_off}\n",
+					)
+					emit_asm(
+						status,
+						"add x3, x29, #\{futures_off_count_off_cap_off_rec_pool.at(fnval_off).count_off}\n",
+					)
+					emit_asm(
+						status,
+						"add x4, x29, #\{futures_off_count_off_cap_off_rec_pool.at(fnval_off).cap_off}\n",
+					)
+				}
+			}
+		}
+		case fnval_capture != 0 {
+			// Nursery capture addresses ride as trailing helper args (x1-x3; the
+			// user closure occupies x0).
+			const fnval_nursery_id2 = ints.last_number(status_pool.at(status).nursery_stack)
+			const fnval_off2 = (if fnval_nursery_id2 != NO_INT -> dicts.get_id(
+				status_pool.at(status).nursery_offsets,
+				fnval_nursery_id2,
+			) else -> 0)
+			if fnval_off2 != 0 {
+				const fnval_park2 = allocate_stack_space(status, 8, 8)
+				emit_asm(status, "str x0, [x29, #\{fnval_park2}]\n")
+				emit_asm(
+					status,
+					"add x1, x29, #\{futures_off_count_off_cap_off_rec_pool.at(fnval_off2).futures_off}\n",
+				)
+				emit_asm(
+					status,
+					"add x2, x29, #\{futures_off_count_off_cap_off_rec_pool.at(fnval_off2).count_off}\n",
+				)
+				emit_asm(
+					status,
+					"add x3, x29, #\{futures_off_count_off_cap_off_rec_pool.at(fnval_off2).cap_off}\n",
+				)
+				emit_asm(status, "ldr x0, [x29, #\{fnval_park2}]\n")
+			}
+		}
+	}
+	emit_asm(status, "bl _\{helper_name}\n")
+	// Value-struct convention: the instance's ADDRESS is left in x0 for the
+	// consuming context.
+	build_fn_value_ctor_a64__emit_fnval_sret_dest(
+		fnval_sret,
+		fnval_sret_dest,
+		status,
+		fnval_sret_temp,
+		"x0",
+	)
+}
+
+pub func build_fn_value_ctor_a64__each = (int status, string fn) {
+	export_destroy(status, fn)
+}
+
+pub func build_fn_value_ctor_a64__emit_fnval_sret_dest = (
+	bool fnval_sret,
+	string fnval_sret_dest,
+	int status,
+	int fnval_sret_temp,
+	string reg
+) {
+	if !fnval_sret {
+		return
+	}
+	if has_text(fnval_sret_dest) {
+		emit_var_address(status, reg, fnval_sret_dest)
+	} else {
+		emit_asm(status, "add \{reg}, x29, #\{fnval_sret_temp}\n")
+	}
+}
+
+// LEXICAL NURSERY CAPTURE (ASYNC.md), aarch64 backend. The
+// construction helper is companion C and cannot address the enclosing async
+// block's frame, so the assembly passes the three tracking-slot addresses as
+// trailing helper arguments and the helper stores them into the instance's
+// capture fields — the lexical-at-construction counterpart of the C
+// backend's emit_nursery_capture_c. Applies to Thread/Coroutine only (they
+// carry the capture fields).
+pub func nursery_capture_a64 = (int status, int kind, out int) {
+	const nursery_id = ints.last_number(status_pool.at(status).nursery_stack)
+	if nursery_id == NO_INT || (kind != N_Thread && kind != N_Coroutine) {
+		return 0
+	}
+	return make_helper_params_field_stores_arg_count_rec(
+		helper_params = N_3038,
+		field_stores = strs.with_place(
+			strs.with_place(strs.with_place(strs.brief(strs.new()), N_1726), N_1727),
+			N_1728,
+		),
+		arg_count = 3,
+	)
+}
+
+// `WeakHandle<T>(obj)` (STRUCT_PLAN_3 N3), aarch64 backend: a companion-C
+// helper with the PLAIN C ABI — x0 = &out (the handle value the
+// declaration's struct-return machinery points at), x1 = the tracked
+// object — writes the 16-byte handle value.
+pub func build_weak_ctor_a64 = (int node, int status) {
+	ensure_weak_runtime_a64(status)
+	const obj = ints.at(node_shared_pool.at(node).params, 0)
+	const mono = mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))
+	const tracked = (if type_pool.at((node_extra_pool.at(node).function_return_type as int)).name != 0 -> strs.text(type_pool.at((node_extra_pool.at(node).function_return_type as int)).name).copy() else -> "void")
+	const helper_name = "nomen_weak_\{(if status_pool.at(status).spawn_counter != NO_INT -> status_pool.at(status).spawn_counter else -> 0)}_ctor"
+	status_pool.edit(status).spawn_counter = (if status_pool.at(status).spawn_counter != NO_INT -> status_pool.at(status).spawn_counter else -> 0) + 1
+	if !has_text(status_pool.at(status).file_scope_c) {
+		status_pool.edit(status).file_scope_c = ""
+	}
+	// The companion cannot see main.h — declare the registry entry points
+	// (the same reason nomen_str_dup carries a guarded local def). The
+	// prototypes only: WEAK_HEADER (emitted above) already carries the
+	// typedef and the allocator macros.
+	status_pool.edit(status).file_scope_c += WEAK_PROTOTYPES
+	status_pool.edit(status).file_scope_c += "// --- WeakHandle construction (\{mono}) ---\n"
+	status_pool.edit(status).file_scope_c += "void \{helper_name}(struct \{mono} *out, struct \{tracked} *obj) {\n"
+	status_pool.edit(status).file_scope_c += "\tout->id = __nomen_weak_register(obj);\n"
+	status_pool.edit(status).file_scope_c += "\tout->gen = __nomen_weak_gen(out->id);\n"
+	// The 16-byte value ALSO returns in x0/x1: an assignment-context RHS
+	// reads the registers (the declaration context reads through out).
+	status_pool.edit(status).file_scope_c += "\t*out;\n"
+	status_pool.edit(status).file_scope_c += "}\n"
+	emit_asm(status, "// WeakHandle<\{mono}> construction\n")
+	build_node__build_aarch64_build_node(obj, status)
+	ensure_newline(status)
+	// Plain C ABI: x0 = &out (the declaration's struct-return preset — the
+	// assignment form is rejected at check time: a handle binds once), x1 =
+	// obj. Re-derive x0: staging the argument may have clobbered it.
+	const int dest_place = status_pool.at(status).struct_return_buffer_var
+	const dest = strs.text(dest_place).copy()
+	if has_name(dest_place) {
+		emit_asm(status, "mov x1, x0\n")
+		emit_var_address(status, "x0", dest)
+	}
+	emit_asm(status, "bl _\{helper_name}\n")
+}

@@ -1,0 +1,106 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+pub func parse_if_else = (int status, out int) {
+	const if_start = get_index(status)
+	const unused = accept("if", status)
+	const condition = parse_expression(status)
+	const if_else = new_if_else_node(if_start, condition)
+	ints.push(parse_status_pool.at(status).stack, if_else)
+	const if_branch = parse_if_branch(status)
+	if if_branch != 0 {
+		if_else_node_pool.edit(if_else).if_branch = if_branch as int32
+	}
+	if accept("else", status) {
+		// `else if` isn't supported (the docs push `switch` for chained
+		// conditions) — say so instead of a bare `Expected {`, and absorb the
+		// nested chain so the parse recovers without cascades. Only the first
+		// else-if in a chain reports; the rest are the same mistake.
+		var said_else_if = false
+		while true {
+			if peek_current(status) == "if" {
+				if !said_else_if {
+					add_error(
+						mixed.object(status, REC_PARSE_STATUS),
+						"else_if_not_supported",
+						"'else if' isn't supported — use a 'switch' for chained conditions",
+						get_index(status),
+					)
+					said_else_if = true
+				}
+				const unused2 = accept("if", status)
+				const unused3 = parse_expression(status)
+				const branch = parse_if_branch(status)
+				if branch != 0 && node_shared_pool.at(if_else).else_branch == 0 {
+					put_node_else_branch(if_else, branch)
+				}
+				if !accept("else", status) {
+					break
+				}
+				continue
+			}
+			const branch2 = parse_if_branch(status)
+			if branch2 != 0 && node_shared_pool.at(if_else).else_branch == 0 {
+				put_node_else_branch(if_else, branch2)
+			}
+			break
+
+		}
+	}
+	const unused4 = ints.pop(parse_status_pool.at(status).stack)
+	return if_else
+}
+
+pub func parse_if_branch = (int status, out int) {
+	// `=>` is the LAMBDA introducer — never a branch. The old parser
+	// substituted it for `return` here (an undocumented return-from-branch
+	// form); name the fix and recover as `->` (the one-line branch value)
+	// so the branch still yields.
+	const fat_arrow = (if peek_current(status) == "=>" -> get_index(status) else -> NO_INT)
+	if fat_arrow != NO_INT {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"arrow_introduces_lambda",
+			"'=>' introduces a lambda — use '->' for a one-line branch value, or 'return' for a function return",
+			fat_arrow,
+		)
+		const unused = accept("=>", status)
+	}
+	// Full `let`/`->` symmetry: `->` introduces a ONE-LINE branch value and
+	// `let` yields a BLOCK branch's value (the twin of `return` in a lambda
+	// body) — so `if x let "yes"` is not a spelling. Match/switch arms
+	// already reject it; the error recovers by parsing the branch as `->`
+	// so nothing downstream cascades.
+	const let_start = (if peek_current(status) == "let" -> get_index(status) else -> NO_INT)
+	if let_start != NO_INT {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"let_yields_block",
+			"'let' yields a block branch — use '->' for a one-line branch value",
+			let_start,
+		)
+		const unused2 = accept("let", status)
+	}
+	if fat_arrow != NO_INT || let_start != NO_INT || accept("->", status) {
+		const branch_start = get_index(status)
+		const value = parse_arm_value(status)
+		const branch = new_branch_node(branch_start)
+		ints.push(
+			node_shared_pool.at(branch).statements,
+			new_let_node(node_pool.at(value).start, value),
+		)
+		return branch
+	}
+	// Block syntax: { ... }
+	if expect("{", status) {
+		const if_branch = new_branch_node(get_index(status))
+		ints.push(parse_status_pool.at(status).stack, if_branch)
+		parse_statement(status)
+		const unused3 = expect("}", status)
+		const unused4 = ints.pop(parse_status_pool.at(status).stack)
+		return if_branch
+	}
+	return 0
+}

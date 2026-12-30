@@ -1,0 +1,709 @@
+import System
+import build_aarch64::utils
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub var string_counter = NO_INT
+
+pub func init_build_aarch64_build_value_node = () {
+	string_counter = 0
+}
+
+pub func reset_string_counter = () {
+	string_counter = 0
+}
+
+pub func can_encode_as_mov = (string value, out bool) {
+	if value.starts_with("-") {
+		return value.length <= 7
+	}
+	if value.starts_with("+") {
+		return value.length <= 6
+	}
+	return value.length <= 5
+}
+
+pub func emit_immediate = (string reg, string value, int status) {
+	// Every arm below ends its line: a leaf emit that leaves the buffer
+	// unterminated glues onto the next emit (`mov x0, #90ldr x8, …` — the
+	// asm reader rejects it).
+	// A float literal: a decimal point, or an exponent (`1e300` — the
+	// checker types it float; `mov` can't take it).
+	if value.contains(".") || regexes.test(regex(964, "^[+-]?\\d+[eE][+-]?\\d+$", ""), value) {
+		const label = "_float_lit_\{bump(ref string_counter, 1)}"
+		const unused = dicts.set_id(
+			status_pool.at(status).float_literals,
+			strs.place(label),
+			strs.place(value),
+		)
+		emit_asm(status, "adr \{reg}, \{label}\n")
+		emit_asm(status, "ldr \{reg}, [\{reg}]\n")
+		return
+	}
+	const num = digits_value(value, 10)
+	if num != NOT_A_NUMBER && can_encode_as_mov(value) {
+		switch {
+			case num >= 0 && num <= 65535 {
+				emit_asm(status, "mov \{reg}, #\{value}\n")
+			}
+			case num < 0 && num >= (-65536) {
+				emit_asm(status, "movn \{reg}, #\{(0 - num) - 1}\n")
+			}
+			case _ {
+				emit_asm(status, "ldr \{reg}, =\{value}\n")
+			}
+		}
+	} else {
+		emit_asm(status, "ldr \{reg}, =\{value}\n")
+	}
+}
+
+pub func is_literal__build_aarch64_build_value_node = (string value, out bool) {
+	return is_int_literal(value) || regexes.test(
+		regex(75, "^(\\+|-)*\\d+.\\d+([eE](\\+|-)?\\d+)?$", ""),
+		value,
+	) || regexes.test(regex(76, "^(\\+|-)*\\d+[eE](\\+|-)?\\d+$", ""), value) || value == "true" || value == "false"
+}
+
+// Load instruction that dereferences a pointer (in `reg`) to a value of
+// `type_name`, placing the sign/zero-extended result in x0. Used for `ref T`
+// params: the param slot/register holds an 8-byte pointer, and the pointed-to
+// value must be read with T's width (e.g. `ldrb` for `ref bool`).
+pub func deref_load_instr = (string reg, int type_name_, out string) {
+	const size = aarch64_size(type_name_)
+	const signed_ = is_signed_int_type(type_name_)
+	if size == 1 {
+		return (if signed_ -> "ldrsb x0, [\{reg}]\n" else -> "ldrb w0, [\{reg}]\n")
+	}
+	if size == 2 {
+		return (if signed_ -> "ldrsh x0, [\{reg}]\n" else -> "ldrh w0, [\{reg}]\n")
+	}
+	if size == 4 {
+		return (if signed_ -> "ldrsw x0, [\{reg}]\n" else -> "ldr w0, [\{reg}]\n")
+	}
+	return "ldr x0, [\{reg}]\n"
+}
+
+// Whether a `ref`/`var` pointee of `node`'s type is the fat (ptr, len)
+//  string pair — the pair a deref must load BOTH halves of (a plain-width
+//  deref leaves x1 holding whatever the previous expression built, so a
+//  concat's left operand read as a 1-byte prefix of the target).
+//  `ref string target` + `target + "x"` was the shape.
+pub func is_string_pointee = (int node, out bool) {
+	const int t = node_pool.at(node).type_
+	return t != 0 && (type_pool.at(t).name as int) == N_string && type_is_view(t) != TRI_TRUE && type_is_array(t) != TRI_TRUE && !type_pool.at(t).is_pointer
+}
+
+// Dereference the fat string pair at `base` (a register holding
+//  `nomen_string*`) into (x0, x1). The len load comes FIRST when the base is
+//  x0 itself — reloading the ptr half overwrites the only copy of the
+//  pointer.
+pub func emit_string_pair_deref = (string base, int status) {
+	if base == "x0" {
+		emit_asm(status, "ldr x1, [x0, #8]\n")
+		emit_asm(status, "ldr x0, [x0]\n")
+	} else {
+		emit_asm(status, "ldr x0, [\{base}]\n")
+		emit_asm(status, "ldr x1, [\{base}, #8]\n")
+	}
+}
+
+pub func build_value_node__build_aarch64_build_value_node = (int node, int status) {
+	var kept = 0
+	var kept2 = NO_INT
+	var kept3 = 0
+	var kept4 = 0
+	var kept5 = 0
+	var kept6 = 0
+	var kept7 = 0
+	var kept8 = 0
+	var kept9 = 0
+	var kept10 = 0
+	var kept11 = NO_INT
+	var kept12 = ""
+	const int original_value_place = node_pool.at(node).value_text
+	const original_value = strs.text(original_value_place).copy()
+	// The checker-synthesized zeroed-struct swap value (`is_struct_zero`):
+	// materialize a zeroed stack temp (the enum-with-data shorthand's temp
+	// treatment, minus the tag) and leave its ADDRESS in x0 — the same
+	// sret-shaped result a constructor call leaves, so the swap consumers
+	// struct-copy from it unchanged. Must precede every literal rule (the
+	// "0" payload is not an int).
+	if value_node_pool.at(node).is_struct_zero {
+		const struct_size = get_struct_size(
+			strs.find_place(mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))),
+			status,
+		)
+		const temp_offset = allocate_stack_space(status, struct_size)
+		{
+			var off = 0
+			while off < struct_size; off += 8 {
+				emit_asm(status, "str xzr, [x29, #\{temp_offset + off}]\n")
+
+			}
+		}
+		emit_asm(status, "add x0, x29, #\{temp_offset}\n")
+		return
+	}
+	// The `self` keyword reads the `_self` local — but ONLY the bare keyword:
+	// a substring rewrite corrupts string literals and identifiers that
+	// merely contain "self" (`"myself"`, a variable named `selfish`).
+	var value = (if (node_pool.at(node).value_text as int) == N_self -> "_self" else -> strs.text(node_pool.at(node).value_text).copy())
+	// Full-unroll index substitution (ASM_PLAN_2 tranche E): inside an
+	// unrolled copy, reads of the induction become immediate loads — the
+	// copy's value is a compile-time constant.
+	const const_idx = dicts.number_id(status_pool.at(status).induction_const, original_value_place)
+	if const_idx != NO_INT {
+		emit_asm(status, "mov x0, #\{const_idx}\n")
+		return
+	}
+	// A top-level non-primitive `const` (e.g. geometry-type constants like
+	// `DEFAULT_PARAMS`) is inlined at every use site rather than emitted as a
+	// module-scope global — the initializer is typically a struct constructor
+	// call, which would emit bare instructions at module scope that never run.
+	// Build the const's initializer in place; named-field overrides are
+	// applied by the caller via `emit_field_overrides`.
+	const inlined = dicts.get_id(status_pool.at(status).top_level_consts, original_value_place)
+	if node_pool.at(inlined).value != 0 {
+		// A string `+` chain of literals/other consts folds to one literal
+		// (see fold_string_const) — otherwise every use rebuilds the chain.
+		build_node__build_aarch64_build_node(
+			(if keep(
+				ref kept,
+				fold_string_const(inlined, status_pool.at(status).top_level_consts),
+			) != 0 -> kept else -> (node_pool.at(inlined).value as int)),
+			status,
+		)
+		return
+	}
+	const moved = moved_enum(node, status)
+	if moved != 0 {
+		const size = get_enum_size(
+			node_pool.at((enum_node_is_param_is_ref_rec_pool.at(moved).enum_node as int)).name,
+			status,
+		)
+		const temp = allocate_stack_space(status, size, 8)
+		const slot = new_value_node(
+			node_pool.at(node).start,
+			strs.text(node_pool.at(node).value_text).copy(),
+			node_pool.at(node).type_,
+		)
+		emit_address_of(slot, status)
+		ensure_newline(status)
+		emit_asm(status, "add x1, x29, #\{temp}\n")
+		emit_struct_copy("x0", "x1", 0, size, status)
+		if !enum_node_is_param_is_ref_rec_pool.at(moved).is_param {
+			emit_asm(status, "mov x9, #\{MOVED_ENUM_TAG}\n")
+			emit_asm(status, "str x9, [x0]\n")
+		}
+		emit_asm(status, "add x0, x29, #\{temp}\n")
+		if enum_node_is_param_is_ref_rec_pool.at(moved).is_param {
+			emit_enum_payload_strdups_at(
+				status,
+				node_pool.at((enum_node_is_param_is_ref_rec_pool.at(moved).enum_node as int)).name,
+				"x0",
+			)
+			emit_asm(status, "add x0, x29, #\{temp}\n")
+		}
+		return
+	}
+	if node_extra_pool.at(node).is_enum_shorthand {
+		const found_ = find_enum_for_case(value, status)
+		if found_ != 0 {
+			const int enum_node = enum_node_case_name_rec_pool.at(found_).enum_node
+			const int case_name = enum_node_case_name_rec_pool.at(found_).case_name
+			const idx = get_enum_case_index__find_index(
+				node_extra_pool.at(enum_node).cases_list,
+				case_name,
+			)
+			if idx >= 0 {
+				// The tag VALUE is the case's declaration index (a case mono's
+				// single case sits at position 0 but carries the base tag).
+				const case_index = (if keep(
+					ref kept2,
+					node_extra_pool.at(ints.at(
+						node_extra_pool.at(enum_node).cases_list,
+						idx,
+					)).tag_index,
+				) != NO_INT -> kept2 else -> idx)
+				// For an enum with associated data, even a no-arg case must
+				// produce a multi-word temp (tag at +0, zeroed payload) so the
+				// caller can struct-copy the full value. A simple enum emits
+				// the tag immediate directly.
+				if enum_node_has_associated_data(enum_node) {
+					const enum_size = get_enum_size(node_pool.at(enum_node).name, status)
+					const temp_offset2 = allocate_stack_space(status, enum_size)
+					emit_asm(status, "mov x9, #\{case_index}\n")
+					emit_asm(status, "str x9, [x29, #\{temp_offset2}]\n")
+					{
+						var off2 = 8
+						while off2 < enum_size; off2 += 8 {
+							emit_asm(status, "str xzr, [x29, #\{temp_offset2 + off2}]\n")
+
+						}
+					}
+					emit_asm(status, "add x0, x29, #\{temp_offset2}\n")
+				} else {
+					emit_asm(status, "mov x0, #\{case_index}\n")
+				}
+				return
+			}
+		}
+		const bitset_node = build_value_node__build_aarch64_build_value_node__find(
+			status_pool.at(status).bitsets,
+			value,
+		)
+		if bitset_node != 0 {
+			const case_name2 = text_substring(
+				value,
+				strs.text(node_pool.at(bitset_node).name).length + 1,
+			)
+			const case_index2 = strs.index_of_place(
+				node_extra_pool.at(bitset_node).cases,
+				strs.find_place(case_name2),
+			)
+			if case_index2 >= 0 {
+				// Evaluated constant — see the access path above.
+				emit_asm(status, "mov x0, #\{bit_power(2, case_index2)}\n")
+				return
+			}
+		}
+	}
+	switch {
+		case value == "true" {
+			value = "1"
+		}
+		case value == "false" {
+			value = "0"
+		}
+		case value == "null" {
+			value = "0"
+		}
+	}
+	// Check param regs with both original and replaced name
+	var paramReg = strs.text(dicts.get_id(
+		status_pool.at(status).function_param_regs,
+		original_value_place,
+	)).copy()
+	if !has_text(paramReg) {
+		paramReg = strs.text(dicts.get_id(
+			status_pool.at(status).function_param_regs,
+			strs.find_place(value),
+		)).copy()
+	}
+	// The `string` struct's by-value self rides as the (x19, x20) pair
+	// (ptr, len) — see build_struct_node's string-self prologue.
+	if paramReg == "x19" && (original_value_place == N_self || value == "_self") && (node_pool.at((status_pool.at(status).current_struct as int)).name as int) == N_string {
+		emit_asm(status, "mov x0, x19\n")
+		emit_asm(status, "mov x1, x20\n")
+		return
+	}
+	if has_text(paramReg) {
+		switch {
+			case original_value_place == N_self || value == "_self" {
+				// self is always the struct address, don't dereference
+				if paramReg != "x0" {
+					emit_asm(status, "mov x0, \{paramReg}\n")
+				}
+			}
+			case type_pool.at(node_pool.at(node).type_).is_pointer {
+				// A `ptr T` param is a bare machine word in its register.
+				if paramReg != "x0" {
+					emit_asm(status, "mov x0, \{paramReg}\n")
+				}
+			}
+			case dicts.has_id(
+				status_pool.at(status).function_param_vars,
+				original_value_place,
+			) || dicts.has_id(status_pool.at(status).function_param_vars, strs.find_place(value)) || dicts.has_id(status_pool.at(status).function_ref_params, original_value_place) || dicts.has_id(status_pool.at(status).function_ref_params, strs.find_place(value)) {
+				const int param_type_name = type_pool.at((node_pool.at(node).type_ as int)).name
+				// A trait-typed value is a POINTER (vtable-bearing instance), like
+				// a class — the register holds the value itself; only non-class/
+				// non-trait var/ref params ride the pointer-to-storage deref.
+				const is_class = (if mixed.truthy(keep(
+					ref kept5,
+					(if mixed.truthy(keep(
+						ref kept4,
+						(if keep(
+							ref kept3,
+							(if has_name(param_type_name) -> is_class_type__find(structs_named(
+								status_pool.at(status).structs,
+								param_type_name,
+							)) else -> 0),
+						) != 0 -> mixed.node(kept3) else -> mixed.flag(!(!has_name(param_type_name)) && build_value_node__build_aarch64_build_value_node__find_2(status_pool.at(status).traits, param_type_name) != 0)),
+					)) -> kept4 else -> mixed.flag(!(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(value))))),
+				)) -> kept5 else -> mixed.flag(!(!dicts.has_id(status_pool.at(status).class_vars, original_value_place))))
+				switch {
+					case mixed.truthy(is_class) {
+						if paramReg != "x0" {
+							emit_asm(status, "mov x0, \{paramReg}\n")
+						}
+					}
+					case is_string_pointee(node) {
+						// `ref string` param in a register: the pointee is the fat
+						// (ptr, len) pair — load BOTH halves (a plain-width deref
+						// leaves x1 holding whatever the previous operand built).
+						emit_string_pair_deref(paramReg, status)
+					}
+					case _ {
+						emit_asm(status, deref_load_instr(paramReg, param_type_name))
+					}
+				}
+			}
+			case _ {
+				// const param - value in register
+				if paramReg != "x0" {
+					emit_asm(status, "mov x0, \{paramReg}\n")
+				}
+			}
+		}
+		return
+	}
+	if is_literal__build_aarch64_build_value_node(value) {
+		emit_immediate("x0", to_decimal_string(value), status)
+		return
+	}
+	if value.starts_with("'") && value.ends_with("'") {
+		// The tokenizer leaves escape pairs raw (`'\\'`, `'\n'`, `'\xNN'`);
+		// decode them here the same way the C backend does.
+		const char_code = decode_char_literal(value)
+		if char_code != NO_INT {
+			if char_code <= 65535 {
+				emit_asm(status, "mov x0, #\{char_code}\n")
+			} else {
+				emit_asm(status, "ldr x0, =\{char_code}\n")
+			}
+			return
+		}
+	}
+	if value.starts_with("\"") {
+		const label = "_str_\{bump(ref string_counter, 1)}"
+		const unused = dicts.set_id(
+			status_pool.at(status).strings,
+			strs.place(label),
+			strs.place(value),
+		)
+		// Fat string: the literal is the (ptr, len) pair — the length is the
+		// unescaped byte count, computed at compile time (no strlen).
+		emit_asm(status, "adr x0, \{label}\n")
+		emit_asm(status, "mov x1, #\{string_literal_length(value)}\n")
+		return
+	}
+	// A captured outer name inside a capturing lambda (CLOSURE.md Phase 2):
+	// load the env pointer from its frame slot and the capture's field from
+	// the env. The checker records a capture only when the reference resolves
+	// to the outer value, so a nearer param/local can't be shadowed — guard
+	// anyway.
+	if dicts.has_id(
+		status_pool.at(status).closure_env_offsets,
+		strs.find_place(value),
+	) && !dicts.has_id(status_pool.at(status).function_param_regs, strs.find_place(value)) {
+		const off3 = dicts.number_id(
+			status_pool.at(status).closure_env_offsets,
+			strs.find_place(value),
+		)
+		emit_asm(status, "ldr x9, [x29, #\{status_pool.at(status).closure_env_slot}]\n")
+		const cap_struct = branching_join__find_2(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at((node_pool.at(node).type_ as int)).name,
+		))
+		if cap_struct != 0 && !node_extra_pool.at(cap_struct).is_class {
+			// A captured value struct is read by ADDRESS (its env field is the
+			// struct's bytes), matching how local struct values are used.
+			emit_asm(status, "add x0, x9, #\{off3}\n")
+		} else {
+			emit_asm(status, "ldr x0, [x9, #\{off3}]\n")
+			// A captured string is a fat (ptr, len) pair in the env — load the
+			// len half too.
+			if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(node).type_) != TRI_TRUE && type_is_array(node_pool.at(node).type_) != TRI_TRUE {
+				emit_asm(status, "ldr x1, [x9, #\{off3 + 8}]\n")
+			}
+		}
+		return
+	}
+	// Function reference - need the address. A nested function emits under
+	// its uniquified label (stamped via resolved_function at check time).
+	if (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_func {
+		const func_offset = dicts.number_id(
+			status_pool.at(status).stack_offsets,
+			strs.find_place(value),
+		)
+		switch {
+			case func_offset != NO_INT {
+				// The slot holds a closure descriptor (CLOSURE.md).
+				emit_asm(status, "ldr x0, [x29, #\{func_offset}]\n")
+			}
+			case node_pool.at(node).resolved_function != 0 {
+				// A named function as a VALUE materializes its closure
+				// descriptor — a bare code address can't carry the env.
+				const desc = materialize_func_value_a64(
+					node_pool.at(node).resolved_function,
+					status,
+				)
+				emit_descriptor_address(status, "x0", desc)
+			}
+			case _ {
+				emit_asm(
+					status,
+					"adr x0, \{emission_label((if node_pool.at(node).resolved_function != 0 -> (node_pool.at(node).resolved_function as int) else -> make_node_name(name = strs.place(value))))}\n",
+				)
+			}
+		}
+		return
+	}
+	// Variable reference - check register allocation first, then stack offset
+	const alloc_reg_place = dicts.get_id(
+		status_pool.at(status).register_allocations,
+		strs.find_place(value),
+	)
+	const alloc_reg = strs.text(alloc_reg_place).copy()
+	if has_name(alloc_reg_place) {
+		if type_pool.at(node_pool.at(node).type_).is_pointer {
+			// A `ptr T` local promoted to a register holds the address itself.
+			if alloc_reg_place != N_x0 {
+				emit_asm(status, "mov x0, \{alloc_reg}\n")
+			}
+			return
+		}
+		if dicts.has_id(
+			status_pool.at(status).function_ref_params,
+			strs.find_place(value),
+		) || dicts.has_id(status_pool.at(status).function_ref_params, original_value_place) {
+			if alloc_reg_place != N_x0 {
+				emit_asm(status, "mov x0, \{alloc_reg}\n")
+			}
+			const int param_type_name2 = type_pool.at((node_pool.at(node).type_ as int)).name
+			// Trait-typed values are pointers like classes — no deref (see the
+			// paramReg branch above).
+			const is_class2 = (if mixed.truthy(keep(
+				ref kept8,
+				(if mixed.truthy(keep(
+					ref kept7,
+					(if keep(
+						ref kept6,
+						(if has_name(param_type_name2) -> is_class_type__find(structs_named(
+							status_pool.at(status).structs,
+							param_type_name2,
+						)) else -> 0),
+					) != 0 -> mixed.node(kept6) else -> mixed.flag(!(!has_name(param_type_name2)) && build_value_node__build_aarch64_build_value_node__find_2(status_pool.at(status).traits, param_type_name2) != 0)),
+				)) -> kept7 else -> mixed.flag(!(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(value))))),
+			)) -> kept8 else -> mixed.flag(!(!dicts.has_id(status_pool.at(status).class_vars, original_value_place))))
+			if !mixed.truthy(is_class2) {
+				if is_string_pointee(node) {
+					// The pointee is the fat (ptr, len) pair — load both
+					// halves (see the paramReg branch above).
+					emit_string_pair_deref("x0", status)
+				} else {
+					emit_asm(status, deref_load_instr("x0", param_type_name2))
+				}
+			}
+		} else {
+			if alloc_reg_place != N_x0 {
+				if alloc_reg.starts_with("d") {
+					emit_asm(status, "fmov x0, \{alloc_reg}\n")
+				} else {
+					emit_asm(status, "mov x0, \{alloc_reg}\n")
+				}
+			}
+		}
+		return
+	}
+	var offset = dicts.number_id(status_pool.at(status).stack_offsets, strs.find_place(value))
+	if offset == NO_INT && value != original_value {
+		offset = dicts.number_id(status_pool.at(status).stack_offsets, original_value_place)
+	}
+	if offset != NO_INT {
+		const type_name_ = (if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) -> strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).copy() else -> "")
+		const is_array = type_is_array(node_pool.at(node).type_) == TRI_TRUE || false
+		if type_pool.at(node_pool.at(node).type_).is_pointer {
+			// A `ptr T` local is a single 8-byte word: the address itself.
+			emit_asm(status, "ldr x0, [x29, #\{offset}]\n")
+			return
+		}
+		const is_ref_ = tri(dicts.has_id(
+			status_pool.at(status).function_ref_params,
+			strs.find_place(value),
+		) || dicts.has_id(status_pool.at(status).function_ref_params, original_value_place))
+		const int param_type_name3 = type_pool.at((node_pool.at(node).type_ as int)).name
+		const is_class3 = (if mixed.truthy(keep(
+			ref kept10,
+			(if keep(
+				ref kept9,
+				(if has_name(param_type_name3) -> is_class_type__find(structs_named(
+					status_pool.at(status).structs,
+					param_type_name3,
+				)) else -> 0),
+			) != 0 -> mixed.node(kept9) else -> mixed.flag(!(!dicts.has_id(status_pool.at(status).class_vars, strs.find_place(value))))),
+		)) -> kept10 else -> mixed.flag(!(!dicts.has_id(status_pool.at(status).class_vars, original_value_place))))
+		switch {
+			case is_array {
+				// A heap-array variable (from `Array.with(...)`, a call result,
+				// etc. — tracked in `heap_array_vars`) stores a POINTER to the
+				// heap buffer in its slot. A value use (return, function arg,
+				// assignment RHS) wants that pointer loaded, not the slot's
+				// address. Stack arrays (literals / fixed-size) keep the
+				// `add x0, x29, #offset` form: their slot IS the inline elements,
+				// and by-reference passes (e.g. to an array param) want &slot.
+				if dicts.has_id(status_pool.at(status).heap_array_vars, strs.find_place(value)) {
+					emit_asm(status, "ldr x0, [x29, #\{offset}]\n")
+				} else {
+					emit_asm(status, "add x0, x29, #\{offset}\n")
+				}
+			}
+			case build_value_node__build_aarch64_build_value_node__find_3(
+				status_pool.at(status).enums,
+				strs.find_place(type_name_),
+			) != 0 {
+				// An enum-with-data local is a multi-word (tag + payload) blob —
+				// a value reference (return, assignment RHS, argument) passes its
+				// ADDRESS so consumers struct-copy the full value. The generic
+				// scalar path below would load only the 8-byte tag word.
+				// (A `ref` parameter's slot already holds that address.)
+				emit_asm(
+					status,
+					"\{(if is_ref_ == TRI_TRUE -> "ldr x0, [x29" else -> "add x0, x29")}, #\{offset}\{(if is_ref_ == TRI_TRUE -> "]" else -> "")}\n",
+				)
+			}
+			case type_name_ == "string" && is_ref_ != TRI_TRUE && (value == "_self" || original_value_place == N_self) && (node_pool.at((status_pool.at(status).current_struct as int)).name as int) == N_string && !dicts.has_id(
+				status_pool.at(status).function_param_regs,
+				N_self,
+			) {
+				// `ref self` on the string struct: the slot holds the RAW incoming
+				// &receiver (one word — never the pair the by-value convention
+				// spills), so the fat value is rebuilt by dereferencing it.
+				emit_asm(status, "ldr x9, [x29, #\{offset}]\n")
+				emit_asm(status, "ldr x0, [x9]\n")
+				emit_asm(status, "ldr x1, [x9, #8]\n")
+			}
+			case type_name_ == "string" && is_ref_ != TRI_TRUE {
+				// Fat string slot: load the (ptr, len) pair.
+				const unused2 = emit_string_pair_load(status, strs.find_place(value))
+			}
+			case is_ref_ == TRI_TRUE && !mixed.truthy(is_class3) {
+				// The slot holds an 8-byte pointer to the caller's storage. Load
+				// the pointer, then dereference with the pointed-to value's width
+				// (e.g. `ldrb` for `ref bool`) — NOT the 8-byte `ldr` used before.
+				emit_asm(status, "ldr x0, [x29, #\{offset}]\n")
+				if is_string_pointee(node) {
+					// The pointee is the fat (ptr, len) pair — load both halves
+					// (a plain-width deref leaves x1 holding the previous
+					// expression's value: a concat's left operand read as a
+					// 1-byte prefix of the target — `target = target + "x"` in a
+					// `ref T target` body produced "sx" for "seed").
+					emit_string_pair_deref("x0", status)
+				} else {
+					emit_asm(status, deref_load_instr("x0", strs.find_place(type_name_)))
+				}
+			}
+			case _ {
+				const size2 = aarch64_size(strs.find_place(type_name_))
+				const signed_ = is_signed_type(strs.find_place(type_name_))
+				switch {
+					case size2 == 1 {
+						emit_asm(
+							status,
+							(if signed_ -> "ldrsb x0, [x29, #\{offset}]\n" else -> "ldrb w0, [x29, #\{offset}]\n"),
+						)
+					}
+					case size2 == 2 {
+						emit_asm(
+							status,
+							(if signed_ -> "ldrsh x0, [x29, #\{offset}]\n" else -> "ldrh w0, [x29, #\{offset}]\n"),
+						)
+					}
+					case size2 == 4 {
+						emit_asm(
+							status,
+							(if signed_ -> "ldrsw x0, [x29, #\{offset}]\n" else -> "ldr w0, [x29, #\{offset}]\n"),
+						)
+					}
+					case _ {
+						emit_asm(status, "ldr x0, [x29, #\{offset}]\n")
+					}
+				}
+			}
+		}
+	} else {
+		const type_name_2 = (if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) -> strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).copy() else -> "")
+		const is_array2 = type_is_array(node_pool.at(node).type_) == TRI_TRUE || false
+		switch {
+			case is_array2 {
+				emit_asm(status, "adr x0, \{value}\n")
+			}
+			case type_name_2 == "string" && dicts.has_id(
+				status_pool.at(status).string_literal_names,
+				strs.find_place(value),
+			) {
+				// A named folded-const string literal: the label's byte length was
+				// recorded when the data was emitted (string_literal_lengths).
+				const len = (if keep(
+					ref kept11,
+					dicts.number_id(
+						status_pool.at(status).string_literal_lengths,
+						strs.find_place(value),
+					),
+				) != NO_INT -> kept11 else -> 0)
+				emit_asm(
+					status,
+					"adr x0, \{(if keep_some(ref kept12, strs.text(dicts.get_id(status_pool.at(status).string_literal_labels, strs.find_place(value)))) -> kept12.copy() else -> value.copy())}\n",
+				)
+				emit_asm(status, "mov x1, #\{len}\n")
+			}
+			case type_name_2 == "string" && type_is_view(node_pool.at(node).type_) != TRI_TRUE {
+				// A module-scope string global: the fat pair lives at the symbol.
+				emit_asm(status, "adr x9, \{value}\nldp x0, x1, [x9]\n")
+			}
+			case _ {
+				emit_asm(status, "adr x0, \{value}\n")
+				emit_asm(status, deref_load_instr("x0", strs.find_place(type_name_2)))
+			}
+		}
+	}
+}
+
+pub func build_value_node__build_aarch64_build_value_node__find = (
+	int list,
+	string value,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if value.starts_with(strs.text(node_pool.at(b).name) + "_") {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_value_node__build_aarch64_build_value_node__find_2 = (
+	int list,
+	int param_type_name,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if param_type_name == (node_pool.at(t).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_value_node__build_aarch64_build_value_node__find_3 = (
+	int list,
+	int type_name_,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if type_name_ == (node_pool.at(e).name as int) && enum_node_has_associated_data(e) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

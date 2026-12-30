@@ -1,0 +1,145 @@
+import System
+import build_aarch64::utils
+import runtime
+
+pub var label_counter__build_aarch64_build_if_else_node = NO_INT
+
+pub func init_build_aarch64_build_if_else_node = () {
+	label_counter__build_aarch64_build_if_else_node = 0
+}
+
+pub func reset_label_counter__build_aarch64_build_if_else_node = () {
+	label_counter__build_aarch64_build_if_else_node = 0
+}
+
+// Allocate the next if-statement label number (shared with the NIR-driven
+//  emission path so both produce identical label numbering).
+pub func next_if_label = (out int) {
+	return bump(ref label_counter__build_aarch64_build_if_else_node, 1)
+}
+
+pub func build_if_else_node__build_aarch64_build_if_else_node = (
+	int node,
+	int status,
+	int nir = 0
+) {
+	const unused = with_dest_hints_parked(status, func(out int) {
+			build_if_else_node__build_aarch64_build_if_else_node__each(node, status, nir)
+			return 0
+		})
+	return
+}
+
+pub func build_if_else_node__build_aarch64_build_if_else_node__each = (
+	int node,
+	int status,
+	int nir
+) {
+	build_if_else_node_inner(node, status, nir)
+}
+
+pub func build_if_else_node_inner = (int node, int status, int nir = 0) {
+	// An if with no condition is an internal-invariant violation: the checker
+	// never produces one (every IfElseNode is parsed or desugared with a
+	// condition). The historic Init-main desugar residue routed a malformed
+	// node here and TypeError'd the build driver with no diagnosis. This is
+	// the ground-truth backstop — the build fails with the offending node
+	// instead of crashing.
+	if node_shared_pool.at(node).condition == 0 {
+		if status_pool.at(status).build_errors == 0 {
+			status_pool.edit(status).build_errors = ints.new() as int32
+		}
+		ints.push(
+			status_pool.at(status).build_errors,
+			make_compile_error_message_start(
+				message = "aarch64 cannot build an if with no condition — an unlowered if node reached the emitter (internal-invariant violation)",
+				start = node_pool.at(node).start,
+			),
+		)
+		return
+	}
+	const label = next_if_label()
+	const old_scoped_declarations = enter_scope_frame(status)
+	// Branch-aware condition lowering: comparisons branch directly off the
+	// operand `cmp` instead of materializing a 0/1 into x0 first.
+	emit_cond_branch(
+		node_shared_pool.at(node).condition,
+		(if node_shared_pool.at(node).else_branch != 0 -> "else_\{label}" else -> "end_\{label}"),
+		false,
+		status,
+	)
+	ensure_newline(status)
+	// Snapshot the Buffer data-pointer cache before the conditional so each
+	// branch starts from the dominating (pre-branch) state. A cache entry
+	// loaded inside one branch is dropped on restore, which is sound: it is
+	// not valid in a sibling branch that may not have executed the load.
+	const int pre_cache = status_pool.at(status).buffer_data_cache
+	const int pre_array_cache = status_pool.at(status).array_ptr_cache
+	// heap_string_fields records are per-path "may be heap" facts. Each
+	// branch gets a copy of the pre-branch set — the then branch's records
+	// describe a path that did not run when the else branch builds, and
+	// trusting them made the else branch's store free the still-constructed
+	// literal as heap. The join keeps the union (a field recorded by EITHER
+	// branch holds heap on that path, so the scope-exit reclaim must cover
+	// both); mirroring the C backend's build_if_else_node.
+	const int pre_heap_string_fields = status_pool.at(status).heap_string_fields
+	if node_shared_pool.at(node).else_branch != 0 {
+		// Each branch is its OWN scope: a `then`-branch local (e.g. a heap
+		// string) must not stay visible while the `else` branch builds, or a
+		// `return`/fall-through cleanup in the else branch would free it a
+		// second time (it was already released at the then-branch's end).
+		const then_frame = enter_scope_frame(status)
+		status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
+		status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+		status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
+		build_block_with_cursor__build_aarch64_emit_nir(
+			if_else_node_pool.at(node).if_branch,
+			mixed.as_array(any_then_branch(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+			status,
+		)
+		const int then_fields = status_pool.at(status).heap_string_fields
+		exit_scope_frame(status, then_frame)
+		emit_asm(status, "b end_\{label}\n")
+		emit_asm(status, "else_\{label}:\n")
+		const else_frame = enter_scope_frame(status)
+		status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
+		status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+		status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
+		build_block_with_cursor__build_aarch64_emit_nir(
+			node_shared_pool.at(node).else_branch,
+			mixed.as_array(any_else_branch(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+			status,
+		)
+		const int else_fields = status_pool.at(status).heap_string_fields
+		exit_scope_frame(status, else_frame)
+		const merged = dicts.duplicate(pre_heap_string_fields)
+		var entry = dicts.next(then_fields, -1)
+		while entry >= 0; entry = dicts.next(then_fields, entry) {
+			const key = dicts.key_id(then_fields, entry)
+			const unused = dicts.add_id(merged, key)
+		}
+		var entry2 = dicts.next(else_fields, -1)
+		while entry2 >= 0; entry2 = dicts.next(else_fields, entry2) {
+			const key2 = dicts.key_id(else_fields, entry2)
+			const unused2 = dicts.add_id(merged, key2)
+		}
+		status_pool.edit(status).heap_string_fields = merged as int32
+	} else {
+		if if_else_node_pool.at(node).if_branch != 0 {
+			const then_frame2 = enter_scope_frame(status)
+			status_pool.edit(status).buffer_data_cache = dicts.duplicate(pre_cache) as int32
+			status_pool.edit(status).array_ptr_cache = dicts.duplicate(pre_array_cache) as int32
+			status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
+			build_block_with_cursor__build_aarch64_emit_nir(
+				if_else_node_pool.at(node).if_branch,
+				mixed.as_array(any_then_branch(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+				status,
+			)
+			exit_scope_frame(status, then_frame2)
+		}
+	}
+	status_pool.edit(status).buffer_data_cache = pre_cache as int32
+	status_pool.edit(status).array_ptr_cache = pre_array_cache as int32
+	emit_asm(status, "end_\{label}:\n")
+	exit_scope_frame(status, old_scoped_declarations)
+}

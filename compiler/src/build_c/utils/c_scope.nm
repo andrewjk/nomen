@@ -1,0 +1,370 @@
+import System
+import build_common
+import check
+import nodes
+import runtime
+
+// Begin a new C scope frame: allocate a fresh declarations array, push it onto
+// c_scope_stack, and make it the active scoped_declarations. Returns the frame
+// so the caller can assign it to status.scoped_declarations (mirroring the
+// existing save/restore idiom). Pair with leave_c_scope at scope exit.
+pub func enter_c_scope = (int status, out int) {
+	const frame = ints.new()
+	if status_pool.at(status).c_scope_stack == 0 {
+		status_pool.edit(status).c_scope_stack = ints.new() as int32
+	}
+	ints.push(status_pool.at(status).c_scope_stack, frame)
+	// class_vars joins the copy-on-enter group (mirroring the aarch64
+	// backend's stack_offsets_frames): the set is name-keyed, so a
+	// declaration inside this frame must not permanently overwrite an
+	// enclosing scope's entry, and a sibling scope must never inherit this
+	// frame's entries. Without the copy, a class-backed trait local's
+	// pointer-storage entry leaked into a same-named value-struct-backed
+	// sibling (`var T s = Dog()` then `var T s = Drone()`), whose vtable
+	// dispatch then passed the struct by value where its instance pointer
+	// was expected — a clang type error (or worse).
+	if status_pool.at(status).class_vars_frames == 0 {
+		status_pool.edit(status).class_vars_frames = ints.new() as int32
+	}
+	ints.push(
+		status_pool.at(status).class_vars_frames,
+		(if status_pool.at(status).class_vars != 0 -> (status_pool.at(status).class_vars as int) else -> dicts.new()),
+	)
+	status_pool.edit(status).class_vars = dicts.duplicate(status_pool.at(status).class_vars) as int32
+	// The array sets are keyed by name too (a `List a` after a block's
+	// `Array a` was passed by value).
+	const array_vars = make_scope_arrays(
+		heap_array_vars = (status_pool.at(status).heap_array_vars as int),
+		stack_array_vars = (status_pool.at(status).stack_array_vars as int),
+		stack_array_lengths = (status_pool.at(status).stack_array_lengths as int),
+	)
+	ints.push(
+		(if status_pool.at(status).array_vars_frames != 0 -> (status_pool.at(status).array_vars_frames as int) else -> keep_id(
+			ref status_pool.edit(status).array_vars_frames,
+			ints.new(),
+		)),
+		array_vars,
+	)
+	status_pool.edit(status).heap_array_vars = dicts.duplicate(status_pool.at(status).heap_array_vars) as int32
+	status_pool.edit(status).stack_array_vars = dicts.duplicate(status_pool.at(status).stack_array_vars) as int32
+	status_pool.edit(status).stack_array_lengths = dicts.duplicate(status_pool.at(status).stack_array_lengths) as int32
+	return frame
+}
+
+// Pop the current scope frame from c_scope_stack (scope-exit counterpart to enter_c_scope).
+pub func leave_c_scope = (int status) {
+	if status_pool.at(status).c_scope_stack != 0 {
+		const unused = ints.pop(status_pool.at(status).c_scope_stack)
+	}
+	const saved_class_vars = ints.pop(status_pool.at(status).class_vars_frames)
+	if saved_class_vars != 0 {
+		status_pool.edit(status).class_vars = saved_class_vars as int32
+	}
+	const saved_array_vars = ints.pop(status_pool.at(status).array_vars_frames)
+	if saved_array_vars != 0 {
+		status_pool.edit(status).heap_array_vars = ((scope_arrays_pool.at(saved_array_vars).heap_array_vars as int)) as int32
+		status_pool.edit(status).stack_array_vars = ((scope_arrays_pool.at(saved_array_vars).stack_array_vars as int)) as int32
+		status_pool.edit(status).stack_array_lengths = ((scope_arrays_pool.at(saved_array_vars).stack_array_lengths as int)) as int32
+	}
+}
+
+// Find a declaration by name in the active scope frame or any enclosing frame
+// on c_scope_stack (innermost frame first, so a shadowing inner declaration
+// wins). Returns the mv frame and the declaration's index, so a mv site
+// can resolve and splice a declaration living in an OUTER scope — a `mv`
+// inside an if/loop branch must still transfer ownership of variables
+// declared before the branch (mirrors aarch64's all_scope_frames).
+pub func find_decl_in_c_scopes = (int status, int name, out int) {
+	var brief1 = LentInts(id = 0)
+	const stack = (if status_pool.at(status).c_scope_stack != 0 -> (status_pool.at(status).c_scope_stack as int) else -> brief1.hold(ints.new()))
+	{
+		var i = ints.length(stack) - 1
+		while i >= 0; i -= 1 {
+			const index = unwrapped_call__find_index(ints.at(stack, i), name)
+			if index != (-1) {
+				return make_frame_index_rec_frame_index(frame = ints.at(stack, i), index = index)
+			}
+
+		}
+	}
+	const index2 = unwrapped_call__find_index(status_pool.at(status).scoped_declarations, name)
+	return (if index2 == (-1) -> 0 else -> make_frame_index_rec_frame_index(
+		frame = (status_pool.at(status).scoped_declarations as int),
+		index = index2,
+	))
+}
+
+// Splice a declaration out of whichever scope frame holds it (the current
+// frame or an enclosing frame on c_scope_stack). Used at ownership-transfer
+// sites (`mv` args, alias moves) — without this, a declaration left in an
+// outer frame is reclaimed by that scope's exit cleanup even though the
+// callee/new owner now owns the value (latent double-free).
+pub func splice_decl_from_c_scopes = (int status, int name, out int) {
+	const hit = find_decl_in_c_scopes(status, name)
+	if hit == 0 {
+		return 0
+	}
+	// A func local with a runtime owned flag keeps its scope-exit
+	// registration: the move may be conditional, and the local may be given a
+	// new closure later (in a nested block or a loop), so the move clears the
+	// flag (at the statement boundary, or before a `return`'s reclaim)
+	// instead of dropping the cleanup.
+	const int flag_place = declaration_node_pool.at(ints.at(
+		frame_index_rec_pool.at(hit).frame,
+		frame_index_rec_pool.at(hit).index,
+	)).closure_owned_flag
+	const flag = strs.text(flag_place).copy()
+	if has_name(flag_place) {
+		strs.push(
+			(if status_pool.at(status).pending_mv_owns_sets != 0 -> (status_pool.at(status).pending_mv_owns_sets as int) else -> keep_id(
+				ref status_pool.edit(status).pending_mv_owns_sets,
+				strs.new(),
+			)),
+			"\{flag} = 0;",
+		)
+		return ints.at(frame_index_rec_pool.at(hit).frame, frame_index_rec_pool.at(hit).index)
+	}
+	// So does a `mv` struct with a moved flag, when a nested block moves it, or
+	// when it's a global, which any function may give a new value.
+	const decl = ints.at(frame_index_rec_pool.at(hit).frame, frame_index_rec_pool.at(hit).index)
+	const on_every_path = (frame_index_rec_pool.at(hit).frame as int) == (status_pool.at(status).scoped_declarations as int) && !type_pool.at(node_pool.at(decl).type_).is_nullable && struct_global_named(
+		name,
+		status,
+	) == 0
+	const moved = (if on_every_path -> NO_STR.copy() else -> mark_struct_moved(decl, status))
+	if has_text(moved) {
+		strs.push_place(
+			(if status_pool.at(status).pending_mv_owns_sets != 0 -> (status_pool.at(status).pending_mv_owns_sets as int) else -> keep_id(
+				ref status_pool.edit(status).pending_mv_owns_sets,
+				strs.new(),
+			)),
+			strs.place(moved),
+		)
+		return decl
+	}
+	return ints.take_list(ints.splice(
+		frame_index_rec_pool.at(hit).frame,
+		frame_index_rec_pool.at(hit).index,
+		1,
+		0,
+	)).at_or(0, 0)
+}
+
+// Mark the current top frame as a loop body, so break/continue know how far up
+// the scope stack to reclaim. Call AFTER entering the loop body scope.
+pub func push_c_loop_frame = (int status) {
+	var kept = NO_INT
+	ints.push(
+		(if status_pool.at(status).c_loop_breaks != 0 -> (status_pool.at(status).c_loop_breaks as int) else -> keep_id(
+			ref status_pool.edit(status).c_loop_breaks,
+			ints.new(),
+		)),
+		make_switch_base_nursery_depth_label_rec_switch_base_nursery_depth(
+			switch_base = (if status_pool.at(status).c_switch_depth != NO_INT -> status_pool.at(status).c_switch_depth else -> 0),
+			nursery_depth = (if keep(
+				ref kept,
+				ints.length_or_none(status_pool.at(status).nursery_stack),
+			) != NO_INT -> kept else -> 0),
+		),
+	)
+	if !has_number(ints.length_or_none(status_pool.at(status).c_scope_stack)) {
+		return
+	}
+	if status_pool.at(status).c_loop_frame_depth == 0 {
+		status_pool.edit(status).c_loop_frame_depth = ints.new() as int32
+	}
+	ints.push(
+		status_pool.at(status).c_loop_frame_depth,
+		ints.length(status_pool.at(status).c_scope_stack) - 1,
+	)
+}
+
+// Call AFTER the loop's closing brace: places the label a `break` from
+//  inside a lowered `switch` jumps to (c_loop_break).
+pub func pop_c_loop_frame = (int status) {
+	if status_pool.at(status).c_loop_frame_depth != 0 {
+		const unused = ints.pop_number(status_pool.at(status).c_loop_frame_depth)
+	}
+	const frame = ints.pop(status_pool.at(status).c_loop_breaks)
+	if has_name(switch_base_nursery_depth_label_rec_pool.at(frame).label) {
+		const text_129 = "\{strs.text(switch_base_nursery_depth_label_rec_pool.at(frame).label)}: ;\n"
+		status_pool.edit(status).code += text_129
+	}
+}
+
+// The C statement for a `break` out of the innermost loop: `break;`, or a
+//  `goto` past the loop when a C `switch` (a lowered `match`) sits between
+//  them and would catch a plain `break`.
+pub func c_loop_break = (int status, out string) {
+	const frame = ints.at(
+		status_pool.at(status).c_loop_breaks,
+		ints.length(status_pool.at(status).c_loop_breaks) - 1,
+	)
+	if frame == 0 || (if status_pool.at(status).c_switch_depth != NO_INT -> status_pool.at(status).c_switch_depth else -> 0) <= switch_base_nursery_depth_label_rec_pool.at(frame).switch_base {
+		return "break;"
+	}
+	if switch_base_nursery_depth_label_rec_pool.at(frame).label == 0 {
+		switch_base_nursery_depth_label_rec_pool.edit(frame).label = strs.place("_loop_break_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}") as int32
+	}
+	return "goto \{strs.text(switch_base_nursery_depth_label_rec_pool.at(frame).label)};"
+}
+
+// Reclaim declarations from every scope frame on c_scope_stack — a `return`
+// exits ALL enclosing scopes up to the function boundary, not just the
+// current one, so declarations living in outer frames (e.g. a class instance
+// declared before an `if (...) { ... return }`) must be freed before the
+// jump. Nothing is cleared: sibling return statements and the fall-through
+// path are mutually exclusive at runtime but are ALL emitted, so every path
+// needs its own copy of the frees (the function-tail scope-exit auto_free
+// serves the fall-through). Deferred frees are handled like build_auto_free.
+pub func reclaim_all_c_scopes = (int status) {
+	// `for ref x of strings` items: a return inside the loop body leaves the
+	// item owning a fresh heap value (an owned RHS stored mid-iteration, flag
+	// set) with no writeback to consume it — free it under its owns-flag.
+	// Registrations are live exactly while the item's loop body builds, so a
+	// return outside the loop never sees the (out-of-scope) flag variable.
+	if has_number(dicts.size_or_none(status_pool.at(status).ref_for_string_items)) {
+		const int list = status_pool.at(status).ref_for_string_items
+		var entry = dicts.next(list, -1)
+		while entry >= 0; entry = dicts.next(list, entry) {
+			const item_name = strs.text(dicts.key_id(list, entry)).copy()
+			status_pool.edit(status).code += "if (_owned_\{item_name}) { free(\{item_name}.ptr); }\n"
+		}
+	}
+	const int list2 = status_pool.at(status).exit_reclaims
+	var i = 0
+	while i < ints.length(list2); i += 1 {
+		const reclaim = ints.at(list2, i)
+		if (emit_loop_depth_owner_rec_pool.at(reclaim).owner as int) != (status_pool.at(status).current_function_name as int) {
+			continue
+		}
+		if has_number(emit_loop_depth_owner_rec_pool.at(reclaim).match_) && dicts.has_id(
+			status_pool.at(status).return_skip_matches,
+			emit_loop_depth_owner_rec_pool.at(reclaim).match_,
+		) {
+			continue
+		}
+		call_held__v(emit_loop_depth_owner_rec_pool.at(reclaim).emit)
+	}
+	const int stack = status_pool.at(status).c_scope_stack
+	if !has_number(ints.length_or_none(stack)) {
+		free_scoped_declarations(status, status_pool.at(status).scoped_declarations, true)
+	} else {
+		var i2 = 0
+		while i2 < ints.length(stack); i2 += 1 {
+			const frame = ints.at(stack, i2)
+			free_scoped_declarations(status, frame, true)
+		}
+	}
+	if has_number(ints.length_or_none(status_pool.at(status).deferred_frees)) {
+		status_pool.edit(status).code += "\n// Deferred frees\n"
+		const int list3 = status_pool.at(status).deferred_frees
+		var i3 = 0
+		while i3 < ints.length(list3); i3 += 1 {
+			const d = ints.at(list3, i3)
+			if temp_struct_name_is_nullable_rec_pool.at(d).is_nullable {
+				const text_198 = "if (\{temp_struct_name_is_nullable_rec_pool.at(d).temp}) { \{strs.text(temp_struct_name_is_nullable_rec_pool.at(d).struct_name)}_destroy(\{temp_struct_name_is_nullable_rec_pool.at(d).temp}); free(\{temp_struct_name_is_nullable_rec_pool.at(d).temp}); }\n"
+				status_pool.edit(status).code += text_198
+			} else {
+				const text_200 = "\{strs.text(temp_struct_name_is_nullable_rec_pool.at(d).struct_name)}_destroy(\{temp_struct_name_is_nullable_rec_pool.at(d).temp}); free(\{temp_struct_name_is_nullable_rec_pool.at(d).temp});\n"
+				status_pool.edit(status).code += text_200
+			}
+		}
+	}
+}
+
+// Reclaim declarations from every frame between the current scope and the
+// innermost loop's body frame (inclusive), then return the loop body index.
+// Used by break/continue: the freed declarations' scope-exit auto_free either
+// runs on the (mutually exclusive) non-jump path or is dead code after the
+// jump, so this never double-frees. The innermost frame is cleared afterwards
+// so its dead post-jump auto_free emits nothing.
+pub func reclaim_to_loop_body = (int status, out int) {
+	const int stack = status_pool.at(status).c_scope_stack
+	const int loopDepth = status_pool.at(status).c_loop_frame_depth
+	if !has_number(ints.length_or_none(stack)) || !has_number(ints.length_or_none(loopDepth)) {
+		return NO_INT
+	}
+	const loopBodyIdx = ints.number_at(loopDepth, ints.length(loopDepth) - 1)
+	const int list = status_pool.at(status).exit_reclaims
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const reclaim = ints.at(list, i)
+		if (emit_loop_depth_owner_rec_pool.at(reclaim).owner as int) == (status_pool.at(status).current_function_name as int) && emit_loop_depth_owner_rec_pool.at(reclaim).loop_depth >= ints.length(loopDepth) {
+			call_held__v(emit_loop_depth_owner_rec_pool.at(reclaim).emit)
+		}
+	}
+	// The non-jump path still frees these, so their string-field records
+	// stay (as at a return site).
+	{
+		var i2 = ints.length(stack) - 1
+		while i2 >= loopBodyIdx; i2 -= 1 {
+			free_scoped_declarations(status, ints.at(stack, i2), true)
+
+		}
+	}
+	// The innermost frame's scope-exit auto_free is unreachable after the jump
+	// (the jump exits that scope), so clear it to avoid emitting dead
+	// double-free code. Enclosing frames keep their declarations — their
+	// auto_free still serves the non-jump path.
+	ints.truncate(ints.at(stack, ints.length(stack) - 1), 0)
+	return loopBodyIdx
+}
+
+// A local moved into a case payload: the payload owns it now. A `mv` struct
+// says so with its run-time flag, since the case may be built on one path
+// only; any other donor leaves the frame.
+pub func release_payload_donor = (int hit, int status) {
+	const moved = mark_struct_moved(
+		ints.at(frame_index_rec_pool.at(hit).frame, frame_index_rec_pool.at(hit).index),
+		status,
+	)
+	if has_text(moved) {
+		strs.push_place(
+			(if status_pool.at(status).pending_mv_owns_sets != 0 -> (status_pool.at(status).pending_mv_owns_sets as int) else -> keep_id(
+				ref status_pool.edit(status).pending_mv_owns_sets,
+				strs.new(),
+			)),
+			strs.place(moved),
+		)
+	} else {
+		ints.remove(frame_index_rec_pool.at(hit).frame, frame_index_rec_pool.at(hit).index, 1)
+	}
+}
+
+// The statement recording at run time that a `mv` struct local was moved out:
+// its flag (c_mv_owns_flags), or for a nullable one, that it's null now.
+pub func mark_struct_moved = (int decl, int status, out string) {
+	if type_is_array(node_pool.at(decl).type_) == TRI_TRUE {
+		return NO_STR.copy()
+	}
+	const type_name_ = mono_type_name(mixed.object(node_pool.at(decl).type_, REC_TYPE))
+	const owning = !type_name_.starts_with("_Tuple_") && !type_name_.starts_with("_Anon_") && mark_struct_moved__some(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(type_name_),
+	))
+	if !owning {
+		return NO_STR.copy()
+	}
+	const flag_place = dicts.get_id(status_pool.at(status).c_mv_owns_flags, node_pool.at(decl).name)
+	const flag = strs.text(flag_place).copy()
+	if has_name(flag_place) {
+		return "\{flag} = 1;"
+	}
+	const is_param = tri(dicts.has_id(
+		status_pool.at(status).function_ref_params,
+		node_pool.at(decl).name,
+	))
+	return (if type_pool.at(node_pool.at(decl).type_).is_nullable && is_param != TRI_TRUE -> "\{has_flag_name(c_function_name(strs.text(node_pool.at(decl).name)))} = 0;" else -> NO_STR.copy())
+}
+
+pub func mark_struct_moved__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if (if node_extra_pool.at(s).is_owning -> !node_extra_pool.at(s).is_class else -> false) {
+			return true
+		}
+	}
+	return false
+}

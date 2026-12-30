@@ -1,0 +1,71 @@
+import System
+import runtime
+
+// Root `var string` globals (aarch64): module storage holds the 16-byte fat
+// pair, and `_nm_owns_<name>` (a data quad) records whether the global owns
+// its bytes. Every store frees the displaced value when owned; main's exit
+// frees the final one. A literal is stored unowned; a fresh heap result
+// (`last_result_is_heap`) is owned as-is; anything else is copied.
+pub func string_global_owns_flag__build_aarch64_string_global = (string name, out string) {
+	return "_nm_owns_\{name}"
+}
+
+// The data directives for a string global's storage and owns flag.
+pub func string_global_storage = (string name, out string) {
+	return ".data\n.p2align 3\n\{name}: .space 16\n\{string_global_owns_flag__build_aarch64_string_global(name)}: .quad 0\n.text\n"
+}
+
+// Store into the string global `name`. `emit_value` leaves the new value's
+// (ptr, len) pair in x0/x1.
+pub func emit_string_global_store__build_aarch64_string_global = (
+	string name,
+	int value,
+	int status,
+	func() emit_value
+) {
+	const is_literal_ = (node_pool.at(value).node_type as int) == N_value && (if node_pool.at(value).value_text != 0 -> strs.text(node_pool.at(value).value_text).copy() else -> "").starts_with("\"")
+	status_pool.edit(status).last_result_is_heap = false
+	emit_value()
+	if !status_pool.at(status).code.ends_with("\n") {
+		status_pool.edit(status).code += "\n"
+	}
+	const owned = !is_literal_
+	if owned && !status_pool.at(status).last_result_is_heap {
+		emit_strdup_string(status)
+	}
+	status_pool.edit(status).last_result_is_heap = false
+	const flag = string_global_owns_flag__build_aarch64_string_global(name)
+	const skip = ".Lnm_global_keep_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+	emit_asm(status, "stp x0, x1, [sp, #-16]!\n")
+	emit_asm(status, "adr x9, \{flag}\n")
+	emit_asm(status, "ldr x9, [x9]\n")
+	emit_asm(status, "cbz x9, \{skip}\n")
+	emit_asm(status, "adr x9, \{name}\n")
+	emit_asm(status, "ldr x0, [x9]\n")
+	emit_free_string_ptr(status)
+	emit_asm(status, "\{skip}:\n")
+	emit_asm(status, "ldp x0, x1, [sp], #16\n")
+	emit_asm(status, "adr x9, \{name}\n")
+	emit_asm(status, "stp x0, x1, [x9]\n")
+	emit_asm(status, "mov x10, #\{(if owned -> 1 else -> 0)}\n")
+	emit_asm(status, "adr x9, \{flag}\n")
+	emit_asm(status, "str x10, [x9]\n")
+}
+
+// Main's exit: free each string global's final value when it owns it.
+pub func emit_string_global_frees__build_aarch64_string_global = (int status) {
+	const int list = status_pool.at(status).string_globals
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name = strs.text(dicts.key_id(list, entry)).copy()
+		const flag = string_global_owns_flag__build_aarch64_string_global(name)
+		const skip = ".Lnm_global_done_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+		emit_asm(status, "adr x9, \{flag}\n")
+		emit_asm(status, "ldr x9, [x9]\n")
+		emit_asm(status, "cbz x9, \{skip}\n")
+		emit_asm(status, "adr x9, \{name}\n")
+		emit_asm(status, "ldr x0, [x9]\n")
+		emit_free_string_ptr(status)
+		emit_asm(status, "\{skip}:\n")
+	}
+}

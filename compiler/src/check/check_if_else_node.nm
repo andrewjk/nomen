@@ -1,0 +1,269 @@
+import System
+import check::utils
+import nodes
+import runtime
+
+pub func check_if_else_node = (int if_else, int status) {
+	const clones_here = Clones(from = clones_made())
+	var kept = ""
+	// A per-instantiation representation constant guards this if
+	// (`if T_NEEDS_STRDUP { … } else { … }` in generic core bodies): the
+	// concrete value is only known at monomorphization, which folds away the
+	// dead arm. Neither branch can type-check generically (the string arm
+	// touches representation fields), so both are skipped here.
+	if is_unchecked_constant_condition(node_shared_pool.at(if_else).condition, status) {
+		return
+	}
+	if if_else_node_pool.at(if_else).early_exit_binding != 0 {
+		const decl = check_if_else_node__find_last(status_pool.at(status).values, if_else)
+		const int t = stack_value_pool.at(decl).type_
+		const nullable = (if t != 0 -> (if type_is_array(t) == TRI_TRUE -> !(!type_pool.at(t).is_nullable_array) else -> !(!type_pool.at(t).is_nullable)) else -> true)
+		if t != 0 && !nullable {
+			const display = (if keep_some(
+				ref kept,
+				result_display_name(type_pool.at(t).name, status),
+			) -> kept.copy() else -> type_name(t))
+			const hint = (if find_result_enum(
+				type_pool.at(t).name,
+				status,
+			) != 0 -> " (use '!!' for results)" else -> "")
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"coalesce_not_nullable",
+				"'??' needs a nullable left — '\{display}' is not nullable; the exit could never run\{hint}",
+				node_pool.at(if_else).start,
+			)
+			return
+		}
+	}
+	const unused = check_node(node_shared_pool.at(if_else).condition, status)
+	const condition_type = type_from_value_node(node_shared_pool.at(if_else).condition, status)
+	const not_bool = bool_condition_error(
+		condition_type,
+		ints.length(status_pool.at(status).errors),
+	)
+	if not_bool != NO_STR {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"if_condition_not_bool",
+			"If/else condition must be a bool, not \{not_bool}",
+			node_pool.at(node_shared_pool.at(if_else).condition).start,
+		)
+	}
+	ints.push(status_pool.at(status).stack, if_else)
+	// The enclosing scope's values length when the arm clones were taken:
+	// moved names whose innermost declaration sits at or beyond this index
+	// are arm-local (a shadow or a fresh local) and must not merge.
+	const arms_base = ints.length(status_pool.at(status).values)
+	// The condition's pending hoisted temps belong to the statement this
+	// if/else sits in (nested if-expressions: `const w = if a -> x else ->
+	// if b -> y`) — they must emit before the condition, which references
+	// them. The arm clones copy status.allocations, and promote_allocations
+	// would then attach them inside an arm while the condition still
+	// references the temp. Park for the arms; restore after both check.
+	const condition_allocations = park_allocations(status)
+	const if_status = clone_status(status)
+	const else_status = clone_status(status)
+	// Narrow each arm by the condition's outcome: the if body sees it true
+	// (each `&&` conjunct, `x != null`), the else body sees it false (each
+	// `||` disjunct negated, `x == null` non-null) — the negation holds
+	// unconditionally inside the else body, so numeric ranges refine.
+	narrow_condition(node_shared_pool.at(if_else).condition, if_status, true)
+	narrow_condition(
+		node_shared_pool.at(if_else).condition,
+		else_status,
+		false,
+		make_narrow_options_refine(refine = true),
+	)
+	if if_else_node_pool.at(if_else).if_branch != 0 {
+		check_block_node(if_else_node_pool.at(if_else).if_branch, if_status)
+	}
+	if node_shared_pool.at(if_else).else_branch != 0 {
+		check_block_node(node_shared_pool.at(if_else).else_branch, else_status)
+	}
+	const unused2 = ints.pop(status_pool.at(status).stack)
+	// Restore the condition's pending temps (plus anything the arms parked
+	// here): the enclosing statement's promote attaches them ahead of
+	// itself, before the condition that references them.
+	restore_allocations(status, condition_allocations)
+	// Evaluate the condition at compile time if possible
+	const const_cond = certain_outcome(node_shared_pool.at(if_else).condition, status)
+	const if_reachable = const_cond != TRI_FALSE
+	const else_reachable = !(const_cond == TRI_TRUE)
+	const has_else = node_shared_pool.at(if_else).else_branch != 0
+	// Check which branches always exit (e.g. guard clause with return)
+	const if_returns = (if if_else_node_pool.at(if_else).if_branch != 0 -> tri(block_always_returns(if_else_node_pool.at(if_else).if_branch)) else -> 0)
+	const else_returns = (if node_shared_pool.at(if_else).else_branch != 0 -> tri(block_always_returns(node_shared_pool.at(if_else).else_branch)) else -> 0)
+	// A branch "falls through" if it's reachable AND doesn't always exit.
+	// The implicit else (no else branch) always falls through.
+	const if_falls_through = if_reachable && if_returns != TRI_TRUE
+	const else_falls_through = else_reachable && (!has_else || else_returns != TRI_TRUE)
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = i
+		const value = ints.at(list, i)
+		// is_set reconciliation: only branches that fall through contribute to post-if state
+		var contributing_sets = List<int>()
+		if if_falls_through {
+			contributing_sets.push((if (stack_value_pool.at(ints.at(
+				status_pool.at(if_status).values,
+				i2,
+			)).is_set as int) == TRI_TRUE -> 1 else -> 0))
+		}
+		if else_falls_through {
+			contributing_sets.push((if (if has_else -> (stack_value_pool.at(ints.at(
+				status_pool.at(else_status).values,
+				i2,
+			)).is_set as int) == TRI_TRUE else -> false) -> 1 else -> 0))
+		}
+		const contributing_count = contributing_sets.length
+		const set_count = check_if_else_node__filter(contributing_sets).length
+		if (stack_value_pool.at(value).declaration as int) == N_const && (stack_value_pool.at(value).is_set as int) != TRI_TRUE {
+			switch {
+				case contributing_count > 0 && set_count == contributing_count {
+					stack_value_pool.edit(value).is_set = TRI_TRUE as int32
+				}
+				case set_count > 0 && set_count < contributing_count {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"const_not_fully_set",
+						"Const set incompletely: \{strs.text(stack_value_pool.at(value).name)}",
+						node_pool.at(if_else).start,
+					)
+				}
+			}
+		}
+		if (stack_value_pool.at(value).declaration as int) == N_var && (stack_value_pool.at(value).is_set as int) != TRI_TRUE {
+			if contributing_count > 0 && set_count == contributing_count {
+				stack_value_pool.edit(value).is_set = TRI_TRUE as int32
+			}
+		}
+	}
+	// Bounds: a `var` reassigned in an arm that falls through must not keep its
+	// pre-if bounds. A missing else is its own arm: else_status carries the
+	// negated condition, so `if e > n { e = n }` keeps `e <= n` from both sides
+	// while `if c { i = 0 }` forgets i's pre-if range.
+	// Path facts (`b.items.length > 2`) hold after the if only where every
+	// arm that falls through keeps them (the implicit else is its own arm,
+	// carrying the negated condition).
+	const arms = list_joined(
+		if if_falls_through -> list_of(if_status) else -> List<int>(),
+		if else_falls_through -> list_of(else_status) else -> List<int>(),
+	)
+	merge_borrows(status, arms)
+	merge_scalar_bounds(status, arms)
+	merge_path_bounds(status, arms)
+	merge_null_state(status, arms)
+	{
+		var contributors = List<int>()
+		if if_falls_through {
+			contributors.push(outer_scope_moved(if_status, arms_base))
+		} else {
+			record_loop_exit_moves(if_status, if_else_node_pool.at(if_else).if_branch)
+		}
+		if else_falls_through {
+			contributors.push(outer_scope_moved(else_status, arms_base))
+		} else {
+			record_loop_exit_moves(else_status, node_shared_pool.at(if_else).else_branch)
+		}
+		report_partially_ended(contributors, status, node_pool.at(if_else).start)
+		if contributors.length > 0 {
+			status_pool.edit(status).moved_variables = union_moved_variables(contributors) as int32
+		}
+	}
+	// Guard-clause: an `if cond { ...always exits... }` with no else
+	// means only the implicit-else path reaches code after the if, so the
+	// NEGATION of cond holds unconditionally there — e.g.
+	//   if i < 0 || i >= list.length { return }
+	//   return list.at(i)        // now provably i >= 0 && i < list.length
+	// This runs AFTER the reconciliation loop (unlike the fall-through case
+	// above): the loop's else-path copy for `var` locals restores the pre-if
+	// state — which an earlier clamp's assignment cleared the bounds on — so
+	// applying the negation first would have it clobbered. Applying it here
+	// re-seeds the bounds on top of the copied state, which is what makes the
+	// natural clamp-then-guard style verify:
+	//   var int s = start
+	//   if s < 0 { s = 0 }
+	//   if s < 0 || s > text.length { return }
+	//   text.slice(s, ...)
+	if !has_else && if_returns == TRI_TRUE && else_reachable {
+		narrow_condition(
+			node_shared_pool.at(if_else).condition,
+			status,
+			false,
+			make_narrow_options_refine(refine = true),
+		)
+	}
+	// The same with an explicit else: when exactly one arm falls through,
+	// the condition's outcome on that arm holds for the code after —
+	//   if n <= 0 { return } else { … }   → n > 0 afterwards
+	//   if n > 0 { … } else { return }    → n > 0 afterwards
+	switch {
+		case has_else && if_falls_through && !else_falls_through {
+			narrow_condition(node_shared_pool.at(if_else).condition, status, true)
+		}
+		case has_else && else_falls_through && !if_falls_through {
+			narrow_condition(
+				node_shared_pool.at(if_else).condition,
+				status,
+				false,
+				make_narrow_options_refine(refine = true),
+			)
+		}
+	}
+	if if_else_node_pool.at(if_else).if_branch != 0 && node_shared_pool.at(if_else).else_branch == 0 {
+		const parent = ints.last(status_pool.at(status).stack)
+		if parent != 0 && ((node_pool.at(parent).node_type as int) == N_declare || (node_pool.at(parent).node_type as int) == N_assign) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"if_expression_needs_else",
+				"If expression must have an else branch",
+				node_pool.at(if_else).start,
+			)
+		}
+	}
+}
+
+pub func check_if_else_node__find_last = (int list, int if_else, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (if_else_node_pool.at(if_else).early_exit_binding as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_if_else_node__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = (list.at_or(i, 0) == 1)
+		if s {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// True for a condition that is a per-instantiation constant marker
+// (`T_NEEDS_STRDUP` / `T_FAT`, T a type param in scope) — substituted with a
+// literal by the monomorphizer, which then folds the dead arm (see
+// fold_substituted_constant_ifs).
+pub func is_unchecked_constant_condition = (int cond, int status, out bool) {
+	if cond == 0 || (node_pool.at(cond).node_type as int) != N_value {
+		return false
+	}
+	const value = strs.text(node_pool.at(cond).value_text).copy()
+	const int list = status_pool.at(status).type_params
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const tp = strs.at(list, i).copy()
+		if value == "\{tp}_NEEDS_STRDUP" || value == "\{tp}_FAT" || value == "\{tp}_IS_VALUE_STRUCT" || value == "\{tp}_IS_NUMBER" || value == "\{tp}_IS_PLAIN" || value == "\{tp}_TAKES_OWNERSHIP" || value == "\{tp}_ENUM_OWNS" || value == "\{tp}_BOX_OWNS" || value == "\{tp}_HAS_COPY" || value == "\{tp}_COPY_SHARES" || value == "\{tp}_HAS_EQ" || value == "\{tp}_HAS_ORDER" {
+			return true
+		}
+	}
+	return false
+}

@@ -1,97 +1,22 @@
 import System
-import System::IO
-
-/** Escape a token's text onto one line, for diffing against the TS dump. **/
-func escape = (string s, out string) {
-	return s.replace_all("\\", "\\\\").replace_all("\n", "\\n").replace_all("\r", "\\r")
-}
-
-func dump_tokens = (string source) {
-	const status = tokenize(source, false)
-	var sb = StringBuilder()
-	for t of 0..status.tokens.length {
-		sb.append_int(status.tokens.at_or_panic(t).i)
-		sb.append_char('\t')
-		sb.append_string_view(escape(status.tokens.at_or_panic(t).value))
-		if status.tokens.at_or_panic(t).file != "" {
-			sb.append_char('\t')
-			sb.append_string_view(status.tokens.at_or_panic(t).file)
-		}
-		if status.tokens.at_or_panic(t).unterminated {
-			sb.append("\tunterminated")
-		}
-		sb.append_char('\n')
-	}
-	Console.write(sb.to_string())
-}
-
-func bench_tokens = (string source) {
-	for round of 0..10 {
-		const from = Time.now_ns()
-		const status = tokenize(source, false)
-		const took = Time.now_ns() - from
-		Console.write_line("\{status.tokens.length} tokens \{took / 1000} us")
-	}
-}
-
-func dump_ast = (string source, string path) {
-	var options = ParseOptions()
-	const slash = path.last_index_of("/")
-	options.embed_root = if slash > 0 -> path.substring(0, slash) else -> "."
-	const parsed = parse_source(source, options)
-	var sb = StringBuilder()
-	dump_node(parsed.root, ref sb)
-	sb.append_char('\n')
-	for i of 0..parsed.errors.length {
-		sb.append("E ")
-		sb.append_int(parsed.errors.at_or_panic(i).start)
-		sb.append_char(' ')
-		sb.append_string_view(parsed.errors.at_or_panic(i).code)
-		sb.append_char(' ')
-		sb.append_string_view(escape(parsed.errors.at_or_panic(i).message))
-		sb.append_char('\n')
-	}
-	Console.write(sb.to_string())
-}
-
-func bench_parse = (string source) {
-	const options = ParseOptions()
-	for round of 0..10 {
-		const from = Time.now_ns()
-		const parsed = parse_source(source, options)
-		const took = Time.now_ns() - from
-		Console.write_line("\{ast.node_count()} nodes \{took / 1000} us")
-	}
-}
+import runtime
 
 pub func main = (Init init) {
-	if init.argc < 3 {
-		Console.write_line("Usage: compiler <tokens|ast|bench-tokens|bench-parse> <file>")
+	startup()
+	if environment("NOMEN_POISON") == "1" {
+		poison_released()
+	}
+	if environment("NOMEN_POOLS") == "1" {
+		report_pools_used()
+	}
+	const args = strs.new()
+	for arg of init.argv {
+		strs.push_place(args, strs.place(arg))
+	}
+	if strs.place_at(args, 1) == N_dump {
+		run_dump(args)
 		return
 	}
-	const command = init.args.at(1)
-	match File.read_all(init.args.at(2)) {
-		case .ok(source) {
-			switch {
-				case command == "tokens" {
-					dump_tokens(source)
-				}
-				case command == "bench-tokens" {
-					bench_tokens(source)
-				}
-				case command == "ast" {
-					dump_ast(source, init.args.at(2))
-				}
-				case command == "bench-parse" {
-					bench_parse(source)
-				}
-				case _ {
-					Console.write_line("Unknown command")
-				}
-			}
-		}
-		case .fail(e) {
-			Console.write_line("Cannot read the file")
-		}
-	}
+	// (Exits even when all is well, since freeing every table takes a while.)
+	Process.exit(run_cli(args))
 }

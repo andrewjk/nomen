@@ -1,0 +1,371 @@
+import System
+import build_common
+import runtime
+
+// ELF spellings. The backend, its optimizer passes and the raw AArch64 bodies
+// in `core/` all speak one assembly dialect, Mach-O's: `sym@PAGE` /
+// `sym@PAGEOFF` relocations, `__SEGMENT,__section` names, `.private_extern`,
+// and a leading `_` on every C symbol. On an ELF target this translates the
+// finished program, as the very last step (the passes match on the Mach-O
+// spellings, and the debug records name the same labels as the code):
+//
+// - `adrp x, sym@PAGE` + `add x, x, sym@PAGEOFF` → `sym` + `:lo12:sym`, and
+//   the `@GOTPAGE` / `@GOTPAGEOFF` pair → `:got:sym` / `:got_lo12:sym`;
+// - sections: `__DATA,__data` → `.data`, the returned-literal section → the
+//   `nomen_lit` section the C runtime uses on ELF, with its linker-defined
+//   bounds `__start_nomen_lit` / `__stop_nomen_lit`;
+// - `.private_extern` → `.hidden`, `.weak_definition` → `.weak`;
+// - C symbols lose their Mach-O underscore (`_malloc` → `malloc`).
+//
+// A Nomen function's bare label is already its ELF C symbol, so the
+// `_name = name` export alias its builder emits goes, and `_name` means
+// `name`. When the two differ (`_b1 = __nm_b1`, a function named like a
+// register), the alias stays under the C name and references use the label.
+pub const LIT_START = "__start_nomen_lit"
+pub const LIT_STOP = "__stop_nomen_lit"
+pub var LABEL_DEF = 0
+pub var ALIAS = 0
+// A whole symbol starting with `_` (not the tail of a longer name).
+pub var C_SYMBOL = 0
+// Any whole symbol.
+pub var SYMBOL = 0
+pub var SECTIONS = 0
+
+pub func init_build_aarch64_asm_elf = () {
+	LABEL_DEF = regex(447, "^\\s*([A-Za-z_.$][\\w.$]*):", "")
+	ALIAS = regex(448, "^\\s*_([\\w.$]+)\\s*=\\s*([A-Za-z_.$][\\w.$]*)\\s*$", "")
+	C_SYMBOL = regex(449, "(?<![\\w.$#])_[\\w.$]+", "g")
+	SYMBOL = regex(450, "(?<![\\w.$#])[A-Za-z_][\\w.$]*", "g")
+	SECTIONS = dicts.of_pairs(strs.place(A64_LIT_SECTION), N_1556, N_1470, N_1557)
+}
+
+pub func is_elf_platform = (int platform, out bool) {
+	return platform == N_linux || platform == N_android
+}
+
+// Where a line's code ends: at a `//` comment or a string's first quote.
+pub func code_end = (string line, out int) {
+	const quote = line.index_of("\"")
+	const comment = line.index_of("//")
+	if quote < 0 {
+		return (if comment < 0 -> line.length else -> comment)
+	}
+	return (if comment < 0 -> quote else -> number_min(quote, comment))
+}
+
+pub func elf_relocations = (string code_, out string) {
+	if code_.index_of("@") < 0 {
+		return code_.copy()
+	}
+	return regexes.replace(
+		regex(454, "([\\w.$]+)@PAGE\\b", "g"),
+		regexes.replace(
+			regex(453, "([\\w.$]+)@PAGEOFF\\b", "g"),
+			regexes.replace(
+				regex(452, "([\\w.$]+)@GOTPAGE\\b", "g"),
+				regexes.replace(regex(451, "([\\w.$]+)@GOTPAGEOFF\\b", "g"), code_, ":got_lo12:$1"),
+				":got:$1",
+			),
+			":lo12:$1",
+		),
+		"$1",
+	)
+}
+
+// Translate a finished program's lines (one per entry) to ELF.
+pub func elf_spellings_lines = (int lines, out int) {
+	var defined = Dict()
+	// C name (no underscore) → the label its `_name = label` alias exports.
+	var aliases = Dict()
+	var i = 0
+	while i < strs.length(lines); i += 1 {
+		const line = strs.at(lines, i).copy()
+		const label = regexes.exec(LABEL_DEF, line)
+		const lent_label = LentStrs(id = label)
+		if label != 0 {
+			defined.add_id(strs.place_at(label, 1))
+		}
+		const alias = regexes.exec(ALIAS, line)
+		const lent_alias = LentStrs(id = alias)
+		if alias != 0 {
+			aliases.set_id(strs.place_at(alias, 1), strs.place_at(alias, 2))
+		}
+	}
+	const exported = dict_plus_all(Dict(), aliases.value_list())
+	// Labels an unrelated C symbol of the same name displaces.
+	var displaced = Dict()
+	var names_ = Dict()
+	var i2 = 0
+	while i2 < strs.length(lines); i2 += 1 {
+		const line2 = strs.at(lines, i2).copy()
+		if !line2.contains("_") {
+			continue
+		}
+		const list = regexes.match_all(C_SYMBOL, text_slice(line2, 0, code_end(line2)))
+		const lent_list = LentInts(id = list)
+		var i3 = 0
+		while i3 < ints.length(list); i3 += 1 {
+			const m = ints.at(list, i3)
+			const unused3 = elf_spellings_lines__symbol(
+				ref names_,
+				aliases,
+				exported,
+				defined,
+				ref displaced,
+				strs.at(m, 0).copy(),
+			)
+		}
+	}
+	// Clang's Linux baseline is ARMv8.0; the runtime's atomics are 8.1's LSE
+	// ones (`swpal`, `ldaddal`), which every Apple arm64 target has.
+	const out_ = strs.with_place(strs.new(), N_1558)
+	var globals = Dict()
+	var i4 = 0
+	while i4 < strs.length(lines); i4 += 1 {
+		const line3_place = strs.place_at(lines, i4)
+		const line3 = strs.text(line3_place).copy()
+		const end = code_end(line3)
+		if end == 0 {
+			strs.push_place(out_, line3_place)
+			continue
+		}
+		const code_ = text_slice(line3, 0, end)
+		const t = text_trim(code_)
+		const section = dicts.get_id(SECTIONS, strs.find_place(t))
+		if section != 0 {
+			strs.push_place(out_, section)
+			continue
+		}
+		const alias2 = regexes.exec(ALIAS, code_)
+		const lent_alias2 = LentStrs(id = alias2)
+		if alias2 != 0 {
+			if strs.place_at(alias2, 1) != strs.place_at(alias2, 2) {
+				strs.push(out_, "\{strs.at(alias2, 1)} = \{strs.at(alias2, 2)}")
+			}
+			continue
+		}
+		var next = code_.copy()
+		if next.contains("section$") {
+			next = text_replace_all(
+				text_replace_all(next, A64_LIT_START, LIT_START),
+				A64_LIT_END,
+				LIT_STOP,
+			)
+		}
+		const directive = regexes.exec(
+			regex(455, "^\\.(globl|private_extern|weak_definition)\\s+(\\S+)$", ""),
+			t,
+		)
+		const lent_directive = LentStrs(id = directive)
+		if directive != 0 {
+			const kind = strs.place_at(directive, 1)
+			const name = strs.at(directive, 2).copy()
+			if kind == N_globl {
+				// `.globl name` + `.globl _name` are now one symbol. An alias
+				// of a differently named label is exported under its C name.
+				const c_name = text_slice(name, 1)
+				const own = (if name.starts_with("_") && aliases.has_id(strs.find_place(c_name)) -> c_name.copy() else -> NO_STR.copy())
+				const target = (if own != NO_STR -> own.copy() else -> elf_spellings_lines__place(
+					ref displaced,
+					ref names_,
+					aliases,
+					exported,
+					defined,
+					name,
+				))
+				if globals.has_id(strs.find_place(target)) {
+					continue
+				}
+				globals.add_id(strs.place(target))
+				strs.push(out_, ".globl \{target}")
+			} else {
+				const target2 = elf_spellings_lines__place(
+					ref displaced,
+					ref names_,
+					aliases,
+					exported,
+					defined,
+					name,
+				)
+				strs.push(
+					out_,
+					"\{(if kind == N_private_extern -> ".hidden" else -> ".weak")} \{target2}",
+				)
+			}
+			continue
+		}
+		// One pass, so a displaced label's new name isn't renamed again.
+		switch {
+			case displaced.size() > 0 {
+				next = elf_spellings_lines__replace(
+					next,
+					SYMBOL,
+					ref displaced,
+					ref names_,
+					aliases,
+					exported,
+					defined,
+				)
+			}
+			case next.contains("_") {
+				next = elf_spellings_lines__replace_2(
+					next,
+					C_SYMBOL,
+					ref displaced,
+					ref names_,
+					aliases,
+					exported,
+					defined,
+				)
+			}
+		}
+		strs.push(out_, elf_relocations(next) + text_slice(line3, end))
+	}
+	// The linker defines the bounds only when some object has a literal: weak,
+	// so a program with none links with both null (as in C_STATIC_LIT_RUNTIME).
+	const list2 = list_of(strs.place(LIT_START), strs.place(LIT_STOP))
+	var i5 = 0
+	while i5 < list2.length; i5 += 1 {
+		const bound = strs.text(list2.at_or(i5, 0)).copy()
+		var brief1 = LentStrs(id = 0)
+		const unused5 = strs.extend(
+			out_,
+			brief1.hold(strs.list(".weak \{bound}", ".hidden \{bound}")),
+		)
+	}
+	// Without this note the linker would make the stack executable.
+	var brief2 = LentStrs(id = 0)
+	const unused6 = strs.extend(out_, brief2.hold(strs.of_places(N_1559, 1)))
+	return out_
+}
+
+pub func elf_spellings_lines__symbol = (
+	ref Dict names_,
+	Dict aliases,
+	Dict exported,
+	Dict defined,
+	ref Dict displaced,
+	string name,
+	out string
+) {
+	var kept = ""
+	const known__place = names_.get_id(strs.find_place(name))
+	const known_ = strs.text(known__place).copy()
+	if known__place != 0 {
+		return known_.copy()
+	}
+	const c_name = text_slice(name, 1)
+	// `_name = name` exports a Nomen function, so `_name` is that function.
+	// An exported label keeps its spelling, underscores included.
+	var next = (if keep_some(
+		ref kept,
+		strs.text(aliases.get_id(strs.find_place(c_name))),
+	) -> kept.copy() else -> (if exported.has_id(strs.find_place(name)) -> name.copy() else -> c_name.copy()))
+	if next == c_name && !aliases.has_id(strs.find_place(c_name)) && defined.has_id(strs.find_place(c_name)) {
+		// Two symbols want the name. One of our own data labels
+		// (`_Foo_traits`) keeps its underscore; a C symbol must have it, so
+		// the local label makes way (`posix_spawn`, a `struct posix` method).
+		if defined.has_id(strs.find_place(name)) {
+			next = name.copy()
+		} else {
+			displaced.set_id(strs.place(c_name), strs.place("__nm_\{c_name}"))
+		}
+	}
+	names_.set_id(strs.place(name), strs.place(next))
+	return next.copy()
+}
+
+pub func elf_spellings_lines__place = (
+	ref Dict displaced,
+	ref Dict names_,
+	Dict aliases,
+	Dict exported,
+	Dict defined,
+	string name,
+	out string
+) {
+	var kept = ""
+	if name == LIT_START || name == LIT_STOP {
+		return name.copy()
+	}
+	return (if name.starts_with("_") -> elf_spellings_lines__symbol(
+		ref names_,
+		aliases,
+		exported,
+		defined,
+		ref displaced,
+		name,
+	) else -> (if keep_some(ref kept, strs.text(displaced.get_id(strs.find_place(name)))) -> kept.copy() else -> name.copy()))
+}
+
+pub func elf_spellings_lines__replace = (
+	string text,
+	int pattern,
+	ref Dict displaced,
+	ref Dict names_,
+	Dict aliases,
+	Dict exported,
+	Dict defined,
+	out string
+) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const name = strs.at(found, 0).copy()
+		made += text_slice(text, from, match_index(found))
+		made += elf_spellings_lines__place(
+			ref displaced,
+			ref names_,
+			aliases,
+			exported,
+			defined,
+			name,
+		)
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func elf_spellings_lines__replace_2 = (
+	string text,
+	int pattern,
+	ref Dict displaced,
+	ref Dict names_,
+	Dict aliases,
+	Dict exported,
+	Dict defined,
+	out string
+) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const name = strs.at(found, 0).copy()
+		made += text_slice(text, from, match_index(found))
+		made += elf_spellings_lines__place(
+			ref displaced,
+			ref names_,
+			aliases,
+			exported,
+			defined,
+			name,
+		)
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}

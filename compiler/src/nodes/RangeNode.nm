@@ -1,0 +1,16 @@
+import System
+import runtime
+
+pub func new_range_node = (int start, int left_value, int right_value, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "range"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	node_pool.edit(built).left_value = left_value as int32
+	node_pool.edit(built).right_value = right_value as int32
+	node_pool.edit(built).type_ = new_type(1) as int32
+	return built
+}

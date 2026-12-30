@@ -1,0 +1,3099 @@
+import System
+import build_aarch64::utils
+import build_c::utils
+import check::utils
+import nir
+import nodes
+import runtime
+
+// NEON loop-vectorization planning over the NIR (ASM_PLAN phase 4) — the
+// detection half of the vectorizer. `plan_vector_loop` (while-shaped) and
+// `plan_vector_for` (range-shaped) pattern-match the canonical count-up
+// elementwise loop over Buffers or arrays (`at`/`set` on an Array, a
+// parameter array or a local fixed array) and return an emission plan, or null when ANY
+// soundness condition fails (the caller then emits the plain scalar loop,
+// byte-identical to the pre-vectorizer output).
+//
+// Pattern (all parts verified structurally before a plan is returned):
+//
+//   var i = 0                         ┐
+//   while i < N; i += 1 {             │ while form (init verified by a
+//     buf.store_T(i, expr)            │ backward scan)…
+//   }                                 ┘
+//   for i of 0 .. n {                 ← range form: the builder itself
+//     buf.store_T(i, expr)              initializes i to the (zero) start
+//   }                                   and steps it by one
+//
+// Element kinds (tranche 2): the method pair determines the descriptor —
+// `load_float`/`store_float` (f64, `.2d`), `load_int`/`store_int` (8-byte
+// int, `.2d`), `load_u32`/`store_u32` (4-byte int, `.4s`),
+// `load_u8`/`store_u8` (byte, `.16b` — 16 lanes per group). All accesses in
+// one loop must agree on the descriptor; lanes per group follow the width.
+//
+// Soundness model (why this is legal):
+//
+// - ALIASING IS A NON-ISSUE BY CONSTRUCTION: every Buffer access in the
+//   loop (load or store, any buffer) uses EXACTLY the induction index, so
+//   a vector iteration touches the same element set the scalar iterations
+//   it replaces would. Lane k reads element base+k before lane k writes
+//   element base+k; no lane reads an element another lane writes, whatever
+//   buffers alias.
+// - SHIFTED READS (per-element event-order rule): `load_T(i + c)` with a
+//   LITERAL c >= 1 is admitted. Scalar iteration k reads base+k+c, which
+//   (c > 0) is written — if at all — at iteration k+c, AFTER the read; the
+//   vector group loads every lane before any lane stores, so the group
+//   sees exactly the scalar pre-group values (reads of elements the group
+//   itself writes land on their pre-group contents, matching scalar
+//   order). c <= 0 reads elements an EARLIER same-group lane wrote — the
+//   scalar loop would see the fresh value, the vector lanes would not —
+//   refused. STORES stay exact-induction. The trip limit shrinks by the
+//   max shift (max lane read = base+group-1+max_shift stays < bound);
+//   the scalar tail runs the original loop verbatim, so its own guard
+//   still covers the remainder.
+// - TRIP SEMANTICS: the vector loop runs whole 16-byte groups (unrolled to
+//   two groups per iteration); the limit is floor((N - max_shift) / group)
+//   rounded down to a multiple of the unroll — floor semantics keep every
+//   lane index (+ its read shift) < N for ANY signed bound (negative →
+//   loop skipped). The ORIGINAL
+//   scalar loop is emitted unchanged afterwards as the tail (the induction
+//   is synced to the vector loop's exit counter first), covering the
+//   remainder — including the sub-unroll and negative-N cases where the
+//   vector loop exits immediately.
+// - NO REASSOCIATION: float reductions (`a = a + … * buf.load_float(i)`)
+//   would change summation order and are REJECTED — a name that is defined
+//   anywhere in the loop may only be read AFTER its defining statement in
+//   the same iteration (straight-line single-assignment temps). Integer
+//   `+`/`*`/bitwise reductions would be wrap-exact, but the same shape
+//   guard keeps one rule for all kinds (they remain future work).
+// - INT OPS ARE WRAP-EXACT: `+`/`-`/`*` on two's-complement lanes
+//   reproduce scalar wrap-around bit-for-bit; `&`/`|`/`^` are lane-wise
+//   identical. Integer `/`/`%` have no NEON form and reject.
+// - TEMPS NEVER ESCAPE: per-lane temps live in v-registers inside the
+//   vector loop; the scalar tail re-declares them into their own slots. A
+//   temp read anywhere AFTER the loop in the enclosing statement list
+//   would observe the last tail iteration's value when the tail runs but
+//   stale bytes when it doesn't (zero tail iterations) — such reads reject
+//   the plan.
+// - NO OTHER EFFECTS: the body may contain only scalar temp declares /
+//   assigns and store evals — no calls, no control flow, no ref args, no
+//   swaps, no raw blocks — so there is nothing the vector loop could
+//   reorder, skip, or duplicate.
+// - The bound N is a leaf variable, an integer literal, or a loop-invariant
+//   PATH (`while i < a.cap` — the root must not be defined in the loop; with
+//   no calls in the lanes a Buffer's cap cannot change mid-loop). Literal
+//   bounds below MIN_TRIP stay scalar. Path bounds let elementwise loops
+//   drop their `n <= a.cap` guard dances entirely: the loop condition
+//   itself verifies the access constraints.
+//
+// Straight-line lane-group peel (the fixed-trip lane-compute residual):
+// when the plan's lane values fit the straight-line register file, the
+// emitter additionally runs the plan ONCE over PEEL_GROUPS whole groups
+// (4 × `.2d` = the references' 8-lane f64 width) BEFORE the counted loop,
+// with no loop machinery at all — the shape the Zig/Rust `@Vector(8, f64)`
+// mandelbrot kernels lower to. The peel is a guarded prefix, not a
+// replacement: `bound < groups*G + max_shift` skips it, the counted vector
+// loop resumes at group `peel` (so big-N loops keep their full vector
+// coverage — no element is computed twice), and the scalar tail is
+// unchanged. Soundness: statement-major × group-minor emission keeps every
+// load ahead of every store (peel plans refuse load-after-store bodies),
+// so the event-order rule transfers verbatim; the guard keeps every peel
+// access — shifted reads included — inside the bound.
+// Max distinct Buffers per plan — the preheader pins each data pointer in
+//  a dedicated scratch register (x11..x13, x15, x16; x14 is the unroll-by-2
+//  second-group index). The fifth takes x16 from the shifted pointers, so it
+//  is refused beside a shifted read (MAX_PINNED_WITH_SHIFTS). x17 stays out:
+//  asm_large_frame stages far slots through it.
+pub const MAX_BUFFERS__build_aarch64_neon_plan = 5
+pub const MAX_PINNED_WITH_SHIFTS = 4
+// Adjusted read-pointer registers the emitter can materialize (one per
+//  distinct (buffer, shift > 0) pair -- x16/x17, call-free bodies).
+pub const MAX_SHIFTED_PTRS = 2
+// Max per-lane temps (v4..v7, v16..v19).
+pub const MAX_TEMPS = 8
+// Max binary-op nesting depth in lane expressions (spill regs v14→v11).
+pub const MAX_OP_DEPTH = 4
+// Max vector accumulators per plan (v2/v3).
+pub const MAX_REDUCTIONS = 2
+// Literal bounds below this stay scalar (unrolled-vector overhead swamps
+//  a handful of iterations). Runtime bounds always vectorize.
+pub const MIN_TRIP__build_aarch64_neon_plan = 8
+// Straight-line lane-group peel: whole groups the emitter runs ONCE with
+//  zero loop machinery before the counted vector loop. 4 groups = the
+//  references' 4×`.2d` = 8 f64 lanes (16 u32 / 64 u8) — the fixed-trip
+//  lane-compute width. 0 disables the peel.
+pub const PEEL_GROUPS = 4
+// Peel cell budget: each lane temp occupies `peel` v-registers (one per
+//  group), inside v0–v7 — the loop's v4–v7 temp regs are dead by the time
+//  the counted loop runs, so the peel claims the whole bank — and then
+//  v16–v23, which nothing else holds across a statement (float expression
+//  trees use them within one; promoted variables start at v24).
+pub const PEEL_MAX_CELLS = 16
+// Max lane-op nesting in a peel: operand slots index the v15→v11 scratch
+//  bank by depth; a deeper tree would spill into the v9/v10 splat regs.
+pub const PEEL_MAX_DEPTH = 3
+pub var ELEM_DESCS = 0
+// Literal shapes — mirrored exactly from build_float_operand's accepted
+// forms (anything else would take a different emission path).
+pub var FLOAT_LIT_RE = 0
+pub var INT_LIT_RE = 0
+pub var INT_NAMES = 0
+
+pub func init_build_aarch64_neon_plan = () {
+	ELEM_DESCS = ints.list(
+		make_elem_desc(
+			load = N_load_float,
+			store = N_store_float,
+			float_ = true,
+			arr = N_2d,
+			group_elems = 2,
+			shift = 1,
+		),
+		make_elem_desc(
+			load = N_load_int,
+			store = N_store_int,
+			float_ = false,
+			arr = N_2d,
+			group_elems = 2,
+			shift = 1,
+		),
+		make_elem_desc(
+			load = N_load_u32,
+			store = N_store_u32,
+			float_ = false,
+			arr = N_4s,
+			group_elems = 4,
+			shift = 2,
+		),
+		make_elem_desc(
+			load = N_load_u8,
+			store = N_store_u8,
+			float_ = false,
+			arr = N_16b,
+			group_elems = 16,
+			shift = 4,
+		),
+	)
+	FLOAT_LIT_RE = regex(941, "^(\\+|-)*\\d+\\.\\d+$", "")
+	INT_LIT_RE = regex(942, "^(\\+|-)*\\d+$", "")
+	INT_NAMES = add_strs(dicts.new(), ALL_INT_TYPES)
+}
+
+// The expression a lane statement evaluates: a store's or temp's value,
+//  a reduction's operand.
+pub func lane_value = (int l, out int) {
+	return (if (kind_name_value_rec_pool.at(l).kind as int) == N_reduction -> (kind_name_value_rec_pool.at(l).operand as int) else -> (kind_name_value_rec_pool.at(l).value as int))
+}
+
+// Lane-op nesting depth of a peel expression tree.
+pub func lane_depth = (int e, out int) {
+	if (k_buffer_node_rec_pool.at(e).k as int) != N_op {
+		return 0
+	}
+	return 1 + number_max(
+		lane_depth(k_buffer_node_rec_pool.at(e).left),
+		lane_depth(k_buffer_node_rec_pool.at(e).right),
+	)
+}
+
+// `temp` references to `name` inside a lane expression tree.
+pub func count_temp_refs = (int e, int name, out int) {
+	if e == 0 {
+		return 0
+	}
+	if (k_buffer_node_rec_pool.at(e).k as int) == N_temp {
+		return (if name == (k_buffer_node_rec_pool.at(e).name as int) -> 1 else -> 0)
+	}
+	if (k_buffer_node_rec_pool.at(e).k as int) == N_op {
+		return count_temp_refs(
+			k_buffer_node_rec_pool.at(e).left,
+			name,
+		) + count_temp_refs(k_buffer_node_rec_pool.at(e).right, name)
+	}
+	return 0
+}
+
+pub func class_of_elem = (int elem, out string) {
+	return (if elem_desc_pool.at(elem).float_ -> "float" else -> (if elem_desc_pool.at(elem).group_elems == 2 -> "e8" else -> (if elem_desc_pool.at(elem).group_elems == 4 -> "e4" else -> "e1")))
+}
+
+pub func class_of_type_name = (int name, out string) {
+	if !has_name(name) {
+		return NO_STR.copy()
+	}
+	if name == N_float {
+		return "float"
+	}
+	{
+		const size = aarch64_size(name)
+		if size == 8 {
+			return "e8"
+		}
+		if size == 4 {
+			return "e4"
+		}
+		if size == 1 {
+			return "e1"
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Operators legal on lanes per element kind. AArch64 NEON has NO 64-bit
+//  integer multiply (`mul` vector is 8/16/32-bit only), so `*` is restricted
+//  to the `.4s` kind; `/`/`%` have no NEON int form at all.
+pub func op_allowed = (int op, int elem, out bool) {
+	if elem_desc_pool.at(elem).float_ {
+		return op == N_840 || op == N_841 || op == N_981 || op == N_992
+	}
+	if op == N_981 {
+		return (elem_desc_pool.at(elem).arr as int) == N_4s
+	}
+	return list_of(N_840, N_841, N_1025, N_1026, N_1027).contains(op)
+}
+
+// Loops whose bodies (transitively) contain a vector-plannable loop. The
+// NEON emission pins buffer pointers in x11-x15 and counters in x9/x10/x14
+// for the whole body, so THESE loops' bracket promotions must not claim the
+// int caller-saved pool (x12-x15) — the pins would clobber the bracketed
+// registers mid-iteration (a mandelbrot receipt: the j-loop's induction
+// bracketed into x13, a vector loop's pointer pin clobbered it every
+// iteration, and the loop exited after one iteration). Published
+// for build_while_loop_node's promotion decision, which happens BEFORE the
+// body builds — decision-time-available where the per-loop plan is not.
+pub func collect_vector_scratch_loops = (int body, int status, mv out Dict) {
+	var out_ = Dict()
+	const unused = collect_vector_scratch_loops__walk(status, ref out_, body)
+	return mv out_
+}
+
+pub func collect_vector_scratch_loops__walk = (int status, ref Dict out_, int list, out bool) {
+	var any = false
+	{
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const s = ints.at(list, i)
+			switch {
+				case (nir_stmt_base_pool.at(s).kind as int) == N_while {
+					// A loop's own vector plan rides the `vector` argument at
+					// emission, but an ENCLOSING loop's promotion decision has to
+					// know its body contains one: its int-extension bracket pool
+					// (x12-x15) overlaps the vector pins. Mark every ancestor.
+					var hit = plan_vector_loop(
+						mixed.object(s, REC_NIR_STMT_BASE),
+						i,
+						list,
+						status,
+					) != 0
+					if collect_vector_scratch_loops__walk(
+						status,
+						ref out_,
+						nir_stmt_base_pool.at(s).body,
+					) {
+						hit = true
+					}
+					if hit {
+						out_.add_id(nir_stmt_base_pool.at(s).node)
+						any = true
+					}
+				}
+				case (nir_stmt_base_pool.at(s).kind as int) == N_for {
+					var hit2 = (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).list as int)).kind as int) == N_binary && (node_pool.at((kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).list as int)).node as int)).node_type as int) == N_range && plan_vector_for(
+						mixed.object(s, REC_NIR_STMT_BASE),
+						i,
+						list,
+						status,
+					) != 0
+					if collect_vector_scratch_loops__walk(
+						status,
+						ref out_,
+						nir_stmt_base_pool.at(s).body,
+					) {
+						hit2 = true
+					}
+					if hit2 {
+						out_.add_id(nir_stmt_base_pool.at(s).node)
+						any = true
+					}
+				}
+				case (nir_stmt_base_pool.at(s).kind as int) == N_if {
+					if collect_vector_scratch_loops__walk(
+						status,
+						ref out_,
+						nir_stmt_base_pool.at(s).then_branch,
+					) {
+						any = true
+					}
+					if collect_vector_scratch_loops__walk(
+						status,
+						ref out_,
+						nir_stmt_base_pool.at(s).else_branch,
+					) {
+						any = true
+					}
+				}
+				case (nir_stmt_base_pool.at(s).kind as int) == N_switch_match {
+					const int list2 = nir_stmt_base_pool.at(s).arms
+					var i2 = 0
+					while i2 < ints.length(list2); i2 += 1 {
+						const a = ints.at(list2, i2)
+						if collect_vector_scratch_loops__walk(
+							status,
+							ref out_,
+							nir_arm_pool.at(a).branch,
+						) {
+							any = true
+						}
+					}
+					if nir_stmt_base_pool.at(s).otherwise != 0 && collect_vector_scratch_loops__walk(
+						status,
+						ref out_,
+						nir_stmt_base_pool.at(s).otherwise,
+					) {
+						any = true
+					}
+				}
+				case (nir_stmt_base_pool.at(s).kind as int) == N_block || (nir_stmt_base_pool.at(s).kind as int) == N_async_block || (nir_stmt_base_pool.at(s).kind as int) == N_nested_func {
+					if collect_vector_scratch_loops__walk(
+						status,
+						ref out_,
+						nir_stmt_base_pool.at(s).body,
+					) {
+						any = true
+					}
+				}
+			}
+
+		}
+	}
+	return any
+}
+
+pub func is_buffer_type_name = (string name, out bool) {
+	return name == "Buffer" || name.starts_with("Buffer_")
+}
+
+pub func node_value = (int e, out string) {
+	if (kind_node_name_rec_pool.at(e).kind as int) != N_leaf {
+		return NO_STR.copy()
+	}
+	const int n = kind_node_name_rec_pool.at(e).node
+	return (if n != 0 && node_pool.at(n).value_text != 0 -> strs.text(node_pool.at(n).value_text).copy() else -> NO_STR.copy())
+}
+
+pub func float_type_of_name = (int name, int status, out bool) {
+	const decl = variable_sources__find_last(status_pool.at(status).scoped_declarations, name)
+	if has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) {
+		return (type_pool.at((node_pool.at(decl).type_ as int)).name as int) == N_float
+	}
+	const int stamped = type_pool.at(dicts.get_id(status_pool.at(status).variable_types, name)).name
+	return stamped == N_float
+}
+
+// Identifier reads of one NIR expression (recursively).
+pub func expr_reads = (int e, ref Dict out_) {
+	if e == 0 {
+		return
+	}
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_leaf {
+			if has_name(kind_node_name_rec_pool.at(e).name) {
+				out_.add_id(kind_node_name_rec_pool.at(e).name)
+			}
+			return
+		}
+		case N_binary {
+			expr_reads(kind_node_name_rec_pool.at(e).left, ref out_)
+			expr_reads(kind_node_name_rec_pool.at(e).right, ref out_)
+			return
+		}
+		case N_wrap {
+			expr_reads(kind_node_name_rec_pool.at(e).inner, ref out_)
+			return
+		}
+		case N_call {
+			const int list = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const a = ints.at(list, i)
+				expr_reads(a, ref out_)
+			}
+			const int list2 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).swap_exprs
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const s = ints.at(list2, i2)
+				expr_reads(s, ref out_)
+			}
+			return
+		}
+		case N_method_call {
+			expr_reads(kind_node_name_rec_pool.at(e).receiver, ref out_)
+			const int list3 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+			var i3 = 0
+			while i3 < ints.length(list3); i3 += 1 {
+				const a2 = ints.at(list3, i3)
+				expr_reads(a2, ref out_)
+			}
+			const int list4 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).swap_exprs
+			var i4 = 0
+			while i4 < ints.length(list4); i4 += 1 {
+				const s2 = ints.at(list4, i4)
+				expr_reads(s2, ref out_)
+			}
+			return
+		}
+		case N_path {
+			expr_reads(kind_node_name_rec_pool.at(e).receiver, ref out_)
+			return
+		}
+		case N_spawn {
+			expr_reads(kind_node_name_rec_pool.at(e).call, ref out_)
+			return
+		}
+		case N_flow {
+			if kind_node_name_rec_pool.at(e).scrutinee != 0 {
+				expr_reads(kind_node_name_rec_pool.at(e).scrutinee, ref out_)
+			}
+			const int list5 = kind_node_name_rec_pool.at(e).arms
+			var i5 = 0
+			while i5 < ints.length(list5); i5 += 1 {
+				const arm = ints.at(list5, i5)
+				if nir_arm_pool.at(arm).condition != 0 {
+					expr_reads(nir_arm_pool.at(arm).condition, ref out_)
+				}
+				const int list6 = nir_arm_pool.at(arm).branch
+				var i6 = 0
+				while i6 < ints.length(list6); i6 += 1 {
+					const inner = ints.at(list6, i6)
+					stmt_reads(inner, ref out_)
+				}
+			}
+			if kind_node_name_rec_pool.at(e).otherwise != 0 {
+				const int list7 = kind_node_name_rec_pool.at(e).otherwise
+				var i7 = 0
+				while i7 < ints.length(list7); i7 += 1 {
+					const inner2 = ints.at(list7, i7)
+					stmt_reads(inner2, ref out_)
+				}
+			}
+			return
+		}
+		case N_other {
+			return
+		}
+		case _ {
+			{
+				const _exhaustive = e
+				_exhaustive
+				return
+			}
+		}
+	}
+}
+
+// Identifier reads of one NIR statement (recursively, bodies included).
+pub func stmt_reads = (int s, ref Dict out_) {
+	match (nir_stmt_base_pool.at(s).kind as int) {
+		case N_declare {
+			if nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init != 0 {
+				expr_reads(
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init,
+					ref out_,
+				)
+			}
+			if nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_ != 0 {
+				expr_reads(
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_,
+					ref out_,
+				)
+			}
+			return
+		}
+		case N_assign {
+			expr_reads(nir_stmt_base_pool.at(s).target, ref out_)
+			expr_reads(nir_stmt_base_pool.at(s).rhs, ref out_)
+			if nir_stmt_base_pool.at(s).swap_ != 0 {
+				expr_reads(nir_stmt_base_pool.at(s).swap_, ref out_)
+			}
+			return
+		}
+		case N_eval {
+			expr_reads(nir_stmt_base_pool.at(s).expr, ref out_)
+			return
+		}
+		case N_spawn {
+			expr_reads(nir_stmt_base_pool.at(s).call, ref out_)
+			return
+		}
+		case N_return {
+			expr_reads(nir_stmt_base_pool.at(s).value, ref out_)
+			return
+		}
+		case N_if {
+			expr_reads(nir_stmt_base_pool.at(s).cond, ref out_)
+			const int list = nir_stmt_base_pool.at(s).then_branch
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const inner = ints.at(list, i)
+				stmt_reads(inner, ref out_)
+			}
+			const int list2 = nir_stmt_base_pool.at(s).else_branch
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const inner2 = ints.at(list2, i2)
+				stmt_reads(inner2, ref out_)
+			}
+			return
+		}
+		case N_while {
+			expr_reads(nir_stmt_base_pool.at(s).cond, ref out_)
+			const int list3 = nir_stmt_base_pool.at(s).body
+			var i3 = 0
+			while i3 < ints.length(list3); i3 += 1 {
+				const inner3 = ints.at(list3, i3)
+				stmt_reads(inner3, ref out_)
+			}
+			if nir_stmt_base_pool.at(s).update != 0 {
+				stmt_reads(nir_stmt_base_pool.at(s).update, ref out_)
+			}
+			return
+		}
+		case N_for {
+			if nir_stmt_base_pool.at(s).list != 0 {
+				expr_reads(nir_stmt_base_pool.at(s).list, ref out_)
+			}
+			const int list4 = nir_stmt_base_pool.at(s).body
+			var i4 = 0
+			while i4 < ints.length(list4); i4 += 1 {
+				const inner4 = ints.at(list4, i4)
+				stmt_reads(inner4, ref out_)
+			}
+			if nir_stmt_base_pool.at(s).update != 0 {
+				stmt_reads(nir_stmt_base_pool.at(s).update, ref out_)
+			}
+			return
+		}
+		case N_switch_match {
+			if nir_stmt_base_pool.at(s).scrutinee != 0 {
+				expr_reads(nir_stmt_base_pool.at(s).scrutinee, ref out_)
+			}
+			const int list5 = nir_stmt_base_pool.at(s).arms
+			var i5 = 0
+			while i5 < ints.length(list5); i5 += 1 {
+				const arm = ints.at(list5, i5)
+				if nir_arm_pool.at(arm).condition != 0 {
+					expr_reads(nir_arm_pool.at(arm).condition, ref out_)
+				}
+				const int list6 = nir_arm_pool.at(arm).branch
+				var i6 = 0
+				while i6 < ints.length(list6); i6 += 1 {
+					const inner5 = ints.at(list6, i6)
+					stmt_reads(inner5, ref out_)
+				}
+			}
+			if nir_stmt_base_pool.at(s).otherwise != 0 {
+				const int list7 = nir_stmt_base_pool.at(s).otherwise
+				var i7 = 0
+				while i7 < ints.length(list7); i7 += 1 {
+					const inner6 = ints.at(list7, i7)
+					stmt_reads(inner6, ref out_)
+				}
+			}
+			return
+		}
+		case N_async_block {
+			const int list8 = nir_stmt_base_pool.at(s).body
+			var i8 = 0
+			while i8 < ints.length(list8); i8 += 1 {
+				const inner7 = ints.at(list8, i8)
+				stmt_reads(inner7, ref out_)
+			}
+			return
+		}
+		case N_nested_func {
+			const int list9 = nir_stmt_base_pool.at(s).body
+			var i9 = 0
+			while i9 < ints.length(list9); i9 += 1 {
+				const inner8 = ints.at(list9, i9)
+				stmt_reads(inner8, ref out_)
+			}
+			return
+		}
+		case N_anon_struct {
+			const int list10 = nir_stmt_base_pool.at(s).fields
+			var i10 = 0
+			while i10 < ints.length(list10); i10 += 1 {
+				const f = ints.at(list10, i10)
+				expr_reads(expr_rec_pool.at(f).expr, ref out_)
+			}
+			return
+		}
+		case _ {
+			return
+		}
+	}
+}
+
+pub func discover_load_desc = (int name, int walk_, out int) {
+	const desc = discover_load_desc__find(ELEM_DESCS, name)
+	if desc == 0 {
+		return 0
+	}
+	if plan_walk_pool.at(walk_).elem != 0 && (plan_walk_pool.at(walk_).elem as int) != desc {
+		return 0
+	}
+	plan_walk_pool.edit(walk_).elem = desc as int32
+	return desc
+}
+
+pub func discover_load_desc__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if name == (elem_desc_pool.at(d).load as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func discover_store_desc = (int name, int walk_, out int) {
+	const desc = discover_store_desc__find(ELEM_DESCS, name)
+	if desc == 0 {
+		return 0
+	}
+	if plan_walk_pool.at(walk_).elem != 0 && (plan_walk_pool.at(walk_).elem as int) != desc {
+		return 0
+	}
+	plan_walk_pool.edit(walk_).elem = desc as int32
+	return desc
+}
+
+pub func discover_store_desc__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if name == (elem_desc_pool.at(d).store as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Pin the plan's descriptor to an array access's (all accesses agree).
+pub func pin_desc = (int desc, int walk_, out int) {
+	if plan_walk_pool.at(walk_).elem != 0 && (plan_walk_pool.at(walk_).elem as int) != desc {
+		return 0
+	}
+	plan_walk_pool.edit(walk_).elem = desc as int32
+	return desc
+}
+
+// The element descriptor of an array receiver's `at`/`set`, or null: a
+// named one-level array (fixed or dynamic, local or parameter, not a view,
+// nullable or variadic) of floats or 8-, 4- or 1-byte integers. Vector lanes
+// touch exactly the elements the scalar iterations would, so the checker's
+// proof that every scalar index is in bounds covers them.
+pub func array_receiver_desc = (int e, int status, out int) {
+	if (kind_node_name_rec_pool.at(e).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at(e).name) {
+		return 0
+	}
+	const t = type_from_value_node__build_c_type_from_value_node(kind_node_name_rec_pool.at(e).node)
+	if type_is_array(t) != TRI_TRUE || type_pool.at(t).elem != 0 || type_is_view(t) == TRI_TRUE || type_pool.at(t).is_nullable || type_pool.at(t).is_nullable_array {
+		return 0
+	}
+	if dicts.has_id(
+		status_pool.at(status).function_variadic_params,
+		kind_node_name_rec_pool.at(e).name,
+	) {
+		return 0
+	}
+	if (type_pool.at(t).name as int) == N_float {
+		return ints.at(ELEM_DESCS, 0)
+	}
+	if !dicts.has_id(INT_NAMES, type_pool.at(t).name) {
+		return 0
+	}
+	const size = aarch64_size(type_pool.at(t).name)
+	if size == 8 {
+		return ints.at(ELEM_DESCS, 1)
+	}
+	if size == 4 {
+		return ints.at(ELEM_DESCS, 2)
+	}
+	if size == 1 {
+		return ints.at(ELEM_DESCS, 3)
+	}
+	return 0
+}
+
+pub func buffer_index_of = (int walk_, string name, int node, bool array, out int) {
+	const found_ = dicts.number_id(plan_walk_pool.at(walk_).buffer_index, strs.find_place(name))
+	if found_ != NO_INT {
+		return (if (!(!neon_receiver_pool.at(ints.at(
+			plan_walk_pool.at(walk_).buffers,
+			found_,
+		)).array)) == array -> found_ else -> NO_INT)
+	}
+	if ints.length(plan_walk_pool.at(walk_).buffers) >= MAX_BUFFERS__build_aarch64_neon_plan {
+		return NO_INT
+	}
+	const idx = ints.length(plan_walk_pool.at(walk_).buffers)
+	ints.push(
+		plan_walk_pool.at(walk_).buffers,
+		(if array -> make_neon_receiver(
+			name = strs.place(name),
+			node = node,
+			array = array,
+		) else -> make_neon_receiver_name_node(name = strs.place(name), node = node)),
+	)
+	const unused = dicts.set_id(plan_walk_pool.at(walk_).buffer_index, strs.place(name), idx)
+	return idx
+}
+
+// --- Checker-hoisted call-argument temps -----------------------------------
+// The checker rewrites non-trivial call arguments (`b.store_float(i, x + 1.0)`)
+// into references to hoisted `_param_N` (or `_recv_N`) temp declarations
+// attached to the statement node as `node.allocations`; the temp's initializer
+// is the ORIGINAL user expression. In the scalar path the temp's slot is
+// written per iteration; in the vector loop those slots are never written, so
+// a naive "invariant scalar" read would observe stale bytes. The planner
+// therefore converts each hoisted temp into a per-lane temp_def (and rejects
+// any allocation shape it cannot model exactly).
+// True when any node in the subtree carries attached allocations.
+pub func has_allocations = (int node, out bool) {
+	if node == 0 || node == 0 {
+		return false
+	}
+	const int allocs = node_shared_pool.at(node).allocations
+	if allocs != 0 && ints.length(allocs) > 0 {
+		return true
+	}
+	var brief1 = LentStrs(id = 0)
+	const list = child_nodes(node, brief1.hold(strs.of_places(N_parent, N_scope, N_allocations)))
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if has_allocations(child) {
+			return true
+		}
+	}
+	return false
+}
+
+// Shallow AST → NIR expression mirror (only the lane-relevant shapes).
+pub func ast_to_nir_shallow = (int n, out int) {
+	match (node_pool.at(n).node_type as int) {
+		case N_value {
+			{
+				const int v_place = node_pool.at(n).value_text
+				const v = strs.text(v_place).copy()
+				return make_kind_node_name_rec(
+					kind = N_leaf,
+					node = n,
+					name = (if is_identifier_like(mixed.text_at(v_place)) -> strs.place(v) else -> 0),
+				)
+			}
+		}
+		case N_op {
+			{
+				const op = n
+				if node_pool.at(op).left_value == 0 || node_pool.at(op).left_value == 0 {
+					return 0
+				}
+				const left = ast_to_nir_shallow(node_pool.at(op).left_value)
+				const right = (if node_pool.at(op).right_value != 0 -> ast_to_nir_shallow(node_pool.at(op).right_value) else -> 0)
+				if left == 0 || right == 0 {
+					return 0
+				}
+				return make_kind_node_name_rec_2(
+					kind = N_binary,
+					node = n,
+					left = left,
+					right = right,
+				)
+			}
+		}
+		case N_grouped {
+			{
+				const inner = ast_to_nir_shallow(node_pool.at(n).value)
+				return (if inner != 0 -> make_kind_node_name_rec_3(
+					kind = N_wrap,
+					node = n,
+					inner = inner,
+				) else -> 0)
+			}
+		}
+		case N_access {
+			{
+				const acc = n
+				if node_pool.at(acc).access == 0 || (node_pool.at((node_pool.at(acc).access as int)).node_type as int) != N_access_func {
+					return 0
+				}
+				const int af = node_pool.at(acc).access
+				const receiver = ast_to_nir_shallow(node_pool.at(acc).target)
+				if receiver == 0 {
+					return 0
+				}
+				const args = ints.new()
+				const int list = node_shared_pool.at(af).params
+				var i = 0
+				while i < ints.length(list); i += 1 {
+					const p = ints.at(list, i)
+					const a = ast_to_nir_shallow(p)
+					if a == 0 {
+						return 0
+					}
+					ints.push(args, a)
+				}
+				return make_kind_node_name_rec_5(
+					kind = N_method_call,
+					node = n,
+					receiver = receiver,
+					name = (node_pool.at(af).name as int),
+					facts = make_nir_call_facts(
+						args = args,
+						ref_arg_indices = ints.duplicate(node_extra_pool.at(af).ref_param_indices),
+						swap_exprs = ints.new(),
+					),
+				)
+			}
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+// Hoisted temps attached to a lane statement (eval stores only in practice).
+// Returns null when an allocation cannot be modeled as a simple lane temp.
+pub func alloc_temps_of = (int s, int walk_, out int) {
+	if (nir_stmt_base_pool.at(s).kind as int) != N_eval {
+		return ints.new()
+	}
+	const int allocs = node_shared_pool.at((nir_stmt_base_pool.at(s).node as int)).allocations
+	if allocs == 0 || ints.length(allocs) == 0 {
+		return ints.new()
+	}
+	const out_ = ints.new()
+	var i = 0
+	while i < ints.length(allocs); i += 1 {
+		const a = ints.at(allocs, i)
+		const d = a
+		if !has_name(node_pool.at(d).name) || node_pool.at(d).value == 0 {
+			return 0
+		}
+		if has_allocations(node_pool.at(d).value) {
+			return 0
+		}
+		const cls = class_of_type_name(type_pool.at((node_pool.at(d).type_ as int)).name)
+		if !has_text(cls) {
+			return 0
+		}
+		if plan_walk_pool.at(walk_).elem != 0 && cls != class_of_elem(plan_walk_pool.at(walk_).elem) {
+			// An `i + c` index temp is ADDRESS MATERIALIZATION for the
+			// shifted-load resolution, not lane data: its width need not
+			// match the element class (a byte loop's shifted index rides an
+			// int temp). The lanes walk consumes it into `induction_alias`
+			// -- never as a lane -- so any other use still refuses there.
+			const nir = ast_to_nir_shallow(node_pool.at(d).value)
+			if nir == 0 || shifted_index_of(nir, plan_walk_pool.at(walk_).induction) == NO_INT {
+				return 0
+			}
+			ints.push(
+				out_,
+				make_alloc_temp_name_value(
+					name = (node_pool.at(d).name as int),
+					value = (node_pool.at(d).value as int),
+				),
+			)
+			continue
+		}
+		const unused = dicts.set_id(
+			plan_walk_pool.at(walk_).temp_classes,
+			node_pool.at(d).name,
+			strs.place(cls),
+		)
+		ints.push(
+			out_,
+			make_alloc_temp_name_value(
+				name = (node_pool.at(d).name as int),
+				value = (node_pool.at(d).value as int),
+			),
+		)
+	}
+	return out_
+}
+
+// `i + c` with i the induction and c an int literal >= 1 -- the shifted
+//  read index (event-order rule: scalar iteration k reads base+k+c before
+//  iteration k+c writes it; the vector group loads all lanes before any
+//  stores, so the group sees exactly the scalar pre-group values).
+pub func shifted_index_of = (int e, int induction, out int) {
+	if (kind_node_name_rec_pool.at(e).kind as int) != N_binary {
+		return NO_INT
+	}
+	if (operation_node_pool.at((kind_node_name_rec_pool.at(e).node as int)).op as int) != N_840 {
+		return NO_INT
+	}
+	const c = (if shifted_index_of__base_of(
+		induction,
+		kind_node_name_rec_pool.at(e).left,
+	) -> shifted_index_of__lit_of(kind_node_name_rec_pool.at(e).right) else -> (if shifted_index_of__base_of(induction, kind_node_name_rec_pool.at(e).right) -> shifted_index_of__lit_of(kind_node_name_rec_pool.at(e).left) else -> NO_INT))
+	if c == NO_INT || c < 1 {
+		return NO_INT
+	}
+	return c
+}
+
+pub func shifted_index_of__base_of = (int induction, int x, out bool) {
+	return (kind_node_name_rec_pool.at(x).kind as int) == N_leaf && induction == (kind_node_name_rec_pool.at(x).name as int)
+}
+
+pub func shifted_index_of__lit_of = (int x, out int) {
+	if (kind_node_name_rec_pool.at(x).kind as int) != N_leaf || has_name(kind_node_name_rec_pool.at(x).name) {
+		return NO_INT
+	}
+	const v = node_value(x)
+	if v == NO_STR || !regexes.test(regex(25, "^\\d+$", ""), v) {
+		return NO_INT
+	}
+	return text_to_number(v)
+}
+
+pub func lane_expr = (int e, int walk_, int induction, int status, int depth, out int) {
+	var kept = ""
+	if depth > plan_walk_pool.at(walk_).max_depth {
+		plan_walk_pool.edit(walk_).max_depth = depth
+	}
+	if depth > MAX_OP_DEPTH {
+		return 0
+	}
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_method_call {
+			{
+				// `buf.load_T(i)` or `arr.at(i)` — the only call shapes allowed;
+				// the method name (or the array's element type) picks and pins
+				// the element descriptor.
+				const array_desc = (if (kind_node_name_rec_pool.at(e).name as int) == N_at -> array_receiver_desc(
+					kind_node_name_rec_pool.at(e).receiver,
+					status,
+				) else -> 0)
+				if (if array_desc != 0 -> pin_desc(
+					array_desc,
+					walk_,
+				) == 0 else -> discover_load_desc(kind_node_name_rec_pool.at(e).name, walk_) == 0) {
+					return 0
+				}
+				if ints.length(nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).ref_arg_indices) > 0 || ints.length(nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).swap_exprs) > 0 {
+					return 0
+				}
+				if (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).name) {
+					return 0
+				}
+				if ints.length(nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args) != 1 {
+					return 0
+				}
+				const idx = ints.at(
+					nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args,
+					0,
+				)
+				var shift = 0
+				switch {
+					case (kind_node_name_rec_pool.at(idx).kind as int) == N_leaf {
+						if kind_node_name_rec_pool.at(idx).name == 0 {
+							return 0
+						}
+						if induction != (kind_node_name_rec_pool.at(idx).name as int) {
+							// Arg hoisting may have parked a shifted index in a
+							// call-arg temp (`_param_N = i + c`): resolve it.
+							const aliased = dicts.number_id(
+								plan_walk_pool.at(walk_).induction_alias,
+								kind_node_name_rec_pool.at(idx).name,
+							)
+							if aliased == NO_INT {
+								return 0
+							}
+							shift = aliased
+						}
+					}
+					case (kind_node_name_rec_pool.at(idx).kind as int) == N_binary {
+						const c = shifted_index_of(idx, induction)
+						if c == NO_INT {
+							return 0
+						}
+						shift = c
+					}
+					case _ {
+						return 0
+					}
+				}
+				const tname = (if keep_some(
+					ref kept,
+					strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).node)).name),
+				) -> kept.copy() else -> "")
+				if array_desc == 0 && !is_buffer_type_name(tname) {
+					return 0
+				}
+				const bi = buffer_index_of(
+					walk_,
+					strs.text(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).name).copy(),
+					kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).node,
+					array_desc != 0,
+				)
+				if bi == NO_INT {
+					return 0
+				}
+				if shift > 0 {
+					const key = "\{strs.text(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).name)} \{shift}"
+					if !dicts.has_id(plan_walk_pool.at(walk_).shifted, strs.find_place(key)) {
+						const unused = dicts.set_id(
+							plan_walk_pool.at(walk_).shifted,
+							strs.place(key),
+							make_buffer_node_shift_rec(
+								buffer = (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).name as int),
+								node = (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).node as int),
+								shift = shift,
+							),
+						)
+					}
+					if dicts.size(plan_walk_pool.at(walk_).shifted) > MAX_SHIFTED_PTRS {
+						return 0
+					}
+				}
+				return make_k_buffer_node_rec(
+					k = N_load,
+					buffer = (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).name as int),
+					node = (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e).receiver as int)).node as int),
+					shift = shift,
+				)
+			}
+		}
+		case N_leaf {
+			{
+				if !has_name(kind_node_name_rec_pool.at(e).name) {
+					// Literal — float literals for the float kind, int literals
+					// otherwise (the emitter materializes per kind).
+					const v = node_value(e)
+					if v == NO_STR {
+						return 0
+					}
+					switch {
+						case plan_walk_pool.at(walk_).elem != 0 {
+							if (if elem_desc_pool.at(plan_walk_pool.at(walk_).elem).float_ -> !regexes.test(
+								FLOAT_LIT_RE,
+								v,
+							) else -> !regexes.test(INT_LIT_RE, v)) {
+								return 0
+							}
+						}
+						case !(regexes.test(FLOAT_LIT_RE, v) || regexes.test(INT_LIT_RE, v)) {
+							return 0
+						}
+					}
+					return make_k_buffer_node_rec_k_node(
+						k = N_lit,
+						node = (kind_node_name_rec_pool.at(e).node as int),
+					)
+				}
+				if induction == (kind_node_name_rec_pool.at(e).name as int) {
+					return 0
+				}
+				if dicts.has_id(
+					plan_walk_pool.at(walk_).reductions,
+					kind_node_name_rec_pool.at(e).name,
+				) {
+					return 0
+				}
+				if dicts.has_id(plan_walk_pool.at(walk_).defs, kind_node_name_rec_pool.at(e).name) {
+					// Temp: must be defined by an EARLIER statement of this
+					// iteration — a same-statement or later-first def is a
+					// loop-carried dependency.
+					if !dicts.has_id(
+						plan_walk_pool.at(walk_).defed_so_far,
+						kind_node_name_rec_pool.at(e).name,
+					) {
+						return 0
+					}
+					return make_k_buffer_node_rec_k_name(
+						k = N_temp,
+						name = (kind_node_name_rec_pool.at(e).name as int),
+					)
+				}
+				// Loop-invariant scalar — element class must match the plan's
+				// descriptor (float lanes take float scalars, int lanes take
+				// same-width ints).
+				const int tname2 = type_pool.at(type_from_value_node__build_c_type_from_value_node(kind_node_name_rec_pool.at(e).node)).name
+				const cls = (if has_name(tname2) -> class_of_type_name(tname2) else -> (if float_type_of_name(
+					kind_node_name_rec_pool.at(e).name,
+					status,
+				) -> "float" else -> class_of_type_name(type_pool.at(dicts.get_id(status_pool.at(status).variable_types, kind_node_name_rec_pool.at(e).name)).name)))
+				if !has_text(cls) {
+					return 0
+				}
+				if plan_walk_pool.at(walk_).elem != 0 && cls != class_of_elem(plan_walk_pool.at(walk_).elem) {
+					return 0
+				}
+				return make_k_buffer_node_rec_2(
+					k = N_scalar,
+					name = (kind_node_name_rec_pool.at(e).name as int),
+					node = (kind_node_name_rec_pool.at(e).node as int),
+				)
+			}
+		}
+		case N_binary {
+			{
+				// Unary minus lowers to a binary with no left operand — reject.
+				const int op_node = kind_node_name_rec_pool.at(e).node
+				if node_pool.at(op_node).left_value == 0 || node_pool.at(op_node).left_value == 0 {
+					return 0
+				}
+				const int op = operation_node_pool.at(op_node).op
+				if plan_walk_pool.at(walk_).elem != 0 && !op_allowed(
+					op,
+					plan_walk_pool.at(walk_).elem,
+				) {
+					return 0
+				}
+				if !list_of(N_840, N_841, N_981, N_992, N_1025, N_1026, N_1027).contains(op) {
+					return 0
+				}
+				const left = lane_expr(
+					kind_node_name_rec_pool.at(e).left,
+					walk_,
+					induction,
+					status,
+					depth + 1,
+				)
+				if left == 0 {
+					return 0
+				}
+				const right = lane_expr(
+					kind_node_name_rec_pool.at(e).right,
+					walk_,
+					induction,
+					status,
+					depth + 1,
+				)
+				if right == 0 {
+					return 0
+				}
+				if plan_walk_pool.at(walk_).elem != 0 && !op_allowed(
+					op,
+					plan_walk_pool.at(walk_).elem,
+				) {
+					return 0
+				}
+				return make_k_buffer_node_rec_3(k = N_op, op = op, left = left, right = right)
+			}
+		}
+		case N_wrap {
+			{
+				// Grouped parens are a pure pass-through; anything else (casts)
+				// stays on the scalar path.
+				if (node_pool.at((kind_node_name_rec_pool.at(e).node as int)).node_type as int) != N_grouped || kind_node_name_rec_pool.at(e).inner == 0 {
+					return 0
+				}
+				return lane_expr(
+					kind_node_name_rec_pool.at(e).inner,
+					walk_,
+					induction,
+					status,
+					depth,
+				)
+			}
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+// Does this statement define `name` (for the init scan)?
+pub func defs_name = (int s, int name, out bool) {
+	if (nir_stmt_base_pool.at(s).kind as int) == N_declare {
+		return name == (nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name as int)
+	}
+	if (nir_stmt_base_pool.at(s).kind as int) == N_assign {
+		return (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).kind as int) == N_leaf && name == (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).name as int)
+	}
+	return false
+}
+
+pub func is_zero_leaf = (int e, out bool) {
+	if e == 0 || (kind_node_name_rec_pool.at(e).kind as int) != N_leaf || kind_node_name_rec_pool.at(e).name != 0 {
+		return false
+	}
+	return regexes.replace(regex(943, "^\\+", ""), node_value(e), "") == "0"
+}
+
+// Literal-zero check on an AST value node (init-scan result).
+pub func is_zero_ast_node = (int node, out bool) {
+	const int v_place = node_pool.at(node).value_text
+	const v = strs.text(v_place).copy()
+	return v_place != 0 && regexes.replace(regex(943, "^\\+", ""), v, "") == "0"
+}
+
+pub func is_one_leaf = (int e, out bool) {
+	if e == 0 || (kind_node_name_rec_pool.at(e).kind as int) != N_leaf || kind_node_name_rec_pool.at(e).name != 0 {
+		return false
+	}
+	return regexes.replace(regex(943, "^\\+", ""), node_value(e), "") == "1"
+}
+
+// `i += 1` or `i = i + 1` — the one sanctioned induction increment.
+pub func is_increment = (int s, int induction, out bool) {
+	if (nir_stmt_base_pool.at(s).kind as int) != N_assign {
+		return false
+	}
+	if (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).kind as int) != N_leaf || induction != (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).name as int) {
+		return false
+	}
+	// The parser stamps the RAW token on AssignmentNode.operator: "+=" for
+	// compound assignment, undefined for a plain `=`.
+	if (nir_stmt_base_pool.at(s).operator as int) == N_840 || (nir_stmt_base_pool.at(s).operator as int) == N_995 {
+		return is_one_leaf(nir_stmt_base_pool.at(s).rhs)
+	}
+	if nir_stmt_base_pool.at(s).operator != 0 {
+		return false
+	}
+	// `i = i + 1`
+	if (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).kind as int) != N_binary {
+		return false
+	}
+	const int op_node = kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).node
+	if (operation_node_pool.at(op_node).op as int) != N_840 {
+		return false
+	}
+	if (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).left as int)).kind as int) != N_leaf || induction != (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).left as int)).name as int) {
+		return false
+	}
+	return is_one_leaf(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).right)
+}
+
+// Backward scan from `index`: the nearest statement defining `name` must be
+// a plain declare or assign (its value is the stable loop-entry value);
+// barriers and constructs that may redefine arbitrary names abort. Callers
+// add shape requirements (the induction additionally needs a literal 0).
+pub func scan_init = (int list, int index, int name, out int) {
+	var kept = 0
+	{
+		var k = index - 1
+		while k >= 0; k -= 1 {
+			const s = ints.at(list, k)
+			if defs_name(s, name) {
+				if (nir_stmt_base_pool.at(s).kind as int) == N_declare && nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_ == 0 {
+					return make_init_scan_ok_init_node(
+						ok = nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init != 0,
+						init_node = (if keep(
+							ref kept,
+							kind_node_name_rec_pool.at((nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init as int)).node,
+						) != 0 -> kept else -> 0),
+					)
+				}
+				if (nir_stmt_base_pool.at(s).kind as int) == N_assign && nir_stmt_base_pool.at(s).operator == 0 && nir_stmt_base_pool.at(s).swap_ == 0 && (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).kind as int) == N_leaf && name == (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).name as int) {
+					return make_init_scan_ok_init_node(
+						ok = true,
+						init_node = (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).node as int),
+					)
+				}
+				return make_init_scan_ok_init_node(ok = false, init_node = 0)
+			}
+			// Statements that may redefine arbitrary names stop the scan.
+			if (nir_stmt_base_pool.at(s).kind as int) != N_declare && (nir_stmt_base_pool.at(s).kind as int) != N_assign && (nir_stmt_base_pool.at(s).kind as int) != N_eval && (nir_stmt_base_pool.at(s).kind as int) != N_return {
+				return make_init_scan_ok_init_node(ok = false, init_node = 0)
+			}
+			if (nir_stmt_base_pool.at(s).kind as int) == N_eval {
+				// A call may define the name only through ref args / swapees /
+				// receivers.
+				const int e = nir_stmt_base_pool.at(s).expr
+				var roots = List<int>()
+				if (kind_node_name_rec_pool.at(e).kind as int) == N_call || (kind_node_name_rec_pool.at(e).kind as int) == N_method_call {
+					list_extend(
+						ref roots,
+						ints.to_list(nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).swap_exprs),
+					)
+					if ints.length(nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).ref_arg_indices) > 0 {
+						list_extend(
+							ref roots,
+							ints.to_list(nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args),
+						)
+					}
+					if (kind_node_name_rec_pool.at(e).kind as int) == N_method_call {
+						roots.push(kind_node_name_rec_pool.at(e).receiver)
+					}
+				} else {
+					continue
+				}
+				var i = 0
+				while i < roots.length; i += 1 {
+					const r = roots.at_or(i, 0)
+					if (kind_node_name_rec_pool.at(r).kind as int) == N_leaf && name == (kind_node_name_rec_pool.at(r).name as int) {
+						return make_init_scan_ok_init_node(ok = false, init_node = 0)
+					}
+				}
+			}
+
+		}
+	}
+	return make_init_scan_ok_init_node(ok = false, init_node = 0)
+}
+
+// Reduction candidacy for an `assign` lane statement: `acc = acc ±operand`,
+// `acc = operand ±acc`, or the compound `acc += operand` / `acc *= operand`
+// with op `+` or `*`. Returns the split (op, operand expr) or null. Only
+// `+`/`*` — the two operations whose reassociated vector accumulation is
+// well-defined (and only under the fast_math opt-in).
+pub func reduction_candidate = (int s, out int) {
+	if (nir_stmt_base_pool.at(s).kind as int) != N_assign {
+		return 0
+	}
+	if (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).name) {
+		return 0
+	}
+	if nir_stmt_base_pool.at(s).swap_ != 0 {
+		return 0
+	}
+	const int name = kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).name
+	if (nir_stmt_base_pool.at(s).operator as int) == N_995 || (nir_stmt_base_pool.at(s).operator as int) == N_1058 {
+		return make_name_op_operand_rec(
+			name = name,
+			op = (if (nir_stmt_base_pool.at(s).operator as int) == N_995 -> N_840 else -> N_981),
+			operand = (nir_stmt_base_pool.at(s).rhs as int),
+		)
+	}
+	if nir_stmt_base_pool.at(s).operator != 0 {
+		return 0
+	}
+	if (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).kind as int) != N_binary {
+		return 0
+	}
+	const int op_node = kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).node
+	if (operation_node_pool.at(op_node).op as int) != N_840 && (operation_node_pool.at(op_node).op as int) != N_981 {
+		return 0
+	}
+	const left_is_acc = (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).left as int)).kind as int) == N_leaf && name == (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).left as int)).name as int)
+	const right_is_acc = (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).right as int)).kind as int) == N_leaf && name == (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).right as int)).name as int)
+	if left_is_acc == right_is_acc {
+		return 0
+	}
+	return make_name_op_operand_rec(
+		name = name,
+		op = (operation_node_pool.at(op_node).op as int),
+		operand = (if left_is_acc -> (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).right as int) else -> (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).rhs as int)).left as int)),
+	)
+}
+
+// Bound extraction shared by both loop forms: a leaf variable or integer
+// literal that is not the induction; literal bounds below MIN_TRIP stay
+// scalar.
+pub func extract_bound__build_aarch64_neon_plan = (int bound, string induction, out int) {
+	if (kind_node_name_rec_pool.at(bound).kind as int) == N_leaf {
+		if has_name(kind_node_name_rec_pool.at(bound).name) {
+			if induction == strs.text(kind_node_name_rec_pool.at(bound).name) {
+				return 0
+			}
+			return make_node_name_rec_node_name(
+				node = (kind_node_name_rec_pool.at(bound).node as int),
+				name = (kind_node_name_rec_pool.at(bound).name as int),
+			)
+		}
+		const v = node_value(bound)
+		if v == NO_STR || !regexes.test(INT_LIT_RE, v) {
+			return 0
+		}
+		{
+			if big_compare(big(v), big_of(MIN_TRIP__build_aarch64_neon_plan)) < 0 {
+				return 0
+			}
+		}
+		return make_node_name_rec_node_name(
+			node = (kind_node_name_rec_pool.at(bound).node as int),
+			name = 0,
+		)
+	}
+	// Path bound (`while i < a.cap`): the ROOT must be a named variable that
+	// is loop-invariant (the defs check in plan_common enforces it — lanes
+	// never define Buffers, so a Buffer's cap is stable across the loop: no
+	// calls means no resize). The whole path's AST node rides as the bound —
+	// the preheader evaluates it once via the ordinary access path. This is
+	// what lets elementwise loops drop their `n <= a.cap` guard dances:
+	// `while i < a.cap` verifies the access constraints directly.
+	if (kind_node_name_rec_pool.at(bound).kind as int) == N_binary {
+		// Shifted bound (`while i < a.cap - 1` or `while i < n - 1`): the
+		// preheader evaluates the WHOLE expression once via the AST node;
+		// the defs check keys on the base name (path root or scalar leaf).
+		// `base + const` (either association) and `base - const`.
+		const int op_node = kind_node_name_rec_pool.at(bound).node
+		if (operation_node_pool.at(op_node).op as int) != N_840 && (operation_node_pool.at(op_node).op as int) != N_841 {
+			return 0
+		}
+		var base = NO_STR.copy()
+		switch {
+			case (operation_node_pool.at(op_node).op as int) == N_840 {
+				switch {
+					case extract_bound__build_aarch64_neon_plan__lit_of(kind_node_name_rec_pool.at(bound).left) {
+						base = extract_bound__build_aarch64_neon_plan__base_name_of(kind_node_name_rec_pool.at(bound).right)
+					}
+					case extract_bound__build_aarch64_neon_plan__lit_of(kind_node_name_rec_pool.at(bound).right) {
+						base = extract_bound__build_aarch64_neon_plan__base_name_of(kind_node_name_rec_pool.at(bound).left)
+					}
+				}
+			}
+			case extract_bound__build_aarch64_neon_plan__lit_of(kind_node_name_rec_pool.at(bound).right) {
+				base = extract_bound__build_aarch64_neon_plan__base_name_of(kind_node_name_rec_pool.at(bound).left)
+			}
+		}
+		if base == NO_STR || base == induction {
+			return 0
+		}
+		return make_node_name_rec_node_name(
+			node = (kind_node_name_rec_pool.at(bound).node as int),
+			name = strs.place(base),
+		)
+	}
+	if (kind_node_name_rec_pool.at(bound).kind as int) != N_path {
+		return 0
+	}
+	const int root = kind_node_name_rec_pool.at(bound).receiver
+	if (kind_node_name_rec_pool.at(root).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at(root).name) || induction == strs.text(kind_node_name_rec_pool.at(root).name) {
+		return 0
+	}
+	return make_node_name_rec_node_name(
+		node = (kind_node_name_rec_pool.at(bound).node as int),
+		name = (kind_node_name_rec_pool.at(root).name as int),
+	)
+}
+
+pub func extract_bound__build_aarch64_neon_plan__lit_of = (int x, out bool) {
+	return (kind_node_name_rec_pool.at(x).kind as int) == N_leaf && !has_name(kind_node_name_rec_pool.at(x).name) && node_value(x) != NO_STR && regexes.test(
+		INT_LIT_RE,
+		node_value(x),
+	)
+}
+
+pub func extract_bound__build_aarch64_neon_plan__base_name_of = (int x, out string) {
+	if (kind_node_name_rec_pool.at(x).kind as int) == N_path {
+		return (if (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(x).receiver as int)).kind as int) == N_leaf && has_name(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(x).receiver as int)).name) -> strs.text(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(x).receiver as int)).name).copy() else -> NO_STR.copy())
+	}
+	if (kind_node_name_rec_pool.at(x).kind as int) == N_leaf {
+		return (if kind_node_name_rec_pool.at(x).name != 0 -> strs.text(kind_node_name_rec_pool.at(x).name).copy() else -> NO_STR.copy())
+	}
+	return NO_STR.copy()
+}
+
+// Shared plan tail: def pre-pass over `lanes_raw`, lane walk, invariance and
+// escape checks. `bound_name` (when the bound is a leaf) must come out of
+// the pre-pass loop-invariant; `elem` must have been pinned by some access.
+// Min/max reduction shape: `if (e < acc) { acc = e }` (or one of its
+//  mirrored spellings) with both sides plain float leaves and an empty else
+//  arm — the scalar min/max chain the references' `absz.iter().all(...)`
+//  compiles to. The accumulator is the then-branch's target, and the
+//  direction follows from which side of the compare it sits on:
+//  `e < acc` / `acc > e` keep the smaller value (min), `e > acc` /
+//  `acc < e` the larger (max).
+pub func min_max_candidate = (int s, out int) {
+	if mixed.text_place(any_kind(s)) != N_if || ints.length(mixed.as_array(
+		any_else_branch(s),
+		KIND_OBJECT + REC_NIR_STMT_BASE,
+	)) != 0 {
+		return 0
+	}
+	if (kind_node_name_rec_pool.at(mixed.as_object(
+		any_cond(s),
+		REC_KIND_NODE_NAME_REC,
+	)).kind as int) != N_binary {
+		return 0
+	}
+	const int cond = kind_node_name_rec_pool.at(mixed.as_object(
+		any_cond(s),
+		REC_KIND_NODE_NAME_REC,
+	)).node
+	if (operation_node_pool.at(cond).op as int) != N_986 && (operation_node_pool.at(cond).op as int) != N_988 {
+		return 0
+	}
+	if ints.length(mixed.as_array(any_then_branch(s), KIND_OBJECT + REC_NIR_STMT_BASE)) != 1 {
+		return 0
+	}
+	const only = ints.at(mixed.as_array(any_then_branch(s), KIND_OBJECT + REC_NIR_STMT_BASE), 0)
+	if (nir_stmt_base_pool.at(only).kind as int) != N_assign || nir_stmt_base_pool.at(only).operator != 0 || nir_stmt_base_pool.at(only).swap_ != 0 {
+		return 0
+	}
+	if (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(only).target as int)).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(only).target as int)).name) {
+		return 0
+	}
+	if (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(only).rhs as int)).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(only).rhs as int)).name) {
+		return 0
+	}
+	const parts_ = mixed.as_object(any_cond(s), REC_KIND_NODE_NAME_REC)
+	const int left = kind_node_name_rec_pool.at(parts_).left
+	const int right = kind_node_name_rec_pool.at(parts_).right
+	if (kind_node_name_rec_pool.at(left).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at(left).name) || (kind_node_name_rec_pool.at(right).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at(right).name) {
+		return 0
+	}
+	const int acc_place = kind_node_name_rec_pool.at((nir_stmt_base_pool.at(only).target as int)).name
+	const acc = strs.text(acc_place).copy()
+	const int e_place = kind_node_name_rec_pool.at((nir_stmt_base_pool.at(only).rhs as int)).name
+	const e = strs.text(e_place).copy()
+	if acc == e {
+		return 0
+	}
+	var acc_left = false
+	switch {
+		case acc_place == (kind_node_name_rec_pool.at(left).name as int) && e_place == (kind_node_name_rec_pool.at(right).name as int) {
+			acc_left = true
+		}
+		case acc_place == (kind_node_name_rec_pool.at(right).name as int) && e_place == (kind_node_name_rec_pool.at(left).name as int) {
+			acc_left = false
+		}
+		case _ {
+			return 0
+		}
+	}
+	const keeps_smaller = ((operation_node_pool.at(cond).op as int) == N_986) != acc_left
+	return make_name_op_operand_rec2(
+		name = acc_place,
+		op = (if keeps_smaller -> N_min else -> N_max),
+		operand = (if acc_left -> right else -> left),
+	)
+}
+
+// Exactness gate for min/max reductions: every post-loop read of the
+//  accumulator must sit inside a comparison expression (IEEE compares treat
+//  ±0 as equal, so the vector form's possible zero-sign difference is
+//  unobservable; NaN operands are skipped identically by both forms).
+pub func post_loop_uses_comparisons_only = (int list, int index, int name, out bool) {
+	const COMPARE = dict_plus(
+		dict_plus(
+			dict_plus(dict_plus(dict_plus(dict_plus(Dict(), N_986), N_987), N_988), N_989),
+			N_990,
+		),
+		N_991,
+	)
+	var ok = true
+	// Declared further out, it could be read after this list ends.
+	if !post_loop_uses_comparisons_only__some(ints.slice_list(list, 0, index), name) {
+		return false
+	}
+	var brief1 = LentInts(id = 0)
+	post_loop_uses_comparisons_only__stmts(
+		ref ok,
+		name,
+		COMPARE,
+		brief1.hold(ints.slice(list, index + 1)),
+	)
+	return ok
+}
+
+pub func post_loop_uses_comparisons_only__some = (List<int> list, int name, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if (nir_stmt_base_pool.at(s).kind as int) == N_declare && name == (nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func post_loop_uses_comparisons_only__some_2 = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if mentions__build_aarch64_neon_plan(a, name) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func post_loop_uses_comparisons_only__reads = (
+	ref bool ok,
+	int name,
+	Dict COMPARE,
+	int e,
+	bool in_cmp
+) {
+	if !ok || e == 0 {
+		return
+	}
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_leaf {
+			if name == (kind_node_name_rec_pool.at(e).name as int) && !in_cmp {
+				ok = false
+			}
+			return
+		}
+		case N_binary {
+			{
+				const inner = (if COMPARE.has_id(operation_node_pool.at((kind_node_name_rec_pool.at(e).node as int)).op) -> true else -> in_cmp)
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					kind_node_name_rec_pool.at(e).left,
+					inner,
+				)
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					kind_node_name_rec_pool.at(e).right,
+					inner,
+				)
+				return
+			}
+		}
+		case N_wrap {
+			post_loop_uses_comparisons_only__reads(
+				ref ok,
+				name,
+				COMPARE,
+				kind_node_name_rec_pool.at(e).inner,
+				in_cmp,
+			)
+			return
+		}
+		case N_call {
+			const int list = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const a = ints.at(list, i)
+				post_loop_uses_comparisons_only__reads(ref ok, name, COMPARE, a, false)
+			}
+			return
+		}
+		case N_method_call {
+			post_loop_uses_comparisons_only__reads(
+				ref ok,
+				name,
+				COMPARE,
+				kind_node_name_rec_pool.at(e).receiver,
+				in_cmp,
+			)
+			const int list2 = nir_call_facts_pool.at((kind_node_name_rec_pool.at(e).facts as int)).args
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const a2 = ints.at(list2, i2)
+				post_loop_uses_comparisons_only__reads(ref ok, name, COMPARE, a2, false)
+			}
+			return
+		}
+		case N_path {
+			post_loop_uses_comparisons_only__reads(
+				ref ok,
+				name,
+				COMPARE,
+				kind_node_name_rec_pool.at(e).receiver,
+				in_cmp,
+			)
+			return
+		}
+		case N_flow {
+			if kind_node_name_rec_pool.at(e).scrutinee != 0 {
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					kind_node_name_rec_pool.at(e).scrutinee,
+					false,
+				)
+			}
+			const int list3 = kind_node_name_rec_pool.at(e).arms
+			var i3 = 0
+			while i3 < ints.length(list3); i3 += 1 {
+				const arm = ints.at(list3, i3)
+				if nir_arm_pool.at(arm).condition != 0 {
+					post_loop_uses_comparisons_only__reads(
+						ref ok,
+						name,
+						COMPARE,
+						nir_arm_pool.at(arm).condition,
+						false,
+					)
+				}
+				post_loop_uses_comparisons_only__stmts(
+					ref ok,
+					name,
+					COMPARE,
+					nir_arm_pool.at(arm).branch,
+				)
+			}
+			if kind_node_name_rec_pool.at(e).otherwise != 0 {
+				post_loop_uses_comparisons_only__stmts(
+					ref ok,
+					name,
+					COMPARE,
+					kind_node_name_rec_pool.at(e).otherwise,
+				)
+			}
+			return
+		}
+		case N_spawn {
+			post_loop_uses_comparisons_only__reads(
+				ref ok,
+				name,
+				COMPARE,
+				kind_node_name_rec_pool.at(e).call,
+				false,
+			)
+			return
+		}
+		case _ {
+			if mentions__build_aarch64_neon_plan(kind_node_name_rec_pool.at(e).node, name) {
+				ok = false
+			}
+			return
+		}
+	}
+}
+
+pub func post_loop_uses_comparisons_only__stmts = (ref bool ok, int name, Dict COMPARE, int body) {
+	var i = 0
+	while i < ints.length(body); i += 1 {
+		const s = ints.at(body, i)
+		if !ok {
+			return
+		}
+		// Call arguments the checker moved out of the statement, like the
+		// string an interpolation builds.
+		const int hoisted = node_shared_pool.at((nir_stmt_base_pool.at(s).node as int)).allocations
+		if post_loop_uses_comparisons_only__some_2(hoisted, name) {
+			ok = false
+		}
+		match (nir_stmt_base_pool.at(s).kind as int) {
+			case N_declare {
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init,
+					false,
+				)
+				if nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_ != 0 {
+					post_loop_uses_comparisons_only__reads(
+						ref ok,
+						name,
+						COMPARE,
+						nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_,
+						false,
+					)
+				}
+			}
+			case N_assign {
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).target,
+					false,
+				)
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).rhs,
+					false,
+				)
+				if nir_stmt_base_pool.at(s).swap_ != 0 {
+					post_loop_uses_comparisons_only__reads(
+						ref ok,
+						name,
+						COMPARE,
+						nir_stmt_base_pool.at(s).swap_,
+						false,
+					)
+				}
+			}
+			case N_eval {
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).expr,
+					false,
+				)
+			}
+			case N_if {
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).cond,
+					false,
+				)
+				post_loop_uses_comparisons_only__stmts(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).then_branch,
+				)
+				post_loop_uses_comparisons_only__stmts(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).else_branch,
+				)
+			}
+			case N_while {
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).cond,
+					false,
+				)
+				post_loop_uses_comparisons_only__stmts(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).body,
+				)
+				if nir_stmt_base_pool.at(s).update != 0 {
+					var brief1 = LentInts(id = 0)
+					post_loop_uses_comparisons_only__stmts(
+						ref ok,
+						name,
+						COMPARE,
+						brief1.hold(ints.with(ints.new(), nir_stmt_base_pool.at(s).update)),
+					)
+				}
+			}
+			case N_for {
+				if nir_stmt_base_pool.at(s).list != 0 {
+					post_loop_uses_comparisons_only__reads(
+						ref ok,
+						name,
+						COMPARE,
+						nir_stmt_base_pool.at(s).list,
+						false,
+					)
+				}
+				post_loop_uses_comparisons_only__stmts(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).body,
+				)
+				if nir_stmt_base_pool.at(s).update != 0 {
+					var brief2 = LentInts(id = 0)
+					post_loop_uses_comparisons_only__stmts(
+						ref ok,
+						name,
+						COMPARE,
+						brief2.hold(ints.with(ints.new(), nir_stmt_base_pool.at(s).update)),
+					)
+				}
+			}
+			case N_switch_match {
+				if nir_stmt_base_pool.at(s).scrutinee != 0 {
+					post_loop_uses_comparisons_only__reads(
+						ref ok,
+						name,
+						COMPARE,
+						nir_stmt_base_pool.at(s).scrutinee,
+						false,
+					)
+				}
+				const int list = nir_stmt_base_pool.at(s).arms
+				var i2 = 0
+				while i2 < ints.length(list); i2 += 1 {
+					const a = ints.at(list, i2)
+					if nir_arm_pool.at(a).condition != 0 {
+						post_loop_uses_comparisons_only__reads(
+							ref ok,
+							name,
+							COMPARE,
+							nir_arm_pool.at(a).condition,
+							false,
+						)
+					}
+					post_loop_uses_comparisons_only__stmts(
+						ref ok,
+						name,
+						COMPARE,
+						nir_arm_pool.at(a).branch,
+					)
+				}
+				if nir_stmt_base_pool.at(s).otherwise != 0 {
+					post_loop_uses_comparisons_only__stmts(
+						ref ok,
+						name,
+						COMPARE,
+						nir_stmt_base_pool.at(s).otherwise,
+					)
+				}
+			}
+			case N_return {
+				post_loop_uses_comparisons_only__reads(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).value,
+					false,
+				)
+			}
+			case N_block, N_async_block, N_nested_func {
+				post_loop_uses_comparisons_only__stmts(
+					ref ok,
+					name,
+					COMPARE,
+					nir_stmt_base_pool.at(s).body,
+				)
+			}
+			case N_anon_struct, N_raw, N_opaque, N_spawn {
+				if mentions__build_aarch64_neon_plan(nir_stmt_base_pool.at(s).node, name) {
+					ok = false
+				}
+			}
+			case _ {
+			}
+		}
+	}
+}
+
+// Whether `name` appears anywhere under `node`.
+pub func mentions__build_aarch64_neon_plan = (int node, int name, out bool) {
+	if (node_pool.at(node).node_type as int) == N_value && name == (node_pool.at(node).value_text as int) {
+		return true
+	}
+	var brief1 = LentInts(id = 0)
+	return mentions__build_aarch64_neon_plan__some(brief1.hold(child_nodes(node)), name)
+}
+
+pub func mentions__build_aarch64_neon_plan__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if mentions__build_aarch64_neon_plan(c, name) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func plan_common = (
+	int lanes_raw,
+	int bound_node,
+	string bound_name,
+	string induction,
+	int index,
+	int list,
+	int status,
+	bool allow_reductions,
+	out int
+) {
+	var kept = ""
+	var kept2 = ""
+	// Reduction candidates (fast_math only): `acc = acc + e` / `acc += e` /
+	// `acc = e * acc` shapes whose accumulator is a float LOCAL. Registered
+	// before the general def rules — the accumulator's self-read is exactly
+	// the carried dependency the vector-accumulate form exists for.
+	var reduction_candidates = Dict()
+	// Min/max accumulators (`if e < acc { acc = e }`) — exact without
+	//  fast_math under the comparison-only-use gate (see the pre-pass).
+	var minmax_candidates = Dict()
+	// Def pre-pass: every lane statement shape + def name. Hoisted call-arg
+	// temps attached to an eval store count as defs (they become lane temps).
+	const defs_ = dicts.add_id(dicts.brief(dicts.new()), strs.place(induction))
+	var i = 0
+	while i < ints.length(lanes_raw); i += 1 {
+		const s = ints.at(lanes_raw, i)
+		if (nir_stmt_base_pool.at(s).kind as int) == N_declare {
+			if !has_name(nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name) || dicts.has_id(
+				defs_,
+				nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name,
+			) {
+				return 0
+			}
+			if has_allocations(nir_stmt_base_pool.at(s).node) {
+				return 0
+			}
+			const unused = dicts.add_id(
+				defs_,
+				nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name,
+			)
+			continue
+		}
+		if (nir_stmt_base_pool.at(s).kind as int) == N_assign {
+			if (kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).name) {
+				return 0
+			}
+			const cand = reduction_candidate(s)
+			if cand != 0 {
+				// Class-gated soundness: float accumulators REASSOCIATE the
+				// sum (fast_math opt-in only); integer `+` is wrap-exact
+				// under any association (no opt-in); integer `*` would need
+				// a multi-step horizontal combine — not planned.
+				const cls = (if keep_some(
+					ref kept,
+					class_of_type_name(type_pool.at(type_from_value_node__build_c_type_from_value_node(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).node)).name),
+				) -> kept.copy() else -> (if float_type_of_name(name_op_operand_rec_pool.at(cand).name, status) -> "float" else -> class_of_type_name(type_pool.at(dicts.get_id(status_pool.at(status).variable_types, name_op_operand_rec_pool.at(cand).name)).name)))
+				const gate_ok = (if cls == "float" -> allow_reductions else -> (cls == "e8" || cls == "e4") && (name_op_operand_rec_pool.at(cand).op as int) == N_840)
+				if has_text(cls) && gate_ok {
+					if reduction_candidates.has_id(name_op_operand_rec_pool.at(cand).name) {
+						return 0
+					}
+					if dicts.has_id(
+						status_pool.at(status).function_param_regs,
+						name_op_operand_rec_pool.at(cand).name,
+					) {
+						return 0
+					}
+					if dicts.has_id(defs_, name_op_operand_rec_pool.at(cand).name) {
+						return 0
+					}
+					const unused2 = dicts.add_id(defs_, name_op_operand_rec_pool.at(cand).name)
+					reduction_candidates.set_id(
+						name_op_operand_rec_pool.at(cand).name,
+						make_op_operand_cls_rec(
+							op = (name_op_operand_rec_pool.at(cand).op as int),
+							operand = (name_op_operand_rec_pool.at(cand).operand as int),
+							cls = strs.place(cls),
+						),
+					)
+					continue
+				}
+			}
+			if nir_stmt_base_pool.at(s).operator != 0 || nir_stmt_base_pool.at(s).swap_ != 0 {
+				return 0
+			}
+			if has_allocations(nir_stmt_base_pool.at(s).node) {
+				return 0
+			}
+			if dicts.has_id(
+				defs_,
+				kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).name,
+			) {
+				return 0
+			}
+			const unused4 = dicts.add_id(
+				defs_,
+				kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).target as int)).name,
+			)
+			continue
+		}
+		if (nir_stmt_base_pool.at(s).kind as int) == N_if {
+			// Min/max reduction shape: `if (e < acc) { acc = e }` (or `>`),
+			// e a float lane leaf, acc a float local defined before the
+			// loop. The scalar chain keeps the first operand on equal
+			// (±0) compares and skips NaN operands; the vector form's
+			// FMINNM/FMAXNM matches on values and NaN, and can differ only
+			// in the SIGN OF A ZERO result — unobservable when every
+			// post-loop use of the accumulator is a comparison (IEEE
+			// compares treat ±0 as equal). That gate makes this shape
+			// bit-exact WITHOUT the fast_math opt-in.
+			const mm = min_max_candidate(mixed.object(s, REC_NIR_STMT_BASE))
+			if mm != 0 {
+				if !float_type_of_name(name_op_operand_rec2_pool.at(mm).name, status) {
+					return 0
+				}
+				if dicts.has_id(
+					status_pool.at(status).function_param_regs,
+					name_op_operand_rec2_pool.at(mm).name,
+				) {
+					return 0
+				}
+				if dicts.has_id(defs_, name_op_operand_rec2_pool.at(mm).name) {
+					return 0
+				}
+				if reduction_candidates.has_id(name_op_operand_rec2_pool.at(mm).name) || minmax_candidates.has_id(name_op_operand_rec2_pool.at(mm).name) {
+					return 0
+				}
+				if !post_loop_uses_comparisons_only(
+					list,
+					index,
+					name_op_operand_rec2_pool.at(mm).name,
+				) {
+					return 0
+				}
+				const unused5 = dicts.add_id(defs_, name_op_operand_rec2_pool.at(mm).name)
+				minmax_candidates.set_id(name_op_operand_rec2_pool.at(mm).name, mm)
+				continue
+			}
+			return 0
+		}
+		if (nir_stmt_base_pool.at(s).kind as int) == N_eval {
+			const int e = nir_stmt_base_pool.at(s).expr
+			if (kind_node_name_rec_pool.at(e).kind as int) != N_method_call {
+				return 0
+			}
+			const probe = make_plan_walk(
+				lanes = ints.brief(ints.new()),
+				buffers = ints.brief(ints.new()),
+				buffer_index = dicts.brief(dicts.new()),
+				shifted = dicts.brief(dicts.new()),
+				induction_alias = dicts.brief(dicts.new()),
+				induction = strs.place(induction),
+				temps = strs.brief(strs.new()),
+				defs = defs_,
+				defed_so_far = dicts.brief(dicts.new()),
+				max_depth = 0,
+				elem = 0,
+				temp_classes = dicts.brief(dicts.new()),
+				reductions = dicts.brief(dicts.new()),
+			)
+			const temps = alloc_temps_of(s, probe)
+			const lent_temps = LentInts(id = temps)
+			if temps == 0 {
+				return 0
+			}
+			var i2 = 0
+			while i2 < ints.length(temps); i2 += 1 {
+				const t = ints.at(temps, i2)
+				if dicts.has_id(defs_, alloc_temp_pool.at(t).name) {
+					return 0
+				}
+				const unused7 = dicts.add_id(defs_, alloc_temp_pool.at(t).name)
+			}
+			continue
+		}
+		if has_text(environment("NOMEN_DBG_NEON")) {
+			log_line("NEON: [\{strs.text(status_pool.at(status).current_function_name)}] loop@\{index} refuse: stmt kind \{strs.text(nir_stmt_base_pool.at(s).kind)}")
+		}
+		return 0
+	}
+	if bound_name != NO_STR && dicts.has_id(defs_, strs.find_place(bound_name)) {
+		if has_text(environment("NOMEN_DBG_NEON")) {
+			log_line("NEON: [\{strs.text(status_pool.at(status).current_function_name)}] loop@\{index} refuse: bound \{bound_name} defined in loop")
+		}
+		return 0
+	}
+	// Accumulators must be stable from their nearest def to loop entry; keep
+	// the init expression (splat at vector entry).
+	var reduction_inits = Dict()
+	const list2 = list_joined(reduction_candidates.key_list(), minmax_candidates.key_list())
+	var i3 = 0
+	while i3 < list2.length; i3 += 1 {
+		const name = list2.at_or(i3, 0)
+		const scan_ = scan_init(list, index, name)
+		if !init_scan_pool.at(scan_).ok || init_scan_pool.at(scan_).init_node == 0 {
+			return 0
+		}
+		reduction_inits.set_id(name, init_scan_pool.at(scan_).init_node)
+	}
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	const walk_ = make_plan_walk(
+		lanes = ints.brief(ints.new()),
+		buffers = ints.brief(ints.new()),
+		buffer_index = dicts.brief(dicts.new()),
+		shifted = dicts.brief(dicts.new()),
+		induction_alias = dicts.brief(dicts.new()),
+		induction = strs.place(induction),
+		temps = strs.brief(strs.new()),
+		defs = defs_,
+		defed_so_far = dicts.brief(dicts.new()),
+		max_depth = 0,
+		elem = 0,
+		temp_classes = dicts.brief(dicts.new()),
+		reductions = add_strs(
+			dicts.brief(dicts.new()),
+			brief2.hold(strs.extend(
+				strs.from_places(reduction_candidates.key_list()),
+				brief1.hold(strs.from_places(minmax_candidates.key_list())),
+			)),
+		),
+	)
+	const reductions = ints.brief(ints.new())
+	var i4 = 0
+	while i4 < ints.length(lanes_raw); i4 += 1 {
+		const s2 = ints.at(lanes_raw, i4)
+		if (nir_stmt_base_pool.at(s2).kind as int) == N_declare {
+			const cls2 = class_of_type_name(type_pool.at((nir_declare_info_pool.at((nir_stmt_base_pool.at(s2).decl as int)).type_ as int)).name)
+			if !has_text(cls2) {
+				return 0
+			}
+			if plan_walk_pool.at(walk_).elem != 0 && cls2 != class_of_elem(plan_walk_pool.at(walk_).elem) {
+				return 0
+			}
+			if nir_declare_info_pool.at((nir_stmt_base_pool.at(s2).decl as int)).swap_ != 0 {
+				return 0
+			}
+			const value = (if nir_declare_info_pool.at((nir_stmt_base_pool.at(s2).decl as int)).init != 0 -> lane_expr(
+				nir_declare_info_pool.at((nir_stmt_base_pool.at(s2).decl as int)).init,
+				walk_,
+				strs.find_place(induction),
+				status,
+				0,
+			) else -> 0)
+			if value == 0 {
+				return 0
+			}
+			const unused9 = dicts.set_id(
+				plan_walk_pool.at(walk_).temp_classes,
+				nir_declare_info_pool.at((nir_stmt_base_pool.at(s2).decl as int)).name,
+				strs.place(cls2),
+			)
+			const unused10 = dicts.add_id(
+				plan_walk_pool.at(walk_).defed_so_far,
+				nir_declare_info_pool.at((nir_stmt_base_pool.at(s2).decl as int)).name,
+			)
+			strs.push_place(
+				plan_walk_pool.at(walk_).temps,
+				nir_declare_info_pool.at((nir_stmt_base_pool.at(s2).decl as int)).name,
+			)
+			ints.push(
+				plan_walk_pool.at(walk_).lanes,
+				make_kind_name_value_rec(
+					kind = N_temp_def,
+					name = (nir_declare_info_pool.at((nir_stmt_base_pool.at(s2).decl as int)).name as int),
+					value = value,
+				),
+			)
+			continue
+		}
+		if (nir_stmt_base_pool.at(s2).kind as int) == N_if {
+			const mm2 = min_max_candidate(mixed.object(s2, REC_NIR_STMT_BASE))
+			if mm2 == 0 || !minmax_candidates.has_id(name_op_operand_rec2_pool.at(mm2).name) {
+				return 0
+			}
+			const operand = lane_expr(
+				name_op_operand_rec2_pool.at(mm2).operand,
+				walk_,
+				strs.find_place(induction),
+				status,
+				0,
+			)
+			if operand == 0 {
+				return 0
+			}
+			const unused11 = dicts.set_id(
+				plan_walk_pool.at(walk_).temp_classes,
+				name_op_operand_rec2_pool.at(mm2).name,
+				N_float,
+			)
+			const unused12 = dicts.add_id(
+				plan_walk_pool.at(walk_).defed_so_far,
+				name_op_operand_rec2_pool.at(mm2).name,
+			)
+			ints.push(
+				reductions,
+				make_neon_reduction(
+					name = (name_op_operand_rec2_pool.at(mm2).name as int),
+					op = (name_op_operand_rec2_pool.at(mm2).op as int),
+					operand = operand,
+					init_node = reduction_inits.get_id(name_op_operand_rec2_pool.at(mm2).name),
+				),
+			)
+			ints.push(
+				plan_walk_pool.at(walk_).lanes,
+				make_kind_name_value_rec_2(
+					kind = N_reduction,
+					name = (name_op_operand_rec2_pool.at(mm2).name as int),
+					op = (name_op_operand_rec2_pool.at(mm2).op as int),
+					operand = operand,
+				),
+			)
+			continue
+		}
+		if (nir_stmt_base_pool.at(s2).kind as int) == N_assign {
+			const int name2 = kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s2).target as int)).name
+			const cand2 = reduction_candidates.get_id(name2)
+			if cand2 != 0 {
+				// Vector-accumulate the operand; the accumulator never enters
+				// lane_expr (its self-read is the carried dependency).
+				const operand2 = lane_expr(
+					op_operand_cls_rec_pool.at(cand2).operand,
+					walk_,
+					strs.find_place(induction),
+					status,
+					0,
+				)
+				if operand2 == 0 {
+					return 0
+				}
+				const unused13 = dicts.set_id(
+					plan_walk_pool.at(walk_).temp_classes,
+					name2,
+					(if op_operand_cls_rec_pool.at(cand2).cls != 0 -> (op_operand_cls_rec_pool.at(cand2).cls as int) else -> N_float),
+				)
+				const unused14 = dicts.add_id(plan_walk_pool.at(walk_).defed_so_far, name2)
+				ints.push(
+					reductions,
+					make_neon_reduction(
+						name = name2,
+						op = (op_operand_cls_rec_pool.at(cand2).op as int),
+						operand = operand2,
+						init_node = reduction_inits.get_id(name2),
+					),
+				)
+				ints.push(
+					plan_walk_pool.at(walk_).lanes,
+					make_kind_name_value_rec_2(
+						kind = N_reduction,
+						name = name2,
+						op = (op_operand_cls_rec_pool.at(cand2).op as int),
+						operand = operand2,
+					),
+				)
+				continue
+			}
+			// A variable from outside the loop may be read after it, where only
+			// the last lane's value would do.
+			if !strs.includes_place(plan_walk_pool.at(walk_).temps, name2) {
+				return 0
+			}
+			const int tname = type_pool.at(type_from_value_node__build_c_type_from_value_node(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s2).target as int)).node)).name
+			const cls3 = (if has_name(tname) -> class_of_type_name(tname) else -> (if float_type_of_name(
+				name2,
+				status,
+			) -> "float" else -> class_of_type_name(type_pool.at(dicts.get_id(status_pool.at(status).variable_types, name2)).name)))
+			if !has_text(cls3) {
+				return 0
+			}
+			if plan_walk_pool.at(walk_).elem != 0 && cls3 != class_of_elem(plan_walk_pool.at(walk_).elem) {
+				return 0
+			}
+			const value2 = lane_expr(
+				nir_stmt_base_pool.at(s2).rhs,
+				walk_,
+				strs.find_place(induction),
+				status,
+				0,
+			)
+			if value2 == 0 {
+				return 0
+			}
+			const unused15 = dicts.set_id(
+				plan_walk_pool.at(walk_).temp_classes,
+				name2,
+				strs.place(cls3),
+			)
+			const unused16 = dicts.add_id(plan_walk_pool.at(walk_).defed_so_far, name2)
+			strs.push_place(plan_walk_pool.at(walk_).temps, name2)
+			ints.push(
+				plan_walk_pool.at(walk_).lanes,
+				make_kind_name_value_rec(kind = N_temp_def, name = name2, value = value2),
+			)
+			continue
+		}
+		// eval: store_T (or an array's set) only. Hoisted arg temps become
+		// per-lane temp_defs first (the NIR value arg references the temp
+		// name).
+		const int e2 = nir_stmt_base_pool.at(s2).expr
+		if (kind_node_name_rec_pool.at(e2).kind as int) != N_method_call {
+			return 0
+		}
+		const array_desc = (if (kind_node_name_rec_pool.at(e2).name as int) == N_set -> array_receiver_desc(
+			kind_node_name_rec_pool.at(e2).receiver,
+			status,
+		) else -> 0)
+		if (if array_desc != 0 -> pin_desc(
+			array_desc,
+			walk_,
+		) == 0 else -> discover_store_desc(kind_node_name_rec_pool.at(e2).name, walk_) == 0) {
+			return 0
+		}
+		if ints.length(nir_call_facts_pool.at((kind_node_name_rec_pool.at(e2).facts as int)).ref_arg_indices) > 0 || ints.length(nir_call_facts_pool.at((kind_node_name_rec_pool.at(e2).facts as int)).swap_exprs) > 0 {
+			return 0
+		}
+		if (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e2).receiver as int)).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e2).receiver as int)).name) {
+			return 0
+		}
+		if ints.length(nir_call_facts_pool.at((kind_node_name_rec_pool.at(e2).facts as int)).args) != 2 {
+			return 0
+		}
+		const idx = ints.at(
+			nir_call_facts_pool.at((kind_node_name_rec_pool.at(e2).facts as int)).args,
+			0,
+		)
+		if (kind_node_name_rec_pool.at(idx).kind as int) != N_leaf || induction != strs.text(kind_node_name_rec_pool.at(idx).name) {
+			return 0
+		}
+		const tname2 = (if keep_some(
+			ref kept2,
+			strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e2).receiver as int)).node)).name),
+		) -> kept2.copy() else -> "")
+		if array_desc == 0 && !is_buffer_type_name(tname2) {
+			return 0
+		}
+		if buffer_index_of(
+			walk_,
+			strs.text(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e2).receiver as int)).name).copy(),
+			kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e2).receiver as int)).node,
+			array_desc != 0,
+		) == NO_INT {
+			return 0
+		}
+		const temps2 = alloc_temps_of(s2, walk_)
+		const lent_temps2 = LentInts(id = temps2)
+		if temps2 == 0 {
+			return 0
+		}
+		// The temp that IS the stored value (`d.set(l, tr - ti)` hoists its
+		// argument): the last of them, read here and nowhere else, so the
+		// store takes its expression and no lane register is spent on it.
+		const stored = ints.at(
+			nir_call_facts_pool.at((kind_node_name_rec_pool.at(e2).facts as int)).args,
+			1,
+		)
+		var stored_value_ = 0
+		var i5 = 0
+		while i5 < ints.length(temps2); i5 += 1 {
+			const t2 = ints.at(temps2, i5)
+			const nir = ast_to_nir_shallow(alloc_temp_pool.at(t2).value)
+			if nir == 0 {
+				return 0
+			}
+			// An `i + c` temp is the shifted load's index -- consumed
+			// symbolically, never as a lane. Any OTHER consumer of the
+			// temp then refuses the plan (it was never defined as a lane).
+			const add_ = shifted_index_of(nir, strs.find_place(induction))
+			if add_ != NO_INT {
+				const unused17 = dicts.set_id(
+					plan_walk_pool.at(walk_).induction_alias,
+					alloc_temp_pool.at(t2).name,
+					add_,
+				)
+				continue
+			}
+			const tvalue = lane_expr(nir, walk_, strs.find_place(induction), status, 0)
+			if tvalue == 0 {
+				if has_text(environment("NOMEN_DBG_NEON")) {
+					log_line("NEON: temp refused t=\{strs.text(alloc_temp_pool.at(t2).name)} \{plan_common__dump(mixed.object(nir, REC_KIND_NODE_NAME_REC), 0)}")
+				}
+				return 0
+			}
+			if t2 == ints.at(
+				temps2,
+				ints.length(temps2) - 1,
+			) && (kind_node_name_rec_pool.at(stored).kind as int) == N_leaf && (kind_node_name_rec_pool.at(stored).name as int) == (alloc_temp_pool.at(t2).name as int) {
+				stored_value_ = tvalue
+				continue
+			}
+			const unused18 = dicts.add_id(
+				plan_walk_pool.at(walk_).defed_so_far,
+				alloc_temp_pool.at(t2).name,
+			)
+			strs.push_place(plan_walk_pool.at(walk_).temps, alloc_temp_pool.at(t2).name)
+			ints.push(
+				plan_walk_pool.at(walk_).lanes,
+				make_kind_name_value_rec(
+					kind = N_temp_def,
+					name = (alloc_temp_pool.at(t2).name as int),
+					value = tvalue,
+				),
+			)
+		}
+		const value3 = (if stored_value_ != 0 -> stored_value_ else -> lane_expr(
+			stored,
+			walk_,
+			strs.find_place(induction),
+			status,
+			0,
+		))
+		if value3 == 0 {
+			return 0
+		}
+		ints.push(
+			plan_walk_pool.at(walk_).lanes,
+			make_kind_name_value_rec_3(
+				kind = N_store,
+				buffer = (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e2).receiver as int)).name as int),
+				buffer_node = (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(e2).receiver as int)).node as int),
+				value = value3,
+			),
+		)
+	}
+	if strs.length(plan_walk_pool.at(walk_).temps) > MAX_TEMPS {
+		if has_text(environment("NOMEN_DBG_NEON")) {
+			log_line("NEON: [\{strs.text(status_pool.at(status).current_function_name)}] loop@\{index} refuse: too many temps (\{strs.length(plan_walk_pool.at(walk_).temps)})")
+		}
+		return 0
+	}
+	if !plan_common__some(plan_walk_pool.at(walk_).lanes) && ints.length(reductions) == 0 {
+		if has_text(environment("NOMEN_DBG_NEON")) {
+			log_line("NEON: [\{strs.text(status_pool.at(status).current_function_name)}] loop@\{index} refuse: no store lane")
+		}
+		return 0
+	}
+	if plan_walk_pool.at(walk_).elem == 0 {
+		return 0
+	}
+	if ints.length(plan_walk_pool.at(walk_).buffers) > MAX_PINNED_WITH_SHIFTS && dicts.size(plan_walk_pool.at(walk_).shifted) > 0 {
+		return 0
+	}
+	// Every temp's element class must agree with the discovered descriptor
+	// (accumulators register as float, so this also pins elem to f64).
+	const want = class_of_elem(plan_walk_pool.at(walk_).elem)
+	const int list3 = plan_walk_pool.at(walk_).temp_classes
+	var entry = dicts.next(list3, -1)
+	while entry >= 0; entry = dicts.next(list3, entry) {
+		const cls4 = strs.text(dicts.value(list3, entry)).copy()
+		if cls4 != want {
+			if has_text(environment("NOMEN_DBG_NEON")) {
+				log_line("NEON: [\{strs.text(status_pool.at(status).current_function_name)}] loop@\{index} refuse: temp class \{cls4} != \{want}")
+			}
+			return 0
+		}
+	}
+	if ints.length(reductions) > MAX_REDUCTIONS {
+		return 0
+	}
+	// Sums of 8-byte integers alone: asm_vectorize.ts runs several pairs at a
+	// time, each with its own total, in a release build (without one they stay
+	// in stack slots, where it can't follow them). A known bound keeps its straight-line peel.
+	if status_pool.at(status).optimize && vectorize_enabled() && want == "e8" && ints.length(reductions) > 0 && plan_common__every(plan_walk_pool.at(walk_).lanes) && !regexes.test(
+		regex(114, "^\\d", ""),
+		strs.text(node_pool.at(bound_node).value_text),
+	) {
+		return 0
+	}
+	// Per-lane temps must not be read after the loop in the enclosing list —
+	// accumulators are the loop's OUTPUT and are exempt.
+	if strs.length(plan_walk_pool.at(walk_).temps) > 0 {
+		var after_ = Dict()
+		{
+			var k = index + 1
+			while k < ints.length(list); k += 1 {
+				stmt_reads(ints.at(list, k), ref after_)
+
+			}
+		}
+		const int list4 = plan_walk_pool.at(walk_).temps
+		var i6 = 0
+		while i6 < strs.length(list4); i6 += 1 {
+			const t3_place = strs.place_at(list4, i6)
+			const t3 = strs.text(t3_place).copy()
+			if after_.has_id(t3_place) {
+				if has_text(environment("NOMEN_DBG_NEON")) {
+					log_line("NEON: [\{strs.text(status_pool.at(status).current_function_name)}] loop@\{index} refuse: temp \{t3} read after loop")
+				}
+				return 0
+			}
+		}
+	}
+	var max_shift = 0
+	const int list5 = plan_walk_pool.at(walk_).lanes
+	var i7 = 0
+	while i7 < ints.length(list5); i7 += 1 {
+		const lane = ints.at(list5, i7)
+		switch {
+			case (kind_name_value_rec_pool.at(lane).kind as int) == N_store {
+				plan_common__scan_shift(ref max_shift, kind_name_value_rec_pool.at(lane).value)
+			}
+			case (kind_name_value_rec_pool.at(lane).kind as int) == N_temp_def {
+				plan_common__scan_shift(ref max_shift, kind_name_value_rec_pool.at(lane).value)
+			}
+			case (kind_name_value_rec_pool.at(lane).kind as int) == N_reduction {
+				plan_common__scan_shift(ref max_shift, kind_name_value_rec_pool.at(lane).operand)
+			}
+		}
+	}
+	const peel = plan_peel(
+		walk_,
+		reductions,
+		allow_reductions,
+		bound_node,
+		max_shift,
+		index,
+		status,
+	)
+	return make_neon_plan(
+		induction = strs.place(induction),
+		bound_node = bound_node,
+		lanes = (plan_walk_pool.at(walk_).lanes as int),
+		buffers = (plan_walk_pool.at(walk_).buffers as int),
+		elem = (plan_walk_pool.at(walk_).elem as int),
+		reductions = reductions,
+		fma_contract = allow_reductions,
+		max_shift = max_shift,
+		peel = groups_inline_rec_pool.at(peel).groups,
+		peel_inline = (groups_inline_rec_pool.at(peel).inline_ as int),
+	)
+}
+
+pub func plan_common__map = (int list, int d, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		made.push(mixed.text_at(strs.place(plan_common__dump(a, d + 1))))
+	}
+	return mv made
+}
+
+pub func plan_common__dump = (int x, int d, out string) {
+	var kept = 0
+	var kept2 = 0
+	var kept3 = 0
+	var kept4 = 0
+	var kept5 = 0
+	if !mixed.truthy(x) || d > 3 {
+		return "?"
+	}
+	const nt = (if keep(
+		ref kept,
+		any_node_type(any_node(x)),
+	) != 0 -> kept else -> mixed.text_at(N_965))
+	const op = (if keep(
+		ref kept3,
+		(if keep(ref kept2, any_op(any_node(x))) != 0 -> kept2 else -> any_operator(any_node(x))),
+	) != 0 -> kept3 else -> mixed.text_at(1))
+	const val = (if has_node_type(
+		any_node(x),
+		N_value,
+	) -> "=\{mixed.show(any_value(any_node(x)))}" else -> "")
+	const name = (if mixed.truthy(any_name(x)) -> "@\{mixed.show(any_name(x))}" else -> "")
+	const kids_ = (if mixed.truthy(any_left(x)) || mixed.truthy(any_right(x)) -> "(\{plan_common__dump(any_left(x), d + 1)} \{plan_common__dump(any_right(x), d + 1)})" else -> (if any_inner(x) != 0 -> "(\{plan_common__dump(any_inner(x), d + 1)})" else -> (if mixed.truthy(any_facts(x)) -> "(\{(if keep(ref kept5, (if keep(ref kept4, ints.renew(kept4, mixed.items(any_args(x)))) != 0 -> ints.from_list(plan_common__map(kept4, d)) else -> 0)) != 0 -> mixed_join(kept5, ",") else -> NO_STR)})" else -> "")))
+	return "<\{mixed.show(any_kind(x))} \{mixed.show(nt)}\{(if mixed.truthy(op) -> ":" + "\{mixed.show(op)}" else -> "")}\{val}\{name}\{kids_}>"
+}
+
+pub func plan_common__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const l = ints.at(list, i)
+		if (kind_name_value_rec_pool.at(l).kind as int) == N_store {
+			return true
+		}
+	}
+	return false
+}
+
+pub func plan_common__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const l = ints.at(list, i)
+		if !((kind_name_value_rec_pool.at(l).kind as int) != N_store) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func plan_common__scan_shift = (ref int max_shift, int e) {
+	if e == 0 {
+		return
+	}
+	if (k_buffer_node_rec_pool.at(e).k as int) == N_load && k_buffer_node_rec_pool.at(e).shift > max_shift {
+		max_shift = k_buffer_node_rec_pool.at(e).shift
+	}
+	if (k_buffer_node_rec_pool.at(e).k as int) == N_op {
+		plan_common__scan_shift(ref max_shift, k_buffer_node_rec_pool.at(e).left)
+		plan_common__scan_shift(ref max_shift, k_buffer_node_rec_pool.at(e).right)
+	}
+}
+
+// Straight-line lane-group peel decision (the fixed-trip lane-compute
+// shape). The peel is a soundness-preserving PREFIX of the plan — the
+// counted vector loop resumes at group `peel` — so eligibility is about
+// register fit and event order, not trip counts:
+//
+// - no fast_math contraction (the fmla addend-preload dance stays on the
+//   counted loop for now; it also keeps float `+`/`*` reductions, which
+//   need fast_math, off the peel — the peel's reductions are min/max and
+//   wrap-exact integer `+`, which any association leaves exact);
+// - every lane temp × `peel` groups, plus `peel` partial cells per
+//   reduction, fits the v0–v7 cell bank less the live accumulators;
+// - lane-op nesting stays within the v15→v11 operand-slot bank;
+// - NO load follows a store to the same buffer in statement order —
+//   statement-major × group-minor emission runs every statement for all
+//   groups before the next statement, so a load after a store would see
+//   fresh peel stores where the scalar order sees pre-iteration values.
+//
+// Guard: the emitter always guards the straight-line block with the
+// `bound >= peel*G + max_shift` compare (the peel's widest shifted read
+// touches element peel*G - 1 + max_shift). A literal bound SMALLER than
+// that drops the peel entirely (the counted loop's own
+// shrink-by-max_shift limit keeps it scalar-safe); larger literals ride
+// the same guard as runtime bounds.
+pub func plan_peel = (
+	int walk_,
+	int reductions,
+	bool fma_contract,
+	int bound_node,
+	int max_shift,
+	int index,
+	int status,
+	out int
+) {
+	var kept = NO_INT
+	if fma_contract {
+		return plan_peel__refuse(status, index, "fma contraction stays on the counted loop")
+	}
+	// Single-consumer temps inline into their consumer's tree: a hoisted
+	// store arg (`d.store_float(l, zr1*zr1 - zi1*zi1)` arrives as one) is
+	// an ordinary lane temp in the loop form, but straight-line code wants
+	// it fused into the store's evaluation — cells (temps × groups ≤ 8)
+	// are the peel's scarce resource, and the loop's per-statement temp
+	// traffic is exactly what the peel exists to remove.
+	var def_depth = Dict()
+	const int list = plan_walk_pool.at(walk_).lanes
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const lane = ints.at(list, i)
+		if (kind_name_value_rec_pool.at(lane).kind as int) == N_temp_def {
+			def_depth.set_id(
+				kind_name_value_rec_pool.at(lane).name,
+				lane_depth(kind_name_value_rec_pool.at(lane).value),
+			)
+		}
+	}
+	var inline_ = Dict()
+	// Chained tree depth of an inlined temp: its own depth plus the depths
+	// of any inlined temps it references (defs only reference earlier
+	// temps, so one pass in statement order closes the chains).
+	var inline_tree_depth = Dict()
+	const int list2 = plan_walk_pool.at(walk_).lanes
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const lane2 = ints.at(list2, i2)
+		if (kind_name_value_rec_pool.at(lane2).kind as int) != N_temp_def || inline_.has_id(kind_name_value_rec_pool.at(lane2).name) {
+			continue
+		}
+		var consumers = 0
+		var consumer_depth = 0
+		const int list3 = plan_walk_pool.at(walk_).lanes
+		var i3 = 0
+		while i3 < ints.length(list3); i3 += 1 {
+			const other = ints.at(list3, i3)
+			const n = count_temp_refs(lane_value(other), kind_name_value_rec_pool.at(lane2).name)
+			consumers += n
+			if n > 0 {
+				consumer_depth = number_max(consumer_depth, lane_depth(lane_value(other)))
+			}
+		}
+		var chained = def_depth.number_id(kind_name_value_rec_pool.at(lane2).name)
+		plan_peel__walk_refs(
+			inline_,
+			ref chained,
+			def_depth,
+			lane2,
+			inline_tree_depth,
+			kind_name_value_rec_pool.at(lane2).value,
+		)
+		inline_tree_depth.set_id(kind_name_value_rec_pool.at(lane2).name, chained)
+		// Substituted worst path: the consumer's own tree depth plus the
+		// temp's chained tree depth (the temp may sit at the consumer's
+		// root — the exact position is never deeper than consumer_depth).
+		if consumers == 1 && (consumer_depth + chained) <= PEEL_MAX_DEPTH {
+			inline_.add_id(kind_name_value_rec_pool.at(lane2).name)
+		}
+	}
+	// Loads must precede every store to their buffer (statement order). An
+	// inlined temp's loads run where its consumer runs, not at its own
+	// statement: a temp whose loads would then follow a store stays a cell,
+	// computed at its own statement.
+	var temp_defs = Dict()
+	const int list4 = plan_walk_pool.at(walk_).lanes
+	var i4 = 0
+	while i4 < ints.length(list4); i4 += 1 {
+		const lane3 = ints.at(list4, i4)
+		if (kind_name_value_rec_pool.at(lane3).kind as int) == N_temp_def {
+			temp_defs.set_id(
+				kind_name_value_rec_pool.at(lane3).name,
+				kind_name_value_rec_pool.at(lane3).value,
+			)
+		}
+	}
+	while true {
+		var stored = Dict()
+		var late = NO_STR.copy()
+		var hit = NO_STR.copy()
+		const int list5 = plan_walk_pool.at(walk_).lanes
+		var i5 = 0
+		while i5 < ints.length(list5); i5 += 1 {
+			const lane4 = ints.at(list5, i5)
+			hit = plan_peel__scan_loads(
+				stored,
+				ref late,
+				inline_,
+				temp_defs,
+				lane_value(lane4),
+				NO_STR,
+			)
+			if has_text(hit) {
+				break
+			}
+			if (kind_name_value_rec_pool.at(lane4).kind as int) == N_store {
+				stored.add_id(kind_name_value_rec_pool.at(lane4).buffer)
+			}
+		}
+		if !has_text(hit) {
+			break
+		}
+		if late == NO_STR {
+			return plan_peel__refuse(status, index, "load of \{hit} follows its store")
+		}
+		const unused6 = inline_.delete_id(strs.find_place(late))
+
+	}
+	// Each cell temp and each reduction's per-group partials take
+	// PEEL_GROUPS cells; the accumulators themselves (v2/v3) stay live
+	// across the peel, so they leave the bank.
+	const cell_sets = plan_peel__filter(
+		plan_walk_pool.at(walk_).temps,
+		inline_,
+	).length + ints.length(reductions)
+	const bank = PEEL_MAX_CELLS - ints.length(reductions)
+	if (cell_sets * PEEL_GROUPS) > bank {
+		return plan_peel__refuse(status, index, "cells \{cell_sets * PEEL_GROUPS} > \{bank}")
+	}
+	// Post-inline lane depth: a lane referencing an inlined temp grows by
+	// the substituted tree's depth.
+	var max_d = 0
+	const int list6 = plan_walk_pool.at(walk_).lanes
+	var i6 = 0
+	while i6 < ints.length(list6); i6 += 1 {
+		const lane5 = ints.at(list6, i6)
+		const value = lane_value(lane5)
+		var d = lane_depth(value)
+		var entry = inline_.next(-1)
+		while entry >= 0; entry = inline_.next(entry) {
+			const name = inline_.key_id(entry)
+			if count_temp_refs(value, name) > 0 {
+				d = number_max(
+					d,
+					lane_depth(value) + (if keep(
+						ref kept,
+						inline_tree_depth.number_id(name),
+					) != NO_INT -> kept else -> 0),
+				)
+			}
+		}
+		max_d = number_max(max_d, d)
+	}
+	if max_d > PEEL_MAX_DEPTH {
+		return plan_peel__refuse(status, index, "lane depth \{max_d} > \{PEEL_MAX_DEPTH}")
+	}
+	const need = PEEL_GROUPS * elem_desc_pool.at(plan_walk_pool.at(walk_).elem).group_elems
+	// Literal bounds: the peel only when the literal provably covers it
+	// (the emitter always guards runtime bounds; a literal below the peel's
+	// widest shifted read must drop the peel entirely — the counted loop's
+	// shrink-by-max_shift limit keeps it scalar-safe).
+	const int v_place = node_pool.at(bound_node).value_text
+	const v = strs.text(v_place).copy()
+	if v_place != 0 && regexes.test(INT_LIT_RE, v) {
+		{
+			if big_compare(big(v), big_of(need + max_shift)) < 0 {
+				return plan_peel__refuse(status, index, "literal bound below the peel")
+			}
+		}
+	}
+	return make_groups_inline_rec_groups_inline_(
+		groups = PEEL_GROUPS,
+		inline_ = strs.brief(strs.from_places(inline_.key_list())),
+	)
+}
+
+pub func plan_peel__refuse = (int status, int index, string why, out int) {
+	if has_text(environment("NOMEN_DBG_NEON")) {
+		log_line("NEON: [\{strs.text(status_pool.at(status).current_function_name)}] loop@\{index} peel off: \{why}")
+	}
+	return make_groups_inline_rec_groups_inline_(groups = 0, inline_ = strs.brief(strs.new()))
+}
+
+pub func plan_peel__walk_refs = (
+	Dict inline_,
+	ref int chained,
+	Dict def_depth,
+	int lane,
+	Dict inline_tree_depth,
+	int e
+) {
+	var kept = NO_INT
+	switch {
+		case (k_buffer_node_rec_pool.at(e).k as int) == N_temp {
+			if inline_.has_id(k_buffer_node_rec_pool.at(e).name) {
+				chained = number_max(
+					chained,
+					def_depth.number_id(kind_name_value_rec_pool.at(lane).name) + (if keep(
+						ref kept,
+						inline_tree_depth.number_id(k_buffer_node_rec_pool.at(e).name),
+					) != NO_INT -> kept else -> 0),
+				)
+			}
+		}
+		case (k_buffer_node_rec_pool.at(e).k as int) == N_op {
+			plan_peel__walk_refs(
+				inline_,
+				ref chained,
+				def_depth,
+				lane,
+				inline_tree_depth,
+				k_buffer_node_rec_pool.at(e).left,
+			)
+			plan_peel__walk_refs(
+				inline_,
+				ref chained,
+				def_depth,
+				lane,
+				inline_tree_depth,
+				k_buffer_node_rec_pool.at(e).right,
+			)
+		}
+	}
+}
+
+pub func plan_peel__scan_loads = (
+	Dict stored,
+	ref string late,
+	Dict inline_,
+	Dict temp_defs,
+	int e,
+	string via,
+	out string
+) {
+	var kept = ""
+	if e == 0 {
+		return NO_STR.copy()
+	}
+	if (k_buffer_node_rec_pool.at(e).k as int) == N_load {
+		// Moving a load past a store to ANY receiver could read what
+		// the store wrote (two receivers may name one array).
+		if via != NO_STR && stored.size() > 0 {
+			if late == NO_STR {
+				late = via.copy()
+			}
+			return strs.text(k_buffer_node_rec_pool.at(e).buffer).copy()
+		}
+		return (if stored.has_id(k_buffer_node_rec_pool.at(e).buffer) -> strs.text(k_buffer_node_rec_pool.at(e).buffer).copy() else -> NO_STR.copy())
+	}
+	if (k_buffer_node_rec_pool.at(e).k as int) == N_op {
+		return (if keep_some(
+			ref kept,
+			plan_peel__scan_loads(
+				stored,
+				ref late,
+				inline_,
+				temp_defs,
+				k_buffer_node_rec_pool.at(e).left,
+				via,
+			),
+		) -> kept.copy() else -> plan_peel__scan_loads(stored, ref late, inline_, temp_defs, k_buffer_node_rec_pool.at(e).right, via))
+	}
+	if (k_buffer_node_rec_pool.at(e).k as int) == N_temp && inline_.has_id(k_buffer_node_rec_pool.at(e).name) {
+		return plan_peel__scan_loads(
+			stored,
+			ref late,
+			inline_,
+			temp_defs,
+			temp_defs.get_id(k_buffer_node_rec_pool.at(e).name),
+			(if via != NO_STR -> via.copy() else -> strs.text(k_buffer_node_rec_pool.at(e).name).copy()),
+		)
+	}
+	return NO_STR.copy()
+}
+
+pub func plan_peel__filter = (int list, Dict inline_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const t = strs.place_at(list, i)
+		if !inline_.has_id(t) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Attempt to plan a NEON vector loop for `nstmt` (the lowered `while` at
+// `index` of `list`). Returns null unless EVERY soundness condition holds —
+// the caller must then emit the scalar loop unchanged as the tail.
+pub func plan_vector_loop = (int nstmt, int index, int list, int status, out int) {
+	const cond = mixed.as_object(any_cond(nstmt), REC_KIND_NODE_NAME_REC)
+	if (kind_node_name_rec_pool.at(cond).kind as int) != N_binary {
+		return 0
+	}
+	const int cond_op = kind_node_name_rec_pool.at(cond).node
+	if (operation_node_pool.at(cond_op).op as int) != N_986 {
+		return 0
+	}
+	if (kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(cond).left as int)).kind as int) != N_leaf || !has_name(kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(cond).left as int)).name) {
+		return 0
+	}
+	const int induction_place = kind_node_name_rec_pool.at((kind_node_name_rec_pool.at(cond).left as int)).name
+	const induction = strs.text(induction_place).copy()
+	const bound = extract_bound__build_aarch64_neon_plan(
+		kind_node_name_rec_pool.at(cond).right,
+		induction,
+	)
+	if bound == 0 {
+		return 0
+	}
+	// The increment lives in the update slot or as the last body statement.
+	var lanes_raw = 0
+	if mixed.as_object(any_update(nstmt), REC_NIR_STMT_BASE) != 0 {
+		if !is_increment(mixed.as_object(any_update(nstmt), REC_NIR_STMT_BASE), induction_place) {
+			return 0
+		}
+		lanes_raw = mixed.as_array(any_body(nstmt), KIND_OBJECT + REC_NIR_STMT_BASE)
+	} else {
+		if ints.length(mixed.as_array(any_body(nstmt), KIND_OBJECT + REC_NIR_STMT_BASE)) == 0 {
+			return 0
+		}
+		const last = ints.at(
+			mixed.as_array(any_body(nstmt), KIND_OBJECT + REC_NIR_STMT_BASE),
+			ints.length(mixed.as_array(any_body(nstmt), KIND_OBJECT + REC_NIR_STMT_BASE)) - 1,
+		)
+		if !is_increment(last, induction_place) {
+			return 0
+		}
+		lanes_raw = ints.brief(ints.slice(
+			mixed.as_array(any_body(nstmt), KIND_OBJECT + REC_NIR_STMT_BASE),
+			0,
+			-1,
+		))
+	}
+	// Init: scanning backwards, the FIRST statement defining the induction
+	// must establish literal 0; barriers and anything that might redefine it
+	// abort.
+	const init = scan_init(list, index, induction_place)
+	if !init_scan_pool.at(init).ok || init_scan_pool.at(init).init_node == 0 || !is_zero_ast_node(init_scan_pool.at(init).init_node) {
+		return 0
+	}
+	if has_text(environment("NOMEN_DBG_NEON")) {
+		log_line("NEON: [\{strs.text(status_pool.at(status).current_function_name)}] loop@\{index} reaching plan_common")
+	}
+	return plan_common(
+		lanes_raw,
+		node_name_rec_pool.at(bound).node,
+		strs.text(node_name_rec_pool.at(bound).name).copy(),
+		induction,
+		index,
+		list,
+		status,
+		status_pool.at(status).fast_math,
+	)
+}
+
+// Range-form plans: `for i of 0 .. n` — the builder itself initializes the
+// induction to the range start (which must be absent or literal 0) and
+// steps it by one, so no init scan is needed; everything else is the
+// shared elementwise pattern.
+pub func plan_vector_for = (int nstmt, int index, int list, int status, out int) {
+	const l = mixed.as_object(any_list(nstmt), REC_KIND_NODE_NAME_REC)
+	if l == 0 || (kind_node_name_rec_pool.at(l).kind as int) != N_binary {
+		return 0
+	}
+	if (node_pool.at((kind_node_name_rec_pool.at(l).node as int)).node_type as int) != N_range {
+		return 0
+	}
+	const int range = kind_node_name_rec_pool.at(l).node
+	if node_pool.at(range).left_value != 0 && node_pool.at(range).left_value != 0 && !is_zero_leaf(kind_node_name_rec_pool.at(l).left) {
+		return 0
+	}
+	if node_pool.at(range).right_value == 0 {
+		return 0
+	}
+	const bound = extract_bound__build_aarch64_neon_plan(
+		kind_node_name_rec_pool.at(l).right,
+		strs.text(mixed.text_place(any_item_name(nstmt))).copy(),
+	)
+	if bound == 0 {
+		return 0
+	}
+	return plan_common(
+		mixed.as_array(any_body(nstmt), KIND_OBJECT + REC_NIR_STMT_BASE),
+		node_name_rec_pool.at(bound).node,
+		strs.text(node_name_rec_pool.at(bound).name).copy(),
+		strs.text(mixed.text_place(any_item_name(nstmt))).copy(),
+		index,
+		list,
+		status,
+		status_pool.at(status).fast_math,
+	)
+}

@@ -1,0 +1,247 @@
+import System
+import build_c::utils
+import build_common
+import nodes
+import runtime
+
+pub var INT_LITERAL_SUFFIX = 0
+pub var INT64_MAX__build_c_build_value_node = 0
+
+pub func init_build_c_build_value_node = () {
+	INT_LITERAL_SUFFIX = dicts.of_pairs(N_int, N_L, N_uint, N_UL, N_int64, N_LL, N_uint64, N_ULL)
+	INT64_MAX__build_c_build_value_node = big_sub(big_pow(big("2"), big("63")), big("1"))
+}
+
+// The C suffix for an integer literal whose Nomen type is `type_name`. A
+// DECIMAL literal above INT64_MAX (a `uint64` constant such as
+// `12297829382473034411` — the checker admits one only for an unsigned
+// 64-bit target, but the literal node itself stays typed `int`) has no
+// signed C type: under a signed suffix clang types it `unsigned long long`
+// anyway, with -Wimplicitly-unsigned-literal. Spell that type out. Hex,
+// octal and binary literals may take an unsigned type implicitly, so they
+// keep their width suffix.
+pub func int_literal_suffix = (string digits, int type_name_, out string) {
+	var kept = ""
+	const suffix = (if keep_some(
+		ref kept,
+		strs.text(dicts.get_id(
+			INT_LITERAL_SUFFIX,
+			(if type_name_ != 0 -> type_name_ else -> N_int),
+		)),
+	) -> kept.copy() else -> "")
+	if suffix.contains("U") || regexes.test(regex(205, "^[+-]?0[xXoObB]", ""), digits) {
+		return suffix.copy()
+	}
+	const n = parse_int_literal_bigint(digits)
+	return (if n != 0 && big_compare(
+		n,
+		INT64_MAX__build_c_build_value_node,
+	) > 0 -> "ULL" else -> suffix.copy())
+}
+
+pub func build_value_node = (int node, int status) {
+	var kept = 0
+	// The checker-synthesized zeroed-struct swap value (`is_struct_zero`): a
+	// zero-initialized compound literal — the struct-return `{0}` treatment.
+	// No constructor call: the NULL heap words make the moved-from owner's
+	// destroy a no-op. Must precede every literal rule (the "0" payload is
+	// not an int).
+	if value_node_pool.at(node).is_struct_zero {
+		const more = "(struct \{mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))}){0}"
+		status_pool.edit(status).code += more
+		return
+	}
+	var value = strs.text(node_pool.at(node).value_text).copy()
+	const in_place = dicts.get_id(status_pool.at(status).in_place_temps, strs.find_place(value))
+	if in_place != 0 {
+		const more2 = "(\{c_type(strs.text(type_pool.at((node_pool.at(in_place).type_ as int)).name))})("
+		status_pool.edit(status).code += more2
+		build_node(node_pool.at(in_place).value, status)
+		status_pool.edit(status).code += ")"
+		return
+	}
+	// A captured outer name inside a capturing lambda reads from its env
+	// (CLOSURE.md Phase 2). The checker records a capture only when
+	// the reference resolves to the outer value, so a nearer param/local of
+	// the lambda can't be shadowed by this rewrite — but guard anyway.
+	if dicts.has_id(status_pool.at(status).closure_env, strs.find_place(value)) {
+		const shadowed = !(!build_value_node__some(
+			node_shared_pool.at((status_pool.at(status).current_function as int)).params,
+			strs.find_place(value),
+		)) || find_decl_in_c_scopes(status, strs.find_place(value)) != 0
+		if !shadowed {
+			const named_2996 = strs.text(dicts.get_id(
+				status_pool.at(status).closure_env,
+				strs.find_place(value),
+			)).copy()
+			status_pool.edit(status).code += named_2996
+			return
+		}
+	}
+	// A top-level non-primitive `const` (e.g. geometry-type constants like
+	// `DEFAULT_PARAMS`) is inlined at every use site rather than emitted as a
+	// file-scope global — the initializer is typically a struct constructor
+	// call, which is not a valid C file-scope constant expression. Build the
+	// const's initializer in place; named-field overrides are applied by the
+	// caller (build_declaration_node / build_assignment_node) via
+	// `emit_field_overrides` once the destination slot is known.
+	const inlined = dicts.get_id(status_pool.at(status).top_level_consts, strs.find_place(value))
+	if node_pool.at(inlined).value != 0 {
+		// A string `+` chain of literals/other consts folds to one literal
+		// (see fold_string_const) — otherwise every use rebuilds the chain.
+		build_node(
+			(if keep(
+				ref kept,
+				fold_string_const(inlined, status_pool.at(status).top_level_consts),
+			) != 0 -> kept else -> (node_pool.at(inlined).value as int)),
+			status,
+		)
+		return
+	}
+	// Shorthand enum case `.case` (rewritten by the checker to `Enum_case`
+	// with is_enum_shorthand=true). For an enum with associated data, the
+	// no-arg case must still construct the tagged-union struct via its
+	// `_init()` (matching `Enum.case` access calls); a simple enum emits the
+	// tag constant directly.
+	if node_extra_pool.at(node).is_enum_shorthand {
+		// find_enum_for_case disambiguates by case existence: a case-mono
+		// value (`Res__ok_ok`) must resolve to the mono (`Res__ok`, simple →
+		// the tag constant), not the base enum (data → an `_init()` call on
+		// a function that was never emitted for the mono).
+		const found_ = find_enum_for_case(value, status)
+		if found_ != 0 {
+			if enum_node_has_associated_data(enum_node_case_name_rec_pool.at(found_).enum_node) {
+				status_pool.edit(status).code += "\{value}_init()"
+			} else {
+				status_pool.edit(status).code += value
+			}
+			return
+		}
+	}
+	const moved = moved_enum(node, status)
+	if moved != 0 {
+		const name = c_function_name(value)
+		status_pool.edit(status).code += (if enum_node_is_param_is_ref_rec_pool.at(moved).is_param -> "\{strs.text(node_pool.at((enum_node_is_param_is_ref_rec_pool.at(moved).enum_node as int)).name)}_copy(\{(if enum_node_is_param_is_ref_rec_pool.at(moved).is_ref -> "*" else -> "")}\{name})" else -> "({ __typeof__(\{name}) _mv = \{name}; \{name}.tag = \{MOVED_ENUM_TAG}; _mv; })")
+		return
+	}
+	// (What is known of a variable is kept by its own name, not C's.)
+	const source_name_ = value.copy()
+	switch {
+		case value == "null" {
+			value = "0"
+		}
+		case value == "true" {
+			value = "1"
+		}
+		case value == "false" {
+			value = "0"
+		}
+		case value == "default" {
+			value = "_nomen_default"
+		}
+		case is_int_literal(value) {
+			// Nomen integer literals default to `int` (C `long`, 64-bit). Emit the
+			// matching C suffix so the literal is the right width: a bare `1` in C
+			// is `int` (32-bit), making `1 << 63` undefined behavior. Hex/octal/
+			// binary literals are passed through to C verbatim — C accepts the same
+			// `0x`/`0o`/`0b` prefixes — with the width suffix appended. Underscore
+			// digit separators are stripped (C uses `'`, not `_`).
+			const digits = regexes.replace(regex(33, "_", "g"), value, "")
+			value = digits + int_literal_suffix(
+				digits,
+				type_pool.at((node_pool.at(node).type_ as int)).name,
+			)
+		}
+		case node_pool.at(node).resolved_function != 0 {
+			// A bare function reference used as a VALUE (any resolved function —
+			// nested or top-level). It materializes its closure DESCRIPTOR
+			// (CLOSURE.md): a bare code pointer can't be invoked
+			// through the { code, env } ABI. (A function CALL is a func_call
+			// node and never reaches build_value_node.)
+			const more3 = materialize_func_value(node_pool.at(node).resolved_function, status)
+			status_pool.edit(status).code += more3
+			return
+		}
+		case value.starts_with("'") && value.ends_with("'") {
+			value = c_char_literal(value)
+		}
+		case _ {
+			value = c_function_name(value)
+		}
+	}
+	// `self` is always a pointer in the generated C (matching aarch64):
+	// regular methods receive `struct T *self`, and a custom #init uses a
+	// local by-value `self` (self_is_local). All reads/writes go through
+	// `self->field` (the former `_self = *self` copy is gone).
+	// A var/ref param is emitted as a pointer (see build_parameter_node), so
+	// each use must dereference it to get the underlying value. Uses where the
+	// address is needed (`&x` for forwarding to another ref param, `self` as a
+	// pointer for method dispatch) prefix `&` themselves; `&*x` is valid C and
+	// simplifies to `x`, so those callers stay correct.
+	// Escape raw control characters in string literals so they are valid C
+	// (multi-line Nomen strings have actual newlines that C rejects inside "...").
+	// A string literal is a fat nomen_string VALUE: wrap it in a rodata
+	// compound literal { ptr, sizeof-1 } — no allocation, no strlen, and the
+	// NUL inside the C literal terminates the buffer for libc consumers.
+	if value.starts_with("\"") {
+		value = "nomen_str_lit(\{escape_c_string(value)}, \{string_literal_length(value)})"
+	}
+	if value != "self" && dicts.has_id(
+		status_pool.at(status).function_ref_params,
+		strs.find_place(source_name_),
+	) && !status_pool.at(status).suppress_dereference {
+		status_pool.edit(status).code += "*"
+	}
+	// `self` is emitted as a pointer in regular methods (it lives in
+	// function_ref_params — see build_struct_node). A value-use (e.g. the
+	// RHS of `var T c = self`) must dereference it; callers that need the
+	// address (field access `self.x` → `self->x`, method dispatch, ref-param
+	// forwarding) set suppress_dereference, so they get the bare pointer.
+	// A custom #init uses a local by-value `self` (self_is_local), which is
+	// never in function_ref_params, so this branch is skipped there.
+	if value == "self" && dicts.has_id(
+		status_pool.at(status).function_ref_params,
+		N_self,
+	) && !status_pool.at(status).suppress_dereference {
+		status_pool.edit(status).code += "*"
+	}
+	// A `ref` class param is a double pointer (`struct T **`); a value-use
+	// reads the underlying instance pointer, so dereference once. Callers that
+	// need the address (`&h` write-back, forwarding) set suppress_dereference.
+	if value != "self" && dicts.has_id(
+		status_pool.at(status).ref_class_params,
+		strs.find_place(source_name_),
+	) && !status_pool.at(status).suppress_dereference {
+		status_pool.edit(status).code += "(*\{value})"
+		return
+	}
+	status_pool.edit(status).code += value
+}
+
+pub func build_value_node__some = (int list, int value, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if value == (node_pool.at(p).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func escape_c_string = (string s, out string) {
+	// Escape RAW control characters (from multi-line strings), then
+	// re-encode source `\xHH` hex escapes as 3-digit octal — clang consumes
+	// `\x` greedily (all following hex digits), so `"\x01AMP"` would decode
+	// `\x01A` as one byte and longer runs exceed the byte range (see
+	// build_common/string_escapes.ts).
+	return reencode_hex_escapes(regexes.replace(
+		regex(207, "\\t", "g"),
+		regexes.replace(
+			regex(206, "\\r", "g"),
+			regexes.replace(regex(143, "\\n", "g"), s, "\\n"),
+			"\\r",
+		),
+		"\\t",
+	))
+}

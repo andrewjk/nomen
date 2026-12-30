@@ -1,0 +1,641 @@
+import System
+import build_aarch64
+import build_common
+import nodes
+import runtime
+
+pub var checked_structs = 0
+pub var writes_memo = 0
+pub var func_ids = 0
+pub var next_func_id = NO_INT
+
+pub func init_check_init_fields = () {
+	checked_structs = dicts.new()
+	writes_memo = dicts.new()
+	func_ids = dicts.new()
+	next_func_id = 1
+}
+
+pub func fresh_writes = (out int) {
+	return make_field_writes_fields_opaque(fields = dicts.new(), opaque = false)
+}
+
+pub func func_key = (int func_, out string) {
+	var id = dicts.number_id(func_ids, func_)
+	if id == NO_INT {
+		id = bump(ref next_func_id, 1)
+		const unused = dicts.set_id(func_ids, func_, id)
+	}
+	return "\{id}"
+}
+
+// Custom `#init` completeness check: every field without a declared default
+// must be assigned by every custom `#init` overload (mirroring the auto-init,
+// which takes a constructor parameter for exactly those fields). The instance
+// starts as raw malloc/stack garbage, so a skipped field holds garbage for the
+// instance's whole life — the scope-exit `<Class>_destroy` then frees a
+// garbage string pointer or destroys a garbage class pointer (invalid free /
+// crash), and even a benign scalar reads nondeterministic data.
+//
+// The scan follows the instance through the program, so delegating part of
+// construction to a helper cannot silently switch the check off:
+//   - `self.<field> = ...` counts directly,
+//   - a method dispatched on `self` is followed (methods receive the instance
+//     by pointer on both backends, so its writes reach the instance),
+//   - `self` passed to a call is followed positionally when the receiving
+//     parameter aliases it (`ref`, or a class/trait-typed parameter); a
+//     by-value parameter gets a copy, so its writes don't propagate.
+// Following is transitive and memoized per (function, parameter), with a
+// cycle guard — a cyclic edge contributes nothing (the same policy
+// string_mutation_scan uses).
+//
+// An init whose reachable chain contains something the walk cannot see
+// through is UNVERIFIABLE and rejected for user code — the constructor must
+// use a pattern the checker can follow. The error fires only when there is
+// something at stake (at least one non-defaulted field); with every field
+// defaulted, the instance is fully seeded before the body runs and an
+// unanalyzable body is harmless. Trusted code is exempt, matching the
+// language's other lockdowns (raw/foreign/ptr are library-only): the System
+// library (`is_library`, e.g. Mutex's raw-C constructor) and
+// `allow_internal` builds. The unverifiable shapes are:
+//   - a raw `#arch` block in the chain (library-only anyway),
+//   - an unresolvable callee — including dispatch through a func-typed
+//     field, which is also a genuine hazard: an unknown callback invoked
+//     mid-construction can read the not-yet-assigned fields,
+//   - the instance flowing into a variadic/unknown parameter position.
+//
+// Fields assigned anywhere in a body — including inside if/loop branches —
+// count as assigned there; then every path has to assign the field before it is
+// read (check_init_order.ts).
+// Deferred bodies (nested funcs, lambdas, spawn/async) never run at
+// construction time, so assignments inside them never count.
+//
+// `inits` is the struct's custom `#init` overloads (with bodies); for generic
+// structs it is the monomorphized clones. A field missing from any judged
+// overload — or an unverifiable overload — is reported once per field/overload.
+pub func check_init_assigns_all_fields = (int struct_, List<int> inits, int status) {
+	if inits.length == 0 {
+		return
+	}
+	// Monomorphize pushes the mono struct into the root's statements, so the
+	// statement-order walk re-enters here for a struct the mono path already
+	// checked. Diagnose each struct exactly once per compile.
+	if dicts.has_id(checked_structs, struct_) {
+		return
+	}
+	const unused = dicts.add_id(checked_structs, struct_)
+	const has_unverifiable_fields = check_init_assigns_all_fields__some(node_extra_pool.at(struct_).fields)
+	const trusted = (node_shared_pool.at(struct_).is_library as int) == TRI_TRUE || !(!status_pool.at(status).allow_internal)
+	const visiting = dicts.brief(dicts.new())
+	var judged = List<int>()
+	var gave_up = false
+	var i = 0
+	while i < inits.length; i += 1 {
+		const init = inits.at_or(i, 0)
+		const self_index = check_init_assigns_all_fields__find_index(node_shared_pool.at(init).params)
+		if self_index == (-1) {
+			continue
+		}
+		const writes_ = collect_writes__check_init_fields(init, self_index, status, visiting)
+		if field_writes_pool.at(writes_).opaque {
+			// Nothing to verify when every field is defaulted (the backends
+			// seed them all before the body runs); trusted code is exempt the
+			// same way it is for raw/foreign/ptr.
+			if !has_unverifiable_fields || trusted {
+				continue
+			}
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_verify_init",
+				"Cannot verify that '#init' assigns every field: \{(if field_writes_pool.at(writes_).reason != 0 -> strs.text(field_writes_pool.at(writes_).reason).copy() else -> "the body cannot be fully analyzed")}. Assign fields directly or call resolvable helpers, or declare field defaults.",
+				node_pool.at(init).start,
+			)
+			gave_up = true
+			continue
+		}
+		judged.push(writes_)
+	}
+	const int list = node_extra_pool.at(struct_).fields
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		const field = ints.at(list, i2)
+		// A defaulted field is seeded before the body runs (both backends).
+		if node_pool.at(field).value != 0 {
+			continue
+		}
+		const missed = check_init_assigns_all_fields__some_2(judged, field)
+		if !missed {
+			if !gave_up {
+				check_order(field, struct_, inits, status)
+			}
+			continue
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"field_not_assigned",
+			"Field '\{strs.text(node_pool.at(field).name)}' is not assigned by '#init' and has no default",
+			node_pool.at(field).start,
+		)
+	}
+}
+
+pub func check_init_assigns_all_fields__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if node_pool.at(f2).value == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_init_assigns_all_fields__find_index = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if parameter_node_pool.at(p).is_self_param {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func check_init_assigns_all_fields__some_2 = (List<int> list, int field, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const scan_ = list.at_or(i, 0)
+		if !dicts.has_id(field_writes_pool.at(scan_).fields, node_pool.at(field).name) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_order = (int field, int struct_, List<int> inits, int status) {
+	var i = 0
+	while i < inits.length; i += 1 {
+		const init = inits.at_or(i, 0)
+		const self_index = check_init_assigns_all_fields__find_index(node_shared_pool.at(init).params)
+		if self_index != (-1) {
+			check_init_order(init, self_index, field, struct_, status)
+		}
+	}
+}
+
+// The function a call in `struct`'s `#init` runs, and which of its parameters is
+//  the instance (called `root_name` where the call is).
+pub func followed_call = (int call, int root_name_, int struct_, int status, out int) {
+	var kept = NO_INT
+	const ctx = make_walk_context(
+		root_name = root_name_,
+		root_struct = struct_,
+		aliases = dicts.brief(dicts.new()),
+		status = status,
+		visiting = dicts.brief(dicts.new()),
+		result = fresh_writes(),
+	)
+	const method = (if (node_pool.at(call).node_type as int) == N_access -> (node_pool.at(call).access as int) else -> call)
+	const int params = node_shared_pool.at(method).params
+	// (Passed twice, it would have two names.)
+	const is_receiver = call != method && followed_call__is_root(
+		root_name_,
+		node_pool.at(call).target,
+	)
+	const at_ = (if keep(
+		ref kept,
+		followed_call__find_index(params, root_name_),
+	) != NO_INT -> kept else -> -1)
+	if params == 0 || (followed_call__filter(
+		params,
+		root_name_,
+	).length + (if is_receiver -> 1 else -> 0)) != 1 {
+		return 0
+	}
+	const callee = (if call == method -> resolve_free(
+		call,
+		ints.length(params),
+		ctx,
+	) else -> resolve_method(method, call, ctx))
+	if callee == 0 {
+		return 0
+	}
+	const has_self = !(!parameter_node_pool.at(ints.at(
+		node_shared_pool.at(callee).params,
+		0,
+	)).is_self_param)
+	const index = (if is_receiver -> 0 else -> at_ + (if has_self -> 1 else -> 0))
+	const param = ints.at(node_shared_pool.at(callee).params, index)
+	if param == 0 || parameter_node_pool.at(param).is_variadic || (is_receiver && !has_self) {
+		return 0
+	}
+	return make_callee_at_is_alias_rec(
+		callee = callee,
+		at = index,
+		is_alias = is_receiver || param_aliases_instance(param, status),
+	)
+}
+
+pub func followed_call__is_root = (int root_name_, int node, out bool) {
+	return is_bare_root(node, root_name_)
+}
+
+pub func followed_call__find_index = (int list, int root_name_, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if followed_call__is_root(root_name_, ints.at(list, i)) {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func followed_call__filter = (int list, int root_name_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if followed_call__is_root(root_name_, ints.at(list, i)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Collect the field names written on the instance received at
+// `func.params[root_index]` (its `self`, or the parameter an init passed
+// `self` to). Memoized per (function, root_index); `visiting` breaks cycles.
+pub func collect_writes__check_init_fields = (
+	int func_,
+	int root_index,
+	int status,
+	int visiting,
+	out int
+) {
+	var memo_ = dicts.get_id(writes_memo, func_)
+	if memo_ == 0 {
+		memo_ = dicts.new()
+		const unused = dicts.set_id(writes_memo, func_, memo_)
+	}
+	const cached = dicts.get_id(memo_, root_index)
+	if cached != 0 {
+		return cached
+	}
+	const key = "\{func_key(func_)}#\{root_index}"
+	if dicts.has_id(visiting, strs.find_place(key)) {
+		return fresh_writes()
+	}
+	const unused2 = dicts.add_id(visiting, strs.place(key))
+	const result = fresh_writes()
+	const param = ints.at(node_shared_pool.at(func_).params, root_index)
+	if param != 0 {
+		const ctx = make_walk_context(
+			root_name = (node_pool.at(param).name as int),
+			root_struct = resolve_struct__check_init_fields(
+				type_pool.at((node_pool.at(param).type_ as int)).name,
+				status,
+			),
+			aliases = dicts.brief(dicts.new()),
+			status = status,
+			visiting = visiting,
+			result = result,
+		)
+		const int list = node_shared_pool.at(func_).statements
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const stmt_ = ints.at(list, i)
+			walk_writes(stmt_, ctx)
+		}
+	}
+	const unused3 = dicts.delete_id(visiting, strs.find_place(key))
+	const unused4 = dicts.set_id(memo_, root_index, result)
+	return result
+}
+
+pub func resolve_struct__check_init_fields = (int name, int status, out int) {
+	if !has_name(name) {
+		return 0
+	}
+	return branching_join__find_2(structs_named(status_pool.at(status).structs, name))
+}
+
+pub func is_bare_root = (int node, int root_name_, out bool) {
+	return (node_pool.at(node).node_type as int) == N_value && root_name_ == (node_pool.at(node).value_text as int)
+}
+
+// Whether `node` denotes the tracked instance: the root name itself or a
+//  local re-bound from it (`var Person t = self`).
+pub func is_instance_ref = (int node, int ctx, out bool) {
+	return is_bare_root(
+		node,
+		walk_context_pool.at(ctx).root_name,
+	) || ((node_pool.at(node).node_type as int) == N_value && dicts.has_id(walk_context_pool.at(ctx).aliases, node_pool.at(node).value_text))
+}
+
+// Whether a value received by `param` aliases the caller's instance (writes
+// through it reach the original) or is an independent copy. Method receivers
+// are handled before this — they always alias. Free-function parameters alias
+// when declared `ref` or when their type is a class/trait (reference types);
+// a by-value struct/scalar parameter is a copy.
+pub func param_aliases_instance = (int param, int status, out bool) {
+	if param == 0 {
+		return false
+	}
+	if parameter_node_pool.at(param).is_ref || type_pool.at(node_pool.at(param).type_).is_ref {
+		return true
+	}
+	const int name = type_pool.at((node_pool.at(param).type_ as int)).name
+	if !has_name(name) {
+		return false
+	}
+	if is_class_type__find(structs_named(status_pool.at(status).structs, name)) != 0 {
+		return true
+	}
+	if is_trait_type__some(status_pool.at(status).traits, name) {
+		return true
+	}
+	return false
+}
+
+pub func walk_writes = (int node, int ctx) {
+	if node == 0 || node == 0 {
+		return
+	}
+	if (node_pool.at(node).node_type as int) == N_raw {
+		field_writes_pool.edit(walk_context_pool.at(ctx).result).opaque = true
+		if field_writes_pool.at((walk_context_pool.at(ctx).result as int)).reason == 0 {
+			field_writes_pool.edit((walk_context_pool.at(ctx).result as int)).reason = N_1142 as int32
+		}
+		return
+	}
+	// Deferred bodies (nested funcs / lambdas, spawned tasks) don't run at
+	// construction time — don't descend, so assignments inside them never
+	// count.
+	if (node_pool.at(node).node_type as int) == N_func || (node_pool.at(node).node_type as int) == N_spawn || (node_pool.at(node).node_type as int) == N_async_block {
+		return
+	}
+	if (node_pool.at(node).node_type as int) == N_declare {
+		// A class re-bind (`var Person t = self`) aliases the same instance —
+		// follow writes through the new name. A value-struct re-bind is a
+		// COPY, so it stays independent and is not tracked.
+		const decl = node
+		if node_extra_pool.at(walk_context_pool.at(ctx).root_struct).is_class && node_pool.at(decl).value != 0 && is_instance_ref(
+			node_pool.at(decl).value,
+			ctx,
+		) {
+			const unused = dicts.add_id(walk_context_pool.at(ctx).aliases, node_pool.at(decl).name)
+		}
+	}
+	if (node_pool.at(node).node_type as int) == N_assign {
+		const assign_ = node
+		// Only a plain `=` initializes: `+=` and friends read the field first,
+		// and a `swap` exchange can store a garbage displaced value.
+		if !has_name(assignment_node_pool.at(assign_).operator) && node_extra_pool.at(assign_).swap_ == 0 && (node_pool.at((node_pool.at(assign_).left_value as int)).node_type as int) == N_access {
+			const int access = node_pool.at(assign_).left_value
+			if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field && is_instance_ref(
+				node_pool.at(access).target,
+				ctx,
+			) {
+				const unused2 = dicts.add_id(
+					field_writes_pool.at((walk_context_pool.at(ctx).result as int)).fields,
+					node_pool.at((node_pool.at(access).access as int)).name,
+				)
+			}
+		}
+	}
+	// `self.helper(...)` and `helper(self)` can both write the instance's
+	// fields — follow the callee. Dispatch on a FIELD (`self.items.grow(...)`)
+	// mutates contents, not the binding, so it stays transparent.
+	var call_params = ints.brief(ints.new())
+	var access_func = 0
+	switch {
+		case (node_pool.at(node).node_type as int) == N_func_call {
+			call_params = (if node_shared_pool.at(node).params != 0 -> (node_shared_pool.at(node).params as int) else -> ints.brief(ints.new()))
+		}
+		case (node_pool.at(node).node_type as int) == N_access {
+			const int access2 = node_pool.at(node).access
+			if (node_pool.at(access2).node_type as int) == N_access_func {
+				access_func = access2
+				call_params = (node_shared_pool.at(access_func).params as int)
+			}
+		}
+	}
+	if access_func != 0 || (node_pool.at(node).node_type as int) == N_func_call {
+		const self_flows = access_func != 0 && is_instance_ref(node_pool.at(node).target, ctx)
+		var arg_positions = List<int>()
+		{
+			var j = 0
+			while j < ints.length(call_params); j += 1 {
+				if is_instance_ref(ints.at(call_params, j), ctx) {
+					arg_positions.push(j)
+				}
+
+			}
+		}
+		if self_flows || arg_positions.length != 0 {
+			const callee = (if access_func != 0 -> resolve_method(
+				access_func,
+				node,
+				ctx,
+			) else -> resolve_free(node, ints.length(call_params), ctx))
+			if callee == 0 {
+				// Unresolvable flow — e.g. an indirect call through a
+				// func-typed field, which can also READ the not-yet-assigned
+				// fields mid-construction.
+				field_writes_pool.edit(walk_context_pool.at(ctx).result).opaque = true
+				if field_writes_pool.at((walk_context_pool.at(ctx).result as int)).reason == 0 {
+					field_writes_pool.edit((walk_context_pool.at(ctx).result as int)).reason = ((if access_func != 0 -> strs.place("the call to 'self.\{strs.text(node_pool.at(access_func).name)}' cannot be resolved") else -> strs.place("the call to '\{strs.text(node_pool.at(node).name)}' cannot be resolved"))) as int32
+				}
+				return
+			}
+			const self_offset = (if parameter_node_pool.at(ints.at(
+				node_shared_pool.at(callee).params,
+				0,
+			)).is_self_param -> 1 else -> 0)
+			if self_flows {
+				if self_offset == 0 {
+					field_writes_pool.edit(walk_context_pool.at(ctx).result).opaque = true
+					if field_writes_pool.at((walk_context_pool.at(ctx).result as int)).reason == 0 {
+						field_writes_pool.edit((walk_context_pool.at(ctx).result as int)).reason = strs.place("the call to '\{strs.text(node_pool.at(callee).name)}' does not receive the instance") as int32
+					}
+					return
+				}
+				// The instance is the receiver: methods always alias it.
+				follow_callee(ctx, callee, 0)
+			}
+			var i = 0
+			while i < arg_positions.length; i += 1 {
+				const j2 = arg_positions.at_or(i, NO_INT)
+				const pos = j2 + self_offset
+				const target_param = ints.at(node_shared_pool.at(callee).params, pos)
+				if target_param == 0 || parameter_node_pool.at(target_param).is_variadic {
+					// The instance escapes into a position the callee can
+					// forward anywhere.
+					field_writes_pool.edit(walk_context_pool.at(ctx).result).opaque = true
+					if field_writes_pool.at((walk_context_pool.at(ctx).result as int)).reason == 0 {
+						field_writes_pool.edit((walk_context_pool.at(ctx).result as int)).reason = strs.place("the instance is passed into a variadic or unknown parameter of '\{strs.text(node_pool.at(callee).name)}'") as int32
+					}
+					return
+				}
+				follow_callee(ctx, callee, pos)
+			}
+		}
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		const child = ints.at(list, i2)
+		walk_writes(child, ctx)
+	}
+}
+
+// Merge the writes of the callee receiving the instance at `param_index`
+//  into the current scan — unless the parameter takes an independent copy.
+pub func follow_callee = (int ctx, int callee, int param_index) {
+	if !param_aliases_instance(
+		ints.at(node_shared_pool.at(callee).params, param_index),
+		walk_context_pool.at(ctx).status,
+	) {
+		return
+	}
+	const writes_ = collect_writes__check_init_fields(
+		callee,
+		param_index,
+		walk_context_pool.at(ctx).status,
+		walk_context_pool.at(ctx).visiting,
+	)
+	if field_writes_pool.at(writes_).opaque {
+		field_writes_pool.edit(walk_context_pool.at(ctx).result).opaque = true
+		if field_writes_pool.at((walk_context_pool.at(ctx).result as int)).reason == 0 {
+			field_writes_pool.edit((walk_context_pool.at(ctx).result as int)).reason = ((field_writes_pool.at(writes_).reason as int)) as int32
+		}
+		return
+	}
+	const int list = field_writes_pool.at(writes_).fields
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const field = dicts.key_id(list, entry)
+		const unused = dicts.add_id(
+			field_writes_pool.at((walk_context_pool.at(ctx).result as int)).fields,
+			field,
+		)
+	}
+}
+
+// Resolve a dispatched call to its FunctionNode: prefer the checker's stamp,
+//  fall back to a name (+non-self arity) match on the receiver's struct.
+pub func resolve_method = (int access_func, int node, int ctx, out int) {
+	var kept = 0
+	const int stamped = node_pool.at(access_func).resolved_function
+	// (A call through a func-typed field is stamped with the field's signature,
+	// which has no receiver: what it runs is unknown.)
+	const is_field_ = (if !parameter_node_pool.at(ints.at(
+		node_shared_pool.at(stamped).params,
+		0,
+	)).is_self_param && is_instance_ref(node_pool.at(node).target, ctx) -> tri(resolve_method__some(node_extra_pool.at((walk_context_pool.at(ctx).root_struct as int)).fields, access_func)) else -> TRI_FALSE)
+	if is_field_ == TRI_TRUE {
+		return 0
+	}
+	if stamped != 0 {
+		return stamped
+	}
+	// Only a dispatch ON the instance reaches here un-resolved (the checker
+	// stamps every call it resolves, so a miss means it isn't a real method —
+	// e.g. an indirect call through a func-typed field).
+	if !is_instance_ref(
+		node_pool.at(node).target,
+		ctx,
+	) || walk_context_pool.at(ctx).root_struct == 0 {
+		return 0
+	}
+	const arity = ints.length(node_shared_pool.at(access_func).params)
+	const by_arity = resolve_method__filter(
+		node_extra_pool.at((walk_context_pool.at(ctx).root_struct as int)).functions,
+		access_func,
+		arity,
+	)
+	return (if keep(
+		ref kept,
+		list_last(by_arity),
+	) != 0 -> kept else -> resolve_method__find_last(node_extra_pool.at((walk_context_pool.at(ctx).root_struct as int)).functions, access_func))
+}
+
+pub func resolve_method__some = (int list, int access_func, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(access_func).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func resolve_method__filter = (int list, int access_func, int arity, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		if (node_pool.at(f2).name as int) == (node_pool.at(access_func).name as int) && ints.length(brief1.hold(copy_protocol_method__filter(node_shared_pool.at(f2).params))) == arity {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func resolve_method__find_last = (int list, int access_func, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(access_func).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Resolve a free call to its FunctionNode: prefer the checker's stamp, fall
+//  back to the gathered function table (methods identified by their leading
+//  self parameter, mirroring find_free_function).
+pub func resolve_free = (int node, int arity, int ctx, out int) {
+	var kept = 0
+	if node_pool.at(node).resolved_function != 0 {
+		return node_pool.at(node).resolved_function
+	}
+	return (if keep(
+		ref kept,
+		resolve_free__find_last(
+			status_pool.at((walk_context_pool.at(ctx).status as int)).functions,
+			node,
+			arity,
+		),
+	) != 0 -> kept else -> resolve_free__find_last_2(status_pool.at((walk_context_pool.at(ctx).status as int)).functions, node))
+}
+
+pub func resolve_free__non_method = (int f, out bool) {
+	return !parameter_node_pool.at(ints.at(node_shared_pool.at(f).params, 0)).is_self_param
+}
+
+pub func resolve_free__find_last = (int list, int node, int arity, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const f2 = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		if (node_pool.at(f2).name as int) == (node_pool.at(node).name as int) && resolve_free__non_method(f2) && (ints.length(brief1.hold(copy_protocol_method__filter(node_shared_pool.at(f2).params))) == arity || named_arg_slots__some(node_shared_pool.at(f2).params)) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func resolve_free__find_last_2 = (int list, int node, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(node).name as int) && resolve_free__non_method(f2) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

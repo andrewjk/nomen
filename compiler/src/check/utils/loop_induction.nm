@@ -1,0 +1,1217 @@
+import System
+import nodes
+import runtime
+
+// Loops deeper than this inside a trial aren't tried again themselves.
+pub const MAX_DEPTH__loop_induction = 2
+// Facts only drop out, so few rounds settle it; past this, give up.
+pub const MAX_ROUNDS = 6
+pub var CODES = 0
+pub const NOTE = "changes in this loop"
+pub var INTEGERS = 0
+
+pub func init_loop_induction = () {
+	CODES = dicts.of_keys(
+		N_parameter_constraint_not_verified,
+		N_parameter_constraint_not_satisfied,
+		N_return_constraint_not_verified,
+		N_return_constraint_not_satisfied,
+		N_constraint_not_verified,
+		N_constraint_not_satisfied,
+	)
+	INTEGERS = regex(138, "^u?int(8|16|32|64)?$", "")
+}
+
+// The facts in `status`, copied shallowly: forgetting must not reach them.
+pub func snapshot_facts = (int status, out int) {
+	return own_values(snapshot_facts__map(status_pool.at(status).values))
+}
+
+pub func snapshot_facts__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const int k = tuple_sh_pool.at(parts_).f0
+		const int b = tuple_sh_pool.at(parts_).f1
+		made.push(new_tuple_sh(k, copy_path_bounds(b)))
+	}
+	return mv made
+}
+
+pub func snapshot_facts__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		ints.push(
+			made,
+			(if stack_value_pool.at(v).path_bounds != 0 -> with_stack_value_path_bounds(
+				copy_stack_value(v),
+				tuple_sh_dict(snapshot_facts__map_2(tuple_sh_entries(stack_value_pool.at(v).path_bounds))),
+			) else -> copy_stack_value(v)),
+		)
+	}
+	return made
+}
+
+// Before the loop's own check, once `status` has been widened: what a trial
+// needs. Undefined where one can't run: the body declares functions or types
+// (checking a copy would declare them twice) or a name that hides an outer one.
+pub func prepare_trial = (int loop_, int before, int status, out int) {
+	if number_at_most(
+		MAX_DEPTH__loop_induction,
+		(if status_pool.at(status).loop_trial_depth != NO_INT -> status_pool.at(status).loop_trial_depth else -> 0),
+	) {
+		return 0
+	}
+	const outer = dict_plus_all(Dict(), prepare_trial__map(status_pool.at(status).values))
+	if !prepare_trial__every_2(node_shared_pool.at(loop_).statements, outer) {
+		return 0
+	}
+	return make_loop_trial(
+		loop = clone_node(loop_),
+		before = before,
+		entry = clone_status(status),
+		first_error = ints.length(status_pool.at(status).errors),
+	)
+}
+
+pub func prepare_trial__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		made.push(stack_value_pool.at(v).name)
+	}
+	return mv made
+}
+
+pub func prepare_trial__every_2 = (int list, Dict outer, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if !(prepare_trial__plain(outer, ints.at(list, i))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func prepare_trial__plain = (Dict outer, int node, out bool) {
+	if list_of(
+		N_func,
+		N_struct,
+		N_enum,
+		N_bitset,
+		N_trait,
+		N_async_block,
+	).contains(node_pool.at(node).node_type) {
+		return false
+	}
+	if (node_pool.at(node).node_type as int) == N_declare && outer.has_id(node_pool.at(node).name) {
+		return false
+	}
+	var brief1 = LentInts(id = 0)
+	return prepare_trial__every_2(brief1.hold(child_nodes(node)), outer)
+}
+
+// After the loop's own check: drop the errors a kept fact disproves.
+pub func settle_trial = (int trial, int status) {
+	if trial == 0 {
+		return
+	}
+	if !settle_trial__some(ints.slice_list(
+		status_pool.at(status).errors,
+		loop_trial_pool.at(trial).first_error,
+	)) {
+		return
+	}
+	var starts = Dict()
+	var named_ = Dict()
+	settle_trial__visit(ref starts, ref named_, loop_trial_pool.at(trial).loop)
+	const parts_ = kept_facts(trial)
+	const settled = kept_facts_pool.at(parts_).settled
+	const int errors = kept_facts_pool.at(parts_).errors
+	const int trusting = kept_facts_pool.at(parts_).trusting
+	if trusting == 0 {
+		return
+	}
+	// Changing the list a `for` loop is over is an error of its own; that its
+	// next element isn't there either adds nothing.
+	const list_changed = settle_trial__some_2(ints.slice_list(
+		status_pool.at(status).errors,
+		loop_trial_pool.at(trial).first_error,
+	))
+	const own = ints.take_list(ints.splice(
+		status_pool.at(status).errors,
+		loop_trial_pool.at(trial).first_error,
+		ints.length(status_pool.at(status).errors),
+		0,
+	))
+	var i = 0
+	while i < own.length; i += 1 {
+		const error_ = own.at_or(i, 0)
+		if !settle_trial__unproven(error_) || !starts.has_id(compile_error_pool.at(error_).start) {
+			ints.push(status_pool.at(status).errors, error_)
+			continue
+		}
+		const at_ = settle_trial__some_3(errors, error_)
+		if settled && !at_ {
+			continue
+		}
+		const hidden = settle_trial__some_3(trusting, error_)
+		if !hidden && list_changed {
+			continue
+		}
+		if !hidden && !compile_error_pool.at(error_).message.contains(NOTE) {
+			var brief1 = LentDict(id = 0)
+			const more = "\n  \{loop_note(compile_error_pool.at(error_).start, named_, brief1.hold(changed_names(loop_trial_pool.at(trial).loop)))}"
+			compile_error_pool.edit(error_).message += more
+		}
+		ints.push(status_pool.at(status).errors, error_)
+	}
+}
+
+pub func settle_trial__unproven = (int e, out bool) {
+	return dicts.has_id(
+		CODES,
+		strs.find_place(compile_error_pool.at(e).code),
+	) && compile_error_pool.at(e).instantiated == 0
+}
+
+pub func settle_trial__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		if settle_trial__unproven(list.at_or(i, 0)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func settle_trial__visit = (ref Dict starts, ref Dict named_, int node) {
+	var kept = 0
+	starts.add_id(node_pool.at(node).start)
+	if (node_pool.at(node).node_type as int) == N_value || (node_pool.at(node).node_type as int) == N_op || (node_pool.at(node).node_type as int) == N_access {
+		const names_ = (if keep(
+			ref kept,
+			named_.get_id(node_pool.at(node).start),
+		) != 0 -> kept else -> dicts.new())
+		collect_names__loop_induction(node, names_)
+		named_.set_id(node_pool.at(node).start, names_)
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		settle_trial__visit(ref starts, ref named_, child)
+	}
+}
+
+pub func settle_trial__some_2 = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const e = list.at_or(i, 0)
+		if compile_error_pool.at(e).code == "mutated_while_iterating" {
+			return true
+		}
+	}
+	return false
+}
+
+pub func settle_trial__some_3 = (int list, int error_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if dicts.has_id(
+			CODES,
+			strs.find_place(compile_error_pool.at(e).code),
+		) && compile_error_pool.at(e).start == compile_error_pool.at(error_).start {
+			return true
+		}
+	}
+	return false
+}
+
+// Note what is known of the value just stored in `target`, if a loop is on.
+pub func record_loop_store = (int target, int status) {
+	if status_pool.at(status).loop_stores == 0 || !regexes.test(
+		INTEGERS,
+		strs.text(type_pool.at((stack_value_pool.at(target).type_ as int)).name),
+	) || type_is_array(stack_value_pool.at(target).type_) == TRI_TRUE {
+		return
+	}
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	var brief3 = LentInts(id = 0)
+	var brief4 = LentInts(id = 0)
+	ints.push(
+		status_pool.at(status).loop_stores,
+		make_loop_store(
+			name = (stack_value_pool.at(target).name as int),
+			bounds = ints.extend(
+				ints.extend(
+					ints.extend(
+						ints.extend(
+							ints.from_list(record_loop_store__all(
+								N_986,
+								stack_value_pool.at(target).upper_bound_exprs,
+							)),
+							brief1.hold(ints.from_list(record_loop_store__all(
+								N_987,
+								stack_value_pool.at(target).upper_bound_inclusive_exprs,
+							))),
+						),
+						brief2.hold(ints.from_list(record_loop_store__all(
+							N_987,
+							(if has_name(stack_value_pool.at(target).alias_of) -> strs.with_place(
+								strs.brief(strs.new()),
+								stack_value_pool.at(target).alias_of,
+							) else -> 0),
+						))),
+					),
+					brief3.hold(ints.from_list(record_loop_store__all(
+						N_988,
+						stack_value_pool.at(target).lower_bound_exprs,
+					))),
+				),
+				brief4.hold(ints.from_list(record_loop_store__all(
+					N_989,
+					stack_value_pool.at(target).lower_bound_inclusive_exprs,
+				))),
+			),
+			range_lower = stack_value_pool.at(target).range_lower,
+		),
+	)
+}
+
+pub func record_loop_store__map = (int list, int op, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const e = strs.place_at(list, i)
+		made.push(new_tuple_ss(op, e))
+	}
+	return mv made
+}
+
+pub func record_loop_store__all = (int op, int exprs, mv out List<int>) {
+	var brief1 = LentStrs(id = 0)
+	return record_loop_store__map((if exprs != 0 -> exprs else -> brief1.hold(strs.new())), op)
+}
+
+// After the body's check: what is known of a value it stores in a variable from
+// outside (`found = i`) may be true of the start value too (`var found = -1`,
+// which is below any length). No fact from before the loop says so, but the
+// trial can check it like the others.
+pub func note_stores = (int trial, int body, int status) {
+	var brief1 = LentInts(id = 0)
+	const stores = (if status_pool.at(body).loop_stores != 0 -> (status_pool.at(body).loop_stores as int) else -> brief1.hold(ints.new()))
+	// A loop inside another: they are values of the outer body too.
+	if status_pool.at(status).loop_stores != 0 {
+		const unused = ints.extend(status_pool.at(status).loop_stores, stores)
+	}
+	if trial == 0 || ints.length(stores) == 0 {
+		return
+	}
+	const before = with_status_values(
+		copy_status(loop_trial_pool.at(trial).entry),
+		ints.duplicate(loop_trial_pool.at(trial).before),
+	)
+	var found_ = Dict()
+	const list = dict_plus_all(Dict(), note_stores__map(stores))
+	var entry = list.next(-1)
+	while entry >= 0; entry = list.next(entry) {
+		const name_place = list.key_id(entry)
+		const name = strs.text(name_place).copy()
+		if !note_stores__is_outer(trial, status, name_place) {
+			continue
+		}
+		const own = note_stores__filter(stores, name_place)
+		const list2 = note_stores__flat_map(own)
+		var i = 0
+		while i < list2.length; i += 1 {
+			const parts_ = list2.at_or(i, 0)
+			const op = strs.text(tuple_ss_pool.at(parts_).f0).copy()
+			const bound = strs.text(tuple_ss_pool.at(parts_).f1).copy()
+			note_stores__add(ref found_, before, trial, status, name, op, bound)
+		}
+		const start = stack_value_pool.at(ultimate_owner__find_last(
+			loop_trial_pool.at(trial).before,
+			name_place,
+		)).range_lower
+		var brief2 = LentInts(id = 0)
+		const lowest_ = ints_min(brief2.hold(ints.from_list(note_stores__map_3(list_joined(
+			list_of(start),
+			note_stores__map_2(own),
+		)))))
+		if is_safe_number(lowest_) {
+			note_stores__add(
+				ref found_,
+				before,
+				trial,
+				status,
+				name,
+				">=",
+				"\{decimal_text(lowest_)}",
+			)
+		}
+	}
+	loop_trial_pool.edit(trial).stored = ints.brief(ints.from_list(found_.value_list())) as int32
+}
+
+pub func note_stores__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		made.push(loop_store_pool.at(s).name)
+	}
+	return mv made
+}
+
+pub func note_stores__is_outer = (int trial, int status, int name, out bool) {
+	const i = constraints_on__find_last_index(
+		status_pool.at((loop_trial_pool.at(trial).entry as int)).values,
+		name,
+	)
+	return i >= 0 && i < ints.length(status_pool.at(status).values) && name == (stack_value_pool.at(ints.at(
+		status_pool.at(status).values,
+		i,
+	)).name as int)
+}
+
+pub func note_stores__filter = (int list, int name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if name == (loop_store_pool.at(s).name as int) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func note_stores__flat_map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		list_extend(ref made, ints.to_list(loop_store_pool.at(s).bounds))
+	}
+	return mv made
+}
+
+pub func note_stores__every = (List<int> list, int trial, int status, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n_place = list.at_or(i, 0)
+		const n = strs.text(n_place).copy()
+		if !(regexes.test(
+			regex(137, "^-?\\d", ""),
+			n,
+		) || note_stores__is_outer(trial, status, n_place)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func note_stores__add = (
+	ref Dict found_,
+	int before,
+	int trial,
+	int status,
+	string name,
+	string op,
+	string bound
+) {
+	const value = parse_bound(bound)
+	const text = "\{name} \{op} \{bound}"
+	if value == 0 || found_.has_id(strs.find_place(text)) {
+		return
+	}
+	const names_ = dicts.new()
+	const lent_names_ = LentDict(id = names_)
+	collect_names__loop_induction(value, names_)
+	var brief1 = LentStrs(id = 0)
+	if dicts.has_id(
+		names_,
+		strs.find_place(name),
+	) || !note_stores__every(strs.places(brief1.hold(dict_keys(names_))), trial, status) {
+		return
+	}
+	const condition = new_operation_node(0, strs.place(op), string_to_node(name), value)
+	if is_proved(condition, before) {
+		found_.set_id(
+			strs.place(text),
+			make_fact_text_condition(text = text, condition = condition),
+		)
+	}
+}
+
+pub func note_stores__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		made.push(loop_store_pool.at(s).range_lower)
+	}
+	return mv made
+}
+
+pub func note_stores__map_3 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, NO_INT)
+		made.push((if n != NO_INT -> n else -> NOT_A_NUMBER))
+	}
+	return mv made
+}
+
+// After the loop, and after what it changes is forgotten: the facts about stored
+// values that every pass keeps and that hold at every way out.
+pub func keep_stored_facts = (int trial, int status) {
+	if !has_number(ints.length_or_none(loop_trial_pool.at(trial).stored)) {
+		return
+	}
+	const parts_ = kept_facts(trial)
+	const settled = kept_facts_pool.at(parts_).settled
+	const int facts = kept_facts_pool.at(parts_).facts
+	const int exits = kept_facts_pool.at(parts_).exits
+	const conditions = (if (node_pool.at((loop_trial_pool.at(trial).loop as int)).node_type as int) == N_while -> 1 else -> 0)
+	if !settled || exits == 0 || ints.length(exits) < number_sum(
+		breaks_of(loop_trial_pool.at(trial).loop),
+		conditions,
+	) {
+		return
+	}
+	const int list = loop_trial_pool.at(trial).stored
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const fact = ints.at(list, i)
+		if !keep_stored_facts__some(facts, fact) {
+			continue
+		}
+		if keep_stored_facts__every(exits, fact) {
+			apply_bounds(fact_pool.at(fact).condition, status)
+		}
+	}
+}
+
+pub func keep_stored_facts__some = (int list, int fact, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if fact_pool.at(f2).text == fact_pool.at(fact).text {
+			return true
+		}
+	}
+	return false
+}
+
+pub func keep_stored_facts__every = (int list, int fact, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const exit = ints.at(list, i)
+		if !(is_proved(fact_pool.at(fact).condition, exit)) {
+			return false
+		}
+	}
+	return true
+}
+
+// How many `break`s leave `loop` itself.
+pub func breaks_of = (int loop_, out int) {
+	var count_ = list_of(0)
+	var brief1 = LentInts(id = 0)
+	breaks_of__for_each_2(brief1.hold(child_nodes(loop_)), ref count_)
+	return count_.at_or(0, 0)
+}
+
+pub func breaks_of__for_each_2 = (int list, ref List<int> count_) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		breaks_of__visit(ref count_, ints.at(list, i))
+	}
+}
+
+pub func breaks_of__visit = (ref List<int> count_, int node) {
+	if (node_pool.at(node).node_type as int) == N_break {
+		list_set(ref count_, 0, count_.at_or(0, 0) + 1)
+	}
+	if (node_pool.at(node).node_type as int) != N_for && (node_pool.at(node).node_type as int) != N_while {
+		var brief1 = LentInts(id = 0)
+		breaks_of__for_each_2(brief1.hold(child_nodes(node)), ref count_)
+	}
+}
+
+pub func kept_facts = (int trial, out int) {
+	if loop_trial_pool.at(trial).kept != 0 {
+		return loop_trial_pool.at(trial).kept
+	}
+	const out_ = make_kept_facts(
+		settled = false,
+		facts = forgotten_facts(trial),
+		errors = ints.brief(ints.new()),
+	)
+	const texts = dict_plus_all(Dict(), kept_facts__map(kept_facts_pool.at(out_).facts))
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentInts(id = 0)
+	const unused = ints.extend(
+		kept_facts_pool.at(out_).facts,
+		brief2.hold(ints.from_list(kept_facts__filter(
+			(if loop_trial_pool.at(trial).stored != 0 -> (loop_trial_pool.at(trial).stored as int) else -> brief1.hold(ints.new())),
+			texts,
+		))),
+	)
+	{
+		var round = 0
+		while ints.length(kept_facts_pool.at(out_).facts) != 0 && round < MAX_ROUNDS && !kept_facts_pool.at(out_).settled; round += 1 {
+			const result = run_trial(trial, kept_facts_pool.at(out_).facts)
+			kept_facts_pool.edit(out_).errors = ((errors_kept_ends_rec_pool.at(result).errors as int)) as int32
+			if kept_facts_pool.at(out_).trusting == 0 {
+				kept_facts_pool.edit(out_).trusting = ((errors_kept_ends_rec_pool.at(result).errors as int)) as int32
+			}
+			kept_facts_pool.edit(out_).exits = ((errors_kept_ends_rec_pool.at(result).exits as int)) as int32
+			kept_facts_pool.edit(out_).settled = ints.length(errors_kept_ends_rec_pool.at(result).kept) == ints.length(kept_facts_pool.at(out_).facts)
+			kept_facts_pool.edit(out_).facts = ((errors_kept_ends_rec_pool.at(result).kept as int)) as int32
+
+		}
+	}
+	return keep_id(ref loop_trial_pool.edit(trial).kept, out_)
+}
+
+pub func kept_facts__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		made.push(strs.place(fact_pool.at(f2).text))
+	}
+	return mv made
+}
+
+pub func kept_facts__filter = (int list, Dict texts, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if !texts.has_id(strs.find_place(fact_pool.at(f2).text)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// After the loop: an exact field value (a Buffer's `cap`) that every pass
+// leaves as it was, though the body replaces its owner on some path
+// (`if full { buf = Buffer<int>(); buf.alloc_int(8) }`). A `break` could leave
+// in between, so a loop with one keeps nothing.
+pub func keep_reset_paths = (int trial, List<int> before, int status) {
+	if trial == 0 {
+		return
+	}
+	const lost = keep_reset_paths__filter(before, status)
+	if lost.length == 0 {
+		return
+	}
+	var replaced = Dict()
+	var breaks = false
+	const list = child_nodes(loop_trial_pool.at(trial).loop)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		keep_reset_paths__visit(ref breaks, ref replaced, child, false)
+	}
+	if breaks {
+		return
+	}
+	var i2 = 0
+	while i2 < lost.length; i2 += 1 {
+		const e = lost.at_or(i2, 0)
+		const owner = text_slice(
+			strs.text(exact_path_pool.at(e).path),
+			0,
+			strs.text(exact_path_pool.at(e).path).last_index_of("."),
+		)
+		if !replaced.has_id(strs.find_place(owner)) {
+			continue
+		}
+		if keep_reset_paths__find_last(
+			status_pool.at(status).values,
+			e,
+		) != (exact_path_pool.at(e).decl as int) {
+			continue
+		}
+		const parts_ = kept_facts(trial)
+		const settled = kept_facts_pool.at(parts_).settled
+		const int facts = kept_facts_pool.at(parts_).facts
+		if !settled {
+			return
+		}
+		if keep_reset_paths__holds(
+			facts,
+			"\{strs.text(exact_path_pool.at(e).path)} >= \{decimal_text(exact_path_pool.at(e).value)}",
+		) && keep_reset_paths__holds(facts, "\{strs.text(exact_path_pool.at(e).path)} < \{decimal_text(number_sum(exact_path_pool.at(e).value, 1))}") {
+			set_known_path_value(
+				exact_path_pool.at(e).decl,
+				exact_path_pool.at(e).path,
+				exact_path_pool.at(e).value,
+			)
+		}
+	}
+}
+
+pub func keep_reset_paths__filter = (List<int> list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const e = list.at_or(i, 0)
+		if known_path_value(
+			strs.text(exact_path_pool.at(e).path).copy(),
+			status,
+		) != exact_path_pool.at(e).value {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func keep_reset_paths__visit = (ref bool breaks, ref Dict replaced, int node, bool nested) {
+	if (node_pool.at(node).node_type as int) == N_break && !nested {
+		breaks = true
+	}
+	if (node_pool.at(node).node_type as int) == N_assign {
+		const target = expr_to_string(node_pool.at(node).left_value)
+		if has_text(target) {
+			replaced.add_id(strs.place(target))
+		}
+	}
+	const inner = nested || (node_pool.at(node).node_type as int) == N_for || (node_pool.at(node).node_type as int) == N_while
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		keep_reset_paths__visit(ref breaks, ref replaced, child, inner)
+	}
+}
+
+pub func keep_reset_paths__find_last = (int list, int e, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (stack_value_pool.at((exact_path_pool.at(e).decl as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func keep_reset_paths__some = (int list, string text, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if fact_pool.at(f2).text == text {
+			return true
+		}
+	}
+	return false
+}
+
+pub func keep_reset_paths__holds = (int facts, string text, out bool) {
+	return keep_reset_paths__some(facts, text)
+}
+
+// A variable that a pass ends with null is null when the next one starts,
+// though the body was checked as if it weren't. Check a copy that starts with
+// it null, and report what that finds.
+pub func check_null_entry = (int trial, int body, int status) {
+	if trial == 0 {
+		return
+	}
+	const int loop_ = loop_trial_pool.at(trial).loop
+	const int entry = loop_trial_pool.at(trial).entry
+	const falls_through = exit_kind(loop_) == NO_STR || node_extra_pool.at(loop_).update != 0
+	var brief1 = LentInts(id = 0)
+	var ends = ints.extend(
+		ints.brief(ints.duplicate(status_pool.at(body).loop_continues)),
+		brief1.hold(ints.from_list(if falls_through -> list_of(body) else -> List<int>())),
+	)
+	var errors = ints.brief(ints.new())
+	while true {
+		// Each round adds a name or path to `entry`, so this ends.
+		const nulled = nulled_since(entry, ends)
+		if dicts.size(nulled_pool.at(nulled).names) == 0 && dicts.size(nulled_pool.at(nulled).paths) == 0 {
+			break
+		}
+		apply_nulled(nulled, entry)
+		const parts_ = run_trial(trial, ints.brief(ints.new()))
+		errors = (errors_kept_ends_rec_pool.at(parts_).errors as int)
+		ends = (errors_kept_ends_rec_pool.at(parts_).ends as int)
+
+	}
+	var i = 0
+	while i < ints.length(errors); i += 1 {
+		const error_ = ints.at(errors, i)
+		if compile_error_pool.at(error_).code != "variable_may_be_null" {
+			continue
+		}
+		if check_null_entry__some(status_pool.at(status).errors, error_) {
+			continue
+		}
+		ints.push(status_pool.at(status).errors, error_)
+	}
+}
+
+pub func check_null_entry__some = (int list, int error_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if compile_error_pool.at(e).code == compile_error_pool.at(error_).code && compile_error_pool.at(e).start == compile_error_pool.at(error_).start {
+			return true
+		}
+	}
+	return false
+}
+
+// Why an access that a first pass would prove isn't proved.
+pub func loop_note = (int start, Dict named_, int changed, out string) {
+	var brief1 = LentStrs(id = 0)
+	const name = loop_note__find(strs.places(brief1.hold(dict_keys(named_.get_id(start)))), changed)
+	const subject_ = (if has_text(name) -> "'\{name}'" else -> "A value this rests on")
+	return "\{subject_} \{NOTE}, so what was known before the loop may not hold here --> check it in the loop condition, or guard this access"
+}
+
+pub func loop_note__find = (List<int> list, int changed, out string) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if dicts.has_id(changed, n) {
+			return strs.text(list.at_or(i, 0)).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+// The variables a loop assigns or passes by `ref`.
+pub func changed_names = (int loop_, out int) {
+	const out_ = dicts.new()
+	changed_names__visit(out_, loop_)
+	return out_
+}
+
+pub func changed_names__visit = (int out_, int node) {
+	if (node_pool.at(node).node_type as int) == N_assign {
+		collect_names__loop_induction(node_pool.at(node).left_value, out_)
+	}
+	const call = node
+	const int list = node_extra_pool.at(call).ref_param_indices
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = ints.number_at(list, i)
+		if ints.at(node_shared_pool.at(call).params, i2) != 0 {
+			collect_names__loop_induction(ints.at(node_shared_pool.at(call).params, i2), out_)
+		}
+	}
+	const list2 = child_nodes(node)
+	const lent_list2 = LentInts(id = list2)
+	var i3 = 0
+	while i3 < ints.length(list2); i3 += 1 {
+		const child = ints.at(list2, i3)
+		changed_names__visit(out_, child)
+	}
+}
+
+pub func collect_names__loop_induction = (int node, int names_) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const unused = dicts.add_id(names_, node_pool.at(node).value_text)
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		collect_names__loop_induction(child, names_)
+	}
+}
+
+// Check a copy of the loop with `facts` assumed at the top of its body.
+pub func run_trial = (int trial, int facts, out int) {
+	const loop_ = clone_node(loop_trial_pool.at(trial).loop)
+	const status = isolated(loop_trial_pool.at(trial).entry)
+	const base = ints.length(status_pool.at(status).values)
+	var i = 0
+	while i < ints.length(facts); i += 1 {
+		const fact = ints.at(facts, i)
+		apply_bounds(fact_pool.at(fact).condition, status)
+	}
+	var exits = List<int>()
+	status_pool.edit(status).loop_breaks = own_continues(ints.new()) as int32
+	if (node_pool.at(loop_).node_type as int) == N_while {
+		const int condition = node_shared_pool.at(loop_).condition
+		const unused = check_node(condition, status)
+		ints.truncate(status_pool.at(status).allocations, 0)
+		exits.push(clone_status(status))
+		narrow_condition(
+			node_shared_pool.at(loop_).condition,
+			status,
+			true,
+			make_narrow_options_is_loop(is_loop = true),
+		)
+	}
+	check_block_node(loop_, status)
+	const ends = ints.brief(ints.duplicate(status_pool.at(status).loop_continues))
+	if exit_kind(loop_) == NO_STR {
+		ints.push(ends, status)
+	}
+	var kept = facts
+	var i2 = 0
+	while i2 < ints.length(ends); i2 += 1 {
+		const end = ints.at(ends, i2)
+		ints.truncate(status_pool.at(end).values, base)
+		if node_extra_pool.at(loop_).update != 0 {
+			const unused2 = check_node(clone_node(node_extra_pool.at(loop_).update), end)
+		}
+		kept = run_trial__filter(kept, end)
+	}
+	const int breaks = status_pool.at(status).loop_breaks
+	var i3 = 0
+	while i3 < ints.length(breaks); i3 += 1 {
+		const end2 = ints.at(breaks, i3)
+		ints.truncate(status_pool.at(end2).values, base)
+	}
+	var brief1 = LentInts(id = 0)
+	return make_errors_kept_ends_rec(
+		errors = (status_pool.at(status).errors as int),
+		kept = kept,
+		ends = ends,
+		exits = ints.extend(ints.brief(ints.duplicate(breaks)), brief1.hold(ints.from_list(exits))),
+	)
+}
+
+pub func run_trial__filter = (int list, int end, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if is_proved(fact_pool.at(f2).condition, end) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func is_proved = (int condition, int status, out bool) {
+	return mixed.as_flag(evaluate_const_condition(
+		condition,
+		status,
+	)) || proves_linearly(condition, status)
+}
+
+// A copy of `status` to check the loop's copy in, one trial deeper.
+pub func isolated = (int status, out int) {
+	const copy_ = isolated_status(status)
+	status_pool.edit(copy_).loop_stores = 0
+	status_pool.edit(copy_).loop_exit_moves = make_loop_exit_moves(
+		base = ints.length(status_pool.at(copy_).values),
+		broke = dicts.new(),
+		continued = dicts.new(),
+	) as int32
+	status_pool.edit(copy_).loop_trial_depth = number_sum(
+		(if status_pool.at(status).loop_trial_depth != NO_INT -> status_pool.at(status).loop_trial_depth else -> 0),
+		1,
+	)
+	status_pool.edit(copy_).loop_continues = own_continues(ints.new()) as int32
+	return copy_
+}
+
+// The facts from before the loop that the body's status no longer proves.
+pub func forgotten_facts = (int trial, out int) {
+	const out_ = ints.brief(ints.new())
+	var seen = Dict()
+	const int list = loop_trial_pool.at(trial).before
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		// A shadowed name's facts belong to a variable the body can't see.
+		if forgotten_facts__find_last(loop_trial_pool.at(trial).before, v) != v {
+			continue
+		}
+		if regexes.test(
+			regex(110, "^\\w+$", ""),
+			strs.text(stack_value_pool.at(v).name),
+		) && type_is_array(stack_value_pool.at(v).type_) != TRI_TRUE && has_name(type_pool.at((stack_value_pool.at(v).type_ as int)).name) {
+			if mixed.kind_at(stack_value_pool.at(v).const_value) == N_number {
+				forgotten_facts__add_range(
+					ref seen,
+					trial,
+					out_,
+					strs.text(stack_value_pool.at(v).name).copy(),
+					mixed.as_number(stack_value_pool.at(v).const_value),
+					number_sum(mixed.as_number(stack_value_pool.at(v).const_value), 1),
+				)
+			}
+			if regexes.test(
+				INTEGERS,
+				strs.text(type_pool.at((stack_value_pool.at(v).type_ as int)).name),
+			) {
+				forgotten_facts__add_range(
+					ref seen,
+					trial,
+					out_,
+					strs.text(stack_value_pool.at(v).name).copy(),
+					stack_value_pool.at(v).range_lower,
+					stack_value_pool.at(v).range_upper,
+				)
+				// `var hi = xs.length`: still true as a bound once `hi` only falls.
+				forgotten_facts__add(
+					ref seen,
+					trial,
+					out_,
+					strs.text(stack_value_pool.at(v).name).copy(),
+					"<=",
+					mixed.text_at(stack_value_pool.at(v).alias_of),
+				)
+				forgotten_facts__add(
+					ref seen,
+					trial,
+					out_,
+					strs.text(stack_value_pool.at(v).name).copy(),
+					">=",
+					mixed.text_at(stack_value_pool.at(v).alias_of),
+				)
+				const int list2 = stack_value_pool.at(v).lower_bound_exprs
+				var i2 = 0
+				while i2 < strs.length(list2); i2 += 1 {
+					const e = strs.place_at(list2, i2)
+					forgotten_facts__add(
+						ref seen,
+						trial,
+						out_,
+						strs.text(stack_value_pool.at(v).name).copy(),
+						">",
+						mixed.text_at(e),
+					)
+				}
+				const int list3 = stack_value_pool.at(v).lower_bound_inclusive_exprs
+				var i3 = 0
+				while i3 < strs.length(list3); i3 += 1 {
+					const e2 = strs.place_at(list3, i3)
+					forgotten_facts__add(
+						ref seen,
+						trial,
+						out_,
+						strs.text(stack_value_pool.at(v).name).copy(),
+						">=",
+						mixed.text_at(e2),
+					)
+				}
+				const int list4 = stack_value_pool.at(v).upper_bound_exprs
+				var i4 = 0
+				while i4 < strs.length(list4); i4 += 1 {
+					const e3 = strs.place_at(list4, i4)
+					forgotten_facts__add(
+						ref seen,
+						trial,
+						out_,
+						strs.text(stack_value_pool.at(v).name).copy(),
+						"<",
+						mixed.text_at(e3),
+					)
+				}
+				const int list5 = stack_value_pool.at(v).upper_bound_inclusive_exprs
+				var i5 = 0
+				while i5 < strs.length(list5); i5 += 1 {
+					const e4 = strs.place_at(list5, i5)
+					forgotten_facts__add(
+						ref seen,
+						trial,
+						out_,
+						strs.text(stack_value_pool.at(v).name).copy(),
+						"<=",
+						mixed.text_at(e4),
+					)
+				}
+			}
+		}
+		const length = known_type_length(v)
+		if length != NO_INT {
+			forgotten_facts__add_range(
+				ref seen,
+				trial,
+				out_,
+				"\{strs.text(stack_value_pool.at(v).name)}.length",
+				length,
+				length + 1,
+			)
+		}
+		const int list6 = stack_value_pool.at(v).path_bounds
+		var entry = dicts.next(list6, -1)
+		while entry >= 0; entry = dicts.next(list6, entry) {
+			const path = strs.text(dicts.key_id(list6, entry)).copy()
+			const b = dicts.value(list6, entry)
+			forgotten_facts__add_range(
+				ref seen,
+				trial,
+				out_,
+				path,
+				path_bounds_pool.at(b).range_lower,
+				path_bounds_pool.at(b).range_upper,
+			)
+			const int list7 = path_bounds_pool.at(b).lower
+			var i6 = 0
+			while i6 < strs.length(list7); i6 += 1 {
+				const e5 = strs.place_at(list7, i6)
+				forgotten_facts__add(ref seen, trial, out_, path, ">", mixed.text_at(e5))
+			}
+			const int list8 = path_bounds_pool.at(b).lower_inclusive
+			var i7 = 0
+			while i7 < strs.length(list8); i7 += 1 {
+				const e6 = strs.place_at(list8, i7)
+				forgotten_facts__add(ref seen, trial, out_, path, ">=", mixed.text_at(e6))
+			}
+			const int list9 = path_bounds_pool.at(b).upper
+			var i8 = 0
+			while i8 < strs.length(list9); i8 += 1 {
+				const e7 = strs.place_at(list9, i8)
+				forgotten_facts__add(ref seen, trial, out_, path, "<", mixed.text_at(e7))
+			}
+			const int list10 = path_bounds_pool.at(b).upper_inclusive
+			var i9 = 0
+			while i9 < strs.length(list10); i9 += 1 {
+				const e8 = strs.place_at(list10, i9)
+				forgotten_facts__add(ref seen, trial, out_, path, "<=", mixed.text_at(e8))
+			}
+		}
+	}
+	// `a = (a + 1) % xs.length` keeps `a` in range, if it starts there.
+	const start = with_status_values(
+		copy_status(loop_trial_pool.at(trial).entry),
+		loop_trial_pool.at(trial).before,
+	)
+	const list11 = remainders(loop_trial_pool.at(trial).loop, loop_trial_pool.at(trial).entry)
+	const lent_list11 = LentInts(id = list11)
+	var i10 = 0
+	while i10 < ints.length(list11); i10 += 1 {
+		const parts_ = ints.at(list11, i10)
+		const name = strs.text(tuple_ss_pool.at(parts_).f0).copy()
+		const int divisor = tuple_ss_pool.at(parts_).f1
+		const list12 = tuple_hh_as_array(new_tuple_hh(
+			new_tuple_ss(N_986, divisor),
+			new_tuple_ss(N_989, N_0),
+		))
+		var i11 = 0
+		while i11 < list12.length; i11 += 1 {
+			const parts_2 = list12.at_or(i11, 0)
+			const int op_place = tuple_ss_pool.at(parts_2).f0
+			const op = strs.text(op_place).copy()
+			const int right_place = tuple_ss_pool.at(parts_2).f1
+			const right = strs.text(right_place).copy()
+			const value = parse_bound(right)
+			const holds = (if value != 0 -> new_operation_node(
+				0,
+				op_place,
+				string_to_node(name),
+				value,
+			) else -> 0)
+			if holds != 0 && is_proved(holds, start) {
+				forgotten_facts__add(ref seen, trial, out_, name, op, mixed.text_at(right_place))
+			}
+		}
+	}
+	return out_
+}
+
+pub func forgotten_facts__find_last = (int list, int v, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const o = ints.at(list, i)
+		if (stack_value_pool.at(o).name as int) == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func forgotten_facts__add = (
+	ref Dict seen,
+	int trial,
+	int out_,
+	string left,
+	string op,
+	int right
+) {
+	if right == 0 || (mixed.kind_at(right) == N_number && !is_finite_number(right)) {
+		return
+	}
+	const key = "\{left} \{op} \{mixed.show(right)}"
+	if seen.has_id(strs.find_place(key)) {
+		return
+	}
+	seen.add_id(strs.place(key))
+	const value = parse_bound("\{mixed.show(right)}")
+	if value == 0 {
+		return
+	}
+	const condition = new_operation_node(0, strs.place(op), string_to_node(left), value)
+	if !mixed.as_flag(evaluate_const_condition(condition, loop_trial_pool.at(trial).entry)) {
+		ints.push(out_, make_fact_text_condition(text = key, condition = condition))
+	}
+}
+
+pub func forgotten_facts__add_range = (
+	ref Dict seen,
+	int trial,
+	int out_,
+	string left,
+	int lower = NO_INT,
+	int upper = NO_INT
+) {
+	forgotten_facts__add(ref seen, trial, out_, left, ">=", mixed.number(lower))
+	// A start of 3 that only falls to 0 still never goes below it.
+	if lower != NO_INT && number_below(0, lower) {
+		forgotten_facts__add(ref seen, trial, out_, left, ">=", mixed.number(0))
+	}
+	forgotten_facts__add(ref seen, trial, out_, left, "<", mixed.number(upper))
+}
+
+// Each variable the loop sets to a remainder, and what it divides by.
+pub func remainders = (int loop_, int status, out int) {
+	const out_ = ints.new()
+	remainders__visit(status, out_, loop_)
+	return out_
+}
+
+pub func remainders__visit = (int status, int out_, int node) {
+	if (node_pool.at(node).node_type as int) == N_assign {
+		const int left_value = node_pool.at(node).left_value
+		const int right_value = node_pool.at(node).right_value
+		const int operator = assignment_node_pool.at(node).operator
+		const value = right_value
+		if !has_name(operator) && (node_pool.at(left_value).node_type as int) == N_value && (node_pool.at(value).node_type as int) == N_op {
+			const divisor = (if (operation_node_pool.at(value).op as int) == N_993 -> mixed.text_at(strs.place(expr_to_string(
+				node_pool.at(value).right_value,
+				status,
+			))) else -> mixed.flag(false))
+			if mixed.truthy(divisor) {
+				ints.push(
+					out_,
+					new_tuple_ss(node_pool.at(left_value).value_text, mixed.text_place(divisor)),
+				)
+			}
+		}
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		remainders__visit(status, out_, child)
+	}
+}

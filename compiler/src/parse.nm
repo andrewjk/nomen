@@ -1,90 +1,1539 @@
 import System
+import check::utils
+import cli
+import nodes
+import parse
+import parse::utils
+import runtime
 
-// Port of src/parse.ts, as far as the syntax tree. Still to come: the file
-// table and namespaces, qualified path checks, and the type checker.
+pub var STAMPED_NODE_TYPES = 0
+pub var BASE_TYPES = 0
 
-pub mv struct ParseResult {
-	pub var root = 0
-	pub mv errors = List<CompileError>()
+pub func init_parse = () {
+	var brief1 = LentStrs(id = 0)
+	STAMPED_NODE_TYPES = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_func,
+			N_struct,
+			N_trait,
+			N_enum,
+			N_bitset,
+			N_named_type,
+			N_declare,
+			N_extend,
+			N_import,
+		)),
+	)
+	BASE_TYPES = strs.of_places(
+		N_Disposable,
+		N_Stringable,
+		N_Equatable,
+		N_Hashable,
+		N_int,
+		N_uint,
+		N_int8,
+		N_uint8,
+		N_int16,
+		N_uint16,
+		N_int32,
+		N_uint32,
+		N_int64,
+		N_uint64,
+		N_float,
+		N_float32,
+		N_float64,
+		N_char,
+		N_string,
+		N_Array,
+		N_Console,
+		N_bool,
+	)
 }
 
-pub mv struct ParseOptions {
-	/** Where the System library's source starts in the input, or -1. **/
-	pub var library_boundary = -1
-	pub var allow_user_raw = false
-	pub var allow_user_unsafe = false
-	pub mv embed_root = ""
-}
-
-pub func parse_source = (string source, ParseOptions options, mv out ParseResult) {
-	ast.reserve_zero()
-	var tokenized = tokenize(source, false)
-	var status = ParseStatus()
-	status.source = source.copy()
-	status.embed_root = options.embed_root.copy()
-	status.allow_user_raw = options.allow_user_raw
-	status.unsafe_boundary = if options.allow_user_unsafe -> 0 else -> options.library_boundary
-	const root = ast.new_root(0)
-	status.stack.push(root)
-	const user_length = if options.library_boundary >= 0 -> options.library_boundary else -> source.length
-	for i of 0..tokenized.tokens.length {
-		if tokenized.tokens.at_or_panic(i).unterminated {
+pub func parse = (
+	string source,
+	int library = 0,
+	string file_path = NO_STR,
+	int options = 0,
+	out int
+) {
+	var source2 = source.copy()
+	var user_source_length = source2.length
+	if library != 0 {
+		if !allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).declarations_only {
+			source2 = resolve_linked_types(source2, library, file_path)
+		}
+		// When the file being checked is itself part of the System library,
+		// treat ALL of its declarations as trusted library internals.
+		// Otherwise checking a core data-structure file directly spuriously
+		// flags its own Buffer index accesses ("constraint cannot be
+		// verified") and re-warns on its methods — the same code is trusted
+		// when pulled in as a dependency of a user program.
+		if has_text(file_path) && is_within(strs.place(file_path), library_pool.at(library).dir) {
+			user_source_length = 0
+		}
+	}
+	const block_comments = ints.new()
+	const tokens = tokenize(source2, false, block_comments)
+	// The file table (docs/SCOPING.md): index 0 is the entry context; every
+	// `// file://` marker in the source opens the next file. Declarations are
+	// stamped with their file's id and namespace after parsing.
+	const packages = packages_for(strs.place(file_path))
+	const table = build_file_table(tokens, library, strs.place(file_path), packages)
+	const root = new_root_node()
+	root_node_pool.edit(root).trait_slot_names = ((library_pool.at(library).trait_names as int)) as int32
+	const status = make_parse_status_2(
+		tokens = tokens,
+		source = source2,
+		i = 0,
+		stack = ints.with(ints.new(), root),
+		namespace = "",
+		qualified_paths = ints.new(),
+		library = library,
+		errors = ints.new(),
+		allow_user_raw = allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).allow_user_raw,
+		embed_root = strs.place(embed_root_for(strs.place(file_path))),
+	)
+	// `unsafe` lockdown: only the appended System library source (tokens at
+	// or past the user source's end) may declare unsafe functions/blocks.
+	// Undefined with no library — the feature is then rejected everywhere.
+	if library != 0 {
+		parse_status_pool.edit(status).unsafe_boundary = user_source_length
+	}
+	if allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).allow_user_unsafe {
+		parse_status_pool.edit(status).unsafe_boundary = 0
+	}
+	// A string that hits a line break without a closing quote (and isn't a
+	// multiline string, whose following lines each start with `"`) or EOF.
+	var i = 0
+	while i < ints.length(tokens); i += 1 {
+		const token = ints.at(tokens, i)
+		if token_pool.at(token).unterminated {
 			add_error(
-				ref status,
+				mixed.object(status, REC_PARSE_STATUS),
 				"unterminated_string_close",
 				"Unterminated string --> close it with '\"', or start each following line with '\"' for a multiline string",
-				tokenized.tokens.at_or_panic(i).i,
+				token_pool.at(token).i,
 			)
 		}
 	}
-	report_runaway_block_comments(source, tokenized.block_comments, user_length, ref status)
-	status.tokens = mv tokenized.tokens swap List<Token>()
-	parse_statement(ref status)
-	if status.saw_early_exit {
-		lower_early_exits(root, ref status)
+	report_runaway_block_comments(source2, block_comments, user_source_length, status)
+	parse_statement(status)
+	// `const v = x ?? return` → the binding plus its guard.
+	if parse_status_pool.at(status).saw_early_exit {
+		lower_early_exits(root, status)
 	}
-	attach_doc_comments(root, source)
-	var result = ParseResult()
-	result.root = root
-	result.errors = mv status.errors swap List<CompileError>()
-	return result
+	// Attach `/** ... **/` doc comments to the declarations they precede, so
+	// downstream tools (doc generation, editor hovers) can reach them.
+	attach_doc_comments(root, source2)
+	// Attribute every declaration to its file and namespace, and compute what
+	// each import grants — BEFORE validating qualified paths, whose coverage
+	// checks consult the stamped imports (docs/SCOPING.md). The same walk
+	// marks nodes defined in the appended System library source, so the
+	// checker can trust library internals (which maintain their own bounds
+	// invariants) while still requiring user code to satisfy (or guard)
+	// index constraints.
+	const imports_by_file = stamp_file_namespaces(
+		root,
+		table,
+		library,
+		strs.place(file_path),
+		packages,
+		(if library != 0 -> user_source_length else -> NO_INT),
+	)
+	root_node_pool.edit(root).file_paths = ((file_table_pool.at(table).paths as int)) as int32
+	root_node_pool.edit(root).file_namespaces = ((file_table_pool.at(table).namespaces as int)) as int32
+	var brief1 = LentStrs(id = 0)
+	root_node_pool.edit(root).package_namespaces = strs.duplicate(brief1.hold(dict_keys(project_packages_pool.at(packages).installed))) as int32
+	root_node_pool.edit(root).source = strs.place(source2) as int32
+	// Qualified references (`Controls::Button`) flatten to bare names during
+	// parsing; validate their namespace prefixes against the library index and
+	// against what the referencing file can see.
+	if ints.length(parse_status_pool.at(status).qualified_paths) != 0 {
+		var brief2 = LentStrs(id = 0)
+		var brief3 = LentDict(id = 0)
+		validate_qualified_paths(
+			status,
+			library,
+			table,
+			imports_by_file,
+			brief3.hold(add_strs(
+				dicts.new(),
+				brief2.hold(dict_keys(project_packages_pool.at(packages).installed)),
+			)),
+		)
+	}
+	if allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).declarations_only {
+		// (A bad condition is reported when the file is checked.)
+		const consts = make_pragma_consts_arch_platform(
+			arch = (if allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).arch != 0 -> (allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).arch as int) else -> N_c),
+			platform = (if allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).platform != 0 -> (allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).platform as int) else -> strs.place(default_platform())),
+		)
+		fold_pragma_ifs(mixed.node(root), consts, make_status_errors(errors = ints.new()))
+	}
+	token_pool.free_after(1)
+	ints.release(tokens)
+	// No point type checking if the syntax is busted
+	if ints.length(parse_status_pool.at(status).errors) != 0 || allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).declarations_only {
+		return make_parse_result(
+			ok = ints.length(parse_status_pool.at(status).errors) == 0,
+			root = root,
+			errors = format_errors(source2, parse_status_pool.at(status).errors, root),
+			warnings = ints.brief(ints.new()),
+			source = source2,
+		)
+	}
+	var brief4 = LentInts(id = 0)
+	var brief5 = LentStrs(id = 0)
+	const checked = check(
+		root,
+		make_allow_internal_library_boundary_owning_library_types_rec(
+			allow_internal = allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).allow_internal,
+			library_boundary = (if library != 0 -> user_source_length else -> NO_INT),
+			owning_library_types = (if library != 0 -> add_strs(
+				dicts.new(),
+				brief5.hold(parse__map(parse__filter(ints.to_list(brief4.hold(dict_values(library_pool.at(library).types)))))),
+			) else -> 0),
+			arch = (allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).arch as int),
+			platform = (allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).platform as int),
+			skip_dead_library = allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).skip_dead_library && library != 0,
+			reserved_type_names = (allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).reserved_type_names as int),
+			entry_end = allow_user_raw_allow_user_unsafe_allow_internal_rec_pool.at(options).entry_end,
+		),
+	)
+	return make_parse_result(
+		ok = ints.length(check_result_pool.at(checked).errors) == 0,
+		root = root,
+		errors = format_errors(source2, check_result_pool.at(checked).errors, root),
+		warnings = format_errors(source2, check_result_pool.at(checked).warnings, root),
+		source = source2,
+	)
 }
 
-func report_runaway_block_comments = (
-	string source,
-	List<BlockComment> comments,
-	int user_length,
-	ref ParseStatus status,
+pub func parse__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if library_type_pool.at(t).is_owning {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func parse__map = (List<int> list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		strs.push_place(made, library_type_pool.at(t).name)
+	}
+	return made
+}
+
+// The file id a source offset belongs to (last marker at-or-before it).
+pub func file_id_at = (int table, int start, out int) {
+	var id = 0
+	const int list = file_table_pool.at(table).marker_starts
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const marker = ints.at(list, i)
+		if start_id_rec_pool.at(marker).start <= start {
+			id = start_id_rec_pool.at(marker).id
+		} else {
+			break
+		}
+	}
+	return id
+}
+
+// The namespace of a directory (docs/SCOPING.md): `"System"`,
+// `"System::Controls"`, ... for directories under the library's `System/`
+// root; the entry-relative directory path (`""`, `"Blah"`, `"Blah::Sub"`)
+// for program files; `".."` for anything gathered from outside the entry's
+// directory tree.
+pub func derive_dir_namespace = (
+	int dir,
+	int library,
+	int entry_dir = 0,
+	int packages = 0,
+	out string
 ) {
-	// The original searches from every comment, which is quadratic when no
-	// marker follows; comments come in order, so the last answer mostly holds
-	var marker = source.index_of("\n// file://")
-	for i of 0..comments.length {
-		const c = comments.at_or_panic(i)
-		if c.start >= user_length {
+	// A dependency's files live in its own namespace tree, rooted at the
+	// dependency's import name (`Allmark`, `Allmark::types`, ...).
+	const pkg = (if has_number(dicts.size_or_none(project_packages_pool.at(packages).installed)) -> package_containing(
+		dir,
+		packages,
+	) else -> 0)
+	if pkg != 0 {
+		const rel = path_relative(installed_package_pool.at(pkg).root, dir)
+		const parts_ = if rel == "" -> List<int>() else -> strs.take_places(text_split(rel, "/"))
+		return strs.join_places(
+			list_joined(list_of(installed_package_pool.at(pkg).name), parts_),
+			"::",
+		)
+	}
+	if library != 0 {
+		var brief1 = LentStrs(id = 0)
+		const system_root = path_resolve(brief1.hold(strs.of_places(
+			library_pool.at(library).dir,
+			N_System,
+		)))
+		const rel2 = path_relative(strs.place(system_root), dir)
+		if !rel2.starts_with("..") && !path_is_absolute(rel2) {
+			const parts_2 = if rel2 == "" -> List<int>() else -> strs.take_places(text_split(
+				rel2,
+				"/",
+			))
+			return strs.join_places(list_joined(list_of(N_System), parts_2), "::")
+		}
+	}
+	if !has_name(entry_dir) {
+		return ""
+	}
+	const rel3 = path_relative(entry_dir, dir)
+	if rel3.starts_with("..") || path_is_absolute(rel3) {
+		return ".."
+	}
+	const parts_3 = if rel3 == "" -> List<int>() else -> strs.take_places(text_split(rel3, "/"))
+	return strs.join_places(parts_3, "::")
+}
+
+pub func build_file_table = (
+	int tokens,
+	int library,
+	int file_path = 0,
+	int packages = 0,
+	out int
+) {
+	var brief1 = LentStrs(id = 0)
+	const entry_dir = (if has_name(file_path) -> path_dirname(path_resolve(brief1.hold(strs.with_place(
+		strs.new(),
+		file_path,
+	)))) else -> NO_STR.copy())
+	var brief2 = LentStrs(id = 0)
+	const table = make_file_table(
+		paths = strs.with(
+			strs.new(),
+			(if has_name(file_path) -> path_resolve(brief2.hold(strs.with_place(
+				strs.new(),
+				file_path,
+			))) else -> ""),
+		),
+		namespaces = strs.with(
+			strs.new(),
+			(if has_text(entry_dir) -> derive_dir_namespace(
+				strs.place(entry_dir),
+				library,
+				strs.place(entry_dir),
+				packages,
+			) else -> ""),
+		),
+		marker_starts = ints.brief(ints.new()),
+	)
+	var i = 0
+	while i < ints.length(tokens); i += 1 {
+		const token = ints.at(tokens, i)
+		if token_pool.at(token).value != "file_marker" || !has_name(token_pool.at(token).file) {
 			continue
 		}
-		if marker >= 0 && marker < c.start {
-			marker = source.index_of_from("\n// file://", c.start)
+		const id = strs.length(file_table_pool.at(table).paths)
+		strs.push_place(file_table_pool.at(table).paths, token_pool.at(token).file)
+		strs.push(
+			file_table_pool.at(table).namespaces,
+			derive_dir_namespace(
+				strs.place(path_dirname(strs.text(token_pool.at(token).file))),
+				library,
+				strs.place(entry_dir),
+				packages,
+			),
+		)
+		ints.push(
+			file_table_pool.at(table).marker_starts,
+			make_start_id_rec_start_id(start = token_pool.at(token).i, id = id),
+		)
+	}
+	return table
+}
+
+// What an import grants (docs/SCOPING.md): the namespace of its resolved
+// target's directory. `import System` grants `"System"`; `import
+// System::Controls` grants `"System::Controls"`; a module-file import
+// (`import System::Text::Regex`) grants the file's directory namespace
+// (`"System::Text"`). Imports never grant a namespace's descendants.
+pub func import_granted_namespace = (
+	string name,
+	int owner_path,
+	int library,
+	int entry_dir = 0,
+	int packages = 0,
+	out string
+) {
+	const segments = import_granted_namespace__filter(strs.take_places(text_split(name, "::")))
+	if segments.length == 0 {
+		return ""
+	}
+	// `import <Dependency>[::folder]` grants the dependency's namespace; a
+	// dependency file's own plain imports resolve against its module root.
+	const dep = dicts.get_id(project_packages_pool.at(packages).installed, segments.at_or(0, 0))
+	const owner_pkg = (if has_number(dicts.size_or_none(project_packages_pool.at(packages).installed)) && owner_path != 1 -> package_containing(
+		owner_path,
+		packages,
+	) else -> 0)
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	var brief3 = LentStrs(id = 0)
+	var brief4 = LentStrs(id = 0)
+	const pkg_base = (if dep != 0 -> path_resolve(brief2.hold(strs.extend(
+		strs.with_place(strs.new(), installed_package_pool.at(dep).root),
+		brief1.hold(strs.from_places(list_slice(segments, 1))),
+	))) else -> (if owner_pkg != 0 -> path_resolve(brief4.hold(strs.extend(strs.with_place(strs.new(), installed_package_pool.at(owner_pkg).root), brief3.hold(strs.from_places(segments))))) else -> NO_STR.copy()))
+	if has_text(pkg_base) {
+		if fs_exists(pkg_base) && fs_is_folder(pkg_base) {
+			return derive_dir_namespace(strs.place(pkg_base), library, entry_dir, packages)
 		}
-		const runs_past = !c.closed || c.end > user_length || (marker >= 0 && marker < c.end)
+		if fs_exists("\{pkg_base}.nm") {
+			return derive_dir_namespace(
+				strs.place(path_dirname(pkg_base)),
+				library,
+				entry_dir,
+				packages,
+			)
+		}
+		if dep != 0 {
+			return strs.join_places(segments, "::")
+		}
+	}
+	// `System`-rooted imports resolve against the library layout regardless
+	// of who imports them — there is exactly one library, and inline parses
+	// (no file path) still need the correct grant.
+	if library != 0 && segments.at_or(0, 0) == N_System {
+		// Namespace imports only — module files are invisible to imports
+		// (docs/SCOPING.md); validate_import_path rejects file paths.
+		var brief5 = LentStrs(id = 0)
+		const system_root = path_resolve(brief5.hold(strs.of_places(
+			library_pool.at(library).dir,
+			N_System,
+		)))
+		const base = list_slice(segments, 1)
+		if base.length == 0 {
+			return "System"
+		}
+		var brief6 = LentStrs(id = 0)
+		var brief7 = LentStrs(id = 0)
+		const dir = path_resolve(brief7.hold(strs.extend(
+			strs.with_place(strs.new(), strs.place(system_root)),
+			brief6.hold(strs.from_places(base)),
+		)))
+		if fs_exists(dir) && fs_is_folder(dir) {
+			return derive_dir_namespace(strs.place(dir), library, entry_dir)
+		}
+		// Unknown path — validate_import_path already reported the typo.
+		return name.copy()
+	}
+	const owner_in_library = library != 0 && owner_path != 1 && is_within(
+		owner_path,
+		library_pool.at(library).dir,
+	)
+	if library != 0 && owner_in_library {
+		// A library file's plain import (`import Task`) resolves against the
+		// library's System root — directory or module file.
+		var brief8 = LentStrs(id = 0)
+		const system_root2 = path_resolve(brief8.hold(strs.of_places(
+			library_pool.at(library).dir,
+			N_System,
+		)))
+		var brief9 = LentStrs(id = 0)
+		var brief10 = LentStrs(id = 0)
+		const dir2 = path_resolve(brief10.hold(strs.extend(
+			strs.with_place(strs.new(), strs.place(system_root2)),
+			brief9.hold(strs.from_places(segments)),
+		)))
+		if fs_exists(dir2) && fs_is_folder(dir2) {
+			return derive_dir_namespace(strs.place(dir2), library, entry_dir)
+		}
+		const file = "\{dir2}.nm"
+		if fs_exists(file) {
+			return derive_dir_namespace(strs.place(path_dirname(file)), library, entry_dir)
+		}
+		return name.copy()
+	}
+	if has_name(entry_dir) {
+		var brief11 = LentStrs(id = 0)
+		var brief12 = LentStrs(id = 0)
+		const base2 = path_resolve(brief12.hold(strs.extend(
+			strs.with_place(strs.new(), entry_dir),
+			brief11.hold(strs.from_places(segments)),
+		)))
+		if fs_exists(base2) && fs_is_folder(base2) {
+			return derive_dir_namespace(strs.place(base2), library, entry_dir)
+		}
+		const file2 = "\{base2}.nm"
+		if fs_exists(file2) {
+			return derive_dir_namespace(strs.place(path_dirname(file2)), library, entry_dir)
+		}
+	}
+	// Unresolvable from here (the joiner inlines these files elsewhere) —
+	// grant the spelled path as its own namespace.
+	return strs.join_places(segments, "::")
+}
+
+pub func import_granted_namespace__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = strs.text(list.at_or(i, 0)).copy()
+		if s.length > 0 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// Stamp every declaration with its file id and namespace (docs/SCOPING.md),
+// and record what each import grants per owning file. Runs after parsing,
+// before qualified-path validation — whose coverage checks consult the
+// stamped imports.
+pub func stamp_file_namespaces = (
+	int root,
+	int table,
+	int library,
+	int file_path = 0,
+	int packages = 0,
+	int library_boundary = NO_INT,
+	mv out Dict
+) {
+	var kept = ""
+	var kept2 = ""
+	var brief1 = LentStrs(id = 0)
+	const entry_dir = (if has_name(file_path) -> path_dirname(path_resolve(brief1.hold(strs.with_place(
+		strs.new(),
+		file_path,
+	)))) else -> NO_STR.copy())
+	// The root is the entry context (file 0): checks that run with only the
+	// root on the stack — signature checks before a function is pushed —
+	// must resolve to the entry namespace and its imports, not the
+	// empty-namespace fallback.
+	put_node_namespace(
+		root,
+		(if keep_some(
+			ref kept,
+			strs.at(file_table_pool.at(table).namespaces, 0),
+		) -> strs.place(kept) else -> 1),
+	)
+	put_node_file_id(root, 0)
+	stamp_file_namespaces__walk(table, library_boundary, mixed.node(root))
+	var imports_by_file = Dict()
+	const int list = root_node_pool.at(root).imports
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const imp = ints.at(list, i)
+		const id = (if node_shared_pool.at(imp).file_id != NO_INT -> node_shared_pool.at(imp).file_id else -> 0)
+		import_node_pool.edit(imp).granted_namespace = strs.place(import_granted_namespace(
+			strs.text(node_pool.at(imp).name).copy(),
+			(if keep_some(
+				ref kept2,
+				strs.at(file_table_pool.at(table).paths, id),
+			) -> strs.place(kept2) else -> 1),
+			library,
+			strs.place(entry_dir),
+			packages,
+		)) as int32
+		var set_ = imports_by_file.get_id(id)
+		if set_ == 0 {
+			set_ = dicts.new()
+			imports_by_file.set_id(id, set_)
+		}
+		const unused2 = dicts.add_id(set_, import_node_pool.at(imp).granted_namespace)
+		const list2 = moved_namespace_grants(node_pool.at(imp).name)
+		var i2 = 0
+		while i2 < strs.length(list2); i2 += 1 {
+			const ns = strs.place_at(list2, i2)
+			const unused3 = dicts.add_id(set_, ns)
+		}
+	}
+	return mv imports_by_file
+}
+
+pub func stamp_file_namespaces__is_node = (int value, out bool) {
+	return !(!mixed.truthy(value)) && mixed.kind_at(value) == N_object && node_pool.at(mixed.as_node(value)).node_type != 0
+}
+
+pub func stamp_file_namespaces__walk = (int table, int library_boundary, int node) {
+	var kept = ""
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return
+	}
+	if mixed.is_array(node) {
+		const list = mixed.items(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			stamp_file_namespaces__walk(table, library_boundary, child)
+		}
+		return
+	}
+	if dicts.has_id(STAMPED_NODE_TYPES, mixed.text_place(any_node_type(node))) {
+		const id = file_id_at(table, mixed.as_number(any_start(node)))
+		object_set(node, N_file_id, mixed.number(id))
+		object_set(
+			node,
+			N_namespace,
+			(if keep_some(
+				ref kept,
+				strs.at(file_table_pool.at(table).namespaces, id),
+			) -> mixed.text_at(strs.place(kept)) else -> mixed.text_at(1)),
+		)
+		// The System library source is appended after the user source,
+		// so a declaration starting at or past the boundary is library
+		// code. (`extend` and `import` are stamped above but never
+		// marked.)
+		if library_boundary != NO_INT && !has_node_type(
+			node,
+			N_extend,
+		) && !has_node_type(node, N_import) && mixed.as_number(any_start(node)) >= library_boundary {
+			object_set(node, N_is_library, mixed.flag(true))
+		}
+	}
+	// The arms of a `#if` hold their declarations one level further down.
+	if has_node_type(node, N_pragma_if) {
+		const list2 = mixed.items(any_branches(node))
+		const lent_list2 = LentInts(id = list2)
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const branch = ints.at(list2, i2)
+			stamp_file_namespaces__walk(table, library_boundary, any_block(branch))
+		}
+	}
+	const list3 = object_keys(node)
+	const lent_list3 = LentStrs(id = list3)
+	var i3 = 0
+	while i3 < strs.length(list3); i3 += 1 {
+		const key = strs.place_at(list3, i3)
+		if key == N_parent || key == N_scope {
+			continue
+		}
+		const value = object_get(node, key)
+		switch {
+			case mixed.is_array(value) {
+				const list4 = mixed.items(value)
+				const lent_list4 = LentInts(id = list4)
+				var i4 = 0
+				while i4 < ints.length(list4); i4 += 1 {
+					const item = ints.at(list4, i4)
+					if stamp_file_namespaces__is_node(item) {
+						stamp_file_namespaces__walk(table, library_boundary, item)
+					}
+				}
+			}
+			case stamp_file_namespaces__is_node(value) {
+				stamp_file_namespaces__walk(table, library_boundary, value)
+			}
+		}
+	}
+}
+
+// Validate the namespace prefixes of qualified references recorded while
+// parsing (`Controls::Button`, `System::Text::Regex`). Two checks per
+// reference: the prefix must exist (a mistyped path (`Control::Button`)
+// would otherwise silently resolve nothing), and the referencing file must
+// be able to SEE the namespace — its own namespace chain (ancestors) or its
+// imports (docs/SCOPING.md).
+pub func validate_qualified_paths = (
+	int status,
+	int library,
+	int table,
+	Dict imports_by_file,
+	int package_roots = 0
+) {
+	var kept = ""
+	if library == 0 {
+		return
+	}
+	const dir_prefixes = library_dir_prefixes(library)
+	const int list = parse_status_pool.at(status).qualified_paths
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const ref_ = ints.at(list, i)
+		const prefix_segments = strs.slice_places(segments_start_rec_pool.at(ref_).segments, 0, -1)
+		if prefix_segments.length == 0 {
+			continue
+		}
+		const ns = qualified_prefix_namespace(
+			prefix_segments,
+			library,
+			dir_prefixes,
+			status,
+			segments_start_rec_pool.at(ref_).start,
+		)
+		if ns == NO_STR {
+			continue
+		}
+		const file_id = file_id_at(table, segments_start_rec_pool.at(ref_).start)
+		const accessor_ns = (if keep_some(
+			ref kept,
+			strs.at(file_table_pool.at(table).namespaces, file_id),
+		) -> kept.copy() else -> "")
+		if ns_is_ancestor_or_self(strs.find_place(ns), accessor_ns, package_roots) {
+			continue
+		}
+		if dicts.has_id(imports_by_file.get_id(file_id), strs.find_place(ns)) {
+			continue
+		}
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"namespace_not_imported",
+			"Namespace \{ns} is not imported",
+			segments_start_rec_pool.at(ref_).start,
+		)
+	}
+}
+
+// The namespace a qualified reference's prefix names: the longest DIRECTORY
+// prefix when the path is library-rooted — a namespace's visibility boundary
+// is its directory, so `Controls::Geometry::Size` names `System::Controls` —
+// or the spelled path for the program's own namespaces. Returns undefined
+// when a library-rooted path doesn't exist in the layout (a typo); the
+// `Unknown namespace` error has been reported in that case.
+pub func qualified_prefix_namespace = (
+	List<int> segments,
+	int library,
+	Dict dir_prefixes,
+	int status,
+	int start,
+	out string
+) {
+	const lib_rooted = segments.at_or(0, 0) == N_System || dir_prefixes.has_id(segments.at_or(0, 0))
+	if lib_rooted {
+		const rel = (if segments.at_or(
+			0,
+			0,
+		) == N_System -> strs.join_places(list_slice(segments, 1), "/") else -> strs.join_places(segments, "/"))
+		// A qualified prefix names a NAMESPACE — a directory of the library.
+		// Module files are invisible to the path: `Controls::Geometry::Size`
+		// does not resolve through Geometry.nm (the type is `Controls::Size`),
+		// and a file-segment spelling is a loud error rather than a silent
+		// collapse (docs/SCOPING.md).
+		if !dir_prefixes.has_id(strs.find_place(rel)) {
+			if report_moved_namespace(status, strs.join_places(segments, "::"), start) {
+				return NO_STR.copy()
+			}
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"unknown_namespace",
+				"Unknown namespace: \{strs.join_places(segments, "::")}",
+				start,
+			)
+			return NO_STR.copy()
+		}
+		const parts_ = if rel == "" -> List<int>() else -> strs.take_places(text_split(rel, "/"))
+		return strs.join_places(list_joined(list_of(N_System), parts_), "::")
+	}
+	// The program's own namespace tree, spelled as-is.
+	return strs.join_places(segments, "::")
+}
+
+// The base directory for `#embed_file` paths: the package root (the nearest
+// enclosing directory with a package.jsonc), falling back to the entry
+// file's folder. No file path — undefined, so `#embed_file` resolves
+// against the process CWD. Exported for the library builder, which inlines
+// library-level embeds against each source file's own root (the
+// concatenated library source is parsed without a file path).
+// Parse a snippet into a tree, without the library, file table or checking
+// — for compiler-synthesized source the checker splices in itself
+// (check/utils/task_result.ts).
+pub func parse_only = (string source, out int) {
+	const root = new_root_node()
+	const status = make_parse_status(
+		tokens = tokenize(source, false, ints.new()),
+		source = source,
+		i = 0,
+		stack = ints.with(ints.new(), root),
+		namespace = "",
+		qualified_paths = ints.new(),
+		errors = ints.new(),
+	)
+	parse_statement(status)
+	if parse_status_pool.at(status).saw_early_exit {
+		lower_early_exits(root, status)
+	}
+	return make_root_errors_rec_root_errors(
+		root = root,
+		errors = (parse_status_pool.at(status).errors as int),
+	)
+}
+
+pub func embed_root_for = (int file_path = 0, out string) {
+	if !has_name(file_path) {
+		return NO_STR.copy()
+	}
+	var brief1 = LentStrs(id = 0)
+	var dir = path_dirname(path_resolve(brief1.hold(strs.with_place(strs.new(), file_path))))
+	{
+		var i = 0
+		while i < 32; i += 1 {
+			var brief2 = LentStrs(id = 0)
+			if fs_exists(path_join(brief2.hold(strs.of_places(strs.place(dir), N_1309)))) {
+				return dir.copy()
+			}
+			const parent = path_dirname(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent.copy()
+
+		}
+	}
+	var brief3 = LentStrs(id = 0)
+	return path_dirname(path_resolve(brief3.hold(strs.with_place(strs.new(), file_path))))
+}
+
+// Append the library source that `source` needs, exactly as `parse` does.
+// Exported so tooling (e.g. the editor extension) can reproduce the combined
+// source that node offsets refer to.
+pub func resolve_linked_types = (
+	string source,
+	int library,
+	string file_path = NO_STR,
+	out string
+) {
+	var kept = ""
+	const tokens = tokenize(source)
+	var has_system_import = false
+	var namespace_imports = Dict()
+	{
+		var i = 0
+		while i < (ints.length(tokens) - 1); i += 1 {
+			if token_pool.at(ints.at(
+				tokens,
+				i,
+			)).value == "import" && token_pool.at(ints.at(tokens, i + 1)).value == "System" {
+				has_system_import = true
+				// Check for `import System::<namespace>` (tokens: import, System, ::, name)
+				if (i + 3) < ints.length(tokens) && token_pool.at(ints.at(
+					tokens,
+					i + 2,
+				)).value == "::" && token_pool.at(ints.at(tokens, i + 3)).value != NO_STR {
+					namespace_imports.add_id(strs.place(token_pool.at(ints.at(
+						tokens,
+						i + 3,
+					)).value))
+				}
+			}
+
+		}
+	}
+	// A file that lives inside the library package is itself part of the
+	// library: at build time every library file is concatenated together, so
+	// each one can reference every other one's `pub` declarations without an
+	// explicit `import System`. Treat such files the same as an imported
+	// module, but never re-inline the file being edited (that would duplicate
+	// its own definitions).
+	const is_library_file = !(!has_text(file_path)) && is_within(
+		strs.place(file_path),
+		library_pool.at(library).dir,
+	)
+	if !has_system_import && !is_library_file {
+		return source.copy()
+	}
+	// A name the program declares itself means the program's type, so the
+	// token scan below doesn't link the library type of that name for it
+	// (a library dependency still can).
+	// A type declared inside a function body shadows the library's only in
+	// that body: its uses there name the local type, but a use anywhere else
+	// still means the library type, which is then linked (the local one is
+	// labelled apart at check time). `shadowed_tokens` holds the token
+	// indexes of the local names' uses in their bodies.
+	var user_defined = Dict()
+	var shadowed_tokens = Dict()
+	const DECL_KEYWORDS = list_of(N_struct, N_class, N_trait, N_enum, N_bitset)
+	// (`error` is a name too, so it takes a body or traits to make a declaration.)
+	// Each open brace: the function body it opens (with the type names
+	// declared in it), or null for any other brace.
+	var open_braces = List<int>()
+	var bodies = List<int>()
+	var closed = List<int>()
+	var pending_func = false
+	{
+		var i2 = 0
+		while i2 < ints.length(tokens); i2 += 1 {
+			const value = token_pool.at(ints.at(tokens, i2)).value.copy()
+			switch {
+				case value == "func" {
+					pending_func = true
+				}
+				case value == "{" {
+					const body = (if pending_func -> make_body2_start_names(
+						start = i2,
+						names = dicts.brief(dicts.new()),
+					) else -> 0)
+					open_braces.push(body)
+					if body != 0 {
+						bodies.push(body)
+					}
+					pending_func = false
+				}
+				case value == "}" {
+					const body2 = list_pop(ref open_braces)
+					if body2 != 0 {
+						const unused2 = list_pop(ref bodies)
+						if dicts.size(body2_pool.at(body2).names) != 0 {
+							closed.push(make_start_end_names_rec(
+								start = body2_pool.at(body2).start,
+								end = i2,
+								names = (body2_pool.at(body2).names as int),
+							))
+						}
+					}
+					pending_func = false
+				}
+				case value == "type" && token_pool.at(ints.at(tokens, i2 + 2)).value == "=" {
+					user_defined.add_id(strs.place(token_pool.at(ints.at(tokens, i2 + 1)).value))
+				}
+				case resolve_linked_types__declares(DECL_KEYWORDS, tokens, i2) {
+					pending_func = false
+					if (i2 + 1) >= ints.length(tokens) {
+						continue
+					}
+					// `extend struct BigInt` names the library's type, not one of its own.
+					if token_pool.at(ints.at(tokens, i2 - 1)).value == "extend" {
+						continue
+					}
+					// `class` too: a user class shadowing a library CLASS (e.g. a
+					// sizing example `class Box` against System's `Box<T>` —
+					// STRUCT_PLAN_3 B2) must not pull the library declaration in
+					// alongside it.
+					const body3 = list_last(bodies)
+					if body3 != 0 {
+						const unused4 = dicts.add_id(
+							body2_pool.at(body3).names,
+							strs.place(token_pool.at(ints.at(tokens, i2 + 1)).value),
+						)
+					} else {
+						user_defined.add_id(strs.place(token_pool.at(ints.at(
+							tokens,
+							i2 + 1,
+						)).value))
+					}
+				}
+			}
+
+		}
+	}
+	var i3 = 0
+	while i3 < closed.length; i3 += 1 {
+		const body4 = closed.at_or(i3, 0)
+		{
+			var i4 = start_end_names_rec_pool.at(body4).start
+			while i4 <= start_end_names_rec_pool.at(body4).end; i4 += 1 {
+				if dicts.has_id(
+					start_end_names_rec_pool.at(body4).names,
+					strs.find_place(token_pool.at(ints.at(tokens, i4)).value),
+				) {
+					shadowed_tokens.add_id(i4)
+				}
+
+			}
+		}
+	}
+	var needed = dict_plus_all(Dict(), strs.places(BASE_TYPES))
+	// An `import System::<ns>` grants the namespace's names; it does not link
+	// every type in it. The token scan below links what the program names, and
+	// each library file's own dependencies come with it. (Linking the whole
+	// namespace made one import compile Tls for a program that only reads a
+	// file, and Tls's Network/Security/CoreFoundation links cost
+	// every such program ~3.5 MB of resident memory and ~1 ms of startup.)
+	// Auto-import any library types referenced in the source, plus any free
+	// library FUNCTION the source calls. Free functions aren't types, so a
+	// bare call like `parse_int("41")` used to resolve only when some other
+	// token happened to reference a type from the same file (e.g. `Init`) —
+	// a parameterless `main` calling nothing but `parse_int` failed with
+	// "Function not found". Skip names the source declares itself (a user
+	// `func`/method shadowing a library function must not pull the library's
+	// declaration in alongside it — that would duplicate the declaration).
+	var user_declared_funcs = Dict()
+	{
+		var i5 = 0
+		while i5 < (ints.length(tokens) - 1); i5 += 1 {
+			if token_pool.at(ints.at(
+				tokens,
+				i5,
+			)).value == "func" && regexes.test(regex(110, "^\\w+$", ""), token_pool.at(ints.at(tokens, i5 + 1)).value) {
+				user_declared_funcs.add_id(strs.place(token_pool.at(ints.at(tokens, i5 + 1)).value))
+			}
+
+		}
+	}
+	// Tokens belonging to an `import A::B::C` statement are path segments, not
+	// type/function references. Scanning them lets a segment that happens to
+	// share a name with an unrelated library type (`Text` in
+	// `import System::Text::Regex` vs `Controls::Text`) drag that type — and
+	// its whole dependency subtree (Controls::Text → Window → the ObjC
+	// runtime) — into the build. Namespaces reached via `import System::<ns>`
+	// are handled separately by the namespace scan above.
+	var import_tokens = Dict()
+	{
+		var i6 = 0
+		while i6 < ints.length(tokens); i6 += 1 {
+			if token_pool.at(ints.at(tokens, i6)).value != "import" {
+				continue
+			}
+			import_tokens.add_id(i6)
+			var j = i6 + 1
+			if j < ints.length(tokens) && regexes.test(
+				regex(110, "^\\w+$", ""),
+				token_pool.at(ints.at(tokens, j)).value,
+			) {
+				import_tokens.add_id(j)
+				j += 1
+				while (j + 1) < ints.length(tokens) && token_pool.at(ints.at(
+					tokens,
+					j,
+				)).value == "::" && regexes.test(regex(110, "^\\w+$", ""), token_pool.at(ints.at(tokens, j + 1)).value) {
+					import_tokens.add_id(j)
+					import_tokens.add_id(j + 1)
+					j += 2
+				}
+			}
+
+		}
+	}
+	// Attribute NAMES are metadata, not references: `@Table("users")` must not
+	// link Controls::Table (and its whole dependency subtree) just because the
+	// lookup key shares a library type's name. The attribute grammar is
+	// `@name` / `@name(value)`, comma-separated — the identifier token right
+	// after `@` is always the name (`@` has no other spelling in the language;
+	// a `@` inside a string literal is part of that token, not its own).
+	var attribute_name_tokens = Dict()
+	{
+		var i7 = 0
+		while (i7 + 1) < ints.length(tokens); i7 += 1 {
+			if token_pool.at(ints.at(
+				tokens,
+				i7,
+			)).value == "@" && regexes.test(regex(98, "^[A-Za-z_]\\w*$", ""), token_pool.at(ints.at(tokens, i7 + 1)).value) {
+				attribute_name_tokens.add_id(i7 + 1)
+			}
+
+		}
+	}
+	{
+		var i8 = 0
+		while i8 < ints.length(tokens); i8 += 1 {
+			if import_tokens.has_id(i8) {
+				continue
+			}
+			if attribute_name_tokens.has_id(i8) {
+				continue
+			}
+			const token = ints.at(tokens, i8)
+			if user_defined.has_id(strs.find_place(token_pool.at(token).value)) || shadowed_tokens.has_id(i8) {
+				continue
+			}
+			switch {
+				case dicts.has_id(
+					library_pool.at(library).types,
+					strs.find_place(token_pool.at(token).value),
+				) && !strs.includes(BASE_TYPES, token_pool.at(token).value) {
+					needed.add_id(strs.place(token_pool.at(token).value))
+				}
+				case dicts.has_id(
+					library_pool.at(library).functions,
+					strs.find_place(token_pool.at(token).value),
+				) && !user_declared_funcs.has_id(strs.find_place(token_pool.at(token).value)) {
+					needed.add_id(strs.place(token_pool.at(token).value))
+				}
+				case dicts.has_id(
+					library_pool.at(library).private_functions,
+					strs.find_place(token_pool.at(token).value),
+				) && !user_declared_funcs.has_id(strs.find_place(token_pool.at(token).value)) && namespace_imports.has_id((if keep_some(ref kept, strs.text(library_type_pool.at(dicts.get_id(library_pool.at(library).private_functions, strs.find_place(token_pool.at(token).value))).namespace)) -> strs.find_place(kept) else -> 1)) {
+					// A private helper of an imported namespace: link its file so the
+					// checker reports "Can't access private function" for the call,
+					// as it did when the import linked the whole namespace.
+					needed.add_id(strs.place(token_pool.at(token).value))
+				}
+				case (token_pool.at(token).value == ".." || token_pool.at(token).value == "..=") && dicts.has_id(
+					library_pool.at(library).functions,
+					N_range_array,
+				) && !user_declared_funcs.has_id(N_range_array) {
+					// A range with runtime bounds used as an array value becomes a
+					// `range_array(lo, hi)` call at CHECK time (check_range_node), after
+					// this scan, so pull in its file (Range.nm) whenever a range appears.
+					needed.add_id(N_range_array)
+				}
+				case token_pool.at(token).value == "!" && i8 > 0 && i8 < (ints.length(tokens) - 1) && (regexes.test(
+					regex(110, "^\\w+$", ""),
+					token_pool.at(ints.at(tokens, i8 - 1)).value,
+				) || token_pool.at(ints.at(tokens, i8 - 1)).value == "]") && (regexes.test(regex(110, "^\\w+$", ""), token_pool.at(ints.at(tokens, i8 + 1)).value) || token_pool.at(ints.at(tokens, i8 + 1)).value == "[") {
+					// ERRORS_PLAN: the `T ! E` result form, the composed `T ! E1, E2`
+					// set, and the anonymous error set `T ! [.case]` desugar to the
+					// core `Result` generic at PARSE time — after this scan — so the
+					// source never names `Result` as a token. A `!` between two words
+					// or brackets is that form (the `]` case covers a tuple /
+					// anonymous-enum success type; prefix `!x` sits behind an
+					// operator or `(`; `!=` lexes as one compound), and pulling the
+					// Result template for a stray lookalike is harmless: the generic
+					// registers, its monos only materialize on use. Directly after
+					// `out` it is the UNIT form (`out ! E`) — pull `UnitResult`.
+					needed.add_id((if token_pool.at(ints.at(
+						tokens,
+						i8 - 1,
+					)).value == "out" -> N_UnitResult else -> N_Result))
+				}
+				case token_pool.at(token).value.length > 1 && token_pool.at(token).value.starts_with(":") && !token_pool.at(token).value.starts_with("::") {
+					// An interpolation format spec token (`\{expr:.2}` — tokenize.ts
+					// emits the `:` + spec text as one token). The checker lowers a
+					// spec'd argument into a `Format.*` call, so the Format module
+					// must be linked even though the user source never names it.
+					// (`::` is the namespace compound; a bare `:` is a constraint.)
+					needed.add_id(N_Format)
+				}
+			}
+
+		}
+	}
+	// A named `async` block (`async pool { }`, `async(timeout = N)`) binds a
+	// Nursery capability WITHOUT the source naming the type — the binding is
+	// compiler syntax, invisible to the token scan above by construction —
+	// so `async` implies the Nursery import. (ASYNC.md: the old
+	// `Thread`/`Coroutine` → Task+Sendable special case is gone — pulling the
+	// Thread/Coroutine type pulls its declared library dependencies, `import
+	// Task` in Thread.nm/Coroutine.nm among them.)
+	if resolve_linked_types__some(tokens) {
+		needed.add_id(N_Nursery)
+	}
+	// An `async` value (`const x = async { let v }`) lifts a plain `let`
+	// through Task's `async_value` (check_let_node).
+	const value_openers = dict_plus(
+		dict_plus(dict_plus(dict_plus(dict_plus(Dict(), N_843), N_return), N_1099), N_1108),
+		N_1109,
+	)
+	if resolve_linked_types__some_2(tokens, value_openers, tokens) {
+		needed.add_id(N_Task)
+	}
+	// A `main` that can fail (`out ! E`) gets a generated caller that reports the
+	// error (check/utils/fallible_main.ts).
+	if main_can_fail(tokens) {
+		needed.add_id(strs.place(REPORT_MAIN_ERROR))
+	}
+	const resolved = resolve_types_with_deps(
+		needed,
+		library,
+		(if is_library_file -> strs.place(file_path) else -> 0),
+	)
+	if !has_text(resolved) {
+		return source.copy()
+	}
+	return source + "\n" + resolved
+}
+
+pub func resolve_linked_types__declares = (List<int> DECL_KEYWORDS, int tokens, int i, out bool) {
+	var kept = ""
+	return DECL_KEYWORDS.contains(strs.find_place(token_pool.at(ints.at(
+		tokens,
+		i,
+	)).value)) || (token_pool.at(ints.at(tokens, i)).value == "error" && regexes.test(regex(110, "^\\w+$", ""), (if keep_some(ref kept, token_pool.at(ints.at(tokens, i + 1)).value) -> kept.copy() else -> "")) && list_of(N_1101, N_1311).contains(strs.find_place(token_pool.at(ints.at(tokens, i + 2)).value)))
+}
+
+pub func resolve_linked_types__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if token_pool.at(t).value == "async" {
+			return true
+		}
+	}
+	return false
+}
+
+pub func resolve_linked_types__some_2 = (int list, Dict value_openers, int tokens, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		const i2 = i
+		if token_pool.at(t).value == "async" && i2 > 0 && value_openers.has_id(strs.find_place(token_pool.at(ints.at(
+			tokens,
+			i2 - 1,
+		)).value)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether some `func main` declares an error (`out ! E`) among its parameters.
+pub func main_can_fail = (int tokens, out bool) {
+	{
+		var i = 0
+		while (i + 1) < ints.length(tokens); i += 1 {
+			if token_pool.at(ints.at(
+				tokens,
+				i,
+			)).value != "func" || token_pool.at(ints.at(tokens, i + 1)).value != "main" {
+				continue
+			}
+			{
+				var j = i + 2
+				while j < ints.length(tokens) && token_pool.at(ints.at(
+					tokens,
+					j,
+				)).value != "{"; j += 1 {
+					if token_pool.at(ints.at(
+						tokens,
+						j,
+					)).value == "out" && token_pool.at(ints.at(tokens, j + 1)).value == "!" {
+						return true
+					}
+
+				}
+			}
+
+		}
+	}
+	return false
+}
+
+// Is `child` located inside `parent` (inclusive)? Both should be absolute.
+pub func is_within = (int child, int parent, out bool) {
+	const rel = path_relative(parent, child)
+	return !(!has_text(rel)) && !rel.starts_with("..") && !path_is_absolute(rel)
+}
+
+// Map a module-path import (e.g. `System::Controls::Geometry`) to the type names
+// declared in that module, so the dependency walker can pull the module's source
+// in. The library indexes types by *type name*, not module path, so an imported
+// module whose name doesn't match one of its own types (e.g. `Geometry`, which
+// declares `Size`/`Frame`/…) would otherwise never be pulled in.
+pub func module_type_names = (string dep, int library, out int) {
+	// The whole path has to match: `System::Text` is the folder, not the file
+	// `Controls/Text.nm` (which would bring in AppKit).
+	var brief1 = LentStrs(id = 0)
+	const suffix = "/\{strs.join(brief1.hold(text_split(dep, "::")), "/")}.nm"
+	const found_ = strs.brief(strs.new())
+	const int list = library_pool.at(library).types
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name = dicts.key_id(list, entry)
+		const entry2 = dicts.value(list, entry)
+		var brief2 = LentStrs(id = 0)
+		if strs.join(
+			brief2.hold(text_split(strs.text(library_type_pool.at(entry2).path).copy(), "/")),
+			"/",
+		).ends_with(suffix) {
+			strs.push_place(found_, name)
+		}
+	}
+	return (if strs.length(found_) != 0 -> found_ else -> 0)
+}
+
+pub func resolve_types_with_deps = (Dict needed, int library, int self_path_ = 0, out string) {
+	var resolved = Dict()
+	var pushed = Dict()
+	var result = List<int>()
+	var entry = needed.next(-1)
+	while entry >= 0; entry = needed.next(entry) {
+		const name = strs.text(needed.key_id(entry)).copy()
+		resolve_types_with_deps__resolve(
+			ref resolved,
+			library,
+			self_path_,
+			ref pushed,
+			ref result,
+			name,
+		)
+	}
+	return strs.join_places(result, "\n")
+}
+
+pub func resolve_types_with_deps__resolve = (
+	ref Dict resolved,
+	int library,
+	int self_path_,
+	ref Dict pushed,
+	ref List<int> result,
+	string name
+) {
+	var kept = 0
+	var kept2 = 0
+	if resolved.has_id(strs.find_place(name)) {
+		return
+	}
+	resolved.add_id(strs.place(name))
+	const entry = (if keep(
+		ref kept2,
+		(if keep(
+			ref kept,
+			dicts.get_id(library_pool.at(library).types, strs.find_place(name)),
+		) != 0 -> kept else -> dicts.get_id(library_pool.at(library).functions, strs.find_place(name))),
+	) != 0 -> kept2 else -> dicts.get_id(library_pool.at(library).private_functions, strs.find_place(name)))
+	if entry == 0 {
+		// `name` may be a module-path import rather than a type name. Expand
+		// it to the module's declared types so its source gets pulled in.
+		const mod_types = module_type_names(name, library)
+		if mod_types != 0 {
+			var i = 0
+			while i < strs.length(mod_types); i += 1 {
+				const t = strs.at(mod_types, i).copy()
+				resolve_types_with_deps__resolve(
+					ref resolved,
+					library,
+					self_path_,
+					ref pushed,
+					ref result,
+					t,
+				)
+			}
+		}
+		return
+	}
+	// Mark this node visited *before* descending so mutual deps
+	// (Container ↔ LayoutLength, etc.) terminate instead of recursing.
+	const int list = library_type_pool.at(entry).deps
+	var i2 = 0
+	while i2 < strs.length(list); i2 += 1 {
+		const dep = strs.at(list, i2).copy()
+		resolve_types_with_deps__resolve(
+			ref resolved,
+			library,
+			self_path_,
+			ref pushed,
+			ref result,
+			dep,
+		)
+	}
+	// The file currently being edited already provides its own declarations
+	// (as the live source), so never append its on-disk source — that would
+	// duplicate every struct/func it defines. Likewise, a library file's
+	// same-folder siblings are already inlined by the editor extension's
+	// source map (which also pulls in free functions resolve doesn't
+	// track), so never re-append those — doing so would duplicate every
+	// sibling declaration.
+	if has_name(self_path_) {
+		var brief1 = LentStrs(id = 0)
+		const entry_path = path_resolve(brief1.hold(strs.with_place(
+			strs.new(),
+			library_type_pool.at(entry).path,
+		)))
+		var brief2 = LentStrs(id = 0)
+		if entry_path == path_resolve(brief2.hold(strs.with_place(strs.new(), self_path_))) {
+			return
+		}
+		var brief3 = LentStrs(id = 0)
+		if path_dirname(entry_path) == path_dirname(path_resolve(brief3.hold(strs.with_place(
+			strs.new(),
+			self_path_,
+		)))) {
+			return
+		}
+	}
+	// A file declaring multiple types contributes the same source for each;
+	// push it only once to avoid duplicate definitions.
+	if !pushed.has_id(strs.find_place(library_type_pool.at(entry).source)) {
+		pushed.add_id(strs.place(library_type_pool.at(entry).source))
+		// Precede each appended file with a `// file://` marker (matching
+		// the joiner and the library builder) so the parser attributes its
+		// declarations to the file — and namespace — they came from
+		// (docs/SCOPING.md).
+		result.push(strs.place("// file://\{strs.text(library_type_pool.at(entry).path)}\n\{library_type_pool.at(entry).source}"))
+	}
+}
+
+pub func format_errors = (string source, int errors, int root, out int) {
+	var errors2 = errors
+	errors2 = format_errors__filter(format_errors__sort(errors2))
+	// Most compiles report nothing: skip the whole-tree spawned-start scan.
+	if ints.length(errors2) == 0 {
+		return errors2
+	}
+	// Two-location diagnostics: an error raised on generated code keeps the
+	// generated node's offset — a position inside the `#for` arm's source —
+	// which says nothing about WHICH loop unrolled it. Map the offsets of
+	// `spawn_of`-stamped subtrees to their generating loop, decorate the
+	// matching errors, and resolve the note's position alongside the
+	// primary one (one scan, below).
+	const spawned = collect_spawned_starts(root)
+	var i = 0
+	while i < ints.length(errors2); i += 1 {
+		const e = ints.at(errors2, i)
+		const at_ = spawned.number_id(compile_error_pool.at(e).start)
+		if at_ != NO_INT {
+			compile_error_pool.edit(e).spawned_at = at_
+		}
+	}
+	// Add line and column information to errors (and to each spawned-at
+	// note's offset).
+	const spots = ints.new()
+	const lent_spots = LentInts(id = spots)
+	var i2 = 0
+	while i2 < ints.length(errors2); i2 += 1 {
+		const e2 = ints.at(errors2, i2)
+		ints.push(
+			spots,
+			make_offset_set_rec_offset_set(
+				offset = compile_error_pool.at(e2).start,
+				set = brief_held(hold(3, ints.with(ints.new(), e2), 0)),
+			),
+		)
+		if compile_error_pool.at(e2).spawned_at != NO_INT {
+			ints.push(
+				spots,
+				make_offset_set_rec_offset_set(
+					offset = compile_error_pool.at(e2).spawned_at,
+					set = brief_held(hold(4, ints.with(ints.new(), e2), 0)),
+				),
+			)
+		}
+		const int list = compile_error_pool.at(e2).instantiated
+		var i3 = 0
+		while i3 < ints.length(list); i3 += 1 {
+			const inst = ints.at(list, i3)
+			ints.push(
+				spots,
+				make_offset_set_rec_offset_set(
+					offset = at_with_line_rec_pool.at(inst).at,
+					set = brief_held(hold(5, ints.with(ints.new(), inst), 0)),
+				),
+			)
+		}
+	}
+	const unused = format_errors__sort_2(spots)
+	var line = 1
+	var line_start = 0
+	var line_end = source.index_of("\n")
+	var i4 = 0
+	while i4 < ints.length(spots); i4 += 1 {
+		const spot = ints.at(spots, i4)
+		if offset_set_rec_pool.at(spot).offset >= source.length {
+			break
+		}
+		while line_end != (-1) && line_end < offset_set_rec_pool.at(spot).offset {
+			line += 1
+			line_start = line_end + 1
+			line_end = source.index_of_from("\n", line_start)
+		}
+		// A spot on the line break itself belongs to the line after it.
+		if offset_set_rec_pool.at(spot).offset == line_end {
+			call_held_nn_v(offset_set_rec_pool.at(spot).set, line + 1, 0)
+		} else {
+			call_held_nn_v(
+				offset_set_rec_pool.at(spot).set,
+				line,
+				columns_between(source, line_start, offset_set_rec_pool.at(spot).offset) + 1,
+			)
+		}
+	}
+	return errors2
+}
+
+pub func format_errors__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (compile_error_pool.at(a).start - compile_error_pool.at(b).start) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func format_errors__filter = (int list, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if compile_error_pool.at(e).start >= 0 {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func format_errors__each = (int e, int l, int c) {
+	compile_error_pool.edit(e).line = l
+	compile_error_pool.edit(e).column = c
+}
+
+pub func format_errors__each_ = (int e, int l, int c) {
+	compile_error_pool.edit(e).spawned_line = l
+	compile_error_pool.edit(e).spawned_column = c
+}
+
+pub func format_errors__each__ = (int inst, int l, int c) {
+	at_with_line_rec_pool.edit(inst).line = l
+	at_with_line_rec_pool.edit(inst).column = c
+}
+
+pub func format_errors__sort_2 = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (offset_set_rec_pool.at(a).offset - offset_set_rec_pool.at(b).offset) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+// A block comment in the program's source that never closes, or that runs
+// past its file (into the next `// file://` file or the appended library),
+// swallows everything after it. Block comments nest, so the usual cause is a
+// `/*` inside the comment's text (`cluster/*` in a doc comment) opening an
+// inner comment that wants its own close.
+pub func report_runaway_block_comments = (
+	string source,
+	int comments,
+	int user_source_length,
+	int status
+) {
+	var i = 0
+	while i < ints.length(comments); i += 1 {
+		const c = ints.at(comments, i)
+		if block_comment_pool.at(c).start >= user_source_length {
+			continue
+		}
+		const marker = source.index_of_from("\n// file://", block_comment_pool.at(c).start)
+		const runs_past = !block_comment_pool.at(c).closed || block_comment_pool.at(c).end > user_source_length || (marker >= 0 && marker < block_comment_pool.at(c).end)
 		if !runs_past {
 			continue
 		}
-		const file_end = if marker >= 0 && marker < user_length -> marker else -> user_length
-		if c.nested_at >= 0 && c.nested_at < file_end {
+		const file_end = number_min(
+			user_source_length,
+			(if marker >= 0 -> marker else -> user_source_length),
+		)
+		if block_comment_pool.at(c).nested_at != NO_INT && block_comment_pool.at(c).nested_at < file_end {
 			add_error(
-				ref status,
+				mixed.object(status, REC_PARSE_STATUS),
 				"unterminated_block_comment_block",
 				"Unterminated block comment --> block comments nest, and this `/*` opens an inner comment; close it with `*/` or reword it",
-				c.nested_at,
+				block_comment_pool.at(c).nested_at,
 			)
 		} else {
 			add_error(
-				ref status,
+				mixed.object(status, REC_PARSE_STATUS),
 				"unterminated_block_comment_close",
 				"Unterminated block comment --> close it with `*/`",
-				c.start,
+				block_comment_pool.at(c).start,
 			)
 		}
 	}

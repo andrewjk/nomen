@@ -1,0 +1,1215 @@
+import System
+import check::utils
+import runtime
+
+// Integer sums in a loop, regrouped around what the loop already holds.
+//
+// Source spells an index or a denominator out term by term, and most of the
+// terms don't change from one iteration to the next:
+//
+//     a1 = a1 + … / ((t + s + 1 + c + e) as float)          // s = i + j
+//     a2 = a2 + … / ((t1 + s + 2 + c + e + e) as float)
+//
+//     add x12, x27, x25                  add x13, x27, x23     ; before the
+//     add x13, x12, #1                   add x13, x13, #1      ; loop
+//     add x15, x24, x13            →     …
+//     add x0, x15, x26                   add x0, x0, x25
+//     add x0, x0, x23                    add x0, x0, x13
+//     scvtf d18, x0                      scvtf d18, x0
+//
+// Every integer register in the body is tracked as a sum: constants and
+// multiples of the values registers had at the top of the iteration, and of
+// what loads and other operations made. The additions, copies and constant
+// shifts all go; where another instruction reads a register, its sum is
+// rebuilt there from the nearest value still held, in as few additions as it
+// takes. The part of the difference made of registers the loop never writes
+// is added up once, before the loop. The registers the loop carries are
+// brought up to date at the bottom, ahead of the closing compare.
+//
+// Taken when it saves at least two instructions an iteration.
+//
+// Soundness:
+// - Addition wraps, so regrouping it gives the same 64 bits.
+// - The body is one straight line with no call: labels in it are not jumped
+//   to, and the only way out is the branch at the bottom.
+// - What each register holds in the new body is tracked line by line, and
+//   every instruction kept is checked to read registers holding exactly the
+//   sums it read before. The registers the loop needs next time round, or
+//   that are live after it, are checked the same way at the bottom. When a
+//   value can't be rebuilt from what is held, the loop stays as it was.
+// - The sums made before the loop go to caller-saved registers, or ones only
+//   the old body used, that hold nothing on the way in or out.
+// - `add`, `sub`, `lsl` and `mov` leave the flags alone, so new ones may sit
+//   between a compare and its reader.
+//
+// Kill-switch: `set_linear_sums_enabled(false)`.
+pub var linear_sums_on = false
+pub var LABEL_RE__build_aarch64_asm_linear_sums = 0
+pub var X_RE = 0
+// Ops that read what they write, or write a register the sums don't see.
+pub var REFUSED_RE = 0
+pub var COMPARE_RE__build_aarch64_asm_linear_sums = 0
+// Constants past this make the bookkeeping inexact.
+pub var LIMIT = NO_INT
+
+pub func init_build_aarch64_asm_linear_sums = () {
+	linear_sums_on = true
+	LABEL_RE__build_aarch64_asm_linear_sums = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	X_RE = regex(596, "^x(?:[0-9]|1[0-7]|19|2[0-8])$", "")
+	REFUSED_RE = regex(
+		597,
+		"^(?:movk|bfi|bfxil|bfc|svc|adds|subs|ldadd\\w*|swp\\w*|cas\\w*|ld\\w*xr\\w*) |\\]!|\\], #|\\], x",
+		"",
+	)
+	COMPARE_RE__build_aarch64_asm_linear_sums = regex(598, "^(?:cmp|cmn|tst|fcmp) ", "")
+	LIMIT = bit_power(2, 40)
+}
+
+pub func linear_sums_enabled = (out bool) {
+	return linear_sums_on
+}
+
+pub func set_linear_sums_enabled = (bool enabled_) {
+	linear_sums_on = enabled_
+}
+
+pub func refuse = () {
+	raise("refused")
+	return
+}
+
+pub func constant__build_aarch64_asm_linear_sums = (int add_, out int) {
+	return make_sum_add_of_(add = add_, of_ = dicts.new())
+}
+
+pub func value_ = (int name, out int) {
+	return make_sum_add_of_(add = 0, of_ = dicts.set_id(dicts.new(), name, 1))
+}
+
+// a + by·b.
+pub func plus = (int a, int b, int by, out int) {
+	var kept = NO_INT
+	const of_ = dicts.duplicate(sum_pool.at(a).of_)
+	const int list = sum_pool.at(b).of_
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const k = dicts.key_id(list, entry)
+		const n = dicts.number(list, entry)
+		const m = (if keep(
+			ref kept,
+			dicts.number_id(of_, k),
+		) != NO_INT -> kept else -> 0) + (n * by)
+		if number_abs(m) > LIMIT {
+			refuse()
+			if failing() {
+				return 0
+			}
+		}
+		if failing() {
+			return 0
+		}
+		if m == 0 {
+			const unused = dicts.delete_id(of_, k)
+		} else {
+			const unused2 = dicts.set_id(of_, k, m)
+		}
+	}
+	if failing() {
+		return 0
+	}
+	const add_ = sum_pool.at(a).add + (sum_pool.at(b).add * by)
+	if number_abs(add_) > LIMIT {
+		refuse()
+		if failing() {
+			return 0
+		}
+	}
+	if failing() {
+		return 0
+	}
+	return make_sum_add_of_(add = add_, of_ = of_)
+}
+
+pub func same__build_aarch64_asm_linear_sums = (int a, int b, out bool) {
+	if a == 0 || sum_pool.at(a).add != sum_pool.at(b).add || dicts.size(sum_pool.at(a).of_) != dicts.size(sum_pool.at(b).of_) {
+		return false
+	}
+	const int list = sum_pool.at(b).of_
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const k = dicts.key_id(list, entry)
+		const n = dicts.number(list, entry)
+		if dicts.number_id(sum_pool.at(a).of_, k) != n {
+			return false
+		}
+	}
+	return true
+}
+
+pub func key_of__build_aarch64_asm_linear_sums = (int s, out string) {
+	var brief1 = LentInts(id = 0)
+	return "\{sum_pool.at(s).add};\{strs.join_places(key_of__build_aarch64_asm_linear_sums__map(brief1.hold(show__sort(ints.from_list(tuple_sn_entries(sum_pool.at(s).of_))))), ";")}"
+}
+
+pub func key_of__build_aarch64_asm_linear_sums__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const k = strs.text(tuple_sn_pool.at(parts_).f0).copy()
+		const n = tuple_sn_pool.at(parts_).f1
+		made.push(strs.place("\{n}*\{k}"))
+	}
+	return mv made
+}
+
+// log2 of |n| when that's a whole number an `add` can shift by.
+pub func shift_of = (int n, out int) {
+	const k = number_log2(number_abs(n))
+	return (if is_finite_number(k) && k <= 40 -> k else -> NO_INT)
+}
+
+pub func shifted_ = (string reg, int k, out string) {
+	return (if k == 0 -> reg.copy() else -> "\{reg}, lsl #\{k}")
+}
+
+// What a line adds up, or null when it's any other instruction.
+pub func sum_of = (string line, int read, out int) {
+	const m = regexes.exec(
+		regex(
+			599,
+			"^(mov|add|sub|lsl) (x\\d+), (x\\d+|xzr|#-?\\d+)(?:, (x\\d+|xzr|#\\d+)(?:, lsl #(\\d+))?)?$",
+			"",
+		),
+		line,
+	)
+	const lent_m = LentStrs(id = m)
+	if m == 0 || !regexes.test(X_RE, strs.at(m, 2)) {
+		return 0
+	}
+	if failing() {
+		return 0
+	}
+	const op = strs.place_at(m, 1)
+	const to = strs.place_at(m, 2)
+	const a = strs.at(m, 3).copy()
+	const b_place = strs.place_at(m, 4)
+	const b = strs.text(b_place).copy()
+	const k = strs.place_at(m, 5)
+	if op == N_mov {
+		return (if b_place == 0 -> make_to_sum_rec_to_sum(
+			to = to,
+			sum = sum_of__at(read, a),
+		) else -> 0)
+	}
+	if failing() {
+		return 0
+	}
+	if b_place == 0 || code_at(a, 0) == 35 {
+		return 0
+	}
+	if op == N_lsl {
+		if code_at(b, 0) != 35 || text_to_number(text_slice(b, 1)) > 40 {
+			return 0
+		}
+		return make_to_sum_rec_to_sum(
+			to = to,
+			sum = plus(
+				constant__build_aarch64_asm_linear_sums(0),
+				sum_of__at(read, a),
+				bit_power(2, text_to_number(text_slice(b, 1))),
+			),
+		)
+	}
+	if failing() {
+		return 0
+	}
+	const by = (if op == N_add -> 1 else -> -1) * bit_power(
+		2,
+		(if k != 0 -> text_to_number(strs.text(k)) else -> 0),
+	)
+	if number_abs(by) > LIMIT {
+		return 0
+	}
+	return make_to_sum_rec_to_sum(to = to, sum = plus(sum_of__at(read, a), sum_of__at(read, b), by))
+}
+
+pub func sum_of__at = (int read, string o, out int) {
+	if o == "xzr" {
+		return constant__build_aarch64_asm_linear_sums(0)
+	}
+	return (if code_at(
+		o,
+		0,
+	) == 35 -> constant__build_aarch64_asm_linear_sums(text_to_number(text_slice(o, 1))) else -> call_held_s_n(read, o))
+}
+
+// Instructions that leave `sum`, over registers, in `to`.
+pub func add_up = (int sum, string to, mv out List<int>) {
+	var kept = NO_INT
+	var out_ = List<int>()
+	const terms = ints.new()
+	const lent_terms = LentInts(id = terms)
+	const int list = sum_pool.at(sum).of_
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const reg = dicts.key_id(list, entry)
+		const n = dicts.number(list, entry)
+		// 6x = 4x + 2x, 7x = 8x - x.
+		var left = number_abs(n)
+		{
+			var k = 0
+			while left > 0; k += 1 {
+				if modulo(left, 2) == 0 {
+					left = floor_div(left, 2)
+					continue
+				}
+				const down = modulo(left, 4) == 3
+				ints.push(
+					terms,
+					new_tuple_sn(
+						reg,
+						((if down -> -1 else -> 1) * number_sign(n)) * bit_power(2, k),
+					),
+				)
+				if down {
+					left += 1
+				}
+				left = floor_div(left, 2)
+			}
+		}
+	}
+	const unused = add_up__sort(terms)
+	var from = ""
+	var i = 0
+	while i < ints.length(terms); i += 1 {
+		const parts_ = ints.at(terms, i)
+		const reg2 = strs.text(tuple_sn_pool.at(parts_).f0).copy()
+		const n2 = tuple_sn_pool.at(parts_).f1
+		const k2 = (if keep(ref kept, shift_of(n2)) != NO_INT -> kept else -> refused_number())
+		if failing() {
+			return List<int>()
+		}
+		if from == "" && n2 == 1 {
+			from = reg2.copy()
+			continue
+		}
+		if from == "" && n2 > 0 {
+			out_.push(strs.place("lsl \{to}, \{reg2}, #\{k2}"))
+		} else {
+			out_.push(strs.place("\{(if n2 > 0 -> "add" else -> "sub")} \{to}, \{(if has_text(from) -> from.copy() else -> "xzr")}, \{shifted_(reg2, k2)}"))
+		}
+		from = to.copy()
+	}
+	if failing() {
+		return List<int>()
+	}
+	const c = number_abs(sum_pool.at(sum).add)
+	if c > 4095 {
+		refuse()
+		if failing() {
+			return List<int>()
+		}
+	}
+	if failing() {
+		return List<int>()
+	}
+	switch {
+		case from == "" {
+			out_.push(strs.place("mov \{to}, #\{sum_pool.at(sum).add}"))
+		}
+		case c > 0 || from != to {
+			out_.push((if c > 0 -> strs.place("\{(if sum_pool.at(sum).add > 0 -> "add" else -> "sub")} \{to}, \{from}, #\{c}") else -> strs.place("mov \{to}, \{from}")))
+		}
+	}
+	return mv out_
+}
+
+pub func add_up__sort = (int list, out int) {
+	var kept = NO_INT
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (if keep(
+				ref kept,
+				(if tuple_sn_pool.at(b).f1 == 1 -> 1 else -> 0) - (if tuple_sn_pool.at(a).f1 == 1 -> 1 else -> 0),
+			) != 0 -> kept else -> tuple_sn_pool.at(b).f1 - tuple_sn_pool.at(a).f1) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+// The new body as it is written, with what each register holds.
+pub func new_writer = (int written, out int) {
+	const built = writer_pool.add(Writer())
+	writer_pool.edit(built).out_ = strs.brief(strs.new()) as int32
+	writer_pool.edit(built).holds = dicts.brief(dicts.new()) as int32
+	writer_pool.edit(built).early = dicts.brief(dicts.new()) as int32
+	writer_pool.edit(built).cost = 0
+	writer_pool.edit(built).written = written as int32
+	return built
+}
+
+// The register that holds exactly the value `name`.
+pub func writer_where = (int this, int name, out string) {
+	const wanted = value_(name)
+	const int list = writer_pool.at(this).holds
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const r = strs.text(dicts.key_id(list, entry)).copy()
+		const s = dicts.value(list, entry)
+		if same__build_aarch64_asm_linear_sums(s, wanted) {
+			return r.copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Leave `sum` in `to`.
+pub func writer_make = (int this, string to, int sum) {
+	if same__build_aarch64_asm_linear_sums(
+		dicts.get_id(writer_pool.at(this).holds, strs.find_place(to)),
+		sum,
+	) {
+		return
+	}
+	var best = 0
+	if failing() {
+		return
+	}
+	const int list = writer_pool.at(this).holds
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const r = strs.text(dicts.key_id(list, entry)).copy()
+		const s = dicts.value(list, entry)
+		writer_make__consider(this, sum, to, ref best, r, s)
+		if failing() {
+			return
+		}
+	}
+	if failing() {
+		return
+	}
+	writer_make__consider(
+		this,
+		sum,
+		to,
+		ref best,
+		NO_STR,
+		constant__build_aarch64_asm_linear_sums(0),
+	)
+	if failing() {
+		return
+	}
+	const found_ = mixed.object(best, REC_COST_LINES_FIXED_REC)
+	if !mixed.truthy(found_) {
+		refuse()
+		if failing() {
+			return
+		}
+	}
+	if failing() {
+		return
+	}
+	var name = ""
+	if mixed.as_object(any_fixed(found_), REC_SUM) != 0 {
+		const key = key_of__build_aarch64_asm_linear_sums(mixed.as_object(
+			any_fixed(found_),
+			REC_SUM,
+		))
+		var e = dicts.get_id(writer_pool.at(this).early, strs.find_place(key))
+		if e == 0 {
+			const unused = dicts.set_id(
+				writer_pool.at(this).early,
+				strs.place(key),
+				keep(
+					ref e,
+					make_sum_name_rec_sum_name(
+						sum = mixed.as_object(any_fixed(found_), REC_SUM),
+						name = strs.place("%\{dicts.size(writer_pool.at(this).early)}"),
+					),
+				),
+			)
+		}
+		name = strs.text(sum_name_rec_pool.at(e).name).copy()
+	}
+	const list2 = mixed.strings(any_lines(found_))
+	var i = 0
+	while i < strs.length(list2); i += 1 {
+		const l = strs.at(list2, i).copy()
+		strs.push(writer_pool.at(this).out_, regexes.replace(regex(600, "%$", ""), l, "\{name}%"))
+	}
+	writer_pool.edit(this).cost += writer_make__filter(
+		mixed.strings(any_lines(found_)),
+		this,
+	).length
+	const unused2 = dicts.set_id(writer_pool.at(this).holds, strs.place(to), sum)
+}
+
+pub func writer_make__sort = (int list, int this, int to, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if ((if to == (tuple_sn_pool.at(b).f0 as int) -> 1 else -> 0) - (if to == (tuple_sn_pool.at(a).f0 as int) -> 1 else -> 0)) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func writer_make__sort_2 = (int list, int this, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (tuple_sn_pool.at(b).f1 - tuple_sn_pool.at(a).f1) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func writer_make__consider = (
+	int this,
+	int sum,
+	string to,
+	ref int best,
+	string from,
+	int held
+) {
+	const diff = plus(sum, held, -1)
+	if failing() {
+		return
+	}
+	const fixed = constant__build_aarch64_asm_linear_sums(sum_pool.at(diff).add)
+	const steps = ints.new()
+	const lent_steps = LentInts(id = steps)
+	const int list = sum_pool.at(diff).of_
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name_place = dicts.key_id(list, entry)
+		const name = strs.text(name_place).copy()
+		const n = dicts.number(list, entry)
+		if !name.starts_with("%") && !dicts.has_id(writer_pool.at(this).written, name_place) {
+			const unused = dicts.set_id(sum_pool.at(fixed).of_, name_place, n)
+			continue
+		}
+		const reg = writer_where(this, name_place)
+		if reg == NO_STR || shift_of(n) == NO_INT {
+			return
+		}
+		ints.push(steps, new_tuple_sn(strs.place(reg), n))
+	}
+	// One register the loop leaves alone needs no early sum.
+	if dicts.size(sum_pool.at(fixed).of_) == 1 && sum_pool.at(fixed).add == 0 {
+		const parts_ = tuple_sn_entries(sum_pool.at(fixed).of_).at_or(0, 0)
+		const int name2 = tuple_sn_pool.at(parts_).f0
+		const n2 = tuple_sn_pool.at(parts_).f1
+		if shift_of(n2) != NO_INT {
+			ints.push(steps, new_tuple_sn(name2, n2))
+			dicts.clear(sum_pool.at(fixed).of_)
+		}
+	}
+	const plain_ = dicts.size(sum_pool.at(fixed).of_) == 0 && number_abs(sum_pool.at(fixed).add) <= 4095
+	// What `to` holds now has to be read by the first step.
+	const unused2 = writer_make__sort(steps, this, strs.find_place(to))
+	if from == NO_STR && to != strs.text(tuple_sn_pool.at(ints.at(steps, 0)).f0) {
+		const unused3 = writer_make__sort_2(steps, this)
+	}
+	const lines = strs.new()
+	var at_ = from.copy()
+	var i = 0
+	while i < ints.length(steps); i += 1 {
+		const parts_2 = ints.at(steps, i)
+		const reg2 = strs.text(tuple_sn_pool.at(parts_2).f0).copy()
+		const n3 = tuple_sn_pool.at(parts_2).f1
+		if strs.length(lines) > 0 && reg2 == to {
+			return
+		}
+		const k = shift_of(n3)
+		if at_ == NO_STR && n3 > 0 {
+			strs.push(
+				lines,
+				(if k != 0 -> "lsl \{to}, \{reg2}, #\{k}" else -> "mov \{to}, \{reg2}"),
+			)
+		} else {
+			strs.push(
+				lines,
+				"\{(if n3 > 0 -> "add" else -> "sub")} \{to}, \{(if at_ != NO_STR -> at_.copy() else -> "xzr")}, \{shifted_(reg2, k)}",
+			)
+		}
+		at_ = to.copy()
+	}
+	const c = sum_pool.at(fixed).add
+	switch {
+		case !plain_ {
+			strs.push(lines, (if at_ == NO_STR -> "mov \{to}, %" else -> "add \{to}, \{at_}, %"))
+		}
+		case at_ == NO_STR {
+			strs.push(lines, "mov \{to}, #\{c}")
+		}
+		case c != 0 {
+			strs.push(
+				lines,
+				"\{(if c > 0 -> "add" else -> "sub")} \{to}, \{at_}, #\{number_abs(c)}",
+			)
+		}
+		case strs.length(lines) == 0 {
+			strs.push(lines, "mov \{to}, \{at_}")
+		}
+	}
+	// A new early sum breaks ties against it; the register's own old
+	// value breaks them in its favour (in quarters of a line).
+	const known_ = plain_ || dicts.has_id(
+		writer_pool.at(this).early,
+		strs.find_place(key_of__build_aarch64_asm_linear_sums(fixed)),
+	)
+	const cost = ((strs.length(lines) * 4) + (if known_ -> 0 else -> 2)) - (if from == to -> 1 else -> 0)
+	if best == 0 || cost < cost_lines_fixed_rec_pool.at(best).cost {
+		best = make_cost_lines_fixed_rec(
+			cost = cost,
+			lines = lines,
+			fixed = (if plain_ -> 0 else -> fixed),
+		)
+	}
+}
+
+pub func writer_make__filter = (int list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if !l.starts_with("mov") {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_loop__build_aarch64_asm_linear_sums = (int lines, int loop_, out int) {
+	var kept2 = ""
+	const t = cold_blocks_lines__map(lines)
+	const lent_t = LentStrs(id = t)
+	var body = List<int>()
+	var targets = Dict()
+	var i = 0
+	while i < strs.length(t); i += 1 {
+		const l = strs.at(t, i).copy()
+		if regexes.test(regex(601, "^[bct]", ""), l) {
+			targets.add_id(strs.place(text_slice(l, l.last_index_of(" ") + 1)))
+		}
+	}
+	{
+		var i2 = range_pool.at(loop_).head + 1
+		while i2 < range_pool.at(loop_).back; i2 += 1 {
+			if strs.place_at(t, i2) == 1 {
+				continue
+			}
+			const label = regexes.exec(
+				LABEL_RE__build_aarch64_asm_linear_sums,
+				strs.at(t, i2).copy(),
+			)
+			const lent_label = LentStrs(id = label)
+			if label != 0 {
+				if targets.has_id(strs.place_at(label, 1)) {
+					return 0
+				}
+				continue
+			}
+			if regexes.test(
+				regex(602, "^(?:b|b\\.\\w+|cbn?z|tbn?z|ret) ", ""),
+				strs.at(t, i2),
+			) || regexes.test(REFUSED_RE, strs.at(t, i2)) {
+				return 0
+			}
+			body.push(strs.place_at(t, i2))
+
+		}
+	}
+	body.push(strs.place_at(t, range_pool.at(loop_).back))
+	const written = dicts.new()
+	var i3 = 0
+	while i3 < body.length; i3 += 1 {
+		const l2 = strs.text(body.at_or(i3, 0)).copy()
+		const instr = parse_asm_instruction_shared(l2, 0)
+		if instr == 0 {
+			return 0
+		}
+		const list = exact_defs(instr)
+		const lent_list = LentStrs(id = list)
+		var i4 = 0
+		while i4 < strs.length(list); i4 += 1 {
+			const d = strs.at(list, i4).copy()
+			const x = regexes.replace(regex(603, "^w(?=\\d)", ""), d, "x")
+			if code_at(x, 0) != 120 || x == "xzr" {
+				continue
+			}
+			if !regexes.test(X_RE, x) {
+				return 0
+			}
+			const unused2 = dicts.add_id(written, strs.place(x))
+		}
+	}
+	const a = analyze_cfg(strs.join(lines, "\n"))
+	if a == 0 || ints.number_at(analysis_pool.at(a).line_block, range_pool.at(loop_).head) < 0 {
+		return 0
+	}
+	const entry = live_before(a, analysis_pool.at(a).live_in, range_pool.at(loop_).head)
+	const lent_entry = LentInts(id = entry)
+	var brief1 = LentInts(id = 0)
+	const after_ = ints.at(brief1.hold(live_after_lines(a)), range_pool.at(loop_).back)
+	if after_ == 0 {
+		return 0
+	}
+	var brief2 = LentStrs(id = 0)
+	const kept = rewrite_loop__build_aarch64_asm_linear_sums__filter(
+		strs.places(brief2.hold(dict_keys(written))),
+		after_,
+	)
+	const lent_kept = LentStrs(id = kept)
+	// What each register holds in the old body.
+	const now = dicts.new()
+	const w = new_writer(written)
+	const seen = dicts.new()
+	if failing() {
+		return 0
+	}
+	var entry2 = dicts.next(written, -1)
+	while entry2 >= 0; entry2 = dicts.next(written, entry2) {
+		const r_place = dicts.key_id(written, entry2)
+		const r = strs.text(r_place).copy()
+		if !xw_live(entry, r) {
+			continue
+		}
+		const unused3 = dicts.set_id(now, r_place, value_(r_place))
+		const unused4 = dicts.set_id(writer_pool.at(w).holds, r_place, value_(r_place))
+	}
+	var old_cost = 0
+	var made = 0
+	const bottom = (if regexes.test(
+		COMPARE_RE__build_aarch64_asm_linear_sums,
+		(if keep_some(
+			ref kept2,
+			strs.text(body.at_or(body.length - 2, 0)),
+		) -> kept2.copy() else -> ""),
+	) -> body.length - 2 else -> body.length - 1)
+	{
+		var i5 = 0
+		while i5 < body.length; i5 += 1 {
+			if i5 == bottom {
+				finish(w, kept, now)
+				if raised() {
+					return 0
+				}
+			}
+			if raised() {
+				return 0
+			}
+			const line_place = body.at_or(i5, 0)
+			const line = strs.text(line_place).copy()
+			const s = sum_of(line, brief_held(hold(0, ints.list(seen, written, now, w), 0)))
+			if raised() {
+				return 0
+			}
+			if s != 0 {
+				const unused5 = dicts.set_id(
+					now,
+					to_sum_rec_pool.at(s).to,
+					to_sum_rec_pool.at(s).sum,
+				)
+				if !line.starts_with("mov") {
+					old_cost += 1
+				}
+				continue
+			}
+			const instr2 = parse_asm_instruction_shared(line, 0)
+			var brief3 = LentStrs(id = 0)
+			const reads_ = rewrite_loop__build_aarch64_asm_linear_sums__filter_2(dict_plus_all(
+				Dict(),
+				rewrite_loop__build_aarch64_asm_linear_sums__map(brief3.hold(reads_of(instr2))),
+			).key_list())
+			const wanted = rewrite_loop__build_aarch64_asm_linear_sums__map_2(
+				reads_,
+				seen,
+				written,
+				now,
+				w,
+			)
+			if raised() {
+				return 0
+			}
+			var i6 = 0
+			while i6 < wanted.length; i6 += 1 {
+				const parts_ = wanted.at_or(i6, 0)
+				const r2 = strs.text(tuple_sh_pool.at(parts_).f0).copy()
+				const int sum = tuple_sh_pool.at(parts_).f1
+				writer_make(w, r2, sum)
+				if raised() {
+					return 0
+				}
+			}
+			if raised() {
+				return 0
+			}
+			var i7 = 0
+			while i7 < wanted.length; i7 += 1 {
+				const parts_2 = wanted.at_or(i7, 0)
+				const int r3 = tuple_sh_pool.at(parts_2).f0
+				const int sum2 = tuple_sh_pool.at(parts_2).f1
+				if !same__build_aarch64_asm_linear_sums(
+					dicts.get_id(writer_pool.at(w).holds, r3),
+					sum2,
+				) {
+					refuse()
+					if raised() {
+						return 0
+					}
+				}
+				if raised() {
+					return 0
+				}
+			}
+			if raised() {
+				return 0
+			}
+			strs.push_place(writer_pool.at(w).out_, line_place)
+			const list2 = exact_defs(instr2)
+			const lent_list2 = LentStrs(id = list2)
+			var i8 = 0
+			while i8 < strs.length(list2); i8 += 1 {
+				const d2 = strs.at(list2, i8).copy()
+				const x2 = regexes.replace(regex(603, "^w(?=\\d)", ""), d2, "x")
+				if !regexes.test(X_RE, x2) {
+					continue
+				}
+				// Not a register the loop leaves alone: `written` has no `=`.
+				const name = "=\{bump(ref made, 1)}"
+				const unused6 = dicts.add_id(written, strs.place(name))
+				const unused7 = dicts.set_id(now, strs.place(x2), value_(strs.place(name)))
+				const unused8 = dicts.set_id(
+					writer_pool.at(w).holds,
+					strs.place(x2),
+					value_(strs.place(name)),
+				)
+			}
+
+		}
+	}
+	if raised() {
+		return 0
+	}
+	var i9 = 0
+	while i9 < strs.length(kept); i9 += 1 {
+		const r4 = strs.place_at(kept, i9)
+		if !same__build_aarch64_asm_linear_sums(
+			dicts.get_id(writer_pool.at(w).holds, r4),
+			dicts.get_id(now, r4),
+		) {
+			refuse()
+			if raised() {
+				return 0
+			}
+		}
+		if raised() {
+			return 0
+		}
+	}
+	if raised() {
+		return 0
+	}
+	if (old_cost - writer_pool.at(w).cost) < 2 {
+		return 0
+	}
+	const text = strs.join(writer_pool.at(w).out_, "\n")
+	var brief4 = LentStrs(id = 0)
+	var free = rewrite_loop__build_aarch64_asm_linear_sums__filter_3(
+		strs.extend(strs.brief(strs.duplicate(CANDIDATES)), brief4.hold(dict_keys(written))),
+		text,
+		entry,
+		after_,
+	)
+	var regs = Dict()
+	var before = List<int>()
+	const int list3 = writer_pool.at(w).early
+	var entry3 = dicts.next(list3, -1)
+	while entry3 >= 0; entry3 = dicts.next(list3, entry3) {
+		const e = dicts.value(list3, entry3)
+		const reg_place = list_shift(ref free)
+		const reg = strs.text(reg_place).copy()
+		if !has_name(reg_place) {
+			return 0
+		}
+		regs.set_id(strs.place("\{strs.text(sum_name_rec_pool.at(e).name)}%"), reg_place)
+		list_extend(ref before, add_up(sum_name_rec_pool.at(e).sum, reg))
+		if raised() {
+			return 0
+		}
+	}
+	if raised() {
+		return 0
+	}
+	// Short loops pay for these too.
+	if before.length > (4 * (old_cost - writer_pool.at(w).cost)) {
+		return 0
+	}
+	const out_ = strs.brief(strs.slice(lines, 0, range_pool.at(loop_).head))
+	var brief5 = LentStrs(id = 0)
+	const unused11 = strs.extend(
+		out_,
+		brief5.hold(strs.with_place(
+			strs.from_places(before.copy()),
+			strs.place_at(lines, range_pool.at(loop_).head),
+		)),
+	)
+	const int list4 = writer_pool.at(w).out_
+	var i10 = 0
+	while i10 < strs.length(list4); i10 += 1 {
+		const l3 = strs.at(list4, i10).copy()
+		strs.push(
+			out_,
+			rewrite_loop__build_aarch64_asm_linear_sums__replace(
+				l3,
+				regex(604, "%\\d+%", ""),
+				regs,
+			),
+		)
+	}
+	var brief6 = LentStrs(id = 0)
+	const unused12 = strs.extend(
+		out_,
+		brief6.hold(strs.slice(lines, range_pool.at(loop_).back + 1)),
+	)
+	return out_
+}
+
+pub func rewrite_loop__build_aarch64_asm_linear_sums__filter = (
+	List<int> list,
+	int after_,
+	out int
+) {
+	const made = strs.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = strs.text(list.at_or(i, 0)).copy()
+		if xw_live(after_, r) {
+			strs.push_place(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}
+
+pub func rewrite_loop__build_aarch64_asm_linear_sums__read = (
+	int seen,
+	int written,
+	int now,
+	int w,
+	string r,
+	out int
+) {
+	var kept = 0
+	if !regexes.test(X_RE, r) {
+		refuse()
+		if failing() {
+			return 0
+		}
+	}
+	if failing() {
+		return 0
+	}
+	if !dicts.has_id(seen, strs.find_place(r)) && !dicts.has_id(written, strs.find_place(r)) {
+		const unused = dicts.add_id(seen, strs.place(r))
+		const unused2 = dicts.set_id(now, strs.place(r), value_(strs.place(r)))
+		const unused3 = dicts.set_id(writer_pool.at(w).holds, strs.place(r), value_(strs.place(r)))
+	}
+	return (if keep(
+		ref kept,
+		dicts.get_id(now, strs.find_place(r)),
+	) != 0 -> kept else -> refused_handle())
+}
+
+pub func rewrite_loop__build_aarch64_asm_linear_sums__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.at(list, i).copy()
+		made.push(strs.place(regexes.replace(regex(603, "^w(?=\\d)", ""), r, "x")))
+	}
+	return mv made
+}
+
+pub func rewrite_loop__build_aarch64_asm_linear_sums__filter_2 = (
+	List<int> list,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r_place = list.at_or(i, 0)
+		const r = strs.text(r_place).copy()
+		if regexes.test(regex(215, "^x\\d+$", ""), r) && r_place != N_x29 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_loop__build_aarch64_asm_linear_sums__map_2 = (
+	List<int> list,
+	int seen,
+	int written,
+	int now,
+	int w,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r_place = list.at_or(i, 0)
+		const r = strs.text(r_place).copy()
+		made.push(new_tuple_sh(
+			r_place,
+			rewrite_loop__build_aarch64_asm_linear_sums__read(seen, written, now, w, r),
+		))
+	}
+	return mv made
+}
+
+pub func rewrite_loop__build_aarch64_asm_linear_sums__filter_3 = (
+	int list,
+	string text,
+	int entry,
+	int after_,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r_place = strs.place_at(list, i)
+		const r = strs.text(r_place).copy()
+		const i2 = i
+		const all = list
+		if strs.index_of_place(
+			all,
+			r_place,
+		) == i2 && regexes.test(X_RE, r) && !regexes.test(regexes.compile("\\b[xw]\{text_slice(r, 1)}\\b", ""), text) && !xw_live(entry, r) && !xw_live(after_, r) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_loop__build_aarch64_asm_linear_sums__replace = (
+	string text,
+	int pattern,
+	Dict regs,
+	out string
+) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const m = strs.place_at(found, 0)
+		made += text_slice(text, from, match_index(found))
+		made += strs.text(regs.get_id(m))
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+// Bring the registers in `kept` up to `now`, each once nothing else still
+//  needs what it held.
+pub func finish = (int w, int kept, int now) {
+	var left = dict_plus_all(Dict(), finish__filter(kept, w, now))
+	if failing() {
+		return
+	}
+	while left.size() > 0 {
+		const next = finish__find(left.key_list(), w, left, now)
+		const r = (if next != NO_STR -> next.copy() else -> refused_text().copy())
+		if failing() {
+			return
+		}
+		writer_make(w, r, dicts.get_id(now, strs.find_place(r)))
+		if failing() {
+			return
+		}
+		const unused = left.delete_id(strs.find_place(r))
+	}
+	if failing() {
+		return
+	}
+}
+
+pub func finish__filter = (int list, int w, int now, mv out List<int>) {
+	var kept = 0
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.place_at(list, i)
+		if !same__build_aarch64_asm_linear_sums(
+			dicts.get_id(writer_pool.at(w).holds, r),
+			(if keep(ref kept, dicts.get_id(now, r)) != 0 -> kept else -> refused_handle()),
+		) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func finish__some_2 = (List<int> list, int now, int o, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const k = list.at_or(i, 0)
+		if dicts.has_id(sum_pool.at(dicts.get_id(now, o)).of_, k) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func finish__some = (List<int> list, string r, int held, int now, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const o_place = list.at_or(i, 0)
+		const o = strs.text(o_place).copy()
+		var brief1 = LentStrs(id = 0)
+		if o != r && finish__some_2(
+			strs.places(brief1.hold(dict_keys(sum_pool.at(held).of_))),
+			now,
+			o_place,
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func finish__find_each = (int w, Dict left, int now, string r, out bool) {
+	const held = dicts.get_id(writer_pool.at(w).holds, strs.find_place(r))
+	if held == 0 {
+		return true
+	}
+	return !finish__some(left.key_list(), r, held, now)
+}
+
+pub func finish__find = (List<int> list, int w, Dict left, int now, out string) {
+	var i = 0
+	while i < list.length; i += 1 {
+		if finish__find_each(w, left, now, strs.text(list.at_or(i, 0)).copy()) {
+			return strs.text(list.at_or(i, 0)).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Whether a loop has enough additions to look at.
+pub func has_work__build_aarch64_asm_linear_sums = (int t, int loop_, out bool) {
+	var n = 0
+	{
+		var i = range_pool.at(loop_).head + 1
+		while i < range_pool.at(loop_).back; i += 1 {
+			if regexes.test(regex(605, "^(?:add|sub|lsl) x", ""), strs.at(t, i)) {
+				n += 1
+			}
+
+		}
+	}
+	return n >= 4
+}
+
+// linear_sums over lines: returns `input` itself when nothing changed.
+pub func linear_sums_lines = (int input, out int) {
+	if !linear_sums_on {
+		return input
+	}
+	const out_ = strs.brief(strs.new())
+	var changed = false
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const start = tuple_nn_pool.at(parts_).f0
+		const end = tuple_nn_pool.at(parts_).f1
+		var chunk = strs.brief(strs.slice(input, start, end))
+		var tried = Dict()
+		while true {
+			const t = cold_blocks_lines__map(chunk)
+			const lent_t = LentStrs(id = t)
+			const next = linear_sums_lines__find_last(call_free_loops(t), tried, t)
+			if next == 0 {
+				break
+			}
+			tried.add_id(strs.place_at(t, range_pool.at(next).head))
+			const moved = rewrite_loop__build_aarch64_asm_linear_sums(chunk, next)
+			if failing() {
+				return 0
+			}
+			if moved != 0 {
+				chunk = moved
+				changed = true
+			}
+
+		}
+		if failing() {
+			return 0
+		}
+		var i2 = 0
+		while i2 < strs.length(chunk); i2 += 1 {
+			const l = strs.place_at(chunk, i2)
+			strs.push_place(out_, l)
+		}
+	}
+	if failing() {
+		return 0
+	}
+	return (if changed -> out_ else -> input)
+}
+
+pub func linear_sums_lines__find_last = (int list, Dict tried, int t, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const l = ints.at(list, i)
+		if !tried.has_id(strs.place_at(
+			t,
+			range_pool.at(l).head,
+		)) && has_work__build_aarch64_asm_linear_sums(t, l) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

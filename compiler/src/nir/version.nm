@@ -1,0 +1,674 @@
+import System
+import build_aarch64
+import build_js
+import runtime
+
+pub func new_scope = (int parent, out int) {
+	const built = scope_pool.add(Scope())
+	scope_pool.edit(built).vars = dicts.brief(dicts.new()) as int32
+	scope_pool.edit(built).parent = parent as int32
+	return built
+}
+
+pub func scope_lookup = (int this, int name, out string) {
+	const hit_place = dicts.get_id(scope_pool.at(this).vars, name)
+	const hit = strs.text(hit_place).copy()
+	if hit_place != 0 {
+		return hit.copy()
+	}
+	return (if scope_pool.at(this).parent != 0 -> scope_lookup(
+		scope_pool.at(this).parent,
+		name,
+	) else -> NO_STR)
+}
+
+// Innermost-wins flattening of the whole chain.
+pub func scope_flatten = (int this, out int) {
+	const flat = (if scope_pool.at(this).parent != 0 -> scope_flatten(scope_pool.at(this).parent) else -> dicts.new())
+	const int list = scope_pool.at(this).vars
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const k = dicts.key_id(list, entry)
+		const v = dicts.value(list, entry)
+		const unused = dicts.set_id(flat, k, v)
+	}
+	return flat
+}
+
+// True when any of the nodes carries checker-hoisted allocation computes,
+//  itself or in its expressions: a loop's or `switch` case's temps hang off
+//  its condition, and a lazy operand's off that operand. Only those
+//  statements need a scope snapshot attached.
+pub func has_hoisted = (int nodes, out bool) {
+	var seen = Dict()
+	return has_hoisted__some_2(nodes, ref seen)
+}
+
+pub func has_hoisted__some_2 = (int list, ref Dict seen, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if has_hoisted__walk(ref seen, ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func has_hoisted__walk = (ref Dict seen, int node, out bool) {
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object || seen.has_id(node) {
+		return false
+	}
+	seen.add_id(node)
+	if mixed.is_array(node) {
+		var brief1 = LentInts(id = 0)
+		return has_hoisted__some_2(brief1.hold(mixed.items(node)), ref seen)
+	}
+	if !object_has(node, N_node_type) {
+		return false
+	}
+	const allocs = mixed.items_of(mixed.ints(
+		node_shared_pool.at(mixed.as_node(node)).allocations,
+		KIND_NODE,
+	))
+	if allocs != 0 && ints.length(allocs) > 0 {
+		return true
+	}
+	const whole = (node)
+	const keys = object_keys(whole)
+	const lent_keys = LentStrs(id = keys)
+	const values = object_values(whole)
+	const lent_values = LentInts(id = values)
+	var i = 0
+	while i < strs.length(keys); i += 1 {
+		const key = strs.place_at(keys, i)
+		const value = ints.at(values, i)
+		if key != N_parent && key != N_scope && has_hoisted__walk(ref seen, value) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func new_versioner = (int multi, int sites, int params, out int) {
+	const built = versioner_pool.add(Versioner())
+	versioner_pool.edit(built).nested_depth = 0
+	versioner_pool.edit(built).multi = multi as int32
+	versioner_pool.edit(built).sites = sites as int32
+	// Root scope: params bind identity (their keys ARE their names — the
+	// prologue initializes them, they are never renamed).
+	versioner_pool.edit(built).scope = new_scope(0) as int32
+	var i = 0
+	while i < ints.length(params); i += 1 {
+		const p = ints.at(params, i)
+		const unused = dicts.set_id(
+			scope_pool.at((versioner_pool.at(built).scope as int)).vars,
+			name_type_is_variadic_rec_pool.at(p).name,
+			name_type_is_variadic_rec_pool.at(p).name,
+		)
+	}
+	return built
+}
+
+// `node`'s own computes, and those inside `exprs` (a control statement
+//  passes its conditions: its bodies' statements have their own).
+pub func versioner_hoist_scope = (int this, int node, int exprs = 0, out int) {
+	// With no ambiguous name every key is the source name.
+	if dicts.size(versioner_pool.at(this).multi) == 0 {
+		return 0
+	}
+	const own = mixed.items_of(any_allocations(node))
+	var brief1 = LentInts(id = 0)
+	const found_ = (own != 0 && ints.length(own) > 0) || has_hoisted((if exprs != 0 -> exprs else -> brief1.hold(ints.with(
+		ints.new(),
+		node,
+	))))
+	return (if found_ -> scope_flatten(versioner_pool.at(this).scope) else -> 0)
+}
+
+pub func versioner_expr = (int this, int e, out int) {
+	var kept = ""
+	match (kind_node_name_rec_pool.at(e).kind as int) {
+		case N_leaf {
+			if !has_name(kind_node_name_rec_pool.at(e).name) {
+				return e
+			}
+			return with_kind_node_name_rec_name(
+				copy_kind_node_name_rec(e),
+				(if keep_some(
+					ref kept,
+					scope_lookup(versioner_pool.at(this).scope, kind_node_name_rec_pool.at(e).name),
+				) -> strs.place(kept) else -> (kind_node_name_rec_pool.at(e).name as int)),
+			)
+		}
+		case N_binary {
+			return with_kind_node_name_rec_left_right(
+				copy_kind_node_name_rec(e),
+				versioner_expr(this, kind_node_name_rec_pool.at(e).left),
+				versioner_expr(this, kind_node_name_rec_pool.at(e).right),
+			)
+		}
+		case N_wrap {
+			return with_kind_node_name_rec_inner(
+				copy_kind_node_name_rec(e),
+				(if kind_node_name_rec_pool.at(e).inner != 0 -> versioner_expr(
+					this,
+					kind_node_name_rec_pool.at(e).inner,
+				) else -> 0),
+			)
+		}
+		case N_call {
+			return with_kind_node_name_rec_facts(
+				copy_kind_node_name_rec(e),
+				versioner_facts(this, kind_node_name_rec_pool.at(e).facts),
+			)
+		}
+		case N_method_call {
+			return with_kind_node_name_rec_receiver_facts(
+				copy_kind_node_name_rec(e),
+				versioner_expr(this, kind_node_name_rec_pool.at(e).receiver),
+				versioner_facts(this, kind_node_name_rec_pool.at(e).facts),
+			)
+		}
+		case N_path {
+			return with_kind_node_name_rec_receiver(
+				copy_kind_node_name_rec(e),
+				versioner_expr(this, kind_node_name_rec_pool.at(e).receiver),
+			)
+		}
+		case N_spawn {
+			return with_kind_node_name_rec_call(
+				copy_kind_node_name_rec(e),
+				versioner_expr(this, kind_node_name_rec_pool.at(e).call),
+			)
+		}
+		case N_flow {
+			return with_kind_node_name_rec(
+				copy_kind_node_name_rec(e),
+				(if kind_node_name_rec_pool.at(e).scrutinee != 0 -> versioner_expr(
+					this,
+					kind_node_name_rec_pool.at(e).scrutinee,
+				) else -> 0),
+				versioner_expr__map(kind_node_name_rec_pool.at(e).arms, this),
+				(if kind_node_name_rec_pool.at(e).otherwise != 0 -> versioner_stmts(
+					this,
+					kind_node_name_rec_pool.at(e).otherwise,
+					new_scope(versioner_pool.at(this).scope),
+				) else -> 0),
+			)
+		}
+		case N_other {
+			return e
+		}
+		case _ {
+		}
+	}
+	return 0
+}
+
+pub func versioner_expr__map = (int list, int this, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arm = ints.at(list, i)
+		ints.push(
+			made,
+			make_nir_arm_condition_branch(
+				condition = (if nir_arm_pool.at(arm).condition != 0 -> versioner_expr(
+					this,
+					nir_arm_pool.at(arm).condition,
+				) else -> 0),
+				branch = versioner_stmts(
+					this,
+					nir_arm_pool.at(arm).branch,
+					new_scope(versioner_pool.at(this).scope),
+				),
+			),
+		)
+	}
+	return made
+}
+
+pub func versioner_facts = (int this, int f, out int) {
+	return make_nir_call_facts(
+		args = versioner_facts__map(nir_call_facts_pool.at(f).args, this),
+		ref_arg_indices = (nir_call_facts_pool.at(f).ref_arg_indices as int),
+		swap_exprs = versioner_facts__map_2(nir_call_facts_pool.at(f).swap_exprs, this),
+	)
+}
+
+pub func versioner_facts__map = (int list, int this, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		ints.push(made, versioner_expr(this, a))
+	}
+	return made
+}
+
+pub func versioner_facts__map_2 = (int list, int this, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		ints.push(made, versioner_expr(this, s))
+	}
+	return made
+}
+
+pub func versioner_stmts = (int this, int list, int scope, out int) {
+	const int saved = versioner_pool.at(this).scope
+	versioner_pool.edit(this).scope = scope as int32
+	const result = versioner_stmts__map(list, this)
+	versioner_pool.edit(this).scope = saved as int32
+	return result
+}
+
+pub func versioner_stmts__map = (int list, int this, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		ints.push(made, versioner_stmt(this, s))
+	}
+	return made
+}
+
+pub func versioner_run = (int this, int body, out int) {
+	return versioner_stmts(this, body, versioner_pool.at(this).scope)
+}
+
+pub func versioner_stmt = (int this, int s, out int) {
+	var kept = ""
+	match (nir_stmt_base_pool.at(s).kind as int) {
+		case N_declare {
+			{
+				// The initializer (and swap replacement) evaluate BEFORE the
+				// declared name binds — `var x = x + 1` reads the OUTER x.
+				const init = (if nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init != 0 -> versioner_expr(
+					this,
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).init,
+				) else -> 0)
+				const swap_ = (if nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_ != 0 -> versioner_expr(
+					this,
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).swap_,
+				) else -> 0)
+				const hoist_ = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				)
+				const renamed = dicts.has_id(
+					versioner_pool.at(this).multi,
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name,
+				)
+				const key = (if renamed -> strs.text(nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).key).copy() else -> strs.text(nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name).copy())
+				if renamed {
+					const unused = dicts.set_id(
+						versioner_pool.at(this).sites,
+						strs.place(key),
+						make_versioned_site_source_nested(
+							source = strs.text(nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name),
+							nested = versioner_pool.at(this).nested_depth > 0,
+						),
+					)
+				}
+				const unused2 = dicts.set_id(
+					scope_pool.at((versioner_pool.at(this).scope as int)).vars,
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(s).decl as int)).name,
+					strs.place(key),
+				)
+				return make_nir_stmt_base_14(
+					kind = N_declare,
+					node = (nir_stmt_base_pool.at(s).node as int),
+					hoist_scope = hoist_,
+					decl = with_nir_declare_info(
+						copy_nir_declare_info(nir_stmt_base_pool.at(s).decl),
+						strs.place(key),
+						strs.place(key),
+						init,
+						swap_,
+					),
+				)
+			}
+		}
+		case N_assign {
+			return make_nir_stmt_base_15(
+				kind = N_assign,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+				target = versioner_expr(this, nir_stmt_base_pool.at(s).target),
+				rhs = versioner_expr(this, nir_stmt_base_pool.at(s).rhs),
+				operator = (nir_stmt_base_pool.at(s).operator as int),
+				swap_ = (if nir_stmt_base_pool.at(s).swap_ != 0 -> versioner_expr(
+					this,
+					nir_stmt_base_pool.at(s).swap_,
+				) else -> 0),
+			)
+		}
+		case N_eval {
+			return make_nir_stmt_base_16(
+				kind = N_eval,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+				expr = versioner_expr(this, nir_stmt_base_pool.at(s).expr),
+			)
+		}
+		case N_spawn {
+			return make_nir_stmt_base_17(
+				kind = N_spawn,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+				call = versioner_expr(this, nir_stmt_base_pool.at(s).call),
+			)
+		}
+		case N_anon_struct {
+			return make_nir_stmt_base_18(
+				kind = N_anon_struct,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+				fields = versioner_stmt__map(nir_stmt_base_pool.at(s).fields, this),
+			)
+		}
+		case N_return {
+			return make_nir_stmt_base_19(
+				kind = N_return,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+				value = (if nir_stmt_base_pool.at(s).value != 0 -> versioner_expr(
+					this,
+					nir_stmt_base_pool.at(s).value,
+				) else -> 0),
+			)
+		}
+		case N_break {
+			return make_nir_stmt_base_20(
+				kind = N_break,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+			)
+		}
+		case N_continue {
+			return make_nir_stmt_base_20(
+				kind = N_continue,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+			)
+		}
+		case N_exit {
+			return make_nir_stmt_base_21(
+				kind = N_exit,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+				message = nir_stmt_base_pool.at(s).message.copy(),
+			)
+		}
+		case N_raw {
+			return make_nir_stmt_base_22(
+				kind = N_raw,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+				code = nir_stmt_base_pool.at(s).code.copy(),
+			)
+		}
+		case N_opaque {
+			return make_nir_stmt_base_20(
+				kind = N_opaque,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+				),
+			)
+		}
+		case N_if {
+			return make_nir_stmt_base_23(
+				kind = N_if,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+					ints.with(
+						ints.brief(ints.new()),
+						mixed.node(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).cond as int)).node),
+					),
+				),
+				cond = versioner_expr(this, nir_stmt_base_pool.at(s).cond),
+				then_branch = versioner_stmts(
+					this,
+					nir_stmt_base_pool.at(s).then_branch,
+					new_scope(versioner_pool.at(this).scope),
+				),
+				else_branch = versioner_stmts(
+					this,
+					nir_stmt_base_pool.at(s).else_branch,
+					new_scope(versioner_pool.at(this).scope),
+				),
+			)
+		}
+		case N_while {
+			// The condition and update evaluate in the ENCLOSING scope —
+			// body declarations are not visible to either.
+			return make_nir_stmt_base_24(
+				kind = N_while,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+					ints.with(
+						ints.brief(ints.new()),
+						mixed.node(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).cond as int)).node),
+					),
+				),
+				cond = versioner_expr(this, nir_stmt_base_pool.at(s).cond),
+				body = versioner_stmts(
+					this,
+					nir_stmt_base_pool.at(s).body,
+					new_scope(versioner_pool.at(this).scope),
+				),
+				update = (if nir_stmt_base_pool.at(s).update != 0 -> versioner_stmt(
+					this,
+					nir_stmt_base_pool.at(s).update,
+				) else -> 0),
+			)
+		}
+		case N_for {
+			{
+				// The item name is resolve-only (no declare binds it): when an
+				// outer binding shares the name, item reads/defs join that
+				// binding's key — the same conservative merge as before; a
+				// fresh item name stays plain.
+				const item_name = (if keep_some(
+					ref kept,
+					scope_lookup(versioner_pool.at(this).scope, nir_stmt_base_pool.at(s).item_name),
+				) -> kept.copy() else -> strs.text(nir_stmt_base_pool.at(s).item_name).copy())
+				return make_nir_stmt_base_25(
+					kind = N_for,
+					node = (nir_stmt_base_pool.at(s).node as int),
+					hoist_scope = versioner_hoist_scope(
+						this,
+						mixed.node(nir_stmt_base_pool.at(s).node),
+						ints.with(
+							ints.brief(ints.new()),
+							mixed.node(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).list as int)).node),
+						),
+					),
+					item_name = strs.place(item_name),
+					list = (if nir_stmt_base_pool.at(s).list != 0 -> versioner_expr(
+						this,
+						nir_stmt_base_pool.at(s).list,
+					) else -> 0),
+					body = versioner_stmts(
+						this,
+						nir_stmt_base_pool.at(s).body,
+						new_scope(versioner_pool.at(this).scope),
+					),
+					update = (if nir_stmt_base_pool.at(s).update != 0 -> versioner_stmt(
+						this,
+						nir_stmt_base_pool.at(s).update,
+					) else -> 0),
+				)
+			}
+		}
+		case N_switch_match {
+			return make_nir_stmt_base_26(
+				kind = N_switch_match,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+					ints.extend(
+						ints.with(
+							ints.brief(ints.new()),
+							mixed.node(kind_node_name_rec_pool.at((nir_stmt_base_pool.at(s).scrutinee as int)).node),
+						),
+						mixed.items_of(mixed.ints(
+							ints.from_list(versioner_stmt__map_2(
+								nir_stmt_base_pool.at(s).arms,
+								this,
+							)),
+							KIND_NODE,
+						)),
+					),
+				),
+				scrutinee = (if nir_stmt_base_pool.at(s).scrutinee != 0 -> versioner_expr(
+					this,
+					nir_stmt_base_pool.at(s).scrutinee,
+				) else -> 0),
+				arms = versioner_expr__map(nir_stmt_base_pool.at(s).arms, this),
+				otherwise = (if nir_stmt_base_pool.at(s).otherwise != 0 -> versioner_stmts(
+					this,
+					nir_stmt_base_pool.at(s).otherwise,
+					new_scope(versioner_pool.at(this).scope),
+				) else -> 0),
+			)
+		}
+		case N_async_block {
+			return make_nir_stmt_base_27(
+				kind = N_async_block,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				hoist_scope = versioner_hoist_scope(
+					this,
+					mixed.node(nir_stmt_base_pool.at(s).node),
+					ints.brief(ints.new()),
+				),
+				body = versioner_stmts(
+					this,
+					nir_stmt_base_pool.at(s).body,
+					new_scope(versioner_pool.at(this).scope),
+				),
+			)
+		}
+		case N_block {
+			return make_nir_stmt_base_9(
+				kind = N_block,
+				node = (nir_stmt_base_pool.at(s).node as int),
+				body = versioner_stmts(
+					this,
+					nir_stmt_base_pool.at(s).body,
+					new_scope(versioner_pool.at(this).scope),
+				),
+			)
+		}
+		case N_nested_func {
+			{
+				// The nested body closes over the enclosing scope (its reads of
+				// outer names must land on the right keys) but its own params
+				// and declares are its own unit — recorded `nested` so the
+				// planner never grants them registers here.
+				const child = new_scope(versioner_pool.at(this).scope)
+				const int list = nir_stmt_base_pool.at(s).params
+				var i = 0
+				while i < ints.length(list); i += 1 {
+					const p = ints.at(list, i)
+					const unused3 = dicts.set_id(
+						scope_pool.at(child).vars,
+						name_type_is_variadic_rec_pool.at(p).name,
+						name_type_is_variadic_rec_pool.at(p).name,
+					)
+				}
+				versioner_pool.edit(this).nested_depth += 1
+				const result = make_nir_stmt_base_28(
+					kind = N_nested_func,
+					node = (nir_stmt_base_pool.at(s).node as int),
+					hoist_scope = versioner_hoist_scope(
+						this,
+						mixed.node(nir_stmt_base_pool.at(s).node),
+						ints.brief(ints.new()),
+					),
+					name = (nir_stmt_base_pool.at(s).name as int),
+					label_name = (nir_stmt_base_pool.at(s).label_name as int),
+					params = (nir_stmt_base_pool.at(s).params as int),
+					body = versioner_stmts(this, nir_stmt_base_pool.at(s).body, child),
+				)
+				versioner_pool.edit(this).nested_depth -= 1
+				return result
+			}
+		}
+		case _ {
+		}
+	}
+	return 0
+}
+
+pub func versioner_stmt__map = (int list, int this, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		ints.push(made, make_expr_rec_expr(expr = versioner_expr(this, expr_rec_pool.at(f2).expr)))
+	}
+	return made
+}
+
+pub func versioner_stmt__map_2 = (int list, int this, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arm = ints.at(list, i)
+		made.push(kind_node_name_rec_pool.at((nir_arm_pool.at(arm).condition as int)).node)
+	}
+	return mv made
+}
+
+// Rename a lowered function's ambiguous declarations to their site keys.
+// `multi` holds every source name declared more than once anywhere in the
+// body (the caller derives it from the original traffic's `decl_counts`) —
+// names outside it bind identity, keeping the view byte-equal to `nir`.
+pub func version_function = (int nir, int multi, out int) {
+	const sites = dicts.brief(dicts.new())
+	const v = new_versioner(multi, sites, nir_function_pool.at(nir).params)
+	return make_versioned_function_renamed_sites(
+		renamed = with_nir_function_body(
+			copy_nir_function(nir),
+			versioner_run(v, nir_function_pool.at(nir).body),
+		),
+		sites = sites,
+	)
+}

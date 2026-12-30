@@ -1,0 +1,1526 @@
+import System
+import build_aarch64::utils
+import runtime
+
+// NEON lowering for planned elementwise Buffer loops (ASM_PLAN phase 4).
+//
+// Given a soundness-checked `NeonPlan`, emits a vector loop that runs
+// BEFORE the loop's ordinary scalar emission — the scalar loop then
+// executes unchanged as the tail, covering the remainder the vector loop
+// leaves. Per-element results are bit-identical to the scalar loop: the
+// same operations per element in the same order, just a group at a time.
+//
+// Element kinds (descriptor from the Buffer method pair): f64 via
+// load_float/store_float (`.2d`), 8-byte int via load_int/store_int
+// (`.2d`, wrap-exact + - * and lane-wise & | ^), 4-byte int via load/store
+// (`.4s`).
+//
+// Shape (L = fresh `.Lneon_N` label, G = group elements = 2 or 4):
+//
+//     // preheader
+//     ldr x11, [u_slot+8]        ← one data-pointer load per Buffer
+//     build_node(bound) → x0     ← N (leaf var or literal)
+//     mov x9, x0
+//     asr x9, x9, #log2(G)       ← lim = floor(N / G) groups
+//     bic x9, x9, #1             ← rounded to whole unrolled double-groups
+//     mov x10, #0                ← counter (GROUP units)
+//     L:
+//     cmp x10, x9
+//     b.hs L_end
+//       <lanes at [xK, x10, lsl #4]>     ← first group
+//     add x14, x10, #1
+//       <lanes at [xK, x14, lsl #4]>     ← second group (unroll-by-2)
+//     add x10, x10, #2
+//     b L
+//     L_end:
+//     lsl x0, x10, #log2(G)      ← i = groups × G
+//     emit_var_store(i ← x0)     ← scalar tail continues where the vector
+//                                  loop stopped
+//
+// (Q-register register-offset addressing only encodes scale #0/#4, so the
+// counter runs in 16-byte group units and the scaled index addresses the
+// group directly — element i is groups*G.)
+//
+// Straight-line lane-group peel (plan.peel > 0): before the counted loop,
+// the plan runs ONCE over `peel` whole groups with ZERO loop machinery —
+// the fixed-trip lane-compute shape (4 × `.2d` = the references' 8-lane
+// f64 vectors). A value-level allocation gives every lane temp one cell
+// register per group (v0–v7, v16–v23), ops read cells/splats directly (no staging
+// movs), and loads/stores address the group by immediate offset
+// (`ldr q0, [x11, #16]`). A runtime bound guards the block with one
+// compare+branch (`bound < peel*G + max_shift` skips it, x10 starts at 0
+// instead of `peel`); the counted loop resumes at group `peel` either way,
+// so big-N loops keep full vector coverage and no element is computed
+// twice. The scalar tail is unchanged. A reduction computes its operand
+// per group into partial cells, folds them as a tree and then into its
+// accumulator, which the counted loop (if any) keeps accumulating into.
+//
+// Register discipline: the vector loop contains NO calls, so the
+// scratches x9–x17 and v0–v15 are stable across iterations (the prologue
+// saves the d8–d15 a function names, and one that holds a float of the
+// function's own is swapped for a free v24–v31: see claim_scratch);
+// the loop never touches callee-saved registers, promoted-variable
+// registers (x19-x28 / d8-d11 pools), or the frame-slot machinery — the
+// only frame access is the standard `emit_var_store` for the induction
+// sync. Per-lane temps live in v4–v7, then v16–v19; nested binary operands spill to
+// v14→v11 by depth (max depth 4, enforced by the planner). Everything is
+// reg or reg+scaled-index addressing, so the phase-1 validator and the
+// phase-2 frame-slot optimizer see only shapes already in their contracts.
+//
+// The kill-switch exists for the NIR byte-identity A/B harness: the
+// vectorizer intentionally changes output, so the harness holds it off
+// while proving the emission seam itself is a pure re-encoding.
+pub var neon_vectorization_on = false
+pub var neon_counter = NO_INT
+// Buffer data pointers are pinned here (x11..x13, x15, then x16 when no
+//  shifted pointer wants it); x9 = limit, x10 = index, x14 = second unrolled
+//  group index.
+pub var BUFFER_PTR_REGS = 0
+// Vector accumulator registers (planner caps at 2 reductions).
+pub var REDUCTION_REGS = 0
+// Per-lane temp result registers (planner caps at 8 temps).
+pub var TEMP_REGS = 0
+// The register each of v8–v15 stands for in the loop being emitted.
+pub var scratch_regs = 0
+// --- Straight-line lane-group peel ------------------------------------------
+//
+// The peel runs the plan once over `peel` whole groups before the counted
+// loop, straight-line. Register file:
+//
+// - v0–v7, then v16–v23: value CELLS — lane temp t (def order) × group g, then each
+//   reduction's per-group partials, take the bank's registers in order,
+//   skipping the live accumulators (v2, and v3 with two reductions). The
+//   counted loop's own temp regs (v4–v7) are dead by the time it resumes
+//   at group `peel`, so the peel may claim the rest of the bank.
+// - v15→v11: operand slots, indexed by lane-op depth (depth d writes the
+//   subtree's slot v{15-d}); the planner caps peel depth at 3 so slots
+//   never reach the splat regs below.
+// - v9/v10: shared preheader splats (scalars, and literals on peel plans).
+// - v8: untouched (the counted loop's FMA park).
+//
+// The evaluator RETURNS the register holding the value, so leaf operands
+// (loads materialize into their slot, temps/splats are their own cells)
+// reach an op with no staging mov, and a store whose value is already a
+// cell or splat stores straight from it.
+pub var PEEL_CELL_REGS = 0
+// Per-plan preheader splats of loop-invariant scalar operands. plan_common
+// classifies every local/param never defined in the loop as a "scalar" leaf,
+// so each distinct one materializes ONCE into a dedicated v register (v9,
+// v10) and references inside the loop become a single mov — instead of
+// rebuilding the scalar (slot load / promoted d-reg / bit-pattern param
+// move) plus a dup per reference per group.
+pub const MAX_SPLATS = 2
+
+pub func init_build_aarch64_neon_emit = () {
+	neon_vectorization_on = true
+	neon_counter = 0
+	BUFFER_PTR_REGS = strs.of_places(N_x11, N_x12, N_x13, N_x15, N_x16)
+	REDUCTION_REGS = strs.of_places(N_v2, N_v3)
+	TEMP_REGS = strs.of_places(N_v4, N_v5, N_v6, N_v7, N_v16, N_v17, N_v18, N_v19)
+	scratch_regs = strs.new()
+	PEEL_CELL_REGS = init__map_10(list_of(0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23))
+}
+
+pub func neon_vectorization_enabled = (out bool) {
+	return neon_vectorization_on
+}
+
+pub func set_neon_vectorization_enabled = (bool enabled_) {
+	neon_vectorization_on = enabled_
+}
+
+pub func reset_neon_counter = () {
+	neon_counter = 0
+}
+
+pub func scratch_reg__build_aarch64_neon_emit = (int n, out string) {
+	var kept = ""
+	return (if keep_some(ref kept, strs.at(scratch_regs, n - 8)) -> kept.copy() else -> "v\{n}")
+}
+
+// Choose the loop's v8–v15 scratch. A float the function keeps in d8–d15 can
+// live across the loop, so its register is left alone and a v24–v31 that holds
+// nothing takes its place. Whatever is live here was written earlier in the
+// function's text or is bound to a register, so those are the ones in use.
+// False when there aren't enough: the loop stays scalar.
+pub func claim_scratch = (int plan, int status, out bool) {
+	var taken = Dict()
+	// An earlier loop's splat (a load of dN, then `dup vN.2d, vN.d[0]`) is done
+	// with its register.
+	const text = regexes.replace(
+		regex(961, "[^\\n]*\\n+dup v(\\d+)\\.2d, v\\1\\.d\\[0\\]", "g"),
+		status_pool.at(status).code,
+		"",
+	)
+	const list = regexes.match_all(regex(501, "\\bd(\\d+)\\b", "g"), text)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		taken.add_id(text_to_number(strs.at(m, 1)))
+	}
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentInts(id = 0)
+	var brief3 = LentStrs(id = 0)
+	const bound = list_joined(
+		list_joined(
+			strs.places(brief1.hold(dict_strs(status_pool.at(status).register_allocations))),
+			claim_scratch__map(ints.to_list(brief2.hold(dict_values(status_pool.at(status).nir_site_allocs)))),
+		),
+		strs.places(brief3.hold(dict_keys(status_pool.at(status).slp_pair_vregs))),
+	)
+	var i2 = 0
+	while i2 < bound.length; i2 += 1 {
+		const reg = strs.text(bound.at_or(i2, 0)).copy()
+		if regexes.test(regex(962, "^[dv]", ""), reg) {
+			taken.add_id(text_to_number(text_slice(reg, 1)))
+		}
+	}
+	var spare = claim_scratch__filter(list_of(31, 30, 29, 28, 27, 26, 25, 24), taken)
+	const regs = strs.new()
+	// v8 only parks a fused multiply-add's sum.
+	{
+		var n = 8
+		while n <= 15; n += 1 {
+			const own = !taken.has_id(n) || (n == 8 && !neon_plan_pool.at(plan).fma_contract)
+			const reg2 = (if own -> n else -> list_shift_number(ref spare))
+			if reg2 == NO_INT {
+				return false
+			}
+			strs.push(regs, "v\{reg2}")
+
+		}
+	}
+	scratch_regs = regs
+	return true
+}
+
+pub func claim_scratch__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const a = list.at_or(i, 0)
+		made.push(name_reg_rec_pool.at(a).reg)
+	}
+	return mv made
+}
+
+pub func claim_scratch__filter = (List<int> list, Dict taken, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, NO_INT)
+		if !taken.has_id(n) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// Nested binary spill registers by depth (depth 1 → v14 … depth 4 → v11).
+pub func spill_reg = (int depth, out string) {
+	return scratch_reg__build_aarch64_neon_emit(15 - depth)
+}
+
+pub func lane_reg_of = (int name, int plan, out string) {
+	var kept = ""
+	// Planner assigns temp registers in def order.
+	var temps = List<int>()
+	const int list = neon_plan_pool.at(plan).lanes
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const l = ints.at(list, i)
+		if (kind_name_value_rec_pool.at(l).kind as int) == N_temp_def {
+			if !temps.contains(kind_name_value_rec_pool.at(l).name) {
+				temps.push(kind_name_value_rec_pool.at(l).name)
+			}
+		}
+	}
+	const idx = list_index_of(temps, name)
+	return (if keep_some(ref kept, strs.at(TEMP_REGS, idx)) -> kept.copy() else -> "v4")
+}
+
+// Low-half d-register of a v-register (dN aliases vN.d[0]).
+pub func d_of = (string vreg, out string) {
+	return "d\{text_slice(vreg, 1)}"
+}
+
+// Cell registers for the peel, one per group: each lane temp's (temps
+//  the plan inlines into their single consumer get none), then each
+//  reduction's partials (keyed `%name`). The accumulators stay out.
+pub func peel_cells = (int plan, int acc_regs, mv out Dict) {
+	var brief1 = LentStrs(id = 0)
+	const live = dict_plus_all(Dict(), strs.places(brief1.hold(dict_strs(acc_regs))))
+	const bank = peel_cells__filter(PEEL_CELL_REGS, live)
+	var cells = Dict()
+	var next = 0
+	const int list = neon_plan_pool.at(plan).lanes
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const l = ints.at(list, i)
+		if (kind_name_value_rec_pool.at(l).kind as int) != N_temp_def || cells.has_id(kind_name_value_rec_pool.at(l).name) {
+			continue
+		}
+		if strs.includes_place(
+			neon_plan_pool.at(plan).peel_inline,
+			kind_name_value_rec_pool.at(l).name,
+		) {
+			continue
+		}
+		peel_cells__take(ref cells, bank, ref next, plan, kind_name_value_rec_pool.at(l).name)
+	}
+	const int list2 = neon_plan_pool.at(plan).lanes
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const l2 = ints.at(list2, i2)
+		if (kind_name_value_rec_pool.at(l2).kind as int) == N_reduction {
+			peel_cells__take(
+				ref cells,
+				bank,
+				ref next,
+				plan,
+				strs.place("%\{strs.text(kind_name_value_rec_pool.at(l2).name)}"),
+			)
+		}
+	}
+	return mv cells
+}
+
+pub func init__map_10 = (List<int> list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, NO_INT)
+		strs.push(made, "v\{n}")
+	}
+	return made
+}
+
+pub func peel_cells__filter = (int list, Dict live, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.place_at(list, i)
+		if !live.has_id(r) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func peel_cells__take = (ref Dict cells, List<int> bank, ref int next, int plan, int key) {
+	cells.set_id(key, strs.from_places(list_slice(bank, next, next + neon_plan_pool.at(plan).peel)))
+	next += neon_plan_pool.at(plan).peel
+}
+
+// Operand slot for lane-op depth `depth` (0 → v15 … 4 → v11).
+pub func peel_slot = (int depth, out string) {
+	return scratch_reg__build_aarch64_neon_emit(15 - depth)
+}
+
+pub func splat_reg = (int n, out string) {
+	return scratch_reg__build_aarch64_neon_emit(9 + n)
+}
+
+pub func scalar_splat_reg = (int e, ref Dict splats, out string) {
+	const held_place = splats.get_id(k_buffer_node_rec_pool.at(e).name)
+	const held = strs.text(held_place).copy()
+	if has_name(held_place) {
+		return held.copy()
+	}
+	if splats.size() >= MAX_SPLATS {
+		return NO_STR.copy()
+	}
+	const reg = splat_reg(splats.size())
+	splats.set_id(k_buffer_node_rec_pool.at(e).name, strs.place(reg))
+	return reg.copy()
+}
+
+pub func emit_lane_expr = (
+	int e,
+	int status,
+	int plan,
+	Dict buffer_regs,
+	Dict shifted_regs,
+	string idx,
+	int depth,
+	string target,
+	ref Dict splats
+) {
+	var kept = ""
+	match (k_buffer_node_rec_pool.at(e).k as int) {
+		case N_load {
+			{
+				const key = "\{strs.text(k_buffer_node_rec_pool.at(e).buffer)} \{k_buffer_node_rec_pool.at(e).shift}"
+				const shifted_place = shifted_regs.get_id(strs.find_place(key))
+				const shifted = strs.text(shifted_place).copy()
+				if has_name(shifted_place) {
+					emit_asm(
+						status,
+						"ldr q\{text_slice(target, 1)}, [\{shifted}, \{idx}, lsl #4]\n",
+					)
+				} else {
+					const reg = (if keep_some(
+						ref kept,
+						strs.text(buffer_regs.get_id(k_buffer_node_rec_pool.at(e).buffer)),
+					) -> kept.copy() else -> "x11")
+					emit_asm(status, "ldr q\{text_slice(target, 1)}, [\{reg}, \{idx}, lsl #4]\n")
+				}
+				return
+			}
+		}
+		case N_lit, N_scalar {
+			{
+				// Loop-invariant scalars ride their preheader splat: one mov per
+				// reference instead of rebuild + dup. (Literals stay per-reference
+				// — fmov is as cheap as the mov and hoisting every distinct
+				// constant would exhaust the two splat registers.)
+				if (k_buffer_node_rec_pool.at(e).k as int) == N_scalar {
+					const splat = scalar_splat_reg(e, ref splats)
+					if has_text(splat) {
+						emit_asm(status, "mov \{target}.16b, \{splat}.16b\n")
+						return
+					}
+				}
+				// Materialize the scalar value, then splat it across the group's
+				// lanes. Floats ride the scalar float-operand path (slots,
+				// promoted d-regs, bit-pattern param regs) into the target's
+				// low half; ints ride the ordinary value path into x0.
+				if elem_desc_pool.at(neon_plan_pool.at(plan).elem).float_ {
+					build_float_operand(k_buffer_node_rec_pool.at(e).node, d_of(target), status)
+					emit_asm(status, "dup \{target}.2d, \{target}.d[0]\n")
+				} else {
+					build_node__build_aarch64_build_node(k_buffer_node_rec_pool.at(e).node, status)
+					ensure_newline(status)
+					emit_asm(
+						status,
+						"dup \{target}.\{strs.text(elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr)}, \{(if (elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr as int) == N_2d -> "x0" else -> "w0")}\n",
+					)
+				}
+				return
+			}
+		}
+		case N_temp {
+			{
+				emit_asm(
+					status,
+					"mov \{target}.16b, \{lane_reg_of(k_buffer_node_rec_pool.at(e).name, plan)}.16b\n",
+				)
+				return
+			}
+		}
+		case N_op {
+			{
+				// FMA contraction (fast_math): fuse `c ± n*m` into fmla/fmls.
+				// fmla vd, vn, vm → vd += vn*vm; fmls → vd -= vn*vm — so `+`
+				// contracts with the mul on either side, `-` only with the mul
+				// on the right (left-mul `-` = n*m - c has no accumulate form).
+				// c parks in v8 — dedicated (v2/v3 reductions, v4–v7 temps,
+				// v11–v14 op spills), so reduction operands stay conflict-free.
+				if neon_plan_pool.at(plan).fma_contract && elem_desc_pool.at(neon_plan_pool.at(plan).elem).float_ && ((k_buffer_node_rec_pool.at(e).op as int) == N_840 || (k_buffer_node_rec_pool.at(e).op as int) == N_841) {
+					const left_mul = emit_lane_expr__mul_of(k_buffer_node_rec_pool.at(e).left)
+					const right_mul = (if left_mul != 0 -> 0 else -> emit_lane_expr__mul_of(k_buffer_node_rec_pool.at(e).right))
+					const mul = (if left_mul != 0 -> left_mul else -> right_mul)
+					if mul != 0 && ((k_buffer_node_rec_pool.at(e).op as int) == N_840 || left_mul == 0) {
+						emit_lane_expr(
+							(if left_mul != 0 -> (k_buffer_node_rec_pool.at(e).right as int) else -> (k_buffer_node_rec_pool.at(e).left as int)),
+							status,
+							plan,
+							buffer_regs,
+							shifted_regs,
+							idx,
+							depth + 1,
+							"v0",
+							ref splats,
+						)
+						emit_asm(
+							status,
+							"mov \{scratch_reg__build_aarch64_neon_emit(8)}.16b, v0.16b\n",
+						)
+						emit_lane_expr(
+							k_buffer_node_rec_pool.at(mul).left,
+							status,
+							plan,
+							buffer_regs,
+							shifted_regs,
+							idx,
+							depth + 1,
+							"v0",
+							ref splats,
+						)
+						emit_asm(status, "mov \{spill_reg(depth + 1)}.16b, v0.16b\n")
+						emit_lane_expr(
+							k_buffer_node_rec_pool.at(mul).right,
+							status,
+							plan,
+							buffer_regs,
+							shifted_regs,
+							idx,
+							depth + 1,
+							"v0",
+							ref splats,
+						)
+						emit_asm(status, "mov v1.16b, v0.16b\n")
+						emit_asm(status, "mov v0.16b, \{spill_reg(depth + 1)}.16b\n")
+						emit_asm(
+							status,
+							"\{(if (k_buffer_node_rec_pool.at(e).op as int) == N_840 -> "fmla" else -> "fmls")} \{scratch_reg__build_aarch64_neon_emit(8)}.2d, v0.2d, v1.2d\n",
+						)
+						emit_asm(
+							status,
+							"mov \{target}.16b, \{scratch_reg__build_aarch64_neon_emit(8)}.16b\n",
+						)
+						return
+					}
+				}
+				// Leaf operands load/materialize directly into their operand
+				// register, so a leaf side costs no staging mov. When the RIGHT
+				// side is a leaf, evaluate the (possibly compound) left into v0,
+				// the leaf straight into v1, and operate — no spill/restore. The
+				// compound-left recursion may itself use v1, but it has finished
+				// by the time the leaf lands there. Every other shape keeps the
+				// classic dance: left → spill, right → v1, restore, operate.
+				const right_is_leaf = (k_buffer_node_rec_pool.at((k_buffer_node_rec_pool.at(e).right as int)).k as int) != N_op
+				if right_is_leaf {
+					emit_lane_expr(
+						k_buffer_node_rec_pool.at(e).left,
+						status,
+						plan,
+						buffer_regs,
+						shifted_regs,
+						idx,
+						depth + 1,
+						"v0",
+						ref splats,
+					)
+					emit_lane_expr(
+						k_buffer_node_rec_pool.at(e).right,
+						status,
+						plan,
+						buffer_regs,
+						shifted_regs,
+						idx,
+						depth,
+						"v1",
+						ref splats,
+					)
+				} else {
+					emit_lane_expr(
+						k_buffer_node_rec_pool.at(e).left,
+						status,
+						plan,
+						buffer_regs,
+						shifted_regs,
+						idx,
+						depth + 1,
+						"v0",
+						ref splats,
+					)
+					emit_asm(status, "mov \{spill_reg(depth)}.16b, v0.16b\n")
+					emit_lane_expr(
+						k_buffer_node_rec_pool.at(e).right,
+						status,
+						plan,
+						buffer_regs,
+						shifted_regs,
+						idx,
+						depth + 1,
+						"v0",
+						ref splats,
+					)
+					emit_asm(status, "mov v1.16b, v0.16b\n")
+					emit_asm(status, "mov v0.16b, \{spill_reg(depth)}.16b\n")
+				}
+				const parts_ = lane_op(
+					k_buffer_node_rec_pool.at(e).op,
+					neon_plan_pool.at(plan).elem,
+				)
+				const mnemonic = strs.text(mnemonic_arr_rec_pool.at(parts_).mnemonic).copy()
+				const arr = strs.text(mnemonic_arr_rec_pool.at(parts_).arr).copy()
+				emit_asm(status, "\{mnemonic} v0.\{arr}, v0.\{arr}, v1.\{arr}\n")
+				if target != "v0" {
+					emit_asm(status, "mov \{target}.16b, v0.16b\n")
+				}
+				return
+			}
+		}
+		case _ {
+		}
+	}
+	const _exhaustive = e
+	_exhaustive
+}
+
+pub func emit_lane_expr__mul_of = (int x, out int) {
+	return (if (k_buffer_node_rec_pool.at(x).k as int) == N_op && (k_buffer_node_rec_pool.at(x).op as int) == N_981 -> x else -> 0)
+}
+
+pub func lane_op = (int op, int elem, out int) {
+	if elem_desc_pool.at(elem).float_ {
+		match op {
+			case N_840 {
+				return make_mnemonic_arr_rec_mnemonic_arr(
+					mnemonic = N_fadd,
+					arr = (elem_desc_pool.at(elem).arr as int),
+				)
+			}
+			case N_841 {
+				return make_mnemonic_arr_rec_mnemonic_arr(
+					mnemonic = N_fsub,
+					arr = (elem_desc_pool.at(elem).arr as int),
+				)
+			}
+			case N_981 {
+				return make_mnemonic_arr_rec_mnemonic_arr(
+					mnemonic = N_fmul,
+					arr = (elem_desc_pool.at(elem).arr as int),
+				)
+			}
+			case _ {
+				return make_mnemonic_arr_rec_mnemonic_arr(
+					mnemonic = N_fdiv,
+					arr = (elem_desc_pool.at(elem).arr as int),
+				)
+			}
+		}
+	}
+	match op {
+		case N_840 {
+			return make_mnemonic_arr_rec_mnemonic_arr(
+				mnemonic = N_add,
+				arr = (elem_desc_pool.at(elem).arr as int),
+			)
+		}
+		case N_841 {
+			return make_mnemonic_arr_rec_mnemonic_arr(
+				mnemonic = N_sub,
+				arr = (elem_desc_pool.at(elem).arr as int),
+			)
+		}
+		case N_981 {
+			return make_mnemonic_arr_rec_mnemonic_arr(
+				mnemonic = N_mul,
+				arr = (elem_desc_pool.at(elem).arr as int),
+			)
+		}
+		case N_1025 {
+			return make_mnemonic_arr_rec_mnemonic_arr(mnemonic = N_and, arr = N_16b)
+		}
+		case N_1026 {
+			return make_mnemonic_arr_rec_mnemonic_arr(mnemonic = N_orr, arr = N_16b)
+		}
+		case _ {
+			return make_mnemonic_arr_rec_mnemonic_arr(mnemonic = N_eor, arr = N_16b)
+		}
+	}
+	return 0
+}
+
+// Peel expression evaluation (straight-line lane-group shape). Returns the
+// register holding the group-`group` value of `e`, writing it to `target`
+// only when materialization is needed — temps are their own cell registers,
+// pooled scalars/literals are returned as-is, and loads land in the target
+// slot, so an op's operands usually need no staging mov at all.
+//
+// `cse` is the caller-op's load cache: an op creates one map shared by its
+// two children, so `(zr.load + zr.load)` issues one load. Nested ops make
+// their own (a sibling's slots may be overwritten; cross-subtree reuse
+// would be stale).
+pub func emit_peel_expr = (
+	int e,
+	int status,
+	int plan,
+	Dict buffer_regs,
+	Dict shifted_regs,
+	int group,
+	string target,
+	int depth,
+	Dict splats,
+	Dict cells,
+	Dict defs_,
+	int cse,
+	out string
+) {
+	var kept = ""
+	var kept2 = ""
+	var kept3 = ""
+	match (k_buffer_node_rec_pool.at(e).k as int) {
+		case N_load {
+			{
+				const key = "\{strs.text(k_buffer_node_rec_pool.at(e).buffer)} \{k_buffer_node_rec_pool.at(e).shift} \{group}"
+				const hit_place = dicts.get_id(cse, strs.find_place(key))
+				const hit = strs.text(hit_place).copy()
+				if has_name(hit_place) {
+					return hit.copy()
+				}
+				const base = (if keep_some(
+					ref kept2,
+					(if keep_some(
+						ref kept,
+						strs.text(shifted_regs.get_id(strs.find_place("\{strs.text(k_buffer_node_rec_pool.at(e).buffer)} \{k_buffer_node_rec_pool.at(e).shift}"))),
+					) -> kept.copy() else -> strs.text(buffer_regs.get_id(k_buffer_node_rec_pool.at(e).buffer)).copy()),
+				) -> kept2.copy() else -> "x11")
+				emit_asm(status, "ldr q\{text_slice(target, 1)}, [\{base}, #\{group * 16}]\n")
+				const unused = dicts.set_id(cse, strs.place(key), strs.place(target))
+				return target.copy()
+			}
+		}
+		case N_lit, N_scalar {
+			{
+				const key2 = (if (k_buffer_node_rec_pool.at(e).k as int) == N_scalar -> strs.text(k_buffer_node_rec_pool.at(e).name).copy() else -> "#\{strs.text(node_pool.at((k_buffer_node_rec_pool.at(e).node as int)).value_text)}")
+				const splat_place = splats.get_id(strs.find_place(key2))
+				const splat = strs.text(splat_place).copy()
+				if has_name(splat_place) {
+					return splat.copy()
+				}
+				// Unpooled fallback: materialize into the target slot per group.
+				if elem_desc_pool.at(neon_plan_pool.at(plan).elem).float_ {
+					build_float_operand(k_buffer_node_rec_pool.at(e).node, d_of(target), status)
+					emit_asm(status, "dup \{target}.2d, \{target}.d[0]\n")
+				} else {
+					build_node__build_aarch64_build_node(k_buffer_node_rec_pool.at(e).node, status)
+					ensure_newline(status)
+					emit_asm(
+						status,
+						"dup \{target}.\{strs.text(elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr)}, \{(if (elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr as int) == N_2d -> "x0" else -> "w0")}\n",
+					)
+				}
+				return target.copy()
+			}
+		}
+		case N_temp {
+			{
+				// An inlined single-consumer temp evaluates its def's tree right
+				// here (fresh CSE cache — the substituted subtree owns its own
+				// loads; all loads within one statement see pre-store state, so
+				// sharing the caller's cache would still be value-correct, but a
+				// fresh one keeps each op's cache self-contained).
+				if strs.includes_place(
+					neon_plan_pool.at(plan).peel_inline,
+					k_buffer_node_rec_pool.at(e).name,
+				) {
+					const def = defs_.get_id(k_buffer_node_rec_pool.at(e).name)
+					var brief1 = LentDict(id = 0)
+					return emit_peel_expr(
+						def,
+						status,
+						plan,
+						buffer_regs,
+						shifted_regs,
+						group,
+						target,
+						depth,
+						splats,
+						cells,
+						defs_,
+						brief1.hold(dicts.new()),
+					)
+				}
+				return (if keep_some(
+					ref kept3,
+					strs.at(cells.get_id(k_buffer_node_rec_pool.at(e).name), group),
+				) -> kept3.copy() else -> "v0")
+			}
+		}
+		case N_op {
+			{
+				const cache_ = dicts.new()
+				const lent_cache_ = LentDict(id = cache_)
+				const r_l = emit_peel_expr(
+					k_buffer_node_rec_pool.at(e).left,
+					status,
+					plan,
+					buffer_regs,
+					shifted_regs,
+					group,
+					peel_slot(depth),
+					depth + 1,
+					splats,
+					cells,
+					defs_,
+					cache_,
+				)
+				const r_r = emit_peel_expr(
+					k_buffer_node_rec_pool.at(e).right,
+					status,
+					plan,
+					buffer_regs,
+					shifted_regs,
+					group,
+					peel_slot(depth + 1),
+					depth + 1,
+					splats,
+					cells,
+					defs_,
+					cache_,
+				)
+				const parts_ = lane_op(
+					k_buffer_node_rec_pool.at(e).op,
+					neon_plan_pool.at(plan).elem,
+				)
+				const mnemonic = strs.text(mnemonic_arr_rec_pool.at(parts_).mnemonic).copy()
+				const arr = strs.text(mnemonic_arr_rec_pool.at(parts_).arr).copy()
+				emit_asm(status, "\{mnemonic} \{target}.\{arr}, \{r_l}.\{arr}, \{r_r}.\{arr}\n")
+				return target.copy()
+			}
+		}
+		case _ {
+		}
+	}
+	const _exhaustive = e
+	_exhaustive
+	return target.copy()
+}
+
+// The straight-line peel body: every lane statement, per group, in
+//  statement-major × group-minor order — all loads (statement order is
+//  store-free ahead of them, verified by the planner) run ahead of every
+//  store, matching the scalar event order. Zero branches. A reduction
+//  computes its operand per group into partial cells, folds them pairwise
+//  (a tree, so the groups don't wait on one another) and then into its
+//  accumulator; the peel's reductions are min/max or integer `+` (the
+//  planner keeps fast_math plans off the peel), exact in any order.
+pub func emit_neon_peel = (
+	int plan,
+	int status,
+	Dict buffer_regs,
+	Dict shifted_regs,
+	Dict splats,
+	int acc_regs
+) {
+	var kept = ""
+	var kept2 = ""
+	const cells = peel_cells(plan, acc_regs)
+	var defs_ = Dict()
+	const int list = neon_plan_pool.at(plan).lanes
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const lane = ints.at(list, i)
+		if (kind_name_value_rec_pool.at(lane).kind as int) == N_temp_def {
+			defs_.set_id(
+				kind_name_value_rec_pool.at(lane).name,
+				kind_name_value_rec_pool.at(lane).value,
+			)
+		}
+	}
+	const int list2 = neon_plan_pool.at(plan).lanes
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const lane2 = ints.at(list2, i2)
+		if (kind_name_value_rec_pool.at(lane2).kind as int) == N_reduction {
+			const parts_ = cells.get_id(strs.find_place("%\{strs.text(kind_name_value_rec_pool.at(lane2).name)}"))
+			{
+				var g = 0
+				while g < neon_plan_pool.at(plan).peel; g += 1 {
+					var brief1 = LentDict(id = 0)
+					const r = emit_peel_expr(
+						kind_name_value_rec_pool.at(lane2).operand,
+						status,
+						plan,
+						buffer_regs,
+						shifted_regs,
+						g,
+						strs.at(parts_, g).copy(),
+						0,
+						splats,
+						cells,
+						defs_,
+						brief1.hold(dicts.new()),
+					)
+					if r != strs.at(parts_, g) {
+						emit_asm(status, "mov \{strs.at(parts_, g)}.16b, \{r}.16b\n")
+					}
+
+				}
+			}
+			const mn = reduction_mnemonic(mixed.object(lane2, REC_KIND_NAME_VALUE_REC), plan)
+			const a = strs.text(elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr).copy()
+			{
+				var step_ = 1
+				while step_ < neon_plan_pool.at(plan).peel; step_ *= 2 {
+					{
+						var g2 = 0
+						while (g2 + step_) < neon_plan_pool.at(plan).peel; g2 += step_ * 2 {
+							emit_asm(
+								status,
+								"\{mn} \{strs.at(parts_, g2)}.\{a}, \{strs.at(parts_, g2)}.\{a}, \{strs.at(parts_, g2 + step_)}.\{a}\n",
+							)
+
+						}
+					}
+
+				}
+			}
+			const acc = (if keep_some(
+				ref kept,
+				strs.text(dicts.get_id(acc_regs, kind_name_value_rec_pool.at(lane2).name)),
+			) -> kept.copy() else -> "v2")
+			emit_asm(status, "\{mn} \{acc}.\{a}, \{acc}.\{a}, \{strs.at(parts_, 0)}.\{a}\n")
+			continue
+		}
+		if (kind_name_value_rec_pool.at(lane2).kind as int) == N_temp_def {
+			if strs.includes_place(
+				neon_plan_pool.at(plan).peel_inline,
+				kind_name_value_rec_pool.at(lane2).name,
+			) {
+				continue
+			}
+			const regs = cells.get_id(kind_name_value_rec_pool.at(lane2).name)
+			{
+				var g3 = 0
+				while g3 < neon_plan_pool.at(plan).peel; g3 += 1 {
+					var brief2 = LentDict(id = 0)
+					const r2 = emit_peel_expr(
+						kind_name_value_rec_pool.at(lane2).value,
+						status,
+						plan,
+						buffer_regs,
+						shifted_regs,
+						g3,
+						strs.at(regs, g3).copy(),
+						0,
+						splats,
+						cells,
+						defs_,
+						brief2.hold(dicts.new()),
+					)
+					if r2 != strs.at(regs, g3) {
+						emit_asm(status, "mov \{strs.at(regs, g3)}.16b, \{r2}.16b\n")
+					}
+
+				}
+			}
+			continue
+		}
+		const reg = (if keep_some(
+			ref kept2,
+			strs.text(buffer_regs.get_id(kind_name_value_rec_pool.at(lane2).buffer)),
+		) -> kept2.copy() else -> "x11")
+		{
+			var g4 = 0
+			while g4 < neon_plan_pool.at(plan).peel; g4 += 1 {
+				var brief3 = LentDict(id = 0)
+				const r3 = emit_peel_expr(
+					kind_name_value_rec_pool.at(lane2).value,
+					status,
+					plan,
+					buffer_regs,
+					shifted_regs,
+					g4,
+					peel_slot(0),
+					0,
+					splats,
+					cells,
+					defs_,
+					brief3.hold(dicts.new()),
+				)
+				emit_asm(status, "str q\{text_slice(r3, 1)}, [\{reg}, #\{g4 * 16}]\n")
+
+			}
+		}
+	}
+}
+
+pub func emit_lane_stmt = (
+	int lane,
+	int status,
+	int plan,
+	Dict buffer_regs,
+	Dict shifted_regs,
+	string idx,
+	int acc_regs,
+	ref Dict splats
+) {
+	var kept = ""
+	var kept2 = ""
+	if (kind_name_value_rec_pool.at(lane).kind as int) == N_temp_def {
+		emit_lane_expr(
+			kind_name_value_rec_pool.at(lane).value,
+			status,
+			plan,
+			buffer_regs,
+			shifted_regs,
+			idx,
+			0,
+			"v0",
+			ref splats,
+		)
+		emit_asm(
+			status,
+			"mov \{lane_reg_of(kind_name_value_rec_pool.at(lane).name, plan)}.16b, v0.16b\n",
+		)
+		return
+	}
+	if (kind_name_value_rec_pool.at(lane).kind as int) == N_reduction {
+		// Vector-accumulate: vACC ∘= operand (the accumulator never enters
+		// lane_expr — its self-read is the carried dependency). Floats use
+		// fadd/fmul; integer `+` rides `add` (wrap-exact).
+		emit_lane_expr(
+			kind_name_value_rec_pool.at(lane).operand,
+			status,
+			plan,
+			buffer_regs,
+			shifted_regs,
+			idx,
+			0,
+			"v0",
+			ref splats,
+		)
+		const acc = (if keep_some(
+			ref kept,
+			strs.text(dicts.get_id(acc_regs, kind_name_value_rec_pool.at(lane).name)),
+		) -> kept.copy() else -> "v2")
+		const mn = reduction_mnemonic(mixed.object(lane, REC_KIND_NAME_VALUE_REC), plan)
+		emit_asm(
+			status,
+			"\{mn} \{acc}.\{strs.text(elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr)}, \{acc}.\{strs.text(elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr)}, v0.\{strs.text(elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr)}\n",
+		)
+		return
+	}
+	emit_lane_expr(
+		kind_name_value_rec_pool.at(lane).value,
+		status,
+		plan,
+		buffer_regs,
+		shifted_regs,
+		idx,
+		0,
+		"v0",
+		ref splats,
+	)
+	const reg = (if keep_some(
+		ref kept2,
+		strs.text(buffer_regs.get_id(kind_name_value_rec_pool.at(lane).buffer)),
+	) -> kept2.copy() else -> "x11")
+	emit_asm(status, "str q0, [\{reg}, \{idx}, lsl #4]\n")
+}
+
+// Preheader: materialize each distinct loop-invariant scalar operand
+// once (v9, v10) so in-loop references are a single mov. Collected in
+// first-use order; overflow falls back to per-reference materialization.
+// Peel plans pool their literals beside the scalars — a peel references
+// each literal once per group, so the splat pays for itself immediately.
+pub func materialize_splats = (int plan, int status, mv out Dict) {
+	var splats = Dict()
+	var scalars = List<int>()
+	var lits = List<int>()
+	const int list = neon_plan_pool.at(plan).lanes
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const lane = ints.at(list, i)
+		switch {
+			case (kind_name_value_rec_pool.at(lane).kind as int) == N_store {
+				materialize_splats__visit(
+					ref scalars,
+					plan,
+					ref lits,
+					kind_name_value_rec_pool.at(lane).value,
+				)
+			}
+			case (kind_name_value_rec_pool.at(lane).kind as int) == N_temp_def {
+				materialize_splats__visit(
+					ref scalars,
+					plan,
+					ref lits,
+					kind_name_value_rec_pool.at(lane).value,
+				)
+			}
+			case (kind_name_value_rec_pool.at(lane).kind as int) == N_reduction {
+				materialize_splats__visit(
+					ref scalars,
+					plan,
+					ref lits,
+					kind_name_value_rec_pool.at(lane).operand,
+				)
+			}
+		}
+	}
+	var i2 = 0
+	while i2 < scalars.length; i2 += 1 {
+		const e = scalars.at_or(i2, 0)
+		const unused = scalar_splat_reg(e, ref splats)
+	}
+	var i3 = 0
+	while i3 < lits.length; i3 += 1 {
+		const e2 = lits.at_or(i3, 0)
+		if splats.size() >= MAX_SPLATS {
+			break
+		}
+		splats.set_id(
+			strs.place("#\{strs.text(node_pool.at((k_buffer_node_rec_pool.at(e2).node as int)).value_text)}"),
+			strs.place(splat_reg(splats.size())),
+		)
+	}
+	var entry = splats.next(-1)
+	while entry >= 0; entry = splats.next(entry) {
+		const key_place = splats.key_id(entry)
+		const key = strs.text(key_place).copy()
+		const reg = strs.text(splats.value(entry)).copy()
+		const e3 = (if key.starts_with("#") -> materialize_splats__find(
+			lits,
+			key,
+		) else -> materialize_splats__find_2(scalars, key_place))
+		if elem_desc_pool.at(neon_plan_pool.at(plan).elem).float_ {
+			build_float_operand(k_buffer_node_rec_pool.at(e3).node, d_of(reg), status)
+			emit_asm(status, "dup \{reg}.2d, \{reg}.d[0]\n")
+		} else {
+			build_node__build_aarch64_build_node(k_buffer_node_rec_pool.at(e3).node, status)
+			ensure_newline(status)
+			emit_asm(
+				status,
+				"dup \{reg}.\{strs.text(elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr)}, \{(if (elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr as int) == N_2d -> "x0" else -> "w0")}\n",
+			)
+		}
+	}
+	return mv splats
+}
+
+pub func materialize_splats__some = (List<int> list, int e, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if (k_buffer_node_rec_pool.at(s).name as int) == (k_buffer_node_rec_pool.at(e).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func materialize_splats__some_2 = (List<int> list, string key, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = list.at_or(i, 0)
+		if "#\{strs.text(node_pool.at((k_buffer_node_rec_pool.at(l).node as int)).value_text)}" == key {
+			return true
+		}
+	}
+	return false
+}
+
+pub func materialize_splats__visit = (ref List<int> scalars, int plan, ref List<int> lits, int e) {
+	if e == 0 {
+		return
+	}
+	switch {
+		case (k_buffer_node_rec_pool.at(e).k as int) == N_scalar {
+			if !materialize_splats__some(scalars, e) {
+				scalars.push(e)
+			}
+		}
+		case (k_buffer_node_rec_pool.at(e).k as int) == N_lit {
+			const key = "#\{strs.text(node_pool.at((k_buffer_node_rec_pool.at(e).node as int)).value_text)}"
+			if neon_plan_pool.at(plan).peel > 0 && !materialize_splats__some_2(lits, key) {
+				lits.push(e)
+			}
+		}
+		case (k_buffer_node_rec_pool.at(e).k as int) == N_op {
+			materialize_splats__visit(
+				ref scalars,
+				plan,
+				ref lits,
+				k_buffer_node_rec_pool.at(e).left,
+			)
+			materialize_splats__visit(
+				ref scalars,
+				plan,
+				ref lits,
+				k_buffer_node_rec_pool.at(e).right,
+			)
+		}
+	}
+}
+
+pub func materialize_splats__find = (List<int> list, string key, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = list.at_or(i, 0)
+		if "#\{strs.text(node_pool.at((k_buffer_node_rec_pool.at(l).node as int)).value_text)}" == key {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func materialize_splats__find_2 = (List<int> list, int key, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if key == (k_buffer_node_rec_pool.at(s).name as int) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// Seed each accumulator in v2/v3. The start value is read from the variable
+// itself (its last definition may be an expression that reads it, like
+// `m = m + k`, so re-evaluating that would count `k` twice), and a sum or
+// product must count it once, not once per lane:
+// - integer sums put it in lane 0: `fmov` into the d/s view zeroes the
+//   other lanes;
+// - float sums and products seed every lane with the identity (-0.0, which
+//   keeps an all -0.0 sum exact, or 1.0) and fold the start value in after
+//   the horizontal combine (`emit_reduction_combines`), still unread-from
+//   in the variable;
+// - min/max splat it (idempotent).
+pub func emit_reduction_inits = (int plan, int status, out int) {
+	var kept = ""
+	const acc_regs = dicts.new()
+	var i = -1
+	const int list = neon_plan_pool.at(plan).reductions
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		i += 1
+		const r = ints.at(list, i2)
+		const reg = (if keep_some(ref kept, strs.at(REDUCTION_REGS, i)) -> kept.copy() else -> "v2")
+		const n = text_slice(reg, 1)
+		const spread = (neon_reduction_pool.at(r).op as int) == N_min || (neon_reduction_pool.at(r).op as int) == N_max
+		if elem_desc_pool.at(neon_plan_pool.at(plan).elem).float_ {
+			switch {
+				case spread {
+					emit_var_load(status, "d0", strs.text(neon_reduction_pool.at(r).name), 8)
+					emit_asm(status, "dup \{reg}.2d, v0.d[0]\n")
+				}
+				case (neon_reduction_pool.at(r).op as int) == N_981 {
+					emit_asm(status, "fmov d\{n}, #1.0\n")
+					emit_asm(status, "dup \{reg}.2d, \{reg}.d[0]\n")
+				}
+				case _ {
+					emit_asm(status, "eor \{reg}.16b, \{reg}.16b, \{reg}.16b\n")
+					emit_asm(status, "fneg \{reg}.2d, \{reg}.2d\n")
+				}
+			}
+		} else {
+			const wide = (elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr as int) == N_2d
+			emit_var_load(
+				status,
+				"x0",
+				strs.text(neon_reduction_pool.at(r).name),
+				(if wide -> 8 else -> 4),
+			)
+			const src = (if wide -> "x0" else -> "w0")
+			if spread {
+				emit_asm(
+					status,
+					"dup \{reg}.\{strs.text(elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr)}, \{src}\n",
+				)
+			} else {
+				emit_asm(status, "fmov \{(if wide -> "d" else -> "s")}\{n}, \{src}\n")
+			}
+		}
+		const unused = dicts.set_id(acc_regs, neon_reduction_pool.at(r).name, strs.place(reg))
+	}
+	return acc_regs
+}
+
+pub func emit_reduction_combines = (int plan, int acc_regs, int status) {
+	var kept = ""
+	// Horizontal-combine each accumulator into its scalar and store — the
+	// scalar tail continues from the combined value. Floats: FADDP (pair) or
+	// the scalar FMUL element form. Integer `+` is wrap-exact under any
+	// association, so no opt-in is needed: `.2d` combines with ADDP
+	// (scalar), `.4s` with ADDV (add-across). The combined bits route
+	// through x0 so `emit_var_store` can resolve slots, promoted x-regs or
+	// promoted d-regs (float accumulators store directly from d0 — they can
+	// only be slots or d-promoted).
+	const int list = neon_plan_pool.at(plan).reductions
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const r = ints.at(list, i)
+		const reg = (if keep_some(
+			ref kept,
+			strs.text(dicts.get_id(acc_regs, neon_reduction_pool.at(r).name)),
+		) -> kept.copy() else -> "v2")
+		switch {
+			case elem_desc_pool.at(neon_plan_pool.at(plan).elem).float_ {
+				switch {
+					case (neon_reduction_pool.at(r).op as int) == N_840 {
+						emit_asm(status, "faddp d0, \{reg}.2d\n")
+						emit_var_load(status, "d1", strs.text(neon_reduction_pool.at(r).name), 8)
+						emit_asm(status, "fadd d0, d1, d0\n")
+					}
+					case (neon_reduction_pool.at(r).op as int) == N_min || (neon_reduction_pool.at(r).op as int) == N_max {
+						// Scalar minNum/maxNum across the two lanes — one rounding-free
+						// combine (no accumulation order to preserve). The scalar
+						// two-source form takes scalar registers, so the high lane
+						// moves into a scratch d first.
+						const mn = (if (neon_reduction_pool.at(r).op as int) == N_min -> "fminnm" else -> "fmaxnm")
+						emit_asm(status, "mov d1, \{reg}.d[1]\n")
+						emit_asm(status, "\{mn} d0, d\{text_slice(reg, 1)}, d1\n")
+					}
+					case _ {
+						emit_asm(status, "fmul d0, \{reg}.d[0], \{reg}.d[1]\n")
+						emit_var_load(status, "d1", strs.text(neon_reduction_pool.at(r).name), 8)
+						emit_asm(status, "fmul d0, d1, d0\n")
+					}
+				}
+				emit_var_store(status, "d0", strs.text(neon_reduction_pool.at(r).name), 8)
+			}
+			case (elem_desc_pool.at((neon_plan_pool.at(plan).elem as int)).arr as int) == N_2d {
+				emit_asm(status, "addp d0, \{reg}.2d\n")
+				emit_asm(status, "fmov x0, d0\n")
+				emit_var_store(status, "x0", strs.text(neon_reduction_pool.at(r).name), 8)
+			}
+			case _ {
+				emit_asm(status, "addv s0, \{reg}.4s\n")
+				emit_asm(status, "fmov w0, s0\n")
+				emit_var_store(status, "x0", strs.text(neon_reduction_pool.at(r).name), 4)
+			}
+		}
+	}
+}
+
+// The vector accumulate mnemonic for a reduction op.
+pub func reduction_mnemonic = (int op, int plan, out string) {
+	// Min/max ride FMINNM/FMAXNM (minNum semantics: NaN operands are
+	// suppressed exactly like the scalar `<`/`>` compare skips them);
+	// the ±0-sign difference is unobservable under the planner's
+	// comparison-only-use gate.
+	return (if mixed.text_place(any_op(op)) == N_min -> "fminnm" else -> (if mixed.text_place(any_op(op)) == N_max -> "fmaxnm" else -> (if mixed.text_place(any_op(op)) == N_840 -> (if elem_desc_pool.at(neon_plan_pool.at(plan).elem).float_ -> "fadd" else -> "add") else -> "fmul")))
+}
+
+// Emit the vector loop for `plan` into `status.code`. Returns true (the
+// caller then emits the scalar loop as the tail). Assumes the planner
+// returned non-null — every structural condition was verified there.
+//
+// Unroll-by-2: each iteration processes TWO 16-byte groups (4 f64/i64
+// elements, or 8 u32 elements) — the second group rides x14 = x10 + 1, and
+// the counter steps 2 in group units. The limit is floor(N / group_elems)
+// rounded down to a multiple of 2 (`asr` then `bic #1`), so only complete
+// double-groups vectorize; the scalar tail mops up the rest.
+//
+// Reductions (fast_math opt-in): each accumulator splats its loop-entry
+// value into v2/v3 before the loop, accumulates both unrolled groups per
+// iteration, and is horizontally combined into its scalar at the end —
+// the scalar tail then continues from the combined value. Reassociation:
+// the pair-wise accumulation order differs from the sequential scalar
+// loop (last-ulp differences are the documented fast_math contract).
+pub func emit_neon_vector_loop = (int plan, int status, out int) {
+	var kept = ""
+	if !claim_scratch(plan, status) {
+		return mixed.flag(false)
+	}
+	const saved_d0 = tri(status_pool.at(status).float_result_in_d0)
+	status_pool.edit(status).float_result_in_d0 = false
+	const shift = elem_desc_pool.at(neon_plan_pool.at(plan).elem).shift
+	ensure_newline(status)
+	// Preheader: pin one data pointer per Buffer or array (both helpers
+	// target x9, so these come before the limit lands there).
+	var buffer_regs = Dict()
+	var i = -1
+	const int list = neon_plan_pool.at(plan).buffers
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		i += 1
+		const b = ints.at(list, i2)
+		const reg = (if keep_some(
+			ref kept,
+			strs.at(BUFFER_PTR_REGS, i),
+		) -> kept.copy() else -> "x11")
+		if neon_receiver_pool.at(b).array {
+			emit_array_elems_addr(strs.text(neon_receiver_pool.at(b).name), status)
+			emit_asm(status, "mov \{reg}, x9\n")
+		} else {
+			emit_buffer_struct_addr(neon_receiver_pool.at(b).node, status)
+			emit_asm(status, "ldr \{reg}, [x9, #8]\n")
+		}
+		buffer_regs.set_id(neon_receiver_pool.at(b).name, strs.place(reg))
+	}
+	// Preheader: materialize one ADJUSTED data pointer per distinct
+	// (buffer, shift > 0) read group — `buf + shift * elem_size` — so a
+	// shifted load reuses the group-indexed `[reg, idx, lsl #4]` form with
+	// zero per-iteration cost. x16–x17 are caller-saved scratch (x15 can be
+	// a 4th buffer pointer, and no plan with a 5th, in x16, has shifts); the loop bodies are call-free by construction
+	// (plan_common refuses calls).
+	const SHIFT_PTR_REGS = list_of(N_x16, N_x17)
+	var shifted_regs = Dict()
+	{
+		const elem_size = exact_div(16, elem_desc_pool.at(neon_plan_pool.at(plan).elem).group_elems)
+		var spi = 0
+		var seen = Dict()
+		const int list2 = neon_plan_pool.at(plan).lanes
+		var i3 = 0
+		while i3 < ints.length(list2); i3 += 1 {
+			const lane = ints.at(list2, i3)
+			switch {
+				case (kind_name_value_rec_pool.at(lane).kind as int) == N_store {
+					emit_neon_vector_loop__visit(
+						ref seen,
+						ref spi,
+						SHIFT_PTR_REGS,
+						buffer_regs,
+						status,
+						elem_size,
+						ref shifted_regs,
+						kind_name_value_rec_pool.at(lane).value,
+					)
+				}
+				case (kind_name_value_rec_pool.at(lane).kind as int) == N_temp_def {
+					emit_neon_vector_loop__visit(
+						ref seen,
+						ref spi,
+						SHIFT_PTR_REGS,
+						buffer_regs,
+						status,
+						elem_size,
+						ref shifted_regs,
+						kind_name_value_rec_pool.at(lane).value,
+					)
+				}
+				case (kind_name_value_rec_pool.at(lane).kind as int) == N_reduction {
+					emit_neon_vector_loop__visit(
+						ref seen,
+						ref spi,
+						SHIFT_PTR_REGS,
+						buffer_regs,
+						status,
+						elem_size,
+						ref shifted_regs,
+						kind_name_value_rec_pool.at(lane).operand,
+					)
+				}
+			}
+		}
+	}
+	// Preheader: splat each accumulator's loop-entry value into v2/v3.
+	const acc_regs = emit_reduction_inits(plan, status)
+	const lent_acc_regs = LentDict(id = acc_regs)
+	var splats = materialize_splats(plan, status)
+	// lim = floor((bound - max_shift) / group_elems) double-groups. The
+	// subtraction keeps every shifted read (last lane reads element
+	// base + group - 1 + max_shift) inside the bound; negative bounds go
+	// more negative (floor via asr) and the vector loop exits immediately.
+	const label = ".Lneon_\{bump(ref neon_counter, 1)}"
+	// A literal bound the peel covers with less than a double group left
+	// over: the peel is the whole vector part. No guard, no counted loop —
+	// the induction resumes right after the peel (an 8-lane loop would pay
+	// the dead loop's setup on every run).
+	const int lit_place = node_pool.at((neon_plan_pool.at(plan).bound_node as int)).value_text
+	const lit = strs.text(lit_place).copy()
+	if neon_plan_pool.at(plan).peel > 0 && lit_place != 0 && regexes.test(
+		regex(25, "^\\d+$", ""),
+		lit,
+	) && (text_to_number(strs.text(lit_place)) - neon_plan_pool.at(plan).max_shift) >= (neon_plan_pool.at(plan).peel * elem_desc_pool.at(neon_plan_pool.at(plan).elem).group_elems) && bit_and(floor_div(text_to_number(strs.text(lit_place)) - neon_plan_pool.at(plan).max_shift, elem_desc_pool.at(neon_plan_pool.at(plan).elem).group_elems), bit_not(1)) <= neon_plan_pool.at(plan).peel {
+		emit_neon_peel(plan, status, buffer_regs, shifted_regs, splats, acc_regs)
+		emit_reduction_combines(plan, acc_regs, status)
+		emit_asm(
+			status,
+			"mov x0, #\{neon_plan_pool.at(plan).peel * elem_desc_pool.at(neon_plan_pool.at(plan).elem).group_elems}\n",
+		)
+		emit_var_store(status, "x0", strs.text(neon_plan_pool.at(plan).induction), 8)
+		status_pool.edit(status).float_result_in_d0 = saved_d0 == TRI_TRUE
+		// No element left for the scalar loop: the caller skips it.
+		return (if text_to_number(strs.text(lit_place)) == (neon_plan_pool.at(plan).peel * elem_desc_pool.at(neon_plan_pool.at(plan).elem).group_elems) -> mixed.text_at(N_complete) else -> mixed.flag(true))
+	}
+	build_node__build_aarch64_build_node(neon_plan_pool.at(plan).bound_node, status)
+	ensure_newline(status)
+	if neon_plan_pool.at(plan).max_shift > 0 {
+		emit_asm(status, "sub x0, x0, #\{neon_plan_pool.at(plan).max_shift}\n")
+	}
+	emit_asm(status, "mov x9, x0\n")
+	emit_asm(status, "asr x9, x9, #\{shift}\n")
+	emit_asm(status, "bic x9, x9, #1\n")
+	emit_asm(status, "mov x10, #0\n")
+	// Straight-line lane-group peel (plan.peel > 0): one guarded pass over
+	// the first `peel` groups with zero loop machinery; the counted loop
+	// below resumes at group `peel` when the guard passes (x10 starts at 0
+	// otherwise), so no element is ever computed twice and big-N trips
+	// keep their full vector coverage. x0 still holds bound - max_shift
+	// here (mov/asr/bic are flag-neutral), so the guard is one compare +
+	// branch; it also covers the negative-bound case (b.lt taken).
+	if neon_plan_pool.at(plan).peel > 0 {
+		const need = neon_plan_pool.at(plan).peel * elem_desc_pool.at(neon_plan_pool.at(plan).elem).group_elems
+		const skip_label = "\{label}_np"
+		emit_asm(status, "cmp x0, #\{need}\n")
+		emit_asm(status, "b.lt \{skip_label}\n")
+		emit_neon_peel(plan, status, buffer_regs, shifted_regs, splats, acc_regs)
+		emit_asm(status, "mov x10, #\{neon_plan_pool.at(plan).peel}\n")
+		emit_asm(status, "\{skip_label}:\n")
+	}
+	emit_asm(status, "\{label}:\n")
+	emit_asm(status, "cmp x10, x9\n")
+	emit_asm(status, "b.hs \{label}_end\n")
+	const int list3 = neon_plan_pool.at(plan).lanes
+	var i4 = 0
+	while i4 < ints.length(list3); i4 += 1 {
+		const lane2 = ints.at(list3, i4)
+		emit_lane_stmt(lane2, status, plan, buffer_regs, shifted_regs, "x10", acc_regs, ref splats)
+	}
+	emit_asm(status, "add x14, x10, #1\n")
+	const int list4 = neon_plan_pool.at(plan).lanes
+	var i5 = 0
+	while i5 < ints.length(list4); i5 += 1 {
+		const lane3 = ints.at(list4, i5)
+		emit_lane_stmt(lane3, status, plan, buffer_regs, shifted_regs, "x14", acc_regs, ref splats)
+	}
+	emit_asm(status, "add x10, x10, #2\n")
+	emit_asm(status, "b \{label}\n")
+	emit_asm(status, "\{label}_end:\n")
+	emit_reduction_combines(plan, acc_regs, status)
+	// Sync the induction: the scalar tail resumes at the vector loop's exit
+	// counter (group units → element index). (int = 8-byte slot / x-reg.)
+	emit_asm(status, "lsl x0, x10, #\{shift}\n")
+	emit_var_store(status, "x0", strs.text(neon_plan_pool.at(plan).induction), 8)
+	status_pool.edit(status).float_result_in_d0 = saved_d0 == TRI_TRUE
+	return mixed.flag(true)
+}
+
+pub func emit_neon_vector_loop__visit = (
+	ref Dict seen,
+	ref int spi,
+	List<int> SHIFT_PTR_REGS,
+	Dict buffer_regs,
+	int status,
+	int elem_size,
+	ref Dict shifted_regs,
+	int e
+) {
+	var kept = ""
+	if e == 0 {
+		return
+	}
+	switch {
+		case (k_buffer_node_rec_pool.at(e).k as int) == N_load && k_buffer_node_rec_pool.at(e).shift > 0 {
+			const key = "\{strs.text(k_buffer_node_rec_pool.at(e).buffer)} \{k_buffer_node_rec_pool.at(e).shift}"
+			if !seen.has_id(strs.find_place(key)) {
+				seen.add_id(strs.place(key))
+				if spi >= SHIFT_PTR_REGS.length {
+					return
+				}
+				const base = (if keep_some(
+					ref kept,
+					strs.text(buffer_regs.get_id(k_buffer_node_rec_pool.at(e).buffer)),
+				) -> kept.copy() else -> "x11")
+				const reg_place = SHIFT_PTR_REGS.at_or(bump(ref spi, 1), 0)
+				const reg = strs.text(reg_place).copy()
+				emit_asm(
+					status,
+					"add \{reg}, \{base}, #\{k_buffer_node_rec_pool.at(e).shift * elem_size}\n",
+				)
+				shifted_regs.set_id(strs.place(key), reg_place)
+			}
+		}
+		case (k_buffer_node_rec_pool.at(e).k as int) == N_op {
+			emit_neon_vector_loop__visit(
+				ref seen,
+				ref spi,
+				SHIFT_PTR_REGS,
+				buffer_regs,
+				status,
+				elem_size,
+				ref shifted_regs,
+				k_buffer_node_rec_pool.at(e).left,
+			)
+			emit_neon_vector_loop__visit(
+				ref seen,
+				ref spi,
+				SHIFT_PTR_REGS,
+				buffer_regs,
+				status,
+				elem_size,
+				ref shifted_regs,
+				k_buffer_node_rec_pool.at(e).right,
+			)
+		}
+	}
+}

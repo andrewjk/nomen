@@ -522,7 +522,8 @@ export class Emitter {
 			.map((l) => l.replace(/^\s*\* ?/, "").trimEnd());
 		while (lines.length && !lines[0].trim()) lines.shift();
 		while (lines.length && !lines.at(-1).trim()) lines.pop();
-		return lines.map((l) => `// ${l.trimStart() === l ? l : l}`.trimEnd()).join("\n");
+		if (lines.length) lines[0] = lines[0].trimStart();
+		return lines.map((l) => `// ${l}`.trimEnd()).join("\n");
 	}
 
 	global(v, stmt) {
@@ -3809,7 +3810,7 @@ export class Emitter {
 		}
 		if (name === "parseInt")
 			return {
-				code: `parse_int(${this.expr(e.arguments[0], { k: "str" }).code}, ${e.arguments[1] ? this.expr(e.arguments[1]).code : 0})`,
+				code: `digits_value(${this.expr(e.arguments[0], { k: "str" }).code}, ${e.arguments[1] ? this.expr(e.arguments[1]).code : 0})`,
 				rep: num,
 			};
 		if (name === "parseFloat") return { code: `text_to_decimal(${a().code})`, rep: num };

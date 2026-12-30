@@ -1,0 +1,56 @@
+import System
+import runtime
+
+pub func double_text = (string literal, out string) {
+	var value = 0.0
+	if !read_double(literal, ref value) {
+		return NO_STR
+	}
+	return if value == 0.0 && value.to_bits() != 0 -> "-0" else -> number_text(value)
+}
+
+pub func double_bits = (string literal, out string) {
+	var value = 0.0
+	const known = read_double(literal, ref value)
+	return value.to_bits().to_string()
+}
+
+pub func fold_doubles = (int op, string left, string right, out string) {
+	var a = 0.0
+	var b = 0.0
+	if !read_double(
+		left,
+		ref a,
+	) || !read_double(right, ref b) || !is_finite_double(a) || !is_finite_double(b) {
+		return NO_STR
+	}
+	return switch {
+		case op == N_840 -> number_text(a + b)
+		case op == N_841 -> number_text(a - b)
+		case op == N_981 -> number_text(a * b)
+		case op == N_992 && b != 0.0 -> number_text(a / b)
+		case _ -> NO_STR
+	}
+}
+
+func is_finite_double = (float value, out bool) => value - value == 0.0
+
+pub func fmov_immediate = (string literal, out string) {
+	var value = 0.0
+	if !read_double(literal, ref value) || !is_finite_double(value) {
+		return NO_STR
+	}
+	if value == 0.0 {
+		return if value.to_bits() == 0 -> "0.0" else -> NO_STR
+	}
+	const size = if value < 0.0 -> 0.0 - value else -> value
+	for e of 0..8 {
+		for m of 16..32 {
+			if size == (m as float) / 128.0 * ((1 << e) as float) {
+				const text = number_text(value)
+				return if text.contains(".") -> text.copy() else -> "\{text}.0"
+			}
+		}
+	}
+	return NO_STR
+}

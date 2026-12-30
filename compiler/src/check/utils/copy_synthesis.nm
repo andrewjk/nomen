@@ -1,0 +1,892 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Structs already given a `copy`, or that can't have one.
+pub var no_copy = 0
+// Whether the last walk met a field whose type isn't declared (yet, or here).
+pub var met_unknown_type = false
+
+pub func init_copy_synthesis = () {
+	no_copy = dicts.new()
+	met_unknown_type = false
+}
+
+// Whether `type` is an `Array<T>` field that `Array.copy()` can copy: its
+//  elements are plain values or strings (mirrors the checker's `copy()`
+//  element gate in check_function_call — nested arrays and heap-owning
+//  elements would be shared).
+pub func heap_array_copyable = (int type_, int status, int visited = 0, out bool) {
+	const visited2 = if visited == 0 -> dicts.brief(dicts.new()) else -> visited
+	if (type_pool.at(type_).storage_kind as int) != N_heap_array || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return false
+	}
+	return array_elements_copyable(type_, status, visited2)
+}
+
+// Whether `Array.copy()` on an array of `type` gives the copy its own
+//  memory: plain values byte-copy, strings get their own bytes, nested rows
+//  are copied level by level, and a value struct copies through its own
+//  `copy()` (present or synthesizable). Classes, traits, boxes, and structs
+//  with no copy story would be shared.
+pub func array_elements_copyable = (int type_, int status, int visited = 0, out bool) {
+	const visited2 = if visited == 0 -> dicts.brief(dicts.new()) else -> visited
+	const int name = type_pool.at(type_).name
+	if !has_name(name) || name == N_string {
+		return true
+	}
+	const elem = new_type(name)
+	type_pool.edit(elem).type_args = ((type_pool.at(type_).type_args as int)) as int32
+	if !type_owns_heap(elem, status) {
+		return true
+	}
+	// A `Box<T>` clones its wrapper and the pointee's owned state
+	// (`<Box_T>_box_clone`, the helper List's load_T uses).
+	if is_box_referable(name, status_pool.at(status).structs) {
+		return true
+	}
+	// A `mv enum` with payloads deep-copies them (the enum copy convention:
+	// `<E>_copy` / `nomen_enum_copy_<E>`).
+	const en = array_elements_copyable__find(status_pool.at(status).enums, name)
+	if en != 0 {
+		return !(!node_extra_pool.at(en).is_owning)
+	}
+	const st = structs_named(status_pool.at(status).structs, name).at_or(0, 0)
+	if st == 0 || node_extra_pool.at(st).is_class || node_extra_pool.at(st).is_generic || struct_node_pool.at(st).is_simple_type {
+		return false
+	}
+	if element_copy_struct(name, status_pool.at(status).structs) != 0 {
+		return true
+	}
+	// A self-referential element (`Array<Node>` inside `Node`): the walk
+	// is already deciding this struct.
+	if dicts.has_id(visited2, name) {
+		return false
+	}
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	return struct_is_copyable(
+		st,
+		status,
+		add_strs(
+			dicts.brief(dicts.new()),
+			brief2.hold(strs.with_place(strs.duplicate(brief1.hold(dict_keys(visited2))), name)),
+		),
+	)
+}
+
+pub func array_elements_copyable__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if name == (node_pool.at(e).name as int) && enum_node_has_associated_data(e) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func struct_has_function = (int struct_, int name, out bool) {
+	return struct_has_function__some(node_extra_pool.at(struct_).functions, name)
+}
+
+pub func struct_has_function__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if name == (node_pool.at(f2).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- AST builders for the synthesized `copy` body ---
+pub func field_access = (string receiver, int field_name, out int) {
+	return new_access_node(-1, new_value_node(-1, receiver), new_access_field_node(-1, field_name))
+}
+
+pub func method_call = (int target, int method_name_, out int) {
+	return new_access_node(-1, target, new_access_function_call_node(-1, method_name_))
+}
+
+pub func self_param = (int struct_, out int) {
+	const param = new_parameter_node(-1, N_self, new_type(node_pool.at(struct_).name))
+	parameter_node_pool.edit(param).is_self_param = true
+	return param
+}
+
+// Synthesize `pub func copy(self) -> Struct` for every eligible mv value
+// struct — the only remaining compiler-synthesized method (the trait-keyed
+// `to_string`/`eq`/`hash` derivations migrated onto `#for` reflection
+// defaults in core/System — see utils/trait_defaults.ts and the derive
+// traits' default bodies). `copy` is NOT trait-keyed: the declaration/
+// assignment copy-discipline errors direct users to `.copy()`, so it must
+// exist wherever it is sound (see struct_is_copyable).
+pub func synthesize_copy_methods = (int status) {
+	const int list = status_pool.at(status).structs
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const struct_ = ints.at(list, i)
+		if node_extra_pool.at(struct_).is_generic || struct_node_pool.at(struct_).is_simple_type || dicts.has_id(
+			no_copy,
+			struct_,
+		) {
+			continue
+		}
+		met_unknown_type = false
+		synthesize_copy_method(struct_, status)
+		// Every scope with types of its own asks again. The answer only
+		// changes when a type the walk couldn't find turns up.
+		if !met_unknown_type {
+			const unused = dicts.add_id(no_copy, struct_)
+		}
+	}
+}
+
+// Whether `struct` is eligible for a synthesized `copy` method: a value
+// struct whose every field is independently deep-copyable — direct string
+// fields (strdup'd), scalars/arrays (byte copies), `List<T>` fields whose
+// element is itself deep-copyable (the library `List.copy` deep-copies slots
+// via the mv store contract), and nested copyable structs (recursing
+// through their own `copy`). Class fields, enum-with-data fields (their
+// stores transfer payload ownership), class/trait-carrying `List` elements,
+// and resource-releasing `#destroy`s cannot be deep-copied by synthesis —
+// the copy stays unwritten (mv/swap remains the escape hatch) — and a
+// struct with nothing to deep-copy (no string, `List`, or nested-copyable
+// field) is already soundly byte-copyable, so it needs no method.
+pub func struct_is_copyable = (int struct_, int status, int visited = 0, out bool) {
+	if node_extra_pool.at(struct_).is_class || node_extra_pool.at(struct_).is_generic || struct_node_pool.at(struct_).is_simple_type {
+		return false
+	}
+	// The visited set threads through the whole walk: a self-referential
+	// inline field (illegal per B2's cycle detector, but the synthesis
+	// pre-pass runs BEFORE that detector) would otherwise recurse forever.
+	const seen = (if visited != 0 -> visited else -> dicts.brief(dicts.new()))
+	if struct_is_copyable__some(node_extra_pool.at(struct_).fields) {
+		met_unknown_type = true
+	}
+	if struct_owns_resource(struct_, status, seen) {
+		return false
+	}
+	if !struct_needs_copy(struct_, status, seen) {
+		return false
+	}
+	return struct_copy_ctor_args(struct_) != 0
+}
+
+pub func struct_is_copyable__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if !has_name(type_pool.at((node_pool.at(f2).type_ as int)).name) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether any field of `struct` actually needs the synthesized deep copy:
+//  a direct string field, a deep-copyable `List<T>` field, or a nested
+//  copyable struct field. A struct of flat values byte-copies soundly
+//  without a method.
+pub func struct_needs_copy = (int struct_, int status, int visited = 0, out bool) {
+	const visited2 = if visited == 0 -> dicts.brief(dicts.new()) else -> visited
+	var brief1 = LentInts(id = 0)
+	if ints.length(brief1.hold(direct_string_fields(struct_))) > 0 {
+		return true
+	}
+	const int list = node_extra_pool.at(struct_).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		// An owned `string[N]` field: the copy gets its own elements.
+		if owned_fixed_string_array_length(struct_, node_pool.at(field).type_) > 0 {
+			return true
+		}
+		// The visited set breaks an `Array<Self>` field's cycle.
+		if heap_array_copyable(node_pool.at(field).type_, status, visited2) {
+			return true
+		}
+		if type_pool.at(node_pool.at(field).type_).is_ref || type_is_view(node_pool.at(field).type_) == TRI_TRUE || type_is_array(node_pool.at(field).type_) == TRI_TRUE {
+			continue
+		}
+		if field_copy_call(node_pool.at(field).type_, status, visited2) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether `struct` owns a resource a synthesized copy CANNOT duplicate: a
+// `#destroy` that releases something (a raw block / foreign free), or a field
+// whose type has no deep-copy story (a class instance, a `List` of
+// class/trait elements, a nested struct with such a field). Fields that DO
+// have a deep-copy story (strings, nested copyables, copyable `List`s,
+// payload-copyable enums) don't block synthesis. Mirrors the old
+// `struct_owns_non_string_heap` gate but understands container deep copies.
+pub func struct_owns_resource = (int struct_, int status, int visited, out bool) {
+	if dicts.has_id(visited, node_pool.at(struct_).name) {
+		return false
+	}
+	const unused = dicts.add_id(visited, node_pool.at(struct_).name)
+	const destroy = has_destroy__find(node_extra_pool.at(struct_).functions)
+	if destroy != 0 && destroy_releases(destroy) {
+		return true
+	}
+	const int list = node_extra_pool.at(struct_).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if type_pool.at(node_pool.at(field).type_).is_ref || type_is_view(node_pool.at(field).type_) == TRI_TRUE {
+			continue
+		}
+		if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(field).type_) != TRI_TRUE {
+			continue
+		}
+		// An owned `string[N]` field copies element by element (the field
+		// store below becomes per-element `set`s, which copy each one in).
+		if owned_fixed_string_array_length(struct_, node_pool.at(field).type_) > 0 {
+			continue
+		}
+		// An `Array<T>` field of plain values or strings copies through
+		// `Array.copy()`.
+		if heap_array_copyable(node_pool.at(field).type_, status, visited) {
+			continue
+		}
+		if type_pool.at(node_pool.at(field).type_).is_nullable {
+			return true
+		}
+		// STRUCT_PLAN_3 B2: a `Box<T>` field OWNS its pointee — the wrapper
+		// destroy reclaims it — so the struct owns a resource and is never
+		// auto-copyable. The Box_* mono is a CLASS: recursing into it would
+		// walk the pointee type and (for a self-referential Box field, the
+		// whole reason Box exists) never terminate.
+		if is_box_type(
+			type_pool.at((node_pool.at(field).type_ as int)).name,
+			status_pool.at(status).structs,
+		) {
+			return true
+		}
+		var brief1 = LentStrs(id = 0)
+		var brief2 = LentStrs(id = 0)
+		if !field_copyable(
+			node_pool.at(field).type_,
+			status,
+			add_strs(
+				dicts.brief(dicts.new()),
+				brief2.hold(strs.with_place(
+					strs.duplicate(brief1.hold(dict_keys(visited))),
+					node_pool.at(struct_).name,
+				)),
+			),
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+// How a synthesized `copy` constructs the fresh value: the zero-argument
+// `#init` overload when one exists (auto or user), else the bodyless AUTO
+// `#init` whose params map 1:1 onto non-defaulted fields (pass
+// `self.<param>` for each). Null when neither shape exists — a user #init
+// with params only cannot be invoked without re-running its custom logic,
+// so no `copy` is synthesized.
+pub func struct_copy_ctor_args = (int struct_, out int) {
+	const inits = struct_copy_ctor_args__filter(node_extra_pool.at(struct_).functions)
+	const lent_inits = LentInts(id = inits)
+	if struct_copy_ctor_args__some(inits) {
+		return strs.new()
+	}
+	const auto_ = struct_copy_ctor_args__find(inits)
+	if auto_ == 0 {
+		return 0
+	}
+	var brief1 = LentInts(id = 0)
+	return struct_copy_ctor_args__map(brief1.hold(copy_protocol_method__filter(node_shared_pool.at(auto_).params)))
+}
+
+pub func struct_copy_ctor_args__filter = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_983 {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func struct_copy_ctor_args__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		if ints.length(brief1.hold(copy_protocol_method__filter(node_shared_pool.at(f2).params))) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func struct_copy_ctor_args__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (function_node_pool.at(f2).has_body as int) != TRI_TRUE {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func struct_copy_ctor_args__map = (int list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		strs.push_place(made, node_pool.at(p).name)
+	}
+	return made
+}
+
+// The type args of an instantiated library container whose template declares
+// `Copyable` (List, StableList, Buffer, Set, Map...): its `copy` deep-copies
+// every stored value through that value's own copy, so the container copies
+// exactly when each argument does. Either spelling: the generic annotation
+// (`Map<string, int>` — type_args on the type, the shape seen by the derive
+// pre-pass which runs before per-field mono rewriting) or the monomorphized
+// name (`Map_string_int` — the registered mono carries the flattened args).
+// The template is read, not the mono: a mono drops `Copyable` when an
+// argument blocks the copy, and that argument is what decides here.
+// Undefined for any other type.
+pub func container_element_args = (int type_, int status, out int) {
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return 0
+	}
+	var template = 0
+	var args = 0
+	if has_number(ints.length_or_none(type_pool.at(type_).type_args)) {
+		template = container_element_args__generic(status, type_pool.at(type_).name)
+		args = (type_pool.at(type_).type_args as int)
+	} else {
+		const mono = peek_access_type__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(type_).name,
+		))
+		template = container_element_args__generic(status, struct_node_pool.at(mono).generic_name)
+		args = (struct_node_pool.at(mono).source_type_args as int)
+	}
+	if (node_shared_pool.at(template).is_library as int) != TRI_TRUE || !strs.includes_place(
+		node_extra_pool.at(template).traits,
+		N_Copyable,
+	) || !has_number(ints.length_or_none(args)) {
+		return 0
+	}
+	return args
+}
+
+pub func container_element_args__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if node_extra_pool.at(s).is_generic {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func container_element_args__generic = (int status, int name, out int) {
+	return (if has_name(name) -> container_element_args__find(structs_named(
+		status_pool.at(status).structs,
+		name,
+	)) else -> 0)
+}
+
+// Whether a mv-container `type` (List/Buffer/Set/Map, either spelling) has a
+// deep-copy story; undefined for any other type. The library `copy`
+// deep-copies via the per-element contract (Map gates BOTH its key and value
+// args; class/trait elements are rejected — their stored instances would be
+// shared). `Box<T>` elements are the exception: `List.copy()` and
+// `Buffer.copy()` (which `Map` and `Set` copy through) clone each wrapper
+// (`box_clone_at`).
+pub func container_copyable = (int type_, int status, int visited = 0, out int) {
+	const visited2 = if visited == 0 -> dicts.brief(dicts.new()) else -> visited
+	const elem_args = container_element_args(type_, status)
+	if elem_args == 0 {
+		return 0
+	}
+	return tri(container_copyable__every(elem_args, status, visited2))
+}
+
+pub func container_copyable__every = (int list, int status, int visited, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arg = ints.at(list, i)
+		if !(is_box_referable(
+			type_pool.at(arg).name,
+			status_pool.at(status).structs,
+		) || element_copyable(arg, status, visited)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether `type` has (or will get) a deep-copy story: a struct with a
+//  synthesized `copy`, a `List<T>` whose element is deep-copyable (the
+//  library `List.copy` deep-copies slots via the mv store contract), or
+//  a primitive / plain (payload-free) enum. Order-independent: it
+//  re-evaluates the eligibility predicate instead of looking for an
+//  already-synthesized method, so an outer struct nested in the same
+//  pre-pass resolves a later-declared field struct.
+pub func field_copyable = (int type_, int status, int visited = 0, out bool) {
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return false
+	}
+	// A self-referential inline field: the B2 cycle detector rejects it, but
+	// this walk runs first — cut the recursion here.
+	if dicts.has_id(visited, type_pool.at(type_).name) {
+		return false
+	}
+	// STRUCT_PLAN_3 B2: a `Box<T>` (a CLASS mono) has no deep-copy story —
+	// treat it like the class instance it is. Checked BEFORE the struct
+	// lookup: recursing into the wrapper would walk the pointee type and
+	// (for a self-referential Box field — the whole reason Box exists) never
+	// terminate.
+	if is_box_type(type_pool.at(type_).name, status_pool.at(status).structs) {
+		return false
+	}
+	const container = container_copyable(type_, status, visited)
+	if container != 0 {
+		return container == TRI_TRUE
+	}
+	const nested_struct = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	).at_or(0, 0)
+	if nested_struct != 0 {
+		// A simple type (int/float/bool/char-sized) is a flat value.
+		if struct_node_pool.at(nested_struct).is_simple_type {
+			return true
+		}
+		const seen = (if visited != 0 -> visited else -> dicts.brief(dicts.new()))
+		if dicts.has_id(seen, type_pool.at(type_).name) {
+			return false
+		}
+		const unused = dicts.add_id(seen, type_pool.at(type_).name)
+		return struct_is_copyable(nested_struct, status, seen)
+	}
+	// Enum-with-data fields BLOCK synthesis: the enum-field store path
+	// transfers payload ownership (`c.e = self.e` moves the payloads out),
+	// and there is no Nomen-level `.copy()` on enums to deep-copy them.
+	const en = is_nullable_enum_with_data__find(status_pool.at(status).enums, type_)
+	if en != 0 {
+		return !enum_node_has_associated_data(en)
+	}
+	return has_plain_copy(type_pool.at(type_).name, status)
+}
+
+// Whether a `List<T>` element type is deep-copyable (see
+//  `field_copyable`).
+pub func element_copyable = (int type_, int status, int visited = 0, out bool) {
+	const visited2 = if visited == 0 -> dicts.brief(dicts.new()) else -> visited
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return false
+	}
+	if (type_pool.at(type_).name as int) == N_string {
+		return true
+	}
+	// A nested container copies when each of its own arguments does.
+	const elem_args = container_element_args(type_, status)
+	if elem_args != 0 {
+		return element_copyable__every(elem_args, status, visited2)
+	}
+	const nested = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	).at_or(0, 0)
+	if nested != 0 {
+		if struct_node_pool.at(nested).is_simple_type {
+			return true
+		}
+		if node_extra_pool.at(nested).is_class {
+			return false
+		}
+		// A struct reached again through a container (`mv struct Value {
+		// mv items = List<Value>() }`) is the one being decided: its elements
+		// copy through that same synthesized `copy`, so the recursion holds
+		// if everything else does. Re-entering it walked forever.
+		if dicts.has_id(visited2, node_pool.at(nested).name) {
+			return true
+		}
+		return struct_is_copyable(nested, status, dicts.brief(dicts.duplicate(visited2)))
+	}
+	const en = is_nullable_enum_with_data__find(status_pool.at(status).enums, type_)
+	if en != 0 {
+		return !enum_node_has_associated_data(en)
+	}
+	return has_plain_copy(type_pool.at(type_).name, status)
+}
+
+pub func element_copyable__every = (int list, int status, int visited, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arg = ints.at(list, i)
+		if !(element_copyable(arg, status, visited)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether a name that is neither a struct nor an enum copies as plain bytes:
+// a built-in scalar or a bitset. A trait has no copy story (its stored
+// instance would be shared), and neither does a name this scope cannot see:
+// the copy pre-pass re-runs while a library body is checked, where a user
+// trait is out of scope, and an unknown name there is never a primitive.
+pub func has_plain_copy = (int name, int status, out bool) {
+	if is_trait_type__some(status_pool.at(status).traits, name) {
+		return false
+	}
+	if is_built_in_type(name) || has_plain_copy__some(status_pool.at(status).bitsets, name) {
+		return true
+	}
+	met_unknown_type = true
+	return false
+}
+
+pub func has_plain_copy__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if name == (node_pool.at(b).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether `build_copy` must route the field through a `.copy()` call (a
+//  nested copyable struct, or a `List<T>` field): everything else byte
+//  copies through plain field assignment (strings strdup via the field-write
+//  path, primitives/plain enums are flat values).
+pub func field_copy_call = (int type_, int status, int visited = 0, out bool) {
+	const visited2 = if visited == 0 -> dicts.brief(dicts.new()) else -> visited
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return false
+	}
+	// Container fields route the synthesized body through their library `copy`.
+	const container = container_copyable(type_, status, visited2)
+	if container != 0 {
+		return container == TRI_TRUE
+	}
+	const nested_struct = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	).at_or(0, 0)
+	return nested_struct != 0 && !struct_node_pool.at(nested_struct).is_simple_type && struct_is_copyable(
+		nested_struct,
+		status,
+		dicts.brief(dicts.duplicate(visited2)),
+	)
+}
+
+// Whether a REQUIRED field's shell-ctor argument must be an OWNED deep
+//  copy (`self.<field>.copy()` — the sanctioned spelling the "cannot copy
+//  field ... by value" diagnostics prescribe) instead of the raw
+//  `self.<field>` borrow: a nested copyable STRUCT. The ctor seed
+//  byte-copies the argument's bytes (the documented mv-transfer convention
+//  — the fresh temp's own cleanup is suppressed), so `c.<field>` ends up
+//  owning fresh independent state and never aliases `self.<field>`; the
+//  per-field rewrite below is then unnecessary for these fields.
+//  Containers are excluded: their `.copy()` is legal only as a
+//  container-store RHS (the mv store contract), never in argument
+//  position — they keep the field-store route with the displaced-alias
+//  stamp. Tuples/anon monos are excluded too (their generated shape has no
+//  user-spellable copy story); Box fields are class-shaped and never
+//  copyable.
+pub func ctor_arg_deep_copy = (int type_, int status, out bool) {
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return false
+	}
+	if (type_pool.at(type_).name as int) == N_string {
+		return false
+	}
+	if is_box_type(type_pool.at(type_).name, status_pool.at(status).structs) {
+		return false
+	}
+	const mono_name = mono_struct_name(type_, status)
+	if container_element_args(type_, status) != 0 {
+		return false
+	}
+	const nested = uniform_branch_conformer__find(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(mono_name),
+	))
+	if nested == 0 {
+		return false
+	}
+	if strs.text(node_pool.at(nested).name).starts_with("_Tuple_") || strs.text(node_pool.at(nested).name).starts_with("_Anon_") {
+		return false
+	}
+	return has_copy_protocol(nested) || struct_is_copyable(nested, status)
+}
+
+// Synthesize `pub func copy(self) -> Struct` for mv value structs: a
+// fresh `Struct()` whose every field is rewritten from `self` — string
+// field writes strdup the source (the backends' field-write path), nested
+// copyable structs recurse through their own `copy`, everything else byte
+// copies. A required nested-copyable-struct field passes an OWNED
+// `.copy()` temp as the shell-ctor argument instead of the borrow (see
+// ctor_arg_deep_copy), so its seed owns independent state and the store
+// below is skipped. `return c` hits the return-boundary normalization (all
+// fields recorded → transfer raw), so the caller receives a uniformly
+// heap-owned value with no extra copies.
+pub func build_copy = (int struct_, int status, out int) {
+	var kept = 0
+	var brief1 = LentStrs(id = 0)
+	const ctor_args = (if keep(
+		ref kept,
+		strs.renew(kept, struct_copy_ctor_args(struct_)),
+	) != 0 -> kept else -> brief1.hold(strs.new()))
+	var arg_copy_fields = Dict()
+	const call_args = build_copy__map(ctor_args, struct_, status, ref arg_copy_fields)
+	// The shell constructor's field arguments are raw `self.<field>` borrows
+	// for the shapes ctor_arg_deep_copy doesn't route through `.copy()`
+	// (string fields strdup at the ctor, containers alias until the per-field
+	// stores below overwrite them). The checker's field-copy rule must not
+	// reject this generated shape — stamp it (mirrors the per-field store
+	// stamps below).
+	const ctor = new_function_call_node(
+		-1,
+		node_pool.at(struct_).name,
+		new_type(node_pool.at(struct_).name),
+		call_args,
+	)
+	function_call_node_pool.edit(ctor).synthesized_copy_ctor = true
+	const statements = ints.with(
+		ints.new(),
+		new_declaration_node(-1, N_private, N_var, N_c, new_type(node_pool.at(struct_).name), ctor),
+	)
+	const int list = node_extra_pool.at(struct_).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if arg_copy_fields.has_id(node_pool.at(field).name) {
+			continue
+		}
+		if heap_array_copyable(node_pool.at(field).type_, status) {
+			// A defaulted `Array<T>` field: the shell ctor seeded a fresh
+			// default buffer, which the field store frees (no alias stamp).
+			const assign_ = new_assignment_node(
+				-1,
+				field_access("c", node_pool.at(field).name),
+				method_call(field_access("self", node_pool.at(field).name), N_copy),
+			)
+			assignment_node_pool.edit(assign_).synthesized_copy_store = true
+			ints.push(statements, assign_)
+			continue
+		}
+		const right = (if field_copy_call(
+			node_pool.at(field).type_,
+			status,
+		) -> method_call(field_access("self", node_pool.at(field).name), N_copy) else -> field_access("self", node_pool.at(field).name))
+		const assign_2 = new_assignment_node(-1, field_access("c", node_pool.at(field).name), right)
+		assignment_node_pool.edit(assign_2).synthesized_copy_store = true
+		if field_copy_call(node_pool.at(field).type_, status) {
+			// The shell constructor took this field as a byte-copied borrow
+			// (`Mid(self.inner)` — struct/container ctor params alias their
+			// argument), so the displaced seed shares `self.<field>`'s heap
+			// state: the field-store paths must drop the alias, not reclaim
+			// it (only string ctor params strdup — their displaced free is
+			// valid and stays unstamped). Required nested-copyable-struct
+			// fields no longer ride this path — their shell-ctor argument is
+			// an owned `.copy()` temp (ctor_arg_deep_copy) — but container
+			// and tuple/anon fields still do.
+			assignment_node_pool.edit(assign_2).displaced_is_alias = true
+		}
+		// A tuple's constructor keeps the string it's given, so the seed is `self`'s.
+		if strs.text(node_pool.at(struct_).name).starts_with("_Tuple_") {
+			assignment_node_pool.edit(assign_2).displaced_is_alias = true
+		}
+		ints.push(statements, assign_2)
+	}
+	ints.push(statements, new_return_node(-1, new_value_node(-1, "c")))
+	const fn = new_function_node(
+		-1,
+		N_pub,
+		N_copy,
+		new_type(node_pool.at(struct_).name),
+		ints.with(ints.new(), self_param(struct_)),
+		statements,
+	)
+	// Move-on-last-use for structs: the marker tells the build-time last-use
+	// pass this `copy` is EXACTLY a fresh deep copy, so a call site that is
+	// the receiver's last use may be rewritten to a transfer (`mv`).
+	function_node_pool.edit(fn).is_synthesized_copy = true
+	// The struct's namespace and file: names in the body (the struct's own
+	// type among them) resolve from where the struct is declared — without
+	// it, a program `HttpRequest` beside System's resolved to System's.
+	put_node_namespace(fn, node_shared_pool.at(struct_).namespace)
+	put_node_file_id(fn, node_shared_pool.at(struct_).file_id)
+	return fn
+}
+
+pub func build_copy__map_each = (
+	int struct_,
+	int status,
+	ref Dict arg_copy_fields,
+	int name,
+	out int
+) {
+	const field = current_function_returns_borrow__find(node_extra_pool.at(struct_).fields, name)
+	if field != 0 && node_pool.at(field).value == 0 && (ctor_arg_deep_copy(
+		node_pool.at(field).type_,
+		status,
+	) || heap_array_copyable(node_pool.at(field).type_, status)) {
+		arg_copy_fields.add_id(name)
+		return method_call(field_access("self", name), N_copy)
+	}
+	return field_access("self", name)
+}
+
+pub func build_copy__map = (int list, int struct_, int status, ref Dict arg_copy_fields, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		ints.push(
+			made,
+			build_copy__map_each(struct_, status, ref arg_copy_fields, strs.place_at(list, i)),
+		)
+	}
+	return made
+}
+
+// Synthesize the `copy` method on `struct` when eligible and not already
+// present. Called from the block-level copy pre-pass (which runs before the
+// struct is checked, so the method's body is checked with it) AND from
+// `monomorphize` — a mono struct materializes mid-check, after that pre-pass
+// ran, so without this hook `Box<string>.copy()` — advertised by the
+// copy-discipline error messages — would resolve to "Function not found".
+// The caller is responsible for checking the synthesized body when no later
+// struct check will (see monomorphize).
+pub func synthesize_copy_method = (int struct_, int status) {
+	if struct_has_function(struct_, N_copy) {
+		return
+	}
+	const shell = copy_shell_init(struct_)
+	if shell != 0 {
+		ints.push(node_extra_pool.at(struct_).functions, shell)
+	}
+	if !struct_is_copyable(struct_, status) {
+		if shell != 0 {
+			ints.remove(
+				node_extra_pool.at(struct_).functions,
+				ints.index_of(node_extra_pool.at(struct_).functions, shell),
+				1,
+			)
+		}
+		return
+	}
+	ints.push(node_extra_pool.at(struct_).functions, build_copy(struct_, status))
+}
+
+// The constructor a synthesized `copy` builds its fresh value with when the
+// struct's own `#init`s all take other parameters (running them would re-run
+// custom logic with arguments the copy doesn't have): a private, bodyless
+// field-wise `#init` — the auto constructor's shape, which every backend
+// already lowers — stamped `is_copy_shell_init` so only the synthesized copy
+// may call it (overload resolution skips it, and it has its own label, so
+// its parameter types may match a written `#init`'s). Undefined when the
+// struct already has a usable constructor shape.
+pub func copy_shell_init = (int struct_, out int) {
+	if node_extra_pool.at(struct_).is_class || node_extra_pool.at(struct_).is_generic || struct_node_pool.at(struct_).is_simple_type {
+		return 0
+	}
+	if strs.text(node_pool.at(struct_).name).starts_with("_Tuple_") || strs.text(node_pool.at(struct_).name).starts_with("_Anon_") {
+		return 0
+	}
+	const inits = struct_copy_ctor_args__filter(node_extra_pool.at(struct_).functions)
+	const lent_inits = LentInts(id = inits)
+	if ints.length(inits) == 0 || struct_copy_ctor_args(struct_) != 0 {
+		return 0
+	}
+	// The backends' auto constructor takes every field without a default.
+	const fields = copy_shell_init__filter(node_extra_pool.at(struct_).fields)
+	if copy_shell_init__some(fields) {
+		return 0
+	}
+	if copy_shell_init__some_2(fields) {
+		return 0
+	}
+	const func_ = new_function_node(-1, N_private, N_983, new_type(node_pool.at(struct_).name))
+	function_node_pool.edit(func_).is_copy_shell_init = true
+	put_node_namespace(func_, node_shared_pool.at(struct_).namespace)
+	put_node_file_id(func_, node_shared_pool.at(struct_).file_id)
+	put_node_params(func_, ints.from_list(copy_shell_init__map(fields)))
+	put_node_is_static(func_, true)
+	return func_
+}
+
+pub func copy_shell_init__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if node_pool.at(f2).value == 0 {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func copy_shell_init__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		if (node_shared_pool.at(f2).visibility as int) == N_private {
+			return true
+		}
+	}
+	return false
+}
+
+pub func copy_shell_init__some_2 = (List<int> list, out bool) {
+	var kept = 0
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		if mixed.truthy((if mixed.truthy(keep(
+			ref kept,
+			(if node_extra_pool.at(f2).func_params != 0 -> mixed.ints(
+				node_extra_pool.at(f2).func_params,
+				KIND_NODE,
+			) else -> mixed.flag(type_pool.at(node_pool.at(f2).type_).is_ref)),
+		)) -> kept else -> mixed.tri(type_is_view(node_pool.at(f2).type_)))) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func copy_shell_init__map_each = (int f, out int) {
+	const param = new_parameter_node(-1, node_pool.at(f).name, node_pool.at(f).type_)
+	if (node_pool.at(f).declaration as int) == N_mv {
+		put_node_is_moved(param, true)
+	}
+	return param
+}
+
+pub func copy_shell_init__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(copy_shell_init__map_each(list.at_or(i, 0)))
+	}
+	return mv made
+}

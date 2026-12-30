@@ -1,0 +1,1049 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub const MAX_STATEMENTS = 15
+// Auto method inlining (ASM_PLAN_7 tranche 7), default ON: LEAF bodies
+//  (no calls), no T-generic callees, struct receivers, ≤3 statements and
+//  params. Measured (n=4000/1500-scale benches, interleaved best-of):
+//  spectral-norm −53%, knucleotide −26%, json-serde/fannkuch ~−1%,
+//  neutral elsewhere. OFF restores exactly the explicit-`inline`-only
+//  dispatch.
+pub var auto_method_inline_on = false
+// Call-bearing auto inlining (the ASM_PLAN_7 follow-up), default ON:
+//  admits auto candidates whose bodies CALL, when every call splices
+//  through (the callee is itself inline-spliceable under the same rules,
+//  transitively, depth-capped) or is an `foreign` (a `bl` either way —
+//  the grow_int receipt: `ensure`→`grow_int` leaves only realloc/memset
+//  bls on the cold path, so the hot path's call disappears entirely).
+//  The original +52–62% regression receipt for call-bearing splices was
+//  the leaked `nir_site_allocs` clear in build_inline_method (fixed:
+//  the splice stripped the rest of the host function of its planned
+//  registers — slot-resident loops, pidigits +40% at n=20000), not an
+//  intrinsic cost. OFF restores exactly the leaf-only admission.
+pub var auto_calling_inline_on = false
+// The library's file-level `var`s, in a user build linked against the prebuilt
+// System object (undefined otherwise). That object has its own copy of each, so
+// a library method that uses one must run there: spliced into the user's code
+// it would read and write the user object's copy.
+pub var split_globals = 0
+pub const MAX_AUTO_METHOD_STATEMENTS = 3
+pub const MAX_AUTO_METHOD_PARAMS = 4
+pub const MAX_AUTO_CALLING_STATEMENTS = 10
+pub const MAX_AUTO_SPLICE_DEPTH = 2
+// Admission memo, per (function, depth). The verdict is a pure function of
+// the checked AST (stable during emission) and the two kill switches — the
+// setters clear the caches. Without it, every dispatch site re-walked the
+// callee's body two-three times (body_calls, declares_any_name, the
+// splice-through scan) and re-admitted its callees recursively, which
+// showed up as a top-five compile-time cost on System-heavy programs.
+pub var auto_memo_leaf = 0
+// Struct methods by name, for calls that carry no `resolved_function`
+// stamp: some calls in generic-struct mono bodies (`self.at(i)` in
+// `List_int.at_or`) arrive without one. Such a call splices through
+// only when EVERY concrete method of that name does — a cost model, so the
+// name-level answer only has to be conservative, not exact.
+pub var registry_structs = 0
+pub var registry_size = NO_INT
+pub var library_only = false
+pub var methods_by_name = 0
+pub var owner_of = 0
+pub var struct_by_name = 0
+
+pub func init_build_aarch64_scan_inline_candidates = () {
+	auto_method_inline_on = true
+	auto_calling_inline_on = true
+	auto_memo_leaf = dicts.new()
+	registry_size = -1
+	library_only = false
+	owner_of = dicts.new()
+	struct_by_name = dicts.new()
+}
+
+pub func auto_method_inline_enabled = (out bool) {
+	return auto_method_inline_on
+}
+
+pub func set_auto_method_inline_enabled = (bool enabled_) {
+	auto_method_inline_on = enabled_
+	// The verdict depends on the switch — drop any cached admissions.
+	clear_auto_memo()
+}
+
+pub func auto_calling_inline_enabled = (out bool) {
+	return auto_calling_inline_on
+}
+
+pub func set_auto_calling_inline_enabled = (bool enabled_) {
+	auto_calling_inline_on = enabled_
+	clear_auto_memo()
+}
+
+pub func set_split_library_globals = (int names_) {
+	split_globals = names_
+	clear_auto_memo()
+}
+
+// Whether the code names one of `names`, in Nomen or raw text.
+pub func mentions_name__build_aarch64_scan_inline_candidates = (int nodes, int names_, out bool) {
+	return mentions_name__build_aarch64_scan_inline_candidates__some(nodes, names_)
+}
+
+pub func mentions_name__build_aarch64_scan_inline_candidates__some_2 = (
+	int list,
+	int names_,
+	out bool
+) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const word = strs.place_at(list, i)
+		if dicts.has_id(names_, word) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func mentions_name__build_aarch64_scan_inline_candidates__some_each = (
+	int names_,
+	int node,
+	out bool
+) {
+	var kept = 0
+	if (node_pool.at(node).node_type as int) == N_value {
+		return dicts.has_id(
+			names_,
+			(if node_pool.at(node).value_text != 0 -> (node_pool.at(node).value_text as int) else -> 1),
+		)
+	}
+	if (node_pool.at(node).node_type as int) == N_raw {
+		var brief1 = LentStrs(id = 0)
+		const words = (if keep(
+			ref kept,
+			strs.renew(
+				kept,
+				regexes.match(
+					regex(120, "\\w+", "g"),
+					strs.text(node_pool.at(node).value_text).copy(),
+				),
+			),
+		) != 0 -> kept else -> brief1.hold(strs.new()))
+		return mentions_name__build_aarch64_scan_inline_candidates__some_2(words, names_)
+	}
+	var brief2 = LentInts(id = 0)
+	return mentions_name__build_aarch64_scan_inline_candidates(
+		brief2.hold(child_nodes(node)),
+		names_,
+	)
+}
+
+pub func mentions_name__build_aarch64_scan_inline_candidates__some = (
+	int list,
+	int names_,
+	out bool
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if mentions_name__build_aarch64_scan_inline_candidates__some_each(
+			names_,
+			ints.at(list, i),
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+// `--trace` builds: splice only the library's methods, so the program's own
+//  stay calls the trace can count. Set by every aarch64 build.
+pub func set_auto_inline_library_only = (bool on_) {
+	library_only = on_
+}
+
+// Install the build's live struct list (filled as blocks are gathered, so
+//  the name map is rebuilt whenever it has grown).
+pub func set_inline_method_registry = (int structs) {
+	registry_structs = structs
+	registry_size = -1
+	methods_by_name = 0
+	owner_of = dicts.new()
+	struct_by_name = dicts.new()
+	clear_auto_memo()
+}
+
+pub func refresh_registry = (out bool) {
+	if registry_structs == 0 {
+		return false
+	}
+	if ints.length(registry_structs) != registry_size {
+		registry_size = ints.length(registry_structs)
+		methods_by_name = dicts.new()
+		owner_of = dicts.new()
+		struct_by_name = dicts.new()
+		var i = 0
+		while i < ints.length(registry_structs); i += 1 {
+			const s = ints.at(registry_structs, i)
+			if node_extra_pool.at(s).is_generic || has_number(strs.length_or_none(node_shared_pool.at(s).type_params)) {
+				continue
+			}
+			// Last wins, matching the emitters' lookups of a reopened name.
+			const unused = dicts.set_id(struct_by_name, node_pool.at(s).name, s)
+			const int list = node_extra_pool.at(s).functions
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const f = ints.at(list, i2)
+				const unused2 = dicts.set_id(owner_of, f, s)
+				const list2 = dicts.get_id(methods_by_name, node_pool.at(f).name)
+				if list2 != 0 {
+					ints.push(list2, f)
+				} else {
+					const unused3 = dicts.set_id(
+						methods_by_name,
+						node_pool.at(f).name,
+						ints.with(ints.new(), f),
+					)
+				}
+			}
+		}
+		// Earlier verdicts saw a smaller registry.
+		clear_auto_memo()
+	}
+	return true
+}
+
+// The concrete struct a call's receiver has, for the receiver shapes a
+//  mono body uses: `self`, a param, and a field chain off either.
+pub func receiver_struct = (int target, int func_, out int) {
+	const t = mixed.node(target)
+	if has_node_type(t, N_value) {
+		const name = mixed.text_place(any_value(t))
+		const param = receiver_struct__find(node_shared_pool.at(func_).params, name)
+		if parameter_node_pool.at(param).is_self_param || (name == N_self && param == 0) {
+			return dicts.get_id(owner_of, func_)
+		}
+		if !has_name(type_pool.at((node_pool.at(param).type_ as int)).name) {
+			return 0
+		}
+		if type_is_array(node_pool.at(param).type_) == TRI_TRUE || type_is_view(node_pool.at(param).type_) == TRI_TRUE || type_pool.at(node_pool.at(param).type_).is_nullable {
+			return 0
+		}
+		return dicts.get_id(
+			struct_by_name,
+			strs.find_place(mono_type_name(mixed.object(node_pool.at(param).type_, REC_TYPE))),
+		)
+	}
+	if has_node_type(t, N_access) && has_node_type(any_access(t), N_access_field) {
+		const base = receiver_struct(mixed.as_node(any_target(t)), func_)
+		const field = receiver_struct__find_2(node_extra_pool.at(base).fields, t)
+		if !has_name(type_pool.at((node_pool.at(field).type_ as int)).name) {
+			return 0
+		}
+		if type_is_array(node_pool.at(field).type_) == TRI_TRUE || type_is_view(node_pool.at(field).type_) == TRI_TRUE || type_pool.at(node_pool.at(field).type_).is_nullable {
+			return 0
+		}
+		return dicts.get_id(
+			struct_by_name,
+			strs.find_place(mono_type_name(mixed.object(node_pool.at(field).type_, REC_TYPE))),
+		)
+	}
+	return 0
+}
+
+pub func receiver_struct__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (name == (node_pool.at(p).name as int)) || (name == N_self && parameter_node_pool.at(p).is_self_param) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func receiver_struct__find_2 = (int list, int t, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if mixed.says_at(any_name(any_access(t)), node_pool.at(f2).name) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The methods an unstamped call may reach: the receiver's own methods of
+//  that name when the receiver resolves, else every method of that name.
+pub func unstamped_candidates = (int call, int receiver, int func_, out int) {
+	if !refresh_registry() {
+		return 0
+	}
+	const int name = node_pool.at(call).name
+	if receiver != 0 {
+		const owner = receiver_struct(receiver, func_)
+		const own = (if node_extra_pool.at(owner).functions != 0 -> returned_type__filter(
+			node_extra_pool.at(owner).functions,
+			name,
+		) else -> 0)
+		if has_number(ints.length_or_none(own)) {
+			return own
+		}
+	}
+	return dicts.get_id(methods_by_name, name)
+}
+
+pub func clear_auto_memo = () {
+	// WeakMap has no clear() — drop the map wholesale (keys are held weakly,
+	// so the old one is collectable with its nodes).
+	auto_memo_leaf = dicts.new()
+}
+
+pub func memo_verdict = (int memo_, int func_, int depth, func(out bool) compute, out bool) {
+	var by_depth = dicts.get_id(memo_, func_)
+	if by_depth == 0 {
+		by_depth = dicts.new()
+		const unused = dicts.set_id(memo_, func_, by_depth)
+	}
+	const hit = dicts.tri_id(by_depth, depth)
+	if hit != 0 {
+		return hit == TRI_TRUE
+	}
+	const verdict = compute()
+	const unused2 = dicts.set_id(by_depth, depth, (if verdict -> 1 else -> 0))
+	return verdict
+}
+
+// ensure/grow/clear-shaped methods (ASM_PLAN_7 tranche 7): small real
+// bodies the method-inline path can splice WITHOUT the explicit `inline`
+// marker — killing the per-call `bl` + ABI marshal at hot call sites
+// (the pidigits receipt: 282 samples in `BigInt_ensure` as a real call
+// per D2 iteration). Deliberately NARROWER than the user-marked path's
+// freedom: no raw statements (raw-only methods keep their naked-inline
+// contract), a tight statement budget, scalar params beside self, and a
+// scalar-or-void return. The standalone body is still emitted — trait
+// dispatch, method values, and overflow-arg call sites keep taking the
+// `bl`, so nothing here may skip emission.
+//
+// `depth` is the number of inline splices already open at the dispatch
+// site (build_access_node passes `active_splices.size`); the admission
+// recursion for a candidate's callees runs at `depth + 1`, so a chain
+// deeper than MAX_AUTO_SPLICE_DEPTH is refused everywhere — the plan-time
+// and emit-time verdicts then agree.
+pub func is_auto_inline_method = (int func_, int depth = 0, out bool) {
+	if !auto_method_inline_on {
+		return false
+	}
+	if library_only && (node_shared_pool.at(func_).is_library as int) != TRI_TRUE {
+		return false
+	}
+	return memo_verdict(
+		auto_memo_leaf,
+		func_,
+		depth,
+		(out bool) => is_auto_inline_method__each(func_, depth),
+	)
+}
+
+pub func is_auto_inline_method__each = (int func_, int depth, out bool) {
+	return is_auto_inline_method_uncached(func_, depth)
+}
+
+pub func is_auto_inline_method_uncached = (int func_, int depth, out bool) {
+	if (function_node_pool.at(func_).has_body as int) != TRI_TRUE {
+		return false
+	}
+	if function_node_pool.at(func_).is_inline {
+		return false
+	}
+	const calls_ = body_calls(mixed.ints(node_shared_pool.at(func_).statements, KIND_NODE))
+	// The tight 3-statement leaf budget is the depth-0 dispatch shape
+	// (tranche 7's receipts). A CHAIN LINK (depth > 0 — admitted only as
+	// the callee of an admitted call-bearing candidate) rides the wider
+	// budget whether or not its own body calls: a call-free grow_to-shaped
+	// body is exactly as spliceable as a call-bearing one.
+	const max_statements = (if calls_ || depth > 0 -> MAX_AUTO_CALLING_STATEMENTS else -> MAX_AUTO_METHOD_STATEMENTS)
+	if ints.length(node_shared_pool.at(func_).statements) == 0 || ints.length(node_shared_pool.at(func_).statements) > max_statements {
+		return false
+	}
+	if function_node_pool.at(func_).returns_move {
+		return false
+	}
+	if has_number(dicts.size_or_none(split_globals)) && mentions_name__build_aarch64_scan_inline_candidates(
+		node_shared_pool.at(func_).statements,
+		split_globals,
+	) {
+		return false
+	}
+	if struct_packs_fields__some_2(node_shared_pool.at(func_).statements) && !is_spliceable_raw_body(func_) {
+		return false
+	}
+	// The ensure/clear shape: self plus at most a couple of scalars. A
+	// `ref self` receiver (mutable-through-the-caller's-instance) is the
+	// user-inline path's proven surface (BigInt.set); wide param lists are
+	// not — the set_leaf_kind receipt spliced a 7-param method whose param
+	// reads fell back to global-address emission.
+	if ints.length(node_shared_pool.at(func_).params) > MAX_AUTO_METHOD_PARAMS {
+		return false
+	}
+	// Argument registers the params take (self counts one, a fat string two).
+	var abi_regs = 0
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		// The splice's self parking is a struct-receiver contract: a scalar
+		// receiver (`char.is_digit` — the receiver is a bare w-register
+		// value, and `char` is no struct at all) or a fat string (a
+		// ptr+len pair — the at_or receipt) mis-splices. Struct receivers
+		// only.
+		if parameter_node_pool.at(param).is_self_param {
+			if !has_name(type_pool.at((node_pool.at(param).type_ as int)).name) || (type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_string {
+				return false
+			}
+			if strs.includes_place(
+				SIMPLE_TYPES,
+				type_pool.at((node_pool.at(param).type_ as int)).name,
+			) {
+				return false
+			}
+			abi_regs += 1
+			continue
+		}
+		if parameter_node_pool.at(param).is_variadic || parameter_node_pool.at(param).is_variadic_tuple {
+			return false
+		}
+		// A `mv T value` param bound to a plain scalar (`List<int>.set`) is an
+		// ordinary by-value param: the splice homes it in a frame slot
+		// (is_by_value_var_param).
+		if (node_shared_pool.at(param).is_moved || (node_pool.at(param).declaration as int) == N_var) && !is_by_value_scalar(node_pool.at(param).type_) {
+			return false
+		}
+		// A borrowed `string` / `view string` (the append_string_view shape):
+		// the splice homes its (ptr, len) pair in a frame slot, as the
+		// standalone prologue does. A raw statement would read the pair
+		// from the arg registers, which the reload plan doesn't model.
+		if is_borrowed_string_param(node_pool.at(param).type_) {
+			if contains_raw(mixed.ints(node_shared_pool.at(func_).statements, KIND_NODE)) {
+				return false
+			}
+			abi_regs += 2
+			continue
+		}
+		abi_regs += 1
+		if !strs.includes_place(
+			SIMPLE_TYPES,
+			type_pool.at((node_pool.at(param).type_ as int)).name,
+		) {
+			return false
+		}
+		if type_is_array(node_pool.at(param).type_) == TRI_TRUE || type_is_view(node_pool.at(param).type_) == TRI_TRUE {
+			return false
+		}
+		if type_pool.at(node_pool.at(param).type_).is_ref {
+			return false
+		}
+		// A nullable scalar param rides the (value, flag) pair ABI and a
+		// nullable scalar return the x8 sret buffer; the inline splice parks
+		// params in callee-saved registers as plain scalars, which corrupts
+		// both. Keep such functions on the real `bl` path.
+		if type_pool.at(node_pool.at(param).type_).is_nullable {
+			return false
+		}
+	}
+	if abi_regs > 8 {
+		return false
+	}
+	// Param shadowing corrupts the inline path the same way it corrupts
+	// the flat path (params park in registers that shadowed locals would
+	// grab) — a body redeclaring a param name refuses.
+	var brief1 = LentInts(id = 0)
+	var brief2 = LentStrs(id = 0)
+	const param_names = add_strs(
+		dicts.new(),
+		brief2.hold(struct_copy_ctor_args__map(brief1.hold(copy_protocol_method__filter(node_shared_pool.at(func_).params)))),
+	)
+	const lent_param_names = LentDict(id = param_names)
+	if declares_any_name(
+		mixed.ints(node_shared_pool.at(func_).statements, KIND_NODE),
+		param_names,
+	) {
+		return false
+	}
+	if type_is_array(node_shared_pool.at(func_).return_type) == TRI_TRUE || type_is_view(node_shared_pool.at(func_).return_type) == TRI_TRUE {
+		return false
+	}
+	if type_pool.at(node_shared_pool.at(func_).return_type).is_nullable {
+		return false
+	}
+	// A `ptr T` return is a plain address in x0 (the slot accessors), not
+	// the struct sret its element name would suggest.
+	if has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) && (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) != N_void && !type_pool.at(node_shared_pool.at(func_).return_type).is_pointer && !strs.includes_place(
+		SIMPLE_TYPES,
+		type_pool.at((node_shared_pool.at(func_).return_type as int)).name,
+	) {
+		return false
+	}
+	// LEAF: the body may not call anything — admitted unconditionally
+	// (the original tranche-7 shape). A body that calls admits only under
+	// the call-bearing cost model: every call splices through (the callee
+	// is itself admitted at the next depth, or a user-`inline` method the
+	// splice path already handles) or is an `foreign` (a `bl` either way).
+	// The ensure→grow_int chain then expands with ZERO bls on the hot
+	// path — grow_int's `if self.cap >= needed return` fast path inlines
+	// into the caller's loop and only realloc/memset stay, on the cold
+	// path. The original +52–62% regression for this shape was the leaked
+	// nir_site_allocs clear in build_inline_method (see there), not an
+	// intrinsic cost.
+	if !calls_ {
+		return true
+	}
+	if !auto_calling_inline_on {
+		return false
+	}
+	if depth >= MAX_AUTO_SPLICE_DEPTH {
+		return false
+	}
+	return body_calls_splice_through(
+		mixed.ints(node_shared_pool.at(func_).statements, KIND_NODE),
+		depth,
+		func_,
+	)
+}
+
+// A raw-only method body the naked splice (build_inline_method →
+// build_naked_inline) can paste at the call site: aarch64 asm (no
+// companion-C), no call or return of its own (it would leave the host),
+// no frame access, and no callee-saved register besides x19 (the splice
+// emulates only the x19 = self prologue). The slot accessors
+// (`Buffer.slot_ptr`, `StableList.slot_ptr_tail`) are the shape: two to
+// eight address-arithmetic instructions behind a full call frame.
+pub func is_spliceable_raw_body = (int func_, out bool) {
+	if !check_merged_missing_return__every(node_shared_pool.at(func_).statements) {
+		return false
+	}
+	const int list = node_shared_pool.at(func_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const stmt_ = ints.at(list, i)
+		const raw = stmt_
+		if raw_node_pool.at(raw).is_c || (node_shared_pool.at(raw).scope_text as int) == N_file {
+			return false
+		}
+		const code_ = cold_blocks_lines__filter(is_spliceable_raw_body__map(strs.take_places(text_split(
+			(if node_pool.at(raw).value_text != 0 -> strs.text(node_pool.at(raw).value_text).copy() else -> ""),
+			"\n",
+		))))
+		const lent_code_ = LentStrs(id = code_)
+		var i2 = 0
+		while i2 < strs.length(code_); i2 += 1 {
+			const line = strs.at(code_, i2).copy()
+			if regexes.test(regex(984, "^(bl|blr|br|ret|svc|b)\\b", ""), line) {
+				return false
+			}
+			if regexes.test(regex(985, "\\b(sp|x29|x30|[xw]2[0-8])\\b", ""), line) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+pub func is_spliceable_raw_body__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		made.push(strs.place(text_trim(regexes.replace(regex(51, "//.*$", ""), l, ""))))
+	}
+	return mv made
+}
+
+// A by-value `string` or `view string` param: a (ptr, len) pair the caller
+//  keeps alive for the call (not `ref`, not an array, not nullable).
+pub func is_borrowed_string_param = (int type_, out bool) {
+	return (type_pool.at(type_).name as int) == N_string && !type_pool.at(type_).is_ref && type_is_array(type_) != TRI_TRUE && !type_pool.at(type_).is_nullable
+}
+
+// A plain scalar passed by value in one register.
+pub func is_by_value_scalar = (int type_, out bool) {
+	if type_pool.at(type_).is_ref || type_is_array(type_) == TRI_TRUE || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return false
+	}
+	return (type_pool.at(type_).name as int) != N_string && strs.includes_place(
+		SIMPLE_TYPES,
+		type_pool.at(type_).name,
+	)
+}
+
+pub func contains_raw = (int node, out bool) {
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return false
+	}
+	if mixed.is_array(node) {
+		return contains_raw__some(mixed.as_array(node, KIND_NODE))
+	}
+	if (node_pool.at(mixed.as_node(node)).node_type as int) == N_raw {
+		return true
+	}
+	var brief1 = LentInts(id = 0)
+	return contains_raw__some_2(brief1.hold(child_nodes(mixed.as_node(node))))
+}
+
+pub func contains_raw__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if contains_raw(mixed.node(n)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func contains_raw__some_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if contains_raw(mixed.node(c)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func body_calls = (int node, out bool) {
+	if !mixed.truthy(node) {
+		return false
+	}
+	if mixed.is_array(node) {
+		const list = mixed.items(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const item = ints.at(list, i)
+			if body_calls(item) {
+				return true
+			}
+		}
+		return false
+	}
+	if mixed.kind_at(node) != N_object {
+		return false
+	}
+	const nt = mixed.text_at(node_pool.at(mixed.as_node(node)).node_type)
+	if mixed.says_at(nt, N_access_func) || mixed.says_at(nt, N_func_call) {
+		return true
+	}
+	const list2 = child_nodes(mixed.as_node(node))
+	const lent_list2 = LentInts(id = list2)
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const child = ints.at(list2, i2)
+		if body_calls(mixed.node(child)) {
+			return true
+		}
+	}
+	return false
+}
+
+// The call-bearing cost model: every call in the subtree must either be
+// an `foreign` (a `bl` whether the host splices or not — the expansion
+// changes nothing about the call count) or splice through — the callee is
+// a user-`inline` method (the splice path already handles call-bearing
+// user bodies) or itself admitted as an auto candidate at `depth + 1`.
+// Anything else keeps the host on the real `bl` path: expanding a call
+// whose callee cannot splice replaces one `bl` with the same `bl` plus
+// parking, which is the shape the tranche-7 receipts measured as a loss.
+//
+// `resolved_function` is the checker's stamp — present on every call the
+// checker accepted, and clone_node preserves it. A call without one is
+// refused (conservative).
+pub func body_calls_splice_through = (int node, int depth, int func_, int receiver = 0, out bool) {
+	if !mixed.truthy(node) {
+		return true
+	}
+	if mixed.is_array(node) {
+		const list = mixed.items(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const item = ints.at(list, i)
+			if !body_calls_splice_through(item, depth, func_) {
+				return false
+			}
+		}
+		return true
+	}
+	if mixed.kind_at(node) != N_object {
+		return true
+	}
+	const any_node = node
+	const nt = mixed.text_place(any_node_type(any_node))
+	if nt == N_access && has_node_type(any_access(any_node), N_access_func) {
+		return body_calls_splice_through(
+			any_target(any_node),
+			depth,
+			func_,
+		) && body_calls_splice_through(any_access(any_node), depth, func_, mixed.as_node(any_target(any_node)))
+	}
+	if nt == N_access_func || nt == N_func_call {
+		const callee = mixed.as_node(any_resolved_function(any_node))
+		if callee == 0 {
+			if nt != N_access_func {
+				return false
+			}
+			const candidates = unstamped_candidates(mixed.as_node(any_node), receiver, func_)
+			if !has_number(ints.length_or_none(candidates)) {
+				return false
+			}
+			var i2 = 0
+			while i2 < ints.length(candidates); i2 += 1 {
+				const c = ints.at(candidates, i2)
+				if function_node_pool.at(c).is_foreign || function_node_pool.at(c).is_inline {
+					continue
+				}
+				if !is_auto_inline_method(c, depth + 1) {
+					return false
+				}
+			}
+			return body_calls_splice_through(any_params(any_node), depth, func_)
+		}
+		if function_node_pool.at(callee).is_foreign {
+			return true
+		}
+		if function_node_pool.at(callee).is_inline {
+			return true
+		}
+		return is_auto_inline_method(callee, depth + 1)
+	}
+	const list2 = child_nodes(mixed.as_node(node))
+	const lent_list2 = LentInts(id = list2)
+	var i3 = 0
+	while i3 < ints.length(list2); i3 += 1 {
+		const child = ints.at(list2, i3)
+		if !body_calls_splice_through(mixed.node(child), depth, func_) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func scan_inline_candidates = (int root, out int) {
+	var kept = NO_INT
+	// Collect every plain `func` statement in the tree — top-level AND nested
+	// inside other function bodies (the checker rejects closures, so a nested
+	// body only references its own params/locals and globals, making it safe
+	// to inline anywhere). Struct/trait/extend subtrees are skipped: their
+	// FunctionNodes are methods (labeled Struct_name, self-typed) served by
+	// the method-inline path, not the flat function namespace.
+	var counts = Dict()
+	var defs_ = Dict()
+	collect_function_statements(root, ref counts, ref defs_)
+	const result = dicts.new()
+	var entry = defs_.next(-1)
+	while entry >= 0; entry = defs_.next(entry) {
+		const name = defs_.key_id(entry)
+		const func_ = defs_.value(entry)
+		// A name defined by more than one function is ambiguous in the flat
+		// call namespace (duplicate labels at emission) — never inline it.
+		if (if keep(ref kept, counts.number_id(name)) != NO_INT -> kept else -> 0) != 1 {
+			continue
+		}
+		if is_inline_candidate(func_) {
+			const unused = dicts.set_id(result, name, func_)
+		}
+	}
+	return result
+}
+
+pub func collect_function_statements = (int node, ref Dict counts, ref Dict defs_) {
+	var kept = NO_INT
+	if node == 0 || node == 0 {
+		return
+	}
+	const any_node = mixed.node(node)
+	const nt = mixed.text_place(any_node_type(any_node))
+	if nt == N_struct || nt == N_trait || nt == N_extend {
+		return
+	}
+	if nt == N_func {
+		const func_ = node
+		if has_name(node_pool.at(func_).name) {
+			counts.set_id(
+				node_pool.at(func_).name,
+				(if keep(
+					ref kept,
+					counts.number_id(node_pool.at(func_).name),
+				) != NO_INT -> kept else -> 0) + 1,
+			)
+			defs_.set_id(node_pool.at(func_).name, func_)
+		}
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		collect_function_statements(child, ref counts, ref defs_)
+	}
+}
+
+pub func is_inline_candidate = (int func_, out bool) {
+	if (function_node_pool.at(func_).has_body as int) != TRI_TRUE {
+		return false
+	}
+	if function_node_pool.at(func_).is_inline {
+		return false
+	}
+	if ints.length(node_shared_pool.at(func_).statements) == 0 || ints.length(node_shared_pool.at(func_).statements) > MAX_STATEMENTS {
+		return false
+	}
+	if function_node_pool.at(func_).returns_move {
+		return false
+	}
+	// Raw-block (FFI) functions have arch-specific bodies (`#arch: c`,
+	// companion-C (`#c`), raw asm, …) that the general inline path can't
+	// splice in: a companion-C body emits nothing inline, leaving the call a
+	// no-op (the args get set up then discarded). Such functions are already
+	// emitted as standalone callable symbols, so force a real `bl` instead.
+	if struct_packs_fields__some_2(node_shared_pool.at(func_).statements) {
+		return false
+	}
+	var abi_regs = 0
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		if parameter_node_pool.at(param).is_variadic || parameter_node_pool.at(param).is_variadic_tuple {
+			return false
+		}
+		// An array/view param's Type NAME is its element type (`int[]` is
+		// name "int" + is_array), so the SIMPLE_TYPES check below doesn't
+		// exclude it — but the inline path parks params in callee-saved
+		// registers as scalars, which corrupts pointer-passed aggregates.
+		if type_is_array(node_pool.at(param).type_) == TRI_TRUE || type_is_view(node_pool.at(param).type_) == TRI_TRUE {
+			return false
+		}
+		if node_shared_pool.at(param).is_moved {
+			return false
+		}
+		if (node_pool.at(param).declaration as int) == N_var {
+			return false
+		}
+		// A nullable scalar param rides the (value, flag) pair ABI and a
+		// nullable scalar return the x8 sret buffer; the inline splice parks
+		// params in callee-saved registers as plain scalars, which corrupts
+		// both. Keep such functions on the real `bl` path.
+		if type_pool.at(node_pool.at(param).type_).is_nullable {
+			return false
+		}
+		// A borrowed `string` (the (ptr, len) pair) and a `ref` integer (the
+		// address of the caller's storage) are homed in frame slots, the
+		// standalone prologue's shape (build_inline_function) — json_skip_ws.
+		if (type_pool.at((node_pool.at(param).type_ as int)).name as int) == N_string {
+			if type_pool.at(node_pool.at(param).type_).is_ref {
+				return false
+			}
+			abi_regs += 2
+			continue
+		}
+		if !strs.includes_place(
+			SIMPLE_TYPES,
+			type_pool.at((node_pool.at(param).type_ as int)).name,
+		) {
+			return false
+		}
+		if type_pool.at(node_pool.at(param).type_).is_ref && !is_int_type(type_pool.at((node_pool.at(param).type_ as int)).name) {
+			return false
+		}
+		abi_regs += 1
+	}
+	if abi_regs > 8 {
+		return false
+	}
+	// A body that redeclares a param name (shadowing) can't be inlined: the
+	// inline path parks params in callee-saved registers that emit paths
+	// consult BEFORE slot-resident locals, so the shadowed local's reads
+	// would grab the param register instead (standalone callers resolve the
+	// same shapes correctly — this is the known name-keyed divergence class).
+	var brief1 = LentStrs(id = 0)
+	const param_names = add_strs(
+		dicts.new(),
+		brief1.hold(struct_copy_ctor_args__map(node_shared_pool.at(func_).params)),
+	)
+	const lent_param_names = LentDict(id = param_names)
+	if declares_any_name(
+		mixed.ints(node_shared_pool.at(func_).statements, KIND_NODE),
+		param_names,
+	) {
+		return false
+	}
+	// Same array/view exclusion for the return: it rides pointer conventions
+	// (and e.g. an array-literal return emits data the inline path can't
+	// splice — a bare `1, 2, 3` line reached the assembler).
+	if type_is_array(node_shared_pool.at(func_).return_type) == TRI_TRUE || type_is_view(node_shared_pool.at(func_).return_type) == TRI_TRUE {
+		return false
+	}
+	if type_pool.at(node_shared_pool.at(func_).return_type).is_nullable {
+		return false
+	}
+	if node_shared_pool.at(func_).return_type != 0 && has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) && (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) != N_void && !strs.includes_place(
+		SIMPLE_TYPES,
+		type_pool.at((node_shared_pool.at(func_).return_type as int)).name,
+	) {
+		return false
+	}
+	var brief2 = LentInts(id = 0)
+	var brief3 = LentStrs(id = 0)
+	const string_params = add_strs(
+		dicts.brief(dicts.new()),
+		brief3.hold(struct_copy_ctor_args__map(brief2.hold(is_inline_candidate__filter(node_shared_pool.at(func_).params)))),
+	)
+	const frame_homed = dicts.size(string_params) > 0 || build_function_call__some_7(node_shared_pool.at(func_).params)
+	if !is_leaf(node_shared_pool.at(func_).statements, string_params, frame_homed) {
+		return false
+	}
+	// A frame-homed body splices with at most one loop: json_skip_ws's scan
+	// wins spliced (its params ride spare registers, asm_splice_slots.ts),
+	// while json_read_float (two loops, float accumulators) measured +6–8%
+	// on json-serde-typed spliced.
+	var brief4 = LentDict(id = 0)
+	return !frame_homed || count_loops(
+		node_shared_pool.at(func_).statements,
+		brief4.hold(dicts.new()),
+	) <= 1
+}
+
+pub func is_inline_candidate__filter = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (type_pool.at((node_pool.at(p).type_ as int)).name as int) == N_string {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func count_loops = (int nodes, int visited, out int) {
+	var n = 0
+	var i = 0
+	while i < ints.length(nodes); i += 1 {
+		const node = ints.at(nodes, i)
+		if node == 0 || node == 0 || dicts.has_id(visited, mixed.node(node)) {
+			continue
+		}
+		const unused = dicts.add_id(visited, mixed.node(node))
+		const nt = mixed.text_at(node_pool.at(node).node_type)
+		if mixed.says_at(nt, N_while) || mixed.says_at(nt, N_for) {
+			n += 1
+		}
+		var brief1 = LentInts(id = 0)
+		n += count_loops(brief1.hold(child_nodes(node)), visited)
+	}
+	return n
+}
+
+// Whether any `declare` node in the subtree names one of `names` (param
+//  shadowing).
+pub func declares_any_name = (int node, int names_, out bool) {
+	if !mixed.truthy(node) {
+		return false
+	}
+	if mixed.is_array(node) {
+		const list = mixed.items(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const item = ints.at(list, i)
+			if declares_any_name(item, names_) {
+				return true
+			}
+		}
+		return false
+	}
+	if mixed.kind_at(node) != N_object {
+		return false
+	}
+	const any_node = node
+	if has_node_type(
+		any_node,
+		N_declare,
+	) && dicts.has_id(names_, mixed.text_place(any_name(any_node))) {
+		return true
+	}
+	const list2 = child_nodes(mixed.as_node(any_node))
+	const lent_list2 = LentInts(id = list2)
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const child = ints.at(list2, i2)
+		if declares_any_name(mixed.node(child), names_) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func is_leaf = (int statements, int string_params = 0, bool frame_homed = false, out bool) {
+	const string_params2 = if string_params == 0 -> dicts.brief(dicts.new()) else -> string_params
+	var visited = Dict()
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const stmt_ = ints.at(statements, i)
+		if !check_leaf(stmt_, ref visited, string_params2, frame_homed) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func check_leaf = (int node, ref Dict visited, int string_params, bool frame_homed, out bool) {
+	if node == 0 || node == 0 {
+		return true
+	}
+	if visited.has_id(mixed.node(node)) {
+		return true
+	}
+	visited.add_id(mixed.node(node))
+	const nt = mixed.text_at(node_pool.at(node).node_type)
+	if mixed.says_at(nt, N_func_call) {
+		return false
+	}
+	// A raw block anywhere (not just at the top level — inside a `switch`,
+	// loop or `#if` arm) reads its params from the ABI registers, which the
+	// splice's frame-homed string/ref params don't reload.
+	if mixed.says_at(nt, N_raw) && frame_homed {
+		return false
+	}
+	if mixed.says_at(
+		nt,
+		N_access,
+	) && (node_pool.at((node_pool.at(node).access as int)).node_type as int) == N_access_func {
+		// `s.at(i)` on a string param is the inline byte load
+		// (string_at_inline_base reads the param's frame slot), not a call.
+		const target = mixed.node(node_pool.at(node).target)
+		const access_func = mixed.node(node_pool.at(node).access)
+		const string_at = mixed.says_at(
+			any_name(access_func),
+			N_at,
+		) && mixed.length(any_params(access_func)) == 1 && has_node_type(target, N_value) && dicts.has_id(string_params, mixed.text_place(any_value(target)))
+		if !string_at {
+			return false
+		}
+	}
+	if mixed.says_at(nt, N_func) {
+		return false
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if !check_leaf(child, ref visited, string_params, frame_homed) {
+			return false
+		}
+	}
+	return true
+}

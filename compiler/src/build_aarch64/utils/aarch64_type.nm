@@ -1,0 +1,30 @@
+import System
+import runtime
+
+// Assembler data directive for a static value of `type`, derived from the
+// built-in type table: floats emit as doubles, ints by storage width
+// (BuiltInTypeInfo.bytes). Unknown names (structs/enums/generics) are words.
+pub func aarch64_type = (int type_, out string) {
+	const info = get_built_in_type(type_)
+	if info == 0 {
+		return ".quad"
+	}
+	if (built_in_type_info_pool.at(info).kind as int) == N_float {
+		return ".double"
+	}
+	match built_in_type_info_pool.at(info).bytes {
+		case 1 {
+			return ".byte"
+		}
+		case 2 {
+			return ".short"
+		}
+		case 4 {
+			return ".long"
+		}
+		case _ {
+			return ".quad"
+		}
+	}
+	return NO_STR.copy()
+}

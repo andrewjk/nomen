@@ -1,5 +1,5 @@
 #!/bin/bash
-# build.sh: build new/ (from translate.sh) with the TypeScript CLI into pall/compiler_o2. About 10 minutes.
+# build.sh: build compiler/src (or $SRC) with the TypeScript CLI into pall/compiler_o2. About 10 minutes.
 # `CHECK=1` checks the hand-written files, and those using owned lists, against stubs of the rest first. That takes
 # longer than the build does, now that most files use them.
 . "$(dirname "$0")/env.sh"
@@ -15,7 +15,7 @@ fi
 
 # (The old binaries go first, so a build that fails can't be mistaken for a new one.)
 mkdir -p "$P/stub"; rm -rf "$P/src" "$P/build" "$P/split" "$P/compiler_c" "$P/compiler_o2"
-cp -r "$W/new" "$P/src"; printf "$package" > "$P/package.jsonc"
+cp -r "${SRC:-compiler/src}" "$P/src"; printf "$package" > "$P/package.jsonc"
 # The CLI's own clang is a stand-in: the generated C is compiled below, in parts, which needs less memory.
 printf '#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && touch "$2" && chmod +x "$2"; shift; done\n' > "$P/stub/clang"
 chmod +x "$P/stub/clang"

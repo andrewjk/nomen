@@ -1,0 +1,26 @@
+import System
+import runtime
+
+// Does `X(...)` on this struct construct through the deferred-call special
+// form (docs/ASYNC.md, "The construction special form")? A struct that
+// conforms to `Spawnable<T>` and writes no `#init` of its own: `Thread` and
+// `Coroutine`, and any user launcher with the same handle fields. A
+// conformer that writes an `#init` (a wrapper over a `Thread`, say)
+// constructs ordinarily.
+pub func is_spawnable_construction = (int struct_, out bool) {
+	if !strs.includes_place(node_extra_pool.at(struct_).traits, N_Spawnable) {
+		return false
+	}
+	return !is_spawnable_construction__some(node_extra_pool.at(struct_).functions)
+}
+
+pub func is_spawnable_construction__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_983 && !function_node_pool.at(f2).is_synthesized_init {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,34 @@
+import System
+import runtime
+
+pub func new_enum_node = (int start, int visibility, int name, int cases = 0, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "enum"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	put_node_visibility(built, visibility)
+	node_pool.edit(built).name = name as int32
+	put_node_cases_list(built, (if cases != 0 -> cases else -> ints.new()))
+	put_node_type_params(built, strs.new())
+	put_node_functions(built, ints.new())
+	put_node_traits(built, strs.new())
+	return built
+}
+
+pub func enum_node_has_associated_data = (int this, out bool) {
+	return enum_node_has_associated_data__some(node_extra_pool.at(this).cases_list, this)
+}
+
+pub func enum_node_has_associated_data__some = (int list, int this, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if ints.length(node_shared_pool.at(c).params) > 0 {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,100 @@
+import System
+import nodes
+import runtime
+
+// `#embed_file("relative/path")` — a compile-time string literal whose value
+// is the contents of the file at parse time. The path resolves against the
+// package root (the directory containing package.jsonc, found by climbing
+// from the entry file), falling back to the entry file's folder; with no
+// known base it resolves against the process CWD.
+//
+// The parsed form is a plain string-literal ValueNode: escapes are encoded
+// with the source-level escape set (`\\`, `\"`, `\n`, `\r`, `\t`, and
+// three-digit octal for other control bytes — self-terminating, matching the
+// escape scanner), so every downstream consumer (length counting, C/asm
+// emission) treats it exactly like a hand-written literal.
+pub func parse_embed_file = (int status, out int) {
+	const start = get_index(status)
+	const unused = consume(status)
+	const name = consume(status)
+	if name != "embed_file" {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"unknown_compiler_directive",
+			"Unknown compiler directive '#\{name}' — did you mean '#embed_file'?",
+			start,
+		)
+		return new_value_node(start, "\"\"")
+	}
+	if !expect("(", status) {
+		return new_value_node(start, "\"\"")
+	}
+	const path_token = ints.at(parse_status_pool.at(status).tokens, parse_status_pool.at(status).i)
+	if path_token == 0 || !token_pool.at(path_token).value.starts_with("\"") {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"expected_string_literal",
+			"Expected a string literal path in #embed_file",
+			start,
+		)
+		return new_value_node(start, "\"\"")
+	}
+	parse_status_pool.edit(status).i += 1
+	const rel_path = text_slice(token_pool.at(path_token).value, 1, -1)
+	if !expect(")", status) {
+		return new_value_node(start, "\"\"")
+	}
+	if !has_text(rel_path) {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"embed_file_path_empty",
+			"#embed_file path is empty",
+			start,
+		)
+		return new_value_node(start, "\"\"")
+	}
+	const base = (if parse_status_pool.at(status).embed_root != 0 -> strs.text(parse_status_pool.at(status).embed_root).copy() else -> working_folder())
+	var brief1 = LentStrs(id = 0)
+	const full = (if path_is_absolute(rel_path) -> rel_path.copy() else -> path_join(brief1.hold(strs.of_places(
+		strs.place(base),
+		strs.place(rel_path),
+	))))
+	var content = 0
+	{
+		// Binary-safe: PNGs, fonts, any bytes. Byte-transparent escaping
+		// (below) round-trips every value; text files decode identically.
+		content = mixed.text_at(strs.place(fs_read_file(full)))
+		if raised() {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"embed_file_not_read",
+				"#embed_file could not read '\{rel_path}' (resolved '\{full}')",
+				start,
+			)
+			return new_value_node(start, "\"\"")
+		}
+	}
+	return new_value_node(start, "\"\{escape_embedded_bytes(content)}\"")
+}
+
+// Encode file contents as a source-level string literal body: printable ASCII
+// passes through, everything else becomes a three-digit octal escape, which
+// the escape scanner decodes back to the same byte.
+pub func escape_embedded_bytes = (int bytes, out string) {
+	const content = strs.text(mixed.text_place(bytes)).copy()
+	var made = StringBuilder()
+	const length = content.length
+	for i of 0..length {
+		const byte = code_at(content, i)
+		switch {
+			case byte == 92 -> made.append_string_view("\\\\")
+			case byte == 34 -> made.append_string_view("\\\"")
+			case byte == 10 -> made.append_string_view("\\n")
+			case byte == 13 -> made.append_string_view("\\r")
+			case byte == 9 -> made.append_string_view("\\t")
+			case byte >= 32 && byte < 127 -> made.append_string_view(text_at(content, i))
+			case _ -> made.append_string_view("\\\{text_pad_start(number_radix(byte, 8), 3, "0")}")
+		}
+	}
+	return made.to_string()
+}

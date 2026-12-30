@@ -1,0 +1,411 @@
+import System
+import check::utils
+import runtime
+
+// Whether a `mv` class parameter's ownership escapes the function body —
+// i.e. it is passed (as an argument or receiver) into some call/constructor
+// whose result may outlive the function (stored into a returned
+// container/struct), or it is a bare value used as an argument. In those cases
+// the callee must NOT destroy it at exit (it would double-free / leave a
+// dangling pointer in the escaping value). A bare reference that is only read
+// (e.g. field access `x.value` or interpolation) does NOT consume it.
+//
+// A method call ON the param (`x.foo(...)`) consumes it only when the callee
+// may retain its receiver: the method's body is scanned for receiver escape
+// (self passed as an argument, stored, returned, or dispatched into an
+// unresolvable/raw/spawning context). When the method provably does not
+// retain its receiver — or no receiver type / struct table is supplied — the
+// conservative "consumed" answer is kept. A TRAIT-typed receiver (STRUCT_PLAN_3
+// B4) resolves through every conformer's override (plus the trait's default
+// body): the receiver escapes only if ANY implementation may retain it.
+//
+// Shared by the C backend's function epilogue and the aarch64 function /
+// method mv-param reclaims so both agree on when a moved param is reclaimed.
+pub func moved_param_is_consumed = (
+	int root,
+	int name,
+	int receiver_type = 0,
+	int structs = 0,
+	int traits = 0,
+	out bool
+) {
+	// A raw `#arch` body is opaque to this scan — it may store the param into
+	// a mv container (HandleBuffer.store_T/replace_T do exactly that), so
+	// assume ownership escaped and let the body/callee manage the value.
+	// Emitting the epilogue reclaim would free a pointer the raw body just
+	// handed to its owner (a double free at the container's destroy).
+	var brief1 = LentInts(id = 0)
+	const statements = (if node_shared_pool.at(root).statements != 0 -> mixed.items_of(mixed.ints(
+		node_shared_pool.at(root).statements,
+		KIND_NODE,
+	)) else -> brief1.hold(ints.new()))
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const stmt_ = ints.at(statements, i)
+		if (node_pool.at(mixed.as_node(stmt_)).node_type as int) == N_raw {
+			return true
+		}
+	}
+	const state = make_scan_state(
+		structs = structs,
+		traits = traits,
+		in_progress = dicts.brief(dicts.new()),
+	)
+	return scan_body(statements, name, receiver_type, state)
+}
+
+pub func refs_name = (int n, int name, out bool) {
+	return !(!mixed.truthy(n)) && (node_pool.at(mixed.as_node(n)).node_type as int) == N_value && name == mixed.text_place(any_value(n))
+}
+
+pub func scan_body = (int statements, int name, int receiver_type, int state, out bool) {
+	var consumed = false
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const stmt_ = ints.at(statements, i)
+		scan_body__walk(ref consumed, name, receiver_type, state, stmt_)
+	}
+	return consumed
+}
+
+pub func scan_body__is_ref_arg = (int call, int i, out bool) {
+	return !(!ints.includes(mixed.as_array(any_ref_param_indices(call), KIND_NUMBER), i))
+}
+
+pub func scan_body__walk = (ref bool consumed, int name, int receiver_type, int state, int n) {
+	var kept = 0
+	var kept2 = 0
+	if !mixed.truthy(n) || mixed.kind_at(n) != N_object || consumed {
+		return
+	}
+	const node = n
+	// A `ref x` argument is a borrow: the callee may write through it but
+	// cannot take ownership, so it never consumes the param (treating it
+	// as an escape skipped the teardown and leaked, e.g. a moved socket
+	// handed to `read_request(ref conn)`).
+	if has_node_type(node, N_func_call) {
+		var i = -1
+		var brief1 = LentInts(id = 0)
+		var brief2 = LentInts(id = 0)
+		const list = (if keep(
+			ref kept,
+			any_params(node),
+		) != 0 -> (if mixed.has_items(kept) -> mixed.items_of(kept) else -> brief1.hold(mixed.items_of(kept))) else -> brief2.hold(ints.new()))
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			i += 1
+			const p = ints.at(list, i2)
+			if refs_name(p, name) && !scan_body__is_ref_arg(node, i) {
+				consumed = true
+			}
+		}
+	}
+	if has_node_type(node, N_spawn) {
+		// A spawned closure may outlive this body — any capture of the
+		// tracked value transfers ownership beyond the epilogue.
+		if subtree_references(n, name) {
+			consumed = true
+		}
+		return
+	}
+	// An `async` block's body runs inline and joins its tasks before the
+	// block (and so the epilogue) is left: it is scanned like any other
+	// block. A task given the value takes it through its construction's
+	// call arguments, which the `func_call` rule above already counts.
+	if has_node_type(node, N_func) {
+		// A lambda captures values from this body into its closure env
+		// (CLOSURE.md). A mv param captured by a closure transfers
+		// ownership beyond the epilogue; a plain nested function cannot
+		// reference it, so this only fires for closures.
+		if mixed.as_tri(any_is_closure(n)) == TRI_TRUE && subtree_references(n, name) {
+			consumed = true
+		}
+	}
+	if has_node_type(node, N_access) {
+		const access = mixed.as_node(any_access(node))
+		if (node_pool.at(access).node_type as int) == N_access_func && refs_name(
+			any_target(node),
+			name,
+		) {
+			if receiver_escapes_through(node_pool.at(access).name, receiver_type, state) {
+				consumed = true
+			}
+		}
+		var i3 = -1
+		const list2 = mixed.items_of(any_params(mixed.node(access)))
+		var i4 = 0
+		while i4 < ints.length(list2); i4 += 1 {
+			i3 += 1
+			const p2 = ints.at(list2, i4)
+			if refs_name(p2, name) && !scan_body__is_ref_arg(mixed.node(access), i3) {
+				consumed = true
+			}
+		}
+	}
+	if has_node_type(node, N_array) {
+		var brief3 = LentInts(id = 0)
+		var brief4 = LentInts(id = 0)
+		const list3 = (if keep(
+			ref kept2,
+			any_values(node),
+		) != 0 -> (if mixed.has_items(kept2) -> mixed.items_of(kept2) else -> brief3.hold(mixed.items_of(kept2))) else -> brief4.hold(ints.new()))
+		var i5 = 0
+		while i5 < ints.length(list3); i5 += 1 {
+			const v = ints.at(list3, i5)
+			if refs_name(v, name) {
+				consumed = true
+			}
+		}
+	}
+	if has_node_type(node, N_return) && refs_name(any_value(node), name) {
+		consumed = true
+	}
+	if has_node_type(node, N_assign) && refs_name(any_right_value(node), name) {
+		consumed = true
+	}
+	if has_node_type(node, N_declare) && refs_name(any_value(node), name) {
+		consumed = true
+	}
+	const list4 = object_keys(node)
+	const lent_list4 = LentStrs(id = list4)
+	var i6 = 0
+	while i6 < strs.length(list4); i6 += 1 {
+		const key = strs.place_at(list4, i6)
+		if key == N_node_type {
+			continue
+		}
+		const v2 = object_get(node, key)
+		switch {
+			case mixed.is_array(v2) {
+				const list5 = mixed.items(v2)
+				const lent_list5 = LentInts(id = list5)
+				var i7 = 0
+				while i7 < ints.length(list5); i7 += 1 {
+					const item = ints.at(list5, i7)
+					scan_body__walk(ref consumed, name, receiver_type, state, item)
+				}
+			}
+			case mixed.truthy(v2) && mixed.kind_at(v2) == N_object {
+				scan_body__walk(ref consumed, name, receiver_type, state, v2)
+			}
+		}
+	}
+}
+
+pub func subtree_references = (int root, int name, out bool) {
+	var found_ = false
+	subtree_references__walk(ref found_, name, root)
+	return found_
+}
+
+pub func subtree_references__walk = (ref bool found_, int name, int n) {
+	if !mixed.truthy(n) || mixed.kind_at(n) != N_object || found_ {
+		return
+	}
+	const node = n
+	if refs_name(n, name) {
+		found_ = true
+		return
+	}
+	if has_node_type(node, N_access) {
+		const access = mixed.as_node(any_access(node))
+		if (node_pool.at(access).node_type as int) == N_access_func && refs_name(
+			any_target(node),
+			name,
+		) {
+			found_ = true
+			return
+		}
+	}
+	const list = object_keys(node)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const key = strs.place_at(list, i)
+		if key == N_node_type {
+			continue
+		}
+		const v = object_get(node, key)
+		switch {
+			case mixed.is_array(v) {
+				const list2 = mixed.items(v)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					subtree_references__walk(ref found_, name, item)
+				}
+			}
+			case mixed.truthy(v) && mixed.kind_at(v) == N_object {
+				subtree_references__walk(ref found_, name, v)
+			}
+		}
+	}
+}
+
+// Whether calling `<receiver>.<method_name>()` may retain the receiver:
+// true unless the method resolves (on the receiver's struct) to Nomen bodies
+// that provably never let `self` escape. Unresolvable receivers (traits,
+// unknown structs), missing methods, and raw/foreign bodies are conservative.
+pub func receiver_escapes_through = (int method_name_, int receiver_type, int state, out bool) {
+	if !has_name(receiver_type) || scan_state_pool.at(state).structs == 0 {
+		return true
+	}
+	// STRUCT_PLAN_3 B4: a trait-typed receiver resolves through every
+	// conformer's override (plus the trait's default body where a conformer
+	// doesn't override). The receiver escapes only if ANY implementation may
+	// retain it — so a read-only dispatch (`rule.test(line)`) reclaims at the
+	// epilogue instead of leaking.
+	const trait_ = receiver_escapes_through__find(scan_state_pool.at(state).traits, receiver_type)
+	if trait_ != 0 {
+		const conformers = receiver_escapes_through__filter(
+			scan_state_pool.at(state).structs,
+			receiver_type,
+		)
+		if conformers.length == 0 {
+			return true
+		}
+		var i = 0
+		while i < conformers.length; i += 1 {
+			const conformer = conformers.at_or(i, 0)
+			const overloads = receiver_escapes_through__filter_2(
+				node_extra_pool.at(conformer).functions,
+				method_name_,
+			)
+			if overloads.length == 0 {
+				const trait_default = receiver_escapes_through__find_2(
+					node_extra_pool.at(trait_).functions,
+					method_name_,
+				)
+				if trait_default == 0 {
+					return true
+				}
+				if borrows_box(trait_default, conformer) {
+					continue
+				}
+				if receiver_escapes(trait_default, node_pool.at(conformer).name, state) {
+					return true
+				}
+				continue
+			}
+			var i2 = 0
+			while i2 < overloads.length; i2 += 1 {
+				const func_ = overloads.at_or(i2, 0)
+				if borrows_box(func_, conformer) {
+					continue
+				}
+				if receiver_escapes(func_, node_pool.at(conformer).name, state) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	const struct_ = structs_named(scan_state_pool.at(state).structs, receiver_type).at_or(0, 0)
+	if struct_ == 0 {
+		return true
+	}
+	const overloads2 = receiver_escapes_through__filter_2(
+		node_extra_pool.at(struct_).functions,
+		method_name_,
+	)
+	if overloads2.length == 0 {
+		return true
+	}
+	var i3 = 0
+	while i3 < overloads2.length; i3 += 1 {
+		const func_2 = overloads2.at_or(i3, 0)
+		// A value struct is only borrowed by a method that doesn't take
+		// `mv self`, whatever its body does (a raw `Task.result` included).
+		if borrows_box(func_2, struct_) {
+			continue
+		}
+		if receiver_escapes(func_2, node_pool.at(struct_).name, state) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func receiver_escapes_through__find = (int list, int receiver_type, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if receiver_type == (node_pool.at(t).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func receiver_escapes_through__filter = (int list, int receiver_type, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if strs.includes_place(node_extra_pool.at(s).traits, receiver_type) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func receiver_escapes_through__filter_2 = (int list, int method_name_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if method_name_ == (node_pool.at(f2).name as int) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func receiver_escapes_through__find_2 = (int list, int method_name_, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if method_name_ == (node_pool.at(f2).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func receiver_escapes = (int func_, int owner_struct_name, int state, out bool) {
+	if (function_node_pool.at(func_).has_body as int) != TRI_TRUE {
+		return true
+	}
+	if struct_packs_fields__some_2(node_shared_pool.at(func_).statements) {
+		return true
+	}
+	if dicts.has_id(scan_state_pool.at(state).in_progress, func_) {
+		return true
+	}
+	const unused = dicts.add_id(scan_state_pool.at(state).in_progress, func_)
+	const self_param_ = bind_default_clone__find(node_shared_pool.at(func_).params)
+	const self_name = (if node_pool.at(self_param_).name != 0 -> strs.text(node_pool.at(self_param_).name).copy() else -> "self")
+	const escapes = scan_body(
+		mixed.items_of(mixed.ints(node_shared_pool.at(func_).statements, KIND_NODE)),
+		strs.find_place(self_name),
+		owner_struct_name,
+		state,
+	)
+	const unused2 = dicts.delete_id(scan_state_pool.at(state).in_progress, func_)
+	return escapes
+}
+
+// Whether `func` only borrows a value-struct receiver (boxed or not). The trait box is
+// the callee's own heap shell: a method that takes `self` (or `ref self`)
+// sees a pointer into it and may move fields out — a spawnable's raw `start`
+// does, leaving `started` so its destroy no-ops — but can't keep the shell.
+// Only a `mv self` method takes the value itself. (A class conformer's
+// instance pointer can be retained, so it keeps the body scan.)
+pub func borrows_box = (int func_, int conformer, out bool) {
+	if node_extra_pool.at(conformer).is_class {
+		return false
+	}
+	const self_param_ = bind_default_clone__find(node_shared_pool.at(func_).params)
+	return self_param_ != 0 && !node_shared_pool.at(self_param_).is_moved
+}

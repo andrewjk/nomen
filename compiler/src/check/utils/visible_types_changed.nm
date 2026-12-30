@@ -1,0 +1,68 @@
+import System
+import runtime
+
+pub var ids = 0
+pub var next_id_ = NO_INT
+// The sets of visible types seen so far, per compile (every clone of a
+//  status shares its `errors`).
+pub var seen_ = 0
+
+pub func init_visible_types_changed = () {
+	ids = dicts.new()
+	next_id_ = 1
+	seen_ = dicts.new()
+}
+
+pub func id_of = (int value, out int) {
+	if !mixed.truthy(value) {
+		return 0
+	}
+	var id = dicts.number_id(ids, value)
+	if id == NO_INT {
+		const unused = dicts.set_id(ids, value, keep(ref id, bump(ref next_id_, 1)))
+	}
+	return id
+}
+
+// Whether the types visible to `status` differ from every set this compile
+// already synthesized methods for. Each block asks, and most add no types:
+// walking every struct again for each one made checking quadratic. The lists
+// only grow at the end (or are cut back to an earlier length), so their
+// lengths and last entries tell two sets apart.
+pub func visible_types_changed = (int status, out bool) {
+	const key = strs.join_places(
+		visible_types_changed__map(list_of(
+			status_pool.at(status).structs,
+			status_pool.at(status).enums,
+			status_pool.at(status).traits,
+			status_pool.at(status).bitsets,
+		)),
+		" ",
+	)
+	var keys = dicts.get_id(
+		seen_,
+		mixed.ints(status_pool.at(status).errors, KIND_OBJECT + REC_COMPILE_ERROR),
+	)
+	if keys == 0 {
+		const unused = dicts.set_id(
+			seen_,
+			mixed.ints(status_pool.at(status).errors, KIND_OBJECT + REC_COMPILE_ERROR),
+			keep(ref keys, dicts.new()),
+		)
+	}
+	if dicts.has_id(keys, strs.find_place(key)) {
+		return false
+	}
+	const unused2 = dicts.add_id(keys, strs.place(key))
+	return true
+}
+
+pub func visible_types_changed__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const list2 = list.at_or(i, 0)
+		made.push(strs.place("\{ints.length(list2)}:\{id_of(mixed.node(ints.at(list2, ints.length(list2) - 1)))}"))
+	}
+	return mv made
+}

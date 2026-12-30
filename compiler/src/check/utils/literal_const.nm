@@ -1,0 +1,80 @@
+import System
+import runtime
+
+// A `const` whose initializer is a literal (number, bool, char, or a string
+// without interpolation): the literal's source text. A nested function may
+// read such a const of an enclosing function — the reference is the value
+// itself, not a closure capture — so check_value_node inlines the literal.
+pub func const_literal = (int decl, out string) {
+	if (node_pool.at(decl).declaration as int) != N_const {
+		return NO_STR.copy()
+	}
+	const int value = node_pool.at(decl).value
+	if value == 0 || (node_pool.at(value).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int text_place = node_pool.at(value).value_text
+	const text = strs.text(text_place).copy()
+	if text_place == 0 {
+		return NO_STR.copy()
+	}
+	if text_place == N_true || text_place == N_false {
+		return text.copy()
+	}
+	if is_int_literal(text) {
+		return text.copy()
+	}
+	if regexes.test(regex(144, "^[+-]?\\d[\\d_]*\\.\\d[\\d_]*([eE][+-]?\\d+)?$", ""), text) {
+		return text.copy()
+	}
+	if regexes.test(regex(145, "^[+-]?\\d[\\d_]*[eE][+-]?\\d+$", ""), text) {
+		return text.copy()
+	}
+	if regexes.test(regex(146, "^'(\\\\.|[^'\\\\])+'$", ""), text) {
+		return text.copy()
+	}
+	if text.starts_with("\"") && text.ends_with("\"") && text.length >= 2 && !text.contains("\\{") {
+		return text.copy()
+	}
+	return NO_STR.copy()
+}
+
+// A literal `const` declared in the body of a function enclosing the one
+// being checked (not the innermost function itself), found by name in
+// source: a nested function may read one declared below it, as a root
+// function reads a root const declared below it.
+pub func enclosing_const_declaration = (int name, int status, out int) {
+	const funcs = enclosing_const_declaration__filter(status_pool.at(status).stack)
+	// The innermost function's own consts are in scope only once declared.
+	{
+		var i = funcs.length - 2
+		while i >= 0; i -= 1 {
+			const int list = node_shared_pool.at(funcs.at_or(i, 0)).statements
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const child = ints.at(list, i2)
+				if (node_pool.at(child).node_type as int) != N_declare {
+					continue
+				}
+				const decl = child
+				if name == (node_pool.at(decl).name as int) && const_literal(decl) != NO_STR {
+					return decl
+				}
+			}
+
+		}
+	}
+	return 0
+}
+
+pub func enclosing_const_declaration__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if (node_pool.at(n).node_type as int) == N_func {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}

@@ -1,0 +1,438 @@
+import System
+import runtime
+
+// Function extents over emitted assembly.
+//
+// A `.p2align` usually opens the next function, but a function's own body
+// can hold one too: a loop header aligned mid-body, or an inline literal
+// (`b Lend; Lfmt: .asciz "%s"; .p2align 2; Lend:` — Console_write has the
+// shape). A pass that cuts the function at its first `.p2align` misses the
+// code past it, an epilogue included.
+//
+// The segment after a `.p2align` belongs to the function when control can
+// reach it with the function still running:
+//
+// - the code before it falls through into it (its last instruction is not
+//   an exit; data after an exit does not fall through);
+// - the function's code so far names one of its labels (a branch, an
+//   `adr`), other than as a tail jump `b X` right after the frame-record
+//   pop; a known function's name (`.globl`, `bl` target, `.quad` word,
+//   alias, registered tail target) never counts — a call or tail jump to
+//   it enters another function;
+// - the function makes a computed `br` (its targets are not textual).
+//
+// A segment that opens with the frame-record push is the next function's
+// entry whatever comes before it, as are section switches.
+//
+// Ending too late is the conservative direction for every caller (the
+// extra lines only make a pass refuse or treat more registers as named);
+// ending too early drops code the pass must see.
+pub const STP_FRAME = "stp x29, x30, [sp, #-16]!"
+pub const FRAME_POP = "ldp x29, x30, [sp], #16"
+pub var NAME_RE__build_aarch64_asm_function_extent = 0
+
+pub func init_build_aarch64_asm_function_extent = () {
+	NAME_RE__build_aarch64_asm_function_extent = regex(285, "[A-Za-z_.$][\\w.$]*", "g")
+}
+
+// The frame-record pushes that open a function: straight after its label,
+//  alias or directive, fact lines aside. A raw block's own push is not one.
+pub func function_entries = (int lines, mv out List<int>) {
+	var entries = List<int>()
+	var prev = ""
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			if t == "" || is_fact_line(t) {
+				continue
+			}
+			if t == STP_FRAME && (prev.ends_with(":") || regexes.test(
+				regex(295, "^[\\w.$]+ = [\\w.$]+$", ""),
+				prev,
+			) || prev.starts_with(".globl")) {
+				entries.push(i)
+			}
+			prev = t.copy()
+
+		}
+	}
+	return mv entries
+}
+
+pub func code_of = (string line, out string) {
+	const t = text_trim(line)
+	const c = t.index_of("//")
+	return (if c < 0 -> t.copy() else -> text_trim(text_slice(t, 0, c)))
+}
+
+// The last instruction of a line (lines may hold several, `\n`-joined).
+pub func last_of = (string line, out string) {
+	if !line.contains("\n") {
+		return code_of(line)
+	}
+	const parts_ = strs.take_places(text_split(line, "\n"))
+	{
+		var k = parts_.length - 1
+		while k >= 0; k -= 1 {
+			const t = code_of(strs.text(parts_.at_or(k, 0)))
+			if t != "" {
+				return t.copy()
+			}
+
+		}
+	}
+	return ""
+}
+
+pub func first_of = (string line, out string) {
+	if !line.contains("\n") {
+		return code_of(line)
+	}
+	const list = strs.take_places(text_split(line, "\n"))
+	var i = 0
+	while i < list.length; i += 1 {
+		const p = strs.text(list.at_or(i, 0)).copy()
+		const t = code_of(p)
+		if t != "" {
+			return t.copy()
+		}
+	}
+	return ""
+}
+
+// The first `.p2align` / `.data` / `.text` / `.section` line in
+//  [from, hard_end), or hard_end.
+pub func next_boundary = (int lines, int from, int hard_end, out int) {
+	{
+		var k = from
+		while k < hard_end; k += 1 {
+			const t = first_of(strs.at(lines, k).copy())
+			if t.starts_with(".p2align") || t.starts_with(".data") || t.starts_with(".text") || t.starts_with(".section") {
+				return k
+			}
+
+		}
+	}
+	return hard_end
+}
+
+// Names that are function entries: `.globl` symbols, `bl` targets,
+//  `.quad` words (trait tables), alias sides and registered tail targets.
+//  A `b` to one of them leaves the function.
+pub func function_names = (int lines, out int) {
+	const out_ = dicts.duplicate(tail_targets())
+	var i = 0
+	while i < strs.length(lines); i += 1 {
+		const line = strs.at(lines, i).copy()
+		if !line.contains("\n") {
+			add_names_of(code_of(line), out_)
+		} else {
+			const list = strs.take_places(text_split(line, "\n"))
+			var i2 = 0
+			while i2 < list.length; i2 += 1 {
+				const part = strs.text(list.at_or(i2, 0)).copy()
+				add_names_of(code_of(part), out_)
+			}
+		}
+	}
+	return out_
+}
+
+// function_names' work for one instruction. Each pattern is tried only
+//  on text that can match it (most lines match none).
+pub func add_names_of = (string t, int out_) {
+	var m = 0
+	if t.starts_with(".globl") {
+		m = strs.renew(m, regexes.exec(regex(296, "^\\.globl\\s+([\\w.$]+)", ""), t))
+		if m != 0 {
+			const unused = dicts.add_id(out_, strs.place_at(m, 1))
+		}
+	}
+	if t.starts_with("bl") {
+		m = strs.renew(m, regexes.exec(regex(297, "^bl\\s+([\\w.$]+)$", ""), t))
+		if m != 0 {
+			const unused2 = dicts.add_id(out_, strs.place_at(m, 1))
+		}
+	}
+	if t.contains(".quad") {
+		m = strs.renew(
+			m,
+			regexes.exec(regex(298, "^(?:[\\w.$]+:\\s*)?\\.quad\\s+([A-Za-z_.$][\\w.$]*)$", ""), t),
+		)
+		if m != 0 {
+			const unused3 = dicts.add_id(out_, strs.place_at(m, 1))
+		}
+	}
+	if t.contains(" = ") {
+		const a = regexes.exec(regex(299, "^([\\w.$]+) = ([\\w.$]+)$", ""), t)
+		const lent_a = LentStrs(id = a)
+		if a != 0 {
+			const unused4 = dicts.add_id(
+				dicts.add_id(out_, strs.place_at(a, 1)),
+				strs.place_at(a, 2),
+			)
+		}
+	}
+}
+
+// Does the segment opened by the `.p2align` at `at` start with the
+//  frame-record push (past header labels, `.globl` lines and aliases)?
+pub func opens_framed_entry = (int lines, int at_, int seg_end, out bool) {
+	{
+		var i = at_ + 1
+		while i < seg_end; i += 1 {
+			const list = strs.take_places(text_split(strs.at(lines, i).copy(), "\n"))
+			var i2 = 0
+			while i2 < list.length; i2 += 1 {
+				const part = strs.text(list.at_or(i2, 0)).copy()
+				const t = code_of(part)
+				if t == "" || t.starts_with(".globl") || regexes.test(
+					regex(295, "^[\\w.$]+ = [\\w.$]+$", ""),
+					t,
+				) {
+					continue
+				}
+				if regexes.test(regex(217, "^[\\w.$]+:$", ""), t) {
+					continue
+				}
+				return t == STP_FRAME
+			}
+
+		}
+	}
+	return false
+}
+
+// Can the code in [start, at) run into line `at`? The last instruction
+//  decides: data and labels after it (`b Lend; Lfmt: .asciz "%s"`) do not
+//  count, and no instruction at all is no fall-through.
+pub func falls_into = (int lines, int start, int at_, out bool) {
+	{
+		var p = at_ - 1
+		while p >= start; p -= 1 {
+			const parts_ = strs.take_places(text_split(strs.at(lines, p).copy(), "\n"))
+			{
+				var k = parts_.length - 1
+				while k >= 0; k -= 1 {
+					const t = code_of(strs.text(parts_.at_or(k, 0)))
+					if t == "" || t.starts_with(".") || regexes.test(
+						regex(300, "^[\\w.$]+:(\\s*\\..*)?$", ""),
+						t,
+					) {
+						continue
+					}
+					return !regexes.test(regex(301, "^(ret|b|br)\\b(?!\\.)", ""), t)
+
+				}
+			}
+
+		}
+	}
+	return false
+}
+
+// Where the function whose code begins at line `start` ends (exclusive):
+// the first boundary past `start` that the rules above say opens another
+// function, capped at `hard_end`. `names` is function_names(lines).
+pub func function_end = (int lines, int start, int names_, int hard_end = NO_INT, out int) {
+	const hard_end2 = if hard_end == NO_INT -> strs.length(lines) else -> hard_end
+	var end = next_boundary(lines, start + 1, hard_end2)
+	var named_ = Dict()
+	var scanned = start
+	var prev = ""
+	var computed = false
+	while end < hard_end2 && first_of(strs.at(lines, end).copy()).starts_with(".p2align") {
+		// A frame-record push opens the next function: no need to read the
+		// code so far (the common case, so checked first).
+		const next_end = next_boundary(lines, end + 1, hard_end2)
+		if opens_framed_entry(lines, end, next_end) {
+			break
+		}
+		// The names the function's code so far mentions, tail jumps aside.
+		{
+			var i = scanned
+			while i < end; i += 1 {
+				const list = strs.take_places(text_split(strs.at(lines, i).copy(), "\n"))
+				var i2 = 0
+				while i2 < list.length; i2 += 1 {
+					const part = strs.text(list.at_or(i2, 0)).copy()
+					const t = code_of(part)
+					if t == "" {
+						continue
+					}
+					if !(prev == FRAME_POP && regexes.test(regex(302, "^b [\\w.$]+$", ""), t)) {
+						if regexes.test(regex(303, "^br\\b", ""), t) {
+							computed = true
+						}
+						const body = regexes.replace(regex(2, "^[\\w.$]+:", ""), t, "")
+						const list2 = regexes.match_all(
+							NAME_RE__build_aarch64_asm_function_extent,
+							body,
+						)
+						const lent_list2 = LentInts(id = list2)
+						var i3 = 0
+						while i3 < ints.length(list2); i3 += 1 {
+							const m = ints.at(list2, i3)
+							if !dicts.has_id(names_, strs.place_at(m, 0)) {
+								named_.add_id(strs.place_at(m, 0))
+							}
+						}
+					}
+					prev = t.copy()
+				}
+
+			}
+		}
+		scanned = end
+		var entered = computed || falls_into(lines, start, end)
+		{
+			var i4 = end + 1
+			while i4 < next_end && !entered; i4 += 1 {
+				const list3 = strs.take_places(text_split(strs.at(lines, i4).copy(), "\n"))
+				var i5 = 0
+				while i5 < list3.length; i5 += 1 {
+					const part2 = strs.text(list3.at_or(i5, 0)).copy()
+					const m2 = regexes.exec(regex(304, "^([\\w.$]+):", ""), code_of(part2))
+					const lent_m2 = LentStrs(id = m2)
+					if m2 != 0 && named_.has_id(strs.place_at(m2, 1)) {
+						entered = true
+					}
+				}
+
+			}
+		}
+		if !entered {
+			break
+		}
+		end = next_end
+	}
+	return end
+}
+
+// Is line `i` a function-entry label: a label whose previous non-blank
+//  line, past `.globl` lines and aliases, is a `.p2align`?
+pub func is_entry_label = (int lines, int i, out bool) {
+	if !regexes.test(regex(217, "^[\\w.$]+:$", ""), code_of(strs.at(lines, i))) {
+		return false
+	}
+	var q = i - 1
+	while q >= 0 {
+		const t = last_of(strs.at(lines, q).copy())
+		if t == "" || t.starts_with(".globl") || regexes.test(
+			regex(295, "^[\\w.$]+ = [\\w.$]+$", ""),
+			t,
+		) {
+			q -= 1
+			continue
+		}
+		break
+	}
+	return q >= 0 && last_of(strs.at(lines, q).copy()).starts_with(".p2align")
+}
+
+// The entry label line of the function containing line `at`, or -1: the
+// earliest entry label above `at` whose extent still covers it, stopping at
+// a framed entry (a mid-body `.p2align` label is part of the function
+// above it when that function's extent runs past `at`).
+pub func function_start = (int lines, int at_, int names_, out int) {
+	var best = -1
+	{
+		var q = at_
+		while q >= 0; q -= 1 {
+			if !is_entry_label(lines, q) {
+				continue
+			}
+			if function_end(lines, q, names_) <= at_ {
+				break
+			}
+			best = q
+			var n = q + 1
+			while n < strs.length(lines) && first_of(strs.at(lines, n).copy()) == "" {
+				n += 1
+			}
+			if n < strs.length(lines) && first_of(strs.at(lines, n).copy()) == STP_FRAME {
+				break
+			}
+
+		}
+	}
+	return best
+}
+
+// function_start / function_end, memoized over one text: for a pass that
+// asks many times (once per candidate region) and rewrites lines only in
+// place — no line inserted or removed, and no label, branch, `.p2align` or
+// frame-record push changed — so every extent stays what it was. Each
+// function's end is then found once, and a start lookup is a binary search
+// over the entry labels instead of a backward scan plus a forward one.
+pub func new_function_extents = (int lines, int names_, out int) {
+	const built = function_extents_pool.add(FunctionExtents())
+	function_extents_pool.edit(built).entries = ints.new() as int32
+	function_extents_pool.edit(built).ends = dicts.new() as int32
+	function_extents_pool.edit(built).lines = lines as int32
+	function_extents_pool.edit(built).names = names_ as int32
+	{
+		var i = 0
+		while i < strs.length(function_extents_pool.at(built).lines); i += 1 {
+			if is_entry_label(function_extents_pool.at(built).lines, i) {
+				ints.push(function_extents_pool.at(built).entries, i)
+			}
+
+		}
+	}
+	return built
+}
+
+// function_end(lines, start, names).
+pub func function_extents_end = (int this, int start, out int) {
+	var e = dicts.number_id(function_extents_pool.at(this).ends, start)
+	if e == NO_INT {
+		e = function_end(
+			function_extents_pool.at(this).lines,
+			start,
+			function_extents_pool.at(this).names,
+		)
+		const unused = dicts.set_id(function_extents_pool.at(this).ends, start, e)
+	}
+	return e
+}
+
+// function_start(lines, at, names).
+pub func function_extents_start = (int this, int at_, out int) {
+	var lo = 0
+	var hi = ints.length(function_extents_pool.at(this).entries) - 1
+	var k = -1
+	while lo <= hi {
+		const mid = bit_sar(lo + hi, 1)
+		if ints.number_at(function_extents_pool.at(this).entries, mid) <= at_ {
+			k = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	var best = -1
+	while k >= 0; k -= 1 {
+		const q = ints.number_at(function_extents_pool.at(this).entries, k)
+		if function_extents_end(this, q) <= at_ {
+			break
+		}
+		best = q
+		var n = q + 1
+		while n < strs.length(function_extents_pool.at(this).lines) && first_of(strs.at(
+			function_extents_pool.at(this).lines,
+			n,
+		).copy()) == "" {
+			n += 1
+		}
+		if n < strs.length(function_extents_pool.at(this).lines) && first_of(strs.at(
+			function_extents_pool.at(this).lines,
+			n,
+		).copy()) == STP_FRAME {
+			break
+		}
+
+	}
+	return best
+}

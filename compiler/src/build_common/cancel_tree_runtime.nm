@@ -1,0 +1,27 @@
+import System
+
+// Cancellation that reaches the whole task tree, shared by the C and aarch64
+// runtimes (both spliced into their POOL_HEADER / FIBER_HEADER texts).
+//
+// A task's cancel cell is three words: { flag, parent cell, refs }. The
+// parent is the cell of the task that constructed this one
+// (`__nomen_current_cancel_flag` at construction; NULL outside any task),
+// so cancelling a task is seen by everything it started, and by what those
+// started in turn: a cancel check walks the chain up. A cell holds a
+// reference on its parent, so the chain stays readable even when a parent
+// task finishes (and releases its own future) before a descendant does.
+// The cell helpers: spliced right after `__nomen_current_cancel_flag`.
+pub func cancel_cell_runtime = (out string) {
+	return "// A new task's cancel cell { flag, parent cell, refs, deadline }, parented\n// on the constructing task's cell. The deadline (absolute CLOCK_REALTIME ms,\n// 0 for none) is an `async(timeout = N)` block's: past it the cell reads as\n// cancelled. Not inlined: a coroutine that starts a task after a park would\n// read a stale thread-local address (see __nomen_set_cancel_flag).\nstatic __attribute__((noinline)) unsigned long long *__nomen_cancel_cell_new(void) {\n\tunsigned long long *c = (unsigned long long *)malloc(4 * sizeof(unsigned long long));\n\tunsigned long long *parent = __nomen_current_cancel_flag;\n\tc[0] = 0;\n\tc[1] = (unsigned long long)parent;\n\tc[2] = 1;\n\tc[3] = 0;\n\tif (parent) __atomic_fetch_add(&parent[2], 1, __ATOMIC_SEQ_CST);\n\treturn c;\n}\n// Drop a reference to a cell; the last one frees it and drops its parent's.\nstatic void __nomen_cancel_cell_release(unsigned long long *c) {\n\twhile (c && __atomic_sub_fetch(&c[2], 1, __ATOMIC_ACQ_REL) == 0) {\n\t\tunsigned long long *parent = (unsigned long long *)c[1];\n\t\tfree(c);\n\t\tc = parent;\n\t}\n}\n// Whether a cell, or any cell above it, has been cancelled or is past its\n// deadline.\nstatic int __nomen_cancel_cell_set(unsigned long long *c) {\n\tfor (; c; c = (unsigned long long *)c[1]) {\n\t\tif (__atomic_load_n(&c[0], __ATOMIC_ACQUIRE)) return 1;\n\t\tif (c[3]) {\n\t\t\tstruct timespec ts;\n\t\t\tclock_gettime(CLOCK_REALTIME, &ts);\n\t\t\tif ((unsigned long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 >= c[3]) return 1;\n\t\t}\n\t}\n\treturn 0;\n}\n// Thread-locals and coroutines: a coroutine may resume on another worker\n// thread, but a compiler may compute a thread-local's address once per\n// function and reuse it after a call that parked (clang does, even at -O0).\n// So code that can run across a park touches the task thread-locals only\n// through these non-inlined functions, which find the address afresh on\n// whichever thread is running.\nstatic __attribute__((noinline)) void __nomen_set_cancel_flag(unsigned long long *c) {\n\t__nomen_current_cancel_flag = c;\n}\n// Whether the running task, or a task above it, has been cancelled.\nstatic __attribute__((noinline)) int __nomen_cancelled(void) {\n\treturn __nomen_cancel_cell_set(__nomen_current_cancel_flag);\n}\n"
+}
+
+// The wake half: spliced after the fiber registry and run queue. A cancelled
+// task's fiber, and every descendant's, may be parked; requeue each so it
+// resumes and observes the cancellation. It runs under the run-queue mutex,
+// which also guards the all-fibers registry, so no fiber is freed mid-walk
+// (the runner unlinks a finished fiber under the same mutex before freeing
+// it). Every park re-checks its condition on resume and unlinks itself, so
+// waking a fiber from any wait is safe.
+pub func cancel_wake_runtime = (string linkage = "static ", out string) {
+	return "// An `async(timeout = N)` block runs under a cell of its own carrying the\n// deadline, so the block's own waits (`let t`, `t.result()`) stop at it, as\n// do its tasks (their cells are parented on it). A coroutine keeps the cell\n// across a park (scope_flag: resume restores it). Entered at the block's\n// start, left after its join, innermost first.\n\{linkage}__attribute__((noinline)) void __nomen_deadline_enter(long long deadline_ms) {\n\tunsigned long long *c = __nomen_cancel_cell_new();\n\tc[3] = (unsigned long long)deadline_ms;\n\t__nomen_current_cancel_flag = c;\n\tif (__nomen_current_fiber) __nomen_current_fiber->scope_flag = c;\n}\n\{linkage}__attribute__((noinline)) void __nomen_deadline_exit(void) {\n\tunsigned long long *c = __nomen_current_cancel_flag;\n\tunsigned long long *parent = (unsigned long long *)c[1];\n\t__nomen_current_cancel_flag = parent;\n\tif (__nomen_current_fiber) __nomen_current_fiber->scope_flag = parent;\n\t__nomen_cancel_cell_release(c);\n}\nstatic void __nomen_cancel_wake_tree(unsigned long long *cell) {\n\tint woke = 0;\n\tpthread_mutex_lock(&__nomen_fq_mu);\n\tfor (struct nomen_fiber *f = __nomen_fiber_all; f; f = f->all_next) {\n\t\tif (f->state != NOMEN_FIBER_PARKED || !f->owning_future) continue;\n\t\tunsigned long long *c = f->owning_future->cancel_flag;\n\t\twhile (c && c != cell) c = (unsigned long long *)c[1];\n\t\tif (!c) continue;\n\t\tif (!__nomen_fiber_claim(f)) continue;\n\t\t__nomen_runq_push_global_locked(f);\n\t\twoke = 1;\n\t}\n\tpthread_mutex_unlock(&__nomen_fq_mu);\n\tif (woke) {\n\t\tpthread_mutex_lock(&__nomen_pool_mu);\n\t\tpthread_cond_broadcast(&__nomen_pool_cv);\n\t\tpthread_mutex_unlock(&__nomen_pool_mu);\n\t}\n}\n"
+}

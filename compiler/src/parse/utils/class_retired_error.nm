@@ -1,0 +1,17 @@
+import System
+import runtime
+
+// STRUCT_PLAN_3 Phase R: the `class` keyword has retired. Emits the
+// retirement error at the current token (which must be `class`) and
+// consumes it; the caller continues parsing the declaration as an
+// `mv struct` — the class-era object model (single-owner, move-only)
+// — so the user sees one clear error per declaration, no cascade.
+pub func class_retired_error = (int status) {
+	add_error(
+		mixed.object(status, REC_PARSE_STATUS),
+		"class_retired",
+		"'class' has retired — declare `mv struct` (single-owner, move-only) and spell sharing where it happens (`ref`, `Box<T>`, `Locked<T>`, `WeakHandle<T>`)",
+		get_index(status),
+	)
+	const unused = consume(status)
+}

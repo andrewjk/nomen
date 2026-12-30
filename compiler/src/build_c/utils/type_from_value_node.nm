@@ -1,0 +1,78 @@
+import System
+import nodes
+import runtime
+
+pub func type_from_value_node__build_c_type_from_value_node = (int node, out int) {
+	match (node_pool.at(node).node_type as int) {
+		case N_access {
+			{
+				return type_from_value_node__build_c_type_from_value_node(node_pool.at(node).access)
+			}
+		}
+		case N_value {
+			{
+				return node_pool.at(node).type_
+			}
+		}
+		case N_array {
+			{
+				return node_pool.at(node).type_
+			}
+		}
+		case N_func_call {
+			{
+				return node_pool.at(node).type_
+			}
+		}
+		case N_access_field {
+			{
+				return node_pool.at(node).type_
+			}
+		}
+		case N_access_func {
+			{
+				return node_pool.at(node).type_
+			}
+		}
+		case N_grouped {
+			{
+				return type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value)
+			}
+		}
+		case N_op {
+			{
+				return node_pool.at(node).type_
+			}
+		}
+		case N_if, N_match, N_switch {
+			{
+				return node_shared_pool.at(node).return_type
+			}
+		}
+		case N_cast {
+			{
+				return cast_node_pool.at(node).target_type
+			}
+		}
+		case N_range {
+			{
+				return node_pool.at(node).type_
+			}
+		}
+		case N_anon_struct {
+			{
+				return (if node_pool.at(node).type_ != 0 -> (node_pool.at(node).type_ as int) else -> new_type(1))
+			}
+		}
+		case N_index {
+			{
+				// `p[i]` (unsafe element read) — the checker/mono pipeline stamps
+				// the element type on the index node.
+				return (if node_pool.at(node).type_ != 0 -> (node_pool.at(node).type_ as int) else -> new_type(1))
+			}
+		}
+		case _ {
+		}
+	}
+	return new_type(1)
+}

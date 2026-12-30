@@ -1,0 +1,320 @@
+import System
+import build_c::utils
+import build_common
+import nir
+import nodes
+import runtime
+
+// NIR-driven emission — C BACKEND (ASM_PLAN phase 4, canonical-IR stage 2+).
+//
+// Mirrors `build_aarch64/emit_nir.ts`: build_function_node lowers the body to
+// NIR ONCE and — lowering being TOTAL over the checked AST — publishes the
+// ctx for EVERY function body; the whole-function AST fallback is retired (a
+// residual unknown kind is a tripwire throw). build_block_node's statement
+// loop then dispatches through `emit_stmt_from_nir`, which:
+//
+// - only consumes NIR entries when the ctx's `ast` IS the statement list
+//   being iterated (array identity). Any nested block build that doesn't own
+//   the list (synthetic statement fragments like #init constructor bodies…)
+//   sees a different array and falls back to the plain AST walk —
+//   misalignment structurally cannot corrupt emission.
+// - handles `if`/`while`/`for`/`switch`/`match` NIR-natively: the builders
+//   take the lowered branch/body lists and hand them to their nested blocks
+//   (scope frames, deferred frees, auto-free, loop writebacks and condition
+//   emission stay in the builders, so both paths are the same code — no
+//   drift).
+// - handles `return`/`declare`/`assign`/`eval` NIR-natively: the builders keep
+//   every semantic decision (type routing, ownership/reclamation, aliasing,
+//   mv marks, borrow normalization, swap marshalling) on the AST node, and
+//   the VALUE positions (return expression, declaration initializer, plain +
+//   string-field + trait-dispatch assignment RHS, swap replacements, bare
+//   expression statements) descend `emit_expr_from_nir` (the expression seam
+//   below). The trailing `with_semicolon_tail` replicates build_node's
+//   with_semicolon tail byte-exactly (including the historical `;` line after
+//   returns and the deferred string-release flush).
+// - handles `async_block` NIR-natively: the nursery body installs its own
+//   cursor from the lowered list.
+// - delegates every other statement kind to `build_node` unchanged.
+//
+// Method bodies (built by build_struct_node's own statement loop, not
+// build_block_node) dispatch through `emit_method_body_from_nir` (below), so
+// every executable statement list is cursor-driven.
+//
+// This is the seam where NIR facts attach to C emission: later tranches add
+// liveness-gated decisions at exactly these dispatch points.
+pub var c_nir_emission_on = false
+
+pub func init_build_c_emit_nir = () {
+	c_nir_emission_on = true
+}
+
+// Kill-switch for A/B byte-identity tests (default: on).
+pub func c_nir_emission_enabled = (out bool) {
+	return c_nir_emission_on
+}
+
+pub func set_c_nir_emission_enabled = (bool enabled_) {
+	c_nir_emission_on = enabled_
+}
+
+// Statement dispatch for build_block_node's loop: consume the index-aligned
+// NIR entry when the active ctx owns this statement list and the kind is
+// emitted NIR-natively; delegate to the AST walk otherwise.
+pub func emit_stmt_from_nir = (int child, int index, int statements, int status) {
+	const int ctx = status_pool.at(status).nir_emit_ctx
+	if ctx != 0 && c_nir_emission_on && (nir_emit_ctx_pool.at(ctx).ast as int) == statements {
+		const nstmt = ints.at(nir_emit_ctx_pool.at(ctx).stmts, index)
+		match (nir_stmt_base_pool.at(nstmt).kind as int) {
+			case N_if {
+				build_if_else_node(child, status, mixed.object(nstmt, REC_NIR_STMT_BASE))
+				return
+			}
+			case N_while {
+				build_while_loop_node(child, status, mixed.object(nstmt, REC_NIR_STMT_BASE))
+				return
+			}
+			case N_for {
+				build_for_loop_node(child, status, mixed.object(nstmt, REC_NIR_STMT_BASE))
+				return
+			}
+			case N_switch_match {
+				// `switch` and `match` lower to the same NIR kind (sequential
+				// condition-chain); the AST node type picks the builder.
+				if (node_pool.at(child).node_type as int) == N_switch {
+					build_switch_node(child, status, mixed.object(nstmt, REC_NIR_STMT_BASE))
+				} else {
+					build_match_node(child, status, mixed.object(nstmt, REC_NIR_STMT_BASE))
+				}
+				return
+			}
+			case N_return {
+				// Ownership/borrow-normalization decisions stay on the AST node
+				// inside the builder; the value expression (when any) descends
+				// the NIR expression seam. build_return_node emits its own `;\n`
+				// (or nothing for a from_inline return, which the delegated path
+				// also leaves un-terminated) — the tail replicates build_node's
+				// with_semicolon suffix exactly.
+				build_return_node(child, status, nir_stmt_base_pool.at(nstmt).value)
+				if !return_node_pool.at(child).from_inline {
+					with_semicolon_tail(status, child)
+				}
+				return
+			}
+			case N_declare {
+				// Type/ownership routing stays on the AST node inside the
+				// builder; the initializer (when any) descends the NIR
+				// expression seam. Only a func-valued declaration skips the
+				// tail (build_node's parity rule) — a declaration with NO
+				// initializer still gets one.
+				build_declaration_node(
+					child,
+					status,
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(nstmt).decl as int)).init,
+					nir_declare_info_pool.at((nir_stmt_base_pool.at(nstmt).decl as int)).swap_,
+				)
+				if nir_declare_info_pool.at((nir_stmt_base_pool.at(nstmt).decl as int)).init == 0 || (node_pool.at((kind_node_name_rec_pool.at((nir_declare_info_pool.at((nir_stmt_base_pool.at(nstmt).decl as int)).init as int)).node as int)).node_type as int) != N_func {
+					with_semicolon_tail(status, child)
+				}
+				return
+			}
+			case N_assign {
+				// Reclamation/aliasing decisions stay on the AST node inside
+				// the builder; the RHS value (plain, string-field, trait
+				// dispatch, ref-param write…) and the swap replacement descend
+				// the NIR expression seam. nstmt.node (NOT `child`): an
+				// arrow-arm assignment (`case X -> t = v`) lowers from the
+				// LetNode wrapping the assign expression, and the NIR stmt
+				// carries the inner AssignmentNode the builder needs.
+				build_assignment_node(
+					nir_stmt_base_pool.at(nstmt).node,
+					status,
+					nir_stmt_base_pool.at(nstmt).rhs,
+					nir_stmt_base_pool.at(nstmt).swap_,
+				)
+				with_semicolon_tail(status, nir_stmt_base_pool.at(nstmt).node)
+				return
+			}
+			case N_eval {
+				{
+					// Expression-shaped statements (bare calls, lets): the value
+					// descends the NIR expression seam. build_node's with_semicolon
+					// path also stamps a bare spawn statement (nursery.start or
+					// Thread(...).start()) as fire-and-forget — the seam bypasses
+					// that case, so replicate the stamp here, then the usual tail.
+					const int eval_node = kind_node_name_rec_pool.at((nir_stmt_base_pool.at(nstmt).expr as int)).node
+					if (node_pool.at(eval_node).node_type as int) == N_access {
+						const int inner = node_pool.at(eval_node).access
+						if (node_pool.at(inner).node_type as int) == N_access_func && access_function_call_node_pool.at(inner).is_nursery_spawn {
+							put_node_is_statement(inner, true)
+						}
+					}
+					emit_expr_from_nir(nir_stmt_base_pool.at(nstmt).expr, status)
+					with_semicolon_tail(status, eval_node)
+					return
+				}
+			}
+			case N_async_block {
+				// The nursery body is its own statement list: hand the builder
+				// the lowered list so the body block dispatches NIR-natively
+				// (scope frames and join emission stay in the builder).
+				build_async_block_node(child, status, mixed.object(nstmt, REC_NIR_STMT_BASE))
+				return
+			}
+			case N_block {
+				// A bare nested block is its own C scope: the builder enters a
+				// fresh declaration frame, emits the statements NIR-natively,
+				// and runs the scope-exit auto-free at the closing brace.
+				build_nested_block_node(child, status, mixed.object(nstmt, REC_NIR_STMT_BASE))
+				return
+			}
+			case _ {
+				// Everything else rides the existing AST emission unchanged;
+				// later tranches take over more kinds here.
+			}
+		}
+	}
+	build_node(child, status, true)
+}
+
+// Build a block with the NIR emission cursor pointed at `stmts` when
+// available, and CLEAR it when not — a delegated block (spawn/async body,
+// fallback function…) must never consume an enclosing block's cursor, even
+// though the ctx identity guard would catch it. Shared by every NIR-native
+// C builder (if/while/for/switch/match).
+pub func build_block_with_cursor = (int block_, int stmts, int status) {
+	const int old_ctx = status_pool.at(status).nir_emit_ctx
+	status_pool.edit(status).nir_emit_ctx = ((if stmts != 0 -> make_nir_emit_ctx_stmts_ast(
+		stmts = stmts,
+		ast = (node_shared_pool.at(block_).statements as int),
+	) else -> 0)) as int32
+	build_block_node(block_, status)
+	status_pool.edit(status).nir_emit_ctx = old_ctx as int32
+}
+
+// Emit a struct/class/trait METHOD body through the NIR dispatch. C methods
+// don't go through build_block_node/build_function_node — build_struct_node
+// iterates `func.statements` directly — so without this they would be the
+// one remaining statement list the AST walk still drove. Same loop shape as
+// build_block_node's statement loop (type/function skip guards, per-statement
+// allocation surfacing, NIR dispatch), minus the root-scope gating that only
+// applies to top-level blocks.
+pub func emit_method_body_from_nir = (int func_, int status) {
+	const nir = lower_function(func_)
+	if dicts.size(nir_function_pool.at(nir).unknown_kinds) > 0 {
+		// Lowering is total over the checked AST; this is a compiler bug, not
+		// user error — fail loudly instead of silently re-walking the AST.
+		var brief1 = LentStrs(id = 0)
+		fail("NIR lowering gap in \{(if has_name(node_pool.at(func_).name) -> strs.text(node_pool.at(func_).name).copy() else -> "<method>")}: \{strs.join_places(strs.places(brief1.hold(dict_keys(nir_function_pool.at(nir).unknown_kinds))), ", ")}")
+		return
+	}
+	const int old_ctx = status_pool.at(status).nir_emit_ctx
+	status_pool.edit(status).nir_emit_ctx = make_nir_emit_ctx_stmts_ast(
+		stmts = (nir_function_pool.at(nir).body as int),
+		ast = (node_shared_pool.at(func_).statements as int),
+	) as int32
+	const end_ref_string_entries = begin_ref_string_entries(func_, status)
+	{
+		var index = 0
+		while index < ints.length(node_shared_pool.at(func_).statements); index += 1 {
+			const child = ints.at(node_shared_pool.at(func_).statements, index)
+			if !is_trait_node(child) && !is_struct_node(child) && !is_function_node(child) && (node_pool.at(child).node_type as int) != N_enum && (node_pool.at(child).node_type as int) != N_bitset {
+				const more = c_line_directive(
+					status_pool.at(status).debug,
+					node_pool.at(child).start,
+				)
+				status_pool.edit(status).code += more
+				// A while statement re-evaluates its own condition temps inside
+				// the loop (see build_block_node): a pre-loop emission would
+				// freeze `while xs.at_or(start + n, …)` at its first value.
+				if (node_pool.at(child).node_type as int) != N_while {
+					emit_allocations(child, status)
+				}
+				emit_stmt_from_nir(child, index, node_shared_pool.at(func_).statements, status)
+				// (See build_block_node: nothing after it runs.)
+				if (node_pool.at(child).node_type as int) == N_return {
+					break
+				}
+			}
+
+		}
+	}
+	call_held__v(end_ref_string_entries)
+	status_pool.edit(status).nir_emit_ctx = old_ctx as int32
+}
+
+// Replicates build_node's `with_semicolon` tail EXACTLY (the C backend's
+// historical statement terminator: `;\n` unless the emitted code ended a
+// block, plus the deferred string-release flush). The NIR-native statement
+// arms call it so their output is byte-identical to the delegated
+// `build_node(child, status, true)` path.
+pub func with_semicolon_tail = (int status, int node = 0) {
+	// Node-driven statement terminator (byte-identical to the delegated
+	// `build_node(child, status, true)` path — build_node's tail consults the
+	// same statement_ends_with_block classification). The historical
+	// `status.code.endsWith("}\n")` peek forced a FULL flatten of the
+	// accumulated code rope (an O(code) copy) at per-statement frequency,
+	// which made builds quadratic in memory.
+	if !statement_ends_with_block(node, status) {
+		status_pool.edit(status).code += ";\n"
+	}
+	// Flush frees deferred from mv call sites inside this statement
+	// (VALUE-struct string fields — see build_access_node /
+	// build_function_call_node). Appending them at the call itself would
+	// break the surrounding expression.
+	if has_number(strs.length_or_none(status_pool.at(status).pending_string_releases)) {
+		const text_239 = strs.join(status_pool.at(status).pending_string_releases, "\n") + "\n"
+		status_pool.edit(status).code += text_239
+		strs.truncate(status_pool.at(status).pending_string_releases, 0)
+	}
+	if has_number(strs.length_or_none(status_pool.at(status).pending_mv_owns_sets)) {
+		const text_243 = strs.join(status_pool.at(status).pending_mv_owns_sets, "\n") + "\n"
+		status_pool.edit(status).code += text_243
+		strs.truncate(status_pool.at(status).pending_mv_owns_sets, 0)
+	}
+	const more = discard_use_suffix(node)
+	status_pool.edit(status).code += more
+}
+
+// NIR-level EXPRESSION emission (phase 4, canonical-IR stage 2+ — the C
+// expression seam).
+//
+// A value emission that runs while a NIR ctx owns the enclosing statement
+// list descends through here, so NIR facts (ref/swap argument indices,
+// receiver address-take marks, and — later — liveness-gated decisions)
+// attach per-kind at exactly one dispatch point.
+//
+// Byte-identity contract: every arm routes to the SAME builder the AST walk
+// picked for that node shape — via `build_node`, which also runs the hoisted
+// allocation pre-pass the AST path performed — with `grouped` recursing
+// through the NIR inner (build_node's grouped case is a pure pass-through,
+// so the NIR-side recursion is the same descent). Exhaustive over NirExpr:
+// a new expression kind is a compile error here until mapped.
+pub func emit_expr_from_nir = (int expr_, int status) {
+	match (kind_node_name_rec_pool.at(expr_).kind as int) {
+		case N_leaf, N_binary, N_call, N_method_call, N_path, N_spawn, N_flow, N_other {
+			build_node(kind_node_name_rec_pool.at(expr_).node, status)
+			return
+		}
+		case N_wrap {
+			// Unlike the aarch64 backend (whose grouped case is a pure value
+			// pass-through), C's grouped case EMITS the parentheses into the
+			// expression text — so the wrap recursion must go through
+			// build_node. Cast/let builders likewise own their inner emission
+			// on the AST node.
+			build_node(kind_node_name_rec_pool.at(expr_).node, status)
+			return
+		}
+		case _ {
+		}
+	}
+	const _exhaustive = expr_
+	_exhaustive
+}
+
+// The lowered NIR exprs for an array literal: array literals lower to a
+// `call` whose args are the index-aligned elements — undefined when the
+// lowered expr isn't this exact node. Consumed by the declaration/return
+// array-literal element sites so each element descends the seam.
+pub func nir_array_elements = (int nir, int arr, out int) {
+	return (if (kind_node_name_rec_pool.at(nir).kind as int) == N_call && (kind_node_name_rec_pool.at(nir).node as int) == arr -> (nir_call_facts_pool.at((kind_node_name_rec_pool.at(nir).facts as int)).args as int) else -> 0)
+}

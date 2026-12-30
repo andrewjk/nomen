@@ -1,0 +1,295 @@
+import System
+import runtime
+
+// Push/pop forwarding: a value pushed and popped again on a straight line
+// becomes a register move.
+//
+//     str x0, [sp, #-16]!                 mov x2, x24
+//     mov x2, x24                  →      mov x1, x0
+//     ldr x1, [sp], #16
+//
+// The range loop's test stages its induction through the stack this way,
+// and loop rotation copies the test to the bottom of the loop, so every
+// iteration paid a store and a load for a compare.
+//
+// A pair (`stp x0, x1` … `ldp x2, x3`) becomes two moves the same way.
+//
+// A float is pushed through a general register, which the lines before the
+// pop may reuse. Its own register still holds it, so the pop reads that:
+//
+//     fmov x1, d8
+//     str x1, [sp, #-16]!                 fmov x1, d8
+//     add x1, x13, x12             →      add x1, x13, x12
+//     ldr x1, [sp], #16                   fmov x1, d8
+//
+// Soundness — the popped word is the pushed register's value when, between
+// the push and the pop:
+// - nothing names sp (no other push, pop, frame-relative access or sp
+//   arithmetic), so the pop reads the slot the push wrote;
+// - no pushed register (x or w view) is redefined, so each still holds the
+//   pushed bits at the pop; or, for a register copied from dN by the line
+//   before the push, nothing names FP register N in any view;
+// - control stays on the straight line: labels, directives, branches,
+//   calls, returns and unparsed lines end the scan.
+// Dropping both halves leaves sp where it was. The word below sp that the
+// push wrote is dead once the pop has run.
+//
+// Kill-switch: `set_push_pop_forward_enabled(false)`.
+pub var push_pop_on = false
+pub var PUSH_RE__build_aarch64_asm_push_pop = 0
+pub var POP_RE__build_aarch64_asm_push_pop = 0
+pub var PUSH_PAIR_RE = 0
+pub var POP_PAIR_RE = 0
+pub var FLOAT_COPY_RE = 0
+pub var LABEL_RE__build_aarch64_asm_push_pop = 0
+pub var SP_RE__build_aarch64_asm_push_pop = 0
+// Lines scanned past a push before giving up.
+pub const WINDOW__build_aarch64_asm_push_pop = 16
+
+pub func init_build_aarch64_asm_push_pop = () {
+	push_pop_on = true
+	PUSH_RE__build_aarch64_asm_push_pop = regex(737, "^str (x\\d+), \\[sp, #-16\\]!$", "")
+	POP_RE__build_aarch64_asm_push_pop = regex(738, "^ldr (x\\d+), \\[sp\\], #16$", "")
+	PUSH_PAIR_RE = regex(739, "^stp (x\\d+), (x\\d+), \\[sp, #-16\\]!$", "")
+	POP_PAIR_RE = regex(740, "^ldp (x\\d+), (x\\d+), \\[sp\\], #16$", "")
+	FLOAT_COPY_RE = regex(513, "^fmov (x\\d+), d(\\d+)$", "")
+	LABEL_RE__build_aarch64_asm_push_pop = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
+	SP_RE__build_aarch64_asm_push_pop = regex(741, "\\bsp\\b|\\bwsp\\b", "")
+}
+
+pub func push_pop_forward_enabled = (out bool) {
+	return push_pop_on
+}
+
+pub func set_push_pop_forward_enabled = (bool enabled_) {
+	push_pop_on = enabled_
+}
+
+pub func code__build_aarch64_asm_push_pop = (string line, out string) {
+	const at_ = line.index_of("//")
+	return text_trim((if at_ < 0 -> line.copy() else -> text_slice(line, 0, at_)))
+}
+
+// push_pop_forward over lines: returns `input` itself when nothing changed.
+pub func push_pop_forward_lines = (int input, out int) {
+	if !push_pop_on {
+		return input
+	}
+	var lines = input
+	// Inner pairs go first: an outer push sees the inner pair's sp traffic
+	// and stops, so it is picked up on the next round.
+	{
+		var round = 0
+		while round < 4; round += 1 {
+			const next = forward_round__build_aarch64_asm_push_pop(lines)
+			if next == lines {
+				break
+			}
+			lines = next
+
+		}
+	}
+	return lines
+}
+
+// The moves that load the popped registers from the pushed ones, in an order
+//  where neither overwrites the other's source; null for a swap.
+pub func pop_moves = (List<int> popped, List<int> pushed, out int) {
+	const moves = pop_moves__filter(pop_moves__map(popped, pushed))
+	if ints.length(moves) == 2 && (tuple_ss_pool.at(ints.at(
+		moves,
+		0,
+	)).f0 as int) == (tuple_ss_pool.at(ints.at(moves, 1)).f1 as int) {
+		if (tuple_ss_pool.at(ints.at(
+			moves,
+			1,
+		)).f0 as int) == (tuple_ss_pool.at(ints.at(moves, 0)).f1 as int) {
+			return 0
+		}
+		const unused = ints.reverse(moves)
+	}
+	return moves
+}
+
+pub func pop_moves__map = (List<int> list, List<int> pushed, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const to = list.at_or(i, 0)
+		const k = i
+		made.push(new_tuple_ss(to, pushed.at_or(k, 0)))
+	}
+	return mv made
+}
+
+pub func pop_moves__filter = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const to = strs.text(tuple_ss_pool.at(parts_).f0).copy()
+		const from = strs.text(tuple_ss_pool.at(parts_).f1).copy()
+		if to != from {
+			ints.push(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}
+
+pub func forward_round__build_aarch64_asm_push_pop = (int input, out int) {
+	var kept = 0
+	var kept3 = ""
+	var out_ = 0
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const text = code__build_aarch64_asm_push_pop(strs.at(input, i))
+			var brief1 = LentStrs(id = 0)
+			const push_ = (if keep(
+				ref kept,
+				strs.renew(kept, regexes.exec(PUSH_RE__build_aarch64_asm_push_pop, text)),
+			) != 0 -> kept else -> brief1.hold(regexes.exec(PUSH_PAIR_RE, text)))
+			if push_ == 0 {
+				continue
+			}
+			const pushed = strs.slice_places(push_, 1)
+			const kept2 = dict_plus_all(
+				Dict(),
+				forward_round__build_aarch64_asm_push_pop__flat_map(pushed),
+			)
+			// The FP register the pushed bits were copied from, while it holds them.
+			const copy_ = regexes.exec(
+				FLOAT_COPY_RE,
+				(if i > 0 -> code__build_aarch64_asm_push_pop(strs.at(input, i - 1)) else -> ""),
+			)
+			const lent_copy_ = LentStrs(id = copy_)
+			var float_ = (if copy_ != 0 && pushed.length == 1 && strs.place_at(
+				copy_,
+				1,
+			) == pushed.at_or(0, 0) -> strs.at(copy_, 2).copy() else -> NO_STR.copy())
+			const names_float = regexes.compile("\\b[bhsdqv]\{float_}\\b", "")
+			var redefined = false
+			var seen = 0
+			{
+				var j = i + 1
+				while j < strs.length(input) && seen < WINDOW__build_aarch64_asm_push_pop; j += 1 {
+					const t = code__build_aarch64_asm_push_pop(strs.at(input, j))
+					if t == "" {
+						continue
+					}
+					seen += 1
+					const pop = (if pushed.length == 1 -> regexes.exec(
+						POP_RE__build_aarch64_asm_push_pop,
+						t,
+					) else -> regexes.exec(POP_PAIR_RE, t))
+					const lent_pop = LentStrs(id = pop)
+					if pop != 0 {
+						const moves = pop_moves(strs.slice_places(pop, 1), pushed)
+						const lent_moves = LentInts(id = moves)
+						if moves == 0 {
+							break
+						}
+						var brief2 = LentStrs(id = 0)
+						const indent_ = (if keep_some(
+							ref kept3,
+							strs.at(
+								brief2.hold(regexes.match(
+									regex(272, "^\\s*", ""),
+									strs.at(input, j).copy(),
+								)),
+								0,
+							),
+						) -> kept3.copy() else -> "")
+						if out_ == 0 {
+							out_ = strs.renew(out_, strs.duplicate(input))
+						}
+						strs.set_place(out_, i, 1)
+						if redefined {
+							strs.set(out_, j, "\{indent_}fmov \{strs.at(pop, 1)}, d\{float_}")
+						} else {
+							strs.set(
+								out_,
+								j,
+								strs.join_places(
+									forward_round__build_aarch64_asm_push_pop__map(moves, indent_),
+									"\n",
+								),
+							)
+						}
+						i = j
+						break
+					}
+					// A panic never comes back to pop.
+					if is_panic_branch(t) {
+						continue
+					}
+					if regexes.test(
+						LABEL_RE__build_aarch64_asm_push_pop,
+						t,
+					) || t.starts_with(".") || line_ends_straight_line(t) || regexes.test(SP_RE__build_aarch64_asm_push_pop, t) {
+						break
+					}
+					const instr = parse_asm_instruction_shared(strs.at(input, j).copy(), j + 1)
+					if instr == 0 {
+						break
+					}
+					const defs_ = exact_defs(instr)
+					const lent_defs_ = LentStrs(id = defs_)
+					if float_ != NO_STR && regexes.test(names_float, t) {
+						float_ = NO_STR.copy()
+					}
+					if forward_round__build_aarch64_asm_push_pop__some(defs_, kept2) {
+						redefined = true
+					}
+					if redefined && float_ == NO_STR {
+						break
+					}
+
+				}
+			}
+
+		}
+	}
+	if out_ == 0 {
+		return input
+	}
+	return arith_fuse_lines__flat_map(out_, input)
+}
+
+pub func forward_round__build_aarch64_asm_push_pop__flat_map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const x_place = list.at_or(i, 0)
+		const x = strs.text(x_place).copy()
+		list_extend(ref made, list_of(x_place, strs.place("w\{text_slice(x, 1)}")))
+	}
+	return mv made
+}
+
+pub func forward_round__build_aarch64_asm_push_pop__map = (
+	int list,
+	string indent_,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const to = strs.text(tuple_ss_pool.at(parts_).f0).copy()
+		const from = strs.text(tuple_ss_pool.at(parts_).f1).copy()
+		made.push(strs.place("\{indent_}mov \{to}, \{from}"))
+	}
+	return mv made
+}
+
+pub func forward_round__build_aarch64_asm_push_pop__some = (int list, Dict kept, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.place_at(list, i)
+		if kept.has_id(d) {
+			return true
+		}
+	}
+	return false
+}

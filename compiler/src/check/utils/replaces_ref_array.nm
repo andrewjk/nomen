@@ -1,0 +1,29 @@
+import System
+import nodes
+import runtime
+
+// Whether `target` is a `ref int[]` or `ref Array<int>` parameter, about to be
+// given a whole new array (`s = [9]`, `mv s swap [9]`). The parameter reaches
+// the caller's elements, not the caller's variable. Reports the error.
+pub func replaces_ref_array = (int target, int status, out bool) {
+	if (node_pool.at(target).node_type as int) != N_value {
+		return false
+	}
+	const int name_place = node_pool.at(target).value_text
+	const name = strs.text(name_place).copy()
+	const sv = ultimate_owner__find_last(status_pool.at(status).values, name_place)
+	const int type_ = stack_value_pool.at(sv).type_
+	if !stack_value_pool.at(sv).is_param || type_is_array(type_) != TRI_TRUE || !type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE {
+		return false
+	}
+	if (type_pool.at(type_).storage_kind as int) == N_stack_array && (if node_pool.at(type_pool.at(type_).length).start != NO_INT -> node_pool.at(type_pool.at(type_).length).start else -> -1) >= 0 {
+		return false
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"ref_array_replaced",
+		"'\{name}' can't be given a whole new array: a 'ref' array parameter only reaches the caller's elements --> " + "set them one at a time ('\{name}.set(i, value)'), take a fixed-size 'ref \{strs.text(type_pool.at(type_).name)}[N]', or return the new array",
+		node_pool.at(target).start,
+	)
+	return true
+}

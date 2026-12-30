@@ -1,0 +1,413 @@
+import System
+import runtime
+
+// Unreachable-function pruning.
+//
+// A program's assembly carries every library function the build emitted —
+// helloworld alone had ~190 (`int_parse`, `uint64_to_string`, …) — and
+// every later pass analyzes all of them. This pass keeps only what `main`
+// can reach, before the optimization pipeline runs.
+//
+// - A function unit runs from a text-section `.p2align` to the next
+//   `.p2align` or section directive. A unit whose last instruction can fall
+//   through (no `ret`, `b` or `br`) is merged with the next unit, so a
+//   fall-through edge is never cut.
+// - A trait table in a data section (`_T_traits:` or `_T_Copyable_funcs:`
+//   and its `.quad` words, with the `.p2align` before it) is a unit too:
+//   a type's tables name all its methods, and its methods name the tables
+//   (a constructor stores `_T_traits`), so as roots they kept every
+//   method of every monomorph the build emitted — helloworld carried all
+//   of `List<string>` that way.
+// - So is a constant array in the text section: a label after a `ret`
+//   or `b` (or after another array) whose lines are data directives, up
+//   to the next `.p2align`. String.nm's float-parsing tables (~2,600
+//   `.quad` lines) followed `parse_int` and lived as long as it did. The
+//   `.quad N` length word before such a label may be the array's header
+//   or the last word of the array above, so it stays unless the units on
+//   both sides of it go.
+// - Everything else outside function units (data, file-scope code) is a root,
+//   as are the units defining `main`, any label the caller marks (the
+//   program's own functions: only library code is pruned), and any name
+//   the companion C text mentions (it may call back into the assembly).
+// - A unit reaches every unit whose labels it names (calls, branches,
+//   `adr`/`adrp` and `.quad` references alike). Comments count too: a
+//   spurious keep is harmless.
+//
+// Programs without `main` (libraries, split builds) are returned unchanged.
+// Kill switch: `set_prune_functions_enabled(false)`.
+pub var enabled__build_aarch64_asm_prune_functions = false
+pub var LABEL_RE__build_aarch64_asm_prune_functions = 0
+pub var NAME_RE__build_aarch64_asm_prune_functions = 0
+pub var SECTION_RE = 0
+pub var TRANSFER_RE = 0
+pub var TABLE_LABEL_RE = 0
+pub var DATA_RE = 0
+pub var HEADER_RE = 0
+
+pub func init_build_aarch64_asm_prune_functions = () {
+	enabled__build_aarch64_asm_prune_functions = true
+	LABEL_RE__build_aarch64_asm_prune_functions = regex(20, "^([A-Za-z_.$][\\w.$]*):", "")
+	NAME_RE__build_aarch64_asm_prune_functions = regex(285, "[A-Za-z_.$][\\w.$]*", "g")
+	SECTION_RE = regex(729, "^\\.(data|text|section|cstring|const|bss)\\b", "")
+	TRANSFER_RE = regex(301, "^(ret|b|br)\\b(?!\\.)", "")
+	TABLE_LABEL_RE = regex(730, "^_?[\\w.$]+_(?:traits|funcs):$", "")
+	DATA_RE = regex(
+		731,
+		"^\\.(quad|word|hword|short|byte|long|space|zero|ascii|asciz|string|double|float)\\b",
+		"",
+	)
+	HEADER_RE = regex(732, "^\\.quad -?\\d+$", "")
+}
+
+pub func set_prune_functions_enabled = (bool on_) {
+	enabled__build_aarch64_asm_prune_functions = on_
+}
+
+// Whether `t` is a label line opening data: `X:` before a data
+//  directive, or `X: .quad …` on one line.
+pub func data_label = (string t, string next, out bool) {
+	const m = regexes.exec(LABEL_RE__build_aarch64_asm_prune_functions, t)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return false
+	}
+	const rest = text_trim(text_slice(t, text_length_or_none(strs.at(m, 0))))
+	return (if rest == "" -> regexes.test(DATA_RE, next) else -> regexes.test(DATA_RE, rest))
+}
+
+// The next non-blank line after `i`, trimmed ("" past the end).
+pub func next_code__build_aarch64_asm_prune_functions = (int input, int i, out string) {
+	{
+		var k = i + 1
+		while k < strs.length(input); k += 1 {
+			const t = text_trim(strs.at(input, k))
+			if t != "" {
+				return t.copy()
+			}
+
+		}
+	}
+	return ""
+}
+
+// Whether a line's last instruction ends control flow.
+pub func ends_flow = (string line, out bool) {
+	const parts_ = strs.take_places(text_split(line, "\n"))
+	{
+		var k = parts_.length - 1
+		while k >= 0; k -= 1 {
+			const c = strs.text(parts_.at_or(k, 0)).index_of("//")
+			const t = text_trim((if c < 0 -> strs.text(parts_.at_or(
+				k,
+				0,
+			)).copy() else -> text_slice(strs.text(parts_.at_or(k, 0)), 0, c)))
+			if t == "" {
+				continue
+			}
+			return regexes.test(TRANSFER_RE, t)
+
+		}
+	}
+	return false
+}
+
+pub func prune_unreachable_functions_lines = (
+	int input,
+	string extra_roots = "",
+	int is_root = 0,
+	out int
+) {
+	const is_root2 = if is_root == 0 -> hold(4, 0, 0) else -> is_root
+	if !enabled__build_aarch64_asm_prune_functions {
+		return input
+	}
+	const n = strs.length(input)
+	// unit[i]: the function unit holding line i, or -1 outside any.
+	var unit = list_made_fill(ints.take_list(ints.of_length(n, 0)), -1)
+	var unit_start = List<int>()
+	var unit_end = List<int>()
+	// Units that are constant arrays, and the shared length words:
+	// line → the unit above it.
+	var is_data = List<int>()
+	var shared = Dict()
+	var in_text = true
+	var cur = -1
+	{
+		var i = 0
+		while i < n; i += 1 {
+			const t = text_trim(strs.at(input, i))
+			const sec = regexes.exec(SECTION_RE, t)
+			const lent_sec = LentStrs(id = sec)
+			switch {
+				case sec != 0 {
+					in_text = strs.place_at(sec, 1) == N_text
+					cur = -1
+				}
+				case !in_text {
+					// A trait table: its `.p2align`, label and words, up to the next
+					// label, alignment or section.
+					switch {
+						case t.starts_with(".p2align") && regexes.test(
+							TABLE_LABEL_RE,
+							next_code__build_aarch64_asm_prune_functions(input, i),
+						) {
+							cur = unit_start.length
+							unit_start.push(i)
+							unit_end.push(i)
+							is_data.push((if true -> 1 else -> 0))
+						}
+						case t.starts_with(".p2align") || (regexes.test(
+							LABEL_RE__build_aarch64_asm_prune_functions,
+							t,
+						) && !regexes.test(TABLE_LABEL_RE, t)) {
+							cur = -1
+						}
+					}
+				}
+				case t.starts_with(".p2align") {
+					// Fall-through from the previous unit: keep extending it.
+					var p = i - 1
+					while p >= 0 && (text_trim(strs.at(
+						input,
+						p,
+					)) == "" || text_trim(strs.at(input, p)).starts_with(".p2align")) {
+						p -= 1
+					}
+					// An array's words don't run into what follows; code after an
+					// array (a function's tail past its table) still can.
+					const prev = (if p >= 0 -> text_trim(strs.at(input, p)) else -> "")
+					const after_words = (is_data.at_or(
+						cur,
+						0,
+					) == 1) && (regexes.test(DATA_RE, prev) || (regexes.test(LABEL_RE__build_aarch64_asm_prune_functions, prev) && data_label(prev, "")))
+					const falls = cur >= 0 && p >= 0 && !after_words && !ends_flow(strs.at(
+						input,
+						p,
+					).copy())
+					if !falls {
+						// A constant after its function (`_float_op_1: .double 0.0`)
+						// is data too, so the function after it doesn't join it.
+						var k = i + 1
+						while k < n && (text_trim(strs.at(
+							input,
+							k,
+						)) == "" || text_trim(strs.at(input, k)).starts_with(".p2align")) {
+							k += 1
+						}
+						const first = (if k < n -> text_trim(strs.at(input, k)) else -> "")
+						cur = unit_start.length
+						unit_start.push(i)
+						unit_end.push(i)
+						is_data.push((if data_label(
+							first,
+							next_code__build_aarch64_asm_prune_functions(input, k),
+						) -> 1 else -> 0))
+					}
+				}
+				case cur >= 0 && (regexes.test(
+					HEADER_RE,
+					t,
+				) || regexes.test(LABEL_RE__build_aarch64_asm_prune_functions, t)) {
+					// A constant array after code that can't fall into it (or after
+					// another array).
+					var p2 = i - 1
+					while p2 >= 0 && text_trim(strs.at(input, p2)) == "" {
+						p2 -= 1
+					}
+					const after_ = (is_data.at_or(
+						cur,
+						0,
+					) == 1) || (p2 >= 0 && ends_flow(strs.at(input, p2).copy()))
+					const next = next_code__build_aarch64_asm_prune_functions(input, i)
+					var opens = false
+					if regexes.test(HEADER_RE, t) {
+						var k2 = i + 1
+						while k2 < n && text_trim(strs.at(input, k2)) == "" {
+							k2 += 1
+						}
+						opens = data_label(
+							next,
+							next_code__build_aarch64_asm_prune_functions(input, k2),
+						)
+					} else {
+						// The label after a length word already opened with it.
+						opens = data_label(t, next) && !shared.has_id(p2)
+					}
+					if after_ && opens {
+						if regexes.test(HEADER_RE, t) {
+							shared.set_id(i, cur)
+						}
+						cur = unit_start.length
+						unit_start.push(i)
+						unit_end.push(i)
+						is_data.push((if true -> 1 else -> 0))
+					}
+				}
+			}
+			if cur >= 0 && sec == 0 {
+				list_set(ref unit, i, cur)
+				list_set(ref unit_end, cur, i)
+			}
+
+		}
+	}
+	const units = unit_start.length
+	if units == 0 {
+		return input
+	}
+	// Labels → defining unit (-1: outside any unit).
+	var owner = Dict()
+	{
+		var i2 = 0
+		while i2 < n; i2 += 1 {
+			const m = regexes.exec(
+				LABEL_RE__build_aarch64_asm_prune_functions,
+				text_trim(strs.at(input, i2)),
+			)
+			const lent_m = LentStrs(id = m)
+			// A label defined twice is a codegen bug the assembler reports
+			// ("symbol already defined"). Pruning would keep only one definition
+			// reachable and drop the other, turning that error into a program
+			// that silently reads the wrong data: leave the input to fail.
+			if m != 0 && owner.has_id(strs.place_at(
+				m,
+				1,
+			)) && owner.number_id(strs.place_at(m, 1)) != unit.at_or(i2, NO_INT) {
+				return input
+			}
+			if m != 0 {
+				owner.set_id(strs.place_at(m, 1), unit.at_or(i2, NO_INT))
+			}
+			// `_main = main` style aliases define their left side too.
+			const a = regexes.exec(
+				regex(733, "^([\\w.$]+) = [\\w.$]+$", ""),
+				text_trim(strs.at(input, i2)),
+			)
+			const lent_a = LentStrs(id = a)
+			if a != 0 {
+				owner.set_id(strs.place_at(a, 1), unit.at_or(i2, NO_INT))
+			}
+
+		}
+	}
+	if !owner.has_id(N_main) && !owner.has_id(N__main) {
+		return input
+	}
+	var reached = ints.take_list(ints.of_length(units, 0))
+	var stack = List<int>()
+	prune_unreachable_functions_lines__mark(owner, ref reached, ref stack, N_main)
+	prune_unreachable_functions_lines__mark(owner, ref reached, ref stack, N__main)
+	var entry = owner.next(-1)
+	while entry >= 0; entry = owner.next(entry) {
+		const name_place = owner.key_id(entry)
+		const name = strs.text(name_place).copy()
+		if call_held_s_b(is_root2, name) {
+			prune_unreachable_functions_lines__mark(owner, ref reached, ref stack, name_place)
+		}
+	}
+	// The companion C names symbols without the Mach-O `_` prefix their
+	// assembly labels carry (`Thread_int_traits` -> `_Thread_int_traits`).
+	const list = regexes.match_all(NAME_RE__build_aarch64_asm_prune_functions, extra_roots)
+	const lent_list = LentInts(id = list)
+	var i3 = 0
+	while i3 < ints.length(list); i3 += 1 {
+		const m2 = ints.at(list, i3)
+		prune_unreachable_functions_lines__mark(owner, ref reached, ref stack, strs.place_at(m2, 0))
+		prune_unreachable_functions_lines__mark(
+			owner,
+			ref reached,
+			ref stack,
+			strs.find_place("_\{strs.at(m2, 0)}"),
+		)
+	}
+	{
+		var i4 = 0
+		while i4 < n; i4 += 1 {
+			if unit.at_or(i4, NO_INT) < 0 {
+				prune_unreachable_functions_lines__mark_names(
+					owner,
+					ref reached,
+					ref stack,
+					strs.at(input, i4).copy(),
+				)
+			}
+
+		}
+	}
+	while stack.length > 0 {
+		const u = list_pop_number(ref stack)
+		{
+			var i5 = unit_start.at_or(u, NO_INT)
+			while i5 <= unit_end.at_or(u, NO_INT); i5 += 1 {
+				prune_unreachable_functions_lines__mark_names(
+					owner,
+					ref reached,
+					ref stack,
+					strs.at(input, i5).copy(),
+				)
+
+			}
+		}
+	}
+	var all = true
+	{
+		var u2 = 0
+		while u2 < units; u2 += 1 {
+			if reached.at_or(u2, NO_INT) == 0 {
+				all = false
+			}
+
+		}
+	}
+	if all {
+		return input
+	}
+	const out_ = strs.new()
+	{
+		var i6 = 0
+		while i6 < n; i6 += 1 {
+			if unit.at_or(i6, NO_INT) >= 0 && reached.at_or(unit.at_or(i6, NO_INT), NO_INT) == 0 {
+				const above = shared.number_id(i6)
+				if above == NO_INT || reached.at_or(above, NO_INT) == 0 {
+					continue
+				}
+			}
+			strs.push_place(out_, strs.place_at(input, i6))
+
+		}
+	}
+	return out_
+}
+
+pub func prune_unreachable_functions_lines__each = (out bool) {
+	return false
+}
+
+pub func prune_unreachable_functions_lines__mark = (
+	Dict owner,
+	ref List<int> reached,
+	ref List<int> stack,
+	int name
+) {
+	const u = owner.number_id(name)
+	if u == NO_INT || u < 0 || reached.at_or(u, NO_INT) != 0 {
+		return
+	}
+	list_set(ref reached, u, 1)
+	stack.push(u)
+}
+
+pub func prune_unreachable_functions_lines__mark_names = (
+	Dict owner,
+	ref List<int> reached,
+	ref List<int> stack,
+	string text
+) {
+	const list = regexes.match_all(NAME_RE__build_aarch64_asm_prune_functions, text)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		prune_unreachable_functions_lines__mark(owner, ref reached, ref stack, strs.place_at(m, 0))
+	}
+}

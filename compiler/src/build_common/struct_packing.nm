@@ -1,0 +1,215 @@
+import System
+import nodes
+import runtime
+
+// The struct's own fields in PACKED layout order (empty for structs the skip
+// predicate excludes — those return the declaration-order array itself).
+// Memoized on the struct object: `layout_fields` runs per field access during
+// the build, and the sort must not show up in compiler time.
+pub var pack_order_cache = 0
+pub var pack_decision_cache = 0
+
+pub func init_build_common_struct_packing = () {
+	pack_order_cache = dicts.new()
+	pack_decision_cache = dicts.new()
+}
+
+// Struct field-order packing (PERF_PLAN item 12).
+//
+// Struct fields historically laid out in DECLARATION order, so a struct like
+// `{ int64 a; bool f; int64 b; bool g; }` carries 7 bytes of alignment
+// padding per instance (40 bytes instead of 32) — and every `List<T>`/`Map`
+// slot, memcpy, and constructor copy pays the inflated stride. Packing sorts
+// each struct's own fields by ALIGNMENT DESCENDING (stable within equal
+// alignment, so all-word structs keep their declaration order byte-for-byte),
+// which collects the sub-8-byte scalars (bool/char/int8/16/32) at the tail
+// where they fit into what was padding.
+//
+// Every type's size is a multiple of its natural alignment in this type
+// system (scalars: size == alignment; structs/views/strings: multiples of 8),
+// so a descending-alignment order is GAP-FREE — the aligned layout walk never
+// inserts padding — which keeps the raw unaligned cursor walks in the aarch64
+// owning-buffer/destroy specializations exact, and matches C's naturally
+// aligned layout of the identically ordered typedef member-for-member.
+//
+// `struct.fields` itself stays in declaration order: the auto-generated
+// `#init` binds its parameters positionally in field order (`Pt(1, 2)`), so
+// permuting the array would silently flip every positional construction.
+// Packing is a LAYOUT-ORDER VIEW consumed by the three layout authorities —
+// the aarch64 offset walk (`layout_fields`), the C typedef emission
+// (build_struct_body / c_companion), and the check-side `raw_type_size`
+// T_SIZE mirror — which must all agree.
+// Natural alignment of a field type in bytes — the status-free mirror of
+// `get_type_alignment` (build_aarch64/utils/struct_layout.ts): every
+// status-dependent branch there (struct, class, enum, array lookups) aligns
+// to 8, so only the built-in scalar widths matter. Sub-8-byte scalars
+// (bool, char, int8/16/32) align to their storage width; everything else
+// aligns to 8 — matching C struct rules, because raw C bodies and
+// companion code read the SAME fields through C's naturally-aligned layout.
+pub func packing_alignment = (int type_, out int) {
+	if type_is_view(type_) == TRI_TRUE {
+		return 8
+	}
+	if type_pool.at(type_).is_ref || type_is_array(type_) == TRI_TRUE {
+		return 8
+	}
+	const bytes = built_in_type_info_pool.at(get_built_in_type(type_pool.at(type_).name)).bytes
+	if bytes == 1 || bytes == 2 || bytes == 4 {
+		return bytes
+	}
+	return 8
+}
+
+// Whether a struct's layout may be packed. Excluded (declaration order,
+// exactly as before):
+//
+// - Tuple structs (`_Tuple_*`): positional index access is their contract.
+// - Structs with raw `#arch` bodies: the raw text hardcodes field offsets
+//   (StableList pins `length @8`, `items.data @24`, …), so reordering the
+//   fields they read corrupts them. Conservative: ANY raw body in ANY of the
+//   struct's functions skips the whole struct — the same "raw bodies are
+//   opaque" treatment scan_inline_candidates/scan_moved_param_consumed use.
+//   Monomorphized clones carry their raw statements through substitution, so
+//   a generic and its monos always decide the same way.
+// - Structs with fixed-size stack-array fields: the C backend emits
+//   `T name[N]` (no header) while the aarch64 layout sizes a stack array as
+//   `8 + elem*len` (length header) — the two layouts already disagree on such
+//   fields, and packing would scatter that disagreement across the struct.
+//   Keeping them declaration-order changes nothing.
+pub func struct_packs_fields = (int struct_, out bool) {
+	if (node_pool.at(struct_).name != 0 && strs.text(node_pool.at(struct_).name).starts_with("_Tuple_")) {
+		return false
+	}
+	if struct_packs_fields__some(node_extra_pool.at(struct_).functions) {
+		return false
+	}
+	if struct_packs_fields__some_3(node_extra_pool.at(struct_).fields) {
+		return false
+	}
+	return true
+}
+
+pub func struct_packs_fields__some_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).node_type as int) == N_raw {
+			return true
+		}
+	}
+	return false
+}
+
+pub func struct_packs_fields__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const fn = ints.at(list, i)
+		if struct_packs_fields__some_2(node_shared_pool.at(fn).statements) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func struct_packs_fields__some_3 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (if type_is_array(node_pool.at(f2).type_) == TRI_TRUE -> type_is_array_heap(node_pool.at(f2).type_) != TRI_TRUE else -> false) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func packed_own_fields = (int struct_, out int) {
+	if !pack_decision(struct_) {
+		return node_extra_pool.at(struct_).fields
+	}
+	const cached = dicts.get_id(pack_order_cache, mixed.node(struct_))
+	if cached != 0 {
+		return cached
+	}
+	const packed = packed_own_fields__sort(ints.duplicate(node_extra_pool.at(struct_).fields))
+	const unused = dicts.set_id(pack_order_cache, mixed.node(struct_), packed)
+	return packed
+}
+
+pub func packed_own_fields__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (packing_alignment(node_pool.at(b).type_) - packing_alignment(node_pool.at(a).type_)) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func pack_decision = (int struct_, out bool) {
+	var decision = dicts.tri_id(pack_decision_cache, mixed.node(struct_))
+	if decision == 0 {
+		decision = tri(struct_packs_fields(struct_))
+		const unused = dicts.set_id(
+			pack_decision_cache,
+			mixed.node(struct_),
+			(if decision == TRI_TRUE -> 1 else -> 0),
+		)
+	}
+	return decision == TRI_TRUE
+}
+
+// Trait-declared fields the struct does not override, in PACKED order —
+// the companion of `packed_own_fields` for the trait-merge tail that
+// `layout_fields` (aarch64) and the C typedef emitters append after the own
+// fields. Sorted among themselves for the same gap-free property; they stay
+// AFTER the own fields so every consumer that walks only `struct.fields`
+// (the ctor parameter order, per-name offset lookups over own fields)
+// keeps its existing contract.
+pub func packed_trait_extra_fields = (int struct_, int traits, out int) {
+	if !has_number(strs.length_or_none(node_extra_pool.at(struct_).traits)) || traits == 0 {
+		return ints.brief(ints.new())
+	}
+	const extra = ints.new()
+	const int list = node_extra_pool.at(struct_).traits
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const trait_name = strs.place_at(list, i)
+		const trait_ = struct_has_trait_declared_destroy_fields__find(traits, trait_name)
+		if trait_ == 0 {
+			continue
+		}
+		const int list2 = node_extra_pool.at(trait_).fields
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const f = ints.at(list2, i2)
+			if packed_trait_extra_fields__find(node_extra_pool.at(struct_).fields, f) == 0 {
+				ints.push(extra, f)
+			}
+		}
+	}
+	if ints.length(extra) == 0 {
+		return extra
+	}
+	return (if pack_decision(struct_) -> packed_own_fields__sort(extra) else -> extra)
+}
+
+pub func packed_trait_extra_fields__find = (int list, int f2, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const nf = ints.at(list, i)
+		if (node_pool.at(nf).name as int) == (node_pool.at(f2).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

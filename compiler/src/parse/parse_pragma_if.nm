@@ -1,0 +1,183 @@
+import System
+import nir
+import nodes
+import parse::utils
+import runtime
+
+// Compile-time conditionals (docs/COMPTIME.md stage 1), spelled with
+// the language's existing keywords:
+//
+//   #if <condition> { ... } else { ... }
+//
+//   #switch {
+//       case <condition> { ... }
+//       case _ { ... }
+//   }
+//
+// `#switch` mirrors the runtime switch grammar exactly — subject-less,
+// `case`-prefixed conditions, `case _` as the last, catch-all arm — and needs no desugaring: a case condition IS a pragma condition,
+// so compound conditions (`case META.arch == "c" || ...`) evaluate through
+// the same tiny grammar (`META.arch`/`META.platform`, string/bool literals,
+// `== != && || !`, parentheses).
+//
+// Parsing reuses the ordinary expression parser so conditions build the
+// same OperationNode/ValueNode shapes a runtime `if` condition would; the
+// CONDITION grammar is enforced later, structurally, by
+// evaluate_pragma_condition when the checker folds the pragma. Both forms
+// produce a PragmaIfNode; folding is shared.
+pub func parse_pragma_if = (int status, out int) {
+	const start = get_index(status)
+	const unused = consume(status)
+	const unused2 = consume(status)
+	const pragma = new_pragma_if_node(start)
+	ints.push(parse_status_pool.at(status).stack, pragma)
+	// `#if <condition> { ... }`
+	ints.push(
+		pragma_if_node_pool.at(pragma).branches,
+		make_pragma_branch_condition_block(
+			condition = parse_expression(status),
+			block = parse_pragma_block(status, pragma),
+		),
+	)
+	// `else { ... }` — bare keyword, like a runtime if; optional.
+	if accept("else", status) {
+		ints.push(
+			pragma_if_node_pool.at(pragma).branches,
+			make_pragma_branch_condition_block(
+				condition = 0,
+				block = parse_pragma_block(status, pragma),
+			),
+		)
+	}
+	const unused3 = ints.pop(parse_status_pool.at(status).stack)
+	return pragma
+}
+
+pub func parse_pragma_switch = (int status, out int) {
+	const start = get_index(status)
+	const unused = consume(status)
+	const unused2 = consume(status)
+	const pragma = new_pragma_if_node(start)
+	ints.push(parse_status_pool.at(status).stack, pragma)
+	const unused3 = expect("{", status)
+	var has_catch_all = false
+	while accept("case", status) {
+		// `case _` is the catch-all arm: a branch with no condition, like the
+		// `else` of an `#if`. As in a runtime switch, it is last and unique.
+		if peek_current(status) == "_" {
+			const catch_all_start = get_index(status)
+			const unused4 = accept("_", status)
+			const block_ = parse_pragma_case_arm(status, pragma)
+			if has_catch_all {
+				add_error(
+					mixed.object(status, REC_PARSE_STATUS),
+					"duplicate_catch_all_arm",
+					"Only one 'case _' arm is allowed",
+					catch_all_start,
+				)
+			} else {
+				ints.push(
+					pragma_if_node_pool.at(pragma).branches,
+					make_pragma_branch_condition_block(condition = 0, block = block_),
+				)
+			}
+			has_catch_all = true
+			if peek_current(status) == "case" {
+				add_error(
+					mixed.object(status, REC_PARSE_STATUS),
+					"catch_all_not_last",
+					"'case _' must be the last arm",
+					get_index(status),
+				)
+			}
+			continue
+		}
+		const condition = parse_expression(status)
+		ints.push(
+			pragma_if_node_pool.at(pragma).branches,
+			make_pragma_branch_condition_block(
+				condition = condition,
+				block = parse_pragma_case_arm(status, pragma),
+			),
+		)
+	}
+	reject_switch_else(status, pragma)
+	const unused5 = expect("}", status)
+	// The removed `#switch { cases } else { ... }` spelling.
+	reject_switch_else(status, pragma)
+	const unused6 = ints.pop(parse_status_pool.at(status).stack)
+	return pragma
+}
+
+// Report an `else` arm of a `#switch`, inside or after its braces. The arm is
+// still parsed as the catch-all, so nothing in it is reported a second time.
+pub func reject_switch_else = (int status, int pragma) {
+	if peek_current(status) != "else" {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_PARSE_STATUS),
+		"switch_else_arms",
+		"'else' is not a #switch arm — the catch-all is 'case _ { ... }', last inside the braces",
+		get_index(status),
+	)
+	const unused = accept("else", status)
+	ints.push(
+		pragma_if_node_pool.at(pragma).branches,
+		make_pragma_branch_condition_block(
+			condition = 0,
+			block = parse_pragma_case_arm(status, pragma),
+		),
+	)
+}
+
+// Parse one `#if` arm: `{ ... }`. The PRAGMA stays on the stack as the
+// attach parent (so declarations inside the arm are legal wherever the
+// pragma itself is — file scope, function body, nested block) and its
+// `statements` collector gathers the arm's contents; on `}` the collector
+// moves into a plain block holder that the checker's fold splices from.
+pub func parse_pragma_block = (int status, int pragma, out int) {
+	const block_start = get_index(status)
+	const unused = expect("{", status)
+	put_node_statements(pragma, ints.new())
+	parse_statement(status)
+	const unused2 = expect("}", status)
+	const block_ = new_nested_block_node(block_start, node_shared_pool.at(pragma).statements)
+	put_node_statements(pragma, ints.new())
+	return block_
+}
+
+// Parse one `#switch` case arm — the same shapes a runtime switch branch
+// takes: `-> expr` (value) or a `{ ... }` block. `=>` is the LAMBDA
+// introducer, never an arm — it gets a named error and recovers as `->`.
+// Block arms go through the pragma's statement collector (see
+// parse_pragma_block); the expression form synthesizes its one statement
+// directly, exactly like parse_switch's parse_case_branch.
+pub func parse_pragma_case_arm = (int status, int pragma, out int) {
+	const block_start = get_index(status)
+	const fat_arrow = (if peek_current(status) == "=>" -> get_index(status) else -> NO_INT)
+	if fat_arrow != NO_INT {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"arrow_introduces_lambda",
+			"'=>' introduces a lambda — use '->' for a one-line branch value, or 'return' for a function return",
+			fat_arrow,
+		)
+		const unused = accept("=>", status)
+	}
+	if fat_arrow != NO_INT || accept("->", status) {
+		const value = parse_arm_value(status)
+		put_node_statements(pragma, ints.new())
+		return new_nested_block_node(
+			block_start,
+			ints.with(ints.new(), new_let_node(node_pool.at(value).start, value)),
+		)
+	}
+	const unused2 = expect("{", status)
+	put_node_statements(pragma, ints.new())
+	parse_statement(status)
+	const unused3 = expect("}", status)
+	const block_ = new_nested_block_node(block_start, node_shared_pool.at(pragma).statements)
+	put_node_statements(pragma, ints.new())
+	return block_
+}

@@ -1,0 +1,392 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub var lambda_arg_temp_counter = NO_INT
+pub var lambda_ret_temp_counter = NO_INT
+pub var frame_closures = 0
+pub var frame_closure_temp = 0
+
+pub func init_build_c_closure = () {
+	lambda_arg_temp_counter = 0
+	lambda_ret_temp_counter = 0
+	frame_closures = dicts.new()
+	frame_closure_temp = dicts.new()
+}
+
+// Closure descriptor ABI (CLOSURE.md). A func-typed VALUE is a
+// `struct nomen_closure *` — { code, env, owned }:
+//
+//   - `code` always has the closure ABI (`Ret code(void *env, Args...)`).
+//     Lambdas are emitted with the hidden env parameter directly; a named
+//     function used as a value gets an auto-generated thunk that forwards.
+//   - `env` is NULL for capture-free values (Phase 1 — there are no
+//     captures yet).
+//   - `owned` is 0 for the static descriptors materialized here (never
+//     freed); Phase 2's capturing closures allocate heap descriptors with
+//     `owned = 1`, which the free-if-owned destroy arms release.
+//
+// Signatures never change: func-typed params/fields/locals/returns stay one
+// word. Only indirect calls grow the leading env argument.
+// The descriptor struct is defined in the header preamble (build_root_node)
+//  — it must precede every prototype, since a tag first appearing inside a
+//  prototype has prototype scope in C. This just initializes the memo map.
+pub func ensure_closure_runtime = (int status) {
+	if status_pool.at(status).closure_runtime_emitted {
+		return
+	}
+	status_pool.edit(status).closure_runtime_emitted = true
+	if status_pool.at(status).closure_descriptors == 0 {
+		status_pool.edit(status).closure_descriptors = dicts.new() as int32
+	}
+}
+
+// The C type for one parameter of a function's signature, built through the
+// real parameter emitter (guaranteed consistent with every other signature
+// emission). Captured from a scratch buffer.
+pub func c_param_type = (int param, int status, out string) {
+	const saved = begin_code_scratch(status)
+	build_parameter_node(param, status)
+	const out_ = mv status_pool.edit(status).code swap ""
+	status_pool.edit(status).code = mv saved
+	return out_.copy()
+}
+
+// Whether a value of `type` passes with a separate `_has` flag.
+pub func has_null_flag = (int type_, int status, out bool) {
+	return is_nullable_struct_type(type_, status) || is_nullable_scalar_type(type_, status)
+}
+
+// The C return type for a signature (a `func` return is a `void*` carrier).
+pub func c_return_type = (int type_, int status, out string) {
+	// Fold generic type args into the mono name (`Box<Counter>` →
+	// `Box_Counter`) — the thunk must agree with the target's own signature,
+	// which emits `struct Box_Counter*`; the raw name here emitted
+	// `struct Box*` (the generic template tag) and clang rejected the
+	// conflicting declaration.
+	const name = (if type_ != 0 -> mono_type_name(mixed.object(
+		type_,
+		REC_TYPE,
+	)) else -> NO_STR.copy())
+	if !has_text(name) || name == "void" {
+		return "void"
+	}
+	if type_pool.at(type_).is_pointer {
+		return "\{name}*"
+	}
+	if type_is_array(type_) == TRI_TRUE {
+		return "struct Array_\{name}*"
+	}
+	if type_is_view(type_) == TRI_TRUE {
+		return "nomen_view"
+	}
+	const elem = branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(name),
+	))
+	const is_class = is_class_type__find(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(name),
+	)) != 0
+	const is_trait = is_trait_method__find(
+		status_pool.at(status).traits,
+		strs.find_place(name),
+	) != 0
+	if is_class || is_trait {
+		return "struct \{name}*"
+	}
+	if elem != 0 {
+		return "struct \{name}"
+	}
+	if name == "func" {
+		return "void*"
+	}
+	return c_type(name)
+}
+
+// Emit (once per target per TU) a thunk + static descriptor for a named
+// function used as a func VALUE, and return the descriptor expression.
+// The thunk has the closure ABI and forwards to the unchanged original.
+pub func materialize_named_function_descriptor = (int func_, int status, out string) {
+	ensure_closure_runtime(status)
+	const target = c_function_name(emission_label(func_))
+	const existing_place = dicts.get_id(
+		status_pool.at(status).closure_descriptors,
+		strs.find_place(target),
+	)
+	const existing = strs.text(existing_place).copy()
+	if has_name(existing_place) {
+		return existing.copy()
+	}
+	const thunk = "_nomen_closure_thunk_\{target}"
+	const descriptor = "_nomen_closure_desc_\{target}"
+	// The thunk's parameters are exactly the target's (same lowering), with
+	// the hidden env prepended; the body forwards them 1:1.
+	var sig_params = List<int>()
+	var forwards = List<int>()
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if parameter_node_pool.at(p).is_self_param {
+			continue
+		}
+		const c_name = c_function_name(strs.text(node_pool.at(p).name))
+		sig_params.push(strs.place(c_param_type(p, status)))
+		forwards.push(strs.place(c_name))
+		if parameter_node_pool.at(p).is_variadic {
+			sig_params.push(strs.place("long long _\{c_name}_len"))
+			forwards.push(strs.place("_\{c_name}_len"))
+		}
+		if !parameter_node_pool.at(p).is_ref && !type_pool.at(node_pool.at(p).type_).is_ref && has_null_flag(
+			node_pool.at(p).type_,
+			status,
+		) {
+			const flag = has_flag_name(c_name)
+			sig_params.push(strs.place("unsigned char \{flag}"))
+			forwards.push(strs.place(flag))
+		}
+	}
+	if has_null_flag(node_shared_pool.at(func_).return_type, status) {
+		sig_params.push(N_1436)
+		forwards.push(N__ret_has)
+	}
+	const sig = strs.join_places(sig_params, ", ")
+	// Forward-declare the target (the thunk may be emitted before the
+	// target's own prototype lands in the headers — compatible
+	// redeclaration, the same trick the spawn trampolines use).
+	const ret = c_return_type(node_shared_pool.at(func_).return_type, status)
+	// A zero-param target has an empty sig — the env parameter must not
+	// leave a trailing comma (e.g. `void *f(void *_nomen_env)`).
+	const thunk_params = (if has_text(sig) -> "void *_nomen_env, \{sig}" else -> "void *_nomen_env")
+	// A release build's user functions are `NOMEN_LOCAL`: this may be the
+	// first declaration, so it carries the linkage.
+	const local = (if status_pool.at(status).local_functions && (node_shared_pool.at(func_).is_library as int) != TRI_TRUE -> "NOMEN_LOCAL " else -> "")
+	status_pool.edit(status).headers += "\{local}\{ret} \{target}(\{sig});\n"
+	status_pool.edit(status).headers += "\{ret} \{thunk}(\{thunk_params});\n"
+	status_pool.edit(status).headers += "static struct nomen_closure \{descriptor} = { (void *)\{thunk}, NULL, 0, NULL };\n\n"
+	const call = "\{target}(\{strs.join_places(forwards, ", ")})"
+	const body = (if ret == "void" -> "\t\{call};\n" else -> "\treturn \{call};\n")
+	status_pool.edit(status).closure_definitions = ((((if status_pool.at(status).closure_definitions != NO_STR -> status_pool.at(status).closure_definitions.copy() else -> "") + "\{ret} \{thunk}(\{thunk_params}) {\n") + "\t(void)_nomen_env;\n") + body) + "}\n\n"
+	const unused = dicts.set_id(
+		status_pool.at(status).closure_descriptors,
+		strs.place(target),
+		strs.place("&\{descriptor}"),
+	)
+	return "&\{descriptor}"
+}
+
+// Emit (once per lambda per TU) the static descriptor for a capture-free
+// lambda, and return the descriptor expression. The header holds only a
+// tentative definition: a nested function can name an enclosing function's
+// lambda (`var func quad = (y) => y * 4`) before that lambda is built, so
+// its prototype may not be in the headers yet. The initialized definition
+// flushes with the closure definitions, after every function.
+pub func materialize_lambda_descriptor = (int func_, int status, out string) {
+	ensure_closure_runtime(status)
+	const code_ = c_function_name(emission_label(func_))
+	const existing_place = dicts.get_id(
+		status_pool.at(status).closure_descriptors,
+		strs.find_place(code_),
+	)
+	const existing = strs.text(existing_place).copy()
+	if has_name(existing_place) {
+		return existing.copy()
+	}
+	const descriptor = "_nomen_closure_desc_\{code_}"
+	status_pool.edit(status).headers += "static struct nomen_closure \{descriptor};\n"
+	const more_168 = "static struct nomen_closure \{descriptor} = { (void *)\{code_}, NULL, 0, NULL };\n\n"
+	if status_pool.at(status).closure_definitions == NO_STR {
+		status_pool.edit(status).closure_definitions = ""
+	}
+	status_pool.edit(status).closure_definitions += more_168
+	const unused = dicts.set_id(
+		status_pool.at(status).closure_descriptors,
+		strs.place(code_),
+		strs.place("&\{descriptor}"),
+	)
+	return "&\{descriptor}"
+}
+
+// Emit a capturing lambda in VALUE position (CLOSURE.md Phase 2): a heap
+// env struct holding one field per capture (copied from the enclosing scope at
+// materialization time), plus a heap descriptor (owned = 1) that the holder's
+// scope-exit free-if-owned arm reclaims.
+pub func capturing_closure_value = (int node, int status, out string) {
+	const env_name = emit_closure_env_type(node, status)
+	const label = c_function_name(emission_label(node))
+	// An inline argument's closure builds into its call wrapper's frame
+	// storage (lambda_arg_decl).
+	const frame_tmp_place = dicts.get_id(frame_closure_temp, node)
+	const frame_tmp = strs.text(frame_tmp_place).copy()
+	const frame = (if has_name(frame_tmp_place) -> dicts.get_id(
+		frame_closures,
+		frame_tmp_place,
+	) else -> 0)
+	if has_name(frame_tmp_place) {
+		const unused = dicts.delete_id(frame_closure_temp, node)
+	}
+	var out_ = (if frame != 0 -> "({ struct \{env_name} *_e = &\{frame_tmp}_e;\n" else -> "({ struct \{env_name} *_e = (struct \{env_name} *)malloc(sizeof(struct \{env_name}));\n")
+	const int list = function_node_pool.at(node).captures
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const cap = ints.at(list, i)
+		const field = c_function_name(strs.text(name_type_is_move_rec_pool.at(cap).name))
+		out_ += "_e->\{field} = "
+		// The capture expression: the enclosing lambda's env field when the
+		// name is itself captured by an outer closure (nested lambdas), else
+		// the plain mangled C name. A name shadowed by a nearer local can't
+		// reach here — the checker records a capture only when the reference
+		// resolves to the outer value.
+		const nested_expr_place = dicts.get_id(
+			status_pool.at(status).closure_env,
+			name_type_is_move_rec_pool.at(cap).name,
+		)
+		const nested_expr = strs.text(nested_expr_place).copy()
+		const expr_ = (if nested_expr_place != 0 -> nested_expr.copy() else -> c_function_name(strs.text(name_type_is_move_rec_pool.at(cap).name)))
+		// D3/E2: a string capture is a SNAPSHOT — the env strdups its own
+		// copy and the donor keeps its scope-exit free. (Transferring the
+		// pair interacted badly with donor reassignment's displaced-free and
+		// with rodata-backed donors; the checker's read-invalidation already
+		// gives the mv its marker semantics.)
+		const elem = in_place_arg_tree_ok__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at((name_type_is_move_rec_pool.at(cap).type_ as int)).name,
+		))
+		switch {
+			case (type_pool.at((name_type_is_move_rec_pool.at(cap).type_ as int)).name as int) == N_string && type_is_view(name_type_is_move_rec_pool.at(cap).type_) != TRI_TRUE && type_is_array(name_type_is_move_rec_pool.at(cap).type_) != TRI_TRUE {
+				out_ += "nomen_str_dup(\{expr_})"
+			}
+			case elem != 0 {
+				// A value struct is held by pointer: allocate + copy the value
+				// (a MOVE capture transfers the bytes; a copy capture snapshots).
+				// A struct PARAMETER donor is itself a pointer, so dereference it.
+				const src = (if name_type_is_move_rec_pool.at(cap).by_address -> "(*\{expr_})" else -> expr_.copy())
+				const text_220 = "({ struct \{strs.text(type_pool.at((name_type_is_move_rec_pool.at(cap).type_ as int)).name)} *_v = (struct \{strs.text(type_pool.at((name_type_is_move_rec_pool.at(cap).type_ as int)).name)} *)malloc(sizeof(struct \{strs.text(type_pool.at((name_type_is_move_rec_pool.at(cap).type_ as int)).name)})); *_v = \{src}; _v; })"
+				out_ += text_220
+			}
+			case _ {
+				// Class instance pointers and func descriptors transfer their
+				// pointer directly.
+				out_ += expr_
+			}
+		}
+		out_ += ";\n"
+		// A MOVE capture transfers ownership out of the donating local: mark
+		// it so its scope-exit auto-free is skipped (the env destructor owns
+		// it now), and drop any heap-string-field records for it (the env's
+		// <T>_destroy reclaims the fields). Mirrors the `mv`-arg path.
+		// D3/E2: STRING captures are excluded — they snapshot (above), so the
+		// donor still owns and frees its own buffer.
+		if name_type_is_move_rec_pool.at(cap).is_move && !((type_pool.at((name_type_is_move_rec_pool.at(cap).type_ as int)).name as int) == N_string && type_is_view(name_type_is_move_rec_pool.at(cap).type_) != TRI_TRUE && type_is_array(name_type_is_move_rec_pool.at(cap).type_) != TRI_TRUE) {
+			if status_pool.at(status).moved == 0 {
+				status_pool.edit(status).moved = dicts.new() as int32
+			}
+			const unused2 = dicts.add_id(
+				status_pool.at(status).moved,
+				name_type_is_move_rec_pool.at(cap).name,
+			)
+			const prefix = "\{strs.text(name_type_is_move_rec_pool.at(cap).name)}."
+			const list2 = strs.take_places(dict_keys(status_pool.at(status).heap_string_fields))
+			var i2 = 0
+			while i2 < list2.length; i2 += 1 {
+				const key_place = list2.at_or(i2, 0)
+				const key = strs.text(key_place).copy()
+				if key.starts_with(prefix) {
+					const unused3 = dicts.delete_id(
+						status_pool.at(status).heap_string_fields,
+						key_place,
+					)
+				}
+			}
+		}
+	}
+	out_ += (if frame != 0 -> "struct nomen_closure *_c = &\{frame_tmp}_d;\n" else -> "struct nomen_closure *_c = (struct nomen_closure *)malloc(sizeof(struct nomen_closure));\n")
+	const destroy = emit_closure_env_free(node, status)
+	out_ += "_c->code = (void *)\{label};\n_c->env = (void *)_e;\n_c->owned = \{(if frame != 0 -> 0 else -> 1)};\n"
+	const text_254 = "_c->destroy_env = \{(if has_text(destroy) -> "(void (*)(void *))\{destroy}" else -> "NULL")};\n"
+	out_ += text_254
+	out_ += "_c; })"
+	return out_.copy()
+}
+
+// Emit the C definition of a lambda in VALUE position and return the
+// descriptor expression for it (the value a func-typed slot receives). A
+// capturing lambda yields a heap descriptor mv its env; a capture-free one
+// yields a static descriptor.
+pub func build_lambda_closure_value = (
+	int node,
+	int status,
+	bool already_built = false,
+	out string
+) {
+	// build_lambda_value buffers the lambda's definition first (C cannot nest
+	// a function definition in an expression) and passes already_built so the
+	// definition isn't emitted a second time here.
+	if !already_built {
+		build_function_node(node, status)
+	}
+	if has_number(ints.length_or_none(function_node_pool.at(node).captures)) {
+		return capturing_closure_value(node, status)
+	}
+	return materialize_lambda_descriptor(node, status)
+}
+
+// The value expression for a function reference used as a func VALUE:
+// a lambda's descriptor, or a thunk-backed descriptor for a named function.
+// `func_name` is the source-level name at the use site; the resolved
+// FunctionNode (when known) carries the signature.
+pub func materialize_func_value = (int resolved, int status, out string) {
+	if function_node_pool.at(resolved).is_closure {
+		return materialize_lambda_descriptor(resolved, status)
+	}
+	return materialize_named_function_descriptor(resolved, status)
+}
+
+// A unique C temp name for one inline-lambda argument's captured descriptor.
+pub func next_lambda_arg_temp = (int lambda = 0, out string) {
+	const tmp = "_nomen_lambda_arg_\{bump(ref lambda_arg_temp_counter, 1)}"
+	if lambda != 0 {
+		const unused = dicts.set_id(
+			frame_closures,
+			strs.place(tmp),
+			make_frame_closure_lambda(lambda = lambda),
+		)
+		const unused2 = dicts.set_id(frame_closure_temp, lambda, strs.place(tmp))
+	}
+	return tmp.copy()
+}
+
+// The wrapper declarations for an inline lambda argument's temp: the
+// descriptor pointer, plus the frame storage its closure builds into.
+pub func lambda_arg_decl = (string tmp, int status, out string) {
+	const frame = dicts.get_id(frame_closures, strs.find_place(tmp))
+	if frame == 0 {
+		return "struct nomen_closure *\{tmp}; "
+	}
+	const env = emit_closure_env_type(frame_closure_pool.at(frame).lambda, status)
+	frame_closure_pool.edit(frame).destroy = strs.place(emit_closure_env_free(
+		frame_closure_pool.at(frame).lambda,
+		status,
+	)) as int32
+	return "struct nomen_closure *\{tmp}; struct \{env} \{tmp}_e; struct nomen_closure \{tmp}_d; "
+}
+
+// A unique C temp name forwarding a wrapped call's value out of a wrapper.
+pub func next_lambda_ret_temp = (out string) {
+	return "_nomen_lambda_ret_\{bump(ref lambda_ret_temp_counter, 1)}"
+}
+
+// The uniform free-if-owned arm (CLOSURE.md) reclaiming a heap closure
+// descriptor held in the C local `tmp`: runs the env destructor when
+// present, then frees the env and the descriptor. Capture-free lambdas
+// point at static descriptors (owned = 0) and pass through untouched.
+pub func closure_dispose_arm = (string tmp, out string) {
+	const frame = dicts.get_id(frame_closures, strs.find_place(tmp))
+	if frame != 0 {
+		return (if has_name(frame_closure_pool.at(frame).destroy) -> "\{strs.text(frame_closure_pool.at(frame).destroy)}(&\{tmp}_e)" else -> "(void)\{tmp}")
+	}
+	return "if (\{tmp}->owned) { if (\{tmp}->destroy_env) \{tmp}->destroy_env(\{tmp}->env); free(\{tmp}->env); free(\{tmp}); }"
+}

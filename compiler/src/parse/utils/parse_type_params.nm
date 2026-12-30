@@ -1,0 +1,30 @@
+import System
+import runtime
+
+// A struct's or function's type parameters, after the `<`: names, each with
+// optional trait bounds (`<TK: Hashable + Equatable, TV>`). The two lists stay
+// parallel; an unbounded parameter's bounds are empty.
+pub func parse_type_params = (int node, int status) {
+	while true {
+		const start = get_index(status)
+		const name = consume_name(status)
+		strs.push_place(node_shared_pool.at(node).type_params, strs.place(name))
+		if function_node_pool.at(node).type_param_ends != 0 {
+			ints.push(function_node_pool.at(node).type_param_ends, start + name.length)
+		}
+		const bounds = strs.new()
+		if accept(":", status) {
+			while true {
+				strs.push(bounds, consume(status))
+				if !(accept("+", status)) {
+					break
+				}
+			}
+		}
+		ints.push(node_extra_pool.at(node).type_param_bounds, bounds)
+		if !(accept(",", status)) {
+			break
+		}
+	}
+	const unused = expect_close_angle(status)
+}

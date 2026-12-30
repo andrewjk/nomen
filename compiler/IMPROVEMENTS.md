@@ -71,6 +71,11 @@ the original, so these are for later. "Kept" means the port does the same.
 
 ## Behaviour to fix in both versions
 
+- A program with an error is checked twice, the second time with every library
+  body (`compile_program.ts`), so an edit with a mistake takes twice as long to
+  answer. For the port it takes more memory than the build does. The second
+  check is only needed when a skipped library function may have caused the
+  error. Kept.
 - Block comment checks search the rest of the source for a file marker once per
   comment. Quadratic with no marker after them. Fixed in the port.
 - Cloning a type has several versions that keep different fields. The one used

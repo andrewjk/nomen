@@ -1,0 +1,240 @@
+import System
+import nodes
+import runtime
+
+// A fallible task's `result()` composes the task's own errors with
+// `Cancelled` (SPEC, "Fallible Tasks"): a task running an
+// `out int ! FetchError` function gives `int ! FetchError, Cancelled`, not a
+// `Result` inside a `Result`.
+//
+// The generic `Task.result()` can't say that — a generic body can't compose
+// an error set over a type parameter — so when `Task<T>` is specialized with
+// a library `Result<U, E>` / `UnitResult<E>`, its `result` method is replaced
+// by a concrete one, parsed from source and checked like any late mono
+// method:
+//
+//   pub func result = (ref self {}, mv out U ! E, Cancelled) {
+//       if self.wait_cancelled() {
+//           return Cancelled.cancelled
+//       }
+//       return self.take()!
+//   }
+//
+// `take()!` widens the task's own error, or set, into the composed set. A
+// composed `E` contributes its members; an anonymous error set (`! [.a, .b]`) can't
+// join a set, so that task keeps the generic `Result<T, Cancelled>`.
+pub func specialize_task_result = (int mono, int generic, int arg, int status, int bindings) {
+	if (node_pool.at(generic).name as int) != N_Task || (node_shared_pool.at(generic).is_library as int) != TRI_TRUE || arg == 0 {
+		return
+	}
+	const result = specialize_task_result__find(status_pool.at(status).enums, arg)
+	if enum_node_pool.at(result).template_args == 0 {
+		return
+	}
+	const unit = (enum_node_pool.at(result).template_name as int) == N_UnitResult
+	const ok = (if unit -> 0 else -> ints.at(enum_node_pool.at(result).template_args, 0))
+	const err = ints.at(enum_node_pool.at(result).template_args, (if unit -> 0 else -> 1))
+	if err == 0 {
+		return
+	}
+	const members = error_members(err, status)
+	const lent_members = LentStrs(id = members)
+	if members == 0 {
+		return
+	}
+	// A set that already holds `Cancelled` is the result's own set: the
+	// task's result passes through as is, no retag.
+	const same_set = strs.includes_place(members, N_Cancelled)
+	if !same_set {
+		strs.push_place(members, N_Cancelled)
+	}
+	const old_index = specialize_task_result__find_index(node_extra_pool.at(mono).functions)
+	if old_index < 0 {
+		return
+	}
+	const old = ints.at(node_extra_pool.at(mono).functions, old_index)
+	const out_ = "\{(if ok != 0 -> type_name(ok) + " " else -> "")}! \{strs.join(members, ", ")}"
+	const tail = (if same_set -> "return self.take()" else -> (if unit -> "self.take()!" else -> "return self.take()!"))
+	const source = "struct __TaskResult {\n\tpub func result = (ref self {}, mv out \{out_}) {\n\t\tif self.wait_cancelled() {\n\t\t\treturn Cancelled.cancelled\n\t\t}\n\t\t\{tail}\n\t}\n}\n"
+	const parsed = parse_only(source)
+	if ints.length(root_errors_rec_pool.at(parsed).errors) != 0 {
+		return
+	}
+	const holder_ = specialize_task_result__find_2(node_shared_pool.at((root_errors_rec_pool.at(parsed).root as int)).statements)
+	const fn = specialize_task_result__find_3(node_extra_pool.at(holder_).functions)
+	if fn == 0 {
+		return
+	}
+	// A composed set names each case after its member enum's SOURCE name
+	// (`case .FetchError(e)`); a relabelled member is spelled by its label
+	// above, so name its case as the declaration does.
+	const int list = type_pool.at((node_shared_pool.at(fn).return_type as int)).type_args
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arg2 = ints.at(list, i)
+		if !type_pool.at(arg2).is_composed_error_set {
+			continue
+		}
+		const int list2 = type_pool.at(arg2).enum_cases
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const c = ints.at(list2, i2)
+			const member = specialize_task_result__find_4(status_pool.at(status).enums, c)
+			if has_name(node_extra_pool.at(member).source_name) {
+				node_pool.edit(c).name = ((node_extra_pool.at(member).source_name as int)) as int32
+			}
+		}
+	}
+	restamp(mixed.node(fn), old)
+	put_node_doc(fn, node_shared_pool.at(old).doc)
+	put_node_is_library(fn, TRI_TRUE)
+	const self_param_ = bind_default_clone__find(node_shared_pool.at(fn).params)
+	if self_param_ != 0 {
+		node_pool.edit(self_param_).type_ = new_type(node_pool.at(mono).name) as int32
+	}
+	ints.set(node_extra_pool.at(mono).functions, old_index, fn)
+	check_late_method(fn, mono, status, bindings)
+}
+
+pub func specialize_task_result__find = (int list, int arg, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(arg).name as int) && !(!node_shared_pool.at(e).checked) && ((enum_node_pool.at(e).template_name as int) == N_Result || (enum_node_pool.at(e).template_name as int) == N_UnitResult) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func specialize_task_result__find_index = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_result && !node_shared_pool.at(f2).is_static {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func specialize_task_result__find_2 = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).node_type as int) == N_struct {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func specialize_task_result__find_3 = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_result {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func specialize_task_result__find_4 = (int list, int c, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(ints.at(
+			node_extra_pool.at(c).types,
+			0,
+		)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The error enums a task's error type spells, or undefined if it can't compose.
+pub func error_members = (int err, int status, out int) {
+	const en = error_members__find(status_pool.at(status).enums, err)
+	if en == 0 {
+		return 0
+	}
+	if enum_node_pool.at(en).is_composed_error_set {
+		return error_members__map(node_extra_pool.at(en).cases_list)
+	}
+	// An anonymous error set is its own generated enum, which can't join a set.
+	if (node_pool.at(en).name as int) == N_anon_enum || strs.text(node_pool.at(en).name).starts_with("_AnonEnum_") {
+		return 0
+	}
+	// Spelled by its unique label where it has one: the composed method is
+	// checked outside the declaring body, in the library, where the source
+	// name may mean something else (`E` is `UnitResult`'s type parameter).
+	return strs.with_place(strs.new(), node_pool.at(en).name)
+}
+
+pub func error_members__find = (int list, int err, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(err).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func error_members__map_each = (int c, out string) {
+	const int t = node_pool.at(ints.at(node_shared_pool.at(c).params, 0)).type_
+	return (if t != 0 -> type_name(t) else -> strs.text(node_pool.at(c).name).copy())
+}
+
+pub func error_members__map = (int list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		strs.push(made, error_members__map_each(ints.at(list, i)))
+	}
+	return made
+}
+
+// Give the parsed method the source position and file of the one it replaces.
+pub func restamp = (int node, int at_) {
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return
+	}
+	if mixed.is_array(node) {
+		const list = mixed.items(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const n = ints.at(list, i)
+			restamp(n, at_)
+		}
+		return
+	}
+	const n2 = node
+	const src = mixed.node(at_)
+	if mixed.kind_at(any_node_type(n2)) == N_string {
+		object_set(n2, N_start, mixed.number(node_pool.at(at_).start))
+		if any_file_id(src) != 0 {
+			object_set(n2, N_file_id, any_file_id(src))
+		}
+		if any_namespace(src) != 0 {
+			object_set(n2, N_namespace, any_namespace(src))
+		}
+	}
+	const list2 = object_keys(n2)
+	const lent_list2 = LentStrs(id = list2)
+	var i2 = 0
+	while i2 < strs.length(list2); i2 += 1 {
+		const key = strs.place_at(list2, i2)
+		if key == N_parent || key == N_scope {
+			continue
+		}
+		const value = object_get(n2, key)
+		if mixed.truthy(value) && mixed.kind_at(value) == N_object {
+			restamp(value, at_)
+		}
+	}
+}

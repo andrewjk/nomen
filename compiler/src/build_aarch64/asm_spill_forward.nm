@@ -1,0 +1,575 @@
+import System
+import runtime
+
+// FP store-to-reload forwarding through a spare register.
+//
+// nbody's unrolled `advance` updates body j's velocity in pair (i, j),
+// stores it, overwrites the register, and loads it back in pair (i+1, j):
+//
+//     str q0, [x0, #224]              str q0, [x0, #224]
+//     …                               mov v18.16b, v0.16b
+//     fmul v0.2d, …              →    …
+//     ldr q0, [x15, #224]             mov v0.16b, v18.16b
+//
+// The reload waits on store-to-load forwarding, on the chain that carries
+// one step into the next; the copy does not. (x15 is a copy of x0: bases
+// resolve to a root register and an offset through `mov`/`add #k`.)
+//
+// Straight-line only. Labels, branches, calls and unparsed lines forget
+// every cell. A store to (root, offset, size) forgets the overlapping
+// cells of its root and every cell of any other root (two roots may
+// alias); stores of other shapes (pairs, register offsets, atomics)
+// forget everything. A d/q load of exactly a remembered cell is forwarded.
+//
+// The value register itself is used when nothing writes it between the
+// store and the reload. Otherwise a spare holds it: a caller-saved FP
+// register (d16–d31, d2–d7) named nowhere from the store to the reload,
+// whose next mention after the reload is a full write before any label,
+// branch or call, or that reaches `ret` unnamed. The FP liveness model
+// does not see `v`/`q` operands, so this linear check stands in for it.
+pub var SPARES = 0
+pub var MEM_RE__build_aarch64_asm_spill_forward = 0
+pub var STORE_OPS = 0
+pub var NO_DEF_OPS = 0
+pub var FP_RE = 0
+
+pub func init_build_aarch64_asm_spill_forward = () {
+	SPARES = ints.with(
+		ints.with(
+			ints.with(
+				ints.with(
+					ints.with(
+						ints.with(
+							ints.from_list(init__map_7(ints.take_list(ints.of_length(16, 0)))),
+							7,
+						),
+						6,
+					),
+					5,
+				),
+				4,
+			),
+			3,
+		),
+		2,
+	)
+	MEM_RE__build_aarch64_asm_spill_forward = regex(
+		459,
+		"^(str|stur|ldr|ldur) ([dq])(\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$",
+		"",
+	)
+	var brief1 = LentStrs(id = 0)
+	STORE_OPS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(N_str, N_stur, N_stp, N_strb, N_strh, N_sturb, N_sturh, N_stnp)),
+	)
+	var brief2 = LentStrs(id = 0)
+	var brief3 = LentStrs(id = 0)
+	NO_DEF_OPS = add_strs(
+		dicts.new(),
+		brief3.hold(strs.with_place(
+			strs.with_place(
+				strs.with_place(
+					strs.with_place(
+						strs.with_place(
+							strs.with_place(
+								strs.with_place(
+									strs.duplicate(brief2.hold(dict_keys(STORE_OPS))),
+									N_cmp,
+								),
+								N_cmn,
+							),
+							N_tst,
+						),
+						N_ccmp,
+					),
+					N_ccmn,
+				),
+				N_fcmp,
+			),
+			N_fcmpe,
+		)),
+	)
+	FP_RE = regex(414, "\\b[bhsdqv](\\d+)\\b", "g")
+}
+
+pub func strip__build_aarch64_asm_spill_forward = (string t, out string) {
+	const c = t.index_of("//")
+	return text_trim((if c < 0 -> t.copy() else -> text_slice(t, 0, c)))
+}
+
+pub func fp_nums = (string t, mv out List<int>) {
+	var out_ = List<int>()
+	const list = regexes.match_all(FP_RE, t)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		out_.push(text_to_number(strs.at(m, 1)))
+	}
+	return mv out_
+}
+
+// The FP register a line fully writes (its first operand), or null. Lane
+//  writes (`mov v1.d[1], …`, `ins`) and paired loads don't count.
+pub func full_fp_def = (string t, out int) {
+	var kept = ""
+	const sp = t.index_of(" ")
+	if sp < 0 {
+		return NO_INT
+	}
+	const op = text_slice(t, 0, sp)
+	if dicts.has_id(
+		NO_DEF_OPS,
+		strs.find_place(op),
+	) || op == "ins" || op == "ldp" || op.starts_with("ld1") {
+		return NO_INT
+	}
+	var brief1 = LentStrs(id = 0)
+	const first = text_trim(strs.at(brief1.hold(text_split(text_slice(t, sp + 1), ",")), 0))
+	const m = regexes.exec(
+		regex(460, "^([bhsdq])(\\d+)$|^v(\\d+)\\.(2d|4s|16b|8h|2s|4h|8b)$", ""),
+		first,
+	)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return NO_INT
+	}
+	return text_to_number((if keep_some(
+		ref kept,
+		strs.at(m, 2),
+	) -> kept.copy() else -> strs.at(m, 3).copy()))
+}
+
+pub func reads_fp = (string t, int n, out bool) {
+	const sp = t.index_of(" ")
+	const op = text_slice(t, 0, sp)
+	const ops = strs.take_places(text_split(text_slice(t, sp + 1), ","))
+	const start = (if dicts.has_id(NO_DEF_OPS, strs.find_place(op)) -> 0 else -> 1)
+	return fp_nums(strs.join_places(list_slice(ops, start), ",")).contains(n)
+}
+
+pub func x_defs = (string t, out int) {
+	var kept = ""
+	var kept2 = ""
+	const sp = t.index_of(" ")
+	if sp < 0 {
+		return ints.new()
+	}
+	const op = text_slice(t, 0, sp)
+	const out_ = ints.new()
+	if !dicts.has_id(NO_DEF_OPS, strs.find_place(op)) {
+		var brief1 = LentStrs(id = 0)
+		const first = text_trim(strs.at(brief1.hold(text_split(text_slice(t, sp + 1), ",")), 0))
+		const m = regexes.exec(regex(461, "^[xw](\\d+)$", ""), first)
+		const lent_m = LentStrs(id = m)
+		if m != 0 {
+			ints.push(out_, text_to_number(strs.at(m, 1)))
+		}
+		if op == "ldp" {
+			var brief2 = LentStrs(id = 0)
+			const second = (if keep_some(
+				ref kept,
+				text_trim(strs.at(brief2.hold(text_split(text_slice(t, sp + 1), ",")), 1)),
+			) -> kept.copy() else -> "")
+			const m2 = regexes.exec(regex(461, "^[xw](\\d+)$", ""), second)
+			const lent_m2 = LentStrs(id = m2)
+			if m2 != 0 {
+				ints.push(out_, text_to_number(strs.at(m2, 1)))
+			}
+		}
+	}
+	// Write-back addressing updates the base.
+	const wb = regexes.exec(
+		regex(462, "\\[x(\\d+)(?:, #-?\\d+)?\\]!|\\[x(\\d+)\\], #-?\\d+", ""),
+		t,
+	)
+	const lent_wb = LentStrs(id = wb)
+	if wb != 0 {
+		ints.push(
+			out_,
+			text_to_number((if keep_some(
+				ref kept2,
+				strs.at(wb, 1),
+			) -> kept2.copy() else -> strs.at(wb, 2).copy())),
+		)
+	}
+	return out_
+}
+
+// Whether spare `t` may carry a value from line `s` to line `l`.
+pub func spare_free = (List<int> lines, int s, int l, int t, out bool) {
+	{
+		var j = s
+		while j <= l; j += 1 {
+			if fp_nums(strip__build_aarch64_asm_spill_forward(strs.text(lines.at_or(
+				j,
+				0,
+			)))).contains(t) {
+				return false
+			}
+
+		}
+	}
+	{
+		var j2 = l + 1
+		while j2 < lines.length; j2 += 1 {
+			const x = strip__build_aarch64_asm_spill_forward(strs.text(lines.at_or(j2, 0)))
+			if !has_text(x) || is_directive(x) {
+				continue
+			}
+			if regexes.test(regex(217, "^[\\w.$]+:$", ""), x) {
+				return false
+			}
+			var brief1 = LentStrs(id = 0)
+			const op_place = strs.place_at(brief1.hold(regexes.split(regex(463, "\\s", ""), x)), 0)
+			const op = strs.text(op_place).copy()
+			if op_place == N_ret {
+				return true
+			}
+			if ends_straight_line(op) {
+				return false
+			}
+			if fp_nums(x).contains(t) {
+				return full_fp_def(x) == t && !reads_fp(x, t)
+			}
+
+		}
+	}
+	return false
+}
+
+pub func forward_chunk = (ref List<int> lines, out bool) {
+	var version = list_of(dicts.new())
+	var roots = Dict()
+	var cells = ints.brief(ints.new())
+	var changed = false
+	var used_spares = Dict()
+	{
+		var i = 0
+		while i < lines.length; i += 1 {
+			const t = strip__build_aarch64_asm_spill_forward(strs.text(lines.at_or(i, 0)))
+			if !has_text(t) || is_directive(t) {
+				continue
+			}
+			if regexes.test(regex(217, "^[\\w.$]+:$", ""), t) {
+				forward_chunk__reset(ref cells)
+				continue
+			}
+			var brief1 = LentStrs(id = 0)
+			const op_place = strs.place_at(brief1.hold(regexes.split(regex(463, "\\s", ""), t)), 0)
+			const op = strs.text(op_place).copy()
+			if ends_straight_line(op) || parse_asm_instruction_shared(t, i + 1) == 0 {
+				forward_chunk__reset(ref cells)
+				if op_place == N_bl || op_place == N_blr {
+					list_set(
+						ref version,
+						0,
+						dicts.from_dict(tuple_nn_dict(forward_chunk__map(
+							ints.take_list(ints.of_length(31, 0)),
+							version,
+						))),
+					)
+					roots = Dict()
+				}
+				continue
+			}
+			const m = regexes.exec(MEM_RE__build_aarch64_asm_spill_forward, t)
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				const mop = strs.place_at(m, 1)
+				const w = strs.place_at(m, 2)
+				const regs = strs.place_at(m, 3)
+				const base = strs.at(m, 4).copy()
+				const offs = strs.place_at(m, 5)
+				const parts_ = forward_chunk__root_of(
+					roots,
+					version,
+					text_to_number(text_slice(base, 1)),
+				)
+				const int root = tuple_sn_pool.at(parts_).f0
+				const base_off = tuple_sn_pool.at(parts_).f1
+				const off = base_off + (if offs != 0 -> text_to_number(strs.text(offs)) else -> 0)
+				const size = (if w == N_d -> 8 else -> 16)
+				const reg = text_to_number(strs.text(regs))
+				if mop == N_str || mop == N_stur {
+					cells = forward_chunk__filter(cells, root, off, size)
+					ints.push(
+						cells,
+						make_cell(root = root, off = off, size = size, reg = reg, line = i),
+					)
+					continue
+				}
+				const c = forward_chunk__find(cells, root, off, size)
+				if c != 0 {
+					var src = NO_INT
+					var intact = true
+					{
+						var j = cell_pool.at(c).line + 1
+						while j < i; j += 1 {
+							const list = strs.take_places(text_split(
+								strip__build_aarch64_asm_spill_forward(strs.text(lines.at_or(
+									j,
+									0,
+								))),
+								"\n",
+							))
+							var i2 = 0
+							while i2 < list.length; i2 += 1 {
+								const part = strs.text(list.at_or(i2, 0)).copy()
+								if fp_written(text_trim(part)).contains(cell_pool.at(c).reg) {
+									intact = false
+								}
+							}
+
+						}
+					}
+					if intact {
+						src = cell_pool.at(c).reg
+					} else {
+						var i3 = 0
+						while i3 < ints.length(SPARES); i3 += 1 {
+							const sp = ints.number_at(SPARES, i3)
+							const busy = used_spares.number_id(sp)
+							if busy != NO_INT && busy >= cell_pool.at(c).line {
+								continue
+							}
+							if !spare_free(lines, cell_pool.at(c).line, i, sp) {
+								continue
+							}
+							src = sp
+							used_spares.set_id(sp, i)
+							const copy_ = (if w == N_d -> "fmov d\{sp}, d\{cell_pool.at(c).reg}" else -> "mov v\{sp}.16b, v\{cell_pool.at(c).reg}.16b")
+							list_set(
+								ref lines,
+								cell_pool.at(c).line,
+								strs.place("\{strip__build_aarch64_asm_spill_forward(strs.text(lines.at_or(cell_pool.at(c).line, 0)))}\n\{copy_}"),
+								0,
+							)
+							break
+						}
+					}
+					if src != NO_INT {
+						list_set(
+							ref lines,
+							i,
+							(if w == N_d -> strs.place("fmov d\{reg}, d\{src}") else -> strs.place("mov v\{reg}.16b, v\{src}.16b")),
+							0,
+						)
+						if src == reg {
+							list_set(ref lines, i, 1, 0)
+						}
+						changed = true
+						// The cell now lives in the load's register too.
+						cells = forward_chunk__filter_2(cells, c)
+						ints.push(
+							cells,
+							make_cell(root = root, off = off, size = size, reg = reg, line = i),
+						)
+					}
+				}
+				// The loaded register is redefined: cells holding it stay valid
+				// (they name memory, and a spare copy is taken at the store).
+				const list2 = x_defs(t)
+				const lent_list2 = LentInts(id = list2)
+				var i4 = 0
+				while i4 < ints.length(list2); i4 += 1 {
+					const d = ints.number_at(list2, i4)
+					forward_chunk__bump(version, ref roots, d)
+				}
+				continue
+			}
+			if dicts.has_id(
+				STORE_OPS,
+				op_place,
+			) || regexes.test(regex(464, "^(ld(add|clr|set|eor|swp)|swp|cas|st)", ""), op) {
+				forward_chunk__reset(ref cells)
+			}
+			const mv_ = regexes.exec(regex(444, "^mov x(\\d+), x(\\d+)$", ""), t)
+			const lent_mv_ = LentStrs(id = mv_)
+			const ad = regexes.exec(regex(465, "^add x(\\d+), x(\\d+), #(\\d+)$", ""), t)
+			const lent_ad = LentStrs(id = ad)
+			const defs_ = x_defs(t)
+			const lent_defs_ = LentInts(id = defs_)
+			var i5 = 0
+			while i5 < ints.length(defs_); i5 += 1 {
+				const d2 = ints.number_at(defs_, i5)
+				forward_chunk__bump(version, ref roots, d2)
+			}
+			if mv_ != 0 && strs.place_at(mv_, 1) != strs.place_at(mv_, 2) {
+				roots.set_id(
+					text_to_number(strs.at(mv_, 1)),
+					forward_chunk__root_of(roots, version, text_to_number(strs.at(mv_, 2))),
+				)
+			}
+			if ad != 0 && strs.place_at(ad, 1) != strs.place_at(ad, 2) {
+				const parts_2 = forward_chunk__root_of(
+					roots,
+					version,
+					text_to_number(strs.at(ad, 2)),
+				)
+				const int r = tuple_sn_pool.at(parts_2).f0
+				const o = tuple_sn_pool.at(parts_2).f1
+				roots.set_id(
+					text_to_number(strs.at(ad, 1)),
+					new_tuple_sn(r, o + text_to_number(strs.at(ad, 3))),
+				)
+			}
+
+		}
+	}
+	return changed
+	return false
+}
+
+pub func forward_chunk__reset = (ref int cells) {
+	cells = ints.brief(ints.new())
+}
+
+pub func forward_chunk__ver = (List<int> version, int n, out int) {
+	var kept = NO_INT
+	return (if keep(ref kept, dicts.number_id(version.at_or(0, 0), n)) != NO_INT -> kept else -> 0)
+}
+
+pub func forward_chunk__map = (List<int> list, List<int> version, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const _ = list.at_or(i, NO_INT)
+		const k = i
+		made.push(new_tuple_nn(k, forward_chunk__ver(version, k) + 1))
+	}
+	return mv made
+}
+
+pub func forward_chunk__root_of = (Dict roots, List<int> version, int n, out int) {
+	var kept = 0
+	return (if keep(
+		ref kept,
+		roots.get_id(n),
+	) != 0 -> kept else -> new_tuple_sn(strs.place("x\{n}@\{forward_chunk__ver(version, n)}"), 0))
+}
+
+pub func forward_chunk__filter = (int list, int root, int off, int size, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if root == (cell_pool.at(c).root as int) && ((cell_pool.at(c).off + cell_pool.at(c).size) <= off || (off + size) <= cell_pool.at(c).off) {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func forward_chunk__find = (int list, int root, int off, int size, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if root == (cell_pool.at(x).root as int) && cell_pool.at(x).off == off && cell_pool.at(x).size == size {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func forward_chunk__filter_2 = (int list, int c, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if x != c {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func forward_chunk__bump = (List<int> version, ref Dict roots, int d) {
+	const unused = dicts.set_id(version.at_or(0, 0), d, forward_chunk__ver(version, d) + 1)
+	const unused2 = roots.delete_id(d)
+	// Roots derived from d are stale.
+	var entry = roots.next(-1)
+	while entry >= 0; entry = roots.next(entry) {
+		const k = roots.key_id(entry)
+		const parts_ = roots.value(entry)
+		const r = strs.text(tuple_sn_pool.at(parts_).f0).copy()
+		if r == "x\{d}@\{forward_chunk__ver(version, d) - 1}" {
+			const unused3 = roots.delete_id(k)
+		}
+	}
+}
+
+// Every FP register a line writes, fully or partly: the first operand of
+//  any op that defines one (lane inserts included), both of an `ldp`, all
+//  of an `ld1`-style list; unparsed shapes count every FP operand.
+pub func fp_written = (string t, mv out List<int>) {
+	const sp = t.index_of(" ")
+	if sp < 0 {
+		return List<int>()
+	}
+	const op = text_slice(t, 0, sp)
+	if dicts.has_id(NO_DEF_OPS, strs.find_place(op)) {
+		return List<int>()
+	}
+	const ops = strs.take_places(text_split(text_slice(t, sp + 1), ","))
+	if op == "ldp" {
+		return fp_nums(strs.join_places(list_slice(ops, 0, 2), ","))
+	}
+	if op.starts_with("ld") {
+		const list = regexes.exec(
+			regex(466, "^\\{([^}]*)\\}", ""),
+			text_trim(text_slice(t, sp + 1)),
+		)
+		const lent_list = LentStrs(id = list)
+		if list != 0 {
+			return fp_nums(strs.at(list, 1).copy())
+		}
+	}
+	return fp_nums(strs.text(ops.at_or(0, 0)).copy())
+}
+
+pub func forward_fp_reloads_lines = (int input, out int) {
+	if !forward_fp_reloads_lines__some(input) {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	var changed = false
+	var s = 0
+	{
+		var i = 0
+		while i <= strs.length(lines); i += 1 {
+			if i == strs.length(lines) || strip__build_aarch64_asm_spill_forward(strs.at(
+				lines,
+				i,
+			)) == "ret" {
+				const end = number_min(i + 1, strs.length(lines))
+				var chunk = strs.slice_places(lines, s, end)
+				if forward_chunk(ref chunk) {
+					{
+						var k = 0
+						while k < chunk.length; k += 1 {
+							strs.set_place(lines, s + k, chunk.at_or(k, 0))
+
+						}
+					}
+					changed = true
+				}
+				s = end
+			}
+
+		}
+	}
+	return (if changed -> lines else -> input)
+}
+
+pub func forward_fp_reloads_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(regex(467, "^\\s*(str|stur) [dq]\\d+, ", ""), l) {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,177 @@
+import System
+import runtime
+
+// What an instruction can do, by mnemonic: the one answer every assembly
+// pass shares when it decides to FORGET what it knows ("a store happened",
+// "control may leave here").
+//
+// A pass may still match a narrow pattern to choose what to rewrite — a
+// narrow candidate pattern only makes it do less. But a barrier must be
+// complete: a pass that misses a store keeps a stale fact and miscompiles.
+// Spelling that list per pass let them drift (`retaa` in one, not another;
+// `stlr` here, not there), so they come from here.
+//
+// The answers cover MNEMONICS (asm_ir.ts), which lists every instruction the
+// backend emits — the validator rejects anything else. An op this module
+// doesn't know gets the conservative answer to every question, so adding a
+// mnemonic to the table without classifying it is safe, only slower.
+// Ops that write memory: plain, pair and release stores, and the atomics
+//  (an atomic read-modify-write both reads and writes).
+pub var WRITES = 0
+// Ops that read memory.
+pub var READS = 0
+// Calls: control comes back, but the callee may read or write any memory
+//  and clobbers the caller-saved registers.
+pub var CALLS = 0
+// Conditional branches: execution may continue on the next line or jump.
+pub var COND_BRANCHES = 0
+// Ops that leave the straight line for good: control never falls through.
+pub var UNCONDITIONAL = 0
+
+pub func init_build_aarch64_asm_classify = () {
+	var brief1 = LentStrs(id = 0)
+	WRITES = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_str,
+			N_stur,
+			N_strb,
+			N_strh,
+			N_stp,
+			N_stlr,
+			N_ldaddal,
+			N_swpal,
+		)),
+	)
+	var brief2 = LentStrs(id = 0)
+	READS = add_strs(
+		dicts.new(),
+		brief2.hold(strs.of_places(
+			N_ldr,
+			N_ldur,
+			N_ldrb,
+			N_ldrh,
+			N_ldrsb,
+			N_ldrsh,
+			N_ldrsw,
+			N_ldp,
+			N_ldar,
+			N_ldaddal,
+			N_swpal,
+		)),
+	)
+	CALLS = dicts.of_keys(N_bl, N_blr, N_svc)
+	COND_BRANCHES = dicts.of_keys(N_cbz, N_cbnz, N_tbz, N_tbnz)
+	var brief3 = LentStrs(id = 0)
+	UNCONDITIONAL = add_strs(
+		dicts.new(),
+		brief3.hold(strs.of_places(N_b, N_br, N_ret, N_retaa, N_retab, N_eret, N_brk, N_hlt)),
+	)
+}
+
+// `bne`, `beq`, … — the dotless spelling of `b.ne` that raw assembly
+//  blocks use (the assembler accepts both).
+pub func dotless_cond_branch = (string op, out bool) {
+	return op.length == 3 && code_at(
+		op,
+		0,
+	) == 98 && dicts.has_id(MNEMONICS, strs.find_place("b.\{text_slice(op, 1)}"))
+}
+
+pub func known__build_aarch64_asm_classify = (string op, out bool) {
+	return dicts.has_id(
+		MNEMONICS,
+		strs.find_place(op),
+	) || dicts.has_id(UNCONDITIONAL, strs.find_place(op)) || dotless_cond_branch(op)
+}
+
+// Whether a trimmed line is an assembler directive (`.p2align 2`). The labels
+//  the compiler makes start with a dot too (`.for_2_rot:`), and a scan that
+//  takes one for a directive walks into or out of a loop.
+pub func is_directive = (string line, out bool) {
+	return code_at(line, 0) == 46 && !regexes.test(regex(2, "^[\\w.$]+:", ""), line)
+}
+
+// Whether `op` may write memory (a call may: the callee can).
+pub func may_write_memory = (string op, out bool) {
+	return !known__build_aarch64_asm_classify(op) || dicts.has_id(
+		WRITES,
+		strs.find_place(op),
+	) || dicts.has_id(CALLS, strs.find_place(op))
+}
+
+// Whether `op` may read memory (a call may: the callee can).
+pub func may_read_memory = (string op, out bool) {
+	return !known__build_aarch64_asm_classify(op) || dicts.has_id(
+		READS,
+		strs.find_place(op),
+	) || dicts.has_id(CALLS, strs.find_place(op))
+}
+
+// Whether `op` is a call (control returns after it).
+pub func is_call__build_aarch64_asm_classify = (string op, out bool) {
+	return !known__build_aarch64_asm_classify(op) || dicts.has_id(CALLS, strs.find_place(op))
+}
+
+// Whether `op` is a conditional branch (`b.cond`, `bcond`, cbz/cbnz/tbz/tbnz).
+pub func is_conditional_branch = (string op, out bool) {
+	if dicts.has_id(COND_BRANCHES, strs.find_place(op)) || dotless_cond_branch(op) {
+		return true
+	}
+	const sig = dicts.get_id(MNEMONICS, strs.find_place(op))
+	return !(!mnemonic_sig_pool.at(sig).readsFlags) && op.starts_with("b") && is_conditional_branch__every(mnemonic_sig_pool.at(sig).shapes)
+}
+
+pub func is_conditional_branch__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if !(strs.place_at(s, 0) == N_l) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether control never falls through `op` to the next line.
+pub func is_unconditional_exit = (string op, out bool) {
+	return !known__build_aarch64_asm_classify(op) || dicts.has_id(
+		UNCONDITIONAL,
+		strs.find_place(op),
+	)
+}
+
+// Whether `op` ends a straight-line stretch: anything that may transfer
+// control — a branch of either kind, a call or a return. Straight-line
+// analyses forget everything here (or, at a conditional branch, whatever the
+// taken path may need).
+pub func ends_straight_line = (string op, out bool) {
+	return is_unconditional_exit(op) || is_call__build_aarch64_asm_classify(op) || is_conditional_branch(op)
+}
+
+// The mnemonic at the start of an instruction line (comments and leading
+//  whitespace ignored), or null for a label, directive or blank line.
+pub func line_op = (string line, out string) {
+	const t = text_trim_start(line)
+	const m = regexes.exec(regex(3, "^([a-z][a-z0-9]*(?:\\.[a-z]+)?)(?=\\s|$)", ""), t)
+	const lent_m = LentStrs(id = m)
+	return (if m != 0 -> strs.at(m, 1).copy() else -> NO_STR.copy())
+}
+
+// `ends_straight_line` for a whole line; false for a label, directive,
+//  comment or blank line.
+pub func line_ends_straight_line = (string line, out bool) {
+	const op = line_op(line)
+	return op != NO_STR && ends_straight_line(op)
+}
+
+// A label where a panic waits (asm_cold_panics.ts): after the `ret`, but
+//  still the same function's code.
+pub func is_panic_stub = (string line, out bool) {
+	return line.starts_with(".Lpanic_")
+}
+
+// A branch to one: taken, it never comes back.
+pub func is_panic_branch = (string line, out bool) {
+	return regexes.test(regex(4, "^b\\.\\w+ \\.Lpanic_", ""), line)
+}

@@ -1,0 +1,518 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// A source-map marker in front of a call expression in a debug build:
+//  the debugger can then stop on, and step into, each call of a statement
+//  (column breakpoints), not only the statement's first.
+pub func call_marker = (int node, int status, out string) {
+	return (if status_pool.at(status).debug_map != 0 && node_pool.at(node).start > 0 -> source_map_marker(node_pool.at(node).start) else -> "")
+}
+
+// A method call; in a debug build, a library panic inside it says it was called
+//  from there.
+pub func library_call = (int node, int status, out string) {
+	const text = build_access_node__build_js_build_access_node(node, status)
+	const int receiver = type_pool.at(stamped_type(node_pool.at(node).target)).name
+	if library_call__some(status_pool.at(status).structs, receiver) {
+		return text.copy()
+	}
+	const place_ = (if status_pool.at(status).debug_map != 0 -> panic_place(
+		status_pool.at(status).root,
+		node_pool.at(node).start,
+	) else -> NO_STR.copy())
+	return (if has_text(place_) -> "__end_call(__begin_call(\{json_text(mixed.text_at(strs.place(place_)))}), \{text})" else -> text.copy())
+}
+
+pub func library_call__some = (int list, int receiver, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if receiver == (node_pool.at(s).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// A statement that ends the program with `message` (its source text, escapes and all).
+pub func panic_call = (string message, int start, int status, out string) {
+	return "__panic(\{expr(new_value_node(0, "\"\{message}\""), status)}\{place_argument(start, status)});"
+}
+
+// A last argument naming the place of `start`, for a function that may panic.
+pub func place_argument = (int start, int status, out string) {
+	const place_ = panic_place(status_pool.at(status).root, start)
+	return (if has_text(place_) -> ", \{json_text(mixed.text_at(strs.place(place_)))}" else -> "")
+}
+
+// Append a statement line at the current indentation.
+pub func emit = (int status, string text) {
+	var marker = ""
+	if status_pool.at(status).pending_loc != NO_INT {
+		marker = source_map_marker(status_pool.at(status).pending_loc)
+		status_pool.edit(status).pending_loc = NO_INT
+	}
+	status_pool.edit(status).code += (("\t".repeat(status_pool.at(status).indent) + marker) + text) + "\n"
+}
+
+// A fresh generated temp name (`__match_0`, `__switch_1`, …).
+pub func next_temp = (int status, string prefix, out string) {
+	const name = "__\{prefix}_\{status_pool.at(status).temp}"
+	status_pool.edit(status).temp += 1
+	return name.copy()
+}
+
+// Emit an expression-position construct (if/switch/match used as a value) as
+// an IIFE. The builder emits statements into a scratch buffer at one extra
+// indent level; the wrapper becomes a single JS expression.
+pub func capture_expression = (int status, func() build_, out string) {
+	status_pool.edit(status).value_iife_depth = (if status_pool.at(status).value_iife_depth != NO_INT -> status_pool.at(status).value_iife_depth else -> 0) + 1
+	var body = NO_STR.copy()
+	body = capture_body(status, build_)
+	status_pool.edit(status).value_iife_depth -= 1
+	return "(() => {\n\{body}\{"\t".repeat(status_pool.at(status).indent)}})()"
+}
+
+// Emit a function body's statements. A `return` inside a value branch (an
+// IIFE) throws `__NomenReturn`; when the body emitted one, wrap it so the
+// function returns that value.
+pub func emit_function_statements = (int statements, int status, int func_ = 0) {
+	const saved_base = status_pool.at(status).function_iife_base
+	const saved_used = tri(status_pool.at(status).nonlocal_return_used)
+	const int saved_loops = status_pool.at(status).loop_exits
+	const saved_unit = tri(status_pool.at(status).unit_result_fn)
+	// An `out ! E` function's bare `return` and its fall-through are the ok
+	// UnitResult, not undefined: callers read `.$tag` (`!`, `match`).
+	const unit = func_ != 0 && returns_unit_result(func_, status)
+	status_pool.edit(status).unit_result_fn = unit
+	status_pool.edit(status).function_iife_base = (if status_pool.at(status).value_iife_depth != NO_INT -> status_pool.at(status).value_iife_depth else -> 0)
+	status_pool.edit(status).nonlocal_return_used = false
+	// A function body starts outside every loop: an enclosing function's
+	// loops are not this body's to break.
+	status_pool.edit(status).loop_exits = ints.new() as int32
+	const start = status_pool.at(status).code.length
+	// A block-local struct's `X_type` descriptor is a `const`: emit the
+	// block's structs first, so code above the declaration (the test harness
+	// wraps a whole program in `main`) doesn't hit its temporal dead zone.
+	// The descriptor only names method functions, which hoist anyway.
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const statement = ints.at(statements, i)
+		if (node_pool.at(statement).node_type as int) == N_struct {
+			stmt(statement, status)
+		}
+	}
+	var i2 = 0
+	while i2 < ints.length(statements); i2 += 1 {
+		const statement2 = ints.at(statements, i2)
+		if (node_pool.at(statement2).node_type as int) != N_struct {
+			stmt(statement2, status)
+		}
+	}
+	if unit {
+		emit(status, "return ({ $tag: 0 });")
+	}
+	if status_pool.at(status).nonlocal_return_used {
+		const pad = "\t".repeat(status_pool.at(status).indent)
+		const body = text_slice(status_pool.at(status).code, start)
+		status_pool.edit(status).code = text_slice(
+			status_pool.at(status).code,
+			0,
+			start,
+		) + "\{pad}try {\n\{body}\{pad}} catch (__e) {\n\{pad}\tif (__e instanceof __NomenReturn) return __e.value;\n\{pad}\tthrow __e;\n\{pad}}\n"
+	}
+	status_pool.edit(status).function_iife_base = saved_base
+	status_pool.edit(status).nonlocal_return_used = saved_used == TRI_TRUE
+	status_pool.edit(status).loop_exits = saved_loops as int32
+	status_pool.edit(status).unit_result_fn = saved_unit == TRI_TRUE
+}
+
+// Whether `func` is declared `out ! E` (its result is a checked UnitResult).
+pub func returns_unit_result = (int func_, int status, out bool) {
+	const int name = type_pool.at((node_shared_pool.at(func_).return_type as int)).name
+	if !has_name(name) {
+		return false
+	}
+	return returns_unit_result__some(status_pool.at(status).enums, name)
+}
+
+pub func returns_unit_result__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if name == (node_pool.at(e).name as int) && (enum_node_pool.at(e).template_name as int) == N_UnitResult {
+			return true
+		}
+	}
+	return false
+}
+
+// Emit a loop body. A `break`/`continue` inside a value branch (an IIFE)
+// can't jump out of the IIFE, so it throws `__NOMEN_BREAK` /
+// `__NOMEN_CONTINUE`; when the body emitted one, wrap it so the loop turns
+// the sentinel back into the jump. `continue_update` is the clause a
+// `continue` must run first (a `for … of` update that sits after the body).
+pub func emit_loop_body = (int status, string continue_update, func() build_) {
+	const frame = make_iife_base_used_rec_iife_base_used(
+		iife_base = (if status_pool.at(status).value_iife_depth != NO_INT -> status_pool.at(status).value_iife_depth else -> 0),
+		used = false,
+	)
+	ints.push(
+		(if status_pool.at(status).loop_exits != 0 -> (status_pool.at(status).loop_exits as int) else -> keep_id(
+			ref status_pool.edit(status).loop_exits,
+			ints.new(),
+		)),
+		frame,
+	)
+	const start = status_pool.at(status).code.length
+	build_()
+	const unused = ints.pop(status_pool.at(status).loop_exits)
+	if iife_base_used_rec_pool.at(frame).used {
+		const pad = "\t".repeat(status_pool.at(status).indent)
+		const body = text_slice(status_pool.at(status).code, start)
+		const update = (if has_text(continue_update) -> "\{continue_update}; " else -> "")
+		status_pool.edit(status).code = (((text_slice(
+			status_pool.at(status).code,
+			0,
+			start,
+		) + "\{pad}try {\n\{body}\{pad}} catch (__e) {\n") + "\{pad}\tif (__e === __NOMEN_BREAK) break;\n") + "\{pad}\tif (__e === __NOMEN_CONTINUE) { \{update}continue; }\n") + "\{pad}\tthrow __e;\n\{pad}}\n"
+	}
+}
+
+// Whether a `break`/`continue` here sits inside a value branch's IIFE, so it
+//  must throw its sentinel instead of jumping (marks the loop to catch it).
+pub func loop_exit_is_nonlocal = (int status, out bool) {
+	const frame = ints.at(
+		status_pool.at(status).loop_exits,
+		ints.length(status_pool.at(status).loop_exits) - 1,
+	)
+	if frame == 0 || (if status_pool.at(status).value_iife_depth != NO_INT -> status_pool.at(status).value_iife_depth else -> 0) <= iife_base_used_rec_pool.at(frame).iife_base {
+		return false
+	}
+	iife_base_used_rec_pool.edit(frame).used = true
+	return true
+}
+
+// Emit statements into a scratch buffer at one extra indent level and return
+//  the text (used by expression-position function literals and the IIFE
+//  wrapper).
+pub func capture_body = (int status, func() build_, out string) {
+	const saved_code = mv status_pool.edit(status).code swap ""
+	const saved_indent = status_pool.at(status).indent
+	status_pool.edit(status).code = ""
+	status_pool.edit(status).indent = saved_indent + 1
+	build_()
+	const body = mv status_pool.edit(status).code swap ""
+	status_pool.edit(status).code = mv saved_code
+	status_pool.edit(status).indent = saved_indent
+	return body.copy()
+}
+
+// Emit a branch's statements. In value mode the branch's LAST statement is
+// its result: a trailing `let` wrapper (the parser's expression statement)
+// becomes `return <expr>;`, an explicit `return` stays as-is, and any other
+// statement is returned as an expression.
+pub func branch_body = (int statements, int status, bool value_mode) {
+	if !value_mode {
+		var i = 0
+		while i < ints.length(statements); i += 1 {
+			const statement = ints.at(statements, i)
+			stmt(statement, status)
+		}
+		return
+	}
+	{
+		var i2 = 0
+		while i2 < ints.length(statements); i2 += 1 {
+			const statement2 = ints.at(statements, i2)
+			const is_last = i2 == (ints.length(statements) - 1)
+			if !is_last {
+				stmt(statement2, status)
+				continue
+			}
+			if (node_pool.at(statement2).node_type as int) == N_let {
+				const int value = node_pool.at(statement2).value
+				emit(
+					status,
+					"return \{(if value != 0 -> expr(value, status) else -> "undefined")};",
+				)
+				return
+			}
+			if (node_pool.at(statement2).node_type as int) == N_return || (node_pool.at(statement2).node_type as int) == N_break || (node_pool.at(statement2).node_type as int) == N_continue {
+				stmt(statement2, status)
+				return
+			}
+			emit(status, "return \{expr(statement2, status)};")
+			return
+
+		}
+	}
+	emit(status, "return undefined;")
+}
+
+// Emit the JS expression text for a Nomen expression node.
+pub func expr = (int node, int status, out string) {
+	const text = expr_text(node, status)
+	const makes_value = (node_pool.at(node).node_type as int) == N_func_call || ((node_pool.at(node).node_type as int) == N_access && (node_pool.at((node_pool.at(node).access as int)).node_type as int) == N_access_func)
+	return (if makes_value -> with_trait_table(
+		text,
+		stamped_type(node),
+		status,
+	) else -> text.copy())
+}
+
+pub func expr_text = (int node, int status, out string) {
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			return build_value_node__build_js_build_value_node(node, status)
+		}
+		case N_op {
+			return build_operation_node__build_js_build_operation_node(node, status)
+		}
+		case N_if {
+			// Temporaries are built in place here: a scope for them adds nothing.
+			if if_else_node_pool.at(node).lazy_scope {
+				return expr(lazy_scope_value(mixed.node(node)), status)
+			}
+			return build_if_expression(node, status)
+		}
+		case N_switch {
+			return build_switch_expression(node, status)
+		}
+		case N_match {
+			return build_match_expression(node, status)
+		}
+		case N_cast {
+			return build_cast_node__build_js_build_cast_node(node, status)
+		}
+		case N_access {
+			// A plain member after a `?.` step (`a?.b.c`) continues the chain.
+			if has_null_chain(node_pool.at(node).target) {
+				return build_null_chain(node, status)
+			}
+			if (node_pool.at((node_pool.at(node).access as int)).node_type as int) != N_access_func {
+				return build_access_node__build_js_build_access_node(node, status)
+			}
+			return call_marker(node, status) + library_call(node, status)
+		}
+		case N_null_access {
+			return build_null_chain(node, status)
+		}
+		case N_func_call {
+			return call_marker(
+				node,
+				status,
+			) + build_function_call_node__build_js_build_function_call_node(node, status)
+		}
+		case N_array {
+			return build_array_values_node__build_js_build_array_values_node(node, status)
+		}
+		case N_range {
+			{
+				const range = node
+				return "__range(\{expr(node_pool.at(range).left_value, status)}, \{expr(node_pool.at(range).right_value, status)})"
+			}
+		}
+		case N_async_block {
+			return build_async_block_expression(node, status)
+		}
+		case N_spawn {
+			return expr(node_extra_pool.at(node).call, status)
+		}
+		case N_grouped {
+			return build_grouped_node(node, status)
+		}
+		case N_func {
+			return build_function_expression(node, status)
+		}
+		case N_anon_struct {
+			{
+				// `[ .. base, f = v ]`: a copy of the base, then the overrides.
+				// (A constructor base is a `func_call` with `field_overrides`.)
+				const literal_ = node
+				if anon_struct_node_pool.at(literal_).base != 0 {
+					return override_fields(
+						"__copy(\{expr(anon_struct_node_pool.at(literal_).base, status)})",
+						node_extra_pool.at(literal_).fields,
+						status,
+					)
+				}
+				return "__skip(\"expression anon_struct\")"
+			}
+		}
+		case _ {
+			return "__skip(\{json_text(mixed.text_at(strs.place("expression \{strs.text(node_pool.at(node).node_type)}")))})"
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Emit a Nomen statement node (with its checker-hoisted allocation temps).
+pub func stmt = (int node, int status) {
+	// The checker hoists sub-expressions (interpolation parts, call args) into
+	// `const` temps attached as `allocations`. They must be emitted before the
+	// statement that consumes them; the walk is recursive because temps nest
+	// (a builder's value, a branch's last expression, …).
+	// Hoisted temps are inlined at their reference sites (build_value_node).
+	// Debug builds: the statement's first emitted line maps back to its
+	// `.nm` position (finalized into a source map by build_js).
+	if status_pool.at(status).debug_map != 0 && node_pool.at(node).start > 0 {
+		status_pool.edit(status).pending_loc = node_pool.at(node).start
+	}
+	match (node_pool.at(node).node_type as int) {
+		case N_declare {
+			build_declaration_node__build_js_build_declaration_node(node, status)
+			return
+		}
+		case N_assign {
+			build_assignment_node__build_js_build_assignment_node(node, status)
+			return
+		}
+		case N_if {
+			build_if_else_node__build_js_build_if_else_node(node, status)
+			return
+		}
+		case N_switch {
+			build_switch_statement(node, status)
+			return
+		}
+		case N_match {
+			build_match_statement(node, status)
+			return
+		}
+		case N_while {
+			build_while_loop_node__build_js_build_while_loop_node(node, status)
+			return
+		}
+		case N_for {
+			build_for_loop_node__build_js_build_for_loop_node(node, status)
+			return
+		}
+		case N_return {
+			build_return_node__build_js_build_return_node(node, status)
+			return
+		}
+		case N_break {
+			build_break_node__build_js_build_break_node(node, status)
+			return
+		}
+		case N_continue {
+			build_continue_node__build_js_build_continue_node(node, status)
+			return
+		}
+		case N_panic {
+			build_panic_node__build_js_build_panic_node(node, status)
+			return
+		}
+		case N_todo {
+			build_todo_node__build_js_build_todo_node(node, status)
+			return
+		}
+		case N_func {
+			build_function_node__build_js_build_function_node(node, status)
+			return
+		}
+		case N_struct {
+			build_struct_node__build_js_build_struct_node(node, status)
+			return
+		}
+		case N_trait {
+			build_trait_defaults(node, status)
+			return
+		}
+		case N_enum, N_bitset, N_extend, N_import {
+			// Declarations with no JS emission. Using their members falls back
+			// to a warning stub at the call site.
+			return
+		}
+		case N_block {
+			emit_block(node, status)
+			return
+		}
+		case N_async_block {
+			build_async_block_node__build_js_build_async_block_node(node, status)
+			return
+		}
+		case N_spawn {
+			emit(status, "\{expr(node_extra_pool.at(node).call, status)};")
+			return
+		}
+		case N_let {
+			{
+				// `let` wraps an expression statement (see LetNode); emit the inner
+				// expression as the statement.
+				const int value = node_pool.at(node).value
+				if value != 0 {
+					stmt(value, status)
+				}
+				return
+			}
+		}
+		case N_raw {
+			return
+		}
+		case _ {
+			emit(status, "\{expr(node, status)};")
+		}
+	}
+}
+
+pub func emit_block = (int node, int status) {
+	var brief1 = LentInts(id = 0)
+	const statements = (if node_shared_pool.at(node).statements != 0 -> (node_shared_pool.at(node).statements as int) else -> brief1.hold(ints.new()))
+	// A struct declaration inside a block — a nested type, or a `$`-spliced
+	// struct generated by a `#for`-unrolled arm — must emit at MODULE level:
+	// `function` declarations are block-scoped in strict mode, so a struct
+	// emitted inside these braces would be invisible to `main`. Its methods
+	// and constructor hoist as module functions; the block's remaining
+	// statements keep their scope.
+	const hoisted = emit_block__filter(statements)
+	const rest = emit_block__filter_2(statements)
+	var i = 0
+	while i < hoisted.length; i += 1 {
+		const statement = hoisted.at_or(i, 0)
+		stmt(statement, status)
+	}
+	if rest.length == 0 {
+		return
+	}
+	emit(status, "{")
+	status_pool.edit(status).indent += 1
+	var i2 = 0
+	while i2 < rest.length; i2 += 1 {
+		const statement2 = rest.at_or(i2, 0)
+		stmt(statement2, status)
+	}
+	status_pool.edit(status).indent -= 1
+	emit(status, "}")
+}
+
+pub func emit_block__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).node_type as int) == N_struct {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func emit_block__filter_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).node_type as int) != N_struct {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func build_node__build_js_build_node = (int node, int status) {
+	stmt(node, status)
+}

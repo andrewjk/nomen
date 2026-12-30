@@ -1,0 +1,197 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Container and array reads that hand back the element object itself.
+pub var ELEMENT_READS__build_js_types = 0
+
+pub func init_build_js_types = () {
+	var brief1 = LentStrs(id = 0)
+	ELEMENT_READS__build_js_types = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_at,
+			N_first,
+			N_at_end,
+			N_at_or,
+			N_at_or_panic,
+			N_at_or_null,
+			N_get,
+			N_get_or,
+			N_get_or_insert,
+			N_get_or_panic,
+		)),
+	)
+}
+
+// The checker stamps a `Type` on every expression node; the JS backend reads
+// it back without a CheckStatus (mirrors check/utils/type_from_value_node).
+pub func stamped_type = (int node, out int) {
+	if node == 0 {
+		return 0
+	}
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			return node_pool.at(node).type_
+		}
+		case N_op {
+			return node_pool.at(node).type_
+		}
+		case N_func_call {
+			return node_pool.at(node).type_
+		}
+		case N_access {
+			return stamped_type(node_pool.at(node).access)
+		}
+		case N_access_func {
+			return node_pool.at(node).type_
+		}
+		case N_access_field {
+			return node_pool.at(node).type_
+		}
+		case N_cast {
+			return cast_node_pool.at(node).target_type
+		}
+		case N_if {
+			return node_shared_pool.at(node).return_type
+		}
+		case N_array {
+			return node_pool.at(node).type_
+		}
+		case N_range {
+			return node_pool.at(node).type_
+		}
+		case N_grouped {
+			return stamped_type(node_pool.at(node).value)
+		}
+		case _ {
+			return 0
+		}
+	}
+	return 0
+}
+
+pub func type_name_of = (int node, out string) {
+	var kept = ""
+	return (if keep_some(
+		ref kept,
+		strs.text(type_pool.at(stamped_type(node)).name),
+	) -> kept.copy() else -> "")
+}
+
+// The runtime representation family of an expression: JS `bigint` for every
+//  int family, `number` for floats, `string` for strings/chars (a char is a
+//  one-character string), `boolean` for bools, and a JS array for arrays.
+pub func kind_of = (int node, out string) {
+	const t = stamped_type(node)
+	if t == 0 {
+		return "other"
+	}
+	if type_is_array(t) == TRI_TRUE {
+		return "array"
+	}
+	// A `view` slice is a borrowed array except for string/char views (a JS
+	// string is the representation for both).
+	if type_is_view(t) == TRI_TRUE {
+		return (if (type_pool.at(t).name as int) == N_string || (type_pool.at(t).name as int) == N_char -> "string" else -> "array")
+	}
+	const info = get_built_in_type(type_pool.at(t).name)
+	match (built_in_type_info_pool.at(info).kind as int) {
+		case N_int {
+			return "int"
+		}
+		case N_float {
+			return "float"
+		}
+		case N_bool {
+			return "bool"
+		}
+		case N_char {
+			return "char"
+		}
+		case N_string {
+			return "string"
+		}
+		case _ {
+			return "other"
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func is_int_kind = (int node, out bool) {
+	return kind_of(node) == "int"
+}
+
+pub func is_float_kind = (int node, out bool) {
+	return kind_of(node) == "float"
+}
+
+// True when `name` is a user `struct` with value semantics (non-`mv`), so
+//  binding/assigning it copies the fields (MEMORY.md: "Assigning a struct
+//  creates an independent copy"). `mv`/owning structs move instead.
+pub func is_value_struct__build_js_types = (int name, int status, out bool) {
+	if !has_name(name) {
+		return false
+	}
+	const struct_ = structs_named(status_pool.at(status).structs, name).at_or(0, 0)
+	return struct_ != 0 && !node_extra_pool.at(struct_).is_owning && !node_extra_pool.at(struct_).is_class
+}
+
+// Wrap an emitted struct value in a deep copy when its type has value
+//  semantics; identity otherwise.
+pub func copy_if_value_struct = (string value, int type_name_, int status, out string) {
+	return (if is_value_struct__build_js_types(
+		type_name_,
+		status,
+	) -> "__copy(\{value})" else -> value.copy())
+}
+
+// The emitted value for a binding, assignment or return of `node`: a value
+// struct copies (copy_if_value_struct), and so does an element read of an
+// owning `mv` struct (`var s = list.at(0)`). The native backends hand the new
+// owner its own copy of the element (`Buffer.load` copies a `List`/`Map`
+// slot; an array read is checker-stamped `copy_on_bind`), but a JS read
+// returns the container's object, so writes through it would show in the
+// container.
+pub func copy_for_owner = (string value, int node, int type_name_, int status, out string) {
+	if is_value_struct__build_js_types(type_name_, status) {
+		return "__copy(\{value})"
+	}
+	if !has_name(type_name_) || (node_pool.at(node).node_type as int) != N_access {
+		return value.copy()
+	}
+	const int call = node_pool.at(node).access
+	if (node_pool.at(call).node_type as int) != N_access_func || access_function_call_node_pool.at(call).owned_return || !dicts.has_id(
+		ELEMENT_READS__build_js_types,
+		node_pool.at(call).name,
+	) {
+		return value.copy()
+	}
+	const struct_ = structs_named(status_pool.at(status).structs, type_name_).at_or(0, 0)
+	return (if node_extra_pool.at(struct_).is_owning && !node_extra_pool.at(struct_).is_class -> "__copy(\{value})" else -> value.copy())
+}
+
+// Wrap a value for a declared type: ints wrap at their width, everything
+//  else (arrays, views, structs, strings) is untouched.
+pub func wrap_for_type = (string value, int type_, out string) {
+	if type_ == 0 || type_is_array(type_) == TRI_TRUE || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_nullable {
+		return value.copy()
+	}
+	return wrap_int_expression(value, type_pool.at(type_).name)
+}
+
+// Wrap an int expression to its storage width. Nomen ints are 64-bit words
+//  (`int`/`uint` included, matching the C backend's `long`), so overflow
+//  wraps like the native backends instead of growing a JS `bigint`. Sized
+//  types wrap at their declared width.
+pub func wrap_int_expression = (string value, int type_name_, out string) {
+	const info = (if has_name(type_name_) -> get_built_in_type(type_name_) else -> 0)
+	if (built_in_type_info_pool.at(info).kind as int) != N_int {
+		return value.copy()
+	}
+	const bits = (if built_in_type_info_pool.at(info).bits != NO_INT -> built_in_type_info_pool.at(info).bits else -> 64)
+	const bounded = (if bits >= 64 -> 64 else -> bits)
+	return (if (built_in_type_info_pool.at(info).signed_ as int) == TRI_TRUE -> "BigInt.asIntN(\{bounded}, \{value})" else -> "BigInt.asUintN(\{bounded}, \{value})")
+}

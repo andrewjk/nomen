@@ -1,0 +1,400 @@
+import System
+import runtime
+
+// Constant-index addressing.
+//
+// The emitters stage a literal array index through a register and address
+// the element with the register-offset form, and a frame-resident array's
+// base through `add x9, x29, #off`:
+//
+//     mov x1, #1
+//     add x9, x29, #192
+//     ldr x0, [x9, x1, lsl #3]
+//
+// When the index register provably holds `#k` the access takes the
+// immediate form `[x9, #k<<s]`, and when the base is a frame address it
+// reads x29 directly: `ldr x0, [x29, #200]`. The staging `mov`/`add` are
+// then deleted when exact CFG liveness shows their register dead.
+//
+// Soundness:
+// - Constants and frame bases are tracked per straight-line run from their
+//   defining line: a label or directive (join point), any branch, call or
+//   return, an unparsed line, or any write of the register (exact defs plus
+//   memory write-back bases) ends the fact.
+// - Only the plain register-offset form folds: `[xB, xI]` or
+//   `[xB, xI, lsl #s]` with an x-form index (no extend, no write-back), and
+//   only when the result fits the scaled unsigned-immediate encoding of the
+//   access size (offset a multiple of the size, at most 4095 units).
+// - A folded line's staging def is deleted only when its register is dead
+//   just after it in the function's exact liveness — the fold itself never
+//   depends on deletion. A function the CFG model cannot analyze keeps its
+//   defs (the folds still stand).
+pub var const_index_on = false
+pub var MEM_RE__build_aarch64_asm_const_index = 0
+pub var MOV_IMM_RE__build_aarch64_asm_const_index = 0
+// A constant-indexed address: `add xD, xB, xI, lsl #s` with xI holding #k.
+pub var ADD_IDX_RE = 0
+pub var ADD_IMM_RE__build_aarch64_asm_const_index = 0
+// Immediate-offset single-register access through a tracked base.
+pub var MEM_IMM_RE = 0
+pub var FRAME_ADD_RE__build_aarch64_asm_const_index = 0
+pub var LABEL_RE__build_aarch64_asm_const_index = 0
+
+pub func init_build_aarch64_asm_const_index = () {
+	const_index_on = true
+	MEM_RE__build_aarch64_asm_const_index = regex(
+		378,
+		"^(ldr|str|ldrb|strb|ldrh|strh|ldrsw|ldrsb|ldrsh) ([wxdsqhb]\\d+), \\[(x\\d+|sp), (x\\d+)(?:, lsl #(\\d))?\\]$",
+		"",
+	)
+	MOV_IMM_RE__build_aarch64_asm_const_index = regex(226, "^mov (x\\d+), #(\\d+)$", "")
+	ADD_IDX_RE = regex(379, "^add (x\\d+), (x\\d+), (x\\d+)(?:, lsl #(\\d))?$", "")
+	ADD_IMM_RE__build_aarch64_asm_const_index = regex(380, "^add (x\\d+), (x\\d+), #(\\d+)$", "")
+	MEM_IMM_RE = regex(
+		381,
+		"^(ldr|str|ldur|stur|ldrb|strb|ldrh|strh|ldrsw|ldrsb|ldrsh) ([wxdsqhb]\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$",
+		"",
+	)
+	FRAME_ADD_RE__build_aarch64_asm_const_index = regex(228, "^add (x\\d+), x29, #(\\d+)$", "")
+	LABEL_RE__build_aarch64_asm_const_index = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
+}
+
+pub func const_index_enabled = (out bool) {
+	return const_index_on
+}
+
+pub func set_const_index_enabled = (bool enabled_) {
+	const_index_on = enabled_
+}
+
+// Bytes moved by a load/store mnemonic + transfer register.
+pub func access_size = (int op, string rt, out int) {
+	if op == N_ldrb || op == N_strb || op == N_ldrsb {
+		return 1
+	}
+	if op == N_ldrh || op == N_strh || op == N_ldrsh {
+		return 2
+	}
+	if op == N_ldrsw {
+		return 4
+	}
+	match text_at(rt, 0) {
+		case "x", "d" {
+			return 8
+		}
+		case "w", "s" {
+			return 4
+		}
+		case "q" {
+			return 16
+		}
+		case "h" {
+			return 2
+		}
+		case _ {
+			return 1
+		}
+	}
+	return NO_INT
+}
+
+// Registers `instr` writes (either view, as x-names), write-back bases included.
+pub func written_x = (int instr, mv out List<int>) {
+	var out_ = List<int>()
+	const list = exact_defs(instr)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.at(list, i).copy()
+		if regexes.test(regex(223, "^[xw]\\d+$", ""), d) {
+			out_.push(strs.place("x\{text_slice(d, 1)}"))
+		}
+	}
+	const int list2 = asm_label_pool.at(instr).operands
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const o = ints.at(list2, i2)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem && parsed_mem_pool.at(o).writeback != 0 {
+			out_.push(parsed_mem_pool.at(o).base)
+		}
+	}
+	return mv out_
+}
+
+// Fold one function chunk in place; returns the def lines whose register
+//  a fold stopped reading (deletion candidates).
+pub func fold_chunk = (int out_, int start, int end, mv out Dict) {
+	var kept = ""
+	var consts = Dict()
+	var frames = Dict()
+	// xD = xB + off (xB not x29/sp; killed when either register is written).
+	var addrs = Dict()
+	var fed = Dict()
+	{
+		var i = start
+		while i < end; i += 1 {
+			const t = text_trim(strs.at(out_, i))
+			if t == "" || t.starts_with("//") {
+				continue
+			}
+			if regexes.test(
+				LABEL_RE__build_aarch64_asm_const_index,
+				t,
+			) || t.starts_with(".") || line_ends_straight_line(t) {
+				fold_chunk__clear(ref consts, ref frames, ref addrs)
+				continue
+			}
+			const m = regexes.exec(MEM_RE__build_aarch64_asm_const_index, t)
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				const op_place = strs.place_at(m, 1)
+				const op = strs.text(op_place).copy()
+				const rt = strs.at(m, 2).copy()
+				const base_place = strs.place_at(m, 3)
+				const base = strs.text(base_place).copy()
+				const idx = strs.place_at(m, 4)
+				const sh_place = strs.place_at(m, 5)
+				const sh = strs.text(sh_place).copy()
+				const c = consts.get_id(idx)
+				if c != 0 {
+					var off = k_line_rec_pool.at(c).k * bit_shl(
+						1,
+						text_to_number((if sh_place != 0 -> sh.copy() else -> "0")),
+					)
+					var new_base_ = base.copy()
+					const f = frames.get_id(base_place)
+					if f != 0 {
+						off += off_line_rec_pool.at(f).off
+						new_base_ = "x29"
+					}
+					const size = access_size(op_place, rt)
+					// A load into the base or index register still folds (the
+					// address is read before the write); the facts die below.
+					if modulo(off, size) == 0 && exact_div(off, size) <= 4095 {
+						strs.set(out_, i, "\{op} \{rt}, [\{new_base_}, #\{off}]")
+						fed.add_id(k_line_rec_pool.at(c).line)
+						if f != 0 {
+							fed.add_id(off_line_rec_pool.at(f).line)
+						}
+					}
+				}
+			}
+			const mi = regexes.exec(MEM_IMM_RE, t)
+			const lent_mi = LentStrs(id = mi)
+			if mi != 0 {
+				const op2_place = strs.place_at(mi, 1)
+				const op2 = strs.text(op2_place).copy()
+				const rt2 = strs.at(mi, 2).copy()
+				const base2 = strs.place_at(mi, 3)
+				const f2_place = strs.place_at(mi, 4)
+				const f2 = strs.text(f2_place).copy()
+				const a = addrs.get_id(base2)
+				if a != 0 {
+					const off2 = base_off_line_rec_pool.at(a).off + text_to_number((if f2_place != 0 -> f2.copy() else -> "0"))
+					const size2 = access_size(op2_place, rt2)
+					const plain_ = regexes.replace(regex(382, "^(ld|st)ur", ""), op2, "$1r")
+					const unscaled = regexes.replace(regex(383, "^(ld|st)r", ""), plain_, "$1ur")
+					var text = NO_STR.copy()
+					switch {
+						case off2 >= 0 && modulo(
+							off2,
+							size2,
+						) == 0 && exact_div(off2, size2) <= 4095 {
+							text = "\{plain_} \{rt2}, [\{strs.text(base_off_line_rec_pool.at(a).base)}, #\{off2}]"
+						}
+						case off2 >= (-256) && off2 <= 255 {
+							text = "\{unscaled} \{rt2}, [\{strs.text(base_off_line_rec_pool.at(a).base)}, #\{off2}]"
+						}
+					}
+					if has_text(text) {
+						strs.set_place(out_, i, strs.place(text))
+						fed.add_id(base_off_line_rec_pool.at(a).line)
+					}
+				}
+			}
+			const ax = regexes.exec(ADD_IDX_RE, t)
+			const lent_ax = LentStrs(id = ax)
+			if ax != 0 && consts.has_id(strs.place_at(
+				ax,
+				3,
+			)) && strs.place_at(ax, 2) != N_sp && strs.place_at(ax, 2) != N_x29 {
+				const c2 = consts.get_id(strs.place_at(ax, 3))
+				const off3 = k_line_rec_pool.at(c2).k * bit_shl(
+					1,
+					text_to_number((if keep_some(
+						ref kept,
+						strs.at(ax, 4),
+					) -> kept.copy() else -> "0")),
+				)
+				if off3 <= 4095 {
+					strs.set(out_, i, "add \{strs.at(ax, 1)}, \{strs.at(ax, 2)}, #\{off3}")
+					fed.add_id(k_line_rec_pool.at(c2).line)
+					const base3_place = strs.place_at(ax, 2)
+					const base3 = strs.text(base3_place).copy()
+					fold_chunk__forget(ref consts, ref frames, ref addrs, strs.place_at(ax, 1))
+					if base3 != strs.at(ax, 1) {
+						addrs.set_id(
+							strs.place_at(ax, 1),
+							make_base_off_line_rec(base = base3_place, off = off3, line = i),
+						)
+					}
+					continue
+				}
+			}
+			const ai = regexes.exec(ADD_IMM_RE__build_aarch64_asm_const_index, t)
+			const lent_ai = LentStrs(id = ai)
+			if ai != 0 && strs.place_at(ai, 2) != N_sp && strs.place_at(ai, 2) != N_x29 {
+				const base4_place = strs.place_at(ai, 2)
+				const base4 = strs.text(base4_place).copy()
+				const off4 = text_to_number(strs.at(ai, 3))
+				fold_chunk__forget(ref consts, ref frames, ref addrs, strs.place_at(ai, 1))
+				if base4 != strs.at(ai, 1) {
+					addrs.set_id(
+						strs.place_at(ai, 1),
+						make_base_off_line_rec(base = base4_place, off = off4, line = i),
+					)
+				}
+				continue
+			}
+			const mv_ = regexes.exec(MOV_IMM_RE__build_aarch64_asm_const_index, t)
+			const lent_mv_ = LentStrs(id = mv_)
+			if mv_ != 0 {
+				fold_chunk__forget(ref consts, ref frames, ref addrs, strs.place_at(mv_, 1))
+				consts.set_id(
+					strs.place_at(mv_, 1),
+					make_k_line_rec_k_line(k = text_to_number(strs.at(mv_, 2)), line = i),
+				)
+				continue
+			}
+			const fa = regexes.exec(FRAME_ADD_RE__build_aarch64_asm_const_index, t)
+			const lent_fa = LentStrs(id = fa)
+			if fa != 0 {
+				fold_chunk__forget(ref consts, ref frames, ref addrs, strs.place_at(fa, 1))
+				frames.set_id(
+					strs.place_at(fa, 1),
+					make_off_line_rec_off_line(off = text_to_number(strs.at(fa, 2)), line = i),
+				)
+				continue
+			}
+			if consts.size() == 0 && frames.size() == 0 && addrs.size() == 0 {
+				continue
+			}
+			const ins = parse_asm_instruction_shared(strs.at(out_, i).copy(), i + 1)
+			if ins == 0 {
+				fold_chunk__clear(ref consts, ref frames, ref addrs)
+				continue
+			}
+			const list = written_x(ins)
+			var i2 = 0
+			while i2 < list.length; i2 += 1 {
+				const r = list.at_or(i2, 0)
+				fold_chunk__forget(ref consts, ref frames, ref addrs, r)
+			}
+
+		}
+	}
+	return mv fed
+}
+
+pub func fold_chunk__clear = (ref Dict consts, ref Dict frames, ref Dict addrs) {
+	consts.clear()
+	frames.clear()
+	addrs.clear()
+}
+
+pub func fold_chunk__forget = (ref Dict consts, ref Dict frames, ref Dict addrs, int reg) {
+	const unused = consts.delete_id(reg)
+	const unused2 = frames.delete_id(reg)
+	const unused3 = addrs.delete_id(reg)
+	var entry = addrs.next(-1)
+	while entry >= 0; entry = addrs.next(entry) {
+		const d = addrs.key_id(entry)
+		const a = addrs.value(entry)
+		if reg == (base_off_line_rec_pool.at(a).base as int) {
+			const unused4 = addrs.delete_id(d)
+		}
+	}
+}
+
+pub func fold_constant_indexes_lines = (int input, out int) {
+	var kept = 0
+	var kept2 = 0
+	if !const_index_on {
+		return input
+	}
+	var out_ = 0
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const start = tuple_nn_pool.at(parts_).f0
+		const end = tuple_nn_pool.at(parts_).f1
+		// Cheap prefilter: a register-offset access or a register-indexed
+		// add somewhere in the chunk.
+		var any = false
+		{
+			var i2 = start
+			while i2 < end; i2 += 1 {
+				const l = strs.at(input, i2).copy()
+				if (l.contains("[") && regexes.test(
+					MEM_RE__build_aarch64_asm_const_index,
+					text_trim(l),
+				)) || regexes.test(ADD_IDX_RE, text_trim(l)) {
+					any = true
+					break
+				}
+
+			}
+		}
+		if !any {
+			continue
+		}
+		const work = (if out_ != 0 -> out_ else -> strs.brief(strs.duplicate(input)))
+		const fed = fold_chunk(work, start, end)
+		if fed.size() == 0 {
+			continue
+		}
+		out_ = work
+		// Delete staging defs whose register is now dead (exact liveness
+		// over the rewritten chunk).
+		// Analyze from a line INSIDE the chunk: the chunk-start lookup scans
+		// backward from its argument, so the chunk's own first line would
+		// resolve to the previous function.
+		const an = analyze_function_at_lines(work, fed.key_list().at_or(0, NO_INT))
+		if an == 0 {
+			continue
+		}
+		const after_ = live_after_lines(a_offset_rec_pool.at(an).a)
+		const lent_after_ = LentInts(id = after_)
+		var entry = fed.next(-1)
+		while entry >= 0; entry = fed.next(entry) {
+			const line = fed.key_id(entry)
+			const rel = line - a_offset_rec_pool.at(an).offset
+			if rel < 0 || rel >= ints.length(after_) {
+				continue
+			}
+			const la = ints.at(after_, rel)
+			if la == 0 {
+				continue
+			}
+			const t = text_trim(strs.at(work, line))
+			var brief1 = LentStrs(id = 0)
+			const reg_place = strs.place_at(
+				(if keep(
+					ref kept2,
+					(if keep(
+						ref kept,
+						strs.brief(regexes.exec(MOV_IMM_RE__build_aarch64_asm_const_index, t)),
+					) != 0 -> kept else -> strs.brief(regexes.exec(FRAME_ADD_RE__build_aarch64_asm_const_index, t))),
+				) != 0 -> kept2 else -> brief1.hold(regexes.exec(ADD_IMM_RE__build_aarch64_asm_const_index, t))),
+				1,
+			)
+			const reg = strs.text(reg_place).copy()
+			if has_name(reg_place) && !xw_live(la, reg) {
+				strs.set_place(work, line, 1)
+			}
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}

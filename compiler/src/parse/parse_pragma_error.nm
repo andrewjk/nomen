@@ -1,0 +1,43 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+// `#error "message"` — the user-facing compile-error directive (the
+// Comptime II backlog's "comptime integers + arithmetic + a user `#error`"
+// item). The message is a single string literal — or an interpolated
+// comptime string (`"missing \{field.name}"`, parsed as an expression and
+// folded at CHECK time, src/check/check_node.ts) — so an `#error` inside a
+// dead `#if` arm never fires while a live one always fails the compile.
+pub func parse_pragma_error = (int status) {
+	const start = get_index(status)
+	const unused = consume(status)
+	const unused2 = consume(status)
+	const token = ints.at(parse_status_pool.at(status).tokens, parse_status_pool.at(status).i)
+	const value = (if token_pool.at(token).value != NO_STR -> token_pool.at(token).value.copy() else -> "")
+	if value.length >= 2 && value.starts_with("\"") && value.ends_with("\"") {
+		const unused3 = consume(status)
+		const node = new_pragma_error_node(
+			start,
+			strs.place(text_substring(value, 1, value.length - 1)),
+		)
+		const unused4 = add_to_parent(node, "Compile-time error", status)
+		return
+	}
+	// An interpolated message — `"missing \{field.name}"` tokenizes as
+	// fragments + expression, so it parses as an expression here and folds
+	// through the comptime string evaluator at check. Anything else
+	// (a non-string token, a missing message) is the usage error.
+	if token == 0 || !(value.starts_with("\"") && !(value.length >= 2 && value.ends_with("\""))) {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"error_takes_string",
+			"#error takes a string literal — #error \"message\"",
+			get_index(status),
+		)
+		return
+	}
+	const node2 = new_pragma_error_node(start, 1)
+	pragma_error_node_pool.edit(node2).message_expr = parse_expression(status) as int32
+	const unused5 = add_to_parent(node2, "Compile-time error", status)
+}

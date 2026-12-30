@@ -1,0 +1,559 @@
+import System
+import check::utils
+import nodes
+import runtime
+
+// Min/max update reordering — a release-mode AST pre-pass for both
+// native backends.
+//
+// The edit-distance cell
+//
+//     var best = prev.at(i) + 1
+//     const insertion = curr.at(i - 1) + 1      // last iteration's store
+//     if insertion < best { best = insertion }
+//     const substitution = prev.at(i - 1) + cost
+//     if substitution < best { best = substitution }
+//     curr.set(i, best)
+//
+// applies the candidate that depends on the previous iteration (it reads
+// `curr`, which the loop writes) first, so both selects sit on the
+// loop-carried chain. clang keeps that order. min is associative and
+// commutative, so the pass moves the carried update last:
+//
+//     const substitution = prev.at(i - 1) + cost
+//     if substitution < best { best = substitution }
+//     const insertion = curr.at(i - 1) + 1
+//     if insertion < best { best = insertion }
+//
+// leaving one compare-and-select on the chain. Any dynamic-programming
+// recurrence that takes a min or max over neighbouring cells (edit
+// distance, LCS-style alignments, DTW) has this shape; clang and GCC keep
+// the source order (the levenshtein benchmark: about 1.7x on the C backend).
+//
+// Shape: a run of two or more consecutive top-level statement pairs of a
+// loop body, each
+//
+//     const|var a = <expr>
+//     if a < m { m = a }          (or <=, or the mirrored `m > a`)
+//
+// on the same `m`, all minimums or all maximums.
+//
+// Soundness (the reordered run leaves every name with the value it had):
+// - Integers only: `m` and every candidate have one integer type, so the
+//   comparisons are one total order and min(min(m, a), b) ==
+//   min(min(m, b), a) exactly (ties pick equal values). Floats never
+//   match: NaN and -0.0 make float min order-dependent.
+// - The candidates' initializers (and their hoisted `allocations`) are
+//   pure: identifiers, integer literals, `+ - * & | ^` and comparisons
+//   without operator functions, groups, and `.at(i)` on a string or an
+//   array, whose index contract was discharged at compile time (SPEC: an
+//   unproven `.at` is a compile error), so it cannot panic. Nothing in the
+//   run writes memory, so the reads see the same values in either order.
+// - No candidate's initializer names `m` or a name another pair in the run
+//   declares, so each computes the same value wherever it runs. Each
+//   declaration still precedes its own `if`, and every name the run
+//   declares is declared after it.
+//
+// Profitability: within a run, pairs whose candidate reads an array the
+// loop body writes (a receiver of any method call other than `.at`, an
+// assignment target, or a call argument) move after those that don't,
+// keeping their relative order. A run with nothing to move is left alone.
+//
+// The rewrite is undone after the build (the AST is shared between
+// builds); every build re-runs it deterministically.
+//
+// Kill-switch: `set_reorder_minmax_updates_enabled` (default ON).
+pub var reorder_on = false
+pub var INT_NAMES__build_common_reorder_minmax_updates = 0
+pub var PURE_OPS__build_common_reorder_minmax_updates = 0
+pub var BACK_REFS__build_common_reorder_minmax_updates = 0
+
+pub func init_build_common_reorder_minmax_updates = () {
+	reorder_on = true
+	INT_NAMES__build_common_reorder_minmax_updates = add_strs(dicts.new(), ALL_INT_TYPES)
+	var brief1 = LentStrs(id = 0)
+	PURE_OPS__build_common_reorder_minmax_updates = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_840,
+			N_841,
+			N_981,
+			N_1025,
+			N_1026,
+			N_1027,
+			N_986,
+			N_987,
+			N_988,
+			N_989,
+			N_990,
+			N_991,
+		)),
+	)
+	BACK_REFS__build_common_reorder_minmax_updates = strs.of_places(
+		N_parent,
+		N_scope,
+		N_resolved_function,
+		N_closure_decl,
+		N_unwrap_source,
+	)
+}
+
+// Kill-switch for A/B tests (default: ON).
+pub func set_reorder_minmax_updates_enabled = (bool enabled_) {
+	reorder_on = enabled_
+}
+
+pub func kids__build_common_reorder_minmax_updates = (int node, out int) {
+	return child_nodes(node, BACK_REFS__build_common_reorder_minmax_updates)
+}
+
+// Reorder every qualifying run under `root`. Returns the undo function
+// restoring the original statement order.
+pub func reorder_minmax_updates = (int root, out int) {
+	if !reorder_on {
+		return hold(33, 0, 0)
+	}
+	const undo = ints.new()
+	var seen = Dict()
+	reorder_minmax_updates__visit(ref seen, undo, root)
+	return brief_held(hold(34, ints.with(ints.new(), undo), 0))
+}
+
+pub func reorder_minmax_updates__each = () {
+}
+
+pub func reorder_minmax_updates__visit = (ref Dict seen, int undo, int node) {
+	if seen.has_id(node) {
+		return
+	}
+	seen.add_id(node)
+	if (node_pool.at(node).node_type as int) == N_for || (node_pool.at(node).node_type as int) == N_while {
+		const int body = node_shared_pool.at(node).statements
+		if body != 0 {
+			reorder_body(body, undo)
+		}
+	}
+	const list = kids__build_common_reorder_minmax_updates(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		reorder_minmax_updates__visit(ref seen, undo, c)
+	}
+}
+
+pub func reorder_minmax_updates__each_ = (int undo) {
+	{
+		var i = ints.length(undo) - 1
+		while i >= 0; i -= 1 {
+			call_held__v(ints.at(undo, i))
+
+		}
+	}
+}
+
+pub func reorder_body = (int body, int undo) {
+	var written = 0
+	{
+		var i = 0
+		while (i + 3) < ints.length(body) {
+			var run_ = List<int>()
+			var j = i
+			while (j + 1) < ints.length(body) {
+				const u = as_update(ints.at(body, j), ints.at(body, j + 1))
+				if u == 0 {
+					break
+				}
+				if run_.length > 0 && ((update_pool.at(u).target as int) != (update_pool.at(run_.at_or(
+					0,
+					0,
+				)).target as int) || (update_pool.at(u).dir as int) != (update_pool.at(run_.at_or(0, 0)).dir as int)) {
+					break
+				}
+				run_.push(u)
+				j += 2
+			}
+			if run_.length < 2 {
+				i += 1
+				continue
+			}
+			if written == 0 {
+				written = dicts.renew(written, written_names(body))
+			}
+			apply_run(body, i, run_, written, undo)
+			i = j
+
+		}
+	}
+}
+
+pub func apply_run = (int body, int at_, List<int> run_, int written, int undo) {
+	// Independence: no initializer reads the target or another pair's names.
+	var i = 0
+	while i < run_.length; i += 1 {
+		const u = run_.at_or(i, 0)
+		if dicts.has_id(update_pool.at(u).reads, update_pool.at(u).target) {
+			return
+		}
+		var i2 = 0
+		while i2 < run_.length; i2 += 1 {
+			const other = run_.at_or(i2, 0)
+			if other == u {
+				continue
+			}
+			const int list = update_pool.at(other).defines
+			var entry = dicts.next(list, -1)
+			while entry >= 0; entry = dicts.next(list, entry) {
+				const name = dicts.key_id(list, entry)
+				if dicts.has_id(update_pool.at(u).reads, name) {
+					return
+				}
+			}
+			if dicts.has_id(update_pool.at(other).defines, update_pool.at(u).target) {
+				return
+			}
+		}
+	}
+	const order_ = list_joined(apply_run__filter(run_, written), apply_run__filter_2(run_, written))
+	if apply_run__every(order_, run_) {
+		return
+	}
+	const original = ints.slice(body, at_, at_ + (run_.length * 2))
+	const next = apply_run__flat_map(order_)
+	var brief1 = LentInts(id = 0)
+	const unused = ints.splice(body, at_, next.length, brief1.hold(ints.from_list(next)))
+	ints.push(undo, hold(35, ints.list(body, at_, original), 0))
+}
+
+pub func apply_run__some = (List<int> list, int written, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, 0)
+		if dicts.has_id(written, r) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func apply_run__carried = (int written, int u, out bool) {
+	var brief1 = LentStrs(id = 0)
+	return apply_run__some(strs.places(brief1.hold(dict_keys(update_pool.at(u).indexed))), written)
+}
+
+pub func apply_run__filter = (List<int> list, int written, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const u = list.at_or(i, 0)
+		if !apply_run__carried(written, u) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func apply_run__filter_2 = (List<int> list, int written, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		if apply_run__carried(written, list.at_or(i, 0)) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func apply_run__every = (List<int> list, List<int> run_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const u = list.at_or(i, 0)
+		const k = i
+		if !(u == run_.at_or(k, 0)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func apply_run__flat_map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const u = list.at_or(i, 0)
+		list_extend(ref made, list_of(update_pool.at(u).decl, update_pool.at(u).cond))
+	}
+	return mv made
+}
+
+pub func apply_run__each = (int body, int at_, int original) {
+	const unused = ints.splice(body, at_, ints.length(original), original)
+}
+
+pub func int_type = (int t, out string) {
+	if t == 0 || !dicts.has_id(
+		INT_NAMES__build_common_reorder_minmax_updates,
+		type_pool.at(t).name,
+	) {
+		return NO_STR.copy()
+	}
+	if has_name(type_pool.at(t).storage_kind) || type_pool.at(t).is_nullable || type_pool.at(t).is_ref {
+		return NO_STR.copy()
+	}
+	return strs.text(type_pool.at(t).name).copy()
+}
+
+pub func plain_name__build_common_reorder_minmax_updates = (int n, out string) {
+	if n == 0 || (node_pool.at(n).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const v = n
+	if node_pool.at(v).value_text == 0 || !regexes.test(
+		regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+		strs.text(node_pool.at(v).value_text),
+	) {
+		return NO_STR.copy()
+	}
+	if has_name(node_extra_pool.at(v).qualifier) || node_pool.at(v).resolved_function != 0 || value_node_pool.at(v).unwrap_source != 0 || node_extra_pool.at(v).type_args != 0 {
+		return NO_STR.copy()
+	}
+	return strs.text(node_pool.at(v).value_text).copy()
+}
+
+pub func as_update = (int a, int b, out int) {
+	if (node_pool.at(a).node_type as int) != N_declare || (node_pool.at(b).node_type as int) != N_if {
+		return 0
+	}
+	const decl = a
+	const cond = b
+	if (node_pool.at(decl).declaration as int) != N_const && (node_pool.at(decl).declaration as int) != N_var {
+		return 0
+	}
+	if declaration_node_pool.at(decl).is_ref_binding || declaration_node_pool.at(decl).is_view_keyword || node_pool.at(decl).value == 0 {
+		return 0
+	}
+	const type_name_ = int_type(node_pool.at(decl).type_)
+	if !has_text(type_name_) || node_pool.at(decl).name == 0 {
+		return 0
+	}
+	if node_shared_pool.at(cond).else_branch != 0 || if_else_node_pool.at(cond).if_branch == 0 {
+		return 0
+	}
+	const int stmts = node_shared_pool.at((if_else_node_pool.at(cond).if_branch as int)).statements
+	if ints.length(stmts) != 1 || (node_pool.at(ints.at(stmts, 0)).node_type as int) != N_assign {
+		return 0
+	}
+	const assign_ = ints.at(stmts, 0)
+	if has_name(assignment_node_pool.at(assign_).operator) || node_extra_pool.at(assign_).swap_ != 0 {
+		return 0
+	}
+	const target = plain_name__build_common_reorder_minmax_updates(node_pool.at(assign_).left_value)
+	if !has_text(target) || target == strs.text(node_pool.at(decl).name) || plain_name__build_common_reorder_minmax_updates(node_pool.at(assign_).right_value) != strs.text(node_pool.at(decl).name) {
+		return 0
+	}
+	if int_type(node_pool.at((node_pool.at(assign_).left_value as int)).type_) != type_name_ {
+		return 0
+	}
+	if node_shared_pool.at(cond).condition == 0 || (node_pool.at((node_shared_pool.at(cond).condition as int)).node_type as int) != N_op {
+		return 0
+	}
+	const int cmp = node_shared_pool.at(cond).condition
+	if node_extra_pool.at(cmp).operator_func != 0 || has_number(ints.length_or_none(node_shared_pool.at(cmp).allocations)) {
+		return 0
+	}
+	const left = plain_name__build_common_reorder_minmax_updates(node_pool.at(cmp).left_value)
+	const right = plain_name__build_common_reorder_minmax_updates(node_pool.at(cmp).right_value)
+	const less = (operation_node_pool.at(cmp).op as int) == N_986 || (operation_node_pool.at(cmp).op as int) == N_987
+	if !less && (operation_node_pool.at(cmp).op as int) != N_988 && (operation_node_pool.at(cmp).op as int) != N_989 {
+		return 0
+	}
+	var dir = NO_STR.copy()
+	switch {
+		case left == strs.text(node_pool.at(decl).name) && right == target {
+			dir = (if less -> "min" else -> "max")
+		}
+		case left == target && right == strs.text(node_pool.at(decl).name) {
+			dir = (if less -> "max" else -> "min")
+		}
+		case _ {
+			return 0
+		}
+	}
+	if int_type(node_pool.at((node_pool.at(cmp).left_value as int)).type_) != type_name_ {
+		return 0
+	}
+	if int_type(node_pool.at((node_pool.at(cmp).right_value as int)).type_) != type_name_ {
+		return 0
+	}
+	const reads_ = dicts.brief(dicts.new())
+	const indexed = dicts.brief(dicts.new())
+	const defines = dicts.add_id(dicts.brief(dicts.new()), node_pool.at(decl).name)
+	var brief1 = LentInts(id = 0)
+	const allocs = (if node_shared_pool.at(decl).allocations != 0 -> (node_shared_pool.at(decl).allocations as int) else -> brief1.hold(ints.new()))
+	var i = 0
+	while i < ints.length(allocs); i += 1 {
+		const alloc = ints.at(allocs, i)
+		if (node_pool.at(alloc).node_type as int) != N_declare {
+			return 0
+		}
+		const ad = alloc
+		if (node_pool.at(ad).declaration as int) != N_const || node_pool.at(ad).value == 0 || node_pool.at(ad).name == 0 {
+			return 0
+		}
+		if !pure(node_pool.at(ad).value, reads_, indexed) {
+			return 0
+		}
+		const unused = dicts.add_id(defines, node_pool.at(ad).name)
+	}
+	if !pure(node_pool.at(decl).value, reads_, indexed) {
+		return 0
+	}
+	return make_update(
+		decl = decl,
+		cond = cond,
+		target = strs.place(target),
+		dir = strs.place(dir),
+		reads = reads_,
+		defines = defines,
+		indexed = indexed,
+	)
+}
+
+// Whether `node` is a pure expression; collects the names it reads and
+//  the array receivers it indexes.
+pub func pure = (int node, int reads_, int indexed, out bool) {
+	if node == 0 {
+		return false
+	}
+	if has_number(ints.length_or_none(node_shared_pool.at(node).allocations)) {
+		return false
+	}
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			{
+				const v = node
+				if node_pool.at(v).value_text == 0 {
+					return false
+				}
+				if is_int_literal(strs.text(node_pool.at(v).value_text)) {
+					return true
+				}
+				const name = plain_name__build_common_reorder_minmax_updates(v)
+				if !has_text(name) {
+					return false
+				}
+				const unused = dicts.add_id(reads_, strs.place(name))
+				return true
+			}
+		}
+		case N_grouped {
+			return pure(node_pool.at(node).value, reads_, indexed)
+		}
+		case N_op {
+			{
+				const op = node
+				if !dicts.has_id(
+					PURE_OPS__build_common_reorder_minmax_updates,
+					operation_node_pool.at(op).op,
+				) || node_extra_pool.at(op).operator_func != 0 {
+					return false
+				}
+				return pure(
+					node_pool.at(op).left_value,
+					reads_,
+					indexed,
+				) && pure(node_pool.at(op).right_value, reads_, indexed)
+			}
+		}
+		case N_access {
+			{
+				const acc = node
+				const receiver = plain_name__build_common_reorder_minmax_updates(node_pool.at(acc).target)
+				const int call = node_pool.at(acc).access
+				if !has_text(receiver) || call == 0 || (node_pool.at(call).node_type as int) != N_access_func {
+					return false
+				}
+				if (node_pool.at(call).name as int) != N_at || node_shared_pool.at(call).is_static || ints.length_or_none(node_shared_pool.at(call).params) != 1 {
+					return false
+				}
+				const int rt = node_pool.at((node_pool.at(acc).target as int)).type_
+				const indexable = (type_pool.at(rt).storage_kind as int) == N_heap_array || (type_pool.at(rt).storage_kind as int) == N_stack_array || ((type_pool.at(rt).name as int) == N_string && !has_name(type_pool.at(rt).storage_kind) && !type_pool.at(rt).is_nullable)
+				if !indexable {
+					return false
+				}
+				const unused2 = dicts.add_id(reads_, strs.place(receiver))
+				const unused3 = dicts.add_id(indexed, strs.place(receiver))
+				return pure(ints.at(node_shared_pool.at(call).params, 0), reads_, indexed)
+			}
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+// Names the loop body may write: method-call receivers other than `.at`,
+//  assignment targets' roots, and call arguments. Over-approximate — it
+//  only decides which pairs move, never whether moving is sound.
+pub func written_names = (int body, out int) {
+	const out_ = dicts.new()
+	var seen = Dict()
+	var i = 0
+	while i < ints.length(body); i += 1 {
+		const s = ints.at(body, i)
+		written_names__walk(ref seen, out_, s)
+	}
+	return out_
+}
+
+pub func written_names__roots = (int out_, int n) {
+	if n == 0 {
+		return
+	}
+	const name = plain_name__build_common_reorder_minmax_updates(n)
+	if has_text(name) {
+		const unused = dicts.add_id(out_, strs.place(name))
+	}
+	const list = kids__build_common_reorder_minmax_updates(n)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		written_names__roots(out_, c)
+	}
+}
+
+pub func written_names__walk = (ref Dict seen, int out_, int n) {
+	if seen.has_id(n) {
+		return
+	}
+	seen.add_id(n)
+	if (node_pool.at(n).node_type as int) == N_access {
+		const acc = n
+		if (node_pool.at((node_pool.at(acc).access as int)).node_type as int) == N_access_func && (node_pool.at((node_pool.at(acc).access as int)).name as int) != N_at {
+			const name = plain_name__build_common_reorder_minmax_updates(node_pool.at(acc).target)
+			if has_text(name) {
+				const unused2 = dicts.add_id(out_, strs.place(name))
+			}
+		}
+	}
+	if (node_pool.at(n).node_type as int) == N_assign {
+		written_names__roots(out_, node_pool.at(n).left_value)
+	}
+	if (node_pool.at(n).node_type as int) == N_func_call || (node_pool.at(n).node_type as int) == N_access_func {
+		const int list = node_shared_pool.at(n).params
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const p = ints.at(list, i)
+			written_names__roots(out_, p)
+		}
+	}
+	const list2 = kids__build_common_reorder_minmax_updates(n)
+	const lent_list2 = LentInts(id = list2)
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const c = ints.at(list2, i2)
+		written_names__walk(ref seen, out_, c)
+	}
+}

@@ -1,0 +1,669 @@
+import System
+import nodes
+import runtime
+
+// ERRORS_PLAN stage 5 — the FLAT error-arm surface. A match over a Result
+// (`T ! E` or an explicit Result) accepts arms addressing the ERROR side
+// directly; the checker lowers them into nested matches the builders already
+// understand — zero new match or backend machinery:
+//
+//   match fetch(url) {
+//       case .ok(body) -> ...
+//       case .notfound -> ...          // resolves through `.fail`
+//       case .network(reason) -> ...   // binds the case payload
+//   }
+//
+// In a composed set (`T ! E1, E2`) the error side is the generated
+// origin-tagged enum, so arms may name the origin:
+//
+//   case LoadError.timeout     // a case channel of one member
+//   case LoadError(err)        // bind the whole member error
+//   case .timeout              // resolved across members; ambiguous = error
+//
+// Lowering collapses all grouped arms into ONE `.fail` arm at the first
+// grouped arm's position, whose body is the generated inner match (one more
+// level per origin tag for composed sets). Branches are MOVED, never
+// cloned: every branch is checked and built exactly once. Exhaustiveness is
+// enforced on the generated matches by the ordinary rules — covering a
+// member means covering all of its cases or binding the whole member
+// (`case E(err)`).
+//
+// The explicit forms stay untouched: `.fail(...)` remains the catch-all,
+// and mixing it with flat arms is rejected (both compete for the outer tag).
+pub func rewrite_flat_error_arms = (int match_node, int match_type, int status) {
+	const result_enum = rewrite_flat_error_arms__find_last(status_pool.at(status).enums, match_type)
+	const result_like = (enum_node_pool.at(result_enum).template_name as int) == N_Result || (enum_node_pool.at(result_enum).template_name as int) == N_UnitResult
+	if !result_like {
+		return
+	}
+	const fail_case = result_display_name__find_2(node_extra_pool.at(result_enum).cases_list)
+	if ints.at(node_shared_pool.at(fail_case).params, 0) == 0 {
+		return
+	}
+	const error_enum = rewrite_flat_error_arms__find_last_2(status_pool.at(status).enums, fail_case)
+	if error_enum == 0 {
+		return
+	}
+	// The error side: one named enum or anonymous error enum (single
+	// `T ! E` / `T ! [.case, ...]`), or the generated origin-tagged enum of
+	// a composed set (`T ! E1, E2`).
+	const composed = enum_node_pool.at(error_enum).is_composed_error_set
+	const owners = if composed -> rewrite_flat_error_arms__filter(rewrite_flat_error_arms__map(
+		node_extra_pool.at(error_enum).cases_list,
+		status,
+	)) else -> list_of(make_key_enum_rec_key_enum_(key = 1, enum_ = error_enum))
+	if owners.length == 0 {
+		return
+	}
+	var groups = List<int>()
+	var arm_to_group = Dict()
+	var has_explicit_fail = false
+	const int list = node_extra_pool.at(match_node).cases_list
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const index = i
+		const arm = ints.at(list, i)
+		const int pattern = node_extra_pool.at(arm).match_value
+		if (node_pool.at(pattern).node_type as int) == N_value {
+			const int value_place = node_pool.at(pattern).value_text
+			const value = strs.text(value_place).copy()
+			if value_place == N_2898 {
+				continue
+			}
+			if value_place == N_2897 {
+				has_explicit_fail = true
+				continue
+			}
+			if value.starts_with(".") && value.length > 1 && !value.starts_with("..") {
+				const case_name = text_substring(value, 1)
+				const declaring = rewrite_flat_error_arms__filter_2(
+					owners,
+					strs.find_place(case_name),
+				)
+				switch {
+					case declaring.length == 1 {
+						const group = rewrite_flat_error_arms__group_of(
+							ref groups,
+							declaring.at_or(0, 0),
+							index,
+						)
+						ints.push(
+							group_pool.at(group).flat,
+							make_case_name_arm_rec_case_name_arm(
+								case_name = strs.place(case_name),
+								arm = arm,
+							),
+						)
+						arm_to_group.set_id(arm, group)
+					}
+					case declaring.length > 1 {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"case_ambiguous_error_set_spell",
+							"case '.\{case_name}' is ambiguous in the error set (\{strs.join_places(rewrite_flat_error_arms__map_2(declaring), ", ")}) — spell the origin (`\{strs.text(node_pool.at((key_enum_rec_pool.at(declaring.at_or(0, 0)).enum_ as int)).name)}.\{case_name}`)",
+							node_pool.at(pattern).start,
+						)
+						// Keep a plain fail catch in place so the outer match stays
+						// exhaustive — the build already failed on the ambiguity,
+						// and a cascading non-exhaustive error helps nobody.
+						put_node_match_value(
+							arm,
+							new_value_node(node_pool.at(pattern).start, ".fail"),
+						)
+						put_node_params_texts(arm, 0)
+					}
+				}
+				// 0 declaring owners: the ordinary arm check reports the unknown case.
+				continue
+			}
+			// `Enum(bindings)` — bind the whole error (or one composed member).
+			if has_number(strs.length_or_none(node_shared_pool.at(arm).params_texts)) {
+				const owner = rewrite_flat_error_arms__owner_for_enum_name(owners, value_place)
+				if owner != 0 {
+					const group2 = rewrite_flat_error_arms__group_of(ref groups, owner, index)
+					group_pool.edit(group2).whole = arm as int32
+					arm_to_group.set_id(arm, group2)
+				}
+			}
+			continue
+		}
+		if (node_pool.at(pattern).node_type as int) == N_access {
+			const access = pattern
+			if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field && (node_pool.at((node_pool.at(access).target as int)).node_type as int) == N_value {
+				const int enum_name = node_pool.at((node_pool.at(access).target as int)).value_text
+				const int case_name2 = node_pool.at((node_pool.at(access).access as int)).name
+				if enum_name == (node_pool.at(result_enum).name as int) || enum_name == (node_extra_pool.at(result_enum).source_name as int) || enum_name == N_Result {
+					if !has_explicit_fail {
+						has_explicit_fail = case_name2 == N_fail
+					}
+					continue
+				}
+				const owner2 = rewrite_flat_error_arms__owner_for_enum_name(owners, enum_name)
+				if owner2 != 0 && rewrite_flat_error_arms__enum_declares(owner2, case_name2) {
+					const group3 = rewrite_flat_error_arms__group_of(ref groups, owner2, index)
+					ints.push(
+						group_pool.at(group3).flat,
+						make_case_name_arm_rec_case_name_arm(case_name = case_name2, arm = arm),
+					)
+					arm_to_group.set_id(arm, group3)
+				}
+			}
+		}
+	}
+	if arm_to_group.size() == 0 {
+		return
+	}
+	if has_explicit_fail {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"flat_error_arms_with_fail",
+			"cannot mix flat error arms with a '.fail' arm — bind the error with 'case \{(if composed -> "\{strs.text(node_pool.at((key_enum_rec_pool.at(owners.at_or(0, 0)).enum_ as int)).name)}(err)" else -> ".fail(err)")}' or list the flat cases",
+			node_pool.at(match_node).start,
+		)
+	}
+	var i2 = 0
+	while i2 < groups.length; i2 += 1 {
+		const group4 = groups.at_or(i2, 0)
+		if group_pool.at(group4).whole != 0 && ints.length(group_pool.at(group4).flat) > 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"case_binds_whole_error",
+				"'case \{strs.text(node_pool.at((key_enum_rec_pool.at((group_pool.at(group4).owner as int)).enum_ as int)).name)}(err)' binds the whole error — remove the '\{strs.text(node_pool.at((key_enum_rec_pool.at((group_pool.at(group4).owner as int)).enum_ as int)).name)}.case' arms for the same origin",
+				node_pool.at(node_extra_pool.at((group_pool.at(group4).whole as int)).match_value).start,
+			)
+		}
+	}
+	// Branches whose every path leaves the function (a `return`, `panic`, …),
+	// including the synthesized wrappers built from such arms below.
+	var diverging = Dict()
+	// The inner match yields the arm's value with `let`. When EVERY inner arm
+	// diverges (`case .failed(info) { return }`) it yields nothing, and a `let`
+	// of a value-less match is a type error, so mount it as a statement — the
+	// same shape as a hand-written `case .fail(e) { return ... }` arm.
+	// The single synthesized outer `.fail` arm (no explicit `.fail` arm
+	// exists — the mixing check above rejected that shape).
+	var outer = 0
+	if !composed {
+		const group5 = groups.at_or(0, 0)
+		if group_pool.at(group5).whole != 0 {
+			outer = make_node_9(
+				match_value = rewrite_flat_error_arms__shorthand(
+					node_pool.at(match_node).start,
+					"fail",
+				),
+				branch = (node_extra_pool.at((group_pool.at(group5).whole as int)).branch as int),
+				params_texts = (node_shared_pool.at((group_pool.at(group5).whole as int)).params_texts as int),
+			)
+		} else {
+			const tmp = "_flat_err_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+			outer = make_node_9(
+				match_value = rewrite_flat_error_arms__shorthand(
+					node_pool.at(match_node).start,
+					"fail",
+				),
+				branch = rewrite_flat_error_arms__branch_with(
+					ref diverging,
+					rewrite_flat_error_arms__inner_match(
+						match_node,
+						new_value_node(node_pool.at(match_node).start, tmp),
+						rewrite_flat_error_arms__flat_patterns(group5),
+					),
+				),
+				params_texts = strs.with_place(strs.new(), strs.place(tmp)),
+			)
+		}
+	} else {
+		const anon_tmp = "_flat_err_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+		const member_arms = rewrite_flat_error_arms__map_4(
+			groups,
+			status,
+			match_node,
+			ref diverging,
+		)
+		outer = make_node_9(
+			match_value = rewrite_flat_error_arms__shorthand(
+				node_pool.at(match_node).start,
+				"fail",
+			),
+			branch = rewrite_flat_error_arms__branch_with(
+				ref diverging,
+				rewrite_flat_error_arms__inner_match(
+					match_node,
+					new_value_node(node_pool.at(match_node).start, anon_tmp),
+					member_arms,
+				),
+			),
+			params_texts = strs.with_place(strs.new(), strs.place(anon_tmp)),
+		)
+	}
+	// Rebuild the arm list: the synthesized outer arm takes the first grouped
+	// arm's position; every grouped arm is removed in favor of it.
+	const rebuilt = ints.new()
+	const int list2 = node_extra_pool.at(match_node).cases_list
+	var i3 = 0
+	while i3 < ints.length(list2); i3 += 1 {
+		const arm2 = ints.at(list2, i3)
+		if arm_to_group.has_id(arm2) {
+			if outer != 0 {
+				ints.push(rebuilt, outer)
+				outer = 0
+			}
+			continue
+		}
+		ints.push(rebuilt, arm2)
+	}
+	put_node_cases_list(match_node, rebuilt)
+}
+
+pub func rewrite_flat_error_arms__find_last = (int list, int match_type, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(match_type).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func rewrite_flat_error_arms__find_last_2 = (int list, int fail_case, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at((node_pool.at(ints.at(
+			node_shared_pool.at(fail_case).params,
+			0,
+		)).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func rewrite_flat_error_arms__find_last_3 = (int list, int c, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(mixed.as_object(
+			any_type(ints.at(mixed.items_of(any_params(mixed.node(c))), 0)),
+			REC_TYPE,
+		)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func rewrite_flat_error_arms__map_each = (int status, int c, out int) {
+	const member = rewrite_flat_error_arms__find_last_3(status_pool.at(status).enums, c)
+	return (if member != 0 -> make_key_enum_rec_key_enum_(
+		key = (node_pool.at(c).name as int),
+		enum_ = member,
+	) else -> 0)
+}
+
+pub func rewrite_flat_error_arms__map = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(rewrite_flat_error_arms__map_each(status, ints.at(list, i)))
+	}
+	return mv made
+}
+
+pub func rewrite_flat_error_arms__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		if o != 0 {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_flat_error_arms__enum_declares = (int owner, int case_name, out bool) {
+	return type_from_value__some_2(
+		node_extra_pool.at((key_enum_rec_pool.at(owner).enum_ as int)).cases_list,
+		case_name,
+	)
+}
+
+pub func rewrite_flat_error_arms__filter_2 = (List<int> list, int case_name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		if rewrite_flat_error_arms__enum_declares(o, case_name) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_flat_error_arms__find = (List<int> list, int owner, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const g = list.at_or(i, 0)
+		if (group_pool.at(g).owner as int) == owner {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func rewrite_flat_error_arms__group_of = (
+	ref List<int> groups,
+	int owner,
+	int position,
+	out int
+) {
+	var group = rewrite_flat_error_arms__find(groups, owner)
+	if group == 0 {
+		group = make_group(owner = owner, flat = ints.brief(ints.new()), position = position)
+		groups.push(group)
+	}
+	return group
+}
+
+pub func rewrite_flat_error_arms__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		made.push(node_pool.at((key_enum_rec_pool.at(o).enum_ as int)).name)
+	}
+	return mv made
+}
+
+pub func rewrite_flat_error_arms__find_2 = (List<int> list, int name, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		if name == (node_pool.at((key_enum_rec_pool.at(o).enum_ as int)).name as int) || name == (node_extra_pool.at((key_enum_rec_pool.at(o).enum_ as int)).source_name as int) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func rewrite_flat_error_arms__owner_for_enum_name = (List<int> owners, int name, out int) {
+	return rewrite_flat_error_arms__find_2(owners, name)
+}
+
+pub func rewrite_flat_error_arms__shorthand = (int start, string case_name, out int) {
+	return new_value_node(start, ".\{case_name}")
+}
+
+pub func rewrite_flat_error_arms__arm_diverges = (Dict diverging, int arm, out bool) {
+	return diverging.has_id(node_extra_pool.at(arm).branch) || block_always_returns(node_extra_pool.at(arm).branch)
+}
+
+pub func rewrite_flat_error_arms__every = (int list, Dict diverging, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if !(rewrite_flat_error_arms__arm_diverges(diverging, ints.at(list, i))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func rewrite_flat_error_arms__branch_with = (ref Dict diverging, int node, out int) {
+	const branch = new_branch_node(node_pool.at(node).start)
+	if ints.length(node_extra_pool.at(node).cases_list) > 0 && rewrite_flat_error_arms__every(
+		node_extra_pool.at(node).cases_list,
+		diverging,
+	) {
+		put_node_is_statement(node, true)
+		ints.push(node_shared_pool.at(branch).statements, node)
+		diverging.add_id(branch)
+	} else {
+		ints.push(
+			node_shared_pool.at(branch).statements,
+			new_let_node(node_pool.at(node).start, node),
+		)
+	}
+	return branch
+}
+
+pub func rewrite_flat_error_arms__inner_match = (
+	int match_node,
+	int scrutinee,
+	List<int> arms,
+	out int
+) {
+	const inner = new_match_node(node_pool.at(match_node).start, scrutinee)
+	var i = 0
+	while i < arms.length; i += 1 {
+		const parts_ = arms.at_or(i, 0)
+		const int pattern = pattern_arm_rec_pool.at(parts_).pattern
+		const int arm = pattern_arm_rec_pool.at(parts_).arm
+		ints.push(
+			node_extra_pool.at(inner).cases_list,
+			make_node_9(
+				match_value = pattern,
+				branch = (node_extra_pool.at(arm).branch as int),
+				params_texts = (node_shared_pool.at(arm).params_texts as int),
+			),
+		)
+	}
+	return inner
+}
+
+pub func rewrite_flat_error_arms__map_3 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const case_name = strs.text(case_name_arm_rec_pool.at(parts_).case_name).copy()
+		const int arm = case_name_arm_rec_pool.at(parts_).arm
+		made.push(make_pattern_arm_rec_pattern_arm(
+			pattern = rewrite_flat_error_arms__shorthand(
+				node_pool.at(node_extra_pool.at(arm).match_value).start,
+				case_name,
+			),
+			arm = arm,
+		))
+	}
+	return mv made
+}
+
+pub func rewrite_flat_error_arms__flat_patterns = (int group, mv out List<int>) {
+	return rewrite_flat_error_arms__map_3(group_pool.at(group).flat)
+}
+
+pub func rewrite_flat_error_arms__map_each_ = (
+	int status,
+	int match_node,
+	ref Dict diverging,
+	int group,
+	out int
+) {
+	if group_pool.at(group).whole != 0 {
+		return make_pattern_arm_rec_pattern_arm(
+			pattern = rewrite_flat_error_arms__shorthand(
+				node_pool.at(node_extra_pool.at((group_pool.at(group).whole as int)).match_value).start,
+				strs.text(key_enum_rec_pool.at((group_pool.at(group).owner as int)).key).copy(),
+			),
+			arm = (group_pool.at(group).whole as int),
+		)
+	}
+	const member_tmp = "_flat_member_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+	const inner = rewrite_flat_error_arms__inner_match(
+		match_node,
+		new_value_node(node_pool.at(match_node).start, member_tmp),
+		rewrite_flat_error_arms__flat_patterns(group),
+	)
+	const wrapped = make_node_9(
+		match_value = rewrite_flat_error_arms__shorthand(
+			node_pool.at(match_node).start,
+			strs.text(key_enum_rec_pool.at((group_pool.at(group).owner as int)).key).copy(),
+		),
+		branch = rewrite_flat_error_arms__branch_with(ref diverging, inner),
+		params_texts = strs.with_place(strs.new(), strs.place(member_tmp)),
+	)
+	return make_pattern_arm_rec_pattern_arm(
+		pattern = (node_extra_pool.at(wrapped).match_value as int),
+		arm = wrapped,
+	)
+}
+
+pub func rewrite_flat_error_arms__map_4 = (
+	List<int> list,
+	int status,
+	int match_node,
+	ref Dict diverging,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(rewrite_flat_error_arms__map_each_(
+			status,
+			match_node,
+			ref diverging,
+			list.at_or(i, 0),
+		))
+	}
+	return mv made
+}
+
+// Retired-flat-arm guard (ERRORS.md): `match` arms are the SCRUTINEE's own
+// cases, so a result match accepts `.ok`/`.fail` only — the error side is
+// handled by `try expr catch { ... }`, which names the unwrap and
+// synthesizes the success side. Reports one teaching error naming the first
+// offending arm and returns true (the caller skips arm checking; the build
+// fails anyway). Unknown cases (typos that no error enum declares) fall
+// through to the ordinary arm check.
+pub func reject_flat_error_arms = (int match_node, int match_type, int status, out bool) {
+	const result_enum = rewrite_flat_error_arms__find_last(status_pool.at(status).enums, match_type)
+	const result_like = (enum_node_pool.at(result_enum).template_name as int) == N_Result || (enum_node_pool.at(result_enum).template_name as int) == N_UnitResult
+	if !result_like {
+		return false
+	}
+	const fail_case = result_display_name__find_2(node_extra_pool.at(result_enum).cases_list)
+	const error_enum = rewrite_flat_error_arms__find_last_2(status_pool.at(status).enums, fail_case)
+	if error_enum == 0 {
+		return false
+	}
+	const owners = if enum_node_pool.at(error_enum).is_composed_error_set -> reject_flat_error_arms__map(
+		node_extra_pool.at(error_enum).cases_list,
+		status,
+	) else -> list_of(error_enum)
+	// The arm's source-ish text when it addresses the error side, else
+	// undefined (an ordinary `.ok`/`.fail` arm, a Result-qualified case, or
+	// an unknown case the ordinary check should report).
+	const offending = reject_flat_error_arms__find(
+		node_extra_pool.at(match_node).cases_list,
+		owners,
+		result_enum,
+	)
+	if offending == 0 {
+		return false
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"case_on_error_side",
+		"'case \{reject_flat_error_arms__error_side(owners, result_enum, offending)}' addresses the error side — 'match' arms on a result are '.ok'/'.fail' only; handle the error side with 'try ... catch { ... }'",
+		node_pool.at(node_extra_pool.at(offending).match_value).start,
+	)
+	return true
+}
+
+pub func reject_flat_error_arms__map = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		made.push(rewrite_flat_error_arms__find_last_3(status_pool.at(status).enums, c))
+	}
+	return mv made
+}
+
+pub func reject_flat_error_arms__some = (List<int> list, int case_name, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		if type_from_value__some_2(node_extra_pool.at(o).cases_list, case_name) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func reject_flat_error_arms__declares = (List<int> owners, int case_name, out bool) {
+	return reject_flat_error_arms__some(owners, case_name)
+}
+
+pub func reject_flat_error_arms__find_2 = (List<int> list, int value, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		if value == (node_pool.at(o).name as int) || value == (node_extra_pool.at(o).source_name as int) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func reject_flat_error_arms__error_side = (
+	List<int> owners,
+	int result_enum,
+	int arm,
+	out string
+) {
+	var kept = NO_INT
+	const int pattern = node_extra_pool.at(arm).match_value
+	if (node_pool.at(pattern).node_type as int) == N_value {
+		const int value_place = node_pool.at(pattern).value_text
+		const value = strs.text(value_place).copy()
+		if value_place == N_2898 || value_place == N_2897 {
+			return NO_STR.copy()
+		}
+		if value.starts_with(".") && value.length > 1 && !value.starts_with("..") {
+			return (if reject_flat_error_arms__declares(
+				owners,
+				strs.find_place(text_substring(value, 1)),
+			) -> value.copy() else -> NO_STR.copy())
+		}
+		if (if keep(
+			ref kept,
+			strs.length_or_none(node_shared_pool.at(arm).params_texts),
+		) != NO_INT -> kept else -> 0) > 0 {
+			const whole_member = reject_flat_error_arms__find_2(owners, value_place)
+			return (if whole_member != 0 -> "\{value}(err)" else -> NO_STR.copy())
+		}
+		return NO_STR.copy()
+	}
+	if (node_pool.at(pattern).node_type as int) == N_access {
+		const access = pattern
+		if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field || (node_pool.at((node_pool.at(access).target as int)).node_type as int) != N_value {
+			return NO_STR.copy()
+		}
+		const int enum_name_place = node_pool.at((node_pool.at(access).target as int)).value_text
+		const enum_name = strs.text(enum_name_place).copy()
+		const int case_name_place = node_pool.at((node_pool.at(access).access as int)).name
+		const case_name = strs.text(case_name_place).copy()
+		if enum_name_place == (node_pool.at(result_enum).name as int) || enum_name_place == (node_extra_pool.at(result_enum).source_name as int) || enum_name_place == N_Result {
+			return NO_STR.copy()
+		}
+		return (if reject_flat_error_arms__declares(
+			owners,
+			case_name_place,
+		) -> "\{enum_name}.\{case_name}" else -> NO_STR.copy())
+	}
+	return NO_STR.copy()
+}
+
+pub func reject_flat_error_arms__find = (int list, List<int> owners, int result_enum, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arm = ints.at(list, i)
+		if reject_flat_error_arms__error_side(owners, result_enum, arm) != NO_STR {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

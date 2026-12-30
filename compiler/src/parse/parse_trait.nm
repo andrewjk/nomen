@@ -1,0 +1,42 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+pub func parse_trait = (string visibility, int status) {
+	const start = get_index(status)
+	const unused = accept(visibility, status)
+	const unused2 = accept("trait", status)
+	var name = ""
+	var trait_comptime_name = NO_STR.copy()
+	{
+		const splice = consume_comptime_name(status)
+		if splice != NO_STR {
+			trait_comptime_name = splice.copy()
+		} else {
+			// Type names are allowed to be keywords — the name after `trait`
+			// is unambiguous (same exemption as the name after `func`).
+			name = consume(status)
+		}
+	}
+	const trait_ = new_trait_node(start, strs.place(visibility), strs.place(name))
+	if trait_comptime_name != NO_STR {
+		put_node_comptime_name(trait_, strs.place(trait_comptime_name))
+	}
+	// Generic trait: `trait Viewable<T>` — type params may be referenced by
+	// trait method/field signatures; conforming structs supply concrete args.
+	if accept("<", status) {
+		strs.push(node_shared_pool.at(trait_).type_params, consume_name(status))
+		while accept(",", status) {
+			strs.push(node_shared_pool.at(trait_).type_params, consume_name(status))
+		}
+		const unused3 = expect_close_angle(status)
+	}
+	if expect("{", status) {
+		ints.push(parse_status_pool.at(status).stack, trait_)
+		parse_statement(status)
+		const unused4 = expect("}", status)
+		const unused5 = ints.pop(parse_status_pool.at(status).stack)
+		const unused6 = add_to_parent(trait_, "Trait", status)
+	}
+}

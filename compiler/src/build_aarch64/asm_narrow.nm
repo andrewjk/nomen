@@ -1,0 +1,850 @@
+import System
+import runtime
+
+// 32-bit narrowing of values whose upper half nothing reads.
+//
+// An `int32` computed through 64-bit registers carries sign-extensions and
+// full-width arithmetic whose upper bits every consumer ignores (the
+// loops kernel):
+//
+//     mov w1, w13                     sdiv w3, w16, w14
+//     sxtw x0, w16                    msub w0, w3, w14, w16
+//     sdiv w3, w0, w14          →     add w13, w13, w0
+//     msub w0, w3, w14, w0
+//     sxtw x0, w0
+//     add x0, x1, x0
+//     mov w13, w0
+//
+// A `uint32` carries a mask after every operation instead (the MD5 rounds):
+//
+//     add x12, x0, x2                 add w12, w0, w2
+//     and x12, x12, #0xFFFFFFFF       ror w0, w12, #25
+//     lsl x0, x12, #7            →    add w23, w24, w0
+//     and x1, x0, #0xFFFFFFFF
+//     lsr x0, x12, #25
+//     orr x0, x1, x0
+//     add x23, x24, x0
+//     and x23, x23, #0xFFFFFFFF
+//
+// The rewrites, each inside one basic block:
+//
+// - Unmask: `and xD, xS, #0xFFFFFFFF` is `mov wD, wS` (a w write clears the
+//   upper half), which lets the def of S narrow.
+// - Narrow: a def of xD whose every read before xD is next written is a
+//   32-bit `wD` read, and which is dead at the block's end if not written
+//   again, only needs its low half. `sxtw xD, wS` becomes `mov wD, wS`
+//   (dropped when D == S); `add/sub/mul/neg/mov/lsl #imm` take their w forms
+//   (the low 32 bits of these depend only on the operands' low 32 bits).
+//   Logical immediates stay 64-bit: their encodings differ by width.
+// - Known zero: where the source's upper half is already zero, `mov wD, wD`
+//   is dropped and `lsr`/`asr xD, xS, #n` becomes `lsr wD, wS, #n`.
+// - Forward: `mov wT, wS` whose reads of T are all w reads, with S unchanged
+//   up to them and T dead afterwards, is dropped and the reads take wS.
+// - Retarget: `op wT, …` followed by `mov wC, wT` with T dead afterwards
+//   writes wC directly.
+// - Rotate: `lsl A, S, #n` and `lsr B, S, #width-n` combined by `orr`, `eor`
+//   or `add` are `ror D, S, #width-n` (32- and 64-bit); the shifts go when
+//   nothing else reads them.
+pub var NARROW_OPS = 0
+pub var LOGICAL = 0
+pub var LOW_MASK = 0
+// Operand modifiers whose meaning depends on the width (or that already
+// read a w register): leave those lines alone.
+pub var EXTEND_RE = 0
+pub var MASK_RE = 0
+// The shapes worth analyzing a function for.
+pub var CANDIDATE_RE__build_aarch64_asm_narrow = 0
+pub var FIXED = 0
+pub var CALL_OPS = 0
+
+pub func init_build_aarch64_asm_narrow = () {
+	var brief1 = LentStrs(id = 0)
+	NARROW_OPS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_add,
+			N_sub,
+			N_mul,
+			N_neg,
+			N_mov,
+			N_lsl,
+			N_madd,
+			N_msub,
+			N_mneg,
+			N_and,
+			N_orr,
+			N_eor,
+			N_bic,
+			N_mvn,
+		)),
+	)
+	LOGICAL = dicts.of_keys(N_and, N_orr, N_eor, N_bic, N_mvn)
+	LOW_MASK = big("0xffffffff")
+	EXTEND_RE = regex(682, "\\b(sxtw|uxtw|sxth|uxth|sxtb|uxtb|sxtx|uxtx|asr|lsr|ror)\\b", "")
+	MASK_RE = regex(683, "^and x(\\d+), x(\\d+), #(?:0x[fF]{8}|4294967295)$", "")
+	CANDIDATE_RE__build_aarch64_asm_narrow = regex(
+		684,
+		"^\\s*(sxtw x|mov w\\d+, w|and x\\d+, x\\d+, #(0x[fF]{8}|4294967295)\\b|lsr x\\d+, x\\d+, #|asr x\\d+, x\\d+, #)",
+		"",
+	)
+	FIXED = dicts.of_keys(N_x29, N_x30, N_sp, N_xzr)
+	CALL_OPS = dicts.of_keys(N_bl, N_blr, N_br, N_svc, N_ret)
+}
+
+pub func strip__build_aarch64_asm_narrow = (string t, out string) {
+	const c = t.index_of("//")
+	return text_trim((if c < 0 -> t.copy() else -> text_slice(t, 0, c)))
+}
+
+pub func to_w = (string t, out string) {
+	return regexes.replace(
+		regex(686, "\\bxzr\\b", "g"),
+		regexes.replace(regex(685, "\\bx(\\d+)\\b", "g"), t, "w$1"),
+		"wzr",
+	)
+}
+
+// The 32-bit form of `t` when its x result may be narrowed, else null.
+pub func narrowed = (int instr, string t, out string) {
+	const int op = asm_label_pool.at(instr).op
+	if op == N_sxtw {
+		const m = regexes.exec(regex(446, "^sxtw x(\\d+), w(\\d+)$", ""), t)
+		const lent_m = LentStrs(id = m)
+		if m == 0 {
+			return NO_STR.copy()
+		}
+		return (if strs.place_at(
+			m,
+			1,
+		) == strs.place_at(m, 2) -> "" else -> "mov w\{strs.at(m, 1)}, w\{strs.at(m, 2)}")
+	}
+	if !dicts.has_id(NARROW_OPS, op) {
+		return NO_STR.copy()
+	}
+	if regexes.test(EXTEND_RE, regexes.replace(regex(687, "^\\w+ ", ""), t, "")) {
+		return NO_STR.copy()
+	}
+	// Every register operand must be a GPR x register (no w mixing, no FP).
+	const int list = asm_label_pool.at(instr).operands
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_reg && ((parsed_mem_pool.at(o).cls as int) != N_gpr || parsed_mem_pool.at(o).width != 64) {
+			return NO_STR.copy()
+		}
+		// Frame and stack addresses are always 64-bit.
+		if (parsed_mem_pool.at(o).kind as int) == N_reg && ((parsed_mem_pool.at(o).name as int) == N_x29 || (parsed_mem_pool.at(o).name as int) == N_x30 || (parsed_mem_pool.at(o).name as int) == N_sp) {
+			return NO_STR.copy()
+		}
+		if (parsed_mem_pool.at(o).kind as int) == N_mem || (parsed_mem_pool.at(o).kind as int) == N_label || (parsed_mem_pool.at(o).kind as int) == N_cond {
+			return NO_STR.copy()
+		}
+	}
+	// A logical immediate may have no 32-bit encoding.
+	if dicts.has_id(LOGICAL, op) && narrowed__some(asm_label_pool.at(instr).operands) {
+		return NO_STR.copy()
+	}
+	if op == N_mov {
+		// `mov x, #imm` narrows only when the immediate fits 32 bits as is.
+		const imm_ = narrowed__find(asm_label_pool.at(instr).operands)
+		if imm_ != 0 {
+			return NO_STR.copy()
+		}
+	}
+	if op == N_lsl {
+		const imm_2 = narrowed__find(asm_label_pool.at(instr).operands)
+		if imm_2 == 0 || (parsed_mem_pool.at(imm_2).kind as int) != N_imm || big_compare(
+			mixed.as_ref(parsed_mem_pool.at(imm_2).value),
+			big("32"),
+		) >= 0 {
+			return NO_STR.copy()
+		}
+	}
+	const shift = regexes.exec(regex(688, "lsl #(\\d+)$", ""), t)
+	const lent_shift = LentStrs(id = shift)
+	if shift != 0 && op != N_lsl && text_to_number(strs.at(shift, 1)) >= 32 {
+		return NO_STR.copy()
+	}
+	return to_w(t)
+}
+
+pub func narrowed__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_imm {
+			return true
+		}
+	}
+	return false
+}
+
+pub func narrowed__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_imm {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func def_reg = (int instr, out string) {
+	const defs_ = exact_defs(instr)
+	const lent_defs_ = LentStrs(id = defs_)
+	if strs.length(defs_) != 1 {
+		return NO_STR.copy()
+	}
+	const d_place = strs.place_at(defs_, 0)
+	const d = strs.text(d_place).copy()
+	return (if regexes.test(
+		regex(215, "^x\\d+$", ""),
+		d,
+	) && !dicts.has_id(FIXED, d_place) -> d.copy() else -> NO_STR.copy())
+}
+
+// Whether `instr` reads register number `n` in its 64-bit form (or as an
+//  address), and whether it reads it at all.
+pub func read_widths = (int instr, string n, out int) {
+	var any = false
+	var wide = false
+	const list = reads_of(instr)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.at(list, i).copy()
+		switch {
+			case r == "x\{n}" {
+				any = true
+				wide = true
+			}
+			case r == "w\{n}" {
+				any = true
+			}
+		}
+	}
+	return make_any_wide_rec_any_wide(any = any, wide = wide)
+}
+
+pub func writes_fully = (int instr, string n, out bool) {
+	if (asm_label_pool.at(instr).op as int) == N_movk || (asm_label_pool.at(instr).op as int) == N_bfi || (asm_label_pool.at(instr).op as int) == N_bfxil {
+		return false
+	}
+	var brief1 = LentStrs(id = 0)
+	return writes_fully__some(brief1.hold(exact_defs(instr)), n)
+}
+
+pub func writes_fully__some = (int list, string n, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.at(list, i).copy()
+		if d == "x\{n}" || d == "w\{n}" {
+			return true
+		}
+	}
+	return false
+}
+
+// Scan the block after `i` for reads of register `n`: null when one is a
+//  64-bit read (unless `wide_ok`) or the register survives the block; else
+//  the reading lines (up to the next full write).
+pub func w_reads_after = (int ctx, int i, string n, bool wide_ok = false, out int) {
+	const reads_ = ints.brief(ints.new())
+	{
+		var j = i + 1
+		while j <= ctx3_pool.at(ctx).block_end; j += 1 {
+			const ins = ints.at(ctx3_pool.at(ctx).parsed, j)
+			if ins == 0 {
+				continue
+			}
+			// Calls and returns read argument / result registers whole, without
+			// naming them as operands.
+			if dicts.has_id(CALL_OPS, asm_label_pool.at(ins).op) || is_tail_jump(ins) {
+				return 0
+			}
+			// A jump out of the function (a tail call) reads its arguments.
+			if (asm_label_pool.at(ins).op as int) == N_b || strs.text(asm_label_pool.at(ins).op).starts_with("b.") || (asm_label_pool.at(ins).op as int) == N_cbz || (asm_label_pool.at(ins).op as int) == N_cbnz {
+				const target = lift_shared_lines__find(asm_label_pool.at(ins).operands)
+				if target != 0 && (parsed_mem_pool.at(target).kind as int) == N_label && !dicts.has_id(
+					ctx3_pool.at(ctx).local_labels,
+					parsed_mem_pool.at(target).name,
+				) {
+					return 0
+				}
+			}
+			const r = read_widths(ins, n)
+			if any_wide_rec_pool.at(r).wide && !wide_ok {
+				return 0
+			}
+			if any_wide_rec_pool.at(r).any {
+				ints.push(reads_, j)
+			}
+			if writes_fully(ins, n) {
+				return reads_
+			}
+
+		}
+	}
+	return (if call_held_s_b(ctx3_pool.at(ctx).live_out, "x\{n}") -> 0 else -> reads_)
+}
+
+// Whether `ins` leaves its destination's upper half zero, given the
+//  registers (by number) whose upper half is zero before it.
+pub func clears_upper = (int ins, string dest, Dict zero_, out bool) {
+	if dest.starts_with("w") {
+		return true
+	}
+	// Plain register forms only: a shifted operand can refill the upper half.
+	const plain_ = !regexes.test(
+		regex(689, ",\\s*(lsl|lsr|asr|ror|[su]xt[bhwx])\\b", ""),
+		strip__build_aarch64_asm_narrow(asm_label_pool.at(ins).text),
+	)
+	match (asm_label_pool.at(ins).op as int) {
+		case N_mov {
+			return clears_upper__src(ins, zero_, 1) || clears_upper__small_imm(ins, 1)
+		}
+		case N_and {
+			return clears_upper__small_imm(
+				ins,
+				2,
+			) || (plain_ && (clears_upper__src(ins, zero_, 1) || clears_upper__src(ins, zero_, 2)))
+		}
+		case N_orr, N_eor {
+			return plain_ && clears_upper__src(
+				ins,
+				zero_,
+				1,
+			) && (clears_upper__src(ins, zero_, 2) || clears_upper__small_imm(ins, 2))
+		}
+		case N_lsr {
+			return clears_upper__src(
+				ins,
+				zero_,
+				1,
+			) && (parsed_mem_pool.at(ints.at(asm_label_pool.at(ins).operands, 2)).kind as int) == N_imm
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+pub func clears_upper__src = (int ins, Dict zero_, int k, out bool) {
+	const o = ints.at(asm_label_pool.at(ins).operands, k)
+	return (parsed_mem_pool.at(o).kind as int) == N_reg && regexes.test(
+		regex(215, "^x\\d+$", ""),
+		strs.text(parsed_mem_pool.at(o).name),
+	) && zero_.has_id(strs.find_place(text_slice(strs.text(parsed_mem_pool.at(o).name), 1)))
+}
+
+pub func clears_upper__small_imm = (int ins, int k, out bool) {
+	const o = ints.at(asm_label_pool.at(ins).operands, k)
+	return (parsed_mem_pool.at(o).kind as int) == N_imm && big_compare(
+		mixed.as_ref(parsed_mem_pool.at(o).value),
+		big("0"),
+	) >= 0 && big_compare(mixed.as_ref(parsed_mem_pool.at(o).value), LOW_MASK) <= 0
+}
+
+// Drop or narrow what is redundant because an upper half is already zero.
+pub func use_known_zero = (int ctx, int start, func(int, string) set_) {
+	var zero_ = Dict()
+	{
+		var i = start
+		while i <= ctx3_pool.at(ctx).block_end; i += 1 {
+			const ins = ints.at(ctx3_pool.at(ctx).parsed, i)
+			if ins == 0 {
+				if strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i)) != "" {
+					zero_.clear()
+				}
+				continue
+			}
+			if dicts.has_id(CALL_OPS, asm_label_pool.at(ins).op) || is_tail_jump(ins) {
+				zero_.clear()
+				continue
+			}
+			const t = strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i))
+			const same_ = regexes.exec(regex(690, "^mov w(\\d+), w(\\d+)$", ""), t)
+			const lent_same_ = LentStrs(id = same_)
+			if same_ != 0 && strs.place_at(
+				same_,
+				1,
+			) == strs.place_at(same_, 2) && zero_.has_id(strs.place_at(same_, 1)) {
+				set_(i, "")
+				continue
+			}
+			// With a zero upper half the sign bit is clear: `asr` is `lsr`.
+			const lsr = regexes.exec(regex(691, "^(?:lsr|asr) x(\\d+), x(\\d+), #(\\d+)$", ""), t)
+			const lent_lsr = LentStrs(id = lsr)
+			if lsr != 0 && zero_.has_id(strs.place_at(
+				lsr,
+				2,
+			)) && text_to_number(strs.at(lsr, 3)) < 32 {
+				set_(i, "lsr w\{strs.at(lsr, 1)}, w\{strs.at(lsr, 2)}, #\{strs.at(lsr, 3)}")
+				zero_.add_id(strs.place_at(lsr, 1))
+				continue
+			}
+			const defs_ = exact_defs(ins)
+			const lent_defs_ = LentStrs(id = defs_)
+			const clears = use_known_zero__map(defs_, ins, zero_)
+			var k = -1
+			var i2 = 0
+			while i2 < strs.length(defs_); i2 += 1 {
+				k += 1
+				const d = strs.at(defs_, i2).copy()
+				if !regexes.test(regex(692, "^[wx]\\d+$", ""), d) {
+					continue
+				}
+				if (clears.at_or(k, 0) == 1) {
+					zero_.add_id(strs.place(text_slice(d, 1)))
+				} else {
+					const unused3 = zero_.delete_id(strs.find_place(text_slice(d, 1)))
+				}
+			}
+			// A writeback address is also written.
+			const int list = asm_label_pool.at(ins).operands
+			var i3 = 0
+			while i3 < ints.length(list); i3 += 1 {
+				const o = ints.at(list, i3)
+				if (parsed_mem_pool.at(o).kind as int) == N_mem {
+					const unused4 = zero_.delete_id(strs.find_place(text_slice(
+						strs.text(parsed_mem_pool.at(o).base),
+						1,
+					)))
+				}
+			}
+
+		}
+	}
+}
+
+pub func use_known_zero__map = (int list, int ins, Dict zero_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.at(list, i).copy()
+		made.push((if clears_upper(ins, d, zero_) -> 1 else -> 0))
+	}
+	return mv made
+}
+
+// `lsl A, S, #n` + `lsr B, S, #width-n` + `orr D, A, B` is a rotate.
+pub func combine_rotates = (int ctx, int start, func(int, string) set_) {
+	// The latest shift that wrote each register, while it and its source hold.
+	var shifts = Dict()
+	{
+		var i = start
+		while i <= ctx3_pool.at(ctx).block_end; i += 1 {
+			const ins = ints.at(ctx3_pool.at(ctx).parsed, i)
+			if ins == 0 {
+				if strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i)) != "" {
+					shifts.clear()
+				}
+				continue
+			}
+			if dicts.has_id(CALL_OPS, asm_label_pool.at(ins).op) || is_tail_jump(ins) {
+				shifts.clear()
+				continue
+			}
+			const t = strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i))
+			const join_ = regexes.exec(
+				regex(693, "^(?:orr|eor|add) ([wx])(\\d+), \\1(\\d+), \\1(\\d+)$", ""),
+				t,
+			)
+			const lent_join_ = LentStrs(id = join_)
+			if join_ != 0 {
+				const width_place = strs.place_at(join_, 1)
+				const width = strs.text(width_place).copy()
+				const d = strs.at(join_, 2).copy()
+				const a_place = strs.place_at(join_, 3)
+				const a = strs.text(a_place).copy()
+				const b_place = strs.place_at(join_, 4)
+				const b = strs.text(b_place).copy()
+				const one = shifts.get_id(a_place)
+				const two = shifts.get_id(b_place)
+				const bits = (if width_place == N_w -> 32 else -> 64)
+				if one != 0 && two != 0 && (op_line_width_rec_pool.at(one).op as int) != (op_line_width_rec_pool.at(two).op as int) && (op_line_width_rec_pool.at(one).src as int) == (op_line_width_rec_pool.at(two).src as int) && width_place == (op_line_width_rec_pool.at(one).width as int) && width_place == (op_line_width_rec_pool.at(two).width as int) && (op_line_width_rec_pool.at(one).amount + op_line_width_rec_pool.at(two).amount) == bits {
+					const right = (if (op_line_width_rec_pool.at(one).op as int) == N_lsr -> one else -> two)
+					const only_here = combine_rotates__map(list_of(one, two), ctx, b, a, i)
+					set_(
+						i,
+						"ror \{width}\{d}, \{width}\{strs.text(op_line_width_rec_pool.at(right).src)}, #\{op_line_width_rec_pool.at(right).amount}",
+					)
+					if (only_here.at_or(0, 0) == 1) {
+						set_(op_line_width_rec_pool.at(one).line, "")
+					}
+					if (only_here.at_or(1, 0) == 1) {
+						set_(op_line_width_rec_pool.at(two).line, "")
+					}
+				}
+			}
+			const list = exact_defs(ints.at(ctx3_pool.at(ctx).parsed, i))
+			const lent_list = LentStrs(id = list)
+			var i2 = 0
+			while i2 < strs.length(list); i2 += 1 {
+				const d2 = strs.at(list, i2).copy()
+				if !regexes.test(regex(692, "^[wx]\\d+$", ""), d2) {
+					continue
+				}
+				const n = text_slice(d2, 1)
+				const unused = shifts.delete_id(strs.find_place(n))
+				var entry = shifts.next(-1)
+				while entry >= 0; entry = shifts.next(entry) {
+					const k = shifts.key_id(entry)
+					const s = shifts.value(entry)
+					if n == strs.text(op_line_width_rec_pool.at(s).src) {
+						const unused2 = shifts.delete_id(k)
+					}
+				}
+			}
+			const int list2 = asm_label_pool.at(ins).operands
+			var i3 = 0
+			while i3 < ints.length(list2); i3 += 1 {
+				const o = ints.at(list2, i3)
+				if (parsed_mem_pool.at(o).kind as int) == N_mem {
+					const unused3 = shifts.delete_id(strs.find_place(text_slice(
+						strs.text(parsed_mem_pool.at(o).base),
+						1,
+					)))
+				}
+			}
+			const shift = regexes.exec(
+				regex(694, "^(lsl|lsr) ([wx])(\\d+), \\2(\\d+), #(\\d+)$", ""),
+				t,
+			)
+			const lent_shift = LentStrs(id = shift)
+			if shift != 0 && strs.place_at(shift, 3) != strs.place_at(shift, 4) {
+				const op = strs.place_at(shift, 1)
+				const width2 = strs.place_at(shift, 2)
+				const d3 = strs.place_at(shift, 3)
+				const src = strs.place_at(shift, 4)
+				const amount = strs.place_at(shift, 5)
+				shifts.set_id(
+					d3,
+					make_op_line_width_rec(
+						op = op,
+						line = i,
+						width = width2,
+						src = src,
+						amount = text_to_number(strs.text(amount)),
+					),
+				)
+			}
+
+		}
+	}
+}
+
+pub func combine_rotates__map_each = (int ctx, string b, string a, int i, int s, int k, out bool) {
+	const reads_ = w_reads_after(
+		ctx,
+		op_line_width_rec_pool.at(s).line,
+		(if k != 0 -> b.copy() else -> a.copy()),
+		true,
+	)
+	return ints.length_or_none(reads_) == 1 && ints.number_at(reads_, 0) == i
+}
+
+pub func combine_rotates__map = (
+	List<int> list,
+	int ctx,
+	string b,
+	string a,
+	int i2,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push((if combine_rotates__map_each(ctx, b, a, i2, list.at_or(i, 0), i) -> 1 else -> 0))
+	}
+	return mv made
+}
+
+pub func rewrite_block = (int ctx, int start, out bool) {
+	const changed = ints.with(ints.new(), if false -> 1 else -> 0)
+	const lent_changed = LentInts(id = changed)
+	{
+		var i = start
+		while i <= ctx3_pool.at(ctx).block_end; i += 1 {
+			const m = regexes.exec(
+				MASK_RE,
+				strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i)),
+			)
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				rewrite_block__set(ctx, changed, i, "mov w\{strs.at(m, 1)}, w\{strs.at(m, 2)}")
+			}
+
+		}
+	}
+	// Narrow, last def first: a narrowed def's operands become w reads,
+	// which lets the defs feeding them narrow too.
+	{
+		var i2 = ctx3_pool.at(ctx).block_end
+		while i2 >= start; i2 -= 1 {
+			const ins = ints.at(ctx3_pool.at(ctx).parsed, i2)
+			if ins == 0 {
+				continue
+			}
+			const d = def_reg(ins)
+			if !has_text(d) {
+				continue
+			}
+			const t = strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i2))
+			const w = narrowed(ins, t)
+			if w == NO_STR {
+				continue
+			}
+			const reads_ = w_reads_after(ctx, i2, text_slice(d, 1))
+			if reads_ == 0 {
+				continue
+			}
+			rewrite_block__set(ctx, changed, i2, w)
+
+		}
+	}
+	use_known_zero(ctx, start, func(int a0, string a1) {
+			rewrite_block__set(ctx, changed, a0, a1)
+		})
+	// Forward `mov wT, wS` into its w reads.
+	{
+		var i3 = start
+		while i3 <= ctx3_pool.at(ctx).block_end; i3 += 1 {
+			const m2 = regexes.exec(
+				regex(690, "^mov w(\\d+), w(\\d+)$", ""),
+				strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i3)),
+			)
+			const lent_m2 = LentStrs(id = m2)
+			if m2 == 0 || strs.place_at(m2, 1) == strs.place_at(m2, 2) {
+				continue
+			}
+			const tn = strs.at(m2, 1).copy()
+			const sn = strs.at(m2, 2).copy()
+			const reads_2 = w_reads_after(ctx, i3, tn)
+			if reads_2 == 0 || ints.length(reads_2) == 0 {
+				continue
+			}
+			// S unchanged up to the last read, and no read also writes T before
+			// it (the last read may: `add w13, w1, w0` → still reads wS first).
+			var ok = true
+			const last = ints.number_at(reads_2, ints.length(reads_2) - 1)
+			{
+				var j = i3 + 1
+				while j < last; j += 1 {
+					const ins2 = ints.at(ctx3_pool.at(ctx).parsed, j)
+					var brief1 = LentStrs(id = 0)
+					if ins2 != 0 && rewrite_block__some(brief1.hold(exact_defs(ins2)), sn) {
+						ok = false
+					}
+
+				}
+			}
+			if !ok {
+				continue
+			}
+			var i4 = 0
+			while i4 < ints.length(reads_2); i4 += 1 {
+				const j2 = ints.number_at(reads_2, i4)
+				const ins3 = ints.at(ctx3_pool.at(ctx).parsed, j2)
+				// Replace only the read positions: rebuild from the def part.
+				const t2 = strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, j2))
+				const defs_ = exact_defs(ins3)
+				const lent_defs_ = LentStrs(id = defs_)
+				const sp = t2.index_of(" ")
+				const opname = text_slice(t2, 0, sp)
+				var ops = strs.take_places(text_split(text_slice(t2, sp + 1), ", "))
+				const ndef = (if strs.length(defs_) > 0 && !list_of(
+					N_str,
+					N_stp,
+					N_cmp,
+					N_cmn,
+					N_tst,
+					N_ccmp,
+					N_ccmn,
+				).contains(asm_label_pool.at(ins3).op) -> 1 else -> 0)
+				{
+					var k = ndef
+					while k < ops.length; k += 1 {
+						list_set(
+							ref ops,
+							k,
+							strs.place(regexes.replace(
+								regexes.compile("\\bw\{tn}\\b", "g"),
+								strs.text(ops.at_or(k, 0)),
+								"w\{sn}",
+							)),
+							0,
+						)
+
+					}
+				}
+				rewrite_block__set(ctx, changed, j2, "\{opname} \{strs.join_places(ops, ", ")}")
+			}
+			rewrite_block__set(ctx, changed, i3, "")
+
+		}
+	}
+	// Retarget `op wT, …` + `mov wC, wT` (T dead after).
+	{
+		var i5 = start
+		while i5 < ctx3_pool.at(ctx).block_end; i5 += 1 {
+			const ins4 = ints.at(ctx3_pool.at(ctx).parsed, i5)
+			if ins4 == 0 {
+				continue
+			}
+			var j3 = i5 + 1
+			while j3 <= ctx3_pool.at(ctx).block_end && ints.at(ctx3_pool.at(ctx).parsed, j3) == 0 {
+				j3 += 1
+			}
+			if j3 > ctx3_pool.at(ctx).block_end {
+				break
+			}
+			const m3 = regexes.exec(
+				regex(690, "^mov w(\\d+), w(\\d+)$", ""),
+				strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, j3)),
+			)
+			const lent_m3 = LentStrs(id = m3)
+			if m3 == 0 || strs.place_at(m3, 1) == strs.place_at(m3, 2) {
+				continue
+			}
+			const t3 = strip__build_aarch64_asm_narrow(strs.at(ctx3_pool.at(ctx).lines, i5))
+			const dm = regexes.exec(regex(695, "^(\\w+) w(\\d+), (.*)$", ""), t3)
+			const lent_dm = LentStrs(id = dm)
+			if dm == 0 || strs.place_at(dm, 2) != strs.place_at(m3, 2) {
+				continue
+			}
+			const defs_2 = exact_defs(ins4)
+			const lent_defs_2 = LentStrs(id = defs_2)
+			if strs.length(defs_2) != 1 || strs.at(defs_2, 0) != "w\{strs.at(m3, 2)}" {
+				continue
+			}
+			if list_of(N_ldr, N_ldrb, N_ldrh, N_ldrsw, N_ldp).contains(asm_label_pool.at(ins4).op) {
+				continue
+			}
+			const after_ = w_reads_after(ctx, j3, strs.at(m3, 2).copy())
+			if after_ == 0 || ints.length(after_) > 0 {
+				continue
+			}
+			rewrite_block__set(
+				ctx,
+				changed,
+				i5,
+				"\{strs.at(dm, 1)} w\{strs.at(m3, 1)}, \{strs.at(dm, 3)}",
+			)
+			rewrite_block__set(ctx, changed, j3, "")
+
+		}
+	}
+	combine_rotates(ctx, start, func(int a0, string a1) {
+			rewrite_block__set(ctx, changed, a0, a1)
+		})
+	return (ints.at(changed, 0) == 1)
+}
+
+pub func rewrite_block__set = (int ctx, int changed, int i, string t) {
+	strs.set_place(ctx3_pool.at(ctx).lines, i, strs.place(t))
+	ints.set(
+		ctx3_pool.at(ctx).parsed,
+		i,
+		(if t == "" -> 0 else -> parse_asm_instruction_shared(t, i + 1)),
+	)
+	ints.set(changed, 0, (if true -> 1 else -> 0))
+}
+
+pub func rewrite_block__some = (int list, string sn, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.at(list, i).copy()
+		if r == "x\{sn}" || r == "w\{sn}" {
+			return true
+		}
+	}
+	return false
+}
+
+pub func narrow_dead_upper_lines = (int input, out int) {
+	var out_ = 0
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const s = tuple_nn_pool.at(parts_).f0
+		const e = tuple_nn_pool.at(parts_).f1
+		const chunk = strs.slice_places(input, s, e)
+		if !narrow_dead_upper_lines__some(chunk) {
+			continue
+		}
+		const a = analyze_cfg(strs.join_places(chunk, "\n"))
+		if a == 0 {
+			continue
+		}
+		const lines = strs.brief(strs.duplicate(analysis_pool.at(a).lines))
+		const local_labels = dicts.brief(dicts.new())
+		var i2 = 0
+		while i2 < strs.length(lines); i2 += 1 {
+			const l = strs.at(lines, i2).copy()
+			const m = regexes.exec(regex(696, "^\\s*([A-Za-z_.$][\\w.$]*):\\s*$", ""), l)
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				const unused = dicts.add_id(local_labels, strs.place_at(m, 1))
+			}
+		}
+		const parsed = ints.brief(ints.duplicate(analysis_pool.at(a).parsed))
+		var changed = false
+		const int list2 = analysis_pool.at(a).blocks
+		var i3 = 0
+		while i3 < ints.length(list2); i3 += 1 {
+			const b = ints.at(list2, i3)
+			// Block ends are inclusive; its live-out is the successors' live-in.
+			const lo = new_mask()
+			const int list3 = block_pool.at(b).succ
+			var i4 = 0
+			while i4 < ints.length(list3); i4 += 1 {
+				const sc = ints.number_at(list3, i4)
+				mask_or(lo, ints.at(analysis_pool.at(a).live_in, sc))
+			}
+			const ctx = make_ctx3(
+				lines = lines,
+				parsed = parsed,
+				block_end = block_pool.at(b).end,
+				local_labels = local_labels,
+				live_out = brief_held(hold(3, ints.with(ints.new(), lo), 0)),
+			)
+			if rewrite_block(ctx, block_pool.at(b).start) {
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		if out_ == 0 {
+			out_ = strs.brief(strs.duplicate(input))
+		}
+		{
+			var k = 0
+			while k < strs.length(lines) && (s + k) < e; k += 1 {
+				strs.set_place(out_, s + k, strs.place_at(lines, k))
+
+			}
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func narrow_dead_upper_lines__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		if regexes.test(CANDIDATE_RE__build_aarch64_asm_narrow, l) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func narrow_dead_upper_lines__each = (int lo, string name, out bool) {
+	return xw_live(lo, name)
+}

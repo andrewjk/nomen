@@ -1,0 +1,235 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub func check_let_node = (int node, int status) {
+	const parent = ints.last(status_pool.at(status).stack)
+	if (node_pool.at(parent).node_type as int) == N_async_block && !async_block_node_pool.at(parent).is_expression {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"let_yields_value",
+			"'let' yields the value of an 'async' expression — this 'async' block is a statement; write 'const x = async { ... let v }'",
+			node_pool.at(node).start,
+		)
+		return
+	}
+	var func_ = 0
+	{
+		var i = ints.length(status_pool.at(status).stack) - 1
+		while i >= 0; i -= 1 {
+			if is_returning_node(mixed.node(ints.at(status_pool.at(status).stack, i))) {
+				func_ = ints.at(status_pool.at(status).stack, i)
+				break
+			}
+
+		}
+	}
+	// A match/switch/if arm yielding an array literal (`case .a -> [1, 2]`)
+	// yields an owned heap copy: `[1, 2].copy()`. The arms may differ in
+	// length and the value outlives the arm, so a stack literal can't be
+	// the join's storage — both backends already build `.copy()` as a fresh
+	// heap `T[]`. (Nested literals and an explicitly fixed-size join keep
+	// their stack form.)
+	if ((node_pool.at(func_).node_type as int) == N_match || (node_pool.at(func_).node_type as int) == N_switch || (node_pool.at(func_).node_type as int) == N_if) && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_array && !check_let_node__some(array_values_node_pool.at((node_pool.at(node).value as int)).values) && !((type_pool.at((node_shared_pool.at(func_).return_type as int)).storage_kind as int) == N_stack_array && type_pool.at((node_shared_pool.at(func_).return_type as int)).length != 0) && !(type_pool.at((node_shared_pool.at(func_).return_type as int)).name != 0 && strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name).starts_with("_Tuple_")) && !has_number(ints.length_or_none(type_pool.at((node_shared_pool.at(func_).return_type as int)).tuple_types)) {
+		const int literal_ = node_pool.at(node).value
+		node_pool.edit(node).value = new_access_node(
+			node_pool.at(literal_).start,
+			literal_,
+			new_access_function_call_node(node_pool.at(literal_).start, N_copy),
+		) as int32
+	}
+	await_async_yield(node, status)
+	if !take_yielded_variable(node, status) {
+		return
+	}
+	const int old_expected_type = status_pool.at(status).expected_type
+	// (An earlier `null` arm names no type to expect.)
+	if has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) && !list_of(
+		N_965,
+		N_null,
+	).contains(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) {
+		status_pool.edit(status).expected_type = ((node_shared_pool.at(func_).return_type as int)) as int32
+	}
+	// On the stack while its value is checked, so the value's temps go on the
+	// `let`, as a `return`'s do. With the block on top, each operand would keep
+	// its own, where keep_left_first can't see them.
+	ints.push(status_pool.at(status).stack, node)
+	var value_ok = false
+	value_ok = check_node(node_pool.at(node).value, status)
+	const unused = ints.pop(status_pool.at(status).stack)
+	if !value_ok {
+		status_pool.edit(status).expected_type = old_expected_type as int32
+		return
+	}
+	node_pool.edit(node).value = copy_borrowed_coalesce(node_pool.at(node).value, status) as int32
+	status_pool.edit(status).expected_type = old_expected_type as int32
+	node_pool.edit(node).type_ = type_from_value_node(node_pool.at(node).value, status) as int32
+	if let_node_pool.at(node).on_value != 0 {
+		call_held_nn_v(let_node_pool.at(node).on_value, node_pool.at(node).value, status)
+	}
+	// `if c -> null else -> s`: the first arm's `null` said only that the
+	// value is nullable; a later arm says what of.
+	const is_value = !(!has_name(type_pool.at((node_pool.at(node).type_ as int)).name)) && (type_pool.at((node_pool.at(node).type_ as int)).name as int) != N_null
+	if (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) == N_null && is_value {
+		put_node_return_type(func_, as_nullable(node_pool.at(node).type_))
+	}
+	// The other way round, `if c -> s else -> null`: the earlier arms said
+	// what of, and this one that it can be null.
+	const joins = (node_pool.at(func_).node_type as int) == N_if || (node_pool.at(func_).node_type as int) == N_switch || (node_pool.at(func_).node_type as int) == N_match
+	// (Where a `T` is wanted, the `null` arm is the mistake.)
+	// Read directly by a `??` or a null test, it isn't: `expected_type` is the
+	// type wanted of the whole expression.
+	const wanted = (if func_ != 0 && is_whole_value(
+		func_,
+		status,
+	) -> success_type(old_expected_type, status) else -> 0)
+	const wants_value = !(!has_name(type_pool.at(wanted).name)) && (type_pool.at(wanted).name as int) != N_965 && !type_pool.at(wanted).is_nullable && !type_pool.at(wanted).is_nullable_array
+	if func_ != 0 && joins && (type_pool.at((node_pool.at(node).type_ as int)).name as int) == N_null {
+		const int t = node_shared_pool.at(func_).return_type
+		switch {
+			case wants_value {
+				const errors = ints.length(status_pool.at(status).errors)
+				check_type_and_value_match(
+					wanted,
+					node_pool.at(node).type_,
+					"null",
+					status,
+					node_pool.at(node_pool.at(node).value).start,
+					"return",
+				)
+				if ints.length(status_pool.at(status).errors) > errors {
+					return
+				}
+			}
+			case has_name(type_pool.at(t).name) && (type_pool.at(t).name as int) != N_965 && (type_pool.at(t).name as int) != N_null && type_is_view(t) != TRI_TRUE && !type_pool.at(t).is_ref {
+				put_node_return_type(func_, as_nullable(t))
+			}
+		}
+	}
+	if func_ != 0 {
+		switch {
+			case has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) {
+				if (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) != N_965 {
+					const value_type = type_from_value_node(node_pool.at(node).value, status)
+					// A function that returns nothing has the type `void` once a bare
+					// `return` in it has been checked, and until then no type.
+					if !has_name(type_pool.at(value_type).name) && (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) == N_void {
+						return
+					}
+					const value_str = coercion_value(
+						node_pool.at(node).value,
+						status,
+						node_shared_pool.at(func_).return_type,
+					)
+					const error_pos = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_grouped -> node_pool.at(node).start + 2 else -> node_pool.at(node_pool.at(node).value).start)
+					check_type_and_value_match(
+						node_shared_pool.at(func_).return_type,
+						value_type,
+						value_str,
+						status,
+						error_pos,
+						"return",
+					)
+					type_pool.edit(node_shared_pool.at(func_).return_type).is_static = type_pool.at(value_type).is_static
+				}
+			}
+			case ((node_pool.at(func_).node_type as int) == N_match || (node_pool.at(func_).node_type as int) == N_switch || (node_pool.at(func_).node_type as int) == N_if) && (type_pool.at((node_pool.at(node).type_ as int)).storage_kind as int) == N_stack_array && type_pool.at((node_pool.at(node).type_ as int)).elem == 0 && ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_func)) {
+				// An arm yielding a call's `T[]` result (including a literal arm
+				// rewritten to `[…].copy()` above): the value is an owned heap
+				// buffer, so the match yields a heap `T[]`. Typed as a stack
+				// array, the backends built the join as one (C rejected the arm
+				// stores; aarch64 read an empty array).
+				const heap = clone_type(node_pool.at(node).type_)
+				type_set_is_array_heap(heap, true)
+				type_pool.edit(heap).length = 0
+				put_node_return_type(func_, heap)
+			}
+			case _ {
+				put_node_return_type(func_, node_pool.at(node).type_)
+			}
+		}
+	}
+}
+
+pub func check_let_node__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if (node_pool.at(v).node_type as int) == N_array {
+			return true
+		}
+	}
+	return false
+}
+
+// The `T` a value lifts into where a `T ! E` is expected; else `type`.
+pub func success_type = (int type_, int status, out int) {
+	var kept = 0
+	const ok = result_display_name__find(node_extra_pool.at(find_result_enum(
+		type_pool.at(type_).name,
+		status,
+	)).cases_list)
+	const int payload = node_pool.at(ints.at(node_shared_pool.at(ok).params, 0)).type_
+	return (if payload != 0 -> (if keep(
+		ref kept,
+		wrapped_type_arg(type_pool.at(payload).name),
+	) != 0 -> kept else -> payload) else -> type_)
+}
+
+// `T` as `T?` (`Array<int>` as `Array<int>?`).
+pub func as_nullable = (int type_, out int) {
+	const nullable = clone_type(type_)
+	if type_is_array(type_) == TRI_TRUE {
+		type_pool.edit(nullable).is_nullable_array = true
+		// The arms' array literals are heap copies (above).
+		if (type_pool.at(type_).storage_kind as int) == N_stack_array && type_pool.at(type_).elem == 0 {
+			type_set_is_array_heap(nullable, true)
+			type_pool.edit(nullable).length = 0
+		}
+	} else {
+		type_pool.edit(nullable).is_nullable = true
+	}
+	return nullable
+}
+
+// An `async` expression's `let` (parse_async_expression binds the value to
+// `_await_N` first): a task yields its result, waiting for it inside the
+// block, so the block's deadline fails it with Cancelled.
+pub func await_async_yield = (int node, int status) {
+	if !let_node_pool.at(node).async_yield || (node_pool.at((node_pool.at(node).value as int)).node_type as int) != N_value {
+		return
+	}
+	const name = strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).copy()
+	if !check_node(node_pool.at(node).value, status) {
+		return
+	}
+	const type_ = type_from_value_node(node_pool.at(node).value, status)
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	).at_or(0, 0)
+	if (node_shared_pool.at(struct_).is_library as int) != TRI_TRUE || (if struct_node_pool.at(struct_).generic_name != 0 -> strs.text(struct_node_pool.at(struct_).generic_name).copy() else -> strs.text(node_pool.at(struct_).name).copy()) != "Task" {
+		// A plain value runs inline (the deadline can't interrupt it) and
+		// lifts into the expression's `T ! Cancelled`; a result keeps its
+		// own errors (generic code can't join Cancelled onto them).
+		const result_enum = find_mono_enum(type_pool.at(type_).name, status)
+		const is_result = (enum_node_pool.at(result_enum).template_name as int) == N_Result || (enum_node_pool.at(result_enum).template_name as int) == N_UnitResult
+		if is_result {
+			return
+		}
+		const call = new_function_call_node(node_pool.at(node).start, N_async_value)
+		put_node_params(call, ints.with(ints.new(), new_value_node(node_pool.at(node).start, name)))
+		put_node_move_param_indices(call, ints.with(ints.new(), 0))
+		// Compiler glue: the helper is library-private.
+		put_node_synthesized_access(call, true)
+		node_pool.edit(node).value = call as int32
+		return
+	}
+	node_pool.edit(node).value = new_access_node(
+		node_pool.at(node).start,
+		new_value_node(node_pool.at(node).start, name),
+		new_access_function_call_node(node_pool.at(node).start, N_result),
+	) as int32
+}

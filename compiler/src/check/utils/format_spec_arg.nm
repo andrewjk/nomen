@@ -1,0 +1,311 @@
+import System
+import nodes
+import runtime
+
+// Compile-time-checked format specs (`\{expr:spec}` — SPEC, String
+// Interpolation). The parse layer splits the spec text off the interpolation
+// argument and attaches it to the call (`FunctionCallNode.format_specs`);
+// this module validates the spec against the argument's TYPE — the
+// compile-time half of the feature — and lowers the argument into a call of
+// the matching System `Format` function, so the interpolation helper keeps
+// receiving an ordinary owned string.
+//
+//   \{f:.2} / \{f:08.2} / \{f:<10.3}  → Format.float_fixed(v, "<directive>")
+//       The checker builds the full printf directive (it knows the spec is
+//       constant), so the raw body is one snprintf with no flag logic.
+//   \{i:03} / \{i:x} / \{u:08X} / \{i:b} → Format.int_base / Format.uint_base
+//       Signed arguments widen to int64, unsigned to uint64 (both accepted
+//       families under the implicit-int coercion ranking), then the library's
+//       digit loop renders base/width/zero/alignment.
+//   \{s:>8} / anything with only width/align → Format.pad(rendered, width)
+//       The argument keeps its `.to_string()` wrap; pad aligns the text.
+//
+// Type mismatches are REJECTED here (precision on a non-float, base on a
+// non-integer, zero-padding on a non-numeric) with the spec text in the
+// message — an invalid `\{expr:spec}` never reaches codegen.
+// Lower one spec'd interpolation argument. Returns the replacement node, or
+//  undefined when the spec was rejected (error already reported) or the
+//  argument shape is unexpected (keep the plain wrap).
+pub func check_format_spec_arg = (int param, int spec, int status, out int) {
+	// The parse layer wraps every argument in `.to_string()` unless the source
+	// already spelled the conversion — both shapes arrive here as an access
+	// call named `to_string` whose target is the user's expression.
+	const wrap_ = (if (node_pool.at(param).node_type as int) == N_access && (node_pool.at((node_pool.at(param).access as int)).node_type as int) == N_access_func && (node_pool.at((node_pool.at(param).access as int)).name as int) == N_to_string -> param else -> 0)
+	const target = (if wrap_ != 0 -> (node_pool.at(param).target as int) else -> param)
+	const t = type_from_value_node(target, status)
+	// A container TYPE carries its ELEMENT's name (`Array(1, 2, 3)` is
+	// `Type{ name: "int", is_array: true }`), so the built-in lookup alone
+	// would mistake an int array for an int. Only a bare scalar target is a
+	// numeric argument (mirrors interp_arg_rewrite).
+	const scalar = type_is_array(t) != TRI_TRUE && type_is_view(t) != TRI_TRUE && !type_pool.at(t).is_ref && !type_pool.at(t).is_pointer
+	const info = (if scalar -> get_built_in_type(type_pool.at(t).name) else -> 0)
+	const int kind = built_in_type_info_pool.at(info).kind
+	const is_float = kind == N_float
+	const is_int_ = kind == N_int
+	if format_spec_pool.at(spec).precision != NO_INT && !is_float {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"format_spec_precision",
+			"format spec ':\{format_spec_pool.at(spec).text}': precision requires a float, but the value is \{(if has_name(type_pool.at(t).name) -> strs.text(type_pool.at(t).name).copy() else -> "value")}",
+			format_spec_pool.at(spec).start,
+		)
+		return 0
+	}
+	if has_name(format_spec_pool.at(spec).base) && "xXbo".contains(strs.text(format_spec_pool.at(spec).base)) && !is_int_ {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"format_spec_base",
+			"format spec ':\{format_spec_pool.at(spec).text}': base requires an integer, but the value is \{(if has_name(type_pool.at(t).name) -> strs.text(type_pool.at(t).name).copy() else -> "value")}",
+			format_spec_pool.at(spec).start,
+		)
+		return 0
+	}
+	if has_name(format_spec_pool.at(spec).base) && "nN".contains(strs.text(format_spec_pool.at(spec).base)) && !is_int_ && !is_float {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"format_spec_grouping",
+			"format spec ':\{format_spec_pool.at(spec).text}': grouping requires an integer or float, but the value is \{(if has_name(type_pool.at(t).name) -> strs.text(type_pool.at(t).name).copy() else -> "value")}",
+			format_spec_pool.at(spec).start,
+		)
+		return 0
+	}
+	if format_spec_pool.at(spec).pattern != 0 && !is_int_ && !is_float {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"format_spec_pattern",
+			"format spec ':\{format_spec_pool.at(spec).text}': pattern requires an integer or float, but the value is \{(if has_name(type_pool.at(t).name) -> strs.text(type_pool.at(t).name).copy() else -> "value")}",
+			format_spec_pool.at(spec).start,
+		)
+		return 0
+	}
+	if has_name(format_spec_pool.at(spec).base) && "eE".contains(strs.text(format_spec_pool.at(spec).base)) && !is_float {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"format_spec_exponential",
+			"format spec ':\{format_spec_pool.at(spec).text}': exponential requires a float, but the value is \{(if has_name(type_pool.at(t).name) -> strs.text(type_pool.at(t).name).copy() else -> "value")}",
+			format_spec_pool.at(spec).start,
+		)
+		return 0
+	}
+	if format_spec_pool.at(spec).zero && !is_float && !is_int_ {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"format_spec_zero",
+			"format spec ':\{format_spec_pool.at(spec).text}': zero-padding requires an integer or float, but the value is \{(if has_name(type_pool.at(t).name) -> strs.text(type_pool.at(t).name).copy() else -> "value")}",
+			format_spec_pool.at(spec).start,
+		)
+		return 0
+	}
+	// Width sign encodes alignment: negative = left-align (the library pads
+	// with spaces on the right), positive = right-align, 0 = no padding.
+	const signed_width = (if (format_spec_pool.at(spec).align as int) == N_left -> -1 else -> 1) * (if format_spec_pool.at(spec).width != NO_INT -> format_spec_pool.at(spec).width else -> 0)
+	const is_exponential = (format_spec_pool.at(spec).base as int) == N_e || (format_spec_pool.at(spec).base as int) == N_E
+	const is_grouped = (format_spec_pool.at(spec).base as int) == N_n || (format_spec_pool.at(spec).base as int) == N_N
+	if format_spec_pool.at(spec).pattern != 0 {
+		// Custom pattern (the `#,##0.00` mini-language): the value renders
+		// through the matching `Format.*_pattern`, then width/alignment
+		// compose through `pad`.
+		const fname = (if is_float -> "float_pattern" else -> (if (built_in_type_info_pool.at(info).signed_ as int) == TRI_TRUE -> "int_pattern" else -> "uint_pattern"))
+		const rendered = format_call(
+			format_spec_pool.at(spec).start,
+			strs.place(fname),
+			ints.list(
+				new_cast_node(
+					node_pool.at(target).start,
+					target,
+					new_type((if is_float -> N_float else -> (if (built_in_type_info_pool.at(info).signed_ as int) == TRI_TRUE -> N_int64 else -> N_uint64))),
+				),
+				new_value_node(
+					node_pool.at(target).start,
+					"\"\{escape_pattern(strs.text(format_spec_pool.at(spec).pattern))}\"",
+					new_type(N_string, true),
+				),
+			),
+		)
+		if signed_width == 0 {
+			return rendered
+		}
+		return format_call(
+			format_spec_pool.at(spec).start,
+			N_pad,
+			ints.list(
+				rendered,
+				new_value_node(
+					node_pool.at(target).start,
+					"\{signed_width}",
+					new_type(N_int, true),
+				),
+			),
+		)
+	}
+	if is_grouped && is_float {
+		// Grouped fixed-point: render, then comma the integer part. Width
+		// composes through `pad` — zero-padding never reaches the grouping
+		// (the parse layer rejects `0` + `n`).
+		const places = (if format_spec_pool.at(spec).precision != NO_INT -> format_spec_pool.at(spec).precision else -> 2)
+		const grouped = format_call(
+			format_spec_pool.at(spec).start,
+			N_float_grouped,
+			ints.list(
+				new_cast_node(node_pool.at(target).start, target, new_type(N_float)),
+				new_value_node(node_pool.at(target).start, "\{places}", new_type(N_int, true)),
+			),
+		)
+		if signed_width == 0 {
+			return grouped
+		}
+		return format_call(
+			format_spec_pool.at(spec).start,
+			N_pad,
+			ints.list(
+				grouped,
+				new_value_node(
+					node_pool.at(target).start,
+					"\{signed_width}",
+					new_type(N_int, true),
+				),
+			),
+		)
+	}
+	if is_float && (format_spec_pool.at(spec).precision != NO_INT || is_exponential) {
+		var directive = "%"
+		if format_spec_pool.at(spec).zero && signed_width > 0 {
+			directive += "0"
+		}
+		if (format_spec_pool.at(spec).align as int) == N_left {
+			directive += "-"
+		}
+		if signed_width != 0 {
+			directive += "\{signed_width}"
+		}
+		const text_104 = ".\{(if format_spec_pool.at(spec).precision != NO_INT -> format_spec_pool.at(spec).precision else -> 6)}"
+		directive += text_104
+		directive += (if is_exponential -> strs.text(format_spec_pool.at(spec).base).copy() else -> "f")
+		return format_call(
+			format_spec_pool.at(spec).start,
+			N_float_fixed,
+			ints.list(
+				new_cast_node(node_pool.at(target).start, target, new_type(N_float)),
+				new_value_node(
+					node_pool.at(target).start,
+					"\"\{directive}\"",
+					new_type(N_string, true),
+				),
+			),
+		)
+	}
+	if is_int_ && (has_name(format_spec_pool.at(spec).base) || format_spec_pool.at(spec).zero) {
+		const grouped2 = is_grouped
+		const base = (if (format_spec_pool.at(spec).base as int) == N_x || (format_spec_pool.at(spec).base as int) == N_X -> 16 else -> (if (format_spec_pool.at(spec).base as int) == N_b -> 2 else -> (if (format_spec_pool.at(spec).base as int) == N_o -> 8 else -> 10)))
+		const fname2 = (if (built_in_type_info_pool.at(info).signed_ as int) == TRI_TRUE -> "int_base" else -> "uint_base")
+		// Grouped digits pad through `pad` so commas never land inside the
+		// field padding; plain rendering keeps its own width (zero-pad needs
+		// to hug the digits).
+		const render_width = (if grouped2 -> 0 else -> signed_width)
+		const rendered2 = format_call(
+			format_spec_pool.at(spec).start,
+			strs.place(fname2),
+			ints.list(
+				new_cast_node(
+					node_pool.at(target).start,
+					target,
+					new_type((if (built_in_type_info_pool.at(info).signed_ as int) == TRI_TRUE -> N_int64 else -> N_uint64)),
+				),
+				new_value_node(node_pool.at(target).start, "\{base}", new_type(N_int, true)),
+				new_value_node(
+					node_pool.at(target).start,
+					(if (format_spec_pool.at(spec).base as int) == N_X -> "true" else -> "false"),
+					new_type(N_bool, true),
+				),
+				new_value_node(
+					node_pool.at(target).start,
+					"\{render_width}",
+					new_type(N_int, true),
+				),
+				new_value_node(
+					node_pool.at(target).start,
+					(if format_spec_pool.at(spec).zero && !grouped2 -> "true" else -> "false"),
+					new_type(N_bool, true),
+				),
+				new_value_node(
+					node_pool.at(target).start,
+					(if grouped2 -> "true" else -> "false"),
+					new_type(N_bool, true),
+				),
+			),
+		)
+		if grouped2 && signed_width != 0 {
+			return format_call(
+				format_spec_pool.at(spec).start,
+				N_pad,
+				ints.list(
+					rendered2,
+					new_value_node(
+						node_pool.at(target).start,
+						"\{signed_width}",
+						new_type(N_int, true),
+					),
+				),
+			)
+		}
+		return rendered2
+	}
+	// Width/alignment only (or a numeric with neither base nor zero-pad):
+	// render through the existing `.to_string()` wrap, then align the text.
+	return format_call(
+		format_spec_pool.at(spec).start,
+		N_pad,
+		ints.list(
+			(if wrap_ != 0 -> wrap_ else -> param),
+			new_value_node(node_pool.at(target).start, "\{signed_width}", new_type(N_int, true)),
+		),
+	)
+}
+
+// The names a spec's lowering may use, whatever its argument's type: `Format`
+// and the functions called above. For the pass that runs before types are
+// known (dead_library.ts).
+pub func format_spec_names = (int spec, mv out List<int>) {
+	var names_ = list_of(N_Format)
+	if has_number(format_spec_pool.at(spec).width) {
+		names_.push(N_pad)
+	}
+	if format_spec_pool.at(spec).pattern != 0 {
+		return list_with(
+			list_with(list_with(names_.copy(), N_float_pattern), N_int_pattern),
+			N_uint_pattern,
+		)
+	}
+	if (format_spec_pool.at(spec).base as int) == N_n || (format_spec_pool.at(spec).base as int) == N_N {
+		names_.push(N_float_grouped)
+	}
+	if format_spec_pool.at(spec).precision != NO_INT || (format_spec_pool.at(spec).base as int) == N_e || (format_spec_pool.at(spec).base as int) == N_E {
+		names_.push(N_float_fixed)
+	}
+	if has_name(format_spec_pool.at(spec).base) || format_spec_pool.at(spec).zero {
+		list_extend(ref names_, list_of(N_int_base, N_uint_base))
+	}
+	// A float with only a zero-pad, or an empty spec, pads its `to_string`.
+	if !names_.contains(N_pad) && !has_name(format_spec_pool.at(spec).base) && format_spec_pool.at(spec).precision == NO_INT {
+		names_.push(N_pad)
+	}
+	return mv names_
+}
+
+pub func format_call = (int start, int fname, int params, out int) {
+	return new_access_node(
+		start,
+		new_value_node(start, "Format"),
+		new_access_function_call_node(start, fname, 0, params),
+	)
+}
+
+// The pattern rides a Nomen string literal — escape the two characters
+//  that would terminate or escape it.
+pub func escape_pattern = (string pattern, out string) {
+	return regexes.replace(
+		regex(134, "\"", "g"),
+		regexes.replace(regex(41, "\\\\", "g"), pattern, "\\\\"),
+		"\\\"",
+	)
+}

@@ -1,0 +1,349 @@
+import System
+import nodes
+import runtime
+
+// Prefixes a parameter `localize_moved_params` moved into a local of its old name.
+pub const LOCALIZED_PREFIX = "_mvp_"
+pub var BRANCHES__build_common_localize_moved_params = 0
+
+pub func init_build_common_localize_moved_params = () {
+	var brief1 = LentStrs(id = 0)
+	BRANCHES__build_common_localize_moved_params = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_if,
+			N_match,
+			N_switch,
+			N_while,
+			N_for,
+			N_func,
+			N_block,
+			N_spawn,
+		)),
+	)
+}
+
+// Whether `param` was moved into a local, which frees it (or tracks that it was moved on).
+pub func is_localized_param = (int param, out bool) {
+	return strs.text(node_pool.at(param).name).starts_with(LOCALIZED_PREFIX)
+}
+
+// A `mv struct` parameter belongs to the function, which frees it unless its
+// body gives it away. One given away on some paths only (`if c -> mv a else ->
+// mv b`), or perhaps not at all (`len(a)`), is first moved into a local of the
+// same name: a local tracks at run time whether it was moved. Returns what
+// undoes the rewrite (the AST is shared between builds).
+pub func localize_moved_params = (int root, out int) {
+	const undo = ints.new()
+	var funcs = List<int>()
+	const structs = ints.new()
+	const traits = ints.brief(ints.new())
+	var seen = Dict()
+	// (Types may be declared inside a function.)
+	localize_moved_params__visit(ref seen, ref funcs, structs, traits, root)
+	var i = 0
+	while i < funcs.length; i += 1 {
+		const func_ = funcs.at_or(i, 0)
+		localize(func_, structs, traits, undo)
+	}
+	return brief_held(hold(18, ints.with(ints.new(), undo), 0))
+}
+
+pub func localize_moved_params__visit = (
+	ref Dict seen,
+	ref List<int> funcs,
+	int structs,
+	int traits,
+	int node
+) {
+	if seen.has_id(node) {
+		return
+	}
+	seen.add_id(node)
+	if (node_pool.at(node).node_type as int) == N_func {
+		funcs.push(node)
+	}
+	if (node_pool.at(node).node_type as int) == N_struct {
+		ints.push(structs, node)
+	}
+	if (node_pool.at(node).node_type as int) == N_trait {
+		ints.push(traits, node)
+	}
+	const list = child_nodes(node, BACK_REFS)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		localize_moved_params__visit(ref seen, ref funcs, structs, traits, child)
+	}
+}
+
+pub func localize_moved_params__each = (int undo) {
+	wrap_ref_nullables__for_each(undo)
+}
+
+pub func localize = (int func_, int structs, int traits, int undo) {
+	if node_extra_pool.at(func_).is_generic || function_node_pool.at(func_).is_foreign || function_node_pool.at(func_).body_skipped || !has_number(ints.length_or_none(node_shared_pool.at(func_).statements)) {
+		return
+	}
+	// Raw code reads its parameters by name.
+	if contains__build_common_localize_moved_params(
+		node_shared_pool.at(func_).statements,
+		hold(28, 0, 0),
+	) {
+		return
+	}
+	var moves = List<int>()
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		const struct_ = param_struct(param, structs)
+		if struct_ == 0 || moved_at_top(
+			node_shared_pool.at(func_).statements,
+			node_pool.at(param).name,
+		) {
+			continue
+		}
+		if contains__build_common_localize_moved_params(
+			node_shared_pool.at(func_).statements,
+			brief_held(hold(29, ints.with(ints.new(), param), 0)),
+		) {
+			continue
+		}
+		// (The backends free an unconsumed parameter where it is, but for a `T?`.)
+		const consumed = moved_param_is_consumed(
+			func_,
+			node_pool.at(param).name,
+			node_pool.at(struct_).name,
+			structs,
+			traits,
+		)
+		if !consumed && !type_pool.at(node_pool.at(param).type_).is_nullable {
+			continue
+		}
+		const int name_place = node_pool.at(param).name
+		const name = strs.text(name_place).copy()
+		node_pool.edit(param).name = strs.place("\{LOCALIZED_PREFIX}\{name}") as int32
+		ints.push(
+			undo,
+			hold(19, ints.with(ints.new(), param), strs.with_place(strs.new(), name_place)),
+		)
+		// (A lambda reads the local by value, not through the parameter's pointer.)
+		const list2 = nested_funcs(node_shared_pool.at(func_).statements)
+		var i2 = 0
+		while i2 < list2.length; i2 += 1 {
+			const lambda = list2.at_or(i2, 0)
+			const int list3 = function_node_pool.at(lambda).captures
+			var i3 = 0
+			while i3 < ints.length(list3); i3 += 1 {
+				const capture = ints.at(list3, i3)
+				if name_place != (name_type_is_move_rec_pool.at(capture).name as int) || !name_type_is_move_rec_pool.at(capture).by_address {
+					continue
+				}
+				name_type_is_move_rec_pool.edit(capture).by_address = false
+				ints.push(undo, hold(20, ints.with(ints.new(), capture), 0))
+			}
+		}
+		const value = new_value_node(
+			node_pool.at(param).start,
+			strs.text(node_pool.at(param).name).copy(),
+			clone_type__clone_node(node_pool.at(param).type_),
+		)
+		put_node_is_moved(value, true)
+		moves.push(new_declaration_node(
+			node_pool.at(param).start,
+			N_private,
+			N_var,
+			name_place,
+			clone_type__clone_node(node_pool.at(param).type_),
+			value,
+		))
+	}
+	if moves.length == 0 {
+		return
+	}
+	const int statements = node_shared_pool.at(func_).statements
+	put_node_statements(func_, ints.extend(ints.from_list(moves.copy()), statements))
+	ints.push(undo, hold(21, ints.list(func_, statements), 0))
+}
+
+pub func localize__each = (int n, out bool) {
+	return (node_pool.at(n).node_type as int) == N_raw
+}
+
+pub func localize__each_ = (int param, int n, out bool) {
+	return is_buffer_store(n, node_pool.at(param).name)
+}
+
+pub func localize__each__ = (int param, int name, out string) {
+	return strs.text(keep_id(ref node_pool.edit(param).name, name))
+}
+
+pub func localize__each___ = (int capture, out bool) {
+	return keep_bool(ref name_type_is_move_rec_pool.edit(capture).by_address, true)
+}
+
+pub func localize__each____ = (int func_, int statements, out int) {
+	return keep_id(ref node_shared_pool.edit(func_).statements, statements)
+}
+
+pub func nested_funcs = (int nodes, mv out List<int>) {
+	return nested_funcs__flat_map(nodes)
+}
+
+pub func nested_funcs__flat_map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		list_extend(
+			ref made,
+			list_joined(
+				if (node_pool.at(node).node_type as int) == N_func -> list_of(node) else -> List<int>(),
+				nested_funcs(brief1.hold(child_nodes(node, BACK_REFS))),
+			),
+		)
+	}
+	return mv made
+}
+
+// The struct of a `mv` parameter that the function has to free.
+pub func param_struct = (int param, int structs, out int) {
+	const int type_ = node_pool.at(param).type_
+	if !node_shared_pool.at(param).is_moved || parameter_node_pool.at(param).is_self_param || parameter_node_pool.at(param).is_variadic || parameter_node_pool.at(param).is_ref {
+		return 0
+	}
+	if type_is_array(type_) == TRI_TRUE || type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_pool.at(type_).is_pointer {
+		return 0
+	}
+	const name = mono_type_name(mixed.object(type_, REC_TYPE))
+	return param_struct__find(structs, name)
+}
+
+pub func param_struct__find = (int list, string name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (if name == strs.text(node_pool.at(s).name) && node_extra_pool.at(s).is_owning && !node_extra_pool.at(s).is_class && !struct_node_pool.at(s).is_simple_type && !node_extra_pool.at(s).is_generic && !name.starts_with("_Tuple_") -> !name.starts_with("_Anon_") else -> false) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Whether every path through `statements` moves `name`: a plain statement does, before any branch.
+pub func moved_at_top = (int statements, int name, out bool) {
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const statement = ints.at(statements, i)
+		var brief1 = LentInts(id = 0)
+		if contains__build_common_localize_moved_params(
+			brief1.hold(ints.with(ints.new(), statement)),
+			hold(30, 0, 0),
+		) {
+			return false
+		}
+		var brief2 = LentInts(id = 0)
+		if contains__build_common_localize_moved_params(
+			brief2.hold(ints.with(ints.new(), statement)),
+			brief_held(hold(31, 0, strs.with_place(strs.new(), name))),
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func moved_at_top__each = (int n, out bool) {
+	return dicts.has_id(
+		BRANCHES__build_common_localize_moved_params,
+		node_pool.at(n).node_type,
+	) || leaves_early(n)
+}
+
+pub func moved_at_top__each_ = (int name, int n, out bool) {
+	return is_move_of(n, name)
+}
+
+pub func leaves_early = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_op && list_of(
+		N_1057,
+		N_982,
+		N_1059,
+		N_985,
+		N_984,
+	).contains(operation_node_pool.at(node).op)
+}
+
+pub func is_move_of = (int node, int name, out bool) {
+	if is_move_of__is_name(name, node) {
+		return !(!node_shared_pool.at(node).is_moved)
+	}
+	if (node_pool.at(node).node_type as int) == N_return {
+		return is_move_of__is_name(name, node_pool.at(node).value)
+	}
+	const call = node
+	return !(!is_move_of__some(node_extra_pool.at(call).move_param_indices, call, name))
+}
+
+pub func is_move_of__is_name = (int name, int n, out bool) {
+	return (node_pool.at(n).node_type as int) == N_value && name == (node_pool.at(n).value_text as int)
+}
+
+pub func is_move_of__some = (int list, int call, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = ints.number_at(list, i)
+		if is_move_of__is_name(name, ints.at(node_shared_pool.at(call).params, i2)) {
+			return true
+		}
+	}
+	return false
+}
+
+// The library's containers hand a parameter to their buffer without `mv`
+// (`items.store_take(i, value)`), and it clears the caller's storage: that
+// has to stay the parameter itself.
+pub func is_buffer_store = (int node, int name, out bool) {
+	if (node_pool.at(node).node_type as int) != N_access_func {
+		return false
+	}
+	const call = node
+	return list_of(
+		N_store_take,
+		N_store,
+		N_replace,
+	).contains(node_pool.at(call).name) && is_buffer_store__some(node_shared_pool.at(call).params, name)
+}
+
+pub func is_buffer_store__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (node_pool.at(p).node_type as int) == N_value && name == (node_pool.at(p).value_text as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func contains__build_common_localize_moved_params = (int nodes, int test, out bool) {
+	return contains__build_common_localize_moved_params__some(nodes, test)
+}
+
+pub func contains__build_common_localize_moved_params__some = (int list, int test, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		if call_held_n_b(
+			test,
+			node,
+		) || contains__build_common_localize_moved_params(brief1.hold(child_nodes(node, BACK_REFS)), test) {
+			return true
+		}
+	}
+	return false
+}

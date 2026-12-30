@@ -1,0 +1,480 @@
+import System
+import build_c::utils
+import build_common
+import nodes
+import runtime
+
+pub func build_node = (int node, int status, bool with_semicolon = false) {
+	var with_semicolon2 = with_semicolon
+	// Build any associated declarations first, e.g. for function call params that
+	// will later be freed. Dedupe via `status.emitted_allocations` so an
+	// allocation already surfaced per-statement by `emit_allocations` (or by an
+	// earlier build of this shared AST — we must not clear-as-we-go) emits once.
+	if node_shared_pool.at(node).allocations != 0 {
+		if status_pool.at(status).emitted_allocations == 0 {
+			status_pool.edit(status).emitted_allocations = dicts.new() as int32
+		}
+		const int list = node_shared_pool.at(node).allocations
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const decl = ints.at(list, i)
+			if dicts.has_id(status_pool.at(status).emitted_allocations, mixed.node(decl)) {
+				continue
+			}
+			const unused = dicts.add_id(
+				status_pool.at(status).emitted_allocations,
+				mixed.node(decl),
+			)
+			build_node(decl, status, true)
+		}
+	}
+	match (node_pool.at(node).node_type as int) {
+		case N_root {
+			{
+				build_root_node(node, status)
+			}
+		}
+		case N_declare {
+			{
+				const decl2 = node
+				build_declaration_node(decl2, status)
+				if (node_pool.at((node_pool.at(decl2).value as int)).node_type as int) == N_func {
+					with_semicolon2 = false
+				}
+			}
+		}
+		case N_assign {
+			{
+				build_assignment_node(node, status)
+			}
+		}
+		case N_struct {
+			{
+				build_struct_node(node, status)
+			}
+		}
+		case N_extend {
+			{
+				// Methods on `extend struct/class Name { ... }` were merged into
+				// the target struct's functions during check and are emitted by
+				// build_struct_node; the extend node itself carries no code.
+			}
+		}
+		case N_trait {
+			{
+				build_trait_node(node, status)
+			}
+		}
+		case N_enum {
+			{
+				// Generic enums are templates — only their monomorphized forms
+				// (created during check) have a concrete layout to emit.
+				if !node_extra_pool.at(node).is_generic {
+					build_enum_node(node, status)
+				}
+			}
+		}
+		case N_bitset {
+			{
+				build_bitset_node(node, status)
+			}
+		}
+		case N_func {
+			{
+				// A lambda in VALUE position (a func-typed call argument, or a
+				// declaration/assignment initializer): its definition is hoisted
+				// to file scope (C may not nest function definitions in an
+				// expression) and the value is the function's identifier. A named
+				// `func` STATEMENT never reaches build_node — block builders call
+				// build_function_node directly — so anything here is a lambda.
+				build_lambda_value(node, status)
+				with_semicolon2 = false
+			}
+		}
+		case N_func_call {
+			{
+				// The `Spawnable` construction (the deferred-call special form —
+				// Thread/Coroutine(fn(args)) or any other `Spawnable` conformer)
+				// packs its task eagerly and yields the instance (docs/ASYNC.md,
+				// "The construction special form") — it never resolves as a call.
+				const fc = node
+				if function_call_node_pool.at(fc).is_thread_ctor || function_call_node_pool.at(fc).is_fiber_ctor || function_call_node_pool.at(fc).is_awaitable_ctor || function_call_node_pool.at(fc).is_weak_ctor {
+					build_magic_ctor_node(fc, status)
+				} else {
+					build_function_call_node(node, status)
+				}
+			}
+		}
+		case N_access {
+			{
+				const access = node
+				if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field && has_null_chain(node_pool.at(access).target) {
+					build_null_chain_value_c(access, status)
+				} else {
+					// A nursery.start(Thread(...)) or Thread(...).start() used as a
+					// top-level statement discards its Task → fire-and-forget
+					// (a spawn statement discards its Task).
+					if with_semicolon2 && (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_func {
+						const int afn = node_pool.at(access).access
+						if access_function_call_node_pool.at(afn).is_nursery_spawn {
+							put_node_is_statement(afn, true)
+						}
+					}
+					build_access_node(access, status)
+				}
+			}
+		}
+		case N_grouped {
+			{
+				const int inner = node_pool.at(node).value
+				status_pool.edit(status).code += "("
+				// Parentheses hold a value, so an `if`/`match`/`switch` in them is a
+				// value flow wherever they sit (`1 + (switch { … })`, a call
+				// argument): it joins into a temp of its own, never an enclosing
+				// declaration's slot (return_assign) — C has no statement there.
+				if is_value_flow(inner) {
+					if !status_pool.at(status).in_condition || !build_short_circuit(inner, status) {
+						build_flow_value_expr(inner, status)
+					}
+				} else {
+					build_node(inner, status)
+				}
+				status_pool.edit(status).code += ")"
+			}
+		}
+		case N_cast {
+			{
+				build_cast_node(node, status)
+			}
+		}
+		case N_op {
+			{
+				build_operation_node(node, status)
+			}
+		}
+		case N_if {
+			{
+				if is_condition_value_flow(node, status) {
+					if !build_short_circuit(node, status) {
+						build_flow_value_expr(node, status)
+					}
+				} else {
+					build_if_else_node(node, status)
+					with_semicolon2 = false
+				}
+			}
+		}
+		case N_match {
+			{
+				if is_condition_value_flow(node, status) {
+					build_flow_value_expr(node, status)
+				} else {
+					build_match_node(node, status)
+					with_semicolon2 = false
+				}
+			}
+		}
+		case N_switch {
+			{
+				if is_condition_value_flow(node, status) {
+					build_flow_value_expr(node, status)
+				} else {
+					build_switch_node(node, status)
+					with_semicolon2 = false
+				}
+			}
+		}
+		case N_for {
+			{
+				build_for_loop_node(node, status)
+				with_semicolon2 = false
+			}
+		}
+		case N_while {
+			{
+				build_while_loop_node(node, status)
+				with_semicolon2 = false
+			}
+		}
+		case N_break {
+			{
+				build_break_node(node, status)
+			}
+		}
+		case N_continue {
+			{
+				build_continue_node(node, status)
+			}
+		}
+		case N_panic {
+			{
+				build_panic_node(node, status)
+				with_semicolon2 = false
+			}
+		}
+		case N_todo {
+			{
+				build_todo_node(node, status)
+				with_semicolon2 = false
+			}
+		}
+		case N_return {
+			{
+				if return_node_pool.at(node).from_inline {
+					with_semicolon2 = false
+				} else {
+					build_return_node(node, status)
+				}
+			}
+		}
+		case N_let {
+			{
+				build_let_node(node, status)
+			}
+		}
+		case N_value {
+			{
+				build_value_node(node, status)
+			}
+		}
+		case N_array {
+			{
+				build_array_values_node(node, status)
+			}
+		}
+		case N_range {
+			{
+				build_range_node(node, status)
+			}
+		}
+		case N_raw {
+			{
+				build_raw_node(node, status)
+				with_semicolon2 = false
+			}
+		}
+		case N_async_block {
+			{
+				build_async_block_node(node, status)
+				with_semicolon2 = false
+			}
+		}
+		case N_block {
+			{
+				build_nested_block_node(node, status)
+				with_semicolon2 = false
+			}
+		}
+		case N_anon_struct {
+			{
+				const anon = node
+				if anon_struct_node_pool.at(anon).base != 0 {
+					build_node(anon_struct_node_pool.at(anon).base, status)
+					release_moved_base(anon_struct_node_pool.at(anon).base, status)
+				} else {
+					const int list2 = node_extra_pool.at(anon).fields
+					var i2 = 0
+					while i2 < ints.length(list2); i2 += 1 {
+						const field = ints.at(list2, i2)
+						build_node(node_pool.at(field).value, status)
+					}
+				}
+			}
+		}
+		case N_null_access {
+			{
+				// ERRORS_PLAN: a nullable chain lowers as a nullable VALUE — a
+				// statement-expression that evaluates the chain once and yields
+				// the member (in-band string null, or the companion `_has` flag
+				// written through `current_nullable_call_flag` when a consumer
+				// pre-allocated it). The `??` / `== null` consumers flatten the
+				// chain themselves and never reach this dispatch.
+				build_null_chain_value_c(node, status)
+			}
+		}
+		case N_index {
+			{
+				build_index_node(node, status)
+			}
+		}
+		case N_unsafe {
+			{
+				// `unsafe { ... }` is a pure checker-level scope: the statements
+				// build sequentially. Statements that need their own semicolons
+				// handle that themselves (mirrors the root/func block builders).
+				const int list3 = node_shared_pool.at(node).statements
+				var i3 = 0
+				while i3 < ints.length(list3); i3 += 1 {
+					const stmt_ = ints.at(list3, i3)
+					build_node(stmt_, status, true)
+				}
+				with_semicolon2 = false
+			}
+		}
+		case _ {
+			{
+				fail("rethrown")
+				return
+			}
+		}
+	}
+	// Add a semicolon if this is a statement
+	if with_semicolon2 {
+		// But not if the statement's emission ended with a block (a branch
+		// lowered to a C if/switch statement — see statement_ends_with_block).
+		// The historical `status.code.endsWith("}\n")` peek forced a FULL
+		// flatten of the accumulated code rope (an O(code) copy) at
+		// per-statement frequency, which made builds quadratic in memory.
+		if !statement_ends_with_block(node, status) {
+			status_pool.edit(status).code += ";\n"
+		}
+		// Flush frees deferred from mv call sites inside this statement
+		// (VALUE-struct string fields — see build_access_node /
+		// build_function_call_node). Appending them at the call itself would
+		// break the surrounding expression.
+		if has_number(strs.length_or_none(status_pool.at(status).pending_string_releases)) {
+			const text_328 = strs.join(status_pool.at(status).pending_string_releases, "\n") + "\n"
+			status_pool.edit(status).code += text_328
+			strs.truncate(status_pool.at(status).pending_string_releases, 0)
+		}
+		if has_number(strs.length_or_none(status_pool.at(status).pending_mv_owns_sets)) {
+			const text_332 = strs.join(status_pool.at(status).pending_mv_owns_sets, "\n") + "\n"
+			status_pool.edit(status).code += text_332
+			strs.truncate(status_pool.at(status).pending_mv_owns_sets, 0)
+		}
+		const more = discard_use_suffix(node)
+		status_pool.edit(status).code += more
+	}
+}
+
+// An `if`/`match`/`switch` that gives a value.
+pub func is_value_flow = (int node, out bool) {
+	return ((node_pool.at(node).node_type as int) == N_if || (node_pool.at(node).node_type as int) == N_match || (node_pool.at(node).node_type as int) == N_switch) && node_shared_pool.at(node).return_type != 0
+}
+
+// An element of an array literal or a variadic pack: C has no statement there,
+//  so a value flow joins into a temp of its own.
+pub func build_element = (int node, int status) {
+	if is_value_flow(node) {
+		build_flow_value_expr(node, status)
+	} else {
+		build_node(node, status)
+	}
+}
+
+// A value-position `if`/`match`/`switch` inside a condition (`while if c ->
+// ok(i) else -> false`): no declaration supplies a join slot, and C has no
+// statement in expression position, so it joins into a temp inside a
+// statement expression. Only the taken arm runs, temps and all.
+pub func is_condition_value_flow = (int node, int status, out bool) {
+	if if_else_node_pool.at(node).lazy_scope {
+		return true
+	}
+	if !status_pool.at(status).in_condition || has_name(status_pool.at(status).return_assign) {
+		return false
+	}
+	const n = node
+	return !node_shared_pool.at(n).in_statement_position && !node_extra_pool.at(n).is_statement
+}
+
+pub func build_flow_value_expr = (int node, int status) {
+	const int type_ = node_shared_pool.at(node).return_type
+	if !has_name(type_pool.at(type_).name) || (type_pool.at(type_).name as int) == N_void {
+		// Branches that only do something: there is no value to join.
+		const old_in_condition = tri(status_pool.at(status).in_condition)
+		const int old_return_assign = status_pool.at(status).return_assign
+		status_pool.edit(status).in_condition = false
+		status_pool.edit(status).return_assign = 0
+		status_pool.edit(status).code += "({ "
+		build_node(node, status)
+		status_pool.edit(status).code += " })"
+		status_pool.edit(status).return_assign = old_return_assign as int32
+		status_pool.edit(status).in_condition = old_in_condition == TRI_TRUE
+		return
+	}
+	const temp = "_flow_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+	status_pool.edit(status).code += "({ "
+	// An `mv struct` parameter is a pointer; a value of one isn't.
+	const by_value = (if type_is_array(type_) != TRI_TRUE && !type_pool.at(type_).is_ref && type_is_view(type_) != TRI_TRUE && !type_pool.at(type_).is_pointer -> build_flow_value_expr__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(type_).name,
+	)) else -> 0)
+	if by_value != 0 {
+		const text_390 = "struct \{strs.text(node_pool.at(by_value).name)} \{temp}"
+		status_pool.edit(status).code += text_390
+	} else {
+		build_parameter_node(
+			new_parameter_node(node_pool.at(node).start, strs.place(temp), type_),
+			status,
+		)
+	}
+	status_pool.edit(status).code += ";\n"
+	const old_in_condition2 = tri(status_pool.at(status).in_condition)
+	const int old_return_assign2 = status_pool.at(status).return_assign
+	status_pool.edit(status).in_condition = false
+	status_pool.edit(status).return_assign = strs.place(temp) as int32
+	const lazy = tri(if_else_node_pool.at(node).lazy_scope)
+	const int old_flag = status_pool.at(status).return_assign_flag
+	// Arms that can be null each set a flag: the reader's, as a nullable call
+	// does, or one nobody reads.
+	const int old_call_flag = status_pool.at(status).current_nullable_call_flag
+	if is_nullable_flagged_type(type_, status) || is_nullable_enum_with_data(type_, status) {
+		if !has_name(old_call_flag) {
+			status_pool.edit(status).code += "unsigned char \{temp}_has __attribute__((unused)) = 0;\n"
+		}
+		status_pool.edit(status).return_assign_flag = ((if old_call_flag != 0 -> old_call_flag else -> strs.place("\{temp}_has"))) as int32
+		status_pool.edit(status).current_nullable_call_flag = 0
+	}
+	const old_owned = tri(status_pool.at(status).join_needs_owned_string)
+	const int old_tuple = status_pool.at(status).tuple_join_owned
+	// The value this joins into isn't the one an enclosing join copies strings for.
+	const joins_string = (type_pool.at(type_).name as int) == N_string && type_is_array(type_) != TRI_TRUE
+	if !joins_string || lazy == TRI_TRUE {
+		status_pool.edit(status).join_needs_owned_string = joins_string
+	}
+	if lazy == TRI_TRUE {
+		status_pool.edit(status).return_assign_flag = 0
+		status_pool.edit(status).tuple_join_owned = 0
+	}
+	if lazy == TRI_TRUE {
+		build_if_else_node(node, status)
+	} else {
+		build_node(node, status)
+	}
+	status_pool.edit(status).return_assign_flag = old_flag as int32
+	status_pool.edit(status).current_nullable_call_flag = old_call_flag as int32
+	status_pool.edit(status).join_needs_owned_string = old_owned == TRI_TRUE
+	status_pool.edit(status).tuple_join_owned = old_tuple as int32
+	status_pool.edit(status).return_assign = old_return_assign2 as int32
+	status_pool.edit(status).in_condition = old_in_condition2 == TRI_TRUE
+	status_pool.edit(status).code += " \{temp}; })"
+}
+
+pub func build_flow_value_expr__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if !struct_node_pool.at(s).is_simple_type && !node_extra_pool.at(s).is_generic && !node_extra_pool.at(s).is_class {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// `[ .. mv a, … ]`: the copy owns what `a` owned, so `a`'s scope exit must not free it.
+pub func release_moved_base = (int base, int status) {
+	if (node_pool.at(base).node_type as int) != N_value || !node_shared_pool.at(base).is_moved {
+		return
+	}
+	const int donor = node_pool.at(base).value_text
+	const flag_place = dicts.get_id(status_pool.at(status).c_mv_owns_flags, donor)
+	const flag = strs.text(flag_place).copy()
+	if has_name(flag_place) {
+		if status_pool.at(status).pending_mv_owns_sets == 0 {
+			status_pool.edit(status).pending_mv_owns_sets = strs.new() as int32
+		}
+		strs.push(status_pool.at(status).pending_mv_owns_sets, "\{flag} = 1;")
+	} else {
+		const unused = splice_decl_from_c_scopes(status, donor)
+	}
+}

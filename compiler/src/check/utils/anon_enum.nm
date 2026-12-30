@@ -1,0 +1,401 @@
+import System
+import nodes
+import runtime
+
+// Canonical, order-independent name for an auto-generated anonymous enum
+// with the given cases. Cases are sorted by name so that
+// `[.ok(int), .error]` and `[.error, .ok(int)]` produce the same type
+// (structural identity, mirroring anonymous structs). Because the generated
+// enum's declaration order IS the sorted order, tag values are deterministic
+// for every literal sharing the type.
+pub func anon_enum_name = (int cases, out string) {
+	const sorted = anon_enum_name__sort(ints.duplicate(cases))
+	const lent_sorted = LentInts(id = sorted)
+	return "_AnonEnum_" + strs.join_places(anon_enum_name__map(sorted), "__")
+}
+
+pub func anon_enum_name__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if text_compare(strs.text(node_pool.at(a).name), strs.text(node_pool.at(b).name)) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func anon_enum_name__map_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(strs.place(sanitize_type_name(ints.at(list, i))))
+	}
+	return mv made
+}
+
+pub func anon_enum_name__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		made.push(strs.place(strs.join_places(
+			list_joined(
+				list_of(node_pool.at(c).name),
+				anon_enum_name__map_2(node_extra_pool.at(c).types),
+			),
+			"_",
+		)))
+	}
+	return mv made
+}
+
+// Whether a payload type (recursively through type args, tuple elements, and
+// nested anon enum payloads) references a type parameter of the enclosing
+// generic context. Such a type can't be materialized yet; the enclosing
+// generic's own monomorphization substitutes it later.
+pub func contains_unresolved_param = (int t, int status, out bool) {
+	if strs.includes_place(status_pool.at(status).type_params, type_pool.at(t).name) {
+		return true
+	}
+	if contains_unresolved_param__some(type_pool.at(t).type_args, status) {
+		return true
+	}
+	if contains_unresolved_param__some(type_pool.at(t).tuple_types, status) {
+		return true
+	}
+	if contains_unresolved_param__some_2(type_pool.at(t).enum_cases, status) {
+		return true
+	}
+	return false
+}
+
+pub func contains_unresolved_param__some = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if contains_unresolved_param(a, status) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func contains_unresolved_param__some_2 = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if contains_unresolved_param__some(node_extra_pool.at(c).types, status) {
+			return true
+		}
+	}
+	return false
+}
+
+// Materialize a parsed anonymous enum case list into an auto-generated enum,
+// returning the enum node. Payload types are made concrete first: nested
+// tuples and anonymous enums materialize to their generated structs/enums,
+// and generic payloads (`List<int>`) flatten to their monomorphized names,
+// so the generated enum's case params always reference emitted types.
+// Reuses an existing enum if one with the same cases was already created.
+// Returns null when a payload references an unresolved type parameter of an
+// enclosing generic (deferred, mirroring struct monomorphization).
+pub func get_or_create_anon_enum = (int cases, int status, out int) {
+	if get_or_create_anon_enum__some(cases, status) {
+		return 0
+	}
+	// Views are second-class (SPEC Slicing): a payload is stored inside the
+	// generated enum's tagged union — reject both a `view T` payload and a
+	// payload typed a struct carrying `view` fields (the enum wrapper would
+	// ferry the bundle past every scope-local boundary ban).
+	var i = 0
+	while i < ints.length(cases); i += 1 {
+		const c = ints.at(cases, i)
+		const int list = node_extra_pool.at(c).types
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const t = ints.at(list, i2)
+			switch {
+				case type_is_view(t) == TRI_TRUE {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"enum_payload_view",
+						"enum case payloads cannot be 'view' — materialize the value ('.to_string()') or re-slice from the source on use",
+						(if type_pool.at(t).start != NO_INT -> type_pool.at(t).start else -> 0),
+					)
+				}
+				case has_name(type_pool.at(t).name) && struct_has_view_fields(
+					type_pool.at(t).name,
+					status,
+				) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"enum_payload_view_struct",
+						"enum case payloads cannot be '\{strs.text(type_pool.at(t).name)}' — structs with 'view' fields are scope-local; store the fields (the views) instead",
+						(if type_pool.at(t).start != NO_INT -> type_pool.at(t).start else -> 0),
+					)
+				}
+			}
+		}
+	}
+	const sorted = anon_enum_name__sort(ints.duplicate(cases))
+	const lent_sorted = LentInts(id = sorted)
+	const name = anon_enum_name(sorted)
+	const root = ints.at(status_pool.at(status).stack, 0)
+	const existing = get_or_create_anon_enum__find(
+		status_pool.at(status).enums,
+		strs.find_place(name),
+	)
+	if existing != 0 {
+		return existing
+	}
+	// The same anonymous enum may already have been materialized from a
+	// different (cloned) check scope whose status.enums copy we don't share;
+	// root.statements is the shared registry, so dedup against it too.
+	const root_existing = get_or_create_anon_enum__find_2(
+		node_shared_pool.at(root).statements,
+		strs.find_place(name),
+	)
+	if root_existing != 0 {
+		ints.push(status_pool.at(status).enums, root_existing)
+		return root_existing
+	}
+	// Payload types must be concrete so the generated enum references emitted
+	// types: nested tuples / anonymous enums materialize to their generated
+	// types, and generic payloads (`List<int>`) flatten to their
+	// monomorphized names (`List_int` — the same string `sanitize_type_name`
+	// derives, so dedup is unaffected).
+	const node = new_enum_node(
+		0,
+		N_private,
+		strs.place(name),
+		get_or_create_anon_enum__map(sorted, status),
+	)
+	// STRUCT_PLAN_3 B1 full cutover — an anonymous enum is Copyable iff every
+	// payload is: any mv payload (`string`, a mono'd generic, …) makes
+	// the generated enum mv (a generated enum cannot be spelled
+	// `mv`). Payloads are concrete here (payload_type above).
+	put_node_is_owning(node, get_or_create_anon_enum__some_3(sorted, status))
+	ints.push(status_pool.at(status).enums, node)
+	if !strs.includes_place(status_pool.at(status).types, strs.find_place(name)) {
+		strs.push_place(status_pool.at(status).types, strs.place(name))
+	}
+	// Register with root so the build phase emits the enum.
+	if root != 0 {
+		ints.push(node_shared_pool.at(root).statements, node)
+	}
+	return node
+}
+
+pub func get_or_create_anon_enum__some_2 = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if contains_unresolved_param(t, status) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func get_or_create_anon_enum__some = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if get_or_create_anon_enum__some_2(node_extra_pool.at(c).types, status) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func get_or_create_anon_enum__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if name == (node_pool.at(e).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func get_or_create_anon_enum__find_2 = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).node_type as int) == N_enum && name == (node_pool.at(s).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func get_or_create_anon_enum__payload_type = (int status, int t, out int) {
+	if (type_pool.at(t).name as int) == N_tuple && has_number(ints.length_or_none(type_pool.at(t).tuple_types)) {
+		return materialize_tuple_type(t, status)
+	}
+	if (type_pool.at(t).name as int) == N_anon_enum && has_number(ints.length_or_none(type_pool.at(t).enum_cases)) {
+		return materialize_anon_enum_type(t, status)
+	}
+	if has_number(ints.length_or_none(type_pool.at(t).type_args)) {
+		return flatten_nested_generic_arg(t, status)
+	}
+	return t
+}
+
+pub func get_or_create_anon_enum__map_2 = (int list, int status, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		const i2 = i
+		ints.push(
+			made,
+			new_parameter_node(
+				0,
+				strs.place("value\{i2}"),
+				clone_type(get_or_create_anon_enum__payload_type(status, t)),
+			),
+		)
+	}
+	return made
+}
+
+pub func get_or_create_anon_enum__map = (int list, int status, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		ints.push(
+			made,
+			make_node_name_params(
+				name = (node_pool.at(c).name as int),
+				params = get_or_create_anon_enum__map_2(node_extra_pool.at(c).types, status),
+			),
+		)
+	}
+	return made
+}
+
+pub func get_or_create_anon_enum__some_4 = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if type_owns_heap(get_or_create_anon_enum__payload_type(status, t), status) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func get_or_create_anon_enum__some_3 = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if get_or_create_anon_enum__some_4(node_extra_pool.at(c).types, status) {
+			return true
+		}
+	}
+	return false
+}
+
+// Convert an anonymous enum Type (name === "anon_enum") into its materialized
+// enum Type. Returns a new Type whose name is the auto-generated enum name,
+// preserving `enum_cases` for rendering (mirroring how materialized tuples
+// keep `tuple_types`). Returns the type unchanged when a payload references
+// an unresolved type parameter (deferred until the enclosing generic is
+// monomorphized).
+pub func materialize_anon_enum_type = (int type_, int status, out int) {
+	if (type_pool.at(type_).name as int) != N_anon_enum || !has_number(ints.length_or_none(type_pool.at(type_).enum_cases)) {
+		return type_
+	}
+	const node = get_or_create_anon_enum(type_pool.at(type_).enum_cases, status)
+	if node == 0 {
+		return type_
+	}
+	const new_type_ = new_type(node_pool.at(node).name)
+	type_pool.edit(new_type_).is_nullable = type_pool.at(type_).is_nullable
+	type_set_is_array(new_type_, type_is_array(type_) == TRI_TRUE)
+	type_pool.edit(new_type_).is_ref = type_pool.at(type_).is_ref
+	type_pool.edit(new_type_).enum_cases = ((type_pool.at(type_).enum_cases as int)) as int32
+	return new_type_
+}
+
+// ERRORS_PLAN composed sets / anonymous error sets: the `! E1, E2`
+// (composed) and `! [.case, ...]` (anonymous) forms put an anonymous enum in
+// a result slot of `func`'s return type (the success side may be one too,
+// e.g. `out [.ok, .redirect] ! [.notfound]`). Materialize every anonymous
+// argument so the Result mono is made over the enum monos rather than the
+// raw "anon_enum" placeholders, and stamp the error side's generated enum
+// (composed vs anonymous).
+pub func materialize_result_anon_slots = (int func_, int status) {
+	const int type_args = type_pool.at((node_shared_pool.at(func_).return_type as int)).type_args
+	if !has_number(ints.length_or_none(type_args)) {
+		return
+	}
+	const err_index = (if function_node_pool.at(func_).unit_result -> 0 else -> 1)
+	const raw_err_slot = ints.at(type_args, err_index)
+	{
+		var arg_i = 0
+		while arg_i < ints.length(type_args); arg_i += 1 {
+			const arg = ints.at(type_args, arg_i)
+			if (type_pool.at(arg).name as int) == N_anon_enum && has_number(ints.length_or_none(type_pool.at(arg).enum_cases)) {
+				ints.set(type_args, arg_i, materialize_anon_enum_type(arg, status))
+			}
+
+		}
+	}
+	if (type_pool.at(raw_err_slot).name as int) != N_anon_enum || !has_number(ints.length_or_none(type_pool.at(raw_err_slot).enum_cases)) {
+		return
+	}
+	const materialized = ints.at(type_args, err_index)
+	// The generated enum must resolve as the error side: a composed set is a
+	// composition over NAMED members (the gate checks each), while an
+	// anonymous error set IS an error enum — stamp it so the `!`-gate and the
+	// flat-arm rewrite accept it.
+	const generated = (if (type_pool.at(materialized).name as int) != N_anon_enum -> materialize_result_anon_slots__find_last(
+		status_pool.at(status).enums,
+		materialized,
+	) else -> 0)
+	if generated != 0 {
+		if type_pool.at(raw_err_slot).is_composed_error_set {
+			enum_node_pool.edit(generated).is_composed_error_set = true
+		} else {
+			enum_node_pool.edit(generated).is_error = true
+		}
+	}
+	// Parse stamped the RAW anon object as the member (a clone of the
+	// function holds a copy of it); point it at the materialized type
+	// (lifting and widening resolve members by name).
+	const int members = function_node_pool.at(func_).result_error_types
+	if ints.length_or_none(members) == 1 && (ints.at(
+		members,
+		0,
+	) == raw_err_slot || (type_pool.at(ints.at(members, 0)).name as int) == N_anon_enum) {
+		function_node_pool.edit(func_).result_error_types = ints.with(
+			ints.new(),
+			materialized,
+		) as int32
+	}
+}
+
+pub func materialize_result_anon_slots__find_last = (int list, int materialized, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(materialized).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

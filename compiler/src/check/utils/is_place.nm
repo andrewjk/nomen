@@ -1,0 +1,17 @@
+import System
+import runtime
+
+// A variable or a field read (`a`, `h.xs`, `h.inner.xs`).
+pub func is_place = (int node, out bool) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		return regexes.test(
+			regex(98, "^[A-Za-z_]\\w*$", ""),
+			strs.text(node_pool.at(node).value_text),
+		)
+	}
+	if (node_pool.at(node).node_type as int) != N_access {
+		return false
+	}
+	const access = node
+	return (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field && is_place(node_pool.at(access).target)
+}

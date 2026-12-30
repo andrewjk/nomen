@@ -1,0 +1,613 @@
+import System
+import runtime
+
+// A last sweep for instructions nothing reads.
+//
+// The folding passes leave their inputs behind: `mov x3, #8` after its
+// `mul` became a shifted address, `mov w2, w15` after its compare read w15
+// directly, an `add x0, x7, #104` whose loads now name x7. The earlier
+// dead-move passes only take register copies, and several folds run after
+// them.
+//
+// Deletes an instruction that only computes a value (register arithmetic,
+// moves, address formation, plain loads) into x0–x17 when exact liveness
+// says no path reads it, or only to compute values nothing reads.
+// A pair load with one half unread becomes a load of the other.
+// Flag-setting ops, stores, calls, branches and
+// writeback addresses stay. Callee-saved registers stay too: the liveness
+// model doesn't count their restore as a use of the caller's value.
+//
+// Frame slots go the same way: a slot whose loads feed nothing but stores
+// back into such slots holds nothing anyone reads, so its loads and stores
+// all go (an inlined loop leaves one: its scan variable homed in the frame,
+// loaded before the loop and stored after it, read by neither). See
+// dead_slots for the conditions.
+//
+// Kill-switch: `set_late_dce_enabled(false)`; the slot half alone,
+// `set_dead_slots_enabled(false)`.
+pub var late_dce_on = false
+pub var dead_slots_on = false
+pub var PURE = 0
+pub var PAIR_LOAD_RE__build_aarch64_asm_late_dce = 0
+pub const STP_FRAME__build_aarch64_asm_late_dce = "stp x29, x30, [sp, #-16]!"
+pub var FRAME_LINES = 0
+pub var SLOT_RE = 0
+pub var X29_MEM_RE = 0
+
+pub func init_build_aarch64_asm_late_dce = () {
+	late_dce_on = true
+	dead_slots_on = true
+	var brief1 = LentStrs(id = 0)
+	PURE = add_strs(
+		dicts.new(),
+		brief1.hold(text_split(
+			"mov movz movn movk mvn neg add sub and orr eor bic lsl lsr asr ror mul madd msub smulh umulh " + "sdiv udiv ubfx sbfx ubfiz sbfiz sxtb sxth sxtw uxtb uxth uxtw cset csel cinc csinc csinv csneg " + "clz rbit rev adr adrp ldr ldur ldrb ldrh ldrsb ldrsh ldrsw",
+			" ",
+		)),
+	)
+	PAIR_LOAD_RE__build_aarch64_asm_late_dce = regex(
+		575,
+		"^(\\s*)ldp (x\\d+), (x\\d+), \\[(x\\d+|sp)(?:, #(\\d+))?\\]\\s*(?://.*)?$",
+		"",
+	)
+	FRAME_LINES = dicts.of_keys(strs.place(STP_FRAME__build_aarch64_asm_late_dce), N_1579, N_1534)
+	SLOT_RE = regex(576, "^(ldr|str) (x\\d+|xzr), \\[x29(?:, #(\\d+))?\\]$", "")
+	X29_MEM_RE = regex(320, "\\[x29(?:, #(-?\\d+))?\\]", "")
+}
+
+pub func late_dce_enabled = (out bool) {
+	return late_dce_on
+}
+
+pub func set_late_dce_enabled = (bool enabled_) {
+	late_dce_on = enabled_
+}
+
+pub func dead_slots_enabled = (out bool) {
+	return dead_slots_on
+}
+
+// The frame-slot half alone (see dead_slots).
+pub func set_dead_slots_enabled = (bool enabled_) {
+	dead_slots_on = enabled_
+}
+
+pub func dead_def = (int instr, int live, out bool) {
+	if !dicts.has_id(PURE, asm_label_pool.at(instr).op) {
+		return false
+	}
+	if has_writeback_mem__some(asm_label_pool.at(instr).operands) {
+		return false
+	}
+	const defs_ = exact_defs(instr)
+	const lent_defs_ = LentStrs(id = defs_)
+	if strs.length(defs_) != 1 {
+		return false
+	}
+	const m = regexes.exec(regex(461, "^[xw](\\d+)$", ""), strs.at(defs_, 0).copy())
+	const lent_m = LentStrs(id = m)
+	return m != 0 && text_to_number(strs.at(m, 1)) <= 17 && !xw_live(live, "x\{strs.at(m, 1)}")
+}
+
+// What to put in place of a pair load (a string's pointer and length) when
+// nothing reads one half, or either: the other half's load, or "" for none.
+pub func narrowed_pair = (string line, int live, out string) {
+	const m = regexes.exec(PAIR_LOAD_RE__build_aarch64_asm_late_dce, line)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return NO_STR.copy()
+	}
+	const indent_ = strs.at(m, 1).copy()
+	const first = strs.at(m, 2).copy()
+	const second = strs.at(m, 3).copy()
+	const base = strs.at(m, 4).copy()
+	const at_ = (if strs.place_at(m, 5) != 0 -> text_to_number(strs.at(m, 5)) else -> 0)
+	if narrowed_pair__unread(live, first) {
+		return (if narrowed_pair__unread(
+			live,
+			second,
+		) -> "" else -> "\{indent_}ldr \{second}, [\{base}, #\{at_ + 8}]")
+	}
+	return (if narrowed_pair__unread(
+		live,
+		second,
+	) -> "\{indent_}ldr \{first}, [\{base}, #\{at_}]" else -> NO_STR.copy())
+}
+
+pub func narrowed_pair__unread = (int live, string reg, out bool) {
+	return text_to_number(text_slice(reg, 1)) <= 17 && !xw_live(live, reg)
+}
+
+// late_dce over lines: returns `input` itself when nothing changed.
+pub func late_dce_lines = (int input, out int) {
+	const lines = (if late_dce_on -> mixed.strings(with_call_reads(
+		input,
+		(out int) => mixed.strs(late_dce_lines__each(input), KIND_TEXT),
+	)) else -> input)
+	// The facts have no reader after this.
+	return (if late_dce_lines__some(lines) -> late_dce_lines__filter(lines) else -> lines)
+}
+
+pub func late_dce_lines__each = (int input, out int) {
+	return sweep__build_aarch64_asm_late_dce((if dead_slots_on -> dead_slots(input) else -> input))
+}
+
+pub func late_dce_lines__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		if is_fact_line(strs.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func late_dce_lines__filter = (int list, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if !is_fact_line(l) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+// late_dce without the frame slots, for passes that leave unread values.
+pub func drop_unread_lines = (int input, out int) {
+	return (if late_dce_on -> mixed.strings(with_call_reads(
+		input,
+		(out int) => mixed.strs(drop_unread_lines__each(input), KIND_TEXT),
+	)) else -> input)
+}
+
+pub func drop_unread_lines__each = (int input, out int) {
+	return sweep__build_aarch64_asm_late_dce(input)
+}
+
+pub func sweep__build_aarch64_asm_late_dce = (int input, out int) {
+	var drop = Dict()
+	var narrowed_ = Dict()
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const start = tuple_nn_pool.at(parts_).f0
+		const end = tuple_nn_pool.at(parts_).f1
+		const chunk = strs.slice_places(input, start, end)
+		const a = analyze_cfg(strs.join_places(chunk, "\n"))
+		if a == 0 {
+			continue
+		}
+		// Liveness solved up from nothing, where the operands of a result
+		// nobody reads don't count as read: a value that only feeds itself
+		// around a loop (`mov x4, x13` … `mov x13, x4`) never becomes live.
+		const live_in = compute_live_in__map(analysis_pool.at(a).blocks)
+		const lent_live_in = LentInts(id = live_in)
+		{
+			var again = true
+			while again {
+				again = false
+				{
+					var bi = ints.length(analysis_pool.at(a).blocks) - 1
+					while bi >= 0; bi -= 1 {
+						const live = sweep__build_aarch64_asm_late_dce__walk(
+							a,
+							live_in,
+							chunk,
+							ref drop,
+							start,
+							ref narrowed_,
+							bi,
+						)
+						if sweep__build_aarch64_asm_late_dce__some(live, live_in, bi) {
+							again = true
+						}
+						ints.set(live_in, bi, live)
+
+					}
+				}
+
+			}
+		}
+		{
+			var bi2 = 0
+			while bi2 < ints.length(analysis_pool.at(a).blocks); bi2 += 1 {
+				const unused = sweep__build_aarch64_asm_late_dce__walk(
+					a,
+					live_in,
+					chunk,
+					ref drop,
+					start,
+					ref narrowed_,
+					bi2,
+					true,
+				)
+
+			}
+		}
+	}
+	if drop.size() == 0 && narrowed_.size() == 0 {
+		return input
+	}
+	var brief1 = LentStrs(id = 0)
+	return call_frame_lines__filter(
+		brief1.hold(sweep__build_aarch64_asm_late_dce__map(input, narrowed_)),
+		drop,
+	)
+}
+
+pub func sweep__build_aarch64_asm_late_dce__walk = (
+	int a,
+	int live_in,
+	List<int> chunk,
+	ref Dict drop,
+	int start,
+	ref Dict narrowed_,
+	int bi,
+	bool last = false,
+	out int
+) {
+	const blk = ints.at(analysis_pool.at(a).blocks, bi)
+	const live = ints.of_length(MASK_WORDS, 0)
+	const int list = block_pool.at(blk).succ
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.number_at(list, i)
+		mask_or(live, ints.at(live_in, s))
+	}
+	{
+		var i2 = block_pool.at(blk).end
+		while i2 >= block_pool.at(blk).start; i2 -= 1 {
+			if strs.place_at(analysis_pool.at(a).kind, i2) != N_instr {
+				continue
+			}
+			const instr = ints.at(analysis_pool.at(a).parsed, i2)
+			if instr == 0 {
+				const unused = ints.fill(live, 0xffffffff)
+				continue
+			}
+			const pair = (if (asm_label_pool.at(instr).op as int) == N_ldp -> narrowed_pair(
+				strs.text(chunk.at_or(i2, 0)).copy(),
+				live,
+			) else -> NO_STR.copy())
+			if pair == "" || dead_def(instr, live) {
+				if last {
+					drop.add_id(start + i2)
+				}
+				continue
+			}
+			if last && has_text(pair) {
+				narrowed_.set_id(start + i2, strs.place(pair))
+			}
+			transfer_mask(instr, live, 0, analysis_pool.at(a).unread)
+
+		}
+	}
+	return live
+}
+
+pub func sweep__build_aarch64_asm_late_dce__some = (int list, int live_in, int bi, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const w = ints.number_at(list, i)
+		const k = i
+		if w != ints.number_at(ints.at(live_in, bi), k) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func sweep__build_aarch64_asm_late_dce__map = (int list, Dict narrowed_, out int) {
+	var kept = ""
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const line = strs.at(list, i).copy()
+		const i2 = i
+		strs.push(
+			made,
+			(if keep_some(
+				ref kept,
+				strs.text(narrowed_.get_id(i2)),
+			) -> kept.copy() else -> line.copy()),
+		)
+	}
+	return made
+}
+
+pub func code_of__build_aarch64_asm_late_dce = (string line, out string) {
+	const t = text_trim(line)
+	const c = t.index_of("//")
+	return (if c < 0 -> t.copy() else -> text_trim(text_slice(t, 0, c)))
+}
+
+// Bytes an access through `[x29, #off]` may touch: its offset, and 16 to
+//  cover a pair or a q register (wider is never an 8-byte slot's concern).
+pub func touched = (int off, out int) {
+	return new_tuple_nn(off, off + 16)
+}
+
+// Frame slots nothing reads, removed with every load and store of them.
+//
+// In each framed function (its whole extent, past `ret`s and mid-body
+// `.p2align`s), a slot is a candidate when every line that names x29 other
+// than the frame lines is an exact 8-byte `ldr`/`str xN, [x29, #k]`, none
+// other overlaps it, and nothing forms an address from x29 or sp
+// (`add`/`mov` of either, or a non-writeback `[sp, …]` access that could
+// alias a slot): then only those lines touch its bytes. Loads must target
+// x0–x17, as the sweep's own deletions do.
+//
+// The candidates whose loads are all dead, counting stores into candidate
+// slots as no reads, are taken; a candidate with a live load drops out and
+// the check runs again, until it holds for every slot left. What remains
+// never reaches anything outside those slots, so their lines go.
+pub func dead_slots = (int input, out int) {
+	if !dead_slots__some(input) {
+		return input
+	}
+	var names_ = 0
+	var drop = Dict()
+	{
+		var p = 0
+		while p < strs.length(input); p += 1 {
+			if code_of__build_aarch64_asm_late_dce(strs.at(
+				input,
+				p,
+			)) != STP_FRAME__build_aarch64_asm_late_dce {
+				continue
+			}
+			if names_ == 0 {
+				names_ = dicts.renew(names_, function_names(input))
+			}
+			const end = function_end(input, p, names_)
+			take_dead_slots(input, p, end, ref drop)
+			p = end - 1
+
+		}
+	}
+	return (if drop.size() != 0 -> call_frame_lines__filter(input, drop) else -> input)
+}
+
+pub func dead_slots__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if l.contains("[x29") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func take_dead_slots = (int input, int start, int end, ref Dict drop) {
+	var slots = Dict()
+	var others = List<int>()
+	{
+		var i = start
+		while i < end; i += 1 {
+			const t = code_of__build_aarch64_asm_late_dce(strs.at(input, i))
+			if t == "" || dicts.has_id(FRAME_LINES, strs.find_place(t)) {
+				continue
+			}
+			if t.contains("\n") {
+				return
+			}
+			if regexes.test(regex(577, "\\b(?:add|sub|mov|orr) x\\d+, (?:x29|sp)\\b", ""), t) {
+				return
+			}
+			if regexes.test(
+				regex(578, "\\[sp(?:, #\\d+)?\\](?!!)", ""),
+				t,
+			) && !regexes.test(regex(579, "\\[sp\\], #", ""), t) {
+				return
+			}
+			if !regexes.test(regex(580, "\\b(?:x29|w29|fp)\\b", ""), t) {
+				continue
+			}
+			const m = regexes.exec(SLOT_RE, t)
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				const off = (if strs.place_at(m, 3) != 0 -> text_to_number(strs.at(m, 3)) else -> 0)
+				var slot = slots.get_id(off)
+				if slot == 0 {
+					slots.set_id(
+						off,
+						keep(
+							ref slot,
+							make_loads_stores_rec_loads_stores(
+								loads = ints.brief(ints.new()),
+								stores = ints.brief(ints.new()),
+							),
+						),
+					)
+				}
+				ints.push(
+					(if strs.place_at(
+						m,
+						1,
+					) == N_ldr -> (loads_stores_rec_pool.at(slot).loads as int) else -> (loads_stores_rec_pool.at(slot).stores as int)),
+					i,
+				)
+				if strs.place_at(
+					m,
+					1,
+				) == N_ldr && !regexes.test(regex(581, "^x(?:\\d|1[0-7])$", ""), strs.at(m, 2)) {
+					ints.push(loads_stores_rec_pool.at(slot).loads, -1)
+				}
+				continue
+			}
+			const mm = regexes.exec(X29_MEM_RE, t)
+			const lent_mm = LentStrs(id = mm)
+			if mm == 0 || t.index_of("x29") != t.last_index_of("x29") {
+				return
+			}
+			others.push(touched((if strs.place_at(
+				mm,
+				1,
+			) != 0 -> text_to_number(strs.at(mm, 1)) else -> 0)))
+
+		}
+	}
+	var candidates = Dict()
+	var entry = slots.next(-1)
+	while entry >= 0; entry = slots.next(entry) {
+		const off2 = slots.key_id(entry)
+		const slot2 = slots.value(entry)
+		if ints.includes(loads_stores_rec_pool.at(slot2).loads, -1) {
+			continue
+		}
+		if local_slots__some(others, off2) {
+			continue
+		}
+		if take_dead_slots__some(slots.key_list(), off2) {
+			continue
+		}
+		candidates.add_id(off2)
+	}
+	while candidates.size() > 0 {
+		var blank = Dict()
+		var entry2 = candidates.next(-1)
+		while entry2 >= 0; entry2 = candidates.next(entry2) {
+			const off3 = candidates.key_id(entry2)
+			const int list = loads_stores_rec_pool.at(slots.get_id(off3)).stores
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const i3 = ints.number_at(list, i2)
+				blank.add_id(i3)
+			}
+		}
+		const live_loads = live_slot_loads(input, start, end, blank)
+		const lent_live_loads = LentDict(id = live_loads)
+		if live_loads == 0 {
+			return
+		}
+		var changed = false
+		var entry3 = candidates.next(-1)
+		while entry3 >= 0; entry3 = candidates.next(entry3) {
+			const off4 = candidates.key_id(entry3)
+			if take_dead_slots__some_2(
+				loads_stores_rec_pool.at(slots.get_id(off4)).loads,
+				live_loads,
+			) {
+				const unused4 = candidates.delete_id(off4)
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	var entry4 = candidates.next(-1)
+	while entry4 >= 0; entry4 = candidates.next(entry4) {
+		const off5 = candidates.key_id(entry4)
+		const slot3 = slots.get_id(off5)
+		const list2 = list_joined(
+			ints.to_list(loads_stores_rec_pool.at(slot3).loads),
+			ints.to_list(loads_stores_rec_pool.at(slot3).stores),
+		)
+		var i4 = 0
+		while i4 < list2.length; i4 += 1 {
+			const i5 = list2.at_or(i4, NO_INT)
+			drop.add_id(i5)
+		}
+	}
+}
+
+pub func take_dead_slots__some = (List<int> list, int off, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, NO_INT)
+		if o != off && o < (off + 8) && off < (o + 8) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func take_dead_slots__some_2 = (int list, int live_loads, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = ints.number_at(list, i)
+		if dicts.has_id(live_loads, i2) {
+			return true
+		}
+	}
+	return false
+}
+
+// The lines in [start, end) that load a register live right after them,
+//  with the lines in `blank` read as nothing; null when the CFG can't be
+//  modelled.
+pub func live_slot_loads = (int input, int start, int end, Dict blank, out int) {
+	const text = live_slot_loads__map(strs.slice_places(input, start, end), blank, start)
+	const lent_text = LentStrs(id = text)
+	const live_loads = dicts.new()
+	const list = function_chunk_bounds(text)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const cs = tuple_nn_pool.at(parts_).f0
+		const ce = tuple_nn_pool.at(parts_).f1
+		const lo = start + cs
+		const chunk = strs.slice_places(text, cs, ce)
+		const a = analyze_cfg(strs.join_places(chunk, "\n"))
+		if a == 0 {
+			return 0
+		}
+		{
+			var bi = ints.length(analysis_pool.at(a).blocks) - 1
+			while bi >= 0; bi -= 1 {
+				const blk = ints.at(analysis_pool.at(a).blocks, bi)
+				const live = ints.of_length(MASK_WORDS, 0)
+				const lent_live = LentInts(id = live)
+				const int list2 = block_pool.at(blk).succ
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const s = ints.number_at(list2, i2)
+					mask_or(live, ints.at(analysis_pool.at(a).live_in, s))
+				}
+				{
+					var i3 = block_pool.at(blk).end
+					while i3 >= block_pool.at(blk).start; i3 -= 1 {
+						if strs.place_at(analysis_pool.at(a).kind, i3) != N_instr {
+							continue
+						}
+						const instr = ints.at(analysis_pool.at(a).parsed, i3)
+						if instr == 0 {
+							const unused = ints.fill(live, 0xffffffff)
+							continue
+						}
+						const m = regexes.exec(
+							SLOT_RE,
+							code_of__build_aarch64_asm_late_dce(strs.text(chunk.at_or(i3, 0))),
+						)
+						const lent_m = LentStrs(id = m)
+						if m != 0 && strs.place_at(m, 1) == N_ldr && xw_live(live, strs.at(m, 2)) {
+							const unused2 = dicts.add_id(live_loads, lo + i3)
+						}
+						transfer_mask(instr, live, 0, analysis_pool.at(a).unread)
+
+					}
+				}
+
+			}
+		}
+	}
+	return live_loads
+}
+
+pub func live_slot_loads__map = (List<int> list, Dict blank, int start2, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		const i2 = i
+		strs.push(made, (if blank.has_id(start2 + i2) -> "" else -> l.copy()))
+	}
+	return made
+}

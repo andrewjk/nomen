@@ -1,0 +1,15 @@
+import System
+import runtime
+
+// Storage width of a value of `type` in bytes, derived from the
+// built-in type table (see BuiltInTypeInfo.bytes). Non-built-in names are
+// structs/enums/generics — 8 unless overridden by struct layout. `string`
+// is the fat 16-byte { char* ptr; long long len; } pair; in registers it rides
+// as a consecutive (ptr, len) pair — the same ABI `view T` uses.
+pub func aarch64_size = (int type_, out int) {
+	if type_ == N_string {
+		return 16
+	}
+	const info = get_built_in_type(type_)
+	return (if built_in_type_info_pool.at(info).bytes != NO_INT -> built_in_type_info_pool.at(info).bytes else -> 8)
+}

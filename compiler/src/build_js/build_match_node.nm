@@ -1,0 +1,136 @@
+import System
+import runtime
+
+// `match` as a statement: an if/else chain over a hoisted scrutinee. Enum
+//  cases test the tag and bind the payload positionally.
+pub func build_match_statement = (int node, int status) {
+	emit_match(node, status, false)
+}
+
+// `match` in expression position: an IIFE whose branches return.
+pub func build_match_expression = (int node, int status, out string) {
+	return capture_expression(status, func() {
+			build_match_expression__each(node, status)
+		})
+}
+
+pub func build_match_expression__each = (int node, int status) {
+	emit_match(node, status, true)
+}
+
+// `Enum_case`, for a case written `.case` or in full as `Enum.case`.
+pub func flattened_case_name = (int match_value, out string) {
+	if (node_pool.at(match_value).node_type as int) == N_value {
+		return strs.text(node_pool.at(match_value).value_text).copy()
+	}
+	if (node_pool.at(match_value).node_type as int) != N_access {
+		return NO_STR.copy()
+	}
+	const int target = node_pool.at(match_value).target
+	const int access = node_pool.at(match_value).access
+	if (node_pool.at(target).node_type as int) != N_value || (node_pool.at(access).node_type as int) != N_access_field {
+		return NO_STR.copy()
+	}
+	return "\{strs.text(node_pool.at(target).value_text)}_\{strs.text(node_pool.at(access).name)}"
+}
+
+pub func emit_match = (int node, int status, bool value_mode) {
+	var kept = ""
+	const temp = next_temp(status, "match")
+	emit(status, "{")
+	status_pool.edit(status).indent += 1
+	const scrutinee = expr(node_pool.at(node).value, status)
+	emit(status, "const \{temp} = \{scrutinee};")
+	var index = -1
+	const int list = node_extra_pool.at(node).cases_list
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		index += 1
+		const match_case = ints.at(list, i)
+		const case_name = flattened_case_name(node_extra_pool.at(match_case).match_value)
+		const enum_hit = (if has_text(case_name) -> find_enum_case(
+			status_pool.at(status).enums,
+			case_name,
+		) else -> 0)
+		const condition = (if enum_hit != 0 -> "\{temp}.$tag === \{enum_node_case_index_rec_pool.at(enum_hit).case_index}" else -> "\{temp} === \{expr(node_extra_pool.at(match_case).match_value, status)}")
+		emit(status, "\{(if index == 0 -> "if" else -> "else if")} (\{condition}) {")
+		const int outer_ref_params = status_pool.at(status).ref_params
+		const ref_params = dicts.duplicate(outer_ref_params)
+		status_pool.edit(status).ref_params = ref_params as int32
+		status_pool.edit(status).indent += 1
+		if enum_hit != 0 {
+			const case_def = ints.at(
+				node_extra_pool.at((enum_node_case_index_rec_pool.at(enum_hit).enum_node as int)).cases_list,
+				enum_node_case_index_rec_pool.at(enum_hit).case_index,
+			)
+			var i2 = -1
+			const int list2 = node_shared_pool.at(match_case).params_texts
+			var i3 = 0
+			while i3 < strs.length(list2); i3 += 1 {
+				i2 += 1
+				const param_place = strs.place_at(list2, i3)
+				const param = strs.text(param_place).copy()
+				const field = (if keep_some(
+					ref kept,
+					strs.text(node_pool.at(ints.at(node_shared_pool.at(case_def).params, i2)).name),
+				) -> kept.copy() else -> "$\{i2}")
+				const name = js_name(param)
+				if strs.includes_place(node_extra_pool.at(match_case).lent_params, param_place) {
+					// The arm changes it: write through to the payload, as a
+					// `ref` parameter does to its box.
+					const place_ = "\{temp}.\{field}"
+					emit(
+						status,
+						"const __ref_\{name} = { get v() { return \{place_}; }, set v(x) { \{place_} = x; } };",
+					)
+					emit(status, "let \{name} = __ref_\{name}.v;")
+					const unused = dicts.add_id(ref_params, strs.place(name))
+					continue
+				}
+				const int type_name_ = type_pool.at((node_pool.at(ints.at(
+					node_shared_pool.at(case_def).params,
+					i2,
+				)).type_ as int)).name
+				const value = (if is_value_struct__build_js_types(
+					type_name_,
+					status,
+				) -> "__copy(\{temp}.\{field})" else -> "\{temp}.\{field}")
+				const unused2 = dicts.delete_id(ref_params, strs.find_place(name))
+				emit(status, "let \{name} = \{value};")
+			}
+		}
+		var brief1 = LentInts(id = 0)
+		branch_body(
+			(if node_shared_pool.at((node_extra_pool.at(match_case).branch as int)).statements != 0 -> (node_shared_pool.at((node_extra_pool.at(match_case).branch as int)).statements as int) else -> brief1.hold(ints.new())),
+			status,
+			value_mode,
+		)
+		status_pool.edit(status).ref_params = outer_ref_params as int32
+		status_pool.edit(status).indent -= 1
+		emit(status, "}")
+	}
+	// A match whose arms were all lowered into its catch-all (rich
+	// patterns, check/utils/match_patterns.ts) is just that body.
+	emit(status, (if ints.length(node_extra_pool.at(node).cases_list) == 0 -> "{" else -> "else {"))
+	status_pool.edit(status).indent += 1
+	switch {
+		case node_shared_pool.at(node).else_branch != 0 {
+			var brief2 = LentInts(id = 0)
+			branch_body(
+				(if node_shared_pool.at((node_shared_pool.at(node).else_branch as int)).statements != 0 -> (node_shared_pool.at((node_shared_pool.at(node).else_branch as int)).statements as int) else -> brief2.hold(ints.new())),
+				status,
+				value_mode,
+			)
+		}
+		case value_mode {
+			emit(status, "return __unsupported(\"match: no matching case\");")
+		}
+		case _ {
+			emit(status, "__panic(\"no matching match case\");")
+		}
+	}
+	status_pool.edit(status).indent -= 1
+	emit(status, "}")
+	status_pool.edit(status).indent -= 1
+	emit(status, "}")
+}

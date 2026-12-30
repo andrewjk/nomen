@@ -1,0 +1,267 @@
+import System
+import build_common
+import runtime
+
+// A value read back soon after it was stored stays in a register.
+//
+// A `ref int` a function steps twice (a random number's seed, a parser's
+// position) is stored and then loaded again, and the load waits for the store:
+//
+//     str x0, [x22]                 str x0, [x22]
+//     asr x0, x0, #16               mov x9, x0
+//     …                      →      asr x0, x0, #16
+//     ldr x0, [x22]                 …
+//                                   mov x0, x9
+//
+// The store stays. Between the two, on the straight line from one to the other
+// (branches may leave it, nothing may join it):
+//
+// - nothing writes the base register, and the only other stores are through the
+//   same base to other words;
+// - nothing calls;
+// - the copy's register isn't named, and it is dead at the store on every path.
+//
+// With the stored register itself unchanged at the load, no copy is needed.
+//
+// Kill-switch: `set_store_carry_enabled(false)`.
+pub var store_carry_on = false
+pub var STORE_RE__build_aarch64_asm_store_carry = 0
+pub var LOAD_RE__build_aarch64_asm_store_carry = 0
+pub var FREE_REGS__build_aarch64_asm_store_carry = 0
+// Instructions that neither store, call nor leave for good.
+pub var PLAIN_RE__build_aarch64_asm_store_carry = 0
+pub const MAX_LINES__build_aarch64_asm_store_carry = 40
+
+pub func init_build_aarch64_asm_store_carry = () {
+	store_carry_on = true
+	STORE_RE__build_aarch64_asm_store_carry = regex(
+		808,
+		"^str (x\\d+), \\[(x\\d+)(?:, #(\\d+))?\\]$",
+		"",
+	)
+	LOAD_RE__build_aarch64_asm_store_carry = regex(
+		229,
+		"^ldr (x\\d+), \\[(x\\d+)(?:, #(\\d+))?\\]$",
+		"",
+	)
+	FREE_REGS__build_aarch64_asm_store_carry = strs.of_places(
+		N_x9,
+		N_x10,
+		N_x11,
+		N_x12,
+		N_x13,
+		N_x14,
+		N_x15,
+		N_x7,
+		N_x6,
+		N_x5,
+		N_x4,
+		N_x3,
+	)
+	PLAIN_RE__build_aarch64_asm_store_carry = regex(
+		809,
+		"^(?:add|sub|and|orr|eor|bic|lsl|lsr|asr|mul|madd|msub|neg|negs|mvn|smulh|umulh|sdiv|udiv|ubfx|sbfx|sxt[bhw]|uxt[bh]|cmp|cmn|tst|csel|cset|cinc|cneg|csinc|csneg|clz|rbit|mov|movz|movn|movk|adr|adrp|ldr|ldrb|ldrh|ldrsw|ldrsb|ldrsh|ldur|b\\.\\w+|cbn?z|tbn?z) ",
+		"",
+	)
+}
+
+pub func set_store_carry_enabled = (bool enabled_) {
+	store_carry_on = enabled_
+}
+
+// store_carry over lines: returns `input` itself when nothing changed.
+pub func store_carry_lines = (int input, out int) {
+	if !store_carry_on {
+		return input
+	}
+	const t = cold_blocks_lines__map(input)
+	const lent_t = LentStrs(id = t)
+	const out_ = strs.duplicate(input)
+	const lent_out_ = LentStrs(id = out_)
+	const labels = dicts.new()
+	const lent_labels = LentDict(id = labels)
+	var twice = Dict()
+	var i = -1
+	var i2 = 0
+	while i2 < strs.length(t); i2 += 1 {
+		i += 1
+		const l = strs.at(t, i2).copy()
+		const m = regexes.exec(LABEL_RE, l)
+		const lent_m = LentStrs(id = m)
+		if m == 0 {
+			continue
+		}
+		if dicts.has_id(labels, strs.place_at(m, 1)) {
+			twice.add_id(strs.place_at(m, 1))
+		}
+		const unused2 = dicts.set_id(labels, strs.place_at(m, 1), i)
+	}
+	var entry = twice.next(-1)
+	while entry >= 0; entry = twice.next(entry) {
+		const name = twice.key_id(entry)
+		const unused3 = dicts.delete_id(labels, name)
+	}
+	var changed = false
+	{
+		var i3 = 0
+		while i3 < strs.length(t); i3 += 1 {
+			const store = regexes.exec(
+				STORE_RE__build_aarch64_asm_store_carry,
+				strs.at(t, i3).copy(),
+			)
+			const lent_store = LentStrs(id = store)
+			if store == 0 {
+				continue
+			}
+			const value = strs.at(store, 1).copy()
+			const base = strs.at(store, 2).copy()
+			const at_ = (if strs.place_at(
+				store,
+				3,
+			) != 0 -> text_to_number(strs.at(store, 3)) else -> 0)
+			const load = find_load(t, i3, base, at_, value)
+			if load == 0 {
+				continue
+			}
+			var brief1 = LentStrs(id = 0)
+			const dest = strs.at(
+				brief1.hold(regexes.exec(
+					LOAD_RE__build_aarch64_asm_store_carry,
+					strs.at(t, line_kept_rec_pool.at(load).line).copy(),
+				)),
+				1,
+			).copy()
+			if line_kept_rec_pool.at(load).kept {
+				strs.set(
+					t,
+					line_kept_rec_pool.at(load).line,
+					(if dest == value -> "" else -> "mov \{dest}, \{value}"),
+				)
+				strs.set_place(
+					out_,
+					line_kept_rec_pool.at(load).line,
+					strs.place_at(t, line_kept_rec_pool.at(load).line),
+				)
+				changed = true
+				continue
+			}
+			const between = strs.join_places(
+				strs.slice_places(t, i3, line_kept_rec_pool.at(load).line + 1),
+				"\n",
+			)
+			const free = store_carry_lines__find(
+				FREE_REGS__build_aarch64_asm_store_carry,
+				between,
+				t,
+				labels,
+				i3,
+			)
+			if !has_text(free) {
+				continue
+			}
+			// Both views gain the copy without shifting the lines: the walk above
+			// reads a line at a time, so it goes on the store's own line in `out`
+			// and its register is taken for the lines between in `t`.
+			strs.set(out_, i3, "\{strs.at(out_, i3)}\nmov \{free}, \{value}")
+			strs.set(out_, line_kept_rec_pool.at(load).line, "mov \{dest}, \{free}")
+			strs.set_place(
+				t,
+				line_kept_rec_pool.at(load).line,
+				strs.place_at(out_, line_kept_rec_pool.at(load).line),
+			)
+			changed = true
+
+		}
+	}
+	return (if changed -> flat_lines(sign_fixups__filter(out_, input)) else -> input)
+}
+
+pub func store_carry_lines__find = (
+	int list,
+	string between,
+	int t,
+	int labels,
+	int i2,
+	out string
+) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.at(list, i).copy()
+		const held = reg_probe(r)
+		if !regexes.test(
+			regexes.compile("\\b[xw]\{text_slice(r, 1)}\\b", ""),
+			between,
+		) && dead_from(t, labels, i2 + 1, (string a0, string a1, out string) => call_held_ss_s(held, a0, a1)) {
+			return strs.at(list, i).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+// The load that reads back the store at line `i`, and whether the stored
+//  register still holds the value there.
+pub func find_load = (int t, int i, string base, int at_, string value, out int) {
+	if value == base {
+		return 0
+	}
+	var kept = true
+	{
+		var k = i + 1
+		var n = 0
+		while k < strs.length(t) && n < MAX_LINES__build_aarch64_asm_store_carry; k += 1 {
+			const text_place = strs.place_at(t, k)
+			const text = strs.text(text_place).copy()
+			if text_place == 1 {
+				continue
+			}
+			n += 1
+			const load = regexes.exec(LOAD_RE__build_aarch64_asm_store_carry, text)
+			const lent_load = LentStrs(id = load)
+			if load != 0 && base == strs.text(strs.place_at(
+				load,
+				2,
+			)) && (if strs.place_at(load, 3) != 0 -> text_to_number(strs.at(load, 3)) else -> 0) == at_ {
+				return make_line_kept_rec_line_kept(line = k, kept = kept)
+			}
+			const other = regexes.exec(STORE_RE__build_aarch64_asm_store_carry, text)
+			const lent_other = LentStrs(id = other)
+			if other != 0 {
+				if base != strs.text(strs.place_at(
+					other,
+					2,
+				)) || number_abs((if strs.place_at(other, 3) != 0 -> text_to_number(strs.at(other, 3)) else -> 0) - at_) < 8 {
+					return 0
+				}
+				continue
+			}
+			if !regexes.test(
+				PLAIN_RE__build_aarch64_asm_store_carry,
+				text,
+			) || regexes.test(regex(268, "\\]!|\\], #", ""), text) {
+				return 0
+			}
+			if regexes.test(regex(810, "^(?:b\\.|cbn?z|tbn?z)", ""), text) {
+				continue
+			}
+			const instr = parse_asm_instruction_shared(text, k + 1)
+			if instr == 0 {
+				return 0
+			}
+			const list = exact_defs(instr)
+			const lent_list = LentStrs(id = list)
+			var i2 = 0
+			while i2 < strs.length(list); i2 += 1 {
+				const d = strs.at(list, i2).copy()
+				const reg = regexes.replace(regex(418, "^w", ""), d, "x")
+				if reg == base {
+					return 0
+				}
+				if reg == value {
+					kept = false
+				}
+			}
+
+		}
+	}
+	return 0
+}

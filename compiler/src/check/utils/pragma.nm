@@ -1,0 +1,622 @@
+import System
+import runtime
+
+// Move one generated/folded member into a type body. Only fields and
+// methods are members; anything else (a raw block, a nested statement) is a
+// compile error — loud, never silently dropped.
+pub func distribute_member = (int member, int host, int status) {
+	switch {
+		case (node_pool.at(member).node_type as int) == N_declare {
+			ints.push(node_extra_pool.at(host).fields, member)
+		}
+		case (node_pool.at(member).node_type as int) == N_func {
+			ints.push(node_extra_pool.at(host).functions, member)
+		}
+		case _ {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"type_body_generates_members_only",
+				"only fields and methods can be generated at type-body scope",
+				node_pool.at(member).start,
+			)
+		}
+	}
+}
+
+// Fold a type body's `#if`/`#switch` member pragmas: the selected arm's
+// members distribute into the body, the pragma disappears. `#for` member
+// loops stay (they need the struct registry — expanded at the type's own
+// check). Runs from the check() pre-pass for every parsed type AND from
+// the comptime expansions for GENERATED types (whose bodies only exist
+// after the pre-pass ran).
+pub func fold_member_pragmas = (int host, int consts, int status) {
+	const int pragmas = node_extra_pool.at(host).member_pragmas
+	if pragmas == 0 || ints.length(pragmas) == 0 {
+		return
+	}
+	const kept = ints.new()
+	var i = 0
+	while i < ints.length(pragmas); i += 1 {
+		const pragma = ints.at(pragmas, i)
+		fold_pragma_ifs(mixed.node(pragma), consts, status)
+		if (node_pool.at(pragma).node_type as int) != N_pragma_if {
+			ints.push(kept, pragma)
+			continue
+		}
+		const inner = select_pragma_branch(pragma, consts, status)
+		var i2 = 0
+		while i2 < ints.length(inner); i2 += 1 {
+			const member = ints.at(inner, i2)
+			distribute_member(member, host, status)
+		}
+	}
+	put_node_member_pragmas(host, kept)
+}
+
+// Structurally evaluate a `#if` condition against the target constants.
+// Purely structural — there is no name resolution this early in check, so
+// `META.arch` is recognized by SHAPE (a `META` value node accessed as a
+// field), and anything else is an error naming the supported grammar.
+//
+// The grammar (the Comptime II "comptime integers + arithmetic" item):
+// `META.arch` / `META.platform` are comptime strings; int literals are
+// comptime ints; `+ - * / %` fold ints (division by zero is a compile
+// error, never a silent zero); comparisons `== != < <= > >=` produce bools
+// (`==`/`!=` compare same-kind values only); `&& || !` and parentheses
+// compose bools. There are no user identifiers — anything else is an error
+// naming the supported grammar.
+pub func evaluate_pragma_condition = (int node, int consts, out int) {
+	var kept = 0
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			{
+				const int value_place = node_pool.at(node).value_text
+				const value = strs.text(value_place).copy()
+				if value_place == N_true {
+					return make_ok_value_start_rec(
+						ok = true,
+						value = mixed.flag(true),
+						start = node_pool.at(node).start,
+					)
+				}
+				if value_place == N_false {
+					return make_ok_value_start_rec(
+						ok = true,
+						value = mixed.flag(false),
+						start = node_pool.at(node).start,
+					)
+				}
+				if value.starts_with("\"") && value.ends_with("\"") && value.length >= 2 {
+					return make_ok_value_start_rec(
+						ok = true,
+						value = mixed.text_at(strs.place(text_substring(
+							value,
+							1,
+							value.length - 1,
+						))),
+						start = node_pool.at(node).start,
+					)
+				}
+				if regexes.test(regex(67, "^-?\\d+$", ""), value) {
+					return make_ok_value_start_rec(
+						ok = true,
+						value = mixed.number(digits_value(value, 10)),
+						start = node_pool.at(node).start,
+					)
+				}
+				return make_ok_value_start_rec_2(
+					ok = false,
+					message = "Unsupported #if condition — expected a string/int literal, true, false, META.arch or META.platform",
+					start = node_pool.at(node).start,
+				)
+			}
+		}
+		case N_grouped {
+			{
+				return evaluate_pragma_condition(node_pool.at(node).value, consts)
+			}
+		}
+		case N_access {
+			{
+				const access = node
+				if (node_pool.at((node_pool.at(access).target as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(access).target as int)).value_text as int) == N_META && (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+					const int name_place = node_pool.at((node_pool.at(access).access as int)).name
+					const name = strs.text(name_place).copy()
+					if name_place == N_arch {
+						return make_ok_value_start_rec(
+							ok = true,
+							value = mixed.text_at(pragma_consts_pool.at(consts).arch),
+							start = node_pool.at(node).start,
+						)
+					}
+					if name_place == N_platform {
+						return make_ok_value_start_rec(
+							ok = true,
+							value = mixed.text_at(pragma_consts_pool.at(consts).platform),
+							start = node_pool.at(node).start,
+						)
+					}
+					return make_ok_value_start_rec_2(
+						ok = false,
+						message = "Unknown META field 'META.\{name}' — expected META.arch or META.platform",
+						start = node_pool.at(node).start,
+					)
+				}
+				return make_ok_value_start_rec_2(
+					ok = false,
+					message = "Unsupported #if condition — only META.arch and META.platform are compile-time values",
+					start = node_pool.at(node).start,
+				)
+			}
+		}
+		case N_op {
+			{
+				const op = node
+				if (operation_node_pool.at(op).op as int) == N_1028 {
+					// Prefix `!` parks its operand in both slots (parse_expression);
+					// reading right_value sees it either way.
+					const inner = evaluate_pragma_condition(node_pool.at(op).right_value, consts)
+					if !ok_value_start_rec_pool.at(inner).ok {
+						return inner
+					}
+					const inner_ok = require_boolean(inner, "!")
+					if !ok_value_start_rec_pool.at(inner_ok).ok {
+						return inner_ok
+					}
+					return make_ok_value_start_rec(
+						ok = true,
+						value = mixed.flag(!mixed.truthy(ok_value_start_rec_pool.at(inner).value)),
+						start = node_pool.at(node).start,
+					)
+				}
+				if (operation_node_pool.at(op).op as int) == N_1031 {
+					// Unary minus on a parenthesized operand (`-(2 + 3)`); a signed
+					// literal folds its sign into one token and never reaches here.
+					const inner2 = evaluate_pragma_condition(node_pool.at(op).right_value, consts)
+					if !ok_value_start_rec_pool.at(inner2).ok {
+						return inner2
+					}
+					if mixed.kind_at(ok_value_start_rec_pool.at(inner2).value) != N_number {
+						return make_ok_value_start_rec_2(
+							ok = false,
+							message = "unary '-' in a #if condition needs an int operand",
+							start = node_pool.at(node).start,
+						)
+					}
+					return make_ok_value_start_rec(
+						ok = true,
+						value = mixed.number((0 - mixed.as_number(ok_value_start_rec_pool.at(inner2).value))),
+						start = node_pool.at(node).start,
+					)
+				}
+				if (operation_node_pool.at(op).op as int) == N_840 || (operation_node_pool.at(op).op as int) == N_841 || (operation_node_pool.at(op).op as int) == N_981 || (operation_node_pool.at(op).op as int) == N_992 || (operation_node_pool.at(op).op as int) == N_993 {
+					const left = evaluate_pragma_condition(node_pool.at(op).left_value, consts)
+					if !ok_value_start_rec_pool.at(left).ok {
+						return left
+					}
+					const right = evaluate_pragma_condition(node_pool.at(op).right_value, consts)
+					if !ok_value_start_rec_pool.at(right).ok {
+						return right
+					}
+					if mixed.kind_at(ok_value_start_rec_pool.at(left).value) != N_number || mixed.kind_at(ok_value_start_rec_pool.at(right).value) != N_number {
+						return make_ok_value_start_rec_2(
+							ok = false,
+							message = "'#if' arithmetic ('\{strs.text(operation_node_pool.at(op).op)}') needs int operands — comptime strings only compose through == / !=",
+							start = node_pool.at(node).start,
+						)
+					}
+					if ((operation_node_pool.at(op).op as int) == N_992 || (operation_node_pool.at(op).op as int) == N_993) && mixed.same(
+						ok_value_start_rec_pool.at(right).value,
+						mixed.number(0),
+					) {
+						return make_ok_value_start_rec_2(
+							ok = false,
+							message = "compile-time division by zero in a #if condition",
+							start = node_pool.at(node).start,
+						)
+					}
+					match (operation_node_pool.at(op).op as int) {
+						case N_840 {
+							return make_ok_value_start_rec(
+								ok = true,
+								value = mixed.number(mixed.as_number(ok_value_start_rec_pool.at(left).value) + mixed.as_number(ok_value_start_rec_pool.at(right).value)),
+								start = node_pool.at(node).start,
+							)
+						}
+						case N_841 {
+							return make_ok_value_start_rec(
+								ok = true,
+								value = mixed.number(mixed.as_number(ok_value_start_rec_pool.at(left).value) - mixed.as_number(ok_value_start_rec_pool.at(right).value)),
+								start = node_pool.at(node).start,
+							)
+						}
+						case N_981 {
+							return make_ok_value_start_rec(
+								ok = true,
+								value = mixed.number(mixed.as_number(ok_value_start_rec_pool.at(left).value) * mixed.as_number(ok_value_start_rec_pool.at(right).value)),
+								start = node_pool.at(node).start,
+							)
+						}
+						case N_992 {
+							return make_ok_value_start_rec(
+								ok = true,
+								value = mixed.number(trunc_div(
+									mixed.as_number(ok_value_start_rec_pool.at(left).value),
+									mixed.as_number(ok_value_start_rec_pool.at(right).value),
+								)),
+								start = node_pool.at(node).start,
+							)
+						}
+						case _ {
+							return make_ok_value_start_rec(
+								ok = true,
+								value = mixed.number(modulo(
+									mixed.as_number(ok_value_start_rec_pool.at(left).value),
+									mixed.as_number(ok_value_start_rec_pool.at(right).value),
+								)),
+								start = node_pool.at(node).start,
+							)
+						}
+					}
+				}
+				if (operation_node_pool.at(op).op as int) == N_990 || (operation_node_pool.at(op).op as int) == N_991 || (operation_node_pool.at(op).op as int) == N_986 || (operation_node_pool.at(op).op as int) == N_987 || (operation_node_pool.at(op).op as int) == N_988 || (operation_node_pool.at(op).op as int) == N_989 {
+					const left2 = evaluate_pragma_condition(node_pool.at(op).left_value, consts)
+					if !ok_value_start_rec_pool.at(left2).ok {
+						return left2
+					}
+					const right2 = evaluate_pragma_condition(node_pool.at(op).right_value, consts)
+					if !ok_value_start_rec_pool.at(right2).ok {
+						return right2
+					}
+					if mixed.kind_at(ok_value_start_rec_pool.at(left2).value) != mixed.kind_at(ok_value_start_rec_pool.at(right2).value) {
+						return make_ok_value_start_rec_2(
+							ok = false,
+							message = "#if condition compares \{const_type_name(ok_value_start_rec_pool.at(left2).value)} with \{const_type_name(ok_value_start_rec_pool.at(right2).value)}",
+							start = node_pool.at(node).start,
+						)
+					}
+					if (operation_node_pool.at(op).op as int) == N_990 || (operation_node_pool.at(op).op as int) == N_991 {
+						const equal = mixed.same(
+							ok_value_start_rec_pool.at(left2).value,
+							ok_value_start_rec_pool.at(right2).value,
+						)
+						return make_ok_value_start_rec(
+							ok = true,
+							value = (if (operation_node_pool.at(op).op as int) == N_990 -> mixed.flag(equal) else -> mixed.flag(!equal)),
+							start = node_pool.at(node).start,
+						)
+					}
+					if mixed.kind_at(ok_value_start_rec_pool.at(left2).value) != N_number {
+						return make_ok_value_start_rec_2(
+							ok = false,
+							message = "'\{strs.text(operation_node_pool.at(op).op)}' in a #if condition needs int operands — strings only compare with == / !=",
+							start = node_pool.at(node).start,
+						)
+					}
+					const l = mixed.as_number(ok_value_start_rec_pool.at(left2).value)
+					const r = mixed.as_number(ok_value_start_rec_pool.at(right2).value)
+					match (operation_node_pool.at(op).op as int) {
+						case N_986 {
+							return make_ok_value_start_rec(
+								ok = true,
+								value = mixed.flag(l < r),
+								start = node_pool.at(node).start,
+							)
+						}
+						case N_987 {
+							return make_ok_value_start_rec(
+								ok = true,
+								value = mixed.flag(l <= r),
+								start = node_pool.at(node).start,
+							)
+						}
+						case N_988 {
+							return make_ok_value_start_rec(
+								ok = true,
+								value = mixed.flag(l > r),
+								start = node_pool.at(node).start,
+							)
+						}
+						case _ {
+							return make_ok_value_start_rec(
+								ok = true,
+								value = mixed.flag(l >= r),
+								start = node_pool.at(node).start,
+							)
+						}
+					}
+				}
+				if (operation_node_pool.at(op).op as int) == N_985 || (operation_node_pool.at(op).op as int) == N_984 {
+					const left3 = evaluate_pragma_condition(node_pool.at(op).left_value, consts)
+					if !ok_value_start_rec_pool.at(left3).ok {
+						return left3
+					}
+					const left_ok = require_boolean(
+						left3,
+						strs.text(operation_node_pool.at(op).op).copy(),
+					)
+					if !ok_value_start_rec_pool.at(left_ok).ok {
+						return left_ok
+					}
+					const right3 = evaluate_pragma_condition(node_pool.at(op).right_value, consts)
+					if !ok_value_start_rec_pool.at(right3).ok {
+						return right3
+					}
+					const right_ok = require_boolean(
+						right3,
+						strs.text(operation_node_pool.at(op).op).copy(),
+					)
+					if !ok_value_start_rec_pool.at(right_ok).ok {
+						return right_ok
+					}
+					return make_ok_value_start_rec(
+						ok = true,
+						value = (if (operation_node_pool.at(op).op as int) == N_985 -> (if mixed.truthy(keep(
+							ref kept,
+							ok_value_start_rec_pool.at(left3).value,
+						)) -> ok_value_start_rec_pool.at(right3).value else -> kept) else -> (if mixed.truthy(ok_value_start_rec_pool.at(left3).value) -> ok_value_start_rec_pool.at(left3).value else -> ok_value_start_rec_pool.at(right3).value)),
+						start = node_pool.at(node).start,
+					)
+				}
+				return make_ok_value_start_rec_2(
+					ok = false,
+					message = "Unsupported #if condition operator '\{strs.text(operation_node_pool.at(op).op)}' — supported: == != < <= > >= && || ! + - * / %",
+					start = node_pool.at(node).start,
+				)
+			}
+		}
+		case _ {
+			{
+				return make_ok_value_start_rec_2(
+					ok = false,
+					message = "Unsupported #if condition — supported: META.arch, META.platform, string/int literals, == != < <= > >= && || ! + - * / % and parentheses",
+					start = node_pool.at(node).start,
+				)
+			}
+		}
+	}
+	return 0
+}
+
+pub func require_boolean = (int result, string op, out int) {
+	if mixed.kind_at(ok_value_start_rec_pool.at(result).value) == N_boolean {
+		return make_ok_value_start_rec_ok(ok = true)
+	}
+	return make_ok_value_start_rec_2(
+		ok = false,
+		message = "'\{op}' in a #if condition needs boolean operands — compare META values with == / != (e.g. META.arch == \"c\")",
+		start = ok_value_start_rec_pool.at(result).start,
+	)
+}
+
+pub func const_type_name = (int value, out string) {
+	return (if mixed.kind_at(value) == N_string -> "a string" else -> (if mixed.kind_at(value) == N_number -> "an int" else -> "a bool"))
+}
+
+// Splice every `#if` pragma out of every statement list, recursively — the
+// compile-time analogue of flatten_checked_statements (src/check.ts). Runs at the
+// START of check, before any gather/stamp/checking, so every downstream
+// pass sees a flat tree: gather_structs registers target-selected
+// declarations, count_declared_type_names never lets a dead arm's duplicate
+// names trigger live emission-label renames, and no backend ever meets a
+// node type it doesn't know.
+//
+// Selection: the first arm whose condition holds. A condition that fails to
+// evaluate is a compile error and drops the whole pragma (splicing nothing)
+// — downstream still sees sane AST. No matching arm (and no `#else`)
+// removes the pragma entirely, which is the feature: code for other
+// targets disappears without a trace.
+//
+// Stage 5: when the list belongs to a FUNCTION, raw statements that fold
+// away (a raw-only implementation whose every arm missed the target) are
+// counted on `FunctionNode.folded_away_raws` — check_function_node turns
+// that into the empty-implementation error, replacing the tag-era
+// "no aarch64 block found" coverage error. Pragmas NESTED in the body
+// (inside an `if`/`switch` arm) count too: the guard itself still requires
+// an empty statement list, so nested drops can't fire it, but the ownership
+// scan reads the count — a `#destroy` whose release lived in a folded arm
+// keeps the struct owning on this target (see utils/ownership.ts).
+pub func fold_pragma_ifs = (int node, int consts, int status, int owner_func = 0) {
+	// A Type holds no statement lists or pragmas.
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object || mixed.is_object(node, REC_TYPE) {
+		return
+	}
+	if mixed.is_array(node) {
+		const list = mixed.items(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			fold_pragma_ifs(child, consts, status, owner_func)
+		}
+		return
+	}
+	const any_node = node
+	if (has_node_type(
+		any_node,
+		N_struct,
+	) || has_node_type(any_node, N_trait)) && mixed.is_array(any_member_pragmas(any_node)) {
+		// Stage 3: `#if`/`#switch` INSIDE a struct/trait body — the selected
+		// arm's members distribute into the body (fields/methods), the
+		// pragma disappears. `#for` member loops stay for the type's own
+		// check (expand_struct_member_pragmas — they need the struct
+		// registry, which does not exist at fold time).
+		fold_member_pragmas(mixed.as_node(node), consts, status)
+	}
+	if has_node_type(any_node, N_enum) && mixed.is_array(any_member_pragmas(any_node)) {
+		// `#if`/`#switch` INSIDE an enum body selects CASES. The selected
+		// arm's `case` declarations append to the enum's list; a name
+		// template cannot resolve without a `#for` binding, so it is an
+		// error here.
+		const enum_node = mixed.as_node(node)
+		const kept = ints.new()
+		const int list2 = node_extra_pool.at(enum_node).member_pragmas
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const pragma = ints.at(list2, i2)
+			if (node_pool.at(pragma).node_type as int) != N_pragma_if {
+				ints.push(kept, pragma)
+				continue
+			}
+			const inner = select_pragma_branch(pragma, consts, status)
+			var i3 = 0
+			while i3 < ints.length(inner); i3 += 1 {
+				const member = ints.at(inner, i3)
+				if (node_pool.at(member).node_type as int) != N_enum_case_decl {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"enum_body_generates_cases_only",
+						"only cases can be generated at enum-body scope",
+						node_pool.at(member).start,
+					)
+					continue
+				}
+				const decl = member
+				if node_extra_pool.at(decl).comptime_name != 0 {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"if_case_needs_literal_name",
+						"a #if-selected case needs a literal name — name templates need a #for binding",
+						node_pool.at(member).start,
+					)
+					continue
+				}
+				ints.push(
+					node_extra_pool.at(enum_node).cases_list,
+					make_node_name_params(
+						name = (node_pool.at(decl).name as int),
+						params = (node_shared_pool.at(decl).params as int),
+					),
+				)
+			}
+		}
+		put_node_member_pragmas(enum_node, kept)
+	}
+	if mixed.is_array(any_statements(any_node)) {
+		const list3 = mixed.as_array(any_statements(any_node), KIND_NODE)
+		// A function's own statement list is the OWNER boundary: nested
+		// functions are their own owner, and every other list nested in the
+		// body (if/switch arms, pragma arm blocks) keeps the enclosing
+		// function as the owner — the folded-raw count is per function.
+		const is_func_list = has_node_type(any_node, N_func)
+		const list_owner = (if is_func_list -> mixed.as_node(node) else -> owner_func)
+		{
+			var i4 = ints.length(list3) - 1
+			while i4 >= 0; i4 -= 1 {
+				const child2 = ints.at(list3, i4)
+				// Recurse first so nested statement lists (pragma arms, function
+				// bodies, struct bodies, inner blocks) are already folded when we
+				// splice — the spliced-in statements are fold-free.
+				fold_pragma_ifs(mixed.node(child2), consts, status, list_owner)
+				if child2 == 0 || child2 == 0 || (node_pool.at(child2).node_type as int) != N_pragma_if {
+					continue
+				}
+				const inner2 = select_pragma_branch(child2, consts, status)
+				if list_owner != 0 {
+					const dropped = count_dropped_raws(child2, consts)
+					if dropped > 0 {
+						function_node_pool.edit(list_owner).folded_away_raws = (if function_node_pool.at(list_owner).folded_away_raws != NO_INT -> function_node_pool.at(list_owner).folded_away_raws else -> 0) + dropped
+					}
+				}
+				// An arm that ends in `return` makes the rest of this list
+				// unreachable for the target: drop it. Otherwise the spliced
+				// return and a trailing one share a scope, and the C backend
+				// declares `_return_val` twice there.
+				const ends_in_return = (node_pool.at(ints.at(
+					inner2,
+					ints.length(inner2) - 1,
+				)).node_type as int) == N_return
+				const unused = ints.splice(
+					list3,
+					i4,
+					(if ends_in_return -> ints.length(list3) - i4 else -> 1),
+					inner2,
+				)
+
+			}
+		}
+	}
+	const list4 = object_keys(node)
+	const lent_list4 = LentStrs(id = list4)
+	var i5 = 0
+	while i5 < strs.length(list4); i5 += 1 {
+		const key = strs.place_at(list4, i5)
+		if key == N_parent || key == N_scope || key == N_statements {
+			continue
+		}
+		const value = object_get(any_node, key)
+		if mixed.truthy(value) && mixed.kind_at(value) == N_object {
+			fold_pragma_ifs(value, consts, status, owner_func)
+		}
+	}
+}
+
+// How many raw statements the pragma's unselected arms would have spliced —
+// the raw-only-implementation coverage signal. Evaluator failures already
+// reported through select_pragma_branch are counted conservatively (a block
+// that vanished is a block that vanished).
+pub func count_dropped_raws = (int pragma, int consts, out int) {
+	var dropped = 0
+	const int list = pragma_if_node_pool.at(pragma).branches
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const branch = ints.at(list, i)
+		if pragma_branch_pool.at(branch).condition == 0 {
+			continue
+		}
+		const result = evaluate_pragma_condition(pragma_branch_pool.at(branch).condition, consts)
+		if ok_value_start_rec_pool.at(result).ok && mixed.kind_at(ok_value_start_rec_pool.at(result).value) == N_boolean && mixed.truthy(ok_value_start_rec_pool.at(result).value) {
+			continue
+		}
+		const int list2 = node_shared_pool.at((pragma_branch_pool.at(branch).block as int)).statements
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const stmt_ = ints.at(list2, i2)
+			if (node_pool.at(stmt_).node_type as int) == N_raw {
+				dropped += 1
+			}
+		}
+	}
+	return dropped
+}
+
+// Pick the first matching arm of a folded pragma and return its statements.
+pub func select_pragma_branch = (int pragma, int consts, int status, out int) {
+	const int list = pragma_if_node_pool.at(pragma).branches
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const branch = ints.at(list, i)
+		if pragma_branch_pool.at(branch).condition != 0 {
+			const result = evaluate_pragma_condition(
+				pragma_branch_pool.at(branch).condition,
+				consts,
+			)
+			if !ok_value_start_rec_pool.at(result).ok {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"invalid_pragma_condition",
+					ok_value_start_rec_pool.at(result).message,
+					ok_value_start_rec_pool.at(result).start,
+				)
+				return ints.brief(ints.new())
+			}
+			// A bare META value is a string — conditions must be boolean.
+			// (Comptime strings only compose through == / != for now; name
+			// generation makes them first-class in stage 2, R6.)
+			if mixed.kind_at(ok_value_start_rec_pool.at(result).value) != N_boolean {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"pragma_if_not_bool",
+					"#if condition must be a bool — compare META values with == / != (e.g. META.arch == \"c\")",
+					ok_value_start_rec_pool.at(result).start,
+				)
+				return ints.brief(ints.new())
+			}
+			if !mixed.truthy(ok_value_start_rec_pool.at(result).value) {
+				continue
+			}
+		}
+		return (if node_shared_pool.at((pragma_branch_pool.at(branch).block as int)).statements != 0 -> (node_shared_pool.at((pragma_branch_pool.at(branch).block as int)).statements as int) else -> ints.brief(ints.new()))
+	}
+	return ints.brief(ints.new())
+}

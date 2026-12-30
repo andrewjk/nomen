@@ -1,0 +1,228 @@
+import System
+import runtime
+
+// Paired callee-saved register saves.
+//
+// The prologue pushes each callee-saved register on its own
+// (`str xN, [sp, #-16]!`) and every epilogue pops each one back
+// (`ldr xN, [sp], #16`). Two neighbouring pushes of the same register class
+// become one `stp xB, xA, [sp, #-32]!`, and the two pops that undo them one
+// `ldp xB, xA, [sp], #32`: one instruction instead of two on entry and on
+// every return.
+//
+// The pair keeps the 32 bytes the two pushes took, so sp is where it was
+// after them and nothing else moves — not the frame, not an incoming stack
+// argument read off sp later in the prologue. Only the two registers' own
+// save slots change place, and nothing but their push and pops addresses
+// those.
+//
+// Soundness:
+// - The prologue is the run between `stp x29, x30, [sp, #-16]!` and
+//   `mov x29, sp`; its pushes, in order, are the save list.
+// - Each epilogue (`ldp x29, x30, [sp], #16`) must be preceded by exactly
+//   that list popped in reverse, as consecutive lines. A function where any
+//   epilogue differs is left alone.
+// - Two pushes pair only when they are consecutive lines (a `mov x19, x0`
+//   between them keeps them apart), which makes their pops consecutive too.
+//
+// Runs last, after the unused-save elision, so every earlier pass still
+// sees one push per line. Kill-switch: `set_pair_saves_enabled(false)`.
+pub var pair_saves_on = false
+pub const STP_FRAME__build_aarch64_asm_pair_saves = "stp x29, x30, [sp, #-16]!"
+pub const LDP_FRAME__build_aarch64_asm_pair_saves = "ldp x29, x30, [sp], #16"
+pub var PUSH_RE__build_aarch64_asm_pair_saves = 0
+pub var POP_RE__build_aarch64_asm_pair_saves = 0
+
+pub func init_build_aarch64_asm_pair_saves = () {
+	pair_saves_on = true
+	PUSH_RE__build_aarch64_asm_pair_saves = regex(709, "^str ([xd]\\d+), \\[sp, #-16\\]!$", "")
+	POP_RE__build_aarch64_asm_pair_saves = regex(710, "^ldr ([xd]\\d+), \\[sp\\], #16$", "")
+}
+
+pub func pair_saves_enabled = (out bool) {
+	return pair_saves_on
+}
+
+pub func set_pair_saves_enabled = (bool enabled_) {
+	pair_saves_on = enabled_
+}
+
+pub func code__build_aarch64_asm_pair_saves = (string line, out string) {
+	const at_ = line.index_of("//")
+	return text_trim((if at_ < 0 -> line.copy() else -> text_slice(line, 0, at_)))
+}
+
+pub func pair_function = (int lines, int start, int end, out bool) {
+	var body = -1
+	{
+		var i = start + 1
+		while i < end && i < (start + 48); i += 1 {
+			if code__build_aarch64_asm_pair_saves(strs.at(lines, i)) == "mov x29, sp" {
+				body = i
+				break
+			}
+
+		}
+	}
+	if body < 0 {
+		return false
+	}
+	var pushes_ = List<int>()
+	{
+		var i2 = start + 1
+		while i2 < body; i2 += 1 {
+			const m = regexes.exec(
+				PUSH_RE__build_aarch64_asm_pair_saves,
+				code__build_aarch64_asm_pair_saves(strs.at(lines, i2)),
+			)
+			const lent_m = LentStrs(id = m)
+			if m != 0 {
+				pushes_.push(make_line_reg_rec2_line_reg(line = i2, reg = strs.place_at(m, 1)))
+			}
+
+		}
+	}
+	if pushes_.length < 2 {
+		return false
+	}
+	// Every epilogue pops the whole list, last pushed first.
+	var epilogues = List<int>()
+	{
+		var e = body + 1
+		while e < end; e += 1 {
+			if code__build_aarch64_asm_pair_saves(strs.at(
+				lines,
+				e,
+			)) != LDP_FRAME__build_aarch64_asm_pair_saves {
+				continue
+			}
+			const pops = ints.new()
+			var j = e - 1
+			while j > body && ints.length(pops) < pushes_.length {
+				const t = code__build_aarch64_asm_pair_saves(strs.at(lines, j))
+				if t == "" {
+					j -= 1
+					continue
+				}
+				const m2 = regexes.exec(POP_RE__build_aarch64_asm_pair_saves, t)
+				const lent_m2 = LentStrs(id = m2)
+				if m2 == 0 || strs.place_at(
+					m2,
+					1,
+				) != (line_reg_rec2_pool.at(pushes_.at_or(ints.length(pops), 0)).reg as int) {
+					return false
+				}
+				ints.push(pops, j)
+				j -= 1
+			}
+			if ints.length(pops) != pushes_.length {
+				return false
+			}
+			epilogues.push(pops)
+
+		}
+	}
+	if epilogues.length == 0 {
+		return false
+	}
+	var changed = false
+	{
+		var k = 0
+		while (k + 1) < pushes_.length; k += 1 {
+			const a = pushes_.at_or(k, 0)
+			const b = pushes_.at_or(k + 1, 0)
+			if text_at(
+				strs.text(line_reg_rec2_pool.at(a).reg),
+				0,
+			) != text_at(strs.text(line_reg_rec2_pool.at(b).reg), 0) {
+				continue
+			}
+			var apart = false
+			{
+				var i3 = line_reg_rec2_pool.at(a).line + 1
+				while i3 < line_reg_rec2_pool.at(b).line; i3 += 1 {
+					if code__build_aarch64_asm_pair_saves(strs.at(lines, i3)) != "" {
+						apart = true
+					}
+
+				}
+			}
+			if apart {
+				continue
+			}
+			var i4 = 0
+			while i4 < epilogues.length; i4 += 1 {
+				const pops2 = epilogues.at_or(i4, 0)
+				{
+					var i5 = ints.number_at(pops2, k + 1) + 1
+					while i5 < ints.number_at(pops2, k); i5 += 1 {
+						if code__build_aarch64_asm_pair_saves(strs.at(lines, i5)) != "" {
+							apart = true
+						}
+
+					}
+				}
+			}
+			if apart {
+				continue
+			}
+			strs.set(
+				lines,
+				line_reg_rec2_pool.at(a).line,
+				"stp \{strs.text(line_reg_rec2_pool.at(b).reg)}, \{strs.text(line_reg_rec2_pool.at(a).reg)}, [sp, #-32]!",
+			)
+			strs.set_place(lines, line_reg_rec2_pool.at(b).line, 1)
+			var i6 = 0
+			while i6 < epilogues.length; i6 += 1 {
+				const pops3 = epilogues.at_or(i6, 0)
+				// pops[k + 1] is the earlier line: b comes back first.
+				strs.set(
+					lines,
+					ints.number_at(pops3, k + 1),
+					"ldp \{strs.text(line_reg_rec2_pool.at(b).reg)}, \{strs.text(line_reg_rec2_pool.at(a).reg)}, [sp], #32",
+				)
+				strs.set_place(lines, ints.number_at(pops3, k), 1)
+			}
+			changed = true
+			k += 1
+
+		}
+	}
+	return changed
+}
+
+// pair_saves over lines: returns `input` itself when nothing changed.
+pub func pair_saves_lines = (int input, out int) {
+	if !pair_saves_on {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	var entries = List<int>()
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			if code__build_aarch64_asm_pair_saves(strs.at(
+				lines,
+				i,
+			)) == STP_FRAME__build_aarch64_asm_pair_saves {
+				entries.push(i)
+			}
+
+		}
+	}
+	var any = false
+	{
+		var c = 0
+		while c < entries.length; c += 1 {
+			const end = (if (c + 1) < entries.length -> entries.at_or(
+				c + 1,
+				NO_INT,
+			) else -> strs.length(lines))
+			if pair_function(lines, entries.at_or(c, NO_INT), end) {
+				any = true
+			}
+
+		}
+	}
+	return (if any -> lines else -> input)
+}

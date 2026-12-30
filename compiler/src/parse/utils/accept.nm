@@ -1,0 +1,15 @@
+import System
+import runtime
+
+pub func accept = (string value, int status, bool advance = true, out bool) {
+	if parse_status_pool.at(status).i < ints.length(parse_status_pool.at(status).tokens) {
+		if token_pool.at(ints.at(
+			parse_status_pool.at(status).tokens,
+			parse_status_pool.at(status).i,
+		)).value == value {
+			parse_status_pool.edit(status).i += (if advance -> 1 else -> 0)
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,43 @@
+import System
+import build_common
+import runtime
+
+// Whether `<` orders values of the named type: the numbers, `char` and
+// `string`, and a struct with its own `cmp` (`#op_cmp`). Generic container
+// bodies guard ordering on their element with `T_HAS_ORDER` (`List.sort`),
+// and the call site rejects the method when it is false.
+pub func type_has_ordering = (int name, int structs, int tables, out bool) {
+	if type_has_ordering__some(status_pool.at(tables).enums, name) {
+		return false
+	}
+	if has_plain_copy__some(status_pool.at(tables).bitsets, name) {
+		return false
+	}
+	const struct_ = structs_named(structs, name).at_or(0, 0)
+	if struct_ != 0 && !struct_node_pool.at(struct_).is_simple_type {
+		return !node_extra_pool.at(struct_).is_class && type_has_ordering__some_2(node_extra_pool.at(struct_).functions)
+	}
+	return name != N_bool && get_built_in_type(name) != 0
+}
+
+pub func type_has_ordering__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if name == (node_pool.at(e).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func type_has_ordering__some_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_cmp {
+			return true
+		}
+	}
+	return false
+}

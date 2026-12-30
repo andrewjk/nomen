@@ -1,0 +1,1037 @@
+import System
+import build_common
+import runtime
+
+pub var if_convert_on = false
+pub var LABEL_LINE_RE__build_aarch64_asm_if_convert = 0
+pub var NUMERIC_LABEL_RE = 0
+pub var B_ALIAS_RE__build_aarch64_asm_if_convert = 0
+pub var NUM_TARGET_RE__build_aarch64_asm_if_convert = 0
+// Condition-code negation (the hoisted cmp pairs with the inverted
+//  select condition, preserving flag provenance).
+pub var NEGATE_COND = 0
+// The select-register pool: the same intra-statement scratch the slot
+//  promotion uses (never live across statements in emitter output).
+pub var SELECT_REGS = 0
+// Registers that may not act as predicate holder or differing operand
+//  (frame/link/stack pointers and the zero register).
+pub var FORBIDDEN_OPERAND_REGS = 0
+
+pub func init_build_aarch64_asm_if_convert = () {
+	if_convert_on = true
+	LABEL_LINE_RE__build_aarch64_asm_if_convert = regex(220, "^([A-Za-z_.$][\\w.$]*|\\d+):$", "")
+	NUMERIC_LABEL_RE = regex(25, "^\\d+$", "")
+	B_ALIAS_RE__build_aarch64_asm_if_convert = regex(
+		221,
+		"^(eq|ne|lt|le|gt|ge|hs|lo|ls|hi|mi|pl)$",
+		"",
+	)
+	NUM_TARGET_RE__build_aarch64_asm_if_convert = regex(26, "^(\\d+)([fb])$", "")
+	NEGATE_COND = dicts.of_pairs(
+		N_eq,
+		N_ne,
+		N_ne,
+		N_eq,
+		N_hs,
+		N_lo,
+		N_lo,
+		N_hs,
+		N_hi,
+		N_ls,
+		N_ls,
+		N_hi,
+		N_gt,
+		N_le,
+		N_le,
+		N_gt,
+		N_ge,
+		N_lt,
+		N_lt,
+		N_ge,
+		N_mi,
+		N_pl,
+		N_pl,
+		N_mi,
+	)
+	SELECT_REGS = strs.of_places(N_x16, N_x17)
+	FORBIDDEN_OPERAND_REGS = dicts.of_keys(N_sp, N_xzr, N_x29, N_x30, N_fp, N_lr)
+}
+
+pub func if_conversion_enabled = (out bool) {
+	return if_convert_on
+}
+
+pub func set_if_conversion_enabled = (bool enabled_) {
+	if_convert_on = enabled_
+}
+
+pub func strip_comment__build_aarch64_asm_if_convert = (string line, out string) {
+	const idx = line.index_of("//")
+	return (if idx == (-1) -> line.copy() else -> text_slice(line, 0, idx))
+}
+
+pub func is_branch_op__build_aarch64_asm_if_convert = (string op, out bool) {
+	if op == "b" || op == "cbz" || op == "cbnz" || op == "tbz" || op == "tbnz" {
+		return true
+	}
+	if op == "bl" || op == "blr" || op == "br" || op == "ret" {
+		return false
+	}
+	if op.starts_with("b.") {
+		return true
+	}
+	return code_at(
+		op,
+		0,
+	) == 98 && op.length > 1 && regexes.test(B_ALIAS_RE__build_aarch64_asm_if_convert, text_slice(op, 1))
+}
+
+pub func is_control_transfer = (string op, out bool) {
+	return is_branch_op__build_aarch64_asm_if_convert(op) || op == "bl" || op == "blr" || op == "br" || op == "ret"
+}
+
+// The condition code of a conditional branch (`b.eq` / alias `beq`),
+//  null for unconditional/non-branch ops.
+pub func cond_branch_cc = (string op, out string) {
+	if op.starts_with("b.") && is_cond(strs.find_place(text_slice(op, 2))) {
+		return text_slice(op, 2)
+	}
+	if code_at(
+		op,
+		0,
+	) == 98 && op.length > 1 && regexes.test(B_ALIAS_RE__build_aarch64_asm_if_convert, text_slice(op, 1)) {
+		return text_slice(op, 1)
+	}
+	return NO_STR.copy()
+}
+
+// Registers an instruction WRITES (exact, dest-first; stores/compares/
+//  branches define nothing; ldp defines both leading registers). Shared
+//  with the sibling asm-level passes (remat) so lift semantics stay in
+//  one place.
+pub func exact_defs__build_aarch64_asm_if_convert = (int instr, mv out List<int>) {
+	match (asm_label_pool.at(instr).op as int) {
+		case N_str, N_strb, N_strh, N_stur, N_sturb, N_sturh, N_stp, N_stlr, N_cmp, N_tst, N_cmn, N_ccmp, N_ccmn, N_ret {
+			return List<int>()
+		}
+		case N_ldaddal, N_swpal {
+			{
+				const t = ints.at(asm_label_pool.at(instr).operands, 1)
+				return if t != 0 && (parsed_mem_pool.at(t).kind as int) == N_reg -> list_of(parsed_mem_pool.at(t).name) else -> List<int>()
+			}
+		}
+		case N_ldp {
+			{
+				var defs_ = List<int>()
+				const int list = asm_label_pool.at(instr).operands
+				var i = 0
+				while i < ints.length(list); i += 1 {
+					const o = ints.at(list, i)
+					if (parsed_mem_pool.at(o).kind as int) == N_reg {
+						defs_.push(parsed_mem_pool.at(o).name)
+						if defs_.length == 2 {
+							break
+						}
+					} else {
+						break
+					}
+				}
+				return mv defs_
+			}
+		}
+		case _ {
+		}
+	}
+	// Branch-test forms read their register operands (cbz/cbnz/tbz/tbnz
+	// do NOT start with "b" — without this they would read as dest-first
+	// definitions of their predicate register).
+	if (asm_label_pool.at(instr).op as int) == N_cbz || (asm_label_pool.at(instr).op as int) == N_cbnz || (asm_label_pool.at(instr).op as int) == N_tbz || (asm_label_pool.at(instr).op as int) == N_tbnz {
+		return List<int>()
+	}
+	if strs.text(asm_label_pool.at(instr).op).starts_with("b") {
+		return List<int>()
+	}
+	const int list2 = asm_label_pool.at(instr).operands
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const o2 = ints.at(list2, i2)
+		if (parsed_mem_pool.at(o2).kind as int) == N_reg {
+			return list_of(parsed_mem_pool.at(o2).name)
+		}
+		if (parsed_mem_pool.at(o2).kind as int) == N_mem || (parsed_mem_pool.at(o2).kind as int) == N_cond || (parsed_mem_pool.at(o2).kind as int) == N_imm || (parsed_mem_pool.at(o2).kind as int) == N_label {
+			break
+		}
+	}
+	return List<int>()
+}
+
+// Every register an instruction touches (operands, memory base/index).
+pub func instr_regs = (int instr, mv out List<int>) {
+	var out_ = List<int>()
+	const int list = asm_label_pool.at(instr).operands
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		switch {
+			case (parsed_mem_pool.at(o).kind as int) == N_reg {
+				out_.push(parsed_mem_pool.at(o).name)
+			}
+			case (parsed_mem_pool.at(o).kind as int) == N_mem {
+				out_.push(parsed_mem_pool.at(o).base)
+				if (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) == N_reg {
+					out_.push(parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).name)
+				}
+			}
+		}
+	}
+	return mv out_
+}
+
+pub func sibling_reg__build_aarch64_asm_if_convert = (string name, out string) {
+	if regexes.test(regex(356, "^w\\d+$", ""), name) {
+		return "x\{text_slice(name, 1)}"
+	}
+	if regexes.test(regex(215, "^x\\d+$", ""), name) {
+		return "w\{text_slice(name, 1)}"
+	}
+	return NO_STR.copy()
+}
+
+// Whether the instruction defines any of the tracked names, with w/x
+//  siblings sharing fate (a w write changes the x view and vice versa).
+pub func defines_any = (int instr, Dict names_, out bool) {
+	const list = exact_defs__build_aarch64_asm_if_convert(instr)
+	var i = 0
+	while i < list.length; i += 1 {
+		const d_place = list.at_or(i, 0)
+		const d = strs.text(d_place).copy()
+		if names_.has_id(d_place) {
+			return true
+		}
+		const sib = sibling_reg__build_aarch64_asm_if_convert(d)
+		if has_text(sib) && names_.has_id(strs.find_place(sib)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func operand_equal = (int a, int b, out bool) {
+	if (parsed_mem_pool.at(a).kind as int) != (parsed_mem_pool.at(b).kind as int) {
+		return false
+	}
+	match (parsed_mem_pool.at(a).kind as int) {
+		case N_reg {
+			return (parsed_mem_pool.at(a).name as int) == (parsed_mem_pool.at(b).name as int)
+		}
+		case N_imm {
+			return mixed.same(parsed_mem_pool.at(a).value, parsed_mem_pool.at(b).value)
+		}
+		case N_label {
+			return (parsed_mem_pool.at(a).name as int) == (parsed_mem_pool.at(b).name as int)
+		}
+		case N_cond {
+			return parsed_mem_pool.at(a).code == parsed_mem_pool.at(b).code
+		}
+		case N_mem {
+			{
+				const m = b
+				if (parsed_mem_pool.at(a).base as int) != (parsed_mem_pool.at(m).base as int) || parsed_mem_pool.at(a).scale != parsed_mem_pool.at(m).scale || (parsed_mem_pool.at(a).writeback as int) != (parsed_mem_pool.at(m).writeback as int) {
+					return false
+				}
+				if big_compare(
+					(if parsed_mem_pool.at(a).postOffset != 0 -> (parsed_mem_pool.at(a).postOffset as int) else -> 0),
+					(if parsed_mem_pool.at(m).postOffset != 0 -> (parsed_mem_pool.at(m).postOffset as int) else -> 0),
+				) != 0 {
+					return false
+				}
+				const int ao = parsed_mem_pool.at(a).offset
+				const int bo = parsed_mem_pool.at(m).offset
+				if (if parsed_mem_pool.at(ao).kind != 0 -> strs.text(parsed_mem_pool.at(ao).kind).copy() else -> NO_STR.copy()) != (if parsed_mem_pool.at(bo).kind != 0 -> strs.text(parsed_mem_pool.at(bo).kind).copy() else -> NO_STR.copy()) {
+					return false
+				}
+				if (parsed_mem_pool.at(ao).kind as int) == N_imm && (parsed_mem_pool.at(bo).kind as int) == N_imm {
+					return mixed.same(parsed_mem_pool.at(ao).value, parsed_mem_pool.at(bo).value)
+				}
+				if (parsed_mem_pool.at(ao).kind as int) == N_reg && (parsed_mem_pool.at(bo).kind as int) == N_reg {
+					return (parsed_mem_pool.at(ao).name as int) == (parsed_mem_pool.at(bo).name as int)
+				}
+				return true
+			}
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+pub func escape_re = (string s, out string) {
+	return regexes.replace(regex(81, "[.*+?^${}()|[\\]\\\\]", "g"), s, "\\$&")
+}
+
+// All VALIDATED cycles of a text's label/jump tables, sorted tightest-range
+// first. The per-cycle validation (header provenance from inside, no
+// calls/indirect transfers inside, every jump target inside the range
+// originating inside) is query-independent — only the (test_idx, end_line)
+// containment filter varies — so callers that query the same tables
+// repeatedly (remat's per-candidate hoist scans, if-conversion's
+// per-diamond scans, pointer-walk's per-access-group anchors) build this
+// ONCE per round and answer each query in O(validated cycles). The old
+// per-query form re-walked labels × jumps for every candidate.
+pub func build_validated_cycles = (int labels, int jumps, int parsed, out int) {
+	// Jumps indexed by target (in jumps order) and sorted by target, so the
+	// per-label candidate scan and the per-cycle checks touch only the jumps
+	// that land on/inside the range instead of every jump in the program.
+	var by_target = Dict()
+	const targeted = ints.new()
+	const lent_targeted = LentInts(id = targeted)
+	var i = 0
+	while i < ints.length(jumps); i += 1 {
+		const j = ints.at(jumps, i)
+		if from_target_cond_rec2_pool.at(j).target == NO_INT {
+			continue
+		}
+		const list = by_target.get_id(from_target_cond_rec2_pool.at(j).target)
+		if list != 0 {
+			ints.push(list, j)
+		} else {
+			by_target.set_id(from_target_cond_rec2_pool.at(j).target, ints.with(ints.new(), j))
+		}
+		ints.push(
+			targeted,
+			make_from_target_rec_from_target(
+				from = from_target_cond_rec2_pool.at(j).from,
+				target = from_target_cond_rec2_pool.at(j).target,
+			),
+		)
+	}
+	const unused2 = build_validated_cycles__sort(targeted)
+	var candidates = List<int>()
+	var entry = dicts.next(labels, -1)
+	while entry >= 0; entry = dicts.next(labels, entry) {
+		const name = strs.text(dicts.key_id(labels, entry)).copy()
+		const ps = dicts.value(labels, entry)
+		if regexes.test(NUMERIC_LABEL_RE, name) || ints.length(ps) != 1 {
+			continue
+		}
+		const h = ints.number_at(ps, 0)
+		const list2 = by_target.get_id(h)
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const j2 = ints.at(list2, i2)
+			if from_target_cond_rec2_pool.at(j2).cond || from_target_cond_rec2_pool.at(j2).from <= h {
+				continue
+			}
+			candidates.push(make_he_rec2_h_e(h = h, e = from_target_cond_rec2_pool.at(j2).from))
+		}
+	}
+	const validated = ints.new()
+	var i3 = 0
+	while i3 < candidates.length; i3 += 1 {
+		const parts_ = candidates.at_or(i3, 0)
+		const h2 = he_rec2_pool.at(parts_).h
+		const e = he_rec2_pool.at(parts_).e
+		if cycle_is_valid(h2, e, by_target, targeted, parsed) {
+			ints.push(validated, make_he_rec_h_e(h = h2, e = e))
+		}
+	}
+	// Tightest containing range first (innermost binding).
+	const unused3 = build_validated_cycles__sort_2(validated)
+	return validated
+}
+
+pub func build_validated_cycles__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (from_target_rec_pool.at(a).target - from_target_rec_pool.at(b).target) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func build_validated_cycles__sort_2 = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if ((he_rec_pool.at(a).e - he_rec_pool.at(a).h) - (he_rec_pool.at(b).e - he_rec_pool.at(b).h)) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+// The innermost VALIDATED cycle containing [test_idx, end_line], from a
+//  prebuilt list (see build_validated_cycles).
+pub func containing_cycle_from = (int validated, int test_idx, int end_line, out int) {
+	var i = 0
+	while i < ints.length(validated); i += 1 {
+		const parts_ = ints.at(validated, i)
+		const h = he_rec_pool.at(parts_).h
+		const e = he_rec_pool.at(parts_).e
+		if h < test_idx && e > end_line {
+			return make_he_rec3_h_e(h = h, e = e)
+		}
+	}
+	return 0
+}
+
+// The per-candidate validation find_containing_cycle has always applied:
+//  header provenance from inside, no calls/indirect transfers inside, and
+//  every jump target inside the range must originate inside (single
+//  entry).
+pub func cycle_is_valid = (int h, int e, Dict by_target, int targeted, int parsed, out bool) {
+	const list = by_target.get_id(h)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const j2 = ints.at(list, i)
+		if !(from_target_cond_rec2_pool.at(j2).from > h && from_target_cond_rec2_pool.at(j2).from <= e) {
+			return false
+		}
+	}
+	{
+		var k = h + 1
+		while k < e; k += 1 {
+			const c = ints.at(parsed, k)
+			if c == 0 {
+				continue
+			}
+			if (asm_label_pool.at(c).op as int) == N_bl || (asm_label_pool.at(c).op as int) == N_blr || (asm_label_pool.at(c).op as int) == N_br || (asm_label_pool.at(c).op as int) == N_svc || (asm_label_pool.at(c).op as int) == N_ret {
+				return false
+			}
+
+		}
+	}
+	// Single entry: every jump whose target sits inside the range must
+	// originate inside — an outside jump into the region would be a
+	// second entry that bypasses the preheader materialization.
+	// (Inside-targeting internal branches — a sibling diamond's
+	// labels, say — are fine; the diamond's own labels additionally
+	// passed the exactly-one-jumper provenance check above.)
+	// `targeted` is sorted by target: binary-search the first target > h.
+	var lo = 0
+	var hi = ints.length(targeted)
+	while lo < hi {
+		const mid = bit_shr(lo + hi, 1)
+		if from_target_rec_pool.at(ints.at(targeted, mid)).target <= h {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	{
+		var k2 = lo
+		while k2 < ints.length(targeted) && from_target_rec_pool.at(ints.at(
+			targeted,
+			k2,
+		)).target < e; k2 += 1 {
+			const j3 = ints.at(targeted, k2)
+			if !(from_target_rec_pool.at(j3).from > h && from_target_rec_pool.at(j3).from <= e) {
+				return false
+			}
+
+		}
+	}
+	return true
+}
+
+// One conversion attempt over the given text lines: find the FIRST eligible
+//  diamond, apply it, return the new lines; null when nothing converts.
+//  (One per round keeps every index valid; the caller iterates.) Operates on
+//  a function chunk — the tables and cycle checks are flow-local, so the
+//  driver runs this per chunk instead of rebuilding whole-program tables per
+//  single conversion.
+pub func convert_one_lines = (int lines, out int) {
+	var kept = 0
+	var kept2 = 0
+	var kept3 = ""
+	var kept4 = ""
+	const n = strs.length(lines)
+	var brief1 = LentInts(id = 0)
+	const parsed = live_after_lines__map(brief1.hold(ints.of_length(n, 0)))
+	const lent_parsed = LentInts(id = parsed)
+	const labels = dicts.new()
+	const lent_labels = LentDict(id = labels)
+	const jumps = ints.new()
+	const lent_jumps = LentInts(id = jumps)
+	{
+		var i = 0
+		while i < n; i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			const lm = regexes.exec(LABEL_LINE_RE__build_aarch64_asm_if_convert, t)
+			const lent_lm = LentStrs(id = lm)
+			if lm != 0 {
+				const ps = dicts.get_id(labels, strs.place_at(lm, 1))
+				if ps != 0 {
+					ints.push(ps, i)
+				} else {
+					const unused = dicts.set_id(
+						labels,
+						strs.place_at(lm, 1),
+						ints.with(ints.new(), i),
+					)
+				}
+				continue
+			}
+			if !has_text(t) || t.starts_with("//") || t.starts_with(".") || is_alias_line(t) {
+				continue
+			}
+			const instr = parse_asm_instruction_shared(strs.at(lines, i).copy(), i + 1)
+			if instr == 0 {
+				continue
+			}
+			ints.set(parsed, i, instr)
+			if is_branch_op__build_aarch64_asm_if_convert(strs.text(asm_label_pool.at(instr).op)) {
+				const target = lift_shared_lines__find(asm_label_pool.at(instr).operands)
+				if target == 0 || (parsed_mem_pool.at(target).kind as int) != N_label {
+					return 0
+				}
+				ints.push(
+					jumps,
+					make_from_target_cond_rec2(
+						from = i,
+						token = (parsed_mem_pool.at(target).name as int),
+						target = NO_INT,
+						cond = (asm_label_pool.at(instr).op as int) != N_b,
+					),
+				)
+			}
+
+		}
+	}
+	var i2 = 0
+	while i2 < ints.length(jumps); i2 += 1 {
+		const j = ints.at(jumps, i2)
+		from_target_cond_rec2_pool.edit(j).target = convert_one_lines__resolve_target(
+			labels,
+			strs.text(from_target_cond_rec2_pool.at(j).token).copy(),
+			from_target_cond_rec2_pool.at(j).from,
+		)
+	}
+	// Validated once for this attempt — every diamond below asks the same
+	// containment question over the same tables.
+	const cycles = build_validated_cycles(labels, jumps, parsed)
+	const lent_cycles = LentInts(id = cycles)
+	{
+		var i3 = 0
+		while i3 < n; i3 += 1 {
+			const instr2 = ints.at(parsed, i3)
+			if instr2 == 0 {
+				continue
+			}
+			var branch_idx = NO_INT
+			var cc = NO_STR.copy()
+			var pred = NO_STR.copy()
+			var test_text = NO_STR.copy()
+			var else_token = NO_STR.copy()
+			switch {
+				case (asm_label_pool.at(instr2).op as int) == N_cmp && ints.length(asm_label_pool.at(instr2).operands) == 2 && (parsed_mem_pool.at(ints.at(
+					asm_label_pool.at(instr2).operands,
+					0,
+				)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr2).operands, 1)).kind as int) == N_imm {
+					const branch = ints.at(parsed, i3 + 1)
+					const bcc = (if branch != 0 -> cond_branch_cc(strs.text(asm_label_pool.at(branch).op)) else -> NO_STR.copy())
+					if branch == 0 || !has_text(bcc) {
+						continue
+					}
+					const target2 = lift_shared_lines__find(asm_label_pool.at(branch).operands)
+					if target2 == 0 || (parsed_mem_pool.at(target2).kind as int) != N_label {
+						continue
+					}
+					else_token = strs.text(parsed_mem_pool.at(target2).name).copy()
+					if regexes.test(NUMERIC_LABEL_RE, else_token) {
+						continue
+					}
+					const ps2 = dicts.get_id(labels, strs.find_place(else_token))
+					if ps2 == 0 || ints.length(ps2) != 1 {
+						continue
+					}
+					branch_idx = i3 + 1
+					cc = bcc.copy()
+					pred = strs.text(parsed_mem_pool.at(ints.at(
+						asm_label_pool.at(instr2).operands,
+						0,
+					)).name).copy()
+					test_text = text_trim(strip_comment__build_aarch64_asm_if_convert(strs.at(
+						lines,
+						i3,
+					)))
+				}
+				case (asm_label_pool.at(instr2).op as int) == N_cbz || (asm_label_pool.at(instr2).op as int) == N_cbnz {
+					if ints.length(asm_label_pool.at(instr2).operands) != 2 || (parsed_mem_pool.at(ints.at(
+						asm_label_pool.at(instr2).operands,
+						0,
+					)).kind as int) != N_reg || (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr2).operands, 1)).kind as int) != N_label {
+						continue
+					}
+					else_token = strs.text(parsed_mem_pool.at(ints.at(
+						asm_label_pool.at(instr2).operands,
+						1,
+					)).name).copy()
+					if regexes.test(NUMERIC_LABEL_RE, else_token) {
+						continue
+					}
+					const ps3 = dicts.get_id(labels, strs.find_place(else_token))
+					if ps3 == 0 || ints.length(ps3) != 1 {
+						continue
+					}
+					branch_idx = i3
+					cc = (if (asm_label_pool.at(instr2).op as int) == N_cbz -> "eq" else -> "ne")
+					pred = strs.text(parsed_mem_pool.at(ints.at(
+						asm_label_pool.at(instr2).operands,
+						0,
+					)).name).copy()
+					test_text = "cmp \{pred}, #0"
+				}
+				case _ {
+					continue
+				}
+			}
+			if dicts.has_id(FORBIDDEN_OPERAND_REGS, strs.find_place(pred)) {
+				continue
+			}
+			const else_line = ints.number_at(dicts.get_id(labels, strs.find_place(else_token)), 0)
+			const jump_end_idx = else_line - 1
+			if jump_end_idx <= branch_idx {
+				continue
+			}
+			const b_end = ints.at(parsed, jump_end_idx)
+			if b_end == 0 || (asm_label_pool.at(b_end).op as int) != N_b || ints.length(asm_label_pool.at(b_end).operands) != 1 || (parsed_mem_pool.at(ints.at(
+				asm_label_pool.at(b_end).operands,
+				0,
+			)).kind as int) != N_label {
+				continue
+			}
+			const int end_token_place = parsed_mem_pool.at(ints.at(
+				asm_label_pool.at(b_end).operands,
+				0,
+			)).name
+			const end_token = strs.text(end_token_place).copy()
+			if regexes.test(NUMERIC_LABEL_RE, end_token) {
+				continue
+			}
+			const end_ps = dicts.get_id(labels, end_token_place)
+			if end_ps == 0 || ints.length(end_ps) != 1 {
+				continue
+			}
+			const end_line = ints.number_at(end_ps, 0)
+			if end_line < (else_line + 2) {
+				continue
+			}
+			const then_start = branch_idx + 1
+			const then_end = else_line - 2
+			const else_start = else_line + 1
+			const else_end = end_line - 1
+			if (then_end - then_start) != (else_end - else_start) {
+				continue
+			}
+			// The diamond's labels are targeted ONLY by its own branches.
+			var provenance_ok = true
+			var i4 = 0
+			while i4 < ints.length(jumps); i4 += 1 {
+				const j2 = ints.at(jumps, i4)
+				if from_target_cond_rec2_pool.at(j2).target == else_line && from_target_cond_rec2_pool.at(j2).from != branch_idx {
+					provenance_ok = false
+				}
+				if from_target_cond_rec2_pool.at(j2).target == end_line && from_target_cond_rec2_pool.at(j2).from != jump_end_idx {
+					provenance_ok = false
+				}
+			}
+			if !provenance_ok {
+				continue
+			}
+			// Arms: fully parsed, identical length, no control transfer.
+			const arm_len = (then_end - then_start) + 1
+			var arms_ok = true
+			{
+				var k = 0
+				while k < arm_len; k += 1 {
+					const a = ints.at(parsed, then_start + k)
+					const b = ints.at(parsed, else_start + k)
+					if a == 0 || b == 0 || is_control_transfer(strs.text(asm_label_pool.at(a).op)) || is_control_transfer(strs.text(asm_label_pool.at(b).op)) {
+						arms_ok = false
+						break
+					}
+
+				}
+			}
+			if !arms_ok {
+				continue
+			}
+			// Exactly one differing operand position, structurally.
+			var diff_offset = -1
+			var diff_pos = -1
+			var rejected = false
+			{
+				var k2 = 0
+				while k2 < arm_len && !rejected; k2 += 1 {
+					const a2 = ints.at(parsed, then_start + k2)
+					const b2 = ints.at(parsed, else_start + k2)
+					if a2 == 0 || b2 == 0 {
+						rejected = true
+						break
+					}
+					if (asm_label_pool.at(a2).op as int) != (asm_label_pool.at(b2).op as int) || ints.length(asm_label_pool.at(a2).operands) != ints.length(asm_label_pool.at(b2).operands) {
+						rejected = true
+						break
+					}
+					{
+						var p = 0
+						while p < ints.length(asm_label_pool.at(a2).operands); p += 1 {
+							if !operand_equal(
+								ints.at(asm_label_pool.at(a2).operands, p),
+								ints.at(asm_label_pool.at(b2).operands, p),
+							) {
+								if diff_offset != (-1) {
+									rejected = true
+									break
+								}
+								diff_offset = k2
+								diff_pos = p
+							}
+
+						}
+					}
+
+				}
+			}
+			if rejected || diff_offset < 0 {
+				continue
+			}
+			const diff_then = ints.at(parsed, then_start + diff_offset)
+			const diff_else = ints.at(parsed, else_start + diff_offset)
+			if diff_then == 0 || diff_else == 0 {
+				continue
+			}
+			const a_op = ints.at(asm_label_pool.at(diff_then).operands, diff_pos)
+			const b_op = ints.at(asm_label_pool.at(diff_else).operands, diff_pos)
+			const is_imm_diff = (parsed_mem_pool.at(a_op).kind as int) == N_imm && (parsed_mem_pool.at(b_op).kind as int) == N_imm
+			var a_name = ""
+			var b_name = ""
+			switch {
+				case is_imm_diff {
+					// The preheader mov must encode: gate to the movz immediate set.
+					if big_compare(
+						mixed.as_ref(parsed_mem_pool.at(a_op).value),
+						big("0"),
+					) < 0 || big_compare(mixed.as_ref(parsed_mem_pool.at(a_op).value), big("65535")) > 0 || big_compare(mixed.as_ref(parsed_mem_pool.at(b_op).value), big("0")) < 0 || big_compare(mixed.as_ref(parsed_mem_pool.at(b_op).value), big("65535")) > 0 || mixed.same(parsed_mem_pool.at(a_op).value, parsed_mem_pool.at(b_op).value) {
+						continue
+					}
+				}
+				case (parsed_mem_pool.at(a_op).kind as int) == N_reg && (parsed_mem_pool.at(b_op).kind as int) == N_reg {
+					// x-form 64-bit GPRs only (csel widths must match the select
+					// register), never a destination position, never fp/lr/sp.
+					if !regexes.test(
+						regex(215, "^x\\d+$", ""),
+						strs.text(parsed_mem_pool.at(a_op).name),
+					) || !regexes.test(regex(215, "^x\\d+$", ""), strs.text(parsed_mem_pool.at(b_op).name)) {
+						continue
+					}
+					if diff_pos == 0 && exact_defs__build_aarch64_asm_if_convert(diff_then).length > 0 {
+						continue
+					}
+					if dicts.has_id(
+						FORBIDDEN_OPERAND_REGS,
+						parsed_mem_pool.at(a_op).name,
+					) || dicts.has_id(FORBIDDEN_OPERAND_REGS, parsed_mem_pool.at(b_op).name) {
+						continue
+					}
+					a_name = strs.text(parsed_mem_pool.at(a_op).name).copy()
+					b_name = strs.text(parsed_mem_pool.at(b_op).name).copy()
+				}
+				case _ {
+					continue
+				}
+			}
+			// Textual verification: the stripped lines are byte-identical
+			// except the single differing token (dropped shift qualifiers
+			// cannot hide a difference), and each replacement is unambiguous.
+			var text_ok = true
+			{
+				var k3 = 0
+				while k3 < arm_len; k3 += 1 {
+					if k3 == diff_offset {
+						continue
+					}
+					if text_trim(strip_comment__build_aarch64_asm_if_convert(strs.at(
+						lines,
+						then_start + k3,
+					))) != text_trim(strip_comment__build_aarch64_asm_if_convert(strs.at(lines, else_start + k3))) {
+						text_ok = false
+						break
+					}
+
+				}
+			}
+			if !text_ok {
+				continue
+			}
+			const ta = text_trim(strip_comment__build_aarch64_asm_if_convert(strs.at(
+				lines,
+				then_start + diff_offset,
+			)))
+			const tb = text_trim(strip_comment__build_aarch64_asm_if_convert(strs.at(
+				lines,
+				else_start + diff_offset,
+			)))
+			const a_token = (if is_imm_diff -> strs.text(parsed_mem_pool.at(a_op).raw).copy() else -> a_name.copy())
+			const b_token = (if is_imm_diff -> strs.text(parsed_mem_pool.at(b_op).raw).copy() else -> b_name.copy())
+			const a_re = regexes.compile(
+				(if is_imm_diff -> "\{escape_re(a_token)}(?![0-9A-Za-z])" else -> "\\b\{a_token}\\b"),
+				"g",
+			)
+			const b_re = regexes.compile(
+				(if is_imm_diff -> "\{escape_re(b_token)}(?![0-9A-Za-z])" else -> "\\b\{b_token}\\b"),
+				"g",
+			)
+			var brief2 = LentStrs(id = 0)
+			if strs.length((if keep(
+				ref kept,
+				strs.brief(regexes.match(a_re, ta)),
+			) != 0 -> kept else -> brief2.hold(strs.new()))) != 1 {
+				continue
+			}
+			var brief3 = LentStrs(id = 0)
+			if strs.length((if keep(
+				ref kept2,
+				strs.brief(regexes.match(b_re, tb)),
+			) != 0 -> kept2 else -> brief3.hold(strs.new()))) != 1 {
+				continue
+			}
+			if regexes.replace(a_re, ta, b_token) != tb {
+				continue
+			}
+			const header = containing_cycle_from(cycles, i3, end_line)
+			if header == 0 {
+				continue
+			}
+			// Loop invariance: the predicate and both operands are defined
+			// NOWHERE in the cycle (siblings share fate).
+			const invariant = dict_plus(
+				dict_plus(dict_plus(Dict(), strs.place(pred)), strs.place(a_token)),
+				strs.place(b_token),
+			)
+			var cycle_ok = true
+			{
+				var j3 = he_rec3_pool.at(header).h + 1
+				while j3 < he_rec3_pool.at(header).e; j3 += 1 {
+					const c = ints.at(parsed, j3)
+					if c == 0 {
+						continue
+					}
+					if defines_any(c, invariant) {
+						cycle_ok = false
+						break
+					}
+
+				}
+			}
+			if !cycle_ok {
+				continue
+			}
+			// Select register: nowhere in the cycle.
+			var used = Dict()
+			{
+				var j4 = he_rec3_pool.at(header).h + 1
+				while j4 < he_rec3_pool.at(header).e; j4 += 1 {
+					const c2 = ints.at(parsed, j4)
+					if c2 == 0 {
+						continue
+					}
+					const list = instr_regs(c2)
+					var i5 = 0
+					while i5 < list.length; i5 += 1 {
+						const r = list.at_or(i5, 0)
+						used.add_id(r)
+					}
+
+				}
+			}
+			const select_reg = rewrite_function__find(SELECT_REGS, used)
+			if !has_text(select_reg) {
+				continue
+			}
+			// Eligible. Apply.
+			const kept_line = strs.at(lines, else_start + diff_offset).copy()
+			const kept_re = (if is_imm_diff -> regexes.compile(
+				"\{escape_re(b_token)}(?![0-9A-Za-z])",
+				"",
+			) else -> regexes.compile("\\b\{b_token}\\b", ""))
+			strs.set(
+				lines,
+				else_start + diff_offset,
+				regexes.replace(kept_re, kept_line, select_reg),
+			)
+			// Delete the scaffolding: test, branch, then arm, `b end_L`, and
+			// the `else_L:` label. `end_L:` stays (untargeted fall-through
+			// marker; landing there equals landing after the arm).
+			strs.remove(lines, i3, (else_line - i3) + 1)
+			// Preheader before the header label — fall-through entry runs it
+			// once; the back-edge skips it. (header_idx < test_idx, so the
+			// splices above did not mv it.)
+			var brief4 = LentStrs(id = 0)
+			const indent_ = (if keep_some(
+				ref kept3,
+				strs.at(
+					brief4.hold(regexes.match(
+						regex(272, "^\\s*", ""),
+						strs.at(lines, he_rec3_pool.at(header).h).copy(),
+					)),
+					0,
+				),
+			) -> kept3.copy() else -> "")
+			var pre = list_of(strs.place("\{indent_}\{test_text}"))
+			if is_imm_diff {
+				var ifc_n = 0
+				while dicts.has_id(labels, strs.find_place(".ifc_\{ifc_n}")) {
+					ifc_n += 1
+				}
+				const ifc = ".ifc_\{ifc_n}"
+				pre.push(strs.place("\{indent_}mov \{select_reg}, #\{mixed.show(parsed_mem_pool.at(b_op).value)}"))
+				pre.push(strs.place("\{indent_}b.\{cc} \{ifc}"))
+				pre.push(strs.place("\{indent_}mov \{select_reg}, #\{mixed.show(parsed_mem_pool.at(a_op).value)}"))
+				pre.push(strs.place("\{indent_}\{ifc}:"))
+			} else {
+				const notcc = (if keep_some(
+					ref kept4,
+					strs.text(dicts.get_id(NEGATE_COND, strs.find_place(cc))),
+				) -> kept4.copy() else -> "ne")
+				pre.push(strs.place("\{indent_}csel \{select_reg}, \{a_name}, \{b_name}, \{notcc}"))
+			}
+			var brief5 = LentStrs(id = 0)
+			const unused3 = strs.splice(
+				lines,
+				he_rec3_pool.at(header).h,
+				0,
+				brief5.hold(strs.from_places(pre)),
+			)
+			return lines
+
+		}
+	}
+	return 0
+}
+
+pub func convert_one_lines__resolve_target = (int labels, string token, int from, out int) {
+	const num = regexes.exec(NUM_TARGET_RE__build_aarch64_asm_if_convert, token)
+	const lent_num = LentStrs(id = num)
+	if num != 0 {
+		const ps = dicts.get_id(labels, strs.place_at(num, 1))
+		if ps == 0 {
+			return NO_INT
+		}
+		if strs.place_at(num, 2) == N_f {
+			var i = 0
+			while i < ints.length(ps); i += 1 {
+				const p = ints.number_at(ps, i)
+				if p > from {
+					return p
+				}
+			}
+			return NO_INT
+		}
+		{
+			var k = ints.length(ps) - 1
+			while k >= 0; k -= 1 {
+				if ints.number_at(ps, k) < from {
+					return ints.number_at(ps, k)
+				}
+
+			}
+		}
+		return NO_INT
+	}
+	const ps2 = dicts.get_id(labels, strs.find_place(token))
+	return (if ps2 != 0 && ints.length(ps2) > 0 -> ints.number_at(ps2, 0) else -> NO_INT)
+}
+
+// Function-chunk boundaries (one pass). Control flow cannot cross a `ret`,
+//  so every cycle/diamond is chunk-local — the driver iterates each chunk
+//  to its own fixpoint instead of rebuilding whole-program tables per
+//  single conversion.
+pub func chunk_starts_of = (int lines, mv out List<int>) {
+	var starts = list_of(0)
+	var prev = ""
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			if !has_text(t) {
+				continue
+			}
+			if i > 0 && ((prev == "ret" && !is_panic_stub(t)) || prev.starts_with(".data") || prev.starts_with(".p2align") || prev.starts_with(".text")) {
+				starts.push(i)
+			}
+			prev = t.copy()
+
+		}
+	}
+	return mv starts
+}
+
+pub func convert_loop_invariant_branches = (string code_, out string) {
+	return join_lines(convert_loop_invariant_branches_lines(split_lines(code_)))
+}
+
+// convert_loop_invariant_branches over lines: returns `input` itself when nothing changed.
+pub func convert_loop_invariant_branches_lines = (int input, out int) {
+	if !if_convert_on {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	const starts = chunk_starts_of(lines)
+	var any = false
+	// Reverse order: a conversion splices lines (deletes the diamond
+	// scaffolding, inserts the preheader), shifting every LATER index —
+	// processing later chunks first keeps earlier chunk bounds valid.
+	{
+		var c = starts.length - 1
+		while c >= 0; c -= 1 {
+			const start = starts.at_or(c, NO_INT)
+			const end = (if (c + 1) < starts.length -> starts.at_or(
+				c + 1,
+				NO_INT,
+			) else -> strs.length(lines))
+			var chunk = strs.brief(strs.slice(lines, start, end))
+			var changed = false
+			{
+				var round = 0
+				while round < 8; round += 1 {
+					const next = convert_one_lines(chunk)
+					if next == 0 {
+						break
+					}
+					chunk = next
+					changed = true
+
+				}
+			}
+			if changed {
+				const unused = strs.splice(lines, start, end - start, chunk)
+				any = true
+			}
+
+		}
+	}
+	return (if any -> lines else -> input)
+}

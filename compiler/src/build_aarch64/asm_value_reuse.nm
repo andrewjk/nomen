@@ -1,0 +1,819 @@
+import System
+import build_common
+import runtime
+
+// Loads and range checks a block repeats from the code that leads to it.
+//
+// Source that tests an element and then uses it works it out twice, and a
+// checked read tests its index twice too:
+//
+//     if s.at(i) > s.at(i - 1) { total += s.at(i) - s.at(i - 1) }
+//
+//     ldrb w1, [x12, x6]                 ldrb w1, [x12, x6]
+//     ldrb w0, [x16, x6]                 ldrb w0, [x16, x6]
+//     cmp x1, x0                         cmp x1, x0
+//     b.le Lnext                   →     b.le Lnext
+//     ldrb w1, [x12, x6]                 sub x0, x1, x0
+//     ldrb w0, [x16, x6]
+//     sub x0, x1, x0
+//
+// Values are numbered along each path: a block starts from what every way in
+// agrees on (nothing at a loop's top, which its own end leads to). Two
+// instructions that do the same to the same numbers make the same value.
+//
+// - A load or arithmetic whose value a register still holds goes, or becomes
+//   a copy of that register. Any store, call or unknown instruction forgets every load.
+// - Either goes too when a register held the value on the way into the block
+//   and lost it since, if its own register is free until then: the copy moves
+//   to the block's start. (`if t.at(i) + 1 < v { v = t.at(i) + 1 }` works the
+//   sum out again in the register that held it.)
+// - `cmp i, n; b.hs L` goes when the path already passed the same test, and so
+//   do the signed tests of `i < 0 || i >= n`. A register known to hold a small
+//   constant is compared as that constant.
+//
+// Kill-switch: `set_value_reuse_enabled(false)`.
+pub var value_reuse_on = false
+pub var PURE_RE__build_aarch64_asm_value_reuse = 0
+pub var LOAD_RE__build_aarch64_asm_value_reuse = 0
+pub var LOAD_PAIR_RE = 0
+pub var MOVE_RE__build_aarch64_asm_value_reuse = 0
+pub var COMPARE_RE__build_aarch64_asm_value_reuse = 0
+pub var RANGE_BRANCH_RE = 0
+// For `cmp a, b; b.<cond>`: the comparison (u: unsigned, s: signed), whether its
+//  sides are swapped (b < a), and whether the branch is taken when it holds.
+pub var RANGE_CONDITIONS = 0
+// Leaves memory and every general register it doesn't name first alone.
+pub var NO_STORE_RE = 0
+pub const MAX_IMMEDIATE = 4095
+pub const MAX_ROUNDS__build_aarch64_asm_value_reuse = 4
+// Values carried past a join: enough for the code around it, and a bound on the
+//  work a very long function makes.
+pub const MAX_JOINED = 400
+pub var counter_ = NO_INT
+
+pub func init_build_aarch64_asm_value_reuse = () {
+	value_reuse_on = true
+	PURE_RE__build_aarch64_asm_value_reuse = regex(
+		838,
+		"^(add|sub|and|orr|eor|lsl|lsr|asr|mul|madd|msub|neg|mvn|smulh|umulh|sdiv|udiv|ubfx|sbfx|sxtw) ([xw])(\\d+), ([^[\\]=@!]+)$",
+		"",
+	)
+	LOAD_RE__build_aarch64_asm_value_reuse = regex(
+		839,
+		"^(ldr|ldur|ldrb|ldrh|ldrsb|ldrsh|ldrsw) ([xw])(\\d+), \\[([^\\]=@]+)\\]$",
+		"",
+	)
+	LOAD_PAIR_RE = regex(840, "^ldp x(\\d+), x(\\d+), \\[(x\\d+|sp)(?:, #(-?\\d+))?\\]$", "")
+	MOVE_RE__build_aarch64_asm_value_reuse = regex(841, "^mov x(\\d+), (x\\d+|sp|xzr|#-?\\d+)$", "")
+	COMPARE_RE__build_aarch64_asm_value_reuse = regex(658, "^cmp (x\\d+), (x\\d+|#\\d+)$", "")
+	RANGE_BRANCH_RE = regex(842, "^b\\.(hs|lo|hi|ls|lt|ge|gt|le) ([\\w.$]+)$", "")
+	RANGE_CONDITIONS = dicts.of_pairs(
+		N_lo,
+		new_tuple_sbb(N_u, false, true),
+		N_hs,
+		new_tuple_sbb(N_u, false, false),
+		N_hi,
+		new_tuple_sbb(N_u, true, true),
+		N_ls,
+		new_tuple_sbb(N_u, true, false),
+		N_lt,
+		new_tuple_sbb(N_s, false, true),
+		N_ge,
+		new_tuple_sbb(N_s, false, false),
+		N_gt,
+		new_tuple_sbb(N_s, true, true),
+		N_le,
+		new_tuple_sbb(N_s, true, false),
+	)
+	NO_STORE_RE = regex(
+		843,
+		"^(?:cmp|cmn|tst|ccmp|ccmn|fcmpe?|csel|cset|cinc|c?negs?|csinc|csinv|csneg|b|cbn?z|tbn?z|movk?|movz|movn|adrp?|adds|subs|ands|bic|orn|clz|rbit|rev|sxt[bh]|uxt[bhw]|ubfiz|sbfiz|f\\w+|scvtf|ucvtf|ldr\\w*|ldur|ldp)(?:\\.\\w+)?(?: |$)",
+		"",
+	)
+	counter_ = 0
+}
+
+pub func set_value_reuse_enabled = (bool enabled_) {
+	value_reuse_on = enabled_
+}
+
+pub func fresh = (out string) {
+	return "v\{(bump(ref counter_, 1) + 1)}"
+}
+
+pub func number_of = (int k, int reg, out string) {
+	if reg == N_xzr {
+		return "#0"
+	}
+	var v = strs.text(dicts.get_id(known_pool.at(k).regs, reg)).copy()
+	if !has_text(v) {
+		const unused = dicts.set_id(
+			known_pool.at(k).regs,
+			reg,
+			strs.place(keep_str(ref v, fresh())),
+		)
+	}
+	return v.copy()
+}
+
+// Operand text with each register replaced by its value's number.
+pub func numbered = (int k, string text, out string) {
+	return numbered__replace(text, regex(844, "\\b([xw])(\\d+|zr)\\b|\\bsp\\b", "g"), k)
+}
+
+pub func numbered__replace = (string text, int pattern, int k, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const all = strs.place_at(found, 0)
+		const w = strs.place_at(found, 1)
+		const n = strs.at(found, 2).copy()
+		made += text_slice(text, from, match_index(found))
+		made += (if all == N_sp -> number_of(
+			k,
+			N_sp,
+		) else -> "\{(if w == N_w -> "w:" else -> "")}\{number_of(k, strs.place("x\{n}"))}")
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+pub func holder = (int k, string value, string not, out string) {
+	const int list = known_pool.at(k).regs
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const reg = strs.text(dicts.key_id(list, entry)).copy()
+		const v = strs.text(dicts.value(list, entry)).copy()
+		if v == value && reg != not && regexes.test(
+			regex(845, "^x(?:[0-9]|1\\d|2[0-8])$", ""),
+			reg,
+		) {
+			return reg.copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func load_key = (int k, string op, string view_, string address, out string) {
+	const a = regexes.replace(
+		regex(96, "\\s+", "g"),
+		regexes.replace(regex(846, ", #0$", ""), address, ""),
+		" ",
+	)
+	return "\{known_pool.at(k).memory}:\{(if op == "ldur" -> "ldr" else -> op.copy())} \{view_} [\{numbered(k, a)}]"
+}
+
+// Forget what `instr` may have changed.
+pub func forget = (int k, string t, int instr) {
+	if instr == 0 || regexes.test(regex(779, "^(?:bl|blr|svc|br|mrs|msr)\\b", ""), t) {
+		dicts.clear(known_pool.at(k).regs)
+		known_pool.edit(k).memory = (bump(ref counter_, 1) + 1)
+		return
+	}
+	const list = exact_defs(instr)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d_place = strs.place_at(list, i)
+		const d = strs.text(d_place).copy()
+		const m = regexes.exec(regex(461, "^[xw](\\d+)$", ""), d)
+		const lent_m = LentStrs(id = m)
+		switch {
+			case m != 0 {
+				const unused = dicts.set_id(
+					known_pool.at(k).regs,
+					strs.place("x\{strs.at(m, 1)}"),
+					strs.place(fresh()),
+				)
+			}
+			case d_place == N_sp {
+				const unused2 = dicts.set_id(known_pool.at(k).regs, N_sp, strs.place(fresh()))
+			}
+		}
+	}
+	const int list2 = asm_label_pool.at(instr).operands
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const o = ints.at(list2, i2)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem && (parsed_mem_pool.at(o).writeback != 0 || parsed_mem_pool.at(o).postOffset != 0) {
+			const unused3 = dicts.set_id(
+				known_pool.at(k).regs,
+				parsed_mem_pool.at(o).base,
+				strs.place(fresh()),
+			)
+		}
+	}
+	if regexes.test(regex(847, "^(?:add|sub|mov) sp\\b", ""), t) {
+		const unused4 = dicts.set_id(known_pool.at(k).regs, N_sp, strs.place(fresh()))
+	}
+	if !regexes.test(NO_STORE_RE, t) && !regexes.test(PURE_RE__build_aarch64_asm_value_reuse, t) {
+		known_pool.edit(k).memory = (bump(ref counter_, 1) + 1)
+	}
+}
+
+// Whether `a < b` (`kind`: unsigned or signed) is known to hold, known not to, or
+//  neither.
+pub func known_order = (int k, string kind, string a, string b, out int) {
+	if dicts.has_id(known_pool.at(k).facts, strs.find_place("\{kind} \{a}|\{b}")) {
+		return TRI_TRUE
+	}
+	if dicts.has_id(known_pool.at(k).facts, strs.find_place("!\{kind} \{a}|\{b}")) {
+		return TRI_FALSE
+	}
+	// From 0 up to a signed bound is below it unsigned too.
+	if kind == "u" && dicts.has_id(
+		known_pool.at(k).facts,
+		strs.find_place("!s \{a}|#0"),
+	) && dicts.has_id(known_pool.at(k).facts, strs.find_place("s \{a}|\{b}")) {
+		return TRI_TRUE
+	}
+	return 0
+}
+
+// What every one of `ways` knows.
+pub func common = (int ways, out int) {
+	const first = ints.at(ways, 0)
+	const rest = ints.slice_list(ways, 1)
+	const same_ = common__every(rest, first)
+	const k = make_known(
+		regs = dicts.brief(dicts.new()),
+		values = dicts.brief(dicts.new()),
+		facts = dicts.brief(dicts.new()),
+		memory = (if same_ -> known_pool.at(first).memory else -> (bump(ref counter_, 1) + 1)),
+	)
+	const int list = known_pool.at(first).regs
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const reg = dicts.key_id(list, entry)
+		const v = dicts.value(list, entry)
+		if common__every_2(rest, reg, v) {
+			const unused = dicts.set_id(known_pool.at(k).regs, reg, v)
+		}
+	}
+	if dicts.size(known_pool.at(first).values) <= MAX_JOINED {
+		const int list2 = known_pool.at(first).values
+		var entry2 = dicts.next(list2, -1)
+		while entry2 >= 0; entry2 = dicts.next(list2, entry2) {
+			const key = dicts.key_id(list2, entry2)
+			const v2 = dicts.value(list2, entry2)
+			if common__every_3(rest, key, v2) {
+				const unused2 = dicts.set_id(known_pool.at(k).values, key, v2)
+			}
+		}
+	}
+	const int list3 = known_pool.at(first).facts
+	var entry3 = dicts.next(list3, -1)
+	while entry3 >= 0; entry3 = dicts.next(list3, entry3) {
+		const fact = dicts.key_id(list3, entry3)
+		if common__every_4(rest, fact) {
+			const unused3 = dicts.add_id(known_pool.at(k).facts, fact)
+		}
+	}
+	return k
+}
+
+pub func common__every = (List<int> list, int first, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const w = list.at_or(i, 0)
+		if !(known_pool.at(w).memory == known_pool.at(first).memory) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func common__every_2 = (List<int> list, int reg, int v, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const w = list.at_or(i, 0)
+		if !(v == dicts.get_id(known_pool.at(w).regs, reg)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func common__every_3 = (List<int> list, int key, int v, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const w = list.at_or(i, 0)
+		if !(v == dicts.get_id(known_pool.at(w).values, key)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func common__every_4 = (List<int> list, int fact, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const w = list.at_or(i, 0)
+		if !(dicts.has_id(known_pool.at(w).facts, fact)) {
+			return false
+		}
+	}
+	return true
+}
+
+// value_reuse over lines: returns `input` itself when nothing changed.
+pub func value_reuse_lines = (int input, out int) {
+	if !value_reuse_on {
+		return input
+	}
+	var out_ = input
+	// A check that goes joins the blocks around it: look again.
+	{
+		var round = 0
+		while round < MAX_ROUNDS__build_aarch64_asm_value_reuse; round += 1 {
+			const lines = strs.duplicate(out_)
+			var changed = false
+			const list = closed_chunk_bounds(out_)
+			var i = 0
+			while i < list.length; i += 1 {
+				const parts_ = list.at_or(i, 0)
+				const start = tuple_nnb_pool.at(parts_).f0
+				const end = tuple_nnb_pool.at(parts_).f1
+				const closed = tuple_nnb_pool.at(parts_).f2
+				if closed && reuse(lines, start, end) {
+					changed = true
+				}
+			}
+			if !changed {
+				break
+			}
+			out_ = drop_unread_lines(flat_lines(lines))
+
+		}
+	}
+	return out_
+}
+
+pub func reuse = (int lines, int start, int end, out bool) {
+	var kept = ""
+	var kept2 = 0
+	const chunk = strs.slice(lines, start, end)
+	const lent_chunk = LentStrs(id = chunk)
+	if !reuse__some(chunk) {
+		return false
+	}
+	const a = analyze_cfg(strs.join(chunk, "\n"))
+	if a == 0 {
+		return false
+	}
+	const t = cold_blocks_lines__map(chunk)
+	const lent_t = LentStrs(id = t)
+	const labels = dicts.new()
+	const lent_labels = LentDict(id = labels)
+	var i = -1
+	var i2 = 0
+	while i2 < strs.length(t); i2 += 1 {
+		i += 1
+		const l = strs.at(t, i2).copy()
+		const m = regexes.exec(LABEL_RE, l)
+		const lent_m = LentStrs(id = m)
+		if m != 0 {
+			const unused = dicts.set_id(labels, strs.place_at(m, 1), i)
+		}
+	}
+	const preds = check_function_balance__map(analysis_pool.at(a).blocks)
+	const lent_preds = LentInts(id = preds)
+	var i3 = -1
+	const int list = analysis_pool.at(a).blocks
+	var i4 = 0
+	while i4 < ints.length(list); i4 += 1 {
+		i3 += 1
+		const b = ints.at(list, i4)
+		const int list2 = block_pool.at(b).succ
+		var i5 = 0
+		while i5 < ints.length(list2); i5 += 1 {
+			const s = ints.number_at(list2, i5)
+			ints.push(ints.at(preds, s), i3)
+		}
+	}
+	const outs = live_after_lines__map(analysis_pool.at(a).blocks)
+	const lent_outs = LentInts(id = outs)
+	// What a block's own branch proves on each way out.
+	const proves_ = live_after_lines__map(analysis_pool.at(a).blocks)
+	const lent_proves_ = LentInts(id = proves_)
+	var changed = false
+	{
+		var bi = 0
+		while bi < ints.length(analysis_pool.at(a).blocks); bi += 1 {
+			const block_ = ints.at(analysis_pool.at(a).blocks, bi)
+			const ways = ints.new()
+			const lent_ways = LentInts(id = ways)
+			var brief1 = LentInts(id = 0)
+			const list3 = (if bi > 0 -> ints.at(preds, bi) else -> brief1.hold(ints.new()))
+			var i6 = 0
+			while i6 < ints.length(list3); i6 += 1 {
+				const p = ints.number_at(list3, i6)
+				const out_ = ints.at(outs, p)
+				// A way in from further down (a loop) knows nothing yet, and both ways
+				// out of one branch prove nothing.
+				if p >= bi || out_ == 0 {
+					ints.truncate(ways, 0)
+					break
+				}
+				const once_ = ints.index_of(
+					ints.at(preds, bi),
+					p,
+				) == ints.last_index_of(ints.at(preds, bi), p)
+				const facts = dicts.brief(dicts.duplicate(known_pool.at(out_).facts))
+				switch {
+					case once_ && to_fact_otherwise_rec_pool.at(ints.at(proves_, p)).to == bi {
+						const unused2 = dicts.add_id(
+							facts,
+							to_fact_otherwise_rec_pool.at(ints.at(proves_, p)).fact,
+						)
+					}
+					case once_ && has_name(to_fact_otherwise_rec_pool.at(ints.at(
+						proves_,
+						p,
+					)).otherwise) {
+						const unused3 = dicts.add_id(
+							facts,
+							to_fact_otherwise_rec_pool.at(ints.at(proves_, p)).otherwise,
+						)
+					}
+				}
+				ints.push(ways, with_known_facts(copy_known(out_), facts))
+			}
+			const before = ints.length(ways) > 0
+			const k = (if !before -> make_known(
+				regs = dicts.brief(dicts.new()),
+				values = dicts.brief(dicts.new()),
+				facts = dicts.brief(dicts.new()),
+				memory = (bump(ref counter_, 1) + 1),
+			) else -> (if ints.length(ways) > 1 -> common(ways) else -> with_known_regs_values(copy_known(ints.at(ways, 0)), dicts.brief(dicts.duplicate(known_pool.at(ints.at(ways, 0)).regs)), dicts.brief(dicts.duplicate(known_pool.at(ints.at(ways, 0)).values)))))
+			const on_entry = dicts.brief(dicts.duplicate(known_pool.at(k).regs))
+			var copies = List<int>()
+			var compare_ = 0
+			{
+				var i7 = block_pool.at(block_).start
+				while i7 <= block_pool.at(block_).end; i7 += 1 {
+					if strs.place_at(
+						analysis_pool.at(a).kind,
+						i7,
+					) != N_instr || strs.place_at(t, i7) == 1 {
+						continue
+					}
+					const text = strs.at(t, i7).copy()
+					const move = regexes.exec(MOVE_RE__build_aarch64_asm_value_reuse, text)
+					const lent_move = LentStrs(id = move)
+					if move != 0 {
+						const to_place = strs.place_at(move, 2)
+						const to = strs.text(to_place).copy()
+						const unused4 = dicts.set_id(
+							known_pool.at(k).regs,
+							strs.place("x\{strs.at(move, 1)}"),
+							(if to.starts_with("#") -> to_place else -> strs.place(number_of(
+								k,
+								to_place,
+							))),
+						)
+						continue
+					}
+					const load = regexes.exec(LOAD_RE__build_aarch64_asm_value_reuse, text)
+					const lent_load = LentStrs(id = load)
+					const pure_ = (if load != 0 -> 0 else -> regexes.exec(
+						PURE_RE__build_aarch64_asm_value_reuse,
+						text,
+					))
+					const lent_pure_ = LentStrs(id = pure_)
+					const m2 = (if load != 0 -> load else -> pure_)
+					if m2 != 0 {
+						const reg = "x\{strs.at(m2, 3)}"
+						const key = (if load != 0 -> load_key(
+							k,
+							strs.at(m2, 1).copy(),
+							strs.at(m2, 2).copy(),
+							strs.at(m2, 4).copy(),
+						) else -> "\{strs.at(m2, 1)} \{strs.at(m2, 2)} \{numbered(k, strs.at(m2, 4).copy())}")
+						const value_place = dicts.get_id(
+							known_pool.at(k).values,
+							strs.find_place(key),
+						)
+						const value = strs.text(value_place).copy()
+						if value_place != 0 && value_place == dicts.get_id(
+							known_pool.at(k).regs,
+							strs.find_place(reg),
+						) {
+							reuse__set(lines, start, t, ref changed, i7, 1)
+							continue
+						}
+						const held = (if value_place != 0 -> holder(
+							k,
+							value,
+							reg,
+						) else -> NO_STR.copy())
+						switch {
+							case has_text(held) {
+								reuse__set(
+									lines,
+									start,
+									t,
+									ref changed,
+									i7,
+									strs.place("mov \{reg}, \{held}"),
+								)
+							}
+							case value_place != 0 && before && !has_text(holder(k, value, reg)) {
+								const early = holder(
+									with_known_regs(copy_known(k), on_entry),
+									value,
+									reg,
+								)
+								const named_ = regexes.compile("\\b[xw]\{strs.at(m2, 3)}\\b", "")
+								const taken = reuse__some_2(copies, early)
+								if has_text(early) && !taken && !reuse__some_3(
+									strs.slice_places(t, block_pool.at(block_).start, i7),
+									named_,
+								) {
+									reuse__set(lines, start, t, ref changed, i7, 1)
+									copies.push(strs.place("mov \{reg}, \{early}"))
+								}
+							}
+						}
+						const v = (if value_place != 0 -> value.copy() else -> fresh())
+						const unused5 = dicts.set_id(
+							known_pool.at(k).values,
+							strs.place(key),
+							strs.place(v),
+						)
+						const unused6 = dicts.set_id(
+							known_pool.at(k).regs,
+							strs.place(reg),
+							strs.place(v),
+						)
+						continue
+					}
+					const pair = regexes.exec(LOAD_PAIR_RE, text)
+					const lent_pair = LentStrs(id = pair)
+					if pair != 0 {
+						const at_ = (if strs.place_at(
+							pair,
+							4,
+						) != 0 -> text_to_number(strs.at(pair, 4)) else -> 0)
+						const keys = reuse__map(list_of(at_, at_ + 8), k, pair)
+						const held2 = reuse__map_2(keys, k)
+						const regs = list_of(
+							strs.place("x\{strs.at(pair, 1)}"),
+							strs.place("x\{strs.at(pair, 2)}"),
+						)
+						if reuse__every(regs, held2, k) {
+							reuse__set(lines, start, t, ref changed, i7, 1)
+							continue
+						}
+						var n = -1
+						var i8 = 0
+						while i8 < regs.length; i8 += 1 {
+							n += 1
+							const r = regs.at_or(i8, 0)
+							const v2 = (if keep_some(
+								ref kept,
+								strs.text(held2.at_or(n, 0)),
+							) -> kept.copy() else -> fresh())
+							const unused7 = dicts.set_id(
+								known_pool.at(k).values,
+								keys.at_or(n, 0),
+								strs.place(v2),
+							)
+							const unused8 = dicts.set_id(known_pool.at(k).regs, r, strs.place(v2))
+						}
+						continue
+					}
+					const cmp = regexes.exec(COMPARE_RE__build_aarch64_asm_value_reuse, text)
+					const lent_cmp = LentStrs(id = cmp)
+					if cmp != 0 {
+						const left = number_of(k, strs.place_at(cmp, 1))
+						var right = strs.at(cmp, 2).copy()
+						if !right.starts_with("#") {
+							right = number_of(k, strs.place(right))
+							const n2 = (if right.starts_with("#") -> text_to_number(text_slice(
+								right,
+								1,
+							)) else -> -1)
+							if n2 >= 0 && n2 <= MAX_IMMEDIATE {
+								reuse__set(
+									lines,
+									start,
+									t,
+									ref changed,
+									i7,
+									strs.place("cmp \{strs.at(cmp, 1)}, \{right}"),
+								)
+							}
+						}
+						compare_ = make_at_left_right_rec(
+							at = i7,
+							left = strs.place(left),
+							right = strs.place(right),
+						)
+						continue
+					}
+					const branch = regexes.exec(RANGE_BRANCH_RE, text)
+					const lent_branch = LentStrs(id = branch)
+					if branch != 0 && compare_ != 0 && i7 == block_pool.at(block_).end {
+						const at_2 = dicts.number_id(labels, strs.place_at(branch, 2))
+						const parts_ = dicts.get_id(RANGE_CONDITIONS, strs.place_at(branch, 1))
+						const kind = strs.text(tuple_sbb_pool.at(parts_).f0).copy()
+						const swapped = tuple_sbb_pool.at(parts_).f1
+						const taken2 = tuple_sbb_pool.at(parts_).f2
+						var sides = list_of(
+							at_left_right_rec_pool.at(compare_).left,
+							at_left_right_rec_pool.at(compare_).right,
+						)
+						if swapped {
+							list_reverse(ref sides)
+						}
+						const known_ = known_order(
+							k,
+							kind,
+							strs.text(sides.at_or(0, 0)),
+							strs.text(sides.at_or(1, 0)),
+						)
+						const only = reuse__every_2(strs.slice_places(
+							t,
+							at_left_right_rec_pool.at(compare_).at + 1,
+							i7,
+						))
+						switch {
+							case known_ == tri(!taken2) && only && dead_from(
+								chunk,
+								labels,
+								i7 + 1,
+								flags_probe,
+							) {
+								reuse__set(
+									lines,
+									start,
+									t,
+									ref changed,
+									at_left_right_rec_pool.at(compare_).at,
+									1,
+								)
+								reuse__set(lines, start, t, ref changed, i7, 1)
+							}
+							case at_2 != NO_INT && ints.number_at(
+								analysis_pool.at(a).line_block,
+								at_2,
+							) >= 0 {
+								const fact = "\{kind} \{strs.text(sides.at_or(0, 0))}|\{strs.text(sides.at_or(1, 0))}"
+								const parts_2 = (if taken2 -> new_tuple_ss(
+									strs.place(fact),
+									strs.place("!\{fact}"),
+								) else -> new_tuple_ss(strs.place("!\{fact}"), strs.place(fact)))
+								const int on_ = tuple_ss_pool.at(parts_2).f0
+								const int off = tuple_ss_pool.at(parts_2).f1
+								ints.set(
+									proves_,
+									bi,
+									make_to_fact_otherwise_rec(
+										to = ints.number_at(analysis_pool.at(a).line_block, at_2),
+										fact = on_,
+										otherwise = off,
+									),
+								)
+							}
+						}
+						continue
+					}
+					// These read a register, or none.
+					if regexes.test(regex(848, "^(?:cbn?z|tbn?z|b|b\\.\\w+) ", ""), text) {
+						continue
+					}
+					if regexes.test(
+						regex(
+							849,
+							"^(?:adds|subs|ands|bics|negs|cmp|cmn|tst|ccmp|ccmn|fcmpe?)\\b",
+							"",
+						),
+						text,
+					) {
+						compare_ = 0
+					}
+					forget(
+						k,
+						text,
+						(if keep(
+							ref kept2,
+							ints.at(analysis_pool.at(a).parsed, i7),
+						) != 0 -> kept2 else -> parse_asm_instruction_shared(text, i7 + 1)),
+					)
+					if regexes.test(regex(728, "^(?:bl|blr|svc)\\b", ""), text) {
+						compare_ = 0
+					}
+
+				}
+			}
+			if copies.length != 0 {
+				var first = block_pool.at(block_).start
+				while strs.place_at(analysis_pool.at(a).kind, first) != N_instr {
+					first += 1
+				}
+				strs.set(
+					lines,
+					start + first,
+					strs.join_places(
+						list_with(copies.copy(), strs.place_at(lines, start + first)),
+						"\n",
+					),
+				)
+			}
+			ints.set(outs, bi, k)
+
+		}
+	}
+	return changed
+}
+
+pub func reuse__some = (int list, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(LOAD_RE__build_aarch64_asm_value_reuse, code(l)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func reuse__set = (int lines, int start, int t, ref bool changed, int i, int text) {
+	strs.set_place(lines, start + i, text)
+	strs.set_place(t, i, text)
+	changed = true
+}
+
+pub func reuse__some_2 = (List<int> list, string early, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = strs.text(list.at_or(i, 0)).copy()
+		if c.starts_with("mov \{early},") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func reuse__some_3 = (List<int> list, int named_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		if regexes.test(named_, l) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func reuse__map = (List<int> list, int k, int pair, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, NO_INT)
+		made.push(strs.place(load_key(k, "ldr", "x", "\{strs.at(pair, 3)}, #\{o}")))
+	}
+	return mv made
+}
+
+pub func reuse__map_2 = (List<int> list, int k, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const key = list.at_or(i, 0)
+		made.push(dicts.get_id(known_pool.at(k).values, key))
+	}
+	return mv made
+}
+
+pub func reuse__every = (List<int> list, List<int> held, int k, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, 0)
+		const n = i
+		if !(held.at_or(n, 0) != 0 && dicts.get_id(known_pool.at(k).regs, r) == held.at_or(n, 0)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func reuse__every_2 = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = list.at_or(i, 0)
+		if !(l == 1) {
+			return false
+		}
+	}
+	return true
+}

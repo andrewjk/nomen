@@ -1,0 +1,1032 @@
+import System
+import build_c::utils
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// The `Spawnable` construction (the deferred-call special form — the library
+// `Thread(fn(args))` / `Coroutine(fn(args))`, or any other `Spawnable`
+// conformer; docs/ASYNC.md, "The construction special form") — packs
+// the wrapped call's
+// arguments EAGERLY into a task environment, allocates the result slot,
+// cancel flag, and future, and builds the task closure — a heap descriptor
+// over that environment (the same ABI every lambda lowers to; the runtime's
+// submit/fiber/detach seams all speak it since Phase 3a). The expression
+// yields a heap instance carrying the handles — a real, storable value
+// whose launch (`.start()` / `.detach()` / a nursery's
+// `.start(...)` for the library flavors; the class's own launch methods for
+// a user primitive) submits the packed closure and transfers the handles
+// out of the instance.
+// The instance class the construction stamps: the reserved library flavors
+//  by flag, else the node's type name (the Awaitable class the checker
+//  resolved). Shared by both backends.
+pub func spawn_ctor_class_name = (int node, out string) {
+	if function_call_node_pool.at(node).is_fiber_ctor {
+		return "Coroutine"
+	}
+	if function_call_node_pool.at(node).is_thread_ctor {
+		return "Thread"
+	}
+	return (if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) -> strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).copy() else -> "Thread")
+}
+
+// Mono instance name + instance-field facts for one construction site:
+//  `mono_name` flattens the class's T (a non-generic Awaitable class is
+//  constructed bare), `has_started` gates the optional must-start flag
+//  write, `traits` gates the vtable install (a user Awaitable instance is
+//  trait-dispatchable — its `_vt` must point at the class's traits table;
+//  Thread/Coroutine keep their exact historical emission, vtable-less), and
+//  `is_class` picks the instance representation: classes yield a heap
+//  pointer, value-struct spawnables (STRUCT_PLAN_3 Phase R — the
+//  construction hook survives on mv structs) yield the inline value.
+//  Only a class carries an embedded `_vt`, so `traits` implies `is_class`.
+pub func spawn_instance_info = (int node, int status, out int) {
+	const class_name = spawn_ctor_class_name(node)
+	const struct_ = structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(class_name),
+	).at_or(0, 0)
+	const generic = struct_ != 0 && strs.length(node_shared_pool.at(struct_).type_params) > 0
+	const is_class = !(!node_extra_pool.at(struct_).is_class)
+	return make_mono_name_has_started_traits_rec(
+		mono_name = (if generic -> strs.place(mono_type_name(
+			mixed.text_at(strs.place(class_name)),
+			type_pool.at((node_pool.at(node).type_ as int)).type_args,
+		)) else -> strs.place(class_name)),
+		has_started = !(!spawn_instance_info__some(node_extra_pool.at(struct_).fields)),
+		traits = (if is_class -> !(!function_call_node_pool.at(node).is_awaitable_ctor) else -> true) && !(!has_number(strs.length_or_none(node_extra_pool.at(struct_).traits))),
+		is_class = is_class,
+	)
+}
+
+pub func spawn_instance_info__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_started {
+			return true
+		}
+	}
+	return false
+}
+
+// Resolve the trampoline's return/result-slot C types from the wrapped
+//  call's return type (the same rules every spawn emitter used pre-3b).
+pub func spawn_task_c_types = (
+	int function_return_type,
+	int status,
+	bool companion = false,
+	out int
+) {
+	const int return_type_name_place = type_pool.at(function_return_type).name
+	const return_type_name = strs.text(return_type_name_place).copy()
+	const returns_value_ = !(!(has_name(return_type_name_place) && return_type_name_place != N_void && return_type_name_place != N_965))
+	const is_class_ret = returns_value_ && is_class_type__find(structs_named(
+		status_pool.at(status).structs,
+		return_type_name_place,
+	)) != 0
+	const is_trait_ret = returns_value_ && spawn_task_c_types__find(
+		status_pool.at(status).traits,
+		return_type_name_place,
+	) != 0
+	// A value-struct result is named by its struct TAG — the typedef may be
+	// `nm_`-mangled (the aarch64 companion, a GUI C build) — and by its MONO
+	// name, so a generic result (`Cell<int>`) is `struct Cell_int`.
+	const struct_ret_name = (if returns_value_ && !is_class_ret && !is_trait_ret -> mono_type_name(mixed.object(
+		function_return_type,
+		REC_TYPE,
+	)) else -> NO_STR.copy())
+	const is_struct_ret_ = !(!has_text(struct_ret_name)) && has_string_fields__find(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(struct_ret_name),
+	)) != 0
+	// An enum result (a `T ! E` result is the `Result` enum) is named the same
+	// way: a payload enum by its struct TAG. In the aarch64 companion, where
+	// enum typedef names are mangled, a payload-less enum is the `int` its C
+	// enum lowers to; the C backend keeps its typedef name.
+	const enum_ret = (if has_text(struct_ret_name) && !is_struct_ret_ -> spawn_task_c_types__find_2(
+		status_pool.at(status).enums,
+		strs.find_place(struct_ret_name),
+	) else -> 0)
+	const c_ret_type = (if !returns_value_ -> "void" else -> (if is_class_ret || is_trait_ret -> "struct \{return_type_name} *" else -> (if is_struct_ret_ || enum_node_has_associated_data(enum_ret) -> "struct \{struct_ret_name}" else -> (if enum_ret != 0 && companion -> "int" else -> c_type(return_type_name)))))
+	// The result slot carries the full return VALUE — a fat `string` result is
+	// a 16-byte nomen_string, so the cell is typed (and sized) as the return
+	// type, not a fixed unsigned long long (which truncated the len half).
+	const slot_c_type = (if returns_value_ -> c_ret_type.copy() else -> "unsigned long long")
+	return make_spawn_task_c(
+		returns_value = returns_value_,
+		c_ret_type = strs.place(c_ret_type),
+		slot_c_type = strs.place(slot_c_type),
+	)
+}
+
+pub func spawn_task_c_types__find = (int list, int return_type_name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if return_type_name == (node_pool.at(t).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func spawn_task_c_types__find_2 = (int list, int struct_ret_name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if struct_ret_name == (node_pool.at(e).name as int) && !node_extra_pool.at(e).is_generic {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Emit (headers, file scope) the per-site task body for a wrapped call:
+// the env struct (packed args + result slot + cancel flag + future), the
+// closure-body trampoline (`void (*)(struct nomen_closure *)` — the code
+// receives the closure itself and reaches the env through it), and the
+// site's static descriptor template. Shared by Thread and Coroutine
+// constructions.
+pub func emit_spawn_task_body = (int call, int status, int id, int task_c, out int) {
+	const func_name = c_function_name(emission_label((if node_pool.at(call).resolved_function != 0 -> (node_pool.at(call).resolved_function as int) else -> call)))
+	const struct_name = "__nomen_spawn_\{id}_args"
+	const tramp_name = "__nomen_spawn_\{id}_trampoline"
+	const desc_name = "__nomen_spawn_\{id}_descriptor"
+	const destroy_name = "__nomen_spawn_\{id}_env_destroy"
+	const arg_c_types = spawn_arg_c_types(call, status)
+	const arg_types = spawn_arg_types(call, status)
+	const returns_value_ = spawn_task_c_pool.at(task_c).returns_value
+	const c_ret_type = strs.text(spawn_task_c_pool.at(task_c).c_ret_type).copy()
+	const slot_c_type = strs.text(spawn_task_c_pool.at(task_c).slot_c_type).copy()
+	// Ownership classification (Phase 3d; STRUCT_PLAN_3 N1a R1): the env is
+	// an OWNING struct. A fat `string` arg is duplicated at pack time (a raw
+	// pair copy would alias and dangle the moment the caller's scope exit
+	// ran) and freed by the env destructor. A mv value-struct arg is
+	// COPIED (malloc + string-field strdups, `<T>_destroy` + free at
+	// teardown) — EXCEPT when the checker stamped it a region-checked
+	// BORROW (`region_borrowed_args`: a mv struct passed bare inside an
+	// `async { }` block): the env then holds the donor's pointer itself, the
+	// destructor leaves it alone, and the R3 freeze keeps the donor const
+	// until the join. Class and trait args stay shared pointers (the
+	// Sendable contract).
+	const region_borrowed = dict_plus_all(
+		Dict(),
+		ints.to_list(function_call_node_pool.at(call).region_borrowed_args),
+	)
+	// The env's struct storage is typed by the MONO name (`List_int`, not the
+	// generic template `List` — the template is never emitted as a C struct,
+	// so `struct List` is an incomplete type and the trampoline's forward
+	// declaration of the wrapped function would conflict with its real
+	// mono signature). Mirrors the aarch64 packer.
+	const arg_c_types_with_owned = emit_spawn_task_body__map(
+		arg_c_types,
+		arg_types,
+		region_borrowed,
+		status,
+	)
+	const owned_args = emit_spawn_task_body__map_2(arg_types, region_borrowed, call, status)
+	// Forward-declare the wrapped function before the trampoline. The
+	// trampoline is a full function definition appended to the headers, and
+	// it may be appended BEFORE the function's own prototype lands there —
+	// struct methods are built before free functions, so a spawn inside a
+	// method (e.g. a monomorphized generic body) emits its trampoline ahead
+	// of any free function declared after the generic struct. A compatible
+	// redeclaration is legal C, so emitting this unconditionally is safe.
+	// A release build declares user functions `NOMEN_LOCAL` (internal
+	// linkage); the redeclaration must agree.
+	const local = (if status_pool.at(status).local_functions -> tri(!((node_shared_pool.at((node_pool.at(call).resolved_function as int)).is_library as int) == TRI_TRUE)) else -> TRI_FALSE)
+	var header = "\{(if local == TRI_TRUE -> "NOMEN_LOCAL " else -> "")}\{c_ret_type} \{func_name}(\{strs.join_places(arg_c_types_with_owned, ", ")});\n"
+	header += "struct \{struct_name} {\n"
+	{
+		var i = 0
+		while i < arg_c_types_with_owned.length; i += 1 {
+			const text_155 = "\t\{strs.text(arg_c_types_with_owned.at_or(i, 0))} arg\{i};\n"
+			header += text_155
+
+		}
+	}
+	header += "\t\{slot_c_type} *result_slot;\n"
+	header += "\tunsigned long long *cancel_flag;\n"
+	header += "\tstruct nomen_future *future;\n"
+	header += "};\n"
+	// The env destructor (Phase 3d): frees each duplicated string and runs
+	// `<T>_destroy` on the env's mv-struct copies. Region-BORROWED args
+	// (N1a R1) are skipped — the env aliases the donor's storage and owns
+	// nothing. Wired through the descriptor's destroy_env slot, so every
+	// release path (future release, daemon teardown) reclaims the env's
+	// owned state uniformly.
+	const env_owns = emit_spawn_task_body__some(owned_args)
+	if env_owns {
+		// The arg structs' destructors may not be declared yet (a spawn
+		// inside one generic's method over another generic's mono):
+		// declare each before use; a repeated prototype is harmless.
+		var i2 = 0
+		while i2 < ints.length(owned_args); i2 += 1 {
+			const o = ints.at(owned_args, i2)
+			if (owned_arg_pool.at(o).kind as int) == N_struct && owned_arg_pool.at(o).owns {
+				const text_178 = "void \{strs.text(owned_arg_pool.at(o).struct_name)}_destroy(struct \{strs.text(owned_arg_pool.at(o).struct_name)} *self);\n"
+				header += text_178
+			}
+		}
+		header += "static void \{destroy_name}(void *_p) {\n"
+		header += "\tstruct \{struct_name} *a = (struct \{struct_name} *)_p;\n"
+		var i3 = 0
+		while i3 < ints.length(owned_args); i3 += 1 {
+			const o2 = ints.at(owned_args, i3)
+			switch {
+				case (owned_arg_pool.at(o2).kind as int) == N_string {
+					const text_188 = "\tfree(a->arg\{owned_arg_pool.at(o2).index}.ptr);\n"
+					header += text_188
+				}
+				case (owned_arg_pool.at(o2).kind as int) == N_struct {
+					if owned_arg_pool.at(o2).owns {
+						const text_192 = "\t\{strs.text(owned_arg_pool.at(o2).struct_name)}_destroy(a->arg\{owned_arg_pool.at(o2).index});\n"
+						header += text_192
+					}
+					const text_194 = "\tfree(a->arg\{owned_arg_pool.at(o2).index});\n"
+					header += text_194
+				}
+			}
+		}
+		header += "}\n"
+	}
+	// Trampoline: signature is the closure ABI — the code receives the
+	// closure itself, and the args struct rides in `env`. The pool worker
+	// (or fiber scheduler) calls it; the trampoline calls the user function
+	// and signals the future when done. The closure itself is disposed by
+	// the future's last release (owner_args), not here.
+	header += "static void \{tramp_name}(struct nomen_closure *_c) {\n"
+	header += "\tstruct \{struct_name} *a = (struct \{struct_name} *)_c->env;\n"
+	header += "\t__nomen_set_cancel_flag(a->cancel_flag);\n"
+	if returns_value_ {
+		header += "\t\{c_ret_type} _r = \{func_name}("
+	} else {
+		header += "\t\{func_name}("
+	}
+	{
+		var i4 = 0
+		while i4 < arg_c_types_with_owned.length; i4 += 1 {
+			if i4 > 0 {
+				header += ", "
+			}
+			header += "a->arg\{i4}"
+
+		}
+	}
+	header += ");\n"
+	if returns_value_ {
+		header += "\t*(a->result_slot) = _r;\n"
+	}
+	header += "\t__nomen_set_cancel_flag(NULL);\n"
+	header += "\t__nomen_future_complete(a->future);\n"
+	// The trampoline holds one future reference for the duration of the run —
+	// release it only after signaling, so the future (and the result slot it
+	// owns) is guaranteed alive while the result is written. The final
+	// release disposes the task closure (env + descriptor).
+	header += "\t__nomen_future_release(a->future);\n"
+	header += "}\n"
+	// Static descriptor template for this site: every construction copies it
+	// into a heap descriptor (owned = 1) carrying the per-construction env —
+	// and the env destructor when the env owns anything.
+	const has_env_destroy = env_owns
+	header += "static struct nomen_closure \{desc_name} = { (void *)\{tramp_name}, NULL, 0, \{(if has_env_destroy -> "(void (*)(void *))\{destroy_name}" else -> "NULL")} };\n"
+	status_pool.edit(status).headers += header
+	return make_struct_name_desc_name_arg_c_types_rec(
+		struct_name = strs.place(struct_name),
+		desc_name = strs.place(desc_name),
+		arg_c_types = arg_c_types,
+		func_name = strs.place(func_name),
+		owned_args = owned_args,
+	)
+}
+
+pub func emit_spawn_task_body__arg_mono_struct = (int status, int t, out int) {
+	if !has_name(type_pool.at(t).name) {
+		return 0
+	}
+	const mono = mono_type_name(mixed.object(t, REC_TYPE))
+	return branching_join__find_2(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(mono),
+	))
+}
+
+pub func emit_spawn_task_body__map_each = (
+	List<int> arg_types,
+	Dict region_borrowed,
+	int status,
+	string ct,
+	int i,
+	out string
+) {
+	const st = emit_spawn_task_body__arg_mono_struct(status, arg_types.at_or(i, 0))
+	const t = arg_types.at_or(i, 0)
+	if type_is_view(t) == TRI_TRUE {
+		return ct.copy()
+	}
+	// A `T[N]` is its first element's address, and a `ref` scalar its own.
+	if (type_pool.at(t).storage_kind as int) == N_stack_array {
+		return (if st != 0 -> "struct \{strs.text(node_pool.at(st).name)} *" else -> "\{c_type(strs.text(type_pool.at(t).name))} *")
+	}
+	if type_is_array(t) == TRI_TRUE {
+		return ct.copy()
+	}
+	if region_borrowed.has_id(i) && st == 0 {
+		return "\{ct} *"
+	}
+	return (if st != 0 && !node_extra_pool.at(st).is_class && !is_built_in_type(node_pool.at(st).name) -> "struct \{strs.text(node_pool.at(st).name)} *" else -> ct.copy())
+}
+
+pub func emit_spawn_task_body__map = (
+	int list,
+	List<int> arg_types,
+	Dict region_borrowed,
+	int status,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		made.push(strs.place(emit_spawn_task_body__map_each(
+			arg_types,
+			region_borrowed,
+			status,
+			strs.at(list, i).copy(),
+			i,
+		)))
+	}
+	return mv made
+}
+
+pub func emit_spawn_task_body__filter = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (type_pool.at((node_pool.at(f2).type_ as int)).name as int) == N_string && type_is_view(node_pool.at(f2).type_) != TRI_TRUE && type_is_array(node_pool.at(f2).type_) != TRI_TRUE && !type_pool.at(node_pool.at(f2).type_).is_ref {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+pub func emit_spawn_task_body__map_each_ = (
+	Dict region_borrowed,
+	int call,
+	int status,
+	int t,
+	int i,
+	out int
+) {
+	if type_is_view(t) == TRI_TRUE && type_is_array(t) != TRI_TRUE {
+		return make_owned_arg_index_kind(index = i, kind = N_view)
+	}
+	if region_borrowed.has_id(i) {
+		if type_is_array(t) == TRI_TRUE && type_is_view(t) != TRI_TRUE {
+			return make_owned_arg_index_kind(index = i, kind = N_array)
+		}
+		const st = emit_spawn_task_body__arg_mono_struct(status, t)
+		return make_owned_arg(
+			index = i,
+			kind = N_borrowed,
+			struct_name = (node_pool.at(st).name as int),
+		)
+	}
+	if (type_pool.at(t).name as int) == N_string && type_is_view(t) != TRI_TRUE && type_is_array(t) != TRI_TRUE {
+		// D3 transfer: a `mv string` argument to the wrapped call hands
+		// the buffer to the CALLEE — the env packs the pair raw and owns
+		// nothing (the callee's param teardown frees it). A plain string
+		// arg stays caller-owned: the env deep-copies and the env
+		// destructor frees the copy.
+		var brief1 = LentInts(id = 0)
+		const cp = ints.at(
+			brief1.hold((if node_shared_pool.at((node_pool.at(call).resolved_function as int)).params != 0 -> copy_protocol_method__filter(node_shared_pool.at((node_pool.at(call).resolved_function as int)).params) else -> 0)),
+			i,
+		)
+		const callee_mv_string = param_is_string_transfer(node_pool.at(call).resolved_function, cp)
+		return make_owned_arg_index_kind(
+			index = i,
+			kind = (if callee_mv_string -> N_1488 else -> N_string),
+		)
+	}
+	if type_is_view(t) != TRI_TRUE && type_is_array(t) != TRI_TRUE && has_name(type_pool.at(t).name) {
+		const st2 = emit_spawn_task_body__arg_mono_struct(status, t)
+		if st2 != 0 && !node_extra_pool.at(st2).is_class {
+			// The callee ABI passes value structs by POINTER, and an
+			// inline struct field would be incomplete at the env's
+			// definition point — the same shape the capture machinery
+			// chose (Phase 2c): the env holds a malloc'd COPY; when the
+			// struct owns anything the destructor destroys + frees it.
+			// Top-level string fields are deep-copied at pack (a raw
+			// byte copy would alias the donor's buffers — rodata for a
+			// literal field — and <T>_destroy would free them
+			// invalidly).
+			// A `mv x` argument: the env destroys it only when the
+			// callee's moved-param teardown won't (see
+			// spawn_env_destroys_moved_arg); otherwise it frees just
+			// the storage shell.
+			const moved = !(!ints.includes(node_extra_pool.at(call).move_param_indices, i))
+			const owns = (has_destroy(st2) || struct_needs_auto_destroy(
+				st2,
+				status,
+			)) && (!moved || spawn_env_destroys_moved_arg(call, i, node_pool.at(st2).name, status_pool.at(status).structs, status_pool.at(status).traits))
+			var brief2 = LentInts(id = 0)
+			const string_fields = validate_field_set__map(brief2.hold(emit_spawn_task_body__filter(node_extra_pool.at(st2).fields)))
+			return make_owned_arg_2(
+				index = i,
+				kind = N_struct,
+				struct_name = (node_pool.at(st2).name as int),
+				owns = owns,
+				string_fields = string_fields,
+			)
+		}
+	}
+	return make_owned_arg_index_kind(index = i, kind = N_plain)
+}
+
+pub func emit_spawn_task_body__map_2 = (
+	List<int> list,
+	Dict region_borrowed,
+	int call,
+	int status,
+	out int
+) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < list.length; i += 1 {
+		ints.push(
+			made,
+			emit_spawn_task_body__map_each_(region_borrowed, call, status, list.at_or(i, 0), i),
+		)
+	}
+	return made
+}
+
+pub func emit_spawn_task_body__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if !list_of(
+			N_plain,
+			N_borrowed,
+			N_array,
+			N_view,
+			N_1488,
+		).contains(owned_arg_pool.at(o).kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// `WeakHandle<T>(obj)` (STRUCT_PLAN_3 N3), C backend: register the tracked
+// object and yield the 16-byte handle VALUE (a GCC statement expression —
+// two u64 fields return by value inside any initializer).
+pub func build_weak_ctor = (int node, int status) {
+	ensure_weak_runtime(status)
+	const obj = ints.at(node_shared_pool.at(node).params, 0)
+	const mono = mono_type_name(mixed.object(node_pool.at(node).type_, REC_TYPE))
+	status_pool.edit(status).code += "({ unsigned long long _wid = __nomen_weak_register((void *)"
+	build_node(obj, status)
+	status_pool.edit(status).code += "); (struct \{mono}){ .id = _wid, .gen = __nomen_weak_gen(_wid) }; })\n"
+}
+
+// Build a spawn-sugar construction expression (`Thread(fn(args))` /
+// `Coroutine(fn(args))`, or a user Awaitable class's `MyThing(fn(args))`):
+// a GCC statement expression that packs the args, allocates the machinery,
+// constructs the task closure, and yields the heap instance.
+pub func build_magic_ctor_node = (int node, int status) {
+	// `WeakHandle<T>(obj)` (STRUCT_PLAN_3 N3): register the object and yield
+	// the 16-byte handle VALUE — a statement expression, not a heap
+	// instance.
+	if function_call_node_pool.at(node).is_weak_ctor {
+		build_weak_ctor(node, status)
+		return
+	}
+	const kind = spawn_ctor_class_name(node)
+	const info = spawn_instance_info(node, status)
+	const call = ints.at(node_shared_pool.at(node).params, 0)
+	const id = (if status_pool.at(status).spawn_counter != NO_INT -> status_pool.at(status).spawn_counter else -> 0)
+	status_pool.edit(status).spawn_counter = id + 1
+	// Emit pool infrastructure on first spawn (file scope, deduped).
+	ensure_concurrency_runtime(status)
+	if function_call_node_pool.at(node).is_func_value_ctor {
+		build_fn_value_ctor(node, status, id, strs.find_place(kind), info)
+		return
+	}
+	const task_c = spawn_task_c_types(node_extra_pool.at(node).function_return_type, status)
+	const parts_ = emit_spawn_task_body(call, status, id, task_c)
+	const struct_name = strs.text(struct_name_desc_name_arg_c_types_rec_pool.at(parts_).struct_name).copy()
+	const desc_name = strs.text(struct_name_desc_name_arg_c_types_rec_pool.at(parts_).desc_name).copy()
+	const int owned_args = struct_name_desc_name_arg_c_types_rec_pool.at(parts_).owned_args
+	const returns_value_ = spawn_task_c_pool.at(task_c).returns_value
+	const int slot_c_type_place = spawn_task_c_pool.at(task_c).slot_c_type
+	const slot_c_type = strs.text(slot_c_type_place).copy()
+	const mono_name = strs.text(mono_name_has_started_traits_rec_pool.at(info).mono_name).copy()
+	// Statement expression: pack args, allocate slot/flag/future, build the
+	// task closure, construct the instance.
+	status_pool.edit(status).code += "({\n"
+	status_pool.edit(status).code += "\tstruct \{struct_name} *_args = (struct \{struct_name} *)malloc(sizeof(struct \{struct_name}));\n"
+	{
+		var i = 0
+		while i < ints.length(node_shared_pool.at(call).params); i += 1 {
+			const owned = build_magic_ctor_node__find(owned_args, i)
+			switch {
+				case (owned_arg_pool.at(owned).kind as int) == N_string {
+					// The env owns a deep copy; the caller's own buffer is untouched.
+					status_pool.edit(status).code += "\t_args->arg\{i} = nomen_str_dup("
+					build_node(ints.at(node_shared_pool.at(call).params, i), status)
+					status_pool.edit(status).code += ");\n"
+				}
+				case (owned_arg_pool.at(owned).kind as int) == N_view {
+					status_pool.edit(status).code += "\t_args->arg\{i} = "
+					c_view_string_arg(ints.at(node_shared_pool.at(call).params, i), status)
+					status_pool.edit(status).code += ";\n"
+				}
+				case (owned_arg_pool.at(owned).kind as int) == N_1488 {
+					// D3 transfer: the env owns nothing — pack the pair raw and drop
+					// the donor's scope-exit free (the wrapped callee's param
+					// teardown frees the buffer at its exit). A donor the ownership
+					// predicate cannot vouch for is materialized into an owned copy.
+					const donor = (if (node_pool.at(ints.at(
+						node_shared_pool.at(call).params,
+						i,
+					)).node_type as int) == N_value -> strs.text(node_pool.at(ints.at(node_shared_pool.at(call).params, i)).value_text).copy() else -> NO_STR.copy())
+					const donor_owns = donor != NO_STR && donor != NO_STR && string_transfer_donor_owns_heap(
+						status,
+						strs.find_place(donor),
+					)
+					status_pool.edit(status).code += "\t_args->arg\{i} = "
+					if !donor_owns {
+						status_pool.edit(status).code += "nomen_str_dup("
+					}
+					build_node(ints.at(node_shared_pool.at(call).params, i), status)
+					if !donor_owns {
+						status_pool.edit(status).code += ")"
+					}
+					status_pool.edit(status).code += ";\n"
+					if donor_owns && donor != NO_STR {
+						const src_flag_place = dicts.get_id(
+							status_pool.at(status).c_mv_owns_flags,
+							strs.find_place(donor),
+						)
+						const src_flag = strs.text(src_flag_place).copy()
+						if src_flag_place != 0 {
+							status_pool.edit(status).code += "\t\{src_flag} = 1;\n"
+						} else {
+							if status_pool.at(status).moved_string_vars == 0 {
+								status_pool.edit(status).moved_string_vars = dicts.new() as int32
+							}
+							const unused = dicts.add_id(
+								status_pool.at(status).moved_string_vars,
+								strs.place(donor),
+							)
+						}
+					}
+				}
+				case (owned_arg_pool.at(owned).kind as int) == N_struct {
+					// The env owns a malloc'd copy of the struct's bytes with its
+					// top-level string fields deep-copied; the env destructor
+					// destroys + frees it. A struct PARAMETER donor is itself a
+					// pointer, so dereference it.
+					//
+					// A `mv x` argument MOVES instead: the env takes the donor's bytes
+					// as-is (no string-field dups — the buffers transfer with it) and
+					// the donor's scope-exit destroy is dropped, so a moved socket or
+					// file handle is closed exactly once, by the env destructor.
+					const st = strs.text(owned_arg_pool.at(owned).struct_name).copy()
+					const moved_donor = (if ints.includes(
+						node_extra_pool.at(call).move_param_indices,
+						i,
+					) && (node_pool.at(ints.at(node_shared_pool.at(call).params, i)).node_type as int) == N_value -> strs.text(node_pool.at(ints.at(node_shared_pool.at(call).params, i)).value_text).copy() else -> NO_STR.copy())
+					status_pool.edit(status).code += "\t_args->arg\{i} = ({ struct \{st} *_v = (struct \{st} *)malloc(sizeof(struct \{st})); *_v = "
+					build_node(ints.at(node_shared_pool.at(call).params, i), status)
+					status_pool.edit(status).code += ";"
+					if moved_donor == NO_STR {
+						const int list = owned_arg_pool.at(owned).string_fields
+						var i2 = 0
+						while i2 < strs.length(list); i2 += 1 {
+							const f = strs.at(list, i2).copy()
+							status_pool.edit(status).code += " { nomen_string _t = nomen_str_dup(_v->\{f}); _v->\{f} = _t; }"
+						}
+					}
+					status_pool.edit(status).code += " _v; });\n"
+					if moved_donor != NO_STR {
+						const src_flag2_place = dicts.get_id(
+							status_pool.at(status).c_mv_owns_flags,
+							strs.find_place(moved_donor),
+						)
+						const src_flag2 = strs.text(src_flag2_place).copy()
+						if src_flag2_place != 0 {
+							status_pool.edit(status).code += "\t\{src_flag2} = 1;\n"
+						} else {
+							const unused2 = splice_decl_from_c_scopes(
+								status,
+								strs.find_place(moved_donor),
+							)
+						}
+					}
+				}
+				case (owned_arg_pool.at(owned).kind as int) == N_borrowed {
+					// N1a R1: a region-checked borrow — the env stores the donor's
+					// own address (no copy, no env-side destroy). `build_node` yields
+					// the donor's VALUE expression (locals by name, pointer params
+					// dereferenced), so the address is `&(...)`: `&xs` for a local,
+					// `&(*items)` (= items) for a param — valid C per the value
+					// emitter's contract. The R3 freeze keeps the donor const until
+					// the join.
+					status_pool.edit(status).code += "\t_args->arg\{i} = &("
+					build_node(ints.at(node_shared_pool.at(call).params, i), status)
+					status_pool.edit(status).code += ");\n"
+				}
+				case _ {
+					// An array is already an address; a `ref` parameter passed on is too.
+					status_pool.edit(status).suppress_dereference = (owned_arg_pool.at(owned).kind as int) == N_array && (node_pool.at(ints.at(
+						node_shared_pool.at(call).params,
+						i,
+					)).node_type as int) == N_value
+					status_pool.edit(status).code += "\t_args->arg\{i} = "
+					build_node(ints.at(node_shared_pool.at(call).params, i), status)
+					status_pool.edit(status).code += ";\n"
+					status_pool.edit(status).suppress_dereference = false
+				}
+			}
+
+		}
+	}
+	if returns_value_ {
+		status_pool.edit(status).code += "\t\{slot_c_type} *_result_ptr = (\{slot_c_type} *)malloc(sizeof(\{slot_c_type}));\n"
+		status_pool.edit(status).code += "\tmemset(_result_ptr, 0, sizeof(\{slot_c_type}));\n"
+	} else {
+		// A void task's slot still exists (16 bytes — Task.result may read
+		// the pair) but is never written.
+		status_pool.edit(status).code += "\tunsigned long long *_result_ptr = (unsigned long long *)malloc(16);\n"
+		status_pool.edit(status).code += "\tmemset(_result_ptr, 0, 16);\n"
+	}
+	status_pool.edit(status).code += "\t_args->result_slot = _result_ptr;\n"
+	status_pool.edit(status).code += "\tunsigned long long *_cancel_ptr = __nomen_cancel_cell_new();\n"
+	status_pool.edit(status).code += "\t_args->cancel_flag = _cancel_ptr;\n"
+	status_pool.edit(status).code += "\tstruct nomen_future *_future = (struct nomen_future *)calloc(1, sizeof(struct nomen_future));\n"
+	status_pool.edit(status).code += "\tpthread_mutex_init(&_future->mu, NULL);\n"
+	status_pool.edit(status).code += "\tpthread_cond_init(&_future->cv, NULL);\n"
+	status_pool.edit(status).code += "\t_future->done = 0;\n"
+	status_pool.edit(status).code += "\t_future->cancel_flag = _cancel_ptr;\n"
+	status_pool.edit(status).code += "\t_future->result_slot = _result_ptr;\n"
+	// The last release frees an unconsumed fat-string result (see the
+	// runtime's __nomen_future_release).
+	status_pool.edit(status).code += "\t_future->slot_fat = \{(if slot_c_type_place == N_nomen_string -> 1 else -> 0)};\n"
+	const more = "\t_future->slot_free = \{emit_slot_free(node, status, mixed.number(id))};\n"
+	status_pool.edit(status).code += more
+	status_pool.edit(status).code += "\t_future->watch_fail = 0;\n"
+	const more2 = "\t_future->name = \{task_label_c(call)};\n\t_future->cancel_seen = 0;\n"
+	status_pool.edit(status).code += more2
+	status_pool.edit(status).code += "\t_future->fiber_waiters = NULL;\n"
+	status_pool.edit(status).code += "\t_future->owning_fiber = NULL;\n"
+	// One reference: this instance. The launch (or #destroy) releases it.
+	status_pool.edit(status).code += "\t_future->refs = 1;\n"
+	status_pool.edit(status).code += "\t_args->future = _future;\n"
+	status_pool.edit(status).code += "\tstruct nomen_closure *_closure = (struct nomen_closure *)malloc(sizeof(struct nomen_closure));\n"
+	status_pool.edit(status).code += "\t*_closure = \{desc_name};\n"
+	status_pool.edit(status).code += "\t_closure->env = _args;\n"
+	status_pool.edit(status).code += "\t_closure->owned = 1;\n"
+	status_pool.edit(status).code += "\t_future->owner_args = _closure;\n"
+	// The instance: zeroed first, the handles, then — for the generalized
+	// Awaitable flavor — the trait vtable (the instance is
+	// trait-dispatchable; Thread/Coroutine keep their vtable-less emission).
+	// A CLASS spawns a heap instance and yields the pointer; a value-struct
+	// spawnable (a `Spawnable` mv struct — STRUCT_PLAN_3 Phase R) builds
+	// the inline value: the declaration side types the initializer as the
+	// struct itself, so the statement expression must yield the struct, not
+	// a pointer to it. Only a class carries an embedded `_vt`.
+	if mono_name_has_started_traits_rec_pool.at(info).is_class {
+		status_pool.edit(status).code += "\tstruct \{mono_name} *_self = (struct \{mono_name} *)malloc(sizeof(struct \{mono_name}));\n"
+		status_pool.edit(status).code += "\tmemset(_self, 0, sizeof(struct \{mono_name}));\n"
+		if mono_name_has_started_traits_rec_pool.at(info).traits {
+			status_pool.edit(status).code += "\textern void *_\{mono_name}_traits[];\n\t_self->_vt = &_\{mono_name}_traits;\n"
+		}
+		build_magic_ctor_node__emit_instance_fields(status, info, strs.find_place(kind), "_self->")
+		status_pool.edit(status).code += "\t_self;\n"
+	} else {
+		status_pool.edit(status).code += "\tstruct \{mono_name} _inst;\n"
+		status_pool.edit(status).code += "\tmemset(&_inst, 0, sizeof(struct \{mono_name}));\n"
+		// Constructed stamp (see build_struct_node's init paths): `_vt`
+		// non-zero marks a constructed instance so a mv Buffer's
+		// per-slot destroy can skip zeroed empty cap slots.
+		if mono_name_has_started_traits_rec_pool.at(info).traits {
+			status_pool.edit(status).code += "\textern void *_\{mono_name}_traits[];\n\t_inst._vt = &_\{mono_name}_traits;\n"
+		} else {
+			status_pool.edit(status).code += "\t_inst._vt = (void *)1;\n"
+		}
+		build_magic_ctor_node__emit_instance_fields(status, info, strs.find_place(kind), "_inst.")
+		status_pool.edit(status).code += "\t_inst;\n"
+	}
+	status_pool.edit(status).code += "})\n"
+}
+
+pub func build_magic_ctor_node__find = (int list, int i2, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if owned_arg_pool.at(o).index == i2 {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_magic_ctor_node__each = (int status, string access, string field, string expr_) {
+	status_pool.edit(status).code += "\t\{access}\{field} = \{expr_};\n"
+}
+
+pub func build_magic_ctor_node__emit_instance_fields = (
+	int status,
+	int info,
+	int kind,
+	string access
+) {
+	status_pool.edit(status).code += "\t\{access}task = (unsigned long long)_closure;\n"
+	status_pool.edit(status).code += "\t\{access}result_slot = (unsigned long long)_result_ptr;\n"
+	status_pool.edit(status).code += "\t\{access}cancel_flag = (unsigned long long)_cancel_ptr;\n"
+	status_pool.edit(status).code += "\t\{access}future = (unsigned long long)_future;\n"
+	if mono_name_has_started_traits_rec_pool.at(info).has_started {
+		status_pool.edit(status).code += "\t\{access}started = 0;\n"
+	}
+	const access_held = access.copy()
+	emit_nursery_capture_c(status, kind, func(string a0, string a1) {
+			build_magic_ctor_node__each(status, access_held, a0, a1)
+		})
+}
+
+// LEXICAL NURSERY CAPTURE (ASYNC.md): a construction lexically
+// inside an `async` block stores the block's tracking-slot pointers in the
+// instance, so `.start()` — an ordinary method on the spawnable —
+// registers the future with the scope that CREATED the deferred call rather
+// than wherever the launch happens. Library spawnables only: Thread/Coroutine
+// carry the three capture fields (the generalized Awaitable flavor's field
+// contract predates them and keeps its historical emission).
+pub func emit_nursery_capture_c = (int status, int kind, func(string, string) emit_field) {
+	const nursery_id = ints.last_number(status_pool.at(status).nursery_stack)
+	if nursery_id == NO_INT || (kind != N_Thread && kind != N_Coroutine) {
+		return
+	}
+	emit_field("nursery_futures", "(unsigned long long)&__nomen_nursery_\{nursery_id}_futures")
+	emit_field("nursery_count", "(unsigned long long)&__nomen_nursery_\{nursery_id}_count")
+	emit_field("nursery_cap", "(unsigned long long)&__nomen_nursery_\{nursery_id}_cap")
+}
+
+// The Phase 3c function-value construction (`Thread(() => work(n))` /
+// `Thread(job)` with a zero-argument func-typed local): the task closure is
+// an ADAPTER over the given closure. The adapter env carries the user
+// closure pointer plus the machinery; the trampoline calls the user closure
+// through the descriptor ABI (`code(env)` — a zero-arg function value takes
+// no further arguments), stores the result, disposes the user closure (the
+// task owns it — for a literal it was fresh, for a local the construction
+// moved it), and completes the future. A `string` result is strdup'd into
+// the slot: a capturing lambda's returned string aliases its env, which the
+// dispose would otherwise free under the Task's feet. For class/trait/
+// value-struct results the user closure is NOT disposed — a returned
+// instance may alias the env's captures, and the codebase's posture is
+// leak-never-dangle.
+pub func build_fn_value_ctor = (int node, int status, int id, int kind, int info) {
+	const fn_value = ints.at(node_shared_pool.at(node).params, 0)
+	const task_c = spawn_task_c_types(node_extra_pool.at(node).function_return_type, status)
+	const returns_value_ = spawn_task_c_pool.at(task_c).returns_value
+	const c_ret_type = strs.text(spawn_task_c_pool.at(task_c).c_ret_type).copy()
+	const slot_c_type = strs.text(spawn_task_c_pool.at(task_c).slot_c_type).copy()
+	const struct_name = "__nomen_spawn_\{id}_args"
+	const tramp_name = "__nomen_spawn_\{id}_trampoline"
+	const desc_name = "__nomen_spawn_\{id}_descriptor"
+	const mono_name = strs.text(mono_name_has_started_traits_rec_pool.at(info).mono_name).copy()
+	// A `string` result needs ownership care: a capturing lambda's returned
+	// string may ALIAS its env (returning a captured string), which the
+	// adapter's dispose would free under the Task's feet. For a LITERAL the
+	// capture set is known: compare the result against each captured string
+	// — an alias is duplicated into the slot (the env keeps its original,
+	// disposed with the closure); anything else is transferred as-is (the
+	// Task machinery owns the slot's buffer). For a moved local or a named
+	// function the closure is opaque: duplicate and LEAK the original
+	// (leak-never-dangle; bounded at one per run).
+	const dup_result = returns_value_ && (type_pool.at((node_extra_pool.at(node).function_return_type as int)).name as int) == N_string
+	const lambda = (if (node_pool.at(fn_value).node_type as int) == N_func -> fn_value else -> 0)
+	var brief1 = LentInts(id = 0)
+	const string_caps = if lambda != 0 -> build_fn_value_ctor__filter((if function_node_pool.at(lambda).captures != 0 -> (function_node_pool.at(lambda).captures as int) else -> brief1.hold(ints.new()))) else -> List<int>()
+	var result_store = NO_STR.copy()
+	switch {
+		case !dup_result {
+			result_store = "*(a->result_slot) = _r;"
+		}
+		case lambda != 0 && string_caps.length == 0 {
+			// A literal with no captured strings: the result cannot alias the
+			// env — transfer it.
+			result_store = "*(a->result_slot) = _r;"
+		}
+		case lambda != 0 {
+			const env_name = emit_closure_env_type(lambda, status)
+			const checks = strs.join_places(build_fn_value_ctor__map(string_caps, env_name), " || ")
+			result_store = "*(a->result_slot) = (\{checks}) ? nomen_str_dup(_r) : _r;"
+		}
+		case _ {
+			result_store = "*(a->result_slot) = nomen_str_dup(_r);"
+		}
+	}
+	// The adapter env: the user closure + the machinery fields the
+	// trampoline and the Task handle share.
+	var header = "struct \{struct_name} {\n"
+	header += "\tstruct nomen_closure *fn;\n"
+	header += "\t\{slot_c_type} *result_slot;\n"
+	header += "\tunsigned long long *cancel_flag;\n"
+	header += "\tstruct nomen_future *future;\n"
+	header += "};\n"
+	header += "static void \{tramp_name}(struct nomen_closure *_c) {\n"
+	header += "\tstruct \{struct_name} *a = (struct \{struct_name} *)_c->env;\n"
+	header += "\t__nomen_set_cancel_flag(a->cancel_flag);\n"
+	if returns_value_ {
+		header += "\t\{c_ret_type} _r = ((\{c_ret_type} (*)(void *))a->fn->code)(a->fn->env);\n"
+		header += "\t\{result_store}\n"
+	} else {
+		header += "\t((void (*)(void *))a->fn->code)(a->fn->env);\n"
+	}
+	header += "\t__nomen_set_cancel_flag(NULL);\n"
+	if !returns_value_ || dup_result || is_wrapped_array_result(node_extra_pool.at(node).function_return_type) || (!is_class_or_trait_ret(
+		node,
+		status,
+	) && !is_struct_ret(node, status)) {
+		header += "\t__nomen_closure_dispose(a->fn);\n"
+	}
+	header += "\t__nomen_future_complete(a->future);\n"
+	header += "\t__nomen_future_release(a->future);\n"
+	header += "}\n"
+	header += "static struct nomen_closure \{desc_name} = { (void *)\{tramp_name}, NULL, 0, NULL };\n"
+	status_pool.edit(status).headers += header
+	// Statement expression: build the function value, wrap it in the
+	// adapter closure, construct the instance.
+	status_pool.edit(status).code += "({\n"
+	status_pool.edit(status).code += "\tstruct nomen_closure *_user_fn = "
+	const int resolved_fn = node_pool.at(fn_value).resolved_function
+	switch {
+		case (node_pool.at(fn_value).node_type as int) == N_func {
+			// A lambda literal: the definition + descriptor (heap when
+			// capturing, static when capture-free).
+			build_node(fn_value, status)
+		}
+		case resolved_fn != 0 {
+			// A named function / capture-free declaration lambda: its
+			// thunk-backed static descriptor (nothing to own, nothing to mv).
+			const more = materialize_func_value(resolved_fn, status)
+			status_pool.edit(status).code += more
+		}
+		case _ {
+			// A func-typed local: the stored descriptor, MOVED into the task.
+			build_node(fn_value, status)
+		}
+	}
+	status_pool.edit(status).code += ";\n"
+	// A func-typed LOCAL was moved into the task: its scope-exit
+	// free-if-owned arm must skip it (the adapter owns the closure now).
+	if (node_pool.at(fn_value).node_type as int) == N_value && node_shared_pool.at(fn_value).is_moved {
+		const int name = node_pool.at(fn_value).value_text
+		if status_pool.at(status).moved == 0 {
+			status_pool.edit(status).moved = dicts.new() as int32
+		}
+		const unused = dicts.add_id(status_pool.at(status).moved, name)
+	}
+	const text_733 = "\t\{slot_c_type} *_result_ptr = (\{slot_c_type} *)\{(if returns_value_ -> "malloc(sizeof(\{slot_c_type}))" else -> "malloc(16)")};\n"
+	status_pool.edit(status).code += text_733
+	const text_734 = "\tmemset(_result_ptr, 0, \{(if returns_value_ -> "sizeof(\{slot_c_type})" else -> "16")});\n"
+	status_pool.edit(status).code += text_734
+	status_pool.edit(status).code += "\tunsigned long long *_cancel_ptr = __nomen_cancel_cell_new();\n"
+	status_pool.edit(status).code += "\tstruct nomen_future *_future = (struct nomen_future *)calloc(1, sizeof(struct nomen_future));\n"
+	status_pool.edit(status).code += "\tpthread_mutex_init(&_future->mu, NULL);\n"
+	status_pool.edit(status).code += "\tpthread_cond_init(&_future->cv, NULL);\n"
+	status_pool.edit(status).code += "\t_future->done = 0;\n"
+	status_pool.edit(status).code += "\t_future->cancel_flag = _cancel_ptr;\n"
+	status_pool.edit(status).code += "\t_future->result_slot = _result_ptr;\n"
+	// dup_result is exactly "the result is a fat string" here (see its
+	// definition); the last release frees it when never consumed.
+	status_pool.edit(status).code += "\t_future->slot_fat = \{(if dup_result -> 1 else -> 0)};\n"
+	const more2 = "\t_future->slot_free = \{emit_slot_free(node, status, mixed.number(id))};\n"
+	status_pool.edit(status).code += more2
+	status_pool.edit(status).code += "\t_future->watch_fail = 0;\n"
+	const more3 = "\t_future->name = \{task_label_c(fn_value)};\n\t_future->cancel_seen = 0;\n"
+	status_pool.edit(status).code += more3
+	status_pool.edit(status).code += "\t_future->fiber_waiters = NULL;\n"
+	status_pool.edit(status).code += "\t_future->owning_fiber = NULL;\n"
+	status_pool.edit(status).code += "\t_future->refs = 1;\n"
+	status_pool.edit(status).code += "\tstruct nomen_closure *_closure = (struct nomen_closure *)malloc(sizeof(struct nomen_closure));\n"
+	status_pool.edit(status).code += "\t*_closure = \{desc_name};\n"
+	status_pool.edit(status).code += "\tstruct \{struct_name} *_args = (struct \{struct_name} *)malloc(sizeof(struct \{struct_name}));\n"
+	status_pool.edit(status).code += "\t_args->fn = _user_fn;\n"
+	status_pool.edit(status).code += "\t_args->result_slot = _result_ptr;\n"
+	status_pool.edit(status).code += "\t_args->cancel_flag = _cancel_ptr;\n"
+	status_pool.edit(status).code += "\t_args->future = _future;\n"
+	status_pool.edit(status).code += "\t_closure->env = _args;\n"
+	status_pool.edit(status).code += "\t_closure->owned = 1;\n"
+	status_pool.edit(status).code += "\t_future->owner_args = _closure;\n"
+	// The instance: classes yield a heap pointer, value-struct spawnables
+	// (a `Spawnable` mv struct) the inline value — see the call form.
+	if mono_name_has_started_traits_rec_pool.at(info).is_class {
+		status_pool.edit(status).code += "\tstruct \{mono_name} *_self = (struct \{mono_name} *)malloc(sizeof(struct \{mono_name}));\n"
+		status_pool.edit(status).code += "\tmemset(_self, 0, sizeof(struct \{mono_name}));\n"
+		if mono_name_has_started_traits_rec_pool.at(info).traits {
+			status_pool.edit(status).code += "\textern void *_\{mono_name}_traits[];\n\t_self->_vt = &_\{mono_name}_traits;\n"
+		}
+		build_fn_value_ctor__emit_instance_fields(status, info, kind, "_self->")
+		status_pool.edit(status).code += "\t_self;\n"
+	} else {
+		status_pool.edit(status).code += "\tstruct \{mono_name} _inst;\n"
+		status_pool.edit(status).code += "\tmemset(&_inst, 0, sizeof(struct \{mono_name}));\n"
+		// Constructed stamp (see build_struct_node's init paths): `_vt`
+		// non-zero marks a constructed instance so a mv Buffer's
+		// per-slot destroy can skip zeroed empty cap slots.
+		if mono_name_has_started_traits_rec_pool.at(info).traits {
+			status_pool.edit(status).code += "\textern void *_\{mono_name}_traits[];\n\t_inst._vt = &_\{mono_name}_traits;\n"
+		} else {
+			status_pool.edit(status).code += "\t_inst._vt = (void *)1;\n"
+		}
+		build_fn_value_ctor__emit_instance_fields(status, info, kind, "_inst.")
+		status_pool.edit(status).code += "\t_inst;\n"
+	}
+	status_pool.edit(status).code += "})\n"
+}
+
+pub func build_fn_value_ctor__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if (type_pool.at((name_type_is_move_rec_pool.at(c).type_ as int)).name as int) == N_string && type_is_view(name_type_is_move_rec_pool.at(c).type_) != TRI_TRUE && type_is_array(name_type_is_move_rec_pool.at(c).type_) != TRI_TRUE {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func build_fn_value_ctor__map = (List<int> list, string env_name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		made.push(strs.place("_r.ptr == (char *)((struct \{env_name} *)a->fn->env)->\{c_function_name(strs.text(name_type_is_move_rec_pool.at(c).name))}.ptr"))
+	}
+	return mv made
+}
+
+pub func build_fn_value_ctor__each = (int status, string access, string field, string expr_) {
+	status_pool.edit(status).code += "\t\{access}\{field} = \{expr_};\n"
+}
+
+pub func build_fn_value_ctor__emit_instance_fields = (
+	int status,
+	int info,
+	int kind,
+	string access
+) {
+	status_pool.edit(status).code += "\t\{access}task = (unsigned long long)_closure;\n"
+	status_pool.edit(status).code += "\t\{access}result_slot = (unsigned long long)_result_ptr;\n"
+	status_pool.edit(status).code += "\t\{access}cancel_flag = (unsigned long long)_cancel_ptr;\n"
+	status_pool.edit(status).code += "\t\{access}future = (unsigned long long)_future;\n"
+	if mono_name_has_started_traits_rec_pool.at(info).has_started {
+		status_pool.edit(status).code += "\t\{access}started = 0;\n"
+	}
+	const access_held = access.copy()
+	emit_nursery_capture_c(status, kind, func(string a0, string a1) {
+			build_fn_value_ctor__each(status, access_held, a0, a1)
+		})
+}
+
+// Whether the wrapped function value returns a CLASS or TRAIT (pointer
+//  result that may alias the closure env's captures).
+pub func is_class_or_trait_ret = (int node, int status, out bool) {
+	const int name = type_pool.at((node_extra_pool.at(node).function_return_type as int)).name
+	if !has_name(name) {
+		return false
+	}
+	return is_class_type__find(structs_named(
+		status_pool.at(status).structs,
+		name,
+	)) != 0 || is_trait_method__find(status_pool.at(status).traits, name) != 0
+}
+
+// Whether the wrapped function value returns a value STRUCT (a byte result
+//  whose heap fields may alias the closure env's captures).
+pub func is_struct_ret = (int node, int status, out bool) {
+	const int name = type_pool.at((node_extra_pool.at(node).function_return_type as int)).name
+	if !has_name(name) {
+		return false
+	}
+	return is_nullable_flagged_type__find(structs_named(status_pool.at(status).structs, name)) != 0
+}
+
+// Emit this site's unread-result freer (build_common/result_slot_free.ts)
+// and return the expression for the future's `slot_free`.
+pub func emit_slot_free = (int node, int status, int id, out string) {
+	const name = "__nomen_spawn_\{mixed.show(id)}_slot_free"
+	const fn = result_slot_free_c(node_extra_pool.at(node).function_return_type, status, name)
+	if !has_text(fn) {
+		return "NULL"
+	}
+	status_pool.edit(status).headers += fn
+	return name.copy()
+}

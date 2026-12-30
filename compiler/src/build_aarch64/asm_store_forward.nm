@@ -1,0 +1,687 @@
+import System
+import runtime
+
+// Store-to-load forwarding at the same address.
+//
+//     str x0, [x9, x12, lsl #3]      // count.set(k, …)
+//     ldr x0, [x9, x12, lsl #3]      // count.at(k) — reads what was just stored
+//
+// A load from exactly the address text of the most recent store takes the
+// stored register instead of going to memory: the load is deleted (same
+// register) or becomes a register move.
+//
+// Soundness — the value in memory is still the stored one when, between
+// the store and the load:
+// - no instruction writes memory: any memory operand other than a plain
+//   load's (stores, pairs, atomics, prefetch-likes), and any call, ends the
+//   scan — no aliasing reasoning is needed;
+// - the store's register and every register in the address keep their
+//   values (exact defs, write-back bases included), so the address names
+//   the same location and the register still holds the stored bits;
+// - control stays on the straight line: labels, directives, unconditional
+//   branches, returns and unparsed lines end the scan. A conditional
+//   branch does not: its fall-through is the same straight line.
+// Width: the load must match the store's width and register family, and
+// the replacement reproduces the load's extension exactly — `mov wD, wT`
+// and the byte/half `and` masks zero-extend like `ldr w`/`ldrb`/`ldrh`,
+// and `sxtw`/`sxth`/`sxtb` sign-extend like `ldrsw`/`ldrsh`/`ldrsb`;
+// a same-register 32-bit (w or s) reload is left alone, since deleting it
+// would skip the zeroing of the upper bits.
+pub var store_forward_on = false
+pub var STORE_RE__build_aarch64_asm_store_forward = 0
+// A 64-bit load is an origin too: a later load of the same address takes
+// its register (x only — a d register does not survive a call's
+// caller-saved clobber any differently, but the float side has its own
+// duplicate-load pass).
+pub var LOAD_ORIGIN_RE = 0
+pub var LABEL_RE__build_aarch64_asm_store_forward = 0
+// A conditional branch that is not taken changes nothing: the scan goes on
+// down its fall-through, which nothing else enters before the next label.
+pub var PLAIN_LOADS = 0
+// `forward`: a load of the value whose replacement isn't known.
+pub const NO_REPLACEMENT = "?"
+pub var FRAME_STORE_RE__build_aarch64_asm_store_forward = 0
+pub var FRAME_PAIR_RE = 0
+pub var FRAME_LOAD_RE = 0
+
+pub func init_build_aarch64_asm_store_forward = () {
+	store_forward_on = true
+	STORE_RE__build_aarch64_asm_store_forward = regex(
+		811,
+		"^(str|strb|strh) ([wxds])(\\d+), (\\[[^\\]!]*\\])$",
+		"",
+	)
+	LOAD_ORIGIN_RE = regex(812, "^(ldr) (x)(\\d+), (\\[[^\\]!]*\\])$", "")
+	LABEL_RE__build_aarch64_asm_store_forward = regex(50, "^(?:[A-Za-z_.$][\\w.$]*|\\d+):", "")
+	var brief1 = LentStrs(id = 0)
+	PLAIN_LOADS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_ldr,
+			N_ldrb,
+			N_ldrh,
+			N_ldrsw,
+			N_ldrsb,
+			N_ldrsh,
+			N_ldur,
+			N_ldurb,
+			N_ldurh,
+			N_ldp,
+		)),
+	)
+	FRAME_STORE_RE__build_aarch64_asm_store_forward = regex(
+		821,
+		"^str (x\\d+|xzr), \\[x29(?:, #(\\d+))?\\]$",
+		"",
+	)
+	FRAME_PAIR_RE = regex(822, "^(stp|ldp) (x\\d+|xzr), (x\\d+|xzr), \\[x29(?:, #(\\d+))?\\]$", "")
+	FRAME_LOAD_RE = regex(823, "^ldr (x\\d+), \\[x29(?:, #(\\d+))?\\]$", "")
+}
+
+pub func store_forward_enabled = (out bool) {
+	return store_forward_on
+}
+
+pub func set_store_forward_enabled = (bool enabled_) {
+	store_forward_on = enabled_
+}
+
+// The 64-bit register-file name of a register operand, for clobber checks
+//  (`w5` → `x5`, `s3` → `d3`).
+pub func family = (string r, out string) {
+	if regexes.test(regex(356, "^w\\d+$", ""), r) {
+		return "x\{text_slice(r, 1)}"
+	}
+	if regexes.test(regex(813, "^[sqhb]\\d+$", ""), r) {
+		return "d\{text_slice(r, 1)}"
+	}
+	return r.copy()
+}
+
+pub func writes_any = (int instr, Dict watched, out bool) {
+	const list = exact_defs(instr)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.at(list, i).copy()
+		if watched.has_id(strs.find_place(family(d))) {
+			return true
+		}
+	}
+	const int list2 = asm_label_pool.at(instr).operands
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const o = ints.at(list2, i2)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem && parsed_mem_pool.at(o).writeback != 0 && watched.has_id(parsed_mem_pool.at(o).base) {
+			return true
+		}
+	}
+	return false
+}
+
+// Bytes per register for a frame store's data operand.
+pub func reg_bytes = (string name, out int) {
+	if regexes.test(regex(814, "^[xd]\\d+$", ""), name) || name == "xzr" {
+		return 8
+	}
+	if regexes.test(regex(815, "^[ws]\\d+$", ""), name) || name == "wzr" {
+		return 4
+	}
+	if regexes.test(regex(816, "^q\\d+$", ""), name) {
+		return 16
+	}
+	return 0
+}
+
+// The byte range `[lo, hi)` a store writes when it addresses the frame as
+//  `[x29, #k]` (no write-back, no register offset); undefined otherwise.
+//  Two frame stores at disjoint ranges cannot alias: x29 is fixed for the
+//  whole body.
+pub func frame_store_range = (int ins, out int) {
+	const int op_place = asm_label_pool.at(ins).op
+	const op = strs.text(op_place).copy()
+	if !regexes.test(regex(817, "^(str|strb|strh|stur|stp)$", ""), op) {
+		return 0
+	}
+	const mem = line_effect__find(asm_label_pool.at(ins).operands)
+	if mem == 0 || (parsed_mem_pool.at(mem).kind as int) != N_mem || (parsed_mem_pool.at(mem).base as int) != N_x29 || parsed_mem_pool.at(mem).writeback != 0 {
+		return 0
+	}
+	if has_number(parsed_mem_pool.at(mem).scale) || (parsed_mem_pool.at(mem).offset != 0 && (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) != N_imm) {
+		return 0
+	}
+	const k = (if (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) == N_imm -> mixed.to_number(parsed_mem_pool.at(parsed_mem_pool.at(mem).offset).value) else -> 0)
+	const r0 = ints.at(asm_label_pool.at(ins).operands, 0)
+	if (parsed_mem_pool.at(r0).kind as int) != N_reg {
+		return 0
+	}
+	var w = (if op_place == N_strb -> 1 else -> (if op_place == N_strh -> 2 else -> reg_bytes(strs.text(parsed_mem_pool.at(r0).name))))
+	if w == 0 {
+		return 0
+	}
+	if op_place == N_stp {
+		w *= 2
+	}
+	return new_tuple_nn(k, k + w)
+}
+
+// The frame bytes a 64-bit `ldr` reads, as frame_store_range gives a store's.
+pub func frame_load_range = (int ins, out int) {
+	const mem = line_effect__find(asm_label_pool.at(ins).operands)
+	if mem == 0 || (parsed_mem_pool.at(mem).kind as int) != N_mem || (parsed_mem_pool.at(mem).base as int) != N_x29 || parsed_mem_pool.at(mem).writeback != 0 {
+		return 0
+	}
+	if has_number(parsed_mem_pool.at(mem).scale) || (parsed_mem_pool.at(mem).offset != 0 && (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) != N_imm) {
+		return 0
+	}
+	const k = (if (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) == N_imm -> mixed.to_number(parsed_mem_pool.at(parsed_mem_pool.at(mem).offset).value) else -> 0)
+	return new_tuple_nn(k, k + 8)
+}
+
+// A pre-indexed push (`str xA, [sp, #-16]!`) writes below sp, and sp
+//  never rises above x29 inside a body: it cannot touch a `[x29, #k]`
+//  slot.
+pub func pushes_below_frame = (int ins, out bool) {
+	const mem = line_effect__find(asm_label_pool.at(ins).operands)
+	return mem != 0 && (parsed_mem_pool.at(mem).kind as int) == N_mem && (parsed_mem_pool.at(mem).base as int) == N_sp && (parsed_mem_pool.at(mem).writeback as int) == N_pre && (parsed_mem_pool.at((parsed_mem_pool.at(mem).offset as int)).kind as int) == N_imm && mixed.to_number(parsed_mem_pool.at(parsed_mem_pool.at(mem).offset).value) < 0 && regexes.test(
+		regex(818, "^(str|stp)$", ""),
+		strs.text(asm_label_pool.at(ins).op),
+	)
+}
+
+pub func mem_names = (int o, string reg, out bool) {
+	if (parsed_mem_pool.at(o).kind as int) != N_mem {
+		return false
+	}
+	return reg == strs.text(parsed_mem_pool.at(o).base) || ((parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) == N_reg && family(strs.text(parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).name)) == reg)
+}
+
+// The replacement for `load` of a value `store` just wrote, or null.
+pub func forward = (int st_op, string cls, string t, string line, int addr, out string) {
+	// A sign-extending reload of a sub-word store is the extension of the
+	// stored register's low bits: `str wT` + `ldrsw xD` reads back exactly
+	// `sxtw xD, wT`, and likewise `strh`/`ldrsh` (sxth) and `strb`/`ldrsb`
+	// (sxtb) into a w or x destination.
+	if cls == "w" {
+		const sx = (if st_op == N_strb -> "ldrsb" else -> (if st_op == N_strh -> "ldrsh" else -> "ldrsw"))
+		const dst = (if st_op == N_str -> "x" else -> "[wx]")
+		const ms = regexes.exec(
+			regexes.compile("^\{sx} (\{dst})(\\d+), (\\[[^\\]!]*\\])$", ""),
+			line,
+		)
+		const lent_ms = LentStrs(id = ms)
+		if ms != 0 && addr == strs.place_at(ms, 3) {
+			const ext = (if st_op == N_strb -> "sxtb" else -> (if st_op == N_strh -> "sxth" else -> "sxtw"))
+			return "\{ext} \{strs.at(ms, 1)}\{strs.at(ms, 2)}, w\{t}"
+		}
+	}
+	const want = (if st_op == N_strb -> "ldrb" else -> (if st_op == N_strh -> "ldrh" else -> "ldr"))
+	const m = regexes.exec(regexes.compile("^\{want} (\{cls})(\\d+), (\\[[^\\]!]*\\])$", ""), line)
+	const lent_m = LentStrs(id = m)
+	if m == 0 || addr != strs.place_at(m, 3) {
+		return NO_STR.copy()
+	}
+	const d = strs.at(m, 2).copy()
+	if st_op == N_strb {
+		return "and w\{d}, w\{t}, #0xff"
+	}
+	if st_op == N_strh {
+		return "and w\{d}, w\{t}, #0xffff"
+	}
+	match cls {
+		case "x" {
+			return (if d == t -> "" else -> "mov x\{d}, x\{t}")
+		}
+		case "w" {
+			return (if d == t -> NO_REPLACEMENT.copy() else -> "mov w\{d}, w\{t}")
+		}
+		case "d" {
+			return (if d == t -> "" else -> "fmov d\{d}, d\{t}")
+		}
+		case "s" {
+			return (if d == t -> NO_REPLACEMENT.copy() else -> "fmov s\{d}, s\{t}")
+		}
+		case _ {
+			return NO_REPLACEMENT.copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func forward_stores_to_loads_lines = (int input, out int) {
+	var kept = 0
+	if !store_forward_on {
+		return input
+	}
+	var out_ = 0
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const origin = text_trim(strs.at((if out_ != 0 -> out_ else -> input), i))
+			var brief1 = LentStrs(id = 0)
+			const sm = (if keep(
+				ref kept,
+				strs.renew(kept, regexes.exec(STORE_RE__build_aarch64_asm_store_forward, origin)),
+			) != 0 -> kept else -> brief1.hold(regexes.exec(LOAD_ORIGIN_RE, origin)))
+			if sm == 0 {
+				continue
+			}
+			const st_op_place = strs.place_at(sm, 1)
+			const st_op = strs.text(st_op_place).copy()
+			const cls_place = strs.place_at(sm, 2)
+			const cls = strs.text(cls_place).copy()
+			const t = strs.at(sm, 3).copy()
+			const addr_place = strs.place_at(sm, 4)
+			const addr = strs.text(addr_place).copy()
+			// A frame store of a known constant (`mov xT, #imm` just before it)
+			// keeps forwarding after xT is reused: the load becomes the `mov`.
+			var imm_ = NO_STR.copy()
+			if st_op_place == N_str && cls_place == N_x && regexes.test(
+				regex(819, "^\\[x29(, #\\d+)?\\]$", ""),
+				addr,
+			) {
+				var k = i - 1
+				while k >= 0 && text_trim(strs.at((if out_ != 0 -> out_ else -> input), k)) == "" {
+					k -= 1
+				}
+				const mv_ = (if k >= 0 -> regexes.exec(
+					regexes.compile("^mov x\{t}, (#-?(?:0x[0-9a-fA-F]+|\\d+))$", ""),
+					text_trim(strs.at((if out_ != 0 -> out_ else -> input), k)),
+				) else -> 0)
+				const lent_mv_ = LentStrs(id = mv_)
+				if mv_ != 0 {
+					imm_ = strs.at(mv_, 1).copy()
+				}
+			}
+			var t_lost = false
+			const is_load = st_op_place == N_ldr
+			// Byte/half stores come from w registers only.
+			if (st_op_place == N_strb || st_op_place == N_strh) && cls_place != N_w {
+				continue
+			}
+			const st = parse_asm_instruction_shared(
+				strs.at((if out_ != 0 -> out_ else -> input), i).copy(),
+				i + 1,
+			)
+			if st == 0 {
+				continue
+			}
+			// A load leaves the same fact a store does — the register holds
+			// what the address holds — unless it overwrote part of its own
+			// address.
+			if is_load && forward_stores_to_loads_lines__some(asm_label_pool.at(st).operands, t) {
+				continue
+			}
+			var watched = dict_plus(Dict(), strs.place(family("\{cls}\{t}")))
+			// A frame-slot store's range: later stores to disjoint frame slots
+			// leave it intact.
+			const own = (if is_load -> frame_load_range(st) else -> frame_store_range(st))
+			const int list = asm_label_pool.at(st).operands
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const o = ints.at(list, i2)
+				if (parsed_mem_pool.at(o).kind as int) != N_mem {
+					continue
+				}
+				watched.add_id(parsed_mem_pool.at(o).base)
+				if (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) == N_reg {
+					watched.add_id(strs.place(family(strs.text(parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).name))))
+				}
+			}
+			{
+				var j = i + 1
+				while j < strs.length(input); j += 1 {
+					const line = text_trim(strs.at((if out_ != 0 -> out_ else -> input), j))
+					if line == "" || line.starts_with("//") {
+						continue
+					}
+					const line_op_ = line_op(line)
+					if line_op_ != NO_STR && is_conditional_branch(line_op_) {
+						continue
+					}
+					if regexes.test(
+						LABEL_RE__build_aarch64_asm_store_forward,
+						line,
+					) || line.starts_with(".") || line_ends_straight_line(line) {
+						break
+					}
+					var rep = forward(
+						(if is_load -> N_str else -> strs.find_place(st_op)),
+						cls,
+						t,
+						line,
+						addr_place,
+					)
+					if rep != NO_STR && t_lost {
+						const d = regexes.exec(regex(820, "^ldr x(\\d+), ", ""), line)
+						const lent_d = LentStrs(id = d)
+						rep = (if d != 0 -> "mov x\{strs.at(d, 1)}, \{imm_}" else -> NO_REPLACEMENT.copy())
+					}
+					if rep != NO_STR {
+						if rep == NO_REPLACEMENT {
+							break
+						}
+						if out_ == 0 {
+							out_ = strs.brief(strs.duplicate(input))
+						}
+						strs.set_place(out_, j, strs.place(rep))
+						// The replacement defines its destination like the load did:
+						// fall through to the clobber check on the new text.
+						if rep == "" {
+							continue
+						}
+					}
+					const ins = parse_asm_instruction_shared(
+						strs.at((if out_ != 0 -> out_ else -> input), j).copy(),
+						j + 1,
+					)
+					if ins == 0 {
+						break
+					}
+					const mem = plan_loop__build_aarch64_asm_element_promote__some(asm_label_pool.at(ins).operands)
+					if mem && !dicts.has_id(
+						PLAIN_LOADS,
+						asm_label_pool.at(ins).op,
+					) && !(own != 0 && pushes_below_frame(ins)) {
+						const other = (if own != 0 -> frame_store_range(ins) else -> 0)
+						if own == 0 || other == 0 || (tuple_nn_pool.at(other).f0 < tuple_nn_pool.at(own).f1 && tuple_nn_pool.at(own).f0 < tuple_nn_pool.at(other).f1) {
+							break
+						}
+					}
+					if imm_ != NO_STR && !t_lost {
+						const reg = dict_plus(Dict(), strs.place("x\{t}"))
+						const rest = dict_plus_all(
+							Dict(),
+							forward_stores_to_loads_lines__filter(watched.key_list(), t),
+						)
+						if writes_any(ins, rest) {
+							break
+						}
+						if writes_any(ins, reg) {
+							t_lost = true
+						}
+						continue
+					}
+					if writes_any(ins, watched) {
+						break
+					}
+
+				}
+			}
+
+		}
+	}
+	return forward_frame_pairs((if out_ != 0 -> out_ else -> input))
+}
+
+pub func forward_stores_to_loads_lines__some = (int list, string t, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem && mem_names(o, "x\{t}") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func forward_stores_to_loads_lines__filter = (List<int> list, string t, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = strs.text(list.at_or(i, 0)).copy()
+		if r != "x\{t}" {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// The same for pairs in the frame, as a string's pointer and length are kept:
+//
+//     stp x0, x1, [x29, #80]              // stp x0, x1, [x29, #80]
+//     stp x21, x20, [x29, #96]            // stp x21, x20, [x29, #96]
+//     ldp x0, x1, [x29, #80]        →
+//     ldp x2, x3, [x29, #96]              mov x2, x21
+//                                         mov x3, x20
+//
+// One walk keeps the register each 8-byte frame slot is known to equal, from
+// the last store to it or load of it. What ends the scan above forgets them
+// here: labels, calls and jumps, and stores that may reach the frame; a
+// register's facts end when it is written.
+pub func forward_frame_pairs = (int input, out int) {
+	var kept = ""
+	var kept2 = ""
+	const out_ = strs.brief(strs.new())
+	var changed = false
+	var slots = Dict()
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const at_ = strs.at(input, i).index_of("//")
+			const line = text_trim((if at_ < 0 -> strs.at(
+				input,
+				i,
+			).copy() else -> text_slice(strs.at(input, i), 0, at_)))
+			strs.push_place(out_, strs.place_at(input, i))
+			if line == "" {
+				continue
+			}
+			if regexes.test(
+				LABEL_RE__build_aarch64_asm_store_forward,
+				line,
+			) || line.starts_with(".") {
+				slots.clear()
+				continue
+			}
+			if slots.size() == 0 && !line.contains("[x29") {
+				continue
+			}
+			const op = line_op(line)
+			if op != NO_STR && is_conditional_branch(op) {
+				continue
+			}
+			if line_ends_straight_line(line) || op == "svc" {
+				slots.clear()
+				continue
+			}
+			const pair = regexes.exec(FRAME_PAIR_RE, line)
+			const lent_pair = LentStrs(id = pair)
+			const load = (if pair != 0 -> 0 else -> regexes.exec(FRAME_LOAD_RE, line))
+			const lent_load = LentStrs(id = load)
+			const k = mixed.to_number((if pair != 0 -> mixed.text_at(mixed.text_place((if keep_some(
+				ref kept,
+				strs.at(pair, 4),
+			) -> mixed.text_at(strs.place(kept)) else -> mixed.number(0)))) else -> (if load != 0 -> mixed.text_at(mixed.text_place((if keep_some(ref kept2, strs.at(load, 2)) -> mixed.text_at(strs.place(kept2)) else -> mixed.number(0)))) else -> mixed.number(0))))
+			if (pair != 0 && strs.place_at(pair, 1) == N_ldp) || load != 0 {
+				const to = if pair != 0 -> list_of(
+					strs.place_at(pair, 2),
+					strs.place_at(pair, 3),
+				) else -> list_of(strs.place_at(load, 1))
+				const from = forward_frame_pairs__map(to, slots, k)
+				if forward_frame_pairs__every(from) {
+					const moves = ordered_moves(to, from)
+					const lent_moves = LentInts(id = moves)
+					if moves != 0 {
+						const unused = strs.pop(out_)
+						var i2 = 0
+						while i2 < ints.length(moves); i2 += 1 {
+							const parts_ = ints.at(moves, i2)
+							const d = strs.text(tuple_ss_pool.at(parts_).f0).copy()
+							const r = strs.text(tuple_ss_pool.at(parts_).f1).copy()
+							strs.push(out_, "mov \{d}, \{r}")
+						}
+						changed = true
+					}
+				}
+				const kept3 = forward_frame_pairs__map_2(to, from)
+				var i3 = 0
+				while i3 < to.length; i3 += 1 {
+					const n = i3
+					const d2 = strs.text(to.at_or(i3, 0)).copy()
+					if kept3.at_or(n, 0) == 0 {
+						forward_frame_pairs__forget_register(ref slots, d2)
+					}
+				}
+				var i4 = 0
+				while i4 < to.length; i4 += 1 {
+					const n2 = i4
+					const d3 = to.at_or(i4, 0)
+					if !slots.has_id(k + (n2 * 8)) {
+						slots.set_id(k + (n2 * 8), d3)
+					}
+				}
+				continue
+			}
+			const ins = parse_asm_instruction_shared(strs.at(input, i).copy(), i + 1)
+			if ins == 0 {
+				slots.clear()
+				continue
+			}
+			if plan_loop__build_aarch64_asm_element_promote__some(asm_label_pool.at(ins).operands) && !dicts.has_id(
+				PLAIN_LOADS,
+				asm_label_pool.at(ins).op,
+			) {
+				const range = frame_store_range(ins)
+				switch {
+					case range != 0 {
+						const list = slots.key_list()
+						var i5 = 0
+						while i5 < list.length; i5 += 1 {
+							const s = list.at_or(i5, NO_INT)
+							if s < tuple_nn_pool.at(range).f1 && tuple_nn_pool.at(range).f0 < (s + 8) {
+								const unused3 = slots.delete_id(s)
+							}
+						}
+					}
+					case !pushes_below_frame(ins) {
+						slots.clear()
+					}
+				}
+			}
+			const list2 = exact_defs(ins)
+			const lent_list2 = LentStrs(id = list2)
+			var i6 = 0
+			while i6 < strs.length(list2); i6 += 1 {
+				const d4 = strs.at(list2, i6).copy()
+				forward_frame_pairs__forget_register(ref slots, family(d4))
+			}
+			const int list3 = asm_label_pool.at(ins).operands
+			var i7 = 0
+			while i7 < ints.length(list3); i7 += 1 {
+				const o = ints.at(list3, i7)
+				if (parsed_mem_pool.at(o).kind as int) == N_mem && parsed_mem_pool.at(o).writeback != 0 {
+					forward_frame_pairs__forget_register(
+						ref slots,
+						strs.text(parsed_mem_pool.at(o).base),
+					)
+				}
+			}
+			const store = regexes.exec(FRAME_STORE_RE__build_aarch64_asm_store_forward, line)
+			const lent_store = LentStrs(id = store)
+			if store != 0 {
+				slots.set_id(
+					(if strs.place_at(
+						store,
+						2,
+					) != 0 -> text_to_number(strs.at(store, 2)) else -> 0),
+					strs.place_at(store, 1),
+				)
+			}
+			if pair != 0 {
+				slots.set_id(k, strs.place_at(pair, 2))
+				slots.set_id(k + 8, strs.place_at(pair, 3))
+			}
+
+		}
+	}
+	return (if changed -> out_ else -> input)
+}
+
+pub func forward_frame_pairs__map = (List<int> list, Dict slots, int k, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const _ = strs.text(list.at_or(i, 0)).copy()
+		const n = i
+		made.push(slots.get_id(k + (n * 8)))
+	}
+	return mv made
+}
+
+pub func forward_frame_pairs__every = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, 0)
+		if !(r != 0) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func forward_frame_pairs__map_2 = (List<int> list, List<int> from, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const d = list.at_or(i, 0)
+		const n = i
+		made.push((if d == from.at_or(n, 0) -> d else -> 0))
+	}
+	return mv made
+}
+
+pub func forward_frame_pairs__forget_register = (ref Dict slots, string reg) {
+	var entry = slots.next(-1)
+	while entry >= 0; entry = slots.next(entry) {
+		const k = slots.key_id(entry)
+		const r = strs.text(slots.value(entry)).copy()
+		if r == reg {
+			const unused = slots.delete_id(k)
+		}
+	}
+}
+
+// The moves that load `to` from `from`, neither overwriting the other's
+//  source; null for a swap.
+pub func ordered_moves = (List<int> to, List<int> from, out int) {
+	const moves = ordered_moves__filter(ordered_moves__map(to, from))
+	if ints.length(moves) == 2 && (tuple_ss_pool.at(ints.at(
+		moves,
+		0,
+	)).f0 as int) == (tuple_ss_pool.at(ints.at(moves, 1)).f1 as int) {
+		if (tuple_ss_pool.at(ints.at(
+			moves,
+			1,
+		)).f0 as int) == (tuple_ss_pool.at(ints.at(moves, 0)).f1 as int) {
+			return 0
+		}
+		const unused = ints.reverse(moves)
+	}
+	return moves
+}
+
+pub func ordered_moves__map = (List<int> list, List<int> from, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const d = list.at_or(i, 0)
+		const k = i
+		made.push(new_tuple_ss(d, from.at_or(k, 0)))
+	}
+	return mv made
+}
+
+pub func ordered_moves__filter = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const d = strs.text(tuple_ss_pool.at(parts_).f0).copy()
+		const r = strs.text(tuple_ss_pool.at(parts_).f1).copy()
+		if d != r {
+			ints.push(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}

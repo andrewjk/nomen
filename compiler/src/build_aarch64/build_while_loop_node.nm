@@ -1,0 +1,642 @@
+import System
+import build_aarch64::utils
+import build_common
+import nodes
+import runtime
+
+pub var label_counter__build_aarch64_build_while_loop_node = NO_INT
+
+pub func init_build_aarch64_build_while_loop_node = () {
+	label_counter__build_aarch64_build_while_loop_node = 0
+}
+
+pub func reset_label_counter__build_aarch64_build_while_loop_node = () {
+	label_counter__build_aarch64_build_while_loop_node = 0
+}
+
+// Allocate the next while-loop label number (shared with the NIR-driven
+//  emission path so both produce identical label numbering).
+pub func next_while_label = (out int) {
+	return bump(ref label_counter__build_aarch64_build_while_loop_node, 1)
+}
+
+// The induction name for this while (left leaf of the `<` condition).
+pub func node_condition_name = (int node, out string) {
+	var kept = ""
+	const int cond = node_shared_pool.at(node).condition
+	return (if keep_some(
+		ref kept,
+		(if node_pool.at((node_pool.at(cond).left_value as int)).value_text != 0 -> strs.text(node_pool.at((node_pool.at(cond).left_value as int)).value_text).copy() else -> strs.text(node_pool.at(cond).value_text).copy()),
+	) -> kept.copy() else -> "")
+}
+
+pub func mov_immediate_x0_and_store = (int status, string name, int value) {
+	emit_asm(status, "mov x0, #\{value}\n")
+	emit_var_store(status, "x0", name, 8)
+}
+
+pub func build_while_loop_node__build_aarch64_build_while_loop_node = (
+	int node,
+	int status,
+	int nir = 0,
+	int vector = 0,
+	int unroll = 0
+) {
+	var kept = NO_INT
+	var kept2 = NO_INT
+	var kept3 = NO_INT
+	var vector2 = vector
+	const old_scoped_declarations = enter_scope_frame(status)
+	var promoted = List<int>()
+	const saved_reg_allocs = (if status_pool.at(status).register_allocations != 0 -> dicts.duplicate(status_pool.at(status).register_allocations) else -> 0)
+	// Declare-slot pre-allocation (tranche D addendum): promotion records
+	// pre-allocated slots for the body's declares; the set lives exactly for
+	// this loop's body build (the declare sites consume it) and is restored
+	// after so a later declare of the same name can't alias this loop's slot.
+	const int saved_preallocated = status_pool.at(status).preallocated_decl_slots
+	// Field-pair SLP state (ASM_PLAN_4): promotion stashes this loop's
+	// planned lane pairs + reserved v-registers; visible to the body
+	// (including nested loops) and restored at exit, like the register
+	// claims.
+	const int saved_slp_hints = status_pool.at(status).slp_pair_hints
+	const int saved_slp_vregs = status_pool.at(status).slp_pair_vregs
+	const int saved_buffer_cache = status_pool.at(status).buffer_data_cache
+	status_pool.edit(status).buffer_data_cache = 0
+	// Base-fold registers (ASM_PLAN_6): installed from the region pre-seed
+	// alongside the data cache — the snapshot/restore pairs so a fold entry
+	// never outlives the bracket that owns the register.
+	const int saved_fold_cache = status_pool.at(status).buffer_fold_cache
+	status_pool.edit(status).buffer_fold_cache = 0
+	// Region-scoped pool claims (ASM_PLAN_5): apply this loop's receiver
+	// pins AFTER the snapshot-clear, so in-loop accessor derivations hit
+	// the pre-seeded cache (materialized once per loop, not per
+	// iteration). Node identity — the pre-seed rides exactly one loop.
+	const int preseed = status_pool.at(status).region_preseed
+	// Region-scoped source variables (ASM_PLAN_5 tranche 5): site-keyed
+	// vars ride a bracket-private copy of the site table — snapshotted
+	// here, restored at exit, so a region site entry never outlives the
+	// loop.
+	const int saved_site_allocs = status_pool.at(status).nir_site_allocs
+	if preseed != 0 && (node_entries_vars_rec_pool.at(preseed).node as int) == node {
+		status_pool.edit(status).buffer_data_cache = tuple_ss_dict(build_while_loop_node__build_aarch64_build_while_loop_node__map(node_entries_vars_rec_pool.at(preseed).entries)) as int32
+		const int list = node_entries_vars_rec_pool.at(preseed).entries
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const e = ints.at(list, i)
+			if key_reg_folds_rec_pool.at(e).folds == 0 || ints.length(key_reg_folds_rec_pool.at(e).folds) == 0 {
+				continue
+			}
+			if status_pool.at(status).buffer_fold_cache == 0 {
+				status_pool.edit(status).buffer_fold_cache = dicts.new() as int32
+			}
+			const int list2 = key_reg_folds_rec_pool.at(e).folds
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const f = ints.at(list2, i2)
+				const unused = dicts.set_id(
+					status_pool.at(status).buffer_fold_cache,
+					strs.place("\{strs.text(key_reg_folds_rec_pool.at(e).key)}|\{strs.text(mixed.text_place(any_base(f)))}"),
+					mixed.text_place(any_reg(f)),
+				)
+			}
+		}
+		// Bind the loop-contained locals into their borrowed registers
+		// AFTER the register_allocations snapshot above — the exit restore
+		// drops the bindings with the bracket, so a register-bound loop
+		// local never leaks past the loop. The bindings also keep loop
+		// promotion away (bound names are skipped, their registers show as
+		// used; site entries join the site_regs avoidance set).
+		if has_number(ints.length_or_none(node_entries_vars_rec_pool.at(preseed).vars)) {
+			const region_sites = dicts.duplicate(saved_site_allocs)
+			const int list3 = node_entries_vars_rec_pool.at(preseed).vars
+			var i3 = 0
+			while i3 < ints.length(list3); i3 += 1 {
+				const v = ints.at(list3, i3)
+				if has_name(name_reg_key_rec_pool.at(v).key) {
+					const unused2 = dicts.set_id(
+						region_sites,
+						name_reg_key_rec_pool.at(v).key,
+						make_name_reg_rec_name_reg(
+							name = (name_reg_key_rec_pool.at(v).name as int),
+							reg = (name_reg_key_rec_pool.at(v).reg as int),
+						),
+					)
+				} else {
+					if status_pool.at(status).register_allocations == 0 {
+						status_pool.edit(status).register_allocations = dicts.new() as int32
+					}
+					const unused3 = dicts.set_id(
+						status_pool.at(status).register_allocations,
+						name_reg_key_rec_pool.at(v).name,
+						name_reg_key_rec_pool.at(v).reg,
+					)
+				}
+			}
+			if dicts.size(region_sites) > 0 {
+				status_pool.edit(status).nir_site_allocs = region_sites as int32
+			}
+		}
+		// Loop inductions (ASM_PLAN_7 tranche 2): plain-name bindings into
+		// the scratch registers the bracket entry-loaded — installed here
+		// (after the snapshot above) so the exit restore drops them with
+		// the bracket, and early enough that loop promotion's used-set
+		// (below) steers around them. The exit store-back runs in
+		// region_pool_exit, after this builder returns.
+		if has_number(ints.length_or_none(node_entries_vars_rec_pool.at(preseed).inds)) {
+			if status_pool.at(status).register_allocations == 0 {
+				status_pool.edit(status).register_allocations = dicts.new() as int32
+			}
+			const int list4 = node_entries_vars_rec_pool.at(preseed).inds
+			var i4 = 0
+			while i4 < ints.length(list4); i4 += 1 {
+				const v2 = ints.at(list4, i4)
+				const unused4 = dicts.set_id(
+					status_pool.at(status).register_allocations,
+					name_reg_rec2_pool.at(v2).name,
+					name_reg_rec2_pool.at(v2).reg,
+				)
+			}
+		}
+	}
+	// Fixed-array pointer cache (ASM_PLAN_3 tranche A): the induction may
+	// advance between iterations, so no pinned element address may cross a
+	// loop boundary in either direction.
+	const int saved_array_cache = status_pool.at(status).array_ptr_cache
+	status_pool.edit(status).array_ptr_cache = 0
+	if has_name(status_pool.at(status).function_return_label) && ints.length(node_shared_pool.at(node).statements) > 0 {
+		// Caller-saved float extension pool is safe when the loop body is
+		// call-free (nothing clobbers v24-v31 mid-loop). NIR body when
+		// available; AST-declared vars fall back to the callee-only pool.
+		// tree_is_call_free (tranche F) extends the scan to inline methods
+		// whose raw aarch64 bodies contain no bl/blr, and gates the int
+		// extension pool off when a NEON plan rides (the vector loop's
+		// preheader/lanes clobber x12-x15). Both arms (AST walk and NIR
+		// cursor) must reach the SAME verdict — promotion decisions drive
+		// prologue saves and register traffic — so the AST arm scans the
+		// AST statements when no NIR body rides.
+		// The condition and update run every iteration too (receipt: `while
+		// propagate(g, ref labels) > 0` kept a word of `g` in x12).
+		var brief1 = LentDict(id = 0)
+		var brief2 = LentDict(id = 0)
+		const call_free = tree_is_call_free(
+			node_shared_pool.at(node).condition,
+			status,
+			brief1.hold(dicts.new()),
+		) && (node_extra_pool.at(node).update == 0 || tree_is_call_free(node_extra_pool.at(node).update, status, brief2.hold(dicts.new()))) && (if mixed.truthy(nir) -> build_for_loop_node__build_aarch64_build_for_loop_node__every(mixed.as_array(any_body(nir), KIND_OBJECT + REC_NIR_STMT_BASE), status) else -> build_for_loop_node__build_aarch64_build_for_loop_node__every_2(node_shared_pool.at(node).statements, status))
+		var brief3 = LentInts(id = 0)
+		list_extend(
+			ref promoted,
+			ints.to_list(brief3.hold(promote_loop_locals(
+				status,
+				old_scoped_declarations,
+				make_condition_statements_update_rec(
+					condition = (node_shared_pool.at(node).condition as int),
+					statements = (node_shared_pool.at(node).statements as int),
+					update = (node_extra_pool.at(node).update as int),
+				),
+				make_call_free_int_ext_exclude_rec_call_free_int_ext(
+					call_free = call_free,
+					int_ext = call_free && vector2 == 0 && !dicts.has_id(
+						status_pool.at(status).vector_scratch_loops,
+						node,
+					),
+				),
+			))),
+		)
+		// Field-pair SLP (ASM_PLAN_4): a pair hosting v8 (the NEON
+		// accumulator) makes the vector plan unsafe for this loop — drop
+		// it and emit the scalar loop.
+		if vector2 != 0 && dicts.has_id(status_pool.at(status).slp_pair_vregs, N_v8) {
+			vector2 = 0
+		}
+	}
+	var pushed_labels = false
+	if unroll != 0 {
+		// The loop fully unrolls (no per-iteration condition check), so the
+		// checker-hoisted condition temporaries are evaluated exactly once —
+		// emit them before the copies.
+		emit_allocations__build_aarch64_emit_allocations(node, status)
+		// Full unrolling (ASM_PLAN_2 tranche A): the plan guarantees the trip
+		// count is exact (literal `<` bound, constant init, +1 step), the
+		// body never assigns the induction, and no break/continue targets
+		// this loop — so the body is emitted once per trip and the loop
+		// machinery (counter, compare, branch, labels) disappears. Each copy
+		// rides the NIR cursor; promotion above keeps body floats in
+		// registers across copies. Computed only under an active NIR cursor
+		// (see emit_stmt_from_nir), so the AST/byte-identity path never sees
+		// it.
+		// Index-substitution mode (tranche E): the body READS the
+		// induction as an index — per copy, reads of the induction become
+		// immediate constants (init + k).
+		// Outer-first composition (tranche E addendum): the plan's init is
+		// constant under the AMBIENT map (an enclosing copy holds its own
+		// induction constant — `j = i + 1`), so the ambient entries are
+		// preserved while this loop's constant rides on top, and restored
+		// afterwards. A nested loop unrolling inside a copy re-enters this
+		// branch and stacks its constant the same way; the post-loop store
+		// leaves the induction at its exact had-run value (init + trip).
+		const induction = node_condition_name(node)
+		const int saved_induction_const = status_pool.at(status).induction_const
+		status_pool.edit(status).induction_const = dicts.duplicate(saved_induction_const) as int32
+		// Reuse of a copy's released registers is scoped to this unroll's
+		// copies (see the claims note below).
+		const saved_reusable = (if status_pool.at(status).callee_saved_reusable != 0 -> dicts.duplicate(status_pool.at(status).callee_saved_reusable) else -> 0)
+		{
+			var k = 0
+			while k < unroll_plan_pool.at(unroll).trip; k += 1 {
+				const unused6 = dicts.set_id(
+					status_pool.at(status).induction_const,
+					strs.place(induction),
+					unroll_plan_pool.at(unroll).init + k,
+				)
+				// Not every read goes through the immediate substitution (a
+				// method receiver like `i.to_string()` reads the home), so the
+				// home carries the copy's value too; the dead-store passes drop
+				// it when every read was substituted.
+				mov_immediate_x0_and_store(status, induction, unroll_plan_pool.at(unroll).init + k)
+				// Allocations (checker-hoisted `_param_N` call-arg temps,
+				// interpolation temps, …) are deduped per BUILD via
+				// `emitted_allocations`. The same alloc NODE recurs in every
+				// copy, so without this snapshot the alloc emits only in copy 0
+				// and copy 0's scope-exit cleanup frees the slot later copies
+				// still read (observed as Regex.match going empty after the
+				// first iteration). Restore per copy → each copy re-emits its
+				// own slots.
+				const saved_allocs = (if status_pool.at(status).emitted_allocations != 0 -> dicts.duplicate(status_pool.at(status).emitted_allocations) else -> 0)
+				// Fixed-array pointer cache (ASM_PLAN_3 tranche C): cache keys
+				// ride the induction's NAME (`bodies@j`), and in index-constant
+				// mode the update that would invalidate them is DELETED — so a
+				// pin from copy k would survive into copy k+1 with copy k's
+				// address. Give each copy a fresh map (seeded with the enclosing
+				// scope's pins — an outer copy's `bodies@i` stays valid: its
+				// constant is fixed for this whole copy) and release the
+				// register claims this copy added for reuse: the pins die with the
+				// copy, so the next copy re-fills into the SAME registers instead
+				// of exhausting the pool into generic fallbacks.
+				const int saved_array_cache2 = status_pool.at(status).array_ptr_cache
+				const saved_claims = (if status_pool.at(status).callee_saved_regs_used != 0 -> dicts.duplicate(status_pool.at(status).callee_saved_regs_used) else -> 0)
+				const lent_saved_claims = LentDict(id = saved_claims)
+				// A reusable register this copy takes is live until the copy
+				// ends (the allocators drop it from the set): restore the set the
+				// copy started with, plus the registers it claimed fresh.
+				const copy_reusable_ = (if status_pool.at(status).callee_saved_reusable != 0 -> dicts.duplicate(status_pool.at(status).callee_saved_reusable) else -> 0)
+				status_pool.edit(status).array_ptr_cache = ((if saved_array_cache2 != 0 -> dicts.duplicate(saved_array_cache2) else -> 0)) as int32
+				build_block_with_cursor__build_aarch64_emit_nir(
+					node,
+					mixed.as_array(any_body(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+					status,
+				)
+				status_pool.edit(status).array_ptr_cache = saved_array_cache2 as int32
+				// The claims stay (the prologue saves every register the
+				// function wrote); the next copy may reuse them.
+				status_pool.edit(status).callee_saved_reusable = copy_reusable_ as int32
+				if status_pool.at(status).callee_saved_regs_used != 0 && saved_claims != 0 {
+					const int list5 = status_pool.at(status).callee_saved_regs_used
+					var entry = dicts.next(list5, -1)
+					while entry >= 0; entry = dicts.next(list5, entry) {
+						const r = dicts.key_id(list5, entry)
+						if !dicts.has_id(saved_claims, r) {
+							if status_pool.at(status).callee_saved_reusable == 0 {
+								status_pool.edit(status).callee_saved_reusable = dicts.new() as int32
+							}
+							const unused7 = dicts.add_id(
+								status_pool.at(status).callee_saved_reusable,
+								r,
+							)
+						}
+					}
+				}
+				status_pool.edit(status).emitted_allocations = saved_allocs as int32
+
+			}
+		}
+		status_pool.edit(status).induction_const = saved_induction_const as int32
+		status_pool.edit(status).callee_saved_reusable = saved_reusable as int32
+		mov_immediate_x0_and_store(
+			status,
+			induction,
+			unroll_plan_pool.at(unroll).init + unroll_plan_pool.at(unroll).trip,
+		)
+	} else {
+		const label = next_while_label()
+		const start_label = ".while_\{label}"
+		const end_label = ".end_while_\{label}"
+		const continue_label = (if node_extra_pool.at(node).update != 0 -> ".while_update_\{label}" else -> start_label.copy())
+		status_pool.edit(status).loop_labels = ((if status_pool.at(status).loop_labels != 0 -> (status_pool.at(status).loop_labels as int) else -> ints.new())) as int32
+		const cleanup_depth = (if keep(
+			ref kept,
+			ints.length_or_none(status_pool.at(status).heap_cleanup_stack),
+		) != NO_INT -> kept else -> 0)
+		ints.push(
+			status_pool.at(status).loop_labels,
+			make_start_end_cleanup_depth_rec(
+				start = strs.place(continue_label),
+				end = strs.place(end_label),
+				cleanup_depth = cleanup_depth,
+				nursery_depth = (if keep(
+					ref kept2,
+					ints.length_or_none(status_pool.at(status).nursery_stack),
+				) != NO_INT -> kept2 else -> 0),
+				frame_depth = (if keep(
+					ref kept3,
+					ints.length_or_none(status_pool.at(status).outer_scope_declarations),
+				) != NO_INT -> kept3 else -> 0),
+			),
+		)
+		pushed_labels = true
+		// (String `.length` is a load of the fat string's len half — no
+		// strlen hoisting is needed anymore.)
+		// NEON vector loop (phase 4): when a plan rides in, emit the 2-lane
+		// loop first; the scalar loop below then executes unchanged as the
+		// tail. The plan is computed only under an active NIR cursor (see
+		// emit_stmt_from_nir), so the AST path — and the byte-identity A/B
+		// harness — never sees it.
+		// A "complete" vector emission left no element for the scalar loop
+		// (a literal bound the peel covers exactly), so it is skipped: the
+		// induction already holds the bound.
+		const complete = (if vector2 != 0 -> mixed.says_at(
+			emit_neon_vector_loop(vector2, status),
+			N_complete,
+		) else -> false)
+		if complete {
+			emit_asm(status, "\{end_label}:\n")
+		} else {
+			emit_asm(status, "\{start_label}:\n")
+			// Re-emit the checker-hoisted condition (and update) temporaries at
+			// the loop head: the enclosing block no longer pre-emits them, and a
+			// temp capturing a loop-mutated variable would otherwise be FROZEN at
+			// its pre-loop value (infinite loop / early exit — e.g.
+			// `while is_num(code_at(src, i))` never re-reads `i`). The slot
+			// allocation is build-time state; the initializer stores emitted here
+			// run on every iteration, so the condition reads fresh values. The
+			// temp's scope-exit cleanup (registered by the declaration builder at
+			// this scope depth) reclaims the last value after the loop.
+			emit_allocations__build_aarch64_emit_allocations(node, status)
+			const is_always_true = (node_pool.at((node_shared_pool.at(node).condition as int)).node_type as int) == N_value && mixed.says_at(
+				any_value(mixed.node(node_shared_pool.at(node).condition)),
+				N_true,
+			)
+			// Struct temps can't be nulled like the strings, so the check that
+			// fails destroys them at a label of its own, which a `break` skips.
+			const struct_temps = (if is_always_true -> make_condition_temps_values_boxes(
+				values = ints.new(),
+				boxes = ints.brief(ints.new()),
+			) else -> condition_struct_temps(node, status))
+			const fail_label = (if ints.length(condition_temps_pool.at(struct_temps).values) != 0 || ints.length(condition_temps_pool.at(struct_temps).boxes) != 0 -> ".while_fail_\{label}" else -> end_label.copy())
+			if !is_always_true {
+				// Branch-aware condition lowering: comparisons branch directly off
+				// the operand `cmp` instead of materializing a 0/1 into x0 first.
+				emit_cond_branch(node_shared_pool.at(node).condition, fail_label, false, status)
+				ensure_newline(status)
+				free_condition_strings(node, status)
+				free_condition_structs(struct_temps, status)
+			}
+			build_block_with_cursor__build_aarch64_emit_nir(
+				node,
+				mixed.as_array(any_body(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+				status,
+			)
+			if node_extra_pool.at(node).update != 0 {
+				emit_asm(status, "\{continue_label}:\n")
+				// An owned (`mv out T`) update result is created and discarded in
+				// the same expression — reclaim it in place, once per iteration
+				// (the bare-statement `_disc_N` hoist cannot run here: the update
+				// must re-evaluate every iteration, and hoisting it before the
+				// loop would run the call before the first condition check).
+				const owned_update = discarded_owned_result_type(
+					node_extra_pool.at(node).update,
+					status,
+				)
+				build_node__build_aarch64_build_node(node_extra_pool.at(node).update, status)
+				if owned_update != 0 {
+					ensure_newline(status)
+					emit_discarded_owned_result_free(status, owned_update)
+				}
+				ensure_newline(status)
+			}
+			emit_asm(status, "b \{start_label}\n")
+			if ints.length(condition_temps_pool.at(struct_temps).values) != 0 || ints.length(condition_temps_pool.at(struct_temps).boxes) != 0 {
+				emit_asm(status, "\{fail_label}:\n")
+				free_condition_structs(struct_temps, status)
+			}
+			emit_asm(status, "\{end_label}:\n")
+			// The check the loop exited on left its temps live (a `break`
+			// arrives with them already freed and nulled).
+			if !is_always_true {
+				free_condition_strings(node, status)
+			}
+		}
+	}
+	var i5 = 0
+	while i5 < promoted.length; i5 += 1 {
+		const p = promoted.at_or(i5, 0)
+		// Store back with the slot's width — a full-width `str` into a
+		// sub-word slot would clobber the adjacent stack bytes.
+		emit_promoted_store(
+			status,
+			strs.text(promoted_var_pool.at(p).reg),
+			promoted_var_pool.at(p).offset,
+			promoted_var_pool.at(p).type_name,
+		)
+	}
+	if saved_reg_allocs != 0 {
+		status_pool.edit(status).register_allocations = saved_reg_allocs as int32
+	} else {
+		status_pool.edit(status).register_allocations = 0
+	}
+	status_pool.edit(status).preallocated_decl_slots = saved_preallocated as int32
+	status_pool.edit(status).nir_site_allocs = saved_site_allocs as int32
+	status_pool.edit(status).slp_pair_hints = saved_slp_hints as int32
+	status_pool.edit(status).slp_pair_vregs = saved_slp_vregs as int32
+	status_pool.edit(status).buffer_data_cache = saved_buffer_cache as int32
+	status_pool.edit(status).buffer_fold_cache = saved_fold_cache as int32
+	status_pool.edit(status).array_ptr_cache = saved_array_cache as int32
+	if pushed_labels {
+		if status_pool.at(status).loop_labels != 0 {
+			const unused8 = ints.pop(status_pool.at(status).loop_labels)
+		}
+	}
+	exit_scope_frame(status, old_scoped_declarations)
+}
+
+pub func build_while_loop_node__build_aarch64_build_while_loop_node__map = (
+	int list,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		made.push(new_tuple_ss(key_reg_folds_rec_pool.at(e).key, key_reg_folds_rec_pool.at(e).reg))
+	}
+	return mv made
+}
+
+// The condition's temps that own a struct.
+pub func condition_struct_temps = (int node, int status, out int) {
+	var brief1 = LentInts(id = 0)
+	const temps = dict_plus_all(Dict(), ints.to_list(brief1.hold(collect_allocations(node))))
+	const found_ = make_condition_temps_values_boxes(
+		values = ints.new(),
+		boxes = ints.brief(ints.new()),
+	)
+	const int list = status_pool.at(status).scoped_declarations
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const decl = ints.at(list, i)
+		if !temps.has_id(decl) || declaration_node_pool.at(decl).is_ref_binding || type_is_array(node_pool.at(decl).type_) == TRI_TRUE {
+			continue
+		}
+		const name = resolve_struct_name(
+			strs.text(type_pool.at((node_pool.at(decl).type_ as int)).name).copy(),
+			type_pool.at((node_pool.at(decl).type_ as int)).type_args,
+			status,
+		)
+		const struct_ = is_struct_type(strs.find_place(name), status)
+		if struct_ == 0 {
+			continue
+		}
+		switch {
+			case node_extra_pool.at(struct_).is_class {
+				const anchor = find_anchor_slot(status, node_pool.at(decl).name)
+				if anchor != NO_INT {
+					ints.push(
+						condition_temps_pool.at(found_).boxes,
+						make_decl_anchor_rec_decl_anchor(decl = decl, anchor = anchor),
+					)
+				}
+			}
+			case struct_needs_destroy__build_common_destroy_analysis(struct_, status) {
+				ints.push(condition_temps_pool.at(found_).values, decl)
+			}
+		}
+	}
+	return found_
+}
+
+// Destroy the condition's struct temps once the check is done with them, and
+// mark them gone: a `return` in the body must not destroy them again.
+pub func free_condition_structs = (int temps, int status) {
+	const decls = list_joined(
+		ints.to_list(condition_temps_pool.at(temps).values),
+		free_condition_structs__map(condition_temps_pool.at(temps).boxes),
+	)
+	if decls.length == 0 {
+		return
+	}
+	if status_pool.at(status).moved == 0 {
+		status_pool.edit(status).moved = dicts.new() as int32
+	}
+	var i = 0
+	while i < decls.length; i += 1 {
+		const temp = decls.at_or(i, 0)
+		const unused = dicts.delete_id(status_pool.at(status).moved, node_pool.at(temp).name)
+	}
+	if ints.length(condition_temps_pool.at(temps).values) != 0 {
+		const int scoped = status_pool.at(status).scoped_declarations
+		const int cleanup_stack = status_pool.at(status).heap_cleanup_stack
+		status_pool.edit(status).scoped_declarations = ((condition_temps_pool.at(temps).values as int)) as int32
+		status_pool.edit(status).heap_cleanup_stack = 0
+		emit_destroy_for_scope(status, 0)
+		status_pool.edit(status).scoped_declarations = scoped as int32
+		status_pool.edit(status).heap_cleanup_stack = cleanup_stack as int32
+	}
+	const int list = condition_temps_pool.at(temps).boxes
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		const parts_ = ints.at(list, i2)
+		const int decl = decl_anchor_rec_pool.at(parts_).decl
+		const anchor = decl_anchor_rec_pool.at(parts_).anchor
+		const int parts_2 = node_pool.at(decl).type_
+		const name = strs.text(type_pool.at(parts_2).name).copy()
+		const int type_args = type_pool.at(parts_2).type_args
+		const is_nullable = tri(type_pool.at(parts_2).is_nullable)
+		emit_destroy_for_anchor_slot(status, anchor, name, type_args, is_nullable == TRI_TRUE)
+		emit_asm(status, "ldr x0, [x29, #\{anchor}]\n")
+		emit_free(status)
+		const unused2 = consume_anchor_slot(status, node_pool.at(decl).name)
+	}
+	var i3 = 0
+	while i3 < decls.length; i3 += 1 {
+		const temp2 = decls.at_or(i3, 0)
+		const unused3 = dicts.add_id(status_pool.at(status).moved, node_pool.at(temp2).name)
+		mark_local_moved_flag(status, strs.text(node_pool.at(temp2).name).copy())
+	}
+	// Nor does the enclosing block own them: a `break` after this loop would
+	// destroy them by name.
+	const frame = ints.last(status_pool.at(status).heap_cleanup_stack)
+	if frame != 0 {
+		heap_strings_heap_slots_struct_decls_rec_pool.edit(frame).struct_decls = ints.from_list(free_condition_structs__filter(
+			heap_strings_heap_slots_struct_decls_rec_pool.at(frame).struct_decls,
+			decls,
+		)) as int32
+	}
+}
+
+pub func free_condition_structs__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		made.push(decl_anchor_rec_pool.at(b).decl)
+	}
+	return mv made
+}
+
+pub func free_condition_structs__some = (List<int> list, int d, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if (node_pool.at(t).name as int) == (name_type_name_type_args_rec_pool.at(d).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func free_condition_structs__filter = (int list, List<int> decls, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if !free_condition_structs__some(decls, d) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// The condition's heap string temps (`while ok(self.piece(i))`) are re-stored
+// at the loop head on every check. Once the condition has passed they are
+// dead, so they are freed (and their slots nulled) on entry to the body, and
+// again at the loop's end label for the check that failed. A temp moved into
+// its callee left the heap set and is skipped.
+pub func free_condition_strings = (int node, int status) {
+	const frame = ints.last(status_pool.at(status).heap_cleanup_stack)
+	if frame == 0 {
+		return
+	}
+	const list = collect_allocations(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const alloc = ints.at(list, i)
+		const decl = alloc
+		if (node_pool.at(decl).node_type as int) != N_declare || !has_name(node_pool.at(decl).name) {
+			continue
+		}
+		if (type_pool.at((node_pool.at(decl).type_ as int)).name as int) != N_string || type_is_array(node_pool.at(decl).type_) == TRI_TRUE {
+			continue
+		}
+		if !dicts.has_id(
+			heap_strings_heap_slots_struct_decls_rec_pool.at(frame).heap_strings,
+			node_pool.at(decl).name,
+		) || !dicts.has_id(status_pool.at(status).heap_strings, node_pool.at(decl).name) {
+			continue
+		}
+		emit_var_load(status, "x0", strs.text(node_pool.at(decl).name), 8)
+		emit_free(status)
+		emit_asm(status, "mov x0, #0\n")
+		emit_var_store(status, "x0", strs.text(node_pool.at(decl).name), 8)
+	}
+}

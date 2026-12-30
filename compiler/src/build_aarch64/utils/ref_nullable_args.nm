@@ -1,0 +1,169 @@
+import System
+import build_c::utils
+import build_common
+import nodes
+import runtime
+
+// Build a call with `ref T?` arguments whose null flag is a word of its own
+// (see wrap_ref_nullables): each is copied into a wrapper struct on the frame,
+// whose address the callee takes, and back once the call returns.
+pub func with_ref_nullable_args__build_aarch64_ref_nullable_args = (
+	int args,
+	int stamps,
+	int status,
+	func() build_call_
+) {
+	if !has_number(ints.length_or_none(stamps)) || status_pool.at(status).stack_offsets == 0 {
+		build_call_()
+		return
+	}
+	const originals = ints.to_list(args)
+	var slots = List<int>()
+	var i = 0
+	while i < ints.length(stamps); i += 1 {
+		const parts_ = ints.at(stamps, i)
+		const index = ref_nullable_arg_pool.at(parts_).index
+		const int param = ref_nullable_arg_pool.at(parts_).param
+		const arg = ints.at(args, index)
+		const int wrapper = parameter_node_pool.at(param).null_wrapper
+		const size = get_struct_size(wrapper, status)
+		const offset = allocate_stack_space(status, size)
+		const scalar = is_nullable_scalar_type(
+			node_pool.at(ints.at(
+				node_extra_pool.at(structs_named(
+					status_pool.at(status).structs,
+					wrapper,
+				).at_or(0, 0)).fields,
+				0,
+			)).type_,
+			status,
+		)
+		{
+			var at_ = 0
+			while at_ < size; at_ += 8 {
+				emit_asm(status, "str xzr, [x29, #\{offset + at_}]\n")
+
+			}
+		}
+		load_nullable_has(arg, "x9", status)
+		ensure_newline(status)
+		const has_offset = offset + get_field_has_offset(wrapper, "value", status)
+		emit_asm(
+			status,
+			(if scalar -> "strb w9, [x29, #\{has_offset}]\n" else -> "str x9, [x29, #\{has_offset}]\n"),
+		)
+		emit_address_of(arg, status)
+		ensure_newline(status)
+		copy_value(
+			"x0",
+			0,
+			"x29",
+			offset + get_field_offset(wrapper, "value", status),
+			wrapper,
+			status,
+		)
+		const temp = "_ref_opt_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+		const unused = dicts.set_id(status_pool.at(status).stack_offsets, strs.place(temp), offset)
+		slots.push(make_arg_wrapper_offset_rec(
+			arg = arg,
+			wrapper = wrapper,
+			offset = offset,
+			scalar = scalar,
+		))
+		ints.set(args, index, new_value_node(node_pool.at(arg).start, temp, new_type(wrapper)))
+	}
+	build_call_()
+	var brief1 = LentInts(id = 0)
+	const unused2 = ints.splice(args, 0, ints.length(args), brief1.hold(ints.from_list(originals)))
+	const heap_result = tri(status_pool.at(status).last_result_is_heap)
+	ensure_newline(status)
+	emit_asm(status, "stp x0, x1, [sp, #-16]!\n")
+	emit_asm(status, "str d0, [sp, #-16]!\n")
+	var i2 = 0
+	while i2 < slots.length; i2 += 1 {
+		const parts_2 = slots.at_or(i2, 0)
+		const int arg2 = arg_wrapper_offset_rec_pool.at(parts_2).arg
+		const int wrapper2 = arg_wrapper_offset_rec_pool.at(parts_2).wrapper
+		const offset2 = arg_wrapper_offset_rec_pool.at(parts_2).offset
+		const scalar2 = arg_wrapper_offset_rec_pool.at(parts_2).scalar
+		const has_offset2 = offset2 + get_field_has_offset(wrapper2, "value", status)
+		emit_address_of(arg2, status)
+		ensure_newline(status)
+		copy_value(
+			"x29",
+			offset2 + get_field_offset(wrapper2, "value", status),
+			"x0",
+			0,
+			wrapper2,
+			status,
+		)
+		emit_asm(
+			status,
+			(if scalar2 -> "ldrb w9, [x29, #\{has_offset2}]\n" else -> "ldr x9, [x29, #\{has_offset2}]\n"),
+		)
+		if (node_pool.at(arg2).node_type as int) == N_value {
+			emit_var_store(status, "x9", has_flag_name(strs.text(node_pool.at(arg2).value_text)), 8)
+			continue
+		}
+		const at_2 = flag_distance(arg2, status)
+		emit_asm(
+			status,
+			(if scalar2 -> "strb w9, [x0, #\{at_2}]\n" else -> "str x9, [x0, #\{at_2}]\n"),
+		)
+	}
+	emit_asm(status, "ldr d0, [sp], #16\n")
+	emit_asm(status, "ldp x0, x1, [sp], #16\n")
+	status_pool.edit(status).last_result_is_heap = heap_result == TRI_TRUE
+}
+
+// Copy a wrapper's value (not its flag) between two addresses.
+pub func copy_value = (
+	string from,
+	int from_offset,
+	string to,
+	int to_offset,
+	int wrapper,
+	int status
+) {
+	const size = get_field_has_offset(
+		wrapper,
+		"value",
+		status,
+	) - get_field_offset(wrapper, "value", status)
+	if size >= 8 && modulo(size, 8) == 0 {
+		if from_offset != 0 {
+			emit_asm(status, "add x10, \{from}, #\{from_offset}\n")
+		}
+		emit_struct_copy(
+			(if from_offset != 0 -> "x10" else -> from.copy()),
+			to,
+			to_offset,
+			size,
+			status,
+		)
+		return
+	}
+	const parts_ = (if size == 1 -> new_tuple_ss(
+		N_b,
+		N_w9,
+	) else -> (if size == 2 -> new_tuple_ss(N_h, N_w9) else -> new_tuple_ss(1, N_w9)))
+	const suffix = strs.text(tuple_ss_pool.at(parts_).f0).copy()
+	const reg = strs.text(tuple_ss_pool.at(parts_).f1).copy()
+	emit_asm(status, "ldr\{suffix} \{reg}, [\{from}, #\{from_offset}]\n")
+	emit_asm(status, "str\{suffix} \{reg}, [\{to}, #\{to_offset}]\n")
+}
+
+// How far past a nullable field's value its flag is.
+pub func flag_distance = (int access, int status, out int) {
+	const target = type_from_value_node__build_c_type_from_value_node(node_pool.at(access).target)
+	const name = strs.text(node_pool.at((node_pool.at(access).access as int)).name).copy()
+	const trait_ = trait_of_target(target, status)
+	if trait_ != 0 {
+		return trait_field_flag_distance(status, trait_, name)
+	}
+	return get_field_has_offset(
+		type_pool.at(target).name,
+		name,
+		status,
+	) - get_field_offset(type_pool.at(target).name, name, status)
+}

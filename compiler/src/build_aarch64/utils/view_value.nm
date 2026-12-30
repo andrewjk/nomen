@@ -1,0 +1,46 @@
+import System
+import build_common
+import runtime
+
+// Emit the (ptr, len) pair for a `view string` argument into x0/x1.
+// - A view VALUE (a view local/param's two stack slots, or a view-returning
+//   call that leaves the pair in x0/x1) passes through unchanged.
+// - An owned `string` expression is now ITSELF a fat (ptr, len) value —
+//   borrowing it into a view is the identity: build it and keep both halves
+//   in x0/x1. Ownership stays with the caller.
+pub func emit_view_string_arg = (int arg, int status) {
+	if is_view_value(arg, status) {
+		if (node_pool.at(arg).node_type as int) == N_value {
+			const base = dicts.number_id(
+				status_pool.at(status).stack_offsets,
+				node_pool.at(arg).value_text,
+			)
+			if base != NO_INT {
+				emit_asm(status, "ldr x0, [x29, #\{base}]\n")
+				emit_asm(status, "ldr x1, [x29, #\{base + 8}]\n")
+				return
+			}
+		}
+		build_node__build_aarch64_build_node(arg, status)
+		ensure_newline(status)
+		return
+	}
+	build_node__build_aarch64_build_node(arg, status)
+	ensure_newline(status)
+}
+
+// Materialize a `view string` into an OWNED heap string. The (ptr, len)
+// pair must be in x0/x1 on entry; on exit x0 holds a malloc'd, null-
+// terminated copy of exactly len bytes (and the caller must reclaim it —
+// set last_result_is_heap / mark the target as a heap string). Mirrors the
+// view `.to_string` builtin sequence.
+pub func emit_view_materialize_owned = (int status) {
+	const pair = allocate_stack_space(status, 16, 16)
+	emit_asm(status, "stp x0, x1, [x29, #\{pair}]\n")
+	emit_asm(status, "add x0, x1, #1\n")
+	emit_string_malloc(status)
+	emit_asm(status, "ldp x1, x2, [x29, #\{pair}]\n")
+	emit_asm(status, "bl _memcpy\n")
+	emit_asm(status, "ldr x1, [x29, #\{pair + 8}]\n")
+	emit_asm(status, "strb wzr, [x0, x1]\n")
+}

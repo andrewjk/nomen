@@ -1,0 +1,490 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub func check_type_and_value_match = (
+	int target_type,
+	int value_type,
+	string value,
+	int status,
+	int i,
+	string node_type
+) {
+	const effective_target = (if type_pool.at(target_type).is_ref -> new_type(
+		type_pool.at(target_type).name,
+		type_pool.at(target_type).is_static,
+		type_is_array(target_type) == TRI_TRUE,
+		type_pool.at(target_type).length,
+	) else -> target_type)
+	if effective_target != target_type {
+		type_pool.edit(effective_target).is_nullable = type_pool.at(target_type).is_nullable
+		type_pool.edit(effective_target).type_args = ((type_pool.at(target_type).type_args as int)) as int32
+	}
+	// `?` is the placeholder for a type whose resolution already failed
+	// (an unresolved return type): the mismatch is that error's cascade.
+	if (type_pool.at(value_type).name as int) == N_965 || (type_pool.at(effective_target).name as int) == N_965 {
+		return
+	}
+	switch {
+		case !has_name(type_pool.at(effective_target).name) && !has_name(type_pool.at(value_type).name) {
+			add_error_message(status, i, node_type, "unknown value \{value}")
+		}
+		case !has_name(type_pool.at(effective_target).name) && has_name(type_pool.at(value_type).name) {
+		}
+		case has_name(type_pool.at(effective_target).name) && !has_name(type_pool.at(value_type).name) {
+			add_error_message(
+				status,
+				i,
+				node_type,
+				"unknown value \{value}",
+				type_name(effective_target),
+			)
+		}
+		case has_name(type_pool.at(effective_target).name) && has_name(type_pool.at(value_type).name) {
+			switch {
+				case (type_pool.at(value_type).name as int) == N_null && type_pool.at(effective_target).is_nullable_array {
+					return
+				}
+				case type_pool.at(value_type).is_nullable_array && !type_pool.at(effective_target).is_nullable_array && type_is_array(effective_target) == TRI_TRUE {
+					// `Array<int>?` into a plain `Array<int>`: test it against null
+					// (or `??` a fallback) first.
+					add_error_message(
+						status,
+						i,
+						node_type,
+						type_name(value_type),
+						type_name(effective_target),
+					)
+				}
+				case type_is_array(effective_target) != type_is_array(value_type) {
+					add_error_message(
+						status,
+						i,
+						node_type,
+						type_name(value_type),
+						type_name(effective_target),
+					)
+				}
+				case type_is_view(effective_target) == TRI_TRUE && (type_pool.at(effective_target).name as int) == N_string && !type_pool.at(effective_target).view_of_elements && type_is_view(value_type) == TRI_TRUE && type_pool.at(value_type).view_of_elements {
+					// A view of string ELEMENTS (`words.slice(0, 2)`) into a `view
+					// string` (a view of one string's chars): the elements would be
+					// read as chars (spell the parameter `view string[]`).
+					add_error_message(
+						status,
+						i,
+						node_type,
+						"a view of \{strs.text(type_pool.at(value_type).name)} elements",
+						"a view of a string's chars",
+					)
+				}
+				case type_is_view(effective_target) == TRI_TRUE && (type_pool.at(effective_target).name as int) == N_string && type_pool.at(effective_target).view_of_elements && (type_pool.at(value_type).name as int) == N_string && type_is_array(value_type) != TRI_TRUE && !(type_is_view(value_type) == TRI_TRUE && type_pool.at(value_type).view_of_elements) {
+					// A string (or a view of its chars) into a `view string[]` (a view
+					// of string ELEMENTS): its chars would be read as strings.
+					add_error_message(
+						status,
+						i,
+						node_type,
+						(if type_is_view(value_type) == TRI_TRUE -> "a view of a string's chars" else -> "a string"),
+						"a view of string elements",
+					)
+				}
+				case type_is_view(effective_target) == TRI_TRUE && type_is_array(effective_target) != TRI_TRUE && (type_pool.at(effective_target).name as int) != N_string && (type_pool.at(effective_target).name as int) != N_char && type_is_view(value_type) != TRI_TRUE && (type_pool.at(value_type).name as int) != N_null && structs_named(
+					status_pool.at(status).structs,
+					type_pool.at(value_type).name,
+				).length > 0 && !is_type_param(type_pool.at(effective_target).name, status) {
+					// A single struct into a `view T` (a slice of T elements): pass a
+					// slice (`xs.slice(a, b)`) or the array itself. A plain `T`
+					// parameter is the read-only borrow of one value.
+					const name = type_name(value_type)
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"type_mismatch_expected",
+						"Type mismatch in \{node_type}: \{name} (expected \{type_name(effective_target)}) --> a 'view \{strs.text(type_pool.at(effective_target).name)}' is a slice of \{strs.text(type_pool.at(effective_target).name)} elements: pass a slice ('xs.slice(a, b)'), or take a plain '\{strs.text(type_pool.at(effective_target).name)}' to borrow one \{name}",
+						i,
+					)
+				}
+				case !nested_elem_chains_match(effective_target, value_type) {
+					// Nested-array element chains must agree in full depth and element
+					// name (`int[][]` is not `string[][]`, and neither is
+					// `int[][][]`).
+					add_error_message(
+						status,
+						i,
+						node_type,
+						type_name(value_type),
+						type_name(effective_target),
+					)
+				}
+				case (type_pool.at(value_type).name as int) == N_null && type_pool.at(effective_target).is_nullable {
+					return
+				}
+				case (type_pool.at(effective_target).name as int) == N_null && type_pool.at(value_type).is_nullable {
+					return
+				}
+				case (type_pool.at(effective_target).name as int) != (type_pool.at(value_type).name as int) {
+					if is_type_param(type_pool.at(effective_target).name, status) {
+						return
+					}
+					if is_type_param(type_pool.at(value_type).name, status) {
+						return
+					}
+					if can_coerce(
+						type_pool.at(effective_target).name,
+						type_pool.at(value_type).name,
+						value,
+					) {
+						return
+					}
+					const struct_ = structs_named(
+						status_pool.at(status).structs,
+						type_pool.at(value_type).name,
+					).at_or(0, 0)
+					if strs.includes_place(
+						node_extra_pool.at(struct_).traits,
+						type_pool.at(effective_target).name,
+					) {
+						return
+					}
+					if (type_pool.at(value_type).name as int) == N_null && !type_pool.at(effective_target).is_nullable {
+						add_error_message(status, i, node_type, "null", type_name(effective_target))
+						return
+					}
+					if has_number(ints.length_or_none(type_pool.at(value_type).type_args)) {
+						const mono_name = mono_type_name(mixed.object(value_type, REC_TYPE))
+						if mono_name == strs.text(type_pool.at(effective_target).name) {
+							return
+						}
+					}
+					if has_number(ints.length_or_none(type_pool.at(effective_target).type_args)) {
+						const mono_name2 = mono_type_name(mixed.object(effective_target, REC_TYPE))
+						if mono_name2 == strs.text(type_pool.at(value_type).name) {
+							return
+						}
+					}
+					// A non-constant integer of the other signedness: name the cast. A
+					// literal (or folded constant) that doesn't fit keeps the plain
+					// mismatch — no cast is the right fix for an out-of-range value.
+					const mixed_sign = (if (value != NO_STR && is_int_literal(value)) || type_is_array(effective_target) == TRI_TRUE || type_is_array(value_type) == TRI_TRUE -> NO_STR.copy() else -> mixed_sign_message(
+						strs.text(type_pool.at(effective_target).name),
+						strs.text(type_pool.at(value_type).name),
+					))
+					if has_text(mixed_sign) {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"type_mismatch",
+							"Type mismatch in \{node_type}: \{mixed_sign}",
+							i,
+						)
+						return
+					}
+					add_error_message(
+						status,
+						i,
+						node_type,
+						type_name(value_type),
+						type_name(effective_target),
+					)
+				}
+				case !type_args_match(effective_target, value_type, status) {
+					// Same generic, different instantiation: `Box<float>` is not
+					// `Box<int>` (the field layouts differ), and `Point<Screen>` is not
+					// `Point<World>` even when the parameter appears in no field.
+					add_error_message(
+						status,
+						i,
+						node_type,
+						type_name(source_level_type(value_type, status)),
+						type_name(source_level_type(effective_target, status)),
+					)
+				}
+			}
+		}
+	}
+}
+
+// A copy of `type` whose type arguments are spelled as written: an inferred
+// argument may already be materialized to its mono struct (`Box_float`) or
+// nullable wrapper (`_Wrap_int_opt`), which would leak into a diagnostic.
+pub func source_level_type = (int type_, int status, int depth = 0, out int) {
+	if !has_number(ints.length_or_none(type_pool.at(type_).type_args)) || depth > 8 {
+		return type_
+	}
+	const out_ = clone_type__clone_node(type_)
+	type_pool.edit(out_).type_args = ints.from_list(source_level_type__map(
+		type_pool.at(type_).type_args,
+		status,
+		depth,
+	)) as int32
+	return out_
+}
+
+pub func source_level_type__map = (int list, int status, int depth, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arg = ints.at(list, i)
+		made.push(source_level_arg(arg, status, depth + 1))
+	}
+	return mv made
+}
+
+pub func source_level_arg = (int arg, int status, int depth, out int) {
+	const wrapped = wrapped_type_arg(type_pool.at(arg).name)
+	if has_name(type_pool.at(wrapped).named_type) {
+		return arg
+	}
+	if wrapped != 0 {
+		return source_level_type(wrapped, status, depth)
+	}
+	if !has_number(ints.length_or_none(type_pool.at(arg).type_args)) {
+		const mono = source_level_arg__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(arg).name,
+		))
+		if mono != 0 {
+			const spelled = clone_type__clone_node(arg)
+			type_pool.edit(spelled).name = ((struct_node_pool.at(mono).generic_name as int)) as int32
+			type_pool.edit(spelled).type_args = ((struct_node_pool.at(mono).source_type_args as int)) as int32
+			return source_level_type(spelled, status, depth)
+		}
+	}
+	return source_level_type(arg, status, depth)
+}
+
+pub func source_level_arg__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if has_number((if has_name(struct_node_pool.at(s).generic_name) -> ints.length_or_none(struct_node_pool.at(s).source_type_args) else -> NO_INT)) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// Pairwise agreement of two same-named generic types' type arguments,
+// recursing into nested instantiations. Lenient wherever an argument isn't
+// known concretely: an unresolved (`?`/empty) argument, a type parameter of
+// an enclosing generic, or one side carrying no arguments at all.
+pub func type_args_match = (int target, int value, int status, out bool) {
+	const int t_args = type_pool.at(target).type_args
+	const int v_args = type_pool.at(value).type_args
+	if !has_number(ints.length_or_none(t_args)) || !has_number(ints.length_or_none(v_args)) || ints.length(t_args) != ints.length(v_args) {
+		return true
+	}
+	return type_args_match__every(t_args, target, v_args, status)
+}
+
+pub func type_args_match__every = (int list, int target, int v_args, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		const n = i
+		if !(type_arg_matches(type_pool.at(target).name, t, ints.at(v_args, n), status)) {
+			return false
+		}
+	}
+	return true
+}
+
+// A type argument's name as the monomorphizer spells it in context
+//  (`int?` in `List<int?>` → `_Wrap_int_opt`, `List<int>` → `List_int`).
+pub func canonical_arg_name = (int generic_name, int arg, out string) {
+	return (if type_arg_needs_wrapper(
+		generic_name,
+		arg,
+	) -> type_arg_wrapper_name(arg) else -> mono_type_name(mixed.object(arg, REC_TYPE)))
+}
+
+pub func type_arg_matches = (int generic_name, int t, int v, int status, out bool) {
+	if !has_name(type_pool.at(t).name) || !has_name(type_pool.at(v).name) || (type_pool.at(t).name as int) == N_965 || (type_pool.at(v).name as int) == N_965 {
+		return true
+	}
+	if is_type_param(type_pool.at(t).name, status) || is_type_param(type_pool.at(v).name, status) {
+		return true
+	}
+	// An already-materialized argument (a wrapper or mono struct name) on
+	// one side agrees with the source-level spelling on the other.
+	const t_canon = canonical_arg_name(generic_name, t)
+	const v_canon = canonical_arg_name(generic_name, v)
+	if t_canon == v_canon && ((type_pool.at(t).name as int) != (type_pool.at(v).name as int) || ints.length_or_none(type_pool.at(t).type_args) != ints.length_or_none(type_pool.at(v).type_args)) {
+		return true
+	}
+	if (type_pool.at(t).name as int) != (type_pool.at(v).name as int) && t_canon != v_canon {
+		return false
+	}
+	if (type_is_array(t) == TRI_TRUE) != (type_is_array(v) == TRI_TRUE) {
+		return false
+	}
+	if (!(!type_pool.at(t).is_nullable)) != (!(!type_pool.at(v).is_nullable)) {
+		return false
+	}
+	if (!(!type_pool.at(t).is_nullable_array)) != (!(!type_pool.at(v).is_nullable_array)) {
+		return false
+	}
+	return type_args_match(t, v, status)
+}
+
+pub func add_error_message = (
+	int status,
+	int i,
+	string node_type,
+	string value_type,
+	string expected_type = NO_STR
+) {
+	var message = "Type mismatch in \{node_type}: \{value_type}"
+	if has_text(expected_type) {
+		message += " (expected \{expected_type})"
+	}
+	// Returning a plain value against an explicit `out Result<T, E>` does
+	// not lift — only the `!` spelling lifts (SPEC, the `T ! E` Result
+	// Form). The two spellings type the same mono, so the bare mismatch
+	// reads as a contradiction; teach both fixes instead.
+	if node_type == "return" && has_text(expected_type) && find_result_enum(
+		strs.find_place(expected_type),
+		status,
+	) != 0 {
+		message += " — an explicit 'out Result<T, E>' does not lift: return '.ok(...)' or '.fail(...)', or declare the function 'out T ! E'"
+	}
+	add_error(mixed.object(status, REC_STATUS), "type_mismatch", message, i)
+}
+
+pub func can_coerce = (int target_type, int value_type, string value, out bool) {
+	if value == "?" {
+		return can_coerce_type(target_type, value_type)
+	}
+	if value == NO_STR {
+		return can_coerce_type(target_type, value_type)
+	}
+	const num = parse_int_literal(value)
+	if num != NOT_A_NUMBER && is_int_type(target_type) {
+		const bits = type_bits(target_type)
+		// 64-bit range checks use BigInt so values near 2^63/2^64 (e.g.
+		// 0xFFFFFFFFFFFFFFFF) aren't rounded by JS's double and wrongly rejected.
+		if bits == 64 {
+			return (if is_unsigned_int_type(target_type) -> uint64_is_valid(value) else -> int64_is_valid(value))
+		}
+		return (if is_unsigned_int_type(target_type) -> uint_is_valid(
+			num,
+			bits,
+		) else -> int_is_valid(num, bits))
+	}
+	if is_float_type(target_type) && is_numeric_literal(value) {
+		// A numeric literal coerces into any float width; floats are signed.
+		return true
+	}
+	return can_coerce_type(target_type, value_type)
+}
+
+// Integer or decimal literal (incl. sign/exponent), e.g. `2`, `-1.5`, `1e3`.
+pub func is_numeric_literal = (string value, out bool) {
+	return regexes.test(
+		regex(83, "^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$", ""),
+		text_trim(value),
+	)
+}
+
+// 64-bit range checks use BigInt so values near 2^63/2^64 (e.g.
+// 0xFFFFFFFFFFFFFFFF) aren't rounded by JS's double and wrongly rejected.
+pub func int64_is_valid = (string value, out bool) {
+	const n = parse_int_literal_bigint(value)
+	if n == 0 {
+		return false
+	}
+	return big_compare(
+		n,
+		big_negate(big_pow(big("2"), big("63"))),
+	) >= 0 && big_compare(n, big_pow(big("2"), big("63"))) < 0
+}
+
+pub func uint64_is_valid = (string value, out bool) {
+	const n = parse_int_literal_bigint(value)
+	if n == 0 {
+		return false
+	}
+	return big_compare(n, big("0")) >= 0 && big_compare(n, big_pow(big("2"), big("64"))) < 0
+}
+
+pub func int_is_valid = (int int_, int bits, out bool) {
+	const max = bit_power(2, bits - 1)
+	return int_ >= ((-1) * max) && int_ < max
+}
+
+pub func uint_is_valid = (int uint_, int bits, out bool) {
+	const max = bit_power(2, bits)
+	return uint_ >= 0 && uint_ < max
+}
+
+pub func can_coerce_type = (int target_type, int value_type, out bool) {
+	const target_idx = strs.index_of_place(ALL_INT_TYPES, target_type)
+	const value_idx = strs.index_of_place(ALL_INT_TYPES, value_type)
+	if target_idx == (-1) || value_idx == (-1) {
+		// Floats: a signed float accepts any float; an unsigned float accepts
+		// only unsigned floats (a signed one may be negative).
+		if is_float_type(target_type) && is_float_type(value_type) {
+			return is_signed_float_type(target_type) || !is_signed_float_type(value_type)
+		}
+		return false
+	}
+	const target_is_uint = strs.includes_place(UINT_TYPES, target_type)
+	const value_is_uint = strs.includes_place(UINT_TYPES, value_type)
+	const target_bits = type_bits(target_type)
+	const value_bits = type_bits(value_type)
+	// Same signedness: any type at least as wide (`int64` and `int` are both
+	// 64 bits). Unsigned into signed: only a strictly wider type holds every
+	// value (`uint32` into `int`).
+	// Signed into unsigned: never implicitly (a negative value would turn
+	// into a huge one) — only a constant that fits converts, through
+	// `can_coerce`'s literal path.
+	if target_is_uint == value_is_uint {
+		return target_bits >= value_bits
+	}
+	if value_is_uint {
+		return target_bits > value_bits
+	}
+	return false
+}
+
+// The message for an integer conversion the checker refuses between types of
+// different signedness: name the cast that makes it explicit.
+pub func mixed_sign_message = (string target_type, string value_type, out string) {
+	if !is_int_type(strs.find_place(target_type)) || !is_int_type(strs.find_place(value_type)) {
+		return NO_STR.copy()
+	}
+	const target_is_uint = strs.includes_place(UINT_TYPES, strs.find_place(target_type))
+	const value_is_uint = strs.includes_place(UINT_TYPES, strs.find_place(value_type))
+	if target_is_uint == value_is_uint {
+		return NO_STR.copy()
+	}
+	if target_is_uint {
+		return "cannot implicitly convert signed \{value_type} to unsigned \{target_type}; use 'as \{target_type}'"
+	}
+	return "cannot implicitly convert unsigned \{value_type} to signed \{target_type} (it may not fit); use 'as \{target_type}'"
+}
+
+pub func is_type_param = (int name, int status, out bool) {
+	if strs.includes_place(status_pool.at(status).type_params, name) {
+		return true
+	}
+	return is_struct_type_param(status_pool.at(status).structs, name)
+}
+
+// Full-depth nested-element agreement: walk both `elem` chains level by
+// level. A chain mismatch at ANY depth (presence or element name) fails —
+// `int[][]` is not `int[][][]`, and neither is `string[][]`.
+pub func nested_elem_chains_match = (int target, int value, out bool) {
+	var int t = type_pool.at(target).elem
+	var int v = type_pool.at(value).elem
+	while t != 0 || v != 0 {
+		if t == 0 || v == 0 {
+			return false
+		}
+		if (type_pool.at(t).name as int) != (type_pool.at(v).name as int) {
+			return false
+		}
+		t = (type_pool.at(t).elem as int)
+		v = (type_pool.at(v).elem as int)
+	}
+	return true
+}

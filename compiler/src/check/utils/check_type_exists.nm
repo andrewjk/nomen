@@ -1,0 +1,291 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub func check_type_exists = (int type_, int status, int start, out bool) {
+	// A nested array's nullable leaf is checked like a flat array's (below),
+	// then each level takes its row's slot name.
+	if type_is_array(type_) == TRI_TRUE && type_pool.at(type_).elem != 0 && !type_pool.at(type_).is_pointer {
+		var int leaf = type_pool.at(type_).elem
+		while type_pool.at(leaf).elem != 0 {
+			leaf = (type_pool.at(leaf).elem as int)
+		}
+		if type_pool.at(leaf).is_nullable && !check_type_exists(leaf, status, start) {
+			return false
+		}
+		wrap_nested_nullable_elements(type_, status)
+	}
+	// Nullable array elements (`int?[]`, `Array<string?>`) are stored in
+	// wrapper slots that carry the null flag (generic_arg_wrap.ts). The
+	// element type is validated first, so an unknown name still reports.
+	if type_is_array(type_) == TRI_TRUE && type_pool.at(type_).is_nullable && type_pool.at(type_).elem == 0 && !type_pool.at(type_).is_pointer {
+		const elem = new_type(type_pool.at(type_).name)
+		type_pool.edit(elem).qualifier = ((type_pool.at(type_).qualifier as int)) as int32
+		type_pool.edit(elem).is_nullable = true
+		type_pool.edit(elem).type_args = ((type_pool.at(type_).type_args as int)) as int32
+		if !check_type_exists(elem, status, start) {
+			return false
+		}
+		type_pool.edit(type_).name = ((type_pool.at(elem).name as int)) as int32
+		wrap_nullable_array_elements(type_, status)
+	}
+	// Tuple types are validated element-by-element; the auto-generated struct
+	// is materialized later (see materialize_tuple_type).
+	if (type_pool.at(type_).name as int) == N_tuple && has_number(ints.length_or_none(type_pool.at(type_).tuple_types)) {
+		var ok = true
+		const int list = type_pool.at(type_).tuple_types
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const elem2 = ints.at(list, i)
+			if !check_type_exists(elem2, status, start) {
+				ok = false
+			}
+		}
+		return ok
+	}
+	// Anonymous enum types are validated case-payload-by-payload; the
+	// auto-generated enum is materialized later (see
+	// materialize_anon_enum_type). The name "anon_enum" itself is a
+	// placeholder, never a registered type.
+	if (type_pool.at(type_).name as int) == N_anon_enum && has_number(ints.length_or_none(type_pool.at(type_).enum_cases)) {
+		// `?` on a payload-carrying anon enum: the tag word conflates null
+		// with the first case, and a flag slot would need full data-enum
+		// nullable support. Rejected up front.
+		if type_pool.at(type_).is_nullable && !status_pool.at(status).is_library_instance && check_type_exists__some(type_pool.at(type_).enum_cases) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"nullable_type_not_supported",
+				"Nullable type '\{type_name(type_)}' is not supported: enums with associated data have no separate null flag",
+				start,
+			)
+		}
+		var ok2 = true
+		const int list2 = type_pool.at(type_).enum_cases
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const c = ints.at(list2, i2)
+			const int list3 = node_extra_pool.at(c).types
+			var i3 = 0
+			while i3 < ints.length(list3); i3 += 1 {
+				const t = ints.at(list3, i3)
+				if !check_type_exists(t, status, start) {
+					ok2 = false
+				}
+			}
+		}
+		return ok2
+	}
+	// Variable-mode enum (PERF_PLAN item 13): a case-qualified type
+	// (`Res.ok`) validates its base enum + case and materializes the
+	// single-case mono (`Res_ok`) into the type tables. Afterwards the
+	// mangled name resolves like any declared type below.
+	if has_name(type_pool.at(type_).case_enum) {
+		resolve_case_enum_type(type_, status, start)
+	}
+	// Resolve to the declaration's emission name so a nested type whose source
+	// name was scope-labelled resolves consistently everywhere downstream (the
+	// build keys its flat type table by that emission name).
+	const declared = resolve_declared_type(
+		strs.text(type_pool.at(type_).name).copy(),
+		status,
+		strs.text(type_pool.at(type_).qualifier).copy(),
+	)
+	switch {
+		case declared != 0 {
+			// Visibility gate for type NAMES (not just constructor/field access)
+			// (docs/SCOPING.md): the referencing file must reach the declaring
+			// namespace — its own, an ancestor, or an import; `internal` types
+			// may only be named from that namespace or its descendants; unmarked
+			// types only from the namespace itself. Synthesized references (an
+			// auto-generated `#init`'s return type, etc.) carry no source offset
+			// and always pass, and trusted (`allow_internal`) builds keep
+			// pre-scoping access to library internals.
+			const has_source_offset = start != NO_INT && start > 0
+			// Compiler-synthesized types (tuples, anonymous structs) belong to no
+			// namespace — never gate them (the name-prefix idiom used across the
+			// checker, e.g. copy_synthesis).
+			const is_synthesized = strs.text(type_pool.at(type_).name).starts_with("_Tuple_") || strs.text(type_pool.at(type_).name).starts_with("_Anon_")
+			const is_builtin = strs.includes_place(built_in_types, type_pool.at(type_).name)
+			const ctx = (if has_source_offset && !is_synthesized && !is_builtin && !status_pool.at(status).allow_internal && !status_pool.at(status).is_mono_body_recheck -> accessor_context(status) else -> 0)
+			if ctx != 0 {
+				const decl_ns = decl_namespace(mixed.node(declared))
+				const vis = (if node_shared_pool.at(declared).visibility != 0 -> strs.text(node_shared_pool.at(declared).visibility).copy() else -> "pub")
+				const accessor_ns = strs.text(ns_imports_file_id_rec_pool.at(ctx).ns).copy()
+				const int imports = ns_imports_file_id_rec_pool.at(ctx).imports
+				const int roots = ns_imports_file_id_rec_pool.at(ctx).roots
+				const key = "\{strs.text(type_pool.at(type_).name)}@\{accessor_ns}"
+				if decl_ns != NO_STR && !dicts.has_id(
+					status_pool.at(status).reported_scope_errors,
+					strs.find_place(key),
+				) && !is_visible(decl_ns, strs.find_place(vis), accessor_ns, imports, roots) {
+					if vis == "pub" {
+						// Only the import is missing: report it once per file and
+						// keep resolving, so uses of the type don't cascade.
+						report_not_imported(
+							status,
+							ctx,
+							decl_ns,
+							user_type_name(strs.text(type_pool.at(type_).name), status),
+							start,
+						)
+					} else {
+						if status_pool.at(status).reported_scope_errors != 0 {
+							const unused = dicts.add_id(
+								status_pool.at(status).reported_scope_errors,
+								strs.place(key),
+							)
+						}
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"cannot_access_type",
+							"Can't access \{vis} type: \{strs.text(type_pool.at(type_).name)}",
+							start,
+						)
+						return false
+					}
+				}
+			}
+			if ctx != 0 && !has_name(type_pool.at(type_).qualifier) {
+				report_ambiguous_reference(
+					"type",
+					strs.text(type_pool.at(type_).name).copy(),
+					declared_type_candidates(strs.text(type_pool.at(type_).name), status),
+					status,
+					start,
+				)
+			}
+			type_pool.edit(type_).name = ((node_pool.at(declared).name as int)) as int32
+			// `?` on a payload-carrying enum: the tag word conflates null with the
+			// first case, and a companion flag would need full data-enum nullable
+			// support (payload ownership on top of the flag). Rejected up front;
+			// simple enums and bitsets ARE nullable (a `<slot>_has` flag).
+			if type_pool.at(type_).is_nullable && !status_pool.at(status).is_library_instance {
+				const enum_node = check_type_exists__find_last(
+					status_pool.at(status).enums,
+					declared,
+				)
+				if enum_node_has_associated_data(enum_node) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"nullable_type_not_supported",
+						"Nullable type '\{type_name(type_)}' is not supported: enums with associated data have no separate null flag",
+						start,
+					)
+				}
+			}
+		}
+		case !strs.includes_place(status_pool.at(status).types, type_pool.at(type_).name) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"unknown_type",
+				"Unknown type: \{type_name(type_)}",
+				start,
+			)
+			return false
+		}
+	}
+	if type_pool.at(type_).tuple_types != 0 {
+		const int list4 = type_pool.at(type_).tuple_types
+		var i4 = 0
+		while i4 < ints.length(list4); i4 += 1 {
+			const elem3 = ints.at(list4, i4)
+			const unused2 = check_type_exists(elem3, status, start)
+		}
+	}
+	if type_pool.at(type_).type_args != 0 {
+		const int list5 = type_pool.at(type_).type_args
+		var i5 = 0
+		while i5 < ints.length(list5); i5 += 1 {
+			const arg = ints.at(list5, i5)
+			// A func value is a one-word closure descriptor; containers and
+			// other generic instantiations have no layout for one
+			// (CLOSURE.md restrictions). `Func<...>` IS the func type — it
+			// desugars in the parser and never reaches here as a generic.
+			if (type_pool.at(arg).name as int) == N_func {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"func_type_as_type_argument",
+					"func types cannot be used as type arguments ('\{strs.text(type_pool.at(type_).name)}<...>')",
+					start,
+				)
+				continue
+			}
+			const unused3 = check_type_exists(arg, status, start)
+		}
+	} else {
+		const struct_ = list_last(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(type_).name,
+		))
+		if node_extra_pool.at(struct_).is_generic {
+			const all_registered = check_type_exists__every(
+				node_shared_pool.at(struct_).type_params,
+				status,
+			)
+			if !all_registered {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"generic_type_needs_arguments",
+					"Generic type '\{strs.text(type_pool.at(type_).name)}' requires type arguments (expected <\{strs.join(node_shared_pool.at(struct_).type_params, ", ")}>)",
+					start,
+				)
+			}
+		} else {
+			const enum_node2 = check_type_exists__find_last_2(status_pool.at(status).enums, type_)
+			if node_extra_pool.at(enum_node2).is_generic {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"generic_type_needs_arguments",
+					"Generic type '\{strs.text(type_pool.at(type_).name)}' requires type arguments (expected <\{strs.join(node_shared_pool.at(enum_node2).type_params, ", ")}>)",
+					start,
+				)
+			}
+		}
+	}
+	return true
+}
+
+pub func check_type_exists__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if ints.length(node_extra_pool.at(c).types) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_type_exists__find_last = (int list, int declared, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if ((node_pool.at(e).name as int) == (node_pool.at(declared).name as int) || (node_extra_pool.at(e).source_name as int) == (node_pool.at(declared).name as int)) && !node_extra_pool.at(e).is_generic {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_type_exists__every = (int list, int status, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const tp = strs.place_at(list, i)
+		if !(strs.includes_place(status_pool.at(status).type_params, tp)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func check_type_exists__find_last_2 = (int list, int type_, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(type_).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

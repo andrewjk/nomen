@@ -1,0 +1,662 @@
+import System
+import runtime
+
+// One compare for a chain of bounds checks in a loop.
+//
+// Safe indexing spells every bound out, so a loop over several lists tests
+// the index against each length, and a checked index tests both ends:
+//
+//     while i < xs.length && i < ys.length { … }
+//     if t >= 0 && t < labels.length { … }
+//
+// Once the lengths sit in registers the loop doesn't write
+// (asm_field_licm.ts), one bound computed before the loop stands for all:
+//
+//     L.top:                               mov x4, x13
+//       cmp x6, x13                        cmp x4, x12
+//       b.ge L.end                         csel x4, x4, x12, lt
+//       cmp x6, x12                        cmp x6, x4
+//       b.ge L.end              →          b.ge L.end
+//       …                                  cmp x4, x10
+//       cmp x6, x10                        csel x4, x4, x10, lt
+//       b.lt L.top                       L.top:
+//     L.end:                               …
+//                                          cmp x6, x4
+//                                          b.lt L.top
+//                                        L.end:
+//
+// When the bottom test is `i >= 0`, the bound
+// is also raised to at least 0 and the compare is unsigned: `i <u n` is
+// `0 <= i < n` for any n >= 0. A `t >= 0 && t < n` pair inside the loop
+// becomes `t <u max(n, 0)` the same way. The countdown's raise is left out
+// when the straight line into the loop already left on `i < 0`: past the
+// entry check `i < n`, n is positive. The pair's is computed before the
+// outermost loop around this one that doesn't write n.
+//
+// Soundness:
+// - The chain's tests read only the index and registers the loop never
+//   writes, sit directly under the header, and leave to the label the
+//   bottom test falls into. The header is reached only from the bottom test
+//   and from above, and both still run the whole chain first; the way in
+//   never ran the bottom test, and still doesn't.
+// - The new bound's register is caller-saved, not named in the loop and not
+//   live into it; the loop makes no call.
+// - A bound raised before an outer loop meets the same terms there: the outer
+//   loop writes neither n nor the new register, makes no call and is entered
+//   only from above, so the value holds each time the inner loop starts.
+// - The flags the removed compares set have no other reader: the next
+//   instruction on both ways out is checked not to read them.
+//
+// Kill-switch: `set_loop_bounds_enabled(false)`.
+pub var loop_bounds_on = false
+pub var LABEL_RE__build_aarch64_asm_loop_bounds = 0
+pub var CMP_RE__build_aarch64_asm_loop_bounds = 0
+pub var COND_RE = 0
+pub var MOV_RE__build_aarch64_asm_loop_bounds = 0
+pub var READS_FLAGS_RE = 0
+
+pub func init_build_aarch64_asm_loop_bounds = () {
+	loop_bounds_on = true
+	LABEL_RE__build_aarch64_asm_loop_bounds = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+	CMP_RE__build_aarch64_asm_loop_bounds = regex(653, "^cmp (x\\d+), (x\\d+|#0)$", "")
+	COND_RE = regex(369, "^b\\.(\\w+) ([\\w.$]+)$", "")
+	MOV_RE__build_aarch64_asm_loop_bounds = regex(235, "^mov (x\\d+), (x\\d+)$", "")
+	READS_FLAGS_RE = regex(
+		654,
+		"^(?:b\\.\\w+|b[a-z]{2}|cset|csetm|csel|cs?inc|cs?inv|cs?neg|fcsel|f?ccm[pn]|adcs?|sbcs?|ngcs?) ",
+		"",
+	)
+}
+
+pub func loop_bounds_enabled = (out bool) {
+	return loop_bounds_on
+}
+
+pub func set_loop_bounds_enabled = (bool enabled_) {
+	loop_bounds_on = enabled_
+}
+
+// The next line with code on it, from `i` on.
+pub func next_code__build_aarch64_asm_loop_bounds = (int t, int i, out int) {
+	var i2 = i
+	while i2 < strs.length(t) && strs.place_at(t, i2) == 1 {
+		i2 += 1
+	}
+	return i2
+}
+
+// Whether the first instruction from `i` on (past labels) reads flags.
+pub func reads_flags = (int t, int i, out bool) {
+	var k = next_code__build_aarch64_asm_loop_bounds(t, i)
+	while k < strs.length(t) && regexes.test(
+		LABEL_RE__build_aarch64_asm_loop_bounds,
+		strs.at(t, k),
+	) {
+		k = next_code__build_aarch64_asm_loop_bounds(t, k + 1)
+	}
+	return k >= strs.length(t) || regexes.test(READS_FLAGS_RE, strs.at(t, k))
+}
+
+// Registers (x names) written anywhere in the loop, or null when a line
+//  can't be read.
+pub func written_in__build_aarch64_asm_loop_bounds = (int t, int loop_, out int) {
+	const out_ = dicts.new()
+	{
+		var i = range_pool.at(loop_).head + 1
+		while i <= range_pool.at(loop_).back; i += 1 {
+			if strs.place_at(
+				t,
+				i,
+			) == 1 || regexes.test(LABEL_RE__build_aarch64_asm_loop_bounds, strs.at(t, i)) {
+				continue
+			}
+			const instr = parse_asm_instruction_shared(strs.at(t, i).copy(), 0)
+			if instr == 0 {
+				return 0
+			}
+			const list = exact_defs(instr)
+			const lent_list = LentStrs(id = list)
+			var i2 = 0
+			while i2 < strs.length(list); i2 += 1 {
+				const d = strs.at(list, i2).copy()
+				const unused = dicts.add_id(
+					out_,
+					strs.place(regexes.replace(regex(418, "^w", ""), d, "x")),
+				)
+			}
+
+		}
+	}
+	return out_
+}
+
+// A `cmp` + `b.<cond>` pair at line `i`.
+pub func test_at = (int t, int i, out int) {
+	var kept = ""
+	var kept2 = ""
+	const cmp = regexes.exec(
+		CMP_RE__build_aarch64_asm_loop_bounds,
+		(if keep_some(ref kept, strs.at(t, i)) -> kept.copy() else -> ""),
+	)
+	const lent_cmp = LentStrs(id = cmp)
+	if cmp == 0 {
+		return 0
+	}
+	const branch = next_code__build_aarch64_asm_loop_bounds(t, i + 1)
+	const b = regexes.exec(
+		COND_RE,
+		(if keep_some(ref kept2, strs.at(t, branch)) -> kept2.copy() else -> ""),
+	)
+	const lent_b = LentStrs(id = b)
+	return (if b != 0 -> make_reg_bound_cond_rec(
+		reg = strs.place_at(cmp, 1),
+		bound = strs.place_at(cmp, 2),
+		cond = strs.place_at(b, 1),
+		to = strs.place_at(b, 2),
+		branch = branch,
+	) else -> 0)
+}
+
+// Whether the straight line into the loop leaves it when `reg` < 0.
+pub func enters_nonneg = (int t, int head, string reg, out bool) {
+	{
+		var i = head - 1
+		while i >= 0; i -= 1 {
+			if strs.place_at(t, i) == 1 {
+				continue
+			}
+			if regexes.test(LABEL_RE__build_aarch64_asm_loop_bounds, strs.at(t, i)) {
+				return false
+			}
+			const low = test_at(t, i)
+			if low != 0 && reg_bound_cond_rec_pool.at(low).branch < head && reg == strs.text(reg_bound_cond_rec_pool.at(low).reg) && (reg_bound_cond_rec_pool.at(low).bound as int) == N_1533 && (reg_bound_cond_rec_pool.at(low).cond as int) == N_lt {
+				return true
+			}
+			const instr = parse_asm_instruction_shared(strs.at(t, i).copy(), 0)
+			if instr == 0 || regexes.test(regex(655, "^(?:bl|blr|svc) ", ""), strs.at(t, i)) {
+				return false
+			}
+			const list = exact_defs(instr)
+			const lent_list = LentStrs(id = list)
+			var i2 = 0
+			while i2 < strs.length(list); i2 += 1 {
+				const d = strs.at(list, i2).copy()
+				if regexes.replace(regex(418, "^w", ""), d, "x") == reg {
+					return false
+				}
+			}
+
+		}
+	}
+	return false
+}
+
+pub func rewrite_loop__build_aarch64_asm_loop_bounds = (int lines, int loop_, int loops, out int) {
+	var kept = 0
+	const t = cold_blocks_lines__map(lines)
+	const lent_t = LentStrs(id = t)
+	// Nothing to merge without a test that leaves on `>=`: most loops stop
+	// here, before the analysis.
+	if !rewrite_loop__build_aarch64_asm_loop_bounds__some(strs.slice_places(
+		t,
+		range_pool.at(loop_).head,
+		range_pool.at(loop_).back,
+	)) {
+		return 0
+	}
+	const written = written_in__build_aarch64_asm_loop_bounds(t, loop_)
+	const lent_written = LentDict(id = written)
+	if written == 0 {
+		return 0
+	}
+	const out_ = strs.duplicate(lines)
+	const lent_out_ = LentStrs(id = out_)
+	const before = strs.new()
+	const a = analyze_cfg(strs.join(lines, "\n"))
+	if a == 0 {
+		return 0
+	}
+	const spare = spare_registers(a, t, loop_)
+	const lent_spare = LentStrs(id = spare)
+	// The chain under the header.
+	var brief1 = LentStrs(id = 0)
+	const header_place = strs.place_at(
+		brief1.hold(regexes.exec(
+			LABEL_RE__build_aarch64_asm_loop_bounds,
+			strs.at(t, range_pool.at(loop_).head).copy(),
+		)),
+		1,
+	)
+	const header = strs.text(header_place).copy()
+	var cmp_line = range_pool.at(loop_).back - 1
+	while cmp_line > range_pool.at(loop_).head && strs.place_at(t, cmp_line) == 1 {
+		cmp_line -= 1
+	}
+	const bottom = test_at(t, cmp_line)
+	var tests = List<int>()
+	const single_ = rewrite_loop__build_aarch64_asm_loop_bounds__filter(t, header)
+	if bottom != 0 && reg_bound_cond_rec_pool.at(bottom).branch == range_pool.at(loop_).back && header_place == (reg_bound_cond_rec_pool.at(bottom).to as int) && single_.length == 1 {
+		const signed_ = (reg_bound_cond_rec_pool.at(bottom).cond as int) == N_lt && rewrite_loop__build_aarch64_asm_loop_bounds__fixed(
+			written,
+			strs.text(reg_bound_cond_rec_pool.at(bottom).bound),
+		)
+		const from_zero = (reg_bound_cond_rec_pool.at(bottom).cond as int) == N_ge && (reg_bound_cond_rec_pool.at(bottom).bound as int) == N_1533
+		var ends = Dict()
+		{
+			var i = next_code__build_aarch64_asm_loop_bounds(t, range_pool.at(loop_).back + 1)
+			while i < strs.length(t); i = next_code__build_aarch64_asm_loop_bounds(t, i + 1) {
+				const l = regexes.exec(
+					LABEL_RE__build_aarch64_asm_loop_bounds,
+					strs.at(t, i).copy(),
+				)
+				const lent_l = LentStrs(id = l)
+				if l == 0 {
+					break
+				}
+				ends.add_id(strs.place_at(l, 1))
+
+			}
+		}
+		var i2 = next_code__build_aarch64_asm_loop_bounds(t, range_pool.at(loop_).head + 1)
+		if signed_ || from_zero {
+			while true {
+				const c = test_at(t, i2)
+				if c == 0 || (reg_bound_cond_rec_pool.at(c).reg as int) != (reg_bound_cond_rec_pool.at(bottom).reg as int) || (reg_bound_cond_rec_pool.at(c).cond as int) != N_ge || !ends.has_id(reg_bound_cond_rec_pool.at(c).to) {
+					break
+				}
+				if !rewrite_loop__build_aarch64_asm_loop_bounds__fixed(
+					written,
+					strs.text(reg_bound_cond_rec_pool.at(c).bound),
+				) {
+					break
+				}
+				tests.push(make_at_branch_bound_rec(
+					at = i2,
+					branch = reg_bound_cond_rec_pool.at(c).branch,
+					bound = (reg_bound_cond_rec_pool.at(c).bound as int),
+					to = (reg_bound_cond_rec_pool.at(c).to as int),
+				))
+				i2 = next_code__build_aarch64_asm_loop_bounds(
+					t,
+					reg_bound_cond_rec_pool.at(c).branch + 1,
+				)
+
+			}
+		}
+		if tests.length != 0 && strs.length(spare) != 0 && !reads_flags(
+			t,
+			i2,
+		) && !reads_flags(t, range_pool.at(loop_).back + 1) {
+			const m = strs.shift(spare)
+			const bounds = dict_plus_all(
+				Dict(),
+				rewrite_loop__build_aarch64_asm_loop_bounds__map(tests),
+			).key_list()
+			strs.push(before, "mov \{m}, \{strs.text(bounds.at_or(0, 0))}")
+			const list = list_slice(bounds, 1)
+			var i3 = 0
+			while i3 < list.length; i3 += 1 {
+				const b = strs.text(list.at_or(i3, 0)).copy()
+				var brief2 = LentStrs(id = 0)
+				const unused2 = strs.extend(
+					before,
+					brief2.hold(strs.list("cmp \{m}, \{b}", "csel \{m}, \{m}, \{b}, lt")),
+				)
+			}
+			// The way in runs the chain but not the bottom test: that one
+			// joins the bound after the entry check.
+			var brief3 = LentStrs(id = 0)
+			const unused3 = strs.extend(
+				before,
+				brief3.hold(strs.list(
+					"cmp \{strs.text(reg_bound_cond_rec_pool.at(bottom).reg)}, \{m}",
+					"b.ge \{strs.text(at_branch_bound_rec_pool.at(tests.at_or(0, 0)).to)}",
+				)),
+			)
+			switch {
+				case from_zero {
+					if !enters_nonneg(
+						t,
+						range_pool.at(loop_).head,
+						strs.text(reg_bound_cond_rec_pool.at(bottom).reg).copy(),
+					) {
+						var brief4 = LentStrs(id = 0)
+						const unused4 = strs.extend(
+							before,
+							brief4.hold(strs.list("cmp \{m}, #0", "csel \{m}, \{m}, xzr, gt")),
+						)
+					}
+				}
+				case !bounds.contains(reg_bound_cond_rec_pool.at(bottom).bound) {
+					var brief5 = LentStrs(id = 0)
+					const unused5 = strs.extend(
+						before,
+						brief5.hold(strs.list(
+							"cmp \{m}, \{strs.text(reg_bound_cond_rec_pool.at(bottom).bound)}",
+							"csel \{m}, \{m}, \{strs.text(reg_bound_cond_rec_pool.at(bottom).bound)}, lt",
+						)),
+					)
+				}
+			}
+			var i4 = 0
+			while i4 < tests.length; i4 += 1 {
+				const c2 = tests.at_or(i4, 0)
+				strs.set(
+					out_,
+					at_branch_bound_rec_pool.at(c2).at,
+					strs.keep(out_, at_branch_bound_rec_pool.at(c2).branch, ""),
+				)
+			}
+			strs.set(
+				out_,
+				cmp_line,
+				"cmp \{strs.text(reg_bound_cond_rec_pool.at(bottom).reg)}, \{m}",
+			)
+			strs.set(
+				out_,
+				range_pool.at(loop_).back,
+				"b.\{(if from_zero -> "lo" else -> "lt")} \{header}",
+			)
+		} else {
+			list_truncate(ref tests, 0)
+		}
+	}
+	// `t >= 0 && t < n` inside the loop.
+	var raised_ = Dict()
+	// The loops around this one, outermost first, with what each writes and
+	// the registers it leaves free.
+	const outer = rewrite_loop__build_aarch64_asm_loop_bounds__map_2(
+		rewrite_loop__build_aarch64_asm_loop_bounds__filter_2(loops, loop_, t),
+		t,
+		a,
+	)
+	const above = dicts.new()
+	const lent_above = LentDict(id = above)
+	{
+		var i5 = range_pool.at(loop_).head + 1
+		while i5 < cmp_line; i5 += 1 {
+			if strs.place_at(out_, i5) == 1 {
+				continue
+			}
+			const low = test_at(t, i5)
+			if low == 0 || (reg_bound_cond_rec_pool.at(low).bound as int) != N_1533 || (reg_bound_cond_rec_pool.at(low).cond as int) != N_lt || reg_bound_cond_rec_pool.at(low).branch >= cmp_line {
+				continue
+			}
+			const at_ = next_code__build_aarch64_asm_loop_bounds(
+				t,
+				reg_bound_cond_rec_pool.at(low).branch + 1,
+			)
+			const high = test_at(t, at_)
+			if high == 0 || (reg_bound_cond_rec_pool.at(high).cond as int) != N_ge || (reg_bound_cond_rec_pool.at(high).to as int) != (reg_bound_cond_rec_pool.at(low).to as int) || !rewrite_loop__build_aarch64_asm_loop_bounds__fixed(
+				written,
+				strs.text(reg_bound_cond_rec_pool.at(high).bound),
+			) {
+				continue
+			}
+			if strs.place_at(out_, at_) == 1 {
+				continue
+			}
+			if (reg_bound_cond_rec_pool.at(high).reg as int) != (reg_bound_cond_rec_pool.at(low).reg as int) {
+				// The same value under two names: a copy right above.
+				var p = i5 - 1
+				while p > range_pool.at(loop_).head && strs.place_at(t, p) == 1 {
+					p -= 1
+				}
+				const mov = regexes.exec(
+					MOV_RE__build_aarch64_asm_loop_bounds,
+					strs.at(t, p).copy(),
+				)
+				const lent_mov = LentStrs(id = mov)
+				if mov == 0 || !(strs.includes_place(
+					mov,
+					reg_bound_cond_rec_pool.at(low).reg,
+				) && strs.includes_place(mov, reg_bound_cond_rec_pool.at(high).reg)) {
+					continue
+				}
+			}
+			const target = strs.index_of(t, "\{strs.text(reg_bound_cond_rec_pool.at(high).to)}:")
+			if target < 0 || reads_flags(
+				t,
+				target,
+			) || reads_flags(t, reg_bound_cond_rec_pool.at(high).branch + 1) {
+				continue
+			}
+			var n = strs.text(raised_.get_id(reg_bound_cond_rec_pool.at(high).bound)).copy()
+			if !has_text(n) {
+				var place_ = before
+				var i6 = 0
+				while i6 < outer.length; i6 += 1 {
+					const l2 = outer.at_or(i6, 0)
+					if head_written_spare_rec_pool.at(l2).written == 0 || dicts.has_id(
+						head_written_spare_rec_pool.at(l2).written,
+						reg_bound_cond_rec_pool.at(high).bound,
+					) {
+						continue
+					}
+					n = rewrite_loop__build_aarch64_asm_loop_bounds__find(spare, l2)
+					if !has_text(n) {
+						continue
+					}
+					place_ = (if keep(
+						ref kept,
+						dicts.get_id(above, head_written_spare_rec_pool.at(l2).head),
+					) != 0 -> kept else -> strs.new())
+					const unused6 = dicts.set_id(
+						above,
+						head_written_spare_rec_pool.at(l2).head,
+						place_,
+					)
+					break
+				}
+				if n == NO_STR {
+					n = strs.at(spare, 0).copy()
+				}
+				if !has_text(n) {
+					break
+				}
+				strs.remove(spare, strs.index_of_place(spare, strs.find_place(n)), 1)
+				raised_.set_id(reg_bound_cond_rec_pool.at(high).bound, strs.place(n))
+				var brief6 = LentStrs(id = 0)
+				const unused8 = strs.extend(
+					place_,
+					brief6.hold(strs.list(
+						"cmp \{strs.text(reg_bound_cond_rec_pool.at(high).bound)}, #0",
+						"csel \{n}, \{strs.text(reg_bound_cond_rec_pool.at(high).bound)}, xzr, gt",
+					)),
+				)
+			}
+			strs.set(out_, i5, strs.keep(out_, reg_bound_cond_rec_pool.at(low).branch, ""))
+			strs.set(out_, at_, "cmp \{strs.text(reg_bound_cond_rec_pool.at(high).reg)}, \{n}")
+			strs.set(
+				out_,
+				reg_bound_cond_rec_pool.at(high).branch,
+				"b.hs \{strs.text(reg_bound_cond_rec_pool.at(high).to)}",
+			)
+
+		}
+	}
+	if strs.length(before) == 0 && dicts.size(above) == 0 {
+		return 0
+	}
+	// The new compares clobber flags set above the loop.
+	if reads_flags(t, range_pool.at(loop_).head + 1) {
+		return 0
+	}
+	const unused9 = strs.splice(out_, range_pool.at(loop_).head, 0, before)
+	const kept2 = hoist__filter(out_, loop_)
+	// Innermost first, so the lines above each stay where they were.
+	const list2 = rewrite_loop__build_aarch64_asm_loop_bounds__sort(ints.from_list(tuple_nh_entries(above)))
+	const lent_list2 = LentInts(id = list2)
+	var i7 = 0
+	while i7 < ints.length(list2); i7 += 1 {
+		const parts_ = ints.at(list2, i7)
+		const head = tuple_nh_pool.at(parts_).f0
+		const int raise_ = tuple_nh_pool.at(parts_).f1
+		const unused10 = strs.splice(kept2, head, 0, raise_)
+	}
+	return kept2
+}
+
+pub func rewrite_loop__build_aarch64_asm_loop_bounds__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = strs.text(list.at_or(i, 0)).copy()
+		if l.starts_with("b.ge ") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func rewrite_loop__build_aarch64_asm_loop_bounds__filter = (
+	int list,
+	string header,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const l = strs.at(list, i).copy()
+		if regexes.test(
+			regexes.compile(
+				"(?:^|[^\\w.$])\{regexes.replace(regex(656, "[.$]", "g"), header, "\\$&")}$",
+				"",
+			),
+			l,
+		) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_loop__build_aarch64_asm_loop_bounds__fixed = (int written, string r, out bool) {
+	return r.starts_with("x") && !dicts.has_id(written, strs.find_place(r))
+}
+
+pub func rewrite_loop__build_aarch64_asm_loop_bounds__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		made.push(at_branch_bound_rec_pool.at(c).bound)
+	}
+	return mv made
+}
+
+pub func rewrite_loop__build_aarch64_asm_loop_bounds__filter_2 = (
+	int list,
+	int loop_,
+	int t,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const l = ints.at(list, i)
+		if range_pool.at(l).head < range_pool.at(loop_).head && range_pool.at(l).back > range_pool.at(loop_).back && !reads_flags(
+			t,
+			range_pool.at(l).head + 1,
+		) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func rewrite_loop__build_aarch64_asm_loop_bounds__map_2 = (
+	List<int> list,
+	int t,
+	int a,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const l = list.at_or(i, 0)
+		made.push(make_head_written_spare_rec(
+			head = range_pool.at(l).head,
+			written = written_in__build_aarch64_asm_loop_bounds(t, l),
+			spare = spare_registers(a, t, l),
+		))
+	}
+	return mv made
+}
+
+pub func rewrite_loop__build_aarch64_asm_loop_bounds__find = (int list, int l, out string) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.place_at(list, i)
+		if strs.includes_place(head_written_spare_rec_pool.at(l).spare, r) {
+			return strs.at(list, i).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func rewrite_loop__build_aarch64_asm_loop_bounds__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const x = ints.at(made, j)
+			const y = value
+			if (tuple_nh_pool.at(y).f0 - tuple_nh_pool.at(x).f0) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+// loop_bounds over lines: returns `input` itself when nothing changed.
+pub func loop_bounds_lines = (int input, out int) {
+	if !loop_bounds_on {
+		return input
+	}
+	const out_ = strs.brief(strs.new())
+	var changed = false
+	const list = function_chunk_bounds(input)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const start = tuple_nn_pool.at(parts_).f0
+		const end = tuple_nn_pool.at(parts_).f1
+		var chunk = strs.brief(strs.slice(input, start, end))
+		var tried = Dict()
+		while true {
+			const t = cold_blocks_lines__map(chunk)
+			const lent_t = LentStrs(id = t)
+			// Inner loops first: their chains are the ones that run most.
+			const loops = call_free_loops(t)
+			var brief1 = LentInts(id = 0)
+			const next = element_forward_lines__find(
+				brief1.hold(ints.reverse(ints.duplicate(loops))),
+				tried,
+				t,
+			)
+			if next == 0 {
+				break
+			}
+			tried.add_id(strs.place_at(t, range_pool.at(next).head))
+			const moved = rewrite_loop__build_aarch64_asm_loop_bounds(chunk, next, loops)
+			if moved != 0 {
+				chunk = moved
+				changed = true
+			}
+
+		}
+		var i2 = 0
+		while i2 < strs.length(chunk); i2 += 1 {
+			const l = strs.place_at(chunk, i2)
+			strs.push_place(out_, l)
+		}
+	}
+	return (if changed -> out_ else -> input)
+}

@@ -1,0 +1,398 @@
+import System
+import build_aarch64
+import build_common
+import nodes
+import runtime
+
+// The storage an argument names, as a path from its variable: `["b"]` for
+// `b`, `["b", "items"]` for `b.items`. Undefined for anything else (a call's
+// result, an element, a literal).
+pub func place_of = (int node, out int) {
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		return place_of(node_pool.at(node).value)
+	}
+	const located = (if node != 0 -> root_and_path_of(node) else -> 0)
+	if (root_path_advice_rec_pool.at(located).root as int) == N_null {
+		return 0
+	}
+	// A Box's transparent `__value` hop isn't written in the source.
+	var brief1 = LentStrs(id = 0)
+	return (if located != 0 -> strs.extend(
+		strs.with_place(strs.new(), root_path_advice_rec_pool.at(located).root),
+		brief1.hold(strs.from_places(place_of__filter(root_path_advice_rec_pool.at(located).path))),
+	) else -> 0)
+}
+
+pub func place_of__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const name = strs.place_at(list, i)
+		if name != N___value {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+// The storage a call's result points into, when the call lends part of its
+// receiver: a slice (`xs.slice(0, 1)`, `s.slice(0, 3)`) or an element that
+// owns memory (`names.at(0)`). Read after the argument is checked, from the
+// argument as written: its place is the receiver's. A call can lend an argument
+// of its own too (`same(xs.slice(0, 1))`).
+pub func lent_places = (int node, int status, mv out List<int>) {
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		return lent_places(node_pool.at(node).value, status)
+	}
+	if list_of(N_if, N_match, N_switch).contains(node_pool.at(node).node_type) {
+		const arms = mixed.as_array(
+			mixed.ints(
+				ints.brief(ints.from_list(collect_expression_branch_values(mixed.node(node)))),
+				KIND_MIXED,
+			),
+			KIND_NODE,
+		)
+		return lent_places__flat_map(arms, status)
+	}
+	const lenders = lending_args(node, status)
+	const lent_lenders = LentInts(id = lenders)
+	if (node_pool.at(node).node_type as int) == N_access {
+		const int target = node_pool.at(node).target
+		const int access = node_pool.at(node).access
+		// A field of a lent element (`ships.at(0).name`).
+		if (node_pool.at(access).node_type as int) == N_access_field {
+			return lent_places(target, status)
+		}
+		if lends(node, status) {
+			ints.push(lenders, target)
+		}
+	}
+	return lent_places__flat_map_2(lenders, node, status)
+}
+
+pub func lent_places__flat_map = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arm = ints.at(list, i)
+		list_extend(ref made, lent_places(arm, status))
+	}
+	return mv made
+}
+
+pub func lent_places__flat_map_each = (int node, int status, int hoisted, mv out List<int>) {
+	const lender = unhoisted(hoisted, node, status)
+	const place_ = place_of(lender)
+	return if place_ != 0 -> list_of(place_) else -> lent_places(lender, status)
+}
+
+pub func lent_places__flat_map_2 = (int list, int node, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		list_extend(ref made, lent_places__flat_map_each(node, status, ints.at(list, i)))
+	}
+	return mv made
+}
+
+// Whether a call's result still points into what it was called on.
+pub func lends = (int node, int status, out bool) {
+	const type_ = type_from_value_node(node, status)
+	if type_ == 0 {
+		return false
+	}
+	if type_is_view(type_) == TRI_TRUE {
+		return true
+	}
+	return call_returns_borrow(mixed.node(node)) && type_owns_heap(type_, status)
+}
+
+// Struct and array arguments are passed by pointer, so a call can hand one object to
+// two parameters (the receiver counts as one). If the callee can free
+// something through one of them while it borrows from the other, that's a
+// use after free: reject the call, whichever argument comes first.
+//
+// `places` are the arguments' places as written: by the end of the call's
+// check, a field argument may have been moved to a temporary that shares its
+// storage. `written` are the arguments themselves, for the ones that are a
+// call's result.
+pub func check_param_aliasing = (
+	int node,
+	int func_,
+	int places,
+	int receiver,
+	int status,
+	int written = 0
+) {
+	const written2 = if written == 0 -> (node_shared_pool.at(node).params as int) else -> written
+	var passed = List<int>()
+	// What a struct's `view` fields point into is lent along with it.
+	const self_offset = (if parameter_node_pool.at(ints.at(
+		node_shared_pool.at(func_).params,
+		0,
+	)).is_self_param -> 1 else -> 0)
+	if self_offset != 0 {
+		check_param_aliasing__add(
+			status,
+			ref passed,
+			ints.at(node_shared_pool.at(func_).params, 0),
+			place_of(receiver),
+			node_pool.at(node).start,
+		)
+		check_param_aliasing__add_held(
+			status,
+			ref passed,
+			ints.at(node_shared_pool.at(func_).params, 0),
+			receiver,
+			node_pool.at(node).start,
+		)
+	}
+	var i = -1
+	const int list = node_shared_pool.at(node).params
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		i += 1
+		const arg = ints.at(list, i2)
+		const param = ints.at(node_shared_pool.at(func_).params, i + self_offset)
+		check_param_aliasing__add_held(
+			status,
+			ref passed,
+			param,
+			ints.at(written2, i),
+			node_pool.at(arg).start,
+		)
+		if ints.at(places, i) != 0 {
+			check_param_aliasing__add(
+				status,
+				ref passed,
+				param,
+				ints.at(places, i),
+				node_pool.at(arg).start,
+			)
+			continue
+		}
+		// (A `mv` parameter gets its own copy of a borrowed value.)
+		if param == 0 || parameter_node_pool.at(param).is_variadic || node_shared_pool.at(param).is_moved || ints.at(
+			written2,
+			i,
+		) == 0 {
+			continue
+		}
+		const list2 = lent_places(ints.at(written2, i), status)
+		var i3 = 0
+		while i3 < list2.length; i3 += 1 {
+			const place_ = list2.at_or(i3, 0)
+			passed.push(make_passed_place_2(
+				param = param,
+				place = place_,
+				start = node_pool.at(ints.at(written2, i)).start,
+				lent = true,
+			))
+		}
+	}
+	{
+		var i4 = 1
+		while i4 < passed.length; i4 += 1 {
+			const later = passed.at_or(i4, 0)
+			const earlier = check_param_aliasing__find(list_slice(passed, 0, i4), func_, later)
+			if earlier == 0 {
+				continue
+			}
+			const parts_ = new_tuple_ss(
+				strs.place(strs.join(passed_place_pool.at(earlier).place, ".")),
+				strs.place(strs.join(passed_place_pool.at(later).place, ".")),
+			)
+			const a = strs.text(tuple_ss_pool.at(parts_).f0).copy()
+			const b = strs.text(tuple_ss_pool.at(parts_).f1).copy()
+			if passed_place_pool.at(earlier).lent || passed_place_pool.at(later).lent {
+				const parts_2 = (if passed_place_pool.at(earlier).lent -> new_tuple_hh(
+					earlier,
+					later,
+				) else -> new_tuple_hh(later, earlier))
+				const int borrow = tuple_hh_pool.at(parts_2).f0
+				const int owner = tuple_hh_pool.at(parts_2).f1
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"mutable_parameter_aliasing",
+					"Aliasing: '\{strs.text(node_pool.at((passed_place_pool.at(borrow).param as int)).name)}' points into '\{strs.join(passed_place_pool.at(borrow).place, ".")}', which '\{strs.text(node_pool.at((passed_place_pool.at(owner).param as int)).name)}' may change or free --> pass a copy, or make the call without it",
+					passed_place_pool.at(later).start,
+				)
+				continue
+			}
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"mutable_parameter_aliasing",
+				(if a == b -> "Aliasing: '\{a}' passed as both '\{strs.text(node_pool.at((passed_place_pool.at(earlier).param as int)).name)}' and '\{strs.text(node_pool.at((passed_place_pool.at(later).param as int)).name)}' — mutable parameter aliasing can cause use-after-free" else -> "Aliasing: '\{a}' passed as '\{strs.text(node_pool.at((passed_place_pool.at(earlier).param as int)).name)}' and '\{b}' as '\{strs.text(node_pool.at((passed_place_pool.at(later).param as int)).name)}' overlap — mutable parameter aliasing can cause use-after-free"),
+				passed_place_pool.at(later).start,
+			)
+
+		}
+	}
+}
+
+pub func check_param_aliasing__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if !struct_node_pool.at(s).is_simple_type {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_param_aliasing__add = (
+	int status,
+	ref List<int> passed,
+	int param,
+	int place_,
+	int start
+) {
+	if param == 0 || place_ == 0 || parameter_node_pool.at(param).is_variadic {
+		return
+	}
+	const int parts_ = node_pool.at(param).type_
+	const int name = type_pool.at(parts_).name
+	// A string array frees an element it replaces, as a struct frees a field.
+	// A string is freed when the callee replaces it.
+	const owns = name == N_string || check_param_aliasing__some(structs_named(
+		status_pool.at(status).structs,
+		name,
+	))
+	if owns {
+		passed.push(make_passed_place(param = param, place = place_, start = start))
+	}
+}
+
+pub func check_param_aliasing__add_held = (
+	int status,
+	ref List<int> passed,
+	int param,
+	int arg,
+	int start
+) {
+	if param == 0 || arg == 0 || !struct_has_view_fields(
+		type_pool.at((node_pool.at(param).type_ as int)).name,
+		status,
+	) {
+		return
+	}
+	const root = strs.text(root_path_advice_rec_pool.at(root_and_path_of(arg)).root).copy()
+	const int list = held_views_pool.at(held_views(arg, status)).owners
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const owner_place = dicts.key_id(list, entry)
+		const owner = strs.text(owner_place).copy()
+		const parts_ = dicts.value(list, entry)
+		const int paths_ = borrow_info_pool.at(parts_).paths
+		if !has_name(owner_place) || owner == root {
+			continue
+		}
+		var brief1 = LentStrs(id = 0)
+		const list2 = (if paths_ != 0 -> paths_ else -> brief1.hold(strs.with_place(strs.new(), 1)))
+		var i = 0
+		while i < strs.length(list2); i += 1 {
+			const via = strs.at(list2, i).copy()
+			var brief2 = LentStrs(id = 0)
+			const place_ = strs.extend(
+				strs.with_place(strs.new(), owner_place),
+				brief2.hold(parse_mem_inner__filter(strs.take_places(text_split(via, ".")))),
+			)
+			passed.push(make_passed_place_2(
+				param = param,
+				place = place_,
+				start = start,
+				lent = true,
+			))
+		}
+	}
+}
+
+pub func check_param_aliasing__find_each = (int func_, int later, int p, out bool) {
+	// A System method may read its receiver as an operand too
+	// (`x.mul_to(x, y, …)`): those bodies are written for it, reading
+	// the operand's storage again after they grow the receiver.
+	if (node_shared_pool.at(func_).is_library as int) == TRI_TRUE && parameter_node_pool.at(passed_place_pool.at(p).param).is_self_param && is_plain_(passed_place_pool.at(later).param) {
+		return false
+	}
+	return may_free_shared(p, later) || may_free_shared(later, p)
+}
+
+pub func check_param_aliasing__find = (List<int> list, int func_, int later, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		if check_param_aliasing__find_each(func_, later, list.at_or(i, 0)) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func is_ref = (int param, out bool) {
+	return !(!(parameter_node_pool.at(param).is_ref || type_pool.at(node_pool.at(param).type_).is_ref))
+}
+
+// A read-only borrow: neither `ref` nor owned by the callee.
+pub func is_plain_ = (int param, out bool) {
+	return !is_ref(param) && (node_pool.at(param).declaration as int) != N_var && !node_shared_pool.at(param).is_moved
+}
+
+// Whether the callee may free, through `a`, storage that `b` also reaches.
+pub func may_free_shared = (int a, int b, out bool) {
+	// What a lent argument's callee does to it stays inside the element, and
+	// two borrows of one owner free nothing.
+	if passed_place_pool.at(a).lent {
+		return false
+	}
+	const shared = number_min(
+		strs.length(passed_place_pool.at(a).place),
+		strs.length(passed_place_pool.at(b).place),
+	)
+	{
+		var i = 0
+		while i < shared; i += 1 {
+			if strs.place_at(
+				passed_place_pool.at(a).place,
+				i,
+			) != strs.place_at(passed_place_pool.at(b).place, i) {
+				return false
+			}
+
+		}
+	}
+	const int param = passed_place_pool.at(a).param
+	if is_plain_(param) {
+		return false
+	}
+	// An ownership parameter frees the whole object.
+	if !is_ref(param) {
+		return true
+	}
+	const set_ = displaced_fields(param)
+	if set_ == 0 {
+		return true
+	}
+	if strs.length(set_) == 0 {
+		return false
+	}
+	// `b` is a part of `a`: only a declared field that overlaps it matters.
+	const rest = strs.slice_places(
+		passed_place_pool.at(b).place,
+		strs.length(passed_place_pool.at(a).place),
+	)
+	if rest.length != 0 {
+		return strs.includes_place(set_, rest.at_or(0, 0))
+	}
+	// `b` is the same object, or holds it.
+	return true
+}
+
+// The fields a `ref self` receiver declares it may displace, or undefined when
+// it (or any other `ref` parameter) may displace anything. A Buffer's elements
+// aren't a field, so its set says nothing about them (`Buffer<string>.set` frees the old string under `{}`).
+pub func displaced_fields = (int param, out int) {
+	return (if regexes.test(
+		regex(82, "^(?:Handle)?Buffer(?:_|$)", ""),
+		strs.text(type_pool.at((node_pool.at(param).type_ as int)).name),
+	) -> 0 else -> (parameter_node_pool.at(param).field_set as int))
+}

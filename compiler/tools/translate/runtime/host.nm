@@ -290,7 +290,7 @@ func json_string = (string text, ref int at, out string) {
 				case "t" -> made.append_string_view("\t")
 				case "r" -> made.append_string_view("\r")
 				case "u" {
-					made.append_string_view(text_of_code(parse_int(text_slice(text, at, at + 4), 16)))
+					made.append_string_view(text_of_code(digits_value(text_slice(text, at, at + 4), 16)))
 					at += 4
 				}
 				case _ -> made.append_string_view(next)

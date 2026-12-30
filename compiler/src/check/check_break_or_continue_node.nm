@@ -1,0 +1,59 @@
+import System
+import check::utils
+import runtime
+
+pub func check_break_or_continue_node = (int node, int status) {
+	// Go up the stack looking for a for or while node
+	var found_ = false
+	{
+		var i = ints.length(status_pool.at(status).stack) - 1
+		while i >= 0; i -= 1 {
+			if (node_pool.at(ints.at(
+				status_pool.at(status).stack,
+				i,
+			)).node_type as int) == N_for || (node_pool.at(ints.at(status_pool.at(status).stack, i)).node_type as int) == N_while {
+				found_ = true
+				break
+			}
+
+		}
+	}
+	// A value with no implicit ending, declared inside the loop, must be
+	// finished (or moved on) before the loop is left or restarted.
+	if found_ && status_pool.at(status).loop_value_base != NO_INT {
+		report_unended(
+			ints.slice_list(status_pool.at(status).values, status_pool.at(status).loop_value_base),
+			status,
+			node_pool.at(node).start,
+			(if (node_pool.at(node).node_type as int) == N_break -> "break" else -> "continue"),
+		)
+	}
+	if found_ && (node_pool.at(node).node_type as int) == N_break {
+		report_left_in_loop("break", status, node_pool.at(node).start)
+	}
+	if !found_ {
+		const description = text_substring(
+			strs.text(node_pool.at(node).node_type),
+			0,
+			1,
+		).to_uppercase() + text_substring(strs.text(node_pool.at(node).node_type), 1)
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"break_outside_loop",
+			"\{description} must be inside a for or while loop",
+			node_pool.at(node).start,
+		)
+	}
+	if found_ {
+		note_loop_exit(node_pool.at(node).node_type, status)
+	}
+	if (node_pool.at(node).node_type as int) == N_continue {
+		if status_pool.at(status).loop_continues != 0 {
+			ints.push(status_pool.at(status).loop_continues, leave_to_loop(clone_status(status)))
+		}
+	} else {
+		if status_pool.at(status).loop_breaks != 0 {
+			ints.push(status_pool.at(status).loop_breaks, leave_to_loop(clone_status(status)))
+		}
+	}
+}

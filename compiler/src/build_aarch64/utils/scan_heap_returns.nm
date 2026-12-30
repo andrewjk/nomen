@@ -1,0 +1,212 @@
+import System
+import build_common
+import runtime
+
+pub var KNOWN_HEAP_RETURNING = 0
+
+pub func init_build_aarch64_scan_heap_returns = () {
+	KNOWN_HEAP_RETURNING = dicts.new()
+}
+
+pub func scan_heap_returning_functions = (int root, mv out Dict) {
+	var result = dicts.to_dict(KNOWN_HEAP_RETURNING)
+	var brief1 = LentInts(id = 0)
+	scan_statements(
+		(if node_shared_pool.at(root).statements != 0 -> mixed.items_of(mixed.ints(
+			node_shared_pool.at(root).statements,
+			KIND_NODE,
+		)) else -> brief1.hold(ints.new())),
+		ref result,
+		NO_STR,
+	)
+	scan_spawn_callees(root, ref result)
+	return mv result
+}
+
+// Every string-returning function spawned via `Thread(fn(args)).start()` /
+// `pool.start(Thread(fn(args)))` is consumed through the task's C trampoline,
+// where the aarch64 backend's declaration-level heap tracking can't see the
+// result — the value lands in the typed result slot and is later moved out to
+// the `result()` caller, who frees it unconditionally (a `mv out string`).
+// The callee must therefore normalize EVERY return path to an owned heap copy
+// (the return-site strdup only fires for functions in this set), so a
+// literal-only spawned function doesn't hand `result()` a rodata pointer the
+// caller would free.
+pub func scan_spawn_callees = (int root, ref Dict result) {
+	scan_spawn_callees__visit(ref result, mixed.node(root))
+}
+
+pub func scan_spawn_callees__visit = (ref Dict result, int node) {
+	var kept = 0
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return
+	}
+	// Spawn sites: the internal SpawnNode (retired keyword form),
+	// `Thread(fn(args))` / `Coroutine(fn(args))` constructions (direct or
+	// chained, incl. `.start()` / `.detach()` and the
+	// nursery escape hatch `name.start(Thread(...))`) — each resolves to
+	// the wrapped call plus the spawn's function return type.
+	var spawn_call = 0
+	var spawn_ret = 0
+	switch {
+		case has_node_type(node, N_spawn) {
+			spawn_call = any_call(node)
+			spawn_ret = any_function_return_type(node)
+		}
+		case has_node_type(node, N_func_call) {
+			if mixed.truthy(any_is_thread_ctor(node)) || mixed.truthy(any_is_fiber_ctor(node)) {
+				spawn_call = mixed.item(any_params(node), 0)
+				spawn_ret = any_function_return_type(node)
+			}
+		}
+		case has_node_type(node, N_access) && has_node_type(any_access(node), N_access_func) {
+			if mixed.truthy(any_is_nursery_spawn(any_access(node))) {
+				spawn_call = mixed.item(any_params(mixed.item(any_params(any_access(node)), 0)), 0)
+				spawn_ret = any_function_return_type(any_access(node))
+			}
+		}
+	}
+	// The Phase 3c function-value form — `Thread(() => fn(args))`: the
+	// spawned closure is a LAMBDA, and its return value lands in the task's
+	// result slot exactly like the direct-call form's. The lambda's return
+	// paths (and the return paths of any function whose result the lambda
+	// passes straight through) must be heap-normalized, or `result()`
+	// hands the caller a rodata pointer it frees.
+	if mixed.truthy(spawn_call) && has_node_type(spawn_call, N_func) {
+		mark_fn_value_callees(mixed.as_node(spawn_call), spawn_ret, ref result)
+		spawn_call = 0
+		spawn_ret = 0
+	}
+	const name_and_ret = (if mixed.truthy(spawn_call) && has_node_type(
+		spawn_call,
+		N_func_call,
+	) -> new_tuple_sh(strs.place(emission_label((if keep(ref kept, any_resolved_function(spawn_call)) != 0 -> mixed.as_node(kept) else -> make_node_name(name = mixed.text_place(any_name(spawn_call)))))), (if spawn_ret != 0 -> mixed.as_object(spawn_ret, REC_NAME_REC) else -> make_name_rec())) else -> 0)
+	if name_and_ret != 0 && has_name(tuple_sh_pool.at(name_and_ret).f0) && (name_rec_pool.at((tuple_sh_pool.at(name_and_ret).f1 as int)).name as int) == N_string {
+		result.add_id(tuple_sh_pool.at(name_and_ret).f0)
+	}
+	const list = object_links(node)
+	var i = 0
+	while i < list.length; i += 1 {
+		const val = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(val) {
+				const list2 = mixed.items(val)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					scan_spawn_callees__visit(ref result, item)
+				}
+			}
+			case mixed.truthy(val) && mixed.kind_at(val) == N_object {
+				scan_spawn_callees__visit(ref result, val)
+			}
+		}
+	}
+}
+
+// Heap-normalize a function-value spawn's lambda (spawn_ret is the
+// construction's function return type; the lambda's own signature is the
+// fallback). Two marks:
+//
+// 1. The LAMBDA's emission label — a literal or borrowed-variable return
+//    inside the lambda is then strdup'd at the lambda's return site (the
+//    return build classifies through the same label).
+// 2. Every string-returning call the lambda returns DIRECTLY
+//    (`() => fn(args)`): the call's pair flows to the slot unchanged (a call
+//    result is not re-strdup'd at return), so the callee itself must
+//    normalize — the same mark the direct-call form puts on its callee.
+pub func mark_fn_value_callees = (int lambda, int spawn_ret, ref Dict result) {
+	var kept = ""
+	const ret_name = (if keep_some(
+		ref kept,
+		strs.text(mixed.text_place(any_name(spawn_ret))),
+	) -> kept.copy() else -> strs.text(type_pool.at((node_shared_pool.at(lambda).return_type as int)).name).copy())
+	if ret_name != "string" {
+		return
+	}
+	result.add_id(strs.place(emission_label(lambda)))
+	const int list = node_shared_pool.at(lambda).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		mark_fn_value_callees__visit(ref result, mixed.node(s))
+	}
+}
+
+pub func mark_fn_value_callees__visit = (ref Dict result, int node) {
+	var kept = 0
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return
+	}
+	if has_node_type(
+		node,
+		N_return,
+	) && has_node_type(any_value(node), N_func_call) && mixed.says_at(any_name(any_type(any_value(node))), N_string) {
+		result.add_id(strs.place(emission_label((if keep(
+			ref kept,
+			any_resolved_function(any_value(node)),
+		) != 0 -> mixed.as_node(kept) else -> make_node_name(name = mixed.text_place(any_name(any_value(node))))))))
+	}
+	const list = object_links(node)
+	var i = 0
+	while i < list.length; i += 1 {
+		const val = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(val) {
+				const list2 = mixed.items(val)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					mark_fn_value_callees__visit(ref result, item)
+				}
+			}
+			case mixed.truthy(val) && mixed.kind_at(val) == N_object {
+				mark_fn_value_callees__visit(ref result, val)
+			}
+		}
+	}
+}
+
+pub func scan_statements = (int statements, ref Dict result, string struct_name) {
+	var kept = 0
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const stmt_ = ints.at(statements, i)
+		if has_node_type(stmt_, N_struct) {
+			// Recurse into struct methods so e.g. Ansi.red / String.+ are detected.
+			var brief1 = LentInts(id = 0)
+			scan_statements(
+				(if keep(
+					ref kept,
+					node_extra_pool.at(mixed.as_node(stmt_)).functions,
+				) != 0 -> mixed.items_of(mixed.ints(kept, KIND_NODE)) else -> brief1.hold(ints.new())),
+				ref result,
+				strs.text(node_pool.at(mixed.as_node(stmt_)).name).copy(),
+			)
+			continue
+		}
+		if has_node_type(stmt_, N_func) {
+			const func_ = mixed.as_node(stmt_)
+			// The signature decides: every `string` return is owned by the
+			// caller except a `ref out` borrow (the return boundary copies
+			// borrowed paths) — classified up front so call sites built
+			// before the callee's body see it.
+			if function_returns_owned(func_) {
+				// Match the label the build phase emits: a checker-assigned
+				// uniquified label for a function nested in another body,
+				// else `StructName_func_name` / the bare name.
+				const label = (if has_name(function_node_pool.at(func_).label_name) -> emission_label(func_) else -> (if has_text(struct_name) -> "\{struct_name}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(func_).name), "")}" else -> emission_label(func_)))
+				result.add_id(strs.place(label))
+			}
+			if node_shared_pool.at(func_).statements != 0 {
+				scan_statements(
+					mixed.items_of(mixed.ints(node_shared_pool.at(func_).statements, KIND_NODE)),
+					ref result,
+					struct_name,
+				)
+			}
+		}
+	}
+}

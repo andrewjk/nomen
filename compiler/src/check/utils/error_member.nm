@@ -1,0 +1,41 @@
+import System
+import runtime
+
+// The case a composed error set gives a member: the member enum's SOURCE
+// name, as written in the `!` set — a function-local member's type carries
+// its label (`run_LoadError`).
+pub func member_case_name = (int member, int status, out string) {
+	const declared = member_case_name__find_last(status_pool.at(status).enums, member)
+	return (if node_extra_pool.at(declared).source_name != 0 -> strs.text(node_extra_pool.at(declared).source_name).copy() else -> strs.text(type_pool.at(member).name).copy())
+}
+
+pub func member_case_name__find_last = (int list, int member, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(member).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The error enums a `!` error type stands for, as diagnostics show them: the
+// members of a composed set, by source name, or the one enum itself.
+pub func shown_errors = (int type_, int status, out string) {
+	const declared = check_type_exists__find_last_2(status_pool.at(status).enums, type_)
+	if enum_node_pool.at(declared).is_composed_error_set {
+		return strs.join_places(shown_errors__map(node_extra_pool.at(declared).cases_list), ", ")
+	}
+	return (if node_extra_pool.at(declared).source_name != 0 -> strs.text(node_extra_pool.at(declared).source_name).copy() else -> type_name(type_))
+}
+
+pub func shown_errors__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		made.push(node_pool.at(c).name)
+	}
+	return mv made
+}

@@ -1,0 +1,63 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+pub func parse_panic_or_todo = (string name, int status) {
+	const description = text_substring(name, 0, 1).to_uppercase() + text_substring(name, 1)
+	const node_start = get_index(status)
+	const unused = accept(name, status)
+	// The message always sits in parentheses, like an attribute value.
+	const open_start = get_index(status)
+	if !accept("(", status) {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"expected_open_paren",
+			"Expected ( after \{name}",
+			open_start,
+		)
+	}
+	const message_start = get_index(status)
+	var message = peek_current(status)
+	if has_text(message) && message.starts_with("\"") && message.ends_with("\"") {
+		message = text_substring(consume(status), 1, message.length - 1)
+	} else {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"expected_message",
+			"Expected a \{name} message",
+			message_start,
+		)
+		message = NO_STR.copy()
+	}
+	const close_start = get_index(status)
+	if !accept(")", status) {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"expected_close_paren",
+			"Expected ) after \{name} message",
+			close_start,
+		)
+	}
+	const node = (if name == "panic" -> new_panic_node(
+		node_start,
+		strs.place(message),
+	) else -> new_todo_node(node_start, strs.place(message)))
+	const unused2 = add_to_parent(node, "\{description} statement", status)
+	// TODO: Ignore requirements for this branch
+	// Go up the stack looking for a returning node
+	var func_ = 0
+	{
+		var i = ints.length(parse_status_pool.at(status).stack) - 1
+		while i >= 0; i -= 1 {
+			if is_returning_node(mixed.node(ints.at(parse_status_pool.at(status).stack, i))) {
+				func_ = ints.at(parse_status_pool.at(status).stack, i)
+				break
+			}
+
+		}
+	}
+	if func_ != 0 {
+		put_node_has_return(func_, true)
+	}
+}

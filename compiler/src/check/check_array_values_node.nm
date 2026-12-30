@@ -1,0 +1,1437 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub func check_array_values_node = (int array, int status, out bool) {
+	// `Array<int?>(1, null)` names its nullable element itself (the parse
+	// stamps it on the literal): check against it like an expected type.
+	if type_is_array(node_pool.at(array).type_) == TRI_TRUE && type_pool.at(node_pool.at(array).type_).is_nullable && type_is_array(status_pool.at(status).expected_type) != TRI_TRUE {
+		if !check_type_exists(node_pool.at(array).type_, status, node_pool.at(array).start) {
+			return false
+		}
+		const int old_expected = status_pool.at(status).expected_type
+		status_pool.edit(status).expected_type = clone_type(node_pool.at(array).type_) as int32
+		const ok = check_array_values_node(array, status)
+		status_pool.edit(status).expected_type = old_expected as int32
+		return ok
+	}
+	// Detect whether the expected type is a tuple (either an unmaterialized
+	// tuple type `[T1, T2]` or an already-materialized `_Tuple_...` struct).
+	const int expected = status_pool.at(status).expected_type
+	// Case 1: expected is a tuple value type (not array) → this literal should
+	// construct a single tuple of that shape.
+	if has_number(ints.length_or_none(type_pool.at(expected).tuple_types)) && type_is_array(expected) != TRI_TRUE {
+		return check_as_tuple(array, type_pool.at(expected).tuple_types, status)
+	}
+	if (type_pool.at(expected).name != 0 && strs.text(type_pool.at(expected).name).starts_with("_Tuple_")) && type_is_array(expected) != TRI_TRUE {
+		const struct_ = list_last(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(expected).name,
+		))
+		if struct_ != 0 {
+			return check_as_tuple(
+				array,
+				check_array_values_node__map(node_extra_pool.at(struct_).fields),
+				status,
+			)
+		}
+	}
+	// Case 1b: expected is a NESTED array (`var int[][] g = [[...]]`) — each
+	// element is an inner heap array.
+	if type_is_array(expected) == TRI_TRUE && type_pool.at(expected).elem != 0 {
+		return check_as_array_of_arrays(array, status, expected)
+	}
+	// Case 2: expected is an array of tuples (`_Tuple_...[]` or `[T1, T2][]`).
+	// Each value must be a tuple; we materialize each one individually.
+	if type_is_array(expected) == TRI_TRUE {
+		const elem_is_tuple = ((type_pool.at(expected).name != 0 && strs.text(type_pool.at(expected).name).starts_with("_Tuple_")) && (type_pool.at(expected).name as int) != N_tuple) || ((type_pool.at(expected).name as int) == N_tuple && !(!has_number(ints.length_or_none(type_pool.at(expected).tuple_types))))
+		if elem_is_tuple {
+			var tuple_types = 0
+			switch {
+				case (type_pool.at(expected).name as int) == N_tuple {
+					tuple_types = (type_pool.at(expected).tuple_types as int)
+				}
+				case (type_pool.at(expected).name != 0 && strs.text(type_pool.at(expected).name).starts_with("_Tuple_")) {
+					const struct_2 = list_last(structs_named(
+						status_pool.at(status).structs,
+						type_pool.at(expected).name,
+					))
+					if struct_2 != 0 {
+						tuple_types = check_array_values_node__map(node_extra_pool.at(struct_2).fields)
+					}
+				}
+			}
+			if tuple_types != 0 {
+				// Set expected_type to a single tuple type for each value, but
+				// mark it as an array so the outer array context is preserved.
+				// Owning elements (string/mv tuple fields) are seeded uniformly
+				// heap by check_as_array_of_tuples (see
+				// heapify_owning_tuple_elements) — DECLARED arrays only; the
+				// generic/variadic flow (`Map`'s `...[TK, TV] pairs` seeding)
+				// keeps its established packing.
+				const elem_type = new_type(type_pool.at(expected).name)
+				type_pool.edit(elem_type).tuple_types = tuple_types as int32
+				return check_as_array_of_tuples(
+					array,
+					status,
+					elem_type,
+					(type_pool.at(expected).name as int) != N_tuple && !status_pool.at(status).checking_variadic_arg && !status_pool.at(status).is_mono_body_recheck,
+				)
+			}
+		}
+	}
+	// A nullable-element array (`int?[]`) stores wrapper slots: each value
+	// is wrapped (`null` → `_Wrap_int_opt(null)`), see generic_arg_wrap.ts.
+	if expected != 0 && nullable_slot_element(expected) != 0 {
+		{
+			var i = 0
+			while i < ints.length(array_values_node_pool.at(array).values); i += 1 {
+				ints.set(
+					array_values_node_pool.at(array).values,
+					i,
+					wrap_slot_value(
+						ints.at(array_values_node_pool.at(array).values, i),
+						type_pool.at(expected).name,
+					),
+				)
+
+			}
+		}
+	}
+	// Otherwise, this is either a regular array OR a heterogeneous tuple
+	// inferred from value types. We need to check each value once, then decide.
+	return check_as_array_or_inferred_tuple(array, status)
+}
+
+pub func check_array_values_node__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		ints.push(made, node_pool.at(f2).type_)
+	}
+	return made
+}
+
+// The nullable array type a literal mixing `null` with values of one plain
+// type infers (`[1, null]` → `int?[]`), or undefined. Restricted to simple
+// values (literals, names, enum cases), which re-check without side effects.
+pub func inferred_nullable_element = (int array, List<int> value_types, out int) {
+	if value_types.length != ints.length(array_values_node_pool.at(array).values) {
+		return 0
+	}
+	if !inferred_nullable_element__some(array_values_node_pool.at(array).values) {
+		return 0
+	}
+	if !inferred_nullable_element__every(array_values_node_pool.at(array).values) {
+		return 0
+	}
+	const meaningful = inferred_nullable_element__filter(value_types, array)
+	const first = meaningful.at_or(0, 0)
+	if !has_name(type_pool.at(first).name) || (type_pool.at(first).name as int) == N_null || type_is_array(first) == TRI_TRUE || type_is_view(first) == TRI_TRUE {
+		return 0
+	}
+	if has_number(ints.length_or_none(type_pool.at(first).tuple_types)) || type_pool.at(first).is_nullable_array {
+		return 0
+	}
+	if !inferred_nullable_element__every_2(meaningful, first) {
+		return 0
+	}
+	const type_ = new_type(type_pool.at(first).name)
+	type_pool.edit(type_).type_args = ((type_pool.at(first).type_args as int)) as int32
+	type_pool.edit(type_).is_nullable = true
+	type_set_is_array(type_, true)
+	return type_
+}
+
+pub func inferred_nullable_element__is_null = (int v, out bool) {
+	return (node_pool.at(v).node_type as int) == N_value && (node_pool.at(v).value_text as int) == N_null
+}
+
+pub func inferred_nullable_element__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if inferred_nullable_element__is_null(ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func inferred_nullable_element__simple = (int v, out bool) {
+	return (node_pool.at(v).node_type as int) == N_value || ((node_pool.at(v).node_type as int) == N_access && (node_pool.at((node_pool.at(v).target as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(v).access as int)).node_type as int) == N_access_field)
+}
+
+pub func inferred_nullable_element__every = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if !(inferred_nullable_element__simple(ints.at(list, i))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func inferred_nullable_element__filter = (List<int> list, int array, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		const i2 = i
+		if !inferred_nullable_element__is_null(ints.at(
+			array_values_node_pool.at(array).values,
+			i2,
+		)) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func inferred_nullable_element__every_2 = (List<int> list, int first, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if !(same_type_shape(t, first) && type_is_array(t) != TRI_TRUE) {
+			return false
+		}
+	}
+	return true
+}
+
+// Validate an array literal as a tuple value, given the tuple's element types.
+// On success, mutates `array` in-place into a FunctionCallNode that constructs
+// the appropriate auto-generated tuple struct.
+// Tuple-element ownership resolution. A bare mv-struct variable element
+// (`[t, c]` where t is a `List<string>`) byte-copies the struct — the
+// tuple's field would alias the local's buffer, and both cleanups free it
+// (double-free). Three outcomes per element:
+//
+//   - explicit `mv t` — transfer (registered like the mv-assignment
+//     path; the tuple's field cleanup owns the buffer now);
+//   - plain `t` stamped by the literal last-use pass — INFERRED transfer
+//     (t is provably never read again, so copy-then-drop and mv are
+//     observationally identical; the mv is free);
+//   - plain `t` still referenced later — rejected, exactly like the
+//     declaration-path mv-struct copy rule: transfer with `mv` or
+//     deep-copy with `.copy()`.
+//
+// Strings and non-mv structs are ordinary by-value copies (views).
+pub func check_tuple_element_ownership = (int array, int slots, int status, out bool) {
+	var rejected = false
+	const int list = array_values_node_pool.at(array).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = i
+		const value = ints.at(list, i)
+		// A `view` slot only borrows the value.
+		if type_is_view(ints.at(slots, i2)) == TRI_TRUE {
+			continue
+		}
+		const vn = value
+		if (node_pool.at(vn).node_type as int) != N_value {
+			continue
+		}
+		if !regexes.test(
+			regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+			strs.text(node_pool.at(vn).value_text),
+		) || (node_pool.at(vn).value_text as int) == N_null {
+			continue
+		}
+		const t = type_from_value_node(value, status)
+		if !has_name(type_pool.at(t).name) {
+			continue
+		}
+		if is_owning_struct_type(t, status) {
+			// B3: a bare (non-`mv`) parameter of an owning mv struct type is a
+			// borrow — transferring it into the tuple (explicitly or via the
+			// last-use inference) hands the tuple ownership the caller keeps.
+			const transfer_error = borrowed_param_transfer_error(
+				enclosing_function_param(status, node_pool.at(vn).value_text),
+				status,
+			)
+			switch {
+				case has_text(transfer_error) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"borrowed_parameter_transfer",
+						transfer_error,
+						node_pool.at(value).start,
+					)
+					rejected = true
+				}
+				case node_shared_pool.at(vn).is_moved || value_node_pool.at(vn).literal_last_use_move {
+					// Ownership transfers to the tuple: the source's cleanup must
+					// skip it (use-after-mv on later reads is checked separately).
+					put_node_is_moved(vn, true)
+					move_variable(strs.text(node_pool.at(vn).value_text).copy(), status)
+				}
+				case _ {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"cannot_copy_owning_value",
+						"cannot copy '\{strs.text(type_pool.at(t).name)}' by value — it owns heap resources; use 'mv \{strs.text(node_pool.at(vn).value_text)}' or '\{strs.text(node_pool.at(vn).value_text)}.copy()'",
+						node_pool.at(value).start,
+					)
+					rejected = true
+				}
+			}
+			continue
+		}
+		// A string local is in the same boat as a mv struct: the tuple
+		// field aliases its buffer, and the callee's scope-exit free would
+		// leave the returned tuple reading freed memory (masked — the freed
+		// block usually still holds the bytes). At the variable's last use
+		// the transfer is inferred; read again later, it is rejected (the
+		// caller would read freed memory). Static (rodata-derived) strings
+		// transfer too: on C the local is a heap strdup, on aarch64 it is
+		// static storage — the backends' binding emitters handle each.
+		if (type_pool.at(t).name as int) == N_string && type_is_view(t) != TRI_TRUE && type_is_array(t) != TRI_TRUE {
+			if node_shared_pool.at(vn).is_moved || value_node_pool.at(vn).literal_last_use_move {
+				// Transfer: the callee's cleanup must skip the local (the
+				// tuple's field now owns the buffer) and the receiving
+				// binding takes it over (see the destructuring build).
+				put_node_is_moved(vn, true)
+				move_variable(strs.text(node_pool.at(vn).value_text).copy(), status)
+			} else {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"string_local_reused",
+					"string local '\{strs.text(node_pool.at(vn).value_text)}' is read again after the literal — use 'mv \{strs.text(node_pool.at(vn).value_text)}' or '\{strs.text(node_pool.at(vn).value_text)}.to_string()'",
+					node_pool.at(value).start,
+				)
+				rejected = true
+			}
+		}
+	}
+	return rejected
+}
+
+// The elements passed to the tuple's constructor as views (see FunctionCallNode).
+pub func view_slots = (int slots, out int) {
+	const found_ = view_slots__flat_map(slots)
+	return (if ints.length(found_) != 0 -> found_ else -> 0)
+}
+
+pub func view_slots__flat_map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const slot = ints.at(list, i)
+		const i2 = i
+		var brief1 = LentInts(id = 0)
+		const more = ints.extend(
+			made,
+			brief1.hold(ints.from_list(if type_is_view(slot) == TRI_TRUE -> list_of(i2) else -> List<int>())),
+		)
+	}
+	return made
+}
+
+pub func check_as_tuple = (int array, int tuple_element_types_, int status, out bool) {
+	if ints.length(array_values_node_pool.at(array).values) != ints.length(tuple_element_types_) {
+		// Wrong arity — fall back to array checking to surface a clean mismatch
+		return check_as_array_or_inferred_tuple(array, status, tuple_element_types_)
+	}
+	var result = true
+	var value_types = List<int>()
+	const int old_expected = status_pool.at(status).expected_type
+	{
+		var i = 0
+		while i < ints.length(array_values_node_pool.at(array).values); i += 1 {
+			const slot = ints.at(tuple_element_types_, i)
+			// A slot of a tuple over a generic's wrapped argument (`Task.all`'s
+			// `[A, B]` with `A` bound to `int?`) holds the wrapper. A value of the
+			// real type (`null`, an unwrapped call result) is checked as that
+			// type, then wrapped going in, as a `T` argument is.
+			var inner = (if type_is_array(slot) != TRI_TRUE && !type_pool.at(slot).is_nullable && !type_pool.at(slot).is_nullable_array -> wrapped_type_arg(type_pool.at(slot).name) else -> 0)
+			// (One of a named type has a constraint, which is proved of the value itself.)
+			if has_name(type_pool.at(inner).named_type) {
+				ints.set(
+					array_values_node_pool.at(array).values,
+					i,
+					wrap_slot_value(
+						ints.at(array_values_node_pool.at(array).values, i),
+						type_pool.at(slot).name,
+					),
+				)
+				inner = 0
+			}
+			status_pool.edit(status).expected_type = ((if inner != 0 -> inner else -> slot)) as int32
+			const hoisted_before = ints.length(status_pool.at(status).allocations)
+			if !check_node(ints.at(array_values_node_pool.at(array).values, i), status) {
+				result = false
+				status_pool.edit(status).expected_type = old_expected as int32
+				continue
+			}
+			status_pool.edit(status).expected_type = old_expected as int32
+			keep_values_first(array_values_node_pool.at(array).values, i, hoisted_before, status)
+			if inner != 0 && (type_pool.at(type_from_value_node(
+				ints.at(array_values_node_pool.at(array).values, i),
+				status,
+			)).name as int) != (type_pool.at(slot).name as int) {
+				ints.set(
+					array_values_node_pool.at(array).values,
+					i,
+					wrap_checked_value(
+						ints.at(array_values_node_pool.at(array).values, i),
+						inner,
+						type_pool.at(slot).name,
+						status,
+					),
+				)
+			}
+			const value = ints.at(array_values_node_pool.at(array).values, i)
+			const vt = type_from_value_node(value, status)
+			value_types.push(vt)
+			check_type_and_value_match(
+				slot,
+				vt,
+				coercion_value(value, status, slot),
+				status,
+				node_pool.at(value).start,
+				"tuple",
+			)
+			// The tuple would free text it doesn't own (as for a call's argument).
+			if (type_pool.at(slot).name as int) == N_string && type_is_view(slot) != TRI_TRUE && type_is_array(slot) != TRI_TRUE && type_is_view(vt) == TRI_TRUE {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_pass_view",
+					"cannot store a 'view string' in a tuple's string element --> call .to_string() to make an owned copy",
+					node_pool.at(value).start,
+				)
+				result = false
+			}
+
+		}
+	}
+	if check_tuple_element_ownership(array, tuple_element_types_, status) {
+		result = false
+	}
+	const struct_name = tuple_struct_name(tuple_element_types_)
+	const unused = get_or_create_tuple_struct(tuple_element_types_, status)
+	const constructor = new_function_call_node(node_pool.at(array).start, strs.place(struct_name))
+	put_node_params(constructor, ints.duplicate(array_values_node_pool.at(array).values))
+	put_node_view_param_indices(constructor, view_slots(tuple_element_types_))
+	hoist_heap_array_literals(constructor, tuple_element_types_, status)
+	hoist_struct_params(constructor, status)
+	const new_type_ = new_type(strs.place(struct_name))
+	type_pool.edit(new_type_).tuple_types = tuple_element_types_ as int32
+	node_pool.edit(constructor).type_ = new_type_ as int32
+	replace_in_place__check_array_values_node(array, constructor)
+	return result
+}
+
+// The wrapper-typed call a `<_unwrap_N>.value` read came from, with its
+//  temp taken back out of the pending allocations.
+pub func unwrapped_call = (int value, int wrapper, int status, out int) {
+	if (node_pool.at(value).node_type as int) != N_access {
+		return 0
+	}
+	const access = value
+	if !access_field_node_pool.at(node_pool.at(access).access).generic_unwrap {
+		return 0
+	}
+	if (node_pool.at((node_pool.at(access).target as int)).node_type as int) != N_value {
+		return 0
+	}
+	const int name = node_pool.at((node_pool.at(access).target as int)).value_text
+	const at_ = unwrapped_call__find_index(status_pool.at(status).allocations, name)
+	const decl = ints.at(status_pool.at(status).allocations, at_)
+	if node_pool.at(decl).value == 0 || wrapper != (type_pool.at((node_pool.at(decl).type_ as int)).name as int) {
+		return 0
+	}
+	ints.remove(status_pool.at(status).allocations, at_, 1)
+	return node_pool.at(decl).value
+}
+
+pub func unwrapped_call__find_index = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if name == (node_pool.at(d).name as int) {
+			return i
+		}
+	}
+	return -1
+}
+
+// Wrap a checked value of the real type `inner` into `wrapper` (a tuple slot
+// over a wrapped type argument): the value goes into a temp, which moves
+// into the wrapper's constructor, so it is checked (and evaluated) once.
+pub func wrap_checked_value = (int value, int inner, int wrapper, int status, out int) {
+	// An unwrapped call result (`a.take()` on a `Task<int[]>` inside a
+	// generic body reads `<temp>.value`): the call already returns the
+	// wrapper, so the slot takes the call itself, not a re-wrapped copy.
+	const original = unwrapped_call(value, wrapper, status)
+	if original != 0 {
+		return original
+	}
+	const temp_type = clone_type(inner)
+	const decl = new_declaration_node(
+		node_pool.at(value).start,
+		N_private,
+		N_const,
+		strs.place("_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"),
+		temp_type,
+		value,
+	)
+	if ((node_pool.at(value).node_type as int) == N_array || (node_pool.at(value).node_type as int) == N_range) && is_owned_heap_array(inner) {
+		declaration_node_pool.edit(decl).is_heap_array_literal = true
+		type_pool.edit(temp_type).length = 0
+	}
+	ints.push(status_pool.at(status).allocations, decl)
+	const temp = new_value_node(
+		node_pool.at(value).start,
+		strs.text(node_pool.at(decl).name).copy(),
+		clone_type(temp_type),
+	)
+	put_node_is_moved(temp, true)
+	const wrapped = wrap_slot_value(temp, wrapper)
+	const int old_expected = status_pool.at(status).expected_type
+	status_pool.edit(status).expected_type = new_type(wrapper) as int32
+	const unused = check_node(wrapped, status)
+	status_pool.edit(status).expected_type = old_expected as int32
+	return wrapped
+}
+
+// A literal (`[1, 2, 3]`, `0..n`) in a dynamic `Array<T>` slot of a tuple
+// becomes a heap array the tuple owns: a temp materializes it (as a call's
+// argument temp does for a heap `Array<T>` param) and moves into the slot.
+pub func hoist_heap_array_literals = (int constructor, int tuple_element_types_, int status) {
+	{
+		var i = 0
+		while i < ints.length(node_shared_pool.at(constructor).params); i += 1 {
+			const param = ints.at(node_shared_pool.at(constructor).params, i)
+			const slot = ints.at(tuple_element_types_, i)
+			if (node_pool.at(param).node_type as int) != N_array && (node_pool.at(param).node_type as int) != N_range {
+				continue
+			}
+			if slot == 0 || !is_owned_heap_array(slot) {
+				continue
+			}
+			const temp_type = clone_type(slot)
+			type_pool.edit(temp_type).length = 0
+			const decl = new_declaration_node(
+				node_pool.at(param).start,
+				N_private,
+				N_const,
+				strs.place("_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"),
+				temp_type,
+				param,
+			)
+			declaration_node_pool.edit(decl).is_heap_array_literal = true
+			declaration_node_pool.edit(decl).moved_to_owner = true
+			const at_ = ints.length(status_pool.at(status).allocations)
+			ints.push(status_pool.at(status).allocations, decl)
+			ints.set(
+				node_shared_pool.at(constructor).params,
+				i,
+				new_value_node(
+					node_pool.at(param).start,
+					strs.text(node_pool.at(decl).name).copy(),
+					clone_type(temp_type),
+				),
+			)
+			keep_values_first(node_shared_pool.at(constructor).params, i, at_, status)
+
+		}
+	}
+}
+
+// Structural shape equality for literal-element homogeneity: names must
+// match, arrays match arrays (`int[]` is NOT `int`), generic args match on
+// shape, and tuples match on ELEMENT shape — so two same-shaped tuples are
+// homogeneous (`[[1, "a"], [2, "b"]]` infers an array of tuples, per the
+// SPEC's heterogeneity rule) while differently-shaped tuples stay
+// heterogeneous and tuple-ize the outer literal.
+pub func same_type_shape = (int a, int b, out bool) {
+	if (type_pool.at(a).name as int) != (type_pool.at(b).name as int) {
+		return false
+	}
+	if (type_is_array(a) == TRI_TRUE) != (type_is_array(b) == TRI_TRUE) {
+		return false
+	}
+	var brief1 = LentInts(id = 0)
+	const at_ = (if type_pool.at(a).tuple_types != 0 -> (type_pool.at(a).tuple_types as int) else -> brief1.hold(ints.new()))
+	var brief2 = LentInts(id = 0)
+	const bt = (if type_pool.at(b).tuple_types != 0 -> (type_pool.at(b).tuple_types as int) else -> brief2.hold(ints.new()))
+	if ints.length(at_) != ints.length(bt) {
+		return false
+	}
+	if ints.length(at_) != 0 {
+		return same_type_shape__every(at_, bt)
+	}
+	var brief3 = LentInts(id = 0)
+	const aa = (if type_pool.at(a).type_args != 0 -> (type_pool.at(a).type_args as int) else -> brief3.hold(ints.new()))
+	var brief4 = LentInts(id = 0)
+	const bb = (if type_pool.at(b).type_args != 0 -> (type_pool.at(b).type_args as int) else -> brief4.hold(ints.new()))
+	return ints.length(aa) == ints.length(bb) && same_type_shape__every_2(aa, bb)
+}
+
+pub func same_type_shape__every = (int list, int bt, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		const i2 = i
+		if !(same_type_shape(t, ints.at(bt, i2))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func same_type_shape__every_2 = (int list, int bb, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		const i2 = i
+		if !(same_type_shape(t, ints.at(bb, i2))) {
+			return false
+		}
+	}
+	return true
+}
+
+// Hoist checked array-literal elements to named consts of `elem_type` so the
+// build can materialize each inner HEAP buffer at a declaration (heap
+// literals are only lowered as declaration initializers). The literal's own
+// checked type stays as-is; the declaration's type drives the materialization.
+pub func hoist_array_elements = (int array, int status, int elem_type) {
+	{
+		var i = 0
+		while i < ints.length(array_values_node_pool.at(array).values); i += 1 {
+			const value = ints.at(array_values_node_pool.at(array).values, i)
+			// Already a reference to a hoisted temp — a DEEPER level's hoist ran
+			// first (three-plus levels: the middle literal's inner rows were
+			// hoisted when the middle literal was checked in place). Keep the
+			// reference: wrapping it in an alias temp would add a pointer-copy
+			// declaration per slot for nothing.
+			if is_hoisted_row_temp(value, status) {
+				continue
+			}
+			const decl_name = "_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+			const decl = new_declaration_node(
+				node_pool.at(value).start,
+				N_private,
+				N_const,
+				strs.place(decl_name),
+				clone_type(elem_type),
+				row_source(value, elem_type, status),
+			)
+			// A stack-array variable row (`const r = [7]`, then `[r, [3]]`) is
+			// copied into a fresh heap row — the slot needs its own buffer.
+			if is_stack_array_value(value, status) && !elements_need_copy(elem_type, status) {
+				declaration_node_pool.edit(decl).is_heap_array_copy = true
+				type_pool.edit((node_pool.at(decl).type_ as int)).storage_kind = N_heap_array as int32
+				type_pool.edit((node_pool.at(decl).type_ as int)).length = 0
+			}
+			// The OUTER array owns the buffer: its auto-free frees each inner one,
+			// so the temp's own free is skipped (see transferred_to_outer).
+			declaration_node_pool.edit(decl).transferred_to_outer = true
+			ints.push(status_pool.at(status).allocations, decl)
+			ints.set(
+				array_values_node_pool.at(array).values,
+				i,
+				new_value_node(node_pool.at(value).start, decl_name, clone_type(elem_type)),
+			)
+
+		}
+	}
+}
+
+// A `_param_N` row temp an inner literal level already hoisted.
+pub func is_hoisted_row_temp = (int value, int status, out bool) {
+	if (node_pool.at(value).node_type as int) != N_value || type_is_array(node_pool.at(value).type_) != TRI_TRUE {
+		return false
+	}
+	const int name = node_pool.at(value).value_text
+	return is_hoisted_row_temp__some(status_pool.at(status).allocations, name)
+}
+
+pub func is_hoisted_row_temp__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if (if name == (node_pool.at(d).name as int) -> tri(declaration_node_pool.at(d).transferred_to_outer) else -> TRI_FALSE) == TRI_TRUE {
+			return true
+		}
+	}
+	return false
+}
+
+// A row slot owns its buffer, so a row value that something else still
+//  owns (a variable, a field, a borrowed element) is copied in: a heap row
+//  through `copy()`; a stack-array variable by the declaration's
+//  `is_heap_array_copy`. Literals and owned call results move in as-is.
+pub func row_source = (int value, int elem_type, int status, out int) {
+	var value2 = value
+	if (node_pool.at(value2).node_type as int) == N_array || is_owned_array_call(value2) {
+		return value2
+	}
+	// A scalar literal where a row belongs (`[[1]] + [1]`, `[1]` for an
+	// `int[][]`): it was checked against the row type, which stamps it.
+	if (node_pool.at(value2).node_type as int) == N_value && regexes.test(
+		regex(84, "^([-+]?[\\d.]|[\"'`]|true$|false$)", ""),
+		strs.text(node_pool.at(value2).value_text),
+	) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"type_mismatch_array",
+			"Type mismatch in array: \{strs.text(type_pool.at(elem_type).name)} (expected Array<\{strs.text(type_pool.at(elem_type).name)}>)",
+			node_pool.at(value2).start,
+		)
+		return value2
+	}
+	if is_stack_array_value(value2, status) {
+		if !elements_need_copy(elem_type, status) {
+			return value2
+		}
+		// String / struct elements: the heap copy of the stack array still
+		// shares them, so the slot takes a `copy()` of that copy.
+		const temp_name = "_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+		const temp_type = clone_type(elem_type)
+		type_pool.edit(temp_type).storage_kind = N_heap_array as int32
+		type_pool.edit(temp_type).length = 0
+		const temp = new_declaration_node(
+			node_pool.at(value2).start,
+			N_private,
+			N_const,
+			strs.place(temp_name),
+			temp_type,
+			value2,
+		)
+		declaration_node_pool.edit(temp).is_heap_array_copy = true
+		ints.push(status_pool.at(status).allocations, temp)
+		value2 = new_value_node(node_pool.at(value2).start, temp_name, clone_type(temp_type))
+	}
+	const copy_ = new_access_node(
+		node_pool.at(value2).start,
+		value2,
+		new_access_function_call_node(node_pool.at(value2).start, N_copy),
+	)
+	const int old_expected = status_pool.at(status).expected_type
+	status_pool.edit(status).expected_type = clone_type(elem_type) as int32
+	const unused = check_node(copy_, status)
+	status_pool.edit(status).expected_type = old_expected as int32
+	return copy_
+}
+
+// Elements whose byte copy would share owned state (strings, structs).
+pub func elements_need_copy = (int row, int status, out bool) {
+	if (type_pool.at(row).name as int) == N_string {
+		return true
+	}
+	return elements_need_copy__some(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(row).name,
+	))
+}
+
+pub func elements_need_copy__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if !struct_node_pool.at(s).is_simple_type && !node_extra_pool.at(s).is_class {
+			return true
+		}
+	}
+	return false
+}
+
+// A stack-array variable (compile-time length, not a heap `Array<T>`).
+pub func is_stack_array_value = (int value, int status, out bool) {
+	if (node_pool.at(value).node_type as int) != N_value {
+		return false
+	}
+	const type_ = type_from_value_node(value, status)
+	return type_is_array(type_) == TRI_TRUE && (type_pool.at(type_).storage_kind as int) != N_heap_array && type_pool.at(type_).length != 0 && type_pool.at(type_).elem == 0
+}
+
+// Validate a nested-array literal against an expected nested array type
+// (`var int[][] g = [[1, 2], [3, 4]]`): each element is checked against the
+// inner HEAP array type, then hoisted so its buffer materializes at a
+// declaration. The outer level stays a fixed stack array of pointers.
+pub func check_as_array_of_arrays = (int array, int status, int expected, out bool) {
+	const int elem = type_pool.at(expected).elem
+	const int old_expected = status_pool.at(status).expected_type
+	var result = true
+	const int list = array_values_node_pool.at(array).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const value = ints.at(list, i)
+		status_pool.edit(status).expected_type = clone_type(elem) as int32
+		if !check_node(value, status) {
+			result = false
+		}
+	}
+	status_pool.edit(status).expected_type = old_expected as int32
+	if !result {
+		return false
+	}
+	hoist_array_elements(array, status, elem)
+	node_pool.edit(array).type_ = new_type(
+		type_pool.at(expected).name,
+		type_pool.at(expected).is_static,
+		type_is_array(expected) == TRI_TRUE,
+		type_pool.at(expected).length,
+	) as int32
+	// A nested array is heap-of-pointers at EVERY level — the outer included
+	// (a `struct Array_<T>*` whose slots are row pointers) — so the literal
+	// materialises as a heap buffer and rides the heap-array cleanup walks.
+	type_set_is_array_heap(node_pool.at(array).type_, true)
+	type_pool.edit((node_pool.at(array).type_ as int)).elem = clone_type(elem) as int32
+	if type_pool.at((node_pool.at(array).type_ as int)).length == 0 {
+		type_pool.edit((node_pool.at(array).type_ as int)).length = new_value_node(
+			-1,
+			"\{ints.length(array_values_node_pool.at(array).values)}",
+			new_type(N_int),
+		) as int32
+	}
+	// Materialize the `Array_<T>` header mono: the hoisted row temps are
+	// never themselves run through the declaration checker, so this is the
+	// only place their buffer type is instantiated — without it the backends
+	// reference a struct that is never emitted (`struct Array_Rec` incomplete).
+	instantiate_generic_type(node_pool.at(array).type_, status)
+	return true
+}
+
+// Replace `target`'s own properties with those from `source` so any references
+// held by parents observe the new node type.
+pub func replace_in_place__check_array_values_node = (int target, int source) {
+	node_pool.edit(target).node_type = ((node_pool.at(source).node_type as int)) as int32
+	node_pool.edit(target).name = ((node_pool.at(source).name as int)) as int32
+	node_pool.edit(target).type_ = ((node_pool.at(source).type_ as int)) as int32
+	object_set(
+		mixed.node(target),
+		N_params,
+		mixed.ints(node_shared_pool.at(source).params, KIND_NODE),
+	)
+	put_node_is_static(target, node_shared_pool.at(source).is_static)
+	put_node_type_args(target, node_extra_pool.at(source).type_args)
+	put_node_ref_param_indices(target, node_extra_pool.at(source).ref_param_indices)
+	put_node_move_param_indices(target, node_extra_pool.at(source).move_param_indices)
+	put_node_view_param_indices(target, node_extra_pool.at(source).view_param_indices)
+	put_node_swap_params(target, node_extra_pool.at(source).swap_params)
+	put_node_variadic_param_name(target, node_extra_pool.at(source).variadic_param_name)
+	put_node_variadic_param_index(target, node_extra_pool.at(source).variadic_param_index)
+}
+
+// Make an array-of-tuples literal's OWNING elements uniformly heap: every
+// owning constructor ARGUMENT (a `string`/mv value) is deep-copied via
+// `.copy()` and hoisted to a temp whose cleanup is transferred to the
+// element — the constructor byte-assigns the copy, so the element slots own
+// heap fields and the scope-exit element walk frees them exactly once.
+// Without this the fields hold literal-seeded rodata that the element
+// teardown would try to free (AUDIT-STALE-FREE).
+//
+// A bare owning tuple VARIABLE element is rejected: copying it would alias
+// its fields (same rule as copying any owning struct by value).
+pub func heapify_owning_tuple_elements = (int array, int status) {
+	{
+		var i = 0
+		while i < ints.length(array_values_node_pool.at(array).values); i += 1 {
+			const value = ints.at(array_values_node_pool.at(array).values, i)
+			const vt = type_from_value_node(value, status)
+			if !(type_pool.at(vt).name != 0 && strs.text(type_pool.at(vt).name).starts_with("_Tuple_")) || !type_owns_heap(
+				vt,
+				status,
+			) {
+				continue
+			}
+			// The element must be a fresh tuple CONSTRUCTION to seed its args.
+			if (node_pool.at(value).node_type as int) != N_func_call {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_copy_array",
+					"cannot copy '\{type_name(vt)}' into an array of tuples by value — it owns heap resources; use a fresh tuple literal or '.copy()'",
+					node_pool.at(value).start,
+				)
+				continue
+			}
+			const call = value
+			{
+				var j = 0
+				while j < ints.length(node_shared_pool.at(call).params); j += 1 {
+					const param = ints.at(node_shared_pool.at(call).params, j)
+					const pt = type_from_value_node(param, status)
+					if !type_owns_heap(pt, status) {
+						continue
+					}
+					const int old_expected = status_pool.at(status).expected_type
+					status_pool.edit(status).expected_type = clone_type(pt) as int32
+					const copy_call_ = new_access_node(
+						node_pool.at(param).start,
+						param,
+						new_access_function_call_node(
+							node_pool.at(param).start,
+							N_copy,
+							clone_type(pt),
+						),
+					)
+					if !check_node(copy_call_, status) {
+						status_pool.edit(status).expected_type = old_expected as int32
+						continue
+					}
+					status_pool.edit(status).expected_type = old_expected as int32
+					// Hoist the copy result: a call-result string marshalled straight
+					// into a constructor loses its hidden length half on aarch64.
+					const decl_name = "_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+					const decl = new_declaration_node(
+						node_pool.at(param).start,
+						N_private,
+						N_const,
+						strs.place(decl_name),
+						clone_type(pt),
+						copy_call_,
+					)
+					declaration_node_pool.edit(decl).transferred_to_outer = true
+					ints.push(status_pool.at(status).allocations, decl)
+					ints.set(
+						node_shared_pool.at(call).params,
+						j,
+						new_value_node(node_pool.at(param).start, decl_name, clone_type(pt)),
+					)
+
+				}
+			}
+
+		}
+	}
+}
+
+// Owning array elements must be uniquely owned by the array: the scope-exit
+// teardown destroys each element's owned fields (and frees each string
+// slot), so a bare variable element would alias the donor (which frees its
+// own copy too — a double free). Mirror the tuple-literal rule: an explicit
+// or inferred `mv` transfers, `.copy()`/fresh constructions own their bytes,
+// and a plain variable read is rejected. Tuple/anon structs keep their
+// literal-time ownership handling; nested literals skip this (their rows are
+// internal hoisted temps, and each row literal is checked on its own).
+pub func check_owning_struct_array_elements = (int array, int elem_type, int status, out bool) {
+	const is_string_ = (type_pool.at(elem_type).name as int) == N_string
+	const is_owning_struct = !(!has_name(type_pool.at(elem_type).name)) && !is_string_ && !strs.text(type_pool.at(elem_type).name).starts_with("_Tuple_") && !strs.text(type_pool.at(elem_type).name).starts_with("_Anon_") && is_owning_struct_type(
+		elem_type,
+		status,
+	)
+	if !is_string_ && !is_owning_struct {
+		return false
+	}
+	var rejected = false
+	const int list = array_values_node_pool.at(array).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const value = ints.at(list, i)
+		const vn = value
+		if (node_pool.at(vn).node_type as int) != N_value {
+			continue
+		}
+		if !regexes.test(
+			regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+			strs.text(node_pool.at(vn).value_text),
+		) || (node_pool.at(vn).value_text as int) == N_null {
+			continue
+		}
+		const t = type_from_value_node(value, status)
+		if type_is_array(t) == TRI_TRUE {
+			continue
+		}
+		switch {
+			case is_string_ {
+				if (type_pool.at(t).name as int) != N_string || type_is_view(t) == TRI_TRUE || type_is_array(t) == TRI_TRUE {
+					continue
+				}
+			}
+			case (type_pool.at(t).name as int) != (type_pool.at(elem_type).name as int) || !is_owning_struct_type(
+				t,
+				status,
+			) {
+				continue
+			}
+		}
+		// B3: transferring a bare (non-`mv`) owning-struct parameter is a
+		// borrow the caller keeps — the same rejection tuple literals use. A
+		// bare string parameter is a borrow too: the copy must be spelled.
+		const donor_param = enclosing_function_param(status, node_pool.at(vn).value_text)
+		const transfer_error = (if is_string_ && donor_param != 0 && !node_shared_pool.at(donor_param).is_moved && !type_pool.at(node_pool.at(donor_param).type_).is_ref && type_is_view(node_pool.at(donor_param).type_) != TRI_TRUE -> "cannot transfer ownership out of parameter '\{strs.text(node_pool.at(vn).value_text)}' — a bare string parameter is a borrow; declare it 'mv' (and pass it with 'mv' at the call site), or use '\{strs.text(node_pool.at(vn).value_text)}.copy()'" else -> borrowed_param_transfer_error(
+			donor_param,
+			status,
+		))
+		switch {
+			case has_text(transfer_error) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"borrowed_parameter_transfer",
+					transfer_error,
+					node_pool.at(value).start,
+				)
+				rejected = true
+			}
+			case node_shared_pool.at(vn).is_moved || value_node_pool.at(vn).literal_last_use_move {
+				put_node_is_moved(vn, true)
+				move_variable(strs.text(node_pool.at(vn).value_text).copy(), status)
+			}
+			case _ {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"string_local_reused",
+					(if is_string_ -> "string local '\{strs.text(node_pool.at(vn).value_text)}' is read again after the literal — use 'mv \{strs.text(node_pool.at(vn).value_text)}' or '\{strs.text(node_pool.at(vn).value_text)}.to_string()'" else -> "cannot copy '\{strs.text(type_pool.at(t).name)}' by value — it owns heap resources; use 'mv \{strs.text(node_pool.at(vn).value_text)}' or '\{strs.text(node_pool.at(vn).value_text)}.copy()'"),
+					node_pool.at(value).start,
+				)
+				rejected = true
+			}
+		}
+	}
+	return rejected
+}
+
+// A string array frees its elements, so a `view string` element, which only
+// borrows its text, is copied in: `[doc.head()]` stores `doc.head().to_string()`.
+pub func own_view_elements = (int array, int elem_type, int status) {
+	if (type_pool.at(elem_type).name as int) != N_string || type_is_view(elem_type) == TRI_TRUE || type_is_array(elem_type) == TRI_TRUE {
+		return
+	}
+	{
+		var i = 0
+		while i < ints.length(array_values_node_pool.at(array).values); i += 1 {
+			const value = ints.at(array_values_node_pool.at(array).values, i)
+			const type_ = type_from_value_node(value, status)
+			if (type_pool.at(type_).name as int) != N_string || type_is_view(type_) != TRI_TRUE || type_is_array(type_) == TRI_TRUE {
+				continue
+			}
+			const at_ = ints.length(status_pool.at(status).allocations)
+			var view_ = value
+			if (node_pool.at(value).node_type as int) != N_value {
+				// (Checking the element again as the call's target could hoist it twice.)
+				const name = "_param_\{bump(ref value_rec_pool.edit(status_pool.at(status).var_name_counter).value, 1)}"
+				const temp = new_declaration_node(
+					node_pool.at(value).start,
+					N_private,
+					N_const,
+					strs.place(name),
+					clone_type(type_),
+					value,
+				)
+				ints.push(status_pool.at(status).allocations, temp)
+				ints.push(
+					status_pool.at(status).values,
+					make_stack_value_2(
+						declaration = N_const,
+						name = strs.place(name),
+						type_ = clone_type(type_),
+					),
+				)
+				view_ = new_value_node(node_pool.at(value).start, name, clone_type(type_))
+			}
+			const copy_ = new_access_function_call_node(node_pool.at(value).start, N_to_string)
+			ints.set(
+				array_values_node_pool.at(array).values,
+				i,
+				new_access_node(node_pool.at(value).start, view_, copy_),
+			)
+			const int old_expected = status_pool.at(status).expected_type
+			status_pool.edit(status).expected_type = 0
+			const unused = check_node(ints.at(array_values_node_pool.at(array).values, i), status)
+			keep_values_first(array_values_node_pool.at(array).values, i, at_, status)
+			status_pool.edit(status).expected_type = old_expected as int32
+
+		}
+	}
+}
+
+// Validate an array literal where each element should be a tuple, given the
+// tuple's element type (`elem_type` is a single tuple type — not array).
+// Each value is materialized into a tuple constructor in place, and the
+// outer array's type is set to "array of <tuple struct>".
+pub func check_as_array_of_tuples = (
+	int array,
+	int status,
+	int elem_type,
+	bool seed_owning,
+	out bool
+) {
+	const int old_expected = status_pool.at(status).expected_type
+	var result = true
+	{
+		var i = 0
+		while i < ints.length(array_values_node_pool.at(array).values); i += 1 {
+			const value = ints.at(array_values_node_pool.at(array).values, i)
+			// For nested array literals, set expected to the tuple element type so
+			// they get converted into tuple constructor calls.
+			status_pool.edit(status).expected_type = elem_type as int32
+			if !check_node(value, status) {
+				result = false
+			}
+
+		}
+	}
+	status_pool.edit(status).expected_type = old_expected as int32
+	// Owning elements (string/mv tuple fields) get uniformly-heap seeding so
+	// the element teardown walks free exactly one copy.
+	if result && seed_owning {
+		heapify_owning_tuple_elements(array, status)
+	}
+	// Set the outer array type
+	node_pool.edit(array).type_ = new_type(type_pool.at(elem_type).name) as int32
+	type_set_is_array(node_pool.at(array).type_, true)
+	type_pool.edit((node_pool.at(array).type_ as int)).tuple_types = ((type_pool.at(elem_type).tuple_types as int)) as int32
+	if type_pool.at((node_pool.at(array).type_ as int)).length == 0 {
+		type_pool.edit((node_pool.at(array).type_ as int)).length = new_value_node(
+			-1,
+			"\{ints.length(array_values_node_pool.at(array).values)}",
+			new_type(N_int),
+		) as int32
+	}
+	return result
+}
+
+// Check `array` as a regular array, but first infer the type of each value to
+// detect whether the values are heterogeneous (in which case we transparently
+// build a tuple instead). This avoids checking any value twice.
+//
+// Heterogeneous inference only fires when there is no `expected_type` (e.g.
+// `var things = [1, "first"]`). When the caller specifies an array type, we
+// respect it and surface a normal element-type mismatch instead.
+pub func check_as_array_or_inferred_tuple = (
+	int array,
+	int status,
+	int forced_tuple_types = 0,
+	out bool
+) {
+	const has_outer_expected = status_pool.at(status).expected_type != 0 && !(!has_name(type_pool.at((status_pool.at(status).expected_type as int)).name)) && !has_number(ints.length_or_none(type_pool.at((status_pool.at(status).expected_type as int)).tuple_types)) && !(type_pool.at((status_pool.at(status).expected_type as int)).name != 0 && strs.text(type_pool.at((status_pool.at(status).expected_type as int)).name).starts_with("_Tuple_"))
+	const int old_expected = status_pool.at(status).expected_type
+	if !has_outer_expected {
+		// Don't leak an outer (non-tuple) expected_type to individual values
+		status_pool.edit(status).expected_type = 0
+	}
+	var result = true
+	var value_types = List<int>()
+	const errors_before = ints.length(status_pool.at(status).errors)
+	{
+		var i = 0
+		while i < ints.length(array_values_node_pool.at(array).values); i += 1 {
+			const value = ints.at(array_values_node_pool.at(array).values, i)
+			const hoisted_before = ints.length(status_pool.at(status).allocations)
+			if !check_node(value, status) {
+				result = false
+				continue
+			}
+			keep_values_first(array_values_node_pool.at(array).values, i, hoisted_before, status)
+			value_types.push(type_from_value_node(value, status))
+
+		}
+	}
+	status_pool.edit(status).expected_type = old_expected as int32
+	// `[1, null, 3]` with no declared type: the element is the values'
+	// type made nullable (`int?[]`). Only simple values (literals, names,
+	// enum cases) are re-checked against it — anything else needs the
+	// declared element type.
+	if !has_outer_expected && forced_tuple_types == 0 && result {
+		const inferred = inferred_nullable_element(array, value_types)
+		if inferred != 0 && check_type_exists(inferred, status, node_pool.at(array).start) {
+			ints.truncate(status_pool.at(status).errors, errors_before)
+			status_pool.edit(status).expected_type = inferred as int32
+			const ok = check_array_values_node(array, status)
+			status_pool.edit(status).expected_type = old_expected as int32
+			return ok
+		}
+		// Any other literal holding `null` needs its element type spelled.
+		const first_null = check_as_array_or_inferred_tuple__find(array_values_node_pool.at(array).values)
+		if first_null != 0 {
+			const shown_ = check_as_array_or_inferred_tuple__find_2(value_types)
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_infer_null_array_element",
+				"Can't infer the element type of an array literal holding null — declare it (e.g. '\{(if shown_ != 0 -> type_name(shown_) else -> "int")}?[]')",
+				node_pool.at(first_null).start,
+			)
+			return false
+		}
+	}
+	if forced_tuple_types != 0 {
+		// Caller asked for a tuple of this shape but arity mismatched — emit
+		// element-wise errors using the expected types.
+		{
+			var i2 = 0
+			while i2 < ints.length(array_values_node_pool.at(array).values); i2 += 1 {
+				const expected_type = (if i2 < ints.length(forced_tuple_types) -> ints.at(
+					forced_tuple_types,
+					i2,
+				) else -> ints.last(forced_tuple_types))
+				check_type_and_value_match(
+					expected_type,
+					value_types.at_or(i2, 0),
+					coercion_value(
+						ints.at(array_values_node_pool.at(array).values, i2),
+						status,
+						expected_type,
+					),
+					status,
+					node_pool.at(ints.at(array_values_node_pool.at(array).values, i2)).start,
+					"tuple",
+				)
+
+			}
+		}
+		node_pool.edit(array).type_ = ((if has_name(type_pool.at((node_pool.at(array).type_ as int)).name) -> (node_pool.at(array).type_ as int) else -> new_type(N_int))) as int32
+		type_set_is_array(node_pool.at(array).type_, true)
+		if type_pool.at((node_pool.at(array).type_ as int)).length == 0 {
+			type_pool.edit((node_pool.at(array).type_ as int)).length = new_value_node(
+				-1,
+				"\{ints.length(array_values_node_pool.at(array).values)}",
+				new_type(N_int),
+			) as int32
+		}
+		return result
+	}
+	// Only infer a tuple from heterogeneous values when there's no outer
+	// expected array type — otherwise we'd silently accept mismatched arrays.
+	if !has_outer_expected {
+		// Detect heterogeneity (skip "null" values, which are ambiguous).
+		// Generic instances differing only in type_args (`List<string>` vs
+		// `List<int>`) are DIFFERENT types — an array of the first would
+		// silently mistype the rest — so they tuple-ize like any other
+		// heterogeneous literal.
+		const meaningful = check_as_array_or_inferred_tuple__filter(value_types)
+		const first_meaningful = meaningful.at_or(0, 0)
+		const all_same = meaningful.length > 0 && check_as_array_or_inferred_tuple__every(
+			meaningful,
+			first_meaningful,
+		)
+		// A homogeneous tuple-element list infers an ARRAY of tuples; owning
+		// elements are seeded uniformly heap below (heapify), matching the
+		// mv-struct array convention.
+		if all_same && has_number(ints.length_or_none(type_pool.at(first_meaningful).tuple_types)) {
+			heapify_owning_tuple_elements(array, status)
+		}
+		if !all_same && ints.length(array_values_node_pool.at(array).values) > 0 {
+			const elem_types = check_as_array_or_inferred_tuple__map(value_types, meaningful)
+			{
+				var i3 = 0
+				while i3 < value_types.length; i3 += 1 {
+					check_type_and_value_match(
+						ints.at(elem_types, i3),
+						value_types.at_or(i3, 0),
+						coercion_value(
+							ints.at(array_values_node_pool.at(array).values, i3),
+							status,
+							ints.at(elem_types, i3),
+						),
+						status,
+						node_pool.at(ints.at(array_values_node_pool.at(array).values, i3)).start,
+						"tuple",
+					)
+
+				}
+			}
+			if check_tuple_element_ownership(array, elem_types, status) {
+				result = false
+			}
+			const struct_name = tuple_struct_name(elem_types)
+			const unused = get_or_create_tuple_struct(elem_types, status)
+			const constructor = new_function_call_node(
+				node_pool.at(array).start,
+				strs.place(struct_name),
+			)
+			put_node_params(constructor, ints.duplicate(array_values_node_pool.at(array).values))
+			put_node_view_param_indices(constructor, view_slots(elem_types))
+			hoist_struct_params(constructor, status)
+			const new_type_ = new_type(strs.place(struct_name))
+			type_pool.edit(new_type_).tuple_types = elem_types as int32
+			node_pool.edit(constructor).type_ = new_type_ as int32
+			replace_in_place__check_array_values_node(array, constructor)
+			return result
+		}
+	}
+	// Homogeneous (or empty), or an outer array type was expected — handle as array
+	var array_item_type = 0
+	switch {
+		case type_is_array(old_expected) == TRI_TRUE && has_name(type_pool.at(old_expected).name) {
+			// Outer expected array element type wins (e.g. `Array<int> x = ...`)
+			array_item_type = new_type(type_pool.at(old_expected).name)
+			node_pool.edit(array).type_ = new_type(type_pool.at(old_expected).name) as int32
+			type_set_is_array(node_pool.at(array).type_, true)
+			type_pool.edit(node_pool.at(array).type_).is_nullable = type_pool.at(old_expected).is_nullable
+			type_pool.edit((node_pool.at(array).type_ as int)).type_args = ((type_pool.at(old_expected).type_args as int)) as int32
+			// The expected compile-time length must agree with the literal's own
+			// element count. A MISMATCH means the expected type carries a stale
+			// stamped length from an earlier call site of the same unsized
+			// `T[]` parameter (check_function_call's length stamping) — keep the
+			// literal's true count so the call-site conflict check rejects it;
+			// inheriting the stale bound here would silently truncate the
+			// literal to it.
+			if type_pool.at(old_expected).length == 0 || strs.text(node_pool.at((type_pool.at(old_expected).length as int)).value_text) == "\{ints.length(array_values_node_pool.at(array).values)}" {
+				type_pool.edit((node_pool.at(array).type_ as int)).length = ((type_pool.at(old_expected).length as int)) as int32
+			}
+		}
+		case !has_name(type_pool.at((node_pool.at(array).type_ as int)).name) {
+			// Infer element type from first value. A generic element flattens to
+			// its mono name (same as the parse-time `Array<T>`/`T[]` spellings)
+			// so the container sites key one mono (`Box_Cell`, not bare `Box`
+			// whose type args would be lost on this `new Type(name)`).
+			const first_type = value_types.at_or(0, 0)
+			switch {
+				case type_is_array(first_type) == TRI_TRUE {
+					// NESTED array (`[[1, 2], [3, 4]]`, `[[["a"]]]`): every level — the
+					// outer included — becomes a HEAP buffer (a level's slots are
+					// `Array_<T>*` row pointers; the innermost holds scalars), hoisted
+					// to named consts so the build materializes each buffer at a
+					// declaration.
+					const elem = new_type(type_pool.at(first_type).name)
+					type_set_is_array(elem, true)
+					type_set_is_array_heap(elem, true)
+					type_pool.edit(elem).elem = ((type_pool.at(first_type).elem as int)) as int32
+					hoist_array_elements(array, status, elem)
+					node_pool.edit(array).type_ = new_type(type_pool.at(first_type).name) as int32
+					type_set_is_array(node_pool.at(array).type_, true)
+					type_set_is_array_heap(node_pool.at(array).type_, true)
+					type_pool.edit((node_pool.at(array).type_ as int)).elem = elem as int32
+					array_item_type = clone_type(elem)
+					// Materialize the `Array_<T>` header mono for the hoisted row
+					// temps (see check_as_array_of_arrays).
+					instantiate_generic_type(node_pool.at(array).type_, status)
+				}
+				case first_type != 0 {
+					const elem_name = (if has_number(ints.length_or_none(type_pool.at(first_type).type_args)) -> mono_type_name(mixed.object(
+						first_type,
+						REC_TYPE,
+					)) else -> strs.text(type_pool.at(first_type).name).copy())
+					node_pool.edit(array).type_ = new_type(strs.place(elem_name)) as int32
+					type_set_is_array(node_pool.at(array).type_, true)
+					// A tuple element keeps its shape on the outer type so downstream
+					// tuple handling (Case 2 materialization, destructuring
+					// `var [a, b] = pairs.at(i)`) sees the element types.
+					if has_number(ints.length_or_none(type_pool.at(first_type).tuple_types)) {
+						type_pool.edit((node_pool.at(array).type_ as int)).tuple_types = ((type_pool.at(first_type).tuple_types as int)) as int32
+					}
+				}
+			}
+			array_item_type = (if type_pool.at((node_pool.at(array).type_ as int)).elem != 0 -> clone_type(type_pool.at((node_pool.at(array).type_ as int)).elem) else -> new_type(type_pool.at((node_pool.at(array).type_ as int)).name))
+			if has_number(ints.length_or_none(type_pool.at(first_type).tuple_types)) {
+				type_pool.edit(array_item_type).tuple_types = ((type_pool.at(first_type).tuple_types as int)) as int32
+			}
+		}
+		case _ {
+			array_item_type = new_type(type_pool.at((node_pool.at(array).type_ as int)).name)
+		}
+	}
+	if result && type_is_view(old_expected) != TRI_TRUE {
+		own_view_elements(array, array_item_type, status)
+	}
+	{
+		var i4 = 0
+		while i4 < value_types.length; i4 += 1 {
+			const value2 = ints.at(array_values_node_pool.at(array).values, i4)
+			const vt = value_types.at_or(i4, 0)
+			if vt == 0 {
+				continue
+			}
+			// STRUCT_PLAN_3 B4: a value-struct conformer element is accepted —
+			// it boxes into the trait-typed slot (the build materializes the
+			// heap handle; the trait annotation is the marker).
+			check_type_and_value_match(
+				array_item_type,
+				vt,
+				coercion_value(value2, status, array_item_type),
+				status,
+				node_pool.at(value2).start,
+				"array",
+			)
+
+		}
+	}
+	// Owning array elements: the array's scope-exit teardown reclaims each
+	// element's owned fields, so every slot must uniquely own them — a bare
+	// variable element would alias the donor (a double free). Nested literals
+	// skip this: their rows are internal hoisted temps, and each row literal
+	// already ran this check on its own elements.
+	if type_pool.at((node_pool.at(array).type_ as int)).elem == 0 && !array_values_node_pool.at(array).borrows_elements && check_owning_struct_array_elements(
+		array,
+		array_item_type,
+		status,
+	) {
+		result = false
+	}
+	if type_pool.at((node_pool.at(array).type_ as int)).length == 0 {
+		type_pool.edit((node_pool.at(array).type_ as int)).length = new_value_node(
+			-1,
+			"\{ints.length(array_values_node_pool.at(array).values)}",
+			new_type(N_int),
+		) as int32
+	}
+	type_set_is_array(node_pool.at(array).type_, true)
+	return result
+}
+
+pub func check_as_array_or_inferred_tuple__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if (node_pool.at(v).node_type as int) == N_value && (node_pool.at(v).value_text as int) == N_null {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_as_array_or_inferred_tuple__find_2 = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if (if has_name(type_pool.at(t).name) -> (type_pool.at(t).name as int) != N_null else -> false) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func check_as_array_or_inferred_tuple__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if (if has_name(type_pool.at(t).name) -> (type_pool.at(t).name as int) != N_null else -> false) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func check_as_array_or_inferred_tuple__every = (
+	List<int> list,
+	int first_meaningful,
+	out bool
+) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if !(same_type_shape(t, first_meaningful)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func check_as_array_or_inferred_tuple__map_each = (
+	List<int> meaningful,
+	int t,
+	int _i,
+	out int
+) {
+	var kept = 0
+	if !has_name(type_pool.at(t).name) || (type_pool.at(t).name as int) == N_null {
+		return (if keep(ref kept, meaningful.at_or(0, 0)) != 0 -> kept else -> new_type(N_int))
+	}
+	return t
+}
+
+pub func check_as_array_or_inferred_tuple__map = (List<int> list, List<int> meaningful, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		ints.push(made, check_as_array_or_inferred_tuple__map_each(meaningful, list.at_or(i, 0), i))
+	}
+	return made
+}

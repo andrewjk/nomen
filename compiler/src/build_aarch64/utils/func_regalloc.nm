@@ -1,0 +1,252 @@
+import System
+import check::utils
+import nir
+import nodes
+import runtime
+
+// Whole-function register allocation (ASM_PLAN phase 4).
+//
+// Before a function body is built, analyze it ONCE (lowered to the canonical
+// NIR — see src/nir/) and reserve callee-saved registers for the hottest
+// scalar LOCALS and PARAMS for the ENTIRE function: every read/write of a
+// promoted variable hits the register instead of an `ldr/str [x29, #off]`
+// pair, with no loop-entry load / loop-exit store brackets (the per-loop
+// promotion in build_for_loop_node / build_while_loop_node remains for
+// loop-local hotness the function-level pass doesn't capture).
+//
+// Soundness model:
+// - Callee-saved registers (x23-x28, d8-d15) survive calls, so a promoted
+//   value is live across `bl` without spilling. The prologue/epilogue save +
+//   restore machinery keys off `status.callee_saved_regs_used`, which this
+//   pass seeds before the body build; loops and Buffer data-pointer caches
+//   claim registers from the same pool minus these.
+// - The binding is seeded into `status.register_allocations` BEFORE the body
+//   builds, so the variable's declaration initializer (emit_var_store),
+//   assignments, and reads all mv through the register-aware paths. The
+//   stack slot still allocated by the declaration stays as a dead home slot
+//   (emit_var_address flushes the register to it before any address-take).
+// - Promoted PARAMS initialize their register in the prologue instead of
+//   spilling to the home slot: `mov xN, xArg` / `fmov dN, xArg` (8-byte
+//   params), or the ordinary spill plus a width-aware load for sub-word
+//   params (the slot load zero-extends exactly like a body read would).
+// - ESCAPES exclude a variable or param from promotion:
+//   - passed to a `ref` parameter anywhere in the function (the callee may
+//     write the caller's slot through the pointer; the register copy would go
+//     stale). The checker stamps `ref_param_indices` on call nodes; the NIR
+//     carries those indices on lowered calls.
+//   - its address taken / used as an access target (NIR traffic marks).
+//   - the name is declared more than once anywhere in the function (shadowed
+//     declarations would share the register) or — for a local — collides
+//     with a parameter of the function.
+//   - (params) not a clean scalar type: array/view/ref/nullable modifiers,
+//     variadic, and fat `string` pair-ABI params all keep their existing
+//     conventions; struct/trait/enum/class params ride the x19-x22 pool.
+// - Reads come from the NIR traffic analysis (src/nir/traffic.ts), which
+//   sees every control region and records raw read counts plus
+//   loop-nesting-weighted counts and address-take marks. Eligibility keys
+//   off RAW reads; ranking is raw-frequency first with weight breaking ties.
+// - Sub-word scalars (bool/char/int8/int16/int32) are promoted like the loop
+//   pass: all register traffic is full-width `mov`s of already zero-extended
+//   values, and the declaration's `emit_var_store` initializes the register
+//   directly (no sub-word slot load is ever needed).
+//
+// Caps deliberately leave registers for the loop pass and Buffer data caches
+// (x27/x28 + d12-d15) so inner-loop codegen doesn't regress.
+pub var X_POOL = 0
+pub var D_POOL = 0
+// Whole-function promotion caps; the rest of the pools stay available to
+//  loop promotion and Buffer data-pointer caches.
+pub const MAX_X_REGS = 4
+pub const MAX_D_REGS = 4
+// A whole-function promotion amortizes its prologue save + epilogue restore
+//  across every use in the function; below this many reads it rarely pays.
+pub const MIN_READS = 4
+
+pub func init_build_aarch64_func_regalloc = () {
+	X_POOL = strs.of_places(N_x23, N_x24, N_x25, N_x26, N_x27, N_x28)
+	D_POOL = strs.of_places(N_d8, N_d9, N_d10, N_d11, N_d12, N_d13, N_d14, N_d15)
+}
+
+pub func is_clean_scalar_type = (int t, out bool) {
+	return !(!has_name(type_pool.at(t).name)) && strs.includes_place(
+		SCALAR_TYPES,
+		type_pool.at(t).name,
+	) && type_is_array(t) != TRI_TRUE && type_is_view(t) != TRI_TRUE && !type_pool.at(t).is_ref && !type_pool.at(t).is_nullable
+}
+
+// Plan whole-function promotions for a function body. Returns a fresh
+// name→register map (empty when nothing is worth promoting); the caller seeds
+// it into `status.register_allocations` and `status.callee_saved_regs_used`
+// before building the body. Params and locals compete for the same register
+// pools, hottest first. Pass `nir` to reuse an already-lowered canonical IR
+// (build_function_node lowers once and shares it with the emission path)
+// instead of re-lowering the AST here.
+pub func plan_function_promotions = (int func_, int nir = 0, out int) {
+	var kept = NO_INT
+	var kept2 = NO_INT
+	const parts_ = (if nir != 0 -> analyze_traffic(nir) else -> analyze_function(func_))
+	const int variables = traffic_report_pool.at(parts_).variables
+	const int decl_counts = traffic_report_pool.at(parts_).decl_counts
+	const int decls = traffic_report_pool.at(parts_).decls
+	const int ref_arg_names = traffic_report_pool.at(parts_).ref_arg_names
+	var address_taken = Dict()
+	var entry = dicts.next(variables, -1)
+	while entry >= 0; entry = dicts.next(variables, entry) {
+		const name = dicts.key_id(variables, entry)
+		const info = dicts.value(variables, entry)
+		if variable_traffic_pool.at(info).address_taken {
+			address_taken.add_id(name)
+		}
+	}
+	var brief1 = LentStrs(id = 0)
+	const param_names = dict_plus_all(
+		Dict(),
+		strs.places(brief1.hold(struct_copy_ctor_args__map(node_shared_pool.at(func_).params))),
+	)
+	const candidates = ints.new()
+	const lent_candidates = LentInts(id = candidates)
+	// Clean scalar declarations only — names without a promotable recorded
+	// type are never candidates (decl order drives deterministic tie-breaks).
+	var i = 0
+	while i < ints.length(decls); i += 1 {
+		const decl = ints.at(decls, i)
+		if !is_clean_scalar_type(with_type_name(
+			copy_type(decl_entry_pool.at(decl).modifiers),
+			decl_entry_pool.at(decl).type_name,
+		)) {
+			continue
+		}
+		const int name2 = decl_entry_pool.at(decl).name
+		if (if keep(
+			ref kept,
+			dicts.number_id(decl_counts, name2),
+		) != NO_INT -> kept else -> 0) != 1 {
+			continue
+		}
+		if param_names.has_id(name2) {
+			continue
+		}
+		if dicts.has_id(ref_arg_names, name2) {
+			continue
+		}
+		if address_taken.has_id(name2) {
+			continue
+		}
+		const r = dicts.get_id(variables, name2)
+		if r == 0 || variable_traffic_pool.at(r).reads < MIN_READS {
+			continue
+		}
+		ints.push(
+			candidates,
+			make_candidate2(
+				name = name2,
+				reads = variable_traffic_pool.at(r).reads,
+				weight = variable_traffic_pool.at(r).weighted_reads,
+				type_name = (decl_entry_pool.at(decl).type_name as int),
+			),
+		)
+	}
+	// Scalar params are promotion candidates too: the value arrives in a
+	// param register (or overflow slot) and would otherwise be spilled to a
+	// frame slot that every body read reloads. Struct-ish params keep their
+	// x19-x22 callee-saved pool; only clean scalars take this path.
+	const int list = node_shared_pool.at(func_).params
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		const param = ints.at(list, i2)
+		if parameter_node_pool.at(param).is_variadic {
+			continue
+		}
+		if !is_clean_scalar_type(node_pool.at(param).type_) {
+			continue
+		}
+		if (if keep(
+			ref kept2,
+			dicts.number_id(decl_counts, node_pool.at(param).name),
+		) != NO_INT -> kept2 else -> 0) != 0 {
+			continue
+		}
+		if dicts.has_id(ref_arg_names, node_pool.at(param).name) {
+			continue
+		}
+		if address_taken.has_id(node_pool.at(param).name) {
+			continue
+		}
+		const r2 = dicts.get_id(variables, node_pool.at(param).name)
+		if r2 == 0 || variable_traffic_pool.at(r2).reads < MIN_READS {
+			continue
+		}
+		ints.push(
+			candidates,
+			make_candidate2(
+				name = (node_pool.at(param).name as int),
+				reads = variable_traffic_pool.at(r2).reads,
+				weight = variable_traffic_pool.at(r2).weighted_reads,
+				type_name = (type_pool.at((node_pool.at(param).type_ as int)).name as int),
+			),
+		)
+	}
+	if ints.length(candidates) == 0 {
+		return dicts.new()
+	}
+	// Hottest first by RAW reads — the ranking the suite's benchmarks were
+	// tuned around. Loop-nesting WEIGHT breaks ties between equal raw counts
+	// (an equal-read variable inside a loop executes far more often); a
+	// weight-first A/B (nbody −~1%, spectral-norm −~0.6%, rest neutral) showed
+	// raw frequency beats structural frequency once eligibility already
+	// demands MIN_READS, so weighting only refines ties here. Raw count,
+	// weight, declaration order — V8 sort is stable, so this is
+	// deterministic.
+	const unused2 = plan_function_promotions__sort(candidates)
+	const result = dicts.new()
+	var x_used = 0
+	var d_used = 0
+	var i3 = 0
+	while i3 < ints.length(candidates); i3 += 1 {
+		const c = ints.at(candidates, i3)
+		if strs.includes_place(ALL_FLOAT_TYPES, candidate2_pool.at(c).type_name) {
+			if d_used >= MAX_D_REGS {
+				continue
+			}
+			const unused3 = dicts.set_id(
+				result,
+				candidate2_pool.at(c).name,
+				strs.place_at(D_POOL, bump(ref d_used, 1)),
+			)
+		} else {
+			if x_used >= MAX_X_REGS {
+				continue
+			}
+			const unused4 = dicts.set_id(
+				result,
+				candidate2_pool.at(c).name,
+				strs.place_at(X_POOL, bump(ref x_used, 1)),
+			)
+		}
+	}
+	return result
+}
+
+pub func plan_function_promotions__sort = (int list, out int) {
+	var kept = NO_INT
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (if keep(
+				ref kept,
+				candidate2_pool.at(b).reads - candidate2_pool.at(a).reads,
+			) != 0 -> kept else -> candidate2_pool.at(b).weight - candidate2_pool.at(a).weight) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}

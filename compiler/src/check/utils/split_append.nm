@@ -1,0 +1,363 @@
+import System
+import nodes
+import runtime
+
+// What a split append may call, for the pass that runs before types are known.
+pub var APPEND_NAMES = 0
+pub var ARITHMETIC__split_append = 0
+
+pub func init_split_append = () {
+	APPEND_NAMES = strs.of_places(
+		N_append_char,
+		N_append_fixed,
+		N_append_float,
+		N_append_int,
+		N_append_padded,
+		N_append_padded_int,
+		N_append_string_view,
+	)
+	var brief1 = LentStrs(id = 0)
+	ARITHMETIC__split_append = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_840,
+			N_841,
+			N_981,
+			N_992,
+			N_993,
+			N_1025,
+			N_1026,
+			N_1027,
+			N_1023,
+			N_1024,
+		)),
+	)
+}
+
+// An interpolated string appended to a `StringBuilder` goes in piece by piece:
+//
+//     sb.append("\{id}: \{name:>8}\n")
+//
+// is checked as
+//
+//     sb.append_int(id)
+//     sb.append_string_view(": ")
+//     Format.append_padded(ref sb, name, 8)
+//     sb.append_char('\n')
+//
+// Building the text first makes a string for each argument with a format
+// spec and one for the whole, all freed once their bytes are copied.
+//
+// Only for arguments that read variables and fields, and do arithmetic on
+// them: a call could read the builder, or leave the function early (`try`),
+// after the pieces before it went in. An argument that names the builder
+// is left alone for the same reason. A view can't point into the builder:
+// `to_string` and `take_since` give their bytes away.
+//
+// JavaScript appends to a string, so has nothing to gain.
+//
+// Returns the statements to put in place of `statement`, unchecked, or
+// undefined to keep it.
+pub func split_append = (int statement, int status, out int) {
+	if (status_pool.at(status).arch as int) == N_js || (node_pool.at(statement).node_type as int) != N_access {
+		return 0
+	}
+	const int target = node_pool.at(statement).target
+	const access = method_call__split_append(statement, N_append)
+	if access == 0 {
+		return 0
+	}
+	const call = ints.at(node_shared_pool.at(access).params, 0)
+	if ints.length(node_shared_pool.at(access).params) != 1 || (node_pool.at(call).node_type as int) != N_func_call {
+		return 0
+	}
+	if !strs.text(node_pool.at(call).name).starts_with(INTERP_PREFIX) || has_number(strs.length_or_none(node_extra_pool.at(access).param_names)) {
+		return 0
+	}
+	const builder = root_name__split_append(target)
+	if !has_text(builder) || !is_plain__split_append(
+		checked_type(target, status),
+		N_StringBuilder,
+	) {
+		return 0
+	}
+	const literals_ = literal_pieces(
+		strs.text(node_pool.at(ints.at(node_shared_pool.at(call).params, 0)).value_text).copy(),
+		ints.length(node_shared_pool.at(call).params) - 1,
+	)
+	if literals_ == 0 {
+		return 0
+	}
+	const start = node_pool.at(statement).start
+	const steps = ints.brief(ints.new())
+	{
+		var i = 0
+		while i < strs.length(literals_); i += 1 {
+			if i > 0 {
+				const arg = ints.at(node_shared_pool.at(call).params, i)
+				const step_ = argument_piece(
+					arg,
+					ints.at(function_call_node_pool.at(call).format_specs, i - 1),
+					strs.find_place(builder),
+					status,
+				)
+				if step_ == 0 {
+					return 0
+				}
+				if piece_pool.at(step_).format {
+					const format_call_ = new_access_function_call_node(
+						start,
+						piece_pool.at(step_).name,
+						0,
+						ints.extend(
+							ints.with(ints.new(), clone_node(target)),
+							piece_pool.at(step_).values,
+						),
+					)
+					put_node_ref_param_indices(format_call_, ints.with(ints.new(), 0))
+					ints.push(
+						steps,
+						new_access_node(start, new_value_node(start, "Format"), format_call_),
+					)
+				} else {
+					split_append__append(
+						start,
+						steps,
+						target,
+						piece_pool.at(step_).name,
+						ints.at(piece_pool.at(step_).values, 0),
+					)
+				}
+			}
+			const text_place = strs.place_at(literals_, i)
+			const text = strs.text(text_place).copy()
+			if text_place == 1 {
+				continue
+			}
+			const char_ = char_literal(text)
+			if has_text(char_) {
+				split_append__append(
+					start,
+					steps,
+					target,
+					N_append_char,
+					new_value_node(start, char_, new_type(N_char, true)),
+				)
+			} else {
+				split_append__append(
+					start,
+					steps,
+					target,
+					N_append_string_view,
+					new_value_node(start, "\"\{text}\"", new_type(N_string, true)),
+				)
+			}
+
+		}
+	}
+	return (if ints.length(steps) != 0 -> steps else -> 0)
+}
+
+pub func split_append__append = (int start, int steps, int target, int name, int value) {
+	const append_call = new_access_function_call_node(start, name, 0, ints.with(ints.new(), value))
+	ints.push(steps, new_access_node(start, clone_node(target), append_call))
+}
+
+// How to append one argument, or undefined when it has to be rendered before the rest.
+pub func argument_piece = (int arg, int spec, int builder, int status, out int) {
+	const int target = node_pool.at(arg).target
+	const wrap_ = method_call__split_append(arg, N_to_string)
+	if wrap_ == 0 || ints.length(node_shared_pool.at(wrap_).params) != 0 || !only_reads__split_append(
+		target,
+		builder,
+	) {
+		return 0
+	}
+	const type_ = checked_type(target, status)
+	const info = (if type_ != 0 && is_plain__split_append(
+		type_,
+		type_pool.at(type_).name,
+	) -> get_built_in_type(type_pool.at(type_).name) else -> 0)
+	const is_text = (type_pool.at(type_).name as int) == N_string && type_is_array(type_) != TRI_TRUE && !type_pool.at(type_).is_nullable && !type_pool.at(type_).is_ref
+	if !is_text && (info == 0 || (built_in_type_info_pool.at(info).kind as int) == N_func) {
+		return 0
+	}
+	const int_value = (if (built_in_type_info_pool.at(info).kind as int) == N_int && ((built_in_type_info_pool.at(info).signed_ as int) == TRI_TRUE || (if built_in_type_info_pool.at(info).bits != NO_INT -> built_in_type_info_pool.at(info).bits else -> 64) < 64) -> (if (type_pool.at(type_).name as int) == N_int -> target else -> new_cast_node(
+		node_pool.at(target).start,
+		target,
+		new_type(N_int),
+	)) else -> 0)
+	if spec == 0 {
+		if is_text {
+			return make_piece_name_values(
+				name = N_append_string_view,
+				values = ints.with(ints.brief(ints.new()), target),
+			)
+		}
+		if int_value != 0 {
+			return make_piece_name_values(
+				name = N_append_int,
+				values = ints.with(ints.brief(ints.new()), int_value),
+			)
+		}
+		if (type_pool.at(type_).name as int) == N_float {
+			return make_piece_name_values(
+				name = N_append_float,
+				values = ints.with(ints.brief(ints.new()), target),
+			)
+		}
+		if (type_pool.at(type_).name as int) == N_char {
+			return make_piece_name_values(
+				name = N_append_char,
+				values = ints.with(ints.brief(ints.new()), target),
+			)
+		}
+		return make_piece_name_values(
+			name = N_append_string_view,
+			values = ints.with(ints.brief(ints.new()), arg),
+		)
+	}
+	const errors = ints.length(status_pool.at(status).errors)
+	const lowered = check_format_spec_arg(arg, spec, status)
+	const int format_call_ = node_pool.at(lowered).access
+	// (A bad spec is reported when the whole argument is checked.)
+	ints.truncate(status_pool.at(status).errors, errors)
+	if lowered == 0 || format_call_ == 0 {
+		return 0
+	}
+	const int name = node_pool.at(format_call_).name
+	const int params = node_shared_pool.at(format_call_).params
+	if name == N_float_fixed {
+		return make_piece(format = true, name = N_append_fixed, values = params)
+	}
+	if name == N_pad && ints.at(params, 0) == arg {
+		if is_text {
+			return make_piece(
+				format = true,
+				name = N_append_padded,
+				values = ints.with(ints.with(ints.brief(ints.new()), target), ints.at(params, 1)),
+			)
+		}
+		if int_value != 0 {
+			return make_piece(
+				format = true,
+				name = N_append_padded_int,
+				values = ints.with(
+					ints.with(ints.brief(ints.new()), int_value),
+					ints.at(params, 1),
+				),
+			)
+		}
+		return make_piece(format = true, name = N_append_padded, values = params)
+	}
+	return make_piece_name_values(
+		name = N_append_string_view,
+		values = ints.with(ints.brief(ints.new()), lowered),
+	)
+}
+
+// The call a node makes, if it calls a method of that name.
+pub func method_call__split_append = (int node, int name, out int) {
+	if (node_pool.at(node).node_type as int) != N_access {
+		return 0
+	}
+	const int access = node_pool.at(node).access
+	if (node_pool.at(access).node_type as int) != N_access_func || name != (node_pool.at(access).name as int) {
+		return 0
+	}
+	return access
+}
+
+// The type of an expression checked on a copy, or undefined if it has an error.
+pub func checked_type = (int node, int status, out int) {
+	var kept = NO_INT
+	const copy_ = clone_node(node)
+	const errors = ints.length(status_pool.at(status).errors)
+	const warnings = (if keep(
+		ref kept,
+		ints.length_or_none(status_pool.at(status).warnings),
+	) != NO_INT -> kept else -> 0)
+	const ok = check_node(copy_, status) && ints.length(status_pool.at(status).errors) == errors
+	ints.truncate(status_pool.at(status).errors, errors)
+	if status_pool.at(status).warnings != 0 {
+		ints.truncate(status_pool.at(status).warnings, warnings)
+	}
+	return (if ok -> type_from_value_node(copy_, status) else -> 0)
+}
+
+pub func is_plain__split_append = (int type_, int name, out bool) {
+	if name != (type_pool.at(type_).name as int) {
+		return false
+	}
+	return type_is_array(type_) != TRI_TRUE && type_is_view(type_) != TRI_TRUE && !type_pool.at(type_).is_nullable && !type_pool.at(type_).is_pointer
+}
+
+// The variable a name or a chain of fields starts from.
+pub func root_name__split_append = (int node, out string) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		return strs.text(node_pool.at(node).value_text).copy()
+	}
+	if (node_pool.at(node).node_type as int) != N_access {
+		return NO_STR.copy()
+	}
+	const int target = node_pool.at(node).target
+	const int access = node_pool.at(node).access
+	return (if (node_pool.at(access).node_type as int) == N_access_field -> root_name__split_append(target) else -> NO_STR.copy())
+}
+
+// Whether an expression only reads variables, other than the builder's, and combines numbers.
+pub func only_reads__split_append = (int node, int builder, out bool) {
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			return builder != (node_pool.at(node).value_text as int)
+		}
+		case N_access {
+			if (node_pool.at((node_pool.at(node).access as int)).node_type as int) != N_access_field {
+				return false
+			}
+			return only_reads__split_append(node_pool.at(node).target, builder)
+		}
+		case N_op {
+			if !dicts.has_id(ARITHMETIC__split_append, operation_node_pool.at(node).op) {
+				return false
+			}
+		}
+		case N_cast, N_grouped {
+		}
+		case _ {
+			return false
+		}
+	}
+	var brief1 = LentInts(id = 0)
+	return only_reads__split_append__every(brief1.hold(child_nodes(node)), builder)
+}
+
+pub func only_reads__split_append__every = (int list, int builder, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if !(only_reads__split_append(child, builder)) {
+			return false
+		}
+	}
+	return true
+}
+
+// The text around the arguments, one more piece than there are arguments, as
+// it was written (escapes and all). Undefined when the text itself holds a
+// `%s`, which the parser's pattern can't tell from an argument.
+pub func literal_pieces = (string pattern, int args, out int) {
+	if !regexes.test(regex(135, "^\"[^]*\"$", ""), pattern) || pattern.starts_with("\"\"\"") {
+		return 0
+	}
+	const pieces = strs.brief(text_split(text_slice(pattern, 1, -1), "%s"))
+	return (if strs.length(pieces) == (args + 1) -> pieces else -> 0)
+}
+
+// A single character's literal, for the characters both kinds of literal spell alike.
+pub func char_literal = (string text, out string) {
+	return (if regexes.test(
+		regex(136, "^(?:[ -!#-&(-[\\]-~]|\\\\[nt])$", ""),
+		text,
+	) -> "'\{text}'" else -> NO_STR.copy())
+}

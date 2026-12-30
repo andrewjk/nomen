@@ -1,0 +1,181 @@
+import System
+import nodes
+import runtime
+
+// Apply every fact `condition` proves when it evaluates to `truth` onto
+// `status`: flow bounds (comparisons, zero-guards, length equalities) and
+// nullability (`x != null` / `x == null`). One walker for every place a
+// condition's outcome is known — the `if` body (true), the `else` body
+// (false), the code after an arm that always exits, a `while` body (true),
+// and the right operand of `&&` (left true) / `||` (left false).
+//
+// Shapes:
+//   - `(c)` is `c`; `!c` flips `truth`.
+//   - true `a && b` proves both; false `a || b` proves both negated (De
+//     Morgan). True `||` / false `&&` prove nothing (either side may hold).
+//   - a leaf comparison applies its bound (true) or its negation (false).
+//   - a null check narrows the path non-null on the side where it cannot be
+//     null, and marks it may-be-null on the other.
+pub func narrow_condition = (int condition, int status, bool truth, int options = 0) {
+	const options2 = if options == 0 -> make_narrow_options() else -> options
+	if (node_pool.at(condition).node_type as int) == N_grouped {
+		narrow_condition(node_pool.at(condition).value, status, truth, options2)
+		return
+	}
+	if (node_pool.at(condition).node_type as int) == N_if && has_name(if_else_node_pool.at(condition).short_circuit) {
+		// `a && b` / `a || b` lowered to an `if` (check_operation_node).
+		const iff = condition
+		const is_and = (if_else_node_pool.at(iff).short_circuit as int) == N_985
+		if is_and == truth {
+			const arm = (if is_and -> (if_else_node_pool.at(iff).if_branch as int) else -> (node_shared_pool.at(iff).else_branch as int))
+			const int right = node_pool.at(ints.at(node_shared_pool.at(arm).statements, 0)).value
+			narrow_condition(node_shared_pool.at(iff).condition, status, truth, options2)
+			if right != 0 {
+				forget_globals_in_condition(right, status)
+			}
+			if right != 0 {
+				narrow_condition(right, status, truth, options2)
+			}
+		}
+		return
+	}
+	if (node_pool.at(condition).node_type as int) == N_op {
+		const op = condition
+		if (operation_node_pool.at(op).op as int) == N_1028 {
+			narrow_condition(node_pool.at(op).right_value, status, !truth, options2)
+			return
+		}
+		if (operation_node_pool.at(op).op as int) == N_985 || (operation_node_pool.at(op).op as int) == N_984 {
+			// `&&` true / `||` false: each operand's outcome is known.
+			if ((operation_node_pool.at(op).op as int) == N_985) == truth {
+				narrow_condition(node_pool.at(op).left_value, status, truth, options2)
+				forget_globals_in_condition(node_pool.at(op).right_value, status)
+				narrow_condition(node_pool.at(op).right_value, status, truth, options2)
+				// `i != n && i <= n` says as much as the other way round.
+				if !has_call__narrow_condition(op) {
+					const list = unequal_terms(node_pool.at(op).left_value, truth)
+					var i = 0
+					while i < list.length; i += 1 {
+						const unequal = list.at_or(i, 0)
+						tighten_unequal(unequal, status)
+					}
+				}
+			}
+			return
+		}
+	}
+	const null_check = get_null_check_var(condition, status)
+	if null_check != 0 {
+		// `x != null` true, or `x == null` false: the path holds a value.
+		const non_null = name_is_null_check_rec_pool.at(null_check).is_null_check != truth
+		if non_null {
+			// findLast: the innermost declaration wins (mirrors the read path).
+			const decl = narrow_condition__find_last(status_pool.at(status).values, null_check)
+			if decl != 0 {
+				stack_value_pool.edit(decl).is_null = false
+			}
+			if dicts.has_id(
+				status_pool.at(status).null_paths,
+				name_is_null_check_rec_pool.at(null_check).name,
+			) {
+				status_pool.edit(status).null_paths = dicts.duplicate(status_pool.at(status).null_paths) as int32
+				const unused = dicts.delete_id(
+					status_pool.at(status).null_paths,
+					name_is_null_check_rec_pool.at(null_check).name,
+				)
+			}
+		} else {
+			status_pool.edit(status).null_paths = dicts.duplicate(status_pool.at(status).null_paths) as int32
+			const unused2 = dicts.add_id(
+				status_pool.at(status).null_paths,
+				name_is_null_check_rec_pool.at(null_check).name,
+			)
+		}
+		return
+	}
+	if truth {
+		apply_bounds(condition, status, !(!narrow_options_pool.at(options2).is_loop))
+	} else {
+		apply_negated_bounds(condition, status, !(!narrow_options_pool.at(options2).refine))
+	}
+	forget_globals_in_condition(condition, status, condition)
+}
+
+pub func narrow_condition__find_last = (int list, int null_check, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (name_is_null_check_rec_pool.at(null_check).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Snapshot every value's nullability (plus the may-be-null path set), for a
+// TRANSIENT narrowing — a short-circuit operand — that is restored after.
+pub func snapshot_null_state = (int status, out int) {
+	const values = dicts.brief(dicts.new())
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		const unused = dicts.set_id(
+			values,
+			mixed.object(v, REC_STACK_VALUE),
+			(if stack_value_pool.at(v).is_null -> 1 else -> 0),
+		)
+	}
+	return make_values_null_paths_rec_values_null_paths(
+		values = values,
+		null_paths = (status_pool.at(status).null_paths as int),
+	)
+}
+
+pub func restore_null_state = (int status, int snap) {
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if dicts.has_id(
+			values_null_paths_rec_pool.at(snap).values,
+			mixed.object(v, REC_STACK_VALUE),
+		) {
+			stack_value_pool.edit(v).is_null = dicts.tri_id(
+				values_null_paths_rec_pool.at(snap).values,
+				mixed.object(v, REC_STACK_VALUE),
+			) == TRI_TRUE
+		}
+	}
+	status_pool.edit(status).null_paths = ((values_null_paths_rec_pool.at(snap).null_paths as int)) as int32
+}
+
+// The comparisons in `condition` that say, by its outcome, that two values differ.
+pub func unequal_terms = (int condition, bool truth, mv out List<int>) {
+	if (node_pool.at(condition).node_type as int) != N_op {
+		return List<int>()
+	}
+	const op = strs.text(operation_node_pool.at(condition).op).copy()
+	const int left_value = node_pool.at(condition).left_value
+	const int right_value = node_pool.at(condition).right_value
+	if op == (if truth -> "&&" else -> "||") {
+		return list_joined(unequal_terms(left_value, truth), unequal_terms(right_value, truth))
+	}
+	return if op == (if truth -> "!=" else -> "==") -> list_of(condition) else -> List<int>()
+}
+
+// Whether `node` runs code that may change what an earlier operand compared.
+pub func has_call__narrow_condition = (int node, out bool) {
+	var brief1 = LentInts(id = 0)
+	return (node_pool.at(node).node_type as int) == N_func_call || (node_pool.at(node).node_type as int) == N_access_func || has_call__narrow_condition__some(brief1.hold(child_nodes(node)))
+}
+
+pub func has_call__narrow_condition__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if has_call__narrow_condition(ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}

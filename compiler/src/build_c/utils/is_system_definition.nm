@@ -1,0 +1,182 @@
+import System
+import build_common
+import runtime
+
+pub var system_origin_caches = 0
+
+pub func init_build_c_is_system_definition = () {
+	system_origin_caches = dicts.new()
+}
+
+// Whether a type's origin is entirely within the System library: a primitive,
+// or a System struct whose own concrete type arguments are all System-origin
+// (so `Buffer<int>` / `List<int>` are System, but `List<UserType>` is not).
+// Memoized per build (see system_origin_cache).
+pub func type_origin_is_system = (int name, int structs, int cache_, out bool) {
+	const cached = dicts.tri_id(cache_, name)
+	if cached != 0 {
+		return cached == TRI_TRUE
+	}
+	const unused = dicts.set_id(cache_, name, (if false -> 1 else -> 0))
+	var result = false
+	if is_built_in_type(name) {
+		result = true
+	} else {
+		const s = structs_named(structs, name).at_or(0, 0)
+		if s != 0 && (node_shared_pool.at(s).is_library as int) == TRI_TRUE {
+			if struct_node_pool.at(s).source_type_args == 0 || ints.length(struct_node_pool.at(s).source_type_args) == 0 {
+				result = true
+			} else {
+				result = type_origin_is_system__every(
+					struct_node_pool.at(s).source_type_args,
+					structs,
+					cache_,
+				)
+			}
+		}
+	}
+	const unused2 = dicts.set_id(cache_, name, (if result -> 1 else -> 0))
+	return result
+}
+
+pub func type_origin_is_system__every = (int list, int structs, int cache_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arg = ints.at(list, i)
+		if !(type_origin_is_system(type_pool.at(arg).name, structs, cache_)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func system_origin_cache = (int structs, out int) {
+	const c = dicts.get_id(system_origin_caches, structs)
+	if c != 0 {
+		return c
+	}
+	const fresh_ = dicts.new()
+	const unused = dicts.set_id(system_origin_caches, structs, fresh_)
+	return fresh_
+}
+
+// Whether a top-level definition belongs in the precompilable System
+// translation unit (`system.o`).
+//
+//  - Non-generic System code (Console, int_to_string, traits, runtime) → system.
+//  - Generics monomorphized with ONLY System type args (`Buffer<int>`,
+//    `List<int>`) → system. These are identical across every program that uses
+//    them, so the canonical prebuild instantiates them and they live in the one
+//    cached object. (Required in particular because non-generic System code
+//    like BigInt embeds `Buffer<int>` by value.)
+//  - Generics with any user type arg (`List<Animal>`) → user TU.
+//  - Tuples (`_Tuple_…`) → user TU: auto-generated per use, and the only
+//    non-generic System user of tuples is GUI code (Controls), which is
+//    excluded from system.o anyway.
+//  - All user code → user TU.
+//
+// Struct methods ride along with their mv struct's classification.
+pub func is_system_definition = (int node, int structs, int system_set = 0, out bool) {
+	if (node_pool.at(node).node_type as int) == N_func {
+		const f = node
+		if (node_shared_pool.at(f).is_library as int) != TRI_TRUE {
+			return false
+		}
+		// A specialization is per-PROGRAM code: it is created while checking
+		// the program that needs it, so only the canonical System build (which
+		// created its own) may claim one — user builds emit every specialization
+		// into the user TU (see should_emit_definition's system-mode pass).
+		if function_node_pool.at(f).is_specialization {
+			return false
+		}
+		return true
+	}
+	if (node_pool.at(node).node_type as int) == N_struct {
+		const s = node
+		// When the set of structs in the precompiled system.o is known (user-TU
+		// builds), a struct is System iff it's in that set. This is exact: any
+		// generic/tuple the canonical didn't instantiate (e.g. `Buffer<float>`,
+		// `_Tuple_int_string_bool`) falls through to the user TU.
+		if system_set != 0 {
+			return dicts.has_id(system_set, node_pool.at(s).name)
+		}
+		// Otherwise (the canonical system-TU build itself, where the set is
+		// being produced) use the origin rule.
+		if (node_shared_pool.at(s).is_library as int) != TRI_TRUE {
+			if strs.text(node_pool.at(s).name).starts_with("_Tuple_") && ints.length(node_extra_pool.at(s).fields) > 0 {
+				const cache_ = system_origin_cache(structs)
+				return is_system_definition__every(node_extra_pool.at(s).fields, structs, cache_)
+			}
+			return false
+		}
+		if struct_node_pool.at(s).source_type_args == 0 || ints.length(struct_node_pool.at(s).source_type_args) == 0 {
+			return true
+		}
+		const cache_2 = system_origin_cache(structs)
+		return type_origin_is_system__every(
+			struct_node_pool.at(s).source_type_args,
+			structs,
+			cache_2,
+		)
+	}
+	if (node_pool.at(node).node_type as int) == N_enum {
+		const e = node
+		if (node_shared_pool.at(e).is_library as int) == TRI_TRUE {
+			return true
+		}
+		if system_set != 0 {
+			return dicts.has_id(system_set, node_pool.at(e).name)
+		}
+		// Canonical system-TU build: the only non-library CONCRETE enums in
+		// this parse are monomorphizations created for System signatures
+		// (`out Result<bool, FileError>` on File.open) — the prebuilt object
+		// must provide them, since System method bodies construct them.
+		return !node_extra_pool.at(e).is_generic
+	}
+	if (node_pool.at(node).node_type as int) == N_trait || (node_pool.at(node).node_type as int) == N_bitset {
+		return (node_shared_pool.at(node).is_library as int) == TRI_TRUE
+	}
+	if (node_pool.at(node).node_type as int) == N_declare {
+		return (node_shared_pool.at(node).is_library as int) == TRI_TRUE
+	}
+	return false
+}
+
+pub func is_system_definition__every = (int list, int structs, int cache_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if !(type_origin_is_system(
+			type_pool.at((node_pool.at(f2).type_ as int)).name,
+			structs,
+			cache_,
+		)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether a node should be emitted under the current build's `emit_mode`:
+// "system" → only system definitions; "user" → everything else; "all" → all.
+pub func should_emit_definition = (
+	int node,
+	int emit_mode,
+	int structs,
+	int system_set = 0,
+	out bool
+) {
+	if emit_mode == N_system {
+		// The canonical System build emits the specializations IT created
+		// (library-internal generic calls); user builds route all
+		// specializations to their own TU.
+		if (node_pool.at(node).node_type as int) == N_func && (node_shared_pool.at(node).is_library as int) == TRI_TRUE && function_node_pool.at(node).is_specialization {
+			return true
+		}
+		return is_system_definition(node, structs, system_set)
+	}
+	if emit_mode == N_user {
+		return !is_system_definition(node, structs, system_set)
+	}
+	return true
+}

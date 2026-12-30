@@ -1,0 +1,794 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub var ORDERINGS = 0
+pub const STAND_IN = "__bound_"
+// What a body does wrong when it treats a value that can own memory as one that can't.
+pub var OWNERSHIP_ERRORS = 0
+
+pub func init_type_bounds = () {
+	ORDERINGS = dicts.of_keys(N_986, N_987, N_988, N_989)
+	OWNERSHIP_ERRORS = dicts.of_keys(
+		N_borrowed_parameter_transfer,
+		N_cannot_copy_string,
+		N_element_read_needs_copy,
+		N_instantiates_owning_type,
+		N_missing_mv_keyword,
+	)
+}
+
+pub func has_bounds = (int node, out bool) {
+	return has_bounds__some(node_extra_pool.at(node).type_param_bounds)
+}
+
+pub func has_bounds__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const bounds = ints.at(list, i)
+		if strs.length(bounds) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Each bound must be a trait the declaration can see: like a conformance
+// clause, it can't name an `internal` trait of another package (System's
+// derived `ChannelElement`).
+pub func check_bound_names = (int node, int status) {
+	const list = flatten_strs(node_extra_pool.at(node).type_param_bounds)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const bound_place = strs.place_at(list, i)
+		const bound = strs.text(bound_place).copy()
+		const trait_ = check_bound_names__find(status_pool.at(status).traits, bound_place)
+		if trait_ == 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"unknown_trait_bound",
+				"Unknown trait bound: \{bound}",
+				node_pool.at(node).start,
+			)
+			continue
+		}
+		if !status_pool.at(status).allow_internal && (node_shared_pool.at(trait_).visibility as int) != N_pub && !is_visible(
+			decl_namespace(mixed.node(trait_)),
+			node_shared_pool.at(trait_).visibility,
+			strs.text(node_shared_pool.at(node).namespace).copy(),
+			(if node_shared_pool.at(node).file_id != NO_INT -> dicts.get_id(
+				status_pool.at(status).namespace_imports,
+				node_shared_pool.at(node).file_id,
+			) else -> 0),
+			status_pool.at(status).package_roots,
+		) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"cannot_access_type",
+				"Can't access \{strs.text(node_shared_pool.at(trait_).visibility)} type: \{bound}",
+				node_pool.at(node).start,
+			)
+		}
+	}
+}
+
+pub func check_bound_names__find = (int list, int bound, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if bound == (node_pool.at(t).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// `<T: Comparable, Copyable>` declares a second type parameter named
+// `Copyable`, where a second bound was meant: say so, and carry on as if it had
+// been joined with `+`.
+pub func reject_comma_bounds = (int node, int status) {
+	{
+		var i = 1
+		while i < strs.length(node_shared_pool.at(node).type_params); i += 1 {
+			const name_place = strs.place_at(node_shared_pool.at(node).type_params, i)
+			const name = strs.text(name_place).copy()
+			const bounds = ints.at(node_extra_pool.at(node).type_param_bounds, i - 1)
+			if !has_number(strs.length_or_none(bounds)) || has_number(strs.length_or_none(ints.at(
+				node_extra_pool.at(node).type_param_bounds,
+				i,
+			))) {
+				continue
+			}
+			if !reject_comma_bounds__some(status_pool.at(status).traits, name) {
+				continue
+			}
+			strs.push_place(bounds, name_place)
+			const param = strs.at(node_shared_pool.at(node).type_params, i - 1).copy()
+			const end = ints.number_at(function_node_pool.at(node).type_param_ends, i)
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"bounds_need_plus",
+				"'\{name}' is a trait, not a type parameter --> join bounds with '+': '\{param}: \{strs.join(bounds, " + ")}'",
+				(if end != NO_INT -> end - name.length else -> node_pool.at(node).start),
+			)
+			strs.remove(node_shared_pool.at(node).type_params, i, 1)
+			ints.remove(node_extra_pool.at(node).type_param_bounds, i, 1)
+			if function_node_pool.at(node).type_param_ends != 0 {
+				ints.remove(function_node_pool.at(node).type_param_ends, i, 1)
+			}
+			i -= 1
+
+		}
+	}
+}
+
+pub func reject_comma_bounds__some = (int list, string name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (if node_extra_pool.at(t).source_name != 0 -> strs.text(node_extra_pool.at(t).source_name).copy() else -> strs.text(node_pool.at(t).name).copy()) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Report each type argument that doesn't meet its parameter's bounds, where
+// the generic is instantiated. `args` are flattened, one per type parameter;
+// `start_of` is where to report the nth.
+pub func check_type_bounds = (
+	int generic,
+	int args,
+	func(int, out int) start_of,
+	int status,
+	out bool
+) {
+	var ok = true
+	const int list = node_shared_pool.at(generic).type_params
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const i2 = i
+		const param = strs.at(list, i).copy()
+		const arg = ints.at(args, i2)
+		if arg == 0 {
+			continue
+		}
+		const arg_struct = list_last(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(arg).name,
+		))
+		const conformer = (if arg_struct != 0 -> arg_struct else -> check_type_bounds__find_last(
+			status_pool.at(status).enums,
+			arg,
+		))
+		const list2 = ints.at(node_extra_pool.at(generic).type_param_bounds, i2)
+		var i3 = 0
+		while i3 < strs.length(list2); i3 += 1 {
+			const bound_place = strs.place_at(list2, i3)
+			const bound = strs.text(bound_place).copy()
+			// A derived bound (`Channel<T: ChannelElement>`): the compiler
+			// decides what satisfies it; nothing has to declare it.
+			const derived = dicts.get_id(DERIVED_BOUNDS, bound_place)
+			if (if derived != 0 -> call_held_nn_b(
+				derived_bound_pool.at(derived).holds,
+				arg,
+				status,
+			) else -> strs.includes_place(node_extra_pool.at(conformer).traits, bound_place)) {
+				continue
+			}
+			ok = false
+			if derived != 0 {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"derived_bound_not_satisfied",
+					call_held_sn_s(
+						derived_bound_pool.at(derived).message,
+						strs.text(node_pool.at(generic).name).copy(),
+						arg,
+					),
+					start_of(i2),
+				)
+				continue
+			}
+			// A wrapped argument reports as written (`int?`, not its wrapper).
+			const shown_ = type_name(written_type(new_type(type_pool.at(arg).name)))
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"type_argument_not_conform",
+				"Type argument '\{shown_}' does not conform to bound '\{bound}' for type parameter '\{param}' of \{strs.text(node_pool.at(generic).name)}",
+				start_of(i2),
+			)
+		}
+	}
+	return ok
+}
+
+pub func check_type_bounds__find_last = (int list, int arg, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(arg).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Check a bounded generic function's body once, against its bounds alone
+// (`func same<T: Equatable>`): `instantiate` checks a copy with a stand-in for
+// each type parameter, a struct that has its bounds' methods and nothing else.
+// Whatever the body needs beyond that is an error in the body, whoever calls
+// it. Nothing made for the stand-ins outlives the check.
+//
+// A stand-in owns memory, as an `mv struct` argument would: the body can read or
+// move it, but not copy it unless it is `Copyable`.
+pub func check_bounded_body = (int func_, func(int, int) instantiate_, int status) {
+	if function_node_pool.at(func_).bounds_checked || strs.length(node_shared_pool.at(func_).type_params) == 0 {
+		return
+	}
+	function_node_pool.edit(func_).bounds_checked = true
+	if !has_bounds(func_) {
+		if (node_shared_pool.at(func_).visibility as int) == N_pub && (node_shared_pool.at(func_).is_library as int) != TRI_TRUE && orders_values(func_) {
+			const root = ints.at(status_pool.at(status).stack, 0)
+			var brief1 = LentInts(id = 0)
+			const unused = ints.extend(
+				(if root_node_pool.at(root).unbounded_orderings != 0 -> (root_node_pool.at(root).unbounded_orderings as int) else -> keep_id(
+					ref root_node_pool.edit(root).unbounded_orderings,
+					ints.new(),
+				)),
+				brief1.hold(ints.from_list(find_unbounded_orderings(func_, instantiate_, status))),
+			)
+		}
+		return
+	}
+	const before = ints.length(status_pool.at(status).errors)
+	check_bound_names(func_, status)
+	const traits = check_bounded_body__map(node_extra_pool.at(func_).type_param_bounds, status)
+	const list = flatten(traits)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const trait_ = ints.at(list, i)
+		if strs.length(node_shared_pool.at(trait_).type_params) == 0 {
+			continue
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"generic_trait_bound",
+			"'\{strs.text(node_pool.at(trait_).name)}' takes type arguments, so it can't bound a function's type parameter",
+			node_pool.at(func_).start,
+		)
+	}
+	if ints.length(status_pool.at(status).errors) > before {
+		// No call can meet these: treat the parameters as unbounded.
+		const int list2 = node_extra_pool.at(func_).type_param_bounds
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const bounds = ints.at(list2, i2)
+			strs.truncate(bounds, 0)
+		}
+		return
+	}
+	const parts_ = check_with_stand_ins(func_, traits, instantiate_, status, true)
+	const int errors = errors_marker_rec_pool.at(parts_).errors
+	const marker = strs.text(errors_marker_rec_pool.at(parts_).marker).copy()
+	if ints.length(errors) == 0 {
+		return
+	}
+	function_node_pool.edit(func_).bounds_failed = true
+	var i3 = 0
+	while i3 < ints.length(errors); i3 += 1 {
+		const error_ = ints.at(errors, i3)
+		ints.push(status_pool.at(status).errors, describe__type_bounds(error_, func_, marker))
+	}
+}
+
+pub func check_bounded_body__map_each = (int status, int bounds, mv out List<int>) {
+	var named_ = List<int>()
+	var i = 0
+	while i < strs.length(bounds); i += 1 {
+		const bound = strs.place_at(bounds, i)
+		const trait_ = check_bound_names__find(status_pool.at(status).traits, bound)
+		if trait_ != 0 {
+			named_.push(trait_)
+		}
+	}
+	return mv named_
+}
+
+pub func check_bounded_body__map = (int list, int status, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, ints.from_list(check_bounded_body__map_each(status, ints.at(list, i))))
+	}
+	return made
+}
+
+// Where the body of an unbounded generic orders values of a type parameter with
+// `<`, for the warning that its signature should ask for `Comparable`. Each
+// parameter's first use only.
+pub func find_unbounded_orderings = (
+	int func_,
+	func(int, int) instantiate_,
+	int status,
+	mv out List<int>
+) {
+	var brief1 = LentInts(id = 0)
+	const parts_ = check_with_stand_ins(func_, brief1.hold(ints.new()), instantiate_, status, false)
+	const int errors = errors_marker_rec_pool.at(parts_).errors
+	const marker = strs.text(errors_marker_rec_pool.at(parts_).marker).copy()
+	return find_unbounded_orderings__flat_map(
+		node_shared_pool.at(func_).type_params,
+		errors,
+		marker,
+		func_,
+	)
+}
+
+pub func find_unbounded_orderings__find = (int list, string param, string marker, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if compile_error_pool.at(e).code == "no_operator_for_type" && regexes.test(
+			regex(128, "^No operator [<>]", ""),
+			compile_error_pool.at(e).message,
+		) && compile_error_pool.at(e).message.contains("type \{param}\{marker}") {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func find_unbounded_orderings__flat_map_each = (
+	int errors,
+	string marker,
+	int func_,
+	string param,
+	mv out List<int>
+) {
+	const error_ = find_unbounded_orderings__find(errors, param, marker)
+	return if error_ != 0 -> list_of(make_func_param_start_rec(
+		func_ = func_,
+		param = strs.place(param),
+		start = compile_error_pool.at(error_).start,
+	)) else -> List<int>()
+}
+
+pub func find_unbounded_orderings__flat_map = (
+	int list,
+	int errors,
+	string marker,
+	int func_,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		list_extend(
+			ref made,
+			find_unbounded_orderings__flat_map_each(errors, marker, func_, strs.at(list, i).copy()),
+		)
+	}
+	return mv made
+}
+
+pub func orders_values = (int node, int seen = 0, out bool) {
+	const seen2 = if seen == 0 -> dicts.brief(dicts.new()) else -> seen
+	if dicts.has_id(seen2, node) {
+		return false
+	}
+	const unused = dicts.add_id(seen2, node)
+	if (node_pool.at(node).node_type as int) == N_op && dicts.has_id(
+		ORDERINGS,
+		operation_node_pool.at(node).op,
+	) {
+		return true
+	}
+	var brief1 = LentInts(id = 0)
+	return orders_values__some(brief1.hold(child_nodes(node)), seen2)
+}
+
+pub func orders_values__some = (int list, int seen, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if orders_values(child, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// Check a copy of `func` over a stand-in for each type parameter (`traits`: what
+// each one has; `owning`: whether they own memory), and drop everything made for
+// them. The errors name a stand-in by its parameter's name followed by `marker`.
+pub func check_with_stand_ins = (
+	int func_,
+	int traits,
+	func(int, int) instantiate_,
+	int status,
+	bool owning,
+	out int
+) {
+	var kept = 0
+	const marker = "\{STAND_IN}\{node_pool.at(func_).start}"
+	const substitution = tuple_ss_dict(check_with_stand_ins__map(
+		node_shared_pool.at(func_).type_params,
+		marker,
+	))
+	const trial = with_status_2(copy_status(status), ints.new(), ints.new(), strs.new())
+	const int list = node_shared_pool.at(func_).type_params
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const i2 = i
+		const tp = strs.place_at(list, i)
+		var brief1 = LentInts(id = 0)
+		const struct_ = stand_in(
+			dicts.get_id(substitution, tp),
+			(if keep(ref kept, ints.at(traits, i2)) != 0 -> kept else -> brief1.hold(ints.new())),
+			func_,
+		)
+		if owning {
+			make_owning(struct_, func_)
+		}
+		ints.push(status_pool.at(status).structs, struct_)
+	}
+	instantiate_(substitution, trial)
+	// Drop what was made for the stand-ins: their specializations and instances.
+	const root = ints.at(status_pool.at(status).stack, 0)
+	const list2 = list_of(
+		status_pool.at(status).structs,
+		status_pool.at(status).enums,
+		status_pool.at(status).functions,
+		status_pool.at(status).traits,
+	)
+	var i3 = 0
+	while i3 < list2.length; i3 += 1 {
+		const list3 = list2.at_or(i3, 0)
+		check_with_stand_ins__drop(marker, list3)
+	}
+	structs_removed(status_pool.at(status).structs)
+	functions_removed(status_pool.at(status).functions)
+	check_with_stand_ins__drop(marker, node_shared_pool.at(root).statements)
+	const list4 = list_joined(
+		ints.to_list(status_pool.at(status).structs),
+		ints.to_list(node_shared_pool.at(root).statements),
+	)
+	var i4 = 0
+	while i4 < list4.length; i4 += 1 {
+		const node = list4.at_or(i4, 0)
+		if (node_pool.at(node).node_type as int) == N_struct {
+			check_with_stand_ins__drop(marker, node_extra_pool.at(node).functions)
+		}
+	}
+	const int list5 = root_node_pool.at(root).mono_structs
+	var entry = dicts.next(list5, -1)
+	while entry >= 0; entry = dicts.next(list5, entry) {
+		const name_place = dicts.key_id(list5, entry)
+		const name = strs.text(name_place).copy()
+		if name.contains(marker) {
+			const unused = dicts.delete_id(root_node_pool.at(root).mono_structs, name_place)
+		}
+	}
+	if root_node_pool.at(root).pending_mono_methods != 0 {
+		const kept2 = check_with_stand_ins__filter_2(
+			root_node_pool.at(root).pending_mono_methods,
+			marker,
+		)
+		ints.truncate(root_node_pool.at(root).pending_mono_methods, 0)
+		var i5 = 0
+		while i5 < kept2.length; i5 += 1 {
+			const p = kept2.at_or(i5, 0)
+			ints.push(root_node_pool.at(root).pending_mono_methods, p)
+		}
+	}
+	// (A struct's operator is checked again as a call, which repeats its operands' errors.)
+	const errors = check_with_stand_ins__filter_3(status_pool.at(trial).errors)
+	return make_errors_marker_rec_errors_marker(errors = errors, marker = strs.place(marker))
+}
+
+pub func check_with_stand_ins__map = (int list, string marker, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const tp_place = strs.place_at(list, i)
+		const tp = strs.text(tp_place).copy()
+		made.push(new_tuple_ss(tp_place, strs.place("\{tp}\{marker}")))
+	}
+	return mv made
+}
+
+pub func check_with_stand_ins__is_ours = (string marker, int node, out bool) {
+	return !(!(node_pool.at(node).name != 0 && strs.text(node_pool.at(node).name).contains(marker)))
+}
+
+pub func check_with_stand_ins__some = (int list, string marker, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if check_with_stand_ins__is_ours(marker, ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_with_stand_ins__filter = (int list, string marker, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if !check_with_stand_ins__is_ours(marker, n) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_with_stand_ins__drop = (string marker, int list) {
+	if !check_with_stand_ins__some(list, marker) {
+		return
+	}
+	const kept = check_with_stand_ins__filter(list, marker)
+	ints.truncate(list, 0)
+	var i = 0
+	while i < kept.length; i += 1 {
+		const n = kept.at_or(i, 0)
+		ints.push(list, n)
+	}
+}
+
+pub func check_with_stand_ins__filter_2 = (int list, string marker, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if !check_with_stand_ins__is_ours(
+			marker,
+			func_struct_bindings_rec_pool.at(p).struct_,
+		) && !check_with_stand_ins__is_ours(marker, func_struct_bindings_rec_pool.at(p).func_) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_with_stand_ins__find_index = (int list, int e, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if compile_error_pool.at(o).start == compile_error_pool.at(e).start && compile_error_pool.at(o).message == compile_error_pool.at(e).message {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func check_with_stand_ins__filter_3 = (int list, out int) {
+	const made = ints.brief(ints.new())
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		const i2 = i
+		const all = list
+		if check_with_stand_ins__find_index(all, e) == i2 {
+			ints.push(made, ints.at(list, i))
+		}
+	}
+	return made
+}
+
+// Whether `name` is a stand-in's, or a type made from one (`List` of it).
+pub func is_stand_in = (string name, out bool) {
+	return !(!(name != NO_STR && name.contains(STAND_IN)))
+}
+
+// The struct a bounded body is checked with in place of a type parameter.
+pub func stand_in = (int name, int traits, int func_, out int) {
+	const struct_ = new_struct_node(node_pool.at(func_).start, N_pub, name, stand_in__map(traits))
+	struct_node_pool.edit(struct_).is_synthetic = true
+	put_node_is_library(struct_, node_shared_pool.at(func_).is_library)
+	const substitution = dicts.set_id(dicts.new(), N_1144, name)
+	const lent_substitution = LentDict(id = substitution)
+	var i = 0
+	while i < ints.length(traits); i += 1 {
+		const trait_ = ints.at(traits, i)
+		var brief1 = LentInts(id = 0)
+		const unused = ints.extend(
+			node_extra_pool.at(struct_).fields,
+			brief1.hold(ints.from_list(stand_in__map_2(node_extra_pool.at(trait_).fields, trait_))),
+		)
+		const int list = node_extra_pool.at(trait_).functions
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const method = ints.at(list, i2)
+			if stand_in__some(node_extra_pool.at(struct_).functions, method) {
+				continue
+			}
+			// Only the signature: what the body does is up to the type.
+			const copy_ = clone_node(method)
+			put_node_visibility(copy_, N_pub)
+			put_node_statements(copy_, ints.new())
+			put_node_type_params(
+				copy_,
+				strs.from_places(stand_in__filter(node_shared_pool.at(method).type_params)),
+			)
+			put_node_is_generic(copy_, strs.length(node_shared_pool.at(copy_).type_params) > 0)
+			put_node_checked(copy_, true)
+			put_node_scope(copy_, struct_)
+			put_node_return_type(
+				copy_,
+				substitute_type(node_shared_pool.at(copy_).return_type, substitution),
+			)
+			const int list2 = node_shared_pool.at(copy_).params
+			var i3 = 0
+			while i3 < ints.length(list2); i3 += 1 {
+				const param = ints.at(list2, i3)
+				if !parameter_node_pool.at(param).is_self_param {
+					substitute_param_signature(param, substitution)
+					continue
+				}
+				const type_ = new_type(name)
+				type_pool.edit(type_).is_ref = type_pool.at(node_pool.at(param).type_).is_ref
+				node_pool.edit(param).type_ = type_ as int32
+			}
+			ints.push(node_extra_pool.at(struct_).functions, copy_)
+		}
+	}
+	return struct_
+}
+
+pub func stand_in__map = (int list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		strs.push_place(made, node_pool.at(t).name)
+	}
+	return made
+}
+
+pub func stand_in__map_2 = (int list, int trait_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		made.push(clone_node(f2))
+	}
+	return mv made
+}
+
+pub func stand_in__some = (int list, int method, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(method).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func stand_in__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const tp = strs.place_at(list, i)
+		if tp != N_1144 {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Make a stand-in own memory: an `mv struct` with something to release.
+pub func make_owning = (int struct_, int func_) {
+	put_node_is_owning(struct_, true)
+	const self_ = new_parameter_node(
+		node_pool.at(func_).start,
+		N_self,
+		new_type(node_pool.at(struct_).name),
+	)
+	parameter_node_pool.edit(self_).is_self_param = true
+	type_pool.edit(node_pool.at(self_).type_).is_ref = true
+	const destroy = new_function_node(
+		node_pool.at(func_).start,
+		N_pub,
+		N_967,
+		new_type(N_void),
+		ints.with(ints.new(), self_),
+	)
+	function_node_pool.edit(destroy).folded_away_raws = 1
+	put_node_checked(destroy, true)
+	put_node_scope(destroy, struct_)
+	ints.push(node_extra_pool.at(struct_).functions, destroy)
+}
+
+// An error from the check with stand-ins, in terms of the type parameters.
+pub func describe__type_bounds = (int error_, int func_, string marker, out int) {
+	const named_ = describe__type_bounds__filter(
+		node_shared_pool.at(func_).type_params,
+		error_,
+		marker,
+	)
+	const lent_named_ = LentStrs(id = named_)
+	var message = text_replace_all(compile_error_pool.at(error_).message, marker, "")
+	const returns_param = compile_error_pool.at(error_).code == "cannot_return_borrowed" && strs.includes_place(
+		node_shared_pool.at(func_).type_params,
+		type_pool.at((node_shared_pool.at(func_).return_type as int)).name,
+	)
+	switch {
+		case returns_param || dicts.has_id(
+			OWNERSHIP_ERRORS,
+			strs.find_place(compile_error_pool.at(error_).code),
+		) {
+			message = text_replace(
+				regexes.replace(regex(129, "mv struct type '", ""), message, "type '"),
+				"it owns",
+				"it can own",
+			)
+			const params = (if strs.length(named_) != 0 -> named_ else -> (node_shared_pool.at(func_).type_params as int))
+			const known_ = describe__type_bounds__map(params, func_)
+			const text_546 = " (in '\{strs.text(node_pool.at(func_).name)}', \{strs.join_places(known_, ", ")})"
+			message += text_546
+		}
+		case strs.length(named_) != 0 {
+			message = regexes.replace(regex(130, " — declare '#op_cmp'.*$", ""), message, "")
+			const known_2 = describe__type_bounds__map_2(named_, func_)
+			const text_551 = " (\{strs.join_places(known_2, ", ")})"
+			message += text_551
+		}
+	}
+	return with_compile_error_message_instantiated(copy_compile_error(error_), message, 0)
+}
+
+pub func describe__type_bounds__filter = (int list, int error_, string marker, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const tp = strs.at(list, i).copy()
+		if compile_error_pool.at(error_).message.contains(tp + marker) {
+			strs.push_place(made, strs.place_at(list, i))
+		}
+	}
+	return made
+}
+
+pub func describe__type_bounds__bounds_of = (int func_, int tp, out int) {
+	var kept = 0
+	return (if keep(
+		ref kept,
+		ints.at(
+			node_extra_pool.at(func_).type_param_bounds,
+			strs.index_of_place(node_shared_pool.at(func_).type_params, tp),
+		),
+	) != 0 -> kept else -> strs.brief(strs.new()))
+}
+
+pub func describe__type_bounds__map = (int list, int func_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const tp_place = strs.place_at(list, i)
+		const tp = strs.text(tp_place).copy()
+		made.push((if strs.includes_place(
+			describe__type_bounds__bounds_of(func_, tp_place),
+			N_Copyable,
+		) -> strs.place("'\{tp}' can be an mv struct") else -> strs.place("'\{tp}' can be an mv struct, and isn't known to be Copyable")))
+	}
+	return mv made
+}
+
+pub func describe__type_bounds__map_each = (int func_, string tp, out string) {
+	const bounds = describe__type_bounds__bounds_of(func_, strs.find_place(tp))
+	return (if strs.length(bounds) != 0 -> "'\{tp}' is only known to be \{strs.join(bounds, " + ")}" else -> "'\{tp}' has no bound")
+}
+
+pub func describe__type_bounds__map_2 = (int list, int func_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		made.push(strs.place(describe__type_bounds__map_each(func_, strs.at(list, i).copy())))
+	}
+	return mv made
+}

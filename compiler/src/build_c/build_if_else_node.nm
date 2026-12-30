@@ -1,0 +1,76 @@
+import System
+import build_c::utils
+import runtime
+
+pub func build_if_else_node = (int node, int status, int nir = 0) {
+	const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+	status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+	const int old_deferred_frees = status_pool.at(status).deferred_frees
+	status_pool.edit(status).deferred_frees = ints.new() as int32
+	// heap_string_fields records are per-path "may be heap" facts. The
+	// branches are mutually exclusive, so each branch must start from a COPY
+	// of the PRE-branch records: the then branch's records describe a path
+	// that did not run, and letting them stand made the else branch's store
+	// free the displaced value as heap when it was still the freshly
+	// constructed literal ("pointer being freed was not allocated"). The
+	// copies matter — field stores RECORD via in-place `.add()` on
+	// `status.heap_string_fields` (value-struct targets; class targets are
+	// unconditionally heap and never record), so handing a branch the pre
+	// set BY REFERENCE let the then branch's adds bleed into the "pre" set
+	// and the else branch then freed the struct's still-unassigned `""`
+	// default. The join keeps the union — a field recorded by EITHER branch
+	// holds heap on that path, so the scope-exit reclaim must cover both
+	// (records only ever merge forward; branch scopes never delete outer
+	// records).
+	const int pre_heap_string_fields = status_pool.at(status).heap_string_fields
+	// Hoist allocation declarations from the condition (e.g. function-call
+	// argument temporaries) to before the `if`, since C forbids declarations
+	// inside an expression.
+	emit_allocations(node_shared_pool.at(node).condition, status)
+	status_pool.edit(status).code += "if ("
+	build_condition(node_shared_pool.at(node).condition, status)
+	status_pool.edit(status).code += ") {\n"
+	var then_fields = 0
+	if if_else_node_pool.at(node).if_branch != 0 {
+		status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
+		build_block_with_cursor(
+			if_else_node_pool.at(node).if_branch,
+			mixed.as_array(any_then_branch(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+			status,
+		)
+		build_auto_free(status)
+	}
+	then_fields = (status_pool.at(status).heap_string_fields as int)
+	leave_c_scope(status)
+	if node_shared_pool.at(node).else_branch != 0 {
+		status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+		status_pool.edit(status).deferred_frees = ints.new() as int32
+		status_pool.edit(status).heap_string_fields = dicts.duplicate(pre_heap_string_fields) as int32
+		status_pool.edit(status).code += "} else {\n"
+		build_block_with_cursor(
+			node_shared_pool.at(node).else_branch,
+			mixed.as_array(any_else_branch(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+			status,
+		)
+		build_auto_free(status)
+		const int else_fields = status_pool.at(status).heap_string_fields
+		if else_fields != then_fields {
+			const merged = dicts.duplicate(pre_heap_string_fields)
+			var entry = dicts.next(then_fields, -1)
+			while entry >= 0; entry = dicts.next(then_fields, entry) {
+				const key = dicts.key_id(then_fields, entry)
+				const unused = dicts.add_id(merged, key)
+			}
+			var entry2 = dicts.next(else_fields, -1)
+			while entry2 >= 0; entry2 = dicts.next(else_fields, entry2) {
+				const key2 = dicts.key_id(else_fields, entry2)
+				const unused2 = dicts.add_id(merged, key2)
+			}
+			status_pool.edit(status).heap_string_fields = merged as int32
+		}
+		leave_c_scope(status)
+	}
+	status_pool.edit(status).code += "}\n"
+	status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+	status_pool.edit(status).deferred_frees = old_deferred_frees as int32
+}

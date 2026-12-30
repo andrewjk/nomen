@@ -1,0 +1,130 @@
+import System
+import build_c::utils
+import build_common
+import runtime
+
+pub func build_trait_node = (int node, int status) {
+	// We only need to build a trait node if there are default functions
+	//if (!node.functions.find((f) => f.has_body)) {
+	//  return;
+	//}
+	// TODO: Only if top-level
+	const text_8 = "// Trait \{strs.text(node_pool.at(node).name)}\n"
+	status_pool.edit(status).headers += text_8
+	const text_9 = "// Trait \{strs.text(node_pool.at(node).name)}\n"
+	status_pool.edit(status).code += text_9
+	// Declare the trait as an opaque struct (forward-declared in headers).
+	// Trait-typed values in C are always POINTERS to this struct — either a
+	// class instance (already heap-allocated) or a boxed value struct that
+	// conforms to the trait. Function return types, parameter types, and
+	// locals that reference a trait emit `struct <Trait> *` explicitly (see
+	// build_struct_functions / build_parameter_node / c_param_decl), so the
+	// typedef itself just needs to exist as an incomplete type. The full
+	// struct body is never emitted — there are no trait-typed values stored
+	// by value (they're always boxed behind a pointer).
+	const text_19 = "struct \{strs.text(node_pool.at(node).name)};\n"
+	status_pool.edit(status).headers += text_19
+	const text_20 = "typedef struct \{strs.text(node_pool.at(node).name)}\n{\n"
+	status_pool.edit(status).code += text_20
+	const text_21 = "} \{strs.text(node_pool.at(node).name)};\n"
+	status_pool.edit(status).code += text_21
+	// Build the trait's default functions
+	const int list = node_extra_pool.at(node).functions
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const func_ = ints.at(list, i)
+		if (function_node_pool.at(func_).has_body as int) != TRI_TRUE {
+			continue
+		}
+		// A generic trait's default bodies reference its type params (e.g.
+		// `T`), unresolved at the trait level; a `Self`-bearing reflection
+		// default (the derive traits' `#for` bodies) resolves only per
+		// conformer. Both are cloned + substituted per conformer
+		// (synthesize_generic_trait_defaults / utils/trait_defaults.ts) and
+		// emitted as struct methods, so skip the broken trait-level
+		// emission.
+		if strs.length(node_shared_pool.at(node).type_params) > 0 || node_extra_pool.at(func_).is_generic {
+			continue
+		}
+		const old_self_is_ref = tri(status_pool.at(status).self_is_ref)
+		const self_param_ = (if parameter_node_pool.at(ints.at(
+			node_shared_pool.at(func_).params,
+			0,
+		)).is_self_param -> ints.at(node_shared_pool.at(func_).params, 0) else -> 0)
+		status_pool.edit(status).self_is_ref = !(!parameter_node_pool.at(self_param_).is_ref)
+		// Per-body state, exactly like every other function builder: without
+		// this, the body's hoisted `_param_N` temps (an interpolation arg, a
+		// call argument) stay in the ENCLOSING scope's declaration frames and
+		// a later function's scope-exit auto-free emits frees for identifiers
+		// it never declared (undeclared-identifier compile errors). The
+		// string-ownership sets are name-keyed for the same reason.
+		const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+		status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+		const int old_deferred_frees = status_pool.at(status).deferred_frees
+		status_pool.edit(status).deferred_frees = ints.new() as int32
+		const int old_string_borrow_vars = status_pool.at(status).string_borrow_vars
+		status_pool.edit(status).string_borrow_vars = dicts.new() as int32
+		const int old_moved_string_vars = status_pool.at(status).moved_string_vars
+		status_pool.edit(status).moved_string_vars = dicts.new() as int32
+		const int old_heap_strings = status_pool.at(status).heap_strings
+		status_pool.edit(status).heap_strings = dicts.new() as int32
+		const int old_owned_string_vars = status_pool.at(status).owned_string_vars
+		status_pool.edit(status).owned_string_vars = dicts.new() as int32
+		// Define the function
+		// HACK: Need to map names to types
+		// The signature builds into a scratch buffer so its text can be
+		// copied to the header without a substring of (and a full-rope
+		// flatten of) the accumulated code — see code_scratch.ts.
+		const saved_sig = begin_code_scratch(status)
+		const more = "\{c_type((if has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) -> strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name).copy() else -> "void"))} \{strs.text(node_pool.at(node).name)}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(func_).name), "")}("
+		status_pool.edit(status).code += more
+		{
+			var i2 = 0
+			while i2 < ints.length(node_shared_pool.at(func_).params); i2 += 1 {
+				if i2 > 0 {
+					status_pool.edit(status).code += ", "
+				}
+				build_parameter_node(ints.at(node_shared_pool.at(func_).params, i2), status)
+
+			}
+		}
+		status_pool.edit(status).code += ")"
+		// TODO: Only if top-level
+		const signature = end_code_scratch(status, mv saved_sig)
+		status_pool.edit(status).code += signature
+		status_pool.edit(status).headers += "\{signature};\n"
+		status_pool.edit(status).code += "\n{\n"
+		const before_body = begin_code_scratch(status)
+		emit_c_trace(
+			status,
+			strs.place("\{strs.text(node_pool.at(node).name)}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(func_).name), "")}"),
+			strs.place("\{strs.text(node_pool.at(node).name)}.\{strs.text(node_pool.at(func_).name)}"),
+			(node_shared_pool.at(node).is_library as int) == TRI_TRUE,
+		)
+		// `self` is read through the pointer (see build_value_node); the
+		// former `struct T _self = *self;` copy had no readers.
+		const int list2 = node_shared_pool.at(func_).statements
+		var i3 = 0
+		while i3 < ints.length(list2); i3 += 1 {
+			const child = ints.at(list2, i3)
+			build_node(child, status, true)
+		}
+		const body = end_code_scratch(status, mv before_body)
+		const more2 = mark_unused_params(signature, body)
+		status_pool.edit(status).code += more2
+		status_pool.edit(status).code += body
+		status_pool.edit(status).code += "}\n"
+		// The body's hoisted temps were freed by the body's own tail; drop the
+		// (now empty) frame so nothing leaks into the enclosing scope.
+		leave_c_scope(status)
+		status_pool.edit(status).deferred_frees = old_deferred_frees as int32
+		status_pool.edit(status).string_borrow_vars = old_string_borrow_vars as int32
+		status_pool.edit(status).moved_string_vars = old_moved_string_vars as int32
+		status_pool.edit(status).heap_strings = old_heap_strings as int32
+		status_pool.edit(status).owned_string_vars = old_owned_string_vars as int32
+		status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+		status_pool.edit(status).self_is_ref = old_self_is_ref == TRI_TRUE
+	}
+	status_pool.edit(status).headers += "\n"
+	status_pool.edit(status).code += "\n"
+}

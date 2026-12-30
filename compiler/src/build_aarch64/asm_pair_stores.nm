@@ -1,0 +1,101 @@
+import System
+import runtime
+
+// Adjacent adjacent word stores → one pair store.
+//
+// Struct initialisers and field-group assignments emit consecutive 64-bit
+// stores to neighboring fields of the same object:
+//
+//     str x0, [x9, #0]          stp x0, x1, [x9]
+//     str x1, [x9, #8]     →
+//
+// The pair is one instruction and one memory access instead of two, and
+// mirrors the paired stores clang and the C backend emit for the same
+// field groups. Only plain `str xN, [xB, #off]` forms to the SAME base
+// register whose offsets differ by exactly 8 are merged; the pair must sit
+// on straight-line code with no instruction, label, directive or branch
+// between them (blank lines and comments may separate them).
+//
+// Soundness: both stores write whole 64-bit registers at consecutive
+// disjoint addresses of the same base; a single `stp` performs exactly
+// those two writes (it reads its registers before writing memory, so a
+// source aliasing the base is unchanged). `stp` encodes a signed 7-bit
+// word-scaled offset, so offsets outside [-512, 504] (and non-multiple-of-8
+// ones) are refused; sp/x29 bases are handled the same as any x register.
+//
+// Kill-switch: `set_pair_stores_enabled(false)` returns the text unchanged.
+pub var pair_stores_on = false
+pub var STR_RE = 0
+
+pub func init_build_aarch64_asm_pair_stores = () {
+	pair_stores_on = true
+	STR_RE = regex(711, "^(\\s*)str (x\\d+|xzr), \\[(x\\d+)(?:, #(-?\\d+))?\\](\\s*(?://.*)?)$", "")
+}
+
+pub func pair_stores_enabled = (out bool) {
+	return pair_stores_on
+}
+
+pub func set_pair_stores_enabled = (bool enabled_) {
+	pair_stores_on = enabled_
+}
+
+// str over lines: returns `input` itself when nothing changed.
+pub func pair_stores_lines = (int input, out int) {
+	if !pair_stores_on {
+		return input
+	}
+	const lines = strs.brief(strs.duplicate(input))
+	var changed = false
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const a = regexes.exec(STR_RE, strs.at(lines, i).copy())
+			const lent_a = LentStrs(id = a)
+			if a == 0 {
+				continue
+			}
+			const off1 = (if strs.place_at(a, 4) != 0 -> text_to_number(strs.at(a, 4)) else -> 0)
+			if modulo(off1, 8) != 0 || off1 < (-512) || (off1 + 8) > 504 {
+				continue
+			}
+			var j = i + 1
+			while j < strs.length(lines) {
+				const t = text_trim(strs.at(lines, j))
+				if t == "" || t.starts_with("//") {
+					j += 1
+					continue
+				}
+				break
+			}
+			if j >= strs.length(lines) {
+				continue
+			}
+			const b = regexes.exec(STR_RE, strs.at(lines, j).copy())
+			const lent_b = LentStrs(id = b)
+			if b == 0 {
+				continue
+			}
+			// Same base and the next consecutive word.
+			if strs.place_at(b, 3) != strs.place_at(a, 3) {
+				continue
+			}
+			if (if strs.place_at(
+				b,
+				4,
+			) != 0 -> text_to_number(strs.at(b, 4)) else -> 0) != (off1 + 8) {
+				continue
+			}
+			strs.set(
+				lines,
+				i,
+				"\{strs.at(a, 1)}stp \{strs.at(a, 2)}, \{strs.at(b, 2)}, [\{strs.at(a, 3)}\{(if off1 == 0 -> "" else -> ", #\{off1}")}]\{strs.at(a, 5)}",
+			)
+			strs.set_place(lines, j, 1)
+			changed = true
+			i = j
+
+		}
+	}
+	return (if changed -> lines else -> input)
+}

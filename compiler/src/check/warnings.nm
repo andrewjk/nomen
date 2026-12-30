@@ -1,0 +1,808 @@
+import System
+import build_aarch64
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// Lint pass run after a successful check. It walks the AST to surface these
+// kinds of warning:
+//
+//  - a `while` loop in a task that never checks for cancellation
+//  - an unused value/parameter (declared but never read)
+//  - a `var` that is never reassigned (it could be a `const`)
+//  - a function or method that is never called
+//  - a `.copy()` that is only read (utils/needless_copies.ts)
+//  - a type annotation that repeats what the initializer already infers
+//
+// The analysis is deliberately conservative: it biases towards not warning
+// when ownership (mv/ref/cp), trait vtables, library code or the `_`-discard
+// convention is involved, since those cases can look "unused" to a text walk
+// yet be required by the runtime.
+pub func emit_warnings = (int root, int status) {
+	if status_pool.at(status).warnings == 0 {
+		status_pool.edit(status).warnings = ints.new() as int32
+	}
+	// The lints below only report on user code, so they walk the user's own
+	// top-level declarations — the appended System library is most of the
+	// tree and none of its nodes can warn.
+	const user = user_statements(root, status)
+	var referenced = referenced_names(root, user)
+	// Unused functions: non-library top-level functions, and methods of structs
+	// that conform to no trait (a trait conformance makes any method reachable
+	// through a vtable dispatch, so it can't be proven unused). `main` and
+	// `#`-prefixed (init/destroy) entry points are exempt.
+	const int list = node_shared_pool.at(root).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		if (node_pool.at(node).node_type as int) == N_func {
+			warn_unused_function(node, ref referenced, status)
+		}
+		if (node_pool.at(node).node_type as int) == N_struct {
+			const struct_ = node
+			if (node_shared_pool.at(struct_).is_library as int) == TRI_TRUE {
+				continue
+			}
+			const int list2 = node_extra_pool.at(struct_).functions
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const func_ = ints.at(list2, i2)
+				warn_unused_function(func_, ref referenced, status, struct_)
+			}
+		}
+	}
+	// A `while` loop that runs in a task and never checks for cancellation
+	// (utils/cancel_loops.ts): the task can't be stopped once cancelled.
+	const list3 = find_uncancellable_loops(root, status)
+	var i3 = 0
+	while i3 < ints.length(list3); i3 += 1 {
+		const parts_ = ints.at(list3, i3)
+		const int loop_ = uncancellable_loop_pool.at(parts_).loop
+		const int sleep_place = uncancellable_loop_pool.at(parts_).sleep
+		const sleep = strs.text(sleep_place).copy()
+		const message = (if has_name(sleep_place) -> uncancellable_sleep_loop_message(sleep) else -> UNCANCELLABLE_LOOP_MESSAGE.copy())
+		add_warning(status, "loop_ignores_cancellation", message, node_pool.at(loop_).start)
+	}
+	// A call that waits (a channel receive, a task result, a sleep) inside a
+	// `with` body: the lock stays held the whole time (utils/lock_parking.ts).
+	var i4 = 0
+	while i4 < user.length; i4 += 1 {
+		const stmt_ = user.at_or(i4, 0)
+		const list4 = find_parking_under_lock(stmt_, status)
+		var i5 = 0
+		while i5 < list4.length; i5 += 1 {
+			const parts_2 = list4.at_or(i5, 0)
+			const start = lock_parking_pool.at(parts_2).start
+			const message2 = lock_parking_pool.at(parts_2).message.copy()
+			add_warning(status, "waits_while_locked", message2, start)
+		}
+	}
+	// Tasks that write the same global at once (utils/task_races.ts).
+	const list5 = find_task_races(root, status)
+	var i6 = 0
+	while i6 < list5.length; i6 += 1 {
+		const parts_3 = list5.at_or(i6, 0)
+		const start2 = task_race_pool.at(parts_3).start
+		const message3 = task_race_pool.at(parts_3).message.copy()
+		add_warning(status, "task_race", message3, start2)
+	}
+	// Per-function: unused params/locals and `var`-never-changed. Analyse every
+	// FunctionNode in the tree (top-level, methods, and lambdas).
+	const int source = root_node_pool.at(root).source
+	var i7 = 0
+	while i7 < user.length; i7 += 1 {
+		const stmt_2 = user.at_or(i7, 0)
+		for_each_function(
+			stmt_2,
+			brief_held(hold(2, ints.with(ints.new(), status), strs.with_place(strs.new(), source))),
+		)
+	}
+	// An accessor forwarding a `ref out` borrow through a plain `out T`
+	// hands its caller a copy — usually a forgotten `ref`.
+	const int list6 = node_shared_pool.at(root).statements
+	var i8 = 0
+	while i8 < ints.length(list6); i8 += 1 {
+		const node2 = ints.at(list6, i8)
+		var brief1 = LentInts(id = 0)
+		var brief2 = LentInts(id = 0)
+		const funcs = (if (node_pool.at(node2).node_type as int) == N_func -> brief1.hold(ints.with(
+			ints.new(),
+			node2,
+		)) else -> (if (node_pool.at(node2).node_type as int) == N_struct && (node_shared_pool.at(node2).is_library as int) != TRI_TRUE -> (node_extra_pool.at(node2).functions as int) else -> brief2.hold(ints.new())))
+		var i9 = 0
+		while i9 < ints.length(funcs); i9 += 1 {
+			const func_2 = ints.at(funcs, i9)
+			if (node_shared_pool.at(func_2).is_library as int) == TRI_TRUE || function_node_pool.at(func_2).is_derived {
+				continue
+			}
+			const w = missing_ref_out_warning(func_2)
+			if w != 0 {
+				add_warning(
+					status,
+					"missing_ref_out",
+					message_start_quick_fix_rec_pool.at(w).message,
+					message_start_quick_fix_rec_pool.at(w).start,
+					message_start_quick_fix_rec_pool.at(w).quick_fix,
+				)
+			}
+		}
+	}
+	// A `pub` generic that orders an unbounded `T` (utils/type_bounds.ts): a
+	// caller only learns what it needs from an error inside it.
+	warn_unbounded_orderings(root, status)
+	// Declared field sets and idle references (FIELD_EFFECTS.md):
+	//  - a `ref self` receiver whose method provably replaces no heap field can
+	//    declare `{}` so calls stop invalidating callers' borrows; one that does
+	//    replace some keeps the wildcard without comment;
+	//  - one that never writes through itself should be a bare `self` reader (the
+	//    edit is local, so the warning carries a quick fix);
+	//  - a `ref` parameter that is only read is better as a plain parameter, which
+	//    lends the argument read-only, unless something needs the `ref`
+	//    (utils/plain_parameters.ts). The calls change too, so no quick fix.
+	if has_number(dicts.size_or_none(status_pool.at(status).ref_param_writes)) {
+		const plain_ = find_plain_parameters(user, status)
+		var brief3 = LentInts(id = 0)
+		const entries = emit_warnings__sort(ints.duplicate(brief3.hold(dict_values(status_pool.at(status).ref_param_writes))))
+		const lent_entries = LentInts(id = entries)
+		var i10 = 0
+		while i10 < ints.length(entries); i10 += 1 {
+			const entry = ints.at(entries, i10)
+			// Library internals maintain their own invariants and are trusted.
+			if (ref_param_write_pool.at(entry).is_library as int) == TRI_TRUE {
+				continue
+			}
+			const int param = ref_param_write_pool.at(entry).param
+			// The `_`-prefix discard convention marks an intentionally unused
+			// parameter (e.g. an unimplemented trait stub's `_state`).
+			if strs.text(node_pool.at(param).name).starts_with("_") {
+				continue
+			}
+			// A bare or `mv` parameter can land here too: a spawned function's
+			// params ride the task env by address.
+			if !parameter_node_pool.at(param).is_self_param && !type_pool.at(node_pool.at(param).type_).is_ref {
+				continue
+			}
+			if !parameter_node_pool.at(param).is_self_param {
+				// A `Box<T>` parameter must be `mv` or `ref`, so it can't be plain.
+				if !ref_param_write_pool.at(entry).wrote && !is_box_type(
+					type_pool.at((node_pool.at(param).type_ as int)).name,
+					status_pool.at(status).structs,
+				) && call_held_n_b(plain_parameters_pool.at(plain_).signature_is_free, param) && call_held_n_b(plain_parameters_pool.at(plain_).only_reads, param) {
+					add_warning(
+						status,
+						"ref_parameter_never_written",
+						"Ref parameter '\{strs.text(node_pool.at(param).name)}' is only read — drop 'ref' here and where it is passed",
+						(if node_shared_pool.at(param).name_start != NO_INT -> node_shared_pool.at(param).name_start else -> node_pool.at(param).start),
+					)
+				}
+				continue
+			}
+			// A concrete set is doing its job.
+			if has_number(strs.length_or_none(parameter_node_pool.at(param).field_set)) {
+				continue
+			}
+			if !ref_param_write_pool.at(entry).wrote {
+				add_warning(
+					status,
+					"receiver_never_mutated",
+					"Method receiver 'self' is never mutated — use bare 'self' instead of 'ref self'",
+					(if node_shared_pool.at(param).name_start != NO_INT -> node_shared_pool.at(param).name_start else -> node_pool.at(param).start),
+					drop_ref_self_quick_fix(param),
+				)
+				continue
+			}
+			// A `whole` event means a wildcard callee may change ANY field, so
+			// `{}` can't be suggested. Lifecycle receivers (`#init`) keep their
+			// wildcard: there the empty set is the RESTRICTIVE spelling — it blocks
+			// forwarding `self` to wildcard helpers.
+			const displaces = dicts.size(ref_param_write_pool.at(entry).fields) > 0 || ref_param_write_pool.at(entry).whole
+			if parameter_node_pool.at(param).field_set != 0 || displaces || strs.text(ref_param_write_pool.at(entry).func_name).starts_with("#") {
+				continue
+			}
+			add_warning(
+				status,
+				"receiver_needs_empty_field_set",
+				"Method receiver 'self' mutates only value-type storage — declare an empty field set ('ref self {}') so calls keep callers' borrows alive",
+				(if node_shared_pool.at(param).name_start != NO_INT -> node_shared_pool.at(param).name_start else -> node_pool.at(param).start),
+				field_set_quick_fix(param, List<int>()),
+			)
+		}
+	}
+	// Redundant type annotations: a declaration whose annotation repeats what
+	// its initializer already infers (see warn_redundant_annotation).
+	var i11 = 0
+	while i11 < user.length; i11 += 1 {
+		const stmt_3 = user.at_or(i11, 0)
+		for_each_node(stmt_3, func(int a0) {
+				emit_warnings__each_(status, a0)
+			})
+	}
+	// Monomorphised clones share their original's offsets, so the same warning
+	// can be emitted more than once — collapse exact duplicates.
+	status_pool.edit(status).warnings = ints.from_list(dedupe_warnings(status_pool.at(status).warnings)) as int32
+}
+
+pub func emit_warnings__each = (int status, string source, int func_) {
+	analyse_function(func_, status, source)
+}
+
+pub func emit_warnings__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (node_pool.at(ref_param_write_pool.at(a).param).start - node_pool.at(ref_param_write_pool.at(b).param).start) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}
+
+pub func emit_warnings__each_ = (int status, int node) {
+	if (node_pool.at(node).node_type as int) == N_declare {
+		warn_redundant_annotation(node, status)
+	}
+}
+
+pub func dedupe_warnings = (int warnings, mv out List<int>) {
+	var seen = Dict()
+	var out_ = List<int>()
+	var i = 0
+	while i < ints.length(warnings); i += 1 {
+		const w = ints.at(warnings, i)
+		const key = "\{compile_error_pool.at(w).start}:\{compile_error_pool.at(w).message}"
+		if seen.has_id(strs.find_place(key)) {
+			continue
+		}
+		seen.add_id(strs.place(key))
+		out_.push(w)
+	}
+	return mv out_
+}
+
+// --- Unused functions --------------------------------------------------------
+pub func warn_unbounded_orderings = (int root, int status) {
+	const int list = root_node_pool.at(root).unbounded_orderings
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const int func_ = func_param_start_rec_pool.at(parts_).func_
+		const int param_place = func_param_start_rec_pool.at(parts_).param
+		const param = strs.text(param_place).copy()
+		const start = func_param_start_rec_pool.at(parts_).start
+		const end = ints.number_at(
+			function_node_pool.at(func_).type_param_ends,
+			strs.index_of_place(node_shared_pool.at(func_).type_params, param_place),
+		)
+		add_warning(
+			status,
+			"generic_needs_bound",
+			"'\{strs.text(node_pool.at(func_).name)}' orders '\{param}' values, but its signature doesn't say so — declare '\{param}: Comparable'",
+			start,
+			(if end >= 0 -> make_quick_fix_3(
+				title = strs.place("Declare '\{param}: Comparable'"),
+				changes_signature = true,
+				insert_offset = end,
+				insert_text = N_3024,
+			) else -> 0),
+		)
+	}
+}
+
+pub func warn_unused_function = (int func_, ref List<int> referenced, int status, int struct_ = 0) {
+	if (node_shared_pool.at(func_).is_library as int) == TRI_TRUE || (struct_ != 0 && (node_shared_pool.at(struct_).is_library as int) == TRI_TRUE) || function_node_pool.at(func_).is_derived {
+		return
+	}
+	if (node_pool.at(func_).name as int) == N_main || function_node_pool.at(func_).is_main_body || is_discard(strs.text(node_pool.at(func_).name)) || strs.text(node_pool.at(func_).name).starts_with("#") {
+		return
+	}
+	// A `pub` function/method is part of a module's public API — it may be
+	// called from another file in the project, so it can't be proven unused.
+	if (node_shared_pool.at(func_).visibility as int) == N_pub {
+		return
+	}
+	// A generic function is instantiated at each call site under a mangled
+	// (monomorphized) name, so its generic definition can't be proven unused
+	// by matching call names — never warn it.
+	if node_extra_pool.at(func_).is_generic {
+		return
+	}
+	// A trait conformance makes methods reachable through vtable dispatch.
+	if struct_ != 0 && strs.length(node_extra_pool.at(struct_).traits) > 0 {
+		return
+	}
+	if names_reference(ref referenced, node_pool.at(func_).name) {
+		return
+	}
+	add_warning(
+		status,
+		"unused_function",
+		build_unused_function_message(func_, struct_),
+		node_pool.at(func_).start,
+	)
+}
+
+pub func build_unused_function_message = (int func_, int struct_ = 0, out string) {
+	const kind = (if struct_ != 0 || has_name(function_node_pool.at(func_).enum_method_of) -> "method" else -> "function")
+	return "\{text_at(kind, 0).to_uppercase()}\{text_slice(kind, 1)} '\{(if function_node_pool.at(func_).method_name != 0 -> strs.text(function_node_pool.at(func_).method_name).copy() else -> strs.text(node_pool.at(func_).name).copy())}' is never called"
+}
+
+pub func analyse_function = (int func_, int status, string source = NO_STR) {
+	// Bodyless declarations have no body-level intent to judge: trait method
+	// signatures, foreign declarations, and the compiler-synthesized `#init`
+	// shapes (whose parameters are consumed by the generated construction,
+	// not by a body — a generic struct's monomorphized init param used to be
+	// reported as "never used"). Synthesized functions may also carry the
+	// defining struct's source offset, so `has_body` is the reliable gate.
+	if (function_node_pool.at(func_).has_body as int) != TRI_TRUE || node_pool.at(func_).start < 0 {
+		return
+	}
+	// Library internals maintain their own invariants and are trusted, so don't
+	// lint them. A method's library-ness may live on its enclosing struct (e.g.
+	// monomorphized clones whose own flag wasn't copied), so check both.
+	const int scope = node_shared_pool.at(func_).scope
+	if (node_shared_pool.at(func_).is_library as int) == TRI_TRUE || (node_shared_pool.at(scope).is_library as int) == TRI_TRUE {
+		return
+	}
+	const locals = make_locals(
+		decls = ints.brief(ints.new()),
+		reads = dicts.brief(dicts.new()),
+		assigned = dicts.brief(dicts.new()),
+	)
+	// Reads come from the whole subtree (closures may capture outer locals),
+	// but declarations are gathered only from this function's own body so a
+	// nested function's locals aren't mistaken for ours.
+	collect_reads(func_, locals)
+	collect_local_declarations(func_, locals)
+	const int list = node_shared_pool.at(func_).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		warn_unused_param(param, locals, func_, status)
+	}
+	const int list2 = locals_pool.at(locals).decls
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const decl = ints.at(list2, i2)
+		warn_unused_value(decl, locals, status)
+		warn_var_not_changed(decl, locals, status)
+	}
+	if function_node_pool.at(func_).is_derived {
+		return
+	}
+	const list3 = find_needless_copies(func_, source)
+	var i3 = 0
+	while i3 < list3.length; i3 += 1 {
+		const parts_ = list3.at_or(i3, 0)
+		const start = needless_copy_pool.at(parts_).start
+		const message = needless_copy_pool.at(parts_).message.copy()
+		const int quick_fix = needless_copy_pool.at(parts_).quick_fix
+		add_warning(status, "needless_copy", message, start, quick_fix)
+	}
+}
+
+pub func warn_unused_param = (int param, int locals, int func_, int status) {
+	if (node_shared_pool.at(func_).is_library as int) == TRI_TRUE {
+		return
+	}
+	// `main`'s parameters are mandated by the entry-point signature (e.g. the
+	// runtime `Init init` handle) and can't be removed, so don't flag them.
+	if (node_pool.at(func_).name as int) == N_main || function_node_pool.at(func_).is_main_body {
+		return
+	}
+	if parameter_node_pool.at(param).is_self_param || node_shared_pool.at(param).is_moved || parameter_node_pool.at(param).is_ref || parameter_node_pool.at(param).is_variadic {
+		return
+	}
+	if is_discard(strs.text(node_pool.at(param).name)) {
+		return
+	}
+	if dicts.has_id(locals_pool.at(locals).reads, node_pool.at(param).name) {
+		return
+	}
+	add_warning(
+		status,
+		"parameter_never_used",
+		"Parameter '\{strs.text(node_pool.at(param).name)}' is never used",
+		(if node_shared_pool.at(param).name_start != NO_INT -> node_shared_pool.at(param).name_start else -> node_pool.at(param).start),
+	)
+}
+
+pub func warn_unused_value = (int decl, int locals, int status) {
+	if is_discard(strs.text(node_pool.at(decl).name)) {
+		return
+	}
+	if dicts.has_id(locals_pool.at(locals).reads, node_pool.at(decl).name) {
+		return
+	}
+	add_warning(
+		status,
+		"value_never_used",
+		"Value '\{strs.text(node_pool.at(decl).name)}' is never used",
+		(if node_shared_pool.at(decl).name_start != NO_INT -> node_shared_pool.at(decl).name_start else -> node_pool.at(decl).start),
+	)
+}
+
+pub func warn_var_not_changed = (int decl, int locals, int status) {
+	// Only a `var` with an initialiser that is never reassigned is a candidate;
+	// an uninitialised `var` that is later assigned *is* changed, and one that
+	// is never set is already a different error.
+	if (node_pool.at(decl).declaration as int) != N_var || node_pool.at(decl).value == 0 {
+		return
+	}
+	if declaration_node_pool.at(decl).is_loop_iterator {
+		return
+	}
+	if type_pool.at(node_pool.at(decl).type_).is_ref {
+		return
+	}
+	// A `ref` element borrow (`ref s = list.at(0)`) has no `const` spelling:
+	// a plain binding of the read would be a copy.
+	if declaration_node_pool.at(decl).is_ref_binding {
+		return
+	}
+	if is_discard(strs.text(node_pool.at(decl).name)) {
+		return
+	}
+	if dicts.has_id(locals_pool.at(locals).assigned, node_pool.at(decl).name) {
+		return
+	}
+	// A `ref self` method call mutates the receiver even though the binding is
+	// never reassigned, so `const` would fail — don't recommend it.
+	if dicts.has_id(status_pool.at(status).mutated_local_names, node_pool.at(decl).name) {
+		return
+	}
+	// A `var view` that is never re-pointed should drop `var` to become a
+	// bare `view` (const view) — suggesting `const` would be wrong, since a
+	// const owned binding is a different type and is now rejected by rule 3.
+	if type_is_view(node_pool.at(decl).type_) == TRI_TRUE {
+		add_warning(
+			status,
+			"view_never_repointed",
+			"View '\{strs.text(node_pool.at(decl).name)}' is never re-pointed, consider dropping 'var' (use 'view \{strs.text(node_pool.at(decl).name)} = ...')",
+			(if node_shared_pool.at(decl).name_start != NO_INT -> node_shared_pool.at(decl).name_start else -> node_pool.at(decl).start),
+		)
+		return
+	}
+	add_warning(
+		status,
+		"variable_never_changed",
+		"Variable '\{strs.text(node_pool.at(decl).name)}' is never changed, consider using const",
+		(if node_shared_pool.at(decl).name_start != NO_INT -> node_shared_pool.at(decl).name_start else -> node_pool.at(decl).start),
+		(if (declaration_node_pool.at(decl).keyword_text as int) == N_var && declaration_node_pool.at(decl).keyword_start != NO_INT -> make_quick_fix_6(
+			title = N_3025,
+			param_start = node_pool.at(decl).start,
+			replace_start = declaration_node_pool.at(decl).keyword_start,
+			replace_end = declaration_node_pool.at(decl).keyword_start + "var".length,
+			replace_text = N_const,
+		) else -> 0),
+	)
+}
+
+// --- Redundant type annotations ----------------------------------------------
+// A declaration whose annotation repeats what its initializer already infers
+// (NOMEN_AGENTS.md, "Prefer implicit types"): `const Point p = Point(2, 3)`
+// or `var int x = 5`. The recognised forms mirror `nomen format`'s
+// conservative strip — a constructor call with every generic argument written
+// at the call, and a single self-describing literal — so everything the
+// warning flags is also what formatting removes. Forms whose annotation is
+// load-bearing stay silent: generic constructions the annotation instantiates
+// (`var List<int> v = List()`), enum shorthand (`.east`), wider/narrower
+// literals (`var int16 small = 300`), nullables, view/ref bindings, and
+// constrained declarations. Library code is exempt.
+pub func warn_redundant_annotation = (int decl, int status) {
+	var kept = NO_INT
+	if (node_shared_pool.at(decl).is_library as int) == TRI_TRUE || declaration_node_pool.at(decl).is_loop_iterator || declaration_node_pool.at(decl).is_readonly {
+		return
+	}
+	// The `is_library` stamp misses declarations nested inside closures that
+	// hang off an expression (the parse-time stamp only descends through
+	// statements/allocations), so also compare the source offset against the
+	// library boundary.
+	if status_pool.at(status).library_boundary != NO_INT && node_pool.at(decl).start >= status_pool.at(status).library_boundary {
+		return
+	}
+	// A missing annotation parses as an empty type name; `type_start` is only
+	// stamped for a source-written annotation, so checker-synthesized
+	// declarations (hoisted temps, loop iterators) never qualify either.
+	if !has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) || node_shared_pool.at(decl).type_start == NO_INT || node_shared_pool.at(decl).name_start == NO_INT {
+		return
+	}
+	if type_is_view(node_pool.at(decl).type_) == TRI_TRUE || type_pool.at(node_pool.at(decl).type_).is_ref || type_pool.at(node_pool.at(decl).type_).is_nullable || type_is_array(node_pool.at(decl).type_) == TRI_TRUE {
+		return
+	}
+	if (node_pool.at(decl).declaration as int) == N_view || (node_pool.at(decl).declaration as int) == N_ref {
+		return
+	}
+	// `format`'s line transform doesn't strip constrained declarations, so
+	// neither does the lint.
+	if node_shared_pool.at(decl).constraint != 0 {
+		return
+	}
+	const int value = node_pool.at(decl).value
+	if value == 0 {
+		return
+	}
+	switch {
+		case (node_pool.at(value).node_type as int) == N_func_call {
+			const call = value
+			// Compiler-special constructions (Thread/Coroutine/WeakHandle/…), enum
+			// shorthand, and anon-struct conversions take their meaning from the
+			// annotation or rewrite the written form — never strip those.
+			if function_call_node_pool.at(call).is_thread_ctor || function_call_node_pool.at(call).is_fiber_ctor || function_call_node_pool.at(call).is_awaitable_ctor || function_call_node_pool.at(call).is_weak_ctor || function_call_node_pool.at(call).is_func_value_ctor || node_extra_pool.at(call).is_enum_shorthand || has_number(ints.length_or_none(function_call_node_pool.at(call).field_overrides)) {
+				return
+			}
+			if (node_pool.at((node_pool.at(call).resolved_function as int)).name as int) != N_983 {
+				return
+			}
+			const struct_ = structs_named(
+				status_pool.at(status).structs,
+				node_pool.at(call).name,
+			).at_or(0, 0)
+			if struct_ == 0 {
+				return
+			}
+			// Type arguments the checker recovered from the annotation (or that
+			// weren't written at the call) make the annotation load-bearing —
+			// dropping it could change the program. Only fully-written generic
+			// args qualify (`Map<int, int>()`), mirroring format's identical-text
+			// rule.
+			if function_call_node_pool.at(call).type_args_from_expected {
+				return
+			}
+			if strs.length(node_shared_pool.at(struct_).type_params) != 0 && (if keep(
+				ref kept,
+				ints.length_or_none(node_extra_pool.at(call).type_args),
+			) != NO_INT -> kept else -> 0) != strs.length(node_shared_pool.at(struct_).type_params) {
+				return
+			}
+		}
+		case (node_pool.at(value).node_type as int) == N_value {
+			// A single self-describing literal only — an identifier or computed
+			// initializer may rely on the annotation for mv/view/box semantics.
+			const text = strs.text(node_pool.at(value).value_text).copy()
+			if literal_type_name(text) == NO_STR {
+				return
+			}
+		}
+		case _ {
+			return
+		}
+	}
+	if type_display(node_pool.at(decl).type_) != type_display(type_from_value_node(value, status)) {
+		return
+	}
+	add_warning(
+		status,
+		"type_annotation_redundant",
+		"Type annotation on '\{strs.text(node_pool.at(decl).name)}' is redundant — '\{type_display(node_pool.at(decl).type_)}' is already inferred; run 'nomen format' to drop it",
+		node_shared_pool.at(decl).type_start,
+		make_quick_fix_6(
+			title = N_3026,
+			param_start = node_pool.at(decl).start,
+			replace_start = node_shared_pool.at(decl).type_start,
+			replace_end = node_shared_pool.at(decl).name_start,
+			replace_text = 1,
+		),
+	)
+}
+
+// The type a literal value spells out on its own; undefined when it doesn't.
+pub func literal_type_name = (string text, out string) {
+	if text == "true" || text == "false" {
+		return "bool"
+	}
+	if text.length >= 2 && text.starts_with("\"") && text.ends_with("\"") {
+		return "string"
+	}
+	if text.length >= 3 && text.starts_with("'") && text.ends_with("'") {
+		return "char"
+	}
+	if regexes.test(regex(67, "^-?\\d+$", ""), text) {
+		return "int"
+	}
+	if regexes.test(regex(157, "^-?(\\d+\\.\\d*|\\.\\d+)([eE][+-]?\\d+)?$", ""), text) {
+		return "float"
+	}
+	return NO_STR.copy()
+}
+
+// The user-visible spelling of a type (`List<int>`, `Map<string, int>`).
+pub func type_display = (int t, out string) {
+	if !has_number(ints.length_or_none(type_pool.at(t).type_args)) {
+		return (if type_pool.at(t).name != 0 -> strs.text(type_pool.at(t).name).copy() else -> "?")
+	}
+	return "\{strs.text(type_pool.at(t).name)}<\{strs.join_places(type_display__map(type_pool.at(t).type_args), ", ")}>"
+}
+
+pub func type_display__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(strs.place(type_display(ints.at(list, i))))
+	}
+	return mv made
+}
+
+// --- Collection --------------------------------------------------------------
+// The top-level statements that belong to user code (not the System library).
+pub func user_statements = (int root, int status, mv out List<int>) {
+	const boundary = status_pool.at(status).library_boundary
+	return user_statements__filter(node_shared_pool.at(root).statements, boundary)
+}
+
+pub func user_statements__filter = (int list, int boundary, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		if (node_shared_pool.at(node).is_library as int) != TRI_TRUE && !(boundary != NO_INT && node_pool.at(node).start >= boundary) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Names that count as a "use": call targets, method names, and value reads.
+pub func collect_referenced_names = (int root, int names_, out int) {
+	for_each_node(root, func(int a0) {
+			collect_referenced_names__each(names_, a0)
+		})
+	return names_
+}
+
+pub func collect_referenced_names__each = (int names_, int node) {
+	match (node_pool.at(node).node_type as int) {
+		case N_func_call {
+			const unused = dicts.add_id(names_, node_pool.at(node).name)
+			return
+		}
+		case N_access_func {
+			const unused2 = dicts.add_id(names_, node_pool.at(node).name)
+			return
+		}
+		case N_value {
+			const unused3 = dicts.add_id(names_, node_pool.at(node).value_text)
+			return
+		}
+		case _ {
+		}
+	}
+}
+
+// Gather every value read and assignment target reachable from `func`,
+// descending into nested functions so closure captures count as uses.
+// A call `f(...)` READS its callee binding — a func-typed local invoked
+// through the call's name (the callee lives on the call node, not in a
+// value node), and a `type T` parameter "called" as a constructor (`T()`)
+// is a use of `T` — so the callee name counts here like any read.
+pub func collect_reads = (int func_, int locals) {
+	for_each_node(func_, func(int a0) {
+			collect_reads__each(locals, a0)
+		})
+}
+
+pub func collect_reads__each = (int locals, int node) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const unused = dicts.add_id(locals_pool.at(locals).reads, node_pool.at(node).value_text)
+	}
+	if (node_pool.at(node).node_type as int) == N_func_call {
+		const unused2 = dicts.add_id(locals_pool.at(locals).reads, node_pool.at(node).name)
+	}
+	if (node_pool.at(node).node_type as int) == N_assign {
+		const name = value_from_value_node(node_pool.at(node).left_value)
+		if name != "?" {
+			const unused3 = dicts.add_id(locals_pool.at(locals).assigned, strs.place(name))
+		}
+	}
+}
+
+// Collect this function's own local declarations (descending into nested
+// blocks but stopping at nested functions, whose locals are their own).
+pub func collect_local_declarations = (int func_, int locals) {
+	const int list = node_shared_pool.at(func_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const stmt_ = ints.at(list, i)
+		collect_local_declarations__visit(locals, func_, stmt_)
+	}
+}
+
+pub func collect_local_declarations__visit = (int locals, int func_, int node) {
+	if node == 0 {
+		return
+	}
+	if (node_pool.at(node).node_type as int) == N_declare {
+		ints.push(locals_pool.at(locals).decls, node)
+	}
+	// A nested function's body belongs to that function, not this one.
+	if (node_pool.at(node).node_type as int) == N_func && node != func_ {
+		return
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		collect_local_declarations__visit(locals, func_, child)
+	}
+}
+
+// --- Generic AST walk --------------------------------------------------------
+// Visit every node reachable from `root`, skipping `parent`/`scope` back-refs.
+pub func for_each_node = (int root, func(int) visit_) {
+	var stack = list_of(root)
+	while stack.length != 0 {
+		const node = list_pop(ref stack)
+		visit_(node)
+		const list = child_nodes(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			stack.push(child)
+		}
+	}
+}
+
+pub func for_each_function = (int root, int visit_) {
+	for_each_node(root, func(int a0) {
+			for_each_function__each(visit_, a0)
+		})
+}
+
+pub func for_each_function__each = (int visit_, int node) {
+	if (node_pool.at(node).node_type as int) == N_func {
+		call_held_n_v(visit_, node)
+	}
+}
+
+pub func is_discard = (string name, out bool) {
+	return name.starts_with("_")
+}
+
+pub func add_warning = (int status, string code_, string message, int start, int quick_fix = 0) {
+	if status_pool.at(status).warnings == 0 {
+		status_pool.edit(status).warnings = ints.new() as int32
+	}
+	ints.push(
+		status_pool.at(status).warnings,
+		make_compile_error_2(
+			code = code_,
+			message = message,
+			start = start,
+			line = 0,
+			column = 0,
+			quick_fix = (if quick_fix != 0 -> quick_fix else -> 0),
+		),
+	)
+}
+
+// Names that count as a "use", for the unused-function lint. The user's own
+// code is scanned first; the whole tree only when a name isn't used there.
+pub func referenced_names = (int root, List<int> user, mv out List<int>) {
+	const own = dicts.new()
+	const length = user.length
+	for i of 0..length {
+		const more = collect_referenced_names(user.at_or(i, 0), own)
+	}
+	return list_of(root, own, 0)
+}
+
+pub func names_reference = (ref List<int> names, int name, out bool) {
+	if dicts.has_id(names.at_or(1, 0), name) {
+		return true
+	}
+	if names.at_or(2, 0) == 0 {
+		list_set(ref names, 2, collect_referenced_names(names.at_or(0, 0), dicts.new()))
+	}
+	return dicts.has_id(names.at_or(2, 0), name)
+}

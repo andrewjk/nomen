@@ -1,0 +1,64 @@
+import System
+import nodes
+import runtime
+
+// Given a condition node, check if it's a null check of the form `thing == null`
+// or `thing != null`. Returns the path (a variable name, or a dotted access
+// path such as `o.inner`) and whether it's an equality check.
+pub func get_null_check_var = (int condition, int status, out int) {
+	if (node_pool.at(condition).node_type as int) != N_op {
+		return 0
+	}
+	const op = condition
+	if (operation_node_pool.at(op).op as int) != N_990 && (operation_node_pool.at(op).op as int) != N_991 {
+		return 0
+	}
+	const int left = node_pool.at(op).left_value
+	const int right = node_pool.at(op).right_value
+	const is_eq = (operation_node_pool.at(op).op as int) == N_990
+	// The access node itself carries no `.type`; the resolved type lives on
+	// its inner access field. `type_from_value_node` unwraps it (and resolves
+	// a nullable variable's declared type).
+	// On an array `is_nullable` is the ELEMENT's; the array's own `?` is
+	// `is_nullable_array`.
+	if (node_pool.at(right).node_type as int) == N_value && (node_pool.at(right).value_text as int) == N_null {
+		const path = get_null_check_var__path_of(left)
+		if has_text(path) && get_null_check_var__may_be_null(status, left) {
+			return make_name_is_null_check_rec_name_is_null_check(
+				name = strs.place(path),
+				is_null_check = is_eq,
+			)
+		}
+	}
+	if (node_pool.at(left).node_type as int) == N_value && (node_pool.at(left).value_text as int) == N_null {
+		const path2 = get_null_check_var__path_of(right)
+		if has_text(path2) && get_null_check_var__may_be_null(status, right) {
+			return make_name_is_null_check_rec_name_is_null_check(
+				name = strs.place(path2),
+				is_null_check = is_eq,
+			)
+		}
+	}
+	return 0
+}
+
+pub func get_null_check_var__path_of = (int node, out string) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		return strs.text(node_pool.at(node).value_text).copy()
+	}
+	// A dotted base (`o.inner != null`, `box.next != null`): serialize to
+	// the same canonical path the access-null check uses.
+	if (node_pool.at(node).node_type as int) == N_access {
+		return expr_to_string(node)
+	}
+	return NO_STR.copy()
+}
+
+pub func get_null_check_var__type_of = (int status, int node, out int) {
+	return type_from_value_node(node, status)
+}
+
+pub func get_null_check_var__may_be_null = (int status, int node, out bool) {
+	const t = get_null_check_var__type_of(status, node)
+	return (if type_is_array(t) == TRI_TRUE -> !(!type_pool.at(t).is_nullable_array) else -> !(!type_pool.at(t).is_nullable))
+}

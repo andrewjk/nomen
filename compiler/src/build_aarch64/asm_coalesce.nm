@@ -1,0 +1,1251 @@
+import System
+import build_common
+import runtime
+
+pub var coalescing_on = false
+// Registers never tracked as copies and never substituted.
+pub var FIXED_REGS = 0
+// A call's argument reads (x0–x8, d0–d8, in the order the walks add
+//  them), what it defines for the forward walk (x0–x17 in both views, the
+//  link register, d0–d7) and what the backward walk ends at it (x9–x17,
+//  x30). Built once: the walks meet a call on most lines of a program.
+pub var CALL_ARG_READS = 0
+pub var CALL_DEFS = 0
+pub var CALL_CLOBBERS = 0
+// Writes that keep the destination's other bits (the old value flows
+//  through), so they don't end a sibling view's liveness.
+pub var PARTIAL_WRITE_OPS = 0
+
+pub func init_build_aarch64_asm_coalesce = () {
+	coalescing_on = true
+	FIXED_REGS = dicts.of_keys(N_sp, N_x29, N_xzr, N_wsp, N_wzr)
+	CALL_ARG_READS = strs.new()
+	init_build_aarch64_asm_coalesce_3()
+	CALL_DEFS = strs.new()
+	init_build_aarch64_asm_coalesce_5()
+	init_build_aarch64_asm_coalesce_6()
+	init_build_aarch64_asm_coalesce_7()
+	CALL_CLOBBERS = strs.new()
+	init_build_aarch64_asm_coalesce_9()
+	init_build_aarch64_asm_coalesce_10()
+	PARTIAL_WRITE_OPS = dicts.of_keys(N_movk, N_bfi, N_bfxil, N_bfm, N_ins)
+}
+
+pub func copy_coalescing_enabled = (out bool) {
+	return coalescing_on
+}
+
+pub func set_copy_coalescing_enabled = (bool enabled_) {
+	coalescing_on = enabled_
+}
+
+// Conditional branches in both spellings the backend emits: `b.hs` and
+//  the ARM32-style alias `bhs` (raw library blocks use both).
+pub func is_cond_branch_op = (string op, out bool) {
+	return op.starts_with("b.") || (op.length > 1 && code_at(
+		op,
+		0,
+	) == 98 && op != "blr" && op != "br" && is_cond(strs.find_place(text_slice(op, 1))))
+}
+
+pub func sibling_reg = (string name, out string) {
+	if regexes.test(regex(356, "^w\\d+$", ""), name) {
+		return "x\{text_slice(name, 1)}"
+	}
+	if regexes.test(regex(215, "^x\\d+$", ""), name) {
+		return "w\{text_slice(name, 1)}"
+	}
+	return NO_STR.copy()
+}
+
+pub func is_xfam = (string name, out bool) {
+	return regexes.test(
+		regex(215, "^x\\d+$", ""),
+		name,
+	) || regexes.test(regex(356, "^w\\d+$", ""), name)
+}
+
+pub func mov_copy_operands = (int instr, out int) {
+	if (asm_label_pool.at(instr).op as int) != N_mov || ints.length(asm_label_pool.at(instr).operands) != 2 {
+		return 0
+	}
+	const d = ints.at(asm_label_pool.at(instr).operands, 0)
+	const s = ints.at(asm_label_pool.at(instr).operands, 1)
+	if (parsed_mem_pool.at(d).kind as int) != N_reg || (parsed_mem_pool.at(s).kind as int) != N_reg {
+		return 0
+	}
+	if !is_xfam(strs.text(parsed_mem_pool.at(d).name)) || !is_xfam(strs.text(parsed_mem_pool.at(s).name)) {
+		return 0
+	}
+	if dicts.has_id(
+		FIXED_REGS,
+		parsed_mem_pool.at(d).name,
+	) || dicts.has_id(FIXED_REGS, parsed_mem_pool.at(s).name) {
+		return 0
+	}
+	if (parsed_mem_pool.at(d).name as int) == (parsed_mem_pool.at(s).name as int) {
+		return 0
+	}
+	return make_dst_src_rec_dst_src(
+		dst = (parsed_mem_pool.at(d).name as int),
+		src = (parsed_mem_pool.at(s).name as int),
+	)
+}
+
+// Registers an instruction WRITES (exact, dest-first).
+pub func exact_defs__build_aarch64_asm_coalesce = (int instr, mv out List<int>) {
+	match (asm_label_pool.at(instr).op as int) {
+		case N_str, N_strb, N_strh, N_stur, N_sturb, N_sturh, N_stp, N_stlr, N_cmp, N_tst, N_cmn, N_ccmp, N_ccmn, N_ret {
+			return List<int>()
+		}
+		case N_ldaddal, N_swpal {
+			{
+				const t = ints.at(asm_label_pool.at(instr).operands, 1)
+				return if t != 0 && (parsed_mem_pool.at(t).kind as int) == N_reg -> list_of(parsed_mem_pool.at(t).name) else -> List<int>()
+			}
+		}
+		case N_ldp {
+			{
+				var defs_ = List<int>()
+				const int list = asm_label_pool.at(instr).operands
+				var i = 0
+				while i < ints.length(list); i += 1 {
+					const o = ints.at(list, i)
+					if (parsed_mem_pool.at(o).kind as int) == N_reg {
+						defs_.push(parsed_mem_pool.at(o).name)
+						if defs_.length == 2 {
+							break
+						}
+					} else {
+						break
+					}
+				}
+				return mv defs_
+			}
+		}
+		case _ {
+		}
+	}
+	if strs.text(asm_label_pool.at(instr).op).starts_with("b") {
+		return List<int>()
+	}
+	const int list2 = asm_label_pool.at(instr).operands
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const o2 = ints.at(list2, i2)
+		if (parsed_mem_pool.at(o2).kind as int) == N_reg {
+			return list_of(parsed_mem_pool.at(o2).name)
+		}
+		if (parsed_mem_pool.at(o2).kind as int) == N_mem || (parsed_mem_pool.at(o2).kind as int) == N_cond || (parsed_mem_pool.at(o2).kind as int) == N_imm || (parsed_mem_pool.at(o2).kind as int) == N_label {
+			break
+		}
+	}
+	return List<int>()
+}
+
+// Registers an instruction READS: every register operand outside the
+//  LEADING DEF POSITIONS, plus memory base/index registers (always reads —
+//  even when a base doubles as the destination, the OLD value is
+//  consumed). Position-based: a dest-and-source register (`eor x24,
+//  x24, x23`) reads its own old value at the source position and MUST
+//  count — name-matching against the def set would hide it and let a
+//  load-bearing copy of that register be deleted.
+pub func reads_of__build_aarch64_asm_coalesce = (int instr, mv out List<int>) {
+	var skip = NO_INT
+	match (asm_label_pool.at(instr).op as int) {
+		case N_str, N_strb, N_strh, N_stur, N_sturb, N_sturh, N_stp, N_stlr, N_cmp, N_tst, N_cmn, N_ccmp, N_ccmn {
+			skip = 0
+		}
+		case N_ldp {
+			skip = 2
+		}
+		case N_blr, N_br, N_cbz, N_cbnz, N_tbz, N_tbnz {
+			// The leading register is a READ (branch target / tested value).
+			skip = 0
+		}
+		case _ {
+			skip = 1
+		}
+	}
+	var out_ = List<int>()
+	if (asm_label_pool.at(instr).op as int) == N_ldaddal || (asm_label_pool.at(instr).op as int) == N_swpal {
+		// Reads the operand register and the address; the second register
+		// is write-only (see exact_defs).
+		const int parts_ = asm_label_pool.at(instr).operands
+		const src = ints.at(parts_, 0)
+		const mem = ints.at(parts_, 2)
+		if (parsed_mem_pool.at(src).kind as int) == N_reg {
+			out_.push(make_reg_read(
+				reg = (parsed_mem_pool.at(src).name as int),
+				operand = src,
+				is_mem_part = false,
+			))
+		}
+		if (parsed_mem_pool.at(mem).kind as int) == N_mem {
+			out_.push(make_reg_read(
+				reg = (parsed_mem_pool.at(mem).base as int),
+				operand = mem,
+				is_mem_part = true,
+			))
+		}
+		return mv out_
+	}
+	var reg_seen = 0
+	const int list = asm_label_pool.at(instr).operands
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		switch {
+			case (parsed_mem_pool.at(o).kind as int) == N_reg {
+				if bump(ref reg_seen, 1) >= skip {
+					out_.push(make_reg_read(
+						reg = (parsed_mem_pool.at(o).name as int),
+						operand = o,
+						is_mem_part = false,
+					))
+				}
+			}
+			case (parsed_mem_pool.at(o).kind as int) == N_mem {
+				out_.push(make_reg_read(
+					reg = (parsed_mem_pool.at(o).base as int),
+					operand = o,
+					is_mem_part = true,
+				))
+				if (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) == N_reg {
+					out_.push(make_reg_read(
+						reg = (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).name as int),
+						operand = (parsed_mem_pool.at(o).offset as int),
+						is_mem_part = true,
+					))
+				}
+			}
+		}
+	}
+	return mv out_
+}
+
+pub func store_bases = (int instr, mv out List<int>) {
+	var bases = List<int>()
+	if strs.text(asm_label_pool.at(instr).op).starts_with("st") {
+		const int list = asm_label_pool.at(instr).operands
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const o = ints.at(list, i)
+			if (parsed_mem_pool.at(o).kind as int) == N_mem {
+				bases.push(parsed_mem_pool.at(o).base)
+			}
+		}
+	}
+	return mv bases
+}
+
+pub func has_writeback_mem = (int instr, out bool) {
+	return has_writeback_mem__some(asm_label_pool.at(instr).operands)
+}
+
+pub func has_writeback_mem__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem && parsed_mem_pool.at(o).writeback != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Re-render an instruction from its parsed form (only called for lines
+//  where at least one register operand was substituted).
+pub func render = (int instr, string indent_, out string) {
+	const parts_ = render__map(asm_label_pool.at(instr).operands)
+	return "\{indent_}\{strs.text(asm_label_pool.at(instr).op)} \{strs.join_places(parts_, ", ")}"
+}
+
+pub func render__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		made.push(strs.place(render_operand(ints.at(list, i))))
+	}
+	return mv made
+}
+
+pub func render_operand = (int o, out string) {
+	match (parsed_mem_pool.at(o).kind as int) {
+		case N_reg {
+			return strs.text(parsed_mem_pool.at(o).name).copy()
+		}
+		case N_imm {
+			return strs.text(parsed_mem_pool.at(o).raw).copy()
+		}
+		case N_label {
+			return strs.text(parsed_mem_pool.at(o).name).copy()
+		}
+		case N_cond {
+			return parsed_mem_pool.at(o).code.copy()
+		}
+		case N_mem {
+			{
+				var inner = strs.text(parsed_mem_pool.at(o).base).copy()
+				switch {
+					case (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) == N_imm {
+						const text_257 = ", #\{mixed.show(parsed_mem_pool.at(parsed_mem_pool.at(o).offset).value)}"
+						inner += text_257
+					}
+					case (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) == N_reg {
+						const text_260 = ", \{strs.text(parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).name)}"
+						inner += text_260
+					}
+				}
+				// The lift stores the byte multiplier (1 << shift); the textual
+				// form is the shift amount.
+				if parsed_mem_pool.at(o).scale != NO_INT {
+					const text_266 = ", lsl #\{number_log2(parsed_mem_pool.at(o).scale)}"
+					inner += text_266
+				}
+				if (parsed_mem_pool.at(o).writeback as int) == N_pre {
+					return "[\{inner}]!"
+				}
+				if (parsed_mem_pool.at(o).writeback as int) == N_post {
+					return "[\{strs.text(parsed_mem_pool.at(o).base)}], #\{mixed.show((if parsed_mem_pool.at(o).postOffset != 0 -> mixed.big(parsed_mem_pool.at(o).postOffset) else -> mixed.number(0)))}"
+				}
+				return "[\{inner}]"
+			}
+		}
+		case _ {
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func coalesce_copies = (string code_, out string) {
+	return join_lines(coalesce_copies_lines(split_lines(code_)))
+}
+
+// coalesce_copies over lines: returns `input` itself when nothing changed.
+pub func coalesce_copies_lines = (int input, out int) {
+	var kept = ""
+	var kept2 = 0
+	if !coalescing_on {
+		return input
+	}
+	const lines = strs.places(input)
+	// Emitted image; null = deleted.
+	var out_ = List<int>()
+	var parsed = List<int>()
+	var copies = Dict()
+	var memo_ = 0
+	var pending = 0
+	// After a deleted redundant derivation, the next `mov xD, xA` may be
+	//  the redundant tail copy.
+	var expect_tail = NO_STR.copy()
+	// Emitted indices of movs with at least one substituted use.
+	var flagged_movs = Dict()
+	{
+		var i = 0
+		while i < lines.length; i += 1 {
+			const text_place = lines.at_or(i, 0)
+			const text = strs.text(text_place).copy()
+			const trimmed = text_trim(text)
+			if !has_text(trimmed) || trimmed.starts_with("//") {
+				out_.push(text_place)
+				parsed.push(0)
+				continue
+			}
+			const label_m = regexes.exec(regex(20, "^([A-Za-z_.$][\\w.$]*):", ""), trimmed)
+			const lent_label_m = LentStrs(id = label_m)
+			if label_m != 0 || trimmed.starts_with(".") || is_alias_line(trimmed) {
+				coalesce_copies_lines__clear_state(
+					ref copies,
+					ref memo_,
+					ref pending,
+					ref expect_tail,
+				)
+				out_.push(text_place)
+				parsed.push(0)
+				continue
+			}
+			// The memo's shared parse: substitution below takes its own copy
+			// before renaming an operand.
+			var instr = parse_asm_instruction_shared(text, i + 1)
+			if instr == 0 {
+				coalesce_copies_lines__clear_state(
+					ref copies,
+					ref memo_,
+					ref pending,
+					ref expect_tail,
+				)
+				out_.push(text_place)
+				parsed.push(0)
+				continue
+			}
+			const int op = asm_label_pool.at(instr).op
+			// Hard region boundaries.
+			if op == N_b || op == N_br || op == N_ret || op == N_bl || op == N_blr || op == N_svc {
+				coalesce_copies_lines__clear_state(
+					ref copies,
+					ref memo_,
+					ref pending,
+					ref expect_tail,
+				)
+				out_.push(text_place)
+				parsed.push(0)
+				continue
+			}
+			const emit_idx = out_.length
+			const defs_ = exact_defs__build_aarch64_asm_coalesce(instr)
+			var reads_ = reads_of__build_aarch64_asm_coalesce(instr)
+			// --- redundant derivation tail ------------------------------------
+			if expect_tail != NO_STR {
+				const t = mov_copy_operands(instr)
+				if t != 0 && expect_tail == strs.text(dst_src_rec_pool.at(t).src) && memo_ != 0 && dicts.has_id(
+					memo_pool.at(memo_).holders,
+					dst_src_rec_pool.at(t).dst,
+				) {
+					// xD already holds the derived value — the copy is redundant.
+					expect_tail = NO_STR.copy()
+					out_.push(0)
+					parsed.push(0)
+					continue
+				}
+				expect_tail = NO_STR.copy()
+			}
+			// --- derivation recognition (pre-substitution operand names; the
+			// stage-2 arm accepts both the raw and the substituted add form) ---
+			var deleted_sequence = false
+			// Deferred state applications: the sequence's own defs run in the
+			//  defs section below, so memo creation/extension must happen AFTER
+			//  them or the derivation's own write kills its holder entry.
+			var arm_memo = 0
+			var arm_extend = NO_STR.copy()
+			const t2 = mov_copy_operands(instr)
+			switch {
+				case t2 != 0 {
+					const snap = (if memo_ != 0 && (memo_pool.at(memo_).base as int) == (dst_src_rec_pool.at(t2).src as int) && dicts.has_id(
+						memo_pool.at(memo_).holders,
+						dst_src_rec_pool.at(t2).dst,
+					) -> make_off1_off2_rec_off1_off2(off1 = (memo_pool.at(memo_).off1 as int), off2 = (memo_pool.at(memo_).off2 as int)) else -> 0)
+					pending = make_pending(
+						a = (dst_src_rec_pool.at(t2).dst as int),
+						b = (dst_src_rec_pool.at(t2).src as int),
+						stage = 1,
+						snap = snap,
+					)
+					// A copy off a completed derivation extends its holder set.
+					if memo_ != 0 && snap == 0 && dicts.has_id(
+						memo_pool.at(memo_).holders,
+						dst_src_rec_pool.at(t2).src,
+					) {
+						arm_extend = strs.text(dst_src_rec_pool.at(t2).dst).copy()
+					}
+				}
+				case op == N_add && pending != 0 && pending_pool.at(pending).stage == 1 && ints.length(asm_label_pool.at(instr).operands) == 3 && (parsed_mem_pool.at(ints.at(
+					asm_label_pool.at(instr).operands,
+					0,
+				)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 2)).kind as int) == N_imm && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name as int) == (pending_pool.at(pending).a as int) && ((parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).name as int) == (pending_pool.at(pending).a as int) || (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).name as int) == (pending_pool.at(pending).b as int)) {
+					const p = pending
+					pending = make_pending_2(
+						a = (pending_pool.at(p).a as int),
+						b = (pending_pool.at(p).b as int),
+						stage = 2,
+						off1 = mixed.as_ref(parsed_mem_pool.at(ints.at(
+							asm_label_pool.at(instr).operands,
+							2,
+						)).value),
+						snap = (pending_pool.at(p).snap as int),
+					)
+				}
+				case op == N_ldr && pending != 0 && pending_pool.at(pending).stage == 2 && pending_pool.at(pending).off1 != 0 && ints.length(asm_label_pool.at(instr).operands) == 2 && (parsed_mem_pool.at(ints.at(
+					asm_label_pool.at(instr).operands,
+					0,
+				)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).kind as int) == N_mem && parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).writeback == 0 && (parsed_mem_pool.at((parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).offset as int)).kind as int) == N_imm && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name as int) == (pending_pool.at(pending).a as int) && (parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 1)).base as int) == (pending_pool.at(pending).a as int) {
+					const off2 = mixed.as_ref(parsed_mem_pool.at(parsed_mem_pool.at(ints.at(
+						asm_label_pool.at(instr).operands,
+						1,
+					)).offset).value)
+					const seq = pending
+					const int off1 = pending_pool.at(seq).off1
+					pending = 0
+					if pending_pool.at(seq).snap != 0 && big_compare(
+						off1,
+						off1_off2_rec_pool.at((pending_pool.at(seq).snap as int)).off1,
+					) == 0 && big_compare(off2, off1_off2_rec_pool.at((pending_pool.at(seq).snap as int)).off2) == 0 {
+						// The re-derivation is redundant: the memo's holder carried the
+						// value at the mov, and nothing inside the consecutive sequence
+						// could invalidate the cell. Drop mov/add/ldr.
+						const mov_idx = emit_idx - 2
+						const add_idx = emit_idx - 1
+						list_set(ref out_, mov_idx, 0, 0)
+						list_set(ref out_, add_idx, 0, 0)
+						out_.push(0)
+						parsed.push(0)
+						const stale = copies.get_id(pending_pool.at(seq).a)
+						if stale != 0 && copy_entry_pool.at(stale).movIdx == mov_idx {
+							const unused = copies.delete_id(pending_pool.at(seq).a)
+						}
+						// The deleted defs never happen — the sequence re-establishes
+						// exactly this memo.
+						memo_ = make_memo(
+							base = (pending_pool.at(seq).b as int),
+							off1 = off1,
+							off2 = off2,
+							holders = dicts.add_id(
+								dicts.brief(dicts.new()),
+								pending_pool.at(seq).a,
+							),
+						)
+						expect_tail = strs.text(pending_pool.at(seq).a).copy()
+						deleted_sequence = true
+					} else {
+						arm_memo = make_base_off1_off2_rec(
+							base = (pending_pool.at(seq).b as int),
+							off1 = off1,
+							off2 = off2,
+							a = (pending_pool.at(seq).a as int),
+						)
+					}
+				}
+				case t2 == 0 {
+					// Any non-mov instruction that is not a matching add/ldr breaks
+					// the consecutive sequence requirement.
+					pending = 0
+				}
+			}
+			if deleted_sequence {
+				continue
+			}
+			// --- substitution of read operands --------------------------------
+			var changed = false
+			// Only a read with a recorded copy can change: the checks and the
+			// copy of the instruction are for those lines alone.
+			var candidate = false
+			if copies.size() > 0 {
+				var i2 = 0
+				while i2 < reads_.length; i2 += 1 {
+					const r = reads_.at_or(i2, 0)
+					if !is_xfam(strs.text(reg_read_pool.at(r).reg)) {
+						continue
+					}
+					if copies.has_id(reg_read_pool.at(r).reg) || (code_at(
+						strs.text(reg_read_pool.at(r).reg),
+						0,
+					) == 119 && copies.has_id(strs.find_place("x\{text_slice(strs.text(reg_read_pool.at(r).reg), 1)}"))) {
+						candidate = true
+						break
+					}
+				}
+			}
+			if candidate {
+				instr = parse_asm_instruction(text, i + 1)
+				reads_ = reads_of__build_aarch64_asm_coalesce(instr)
+			}
+			var brief1 = LentStrs(id = 0)
+			const indent_ = (if keep_some(
+				ref kept,
+				strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), text)), 0),
+			) -> kept.copy() else -> "")
+			// Round-trip guard: the structured form does not model every
+			// textual feature (shifted ALU operands like `add x0, x1, x2,
+			// lsl #6` attach to the register and would be dropped by the
+			// renderer). Only rewrite lines whose pristine render is
+			// byte-identical to the input — everything else passes through.
+			if candidate && !has_writeback_mem(instr) && !has_substitution_conflict(
+				instr,
+				defs_,
+			) && render(instr, indent_) == text {
+				var i3 = 0
+				while i3 < reads_.length; i3 += 1 {
+					const r2 = reads_.at_or(i3, 0)
+					if !is_xfam(strs.text(reg_read_pool.at(r2).reg)) {
+						continue
+					}
+					var copy_ = copies.get_id(reg_read_pool.at(r2).reg)
+					var new_name_ = strs.text(copy_entry_pool.at(copy_).src).copy()
+					if copy_ == 0 && code_at(strs.text(reg_read_pool.at(r2).reg), 0) == 119 {
+						// A w read of an x copy: xD == xS (all 64 bits) makes
+						// wD == wS, so the read takes the source's w view. (A
+						// copy recorded on the w names never serves an x read —
+						// it says nothing about the upper half.)
+						const x_copy = copies.get_id(strs.find_place("x\{text_slice(strs.text(reg_read_pool.at(r2).reg), 1)}"))
+						if x_copy != 0 && regexes.test(
+							regex(215, "^x\\d+$", ""),
+							strs.text(copy_entry_pool.at(x_copy).src),
+						) {
+							copy_ = x_copy
+							new_name_ = "w\{text_slice(strs.text(copy_entry_pool.at(x_copy).src), 1)}"
+						}
+					}
+					if copy_ == 0 || new_name_ == NO_STR {
+						continue
+					}
+					// Never rewrite a mv's own source into a self-mv
+					// (`mov x0, x19` with x0==x19 would become the no-op
+					// `mov x0, x0`); the explicit deferral shape stays.
+					if op == N_mov && (parsed_mem_pool.at(ints.at(
+						asm_label_pool.at(instr).operands,
+						0,
+					)).kind as int) == N_reg && (parsed_mem_pool.at((reg_read_pool.at(r2).operand as int)).kind as int) == N_reg && new_name_ == strs.text(parsed_mem_pool.at(ints.at(asm_label_pool.at(instr).operands, 0)).name) {
+						continue
+					}
+					switch {
+						case (parsed_mem_pool.at((reg_read_pool.at(r2).operand as int)).kind as int) == N_reg {
+							parsed_mem_pool.edit((reg_read_pool.at(r2).operand as int)).name = strs.place(new_name_) as int32
+							changed = true
+						}
+						case (parsed_mem_pool.at((reg_read_pool.at(r2).operand as int)).kind as int) == N_mem {
+							if (parsed_mem_pool.at((reg_read_pool.at(r2).operand as int)).base as int) == (reg_read_pool.at(r2).reg as int) {
+								parsed_mem_pool.edit((reg_read_pool.at(r2).operand as int)).base = strs.place(new_name_) as int32
+							}
+							if (parsed_mem_pool.at((parsed_mem_pool.at((reg_read_pool.at(r2).operand as int)).offset as int)).kind as int) == N_reg && (parsed_mem_pool.at((parsed_mem_pool.at((reg_read_pool.at(r2).operand as int)).offset as int)).name as int) == (reg_read_pool.at(r2).reg as int) {
+								parsed_mem_pool.edit((parsed_mem_pool.at((reg_read_pool.at(r2).operand as int)).offset as int)).name = strs.place(new_name_) as int32
+							}
+							changed = true
+						}
+						case _ {
+							continue
+						}
+					}
+					copy_entry_pool.edit(copy_).flagged = true
+					flagged_movs.add_id(copy_entry_pool.at(copy_).movIdx)
+				}
+			}
+			const new_text_ = (if changed -> render(instr, indent_) else -> text.copy())
+			out_.push(strs.place(new_text_))
+			parsed.push(instr)
+			// --- memo memory-kill check ---------------------------------------
+			if memo_ != 0 {
+				const list = store_bases(instr)
+				var i4 = 0
+				while i4 < list.length; i4 += 1 {
+					const base = list.at_or(i4, 0)
+					if base != N_x29 && base != N_sp {
+						memo_ = 0
+					}
+				}
+			}
+			// --- defs processing ----------------------------------------------
+			var i5 = 0
+			while i5 < defs_.length; i5 += 1 {
+				const d = strs.text(defs_.at_or(i5, 0)).copy()
+				coalesce_copies_lines__kill_reg(ref copies, ref memo_, d)
+			}
+			// Deferred memo applications: the instruction's own defs have run,
+			// so a fresh derivation's holder survives (the ldr defines its own
+			// destination) and a tail copy extends rather than kills.
+			if arm_memo != 0 {
+				memo_ = make_memo(
+					base = (base_off1_off2_rec_pool.at(arm_memo).base as int),
+					off1 = (base_off1_off2_rec_pool.at(arm_memo).off1 as int),
+					off2 = (base_off1_off2_rec_pool.at(arm_memo).off2 as int),
+					holders = dicts.add_id(
+						dicts.brief(dicts.new()),
+						base_off1_off2_rec_pool.at(arm_memo).a,
+					),
+				)
+			}
+			if has_text(arm_extend) && memo_ != 0 {
+				const unused3 = dicts.add_id(memo_pool.at(memo_).holders, strs.place(arm_extend))
+			}
+			const rec = mov_copy_operands(instr)
+			if rec != 0 {
+				copies.set_id(
+					dst_src_rec_pool.at(rec).dst,
+					make_copy_entry(
+						src = (dst_src_rec_pool.at(rec).src as int),
+						movIdx = emit_idx,
+						flagged = false,
+					),
+				)
+			}
+
+		}
+	}
+	// --- backward deletion of flagged movs --------------------------------
+	// The two-set model (live / tainted) of eliminate_dead_copy_moves, but
+	// the taint at joins is computed from the TARGET BLOCK's upward-
+	// exposed reads instead of tainting the whole universe: a label's or
+	// branch's successor block names exactly the registers it may read
+	// before defining, and only those block a deletion above. The
+	// universe-taint version kept every staging mv whose register was
+	// never redefined below (the taint from a distant `ret` or `b.cond`
+	// leaked across the whole loop body).
+	// Label name → first line index (named labels only). Positions are
+	//  into the EMITTED image (out/parsed — 1:1 with the input by
+	//  construction, since every input line pushes exactly one entry).
+	var label_pos = Dict()
+	{
+		var i6 = 0
+		while i6 < out_.length; i6 += 1 {
+			const text_i_place = out_.at_or(i6, 0)
+			const text_i = strs.text(text_i_place).copy()
+			if text_i_place == 0 {
+				continue
+			}
+			const t3 = text_trim(text_i)
+			const m = regexes.exec(regex(260, "^([A-Za-z_.$][\\w.$]*):$", ""), t3)
+			const lent_m = LentStrs(id = m)
+			if m != 0 && !label_pos.has_id(strs.place_at(m, 1)) {
+				label_pos.set_id(strs.place_at(m, 1), i6)
+			}
+
+		}
+	}
+	// Upward-exposed reads of the straight-line block starting at line
+	//  `start` (reads before any in-block definition), following plain
+	//  fall-through, unconditional branches, and conditional-branch taken
+	//  targets up to `depth` block transitions. Walks the EMITTED image —
+	//  substitution changed which registers the reads use, so the input
+	//  text would under-approximate. Null = the walk hit something it
+	//  does not model (unparseable line, indirect branch, depth/cap
+	//  overflow) — the caller falls back to universe taint.
+	var exposed_cache = Dict()
+	var live = Dict()
+	var tainted = Dict()
+	var ALL_TRACKED_ = List<int>()
+	{
+		var r3 = 0
+		while r3 <= 30; r3 += 1 {
+			list_extend(
+				ref ALL_TRACKED_,
+				list_of(strs.place("x\{r3}"), strs.place("w\{r3}"), strs.place("d\{r3}")),
+			)
+
+		}
+	}
+	list_extend(ref ALL_TRACKED_, list_of(N_sp, N_xzr))
+	{
+		var i7 = out_.length - 1
+		while i7 >= 0; i7 -= 1 {
+			const text2_place = out_.at_or(i7, 0)
+			const text2 = strs.text(text2_place).copy()
+			if text2_place == 0 {
+				continue
+			}
+			const trimmed2 = text_trim(text2)
+			if !has_text(trimmed2) || trimmed2.starts_with("//") {
+				continue
+			}
+			const label_m2 = regexes.exec(regex(260, "^([A-Za-z_.$][\\w.$]*):$", ""), trimmed2)
+			const lent_label_m2 = LentStrs(id = label_m2)
+			if label_m2 != 0 || trimmed2.starts_with(".") || is_alias_line(trimmed2) {
+				// A label is a join: its block's exposed reads (plus every
+				// other predecessor's unknown contribution) must stay live.
+				// Data directives and aliases keep the universe taint.
+				if label_m2 != 0 {
+					const sub = coalesce_copies_lines__exposed_from(
+						out_,
+						ref exposed_cache,
+						parsed,
+						label_pos,
+						i7 + 1,
+						0,
+					)
+					const lent_sub = LentDict(id = sub)
+					if sub == 0 {
+						coalesce_copies_lines__taint_all(ALL_TRACKED_, ref tainted)
+					} else {
+						var entry = dicts.next(sub, -1)
+						while entry >= 0; entry = dicts.next(sub, entry) {
+							const r4 = dicts.key_id(sub, entry)
+							live.add_id(r4)
+							tainted.add_id(r4)
+						}
+					}
+				} else {
+					coalesce_copies_lines__taint_all(ALL_TRACKED_, ref tainted)
+				}
+				continue
+			}
+			// Hard-boundary lines (b/ret/bl/blr/svc) carry a null parsed entry
+			// for bookkeeping — re-parse them; their defs/reads still matter
+			// here. Only genuinely unparseable lines take the conservative path.
+			const instr2 = (if keep(
+				ref kept2,
+				parsed.at_or(i7, 0),
+			) != 0 -> kept2 else -> parse_asm_instruction_shared(text2, i7 + 1))
+			if instr2 == 0 {
+				live.clear()
+				coalesce_copies_lines__taint_all(ALL_TRACKED_, ref tainted)
+				continue
+			}
+			const int op2_place = asm_label_pool.at(instr2).op
+			const op2 = strs.text(op2_place).copy()
+			if op2_place == N_ret {
+				// The return value rides x0 (x1/d0/d1 for fat pairs); nothing
+				// below the ret executes, so this is exact knowledge.
+				live.clear()
+				live.add_id(N_x0)
+				live.add_id(N_x1)
+				live.add_id(N_d0)
+				live.add_id(N_d1)
+				tainted.clear()
+				continue
+			}
+			if op2_place == N_bl || op2_place == N_blr {
+				// Arguments x0-x8 / d0-d7 are READ; x9-x17 and lr are defined.
+				var i8 = 0
+				while i8 < strs.length(CALL_ARG_READS); i8 += 1 {
+					const r5 = strs.place_at(CALL_ARG_READS, i8)
+					live.add_id(r5)
+					const unused15 = tainted.delete_id(r5)
+				}
+				var i9 = 0
+				while i9 < strs.length(CALL_CLOBBERS); i9 += 1 {
+					const r6 = strs.place_at(CALL_CLOBBERS, i9)
+					const unused16 = live.delete_id(r6)
+					const unused17 = tainted.delete_id(r6)
+				}
+				continue
+			}
+			if op2_place == N_br {
+				coalesce_copies_lines__taint_all(ALL_TRACKED_, ref tainted)
+				continue
+			}
+			if op2_place == N_b || is_cond_branch_op(op2) || op2_place == N_cbz || op2_place == N_cbnz || op2_place == N_tbz || op2_place == N_tbnz {
+				const target = lift_shared_lines__find(asm_label_pool.at(instr2).operands)
+				const pos = (if target != 0 -> label_pos.number_id(parsed_mem_pool.at(target).name) else -> NO_INT)
+				if pos == NO_INT {
+					coalesce_copies_lines__taint_all(ALL_TRACKED_, ref tainted)
+					continue
+				}
+				const sub2 = coalesce_copies_lines__exposed_from(
+					out_,
+					ref exposed_cache,
+					parsed,
+					label_pos,
+					pos + 1,
+					1,
+				)
+				const lent_sub2 = LentDict(id = sub2)
+				if sub2 == 0 {
+					coalesce_copies_lines__taint_all(ALL_TRACKED_, ref tainted)
+					continue
+				}
+				if op2_place == N_b {
+					// Unconditional: the block ends here — exact replacement.
+					live.clear()
+					tainted.clear()
+				}
+				var entry2 = dicts.next(sub2, -1)
+				while entry2 >= 0; entry2 = dicts.next(sub2, entry2) {
+					const r7 = dicts.key_id(sub2, entry2)
+					live.add_id(r7)
+					if op2_place != N_b {
+						tainted.add_id(r7)
+					}
+				}
+				const list2 = reads_of__build_aarch64_asm_coalesce(instr2)
+				var i10 = 0
+				while i10 < list2.length; i10 += 1 {
+					const r8 = list2.at_or(i10, 0)
+					live.add_id(reg_read_pool.at(r8).reg)
+					const unused21 = tainted.delete_id(reg_read_pool.at(r8).reg)
+				}
+				continue
+			}
+			if flagged_movs.has_id(i7) {
+				const t4 = mov_copy_operands(instr2)
+				// Both views: a `w` read of the destination below (`str w1`)
+				// still needs the copy — it lives in the set under its w name.
+				const t_sib = (if t4 != 0 -> sibling_reg(strs.text(dst_src_rec_pool.at(t4).dst)) else -> NO_STR.copy())
+				if t4 != 0 && has_text(t_sib) && regexes.test(
+					regex(215, "^x\\d+$", ""),
+					strs.text(dst_src_rec_pool.at(t4).dst),
+				) && !live.has_id(dst_src_rec_pool.at(t4).dst) && !tainted.has_id(dst_src_rec_pool.at(t4).dst) && !live.has_id(strs.find_place(t_sib)) && !tainted.has_id(strs.find_place(t_sib)) {
+					list_set(ref out_, i7, 0, 0)
+					continue
+				}
+			}
+			// Backward transfer: defs first (def-and-read keeps the need alive).
+			// A whole-register write of either view satisfies reads of both
+			// (a w write zero-extends into the x view), so it ends the
+			// sibling's liveness too; a partial write (movk, bfi) keeps it.
+			const partial = dicts.has_id(PARTIAL_WRITE_OPS, asm_label_pool.at(instr2).op)
+			const list3 = exact_defs__build_aarch64_asm_coalesce(instr2)
+			var i11 = 0
+			while i11 < list3.length; i11 += 1 {
+				const d2_place = list3.at_or(i11, 0)
+				const d2 = strs.text(d2_place).copy()
+				const unused22 = live.delete_id(d2_place)
+				const unused23 = tainted.delete_id(d2_place)
+				const sib = sibling_reg(d2)
+				if has_text(sib) {
+					const unused24 = tainted.delete_id(strs.find_place(sib))
+					if !partial {
+						const unused25 = live.delete_id(strs.find_place(sib))
+					}
+				}
+			}
+			const list4 = reads_of__build_aarch64_asm_coalesce(instr2)
+			var i12 = 0
+			while i12 < list4.length; i12 += 1 {
+				const r9 = list4.at_or(i12, 0)
+				live.add_id(reg_read_pool.at(r9).reg)
+				const unused27 = tainted.delete_id(reg_read_pool.at(r9).reg)
+				const sib2 = sibling_reg(strs.text(reg_read_pool.at(r9).reg))
+				if has_text(sib2) {
+					const unused28 = tainted.delete_id(strs.find_place(sib2))
+				}
+			}
+
+		}
+	}
+	return coalesce_copies_lines__map(out_)
+}
+
+pub func coalesce_copies_lines__clear_state = (
+	ref Dict copies,
+	ref int memo_,
+	ref int pending,
+	ref string expect_tail
+) {
+	copies.clear()
+	memo_ = 0
+	pending = 0
+	expect_tail = NO_STR.copy()
+}
+
+pub func coalesce_copies_lines__kill_reg = (ref Dict copies, ref int memo_, string reg) {
+	if !has_text(reg) {
+		return
+	}
+	const sib = sibling_reg(reg)
+	var entry = copies.next(-1)
+	while entry >= 0; entry = copies.next(entry) {
+		const d_place = copies.key_id(entry)
+		const d = strs.text(d_place).copy()
+		const c = copies.value(entry)
+		if d == reg || d == sib || reg == strs.text(copy_entry_pool.at(c).src) || sib == strs.text(copy_entry_pool.at(c).src) {
+			const unused = copies.delete_id(d_place)
+		}
+	}
+	if memo_ != 0 {
+		if reg == strs.text(memo_pool.at(memo_).base) || sib == strs.text(memo_pool.at(memo_).base) {
+			memo_ = 0
+		} else {
+			const int list = memo_pool.at(memo_).holders
+			var entry2 = dicts.next(list, -1)
+			while entry2 >= 0; entry2 = dicts.next(list, entry2) {
+				const h_place = dicts.key_id(list, entry2)
+				const h = strs.text(h_place).copy()
+				if h == reg || h == sib {
+					const unused2 = dicts.delete_id(memo_pool.at(memo_).holders, h_place)
+				}
+			}
+			if dicts.size(memo_pool.at(memo_).holders) == 0 {
+				memo_ = 0
+			}
+		}
+	}
+}
+
+pub func coalesce_copies_lines__exposed_from = (
+	List<int> out_,
+	ref Dict exposed_cache,
+	List<int> parsed,
+	Dict label_pos,
+	int start,
+	int depth,
+	out int
+) {
+	var kept = 0
+	if depth > 4 {
+		return 0
+	}
+	const live = dicts.new()
+	var defined = Dict()
+	var count_ = 0
+	{
+		var j = start
+		while j < out_.length; j += 1 {
+			const text_j_place = out_.at_or(j, 0)
+			const text_j = strs.text(text_j_place).copy()
+			if text_j_place == 0 {
+				continue
+			}
+			const t = text_trim(text_j)
+			if !has_text(t) || t.starts_with("//") {
+				continue
+			}
+			if is_alias_line(t) || (t.starts_with(".") && !t.ends_with(":")) {
+				continue
+			}
+			const lm = regexes.exec(regex(260, "^([A-Za-z_.$][\\w.$]*):$", ""), t)
+			const lent_lm = LentStrs(id = lm)
+			if lm != 0 {
+				// Fell into a label: its block continues execution — look
+				// through it (the join's predecessors were handled by the
+				// caller's own label arm).
+				const key = "\{strs.at(lm, 1)}@\{depth + 1}"
+				var sub = 0
+				if exposed_cache.has_id(strs.find_place(key)) {
+					sub = exposed_cache.get_id(strs.find_place(key))
+				} else {
+					sub = coalesce_copies_lines__exposed_from(
+						out_,
+						ref exposed_cache,
+						parsed,
+						label_pos,
+						j + 1,
+						depth + 1,
+					)
+					exposed_cache.set_id(strs.place(key), sub)
+				}
+				if sub == 0 {
+					return 0
+				}
+				var entry = dicts.next(sub, -1)
+				while entry >= 0; entry = dicts.next(sub, entry) {
+					const r = dicts.key_id(sub, entry)
+					if !defined.has_id(r) {
+						const unused2 = dicts.add_id(live, r)
+					}
+				}
+				break
+			}
+			// Hard-boundary instructions (b/ret/bl/blr/svc) were pushed with
+			// a null parsed entry for bookkeeping — re-parse them; the walk
+			// needs their semantics.
+			const instr = (if keep(
+				ref kept,
+				parsed.at_or(j, 0),
+			) != 0 -> kept else -> parse_asm_instruction_shared(text_j, j + 1))
+			if instr == 0 {
+				return 0
+			}
+			const int op_place = asm_label_pool.at(instr).op
+			const op = strs.text(op_place).copy()
+			if op_place == N_ret {
+				const unused3 = dicts.add_id(live, N_x0)
+				const unused4 = dicts.add_id(live, N_x1)
+				const unused5 = dicts.add_id(live, N_d0)
+				const unused6 = dicts.add_id(live, N_d1)
+				break
+			}
+			if op_place == N_blr {
+				return 0
+			}
+			if op_place == N_bl {
+				// The call consumes its argument registers and DEFINES the
+				// caller-saved set — but callee-saved registers flow through
+				// UNCHANGED, so reads of them after the call are still
+				// upward-exposed (a `bl foo; ldr x1, [x20, #16]` exposes x20
+				// to everything above). The walk must continue.
+				var i = 0
+				while i < strs.length(CALL_ARG_READS); i += 1 {
+					const r2 = strs.place_at(CALL_ARG_READS, i)
+					if !defined.has_id(r2) {
+						const unused7 = dicts.add_id(live, r2)
+					}
+				}
+				var i2 = 0
+				while i2 < strs.length(CALL_DEFS); i2 += 1 {
+					const r3 = strs.place_at(CALL_DEFS, i2)
+					defined.add_id(r3)
+				}
+				continue
+			}
+			if op_place == N_b || op_place == N_br {
+				if op_place == N_br {
+					return 0
+				}
+				const target = lift_shared_lines__find(asm_label_pool.at(instr).operands)
+				const pos = (if target != 0 -> label_pos.number_id(parsed_mem_pool.at(target).name) else -> NO_INT)
+				if pos == NO_INT {
+					return 0
+				}
+				const key2 = "\{strs.text(parsed_mem_pool.at(target).name)}@\{depth + 1}"
+				var sub2 = 0
+				if exposed_cache.has_id(strs.find_place(key2)) {
+					sub2 = exposed_cache.get_id(strs.find_place(key2))
+				} else {
+					sub2 = coalesce_copies_lines__exposed_from(
+						out_,
+						ref exposed_cache,
+						parsed,
+						label_pos,
+						pos + 1,
+						depth + 1,
+					)
+					exposed_cache.set_id(strs.place(key2), sub2)
+				}
+				if sub2 == 0 {
+					return 0
+				}
+				var entry2 = dicts.next(sub2, -1)
+				while entry2 >= 0; entry2 = dicts.next(sub2, entry2) {
+					const r4 = dicts.key_id(sub2, entry2)
+					if !defined.has_id(r4) {
+						const unused10 = dicts.add_id(live, r4)
+					}
+				}
+				break
+			}
+			if is_cond_branch_op(op) || op_place == N_cbz || op_place == N_cbnz || op_place == N_tbz || op_place == N_tbnz {
+				// Fall-through continues below; the taken edge lands on a
+				// label whose block's reads flow back here.
+				const target2 = lift_shared_lines__find(asm_label_pool.at(instr).operands)
+				const pos2 = (if target2 != 0 -> label_pos.number_id(parsed_mem_pool.at(target2).name) else -> NO_INT)
+				if pos2 == NO_INT {
+					return 0
+				}
+				const key3 = "\{strs.text(parsed_mem_pool.at(target2).name)}@\{depth + 1}"
+				var sub3 = 0
+				if exposed_cache.has_id(strs.find_place(key3)) {
+					sub3 = exposed_cache.get_id(strs.find_place(key3))
+				} else {
+					sub3 = coalesce_copies_lines__exposed_from(
+						out_,
+						ref exposed_cache,
+						parsed,
+						label_pos,
+						pos2 + 1,
+						depth + 1,
+					)
+					exposed_cache.set_id(strs.place(key3), sub3)
+				}
+				if sub3 == 0 {
+					return 0
+				}
+				var entry3 = dicts.next(sub3, -1)
+				while entry3 >= 0; entry3 = dicts.next(sub3, entry3) {
+					const r5 = dicts.key_id(sub3, entry3)
+					if !defined.has_id(r5) {
+						const unused12 = dicts.add_id(live, r5)
+					}
+				}
+				const list = reads_of__build_aarch64_asm_coalesce(instr)
+				var i3 = 0
+				while i3 < list.length; i3 += 1 {
+					const r6 = list.at_or(i3, 0)
+					if !defined.has_id(reg_read_pool.at(r6).reg) {
+						const unused13 = dicts.add_id(live, reg_read_pool.at(r6).reg)
+					}
+				}
+				continue
+			}
+			if (bump(ref count_, 1) + 1) > 128 {
+				return 0
+			}
+			const list2 = reads_of__build_aarch64_asm_coalesce(instr)
+			var i4 = 0
+			while i4 < list2.length; i4 += 1 {
+				const r7 = list2.at_or(i4, 0)
+				if !defined.has_id(reg_read_pool.at(r7).reg) {
+					const unused14 = dicts.add_id(live, reg_read_pool.at(r7).reg)
+				}
+			}
+			// A whole-register write defines both views (see the backward
+			// transfer below); a partial write (movk, bfi) only its own.
+			const partial = dicts.has_id(PARTIAL_WRITE_OPS, op_place)
+			const list3 = exact_defs__build_aarch64_asm_coalesce(instr)
+			var i5 = 0
+			while i5 < list3.length; i5 += 1 {
+				const d_place = list3.at_or(i5, 0)
+				const d = strs.text(d_place).copy()
+				defined.add_id(d_place)
+				const sib = sibling_reg(d)
+				if has_text(sib) && !partial {
+					defined.add_id(strs.place(sib))
+				}
+			}
+
+		}
+	}
+	return live
+}
+
+pub func coalesce_copies_lines__taint_all = (List<int> ALL_TRACKED_, ref Dict tainted) {
+	var i = 0
+	while i < ALL_TRACKED_.length; i += 1 {
+		const r = ALL_TRACKED_.at_or(i, 0)
+		tainted.add_id(r)
+	}
+}
+
+pub func coalesce_copies_lines__map = (List<int> list, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < list.length; i += 1 {
+		const l_place = list.at_or(i, 0)
+		const l = strs.text(l_place).copy()
+		strs.push(made, (if l_place != 0 -> l.copy() else -> ""))
+	}
+	return made
+}
+
+pub func init_build_aarch64_asm_coalesce_3 = () {
+	{
+		var a = 0
+		while a <= 8; a += 1 {
+			var brief1 = LentStrs(id = 0)
+			const unused = strs.extend(CALL_ARG_READS, brief1.hold(strs.list("x\{a}", "d\{a}")))
+
+		}
+	}
+}
+
+pub func init_build_aarch64_asm_coalesce_5 = () {
+	{
+		var a = 0
+		while a <= 17; a += 1 {
+			var brief1 = LentStrs(id = 0)
+			const unused = strs.extend(CALL_DEFS, brief1.hold(strs.list("x\{a}", "w\{a}")))
+
+		}
+	}
+}
+
+pub func init_build_aarch64_asm_coalesce_6 = () {
+	var brief1 = LentStrs(id = 0)
+	const unused = strs.extend(CALL_DEFS, brief1.hold(strs.of_places(N_x30, N_w30)))
+}
+
+pub func init_build_aarch64_asm_coalesce_7 = () {
+	{
+		var a = 0
+		while a <= 7; a += 1 {
+			strs.push(CALL_DEFS, "d\{a}")
+
+		}
+	}
+}
+
+pub func init_build_aarch64_asm_coalesce_9 = () {
+	{
+		var a = 9
+		while a <= 17; a += 1 {
+			strs.push(CALL_CLOBBERS, "x\{a}")
+
+		}
+	}
+}
+
+pub func init_build_aarch64_asm_coalesce_10 = () {
+	strs.push_place(CALL_CLOBBERS, N_x30)
+}
+
+// Substitution is skipped on instructions where a register appears BOTH
+//  as a leading def and as a memory base/offset — rewriting the shared
+//  token positionally would need operand-position awareness the simple
+//  read walk does not track. (The recognizer's own `ldr xA, [xA, #off]`
+//  reaches substitution with no active copy on xA, so it is unaffected.)
+pub func has_substitution_conflict = (int instr, List<int> defs_, out bool) {
+	if defs_.length == 0 {
+		return false
+	}
+	const int list = asm_label_pool.at(instr).operands
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem {
+			if defs_.contains(parsed_mem_pool.at(o).base) {
+				return true
+			}
+			if (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) == N_reg && defs_.contains(parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).name) {
+				return true
+			}
+		}
+	}
+	return false
+}

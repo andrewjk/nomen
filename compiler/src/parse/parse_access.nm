@@ -1,0 +1,31 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+pub func parse_access = (string target_name, int status, out int) {
+	const start = get_index(status)
+	const name = consume(status)
+	// `value.method<int>(...)`: written type arguments for a generic method.
+	// Only a `<...>` closing right before `(` counts — anything else keeps
+	// the comparison reading (`a.len < b`).
+	const type_args = (if peek_current(status) == "<" -> try_parse_generic_args(
+		status,
+		name,
+		true,
+	) else -> 0)
+	if peek_current(status) == "(" {
+		const unused = accept("(", status)
+		const func_ = new_access_function_call_node(start, strs.place(name))
+		if type_args != 0 {
+			put_node_type_args(func_, type_args)
+		}
+		if peek_current(status) != ")" {
+			parse_function_call_parameter(func_, status)
+		}
+		const unused2 = expect(")", status)
+		return func_
+	} else {
+		return new_access_field_node(start, strs.place(name))
+	}
+}

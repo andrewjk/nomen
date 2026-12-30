@@ -1,0 +1,2849 @@
+import System
+import build_common
+import runtime
+
+pub var fp_dce_on = false
+pub var mem_forward_on = false
+pub var fp_slot_promotion_on = false
+// Pure ops: a whole-register FP destination fully defined from the
+//  sources, no memory or flag side effect (flag READS, `fcsel`, are fine).
+pub var PURE_FP_OPS = 0
+// Scalar ops whose destination may be renamed (the staging folds).
+pub var FOLDABLE_DEF_OPS = 0
+pub var LOAD_OPS = 0
+pub var STORE_OPS__build_aarch64_asm_fp_dce = 0
+pub var FP_NAME_RE__build_aarch64_asm_fp_dce = 0
+pub var FP_TOKEN_RE = 0
+pub var SCALAR_D_RE = 0
+pub var ARG_FP = 0
+pub var RET_FP = 0
+// An array value points at its first element; its length is the word
+//  below (`ldr x0, [x0, #-8]`), so a handed-out address exposes it too.
+pub const ARRAY_HEADER_BYTES = 8
+// Whole-register vector copy `mov vA.16b, vB.16b`.
+pub var VCOPY_RE = 0
+// F4: FP frame slots in dead FP registers. A whole-word slot (every access
+// a single 8-byte `str`/`ldr` of a d- or x-register at its exact offset,
+// at least one of them a d-register, below the lowest escape) that is not
+// live at entry rides a caller-saved FP register R over its live range —
+// the lines after which the slot is live — when no call or unparsed line
+// sits on the range, R is live after none of them, and none of them names
+// R in any spelling (lane writes and accumulators write without killing).
+// Live stores become `fmov dR, src`, loads `fmov dst, dR`; a store nothing
+// reads goes. Unrolled copies spill their float locals this way, and the
+// staging folds then forward the fmovs.
+pub var FP_SCRATCH = 0
+pub var SLOT_STR_RE = 0
+pub var SLOT_LDR_RE = 0
+pub var MEM_FWD_RE = 0
+// F7: forward a register copy into its readers. `mov vA.16b, vB.16b` (or
+// `fmov dA, dB`) whose A is read later while B still holds the value: the
+// reads of A up to A's next write become reads of B, when B is not written
+// in between and A's copied value is not live past the block. The copy
+// then dies. A scalar `fmov` zeroes A's upper half, so only scalar-spelled
+// (d/s) reads are renamed for it.
+pub var SCALAR_COPY_RE = 0
+pub var HAS_FP_RE = 0
+pub var HAS_FRAME_STORE_RE = 0
+pub var fp_memo = 0
+
+pub func init_build_aarch64_asm_fp_dce = () {
+	fp_dce_on = environment("NOMEN_FP_DCE") != "0"
+	mem_forward_on = environment("NOMEN_MEMFWD") != "0"
+	fp_slot_promotion_on = true
+	var brief1 = LentStrs(id = 0)
+	PURE_FP_OPS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_fmov,
+			N_mov,
+			N_dup,
+			N_movi,
+			N_fadd,
+			N_fsub,
+			N_fmul,
+			N_fdiv,
+			N_fsqrt,
+			N_fneg,
+			N_fabs,
+			N_fmadd,
+			N_fmsub,
+			N_fnmadd,
+			N_fnmsub,
+			N_fnmul,
+			N_fmax,
+			N_fmin,
+			N_fmaxnm,
+			N_fminnm,
+			N_faddp,
+			N_fabd,
+			N_scvtf,
+			N_ucvtf,
+			N_fcvt,
+			N_frintm,
+			N_frintp,
+			N_frintz,
+			N_frintn,
+			N_frinta,
+			N_frintx,
+			N_frinti,
+			N_fcsel,
+			N_ext,
+			N_zip1,
+			N_zip2,
+			N_uzp1,
+			N_uzp2,
+			N_trn1,
+			N_trn2,
+		)),
+	)
+	var brief2 = LentStrs(id = 0)
+	FOLDABLE_DEF_OPS = add_strs(
+		dicts.new(),
+		brief2.hold(strs.of_places(
+			N_ldr,
+			N_ldur,
+			N_fadd,
+			N_fsub,
+			N_fmul,
+			N_fdiv,
+			N_fsqrt,
+			N_fneg,
+			N_fabs,
+			N_fmadd,
+			N_fmsub,
+			N_fnmul,
+			N_fmax,
+			N_fmin,
+			N_fmaxnm,
+			N_fminnm,
+			N_fabd,
+			N_scvtf,
+			N_ucvtf,
+			N_frintm,
+			N_frintp,
+			N_frintz,
+			N_frintn,
+			N_frinta,
+			N_frintx,
+			N_frinti,
+			N_fcsel,
+			N_faddp,
+			N_mov,
+			N_fmov,
+		)),
+	)
+	var brief3 = LentStrs(id = 0)
+	LOAD_OPS = add_strs(
+		dicts.new(),
+		brief3.hold(strs.of_places(
+			N_ldr,
+			N_ldur,
+			N_ldrb,
+			N_ldrh,
+			N_ldrsb,
+			N_ldrsh,
+			N_ldrsw,
+			N_ldurb,
+			N_ldurh,
+			N_ldursb,
+			N_ldursh,
+			N_ldursw,
+			N_ldp,
+			N_ldnp,
+		)),
+	)
+	var brief4 = LentStrs(id = 0)
+	STORE_OPS__build_aarch64_asm_fp_dce = add_strs(
+		dicts.new(),
+		brief4.hold(strs.of_places(N_str, N_stur, N_strb, N_strh, N_sturb, N_sturh, N_stp, N_stnp)),
+	)
+	FP_NAME_RE__build_aarch64_asm_fp_dce = regex(485, "^[vqdshb](\\d+)(?:$|\\.)", "")
+	FP_TOKEN_RE = regex(478, "\\b[vqdshb](\\d+)\\b", "g")
+	SCALAR_D_RE = regex(486, "^d(\\d+)$", "")
+	ARG_FP = ints.list(0, 1, 2, 3, 4, 5, 6, 7)
+	RET_FP = ints.list(0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15)
+	VCOPY_RE = regex(488, "^mov v(\\d+)\\.16b, v(\\d+)\\.16b$", "")
+	FP_SCRATCH = ints.list(
+		16,
+		17,
+		18,
+		19,
+		20,
+		21,
+		22,
+		23,
+		24,
+		25,
+		26,
+		27,
+		28,
+		29,
+		30,
+		31,
+		7,
+		6,
+		5,
+		4,
+	)
+	SLOT_STR_RE = regex(489, "^(?:str|stur) ([dx]\\d+|xzr), \\[x29, #(\\d+)\\]$", "")
+	SLOT_LDR_RE = regex(490, "^(?:ldr|ldur) ([dx]\\d+), \\[x29, #(\\d+)\\]$", "")
+	MEM_FWD_RE = regex(491, "^(ldr|ldur|str|stur) ([dq])(\\d+), \\[(x\\d+)(?:, #(-?\\d+))?\\]$", "")
+	SCALAR_COPY_RE = regex(492, "^fmov d(\\d+), d(\\d+)$", "")
+	HAS_FP_RE = regex(496, "\\b[vqd]\\d+\\b", "")
+	HAS_FRAME_STORE_RE = regex(497, "\\b(?:stn?p|stu?r[bh]?) [^\\n]*\\[x29\\b", "")
+	fp_memo = new_chunk_memo()
+}
+
+pub func set_mem_forward_enabled = (bool enabled_) {
+	mem_forward_on = enabled_
+}
+
+// Kill-switch for F4 (shape tests that pin the allocator's slot traffic).
+pub func set_fp_slot_promotion_enabled = (bool enabled_) {
+	fp_slot_promotion_on = enabled_
+}
+
+pub func fp_dce_enabled = (out bool) {
+	return fp_dce_on
+}
+
+pub func set_fp_dce_enabled = (bool enabled_) {
+	fp_dce_on = enabled_
+}
+
+// FP register number of an operand spelling, -1 for anything else.
+pub func fp_unit = (string name, out int) {
+	const m = regexes.exec(FP_NAME_RE__build_aarch64_asm_fp_dce, name)
+	const lent_m = LentStrs(id = m)
+	if m == 0 {
+		return -1
+	}
+	const n = text_to_number(strs.at(m, 1))
+	return (if n <= 31 -> n else -> -1)
+}
+
+pub func is_lane = (string name, out bool) {
+	return name.contains("[")
+}
+
+pub func access_size__build_aarch64_asm_fp_dce = (string op, int reg, out int) {
+	if op.ends_with("b") && !op.ends_with("sb") {
+		return 1
+	}
+	if op.ends_with("h") && !op.ends_with("sh") {
+		return 2
+	}
+	if op.ends_with("sb") {
+		return 1
+	}
+	if op.ends_with("sh") {
+		return 2
+	}
+	if op.ends_with("sw") {
+		return 4
+	}
+	if reg == 0 || (parsed_mem_pool.at(reg).kind as int) != N_reg {
+		return 8
+	}
+	const c = text_at(strs.text(parsed_mem_pool.at(reg).name), 0)
+	if c == "q" || parsed_mem_pool.at(reg).width == 128 {
+		return 16
+	}
+	if c == "w" || c == "s" {
+		return 4
+	}
+	if c == "h" {
+		return 2
+	}
+	if c == "b" {
+		return 1
+	}
+	return 8
+}
+
+pub func text_fp_units = (string text, out int) {
+	const out_ = ints.new()
+	const list = regexes.match_all(FP_TOKEN_RE, text)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		const n = text_to_number(strs.at(m, 1))
+		if n <= 31 {
+			ints.push(out_, n)
+		}
+	}
+	return out_
+}
+
+pub func frame_imm = (int o, out int) {
+	if (parsed_mem_pool.at(o).kind as int) != N_mem || (parsed_mem_pool.at(o).base as int) != N_x29 || parsed_mem_pool.at(o).writeback != 0 {
+		return NO_INT
+	}
+	if parsed_mem_pool.at(o).offset == 0 {
+		return 0
+	}
+	if (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) != N_imm {
+		return NO_INT
+	}
+	return mixed.to_number(parsed_mem_pool.at(parsed_mem_pool.at(o).offset).value)
+}
+
+// The instruction's effect on FP units and frame slots.
+pub func effect_of = (int instr, string text, out int) {
+	const none = make_effect(
+		use_fp = ints.new(),
+		kill_fp = ints.new(),
+		use_slot = 0,
+		kill_slot = 0,
+		deletable = 0,
+	)
+	if instr == 0 {
+		return with_effect_use_fp(copy_effect(none), text_fp_units(text))
+	}
+	const int op_place = asm_label_pool.at(instr).op
+	const op = strs.text(op_place).copy()
+	const int ops = asm_label_pool.at(instr).operands
+	if op_place == N_bl || op_place == N_blr || op_place == N_svc {
+		return with_effect_use_fp(copy_effect(none), ARG_FP)
+	}
+	if op_place == N_ret {
+		return with_effect_use_fp_ret(copy_effect(none), RET_FP, true)
+	}
+	const mem_idx = effect_of__find_index(ops)
+	if dicts.has_id(STORE_OPS__build_aarch64_asm_fp_dce, op_place) && mem_idx > 0 {
+		const use_fp = ints.new()
+		var all_regs = mem_idx > 0
+		{
+			var k = 0
+			while k < mem_idx; k += 1 {
+				const o = ints.at(ops, k)
+				if (parsed_mem_pool.at(o).kind as int) != N_reg {
+					all_regs = false
+					continue
+				}
+				const u = fp_unit(strs.text(parsed_mem_pool.at(o).name).copy())
+				if u >= 0 {
+					ints.push(use_fp, u)
+				}
+
+			}
+		}
+		const off = frame_imm(ints.at(ops, mem_idx))
+		if off == NO_INT {
+			return with_effect_use_fp(copy_effect(none), use_fp)
+		}
+		const size = access_size__build_aarch64_asm_fp_dce(
+			op,
+			ints.at(ops, 0),
+		) * (if op_place == N_stp || op_place == N_stnp -> 2 else -> 1)
+		return with_effect(
+			copy_effect(none),
+			use_fp,
+			new_tuple_nn(off, size),
+			(if all_regs -> N_store else -> 0),
+		)
+	}
+	if dicts.has_id(LOAD_OPS, op_place) && mem_idx > 0 {
+		const kill_fp = ints.new()
+		var all_fp = true
+		{
+			var k2 = 0
+			while k2 < mem_idx; k2 += 1 {
+				const o2 = ints.at(ops, k2)
+				if (parsed_mem_pool.at(o2).kind as int) != N_reg {
+					continue
+				}
+				const u2 = fp_unit(strs.text(parsed_mem_pool.at(o2).name).copy())
+				if u2 >= 0 && !is_lane(strs.text(parsed_mem_pool.at(o2).name)) {
+					ints.push(kill_fp, u2)
+				} else {
+					all_fp = false
+				}
+
+			}
+		}
+		const mem = ints.at(ops, mem_idx)
+		const off2 = frame_imm(mem)
+		const size2 = access_size__build_aarch64_asm_fp_dce(
+			op,
+			ints.at(ops, 0),
+		) * (if op_place == N_ldp || op_place == N_ldnp -> 2 else -> 1)
+		const pure_ = (parsed_mem_pool.at(mem).kind as int) == N_mem && parsed_mem_pool.at(mem).writeback == 0
+		return with_effect_2(
+			copy_effect(none),
+			kill_fp,
+			(if off2 == NO_INT -> 0 else -> new_tuple_nn(off2, size2)),
+			(if pure_ && all_fp && ints.length(kill_fp) > 0 -> N_fp else -> 0),
+		)
+	}
+	const first = ints.at(ops, 0)
+	const use_fp2 = ints.new()
+	{
+		var k3 = 1
+		while k3 < ints.length(ops); k3 += 1 {
+			const o3 = ints.at(ops, k3)
+			if (parsed_mem_pool.at(o3).kind as int) == N_reg {
+				const u3 = fp_unit(strs.text(parsed_mem_pool.at(o3).name).copy())
+				if u3 >= 0 {
+					ints.push(use_fp2, u3)
+				}
+			}
+
+		}
+	}
+	if first != 0 && (parsed_mem_pool.at(first).kind as int) == N_reg {
+		const d = fp_unit(strs.text(parsed_mem_pool.at(first).name).copy())
+		if d >= 0 {
+			if dicts.has_id(
+				PURE_FP_OPS,
+				op_place,
+			) && !is_lane(strs.text(parsed_mem_pool.at(first).name)) && mem_idx < 0 {
+				return with_effect_3(copy_effect(none), use_fp2, ints.with(ints.new(), d), N_fp)
+			}
+			// Accumulating / lane-insert / unknown: reads its destination.
+			return with_effect_use_fp(copy_effect(none), ints.with(ints.duplicate(use_fp2), d))
+		}
+		if op_place == N_fcmp || op_place == N_fcmpe || op_place == N_fccmp || op_place == N_fccmpe {
+			return with_effect_use_fp(copy_effect(none), text_fp_units(text))
+		}
+	}
+	return with_effect_use_fp(copy_effect(none), text_fp_units(text))
+}
+
+pub func effect_of__find_index = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem {
+			return i
+		}
+	}
+	return -1
+}
+
+// Same GPR, either view (`x3` / `w3`).
+pub func gpr_num = (string name, out int) {
+	const g = regexes.exec(regex(461, "^[xw](\\d+)$", ""), name)
+	const lent_g = LentStrs(id = g)
+	return (if g != 0 -> text_to_number(strs.at(g, 1)) else -> -1)
+}
+
+// Is `dest`, just defined at line i, redefined before anything reads it
+//  (straight-line, within the block)?
+pub func add_result_dead = (int lines, int parsed, int i, string dest, out bool) {
+	const n = gpr_num(dest)
+	if n < 0 {
+		return false
+	}
+	{
+		var j = i + 1
+		while j < strs.length(lines); j += 1 {
+			const t = text_trim(strs.at(lines, j))
+			if t == "" || t.starts_with("//") {
+				continue
+			}
+			const nx = ints.at(parsed, j)
+			if nx == 0 {
+				return false
+			}
+			if (asm_label_pool.at(nx).op as int) == N_ret || strs.text(asm_label_pool.at(nx).op).starts_with("b") || (asm_label_pool.at(nx).op as int) == N_svc {
+				return false
+			}
+			var brief1 = LentStrs(id = 0)
+			if add_result_dead__some(brief1.hold(reads_of(nx)), n) {
+				return false
+			}
+			var brief2 = LentStrs(id = 0)
+			if add_result_dead__some_2(brief2.hold(exact_defs(nx)), n) {
+				return true
+			}
+
+		}
+	}
+	return false
+}
+
+pub func add_result_dead__some = (int list, int n, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const r = strs.at(list, i).copy()
+		if gpr_num(r) == n {
+			return true
+		}
+	}
+	return false
+}
+
+pub func add_result_dead__some_2 = (int list, int n, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.at(list, i).copy()
+		if gpr_num(d) == n {
+			return true
+		}
+	}
+	return false
+}
+
+// Does the chunk keep its frame private? (see the soundness model) Returns
+// null when not, else the lowest frame offset whose address escapes
+// (Infinity for none): an `add xD, x29, #k` whose result is used hands out
+// the object at k, and everything from k - 8 (an array's length word) up is
+// treated as reachable.
+pub func frame_privacy = (int lines, int parsed, out int) {
+	var escape_from = 0x3FFFFFFFFFFFFFFF
+	var frame_setups = 0
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const t = text_trim(strs.at(lines, i))
+			if !regexes.test(regex(487, "\\b(x29|sp|fp)\\b", ""), t) {
+				continue
+			}
+			const instr = ints.at(parsed, i)
+			if instr == 0 {
+				// Labels/directives never name registers; an unparsed
+				// instruction that does is beyond the model.
+				if regexes.test(
+					regex(220, "^([A-Za-z_.$][\\w.$]*|\\d+):$", ""),
+					t,
+				) || t.starts_with(".") || t.starts_with("//") {
+					continue
+				}
+				return NO_INT
+			}
+			const int ops = asm_label_pool.at(instr).operands
+			if t == "mov x29, sp" {
+				frame_setups += 1
+				continue
+			}
+			// Frame record push/pop: `stp x29, x30, [sp, #-16]!` / `ldp …, [sp], #16`.
+			if ((asm_label_pool.at(instr).op as int) == N_stp || (asm_label_pool.at(instr).op as int) == N_ldp) && ints.length(ops) == 3 && (parsed_mem_pool.at(ints.at(
+				ops,
+				0,
+			)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(ops, 0)).name as int) == N_x29 && (parsed_mem_pool.at(ints.at(ops, 2)).kind as int) == N_mem && (parsed_mem_pool.at(ints.at(ops, 2)).base as int) == N_sp && parsed_mem_pool.at(ints.at(ops, 2)).writeback != 0 {
+				continue
+			}
+			var ok = true
+			{
+				var k = 0
+				while k < ints.length(ops); k += 1 {
+					const o = ints.at(ops, k)
+					if (parsed_mem_pool.at(o).kind as int) == N_mem {
+						if (parsed_mem_pool.at(o).base as int) == N_sp && parsed_mem_pool.at(o).writeback == 0 {
+							ok = false
+						}
+						if (parsed_mem_pool.at(o).base as int) == N_x29 {
+							if frame_setups == 0 {
+								ok = false
+							}
+							if parsed_mem_pool.at(o).writeback != 0 {
+								ok = false
+							}
+							if parsed_mem_pool.at(o).offset != 0 && (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) != N_imm {
+								ok = false
+							}
+						}
+						if (parsed_mem_pool.at(o).base as int) == N_fp {
+							ok = false
+						}
+						if (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).kind as int) == N_reg && ((parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).name as int) == N_x29 || (parsed_mem_pool.at((parsed_mem_pool.at(o).offset as int)).name as int) == N_sp) {
+							ok = false
+						}
+						continue
+					}
+					if (parsed_mem_pool.at(o).kind as int) != N_reg {
+						continue
+					}
+					if (parsed_mem_pool.at(o).name as int) == N_sp {
+						// `sub/add sp, sp, #k` frame sizing is fine; sp copied
+						// anywhere else is a frame address.
+						if ((asm_label_pool.at(instr).op as int) == N_sub || (asm_label_pool.at(instr).op as int) == N_add) && (parsed_mem_pool.at(ints.at(
+							ops,
+							0,
+						)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(ops, 0)).name as int) == N_sp {
+							continue
+						}
+						ok = false
+					}
+					if (parsed_mem_pool.at(o).name as int) == N_x29 || (parsed_mem_pool.at(o).name as int) == N_fp {
+						// `add xD, x29, #k`: inert when the result is redefined
+						// unread; otherwise the frame from k up escapes.
+						if (asm_label_pool.at(instr).op as int) == N_add && k == 1 && ints.length(ops) == 3 && (parsed_mem_pool.at(ints.at(
+							ops,
+							0,
+						)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(ops, 2)).kind as int) == N_imm {
+							if !add_result_dead(
+								lines,
+								parsed,
+								i,
+								strs.text(parsed_mem_pool.at(ints.at(ops, 0)).name).copy(),
+							) {
+								// An array's length word sits just below its data.
+								escape_from = number_min(
+									escape_from,
+									mixed.to_number(parsed_mem_pool.at(ints.at(
+										ops,
+										2,
+									)).value) - ARRAY_HEADER_BYTES,
+								)
+							}
+							continue
+						}
+						ok = false
+					}
+
+				}
+			}
+			if !ok {
+				return NO_INT
+			}
+
+		}
+	}
+	return (if frame_setups == 1 -> escape_from else -> NO_INT)
+}
+
+// Bit-set over FP units (0–31) + frame granules (32+).
+pub func new_live = (int n, out int) {
+	const built = live_pool.add(Live())
+	live_pool.edit(built).words = ints.brief(ints.of_length(bit_shr(n + 31, 5), 0)) as int32
+	return built
+}
+
+pub func live_has = (int this, int b, out bool) {
+	return bit_and(
+		bit_shr(ints.number_at(live_pool.at(this).words, bit_shr(b, 5)), bit_and(b, 31)),
+		1,
+	) != 0
+}
+
+pub func live_add = (int this, int b) {
+	ints.set(
+		live_pool.at(this).words,
+		bit_shr(b, 5),
+		bit_or(ints.number_at(live_pool.at(this).words, bit_shr(b, 5)), bit_shl(1, bit_and(b, 31))),
+	)
+}
+
+pub func live_del = (int this, int b) {
+	ints.set(
+		live_pool.at(this).words,
+		bit_shr(b, 5),
+		bit_and(
+			ints.number_at(live_pool.at(this).words, bit_shr(b, 5)),
+			bit_not(bit_shl(1, bit_and(b, 31))),
+		),
+	)
+}
+
+pub func live_or = (int this, int o) {
+	{
+		var k = 0
+		while k < ints.length(live_pool.at(this).words); k += 1 {
+			ints.set(
+				live_pool.at(this).words,
+				k,
+				bit_or(
+					ints.number_at(live_pool.at(this).words, k),
+					ints.number_at(live_pool.at(o).words, k),
+				),
+			)
+
+		}
+	}
+}
+
+pub func live_copy = (int this, out int) {
+	const c = new_live(0)
+	live_pool.edit(c).words = ints.brief(ints.duplicate(live_pool.at(this).words)) as int32
+	return c
+}
+
+pub func live_eq = (int this, int o, out bool) {
+	{
+		var k = 0
+		while k < ints.length(live_pool.at(this).words); k += 1 {
+			if ints.number_at(
+				live_pool.at(this).words,
+				k,
+			) != ints.number_at(live_pool.at(o).words, k) {
+				return false
+			}
+
+		}
+	}
+	return true
+}
+
+pub func live_fill = (int this) {
+	const unused = ints.fill(live_pool.at(this).words, 0xffffffff)
+}
+
+pub func granules_overlapping = (int r, mv out List<int>) {
+	var out_ = List<int>()
+	{
+		var g = floor_div(tuple_nn_pool.at(r).f0, 8)
+		while (g * 8) < (tuple_nn_pool.at(r).f0 + tuple_nn_pool.at(r).f1); g += 1 {
+			out_.push(g)
+
+		}
+	}
+	return mv out_
+}
+
+pub func granules_covered = (int r, mv out List<int>) {
+	var out_ = List<int>()
+	{
+		var g = ceil_div(tuple_nn_pool.at(r).f0, 8)
+		while ((g * 8) + 8) <= (tuple_nn_pool.at(r).f0 + tuple_nn_pool.at(r).f1); g += 1 {
+			out_.push(g)
+
+		}
+	}
+	return mv out_
+}
+
+pub func build_model = (string chunk, out int) {
+	const a = analyze_cfg(chunk)
+	if a == 0 {
+		return 0
+	}
+	const effects = build_model__map(analysis_pool.at(a).lines, a)
+	// A function that returns nothing, or one word, leaves nothing in the
+	// other result registers.
+	const results = fp_results(analysis_pool.at(a).lines)
+	if results != NO_INT {
+		var i = 0
+		while i < ints.length(effects); i += 1 {
+			const e = ints.at(effects, i)
+			if effect_pool.at(e).ret {
+				effect_pool.edit(e).use_fp = ints.from_list(build_model__filter(
+					RET_FP,
+					results,
+				)) as int32
+			}
+		}
+	}
+	const privacy = frame_privacy(analysis_pool.at(a).lines, analysis_pool.at(a).parsed)
+	const track_slots = privacy != NO_INT
+	const granule = dicts.new()
+	var nbits = 32
+	if track_slots {
+		var i2 = 0
+		while i2 < ints.length(effects); i2 += 1 {
+			const e2 = ints.at(effects, i2)
+			if e2 == 0 {
+				continue
+			}
+			const list = list_of(effect_pool.at(e2).use_slot, effect_pool.at(e2).kill_slot)
+			var i3 = 0
+			while i3 < list.length; i3 += 1 {
+				const r = list.at_or(i3, 0)
+				if r == 0 {
+					continue
+				}
+				const list2 = granules_overlapping(r)
+				var i4 = 0
+				while i4 < list2.length; i4 += 1 {
+					const g = list2.at_or(i4, NO_INT)
+					if !dicts.has_id(granule, g) {
+						const unused = dicts.set_id(granule, g, bump(ref nbits, 1))
+					}
+				}
+			}
+		}
+	}
+	return make_chunk_model(
+		lines = (analysis_pool.at(a).lines as int),
+		parsed = (analysis_pool.at(a).parsed as int),
+		kind = (analysis_pool.at(a).kind as int),
+		blocks = (analysis_pool.at(a).blocks as int),
+		effects = effects,
+		track_slots = track_slots,
+		escape_from = (if privacy != NO_INT -> privacy else -> (0 - 0x3FFFFFFFFFFFFFFF)),
+		granule = granule,
+		nbits = nbits,
+	)
+}
+
+pub func build_model__map = (int list, int a, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const t = strs.at(list, i).copy()
+		const i2 = i
+		ints.push(
+			made,
+			(if strs.place_at(
+				analysis_pool.at(a).kind,
+				i2,
+			) == N_instr -> effect_of(ints.at(analysis_pool.at(a).parsed, i2), t) else -> 0),
+		)
+	}
+	return made
+}
+
+pub func build_model__filter = (int list, int results, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const u = ints.number_at(list, i)
+		if u >= 8 || u < results {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Backward step; returns true when the instruction is dead (and then
+//  leaves `live` untouched).
+pub func step = (int m, int i, int live, int deleted, out bool) {
+	if (ints.at(deleted, i) == 1) {
+		return false
+	}
+	const e = ints.at(chunk_model_pool.at(m).effects, i)
+	if e == 0 {
+		return false
+	}
+	if (effect_pool.at(e).deletable as int) == N_fp && step__every(
+		effect_pool.at(e).kill_fp,
+		live,
+	) {
+		return true
+	}
+	if (effect_pool.at(e).deletable as int) == N_store && chunk_model_pool.at(m).track_slots && effect_pool.at(e).kill_slot != 0 && (tuple_nn_pool.at(effect_pool.at(e).kill_slot).f0 + tuple_nn_pool.at(effect_pool.at(e).kill_slot).f1) <= chunk_model_pool.at(m).escape_from {
+		if step__every_2(
+			step__slot_bits(m, granules_overlapping(effect_pool.at(e).kill_slot)),
+			live,
+		) {
+			return true
+		}
+	}
+	const int list = effect_pool.at(e).kill_fp
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		const u = ints.number_at(list, i2)
+		live_del(live, u)
+	}
+	if chunk_model_pool.at(m).track_slots && effect_pool.at(e).kill_slot != 0 {
+		const list2 = step__slot_bits(m, granules_covered(effect_pool.at(e).kill_slot))
+		var i3 = 0
+		while i3 < list2.length; i3 += 1 {
+			const b = list2.at_or(i3, NO_INT)
+			live_del(live, b)
+		}
+	}
+	if effect_pool.at(e).ret {
+		// The frame dies with the function.
+		const int list3 = chunk_model_pool.at(m).granule
+		var entry = dicts.next(list3, -1)
+		while entry >= 0; entry = dicts.next(list3, entry) {
+			const b2 = dicts.number(list3, entry)
+			live_del(live, b2)
+		}
+	}
+	const int list4 = effect_pool.at(e).use_fp
+	var i4 = 0
+	while i4 < ints.length(list4); i4 += 1 {
+		const u2 = ints.number_at(list4, i4)
+		live_add(live, u2)
+	}
+	if chunk_model_pool.at(m).track_slots && effect_pool.at(e).use_slot != 0 {
+		const list5 = step__slot_bits(m, granules_overlapping(effect_pool.at(e).use_slot))
+		var i5 = 0
+		while i5 < list5.length; i5 += 1 {
+			const b3 = list5.at_or(i5, NO_INT)
+			live_add(live, b3)
+		}
+	}
+	return false
+}
+
+pub func step__every = (int list, int live, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const u = ints.number_at(list, i)
+		if !(!live_has(live, u)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func step__map = (List<int> list, int m, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const g = list.at_or(i, NO_INT)
+		made.push(dicts.number_id(chunk_model_pool.at(m).granule, g))
+	}
+	return mv made
+}
+
+pub func step__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const b = list.at_or(i, NO_INT)
+		if b != NO_INT {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func step__slot_bits = (int m, List<int> gs, mv out List<int>) {
+	return step__filter(step__map(gs, m))
+}
+
+pub func step__every_2 = (List<int> list, int live, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const b = list.at_or(i, NO_INT)
+		if !(!live_has(live, b)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Block live-in fixpoint, honoring already-deleted lines.
+pub func block_live_in = (int m, int deleted, out int) {
+	const nb = ints.length(chunk_model_pool.at(m).blocks)
+	const live_in = block_live_in__map(ints.take_list(ints.of_length(nb, 0)), m)
+	var changed = true
+	while changed {
+		changed = false
+		{
+			var b = nb - 1
+			while b >= 0; b -= 1 {
+				const blk = ints.at(chunk_model_pool.at(m).blocks, b)
+				const live = live_out(m, b, live_in)
+				{
+					var i = block_pool.at(blk).end
+					while i >= block_pool.at(blk).start; i -= 1 {
+						if strs.place_at(chunk_model_pool.at(m).kind, i) != N_instr {
+							continue
+						}
+						const unused = step(m, i, live, deleted)
+
+					}
+				}
+				if !live_eq(live, ints.at(live_in, b)) {
+					ints.set(live_in, b, live)
+					changed = true
+				}
+
+			}
+		}
+	}
+	return live_in
+}
+
+pub func block_live_in__map = (List<int> list, int m, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		ints.push(made, new_live(chunk_model_pool.at(m).nbits))
+	}
+	return made
+}
+
+pub func live_out = (int m, int b, int live_in, out int) {
+	const blk = ints.at(chunk_model_pool.at(m).blocks, b)
+	const live = new_live(chunk_model_pool.at(m).nbits)
+	const end = ints.at(chunk_model_pool.at(m).parsed, block_pool.at(blk).end)
+	if ints.length(block_pool.at(blk).succ) == 0 && !(end != 0 && ((asm_label_pool.at(end).op as int) == N_ret || (asm_label_pool.at(end).op as int) == N_b)) {
+		// Falls off the chunk: anything may be read next.
+		live_fill(live)
+		return live
+	}
+	const int list = block_pool.at(blk).succ
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.number_at(list, i)
+		live_or(live, ints.at(live_in, s))
+	}
+	return live
+}
+
+// One deletion sweep; returns the number of lines newly deleted.
+pub func sweep = (int m, int deleted, out int) {
+	const live_in = block_live_in(m, deleted)
+	const lent_live_in = LentInts(id = live_in)
+	var n = 0
+	{
+		var b = 0
+		while b < ints.length(chunk_model_pool.at(m).blocks); b += 1 {
+			const blk = ints.at(chunk_model_pool.at(m).blocks, b)
+			const live = live_out(m, b, live_in)
+			{
+				var i = block_pool.at(blk).end
+				while i >= block_pool.at(blk).start; i -= 1 {
+					if strs.place_at(chunk_model_pool.at(m).kind, i) != N_instr {
+						continue
+					}
+					if step(m, i, live, deleted) {
+						ints.set(deleted, i, (if true -> 1 else -> 0))
+						n += 1
+					}
+
+				}
+			}
+
+		}
+	}
+	return n
+}
+
+// FP units live just after each instruction line.
+pub func live_after = (int m, int deleted, out int) {
+	const live_in = block_live_in(m, deleted)
+	const lent_live_in = LentInts(id = live_in)
+	const after_ = live_after__map(chunk_model_pool.at(m).lines)
+	{
+		var b = 0
+		while b < ints.length(chunk_model_pool.at(m).blocks); b += 1 {
+			const blk = ints.at(chunk_model_pool.at(m).blocks, b)
+			const live = live_out(m, b, live_in)
+			{
+				var i = block_pool.at(blk).end
+				while i >= block_pool.at(blk).start; i -= 1 {
+					if strs.place_at(
+						chunk_model_pool.at(m).kind,
+						i,
+					) != N_instr || (ints.at(deleted, i) == 1) {
+						continue
+					}
+					ints.set(after_, i, live_copy(live))
+					const unused = step(m, i, live, deleted)
+
+				}
+			}
+
+		}
+	}
+	return after_
+}
+
+pub func live_after__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		ints.push(made, 0)
+	}
+	return made
+}
+
+// One function's model for asm_fp_values.ts, or null when the CFG can't be
+//  followed.
+pub func fp_model = (string chunk, out int) {
+	return build_model(chunk)
+}
+
+// The FP registers live just after a line, for a model from fp_model. A call
+//  counts as reading d4–d7 only where one of them can hold something.
+pub func fp_units_after = (int m, out int) {
+	var brief1 = LentInts(id = 0)
+	const after_ = live_after(m, brief1.hold(ints.new()))
+	const empty = unset_args(m)
+	return brief_held(hold(0, ints.list(after_, empty), 0))
+}
+
+pub func fp_units_after__each = (int after_, int empty, int line, out int) {
+	const live = ints.at(after_, line)
+	if live == 0 {
+		return 0
+	}
+	const out_ = dicts.new()
+	{
+		var u = 0
+		while u < 32; u += 1 {
+			if live_has(live, u) && !call_held_nn_b(empty, line, u) {
+				const unused = dicts.add_id(out_, u)
+			}
+
+		}
+	}
+	return out_
+}
+
+// Whether a register in d4–d7 holds nothing just after a line: on every path
+// there, a call came after the last line that names it. A call overwrites the
+// scratch registers and returns nothing in these four (asm_call_clobbers.ts,
+// which keeps values across calls, runs after every pass that asks).
+pub func unset_args = (int m, out int) {
+	const HIGH_ARGS = 0b11110000
+	// What may be set where each block starts; all four on entry.
+	const at_start = unset_args__map(chunk_model_pool.at(m).blocks, HIGH_ARGS)
+	const reached = unset_args__map_2(chunk_model_pool.at(m).blocks)
+	var work = list_of(0)
+	{
+		var b = list_pop_number(ref work)
+		while b != NO_INT; b = list_pop_number(ref work) {
+			const set_ = unset_args__through(
+				m,
+				HIGH_ARGS,
+				b,
+				ints.number_at(at_start, b),
+				block_pool.at(ints.at(chunk_model_pool.at(m).blocks, b)).end,
+			)
+			const int list = block_pool.at(ints.at(chunk_model_pool.at(m).blocks, b)).succ
+			var i = 0
+			while i < ints.length(list); i += 1 {
+				const next = ints.number_at(list, i)
+				if (ints.at(
+					reached,
+					next,
+				) == 1) && bit_or(ints.number_at(at_start, next), set_) == ints.number_at(at_start, next) {
+					continue
+				}
+				ints.set(reached, next, (if true -> 1 else -> 0))
+				ints.set(at_start, next, bit_or(ints.number_at(at_start, next), set_))
+				work.push(next)
+			}
+
+		}
+	}
+	return hold(3, ints.list(m, reached, at_start, HIGH_ARGS), 0)
+}
+
+pub func unset_args__map = (int list, int HIGH_ARGS, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const _ = ints.at(list, i)
+		const b = i
+		ints.push(made, (if b == 0 -> HIGH_ARGS else -> 0))
+	}
+	return made
+}
+
+pub func unset_args__map_2 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const _ = ints.at(list, i)
+		const b = i
+		ints.push(made, (if b == 0 -> 1 else -> 0))
+	}
+	return made
+}
+
+pub func unset_args__through = (int m, int HIGH_ARGS, int b, int set_, int to, out int) {
+	var set_2 = set_
+	{
+		var i = block_pool.at(ints.at(chunk_model_pool.at(m).blocks, b)).start
+		while i <= to; i += 1 {
+			if strs.place_at(chunk_model_pool.at(m).kind, i) != N_instr {
+				continue
+			}
+			const int op = asm_label_pool.at(ints.at(chunk_model_pool.at(m).parsed, i)).op
+			if op == N_bl || op == N_blr {
+				set_2 = 0
+			}
+			const list = text_fp_units(strs.at(chunk_model_pool.at(m).lines, i).copy())
+			const lent_list = LentInts(id = list)
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const u = ints.number_at(list, i2)
+				set_2 = bit_or(set_2, bit_and(bit_shl(1, u), HIGH_ARGS))
+			}
+
+		}
+	}
+	return set_2
+}
+
+pub func unset_args__find_index = (int list, int line, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if block_pool.at(x).start <= line && line <= block_pool.at(x).end {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func unset_args__each = (
+	int m,
+	int reached,
+	int at_start,
+	int HIGH_ARGS,
+	int line,
+	int unit,
+	out bool
+) {
+	if unit < 4 || unit > 7 {
+		return false
+	}
+	const b = unset_args__find_index(chunk_model_pool.at(m).blocks, line)
+	return b >= 0 && (ints.at(
+		reached,
+		b,
+	) == 1) && bit_and(unset_args__through(m, HIGH_ARGS, b, ints.number_at(at_start, b), line), bit_shl(1, unit)) == 0
+}
+
+// Next live instruction line in the same block, or -1.
+pub func next_instr = (int m, int i, int deleted, int block_end, out int) {
+	{
+		var j = i + 1
+		while j <= block_end; j += 1 {
+			if strs.place_at(chunk_model_pool.at(m).kind, j) == N_label {
+				return -1
+			}
+			if strs.place_at(
+				chunk_model_pool.at(m).kind,
+				j,
+			) == N_instr && (ints.at(deleted, j) != 1) {
+				return j
+			}
+
+		}
+	}
+	return -1
+}
+
+// The staging folds. Returns rewritten line texts (index → text).
+pub func fold__build_aarch64_asm_fp_dce = (int m, int deleted, mv out Dict) {
+	const after_ = live_after(m, deleted)
+	const lent_after_ = LentInts(id = after_)
+	var out_ = Dict()
+	var touched_ = Dict()
+	const int list = chunk_model_pool.at(m).blocks
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const blk = ints.at(list, i)
+		{
+			var i2 = block_pool.at(blk).start
+			while i2 <= block_pool.at(blk).end; i2 += 1 {
+				if strs.place_at(
+					chunk_model_pool.at(m).kind,
+					i2,
+				) != N_instr || (ints.at(deleted, i2) == 1) || touched_.has_id(i2) {
+					continue
+				}
+				const I = ints.at(chunk_model_pool.at(m).parsed, i2)
+				const j = next_instr(m, i2, deleted, block_pool.at(blk).end)
+				if I == 0 || j < 0 || touched_.has_id(j) {
+					continue
+				}
+				const J = ints.at(chunk_model_pool.at(m).parsed, j)
+				if J == 0 {
+					continue
+				}
+				const int iop = asm_label_pool.at(I).operands
+				const int jop = asm_label_pool.at(J).operands
+				// F1: `op dS, …` + `fmov dN, dS` (dS dead after) → `op dN, …`.
+				if (asm_label_pool.at(J).op as int) == N_fmov && ints.length(jop) == 2 && (parsed_mem_pool.at(ints.at(
+					jop,
+					0,
+				)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(jop, 1)).kind as int) == N_reg && regexes.test(SCALAR_D_RE, strs.text(parsed_mem_pool.at(ints.at(jop, 0)).name)) && regexes.test(SCALAR_D_RE, strs.text(parsed_mem_pool.at(ints.at(jop, 1)).name)) && (parsed_mem_pool.at(ints.at(jop, 0)).name as int) != (parsed_mem_pool.at(ints.at(jop, 1)).name as int) && dicts.has_id(FOLDABLE_DEF_OPS, asm_label_pool.at(I).op) && ints.length(iop) >= 2 && (parsed_mem_pool.at(ints.at(iop, 0)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(iop, 0)).name as int) == (parsed_mem_pool.at(ints.at(jop, 1)).name as int) && (effect_pool.at(ints.at(chunk_model_pool.at(m).effects, i2)).deletable as int) == N_fp && ints.length(effect_pool.at(ints.at(chunk_model_pool.at(m).effects, i2)).kill_fp) == 1 && !live_has(ints.at(after_, j), fp_unit(strs.text(parsed_mem_pool.at(ints.at(jop, 1)).name).copy())) {
+					out_.set_id(
+						i2,
+						strs.place(rename_dest(
+							strs.at(chunk_model_pool.at(m).lines, i2).copy(),
+							strs.text(asm_label_pool.at(I).op).copy(),
+							parsed_mem_pool.at(ints.at(jop, 0)).name,
+						)),
+					)
+					ints.set(deleted, j, (if true -> 1 else -> 0))
+					touched_.add_id(i2)
+					touched_.add_id(j)
+					continue
+				}
+				// F2: `fmov dT, dA` + `op dX, …dT…` (dT dead after, or redefined
+				// by op) → `op dX, …dA…`.
+				if (asm_label_pool.at(I).op as int) == N_fmov && ints.length(iop) == 2 && (parsed_mem_pool.at(ints.at(
+					iop,
+					0,
+				)).kind as int) == N_reg && (parsed_mem_pool.at(ints.at(iop, 1)).kind as int) == N_reg && regexes.test(SCALAR_D_RE, strs.text(parsed_mem_pool.at(ints.at(iop, 0)).name)) && regexes.test(SCALAR_D_RE, strs.text(parsed_mem_pool.at(ints.at(iop, 1)).name)) && (parsed_mem_pool.at(ints.at(iop, 0)).name as int) != (parsed_mem_pool.at(ints.at(iop, 1)).name as int) && dicts.has_id(FOLDABLE_DEF_OPS, asm_label_pool.at(J).op) && (asm_label_pool.at(J).op as int) != N_ldr && (asm_label_pool.at(J).op as int) != N_ldur && (effect_pool.at(ints.at(chunk_model_pool.at(m).effects, j)).deletable as int) == N_fp && ints.length(jop) >= 2 && (parsed_mem_pool.at(ints.at(jop, 0)).kind as int) == N_reg && regexes.test(SCALAR_D_RE, strs.text(parsed_mem_pool.at(ints.at(jop, 0)).name)) {
+					const int t_place = parsed_mem_pool.at(ints.at(iop, 0)).name
+					const t = strs.text(t_place).copy()
+					const int a = parsed_mem_pool.at(ints.at(iop, 1)).name
+					const srcs = ints.slice_list(jop, 1)
+					const reads_t = fold__build_aarch64_asm_fp_dce__some(srcs, t_place)
+					const all_scalar = fold__build_aarch64_asm_fp_dce__every(srcs, t)
+					const t_dead = t_place == (parsed_mem_pool.at(ints.at(
+						jop,
+						0,
+					)).name as int) || !live_has(ints.at(after_, j), fp_unit(t))
+					if reads_t && all_scalar && t_dead {
+						out_.set_id(
+							j,
+							strs.place(rename_sources(
+								strs.at(chunk_model_pool.at(m).lines, j).copy(),
+								strs.text(asm_label_pool.at(J).op).copy(),
+								t_place,
+								a,
+							)),
+						)
+						ints.set(deleted, i2, (if true -> 1 else -> 0))
+						touched_.add_id(i2)
+						touched_.add_id(j)
+						continue
+					}
+				}
+
+			}
+		}
+	}
+	return mv out_
+}
+
+pub func fold__build_aarch64_asm_fp_dce__some = (List<int> list, int t, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		if (parsed_mem_pool.at(o).kind as int) == N_reg && t == (parsed_mem_pool.at(o).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func fold__build_aarch64_asm_fp_dce__every = (List<int> list, string t, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const o = list.at_or(i, 0)
+		if !((parsed_mem_pool.at(o).kind as int) != N_reg || fp_unit(strs.text(parsed_mem_pool.at(o).name).copy()) != fp_unit(t) || t == strs.text(parsed_mem_pool.at(o).name)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func rename_unit = (string text, int from, int to, out string) {
+	return rename_unit__replace(text, regexes.compile("\\b([vqdshb])\{from}\\b", "g"), to)
+}
+
+pub func rename_unit__replace = (string text, int pattern, int to, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const _m = strs.at(found, 0).copy()
+		const p = strs.at(found, 1).copy()
+		made += text_slice(text, from, match_index(found))
+		made += "\{p}\{to}"
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
+
+// F3: vector copy coalescing. `op vB, …` … `mov vA.16b, vB.16b` with A
+// untouched in between and B dead once A is next written: `op` writes A
+// directly, B's reads become A's, and the copy goes (unrolled
+// lane loops copy new lane values into the registers that carry them).
+pub func fold_vector_copies = (int m, int deleted, mv out Dict) {
+	var kept = ""
+	const after_ = live_after(m, deleted)
+	const lent_after_ = LentInts(id = after_)
+	var out_ = Dict()
+	const int list = chunk_model_pool.at(m).blocks
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const blk = ints.at(list, i)
+		var last = -1
+		{
+			var i2 = block_pool.at(blk).end
+			while i2 >= block_pool.at(blk).start; i2 -= 1 {
+				if strs.place_at(
+					chunk_model_pool.at(m).kind,
+					i2,
+				) == N_instr && (ints.at(deleted, i2) != 1) {
+					last = i2
+					break
+				}
+
+			}
+		}
+		if last < 0 {
+			continue
+		}
+		{
+			var mi = block_pool.at(blk).start
+			while mi <= block_pool.at(blk).end; mi += 1 {
+				if strs.place_at(
+					chunk_model_pool.at(m).kind,
+					mi,
+				) != N_instr || (ints.at(deleted, mi) == 1) || out_.has_id(mi) {
+					continue
+				}
+				const cm = regexes.exec(
+					VCOPY_RE,
+					text_trim((if keep_some(
+						ref kept,
+						strs.text(out_.get_id(mi)),
+					) -> kept.copy() else -> strs.at(chunk_model_pool.at(m).lines, mi).copy())),
+				)
+				const lent_cm = LentStrs(id = cm)
+				if cm == 0 {
+					continue
+				}
+				const a = text_to_number(strs.at(cm, 1))
+				const b = text_to_number(strs.at(cm, 2))
+				if a == b {
+					continue
+				}
+				// B's def: the last instruction before the copy that names B.
+				var d = -1
+				var ok = true
+				{
+					var k = mi - 1
+					while k >= block_pool.at(blk).start; k -= 1 {
+						const e = fold_vector_copies__eff(m, deleted, k)
+						if e == 0 {
+							continue
+						}
+						if out_.has_id(k) {
+							ok = false
+							break
+						}
+						const kills_b = ints.includes(effect_pool.at(e).kill_fp, b)
+						const names_a = ints.includes(
+							effect_pool.at(e).use_fp,
+							a,
+						) || ints.includes(effect_pool.at(e).kill_fp, a)
+						if kills_b {
+							d = k
+							break
+						}
+						if names_a {
+							ok = false
+							break
+						}
+
+					}
+				}
+				if !ok || d < 0 {
+					continue
+				}
+				const de = ints.at(chunk_model_pool.at(m).effects, d)
+				const dp = ints.at(chunk_model_pool.at(m).parsed, d)
+				if dp == 0 || (effect_pool.at(de).deletable as int) != N_fp || ints.length(effect_pool.at(de).kill_fp) != 1 || !dicts.has_id(
+					FOLDABLE_DEF_OPS,
+					asm_label_pool.at(dp).op,
+				) {
+					continue
+				}
+				// The def may read A (read before write) but must not otherwise
+				// name it as a destination.
+				// After the copy: B's reads come before A's next write, and B is
+				// dead from its next def or the block's end on.
+				var renames = List<int>()
+				var a_written = false
+				var b_ends = false
+				{
+					var k2 = mi + 1
+					while k2 <= block_pool.at(blk).end && ok; k2 += 1 {
+						const e2 = fold_vector_copies__eff(m, deleted, k2)
+						if e2 == 0 {
+							continue
+						}
+						if out_.has_id(k2) {
+							ok = false
+							break
+						}
+						if ints.includes(effect_pool.at(e2).use_fp, b) {
+							if a_written {
+								ok = false
+							}
+							renames.push(k2)
+						}
+						if ints.includes(effect_pool.at(e2).kill_fp, b) {
+							b_ends = true
+							break
+						}
+						// An op that updates B in place (`add v0.2d, v0.2d, v1.2d`, an
+						// accumulator) leaves the copy in A behind: they part here.
+						if writes_unit(m, k2, b) {
+							ok = false
+						}
+						if writes_unit(m, k2, a) || effect_pool.at(e2).ret {
+							a_written = true
+						}
+
+					}
+				}
+				if !ok {
+					continue
+				}
+				if !b_ends && live_has(ints.at(after_, last), b) {
+					continue
+				}
+				// Reads of B between its def and the copy.
+				{
+					var k3 = d + 1
+					while k3 < mi; k3 += 1 {
+						if ints.includes(
+							effect_pool.at(fold_vector_copies__eff(m, deleted, k3)).use_fp,
+							b,
+						) {
+							renames.push(k3)
+						}
+
+					}
+				}
+				const parts_ = split_operands__build_aarch64_asm_fp_dce(
+					strs.at(chunk_model_pool.at(m).lines, d).copy(),
+					strs.text(asm_label_pool.at(dp).op).copy(),
+				)
+				const indent_ = indent_args_rec_pool.at(parts_).indent.copy()
+				const int args = indent_args_rec_pool.at(parts_).args
+				strs.set(args, 0, rename_unit(strs.at(args, 0).copy(), b, a))
+				out_.set_id(
+					d,
+					strs.place("\{indent_}\{strs.text(asm_label_pool.at(dp).op)} \{strs.join(args, ", ")}"),
+				)
+				var i3 = 0
+				while i3 < renames.length; i3 += 1 {
+					const k4 = renames.at_or(i3, NO_INT)
+					// Only B's reads move: a defining line keeps its destination
+					// (stores and compares name B as a source in every slot).
+					const kp = ints.at(chunk_model_pool.at(m).parsed, k4)
+					if kp == 0 || ints.length(effect_pool.at(ints.at(
+						chunk_model_pool.at(m).effects,
+						k4,
+					)).kill_fp) == 0 {
+						out_.set_id(
+							k4,
+							strs.place(rename_unit(
+								strs.at(chunk_model_pool.at(m).lines, k4).copy(),
+								b,
+								a,
+							)),
+						)
+						continue
+					}
+					const sp = split_operands__build_aarch64_asm_fp_dce(
+						strs.at(chunk_model_pool.at(m).lines, k4).copy(),
+						strs.text(asm_label_pool.at(kp).op).copy(),
+					)
+					{
+						var q = 1
+						while q < strs.length(indent_args_rec_pool.at(sp).args); q += 1 {
+							strs.set(
+								indent_args_rec_pool.at(sp).args,
+								q,
+								rename_unit(
+									strs.at(indent_args_rec_pool.at(sp).args, q).copy(),
+									b,
+									a,
+								),
+							)
+
+						}
+					}
+					out_.set_id(
+						k4,
+						strs.place("\{indent_args_rec_pool.at(sp).indent}\{strs.text(asm_label_pool.at(kp).op)} \{strs.join(indent_args_rec_pool.at(sp).args, ", ")}"),
+					)
+				}
+				ints.set(deleted, mi, (if true -> 1 else -> 0))
+
+			}
+		}
+	}
+	return mv out_
+}
+
+pub func fold_vector_copies__eff = (int m, int deleted, int k, out int) {
+	return (if strs.place_at(
+		chunk_model_pool.at(m).kind,
+		k,
+	) == N_instr && (ints.at(deleted, k) != 1) -> ints.at(chunk_model_pool.at(m).effects, k) else -> 0)
+}
+
+pub func promote_fp_slots = (int m, int deleted, mv out Dict) {
+	var kept = 0
+	var kept2 = ""
+	var out_ = Dict()
+	if !fp_slot_promotion_on || !chunk_model_pool.at(m).track_slots || ints.length(chunk_model_pool.at(m).blocks) == 0 {
+		return mv out_
+	}
+	// Per granule: its accesses, or null once anything else touches it.
+	var acc = Dict()
+	{
+		var i = 0
+		while i < strs.length(chunk_model_pool.at(m).lines); i += 1 {
+			if strs.place_at(
+				chunk_model_pool.at(m).kind,
+				i,
+			) != N_instr || (ints.at(deleted, i) == 1) {
+				continue
+			}
+			const e = ints.at(chunk_model_pool.at(m).effects, i)
+			if e == 0 {
+				continue
+			}
+			const t = text_trim(strs.at(chunk_model_pool.at(m).lines, i))
+			const sm = regexes.exec(SLOT_STR_RE, t)
+			const lent_sm = LentStrs(id = sm)
+			const lm = (if sm != 0 -> 0 else -> regexes.exec(SLOT_LDR_RE, t))
+			const lent_lm = LentStrs(id = lm)
+			const plain_ = (if sm != 0 -> sm else -> lm)
+			const list = list_of(effect_pool.at(e).use_slot, effect_pool.at(e).kill_slot)
+			var i2 = 0
+			while i2 < list.length; i2 += 1 {
+				const r = list.at_or(i2, 0)
+				if r == 0 {
+					continue
+				}
+				const list2 = granules_overlapping(r)
+				var i3 = 0
+				while i3 < list2.length; i3 += 1 {
+					const g = list2.at_or(i3, NO_INT)
+					if plain_ != 0 && text_to_number(strs.at(
+						plain_,
+						2,
+					)) == (g * 8) && tuple_nn_pool.at(r).f1 == 8 {
+						const list3 = acc.get_id(g)
+						if list3 == 0 && acc.has_id(g) {
+							continue
+						}
+						const entry = make_i_st_reg_rec(
+							i = i,
+							st = sm != 0,
+							reg = strs.place_at(plain_, 1),
+						)
+						if list3 != 0 {
+							if !promote_fp_slots__some(list3, i) {
+								ints.push(list3, entry)
+							}
+						} else {
+							acc.set_id(g, ints.with(ints.new(), entry))
+						}
+					} else {
+						acc.set_id(g, 0)
+					}
+				}
+			}
+
+		}
+	}
+	var after_ = 0
+	var live_in = 0
+	var taken = Dict()
+	var entry2 = acc.next(-1)
+	while entry2 >= 0; entry2 = acc.next(entry2) {
+		const g2 = acc.key_id(entry2)
+		const list4 = acc.value(entry2)
+		if list4 == 0 || !promote_fp_slots__some_2(list4) {
+			continue
+		}
+		if ((g2 + 1) * 8) > chunk_model_pool.at(m).escape_from {
+			continue
+		}
+		const bit_ = dicts.number_id(chunk_model_pool.at(m).granule, g2)
+		if bit_ == NO_INT {
+			continue
+		}
+		if after_ == 0 {
+			after_ = ints.renew(after_, live_after(m, deleted))
+		}
+		if live_in == 0 {
+			live_in = ints.renew(live_in, block_live_in(m, deleted))
+		}
+		if live_has(ints.at(live_in, 0), bit_) {
+			continue
+		}
+		const range = ints.new()
+		const lent_range = LentInts(id = range)
+		var ok = true
+		{
+			var i4 = 0
+			while i4 < strs.length(chunk_model_pool.at(m).lines) && ok; i4 += 1 {
+				const la = ints.at(after_, i4)
+				if la == 0 || !live_has(la, bit_) {
+					continue
+				}
+				ints.push(range, i4)
+				const p = ints.at(chunk_model_pool.at(m).parsed, i4)
+				if p == 0 || (asm_label_pool.at(p).op as int) == N_bl || (asm_label_pool.at(p).op as int) == N_blr || (asm_label_pool.at(p).op as int) == N_svc || (asm_label_pool.at(p).op as int) == N_ret {
+					ok = false
+				}
+
+			}
+		}
+		if !ok || ints.length(range) == 0 {
+			continue
+		}
+		const own = dict_plus_all(Dict(), promote_fp_slots__map(list4))
+		const r2 = promote_fp_slots__find(FP_SCRATCH, taken, range, after_, own, m)
+		if r2 == NO_INT {
+			continue
+		}
+		const set_ = (if keep(ref kept, taken.get_id(r2)) != 0 -> kept else -> dicts.new())
+		var i5 = 0
+		while i5 < ints.length(range); i5 += 1 {
+			const i6 = ints.number_at(range, i5)
+			const unused3 = dicts.add_id(set_, i6)
+		}
+		taken.set_id(r2, set_)
+		const live_set = dict_plus_all(Dict(), ints.to_list(range))
+		var i7 = 0
+		while i7 < ints.length(list4); i7 += 1 {
+			const x = ints.at(list4, i7)
+			var brief1 = LentStrs(id = 0)
+			const indent_ = (if keep_some(
+				ref kept2,
+				strs.at(
+					brief1.hold(regexes.match(
+						regex(272, "^\\s*", ""),
+						strs.at(chunk_model_pool.at(m).lines, i_st_reg_rec_pool.at(x).i).copy(),
+					)),
+					0,
+				),
+			) -> kept2.copy() else -> "")
+			if i_st_reg_rec_pool.at(x).st {
+				if !live_set.has_id(i_st_reg_rec_pool.at(x).i) {
+					ints.set(deleted, i_st_reg_rec_pool.at(x).i, (if true -> 1 else -> 0))
+					continue
+				}
+				out_.set_id(
+					i_st_reg_rec_pool.at(x).i,
+					strs.place("\{indent_}fmov d\{r2}, \{strs.text(i_st_reg_rec_pool.at(x).reg)}"),
+				)
+			} else {
+				out_.set_id(
+					i_st_reg_rec_pool.at(x).i,
+					strs.place("\{indent_}fmov \{strs.text(i_st_reg_rec_pool.at(x).reg)}, d\{r2}"),
+				)
+			}
+		}
+	}
+	return mv out_
+}
+
+pub func promote_fp_slots__some = (int list, int i2, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if i_st_reg_rec_pool.at(x).i == i2 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func promote_fp_slots__some_2 = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		if strs.text(i_st_reg_rec_pool.at(x).reg).starts_with("d") {
+			return true
+		}
+	}
+	return false
+}
+
+pub func promote_fp_slots__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const x = ints.at(list, i)
+		made.push(i_st_reg_rec_pool.at(x).i)
+	}
+	return mv made
+}
+
+pub func promote_fp_slots__find_each = (
+	Dict taken,
+	int range,
+	int after_,
+	Dict own,
+	int m,
+	int u,
+	out bool
+) {
+	const busy = taken.get_id(u)
+	var i = 0
+	while i < ints.length(range); i += 1 {
+		const i2 = ints.number_at(range, i)
+		if dicts.has_id(busy, i2) {
+			return false
+		}
+		if live_has(ints.at(after_, i2), u) {
+			return false
+		}
+		if own.has_id(i2) {
+			continue
+		}
+		var brief1 = LentInts(id = 0)
+		if ints.includes(
+			brief1.hold(text_fp_units(strs.at(chunk_model_pool.at(m).lines, i2).copy())),
+			u,
+		) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func promote_fp_slots__find = (
+	int list,
+	Dict taken,
+	int range,
+	int after_,
+	Dict own,
+	int m,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if promote_fp_slots__find_each(taken, range, after_, own, m, ints.number_at(list, i)) {
+			return ints.number_at(list, i)
+		}
+	}
+	return NO_INT
+}
+
+pub func mem_access = (string text, out int) {
+	var kept = ""
+	const mm = regexes.exec(MEM_FWD_RE, text_trim(text))
+	const lent_mm = LentStrs(id = mm)
+	if mm == 0 || strs.place_at(mm, 4) == N_x29 {
+		return 0
+	}
+	return make_mem_access(
+		store = strs.place_at(mm, 1) == N_str || strs.place_at(mm, 1) == N_stur,
+		unit = text_to_number(strs.at(mm, 3)),
+		base = strs.place_at(mm, 4),
+		off = text_to_number((if keep_some(ref kept, strs.at(mm, 5)) -> kept.copy() else -> "0")),
+		size = (if strs.place_at(mm, 2) == N_q -> 16 else -> 8),
+	)
+}
+
+// Does line k write FP unit u in any way (whole, lane, accumulate)?
+pub func writes_unit = (int m, int k, int u, out bool) {
+	const e = ints.at(chunk_model_pool.at(m).effects, k)
+	if e == 0 {
+		return false
+	}
+	if ints.includes(effect_pool.at(e).kill_fp, u) {
+		return true
+	}
+	const p = ints.at(chunk_model_pool.at(m).parsed, k)
+	if p == 0 {
+		var brief1 = LentInts(id = 0)
+		return ints.includes(
+			brief1.hold(text_fp_units(strs.at(chunk_model_pool.at(m).lines, k).copy())),
+			u,
+		)
+	}
+	if dicts.has_id(
+		STORE_OPS__build_aarch64_asm_fp_dce,
+		asm_label_pool.at(p).op,
+	) || strs.text(asm_label_pool.at(p).op).starts_with("fcmp") || strs.text(asm_label_pool.at(p).op).starts_with("fccmp") {
+		return false
+	}
+	const first = ints.at(asm_label_pool.at(p).operands, 0)
+	if first != 0 && (parsed_mem_pool.at(first).kind as int) == N_reg && fp_unit(strs.text(parsed_mem_pool.at(first).name).copy()) == u {
+		return true
+	}
+	if dicts.has_id(LOAD_OPS, asm_label_pool.at(p).op) {
+		const int list = asm_label_pool.at(p).operands
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const o = ints.at(list, i)
+			if (parsed_mem_pool.at(o).kind as int) == N_reg && fp_unit(strs.text(parsed_mem_pool.at(o).name).copy()) == u {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// GPRs line k writes (x-view), write-back bases included.
+pub func gpr_writes = (int p, mv out Dict) {
+	var out_ = Dict()
+	const list = exact_defs(p)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const d = strs.at(list, i).copy()
+		const n = gpr_num(d)
+		if n >= 0 {
+			out_.add_id(strs.place("x\{n}"))
+		}
+	}
+	const int list2 = asm_label_pool.at(p).operands
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const o = ints.at(list2, i2)
+		if (parsed_mem_pool.at(o).kind as int) == N_mem && parsed_mem_pool.at(o).writeback != 0 {
+			out_.add_id(parsed_mem_pool.at(o).base)
+		}
+	}
+	return mv out_
+}
+
+pub func is_frame_base = (int o, out bool) {
+	return o != 0 && (parsed_mem_pool.at(o).kind as int) == N_mem && ((parsed_mem_pool.at(o).base as int) == N_x29 || (parsed_mem_pool.at(o).base as int) == N_sp)
+}
+
+// Base identities for one block: every GPR maps to (identity, offset) —
+// `mov xA, xB` shares xB's identity, `add xA, xB, #k` adds k, any other
+// write mints a fresh identity. Returns each line's memory base as
+// identity + offset (accesses through copies of one pointer compare
+// equal; a redefined base never matches its old value).
+pub func base_identities = (int m, int deleted, int blk, mv out Dict) {
+	var cur = Dict()
+	var fresh_ = 0
+	var out_ = Dict()
+	{
+		var i = block_pool.at(blk).start
+		while i <= block_pool.at(blk).end; i += 1 {
+			if strs.place_at(
+				chunk_model_pool.at(m).kind,
+				i,
+			) != N_instr || (ints.at(deleted, i) == 1) {
+				continue
+			}
+			const p = ints.at(chunk_model_pool.at(m).parsed, i)
+			if p == 0 {
+				cur.clear()
+				fresh_ += 1
+				continue
+			}
+			const mem = line_effect__find(asm_label_pool.at(p).operands)
+			if mem != 0 && (parsed_mem_pool.at(mem).kind as int) == N_mem && (parsed_mem_pool.at(mem).base as int) != N_x29 && (parsed_mem_pool.at(mem).base as int) != N_sp {
+				out_.set_id(
+					i,
+					base_identities__get(ref cur, strs.text(parsed_mem_pool.at(mem).base).copy()),
+				)
+			}
+			const t = text_trim(strs.at(chunk_model_pool.at(m).lines, i))
+			const mv_ = regexes.exec(regex(235, "^mov (x\\d+), (x\\d+)$", ""), t)
+			const lent_mv_ = LentStrs(id = mv_)
+			const ad = regexes.exec(regex(380, "^add (x\\d+), (x\\d+), #(\\d+)$", ""), t)
+			const lent_ad = LentStrs(id = ad)
+			if mv_ != 0 && strs.place_at(mv_, 2) != N_sp {
+				cur.set_id(
+					strs.place_at(mv_, 1),
+					base_identities__get(ref cur, strs.at(mv_, 2).copy()),
+				)
+				continue
+			}
+			if ad != 0 && strs.place_at(ad, 2) != N_sp && strs.place_at(ad, 2) != N_x29 {
+				const b = base_identities__get(ref cur, strs.at(ad, 2).copy())
+				cur.set_id(
+					strs.place_at(ad, 1),
+					make_id_off_rec_id_off(
+						id = (id_off_rec_pool.at(b).id as int),
+						off = id_off_rec_pool.at(b).off + text_to_number(strs.at(ad, 3)),
+					),
+				)
+				continue
+			}
+			const list = gpr_writes(p)
+			var entry = list.next(-1)
+			while entry >= 0; entry = list.next(entry) {
+				const g_place = list.key_id(entry)
+				const g = strs.text(g_place).copy()
+				cur.set_id(
+					g_place,
+					make_id_off_rec_id_off(
+						id = strs.place("\{g}@\{(bump(ref fresh_, 1) + 1)}"),
+						off = 0,
+					),
+				)
+			}
+
+		}
+	}
+	return mv out_
+}
+
+pub func base_identities__get = (ref Dict cur, string r, out int) {
+	var v = cur.get_id(strs.find_place(r))
+	if v == 0 {
+		v = make_id_off_rec_id_off(id = strs.place("\{r}@in"), off = 0)
+		cur.set_id(strs.place(r), v)
+	}
+	return v
+}
+
+pub func mem_key = (int a, int b, out int) {
+	return make_id_off_rec2_id_off(
+		id = (id_off_rec_pool.at(b).id as int),
+		off = id_off_rec_pool.at(b).off + mem_access_pool.at(a).off,
+	)
+}
+
+pub func forward_memory = (int m, int deleted, mv out Dict) {
+	var out_ = Dict()
+	if !chunk_model_pool.at(m).track_slots {
+		return mv out_
+	}
+	var after_ = 0
+	var touched_ = Dict()
+	const int list = chunk_model_pool.at(m).blocks
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const blk = ints.at(list, i)
+		const ids_ = base_identities(m, deleted, blk)
+		// Available facts per canonical (identity, offset, size).
+		var avail = Dict()
+		{
+			var i2 = block_pool.at(blk).start
+			while i2 <= block_pool.at(blk).end; i2 += 1 {
+				if strs.place_at(
+					chunk_model_pool.at(m).kind,
+					i2,
+				) != N_instr || (ints.at(deleted, i2) == 1) {
+					continue
+				}
+				const p = ints.at(chunk_model_pool.at(m).parsed, i2)
+				if p == 0 || (asm_label_pool.at(p).op as int) == N_bl || (asm_label_pool.at(p).op as int) == N_blr || (asm_label_pool.at(p).op as int) == N_svc {
+					avail.clear()
+					continue
+				}
+				const a = mem_access(strs.at(chunk_model_pool.at(m).lines, i2).copy())
+				const base = ids_.get_id(i2)
+				const k = (if a != 0 && base != 0 -> mem_key(a, base) else -> 0)
+				const key = (if a != 0 && k != 0 -> "\{strs.text(id_off_rec2_pool.at(k).id)}#\{id_off_rec2_pool.at(k).off}#\{mem_access_pool.at(a).size}" else -> "")
+				if a != 0 && k != 0 && !mem_access_pool.at(a).store {
+					const e = avail.get_id(strs.find_place(key))
+					if e != 0 && !touched_.has_id(i2) {
+						if after_ == 0 {
+							after_ = ints.renew(after_, live_after(m, deleted))
+						}
+						const r = try_forward(
+							m,
+							deleted,
+							after_,
+							blk,
+							line_a_id_rec_pool.at(e).line,
+							line_a_id_rec_pool.at(e).a,
+							i2,
+							a,
+							ref touched_,
+						)
+						const lent_r = LentDict(id = r)
+						if r != 0 {
+							var entry = dicts.next(r, -1)
+							while entry >= 0; entry = dicts.next(r, entry) {
+								const kk = dicts.key_id(r, entry)
+								const t = dicts.value(r, entry)
+								out_.set_id(kk, t)
+							}
+							break
+						}
+					}
+				}
+				const mem_idx = effect_of__find_index(asm_label_pool.at(p).operands)
+				switch {
+					case dicts.has_id(
+						STORE_OPS__build_aarch64_asm_fp_dce,
+						asm_label_pool.at(p).op,
+					) && mem_idx > 0 && !is_frame_base(ints.at(asm_label_pool.at(p).operands, mem_idx)) {
+						if a != 0 && k != 0 {
+							var entry2 = avail.next(-1)
+							while entry2 >= 0; entry2 = avail.next(entry2) {
+								const kk2 = avail.key_id(entry2)
+								const v = avail.value(entry2)
+								if (line_a_id_rec_pool.at(v).id as int) != (id_off_rec2_pool.at(k).id as int) {
+									const unused2 = avail.delete_id(kk2)
+									continue
+								}
+								if line_a_id_rec_pool.at(v).off < (id_off_rec2_pool.at(k).off + mem_access_pool.at(a).size) && id_off_rec2_pool.at(k).off < (line_a_id_rec_pool.at(v).off + mem_access_pool.at(line_a_id_rec_pool.at(v).a).size) {
+									const unused3 = avail.delete_id(kk2)
+								}
+							}
+						} else {
+							avail.clear()
+						}
+					}
+					case !dicts.has_id(
+						STORE_OPS__build_aarch64_asm_fp_dce,
+						asm_label_pool.at(p).op,
+					) && !dicts.has_id(LOAD_OPS, asm_label_pool.at(p).op) && plan_loop__build_aarch64_asm_element_promote__some(asm_label_pool.at(p).operands) {
+						avail.clear()
+					}
+				}
+				if a != 0 && k != 0 {
+					avail.set_id(
+						strs.place(key),
+						make_line_a_id_rec(
+							line = i2,
+							a = a,
+							id = (id_off_rec2_pool.at(k).id as int),
+							off = id_off_rec2_pool.at(k).off,
+						),
+					)
+				}
+
+			}
+		}
+	}
+	return mv out_
+}
+
+pub func try_forward = (
+	int m,
+	int deleted,
+	int after_,
+	int blk,
+	int pl,
+	int pa,
+	int L,
+	int la,
+	ref Dict touched_,
+	out int
+) {
+	const u = mem_access_pool.at(pa).unit
+	const D = mem_access_pool.at(la).unit
+	var changed = false
+	{
+		var k = pl + 1
+		while k < L; k += 1 {
+			if strs.place_at(
+				chunk_model_pool.at(m).kind,
+				k,
+			) != N_instr || (ints.at(deleted, k) == 1) {
+				continue
+			}
+			if touched_.has_id(k) {
+				return 0
+			}
+			if writes_unit(m, k, u) {
+				changed = true
+				break
+			}
+
+		}
+	}
+	if !changed {
+		const res = dicts.new()
+		if D == u {
+			ints.set(deleted, L, (if true -> 1 else -> 0))
+		} else {
+			const unused = dicts.set_id(
+				res,
+				L,
+				strs.place("\{try_forward__ind(m, L)}\{try_forward__copy(la, D, u)}"),
+			)
+		}
+		touched_.add_id(L)
+		return res
+	}
+	// Rename u's def feeding the producer.
+	var d = -1
+	if !mem_access_pool.at(pa).store {
+		d = pl
+	} else {
+		{
+			var k2 = pl - 1
+			while k2 >= block_pool.at(blk).start; k2 -= 1 {
+				if strs.place_at(
+					chunk_model_pool.at(m).kind,
+					k2,
+				) != N_instr || (ints.at(deleted, k2) == 1) {
+					continue
+				}
+				if writes_unit(m, k2, u) {
+					d = k2
+					break
+				}
+
+			}
+		}
+	}
+	if d < 0 || touched_.has_id(d) {
+		return 0
+	}
+	const de = ints.at(chunk_model_pool.at(m).effects, d)
+	const dp = ints.at(chunk_model_pool.at(m).parsed, d)
+	if dp == 0 || (effect_pool.at(de).deletable as int) != N_fp || ints.length(effect_pool.at(de).kill_fp) != 1 || ints.number_at(
+		effect_pool.at(de).kill_fp,
+		0,
+	) != u {
+		return 0
+	}
+	if !dicts.has_id(FOLDABLE_DEF_OPS, asm_label_pool.at(dp).op) {
+		return 0
+	}
+	// u's value from d: its reads until u is rewritten.
+	const renames = ints.new()
+	const lent_renames = LentInts(id = renames)
+	var seg_end = -1
+	const blk_end = block_pool.at(blk).end
+	{
+		var k3 = d + 1
+		while k3 <= blk_end; k3 += 1 {
+			if strs.place_at(
+				chunk_model_pool.at(m).kind,
+				k3,
+			) != N_instr || (ints.at(deleted, k3) == 1) {
+				continue
+			}
+			const e = ints.at(chunk_model_pool.at(m).effects, k3)
+			const reads_ = ints.includes(effect_pool.at(e).use_fp, u)
+			const writes_ = writes_unit(m, k3, u)
+			if reads_ {
+				ints.push(renames, k3)
+			}
+			if writes_ {
+				seg_end = k3
+				break
+			}
+			if effect_pool.at(e).ret {
+				return 0
+			}
+
+		}
+	}
+	if seg_end < 0 {
+		// u's value from d must die inside the block.
+		var lastk = blk_end
+		while lastk > d && (strs.place_at(
+			chunk_model_pool.at(m).kind,
+			lastk,
+		) != N_instr || (ints.at(deleted, lastk) == 1)) {
+			lastk -= 1
+		}
+		const la_end = ints.at(after_, lastk)
+		if la_end == 0 || live_has(la_end, u) {
+			return 0
+		}
+	}
+	const last = number_max(L, ints_max(renames))
+	const rename_set = dict_plus_all(Dict(), ints.to_list(renames))
+	const R = try_forward__find(
+		list_joined(list_of(D), ints.to_list(FP_SCRATCH)),
+		u,
+		d,
+		last,
+		m,
+		deleted,
+		touched_,
+		after_,
+		L,
+	)
+	if R == NO_INT {
+		return 0
+	}
+	const res2 = dicts.new()
+	const parts_ = split_operands__build_aarch64_asm_fp_dce(
+		strs.at(chunk_model_pool.at(m).lines, d).copy(),
+		strs.text(asm_label_pool.at(dp).op).copy(),
+	)
+	const indent_ = indent_args_rec_pool.at(parts_).indent.copy()
+	const int args = indent_args_rec_pool.at(parts_).args
+	strs.set(args, 0, rename_unit(strs.at(args, 0).copy(), u, R))
+	const unused3 = dicts.set_id(
+		res2,
+		d,
+		strs.place("\{indent_}\{strs.text(asm_label_pool.at(dp).op)} \{strs.join(args, ", ")}"),
+	)
+	var entry = rename_set.next(-1)
+	while entry >= 0; entry = rename_set.next(entry) {
+		const k4 = rename_set.key_id(entry)
+		if k4 == L {
+			continue
+		}
+		const kp = ints.at(chunk_model_pool.at(m).parsed, k4)
+		if kp == 0 || !writes_unit(
+			m,
+			k4,
+			u,
+		) || dicts.has_id(STORE_OPS__build_aarch64_asm_fp_dce, asm_label_pool.at(kp).op) {
+			const unused4 = dicts.set_id(
+				res2,
+				k4,
+				strs.place(rename_unit(strs.at(chunk_model_pool.at(m).lines, k4).copy(), u, R)),
+			)
+			continue
+		}
+		const sp = split_operands__build_aarch64_asm_fp_dce(
+			strs.at(chunk_model_pool.at(m).lines, k4).copy(),
+			strs.text(asm_label_pool.at(kp).op).copy(),
+		)
+		{
+			var q = 1
+			while q < strs.length(indent_args_rec_pool.at(sp).args); q += 1 {
+				strs.set(
+					indent_args_rec_pool.at(sp).args,
+					q,
+					rename_unit(strs.at(indent_args_rec_pool.at(sp).args, q).copy(), u, R),
+				)
+
+			}
+		}
+		const unused5 = dicts.set_id(
+			res2,
+			k4,
+			strs.place("\{indent_args_rec_pool.at(sp).indent}\{strs.text(asm_label_pool.at(kp).op)} \{strs.join(indent_args_rec_pool.at(sp).args, ", ")}"),
+		)
+	}
+	if R == D {
+		ints.set(deleted, L, (if true -> 1 else -> 0))
+	} else {
+		const unused6 = dicts.set_id(
+			res2,
+			L,
+			strs.place("\{try_forward__ind(m, L)}\{try_forward__copy(la, D, R)}"),
+		)
+	}
+	{
+		var k5 = d
+		while k5 <= last; k5 += 1 {
+			touched_.add_id(k5)
+
+		}
+	}
+	return res2
+}
+
+pub func try_forward__ind = (int m, int k, out string) {
+	var kept = ""
+	var brief1 = LentStrs(id = 0)
+	return (if keep_some(
+		ref kept,
+		strs.at(
+			brief1.hold(regexes.match(
+				regex(272, "^\\s*", ""),
+				strs.at(chunk_model_pool.at(m).lines, k).copy(),
+			)),
+			0,
+		),
+	) -> kept.copy() else -> "")
+}
+
+pub func try_forward__copy = (int la, int dst, int src, out string) {
+	return (if mem_access_pool.at(la).size == 16 -> "mov v\{dst}.16b, v\{src}.16b" else -> "fmov d\{dst}, d\{src}")
+}
+
+pub func try_forward__free = (
+	int u,
+	int d,
+	int last,
+	int m,
+	int deleted,
+	Dict touched_,
+	int after_,
+	int L,
+	int R,
+	out bool
+) {
+	if R == u {
+		return false
+	}
+	{
+		var k = d
+		while k <= last; k += 1 {
+			if strs.place_at(
+				chunk_model_pool.at(m).kind,
+				k,
+			) != N_instr || (ints.at(deleted, k) == 1) {
+				continue
+			}
+			if touched_.has_id(k) {
+				return false
+			}
+			if k < last {
+				const a = ints.at(after_, k)
+				if a == 0 || live_has(a, R) {
+					return false
+				}
+			}
+			if k == d || k == L {
+				continue
+			}
+			var brief1 = LentInts(id = 0)
+			if ints.includes(
+				brief1.hold(text_fp_units(strs.at(chunk_model_pool.at(m).lines, k).copy())),
+				R,
+			) {
+				return false
+			}
+
+		}
+	}
+	// The def itself must not read R.
+	if ints.includes(effect_pool.at(ints.at(chunk_model_pool.at(m).effects, d)).use_fp, R) {
+		return false
+	}
+	return true
+}
+
+pub func try_forward__find = (
+	List<int> list,
+	int u,
+	int d,
+	int last,
+	int m,
+	int deleted,
+	Dict touched_,
+	int after_,
+	int L,
+	out int
+) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, NO_INT)
+		if try_forward__free(u, d, last, m, deleted, touched_, after_, L, r) {
+			return list.at_or(i, NO_INT)
+		}
+	}
+	return NO_INT
+}
+
+pub func dead_memory_stores = (int m, int deleted, out int) {
+	if !chunk_model_pool.at(m).track_slots {
+		return 0
+	}
+	var n = 0
+	const int list = chunk_model_pool.at(m).blocks
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const blk = ints.at(list, i)
+		const ids_ = base_identities(m, deleted, blk)
+		{
+			var i2 = block_pool.at(blk).start
+			while i2 <= block_pool.at(blk).end; i2 += 1 {
+				if strs.place_at(
+					chunk_model_pool.at(m).kind,
+					i2,
+				) != N_instr || (ints.at(deleted, i2) == 1) {
+					continue
+				}
+				const a = mem_access(strs.at(chunk_model_pool.at(m).lines, i2).copy())
+				const ab = ids_.get_id(i2)
+				if a == 0 || !mem_access_pool.at(a).store || ab == 0 {
+					continue
+				}
+				const ka = mem_key(a, ab)
+				{
+					var k = i2 + 1
+					while k <= block_pool.at(blk).end; k += 1 {
+						if strs.place_at(
+							chunk_model_pool.at(m).kind,
+							k,
+						) != N_instr || (ints.at(deleted, k) == 1) {
+							continue
+						}
+						const p = ints.at(chunk_model_pool.at(m).parsed, k)
+						if p == 0 || (asm_label_pool.at(p).op as int) == N_bl || (asm_label_pool.at(p).op as int) == N_blr || (asm_label_pool.at(p).op as int) == N_svc || (asm_label_pool.at(p).op as int) == N_ret {
+							break
+						}
+						const b = mem_access(strs.at(chunk_model_pool.at(m).lines, k).copy())
+						const bb = ids_.get_id(k)
+						if b != 0 && bb != 0 && mem_access_pool.at(b).store {
+							const kb = mem_key(b, bb)
+							if (id_off_rec2_pool.at(kb).id as int) == (id_off_rec2_pool.at(ka).id as int) && id_off_rec2_pool.at(kb).off == id_off_rec2_pool.at(ka).off && mem_access_pool.at(b).size >= mem_access_pool.at(a).size {
+								ints.set(deleted, i2, (if true -> 1 else -> 0))
+								n += 1
+								break
+							}
+						}
+						const mem_idx = effect_of__find_index(asm_label_pool.at(p).operands)
+						if mem_idx >= 0 && !is_frame_base(ints.at(
+							asm_label_pool.at(p).operands,
+							mem_idx,
+						)) && !dicts.has_id(STORE_OPS__build_aarch64_asm_fp_dce, asm_label_pool.at(p).op) {
+							// A load of the same object's other bytes cannot read it.
+							if b != 0 && bb != 0 && !mem_access_pool.at(b).store {
+								const kb2 = mem_key(b, bb)
+								if (id_off_rec2_pool.at(kb2).id as int) == (id_off_rec2_pool.at(ka).id as int) && ((id_off_rec2_pool.at(kb2).off + mem_access_pool.at(b).size) <= id_off_rec2_pool.at(ka).off || (id_off_rec2_pool.at(ka).off + mem_access_pool.at(a).size) <= id_off_rec2_pool.at(kb2).off) {
+									continue
+								}
+							}
+							break
+						}
+
+					}
+				}
+
+			}
+		}
+	}
+	return n
+}
+
+pub func forward_copies = (int m, int deleted, mv out Dict) {
+	var out_ = Dict()
+	var after_ = 0
+	var touched_ = Dict()
+	const int list = chunk_model_pool.at(m).blocks
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const blk = ints.at(list, i)
+		{
+			var c = block_pool.at(blk).start
+			while c <= block_pool.at(blk).end; c += 1 {
+				if strs.place_at(
+					chunk_model_pool.at(m).kind,
+					c,
+				) != N_instr || (ints.at(deleted, c) == 1) || touched_.has_id(c) {
+					continue
+				}
+				const t = text_trim(strs.at(chunk_model_pool.at(m).lines, c))
+				const vm = regexes.exec(VCOPY_RE, t)
+				const lent_vm = LentStrs(id = vm)
+				const sm = (if vm != 0 -> 0 else -> regexes.exec(SCALAR_COPY_RE, t))
+				const lent_sm = LentStrs(id = sm)
+				const cm = (if vm != 0 -> vm else -> sm)
+				if cm == 0 {
+					continue
+				}
+				const A = text_to_number(strs.at(cm, 1))
+				const B = text_to_number(strs.at(cm, 2))
+				if A == B {
+					continue
+				}
+				var reads_ = List<int>()
+				var ok = true
+				var ended = false
+				{
+					var k = c + 1
+					while k <= block_pool.at(blk).end && ok; k += 1 {
+						if strs.place_at(
+							chunk_model_pool.at(m).kind,
+							k,
+						) != N_instr || (ints.at(deleted, k) == 1) {
+							continue
+						}
+						if touched_.has_id(k) {
+							ok = false
+							break
+						}
+						const e = ints.at(chunk_model_pool.at(m).effects, k)
+						if effect_pool.at(e).ret {
+							ok = false
+							break
+						}
+						const int op = asm_label_pool.at(ints.at(
+							chunk_model_pool.at(m).parsed,
+							k,
+						)).op
+						if op == N_bl || op == N_blr || op == N_svc {
+							// The call may read A as an argument and write it as the
+							// result: what follows no longer reads the copy. Above the
+							// argument and callee-saved registers, A just dies here.
+							if A >= 16 {
+								ended = true
+							} else {
+								ok = false
+							}
+							break
+						}
+						const rA = ints.includes(effect_pool.at(e).use_fp, A)
+						const wA = writes_unit(m, k, A)
+						// A line the parser doesn't model (`bit`) may update A in place:
+						// its first operand can't take B's name.
+						if wA && ints.at(chunk_model_pool.at(m).parsed, k) == 0 {
+							ok = false
+							break
+						}
+						if rA {
+							if sm != 0 && regexes.test(
+								regex(493, "\\b[vq]", ""),
+								regexes.replace(
+									regex(494, "\\b[ds]\\d+\\b", "g"),
+									strs.at(chunk_model_pool.at(m).lines, k),
+									"",
+								),
+							) && regexes.test(regexes.compile("\\b[vq]\{A}\\b", ""), strs.at(chunk_model_pool.at(m).lines, k)) {
+								ok = false
+								break
+							}
+							reads_.push(k)
+						}
+						if wA {
+							ended = true
+							break
+						}
+						if writes_unit(m, k, B) && !wA {
+							// B changes while A's copy may still be read later.
+							if after_ == 0 {
+								after_ = ints.renew(after_, live_after(m, deleted))
+							}
+							const la = ints.at(after_, k)
+							if la == 0 || live_has(la, A) {
+								ok = false
+							}
+							ended = true
+							break
+						}
+
+					}
+				}
+				if !ok || reads_.length == 0 {
+					continue
+				}
+				if !ended {
+					if after_ == 0 {
+						after_ = ints.renew(after_, live_after(m, deleted))
+					}
+					var lastk = block_pool.at(blk).end
+					while lastk > c && (strs.place_at(
+						chunk_model_pool.at(m).kind,
+						lastk,
+					) != N_instr || (ints.at(deleted, lastk) == 1)) {
+						lastk -= 1
+					}
+					const la2 = ints.at(after_, lastk)
+					if la2 == 0 || live_has(la2, A) {
+						continue
+					}
+				}
+				var i2 = 0
+				while i2 < reads_.length; i2 += 1 {
+					const k2 = reads_.at_or(i2, NO_INT)
+					const kp = ints.at(chunk_model_pool.at(m).parsed, k2)
+					var text = NO_STR.copy()
+					if kp != 0 && writes_unit(
+						m,
+						k2,
+						A,
+					) && !dicts.has_id(STORE_OPS__build_aarch64_asm_fp_dce, asm_label_pool.at(kp).op) {
+						const sp = split_operands__build_aarch64_asm_fp_dce(
+							strs.at(chunk_model_pool.at(m).lines, k2).copy(),
+							strs.text(asm_label_pool.at(kp).op).copy(),
+						)
+						{
+							var q = 1
+							while q < strs.length(indent_args_rec_pool.at(sp).args); q += 1 {
+								strs.set(
+									indent_args_rec_pool.at(sp).args,
+									q,
+									rename_unit(
+										strs.at(indent_args_rec_pool.at(sp).args, q).copy(),
+										A,
+										B,
+									),
+								)
+
+							}
+						}
+						text = "\{indent_args_rec_pool.at(sp).indent}\{strs.text(asm_label_pool.at(kp).op)} \{strs.join(indent_args_rec_pool.at(sp).args, ", ")}"
+					} else {
+						text = rename_unit(strs.at(chunk_model_pool.at(m).lines, k2).copy(), A, B)
+					}
+					out_.set_id(k2, strs.place(text))
+					touched_.add_id(k2)
+				}
+				touched_.add_id(c)
+
+			}
+		}
+	}
+	return mv out_
+}
+
+pub func split_operands__build_aarch64_asm_fp_dce = (string text, string op, out int) {
+	var kept = ""
+	var brief1 = LentStrs(id = 0)
+	const indent_ = (if keep_some(
+		ref kept,
+		strs.at(brief1.hold(regexes.match(regex(272, "^\\s*", ""), text)), 0),
+	) -> kept.copy() else -> "")
+	const body = text_trim(text_slice(text_trim(text), op.length))
+	var brief2 = LentStrs(id = 0)
+	const args = split_operands__build_aarch64_asm_fp_dce__map(brief2.hold(regexes.split(
+		regex(495, ",(?![^[]*\\])", ""),
+		body,
+	)))
+	return make_indent_args_rec_indent_args(indent = indent_, args = args)
+}
+
+pub func split_operands__build_aarch64_asm_fp_dce__map = (int list, out int) {
+	const made = strs.brief(strs.new())
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const s = strs.at(list, i).copy()
+		strs.push(made, text_trim(s))
+	}
+	return made
+}
+
+pub func rename_dest = (string text, string op, int dest, out string) {
+	const parts_ = split_operands__build_aarch64_asm_fp_dce(text, op)
+	const indent_ = indent_args_rec_pool.at(parts_).indent.copy()
+	const int args = indent_args_rec_pool.at(parts_).args
+	strs.set_place(args, 0, dest)
+	return "\{indent_}\{op} \{strs.join(args, ", ")}"
+}
+
+pub func rename_sources = (string text, string op, int from, int to, out string) {
+	const parts_ = split_operands__build_aarch64_asm_fp_dce(text, op)
+	const indent_ = indent_args_rec_pool.at(parts_).indent.copy()
+	const int args = indent_args_rec_pool.at(parts_).args
+	{
+		var k = 1
+		while k < strs.length(args); k += 1 {
+			if from == strs.place_at(args, k) {
+				strs.set_place(args, k, to)
+			}
+
+		}
+	}
+	return "\{indent_}\{op} \{strs.join(args, ", ")}"
+}
+
+pub func optimize_chunk = (string chunk, out string) {
+	if !regexes.test(HAS_FP_RE, chunk) && !regexes.test(HAS_FRAME_STORE_RE, chunk) {
+		return chunk.copy()
+	}
+	const m = build_model(chunk)
+	if m == 0 {
+		return chunk.copy()
+	}
+	const deleted = optimize_chunk__map(chunk_model_pool.at(m).lines)
+	const lent_deleted = LentInts(id = deleted)
+	var any = false
+	// Each round folds at most one copy per stretch of a block, so a
+	// dozen lane copies in one stretch take a dozen rounds.
+	{
+		var round = 0
+		while round < 64; round += 1 {
+			var changed = sweep(m, deleted) > 0
+			var rewrites = fold__build_aarch64_asm_fp_dce(m, deleted)
+			if rewrites.size() == 0 {
+				const list = fold_vector_copies(m, deleted)
+				var entry = list.next(-1)
+				while entry >= 0; entry = list.next(entry) {
+					const k = list.key_id(entry)
+					const t = list.value(entry)
+					rewrites.set_id(k, t)
+				}
+			}
+			if rewrites.size() == 0 && !changed && mem_forward_on {
+				const list2 = forward_copies(m, deleted)
+				var entry2 = list2.next(-1)
+				while entry2 >= 0; entry2 = list2.next(entry2) {
+					const k2 = list2.key_id(entry2)
+					const t2 = list2.value(entry2)
+					rewrites.set_id(k2, t2)
+				}
+			}
+			if rewrites.size() == 0 && !changed && mem_forward_on {
+				const list3 = forward_memory(m, deleted)
+				var entry3 = list3.next(-1)
+				while entry3 >= 0; entry3 = list3.next(entry3) {
+					const k3 = list3.key_id(entry3)
+					const t3 = list3.value(entry3)
+					rewrites.set_id(k3, t3)
+				}
+				if dead_memory_stores(m, deleted) > 0 {
+					changed = true
+				}
+			}
+			if rewrites.size() == 0 && !changed {
+				const list4 = promote_fp_slots(m, deleted)
+				var entry4 = list4.next(-1)
+				while entry4 >= 0; entry4 = list4.next(entry4) {
+					const k4 = list4.key_id(entry4)
+					const t4 = list4.value(entry4)
+					rewrites.set_id(k4, t4)
+				}
+			}
+			if rewrites.size() > 0 {
+				changed = true
+				var entry5 = rewrites.next(-1)
+				while entry5 >= 0; entry5 = rewrites.next(entry5) {
+					const i = rewrites.key_id(entry5)
+					const t5_place = rewrites.value(entry5)
+					const t5 = strs.text(t5_place).copy()
+					strs.set_place(chunk_model_pool.at(m).lines, i, t5_place)
+					// Re-derive the rewritten line's effect (its operands moved).
+					const p = parse_asm_instruction_shared(t5, i + 1)
+					ints.set(chunk_model_pool.at(m).parsed, i, p)
+					ints.set(chunk_model_pool.at(m).effects, i, effect_of(p, t5))
+				}
+			}
+			if !changed {
+				break
+			}
+			any = true
+
+		}
+	}
+	if !any {
+		return chunk.copy()
+	}
+	return strs.join_places(optimize_chunk__filter(chunk_model_pool.at(m).lines, deleted), "\n")
+}
+
+pub func optimize_chunk__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		ints.push(made, (if false -> 1 else -> 0))
+	}
+	return made
+}
+
+pub func optimize_chunk__filter = (int list, int deleted, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const _ = strs.at(list, i).copy()
+		const i2 = i
+		if (ints.at(deleted, i2) != 1) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func eliminate_dead_fp_values = (string code_, out string) {
+	return join_lines(eliminate_dead_fp_values_lines(split_lines(code_)))
+}
+
+// eliminate_dead_fp_values over lines: returns `input` itself when nothing changed.
+pub func eliminate_dead_fp_values_lines = (int input, out int) {
+	var kept = ""
+	if !fp_dce_on {
+		return input
+	}
+	const lines = strs.duplicate(input)
+	const lent_lines = LentStrs(id = lines)
+	const out_ = strs.new()
+	// The pass runs several times per build: a function unchanged since an
+	// earlier run gets that run's answer (memo.ts).
+	const memo_ = chunk_memo(fp_memo)
+	const flags = "\{(if mem_forward_on -> 1 else -> 0)}\{(if fp_slot_promotion_on -> 1 else -> 0)}"
+	const list = function_chunk_bounds(lines)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const s = tuple_nn_pool.at(parts_).f0
+		const e = tuple_nn_pool.at(parts_).f1
+		const chunk = strs.join_places(strs.slice_places(lines, s, e), "\n")
+		const key = flags + chunk
+		if dicts.has_id(memo_, strs.find_place(key)) {
+			strs.push(
+				out_,
+				(if keep_some(
+					ref kept,
+					strs.text(dicts.get_id(memo_, strs.find_place(key))),
+				) -> kept.copy() else -> chunk.copy()),
+			)
+			continue
+		}
+		const result = optimize_chunk(chunk)
+		const unused = dicts.set_id(
+			memo_,
+			strs.place(key),
+			(if result == chunk -> 0 else -> strs.place(result)),
+		)
+		strs.push_place(out_, strs.place(result))
+	}
+	return out_
+}

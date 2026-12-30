@@ -1,0 +1,270 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+// Parse the `(name = value, ...)` options shared by `async(opts) { }` and
+// `async name = Nursery(opts) { }` — named arguments, as in a call. The only
+// option is `timeout`; the old `mode = race` points at `Task.race`.
+pub func parse_nursery_opts = (int status, func(int) timeout) {
+	while peek_current(status) != ")" && peek_current(status) != "" {
+		const key_start = get_index(status)
+		const key = consume(status)
+		switch {
+			case accept(":", status) {
+				add_error(
+					mixed.object(status, REC_PARSE_STATUS),
+					"nursery_option_syntax",
+					"Name a nursery option with '=': '\{key} = …'",
+					key_start,
+				)
+			}
+			case !accept("=", status) {
+				add_error(
+					mixed.object(status, REC_PARSE_STATUS),
+					"nursery_option_syntax",
+					"Nursery options are named: 'timeout = …'",
+					key_start,
+				)
+				break
+			}
+		}
+		const value = parse_expression(status)
+		switch {
+			case key == "timeout" {
+				if value != 0 {
+					timeout(value)
+				}
+			}
+			case key == "mode" {
+				add_error(
+					mixed.object(status, REC_PARSE_STATUS),
+					"nursery_no_mode",
+					"A nursery has no 'mode' — race started tasks with 'Task.race(...)' instead: 'const x = async { let Task.race(a.start(), b.start()) }'",
+					key_start,
+				)
+			}
+			case _ {
+				add_error(
+					mixed.object(status, REC_PARSE_STATUS),
+					"unknown_nursery_option",
+					"Unknown nursery option '\{key}' (the option is 'timeout')",
+					key_start,
+				)
+			}
+		}
+		if !accept(",", status) {
+			break
+		}
+	}
+}
+
+pub func parse_async_block = (int status, bool as_expression = false, out int) {
+	const start = get_index(status)
+	const unused = accept("async", status)
+	const timeout = ints.with(ints.new(), 0)
+	const lent_timeout = LentInts(id = timeout)
+	var nursery_name = NO_STR.copy()
+	const next = peek_current(status)
+	switch {
+		case next == "(" {
+			// Unnamed form: async(timeout = N) { ... }
+			const unused2 = accept("(", status)
+			parse_nursery_opts(status, func(int a0) {
+					const unused = parse_async_block__each(timeout, a0)
+				})
+			const unused3 = expect(")", status)
+		}
+		case next != "{" && next != "" {
+			// Named form: async <name> { ... }  or  async <name> = Nursery(opts) { ... }
+			nursery_name = consume_name(status)
+			if accept("=", status) {
+				// Expect `Nursery` then `( opts )`.
+				const unused4 = consume(status)
+				const unused5 = expect("(", status)
+				parse_nursery_opts(status, func(int a0) {
+						const unused = parse_async_block__each_(timeout, a0)
+					})
+				const unused6 = expect(")", status)
+			}
+		}
+	}
+	if expect("{", status) {
+		const block_ = new_async_block_node(start, ints.new(), ints.at(timeout, 0))
+		async_block_node_pool.edit(block_).nursery_name = strs.place(nursery_name) as int32
+		ints.push(parse_status_pool.at(status).stack, block_)
+		parse_statement(status)
+		const unused7 = expect("}", status)
+		const unused8 = ints.pop(parse_status_pool.at(status).stack)
+		if as_expression {
+			return block_
+		}
+		const unused9 = add_to_parent(block_, "Async block", status)
+	}
+	return 0
+}
+
+pub func parse_async_block__each = (int timeout, int v, out int) {
+	return ints.keep(timeout, 0, v)
+}
+
+pub func parse_async_block__each_ = (int timeout, int v, out int) {
+	return ints.keep(timeout, 0, v)
+}
+
+// `async(timeout = N) { ...; let v }` in expression position: the block's
+// value is its `let`. It lowers to a branch value the backends already join,
+// `if true { async(...) { ... } } else { panic(...) }`, whose `let` is the
+// block's. The yielded value is bound first (`var _await_N = v; let
+// _await_N`) so the checker can wait on it once its type is known: a task
+// yields its result (`_await_N.result()`), which fails with Cancelled at the
+// deadline (check_let_node).
+pub func parse_async_expression = (int status, out int) {
+	const wrapper = parse_async_wrapper(status)
+	// A branch value only joins as a declaration's initializer: bind it to a
+	// temp declared ahead of the statement being parsed (not yet added to
+	// its block), and read the temp where the expression stood.
+	const block_ = parse_async_expression__find_last(parse_status_pool.at(status).stack)
+	if block_ == 0 || !is_block_node(mixed.node(block_)) {
+		return wrapper
+	}
+	const name = "_async_\{node_pool.at(wrapper).start}"
+	ints.push(
+		node_shared_pool.at(block_).statements,
+		new_declaration_node(
+			node_pool.at(wrapper).start,
+			N_private,
+			N_const,
+			strs.place(name),
+			0,
+			wrapper,
+		),
+	)
+	const read = new_value_node(node_pool.at(wrapper).start, name)
+	value_node_pool.edit(read).takes_temp = true
+	return read
+}
+
+pub func parse_async_expression__find_last = (int list, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const n = ints.at(list, i)
+		if is_block_node(mixed.node(n)) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func parse_async_wrapper = (int status, out int) {
+	const start = get_index(status)
+	const wrapper = new_if_else_node(start, new_value_node(start, "true", new_type(N_bool)))
+	const if_branch = new_branch_node(start)
+	if_else_node_pool.edit(wrapper).if_branch = if_branch as int32
+	ints.push(parse_status_pool.at(status).stack, wrapper)
+	ints.push(parse_status_pool.at(status).stack, if_branch)
+	const block_ = parse_async_block(status, true)
+	const unused = ints.pop(parse_status_pool.at(status).stack)
+	const unused2 = ints.pop(parse_status_pool.at(status).stack)
+	if block_ == 0 {
+		return wrapper
+	}
+	async_block_node_pool.edit(block_).is_expression = true
+	ints.push(node_shared_pool.at(if_branch).statements, block_)
+	// A final `if`/`match`/`switch` yields its branches' value: it is the
+	// block's `let`.
+	const last = ints.last(node_shared_pool.at(block_).statements)
+	if last != 0 && ((node_pool.at(last).node_type as int) == N_if || (node_pool.at(last).node_type as int) == N_match || (node_pool.at(last).node_type as int) == N_switch) {
+		put_node_in_statement_position(last, false)
+		put_node_is_statement(last, false)
+		ints.set(
+			node_shared_pool.at(block_).statements,
+			ints.length(node_shared_pool.at(block_).statements) - 1,
+			new_let_node(node_pool.at(last).start, last),
+		)
+	}
+	const ends = (node_pool.at(last).node_type as int) == N_let || (node_pool.at(ints.last(node_shared_pool.at(block_).statements)).node_type as int) == N_let || (node_pool.at(last).node_type as int) == N_return || (node_pool.at(last).node_type as int) == N_panic || (node_pool.at(last).node_type as int) == N_todo
+	if !ends {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"async_block_value_needs_let",
+			"An 'async' block used as a value yields it with 'let' — end it with 'let', 'return' or 'panic'",
+			node_pool.at(block_).start,
+		)
+	}
+	bind_yields(node_shared_pool.at(block_).statements)
+	const else_branch = new_branch_node(
+		start,
+		ints.with(ints.new(), new_panic_node(start, N_unreachable)),
+	)
+	put_node_else_branch(wrapper, else_branch)
+	return wrapper
+}
+
+// Bind each `let` the block yields through (`var _await_N = v; let
+// _await_N`), so the checker can wait on a task or lift a plain value once
+// the type is known. A `let` of a branch value binds inside its arms
+// instead: each arm then yields the expression's `T ! Cancelled` itself.
+pub func bind_yields = (int statements) {
+	var kept = 0
+	{
+		var i = 0
+		while i < ints.length(statements); i += 1 {
+			const stmt_ = ints.at(statements, i)
+			if (node_pool.at(stmt_).node_type as int) != N_let {
+				continue
+			}
+			const yielded = stmt_
+			const int value = node_pool.at(yielded).value
+			if (node_pool.at(value).node_type as int) == N_if || (node_pool.at(value).node_type as int) == N_match || (node_pool.at(value).node_type as int) == N_switch {
+				var brief1 = LentInts(id = 0)
+				const list = list_with(
+					list_joined(
+						list_of(if_else_node_pool.at(value).if_branch),
+						bind_yields__map((if keep(
+							ref kept,
+							mixed.items_of(any_cases(mixed.node(value))),
+						) != 0 -> kept else -> brief1.hold(ints.new()))),
+					),
+					node_shared_pool.at(value).else_branch,
+				)
+				var i2 = 0
+				while i2 < list.length; i2 += 1 {
+					const arm = list.at_or(i2, 0)
+					if arm != 0 {
+						bind_yields(node_shared_pool.at(arm).statements)
+					}
+				}
+				continue
+			}
+			const name = "_await_\{node_pool.at(yielded).start}"
+			const bind = new_declaration_node(
+				node_pool.at(yielded).start,
+				N_private,
+				N_var,
+				strs.place(name),
+				0,
+				value,
+			)
+			node_pool.edit(yielded).value = new_value_node(
+				node_pool.at(yielded).start,
+				name,
+			) as int32
+			let_node_pool.edit(yielded).async_yield = true
+			var brief2 = LentInts(id = 0)
+			const unused = ints.splice(statements, i, 0, brief2.hold(ints.with(ints.new(), bind)))
+			i += 1
+
+		}
+	}
+}
+
+pub func bind_yields__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		made.push(mixed.as_node(any_branch(c)))
+	}
+	return mv made
+}

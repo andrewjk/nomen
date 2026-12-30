@@ -1,0 +1,637 @@
+import System
+import runtime
+
+// Registers accepted in general-purpose positions. fp/lr are aliases the
+// emitters may use; they normalize to x29/x30.
+pub var GPR64 = 0
+pub var FPR = 0
+// Vector operand forms the NEON lowering emits: an arrangement-suffixed
+// register (`v0.2d`, `v1.16b`) or a lane accessor (`v0.d[0]`). They classify
+// as FPRs (width 128) — the arrangement/lane suffix carries no validation
+// semantics the lift needs, only the register does.
+pub var VECTOR_FORM_RE = 0
+// The `_sym = sym` alias-line test, shared by the lift and every asm-level
+// pass. Most instruction lines contain no `=` at all, so the cheap
+// substring gate skips the regex on the overwhelming majority of the
+// per-line classifications across the pass pipeline.
+pub var ALIAS_LINE_RE = 0
+// Condition codes usable after `cmp` (integer) — the superset the emitters
+//  produce; `mi`/`pl` are produced by the fcmp lowering.
+pub var COND_CODES = 0
+// Signatures for every mnemonic the backend emits (surveyed across
+// src/build_aarch64 templates and core/System raw `#arch: aarch64` blocks).
+// Anything not listed fails the lift — new emissions must be added here,
+// which is the point: the table is the contract.
+pub var MNEMONICS = 0
+
+pub func init_build_aarch64_asm_ir = () {
+	GPR64 = dicts.of_keys(N_sp, N_xzr, N_wzr, N_fp, N_lr)
+	init_build_aarch64_asm_ir_1()
+	FPR = dicts.new()
+	init_build_aarch64_asm_ir_3()
+	VECTOR_FORM_RE = regex(0, "^[vq]\\d+\\.(16b|8b|8h|4h|2d|1d|2s|4s|[ds]\\[\\d+\\])$", "")
+	ALIAS_LINE_RE = regex(1, "^[\\w.$]+\\s*=\\s*[\\w.$]+$", "")
+	var brief1 = LentStrs(id = 0)
+	COND_CODES = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_eq,
+			N_ne,
+			N_gt,
+			N_ge,
+			N_lt,
+			N_le,
+			N_hi,
+			N_hs,
+			N_lo,
+			N_ls,
+			N_mi,
+			N_pl,
+		)),
+	)
+	MNEMONICS = dicts.of_pairs(
+		N_mov,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r),
+			strs.of_places(N_r, N_i),
+			strs.of_places(N_f, N_f),
+		)),
+		N_bic,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_r, N_r, N_r),
+			strs.of_places(N_f, N_f, N_f),
+		)),
+		N_dup,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_f, N_f),
+			strs.of_places(N_f, N_r),
+		)),
+		N_movi,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_i))),
+		N_movz,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_i))),
+		N_movk,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_i))),
+		N_mvn,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r))),
+		N_clz,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r))),
+		N_rbit,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r))),
+		N_fmov,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_f, N_f),
+			strs.of_places(N_f, N_r),
+			strs.of_places(N_r, N_f),
+			strs.of_places(N_f, N_i),
+		)),
+		N_add,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_r),
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_f, N_f, N_f),
+			strs.of_places(N_r, N_r, N_l),
+		)),
+		N_sub,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_r),
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_f, N_f, N_f),
+		)),
+		N_adds,
+		make_mnemonic_sig_shapes_setsFlags(
+			shapes = ints.list(strs.of_places(N_r, N_r, N_r), strs.of_places(N_r, N_r, N_i)),
+			setsFlags = true,
+		),
+		N_subs,
+		make_mnemonic_sig_shapes_setsFlags(
+			shapes = ints.list(strs.of_places(N_r, N_r, N_r), strs.of_places(N_r, N_r, N_i)),
+			setsFlags = true,
+		),
+		N_adc,
+		make_mnemonic_sig_shapes_readsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r)),
+			readsFlags = true,
+		),
+		N_adcs,
+		make_mnemonic_sig(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r)),
+			readsFlags = true,
+			setsFlags = true,
+		),
+		N_sbcs,
+		make_mnemonic_sig(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r)),
+			readsFlags = true,
+			setsFlags = true,
+		),
+		N_cinc,
+		make_mnemonic_sig_shapes_readsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_c)),
+			readsFlags = true,
+		),
+		N_cneg,
+		make_mnemonic_sig_shapes_readsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_c)),
+			readsFlags = true,
+		),
+		N_and,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_r),
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_f, N_f, N_f),
+		)),
+		N_orr,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_r),
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_f, N_f, N_f),
+		)),
+		N_eor,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_r),
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_f, N_f, N_f),
+		)),
+		N_mul,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_r),
+			strs.of_places(N_f, N_f, N_f),
+		)),
+		N_umulh,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r))),
+		N_smulh,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r))),
+		N_movn,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_i))),
+		N_madd,
+		make_mnemonic_sig_shapes(shapes = ints.with(
+			ints.new(),
+			strs.of_places(N_r, N_r, N_r, N_r),
+		)),
+		N_msub,
+		make_mnemonic_sig_shapes(shapes = ints.with(
+			ints.new(),
+			strs.of_places(N_r, N_r, N_r, N_r),
+		)),
+		N_ubfx,
+		make_mnemonic_sig_shapes(shapes = ints.with(
+			ints.new(),
+			strs.of_places(N_r, N_r, N_i, N_i),
+		)),
+		N_sxtb,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r))),
+		N_sxth,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r))),
+		N_sxtw,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r))),
+		N_sdiv,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r))),
+		N_udiv,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r))),
+		N_lsl,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_r, N_r, N_r),
+		)),
+		N_asr,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_r, N_r, N_r),
+		)),
+		N_lsr,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_r, N_r, N_r),
+		)),
+		N_ror,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_i),
+			strs.of_places(N_r, N_r, N_r),
+		)),
+		N_neg,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r),
+			strs.of_places(N_f, N_f),
+		)),
+		N_fneg,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f))),
+		N_fadd,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_fminnm,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_fmaxnm,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_fsub,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_fmul,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_fdiv,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_fmadd,
+		make_mnemonic_sig_shapes(shapes = ints.with(
+			ints.new(),
+			strs.of_places(N_f, N_f, N_f, N_f),
+		)),
+		N_fmsub,
+		make_mnemonic_sig_shapes(shapes = ints.with(
+			ints.new(),
+			strs.of_places(N_f, N_f, N_f, N_f),
+		)),
+		N_fnmadd,
+		make_mnemonic_sig_shapes(shapes = ints.with(
+			ints.new(),
+			strs.of_places(N_f, N_f, N_f, N_f),
+		)),
+		N_fnmsub,
+		make_mnemonic_sig_shapes(shapes = ints.with(
+			ints.new(),
+			strs.of_places(N_f, N_f, N_f, N_f),
+		)),
+		N_fmla,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_fmls,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_faddp,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f))),
+		N_zip1,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_zip2,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		N_ext,
+		make_mnemonic_sig_shapes(shapes = ints.with(
+			ints.new(),
+			strs.of_places(N_f, N_f, N_f, N_i),
+		)),
+		N_addp,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f))),
+		N_addv,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f))),
+		N_fcmp,
+		make_mnemonic_sig_shapes_setsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_f, N_f)),
+			setsFlags = true,
+		),
+		N_fcsel,
+		make_mnemonic_sig_shapes_readsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f, N_c)),
+			readsFlags = true,
+		),
+		N_fsqrt,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f))),
+		N_scvtf,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_f, N_r),
+			strs.of_places(N_f, N_f),
+		)),
+		N_ucvtf,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_f, N_r),
+			strs.of_places(N_f, N_f),
+		)),
+		N_fcvtzs,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_f, N_f),
+			strs.of_places(N_r, N_f),
+			strs.of_places(N_r, N_f, N_i),
+		)),
+		N_fcvtzu,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_f),
+			strs.of_places(N_r, N_f, N_i),
+		)),
+		N_fcvt,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f))),
+		N_cmp,
+		make_mnemonic_sig_shapes_setsFlags(
+			shapes = ints.list(strs.of_places(N_r, N_r), strs.of_places(N_r, N_i)),
+			setsFlags = true,
+		),
+		N_tst,
+		make_mnemonic_sig_shapes_setsFlags(
+			shapes = ints.list(strs.of_places(N_r, N_r), strs.of_places(N_r, N_i)),
+			setsFlags = true,
+		),
+		N_cmn,
+		make_mnemonic_sig_shapes_setsFlags(
+			shapes = ints.list(strs.of_places(N_r, N_r), strs.of_places(N_r, N_i)),
+			setsFlags = true,
+		),
+		N_ccmp,
+		make_mnemonic_sig_2(
+			shapes = ints.list(
+				strs.of_places(N_r, N_r, N_i, N_c),
+				strs.of_places(N_r, N_i, N_i, N_c),
+			),
+			setsFlags = true,
+			readsFlags = true,
+		),
+		N_cset,
+		make_mnemonic_sig_shapes_readsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_c)),
+			readsFlags = true,
+		),
+		N_csel,
+		make_mnemonic_sig_shapes_readsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r, N_c)),
+			readsFlags = true,
+		),
+		N_csinc,
+		make_mnemonic_sig_shapes_readsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r, N_c)),
+			readsFlags = true,
+		),
+		N_csneg,
+		make_mnemonic_sig_shapes_readsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_r, N_c)),
+			readsFlags = true,
+		),
+		N_negs,
+		make_mnemonic_sig_shapes_setsFlags(
+			shapes = ints.with(ints.new(), strs.of_places(N_r, N_r)),
+			setsFlags = true,
+		),
+		N_ldr,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_m),
+			strs.of_places(N_f, N_m),
+			strs.of_places(N_r, N_i),
+			strs.of_places(N_r, N_l),
+		)),
+		N_str,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_m),
+			strs.of_places(N_f, N_m),
+		)),
+		N_ldur,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_m),
+			strs.of_places(N_f, N_m),
+		)),
+		N_stur,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_m),
+			strs.of_places(N_f, N_m),
+		)),
+		N_ldrb,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_m))),
+		N_strb,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_m))),
+		N_ldrh,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_m))),
+		N_strh,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_m))),
+		N_ldrsb,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_m))),
+		N_ldrsh,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_m))),
+		N_ldrsw,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_m))),
+		N_ldp,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_m),
+			strs.of_places(N_f, N_f, N_m),
+		)),
+		N_stp,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_r, N_r, N_m),
+			strs.of_places(N_f, N_f, N_m),
+		)),
+		N_ldar,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_m))),
+		N_stlr,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_m))),
+		N_ldaddal,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_m))),
+		N_swpal,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_r, N_m))),
+		N_adr,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_l))),
+		N_adrp,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_l))),
+		N_b,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.with_place(strs.new(), N_l))),
+		N_cbz,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_l))),
+		N_cbnz,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_l))),
+		N_tbz,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_i, N_l))),
+		N_tbnz,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_r, N_i, N_l))),
+		N_bl,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.with_place(strs.new(), N_l))),
+		N_blr,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.with_place(strs.new(), N_r))),
+		N_ret,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.new())),
+		N_svc,
+		make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.with_place(strs.new(), N_i))),
+	)
+	init_build_aarch64_asm_ir_8()
+	init_build_aarch64_asm_ir_9()
+	init_build_aarch64_asm_ir_10()
+	init_build_aarch64_asm_ir_11()
+	init_build_aarch64_asm_ir_12()
+	init_build_aarch64_asm_ir_13()
+	init_build_aarch64_asm_ir_14()
+	init_build_aarch64_asm_ir_15()
+	init_build_aarch64_asm_ir_16()
+}
+
+pub func init_build_aarch64_asm_ir_1 = () {
+	{
+		var i = 0
+		while i <= 30; i += 1 {
+			const unused = dicts.add_id(GPR64, strs.place("x\{i}"))
+			const unused2 = dicts.add_id(GPR64, strs.place("w\{i}"))
+
+		}
+	}
+}
+
+pub func init_build_aarch64_asm_ir_3 = () {
+	{
+		var i = 0
+		while i <= 31; i += 1 {
+			const unused = dicts.add_id(FPR, strs.place("d\{i}"))
+			const unused2 = dicts.add_id(FPR, strs.place("s\{i}"))
+			const unused3 = dicts.add_id(FPR, strs.place("q\{i}"))
+			// v16-v31: the expression-tree pool (low halves alias d16-d31).
+			if i >= 16 {
+				const unused4 = dicts.add_id(FPR, strs.place("v\{i}"))
+			}
+
+		}
+	}
+}
+
+pub func is_gpr = (int name, out bool) {
+	return dicts.has_id(GPR64, name)
+}
+
+pub func is_alias_line = (string t, out bool) {
+	return t.index_of("=") != (-1) && regexes.test(ALIAS_LINE_RE, t)
+}
+
+pub func is_fpr = (string name, out bool) {
+	return dicts.has_id(FPR, strs.find_place(name)) || regexes.test(VECTOR_FORM_RE, name)
+}
+
+pub func reg_class = (string name, out string) {
+	if is_gpr(strs.find_place(name)) {
+		return "gpr"
+	}
+	if is_fpr(name) {
+		return "fpr"
+	}
+	return NO_STR.copy()
+}
+
+pub func is_cond = (int code_, out bool) {
+	return dicts.has_id(COND_CODES, code_)
+}
+
+// Two-lane forms asm_vectorize.ts emits: comparisons (all ones or zeros a
+// lane), minimum/maximum and distance; the bitwise selects, which also read
+// their destination; roundings; and shifts by a constant. `umaxp` is library
+// code's (String.find_byte): whether any byte of a comparison matched. So are
+// `uzp1` and `xtn` (Buffer.match_u32), which narrow a comparison to a byte a lane.
+pub func init_build_aarch64_asm_ir_8 = () {
+	// Two-lane forms asm_vectorize.ts emits: comparisons (all ones or zeros a
+	// lane), minimum/maximum and distance; the bitwise selects, which also read
+	// their destination; roundings; and shifts by a constant. `umaxp` is library
+	// code's (String.find_byte): whether any byte of a comparison matched. So are
+	// `uzp1` and `xtn` (Buffer.match_u32), which narrow a comparison to a byte a lane.
+	const list = list_of(N_fcmeq, N_fcmgt, N_fcmge, N_cmeq, N_cmgt, N_cmge, N_cmhi, N_cmhs)
+	var i = 0
+	while i < list.length; i += 1 {
+		const op = list.at_or(i, 0)
+		const unused = dicts.set_id(
+			MNEMONICS,
+			op,
+			make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		)
+	}
+}
+
+// `cmeq v0.4s, v1.4s, #0` (Buffer.match_empty).
+pub func init_build_aarch64_asm_ir_9 = () {
+	// `cmeq v0.4s, v1.4s, #0` (Buffer.match_empty).
+	const unused = dicts.set_id(
+		MNEMONICS,
+		N_cmeq,
+		make_mnemonic_sig_shapes(shapes = ints.list(
+			strs.of_places(N_f, N_f, N_f),
+			strs.of_places(N_f, N_f, N_i),
+		)),
+	)
+}
+
+pub func init_build_aarch64_asm_ir_10 = () {
+	const list = list_of(N_fmax, N_fmin, N_fabd, N_bit, N_bif, N_bsl, N_umaxp, N_uzp1)
+	var i = 0
+	while i < list.length; i += 1 {
+		const op = list.at_or(i, 0)
+		const unused = dicts.set_id(
+			MNEMONICS,
+			op,
+			make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		)
+	}
+}
+
+pub func init_build_aarch64_asm_ir_11 = () {
+	const list = list_of(N_not, N_xtn, N_fabs, N_frintm, N_frintp, N_frintz, N_frintn, N_frinta)
+	var i = 0
+	while i < list.length; i += 1 {
+		const op = list.at_or(i, 0)
+		const unused = dicts.set_id(
+			MNEMONICS,
+			op,
+			make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f))),
+		)
+	}
+}
+
+pub func init_build_aarch64_asm_ir_12 = () {
+	const list = list_of(N_shl, N_ushr, N_sshr)
+	var i = 0
+	while i < list.length; i += 1 {
+		const op = list.at_or(i, 0)
+		const unused = dicts.set_id(
+			MNEMONICS,
+			op,
+			make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_i))),
+		)
+	}
+}
+
+// What asm_vectorize_bytes.ts adds: distances and differences that stop at
+// zero, and the forms that widen lanes (`…adalp` adds to its destination).
+pub func init_build_aarch64_asm_ir_13 = () {
+	// What asm_vectorize_bytes.ts adds: distances and differences that stop at
+	// zero, and the forms that widen lanes (`…adalp` adds to its destination).
+	const list = list_of(N_uabd, N_uqsub, N_smull, N_smull2)
+	var i = 0
+	while i < list.length; i += 1 {
+		const op = list.at_or(i, 0)
+		const unused = dicts.set_id(
+			MNEMONICS,
+			op,
+			make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_f))),
+		)
+	}
+}
+
+pub func init_build_aarch64_asm_ir_14 = () {
+	const list = list_of(N_abs, N_uaddlp, N_saddlp, N_uadalp, N_sadalp)
+	var i = 0
+	while i < list.length; i += 1 {
+		const op = list.at_or(i, 0)
+		const unused = dicts.set_id(
+			MNEMONICS,
+			op,
+			make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f))),
+		)
+	}
+}
+
+pub func init_build_aarch64_asm_ir_15 = () {
+	const list = list_of(N_ushll, N_ushll2, N_sshll, N_sshll2)
+	var i = 0
+	while i < list.length; i += 1 {
+		const op = list.at_or(i, 0)
+		const unused = dicts.set_id(
+			MNEMONICS,
+			op,
+			make_mnemonic_sig_shapes(shapes = ints.with(ints.new(), strs.of_places(N_f, N_f, N_i))),
+		)
+	}
+}
+
+pub func init_build_aarch64_asm_ir_16 = () {
+	var entry = dicts.next(COND_CODES, -1)
+	while entry >= 0; entry = dicts.next(COND_CODES, entry) {
+		const cond = strs.text(dicts.key_id(COND_CODES, entry)).copy()
+		const unused = dicts.set_id(
+			MNEMONICS,
+			strs.place("b.\{cond}"),
+			make_mnemonic_sig_shapes_readsFlags(
+				shapes = ints.with(ints.new(), strs.with_place(strs.new(), N_l)),
+				readsFlags = true,
+			),
+		)
+		// ARM32-style aliases some raw library blocks use (blt/beq/…). The
+		// integrated assembler accepts them; the lift normalizes the class.
+		const unused2 = dicts.set_id(
+			MNEMONICS,
+			strs.place("b\{cond}"),
+			make_mnemonic_sig_shapes_readsFlags(
+				shapes = ints.with(ints.new(), strs.with_place(strs.new(), N_l)),
+				readsFlags = true,
+			),
+		)
+	}
+}

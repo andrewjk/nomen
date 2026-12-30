@@ -1,0 +1,1932 @@
+import System
+import build_c::utils
+import build_common
+import nodes
+import runtime
+
+// STRUCT_PLAN_3 B1 cutover: whether this call targets a Buffer_<T> primitive
+// whose mono method was emitted from the OWNING specialization — the raw
+// `inline` body must not be spliced at the call site (it assumes trivially
+// destructible elements); the specialized method runs the strdup/transfer/
+// reclaim dance the uniform-heap contract needs.
+pub var OWNING_SPECIALIZED_PRIMITIVES = 0
+// The container monos whose `<T>_destroy` reclaims the whole container
+// (slab + per-element owned state): the core value-slot containers. A user
+// mv struct must NOT take this path (its destroy would free its string
+// fields too — the string machinery owns those) — such fields recurse.
+pub var CONTAINER_MONO_PREFIXES_A64 = 0
+
+pub func init_build_aarch64_owning_buffer_specialize = () {
+	OWNING_SPECIALIZED_PRIMITIVES = dicts.of_keys(
+		N_store,
+		N_replace,
+		N_shift,
+		N_load,
+		N_modify,
+		N_move,
+	)
+	CONTAINER_MONO_PREFIXES_A64 = strs.of_places(N_Buffer_, N_List_, N_Map_, N_Set_, N_Array_)
+}
+
+// Detect whether a monomorphized struct is a `Buffer_<T>` whose element type
+// `T` is a value struct that owns heap data (string fields). Mirrors the C
+// backend's owning_buffer_element — see that file for the full rationale.
+// `string` elements use a separate mv path (see below).
+pub func owning_buffer_element_aarch64 = (int node, int status, out int) {
+	if !strs.text(node_pool.at(node).name).starts_with("Buffer_") {
+		return 0
+	}
+	const elem_name = text_substring(strs.text(node_pool.at(node).name), "Buffer_".length)
+	const elem = has_string_fields__find(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(elem_name),
+	))
+	if elem == 0 || node_extra_pool.at(elem).is_class {
+		return 0
+	}
+	// Mirror the C backend's `has_owning_fields`: string fields need the
+	// deep-copy store/destroy, and so do mv container fields (`List<T>`
+	// members — the shallow primitives would alias the source's buffer and
+	// double-free at teardown).
+	if !has_string_fields(
+		elem,
+		status,
+	) && !struct_needs_destroy__build_common_destroy_analysis(elem, status) {
+		return 0
+	}
+	return elem
+}
+
+pub func owns_specialized_primitive = (int target_struct, int func_name, int status, out bool) {
+	if !dicts.has_id(OWNING_SPECIALIZED_PRIMITIVES, func_name) {
+		return false
+	}
+	const elem = owning_buffer_element_aarch64(target_struct, status)
+	return elem != 0
+}
+
+// The emission-side twin: a mono Buffer_<T> whose element has mv fields
+// must emit standalone bodies for the specialized primitives even when they
+// are user-marked `inline` (the splice barrier routes call sites here).
+// Tolerates a not-yet-registered element (system-TU gather order): the NAME
+// check alone would over-emit primitives for trivial elements — harmless
+// (a standalone body nobody splices) — so prefer precision when the element
+// resolves, fall back to the has_string_fields-free structural test.
+pub func owns_specialized_primitive_for = (int target_struct, int func_name, int status, out bool) {
+	if !dicts.has_id(OWNING_SPECIALIZED_PRIMITIVES, func_name) {
+		return false
+	}
+	const elem = owning_buffer_element_aarch64(target_struct, status)
+	return elem != 0
+}
+
+// A `Buffer<string>` owns an independent heap copy of each slot (strdup on
+// store_T, free+strdup on replace_T, per-slot free on #destroy). See the C
+// backend's owning_buffer_is_string_elem for the rationale.
+pub func owning_buffer_is_string_elem_aarch64 = (int node, out bool) {
+	return (node_pool.at(node).name as int) == N_Buffer_string
+}
+
+// Detect a `Buffer_<E>` whose element is an enum-with-data carrying OWNED
+// payloads with an independent-copy story (string payloads — always heap —
+// or mv-struct payloads whose `copy` deep-copies; class/trait payloads and
+// owning struct payloads without a copy story cannot be independently
+// deep-copied — case construction transfers their ownership). Mirrors the C
+// backend's owning_buffer_enum_element.
+pub func owning_buffer_enum_element_aarch64 = (int node, int status, out int) {
+	if !strs.text(node_pool.at(node).name).starts_with("Buffer_") {
+		return 0
+	}
+	const elem_name = text_substring(strs.text(node_pool.at(node).name), "Buffer_".length)
+	const elem = owning_buffer_enum_element__find(
+		status_pool.at(status).enums,
+		strs.find_place(elem_name),
+	)
+	if !enum_node_has_associated_data(elem) {
+		return 0
+	}
+	return (if enum_copy_is_deep(
+		elem,
+		status,
+	) && enum_has_owned_payload(elem, status) -> elem else -> 0)
+}
+
+// Owning-enum `store_T` / `replace_T` / `load_T` for the aarch64 backend.
+// Registers: `self_reg` holds the Buffer pointer (x0 inline, x19 standalone),
+// x1 = i, x2 = val address (store/replace); load returns through x8 (sret).
+// The slot takes an independent strdup of the active case's string payloads
+// (store/replace) and a load deep-copies so the caller owns its result.
+pub func emit_enum_store_T = (int enum_node, int status, string self_reg) {
+	const T_SIZE = get_enum_size(node_pool.at(enum_node).name, status)
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [\{self_reg}, #8]\n")
+	emit_asm(status, "mov x22, #\{T_SIZE}\n")
+	emit_asm(status, "madd x20, x1, x22, x20\n")
+	emit_asm(status, "mov x21, x2\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_asm(status, "mov x1, x21\n")
+	emit_asm(status, "mov x2, x22\n")
+	emit_asm(status, "bl _memcpy\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_enum_payload_strdups_at(status, node_pool.at(enum_node).name, "x20")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_enum_replace_T = (int enum_node, int status, string self_reg) {
+	const T_SIZE = get_enum_size(node_pool.at(enum_node).name, status)
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [\{self_reg}, #8]\n")
+	emit_asm(status, "mov x22, #\{T_SIZE}\n")
+	emit_asm(status, "madd x20, x1, x22, x20\n")
+	emit_asm(status, "mov x21, x2\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_enum_payload_frees_at(status, node_pool.at(enum_node).name, "x20")
+	emit_asm(status, "mov x0, x20\n")
+	emit_asm(status, "mov x1, x21\n")
+	emit_asm(status, "mov x2, x22\n")
+	emit_asm(status, "bl _memcpy\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_enum_payload_strdups_at(status, node_pool.at(enum_node).name, "x20")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_enum_load_T = (int enum_node, int status, string self_reg) {
+	const T_SIZE = get_enum_size(node_pool.at(enum_node).name, status)
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [\{self_reg}, #8]\n")
+	emit_asm(status, "mov x3, #\{T_SIZE}\n")
+	emit_asm(status, "madd x20, x1, x3, x20\n")
+	emit_asm(status, "mov x21, x8\n")
+	emit_asm(status, "mov x0, x21\n")
+	emit_asm(status, "mov x1, x20\n")
+	emit_asm(status, "mov x2, #\{T_SIZE}\n")
+	emit_asm(status, "bl _memcpy\n")
+	emit_asm(status, "mov x0, x21\n")
+	emit_enum_payload_strdups_at(status, node_pool.at(enum_node).name, "x21")
+	emit_asm(status, "mov x0, x21\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_enum_shift_T = (int enum_node, int status, string self_reg) {
+	const T_SIZE = get_enum_size(node_pool.at(enum_node).name, status)
+	const done = ".Lown_esh_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "ldr x9, [\{self_reg}, #8]\n")
+	emit_asm(status, "mov x22, #\{T_SIZE}\n")
+	emit_asm(status, "madd x20, x1, x22, x9\n")
+	emit_asm(status, "madd x21, x2, x22, x9\n")
+	emit_asm(status, "cmp x20, x21\n")
+	emit_asm(status, "b.eq \{done}\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_enum_payload_frees_at(status, node_pool.at(enum_node).name, "x20")
+	emit_asm(status, "mov x0, x20\n")
+	emit_asm(status, "mov x1, x21\n")
+	emit_asm(status, "mov x2, x22\n")
+	emit_asm(status, "bl _memcpy\n")
+	emit_asm(status, "mov x0, x21\n")
+	emit_asm(status, "mov x1, #0\n")
+	emit_asm(status, "mov x2, x22\n")
+	emit_asm(status, "bl _memset\n")
+	emit_asm(status, "\{done}:\n")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+// Collect the (name, offset) pairs for every string field in the element
+// struct, including those nested inside mv sub-structs. Used by the
+// specialized Buffer methods to strdup/free per field. `view T` fields are
+// excluded: they own nothing and their byte-copy in the slot IS the value.
+pub func collect_string_fields = (int elem, int status, int base_offset = 0, out int) {
+	const result = ints.new()
+	var offset = 8
+	// Packed layout order — the cursor below is unaligned and relies on the
+	// packed order being gap-free (struct_packing.ts).
+	const list = packed_own_fields(elem)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if type_pool.at(node_pool.at(field).type_).is_ref {
+			offset += get_type_size(node_pool.at(field).type_, status)
+			continue
+		}
+		if type_is_view(node_pool.at(field).type_) == TRI_TRUE {
+			// 16-byte non-mv pair — advance the layout cursor, no record.
+			offset += get_type_size(node_pool.at(field).type_, status)
+			continue
+		}
+		if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(field).type_) != TRI_TRUE {
+			ints.push(result, make_offset_rec_offset(offset = base_offset + offset))
+			offset += aarch64_size(N_string)
+		} else {
+			const field_struct = has_string_fields__find(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at((node_pool.at(field).type_ as int)).name,
+			))
+			if field_struct != 0 && !node_extra_pool.at(field_struct).is_class && has_string_fields(
+				field_struct,
+				status,
+			) {
+				var brief1 = LentInts(id = 0)
+				const unused = ints.extend(
+					result,
+					brief1.hold(collect_string_fields(field_struct, status, base_offset + offset)),
+				)
+			}
+			offset += get_type_size(node_pool.at(field).type_, status)
+		}
+	}
+	return result
+}
+
+// Collect the (offset, size) pairs of every owned CONTAINER field (`List<T>`/
+// `Buffer<T>`/… mono with a `#destroy`) the element's teardown would reclaim.
+// The mv store_T/replace_T memcpy the source's bytes into the slot, so
+// zeroing these fields of the SOURCE completes the ownership transfer: the
+// slot is the sole owner and the source's own teardown (when it still runs)
+// finds zeroed fields. Nested value struct fields recurse so their container
+// leaves are zeroed at their own flat offsets; their string fields are
+// untouched (the slot owns the strdup'd copies via collect_string_fields).
+// Mirrors the C backend's `emit_transfer_owning_fields`. `view T`/nullable
+// fields are skipped; class/enum payload fields are left alone (recorded in
+// FOLLOWUP.md).
+pub func collect_transfer_fields = (int elem, int status, int base_offset = 0, out int) {
+	const result = ints.new()
+	var offset = 8
+	// Packed layout order (struct_packing.ts) keeps the unaligned cursor exact.
+	const list = packed_own_fields(elem)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		const size = get_type_size(node_pool.at(field).type_, status)
+		// A `Box<T>` field TRANSFERS (nullable included — the donor's teardown
+		// is null-guarded, so zeroing removes it from that reclaim): the slot
+		// took the wrapper pointer's bytes and is the sole owner now.
+		const box_mono = box_field_mono(node_pool.at(field).type_, status)
+		if box_mono != 0 {
+			ints.push(
+				result,
+				make_offset_size_rec_offset_size(offset = base_offset + offset, size = size),
+			)
+			offset += size
+			continue
+		}
+		if !type_pool.at(node_pool.at(field).type_).is_ref && type_is_view(node_pool.at(field).type_) != TRI_TRUE && type_is_array(node_pool.at(field).type_) != TRI_TRUE && !type_pool.at(node_pool.at(field).type_).is_nullable {
+			const field_struct = resolve_struct_type(node_pool.at(field).type_, status)
+			if field_struct != 0 && !node_extra_pool.at(field_struct).is_class {
+				switch {
+					case has_destroy(field_struct) {
+						ints.push(
+							result,
+							make_offset_size_rec_offset_size(
+								offset = base_offset + offset,
+								size = size,
+							),
+						)
+					}
+					case struct_needs_destroy__build_common_destroy_analysis(field_struct, status) {
+						var brief1 = LentInts(id = 0)
+						const unused = ints.extend(
+							result,
+							brief1.hold(collect_transfer_fields(
+								field_struct,
+								status,
+								base_offset + offset,
+							)),
+						)
+					}
+				}
+			}
+		}
+		offset += size
+	}
+	return result
+}
+
+// Emit `memset(&src.field, 0, size)` for every owned field collected by
+// `collect_transfer_fields`. `src` is the register holding the SOURCE struct
+// address (x2 inline / x21 standalone for store_T). Clobbers x0-x2.
+pub func emit_transfer_owning_fields__build_aarch64_owning_buffer_specialize = (
+	int status,
+	string src,
+	int fields
+) {
+	var i = 0
+	while i < ints.length(fields); i += 1 {
+		const parts_ = ints.at(fields, i)
+		const offset = offset_size_rec_pool.at(parts_).offset
+		const size = offset_size_rec_pool.at(parts_).size
+		emit_asm(status, "add x0, \{src}, #\{offset}\n")
+		emit_asm(status, "mov x1, #0\n")
+		emit_asm(status, "mov x2, #\{size}\n")
+		emit_asm(status, "bl _memset\n")
+	}
+}
+
+// Emit the deep-copy half of mv load_T into the sret buffer (x8): for
+// each field that `field_load_deep_copy` accepts (the containers, and
+// nested mv user structs whose auto-derived `copy` is deep), replace the
+// shallow-copied field with `<Mono>_copy(&slot.field)` (sret → the sret
+// buffer's field; self == x8 is safe — the copy reads its input before the
+// final result write); a `Box<T>` field is cloned, and an enum-with-data
+// field whose payloads are all deep-copyable gets its string payloads
+// strdup'd in place (the enum_copy_is_deep gate). Mirrors the C backend's
+// `emit_load_deep_copy_fields`.
+// `sret` is the register holding the returned struct's address; `slot` holds
+// the source slot's address (the copy reads from the slot, writes to sret).
+pub func emit_load_deep_copy_fields__build_aarch64_owning_buffer_specialize = (
+	int elem,
+	int status,
+	string sret,
+	string slot
+) {
+	var offset = 8
+	// Packed layout order (struct_packing.ts) keeps the unaligned cursor exact.
+	const list = packed_own_fields(elem)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		const size = get_type_size(node_pool.at(field).type_, status)
+		// Plain string fields stay BORROWED on load: expression-temp consumers
+		// (`a.get(r).label`) never reclaim the loaded temp, so a strdup here
+		// would leak per expression use (the pre-B1 convention, still sound —
+		// the slot keeps ownership; a BINDING of a load result is given its
+		// own strdup at the binding (the B1 repair arm) and frees that at
+		// scope exit).
+		if !type_pool.at(node_pool.at(field).type_).is_ref && type_is_view(node_pool.at(field).type_) != TRI_TRUE && (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string {
+			offset += size
+			continue
+		}
+		if !type_pool.at(node_pool.at(field).type_).is_ref && type_is_view(node_pool.at(field).type_) != TRI_TRUE && type_is_array(node_pool.at(field).type_) != TRI_TRUE && !type_pool.at(node_pool.at(field).type_).is_nullable && (type_pool.at((node_pool.at(field).type_ as int)).name as int) != N_string {
+			// A `Box<T>` field: clone the wrapper (fresh malloc + fresh copies
+			// of the pointee's owned fields) so the loaded copy's scope-exit
+			// destroy frees its own box, never the slot's shared wrapper.
+			// `${sret}` is callee-saved (x22 — it survives the bl).
+			const box_mono = box_field_mono(node_pool.at(field).type_, status)
+			if box_mono != 0 {
+				const clone_fn = ensure_box_clone_aarch64(box_mono, status)
+				emit_asm(status, "add x0, \{sret}, #\{offset}\n")
+				emit_asm(status, "ldr x0, [x0]\n")
+				emit_asm(status, "bl \{clone_fn}\n")
+				emit_asm(status, "str x0, [\{sret}, #\{offset}]\n")
+				offset += size
+				continue
+			}
+			const field_struct = resolve_struct_type(node_pool.at(field).type_, status)
+			if field_struct != 0 && field_load_deep_copy(field_struct, status) {
+				emit_asm(status, "add x8, \{sret}, #\{offset}\n")
+				emit_asm(status, "add x0, \{slot}, #\{offset}\n")
+				emit_asm(status, "bl \{strs.text(node_pool.at(field_struct).name)}_copy\n")
+				offset += size
+				continue
+			}
+			// Enum-with-data field whose payloads are all deep-copyable (no
+			// class/trait references — the enum_copy_is_deep gate): strdup the
+			// active case's string payloads IN PLACE in the sret buffer, so the
+			// loaded copy owns them and its scope-exit destroy (which frees
+			// enum field payloads) reclaims its own, never the slot's. Mirrors
+			// the C backend's `<E>_copy` arm in emit_load_deep_copy_fields.
+			const field_enum = (if type_is_array(node_pool.at(field).type_) == TRI_TRUE -> 0 else -> emit_pointee_owned_copies__find(
+				status_pool.at(status).enums,
+				field,
+			))
+			if field_enum != 0 && enum_copy_is_deep(field_enum, status) {
+				emit_enum_payload_strdups_at(status, node_pool.at(field_enum).name, sret, offset)
+			}
+		}
+		offset += size
+	}
+}
+
+// Emit `slot.field = strdup(src.field)` guarded against a NULL source field
+// (e.g. JsonTree's "no text" sentinel): a NULL field is copied as NULL —
+// strdup(NULL) would crash. `src`/`dst` are the register names holding the
+// source struct address and the destination slot address.
+pub func emit_strdup_field = (int status, string src, string dst, int foff, int label_id) {
+	emit_asm(status, "ldr x0, [\{src}, #\{foff}]\n")
+	emit_asm(status, "cbz x0, .Lskip_strdup_\{label_id}\n")
+	emit_asm(status, "ldr x1, [\{src}, #\{foff + 8}]\n")
+	emit_strdup(status)
+	emit_asm(status, "str x0, [\{dst}, #\{foff}]\n")
+	emit_asm(status, ".Lskip_strdup_\{label_id}:\n")
+}
+
+// Emit a specialized inline expansion for a Buffer method whose element type
+// is a mv value struct. Called from build_inline_method BEFORE the raw
+// block is emitted. Returns true if the body was emitted.
+//
+// In the inline context, the parameters are in the AAPCS64 registers:
+//   x0 = self (Buffer struct pointer)
+//   x1 = i (index)
+//   x2 = val (address of the struct value, since T_SIZE > 8)
+pub func emit_owning_buffer_inline_aarch64 = (
+	int struct_node,
+	int func_name,
+	int status,
+	out bool
+) {
+	const elem = owning_buffer_element_aarch64(struct_node, status)
+	if elem != 0 {
+		if func_name == N_store {
+			emit_owning_store_T(elem, status)
+			return true
+		}
+		if func_name == N_replace {
+			emit_owning_replace_T(elem, status)
+			return true
+		}
+		if func_name == N_shift {
+			emit_owning_shift_T(elem, status, "x0")
+			return true
+		}
+		if func_name == N_load {
+			emit_owning_load_T(elem, status, "x0")
+			return true
+		}
+		return false
+	}
+	const enum_elem = owning_buffer_enum_element_aarch64(struct_node, status)
+	if enum_elem != 0 {
+		if func_name == N_store {
+			emit_enum_store_T(enum_elem, status, "x0")
+			return true
+		}
+		if func_name == N_replace {
+			emit_enum_replace_T(enum_elem, status, "x0")
+			return true
+		}
+		if func_name == N_load {
+			emit_enum_load_T(enum_elem, status, "x0")
+			return true
+		}
+		if func_name == N_shift {
+			emit_enum_shift_T(enum_elem, status, "x0")
+			return true
+		}
+		// move_T is a raw memcpy + zero (ownership transfer) — correct once
+		// the element stride (T_SIZE) is the enum's real size.
+		return false
+	}
+	if owning_buffer_is_string_elem_aarch64(struct_node) {
+		if func_name == N_store {
+			emit_string_store_T(status, "x0")
+			return true
+		}
+		if func_name == N_replace {
+			emit_string_replace_T(status, "x0")
+			return true
+		}
+		if func_name == N_shift {
+			emit_string_shift_T(status, "x0")
+			return true
+		}
+		if func_name == N_load || func_name == N_move {
+			// Fat-string elements return as the (ptr, len) register PAIR —
+			// not the x8 sret copy the T-generic raw body would emit for a
+			// 16-byte element. move_T additionally zeroes the slot pair.
+			emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+			emit_asm(status, "ldr x20, [x0, #8]\n")
+			emit_asm(status, "ldr x21, [x0, #0]\n")
+			emit_asm(status, "add x20, x20, x1, lsl #4\n")
+			if func_name == N_load {
+				emit_asm(status, "ldp x0, x1, [x20]\n")
+			} else {
+				emit_asm(status, "ldp x0, x1, [x20]\n")
+				emit_asm(status, "stp xzr, xzr, [x20]\n")
+			}
+			emit_asm(status, "ldp x20, x21, [sp], #16\n")
+			return true
+		}
+	}
+	return false
+}
+
+// Emit a specialized body for a STANDALONE (non-inline) Buffer method for
+// mv value struct elements. In the standalone context, x19 = self
+// (set up by the function prologue), and x1/x2 still hold the original arg
+// values (the prologue copies them to safe locations but does not clobber
+// the registers). Returns true if the body was emitted.
+pub func emit_owning_buffer_standalone_aarch64 = (int node, int func_name, int status, out bool) {
+	const elem = owning_buffer_element_aarch64(node, status)
+	if elem != 0 {
+		if func_name == N_destroy_at {
+			// The destroy half of replace, without the copy (x19 = self,
+			// x1 = i): guarded T_destroy + stamp clear. The in-place store
+			// lowering and Map.set_slot_ptr's replace path construct the new
+			// value into the slot afterwards.
+			emit_owning_destroy_at(elem, status)
+			return true
+		}
+		if func_name != N_store && func_name != N_replace && func_name != N_shift && func_name != N_modify && func_name != N_load && func_name != N_alloc {
+			return false
+		}
+		if func_name == N_alloc {
+			emit_owning_alloc_T(elem, status)
+			return true
+		}
+		const unused = emit_owning_standalone_struct(elem, func_name, status)
+		return true
+	}
+	const enum_elem = owning_buffer_enum_element_aarch64(node, status)
+	if enum_elem != 0 {
+		if func_name == N_destroy_at {
+			emit_enum_destroy_at(enum_elem, status)
+			return true
+		}
+		if func_name == N_alloc {
+			emit_enum_alloc_T(enum_elem, status)
+			return true
+		}
+		if func_name == N_store {
+			emit_enum_store_T(enum_elem, status, "x19")
+			return true
+		}
+		if func_name == N_replace {
+			emit_enum_replace_T(enum_elem, status, "x19")
+			return true
+		}
+		if func_name == N_load {
+			emit_enum_load_T(enum_elem, status, "x19")
+			return true
+		}
+		if func_name == N_shift {
+			emit_enum_shift_T(enum_elem, status, "x19")
+			return true
+		}
+		// move_T raw (see the inline variant).
+		return false
+	}
+	if owning_buffer_is_string_elem_aarch64(node) {
+		if func_name == N_destroy_at {
+			// Free the displaced heap copy and zero the pair (x19 = self,
+			// x1 = i) — the destroy half of replace without the copy.
+			const skip = ".Lown_sdat_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+			emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+			emit_asm(status, "ldr x20, [x19, #8]\n")
+			emit_asm(status, "add x20, x20, x1, lsl #4\n")
+			emit_asm(status, "ldr x0, [x20]\n")
+			emit_asm(status, "cbz x0, \{skip}\n")
+			emit_free(status)
+			emit_asm(status, "stp xzr, xzr, [x20]\n")
+			emit_asm(status, "\{skip}:\n")
+			emit_asm(status, "ldp x20, x21, [sp], #16\n")
+			return true
+		}
+		if func_name == N_alloc {
+			emit_string_alloc_T(status)
+			return true
+		}
+		if func_name == N_store {
+			emit_string_store_T(status, "x19")
+			return true
+		}
+		if func_name == N_replace {
+			emit_string_replace_T(status, "x19")
+			return true
+		}
+		if func_name == N_shift {
+			emit_string_shift_T(status, "x19")
+			return true
+		}
+		if func_name == N_modify {
+			emit_string_modify_T(status)
+			return true
+		}
+		if func_name == N_load || func_name == N_move {
+			// Pair-returning loads (see the inline variant above).
+			emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+			emit_asm(status, "ldr x20, [x19, #8]\n")
+			emit_asm(status, "add x20, x20, x1, lsl #4\n")
+			if func_name == N_load {
+				emit_asm(status, "ldp x0, x1, [x20]\n")
+			} else {
+				emit_asm(status, "ldp x0, x1, [x20]\n")
+				emit_asm(status, "stp xzr, xzr, [x20]\n")
+			}
+			emit_asm(status, "ldp x20, x21, [sp], #16\n")
+			return true
+		}
+	}
+	return false
+}
+
+pub func emit_owning_standalone_struct = (int elem, int func_name, int status, out bool) {
+	const T_SIZE = get_struct_size(node_pool.at(elem).name, status)
+	const string_fields = collect_string_fields(elem, status)
+	const lent_string_fields = LentInts(id = string_fields)
+	const transfer_fields = collect_transfer_fields(elem, status)
+	const lent_transfer_fields = LentInts(id = transfer_fields)
+	if func_name == N_shift {
+		emit_owning_shift_T(elem, status, "x19")
+		return true
+	}
+	if func_name == N_modify {
+		emit_owning_modify_T(elem, status, T_SIZE, string_fields)
+		return true
+	}
+	if func_name == N_load {
+		// Standalone load_T: x19 = self, x1 = i, x8 = sret. The caller's
+		// scope-exit destroy ALWAYS reclaims a struct local's container
+		// fields, so the returned copy must own independent containers — a
+		// shallow return would double-free the slot's buffer at the caller's
+		// teardown. B1 cutover: an OWNING element's string fields are freed
+		// unconditionally at that teardown too, so they are strdup'd as well
+		// (emit_load_deep_copy_fields).
+		emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+		emit_asm(status, "stp x22, x23, [sp, #-16]!\n")
+		emit_asm(status, "ldr x20, [x19, #8]\n")
+		emit_asm(status, "mov x9, #\{T_SIZE}\n")
+		emit_asm(status, "madd x21, x1, x9, x20\n")
+		emit_asm(status, "mov x22, x8\n")
+		// Slot → sret copy: a word pair at T_SIZE <= 16, memcpy otherwise.
+		if !emit_slot_pair_copy(status, "x22", "x21", T_SIZE) {
+			emit_asm(status, "mov x0, x22\n")
+			emit_asm(status, "mov x1, x21\n")
+			emit_asm(status, "mov x2, x9\n")
+			emit_asm(status, "bl _memcpy\n")
+		}
+		// Deep-copy the List fields into the sret buffer (reads the slot).
+		emit_load_deep_copy_fields__build_aarch64_owning_buffer_specialize(
+			elem,
+			status,
+			"x22",
+			"x21",
+		)
+		emit_asm(status, "mov x0, x22\n")
+		emit_asm(status, "ldp x22, x23, [sp], #16\n")
+		emit_asm(status, "ldp x20, x21, [sp], #16\n")
+		return true
+	}
+	// x19 = self, x1 = i, x2 = val (struct address)
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [x19, #8]\n")
+	emit_asm(status, "mov x22, #\{T_SIZE}\n")
+	emit_asm(status, "madd x4, x1, x22, xzr\n")
+	emit_asm(status, "add x20, x20, x4\n")
+	emit_asm(status, "mov x21, x2\n")
+	// store_T: reclaim the displaced slot value's owned POINTER state before
+	// the overwrite (the residual Buffer hole in FOLLOWUP.md) — guarded per
+	// leaf on pointer identity against the incoming value, so the aliased
+	// round-trip keeps the slot's own state. Strings are handled by the
+	// parked-old free below.
+	if func_name == N_store {
+		emit_displaced_owned_reclaim_a64(status, elem, "x20", "x21")
+	}
+	// replace_T destroys the OLD slot value (its documented overwrite
+	// semantic) — guarded on the constructed stamp, since the slot may be
+	// empty (grown-but-unwritten, or emptied by mv/pop).
+	// store_T does NOT destroy — the round-trip guard below keeps the
+	// slot's own copy instead of orphaning it.
+	if func_name == N_replace {
+		emit_guarded_slot_destroy(status, elem, "x20")
+	}
+	// store_T: save each string field's OLD slot pointer (before memcpy) so
+	// the strdup can detect a load-modify-store round-trip (src aliases the
+	// slot's own copy) and keep it instead of orphaning it.
+	if func_name == N_store && ints.length(string_fields) != 0 {
+		const tmp = ceil_div(ints.length(string_fields) * 8, 16) * 16
+		emit_asm(status, "sub sp, sp, #\{tmp}\n")
+		var i = -1
+		var i2 = 0
+		while i2 < ints.length(string_fields); i2 += 1 {
+			i += 1
+			const f = ints.at(string_fields, i2)
+			emit_asm(status, "ldr x9, [x20, #\{offset_rec_pool.at(f).offset}]\n")
+			emit_asm(status, "str x9, [sp, #\{i * 8}]\n")
+		}
+	}
+	// Slot ← val copy: a word pair at T_SIZE <= 16, memcpy otherwise
+	// (x22 holds T_SIZE, preserved across the call).
+	if !emit_slot_pair_copy(status, "x20", "x21", T_SIZE) {
+		emit_asm(status, "mov x0, x20\n")
+		emit_asm(status, "mov x1, x21\n")
+		emit_asm(status, "mov x2, x22\n")
+		emit_asm(status, "bl _memcpy\n")
+	}
+	if func_name == N_store {
+		// strdup each string field, skipping NULL source fields and
+		// round-trips (source pointer identical to the slot's pre-copy pointer).
+		// STRUCT_PLAN_3 B1 cutover: when the pointers DIFFER, the slot's
+		// displaced old value is orphaned — free it. Every writer of a slot
+		// text is wrapper-tracked now (the ctor seed strdup, a previous
+		// store's strdup, and set_text-style unsafe writes go through
+		// foreign_malloc → the audit wrapper in audit builds), so the free is
+		// always valid; pre-B1 slots could hold raw rodata borrows, which is
+		// why the old pointer was left alone.
+		var i3 = 0
+		while i3 < ints.length(string_fields); i3 += 1 {
+			const i4 = i3
+			const parts_ = ints.at(string_fields, i3)
+			const foff = offset_rec_pool.at(parts_).offset
+			const lbl = ".Lskip_st_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+			emit_asm(status, "ldr x1, [x21, #\{foff}]\n")
+			emit_asm(status, "cbz x1, \{lbl}\n")
+			emit_asm(status, "ldr x2, [sp, #\{i4 * 8}]\n")
+			emit_asm(status, "cmp x1, x2\n")
+			emit_asm(status, "b.eq \{lbl}\n")
+			emit_asm(status, "mov x0, x1\n")
+			emit_asm(status, "ldr x1, [x21, #\{foff + 8}]\n")
+			emit_strdup(status)
+			emit_asm(status, "str x0, [x20, #\{foff}]\n")
+			// Displaced-old reclaim: x2 still holds the slot's pre-copy
+			// pointer (x0/x1 were reloaded after the strdup).
+			emit_asm(status, "ldr x0, [sp, #\{i4 * 8}]\n")
+			emit_asm(status, "cbz x0, \{lbl}\n")
+			emit_asm(status, "stp x0, x1, [sp, #-16]!\n")
+			emit_free(status)
+			emit_asm(status, "ldp x0, x1, [sp], #16\n")
+			emit_asm(status, "\{lbl}:\n")
+		}
+	} else {
+		// replace_T: the old value was destroyed, so every non-NULL source
+		// field needs a fresh strdup.
+		var i5 = 0
+		while i5 < ints.length(string_fields); i5 += 1 {
+			const parts_2 = ints.at(string_fields, i5)
+			const foff2 = offset_rec_pool.at(parts_2).offset
+			emit_strdup_field(
+				status,
+				"x21",
+				"x20",
+				foff2,
+				keep(
+					ref status_pool.edit(status).label_counter,
+					(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+				),
+			)
+		}
+	}
+	// Transfer the owned container/class/enum fields: the slot took the
+	// source's bytes, so zero the source's fields (its own teardown, when it
+	// still runs, reclaims nothing).
+	emit_transfer_owning_fields__build_aarch64_owning_buffer_specialize(
+		status,
+		"x21",
+		transfer_fields,
+	)
+	// B1 cutover: reclaim the donor's plain string fields — the slot took
+	// fresh strdups and the donor is a moved argument (spliced from
+	// teardown, or a temp that never had one), so its uniformly-heap
+	// originals would be abandoned. The store round-trip identity (donor
+	// field == the slot's pre-copy pointer, still parked at [sp, #i*8])
+	// keeps the slot's copy — skip the free there. Runs BEFORE the parked
+	// old-pointer temp area is popped (below).
+	if owns_strings_uniformly(elem) {
+		var i6 = 0
+		while i6 < ints.length(string_fields); i6 += 1 {
+			const parts_3 = ints.at(string_fields, i6)
+			const foff3 = offset_rec_pool.at(parts_3).offset
+			const lbl2 = ".Ldonor_free_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+			emit_asm(status, "ldr x0, [x21, #\{foff3}]\n")
+			emit_asm(status, "cbz x0, \{lbl2}\n")
+			if func_name == N_store {
+				const idx = emit_owning_standalone_struct__find_index(string_fields, foff3)
+				emit_asm(status, "ldr x9, [sp, #\{idx * 8}]\n")
+				emit_asm(status, "cmp x0, x9\n")
+				emit_asm(status, "b.eq \{lbl2}\n")
+			}
+			emit_asm(status, "stp x0, x1, [sp, #-16]!\n")
+			emit_free(status)
+			emit_asm(status, "ldp x0, x1, [sp], #16\n")
+			emit_asm(status, "stp xzr, xzr, [x21, #\{foff3}]\n")
+			emit_asm(status, "\{lbl2}:\n")
+		}
+	}
+	if func_name == N_store && ints.length(string_fields) != 0 {
+		const tmp2 = ceil_div(ints.length(string_fields) * 8, 16) * 16
+		emit_asm(status, "add sp, sp, #\{tmp2}\n")
+	}
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+	return true
+}
+
+pub func emit_owning_standalone_struct__find_index = (int list, int foff, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if offset_rec_pool.at(f2).offset == foff {
+			return i
+		}
+	}
+	return -1
+}
+
+// Emit a T_SIZE-sized slot copy as a word pair (PERF_PLAN item 14): for
+// elements <= 16 bytes the slot copy is one ldp/stp pair — no memcpy call,
+// no register parking around it. Slots and struct temps are 8-byte
+// aligned, and the backend already issues 8-aligned pairs for every
+// 16-byte (string) slot, so the pair form is the established convention.
+// Owning elements below 16 bytes do not exist (the smallest is the VT
+// word + one 8-byte Box field), so a taken pair always covers the whole
+// element. Returns whether the pair was emitted; larger elements keep the
+// memcpy call.
+pub func emit_slot_pair_copy = (int status, string dst, string src, int T_SIZE, out bool) {
+	if T_SIZE > 16 {
+		return false
+	}
+	emit_asm(status, "ldp x9, x10, [\{src}]\n")
+	emit_asm(status, "stp x9, x10, [\{dst}]\n")
+	return true
+}
+
+// Specialized `Buffer<string>` store_T. `self_reg` is the register holding
+// the Buffer pointer ("x0" inline, "x19" standalone); x1 = i, x2 = val (char*).
+// strdup the incoming pointer into the slot so the slot owns an independent
+// heap copy, with a round-trip guard (val == old slot → keep). x20/x21 are
+// callee-saved (survive the strdup call).
+pub func emit_string_store_T = (int status, string self_reg) {
+	const store_null = emit_string_store_T__lbl(status, "null")
+	const done = emit_string_store_T__lbl(status, "done")
+	// Fat-string slots are 16 bytes: (ptr @ +0, len @ +8). The incoming
+	// value is the (x2 ptr, x3 len) pair. strdup the ptr half, carry the
+	// len half through the call.
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [\{self_reg}, #8]\n")
+	emit_asm(status, "add x20, x20, x1, lsl #4\n")
+	emit_asm(status, "mov x21, x2\n")
+	emit_asm(status, "mov x22, x3\n")
+	emit_asm(status, "ldr x0, [x20]\n")
+	emit_asm(status, "cmp x21, x0\n")
+	emit_asm(status, "b.eq \{done}\n")
+	emit_asm(status, "cbz x21, \{store_null}\n")
+	emit_asm(status, "mov x0, x21\n")
+	emit_asm(status, "mov x1, x22\n")
+	emit_strdup(status)
+	emit_asm(status, "str x0, [x20]\n")
+	emit_asm(status, "str x22, [x20, #8]\n")
+	emit_asm(status, "b \{done}\n")
+	emit_asm(status, "\{store_null}:\n")
+	emit_asm(status, "stp xzr, xzr, [x20]\n")
+	emit_asm(status, "\{done}:\n")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_string_store_T__lbl = (int status, string s, out string) {
+	return ".Lstr_st_\{s}_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+}
+
+// Specialized `Buffer<string>` replace_T. Free the old slot's heap copy, then
+// strdup the new value (round-trip guard: val == old → keep, no free).
+pub func emit_string_replace_T = (int status, string self_reg) {
+	const skip = emit_string_replace_T__lbl(status, "skip")
+	const done = emit_string_replace_T__lbl(status, "done")
+	// Fat slots (16 bytes): free the old ptr half, strdup the new ptr half,
+	// store the new len half. The incoming value is the (x2, x3) pair.
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [\{self_reg}, #8]\n")
+	emit_asm(status, "add x20, x20, x1, lsl #4\n")
+	emit_asm(status, "mov x21, x2\n")
+	emit_asm(status, "mov x22, x3\n")
+	emit_asm(status, "ldr x0, [x20]\n")
+	emit_free(status)
+	emit_asm(status, "cbz x21, \{skip}\n")
+	emit_asm(status, "mov x0, x21\n")
+	emit_asm(status, "mov x1, x22\n")
+	emit_strdup(status)
+	emit_asm(status, "str x0, [x20]\n")
+	emit_asm(status, "str x22, [x20, #8]\n")
+	emit_asm(status, "b \{done}\n")
+	emit_asm(status, "\{skip}:\n")
+	emit_asm(status, "stp xzr, xzr, [x20]\n")
+	emit_asm(status, "\{done}:\n")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_string_replace_T__lbl = (int status, string s, out string) {
+	return ".Lstr_rp_\{s}_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+}
+
+// Specialized `Buffer<string>` shift_T. `self_reg` is the register holding
+// the Buffer pointer ("x0" inline, "x19" standalone); x1 = dst, x2 = src.
+// Move slot src into slot dst — free dst's heap copy, take over src's
+// pointer, zero src. Exactly one slot owns the string afterwards.
+pub func emit_string_shift_T = (int status, string self_reg) {
+	const done = ".Lstr_sh_done_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+	// Fat slots (16 bytes): free dst's ptr half, mv the (ptr, len) pair
+	// wholesale from src, zero src's pair.
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "ldr x9, [\{self_reg}, #8]\n")
+	emit_asm(status, "add x20, x9, x1, lsl #4\n")
+	emit_asm(status, "add x21, x9, x2, lsl #4\n")
+	emit_asm(status, "cmp x20, x21\n")
+	emit_asm(status, "b.eq \{done}\n")
+	emit_asm(status, "ldr x0, [x20]\n")
+	emit_free(status)
+	emit_asm(status, "ldp x9, x10, [x21]\n")
+	emit_asm(status, "stp x9, x10, [x20]\n")
+	emit_asm(status, "stp xzr, xzr, [x21]\n")
+	emit_asm(status, "\{done}:\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+// Specialized `Buffer<string>` modify_T (standalone: x19 = self, x1 = i,
+// x2 = f). Apply the fn to the slot in place — the encoded load→modify→store
+// dance. The fn receives the slot's (ptr, len) pair as a borrow and returns
+// the replacement pair; the displaced heap copy is freed and the returned
+// pointer taken over, unless the fn handed the slot's own string back
+// (round-trip identity → keep, no free).
+pub func emit_string_modify_T = (int status) {
+	const done = ".Lstr_md_done_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "stp x22, x23, [sp, #-16]!\n")
+	emit_asm(status, "stp x24, x25, [sp, #-16]!\n")
+	emit_asm(status, "mov x22, x2\n")
+	emit_asm(status, "ldr x9, [x19, #8]\n")
+	emit_asm(status, "add x20, x9, x1, lsl #4\n")
+	emit_asm(status, "ldr x24, [x22]\n")
+	emit_asm(status, "ldr x0, [x22, #8]\n")
+	emit_asm(status, "ldp x1, x2, [x20]\n")
+	emit_asm(status, "blr x24\n")
+	emit_asm(status, "mov x23, x0\n")
+	emit_asm(status, "mov x25, x1\n")
+	emit_asm(status, "ldr x9, [x20]\n")
+	emit_asm(status, "cmp x23, x9\n")
+	emit_asm(status, "b.eq \{done}\n")
+	emit_asm(status, "str x23, [x20]\n")
+	emit_asm(status, "str x25, [x20, #8]\n")
+	emit_asm(status, "mov x0, x9\n")
+	emit_free(status)
+	emit_asm(status, "\{done}:\n")
+	emit_asm(status, "ldp x24, x25, [sp], #16\n")
+	emit_asm(status, "ldp x22, x23, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+// Specialized mv-value-struct modify_T (standalone: x19 = self, x1 = i,
+// x2 = f). The fn receives a stack-stage copy of the slot (borrow, passed by
+// address) and returns the replacement through the sret pointer (x8). Per
+// string field, the slot's displaced copy is freed when the returned pointer
+// differs (round-trip identity keeps it); then the returned struct is copied
+// over the slot wholesale — identical fields are unchanged by the copy, and
+// the freed ones are already overwritten. Requires the fn's returned mv
+// fields to be fresh, null, or identical to the corresponding input fields.
+pub func emit_owning_modify_T = (int elem, int status, int T_SIZE, int string_fields) {
+	const ALIGNED = ceil_div(T_SIZE, 16) * 16
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "stp x22, x23, [sp, #-16]!\n")
+	emit_asm(status, "stp x24, x25, [sp, #-16]!\n")
+	emit_asm(status, "mov x22, x2\n")
+	emit_asm(status, "ldr x9, [x19, #8]\n")
+	emit_asm(status, "mov x23, #\{T_SIZE}\n")
+	emit_asm(status, "madd x20, x1, x23, x9\n")
+	// Stage [sp, 0) = arg copy of the slot, [sp, ALIGNED) = sret buffer.
+	emit_asm(status, "sub sp, sp, #\{2 * ALIGNED}\n")
+	emit_asm(status, "mov x0, sp\n")
+	emit_asm(status, "mov x1, x20\n")
+	emit_asm(status, "mov x2, x23\n")
+	emit_asm(status, "bl _memcpy\n")
+	emit_asm(status, "mov x21, sp\n")
+	emit_asm(status, "add x21, x21, #\{ALIGNED}\n")
+	emit_asm(status, "ldr x24, [x22]\n")
+	emit_asm(status, "ldr x0, [x22, #8]\n")
+	emit_asm(status, "mov x1, sp\n")
+	emit_asm(status, "mov x8, x21\n")
+	emit_asm(status, "blr x24\n")
+	// NOTE: the displaced-owned reclaim pass (store_T's) is deliberately NOT
+	// used here. The fn receives a BYTE COPY of the slot whose container
+	// words alias the slot's slabs; an in-place mutation through the copy
+	// (`h.items.push(x)` → grow → realloc) leaves the slot's data pointer
+	// dangling-but-different from the returned value — indistinguishable
+	// from an intact non-aliased slab, so the identity guard would free an
+	// already-realloc-released block. See FOLLOWUP.md "modify_T displaced
+	// containers".
+	// Free displaced string fields (flat offsets, includes nested mv
+	// struct fields — mirrors collect_string_fields).
+	var i = 0
+	while i < ints.length(string_fields); i += 1 {
+		const i2 = i
+		const parts_ = ints.at(string_fields, i)
+		const foff = offset_rec_pool.at(parts_).offset
+		const skip = ".Lskip_md_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}_\{i2}"
+		emit_asm(status, "ldr x9, [x21, #\{foff}]\n")
+		emit_asm(status, "ldr x10, [x20, #\{foff}]\n")
+		emit_asm(status, "cmp x9, x10\n")
+		emit_asm(status, "b.eq \{skip}\n")
+		emit_asm(status, "mov x0, x10\n")
+		emit_free(status)
+		emit_asm(status, "\{skip}:\n")
+	}
+	// Copy the returned struct over the slot (frees already happened).
+	emit_asm(status, "mov x0, x20\n")
+	emit_asm(status, "mov x1, x21\n")
+	emit_asm(status, "mov x2, x23\n")
+	emit_asm(status, "bl _memcpy\n")
+	emit_asm(status, "add sp, sp, #\{2 * ALIGNED}\n")
+	emit_asm(status, "ldp x24, x25, [sp], #16\n")
+	emit_asm(status, "ldp x22, x23, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+// Specialized mv-value-struct shift_T. `self_reg` holds the Buffer
+// pointer ("x0" inline, "x19" standalone); x1 = dst, x2 = src (slot indices).
+// Destroy dst's old value, copy src's bytes over it wholesale (the moved
+// struct's owned pointers transfer — no deep copy), zero src.
+pub func emit_owning_shift_T = (int elem, int status, string self_reg) {
+	const T_SIZE = get_struct_size(node_pool.at(elem).name, status)
+	const done = ".Lown_sh_done_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "ldr x9, [\{self_reg}, #8]\n")
+	emit_asm(status, "mov x22, #\{T_SIZE}\n")
+	emit_asm(status, "madd x20, x1, x22, x9\n")
+	emit_asm(status, "madd x21, x2, x22, x9\n")
+	emit_asm(status, "cmp x20, x21\n")
+	emit_asm(status, "b.eq \{done}\n")
+	// Destroy dst's old value (guarded: dst may be an empty slot — see
+	// emit_guarded_slot_destroy)
+	emit_guarded_slot_destroy(status, elem, "x20")
+	if emit_slot_pair_copy(status, "x20", "x21", T_SIZE) {
+		emit_asm(status, "stp xzr, xzr, [x21]\n")
+	} else {
+		emit_asm(status, "mov x0, x20\n")
+		emit_asm(status, "mov x1, x21\n")
+		emit_asm(status, "mov x2, x22\n")
+		emit_asm(status, "bl _memcpy\n")
+		emit_asm(status, "mov x0, x21\n")
+		emit_asm(status, "mov x1, #0\n")
+		emit_asm(status, "mov x2, x22\n")
+		emit_asm(status, "bl _memset\n")
+	}
+	emit_asm(status, "\{done}:\n")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+// Specialized mv-value-struct load_T (inline context: x0 = self, x1 = i,
+// x8 = sret). The caller's scope-exit destroy ALWAYS reclaims a struct
+// local's container fields, so the returned copy must own independent
+// containers — a shallow return would double-free the slot's buffer at the
+// caller's teardown. String fields stay borrowed (struct-local teardown only
+// frees RECORDED heap strings, so a strdup here would leak).
+pub func emit_owning_load_T = (int elem, int status, string self_reg) {
+	const T_SIZE = get_struct_size(node_pool.at(elem).name, status)
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "stp x22, x23, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [\{self_reg}, #8]\n")
+	emit_asm(status, "mov x9, #\{T_SIZE}\n")
+	emit_asm(status, "madd x21, x1, x9, x20\n")
+	emit_asm(status, "mov x22, x8\n")
+	// Slot → sret copy: a word pair at T_SIZE <= 16, memcpy otherwise.
+	if !emit_slot_pair_copy(status, "x22", "x21", T_SIZE) {
+		emit_asm(status, "mov x0, x22\n")
+		emit_asm(status, "mov x1, x21\n")
+		emit_asm(status, "mov x2, x9\n")
+		emit_asm(status, "bl _memcpy\n")
+	}
+	// Deep-copy the List fields into the sret buffer (reads the slot).
+	emit_load_deep_copy_fields__build_aarch64_owning_buffer_specialize(elem, status, "x22", "x21")
+	emit_asm(status, "mov x0, x22\n")
+	emit_asm(status, "ldp x22, x23, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_owning_store_T = (int elem, int status) {
+	const T_SIZE = get_struct_size(node_pool.at(elem).name, status)
+	const string_fields = collect_string_fields(elem, status)
+	const lent_string_fields = LentInts(id = string_fields)
+	const transfer_fields = collect_transfer_fields(elem, status)
+	const lent_transfer_fields = LentInts(id = transfer_fields)
+	// x0 = self, x1 = i, x2 = val (address)
+	// Save callee-saved registers
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	// Compute slot address: data + i * T_SIZE
+	emit_asm(status, "ldr x20, [x0, #8]\n")
+	emit_asm(status, "mov x22, #\{T_SIZE}\n")
+	emit_asm(status, "madd x4, x1, x22, xzr\n")
+	emit_asm(status, "add x20, x20, x4\n")
+	emit_asm(status, "mov x21, x2\n")
+	// Residual Buffer hole (FOLLOWUP.md): reclaim the displaced slot value's
+	// owned POINTER state (containers, boxes, classes, closures, enum
+	// payloads) before the overwrite — guarded per leaf on pointer identity
+	// against the incoming value, so the aliased round-trip keeps the slot's
+	// own state. The plain string fields are handled by the parked-old free
+	// below.
+	emit_displaced_owned_reclaim_a64(status, elem, "x20", "x21")
+	// Save each string field's OLD slot pointer (before memcpy) so the
+	// strdup can detect a load-modify-store round-trip (src aliases the slot's
+	// own copy) and keep it instead of orphaning it. The temp area is padded to
+	// 16 bytes so sp stays AAPCS-aligned across the `bl _memcpy`.
+	if ints.length(string_fields) != 0 {
+		const tmp = ceil_div(ints.length(string_fields) * 8, 16) * 16
+		emit_asm(status, "sub sp, sp, #\{tmp}\n")
+		var i = -1
+		var i2 = 0
+		while i2 < ints.length(string_fields); i2 += 1 {
+			i += 1
+			const f = ints.at(string_fields, i2)
+			emit_asm(status, "ldr x9, [x20, #\{offset_rec_pool.at(f).offset}]\n")
+			emit_asm(status, "str x9, [sp, #\{i * 8}]\n")
+		}
+	}
+	// Slot ← val copy: a word pair at T_SIZE <= 16, memcpy otherwise.
+	if !emit_slot_pair_copy(status, "x20", "x21", T_SIZE) {
+		emit_asm(status, "mov x0, x20\n")
+		emit_asm(status, "mov x1, x21\n")
+		emit_asm(status, "mov x2, x22\n")
+		emit_asm(status, "bl _memcpy\n")
+	}
+	// strdup each string field, skipping NULL source fields and round-trips
+	// (source pointer identical to the slot's pre-copy pointer).
+	var i3 = 0
+	while i3 < ints.length(string_fields); i3 += 1 {
+		const i4 = i3
+		const parts_ = ints.at(string_fields, i3)
+		const foff = offset_rec_pool.at(parts_).offset
+		const lbl = ".Lskip_st_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+		emit_asm(status, "ldr x1, [x21, #\{foff}]\n")
+		emit_asm(status, "cbz x1, \{lbl}\n")
+		emit_asm(status, "ldr x2, [sp, #\{i4 * 8}]\n")
+		emit_asm(status, "cmp x1, x2\n")
+		emit_asm(status, "b.eq \{lbl}\n")
+		emit_asm(status, "mov x0, x1\n")
+		emit_asm(status, "ldr x1, [x21, #\{foff + 8}]\n")
+		emit_strdup(status)
+		emit_asm(status, "str x0, [x20, #\{foff}]\n")
+		emit_asm(status, "\{lbl}:\n")
+	}
+	// Transfer the owned container/class/enum fields: the slot took the
+	// source's bytes, so zero the source's fields (its own teardown, when it
+	// still runs, reclaims nothing).
+	emit_transfer_owning_fields__build_aarch64_owning_buffer_specialize(
+		status,
+		"x21",
+		transfer_fields,
+	)
+	// B1 cutover: reclaim the donor's plain string fields — the slot took
+	// fresh strdups and the donor is a moved argument (spliced from
+	// teardown, or a temp that never had one), so its uniformly-heap
+	// originals would be abandoned. The store round-trip identity (donor
+	// field == the slot's pre-copy pointer, still parked at [sp, #i*8])
+	// keeps the slot's copy — skip the free there. Runs BEFORE the parked
+	// old-pointer temp area is popped (below).
+	if owns_strings_uniformly(elem) {
+		var i5 = 0
+		while i5 < ints.length(string_fields); i5 += 1 {
+			const i6 = i5
+			const parts_2 = ints.at(string_fields, i5)
+			const foff2 = offset_rec_pool.at(parts_2).offset
+			const lbl2 = ".Ldonor_free_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+			emit_asm(status, "ldr x0, [x21, #\{foff2}]\n")
+			emit_asm(status, "cbz x0, \{lbl2}\n")
+			emit_asm(status, "ldr x9, [sp, #\{i6 * 8}]\n")
+			emit_asm(status, "cmp x0, x9\n")
+			emit_asm(status, "b.eq \{lbl2}\n")
+			emit_asm(status, "stp x0, x1, [sp, #-16]!\n")
+			emit_free(status)
+			emit_asm(status, "ldp x0, x1, [sp], #16\n")
+			emit_asm(status, "stp xzr, xzr, [x21, #\{foff2}]\n")
+			emit_asm(status, "\{lbl2}:\n")
+		}
+	}
+	if ints.length(string_fields) != 0 {
+		const tmp2 = ceil_div(ints.length(string_fields) * 8, 16) * 16
+		emit_asm(status, "add sp, sp, #\{tmp2}\n")
+	}
+	// Restore
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_owning_replace_T = (int elem, int status) {
+	const T_SIZE = get_struct_size(node_pool.at(elem).name, status)
+	const string_fields = collect_string_fields(elem, status)
+	const lent_string_fields = LentInts(id = string_fields)
+	const transfer_fields = collect_transfer_fields(elem, status)
+	const lent_transfer_fields = LentInts(id = transfer_fields)
+	// x0 = self, x1 = i, x2 = val (address)
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	// Compute slot address
+	emit_asm(status, "ldr x20, [x0, #8]\n")
+	emit_asm(status, "mov x22, #\{T_SIZE}\n")
+	emit_asm(status, "madd x4, x1, x22, xzr\n")
+	emit_asm(status, "add x20, x20, x4\n")
+	emit_asm(status, "mov x21, x2\n")
+	// Destroy old slot value (guarded: the slot may be empty — see
+	// emit_guarded_slot_destroy)
+	emit_guarded_slot_destroy(status, elem, "x20")
+	// Slot ← val copy: a word pair at T_SIZE <= 16, memcpy otherwise
+	// (x22 preserved across the destroy call).
+	if !emit_slot_pair_copy(status, "x20", "x21", T_SIZE) {
+		emit_asm(status, "mov x0, x20\n")
+		emit_asm(status, "mov x1, x21\n")
+		emit_asm(status, "mov x2, x22\n")
+		emit_asm(status, "bl _memcpy\n")
+	}
+	// strdup each string field (NULL source fields stay NULL — no strdup)
+	var i = 0
+	while i < ints.length(string_fields); i += 1 {
+		const parts_ = ints.at(string_fields, i)
+		const foff = offset_rec_pool.at(parts_).offset
+		emit_strdup_field(
+			status,
+			"x21",
+			"x20",
+			foff,
+			keep(
+				ref status_pool.edit(status).label_counter,
+				(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+			),
+		)
+	}
+	// Transfer the owned container/class/enum fields (zeroed at the source).
+	emit_transfer_owning_fields__build_aarch64_owning_buffer_specialize(
+		status,
+		"x21",
+		transfer_fields,
+	)
+	// Restore
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+// Emit a guarded `<T>_destroy` for the mv value-struct slot at `slot_reg`:
+// the call fires only when the slot's word 0 is non-zero — the constructed
+// stamp every `_init` writes (the traits table for conformers, constant 1
+// otherwise). Zeroed slots (calloc'd/realloc-grown tail, or a slot `mv`
+// emptied) are unconstructed and must not run the element destroy — a user
+// `#destroy` body would fire on empty cap slots. `slot_reg` must hold the
+// slot ADDRESS and is clobbered only by the destroy call itself.
+// Specialized `alloc` for `Buffer<string>`: free each old slot's ptr half
+// (zeroed slots free NULL — a no-op), free the slab, calloc the exact fresh
+// slab. x19 = self, x1 = size; returns cap.
+pub func emit_string_alloc_T = (int status) {
+	const fresh_ = emit_string_alloc_T__lbl(status, "fresh")
+	const drop = emit_string_alloc_T__lbl(status, "drop")
+	const loop_ = emit_string_alloc_T__lbl(status, "loop")
+	const skip = emit_string_alloc_T__lbl(status, "skip")
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "mov x22, x1\n")
+	emit_asm(status, "ldr x20, [x19, #8]\n")
+	emit_asm(status, "cbz x20, \{fresh_}\n")
+	emit_asm(status, "ldr x21, [x19, #16]\n")
+	emit_asm(status, "cbz x21, \{drop}\n")
+	emit_asm(status, "\{loop_}:\n")
+	emit_asm(status, "sub x21, x21, #1\n")
+	emit_asm(status, "lsl x9, x21, #4\n")
+	emit_asm(status, "add x9, x20, x9\n")
+	emit_asm(status, "ldr x0, [x9]\n")
+	emit_asm(status, "cbz x0, \{skip}\n")
+	emit_free(status)
+	emit_asm(status, "\{skip}:\n")
+	emit_asm(status, "cbnz x21, \{loop_}\n")
+	emit_asm(status, "\{drop}:\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_free(status)
+	emit_asm(status, "\{fresh_}:\n")
+	emit_asm(status, "mov x0, x22\n")
+	emit_asm(status, "mov x1, #16\n")
+	emit_asm(
+		status,
+		(if status_pool.at(status).audit -> "bl _nomen_calloc_wrap\n" else -> "bl _calloc\n"),
+	)
+	emit_asm(status, "str x0, [x19, #8]\n")
+	emit_asm(status, "str x22, [x19, #16]\n")
+	emit_asm(status, "ldr x0, [x19, #16]\n")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_string_alloc_T__lbl = (int status, string s, out string) {
+	return ".Lsalloc_\{s}_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+}
+
+// Specialized `alloc` for a Buffer whose element is an enum-with-data: free
+// each old slot's payloads in place, free the slab, calloc the exact fresh
+// slab. x19 = self, x1 = size; returns cap.
+pub func emit_enum_alloc_T = (int en, int status) {
+	const E_SIZE = get_enum_size(node_pool.at(en).name, status)
+	const fresh_ = emit_enum_alloc_T__lbl(status, "fresh")
+	const drop = emit_enum_alloc_T__lbl(status, "drop")
+	const loop_ = emit_enum_alloc_T__lbl(status, "loop")
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "str x23, [sp, #-16]!\n")
+	emit_asm(status, "mov x22, x1\n")
+	emit_asm(status, "ldr x20, [x19, #8]\n")
+	emit_asm(status, "cbz x20, \{fresh_}\n")
+	emit_asm(status, "ldr x21, [x19, #16]\n")
+	emit_asm(status, "cbz x21, \{drop}\n")
+	emit_asm(status, "mov x23, x21\n")
+	emit_asm(status, "\{loop_}:\n")
+	emit_asm(status, "sub x23, x23, #1\n")
+	emit_asm(status, "mov x9, #\{E_SIZE}\n")
+	emit_asm(status, "madd x10, x23, x9, x20\n")
+	emit_enum_payload_frees_at(status, node_pool.at(en).name, "x10", 0)
+	emit_asm(status, "cbnz x23, \{loop_}\n")
+	emit_asm(status, "\{drop}:\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_free(status)
+	emit_asm(status, "\{fresh_}:\n")
+	emit_asm(status, "mov x0, x22\n")
+	emit_asm(status, "mov x1, #\{E_SIZE}\n")
+	emit_asm(
+		status,
+		(if status_pool.at(status).audit -> "bl _nomen_calloc_wrap\n" else -> "bl _calloc\n"),
+	)
+	emit_asm(status, "str x0, [x19, #8]\n")
+	emit_asm(status, "str x22, [x19, #16]\n")
+	emit_asm(status, "ldr x0, [x19, #16]\n")
+	emit_asm(status, "ldr x23, [sp], #16\n")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_enum_alloc_T__lbl = (int status, string s, out string) {
+	return ".Lealloc_\{s}_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+}
+
+pub func emit_guarded_slot_destroy = (int status, int elem, string slot_reg) {
+	const skip = ".Lown_slot_skip_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+	emit_asm(status, "ldr x9, [\{slot_reg}]\n")
+	emit_asm(status, "cbz x9, \{skip}\n")
+	if slot_reg != "x0" {
+		emit_asm(status, "mov x0, \{slot_reg}\n")
+	}
+	emit_asm(status, "bl \{strs.text(node_pool.at(elem).name)}_destroy\n")
+	emit_asm(status, "\{skip}:\n")
+}
+
+// Standalone `Buffer<T>.destroy_at` for mv value-struct elements: reclaim
+// slot i's owned state (guarded on the `_vt` constructed stamp —
+// grown-but-unwritten and moved-out slots are zeroed) and clear the stamp.
+// x19 = self, x1 = i. The destroy half of replace without the copy: the
+// in-place store lowering and Map.set_slot_ptr's replace path construct the
+// new value straight into the slot afterwards.
+pub func emit_owning_destroy_at = (int elem, int status) {
+	const T_SIZE = get_struct_size(node_pool.at(elem).name, status)
+	const skip = ".Lown_dat_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+	emit_asm(status, "stp x20, x22, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [x19, #8]\n")
+	emit_asm(status, "mov x22, #\{T_SIZE}\n")
+	emit_asm(status, "madd x20, x1, x22, x20\n")
+	emit_asm(status, "ldr x9, [x20]\n")
+	emit_asm(status, "cbz x9, \{skip}\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_asm(status, "bl \{strs.text(node_pool.at(elem).name)}_destroy\n")
+	emit_asm(status, "str xzr, [x20]\n")
+	emit_asm(status, "\{skip}:\n")
+	emit_asm(status, "ldp x20, x22, [sp], #16\n")
+}
+
+// Standalone `Buffer<E>.destroy_at` for enum-with-data elements: free the
+// displaced case's payloads and zero the slot. x19 = self, x1 = i.
+pub func emit_enum_destroy_at = (int enum_node, int status) {
+	const T_SIZE = get_enum_size(node_pool.at(enum_node).name, status)
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [x19, #8]\n")
+	emit_asm(status, "mov x22, #\{T_SIZE}\n")
+	emit_asm(status, "madd x20, x1, x22, x20\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_enum_payload_frees_at(status, node_pool.at(enum_node).name, "x20")
+	emit_asm(status, "mov x0, x20\n")
+	emit_asm(status, "mov x1, #0\n")
+	emit_asm(status, "mov x2, x22\n")
+	emit_asm(status, "bl _memset\n")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func is_container_mono_name_a64 = (string name, out bool) {
+	return is_compiler_temp_name__some(CONTAINER_MONO_PREFIXES_A64, name)
+}
+
+// Offsets (relative to the container struct start) of every owned slab
+//  pointer inside a container mono: the `data` words of the Buffer-shaped
+//  structs reachable through nested struct fields. The displaced-reclaim
+//  guard compares ALL of them — a byte-copy round-trip aliases every slab
+//  pointer; any differing pointer means the displaced container's slabs are
+//  exclusively owned.
+pub func container_data_offsets_a64 = (int fs, int status, int base = 0, out int) {
+	const out_ = ints.new()
+	var offset = 8
+	// Packed layout order (struct_packing.ts) keeps the unaligned cursor exact.
+	const list = packed_own_fields(fs)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		const size = get_type_size(node_pool.at(field).type_, status)
+		if (node_pool.at(field).name as int) == N_data {
+			ints.push(out_, base + offset)
+			offset += size
+			continue
+		}
+		if !type_pool.at(node_pool.at(field).type_).is_ref && type_is_view(node_pool.at(field).type_) != TRI_TRUE && type_is_array(node_pool.at(field).type_) != TRI_TRUE {
+			if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(field).type_) != TRI_TRUE {
+				offset += aarch64_size(N_string)
+				continue
+			}
+			const sub = resolve_struct_type(node_pool.at(field).type_, status)
+			if sub != 0 && !node_extra_pool.at(sub).is_class && is_container_mono_name_a64(strs.text(node_pool.at(sub).name)) {
+				var brief1 = LentInts(id = 0)
+				const unused = ints.extend(
+					out_,
+					brief1.hold(container_data_offsets_a64(sub, status, base + offset)),
+				)
+				offset += size
+				continue
+			}
+		}
+		offset += size
+	}
+	return out_
+}
+
+// Collect the owned POINTER leaves of an element struct whose displaced
+// copies a store onto an occupied slot must reclaim: containers, Box/class
+// fields, func descriptors, enum-with-data payloads. Plain string fields are
+// EXCLUDED (store_T's string machinery owns their displaced-old reclaim, and
+// a whole-struct destroy here would double-free them); plain nested mv
+// structs recurse so their pointer leaves are reached.
+pub func collect_displaced_leaves_a64 = (int elem, int status, int base = 0, mv out List<int>) {
+	var leaves = List<int>()
+	var offset = 8
+	// Packed layout order (struct_packing.ts) keeps the unaligned cursor exact.
+	const list = packed_own_fields(elem)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		const size = get_type_size(node_pool.at(field).type_, status)
+		if !type_pool.at(node_pool.at(field).type_).is_ref && type_is_view(node_pool.at(field).type_) != TRI_TRUE && type_is_array(node_pool.at(field).type_) != TRI_TRUE {
+			if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(field).type_) != TRI_TRUE {
+				offset += aarch64_size(N_string)
+				continue
+			}
+			const box_mono = box_field_mono(node_pool.at(field).type_, status)
+			if box_mono != 0 {
+				leaves.push(make_displaced_leaf_a64(
+					offset = base + offset,
+					kind = N_box,
+					destroy = (node_pool.at(box_mono).name as int),
+					identities = ints.with(ints.brief(ints.new()), 0),
+				))
+				offset += size
+				continue
+			}
+			const fs = resolve_struct_type(node_pool.at(field).type_, status)
+			if node_extra_pool.at(fs).is_class {
+				leaves.push(make_displaced_leaf_a64(
+					offset = base + offset,
+					kind = N_class,
+					destroy = (node_pool.at(fs).name as int),
+					identities = ints.with(ints.brief(ints.new()), 0),
+				))
+				offset += size
+				continue
+			}
+			if (type_pool.at((node_pool.at(field).type_ as int)).name as int) == N_func {
+				leaves.push(make_displaced_leaf_a64_2(
+					offset = base + offset,
+					kind = N_func,
+					identities = ints.with(ints.brief(ints.new()), 0),
+				))
+				offset += size
+				continue
+			}
+			const field_enum = (if type_is_array(node_pool.at(field).type_) == TRI_TRUE -> 0 else -> emit_pointee_owned_copies__find(
+				status_pool.at(status).enums,
+				field,
+			))
+			if field_enum != 0 {
+				leaves.push(make_displaced_leaf_a64_3(
+					offset = base + offset,
+					kind = N_enum,
+					enum_node = field_enum,
+					identities = ints.brief(ints.new()),
+				))
+				offset += size
+				continue
+			}
+			if fs != 0 && !node_extra_pool.at(fs).is_class {
+				if is_container_mono_name_a64(strs.text(node_pool.at(fs).name)) {
+					leaves.push(make_displaced_leaf_a64(
+						offset = base + offset,
+						kind = N_container,
+						destroy = (node_pool.at(fs).name as int),
+						identities = container_data_offsets_a64(fs, status),
+					))
+					offset += size
+					continue
+				}
+				if struct_needs_destroy__build_common_destroy_analysis(
+					fs,
+					status,
+				) || has_string_fields(fs, status) {
+					list_extend(ref leaves, collect_displaced_leaves_a64(fs, status, base + offset))
+					offset += size
+					continue
+				}
+			}
+		}
+		offset += size
+	}
+	return mv leaves
+}
+
+// Emit the DISPLACED-OWNED reclaim for a store onto an occupied slot (the
+// residual Buffer hole in FOLLOWUP.md — store's fresh-slot contract leaked
+// every owned pointer field of the previous occupant except strings, which
+// the B1 displaced-old free already handles). Runs BEFORE the slot memcpy
+// (both identity sides are live): per leaf, the slot's field is destroyed IN
+// PLACE only when the incoming value does not alias it — the load→modify→store
+// round-trip (a byte-copied alias) keeps the slot's own state, which the
+// subsequent memcpy then replaces wholesale.
+//
+// `slot_reg` holds &slot[i]; `val_reg` holds the incoming value's address.
+// Both must be callee-saved (the destroys call).
+pub func emit_displaced_owned_reclaim_a64 = (
+	int status,
+	int elem,
+	string slot_reg,
+	string val_reg
+) {
+	const leaves = collect_displaced_leaves_a64(elem, status)
+	var i = 0
+	while i < leaves.length; i += 1 {
+		const leaf = leaves.at_or(i, 0)
+		const next = ".Ldisp_done_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+		switch {
+			case (displaced_leaf_a64_pool.at(leaf).kind as int) == N_container {
+				// A fresh (zeroed) slot owns nothing — the first identity word
+				// doubles as the emptiness check, sparing the destroy-call chain
+				// on the fresh-store hot path.
+				if ints.length(displaced_leaf_a64_pool.at(leaf).identities) != 0 {
+					emit_asm(
+						status,
+						"ldr x9, [\{slot_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset + ints.number_at(displaced_leaf_a64_pool.at(leaf).identities, 0)}]\n",
+					)
+					emit_asm(status, "cbz x9, \{next}\n")
+				}
+				const int list = displaced_leaf_a64_pool.at(leaf).identities
+				var i2 = 0
+				while i2 < ints.length(list); i2 += 1 {
+					const id = ints.number_at(list, i2)
+					emit_asm(
+						status,
+						"ldr x9, [\{slot_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset + id}]\n",
+					)
+					emit_asm(
+						status,
+						"ldr x10, [\{val_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset + id}]\n",
+					)
+					emit_asm(status, "cmp x9, x10\n")
+					emit_asm(status, "b.eq \{next}\n")
+				}
+				if slot_reg == "x0" {
+					if displaced_leaf_a64_pool.at(leaf).offset != 0 {
+						emit_asm(
+							status,
+							"add x0, x0, #\{displaced_leaf_a64_pool.at(leaf).offset}\n",
+						)
+					}
+				} else {
+					emit_asm(
+						status,
+						"add x0, \{slot_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset}\n",
+					)
+				}
+				emit_asm(
+					status,
+					"bl \{strs.text(displaced_leaf_a64_pool.at(leaf).destroy)}_destroy\n",
+				)
+			}
+			case (displaced_leaf_a64_pool.at(leaf).kind as int) == N_box || (displaced_leaf_a64_pool.at(leaf).kind as int) == N_class {
+				emit_asm(
+					status,
+					"ldr x9, [\{slot_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset}]\n",
+				)
+				emit_asm(status, "cbz x9, \{next}\n")
+				emit_asm(
+					status,
+					"ldr x10, [\{val_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset}]\n",
+				)
+				emit_asm(status, "cmp x9, x10\n")
+				emit_asm(status, "b.eq \{next}\n")
+				emit_asm(status, "mov x0, x9\n")
+				emit_asm(
+					status,
+					"bl \{strs.text(displaced_leaf_a64_pool.at(leaf).destroy)}_destroy\n",
+				)
+				emit_asm(
+					status,
+					"ldr x0, [\{slot_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset}]\n",
+				)
+				emit_free(status)
+			}
+			case (displaced_leaf_a64_pool.at(leaf).kind as int) == N_func {
+				const no_destroy = ".Ldisp_noown_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+				emit_asm(
+					status,
+					"ldr x9, [\{slot_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset}]\n",
+				)
+				emit_asm(status, "cbz x9, \{next}\n")
+				emit_asm(
+					status,
+					"ldr x10, [\{val_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset}]\n",
+				)
+				emit_asm(status, "cmp x9, x10\n")
+				emit_asm(status, "b.eq \{next}\n")
+				emit_asm(status, "ldr w11, [x9, #16]\n")
+				emit_asm(status, "cbz w11, \{next}\n")
+				emit_asm(status, "str x9, [sp, #-16]!\n")
+				emit_asm(status, "ldr x10, [x9, #24]\n")
+				emit_asm(status, "cbz x10, \{no_destroy}\n")
+				emit_asm(status, "ldr x0, [x9, #8]\n")
+				emit_asm(status, "blr x10\n")
+				emit_asm(status, "\{no_destroy}:\n")
+				emit_asm(status, "ldr x0, [sp]\n")
+				emit_asm(status, "ldr x0, [x0, #8]\n")
+				emit_free(status)
+				emit_asm(status, "ldr x0, [sp], #16\n")
+				emit_free(status)
+			}
+			case (displaced_leaf_a64_pool.at(leaf).kind as int) == N_enum && displaced_leaf_a64_pool.at(leaf).enum_node != 0 {
+				// Tag-scoped guard: payloads of different cases never alias
+				// (distinct allocations), so a differing tag reclaims outright;
+				// the same tag reclaims only when every payload pointer differs.
+				const int en = displaced_leaf_a64_pool.at(leaf).enum_node
+				const owning_cases = emit_displaced_owned_reclaim_a64__filter(
+					node_extra_pool.at(en).cases_list,
+					status,
+				)
+				if owning_cases.length == 0 {
+					continue
+				}
+				emit_asm(
+					status,
+					"ldr w9, [\{slot_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset}]\n",
+				)
+				var i3 = 0
+				while i3 < owning_cases.length; i3 += 1 {
+					const c = owning_cases.at_or(i3, 0)
+					const idx = get_enum_case_index(
+						node_pool.at(en).name,
+						node_pool.at(c).name,
+						status,
+					)
+					const case_next = ".Ldisp_case_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+					emit_asm(status, "cmp w9, #\{idx}\n")
+					emit_asm(status, "b.ne \{case_next}\n")
+					emit_asm(
+						status,
+						"ldr w10, [\{val_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset}]\n",
+					)
+					emit_asm(status, "cmp w10, #\{idx}\n")
+					emit_asm(status, "b.ne \{next}_reclaim\n")
+					const int list2 = node_shared_pool.at(c).params
+					var i4 = 0
+					while i4 < ints.length(list2); i4 += 1 {
+						const p = ints.at(list2, i4)
+						if (type_pool.at((node_pool.at(p).type_ as int)).name as int) != N_string && !enum_payload_is_reference_a64(
+							p,
+							status,
+						) {
+							continue
+						}
+						const poff = get_enum_payload_offset(
+							node_pool.at(en).name,
+							node_pool.at(c).name,
+							node_pool.at(p).name,
+							status,
+						)
+						emit_asm(
+							status,
+							"ldr x9, [\{slot_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset + poff}]\n",
+						)
+						emit_asm(
+							status,
+							"ldr x10, [\{val_reg}, #\{displaced_leaf_a64_pool.at(leaf).offset + poff}]\n",
+						)
+						emit_asm(status, "cmp x9, x10\n")
+						emit_asm(status, "b.eq \{next}\n")
+					}
+					emit_asm(status, "\{case_next}:\n")
+				}
+				emit_asm(status, "b \{next}_reclaim\n")
+				emit_asm(status, "\{next}_reclaim:\n")
+				emit_enum_payload_frees_at(
+					status,
+					node_pool.at(en).name,
+					slot_reg,
+					displaced_leaf_a64_pool.at(leaf).offset,
+				)
+			}
+		}
+		emit_asm(status, "\{next}:\n")
+	}
+}
+
+pub func emit_displaced_owned_reclaim_a64__some = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (type_pool.at((node_pool.at(p).type_ as int)).name as int) == N_string || enum_payload_is_reference_a64(
+			p,
+			status,
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func emit_displaced_owned_reclaim_a64__filter = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if emit_displaced_owned_reclaim_a64__some(node_shared_pool.at(c).params, status) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// The aarch64-side payload reference check (mirrors the C reclaim's).
+pub func enum_payload_is_reference_a64 = (int p, int status, out bool) {
+	return referenced_type__some(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at((node_pool.at(p).type_ as int)).name,
+	)) || enum_copy_is_deep__some(status_pool.at(status).traits, p)
+}
+
+// Specialized `alloc` for a Buffer whose element type owns heap data:
+// per-element destroy of the OLD slab (guarded on the constructed stamp —
+// grown-but-unwritten and moved-out slots are zeroed), free the slab, then
+// calloc the exact fresh one. The raw body dropped the old pointer — the
+// second Buffer hole in FOLLOWUP.md. x19 = self, x1 = size; returns cap.
+pub func emit_owning_alloc_T = (int elem, int status) {
+	const T_SIZE = get_struct_size(node_pool.at(elem).name, status)
+	const fresh_ = emit_owning_alloc_T__lbl(status, "fresh")
+	const drop = emit_owning_alloc_T__lbl(status, "drop")
+	const loop_ = emit_owning_alloc_T__lbl(status, "loop")
+	const skip = emit_owning_alloc_T__lbl(status, "skip")
+	const done = emit_owning_alloc_T__lbl(status, "done")
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "mov x22, x1\n")
+	emit_asm(status, "ldr x20, [x19, #8]\n")
+	emit_asm(status, "cbz x20, \{fresh_}\n")
+	emit_asm(status, "ldr x21, [x19, #16]\n")
+	emit_asm(status, "cbz x21, \{drop}\n")
+	// Destroy each constructed element in place, counting down (the stamp
+	// guard skips grown-but-unwritten and moved-out slots).
+	emit_asm(status, "\{loop_}:\n")
+	emit_asm(status, "mov x9, #\{T_SIZE}\n")
+	emit_asm(status, "madd x10, x21, x9, x20\n")
+	emit_asm(status, "sub x10, x10, x9\n")
+	emit_asm(status, "ldr x9, [x10]\n")
+	emit_asm(status, "cbz x9, \{skip}\n")
+	emit_asm(status, "mov x0, x10\n")
+	emit_asm(status, "bl \{strs.text(node_pool.at(elem).name)}_destroy\n")
+	emit_asm(status, "\{skip}:\n")
+	emit_asm(status, "sub x21, x21, #1\n")
+	emit_asm(status, "cbnz x21, \{loop_}\n")
+	emit_asm(status, "\{drop}:\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_free(status)
+	emit_asm(status, "\{fresh_}:\n")
+	emit_asm(status, "mov x0, x22\n")
+	emit_asm(status, "mov x1, #\{T_SIZE}\n")
+	emit_asm(
+		status,
+		(if status_pool.at(status).audit -> "bl _nomen_calloc_wrap\n" else -> "bl _calloc\n"),
+	)
+	emit_asm(status, "str x0, [x19, #8]\n")
+	emit_asm(status, "str x22, [x19, #16]\n")
+	emit_asm(status, "ldr x0, [x19, #16]\n")
+	emit_asm(status, "\{done}:\n")
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+}
+
+pub func emit_owning_alloc_T__lbl = (int status, string s, out string) {
+	return ".Lalloc_\{s}_\{keep(ref status_pool.edit(status).label_counter, (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1)}"
+}
+
+// Emit a specialized #destroy for a Buffer whose element type is a mv
+// value struct. Per-element T_destroy, then free the slab. Called from
+// build_struct_node instead of build_destroy_function when the element owns.
+// Returns true if the destroy was emitted.
+pub func emit_owning_buffer_destroy_aarch64 = (int node, int status, out bool) {
+	const elem = owning_buffer_element_aarch64(node, status)
+	const enum_elem = (if elem == 0 -> owning_buffer_enum_element_aarch64(node, status) else -> 0)
+	const is_string_ = elem == 0 && enum_elem == 0 && owning_buffer_is_string_elem_aarch64(node)
+	if elem == 0 && enum_elem == 0 && !is_string_ {
+		return false
+	}
+	// string slots are 16-byte fat values (free the ptr half only); struct and
+	// enum slots are T_SIZE bytes.
+	const T_SIZE = (if elem != 0 -> get_struct_size(
+		node_pool.at(elem).name,
+		status,
+	) else -> (if enum_elem != 0 -> get_enum_size(node_pool.at(enum_elem).name, status) else -> 16))
+	const func_label = "\{strs.text(node_pool.at(node).name)}_destroy"
+	const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+	const old_stack_size = status_pool.at(status).stack_size
+	const int old_stack_offsets = status_pool.at(status).stack_offsets
+	const int old_param_regs = status_pool.at(status).function_param_regs
+	const int old_param_vars = status_pool.at(status).function_param_vars
+	const int old_return_label = status_pool.at(status).function_return_label
+	status_pool.edit(status).scoped_declarations = ints.new() as int32
+	status_pool.edit(status).stack_size = 0
+	status_pool.edit(status).stack_offsets = dicts.new() as int32
+	const return_label = ".return_\{func_label}"
+	status_pool.edit(status).function_return_label = strs.place(return_label) as int32
+	const stack_placeholder = "STACK_SIZE_\{func_label}"
+	emit_asm(status, ".p2align 2\n")
+	emit_asm(status, "\{func_label}:\n")
+	// Export for the precompiled system object (Mach-O `_name` alias). Only in
+	// system mode; single-TU builds keep the method file-local.
+	if (status_pool.at(status).emit_mode as int) == N_system && (status_pool.at(status).platform as int) != N_windows {
+		emit_asm(status, ".globl _\{func_label}\n")
+		emit_asm(status, "_\{func_label} = \{func_label}\n")
+	}
+	emit_asm(status, "stp x29, x30, [sp, #-16]!\n")
+	emit_asm(status, "str x19, [sp, #-16]!\n")
+	emit_asm(status, "mov x19, x0\n")
+	emit_asm(status, "sub sp, sp, #\{stack_placeholder}\n")
+	emit_asm(status, "mov x29, sp\n")
+	status_pool.edit(status).function_param_regs = dicts.new() as int32
+	status_pool.edit(status).function_param_vars = dicts.new() as int32
+	const unused = dicts.set_id(status_pool.at(status).function_param_regs, N_self, N_x19)
+	// if (self->data == 0) goto end
+	emit_asm(status, "ldr x0, [x19, #8]\n")
+	emit_asm(status, "cbz x0, .Lownbuf_destroy_end_\{func_label}\n")
+	// Save callee-saved
+	emit_asm(status, "stp x20, x21, [sp, #-16]!\n")
+	emit_asm(status, "str x22, [sp, #-16]!\n")
+	emit_asm(status, "mov x20, x0\n")
+	emit_asm(status, "ldr x21, [x19, #16]\n")
+	emit_asm(status, "mov x22, #0\n")
+	emit_asm(status, ".Lownbuf_destroy_loop_\{func_label}:\n")
+	emit_asm(status, "cmp x22, x21\n")
+	emit_asm(status, "b.ge .Lownbuf_destroy_done_\{func_label}\n")
+	// &slot[i] = x20 + i * T_SIZE
+	emit_asm(status, "mov x3, #\{T_SIZE}\n")
+	emit_asm(status, "madd x0, x22, x3, x20\n")
+	switch {
+		case is_string_ {
+			// free(slot[i].ptr) — a NULL/zeroed slot is a no-op free. x0 holds
+			// &slot[i]; the ptr half is at offset 0.
+			emit_asm(status, "ldr x0, [x0]\n")
+			emit_free(status)
+		}
+		case enum_elem != 0 {
+			// Tag-guarded reclaim of the active case's string payloads.
+			emit_enum_payload_frees_at(status, node_pool.at(enum_elem).name, "x0")
+		}
+		case _ {
+			// Constructed-slot guard (see emit_guarded_slot_destroy): x0 holds
+			// &slot[i], so a zeroed cap slot skips the element destroy instead of
+			// firing the user `#destroy` on unconstructed storage.
+			emit_guarded_slot_destroy(status, elem, "x0")
+		}
+	}
+	emit_asm(status, "add x22, x22, #1\n")
+	emit_asm(status, "b .Lownbuf_destroy_loop_\{func_label}\n")
+	emit_asm(status, ".Lownbuf_destroy_done_\{func_label}:\n")
+	emit_asm(status, "mov x0, x20\n")
+	emit_free(status)
+	emit_asm(status, "ldr x22, [sp], #16\n")
+	emit_asm(status, "ldp x20, x21, [sp], #16\n")
+	emit_asm(status, ".Lownbuf_destroy_end_\{func_label}:\n")
+	emit_asm(status, "str xzr, [x19, #8]\n")
+	emit_asm(status, "str xzr, [x19, #16]\n")
+	emit_asm(status, "\{return_label}:\n")
+	const total_stack = ceil_div(
+		(if status_pool.at(status).stack_size != 0 -> status_pool.at(status).stack_size else -> 0),
+		16,
+	) * 16
+	status_pool.edit(status).code = text_replace(
+		status_pool.at(status).code,
+		"sub sp, sp, #\{stack_placeholder}",
+		frame_reservation(status, total_stack),
+	)
+	if total_stack > 0 {
+		emit_asm(status, "add sp, sp, #\{total_stack}\n")
+	}
+	emit_asm(status, "ldr x19, [sp], #16\n")
+	emit_asm(status, "ldp x29, x30, [sp], #16\n")
+	emit_asm(status, "ret\n")
+	status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+	status_pool.edit(status).function_param_regs = old_param_regs as int32
+	status_pool.edit(status).function_param_vars = old_param_vars as int32
+	status_pool.edit(status).function_return_label = old_return_label as int32
+	status_pool.edit(status).stack_size = old_stack_size
+	status_pool.edit(status).stack_offsets = old_stack_offsets as int32
+	return true
+}

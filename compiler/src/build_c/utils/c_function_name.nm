@@ -1,0 +1,276 @@
+import System
+import build_common
+import runtime
+
+// Maps an Nomen function/variable name to a C-safe name. Nomen allows names that
+// collide with C keywords (e.g. `double`, `abs`) or C stdlib symbols, so we
+// prefix them with `_nomen_` to avoid conflicts.
+pub var C_CONFLICTS = 0
+// The program's globals whose names are C's: see set_escaped_globals.
+pub var escaped_globals = 0
+pub var in_library = false
+// The program's own names that start with `_nomen_`, and the C words they
+//  would clash with once escaped: see set_program_names.
+pub var prefixed_names = 0
+pub var clashing_words = 0
+
+pub func init_build_c_c_function_name = () {
+	var brief1 = LentStrs(id = 0)
+	C_CONFLICTS = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_auto,
+			N_break,
+			N_case,
+			N_char,
+			N_const,
+			N_continue,
+			N_default,
+			N_do,
+			N_double,
+			N_else,
+			N_enum,
+			N_foreign,
+			N_float,
+			N_for,
+			N_goto,
+			N_if,
+			N_inline,
+			N_int,
+			N_long,
+			N_register,
+			N_restrict,
+			N_return,
+			N_short,
+			N_signed,
+			N_sizeof,
+			N_static,
+			N_struct,
+			N_switch,
+			N_typedef,
+			N_union,
+			N_unsigned,
+			N_void,
+			N_volatile,
+			N_while,
+			N__Bool,
+			N__Complex,
+			N__Imaginary,
+			N_abs,
+			N_exit,
+			N_atexit,
+			N_abort,
+			N_atoi,
+			N_atof,
+			N_atol,
+			N_getchar,
+			N_putchar,
+			N_puts,
+			N_gets,
+			N_system,
+			N_rand,
+			N_srand,
+			N_log,
+			N_log2,
+			N_log10,
+			N_exp,
+			N_exp2,
+			N_pow,
+			N_sqrt,
+			N_cbrt,
+			N_sin,
+			N_cos,
+			N_tan,
+			N_asin,
+			N_acos,
+			N_atan,
+			N_atan2,
+			N_sinh,
+			N_cosh,
+			N_tanh,
+			N_floor,
+			N_ceil,
+			N_round,
+			N_trunc,
+			N_fabs,
+			N_fmod,
+			N_fmin,
+			N_fmax,
+			N_hypot,
+			N_dup,
+			N_dup2,
+			N_open,
+			N_close,
+			N_read,
+			N_write,
+			N_pipe,
+			N_fork,
+			N_kill,
+			N_wait,
+			N_sleep,
+			N_usleep,
+			N_time,
+			N_clock,
+			N_signal,
+			N_raise,
+			N_remove,
+			N_rename,
+			N_unlink,
+			N_link,
+			N_stat,
+			N_access,
+			N_getenv,
+			N_setenv,
+			N_malloc,
+			N_calloc,
+			N_realloc,
+			N_printf,
+			N_sprintf,
+			N_snprintf,
+			N_fprintf,
+			N_scanf,
+			N_strlen,
+			N_strcmp,
+			N_strcpy,
+			N_strdup,
+			N_memcpy,
+			N_memmove,
+			N_memset,
+			N_memcmp,
+			N_qsort,
+			N_bsearch,
+			N_random,
+			N_select,
+			N_socket,
+			N_bind,
+			N_listen,
+			N_accept,
+			N_connect,
+			N_send,
+			N_recv,
+			N_id,
+			N_SEL,
+			N_IMP,
+			N_BOOL,
+			N_nil,
+			N_Nil,
+			N_YES,
+			N_NO,
+			N_super,
+			N_autoreleasepool,
+			N_description,
+		)),
+	)
+	escaped_globals = dicts.new()
+	in_library = false
+	prefixed_names = dicts.new()
+	clashing_words = dicts.new()
+}
+
+// Give the build every name the program declares. `_nomen_` is the escape's
+// own prefix (and the runtime's), so a program name that starts with it is
+// escaped too, and `double` beside `_nomen_double` gets another prefix. An
+// escaped name is never in either set, so escaping one twice changes nothing.
+pub func set_program_names = (int names_) {
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	prefixed_names = add_strs(
+		dicts.new(),
+		brief2.hold(strs.from_places(set_program_names__filter(strs.places(brief1.hold(dict_keys(names_)))))),
+	)
+	var brief3 = LentStrs(id = 0)
+	var brief4 = LentStrs(id = 0)
+	clashing_words = add_strs(
+		dicts.new(),
+		brief4.hold(strs.from_places(set_program_names__filter_2(
+			set_program_names__map(strs.places(brief3.hold(dict_keys(prefixed_names)))),
+			names_,
+		))),
+	)
+}
+
+pub func set_program_names__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const name = strs.text(list.at_or(i, 0)).copy()
+		if name.starts_with("_nomen_") {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+pub func set_program_names__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const name = strs.text(list.at_or(i, 0)).copy()
+		made.push(strs.place(text_slice(name, "_nomen_".length)))
+	}
+	return mv made
+}
+
+pub func set_program_names__filter_2 = (List<int> list, int names_, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const w = list.at_or(i, 0)
+		if dicts.has_id(names_, w) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// The C spelling of a name that is a C word or the runtime's.
+pub func escape_c_word = (string name, out string) {
+	return (if !in_library && dicts.has_id(
+		clashing_words,
+		strs.find_place(name),
+	) -> "nmw_\{name}" else -> "_nomen_\{name}")
+}
+
+// Give the build the names of the program's globals. One that C's headers
+// declare (`var y1`) is escaped, with every local that shares its name.
+pub func set_escaped_globals = (int names_) {
+	var brief1 = LentStrs(id = 0)
+	escaped_globals = add_strs(
+		dicts.new(),
+		brief1.hold(strs.from_places(set_escaped_globals__filter(strs.places(names_)))),
+	)
+	in_library = false
+}
+
+pub func set_escaped_globals__filter = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		if is_reserved_symbol(strs.text(list.at_or(i, 0))) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// Emit library code: it doesn't see the program's globals, and its raw bodies
+// read parameters (`index`, `free`) by their own names.
+pub func emit_library_code = (bool is_library_, func() emit_) {
+	const was_in_library = in_library
+	in_library = !(!is_library_)
+	emit_()
+	in_library = was_in_library
+}
+
+pub func c_function_name = (string name, out string) {
+	if !in_library && dicts.has_id(escaped_globals, strs.find_place(name)) {
+		return "nmg_\{name}"
+	}
+	if !in_library && dicts.has_id(prefixed_names, strs.find_place(name)) {
+		return "nmw_\{name}"
+	}
+	if dicts.has_id(C_CONFLICTS, strs.find_place(name)) || is_c_word(name) {
+		return escape_c_word(name)
+	}
+	return name.copy()
+}

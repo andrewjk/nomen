@@ -1,0 +1,225 @@
+import System
+import nodes
+import runtime
+
+// Trait-default binding — the derive migration (the Comptime II backlog's
+// "migrate the hardcoded derives onto `#for`" item).
+//
+// A trait default whose body references `Self` (the conformer) cannot be
+// emitted at the trait level — `META.info(#self)` and the `#for` walk over
+// its fields only mean something once the conformer is known. So the three
+// derive traits (`Stringable` / `Equatable` / `Hashable` in core/System)
+// carry their derivations as REFLECTION DEFAULTS, and conformance binds
+// the default: a struct that conforms and does not supply the method gets
+// a per-conformer clone, with `Self` substituted for the struct's name and
+// the deferred `#for` unrolling at the clone's own check. That is the same
+// deferral/expand shape the monomorphizer applies to generic bodies (R2:
+// generated code is ordinary AST to the checker — the clone is checked,
+// never stamped). The old checker synthesis (the retired auto_derive builders) is
+// gone; a hand-written method still wins, and a field that cannot derive
+// (`field.get(self).to_string()` resolving to nothing) is now a per-field
+// compile error in the generated body instead of a silent skip.
+// Whether a trait default body binds `Self` — a `Self` value node anywhere
+// in the body (the `META.info(#self)` chains and the `#for` iterables) or a
+// `Self`-typed parameter (`eq`'s `other`). Such a default is deferred at
+// the trait (R3: `Self` joins the function's type params) and expanded per
+// conformer.
+pub func uses_comptime_self = (int func_, out bool) {
+	if uses_comptime_self__some(node_shared_pool.at(func_).params) {
+		return true
+	}
+	const int list = node_shared_pool.at(func_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const stmt_ = ints.at(list, i)
+		if uses_comptime_self__visit(mixed.node(stmt_)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func uses_comptime_self__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (type_pool.at((node_pool.at(p).type_ as int)).name as int) == N_1144 {
+			return true
+		}
+	}
+	return false
+}
+
+pub func uses_comptime_self__visit = (int node, out bool) {
+	if !mixed.truthy(node) || mixed.kind_at(node) != N_object {
+		return false
+	}
+	const n = mixed.as_node(node)
+	if (node_pool.at(n).node_type as int) == N_value && (node_pool.at(n).value_text as int) == N_1144 {
+		return true
+	}
+	const list = object_links(mixed.node(n))
+	var i = 0
+	while i < list.length; i += 1 {
+		const value = list.at_or(i, 0)
+		switch {
+			case mixed.is_array(value) {
+				const list2 = mixed.items(value)
+				const lent_list2 = LentInts(id = list2)
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const item = ints.at(list2, i2)
+					if uses_comptime_self__visit(item) {
+						return true
+					}
+				}
+			}
+			case mixed.truthy(value) && mixed.kind_at(value) == N_object && object_has(
+				value,
+				N_node_type,
+			) {
+				if uses_comptime_self__visit(value) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Bind the reflection defaults of every trait `struct` conforms to: clone
+// each `Self`-bearing default body with `Self` → the struct's name, and
+// push the clone as a struct method UNLESS the struct supplies its own.
+// The clone is left UNCHECKED — check_struct_node's method walk checks it
+// (the `#for` unrolls there, `META.info(Name)` chains resolve, and every
+// ownership/last-use analysis runs on the generated body like on
+// hand-written code). Returns the clones so a caller that will not run a
+// later struct check (monomorphized structs) can check them itself.
+//
+// Monomorphized structs (source_type_args) are skipped here — they
+// materialize mid-check, when no struct walk will follow; monomorphize
+// binds and checks them explicitly.
+pub func bind_trait_defaults = (int struct_, int status, mv out List<int>) {
+	if node_extra_pool.at(struct_).is_generic || struct_node_pool.at(struct_).is_simple_type {
+		return List<int>()
+	}
+	if strs.text(node_pool.at(struct_).name).starts_with("_Tuple_") || strs.text(node_pool.at(struct_).name).starts_with("_Anon_") {
+		return List<int>()
+	}
+	if has_number(ints.length_or_none(struct_node_pool.at(struct_).source_type_args)) {
+		return List<int>()
+	}
+	var bound = List<int>()
+	{
+		var i = 0
+		while i < strs.length(node_extra_pool.at(struct_).traits); i += 1 {
+			const trait_ = check_trait_conformance__find(status_pool.at(status).traits, struct_, i)
+			if trait_ == 0 || strs.length(node_shared_pool.at(trait_).type_params) > 0 {
+				continue
+			}
+			const int list = node_extra_pool.at(trait_).functions
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const trait_func = ints.at(list, i2)
+				// Conformance without a hand-written method binds the default.
+				if (function_node_pool.at(trait_func).has_body as int) != TRI_TRUE {
+					continue
+				}
+				if !uses_comptime_self(trait_func) {
+					continue
+				}
+				if bind_trait_defaults__find(
+					node_extra_pool.at(struct_).functions,
+					trait_func,
+				) != 0 {
+					continue
+				}
+				bound.push(bind_default_clone(trait_, trait_func, struct_, status))
+			}
+
+		}
+	}
+	return mv bound
+}
+
+pub func bind_trait_defaults__find = (int list, int trait_func, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(trait_func).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Clone one trait default onto its conformer with `Self` substituted.
+pub func bind_default_clone = (int trait_, int trait_func, int struct_, int status, out int) {
+	const substitution = dicts.set_id(dicts.new(), N_1144, node_pool.at(struct_).name)
+	const lent_substitution = LentDict(id = substitution)
+	const cloned = clone_node(trait_func)
+	// The trait default is private (trait functions default to private);
+	// as a struct method it must be callable like any other method.
+	put_node_visibility(cloned, N_pub)
+	// The specialization belongs to the CONFORMER's namespace: the derived
+	// body resolves the struct's own fields and types, which live in the
+	// struct's namespace, not the trait's (docs/SCOPING.md).
+	put_node_namespace(cloned, node_shared_pool.at(struct_).namespace)
+	put_node_file_id(cloned, node_shared_pool.at(struct_).file_id)
+	put_node_type_params(cloned, strs.new())
+	put_node_is_generic(cloned, false)
+	put_node_return_type(
+		cloned,
+		substitute_type(node_shared_pool.at(cloned).return_type, substitution),
+	)
+	const int list = node_shared_pool.at(cloned).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		substitute_param_signature(param, substitution)
+	}
+	// The trait's `self` param is typed as the trait name at parse; the
+	// synthesized method belongs to the struct, so field access on `self`
+	// must resolve against the struct's storage.
+	const self_param_ = bind_default_clone__find(node_shared_pool.at(cloned).params)
+	if self_param_ != 0 {
+		node_pool.edit(self_param_).type_ = new_type(node_pool.at(struct_).name) as int32
+	}
+	// The deferred comptime pieces resolve against the concrete conformer
+	// now, so the clone's own check sees ordinary AST: the `#for` iterable
+	// names the struct, and `META.info(#self)` chains (including inside the
+	// arm, where the comptime `if`s fold) rewrite to literals. The same
+	// order the monomorphizer applies to a specialized clone.
+	substitute_pragma_iterables(node_shared_pool.at(cloned).statements, substitution)
+	rewrite_meta_name_chains(node_shared_pool.at(cloned).statements, status, substitution)
+	// The clone's nodes keep their TRAIT-source positions, so a compile
+	// error inside the derived body points into the library file; the
+	// marker lets the checker's diagnostics say what happened instead.
+	function_node_pool.edit(cloned).is_trait_default_binding = true
+	ints.push(node_extra_pool.at(struct_).functions, cloned)
+	return cloned
+}
+
+pub func bind_default_clone__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if parameter_node_pool.at(p).is_self_param {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Bind the reflection defaults for every registered struct — the
+//  block-level pre-pass (after gather_structs, before the walk), so a
+//  field whose type is a later-declared conformer resolves against that
+//  struct's bound clone. Idempotent: a re-run finds the method present.
+pub func bind_trait_defaults_for_all = (int status) {
+	const int list = status_pool.at(status).structs
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const struct_ = ints.at(list, i)
+		const unused = bind_trait_defaults(struct_, status)
+	}
+}

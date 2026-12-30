@@ -1,0 +1,97 @@
+import System
+import nodes
+import runtime
+
+// A by-value heap `Array<T>` parameter is a `struct Array_<T>*` (header,
+// then elements). A non-heap argument — a stack local `T a[N]`, or a raw
+// `T[]` / `...T` param lowered to `T *xs` — would pass the bare element
+// pointer, and the callee reads `xs[1]` as the length (`xs + xs` inside a
+// function taking `int[] xs`). The checker copies a stack local into a heap
+// temp, but a raw param has no length until a call site stamps one, so it
+// reaches the build bare. Wrap each such argument in a header temp, as a
+// non-heap Array receiver is (array_receiver_wrap).
+//
+// The temps must outlive the call, so they're declared in a statement
+// expression around it: emit `prefix` before the call, each wrapped
+// argument's text from `args` in its place, and `; })` after the call.
+// `params[i]` is the callee parameter that `args[i]` binds.
+pub func array_arg_wraps = (int args, int params, int status, out int) {
+	if params == 0 {
+		return 0
+	}
+	var prefix = ""
+	const wrapped = dicts.brief(dicts.new())
+	{
+		var i = 0
+		while i < ints.length(args); i += 1 {
+			const param = ints.at(params, i)
+			if param == 0 || parameter_node_pool.at(param).is_self_param || parameter_node_pool.at(param).is_variadic {
+				continue
+			}
+			if parameter_node_pool.at(param).is_ref || type_pool.at(node_pool.at(param).type_).is_ref || type_is_view(node_pool.at(param).type_) == TRI_TRUE {
+				continue
+			}
+			if (type_pool.at((node_pool.at(param).type_ as int)).storage_kind as int) != N_heap_array || type_pool.at((node_pool.at(param).type_ as int)).elem != 0 {
+				continue
+			}
+			const arg = ints.at(args, i)
+			if (node_pool.at(arg).node_type as int) != N_value {
+				continue
+			}
+			const int name_place = node_pool.at(arg).value_text
+			const name = strs.text(name_place).copy()
+			const arg_type = type_from_value_node__build_c_type_from_value_node(arg)
+			if type_is_array(arg_type) != TRI_TRUE || type_is_array_heap(arg_type) == TRI_TRUE || type_is_view(arg_type) == TRI_TRUE || type_pool.at(arg_type).elem != 0 {
+				continue
+			}
+			if (type_pool.at(arg_type).name as int) != (type_pool.at((node_pool.at(param).type_ as int)).name as int) {
+				continue
+			}
+			if dicts.has_id(status_pool.at(status).heap_array_vars, name_place) {
+				continue
+			}
+			var length = NO_STR.copy()
+			switch {
+				case dicts.has_id(status_pool.at(status).stack_array_lengths, name_place) {
+					length = strs.text(dicts.get_id(
+						status_pool.at(status).stack_array_lengths,
+						name_place,
+					)).copy()
+				}
+				case type_pool.at(arg_type).length != 0 {
+					const saved = begin_code_scratch(status)
+					build_node(type_pool.at(arg_type).length, status)
+					length = end_code_scratch(status, mv saved)
+				}
+				case dicts.has_id(status_pool.at(status).function_variadic_params, name_place) {
+					length = "_\{name}_len"
+				}
+			}
+			if !has_text(length) {
+				continue
+			}
+			const saved2 = begin_code_scratch(status)
+			status_pool.edit(status).suppress_dereference = true
+			build_node(arg, status)
+			status_pool.edit(status).suppress_dereference = false
+			const src = end_code_scratch(status, mv saved2)
+			const mono = "Array_\{strs.text(type_pool.at((node_pool.at(param).type_ as int)).name)}"
+			const elem_c = c_type(strs.text(type_pool.at(arg_type).name))
+			const id = keep(
+				ref status_pool.edit(status).label_counter,
+				(if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1,
+			)
+			const wrap_ = "_arga_\{id}"
+			const bytes = "\{length} * sizeof(\{elem_c})"
+			// A runtime length can't size a struct member (no VLA members): use a
+			// flat byte buffer with the header at its start, as the receiver does.
+			prefix += "char \{wrap_}[sizeof(struct \{mono}) + \{bytes}]; " + "((struct \{mono}*)\{wrap_})->_vt = 0; ((struct \{mono}*)\{wrap_})->length = \{length}; " + "memcpy(\{wrap_} + sizeof(struct \{mono}), \{src}, \{bytes}); "
+			const unused = dicts.set_id(wrapped, i, strs.place("(struct \{mono}*)\{wrap_}"))
+
+		}
+	}
+	if dicts.size(wrapped) == 0 {
+		return 0
+	}
+	return make_prefix_args_rec_prefix_args(prefix = strs.place("({ \{prefix}"), args = wrapped)
+}

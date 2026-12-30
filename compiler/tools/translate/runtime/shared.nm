@@ -336,6 +336,15 @@ pub mv struct Ints {
 		return made
 	}
 
+	/** An array of these values. **/
+	pub func list = (ref self { arrays, spare }, ...int values, out int) {
+		const made = self.new()
+		for value of values {
+			self.arrays.push(made, value)
+		}
+		return made
+	}
+
 	/** Append and return the array, to build a literal. **/
 	pub func with = (ref self { arrays, spare }, int id, int value, out int) {
 		self.arrays.push(id, value)
@@ -728,6 +737,24 @@ pub mv struct Strs {
 		self.match_starts.set_or_panic(id, start)
 	}
 
+	/** An array of these texts. **/
+	pub func list = (ref self { arrays, spare, texts, slots }, ...string values, out int) {
+		const made = self.new()
+		for value of values {
+			self.push(made, value)
+		}
+		return made
+	}
+
+	/** An array of the texts at these places. **/
+	pub func of_places = (ref self { arrays, spare }, ...int values, out int) {
+		const made = self.new()
+		for value of values {
+			self.arrays.push(made, value)
+		}
+		return made
+	}
+
 	pub func with = (ref self { arrays, spare, texts, slots }, int id, string value, out int) {
 		self.push(id, value)
 		return id
@@ -1019,7 +1046,7 @@ func hash_int = (int key, out int) {
 	return (mixed ^ (mixed >> 29)) & 0x7FFFFFFFFFFFFFFF
 }
 
-func hash_str = (string key, out int) => (key.hash() & 0x7FFFFFFFFFFFFFFF) as int
+pub func hash_str = (string key, out int) => (key.hash() & 0x7FFFFFFFFFFFFFFF) as int
 
 /**
  * A map or set that the variable holding it owns: see `Dicts`, which has those
@@ -1656,6 +1683,24 @@ pub mv struct Dicts {
 	}
 
 	pub func has_id = (self, int id, int key, out bool) => self.find_id(id, key) >= 0
+
+	/** A set of these keys. **/
+	pub func of_keys = (ref self, ...int keys, out int) {
+		const made = self.new()
+		for key of keys {
+			const entry = self.entry_id(made, key)
+		}
+		return made
+	}
+
+	/** A map from each key to the value after it. **/
+	pub func of_pairs = (ref self, ...int pairs, out int) {
+		const made = self.new()
+		for i of 0..(pairs.length / 2) {
+			self.store(made, self.entry_id(made, pairs.at_or_panic(2 * i)), pairs.at_or_panic(2 * i + 1))
+		}
+		return made
+	}
 
 	/** Add to a set, and return the set. **/
 	pub func add_id = (ref self, int id, int key, out int) {

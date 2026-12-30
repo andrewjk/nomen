@@ -1,0 +1,32 @@
+import System
+
+// __nomen_future_complete's listener walk: after the future is marked done.
+pub const RACE_COMPLETE_NOTIFY = "\twhile (listeners) {\n\t\tstruct nomen_race_link *next = listeners->next;\n\t\t__nomen_race_notify(listeners->race, f);\n\t\tfree(listeners);\n\t\tlisteners = next;\n\t}\n"
+// __nomen_future_cancel's tail: cancelling a race cancels its inputs.
+pub const RACE_CANCEL_INPUTS = "\tif (f->race_inputs) {\n\t\tpthread_mutex_lock(&f->mu);\n\t\tint n = f->race_count;\n\t\tpthread_mutex_unlock(&f->mu);\n\t\tfor (int i = 0; i < n; i++) __nomen_future_cancel(f->race_inputs[i]);\n\t}\n"
+// __nomen_future_release's last-reference tail: a race drops its inputs.
+pub const RACE_RELEASE_INPUTS = "\t\tif (f->race_inputs) {\n\t\t\tfor (int i = 0; i < f->race_count; i++) __nomen_future_release(f->race_inputs[i]);\n\t\t\tfree(f->race_inputs);\n\t\t}\n"
+// The race fields, appended to `struct nomen_future`.
+pub const RACE_FUTURE_FIELDS = "\t// Task.race (see race_runtime.ts): races listening for this future's\n\t// completion, and for a race future its inputs, how many, whether one\n\t// has finished, and the result size.\n\tstruct nomen_race_link *race_listeners;\n\tstruct nomen_future **race_inputs;\n\tint race_cap;\n\tint race_count;\n\tint race_won;\n\tint race_any;\n\tint race_finished;\n\tlong long race_size;\n"
+
+// `Task.race`, shared by the C and aarch64 runtimes (both spliced into their
+// POOL_HEADER texts).
+//
+// A race is a future no task runs: it finishes when its first input does.
+// Each input lists the race among its completion listeners; the first input
+// to complete moves its result into the race's slot, cancels the other
+// inputs and completes the race. The race holds the inputs' handle
+// references (their `Task` handles were moved in), and each listener holds a
+// reference on the race, so neither is freed while the other can still
+// reach it. The inputs stay tracked by their own `async` block, which joins
+// them as usual.
+// The listener type and the notify prototype: spliced after `struct nomen_future`.
+pub func race_runtime_decls = (out string) {
+	return "// Task.race: an input's completion listener (see __nomen_race_add).\nstruct nomen_race_link {\n\tstruct nomen_future *race;\n\tstruct nomen_race_link *next;\n};\nstatic void __nomen_race_notify(struct nomen_future *race, struct nomen_future *input);\n"
+}
+
+// The race functions: spliced after `__nomen_future_cancel`. `linkage` is
+// empty where raw asm calls them (aarch64), `static ` otherwise.
+pub func race_runtime = (string linkage, out string) {
+	return "// Task.race: a future that finishes with the first of count inputs, each\n// result size bytes (fat when it is a string); Task.any with `any`.\n\{linkage}struct nomen_future *__nomen_race_new(long long count, long long size, int fat, int any) {\n\tstruct nomen_future *r = (struct nomen_future *)calloc(1, sizeof(struct nomen_future));\n\tpthread_mutex_init(&r->mu, NULL);\n\tpthread_cond_init(&r->cv, NULL);\n\tr->cancel_flag = __nomen_cancel_cell_new();\n\tr->result_slot = calloc(1, size < 16 ? 16 : (size_t)size);\n\tr->slot_fat = fat;\n\tr->name = \"Task.race\";\n\tr->refs = 1;\n\tr->race_inputs = (struct nomen_future **)calloc(count > 0 ? (size_t)count : 1, sizeof(struct nomen_future *));\n\tr->race_cap = (int)count;\n\tr->race_size = size;\n\tr->race_any = any;\n\t// Nothing to wait for: finished at once, with the zero value.\n\tif (count <= 0) __nomen_future_complete(r);\n\treturn r;\n}\n// Task.race's handle: a new race future written into a Task's three fields.\n// `any` (Task.any, Result inputs): a failed input wins only if it finishes last.\n\{linkage}void __nomen_race_start(unsigned long long *slot, unsigned long long *cancel, unsigned long long *future, long long count, long long size, int fat, int any) {\n\tstruct nomen_future *r = __nomen_race_new(count, size, fat, any);\n\t*slot = (unsigned long long)r->result_slot;\n\t*cancel = (unsigned long long)r->cancel_flag;\n\t*future = (unsigned long long)r;\n}\n// Add an input. The race takes over the reference the input's handle held.\n// Added after the race was already won, the input is cancelled at once.\n\{linkage}void __nomen_race_add(struct nomen_future *r, struct nomen_future *in) {\n\tif (!r || !in) return;\n\tpthread_mutex_lock(&r->mu);\n\tint won = r->race_won;\n\tif (r->race_count < r->race_cap) r->race_inputs[r->race_count++] = in;\n\t// The inputs share one result type: the race frees an unread result as\n\t// they would.\n\tif (!r->slot_free) r->slot_free = in->slot_free;\n\tr->refs++; // the listener's reference\n\tpthread_mutex_unlock(&r->mu);\n\tpthread_mutex_lock(&in->mu);\n\tint done = in->done;\n\tif (!done) {\n\t\tstruct nomen_race_link *l = (struct nomen_race_link *)malloc(sizeof(struct nomen_race_link));\n\t\tl->race = r;\n\t\tl->next = in->race_listeners;\n\t\tin->race_listeners = l;\n\t}\n\tpthread_mutex_unlock(&in->mu);\n\tif (done) {\n\t\t__nomen_race_notify(r, in);\n\t} else if (won) {\n\t\t__nomen_future_cancel(in);\n\t}\n}\n// An input finished: the first one wins. Its result moves into the race's\n// slot (its own cell is zeroed, so neither its release nor an unread-error\n// check sees it again), the other inputs are cancelled, and the race\n// completes. Under Task.any a failed input (a Result's `fail`, tag 1) wins\n// only as the last to finish; an earlier one keeps its result, which its own\n// release frees. Drops the listener's reference either way.\nstatic void __nomen_race_notify(struct nomen_future *r, struct nomen_future *in) {\n\tpthread_mutex_lock(&r->mu);\n\tr->race_finished++;\n\tint failed = r->race_any && in->result_slot && *(int *)in->result_slot == 1;\n\tint first = !r->race_won && (!failed || r->race_finished >= r->race_cap);\n\tif (first) r->race_won = 1;\n\tint n = r->race_count;\n\tpthread_mutex_unlock(&r->mu);\n\tif (first) {\n\t\tif (in->result_slot && r->result_slot && r->race_size > 0) {\n\t\t\tmemcpy(r->result_slot, in->result_slot, (size_t)r->race_size);\n\t\t\tmemset(in->result_slot, 0, (size_t)r->race_size);\n\t\t}\n\t\tfor (int i = 0; i < n; i++) {\n\t\t\tif (r->race_inputs[i] != in) __nomen_future_cancel(r->race_inputs[i]);\n\t\t}\n\t\t__nomen_future_complete(r);\n\t}\n\t__nomen_future_release(r);\n}\n"
+}

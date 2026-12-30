@@ -1,0 +1,371 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Operators that can't fail, so where they run can't be seen.
+pub var SAFE_OPS = 0
+pub var SCALAR_OPS = 0
+pub var root_name_sets = 0
+
+pub func init_build_c_build_short_circuit = () {
+	var brief1 = LentStrs(id = 0)
+	SAFE_OPS = add_strs(dicts.new(), brief1.hold(text_split("+ - * & | ^ == != < <= > >=", " ")))
+	var brief2 = LentStrs(id = 0)
+	SCALAR_OPS = add_strs(
+		dicts.new(),
+		brief2.hold(text_split("+ - * / % & | ^ << >> == != < <= > >= && ||", " ")),
+	)
+	root_name_sets = dicts.new()
+}
+
+// Build a condition's `a && f(i - 1)`, which the checker lowered to an `if` so
+// that `f`'s argument temp stays with it, as C's own operator:
+//
+//     (a && f((long long)(i - 1L)))
+//
+// A temp that a call could change the meaning of stays one, ahead of its operand:
+//
+//     (a && ({ long long _param_0 = g(i); f(_param_0); }))
+//
+// Joining the arms through a flag instead (build_flow_value_expr) hides the
+// test from clang, which then keeps the branches: a loop scanning a string
+// ran 4 times slower for it.
+//
+// Only for operands with nothing to clean up: scalars, and calls taking plain
+// names or scalars. Returns false, having built nothing, for any other.
+pub func build_short_circuit = (int node, int status, out bool) {
+	if (node_pool.at(node).node_type as int) != N_if {
+		return false
+	}
+	const iff = node
+	const right = right_operand(iff)
+	if right == 0 || !is_plain__build_c_build_short_circuit(iff, status) {
+		return false
+	}
+	status_pool.edit(status).code += "("
+	build_operand__build_c_build_short_circuit(node_shared_pool.at(iff).condition, status)
+	const text_39 = " \{strs.text(if_else_node_pool.at(iff).short_circuit)} "
+	status_pool.edit(status).code += text_39
+	build_operand__build_c_build_short_circuit(right, status)
+	status_pool.edit(status).code += ")"
+	return true
+}
+
+// The arm holding `b`: one `let`, with `b`'s temps on it or inside it.
+pub func right_operand = (int iff, out int) {
+	if !has_name(if_else_node_pool.at(iff).short_circuit) || if_else_node_pool.at(iff).lazy_scope {
+		return 0
+	}
+	const arm = (if (if_else_node_pool.at(iff).short_circuit as int) == N_985 -> (if_else_node_pool.at(iff).if_branch as int) else -> (node_shared_pool.at(iff).else_branch as int))
+	if ints.length_or_none(node_shared_pool.at(arm).statements) != 1 || (node_pool.at(ints.at(
+		node_shared_pool.at(arm).statements,
+		0,
+	)).node_type as int) != N_let {
+		return 0
+	}
+	return ints.at(node_shared_pool.at(arm).statements, 0)
+}
+
+pub func build_operand__build_c_build_short_circuit = (int node, int status) {
+	const value = (if (node_pool.at(node).node_type as int) == N_let -> (node_pool.at(node).value as int) else -> node)
+	var brief1 = LentInts(id = 0)
+	const temps = build_operand__build_c_build_short_circuit__filter(
+		brief1.hold(collect_allocations(
+			node,
+			make_collect_allocations_options_let_values(let_values = true),
+		)),
+		status,
+	)
+	if temps.length == 0 {
+		build_node(value, status)
+		return
+	}
+	const in_place = build_operand__build_c_build_short_circuit__filter_2(temps, node, status)
+	var i = 0
+	while i < in_place.length; i += 1 {
+		const t = in_place.at_or(i, 0)
+		const unused = dicts.add_id(
+			(if status_pool.at(status).emitted_allocations != 0 -> (status_pool.at(status).emitted_allocations as int) else -> keep_id(
+				ref status_pool.edit(status).emitted_allocations,
+				dicts.new(),
+			)),
+			mixed.node(t),
+		)
+		const unused2 = dicts.set_id(
+			(if status_pool.at(status).in_place_temps != 0 -> (status_pool.at(status).in_place_temps as int) else -> keep_id(
+				ref status_pool.edit(status).in_place_temps,
+				dicts.new(),
+			)),
+			node_pool.at(t).name,
+			t,
+		)
+	}
+	if in_place.length == temps.length {
+		build_node(value, status)
+	} else {
+		const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+		status_pool.edit(status).scoped_declarations = enter_c_scope(status) as int32
+		status_pool.edit(status).code += "({ "
+		emit_allocations(node, status)
+		build_node(value, status)
+		status_pool.edit(status).code += "; })"
+		leave_c_scope(status)
+		status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+	}
+	var i2 = 0
+	while i2 < in_place.length; i2 += 1 {
+		const t2 = in_place.at_or(i2, 0)
+		const unused3 = dicts.delete_id(
+			status_pool.at(status).in_place_temps,
+			node_pool.at(t2).name,
+		)
+	}
+}
+
+pub func build_operand__build_c_build_short_circuit__filter = (
+	int list,
+	int status,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const a = ints.at(list, i)
+		if !dicts.has_id(status_pool.at(status).emitted_allocations, mixed.node(a)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func build_operand__build_c_build_short_circuit__filter_2 = (
+	List<int> list,
+	int node,
+	int status,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if can_build_in_place(node_pool.at(t).value, node, status) {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// Whether a temp's value is the same wherever in `operand` it is worked out:
+// arithmetic on literals and on locals that no call in `operand` can write. A
+// closure copies the scalars it captures, so only a `ref` argument or a
+// method's receiver can be written.
+pub func can_build_in_place = (int value, int operand, int status, out bool) {
+	var names_ = Dict()
+	if has_number(ints.length_or_none(node_shared_pool.at(value).allocations)) || !reads_locals(
+		value,
+		status,
+		ref names_,
+	) {
+		return false
+	}
+	return !may_write(operand, names_)
+}
+
+// Collects the locals `node` reads; false if it does anything else.
+pub func reads_locals = (int node, int status, ref Dict names_, out bool) {
+	if has_number(ints.length_or_none(node_shared_pool.at(node).allocations)) {
+		return false
+	}
+	match (node_pool.at(node).node_type as int) {
+		case N_grouped {
+			return reads_locals(node_pool.at(node).value, status, ref names_)
+		}
+		case N_op {
+			{
+				const op = node
+				return dicts.has_id(
+					SAFE_OPS,
+					operation_node_pool.at(op).op,
+				) && reads_locals(node_pool.at(op).left_value, status, ref names_) && reads_locals(node_pool.at(op).right_value, status, ref names_)
+			}
+		}
+		case N_value {
+			{
+				const int value_place = node_pool.at(node).value_text
+				const value = strs.text(value_place).copy()
+				const int type_ = node_pool.at(node).type_
+				const decl_key = node_pool.at(node).decl_key
+				if is_int_literal(value) {
+					return true
+				}
+				if !is_plain_scalar__build_c_build_short_circuit(type_) {
+					return false
+				}
+				const is_local = (!(!mixed.truthy(decl_key)) || !(!build_value_node__some(
+					node_shared_pool.at((status_pool.at(status).current_function as int)).params,
+					value_place,
+				))) && !dicts.has_id(status_pool.at(status).function_ref_params, value_place) && !dicts.has_id(status_pool.at(status).closure_env, value_place) && !dicts.has_id(root_names(status_pool.at(status).root), value_place)
+				if is_local {
+					names_.add_id(value_place)
+				}
+				return is_local
+			}
+		}
+		case _ {
+		}
+	}
+	return false
+}
+
+pub func may_write = (int node, Dict names_, out bool) {
+	if (node_pool.at(node).node_type as int) == N_func_call || (node_pool.at(node).node_type as int) == N_access_func {
+		if has_number(ints.length_or_none(node_extra_pool.at(node).ref_param_indices)) {
+			return true
+		}
+	}
+	if (node_pool.at(node).node_type as int) == N_access {
+		const int access = node_pool.at(node).access
+		const int target = node_pool.at(node).target
+		if (node_pool.at(access).node_type as int) == N_access_func && (node_pool.at(target).node_type as int) == N_value && names_.has_id(node_pool.at(target).value_text) {
+			return true
+		}
+	}
+	var brief1 = LentInts(id = 0)
+	return may_write__some(brief1.hold(child_nodes(node)), names_)
+}
+
+pub func may_write__some = (int list, Dict names_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if may_write(c, names_) {
+			return true
+		}
+	}
+	return false
+}
+
+// The file-scope variables, which any function can write.
+pub func root_names = (int root, out int) {
+	var names_ = dicts.get_id(root_name_sets, root)
+	if names_ == 0 {
+		names_ = dicts.new()
+		const int list = node_shared_pool.at(root).statements
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const s = ints.at(list, i)
+			if (node_pool.at(s).node_type as int) == N_declare {
+				const unused = dicts.add_id(names_, node_pool.at(s).name)
+			}
+		}
+		const unused2 = dicts.set_id(root_name_sets, root, names_)
+	}
+	return names_
+}
+
+pub func is_plain_scalar__build_c_build_short_circuit = (int type_, out bool) {
+	return type_ != 0 && is_scalar_type(type_pool.at(type_).name) && type_is_array(type_) != TRI_TRUE && !type_pool.at(type_).is_nullable && !type_pool.at(type_).is_ref && type_is_view(type_) != TRI_TRUE && !type_pool.at(type_).is_pointer
+}
+
+// Whether `node` and its temps are scalars, reading only names and fields.
+pub func is_plain__build_c_build_short_circuit = (int node, int status, out bool) {
+	var brief1 = LentInts(id = 0)
+	const temps = (if node_shared_pool.at(node).allocations != 0 -> (node_shared_pool.at(node).allocations as int) else -> brief1.hold(ints.new()))
+	if !is_plain__build_c_build_short_circuit__every(temps, status) {
+		return false
+	}
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			return is_plain_name(node)
+		}
+		case N_let {
+			return is_plain__build_c_build_short_circuit(node_pool.at(node).value, status)
+		}
+		case N_grouped {
+			return is_plain__build_c_build_short_circuit(node_pool.at(node).value, status)
+		}
+		case N_op {
+			{
+				const op = node
+				return dicts.has_id(
+					SCALAR_OPS,
+					operation_node_pool.at(op).op,
+				) && is_plain_scalar__build_c_build_short_circuit(node_pool.at(op).type_) && is_plain__build_c_build_short_circuit(node_pool.at(op).left_value, status) && is_plain__build_c_build_short_circuit(node_pool.at(op).right_value, status)
+			}
+		}
+		case N_if {
+			{
+				const right = right_operand(node)
+				return right != 0 && is_plain__build_c_build_short_circuit(
+					node_shared_pool.at(node).condition,
+					status,
+				) && is_plain__build_c_build_short_circuit(right, status)
+			}
+		}
+		case N_func_call {
+			{
+				const call = node
+				return is_plain_scalar__build_c_build_short_circuit(node_pool.at(call).type_) && is_plain__build_c_build_short_circuit__every_2(
+					node_shared_pool.at(call).params,
+					status,
+				)
+			}
+		}
+		case N_access {
+			{
+				const access = node
+				if !is_plain__build_c_build_short_circuit(node_pool.at(access).target, status) {
+					return false
+				}
+				if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+					return true
+				}
+				if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_func {
+					return false
+				}
+				const int call2 = node_pool.at(access).access
+				return is_plain_scalar__build_c_build_short_circuit(node_pool.at(call2).type_) && !has_number(dicts.size_or_none(node_extra_pool.at(call2).swap_params)) && is_plain__build_c_build_short_circuit__every_2(
+					node_shared_pool.at(call2).params,
+					status,
+				)
+			}
+		}
+		case _ {
+		}
+	}
+	return false
+}
+
+pub func is_plain__build_c_build_short_circuit__every_each = (int status, int t, out bool) {
+	const decl = t
+	return (node_pool.at(t).node_type as int) == N_declare && is_plain_scalar__build_c_build_short_circuit(node_pool.at(decl).type_) && node_extra_pool.at(decl).swap_ == 0 && node_pool.at(decl).value != 0 && is_plain__build_c_build_short_circuit(
+		node_pool.at(decl).value,
+		status,
+	)
+}
+
+pub func is_plain__build_c_build_short_circuit__every = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if !(is_plain__build_c_build_short_circuit__every_each(status, ints.at(list, i))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func is_plain__build_c_build_short_circuit__every_2 = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if !(is_plain__build_c_build_short_circuit(p, status)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func is_plain_name = (int value, out bool) {
+	return !(node_shared_pool.at(value).is_moved || value_node_pool.at(value).unwrap_source != 0 || value_node_pool.at(value).takes_temp || value_node_pool.at(value).is_owned_chain_temp || value_node_pool.at(value).moves_payload || value_node_pool.at(value).is_case_move)
+}

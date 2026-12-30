@@ -1,0 +1,31 @@
+import System
+import runtime
+
+pub func expect = (string value, int status, bool advance = true, out bool) {
+	if parse_status_pool.at(status).i < ints.length(parse_status_pool.at(status).tokens) {
+		const token = token_pool.at(ints.at(
+			parse_status_pool.at(status).tokens,
+			parse_status_pool.at(status).i,
+		)).value.copy()
+		if token == value {
+			parse_status_pool.edit(status).i += (if advance -> 1 else -> 0)
+			return true
+		} else {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"expected_token",
+				"Expected \{value}",
+				get_index(status),
+			)
+		}
+	} else {
+		const last = ints.last(parse_status_pool.at(status).tokens)
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"expected_token",
+			"Expected token",
+			(if last != 0 -> token_pool.at(last).i + token_pool.at(last).value.length else -> 0),
+		)
+	}
+	return false
+}

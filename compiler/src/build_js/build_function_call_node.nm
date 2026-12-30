@@ -1,0 +1,294 @@
+import System
+import build_aarch64::utils
+import build_common
+import check::utils
+import runtime
+
+// Emit a JS expression for a call node:
+//  - interpolation helpers (`_string_interpolate_N[_kinds]`) → `__interp`;
+//  - enum case constructions → tagged object literals;
+//  - struct constructors → the `<Struct>_init` factory;
+//  - library containers (List/Map/Box/StringBuilder) → their JS values;
+//  - free/nested functions → the checker's emission label (with `ref`
+//    arguments boxed and copied back).
+pub func build_function_call_node__build_js_build_function_call_node = (
+	int node,
+	int status,
+	out string
+) {
+	const name = strs.text(node_pool.at(node).name).copy()
+	// `Thread(fn(args))` / `Coroutine(fn(args))`: the native construction packs a
+	// deferred call. JS has no scheduler, so the thunk is stored and run
+	// synchronously by `.start()` / `.detach()` (see the runtime helpers).
+	if function_call_node_pool.at(node).is_thread_ctor || function_call_node_pool.at(node).is_fiber_ctor {
+		const first = ints.at(node_shared_pool.at(node).params, 0)
+		const call = (if (node_pool.at(first).node_type as int) == N_func_call -> "() => (\{expr(first, status)})" else -> "() => (\{expr(first, status)}())")
+		return "({ __task: \{call}, __result: undefined, __zero: \{zero_js_value(node_extra_pool.at(node).function_return_type)}, __done: false, started: false, $type: __spawn_methods })"
+	}
+	if is_interp_name(name) {
+		const parts_ = parse_interp_name(name)
+		const int kinds = arity_kinds_rec_pool.at(parts_).kinds
+		const pattern = expr(ints.at(node_shared_pool.at(node).params, 0), status)
+		var brief1 = LentInts(id = 0)
+		const args = build_method_call__map(
+			brief1.hold(ints.slice(node_shared_pool.at(node).params, 1)),
+			status,
+		)
+		const lent_args = LentStrs(id = args)
+		const kind_string = (if kinds != 0 -> strs.join(
+			kinds,
+			"",
+		) else -> "s".repeat(strs.length(args)))
+		const rest = (if strs.length(args) != 0 -> ", \{strs.join(args, ", ")}" else -> "")
+		return "__interp(\{pattern}, \"\{kind_string}\"\{rest})"
+	}
+	// Enum case construction, including the shorthand `.ok(x)` the checker
+	// rewrites to the flattened `Enum_case` name.
+	if node_extra_pool.at(node).is_enum_shorthand {
+		const args2 = build_method_call__map(node_shared_pool.at(node).params, status)
+		const lent_args2 = LentStrs(id = args2)
+		const hit = find_enum_case(status_pool.at(status).enums, name)
+		if hit != 0 {
+			return enum_case_value(
+				enum_node_case_index_rec_pool.at(hit).enum_node,
+				enum_node_case_index_rec_pool.at(hit).case_index,
+				args2,
+				status,
+			)
+		}
+		const enum_node = build_function_call_node__build_js_build_function_call_node__find(
+			status_pool.at(status).enums,
+			node,
+		)
+		if enum_node != 0 {
+			const case_name = text_replace(
+				regexes.replace(regex(1042, "^\\.", ""), name, ""),
+				"\{strs.text(node_pool.at(enum_node).name)}_",
+				"",
+			)
+			const case_index = get_enum_case_index__find_index(
+				node_extra_pool.at(enum_node).cases_list,
+				strs.find_place(case_name),
+			)
+			if case_index != (-1) {
+				return enum_case_value(enum_node, case_index, args2, status)
+			}
+		}
+	}
+	if node_extra_pool.at(node).written_order != 0 {
+		return in_written_order(
+			node,
+			0,
+			status,
+			(
+				int a0,
+				out string
+			) => build_function_call_node__build_js_build_function_call_node__each(node, status),
+		)
+	}
+	return build_call(node, status)
+}
+
+pub func build_function_call_node__build_js_build_function_call_node__find = (
+	int list,
+	int node,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at((node_pool.at(node).type_ as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_function_call_node__build_js_build_function_call_node__each = (
+	int node,
+	int status,
+	out string
+) {
+	return build_call(node, status)
+}
+
+pub func build_call = (int node, int status, out string) {
+	const int name_place = node_pool.at(node).name
+	const name = strs.text(name_place).copy()
+	const struct_ = structs_named(status_pool.at(status).structs, name_place).at_or(0, 0)
+	if struct_ != 0 {
+		return with_field_overrides(node, struct_constructor(node, struct_, status), status)
+	}
+	// Library containers (List/Map/Box/StringBuilder) map onto JS values.
+	const args = build_method_call__map(node_shared_pool.at(node).params, status)
+	const lent_args = LentStrs(id = args)
+	const library = library_constructor(name, args)
+	if library != NO_STR {
+		return library.copy()
+	}
+	// A System-library struct constructed from Nomen code is lowered on
+	// demand (its checked body is ordinary Nomen). Natively modeled types
+	// (List/Map/StringBuilder/…) are handled above; primitives never get here.
+	const library_struct = build_call__find(status_pool.at(status).library_structs, name_place)
+	if library_struct != 0 {
+		return with_field_overrides(
+			node,
+			library_struct_constructor(node, library_struct, args, status),
+			status,
+		)
+	}
+	// The C library's decimal parser is a trivial native helper.
+	if name_place == N_parse_int && strs.length(args) == 1 {
+		return "__parse_int(\{strs.at(args, 0)}, 64, true)"
+	}
+	// A free library function: emit its body on demand.
+	if (node_shared_pool.at((node_pool.at(node).resolved_function as int)).is_library as int) == TRI_TRUE {
+		queue_library_function(node_pool.at(node).resolved_function, status)
+	}
+	// A free (or nested) function call: `ref` arguments are boxed and copied
+	// back by the wrapper.
+	const label = function_label((if node_pool.at(node).resolved_function != 0 -> (node_pool.at(node).resolved_function as int) else -> node))
+	const label_held = label.copy()
+	return call_with_refs(
+		status,
+		node_shared_pool.at(node).params,
+		node_extra_pool.at(node).ref_param_indices,
+		(int a0, out string) => build_call__each(label_held, a0),
+	)
+}
+
+pub func build_call__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if name == (node_pool.at(s).name as int) && !is_native_library_type(strs.text(node_pool.at(s).name)) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_call__each = (string label, int arg_exprs, out string) {
+	return "\{label}(\{strs.join(arg_exprs, ", ")})"
+}
+
+// A hand-written `#init` takes `self`; the checker's synthesized positional
+//  initializer (`#init = (field, …)`) does not, and the field factory covers
+//  it.
+pub func init_has_self = (int func_, out bool) {
+	return parameter_node_pool.at(ints.at(node_shared_pool.at(func_).params, 0)).is_self_param
+}
+
+// A user struct's constructor expression.
+pub func struct_constructor = (int node, int struct_, int status, out string) {
+	const args = build_method_call__map(node_shared_pool.at(node).params, status)
+	const lent_args = LentStrs(id = args)
+	// The field-wise `#init` a synthesized `copy()` builds with
+	// (copy_synthesis): the defaulted object with the given fields set.
+	if function_node_pool.at(node_pool.at(node).resolved_function).is_copy_shell_init {
+		const sets = strs.join_places(
+			struct_constructor__map(
+				node_shared_pool.at((node_pool.at(node).resolved_function as int)).params,
+				args,
+			),
+			" ",
+		)
+		return "(() => { const __self = \{struct_zero_object(struct_, status)}; \{sets} return __self; })()"
+	}
+	// A user `#init` constructor: build the zeroed object and run the
+	// resolved init body (the field-based factory skips the body).
+	if (node_pool.at((node_pool.at(node).resolved_function as int)).name as int) == N_983 && init_has_self(node_pool.at(node).resolved_function) {
+		const inits = struct_constructor__filter(node_extra_pool.at(struct_).functions)
+		const index = list_index_of(inits, node_pool.at(node).resolved_function)
+		// `ref` arguments are boxed like any call's: the init body's prologue
+		// unboxes them (`let input = __ref_input.v`).
+		if index != (-1) {
+			return call_with_refs(
+				status,
+				node_shared_pool.at(node).params,
+				node_extra_pool.at(node).ref_param_indices,
+				(int a0, out string) => struct_constructor__each(struct_, index, status, a0),
+			)
+		}
+	}
+	const label = (if node_extra_pool.at(node).mangled_name != 0 -> strs.text(node_extra_pool.at(node).mangled_name).copy() else -> init_label(strs.text(node_pool.at(node).name)))
+	return "\{label}(\{strs.join(args, ", ")})"
+}
+
+pub func struct_constructor__map = (int list, int args, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		const i2 = i
+		made.push(strs.place("__self.\{strs.text(node_pool.at(p).name)} = \{strs.at(args, i2)};"))
+	}
+	return mv made
+}
+
+pub func struct_constructor__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const func_ = ints.at(list, i)
+		if (if (node_pool.at(func_).name as int) == N_983 && (function_node_pool.at(func_).has_body as int) == TRI_TRUE && !node_extra_pool.at(func_).is_generic -> init_has_self(func_) else -> false) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func struct_constructor__each = (
+	int struct_,
+	int index,
+	int status,
+	int arg_exprs,
+	out string
+) {
+	return struct_init_expression(struct_, index, arg_exprs, status)
+}
+
+// A System-library struct's constructor expression (lowered on demand).
+pub func library_struct_constructor = (
+	int node,
+	int library_struct,
+	int args,
+	int status,
+	out string
+) {
+	// A user-declared `#init` body runs from a construction IIFE. A
+	// synthesized positional `#init` (no `self`) is the field factory.
+	if (node_pool.at((node_pool.at(node).resolved_function as int)).name as int) == N_983 && init_has_self(node_pool.at(node).resolved_function) {
+		queue_library_method(library_struct, node_pool.at(node).resolved_function, status)
+		const label = library_method_label(library_struct, node_pool.at(node).resolved_function)
+		const args_text = (if strs.length(args) != 0 -> ", \{strs.join(args, ", ")}" else -> "")
+		return "(() => { const __self = \{struct_zero_object(library_struct, status, false)}; \{label}(__self\{args_text}); return __self; })()"
+	}
+	queue_library_init(library_struct, status)
+	return "\{init_label(strs.text(node_pool.at(node).name))}(\{strs.join(args, ", ")})"
+}
+
+// `[ .. T(args), f = v ]`: the constructed object with the validated
+//  overrides written over its defaults (after `#init`, as natively).
+pub func with_field_overrides = (int node, string constructed, int status, out string) {
+	if !has_number(ints.length_or_none(function_call_node_pool.at(node).field_overrides)) {
+		return constructed.copy()
+	}
+	return override_fields(constructed, function_call_node_pool.at(node).field_overrides, status)
+}
+
+// The object `base` with `overrides` written over its fields.
+pub func override_fields = (string base, int overrides, int status, out string) {
+	const sets = strs.join_places(override_fields__map(overrides, status), " ")
+	return "(() => { const __o = \{base}; \{sets} return __o; })()"
+}
+
+pub func override_fields__map = (int list, int status, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		made.push(strs.place("__o.\{strs.text(node_pool.at(o).name)} = \{expr(node_pool.at(o).value, status)};"))
+	}
+	return mv made
+}

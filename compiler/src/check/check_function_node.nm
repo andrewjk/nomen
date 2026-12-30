@@ -1,0 +1,724 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// Param/return types an `foreign func` may marshal in this first cut.
+pub func foreign_supported_type = (int type_, out bool) {
+	if type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_is_array(type_) == TRI_TRUE {
+		return false
+	}
+	if !has_name(type_pool.at(type_).name) {
+		return false
+	}
+	const scalars = list_of(
+		N_bool,
+		N_char,
+		N_int,
+		N_int8,
+		N_int16,
+		N_int32,
+		N_int64,
+		N_uint,
+		N_uint8,
+		N_uint16,
+		N_uint32,
+		N_uint64,
+		N_float,
+		N_float32,
+		N_float64,
+	)
+	return scalars.contains(type_pool.at(type_).name) || (type_pool.at(type_).name as int) == N_string
+}
+
+pub func is_generic_func = (int func_, out bool) {
+	return strs.length(node_shared_pool.at(func_).type_params) > 0
+}
+
+pub func check_function_node = (int func_, int status) {
+	const clones_here = Clones(from = clones_made())
+	if node_shared_pool.at(func_).checked {
+		return
+	}
+	put_node_checked(func_, true)
+	add_visible_function(func_, status)
+	// Register the emission name so later nested-label uniquification (see
+	// assign_function_label) can't collide with this function. Covers the
+	// flows that never pass a block gather: monomorphized clones registered
+	// straight from check_function_call_node.
+	if status_pool.at(status).function_emission_names != 0 {
+		// A declaration lambda is named after its binding (`var func (int,
+		// out int) add10 = (x, out int) => …`), which another body may bind
+		// too: give the second its own label, as a nested function gets.
+		const int taken = status_pool.at(status).function_emission_names
+		const is_lambda = tri(function_node_pool.at(func_).is_closure)
+		if is_lambda == TRI_TRUE && !has_name(function_node_pool.at(func_).label_name) && dicts.has_id(
+			taken,
+			node_pool.at(func_).name,
+		) {
+			var suffix = 2
+			while dicts.has_id(
+				taken,
+				strs.find_place("\{strs.text(node_pool.at(func_).name)}_\{suffix}"),
+			) {
+				suffix += 1
+			}
+			function_node_pool.edit(func_).label_name = strs.place("\{strs.text(node_pool.at(func_).name)}_\{suffix}") as int32
+		}
+		const unused = dicts.add_id(
+			taken,
+			(if function_node_pool.at(func_).label_name != 0 -> (function_node_pool.at(func_).label_name as int) else -> (node_pool.at(func_).name as int)),
+		)
+	}
+	if function_node_pool.at(func_).is_foreign {
+		if strs.length(node_shared_pool.at(func_).type_params) > 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"foreign_functions_cannot_generic",
+				"foreign functions cannot be generic",
+				node_pool.at(func_).start,
+			)
+		}
+		const int list = node_shared_pool.at(func_).params
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const param = ints.at(list, i)
+			if parameter_node_pool.at(param).is_variadic {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"foreign_variadic_parameters",
+					"foreign variadic parameters are not supported yet",
+					node_pool.at(param).start,
+				)
+				continue
+			}
+			if !foreign_supported_type(node_pool.at(param).type_) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"foreign_parameter_unsupported",
+					"foreign parameter '\{strs.text(node_pool.at(param).name)}' has an unsupported type '\{strs.text(type_pool.at((node_pool.at(param).type_ as int)).name)}' (scalars and string only)",
+					node_pool.at(param).start,
+				)
+			}
+		}
+		if has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) && !foreign_supported_type(node_shared_pool.at(func_).return_type) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"foreign_return_type",
+				"foreign return type '\{strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name)}' is unsupported (scalars and string only)",
+				(if function_node_pool.at(func_).return_type_start != NO_INT -> function_node_pool.at(func_).return_type_start else -> node_pool.at(func_).start),
+			)
+		}
+	}
+	// A body mixing companion-C ('#c') raw blocks with regular statements is
+	// a backend divergence, not a style question: the aarch64 backend routes
+	// the whole function to the C companion (the concatenation of the raw
+	// blocks) and would silently drop the rest, while the C backend compiles
+	// it normally (the Spinner flag bug). Rejected here so the gap is never
+	// silent — before the generic early-return, so clones re-report it too.
+	const mixed_body = find_use_c_mixed_body(func_)
+	if mixed_body != 0 {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"function_mixes_companion",
+			(if (use_c_mixed_body_pool.at(mixed_body).dropped as int) == N_statement -> "Function '\{strs.text(node_pool.at(func_).name)}' mixes companion-C raw blocks with Nomen statements — the aarch64 backend replaces the whole body with the raw blocks and would drop the statements" else -> (if (use_c_mixed_body_pool.at(mixed_body).dropped as int) == N_1138 -> "Function '\{strs.text(node_pool.at(func_).name)}' mixes companion-C raw blocks with inline raw code — the aarch64 backend replaces the whole body with the raw blocks and would drop the assembly" else -> "Function '\{strs.text(node_pool.at(func_).name)}' has a companion-C (#raw(\"c\")) block nested inside control flow — the aarch64 backend emits the body as assembly and silently drops block-scope C; move the block into its own companion-C function and pass values as parameters")),
+			use_c_mixed_body_pool.at(mixed_body).start,
+		)
+	}
+	if is_generic_func(func_) {
+		put_node_is_generic(func_, true)
+		return
+	}
+	// Stage-5 coverage guard (replaces the tag-era "no aarch64 block found"
+	// backend error): a raw-only implementation whose every `#if` arm folded
+	// away leaves an EMPTY body on this target — callers would `bl` into
+	// nothing. Runs before the generic early-return so specialization
+	// clones re-report it too, matching the mixed-body rejection's
+	// precedent.
+	//
+	// The JS backend is exempt: it consumes neither native dialect (raw
+	// nodes are ignored wholesale — see build_js), so a raw-only function
+	// has no JS arm by design, not by a missing `#if`. Raw arms are
+	// therefore written target-explicitly (`#if META.arch == "aarch64"`, no
+	// `else`), and a `#raw` arm under a non-existent condition is a JS
+	// no-op rather than an error.
+	if (status_pool.at(status).arch as int) != N_js && !function_node_pool.at(func_).body_skipped && has_number(function_node_pool.at(func_).folded_away_raws) && (function_node_pool.at(func_).has_body as int) == TRI_TRUE && ints.length(node_shared_pool.at(func_).statements) == 0 {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"function_no_implementation",
+			"Function '\{strs.text(node_pool.at(func_).name)}' has no implementation for this target — every raw block arm was folded away; add an arm for META.arch == \"\{(if status_pool.at(status).arch != 0 -> strs.text(status_pool.at(status).arch).copy() else -> "c")}\"",
+			node_pool.at(func_).start,
+		)
+	}
+	// A library function nothing live names (dead_library.ts) is neither checked
+	// nor built. Its signature isn't checked either: that would instantiate the
+	// generics it names (`List<string>`), methods and all. A copy of the function
+	// carries the mark too (clone_node).
+	if function_node_pool.at(func_).body_skipped {
+		return
+	}
+	const visible = visible_globals(func_, status)
+	const whole_status = with_status_values(copy_status(status), visible)
+	const function_status = clone_status(whole_status)
+	release_status(whole_status)
+	if visible != (status_pool.at(status).values as int) {
+		ints.release(visible)
+	}
+	// A nested function (or lambda) begins a fresh statement scope: the
+	// allocations hoisted in the ENCLOSING expression must not be absorbed
+	// into the nested body — nor cleared from the enclosing statement's
+	// pending list. `clone_status` deliberately SHARES the array for block
+	// clones (if/while bodies stay in the same function), so entering a
+	// function must reset it. Without this, a lambda argument in a
+	// non-first interpolation slot swallowed the preceding argument's
+	// hoisted `_param_N` declaration into its own body while the outer
+	// statement kept only the reference (aarch64 emitted `adr xN, _param_N`
+	// and clang rejected it).
+	status_pool.edit(function_status).allocations = ints.new() as int32
+	// Moved-variable facts are FUNCTION-scoped flow facts keyed by bare
+	// name: a nested function (or lambda) starts with none of the
+	// enclosing scope's moves — its locals are a fresh name space, and a
+	// capture's move is recorded explicitly by the capture pass
+	// (utils/captures.ts). Inheriting the enclosing set made every
+	// same-named local in any later-checked function (the library's `n`,
+	// `s`, …) look moved. Block clones (if/while/match bodies) DO inherit
+	// — they stay in the same function.
+	status_pool.edit(function_status).moved_variables = 0
+	status_pool.edit(function_status).move_donor_nodes = 0
+	// Deferred return-bounds are likewise name-keyed to the enclosing
+	// function's declarations; a fresh function must not consume (or be
+	// fed by) the caller's pending entries.
+	status_pool.edit(function_status).pending_return_bounds = 0
+	// A lambda or nested function runs later, not while an enclosing
+	// `with` holds its lock: taking the same lock in its body is fine. (Unless
+	// it is a task that the `async` block inside that `with` waits for.)
+	status_pool.edit(function_status).with_targets = ((if runs_in_started_task(
+		func_,
+		status,
+	) -> (if status_pool.at(status).locks_held_by_async != 0 -> strs.duplicate(status_pool.at(status).locks_held_by_async) else -> 0) else -> 0)) as int32
+	status_pool.edit(function_status).locks_held_by_async = 0
+	status_pool.edit(function_status).started_task = 0
+	if !function_node_pool.at(func_).is_closure {
+		status_pool.edit(function_status).loop_borrows = 0
+	}
+	// Unsafe context: an `unsafe func` body is one big unsafe region —
+	// `ptr T` values, `p[i]` indexing and pointer casts are legal in it.
+	status_pool.edit(function_status).in_unsafe = !(!function_node_pool.at(func_).is_unsafe)
+	// Everything inherited from the enclosing scope (now cloned into our
+	// `values`) is a capture target: a closure lambda may capture it (recorded
+	// by check_value_node), while a plain nested function still may not
+	// reference any of those names. Record the boundary so check_value_node can
+	// tell the two apart. For a top-level function the enclosing `values` is
+	// empty, so the base is 0.
+	status_pool.edit(function_status).function_value_base = ints.length(status_pool.at(function_status).values)
+	// Only a closure lambda can capture (CLOSURE.md Phase 2); a
+	// plain nested function or a non-lambda function clears the hook so outer
+	// references keep erroring.
+	status_pool.edit(function_status).enclosing_closure = ((if function_node_pool.at(func_).is_closure -> func_ else -> 0)) as int32
+	status_pool.edit(function_status).outer_closures = ((if function_node_pool.at(func_).is_closure && status_pool.at(status).enclosing_closure != 0 -> ints.with(
+		ints.duplicate(status_pool.at(status).outer_closures),
+		make_closure_value_base_rec_closure_value_base(
+			closure = (status_pool.at(status).enclosing_closure as int),
+			value_base = status_pool.at(status).function_value_base,
+		),
+	) else -> 0)) as int32
+	if function_node_pool.at(func_).is_closure && function_node_pool.at(func_).captures == 0 {
+		function_node_pool.edit(func_).captures = ints.new() as int32
+	}
+	// Declared-effect context (FIELD_EFFECTS.md): the body's verification
+	// resolves the current `ref` parameters through the owning function.
+	status_pool.edit(function_status).current_function = func_ as int32
+	// Seed the write-tracking entry for every `ref` parameter before the body
+	// runs. A parameter that is never written through (not even by a
+	// forwarded mutable borrow) is an idle reference — the warning pass lints
+	// it. Library internals and bodyless declarations (trait signatures,
+	// foreign functions) have no body-level intent to judge.
+	if (function_node_pool.at(func_).has_body as int) == TRI_TRUE && (node_shared_pool.at(func_).is_library as int) != TRI_TRUE {
+		const int list2 = node_shared_pool.at(func_).params
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const param2 = ints.at(list2, i2)
+			if parameter_node_pool.at(param2).is_ref || type_pool.at(node_pool.at(param2).type_).is_ref {
+				const unused2 = ensure_ref_param_write(
+					function_status,
+					param2,
+					strs.text(node_pool.at(func_).name).copy(),
+				)
+			}
+		}
+	}
+	// Derived `{}` for value-struct receivers — before the body runs, so the
+	// declared-effect verification sees it (see derive_receiver_field_set).
+	derive_receiver_field_set(func_, function_status)
+	const structs_before = ints.length(status_pool.at(function_status).structs)
+	const enums_before = ints.length(status_pool.at(function_status).enums)
+	const types_before = strs.length(status_pool.at(function_status).types)
+	const int list3 = node_shared_pool.at(func_).params
+	var i3 = 0
+	while i3 < ints.length(list3); i3 += 1 {
+		const param3 = ints.at(list3, i3)
+		check_function_parameter_node(
+			param3,
+			function_status,
+			(node_shared_pool.at(func_).is_library as int) == TRI_TRUE,
+		)
+	}
+	if has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) {
+		// Composed / anonymous error sets: materialize every anonymous
+		// argument BEFORE the signature is validated — check_type_exists
+		// triggers the generic's monomorphization, so doing it after would
+		// create the Result mono over the raw "anon_enum" placeholders.
+		materialize_result_anon_slots(func_, function_status)
+		if !check_type_exists(
+			node_shared_pool.at(func_).return_type,
+			function_status,
+			function_node_pool.at(func_).return_type_start,
+		) {
+			put_node_return_type(func_, new_type(N_965))
+		} else {
+			put_node_return_type(
+				func_,
+				materialize_type(node_shared_pool.at(func_).return_type, function_status),
+			)
+			// Lockdown: `ptr T` returns are System-library-only. Note the
+			// library check runs with `in_unsafe` set for unsafe funcs, but a
+			// plain `func` returning a pointer must ALSO be allowed (the
+			// library's own convention is func + unsafe block), so gate on
+			// is_library rather than in_unsafe here.
+			if type_pool.at(node_shared_pool.at(func_).return_type).is_pointer && (node_shared_pool.at(func_).is_library as int) != TRI_TRUE {
+				add_error(
+					mixed.object(function_status, REC_STATUS),
+					"ptr_reserved",
+					"'ptr' return types are reserved for the System library — raw pointer manipulation is not available to user code",
+					(if function_node_pool.at(func_).return_type_start != NO_INT -> function_node_pool.at(func_).return_type_start else -> node_pool.at(func_).start),
+				)
+			}
+			// A nested array is heap-of-pointers at every level — the returned
+			// value is a single heap buffer pointer (its slots are row
+			// pointers), so a return transfers it like any `Array<T>` result
+			// and the caller's cleanup reclaims the rows recursively.
+			if type_is_array(node_shared_pool.at(func_).return_type) == TRI_TRUE && type_pool.at((node_shared_pool.at(func_).return_type as int)).elem != 0 {
+				const int elem = type_pool.at((node_shared_pool.at(func_).return_type as int)).elem
+				if type_is_array_heap(elem) != TRI_TRUE {
+					type_set_is_array_heap(elem, true)
+				}
+			}
+		}
+		// A generic container used only as a return type (e.g.
+		// `out List<string>` with no construction of that exact type) would
+		// never be monomorphized, leaving the signature referencing a bare
+		// incomplete struct. Materialize it here.
+		instantiate_generic_type(node_shared_pool.at(func_).return_type, function_status)
+		// A raw `T[]` return also leaves the function as a heap
+		// `struct Array_<T>*` on the C backend: materialize that mono too,
+		// or nothing defines the struct when no `Array<T>` appears elsewhere.
+		if type_is_array(node_shared_pool.at(func_).return_type) == TRI_TRUE && type_is_array_heap(node_shared_pool.at(func_).return_type) != TRI_TRUE && type_pool.at((node_shared_pool.at(func_).return_type as int)).elem == 0 && has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) {
+			const array_struct = structs_named(
+				status_pool.at(function_status).structs,
+				N_Array,
+			).at_or(0, 0)
+			if node_extra_pool.at(array_struct).is_generic {
+				var brief1 = LentInts(id = 0)
+				const unused3 = monomorphize(
+					array_struct,
+					brief1.hold(ints.with(
+						ints.new(),
+						new_type(type_pool.at((node_shared_pool.at(func_).return_type as int)).name),
+					)),
+					function_status,
+				)
+			}
+		}
+		// ERRORS_PLAN gate: only `error` enums may follow `!` — every member
+		// of the set (a single `T ! E` or a composed `T ! E1, E2`).
+		if function_node_pool.at(func_).returns_result && has_number(ints.length_or_none(function_node_pool.at(func_).result_error_types)) {
+			const int list4 = function_node_pool.at(func_).result_error_types
+			var i4 = 0
+			while i4 < ints.length(list4); i4 += 1 {
+				const member = ints.at(list4, i4)
+				if !has_name(type_pool.at(member).name) || (type_pool.at(member).name as int) == N_965 {
+					continue
+				}
+				const err_enum = member_case_name__find_last(
+					status_pool.at(function_status).enums,
+					member,
+				)
+				if !enum_node_pool.at(err_enum).is_error {
+					const shown_ = shown_errors(member, function_status)
+					add_error(
+						mixed.object(function_status, REC_STATUS),
+						"requires_error_enum",
+						"'!' requires an error enum — '\{shown_}' is not declared with 'error'; declare it `error \{shown_}` or spell Result<T, \{shown_}> explicitly",
+						(if function_node_pool.at(func_).return_type_start != NO_INT -> function_node_pool.at(func_).return_type_start else -> node_pool.at(func_).start),
+					)
+				}
+			}
+		}
+		// A struct with `view` fields may be returned if they point into what the
+		// caller lent (check_return_node). Its caller can't follow them any
+		// further through an array, a tuple or a nullable.
+		if (node_pool.at(func_).name as int) != N_983 && type_is_view(node_shared_pool.at(func_).return_type) != TRI_TRUE && !type_pool.at(node_shared_pool.at(func_).return_type).is_ref && !status_pool.at(function_status).is_library_instance && struct_has_view_fields(
+			type_pool.at((node_shared_pool.at(func_).return_type as int)).name,
+			function_status,
+		) && !can_return_view_struct(node_shared_pool.at(func_).return_type) {
+			add_error(
+				mixed.object(function_status, REC_STATUS),
+				"cannot_return_view_struct",
+				"cannot return '\{strs.text(type_pool.at((node_shared_pool.at(func_).return_type as int)).name)}' — structs with 'view' fields are scope-local, so one can only be returned on its own, not in an array, a tuple or a nullable",
+				(if function_node_pool.at(func_).return_type_start != NO_INT -> function_node_pool.at(func_).return_type_start else -> node_pool.at(func_).start),
+			)
+		}
+	}
+	// An foreign has no body to check: the backends synthesize the
+	// marshalling adapter from the signature alone.
+	if function_node_pool.at(func_).is_foreign {
+		return
+	}
+	// ERRORS_PLAN: a unit-result function (`out ! E`) falls through as
+	// SUCCESS. Append a bare `return` so the ordinary return builders emit
+	// the ok case and the destroy walk (an explicit trailing `return` in the
+	// source is equivalent; an always-returning body just gets a harmless
+	// unreachable one).
+	if function_node_pool.at(func_).returns_result && function_node_pool.at(func_).unit_result && (function_node_pool.at(func_).has_body as int) == TRI_TRUE {
+		ints.push(
+			node_shared_pool.at(func_).statements,
+			new_return_node(node_pool.at(func_).start + 1, 0),
+		)
+		put_node_has_return(func_, true)
+	}
+	// Devirtualization scan (PERF_PLAN item 11): one pass over the body for
+	// every name this function REBINDS (assignment / swap / `ref` argument —
+	// see collect_rebound_names). A trait-typed local outside this set may
+	// carry a known concrete conformer; statement-order tracking cannot
+	// substitute for it (a rebinding later in a loop body retypes earlier
+	// call sites on the next iteration).
+	status_pool.edit(function_status).devirt_rebound_names = collect_rebound_names(node_shared_pool.at(func_).statements) as int32
+	// Local `const Array<T>` literals that are only read become static data.
+	status_pool.edit(function_status).static_array_candidates = ((if has_captures(node_shared_pool.at(func_).statements) -> 0 else -> ints.new())) as int32
+	status_pool.edit(function_status).static_array_borrows = dicts.new() as int32
+	summarize_function(func_, function_status)
+	forget_globals_at_entry(func_, function_status)
+	check_block_node(func_, function_status)
+	check_destroy_views(func_, function_status)
+	promote_static_array_literals(func_, function_status)
+	// A declared length effect (`out: self.length += 1`) must hold on
+	// every path through the body — callers rely on it.
+	check_length_effects(func_, function_status)
+	check_returns_on_every_path(func_, function_status)
+	// A `ref out T` function may only return what it can lend.
+	check_return_ownership(func_, function_status)
+	// Move-captures transfer ownership of the donating local into the
+	// lambda's env (CLOSURE.md Phase 2c part 2): invalidate it in
+	// the ENCLOSING scope so a later direct use is a use-after-mv. The
+	// capture references inside the lambda body see the donor below
+	// `function_value_base`, so they are never flagged. `status` here is the
+	// enclosing status (this function was entered from it).
+	if function_node_pool.at(func_).is_closure && has_number(ints.length_or_none(function_node_pool.at(func_).captures)) {
+		const int list5 = function_node_pool.at(func_).captures
+		var i5 = 0
+		while i5 < ints.length(list5); i5 += 1 {
+			const cap = ints.at(list5, i5)
+			if !name_type_is_move_rec_pool.at(cap).is_move {
+				continue
+			}
+			record_move(strs.text(name_type_is_move_rec_pool.at(cap).name).copy(), status)
+		}
+	}
+	// Bubble up any tuple structs (and their types) materialized while
+	// checking this function's body so callers can resolve field accesses
+	// on returned tuples. Enums materialized here (anonymous enums, generic
+	// enum monomorphizations) bubble the same way so sibling statements see
+	// them in status.enums.
+	{
+		var i6 = structs_before
+		while i6 < ints.length(status_pool.at(function_status).structs); i6 += 1 {
+			const s = ints.at(status_pool.at(function_status).structs, i6)
+			if !ints.includes(status_pool.at(status).structs, s) {
+				add_visible_struct(s, status)
+			}
+
+		}
+	}
+	{
+		var i7 = enums_before
+		while i7 < ints.length(status_pool.at(function_status).enums); i7 += 1 {
+			const e = ints.at(status_pool.at(function_status).enums, i7)
+			if !ints.includes(status_pool.at(status).enums, e) {
+				ints.push(status_pool.at(status).enums, e)
+			}
+
+		}
+	}
+	{
+		var i8 = types_before
+		while i8 < strs.length(status_pool.at(function_status).types); i8 += 1 {
+			const t = strs.place_at(status_pool.at(function_status).types, i8)
+			if !strs.includes_place(status_pool.at(status).types, t) {
+				strs.push_place(status_pool.at(status).types, t)
+			}
+
+		}
+	}
+	// Return-side NRVO: when EVERY direct return of a
+	// value-struct-returning function is a bare `return <name>`, and <name>
+	// is a single local whose only reads are those returns, the binding
+	// constructs directly in the caller's sret buffer (aarch64) / the
+	// function's `_return_val` (C) and the returns copy nothing. The count
+	// discipline is forward.ts's: name-based, shadowing-conservative, over
+	// the whole function including nested bodies.
+	const int ret_type = node_shared_pool.at(func_).return_type
+	if !function_node_pool.at(func_).is_closure && has_name(type_pool.at(ret_type).name) && type_is_view(ret_type) != TRI_TRUE && type_is_array(ret_type) != TRI_TRUE && !type_pool.at(ret_type).is_ref && !type_pool.at(ret_type).is_nullable {
+		const ret_struct = in_place_arg_tree_ok__find(structs_named(
+			status_pool.at(function_status).structs,
+			type_pool.at(ret_type).name,
+		))
+		if ret_struct != 0 {
+			var returns = List<int>()
+			var seen_nodes = Dict()
+			const int list6 = node_shared_pool.at(func_).statements
+			var i9 = 0
+			while i9 < ints.length(list6); i9 += 1 {
+				const st = ints.at(list6, i9)
+				check_function_node__collect_returns(
+					ref seen_nodes,
+					func_,
+					ref returns,
+					mixed.node(st),
+				)
+			}
+			if returns.length > 0 && check_function_node__every(returns) {
+				const int name = node_pool.at((node_pool.at(returns.at_or(
+					0,
+					0,
+				)).value as int)).value_text
+				// Every return must name the SAME local: `return node` in one
+				// branch and `return leaf` in another can't both be the sret
+				// buffer (and a stray read of the other name could make the
+				// use count match by coincidence).
+				const same_name = check_function_node__every_2(returns, name)
+				// Exactly one declaration of the name (shadowing would make
+				// the stamp ambiguous), a var/const with a call initializer
+				// of exactly the return type, and no nested-function capture
+				// (a capture outlives the frame whose sret buffer the binding
+				// now IS). Other uses are fine: receiver borrows (`items.push`)
+				// never read the handle, and any read/copy/reassign inside the
+				// function sees the same storage the copy semantics gave it.
+				var decls = List<int>()
+				var seen_decls = Dict()
+				const int list7 = node_shared_pool.at(func_).statements
+				var i10 = 0
+				while i10 < ints.length(list7); i10 += 1 {
+					const st2 = ints.at(list7, i10)
+					check_function_node__collect_decls(
+						ref seen_decls,
+						func_,
+						name,
+						ref decls,
+						mixed.node(st2),
+					)
+				}
+				const decl = (if same_name && decls.length == 1 -> decls.at_or(0, 0) else -> 0)
+				// The binding must be read NOWHERE except the returns them-
+				// selves: every read lowers to emit_var_address(name), and the
+				// elided binding has no frame slot (the aarch64 address path
+				// would fall back to a global `adr` of the name). Receiver
+				// borrows count — they address the storage too.
+				const uses = value_use_count(name, func_)
+				switch {
+					case decl != 0 && !declaration_node_pool.at(decl).nrvo_sret && declaration_node_pool.at(decl).in_place_push_slot == 0 && ((node_pool.at(decl).declaration as int) == N_var || (node_pool.at(decl).declaration as int) == N_const) && (node_pool.at((node_pool.at(decl).value as int)).node_type as int) == N_func_call && (type_pool.at((node_pool.at(decl).type_ as int)).name as int) == (type_pool.at(ret_type).name as int) && uses == returns.length {
+						declaration_node_pool.edit(decl).nrvo_sret = true
+						var i11 = 0
+						while i11 < returns.length; i11 += 1 {
+							const r = returns.at_or(i11, 0)
+							return_node_pool.edit(r).nrvo_elided = true
+						}
+					}
+					case same_name && (status_pool.at(status).arch as int) == N_aarch64 {
+						const wide = nrvo_with_fields(func_, name, type_pool.at(ret_type).name)
+						const lent_wide = LentInts(id = wide)
+						if wide != 0 {
+							var i12 = 0
+							while i12 < ints.length(wide); i12 += 1 {
+								const d = ints.at(wide, i12)
+								declaration_node_pool.edit(d).nrvo_sret = true
+							}
+							var i13 = 0
+							while i13 < returns.length; i13 += 1 {
+								const r2 = returns.at_or(i13, 0)
+								return_node_pool.edit(r2).nrvo_elided = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+pub func check_function_node__collect_returns = (
+	ref Dict seen_nodes,
+	int func_,
+	ref List<int> returns,
+	int n
+) {
+	if !mixed.truthy(n) || mixed.kind_at(n) != N_object || seen_nodes.has_id(mixed.as_node(n)) {
+		return
+	}
+	seen_nodes.add_id(mixed.as_node(n))
+	if !mixed.same(n, mixed.node(func_)) && mixed.text_place(any_node_type(n)) == N_func {
+		return
+	}
+	if mixed.text_place(any_node_type(n)) == N_return {
+		returns.push(mixed.as_node(n))
+	}
+	const list = object_keys(n)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const key = strs.place_at(list, i)
+		if key == N_parent || key == N_scope {
+			continue
+		}
+		const child = object_get(n, key)
+		var brief1 = LentInts(id = 0)
+		var brief2 = LentInts(id = 0)
+		const children = (if mixed.is_array(child) -> (if mixed.has_items(child) -> mixed.items_of(child) else -> brief1.hold(mixed.items_of(child))) else -> brief2.hold(ints.with(
+			ints.new(),
+			child,
+		)))
+		var i2 = 0
+		while i2 < ints.length(children); i2 += 1 {
+			const item = ints.at(children, i2)
+			switch {
+				case mixed.truthy(item) && mixed.kind_at(item) == N_object && object_has(
+					item,
+					N_node_type,
+				) {
+					check_function_node__collect_returns(
+						ref seen_nodes,
+						func_,
+						ref returns,
+						mixed.node(mixed.as_node(item)),
+					)
+				}
+				case is_arm_record(item) {
+					// A match/switch arm is a plain record: walk its nodes.
+					const list2 = object_values(item)
+					const lent_list2 = LentInts(id = list2)
+					var i3 = 0
+					while i3 < ints.length(list2); i3 += 1 {
+						const v = ints.at(list2, i3)
+						if mixed.truthy(v) && mixed.kind_at(v) == N_object && object_has(
+							v,
+							N_node_type,
+						) {
+							check_function_node__collect_returns(
+								ref seen_nodes,
+								func_,
+								ref returns,
+								mixed.node(mixed.as_node(v)),
+							)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+pub func check_function_node__every = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, 0)
+		if !(!return_node_pool.at(r).nrvo_elided && (node_pool.at((node_pool.at(r).value as int)).node_type as int) == N_value && node_pool.at((node_pool.at(r).value as int)).value_text != 0) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func check_function_node__every_2 = (List<int> list, int name, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const r = list.at_or(i, 0)
+		if !(name == (node_pool.at((node_pool.at(r).value as int)).value_text as int)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func check_function_node__collect_decls = (
+	ref Dict seen_decls,
+	int func_,
+	int name,
+	ref List<int> decls,
+	int n
+) {
+	if !mixed.truthy(n) || mixed.kind_at(n) != N_object || seen_decls.has_id(mixed.as_node(n)) {
+		return
+	}
+	seen_decls.add_id(mixed.as_node(n))
+	if !mixed.same(n, mixed.node(func_)) && mixed.text_place(any_node_type(n)) == N_func {
+		return
+	}
+	if mixed.text_place(any_node_type(n)) == N_declare && name == (node_pool.at(mixed.as_node(n)).name as int) {
+		decls.push(mixed.as_node(n))
+	}
+	const list = object_keys(n)
+	const lent_list = LentStrs(id = list)
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const key = strs.place_at(list, i)
+		if key == N_parent || key == N_scope {
+			continue
+		}
+		const child = object_get(n, key)
+		var brief1 = LentInts(id = 0)
+		var brief2 = LentInts(id = 0)
+		const children = (if mixed.is_array(child) -> (if mixed.has_items(child) -> mixed.items_of(child) else -> brief1.hold(mixed.items_of(child))) else -> brief2.hold(ints.with(
+			ints.new(),
+			child,
+		)))
+		var i2 = 0
+		while i2 < ints.length(children); i2 += 1 {
+			const item = ints.at(children, i2)
+			switch {
+				case mixed.truthy(item) && mixed.kind_at(item) == N_object && object_has(
+					item,
+					N_node_type,
+				) {
+					check_function_node__collect_decls(
+						ref seen_decls,
+						func_,
+						name,
+						ref decls,
+						mixed.node(mixed.as_node(item)),
+					)
+				}
+				case is_arm_record(item) {
+					// A match/switch arm is a plain record: walk its nodes.
+					const list2 = object_values(item)
+					const lent_list2 = LentInts(id = list2)
+					var i3 = 0
+					while i3 < ints.length(list2); i3 += 1 {
+						const v = ints.at(list2, i3)
+						if mixed.truthy(v) && mixed.kind_at(v) == N_object && object_has(
+							v,
+							N_node_type,
+						) {
+							check_function_node__collect_decls(
+								ref seen_decls,
+								func_,
+								name,
+								ref decls,
+								mixed.node(mixed.as_node(v)),
+							)
+						}
+					}
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,47 @@
+import System
+import runtime
+
+pub func new_struct_node = (
+	int start,
+	int visibility,
+	int name,
+	int traits = 0,
+	int fields = 0,
+	int functions = 0,
+	out int
+) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "struct"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	put_node_visibility(built, visibility)
+	node_pool.edit(built).name = name as int32
+	put_node_traits(built, (if traits != 0 -> traits else -> strs.new()))
+	var brief1 = LentStrs(id = 0)
+	put_node_trait_args(
+		built,
+		ints.from_list(init__map_4(
+			(if traits != 0 -> traits else -> brief1.hold(strs.new())),
+			built,
+		)),
+	)
+	put_node_fields(built, (if fields != 0 -> fields else -> ints.new()))
+	put_node_functions(built, (if functions != 0 -> functions else -> ints.new()))
+	put_node_type_params(built, strs.new())
+	put_node_type_param_bounds(built, ints.new())
+	// TODO: String shouldn't be a simple type in all circumstances (e.g. if it is growable)
+	struct_node_pool.edit(built).is_simple_type = strs.includes_place(built_in_types, name)
+	return built
+}
+
+pub func init__map_4 = (int list, int built, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		made.push(0)
+	}
+	return mv made
+}

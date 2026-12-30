@@ -1,0 +1,173 @@
+import System
+import runtime
+
+// Build a controlling expression (an if/while/for condition or a switch-case
+// comparison) and emit it without redundant fully-wrapping outer parentheses.
+// The codegen wraps every binary operation in parens (build_default_binary),
+// so emitting the condition verbatim would read `if ((a == b))`, which clang
+// flags as -Wparentheses-equality ("equality comparison with extraneous
+// parentheses").
+//
+// The condition builds into a scratch buffer (see code_scratch.ts) — the
+// historical capture-and-rollback form rebuilt the WHOLE accumulated code
+// string (`prefix + stripped_suffix`) per condition, an O(code) copy that
+// made builds quadratic in memory.
+pub func build_condition = (int node, int status, int options = 0) {
+	const saved = begin_code_scratch(status)
+	const old_in_condition = tri(status_pool.at(status).in_condition)
+	// A condition is never the enclosing join's target: inside a value-flow
+	// `if` (`a || f(x - 1)` lowered to one) the join temp is still set, and a
+	// nested value `if` in the condition (`(a || b(…)) || c(…)`) would then
+	// build as a statement — `if (if (…`.
+	const int old_return_assign = status_pool.at(status).return_assign
+	status_pool.edit(status).in_condition = true
+	status_pool.edit(status).return_assign = 0
+	record_moves_in_place(status, func() {
+			build_condition__each(node, status)
+		})
+	status_pool.edit(status).return_assign = old_return_assign as int32
+	status_pool.edit(status).in_condition = old_in_condition == TRI_TRUE
+	// NOTE: `end_code_scratch` must run BEFORE `status.code +=` — a compound
+	// `status.code += end_code_scratch(...)` would read the EMPTY scratch on
+	// the left before the call restores the outer code, discarding it.
+	const cond = strip_outer_parens(end_code_scratch(status, mv saved))
+	const more = (if is_loop_rec_pool.at(options).is_loop -> join_loop_bounds(cond) else -> cond.copy())
+	status_pool.edit(status).code += more
+}
+
+pub func build_condition__each = (int node, int status) {
+	build_node(node, status)
+}
+
+// Build a condition, or an operand that may not run, along with the record of
+// what it moves (`if send(mv text) == 0`). Left for the end of the statement,
+// the record would land in the branch, and a path that skips the branch would
+// free `text` again.
+pub func record_moves_in_place = (int status, func() build_) {
+	var kept = NO_INT
+	var kept2 = NO_INT
+	const sets_before = (if keep(
+		ref kept,
+		strs.length_or_none(status_pool.at(status).pending_mv_owns_sets),
+	) != NO_INT -> kept else -> 0)
+	const releases_before = (if keep(
+		ref kept2,
+		strs.length_or_none(status_pool.at(status).pending_string_releases),
+	) != NO_INT -> kept2 else -> 0)
+	const start = status_pool.at(status).code.length
+	build_()
+	const after_ = list_joined(
+		strs.take_places(strs.splice(
+			status_pool.at(status).pending_mv_owns_sets,
+			sets_before,
+			strs.length(status_pool.at(status).pending_mv_owns_sets),
+			0,
+		)),
+		strs.take_places(strs.splice(
+			status_pool.at(status).pending_string_releases,
+			releases_before,
+			strs.length(status_pool.at(status).pending_string_releases),
+			0,
+		)),
+	)
+	if after_.length == 0 {
+		return
+	}
+	const built = text_slice(status_pool.at(status).code, start)
+	status_pool.edit(status).label_counter = (if status_pool.at(status).label_counter != NO_INT -> status_pool.at(status).label_counter else -> 0) + 1
+	const name = "_cond_\{status_pool.at(status).label_counter}"
+	status_pool.edit(status).code = "\{text_slice(status_pool.at(status).code, 0, start)}({ __auto_type \{name} = \{built}; \{strs.join_places(after_, " ")} \{name}; })"
+}
+
+// `a && b` → `a & b` in a loop condition made only of cheap comparisons.
+//
+// A loop over several lists tests its index against each length:
+//
+//     while (((e >= 0L) && (e < end)) && (e < g->targets.length))
+//
+// As separate exits, clang keeps a counter and a branch for each. Evaluated
+// together they are one exit, whose bounds it merges into one
+// (bench/nomen/components.nm: 14% fewer cycles).
+//
+// Every test must be an ordered comparison of locals, fields, integer
+// literals and their sums. Those have no effects and can't fail: nothing is
+// indexed, called or dereferenced through `*`, and with no `==`, `!=` or
+// bare flag among them, none is the null check a later one relies on.
+pub func join_loop_bounds = (string cond, out string) {
+	if !cond.contains(" && ") {
+		return cond.copy()
+	}
+	const operand = "\\(*-?\\w+(?:(?:->|\\.)\\w+)*(?: [+-] \\w+(?:(?:->|\\.)\\w+)*)?\\)*"
+	const test = regexes.compile("^\{operand} (?:<|<=|>|>=) \{operand}$", "")
+	return (if join_loop_bounds__every(
+		strs.take_places(text_split(cond, " && ")),
+		test,
+	) -> text_replace_all(cond, " && ", " & ") else -> cond.copy())
+}
+
+pub func join_loop_bounds__every = (List<int> list, int test, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = strs.text(list.at_or(i, 0)).copy()
+		if !(regexes.test(test, c)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Strip outer paren layers that wrap the ENTIRE expression (the opening paren
+// matches only the final character). A layer is removed only when the inner
+// text does not start with `{` — a GCC/clang statement-expression
+// `({ ... })` must keep its wrapper to stay a valid expression.
+pub func strip_outer_parens = (string expr_, out string) {
+	var code_ = text_trim(expr_)
+	while code_.length > 1 && code_.starts_with("(") && code_.ends_with(")") {
+		if !opening_paren_wraps_whole(code_) {
+			break
+		}
+		const inner = text_trim(text_slice(code_, 1, -1))
+		if inner.starts_with("{") {
+			break
+		}
+		code_ = inner.copy()
+	}
+	return code_.copy()
+}
+
+// True when the `(` at index 0 is closed by the final character. Parens
+// inside C string and char literals don't count — the condition
+// `(c == '(')` is fully wrapped (counting the literal's paren left the depth
+// unbalanced, so `if ((c == '('))` kept its extraneous parens).
+pub func opening_paren_wraps_whole = (string code_, out bool) {
+	var depth = 0
+	{
+		var i = 0
+		while i < code_.length; i += 1 {
+			const ch = text_at(code_, i)
+			if ch == "\"" || ch == "'" {
+				// Skip to the closing quote, stepping over backslash escapes.
+				{
+					i += 1
+					while i < code_.length && text_at(code_, i) != ch; i += 1 {
+						if code_at(code_, i) == 92 {
+							i += 1
+						}
+
+					}
+				}
+				continue
+			}
+			switch {
+				case ch == "(" {
+					depth += 1
+				}
+				case ch == ")" && (bump(ref depth, -1) - 1) == 0 {
+					return i == (code_.length - 1)
+				}
+			}
+
+		}
+	}
+	return false
+}

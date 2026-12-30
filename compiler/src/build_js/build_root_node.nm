@@ -1,0 +1,225 @@
+import System
+import nodes
+import runtime
+
+// Emit the program: every non-library root statement in order, then the
+// entry-point call. The System library's own declarations are skipped — the
+// JS runtime provides the supported slice of its surface (Console, Format,
+// the string/array builtins), and anything else fails loudly at the call
+// site.
+pub func build_root_node__build_js_build_root_node = (int root, int status) {
+	collect_nested_specializations(root, status)
+	var main_ = 0
+	// A variable's value may use a type declared below it, or one the checker added
+	// (`_Wrap_int_opt`), so the types come first.
+	const types = build_root_node__build_js_build_root_node__filter(node_shared_pool.at(root).statements)
+	// So may code that runs before a constant is reached (check/utils/global_order.ts).
+	var brief1 = LentInts(id = 0)
+	const ready = build_root_node__build_js_build_root_node__filter_2(
+		(if root_node_pool.at(root).ready_globals != 0 -> (root_node_pool.at(root).ready_globals as int) else -> brief1.hold(ints.new())),
+		root,
+	)
+	const rest = build_root_node__build_js_build_root_node__filter_3(
+		node_shared_pool.at(root).statements,
+		ready,
+	)
+	const list = list_joined(list_joined(types.copy(), ready), rest)
+	var i = 0
+	while i < list.length; i += 1 {
+		const statement = list.at_or(i, 0)
+		if is_library__build_js_build_root_node(statement) {
+			// Library file-scope constants (e.g. the regex engine's opcode
+			// numbers) are plain values any lowered body may reference —
+			// emit them into the library section (top-level `const` is
+			// initialized before `main()` runs).
+			if (node_pool.at(statement).node_type as int) == N_declare && (node_pool.at(statement).declaration as int) == N_const {
+				const outer_code = mv status_pool.edit(status).code swap ""
+				const outer_indent = status_pool.at(status).indent
+				status_pool.edit(status).code = ""
+				status_pool.edit(status).indent = 0
+				stmt(statement, status)
+				status_pool.edit(status).library_code += status_pool.at(status).code
+				status_pool.edit(status).code = mv outer_code
+				status_pool.edit(status).indent = outer_indent
+			}
+			continue
+		}
+		if (node_pool.at(statement).node_type as int) == N_import {
+			continue
+		}
+		if is_nested_specialization(statement, status) {
+			continue
+		}
+		if (node_pool.at(statement).node_type as int) == N_func && (node_pool.at(statement).name as int) == N_main {
+			main_ = statement
+		}
+		stmt(statement, status)
+	}
+	const args = (if main_ != 0 && ints.length(node_shared_pool.at(main_).params) > 0 -> "(__init())" else -> "()")
+	emit(status, "main\{args};")
+}
+
+pub func build_root_node__build_js_build_root_node__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if is_type(ints.at(list, i)) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func build_root_node__build_js_build_root_node__filter_2 = (
+	int list,
+	int root,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if ints.includes(node_shared_pool.at(root).statements, s) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func build_root_node__build_js_build_root_node__filter_3 = (
+	int list,
+	List<int> ready,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if !is_type(s) && !ready.contains(s) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func is_type = (int node, out bool) {
+	return list_of(N_struct, N_enum, N_trait, N_bitset).contains(node_pool.at(node).node_type)
+}
+
+pub func is_library__build_js_build_root_node = (int node, out bool) {
+	return (node_shared_pool.at(node).is_library as int) == TRI_TRUE
+}
+
+// A user specialization of a generic declared INSIDE a function body (every
+// generic in a script's implicit `main`) is appended to the root by the
+// checker, but the generic's scope — the function's local structs and
+// functions, nested in it on JS — is where its body resolves. Defer such
+// clones to build_function_node, which emits them beside their generic.
+pub func collect_nested_specializations = (int root, int status) {
+	var kept = 0
+	var kept2 = 0
+	var nested = Dict()
+	var nested_structs = Dict()
+	const int list = node_shared_pool.at(root).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const statement = ints.at(list, i)
+		if !is_library__build_js_build_root_node(statement) {
+			collect_nested_specializations__visit(ref nested, ref nested_structs, statement, 0)
+		}
+	}
+	if nested_structs.size() != 0 {
+		status_pool.edit(status).nested_struct_specializations = dicts.new() as int32
+		const int list2 = node_shared_pool.at(root).statements
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const statement2 = ints.at(list2, i2)
+			if (node_pool.at(statement2).node_type as int) != N_struct || is_library__build_js_build_root_node(statement2) {
+				continue
+			}
+			const int template = struct_node_pool.at(statement2).generic_name
+			if !has_name(template) || !nested_structs.has_id(template) {
+				continue
+			}
+			const list3 = (if keep(
+				ref kept,
+				dicts.get_id(status_pool.at(status).nested_struct_specializations, template),
+			) != 0 -> kept else -> ints.new())
+			ints.push(list3, statement2)
+			const unused = dicts.set_id(
+				status_pool.at(status).nested_struct_specializations,
+				template,
+				list3,
+			)
+		}
+	}
+	if nested.size() == 0 {
+		return
+	}
+	status_pool.edit(status).nested_specializations = dicts.new() as int32
+	const int list4 = node_shared_pool.at(root).statements
+	var i3 = 0
+	while i3 < ints.length(list4); i3 += 1 {
+		const statement3 = ints.at(list4, i3)
+		if (node_pool.at(statement3).node_type as int) != N_func || is_library__build_js_build_root_node(statement3) {
+			continue
+		}
+		const int key = function_node_pool.at(statement3).specialization_of
+		if !has_name(key) || !nested.has_id(key) {
+			continue
+		}
+		const list5 = (if keep(
+			ref kept2,
+			dicts.get_id(status_pool.at(status).nested_specializations, key),
+		) != 0 -> kept2 else -> ints.new())
+		ints.push(list5, statement3)
+		const unused2 = dicts.set_id(status_pool.at(status).nested_specializations, key, list5)
+	}
+}
+
+pub func collect_nested_specializations__visit = (
+	ref Dict nested,
+	ref Dict nested_structs,
+	int node,
+	int depth
+) {
+	if (node_pool.at(node).node_type as int) == N_func {
+		const func_ = node
+		if node_extra_pool.at(func_).is_generic && depth > 0 {
+			nested.add_id(strs.place(specialization_key(func_)))
+		}
+		const list = child_nodes(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			collect_nested_specializations__visit(ref nested, ref nested_structs, child, depth + 1)
+		}
+		return
+	}
+	if (node_pool.at(node).node_type as int) == N_struct && depth > 0 && node_extra_pool.at(node).is_generic {
+		nested_structs.add_id(node_pool.at(node).name)
+	}
+	const list2 = child_nodes(node)
+	const lent_list2 = LentInts(id = list2)
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const child2 = ints.at(list2, i2)
+		collect_nested_specializations__visit(ref nested, ref nested_structs, child2, depth)
+	}
+}
+
+pub func is_nested_specialization = (int node, int status, out bool) {
+	if (node_pool.at(node).node_type as int) == N_struct {
+		const int template = struct_node_pool.at(node).generic_name
+		return !(!has_name(template)) && !(!ints.includes(
+			dicts.get_id(status_pool.at(status).nested_struct_specializations, template),
+			node,
+		))
+	}
+	const key = (if (node_pool.at(node).node_type as int) == N_func -> strs.text(function_node_pool.at(node).specialization_of).copy() else -> NO_STR.copy())
+	return !(!has_text(key)) && !(!ints.includes(
+		dicts.get_id(status_pool.at(status).nested_specializations, strs.find_place(key)),
+		node,
+	))
+}

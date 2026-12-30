@@ -1,0 +1,155 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// The marker trait that gives a struct the Box representation (core's `BoxReferable`).
+pub const BOX_MARKER = "BoxReferable"
+
+// Whether `type_name` names a `BoxReferable` conformer — the generic `Box`
+// itself or one of its monos — whatever its `__value` shape. The shape is
+// checked where the representation is stamped (see is_box_type).
+pub func is_box_referable = (int type_name_, int structs, out bool) {
+	if !has_name(type_name_) {
+		return false
+	}
+	return !(!struct_node_pool.at(structs_named(structs, type_name_).at_or(0, 0)).is_box_wrapper)
+}
+
+// Whether `type_name` is a `Box<T>` instantiation (STRUCT_PLAN_3 B2): the
+// compiler-generated wrapper class (`Box_<T>` monos) whose single field
+// `__value` holds the pointee. Access through a box is transparent — the
+// checker rewrites `box.f` to `box.__value.f` — so user code never names
+// the wrapper field.
+//
+// Keyed on `BoxReferable` conformance (stamped as `is_box_wrapper`, which
+// monos inherit from their template), never the name: a USER struct named `Box` (SPEC's own sizing
+// example) is not mistaken for one. Shape-checked too (a wrapper is declared
+// `mv struct` with exactly one `__value` field; the checker stamps its
+// storage class at gather time — see `stamp_box_wrapper_representation`).
+// Takes the structs list structurally: callers on both the check and build
+// sides hold it on their status objects.
+pub func is_box_type = (int type_name_, int structs, out bool) {
+	if !has_name(type_name_) {
+		return false
+	}
+	const declared = is_box_type__find(structs_named(structs, type_name_))
+	if !struct_node_pool.at(declared).is_box_wrapper {
+		return false
+	}
+	return ints.length(node_extra_pool.at(declared).fields) == 1 && (node_pool.at(ints.at(
+		node_extra_pool.at(declared).fields,
+		0,
+	)).name as int) == N___value
+}
+
+pub func is_box_type__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const st = list.at_or(i, 0)
+		if node_extra_pool.at(st).is_class {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// The shape contract `BoxReferable<T>` declares: a conformer is generic and
+// holds exactly the trait's fields (`mv T __value`), spelled as the trait
+// spells them with its parameter bound to the conformance argument
+// (`mv struct Box<T> : BoxReferable<T>`). The compiler writes a box's
+// layout itself — one pointer to that value — so anything else is rejected
+// here, where the struct conforms, rather than mislaid at a use.
+pub func check_box_referable_shape = (int struct_, int trait_, int args, int status) {
+	var kept = ""
+	const shape = strs.join_places(
+		check_box_referable_shape__map(node_extra_pool.at(trait_).fields),
+		", ",
+	)
+	if !node_extra_pool.at(struct_).is_generic {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"box_trait_not_generic",
+			"'\{strs.text(node_pool.at(struct_).name)}' conforms to \{BOX_MARKER} but isn't generic — a box wraps its type parameter: 'mv struct \{strs.text(node_pool.at(struct_).name)}<T> : \{BOX_MARKER}<T>'",
+			node_pool.at(struct_).start,
+		)
+		return
+	}
+	var bound = Dict()
+	var i = -1
+	const int list = node_shared_pool.at(trait_).type_params
+	var i2 = 0
+	while i2 < strs.length(list); i2 += 1 {
+		i += 1
+		const p = strs.place_at(list, i2)
+		const int arg = type_pool.at(ints.at(args, i)).name
+		if has_name(arg) {
+			bound.set_id(p, arg)
+		}
+	}
+	const int list2 = node_extra_pool.at(trait_).fields
+	var i3 = 0
+	while i3 < ints.length(list2); i3 += 1 {
+		const required = ints.at(list2, i3)
+		const field = check_box_referable_shape__find(node_extra_pool.at(struct_).fields, required)
+		const want = (if keep_some(
+			ref kept,
+			strs.text(bound.get_id(type_pool.at((node_pool.at(required).type_ as int)).name)),
+		) -> kept.copy() else -> strs.text(type_pool.at((node_pool.at(required).type_ as int)).name).copy())
+		const matches = field != 0 && (node_pool.at(field).declaration as int) == (node_pool.at(required).declaration as int) && want == strs.text(type_pool.at((node_pool.at(field).type_ as int)).name) && !has_number(ints.length_or_none(type_pool.at((node_pool.at(field).type_ as int)).type_args)) && !type_pool.at(node_pool.at(field).type_).is_nullable && type_is_array(node_pool.at(field).type_) != TRI_TRUE
+		if !matches {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"trait_requires_declaration",
+				"'\{strs.text(node_pool.at(struct_).name)}' conforms to \{BOX_MARKER}, so it must declare '\{strs.text(node_pool.at(required).declaration)} \{want} \{strs.text(node_pool.at(required).name)}'",
+				(if node_pool.at(field).start != NO_INT -> node_pool.at(field).start else -> node_pool.at(struct_).start),
+			)
+		}
+	}
+	const int list3 = node_extra_pool.at(struct_).fields
+	var i4 = 0
+	while i4 < ints.length(list3); i4 += 1 {
+		const field2 = ints.at(list3, i4)
+		if check_box_referable_shape__some(node_extra_pool.at(trait_).fields, field2) {
+			continue
+		}
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"box_trait_cannot_hold",
+			"'\{strs.text(node_pool.at(struct_).name)}' conforms to \{BOX_MARKER}, which holds only '\{shape}' — a box is one pointer to its value, so '\{strs.text(node_pool.at(field2).name)}' has nowhere to live",
+			node_pool.at(field2).start,
+		)
+	}
+}
+
+pub func check_box_referable_shape__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		made.push(strs.place("\{strs.text(node_pool.at(f2).declaration)} \{type_name(node_pool.at(f2).type_)} \{strs.text(node_pool.at(f2).name)}"))
+	}
+	return mv made
+}
+
+pub func check_box_referable_shape__find = (int list, int required, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(required).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_box_referable_shape__some = (int list, int field, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(field).name as int) {
+			return true
+		}
+	}
+	return false
+}

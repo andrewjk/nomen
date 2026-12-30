@@ -1,0 +1,71 @@
+import System
+import runtime
+
+// Emit a while loop. The optional `; update` clause runs after each body
+//  iteration — including on `continue`, so it lowers to a `for (; cond;
+//  update)` loop rather than a `while` with the update appended to the body
+//  (JS `continue` would otherwise skip it and spin forever).
+pub func build_while_loop_node__build_js_build_while_loop_node = (int node, int status) {
+	const condition = expr(node_shared_pool.at(node).condition, status)
+	if node_extra_pool.at(node).update != 0 {
+		// The update must be emitted as an expression; Nomen updates are
+		// assignments (`i += 1`), which render as `left op right`.
+		const update = update_expression(node_extra_pool.at(node).update, status)
+		emit(status, "for (; \{condition}; \{update}) {")
+	} else {
+		emit(status, "while (\{condition}) {")
+	}
+	status_pool.edit(status).indent += 1
+	// The header runs this loop's own update, `continue` included.
+	strs.push_place(
+		(if status_pool.at(status).loop_updates_texts != 0 -> (status_pool.at(status).loop_updates_texts as int) else -> keep_id(
+			ref status_pool.edit(status).loop_updates_texts,
+			strs.new(),
+		)),
+		0,
+	)
+	emit_loop_body(status, NO_STR, func() {
+			build_while_loop_node__build_js_build_while_loop_node__each(node, status)
+		})
+	const unused = strs.pop(status_pool.at(status).loop_updates_texts)
+	status_pool.edit(status).indent -= 1
+	emit(status, "}")
+}
+
+pub func build_while_loop_node__build_js_build_while_loop_node__each = (int node, int status) {
+	const int list = node_shared_pool.at(node).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const statement = ints.at(list, i)
+		stmt(statement, status)
+	}
+}
+
+// The `; update` clause as a JS expression (no trailing semicolon).
+pub func update_expression = (int node, int status, out string) {
+	if node == 0 {
+		return ""
+	}
+	if (node_pool.at(node).node_type as int) == N_block {
+		// Temporaries are inlined here, so the block holds just the update.
+		const inner = ints.at(node_shared_pool.at(node).statements, 0)
+		const discarded = (if (node_pool.at(inner).node_type as int) == N_declare -> (node_pool.at(inner).value as int) else -> inner)
+		return update_expression(discarded, status)
+	}
+	if (node_pool.at(node).node_type as int) == N_assign {
+		const assign_ = node
+		// Like a statement assignment (build_assignment_node), the stored
+		// value wraps at the target's width: a `uint8` counter stepping past
+		// 255 must come back to 0, or the loop never meets its bound.
+		const left = expr(node_pool.at(assign_).left_value, status)
+		const right = expr(node_pool.at(assign_).right_value, status)
+		const target = stamped_type(node_pool.at(assign_).left_value)
+		const operator = (if assignment_node_pool.at(assign_).operator != 0 -> strs.text(assignment_node_pool.at(assign_).operator).copy() else -> "=")
+		if operator != "=" && operator.ends_with("=") {
+			const combined = "(\{left} \{text_slice(operator, 0, -1)} \{right})"
+			return "\{left} = \{wrap_int_expression(combined, type_pool.at(target).name)}"
+		}
+		return "\{left} = \{wrap_for_type(right, target)}"
+	}
+	return expr(node, status)
+}

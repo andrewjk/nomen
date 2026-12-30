@@ -1,0 +1,242 @@
+import System
+import runtime
+
+// Branch-over-branch inversion.
+//
+// Statement-at-a-time emission produces guard exits shaped
+//
+//     b.lt Lend_46          // skip the exit when the guard fails
+//     b    L.end_while_14   // the exit
+//   Lend_46:
+//
+// which runs two branches on the exit path and a taken branch on the
+// common path. Inverting the condition sends the conditional branch
+// straight to the exit and lets the common path fall through:
+//
+//     b.ge L.end_while_14
+//   Lend_46:
+//
+// The rule fires when a conditional branch (`b.cond`, `cbz`, `cbnz`) is
+// followed — blank and comment lines aside — by an unconditional `b L2`
+// and then a run of labels that contains the conditional's own target.
+// The label stays (other branches may name it).
+//
+// Range: `b.cond` / `cbz` / `cbnz` reach ±1 MiB where `b` reaches
+// ±128 MiB, so L2 must be defined within MAX_LINE_DISTANCE lines of the
+// branch (a few hundred KiB of code at most) — a far target or one not
+// defined in this text keeps the original pair. `tbz` / `tbnz` reach only
+// ±32 KiB, so they invert when L2 is within MAX_BIT_TEST_DISTANCE lines.
+pub var branch_invert_on = false
+pub const MAX_LINE_DISTANCE = 20000
+// `tbz` / `tbnz` reach ±32 KiB: a few KiB of lines at most.
+pub const MAX_BIT_TEST_DISTANCE = 1500
+pub var INVERSE__build_aarch64_asm_branch_invert = 0
+pub var COND_B_RE__build_aarch64_asm_branch_invert = 0
+pub var CB_RE__build_aarch64_asm_branch_invert = 0
+pub var TB_RE__build_aarch64_asm_branch_invert = 0
+pub var B_RE__build_aarch64_asm_branch_invert = 0
+pub var LABEL_RE__build_aarch64_asm_branch_invert = 0
+
+pub func init_build_aarch64_asm_branch_invert = () {
+	branch_invert_on = true
+	INVERSE__build_aarch64_asm_branch_invert = dicts.of_pairs(
+		N_eq,
+		N_ne,
+		N_ne,
+		N_eq,
+		N_lt,
+		N_ge,
+		N_ge,
+		N_lt,
+		N_gt,
+		N_le,
+		N_le,
+		N_gt,
+		N_hi,
+		N_ls,
+		N_ls,
+		N_hi,
+		N_hs,
+		N_lo,
+		N_lo,
+		N_hs,
+		N_cs,
+		N_cc,
+		N_cc,
+		N_cs,
+		N_mi,
+		N_pl,
+		N_pl,
+		N_mi,
+		N_vs,
+		N_vc,
+		N_vc,
+		N_vs,
+	)
+	COND_B_RE__build_aarch64_asm_branch_invert = regex(292, "^b\\.(\\w+) (\\S+)$", "")
+	CB_RE__build_aarch64_asm_branch_invert = regex(293, "^(cbz|cbnz) ([wx]\\d+), (\\S+)$", "")
+	TB_RE__build_aarch64_asm_branch_invert = regex(
+		294,
+		"^(tbz|tbnz) ([wx]\\d+, #\\d+), (\\S+)$",
+		"",
+	)
+	B_RE__build_aarch64_asm_branch_invert = regex(262, "^b (\\S+)$", "")
+	LABEL_RE__build_aarch64_asm_branch_invert = regex(260, "^([A-Za-z_.$][\\w.$]*):$", "")
+}
+
+pub func branch_invert_enabled = (out bool) {
+	return branch_invert_on
+}
+
+pub func set_branch_invert_enabled = (bool enabled_) {
+	branch_invert_on = enabled_
+}
+
+pub func skip_ = (string t, out bool) {
+	return t == "" || t.starts_with("//")
+}
+
+pub func invert_branch_over_branch_lines = (int input, out int) {
+	if !branch_invert_on {
+		return input
+	}
+	// Label definition lines (only plain `name:` lines count — a target must
+	// be a real local definition to be proven near).
+	var label_line = Dict()
+	var candidates = false
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const t = text_trim(strs.at(input, i))
+			const m = regexes.exec(LABEL_RE__build_aarch64_asm_branch_invert, t)
+			const lent_m = LentStrs(id = m)
+			switch {
+				case m != 0 {
+					label_line.set_id(strs.place_at(m, 1), i)
+				}
+				case !candidates && (t.starts_with("b.") || t.starts_with("cb") || t.starts_with("tb")) {
+					candidates = true
+				}
+			}
+
+		}
+	}
+	if !candidates {
+		return input
+	}
+	var out_ = 0
+	{
+		var i2 = 0
+		while i2 < strs.length(input); i2 += 1 {
+			const t2 = text_trim(strs.at(input, i2))
+			var inverted_ = 0
+			var reach = MAX_LINE_DISTANCE
+			var own_target = NO_STR.copy()
+			const cm = regexes.exec(COND_B_RE__build_aarch64_asm_branch_invert, t2)
+			const lent_cm = LentStrs(id = cm)
+			if cm != 0 {
+				const inv = dicts.get_id(
+					INVERSE__build_aarch64_asm_branch_invert,
+					strs.place_at(cm, 1),
+				)
+				if !has_name(inv) {
+					continue
+				}
+				own_target = strs.at(cm, 2).copy()
+				inverted_ = brief_held(hold(0, 0, strs.with_place(strs.new(), inv)))
+			} else {
+				const cb = regexes.exec(CB_RE__build_aarch64_asm_branch_invert, t2)
+				const tb = (if cb != 0 -> 0 else -> regexes.exec(
+					TB_RE__build_aarch64_asm_branch_invert,
+					t2,
+				))
+				switch {
+					case cb != 0 {
+						own_target = strs.at(cb, 3).copy()
+						const op = (if strs.place_at(cb, 1) == N_cbz -> "cbnz" else -> "cbz")
+						inverted_ = brief_held(hold(
+							1,
+							ints.with(ints.new(), cb),
+							strs.with_place(strs.new(), strs.place(op)),
+						))
+					}
+					case tb != 0 {
+						own_target = strs.at(tb, 3).copy()
+						const op2 = (if strs.place_at(tb, 1) == N_tbz -> "tbnz" else -> "tbz")
+						inverted_ = brief_held(hold(
+							2,
+							ints.with(ints.new(), tb),
+							strs.with_place(strs.new(), strs.place(op2)),
+						))
+						reach = MAX_BIT_TEST_DISTANCE
+					}
+					case _ {
+						continue
+					}
+				}
+			}
+			var j = i2 + 1
+			while j < strs.length(input) && skip_(text_trim(strs.at(input, j))) {
+				j += 1
+			}
+			if j >= strs.length(input) {
+				continue
+			}
+			const bm = regexes.exec(
+				B_RE__build_aarch64_asm_branch_invert,
+				text_trim(strs.at(input, j)),
+			)
+			const lent_bm = LentStrs(id = bm)
+			if bm == 0 {
+				continue
+			}
+			const far_place = strs.place_at(bm, 1)
+			const far = strs.text(far_place).copy()
+			var k = j + 1
+			var found_ = false
+			while k < strs.length(input) {
+				const u = text_trim(strs.at(input, k))
+				if skip_(u) {
+					k += 1
+					continue
+				}
+				const lm = regexes.exec(LABEL_RE__build_aarch64_asm_branch_invert, u)
+				const lent_lm = LentStrs(id = lm)
+				if lm == 0 {
+					break
+				}
+				if own_target == strs.text(strs.place_at(lm, 1)) {
+					found_ = true
+				}
+				k += 1
+			}
+			if !found_ {
+				continue
+			}
+			const def = label_line.number_id(far_place)
+			if def == NO_INT || number_abs(def - i2) > reach {
+				continue
+			}
+			if out_ == 0 {
+				out_ = strs.duplicate(input)
+			}
+			strs.set(out_, i2, call_held_s_s(inverted_, far))
+			strs.set_place(out_, j, 1)
+			i2 = j
+
+		}
+	}
+	return (if out_ != 0 -> out_ else -> input)
+}
+
+pub func invert_branch_over_branch_lines__each = (string inv, string target, out string) {
+	return "b.\{inv} \{target}"
+}
+
+pub func invert_branch_over_branch_lines__each_ = (string op, int cb, string target, out string) {
+	return "\{op} \{strs.at(cb, 2)}, \{target}"
+}
+
+pub func invert_branch_over_branch_lines__each__ = (string op, int tb, string target, out string) {
+	return "\{op} \{strs.at(tb, 2)}, \{target}"
+}

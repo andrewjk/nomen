@@ -1,0 +1,205 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// What a struct's generated constructor sets each field to: `P(3)` sets `i` to
+// `3`. Undefined for a written `#init`, which may do anything, and for a value
+// that runs code, which can't be read a second time.
+pub func fields_set_by = (int node, int status, out int) {
+	var node2 = node
+	node2 = ungroup(node2)
+	if (node_pool.at(node2).node_type as int) != N_func_call {
+		return 0
+	}
+	const call = node2
+	const struct_ = struct_made_by(call, status)
+	if struct_ == 0 {
+		return 0
+	}
+	const inits = struct_copy_ctor_args__filter(node_extra_pool.at(struct_).functions)
+	const lent_inits = LentInts(id = inits)
+	if ints.length(inits) != 1 || (function_node_pool.at(ints.at(
+		inits,
+		0,
+	)).has_body as int) == TRI_TRUE || node_extra_pool.at(call).param_names != 0 {
+		return 0
+	}
+	const params = copy_protocol_method__filter(node_shared_pool.at(ints.at(inits, 0)).params)
+	const lent_params = LentInts(id = params)
+	if ints.length(params) != ints.length(node_shared_pool.at(call).params) {
+		return 0
+	}
+	const set_ = dicts.new()
+	const int list = node_shared_pool.at(call).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = i
+		const arg = ints.at(list, i)
+		const value = without_temporary(arg, status)
+		if !only_reads(value, status) {
+			return 0
+		}
+		const unused = dicts.set_id(set_, node_pool.at(ints.at(params, i2)).name, value)
+	}
+	return set_
+}
+
+pub func struct_made_by = (int call, int status, out int) {
+	var kept = 0
+	return (if keep(
+		ref kept,
+		struct_made_by__find_last(status_pool.at(status).structs, call),
+	) != 0 -> kept else -> (if has_number(ints.length_or_none(type_pool.at((node_pool.at(call).type_ as int)).type_args)) -> list_last(structs_named(status_pool.at(status).structs, strs.find_place(mono_type_name(mixed.object(node_pool.at(call).type_, REC_TYPE))))) else -> 0))
+}
+
+pub func struct_made_by__find_last = (int list, int call, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).name as int) == (node_pool.at(call).name as int) && !node_extra_pool.at(s).is_generic {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The value of an argument that the checker moved into a variable of its own.
+pub func without_temporary = (int arg, int status, out int) {
+	var arg2 = arg
+	arg2 = ungroup(arg2)
+	if (node_pool.at(arg2).node_type as int) != N_value {
+		return arg2
+	}
+	const int name_place = node_pool.at(arg2).value_text
+	const name = strs.text(name_place).copy()
+	if !name.starts_with("_param_") {
+		return arg2
+	}
+	const temp = without_temporary__find_last(status_pool.at(status).allocations, name_place)
+	return (if node_pool.at(temp).value != 0 -> ungroup(node_pool.at(temp).value) else -> arg2)
+}
+
+pub func without_temporary__find_last = (int list, int name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const a = ints.at(list, i)
+		if (node_pool.at(a).node_type as int) == N_declare && name == (node_pool.at(a).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func only_reads = (int node, int status, out bool) {
+	var node2 = node
+	node2 = ungroup(node2)
+	match (node_pool.at(node2).node_type as int) {
+		case N_value {
+			return true
+		}
+		case N_op {
+			var brief1 = LentInts(id = 0)
+			return only_reads__every(brief1.hold(child_nodes(node2)), status)
+		}
+		case N_access {
+			{
+				const int target = node_pool.at(node2).target
+				const int access = node_pool.at(node2).access
+				return (node_pool.at(access).node_type as int) == N_access_field && only_reads(
+					target,
+					status,
+				)
+			}
+		}
+		case N_func_call {
+			return fields_set_by(node2, status) != 0
+		}
+		case _ {
+			return false
+		}
+	}
+	return false
+}
+
+pub func only_reads__every = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		if !(only_reads(child, status)) {
+			return false
+		}
+	}
+	return true
+}
+
+// `goal` with each field read of a value being made (`P(3).i`) as what it is set to (`3`).
+pub func read_constructed = (int goal, int status, out int) {
+	if (node_pool.at(goal).node_type as int) == N_op {
+		const start = node_pool.at(goal).start
+		const int op = operation_node_pool.at(goal).op
+		const int left_value = node_pool.at(goal).left_value
+		const int right_value = node_pool.at(goal).right_value
+		const int type_ = node_pool.at(goal).type_
+		const left = (if left_value != 0 -> read_constructed(left_value, status) else -> 0)
+		const right = (if right_value != 0 -> read_constructed(right_value, status) else -> 0)
+		if left == left_value && right == right_value {
+			return goal
+		}
+		return new_operation_node(start, op, left, right, type_)
+	}
+	if (node_pool.at(goal).node_type as int) != N_access {
+		return goal
+	}
+	const start2 = node_pool.at(goal).start
+	const int target = node_pool.at(goal).target
+	const int access = node_pool.at(goal).access
+	if (node_pool.at(access).node_type as int) != N_access_field {
+		return goal
+	}
+	const int name = node_pool.at(access).name
+	const owner = ungroup(read_constructed(target, status))
+	var brief1 = LentDict(id = 0)
+	const set_ = dicts.get_id(brief1.hold(fields_set_by(owner, status)), name)
+	if set_ != 0 {
+		return set_
+	}
+	if name == N_length && (node_pool.at(owner).node_type as int) == N_value {
+		const text = strs.text(node_pool.at(owner).value_text).copy()
+		if text.starts_with("\"") {
+			return new_value_node(start2, "\{string_literal_length(text)}")
+		}
+	}
+	return (if owner == target -> goal else -> new_access_node(start2, owner, access))
+}
+
+// After `place = Range(a, b)`: what is known of `a` and `b` holds for its fields. Not
+// of one read from what `place` is part of: `r = Range(1, r.lo)` read the old `lo`.
+pub func record_constructed_facts = (int place_, int value, int status) {
+	var brief1 = LentStrs(id = 0)
+	const root_place = strs.place_at(
+		brief1.hold(text_split(expr_to_string(place_, status), ".")),
+		0,
+	)
+	const root = strs.text(root_place).copy()
+	if !has_name(root_place) {
+		return
+	}
+	const list = fields_set_by(value, status)
+	const lent_list = LentDict(id = list)
+	var entry = dicts.next(list, -1)
+	while entry >= 0; entry = dicts.next(list, entry) {
+		const name = dicts.key_id(list, entry)
+		const set_ = dicts.value(list, entry)
+		if reads_place(set_, root) {
+			continue
+		}
+		const field = new_access_node(
+			node_pool.at(place_).start,
+			place_,
+			new_access_field_node(node_pool.at(place_).start, name),
+		)
+		record_field_facts(field, set_, status)
+		record_constructed_facts(field, set_, status)
+	}
+}

@@ -1,0 +1,172 @@
+import System
+import nodes
+import runtime
+
+pub func type_from_value = (
+	string value,
+	int status,
+	string qualifier = NO_STR,
+	int start = NO_INT,
+	out int
+) {
+	// `unsafe`-code generic constants: inside a generic struct's method, the
+	// per-instantiation element size and representation flags are compile-time
+	// constants named after the type parameter (`T_SIZE`, `T_NEEDS_STRDUP`,
+	// `T_FAT`). The monomorphizer substitutes them with literals; here they
+	// just need a type so the generic form of the body checks. Library-only:
+	// these expose core representation facts (element layout, string-ness),
+	// so a user generic's `T_SIZE` stays an unknown value.
+	// Literals first: they are the commonest values here, and every lookup
+	// below scans a whole table (every function, every enum) to miss them.
+	const literal_ = literal_type(value)
+	if literal_ != 0 {
+		return literal_
+	}
+	const int list = status_pool.at(status).type_params
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const tp = strs.at(list, i).copy()
+		if value == "\{tp}_SIZE" || value == "\{tp}_NEEDS_STRDUP" || value == "\{tp}_FAT" || value == "\{tp}_IS_VALUE_STRUCT" || value == "\{tp}_IS_NUMBER" || value == "\{tp}_IS_PLAIN" || value == "\{tp}_TAKES_OWNERSHIP" || value == "\{tp}_ENUM_OWNS" || value == "\{tp}_BOX_OWNS" || value == "\{tp}_HAS_COPY" || value == "\{tp}_COPY_SHARES" || value == "\{tp}_HAS_EQ" || value == "\{tp}_HAS_ORDER" {
+			const in_library_ = type_from_value__some(status_pool.at(status).stack)
+			if in_library_ {
+				if value.ends_with("_SIZE") {
+					return new_type(N_int, true)
+				}
+				return new_type(N_bool, true)
+			}
+			return new_type(1)
+		}
+	}
+	// Is it a value that's been declared in a var/const or param?
+	const decl_index = type_from_value__find_last_index(
+		status_pool.at(status).values,
+		strs.find_place(value),
+	)
+	const decl_value = (if decl_index >= 0 -> ints.at(
+		status_pool.at(status).values,
+		decl_index,
+	) else -> 0)
+	if decl_value != 0 {
+		// A reference to an ENCLOSING function's value from a closure lambda is
+		// a capture; recording here covers every reference form (reads, method
+		// receivers, assignment targets) — see check/utils/captures.ts.
+		const unused = maybe_record_capture(value, decl_value, decl_index, status, start)
+		return stack_value_pool.at(decl_value).type_
+	}
+	// Is it a declared struct/enum/bitset? Resolve by SOURCE name so a nested
+	// type on a scope-unique emission label still resolves here (and only
+	// while its declaring function is in scope).
+	const declared = resolve_declared_type(value, status, qualifier)
+	if declared != 0 {
+		return new_type(node_pool.at(declared).name)
+	}
+	var brief1 = LentInts(id = 0)
+	const func_value = ints.last(brief1.hold(functions_named(status, strs.find_place(value))))
+	if func_value != 0 {
+		return new_type(N_func)
+	}
+	// Is it an enum/bitset shorthand? (e.g. Direction_east)
+	const may_be_case = value.contains("_")
+	var brief2 = LentInts(id = 0)
+	const list2 = (if may_be_case -> (status_pool.at(status).enums as int) else -> brief2.hold(ints.new()))
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const e = ints.at(list2, i2)
+		if has_case_prefix(value, strs.text(node_pool.at(e).name)) {
+			const case_name = text_substring(value, strs.text(node_pool.at(e).name).length + 1)
+			if type_from_value__some_2(
+				node_extra_pool.at(e).cases_list,
+				strs.find_place(case_name),
+			) {
+				return new_type(node_pool.at(e).name)
+			}
+		}
+	}
+	var brief3 = LentInts(id = 0)
+	const list3 = (if may_be_case -> (status_pool.at(status).bitsets as int) else -> brief3.hold(ints.new()))
+	var i3 = 0
+	while i3 < ints.length(list3); i3 += 1 {
+		const b = ints.at(list3, i3)
+		if has_case_prefix(value, strs.text(node_pool.at(b).name)) {
+			const case_name2 = text_substring(value, strs.text(node_pool.at(b).name).length + 1)
+			if strs.includes_place(node_extra_pool.at(b).cases, strs.find_place(case_name2)) {
+				return new_type(node_pool.at(b).name)
+			}
+		}
+	}
+	return new_type(1)
+}
+
+pub func type_from_value__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const n = ints.at(list, i)
+		if (if (node_pool.at(n).node_type as int) == N_func -> (node_shared_pool.at(n).is_library as int) else -> TRI_FALSE) == TRI_TRUE {
+			return true
+		}
+	}
+	return false
+}
+
+pub func type_from_value__find_last_index = (int list, int value, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if value == (stack_value_pool.at(v).name as int) {
+			return i
+		}
+	}
+	return -1
+}
+
+pub func type_from_value__some_2 = (int list, int case_name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if case_name == (node_pool.at(c).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// The type of a literal (`null`, `true`, `"text"`, `'c'`, `42`, `1.5`), or
+//  undefined for anything else. No declared name can look like one.
+pub func literal_type = (string value, out int) {
+	switch {
+		case value == "null" {
+			const t = new_type(N_null, true)
+			type_pool.edit(t).is_nullable = true
+			return t
+		}
+		case value == "true" || value == "false" {
+			return new_type(N_bool, true)
+		}
+		case value.starts_with("\"") && value.ends_with("\"") {
+			return new_type(N_string, true)
+		}
+		case value.starts_with("'") && value.ends_with("'") {
+			return new_type(N_char, true)
+		}
+		case is_int_literal(value) {
+			return new_type(N_int, true)
+		}
+		case regexes.test(
+			regex(75, "^(\\+|-)*\\d+.\\d+([eE](\\+|-)?\\d+)?$", ""),
+			value,
+		) || regexes.test(regex(76, "^(\\+|-)*\\d+[eE](\\+|-)?\\d+$", ""), value) {
+			return new_type(N_float, true)
+		}
+	}
+	return 0
+}
+
+// Does `value` start with `name` followed by `_` (an enum/bitset case
+//  shorthand like `Direction_east`)? Allocation-free: this runs once per
+//  declared enum for every unresolved value.
+pub func has_case_prefix = (string value, string name, out bool) {
+	return value.length > (name.length + 1) && code_at(
+		value,
+		name.length,
+	) == 95 && value.starts_with(name)
+}

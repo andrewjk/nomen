@@ -1,0 +1,24 @@
+import System
+import runtime
+
+pub func new_switch_node = (
+	int start,
+	int cases = 0,
+	int else_branch = 0,
+	int return_type = 0,
+	out int
+) {
+	const cases2 = if cases == 0 -> ints.new() else -> cases
+	const built = node_pool.add(Node())
+	{
+		const node_type = "switch"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	put_node_cases_list(built, cases2)
+	put_node_else_branch(built, else_branch)
+	put_node_return_type(built, (if return_type != 0 -> return_type else -> new_type(1)))
+	put_node_has_return(built, return_type != 0)
+	return built
+}

@@ -1,0 +1,1467 @@
+import System
+import build_common
+import nodes
+import runtime
+
+pub var SCALAR_NAMES = 0
+
+pub func init_borrow = () {
+	var brief1 = LentStrs(id = 0)
+	SCALAR_NAMES = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_bool,
+			N_char,
+			N_int,
+			N_int8,
+			N_int16,
+			N_int32,
+			N_int64,
+			N_uint,
+			N_uint8,
+			N_uint16,
+			N_uint32,
+			N_uint64,
+			N_float,
+			N_float32,
+			N_float64,
+			N_byte,
+		)),
+	)
+}
+
+// Whether `node` is a `ref out` call that may lend a TEMPORARY: a `ref out`
+// function may lend any of its arguments (`at_or` lends its fallback), and a
+// temporary argument (a concatenation, an owned call result) is freed at the
+// end of the scope the call is in.
+pub func lends_temporary = (int node, out bool) {
+	if node == 0 {
+		return false
+	}
+	if (node_pool.at(node).node_type as int) == N_grouped {
+		return lends_temporary(node_pool.at(node).value)
+	}
+	const call = (if (node_pool.at(node).node_type as int) == N_func_call -> node else -> (if (node_pool.at(node).node_type as int) == N_access && (node_pool.at((node_pool.at(node).access as int)).node_type as int) == N_access_func -> (node_pool.at(node).access as int) else -> 0))
+	if call == 0 || !call_returns_borrow(mixed.node(node)) {
+		return false
+	}
+	// The receiver is lent too: an element of a temporary container
+	// (`make_list().at(0)`) dies with it.
+	if (node_pool.at(node).node_type as int) == N_access && rooted_at_temporary(node_pool.at(node).target) {
+		return true
+	}
+	var brief1 = LentInts(id = 0)
+	const params = (if node_shared_pool.at(call).params != 0 -> (node_shared_pool.at(call).params as int) else -> brief1.hold(ints.new()))
+	return lends_temporary__some(params)
+}
+
+pub func lends_temporary__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if is_temporary_value(ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a place (`t.items`, `t.rows[0]`) reads through a temporary root.
+pub func rooted_at_temporary = (int node, out bool) {
+	var root = node
+	while true {
+		switch {
+			case (node_pool.at(root).node_type as int) == N_grouped {
+				root = (node_pool.at(root).value as int)
+			}
+			case (node_pool.at(root).node_type as int) == N_index {
+				root = (node_pool.at(root).target as int)
+			}
+			case (node_pool.at(root).node_type as int) == N_access && (node_pool.at((node_pool.at(root).access as int)).node_type as int) == N_access_field {
+				root = (node_pool.at(root).target as int)
+			}
+			case _ {
+				break
+			}
+		}
+
+	}
+	return is_temporary_value(root)
+}
+
+// A non-scalar value that is freshly made (not a place, literal or borrow).
+pub func is_temporary_value = (int node, out bool) {
+	var kept = ""
+	const int t = node_pool.at(node).type_
+	if has_name(type_pool.at(t).name) && type_is_array(t) != TRI_TRUE && dicts.has_id(
+		SCALAR_NAMES,
+		type_pool.at(t).name,
+	) {
+		return false
+	}
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			// The checker hoists a non-trivial argument into a `_param_N`
+			// temp, and an owned call-result receiver into a `_recv_N` one;
+			// both are freed when the hoisting scope exits.
+			return regexes.test(
+				regex(65, "^_(param|recv)_\\d", ""),
+				strs.text(node_pool.at(node).value_text),
+			)
+		}
+		case N_index {
+			return rooted_at_temporary(node_pool.at(node).target)
+		}
+		case N_grouped {
+			return is_temporary_value(node_pool.at(node).value)
+		}
+		case N_access {
+			{
+				const access = node
+				if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+					return rooted_at_temporary(node_pool.at(access).target)
+				}
+				if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_func {
+					if dicts.has_id(
+						SCALAR_NAMES,
+						(if keep_some(
+							ref kept,
+							strs.text(type_pool.at((node_pool.at((node_pool.at(access).access as int)).type_ as int)).name),
+						) -> strs.find_place(kept) else -> 1),
+					) {
+						return false
+					}
+					return !call_returns_borrow(mixed.node(access)) || lends_temporary(access)
+				}
+				return false
+			}
+		}
+		case N_func_call {
+			return !call_returns_borrow(mixed.node(node)) || lends_temporary(node)
+		}
+		case _ {
+			return true
+		}
+	}
+	return false
+}
+
+// The scope depth a value's lifetime is rooted at, when the value is a borrow
+// whose validity depends on some owner. Returns undefined for owned values.
+//
+// Borrows arise from:
+//  - class field access (`p.a`) — borrow of `p`, taken in the current scope;
+//  - an instance method call returning a class (`list.pop()`, `arr.first()`)
+//    — borrow of the receiver, rooted at the receiver's lifetime;
+//  - an instance method call returning a `view T` (e.g. `s.slice(0, 3)`)
+//    — a non-mv slice that borrows from the receiver;
+//  - a variable that already holds one of the above.
+//
+// Constructors and static factories (`Box(1)`, `Array.with(...)`) produce owned
+// values (not borrows). A borrow may not be assigned/returned to a variable
+// declared at a shallower (outer) scope than its root depth.
+pub func borrow_depth_of = (int node, int status, out int) {
+	var kept = NO_INT
+	if (node_pool.at(node).node_type as int) == N_access {
+		const access = node
+		switch {
+			case (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+				const t = type_from_value_node(access, status)
+				if has_name(type_pool.at(t).name) && is_owning_ref_type(
+					type_pool.at(t).name,
+					status,
+				) {
+					return status_pool.at(status).scope_depth
+				}
+				// Reading a `view T` FIELD yields a non-mv slice whose validity
+				// is rooted at the struct instance it was read from (the instance's
+				// own borrow depth covers its fields' sources).
+				if type_is_view(t) == TRI_TRUE && (node_pool.at((node_pool.at(access).target as int)).node_type as int) == N_value {
+					const base = borrow_depth_of__find_last(status_pool.at(status).values, access)
+					return number_max(
+						(if stack_value_pool.at(base).borrow_depth != NO_INT -> stack_value_pool.at(base).borrow_depth else -> 0),
+						status_pool.at(status).scope_depth,
+					)
+				}
+			}
+			case (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_func {
+				const t2 = type_from_value_node(access, status)
+				const borrows_from_receiver = (is_borrowed_return(
+					t2,
+					status,
+				) && !access_function_call_node_pool.at(node_pool.at(access).access).owned_return) || is_element_load_pure_borrow(access, status)
+				if borrows_from_receiver {
+					// Instance method returning a class/view (or an element-load
+					// pure borrow) borrows from its receiver. Static calls (receiver
+					// is a type name, not a variable in scope) and constructors
+					// produce owned values.
+					if (node_pool.at((node_pool.at(access).target as int)).node_type as int) == N_value {
+						const recv = borrow_depth_of__find_last(
+							status_pool.at(status).values,
+							access,
+						)
+						if recv != 0 {
+							return (if keep(
+								ref kept,
+								(if stack_value_pool.at(recv).borrow_depth != NO_INT -> stack_value_pool.at(recv).borrow_depth else -> stack_value_pool.at(recv).decl_depth),
+							) != NO_INT -> kept else -> status_pool.at(status).scope_depth)
+						}
+						return NO_INT
+					}
+					return status_pool.at(status).scope_depth
+				}
+			}
+		}
+	}
+	if (node_pool.at(node).node_type as int) == N_value {
+		const decl = borrow_depth_of__find_last_2(status_pool.at(status).values, node)
+		return stack_value_pool.at(decl).borrow_depth
+	}
+	return NO_INT
+}
+
+pub func borrow_depth_of__find_last = (int list, int access, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at((node_pool.at(access).target as int)).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func borrow_depth_of__find_last_2 = (int list, int node, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if (stack_value_pool.at(v).name as int) == (node_pool.at(node).value_text as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The ultimate owner variable a child-group borrow is rooted in, or undefined
+// for owned values. Mirrors `borrow_depth_of`'s classification:
+//  - class field access (`p.a`) → owner is `p` (or p's own owner, transitively);
+//  - instance method returning a class (`list.pop()`) → owner is the receiver
+//    (or its owner, transitively);
+//  - a variable holding a borrow → that variable's owner.
+//
+// Constructors / static calls produce owned values (undefined). This is the
+// reverse index that `borrow_depth` lacks: it records *which* owner a borrow
+// depends on, so the borrow can be invalidated when that owner is mutated.
+pub func borrow_owner_of = (int node, int status, out string) {
+	if (node_pool.at(node).node_type as int) == N_access {
+		const access = node
+		switch {
+			case (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+				const t = type_from_value_node(access, status)
+				if has_name(type_pool.at(t).name) && is_owning_ref_type(
+					type_pool.at(t).name,
+					status,
+				) {
+					return ultimate_owner(node_pool.at(access).target, status)
+				}
+				// A `view T` field read roots at the struct variable it was read
+				// from (mirroring borrow_depth_of's field case).
+				if type_is_view(t) == TRI_TRUE {
+					return ultimate_owner(node_pool.at(access).target, status)
+				}
+			}
+			case (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_func {
+				const t2 = type_from_value_node(access, status)
+				const int call = node_pool.at(access).access
+				const borrows_from_receiver = (is_borrowed_return(
+					t2,
+					status,
+				) && !access_function_call_node_pool.at(call).owned_return) || is_element_load_pure_borrow(access, status) || (call_returns_borrow(mixed.node(call)) && (type_pool.at(t2).name as int) == N_string && type_is_array(t2) != TRI_TRUE && type_is_view(t2) != TRI_TRUE) || access_function_call_node_pool.at(call).is_element_slot_load
+				if borrows_from_receiver {
+					if (node_pool.at((node_pool.at(access).target as int)).node_type as int) == N_value {
+						const recv = borrow_depth_of__find_last(
+							status_pool.at(status).values,
+							access,
+						)
+						if recv != 0 {
+							// A static call (receiver is a type name, not a variable)
+							// returns undefined above; only a tracked receiver borrows.
+							return (if stack_value_pool.at(recv).borrowed_from != 0 -> strs.text(stack_value_pool.at(recv).borrowed_from).copy() else -> strs.text(stack_value_pool.at(recv).name).copy())
+						}
+						return NO_STR.copy()
+					}
+					// Access-path receiver (e.g. z.animals.pop()): an instance method
+					// on a field path — root the borrow at the ultimate mv var.
+					return ultimate_owner(node_pool.at(access).target, status)
+				}
+			}
+		}
+	}
+	if (node_pool.at(node).node_type as int) == N_value {
+		const decl = borrow_depth_of__find_last_2(status_pool.at(status).values, node)
+		return strs.text(stack_value_pool.at(decl).borrowed_from).copy()
+	}
+	return NO_STR.copy()
+}
+
+// Whether a method-call result type is a borrow of its receiver (rather than an
+// owned value). True for class-/trait-typed returns and for `view T` returns;
+// false for primitives, constructors, and `mv out T` (owned) returns. Traits
+// are reference types just like classes (a trait-typed value is a heap pointer
+// into someone else's HandleBuffer<Trait> slot), so an instance method returning
+// a trait borrows from its receiver the same way a class-typed return does.
+pub func is_borrowed_return = (int t, int status, out bool) {
+	if t == 0 {
+		return false
+	}
+	if type_is_view(t) == TRI_TRUE {
+		return true
+	}
+	// A heap `Array<Box<T>>` result (`xs.copy()`) is a fresh buffer: the
+	// array is named by its element, which is not what it is.
+	if (type_pool.at(t).storage_kind as int) == N_heap_array && !type_pool.at(t).is_ref {
+		return false
+	}
+	return !(!has_name(type_pool.at(t).name)) && is_owning_ref_type(type_pool.at(t).name, status)
+}
+
+// The `List<Own>.at()` pure borrow (FOLLOWUP.md): a container borrow accessor
+// (`list.at(i)` — the accessor family, non-`mv out`) whose value-struct
+// element aliases destroy-worthy state the load cannot privatize. The result
+// is a borrow of the slot's resources — rooted at the container exactly like
+// a class-typed method return, so a `ref self` call on the container
+// invalidates it, it cannot escape its scope, and it cannot transfer through
+// `mv`. Deliberately name-scoped to the accessor family: any method may
+// return a `#destroy`-bearing struct by value as an OWNED transfer.
+pub func is_element_load_pure_borrow = (int access, int status, out bool) {
+	const int func_access = node_pool.at(access).access
+	if access_function_call_node_pool.at(func_access).owned_return {
+		return false
+	}
+	if !call_returns_borrow(mixed.node(func_access)) {
+		return false
+	}
+	return loads_alias(type_from_value_node(access, status), status)
+}
+
+// Whether a value of this struct type, read out of its owner, still shares its memory.
+pub func loads_alias = (int t, int status, out bool) {
+	if !has_name(type_pool.at(t).name) || type_is_view(t) == TRI_TRUE || type_is_array(t) == TRI_TRUE {
+		return false
+	}
+	const elem = has_string_fields__find(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(t).name,
+	))
+	if elem == 0 || node_extra_pool.at(elem).is_class {
+		return false
+	}
+	return element_load_aliases_destroy_state(elem, status)
+}
+
+// Whether a `ref out` call hands out its owner's memory rather than a copy of the value.
+pub func lends_storage = (int node, int type_, int status, out bool) {
+	if !has_name(type_pool.at(type_).name) || !call_returns_borrow(mixed.node(node)) {
+		return false
+	}
+	if (type_pool.at(type_).name as int) == N_string {
+		return type_is_array(type_) != TRI_TRUE
+	}
+	return is_borrowed_return(type_, status) || loads_alias(type_, status)
+}
+
+// The field path (excluding the owner root) a borrow-expression was taken
+// through — the via-half of the (`borrowed_from`, `borrowed_via`) borrow key
+// (FIELD_EFFECTS.md). Mirrors `borrow_owner_of`'s classification:
+//  - field access (`h.data`) → "data"; deeper paths keep the full tail
+//    (`a.b.c` → "b.c");
+//  - a borrow-returning method call roots at its receiver's path
+//    (`z.animals.at(i)` → "animals"); a bare-variable receiver has no field
+//    in its path → undefined (the borrow points at the owner as a whole);
+//  - a variable holding a borrow → that variable's own path.
+//
+// Declared-effect invalidation (`invalidate_borrows_of`'s `fields`) matches
+// a declared field F against this path by exact match or path prefix
+// (`data` covers `data.items`).
+pub func borrowed_via_of = (int node, int status, out string) {
+	if (node_pool.at(node).node_type as int) == N_access {
+		const access = node
+		if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_field {
+			const tail = borrowed_via_of(node_pool.at(access).target, status)
+			if is_partial_path(node_pool.at(access).target, status) {
+				return tail.copy()
+			}
+			const field = (if node_pool.at((node_pool.at(access).access as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(access).access as int)).name).copy() else -> "")
+			return (if has_text(field) -> (if has_text(tail) -> "\{tail}.\{field}" else -> field.copy()) else -> tail.copy())
+		}
+		if (node_pool.at((node_pool.at(access).access as int)).node_type as int) == N_access_func {
+			// A borrow-returning method roots at its receiver's path, and at the
+			// field below it that its body returns, if it is always the same one.
+			// With neither, the borrow stays unstamped (conservatively
+			// invalidated by every mutator).
+			const tail2 = borrowed_via_of(node_pool.at(access).target, status)
+			const field2 = (if is_partial_path(
+				node_pool.at(access).target,
+				status,
+			) -> NO_STR.copy() else -> returned_field(access, status))
+			return (if has_text(tail2) && has_text(field2) -> "\{tail2}.\{field2}" else -> (if field2 != NO_STR -> field2.copy() else -> tail2.copy()))
+		}
+		return NO_STR.copy()
+	}
+	if (node_pool.at(node).node_type as int) == N_value {
+		const decl = borrow_depth_of__find_last_2(status_pool.at(status).values, node)
+		return strs.text(stack_value_pool.at(decl).borrowed_via).copy()
+	}
+	return NO_STR.copy()
+}
+
+// Whether the path to `node` skips a step: a call's result is somewhere below
+// its receiver, but not where (`h.nested()` may be `h.inner`), so a field
+// after it can't be added to the path. (Unless its body shows where.)
+pub func is_partial_path = (int node, int status, out bool) {
+	if (node_pool.at(node).node_type as int) == N_value {
+		const decl = borrow_depth_of__find_last_2(status_pool.at(status).values, node)
+		return !(!has_name(stack_value_pool.at(decl).borrowed_from)) && !has_name(stack_value_pool.at(decl).borrowed_via)
+	}
+	if (node_pool.at(node).node_type as int) != N_access {
+		return (node_pool.at(node).node_type as int) == N_func_call
+	}
+	const int target = node_pool.at(node).target
+	const int access = node_pool.at(node).access
+	if is_partial_path(target, status) {
+		return true
+	}
+	return (node_pool.at(access).node_type as int) == N_access_func && !has_text(returned_field(
+		node,
+		status,
+	))
+}
+
+// Whether a declared field set poisons a borrow taken via `path`. The set
+// holds top-level field names; a declared field kills the borrow when the
+// borrow's path IS that field or lives under it (`data` covers `data.x` —
+// displacing `data` displaces everything through it). Unstamped borrows are
+// poisoned regardless (conservative default).
+pub func declared_fields_cover_path = (int fields, string path, out bool) {
+	if !has_text(path) {
+		return true
+	}
+	if !has_number(strs.length_or_none(fields)) {
+		return false
+	}
+	// `[0].tag` is in the owner's own storage, which any field may be about.
+	if path.starts_with("[") {
+		return true
+	}
+	// `[` continues a path too: a declared field `items` covers borrows taken
+	// through `items[0]` (displacing the container displaces every slot).
+	return declared_fields_cover_path__some(fields, path)
+}
+
+pub func declared_fields_cover_path__some = (int list, string path, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const f2 = strs.at(list, i).copy()
+		if path == f2 || path.starts_with("\{f2}.") || path.starts_with("\{f2}[") {
+			return true
+		}
+	}
+	return false
+}
+
+// Serialize a borrow's place suffix: `[3]` for an int literal, `[i]` for a plain tracked name, nothing otherwise.
+pub func place_index_suffix = (int index, int status, out string) {
+	if index == 0 || (node_pool.at(index).node_type as int) != N_value {
+		return ""
+	}
+	const int v_place = node_pool.at(index).value_text
+	const v = strs.text(v_place).copy()
+	if regexes.test(regex(66, "^[+-]?\\d+$", ""), v) {
+		return "[\{digits_value(v, 10)}]"
+	}
+	if regexes.test(
+		regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""),
+		v,
+	) && place_index_suffix__find_last(status_pool.at(status).values, v_place) != 0 {
+		return "[\{v}]"
+	}
+	return ""
+}
+
+pub func place_index_suffix__find_last = (int list, int v, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const d = ints.at(list, i)
+		if v == (stack_value_pool.at(d).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The via for an ELEMENT BORROW of an `Indexable<T>` slot, qualified with its PLACE:
+// `ref Ship s = list.at(0)` stamps `[0]`, `h.items.at(2)` stamps
+// `items[2]` — the (field path, index) place key the place-scoped
+// invalidation matches against (borrow.ts `invalidate_borrows_of`'s `place`).
+// Returns undefined (→ the caller keeps the unqualified via) for every other
+// shape: non-element initializers, non-Indexable containers (a Map's `get_ptr`
+// slot is keyed, not indexed), and indexes that are not literals or plain
+// tracked names — those stay whole-field (conservative).
+pub func element_borrow_place_via = (int value, int status, out string) {
+	var kept = ""
+	if value == 0 || !is_element_borrow_value(value, status) {
+		return NO_STR.copy()
+	}
+	const access = value
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_func {
+		return NO_STR.copy()
+	}
+	const int call = node_pool.at(access).access
+	const container = type_from_value_node(node_pool.at(access).target, status)
+	if !is_indexable(type_pool.at(container).name, status) {
+		return NO_STR.copy()
+	}
+	const suffix = place_index_suffix(ints.at(node_shared_pool.at(call).params, 0), status)
+	if !has_text(suffix) {
+		return NO_STR.copy()
+	}
+	return "\{(if keep_some(ref kept, borrowed_via_of(value, status)) -> kept.copy() else -> "")}\{suffix}"
+}
+
+// The index of the slot of the container at `path` that a borrow points into:
+// `0` for `items[0]` or `items[0].tag` and the path `items` (`""` is the owner
+// itself). Undefined when the borrow isn't known to be in one slot of it.
+pub func slot_index = (string via, string path, out string) {
+	if !(via != NO_STR && via.starts_with("\{path}[")) {
+		return NO_STR.copy()
+	}
+	return text_slice(via, path.length + 1, via.index_of_from("]", path.length))
+}
+
+// Whether a `list.set(i, …)` call's index is PROVABLY disjoint from the
+// place an element borrow stamped: literals compare numerically; two plain
+// names discharge through recorded `!=` guard facts
+// (`StackValue.disjoint_with`). Unprovable → false → the borrow is poisoned
+// (the conservative default, identical to today's behavior).
+pub func place_index_disjoint = (string stamped, int index, int status, out bool) {
+	if index == 0 {
+		return false
+	}
+	if regexes.test(regex(67, "^-?\\d+$", ""), stamped) {
+		if (node_pool.at(index).node_type as int) == N_value {
+			const v = strs.text(node_pool.at(index).value_text).copy()
+			return (if regexes.test(
+				regex(66, "^[+-]?\\d+$", ""),
+				v,
+			) -> digits_value(v, 10) != digits_value(stamped, 10) else -> false)
+		}
+		return false
+	}
+	if (node_pool.at(index).node_type as int) != N_value {
+		return false
+	}
+	const int call_name__place = node_pool.at(index).value_text
+	const call_name_ = strs.text(call_name__place).copy()
+	if !regexes.test(regex(35, "^[A-Za-z_][A-Za-z0-9_]*$", ""), call_name_) {
+		return false
+	}
+	if call_name_ == stamped {
+		return false
+	}
+	// Different names: a recorded `!=` guard fact between them is the proof.
+	const decl = place_index_disjoint__find_last(
+		status_pool.at(status).values,
+		strs.find_place(stamped),
+	)
+	return !(!dicts.has_id(stack_value_pool.at(decl).disjoint_with, call_name__place))
+}
+
+pub func place_index_disjoint__find_last = (int list, int stamped, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if stamped == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Strip the place index from every borrow stamp naming `name` (and drop
+// `name` from every disjointness fact): the variable was reassigned (or
+// passed as a mutable ref argument), so a stamped `items[i]` no longer
+// describes which slot the borrow points into. The stamp downgrades to the
+// unqualified via — whole-field, today's conservative behavior.
+pub func downgrade_place_stamps = (string name, int status) {
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		const edges = edges_of(v)
+		const lent_edges = LentInts(id = edges)
+		if downgrade_place_stamps__some(edges, name) {
+			var brief1 = LentInts(id = 0)
+			set_edges(v, brief1.hold(downgrade_place_stamps__map(edges, name)))
+		}
+		if dicts.delete_id(
+			stack_value_pool.at(v).disjoint_with,
+			strs.find_place(name),
+		) && dicts.size(stack_value_pool.at(v).disjoint_with) == 0 {
+			stack_value_pool.edit(v).disjoint_with = 0
+		}
+	}
+}
+
+pub func downgrade_place_stamps__some = (int list, string name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (borrow_edge_pool.at(e).via != 0 && strs.text(borrow_edge_pool.at(e).via).contains("[\{name}]")) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func downgrade_place_stamps__map = (int list, string name, out int) {
+	var kept = ""
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		var brief1 = LentStrs(id = 0)
+		ints.push(
+			made,
+			with_borrow_edge_via(
+				copy_borrow_edge(e),
+				(if keep_text(
+					ref kept,
+					strs.at(
+						brief1.hold(text_split(
+							strs.text(borrow_edge_pool.at(e).via).copy(),
+							"[\{name}]",
+						)),
+						0,
+					),
+				) -> strs.place(kept) else -> 0),
+			),
+		)
+	}
+	return made
+}
+
+// Resolve an access target down to its ultimate mv variable name. Recurses
+// through field paths so `z.animals` → `z` (and `a.b.c` → `a`).
+pub func ultimate_owner = (int target, int status, out string) {
+	var kept = ""
+	if (node_pool.at(target).node_type as int) == N_value {
+		const int name_place = node_pool.at(target).value_text
+		const name = strs.text(name_place).copy()
+		const decl = ultimate_owner__find_last(status_pool.at(status).values, name_place)
+		return (if stack_value_pool.at(decl).borrowed_from != 0 -> strs.text(stack_value_pool.at(decl).borrowed_from).copy() else -> name.copy())
+	}
+	if (node_pool.at(target).node_type as int) == N_access {
+		return ultimate_owner(node_pool.at(target).target, status)
+	}
+	return (if keep_some(
+		ref kept,
+		value_from_value_node(target),
+	) -> kept.copy() else -> NO_STR.copy())
+}
+
+pub func ultimate_owner__find_last = (int list, int name, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if name == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// The owner whose child-group borrows a method-call receiver mutation
+// invalidates. A bare variable receiver (`list`, or a borrow `x`) resolves to
+// itself — mutating it threatens its own subtree, not its owner's siblings. A
+// field-path receiver (`z.animals`) has no name of its own, so it roots at the
+// base variable (`z`). Returns undefined for `self` and for static calls.
+pub func receiver_owner_of = (int target, int status, out string) {
+	if (node_pool.at(target).node_type as int) == N_value {
+		const int name_place = node_pool.at(target).value_text
+		const name = strs.text(name_place).copy()
+		if name_place == N_self {
+			return NO_STR.copy()
+		}
+		// Static call (type name, not a tracked variable) → nothing to invalidate.
+		if ultimate_owner__find_last(status_pool.at(status).values, name_place) == 0 {
+			return NO_STR.copy()
+		}
+		return name.copy()
+	}
+	if (node_pool.at(target).node_type as int) == N_access {
+		const owner = ultimate_owner(target, status)
+		if !has_text(owner) || owner == "self" {
+			return NO_STR.copy()
+		}
+		return owner.copy()
+	}
+	return NO_STR.copy()
+}
+
+// What the payload of `match value { case .x(b) … }` points into. `case_path`
+// (`some.node`) goes on the end of the path to the matched value.
+pub func payload_edges = (int value, string case_path, int status, out int) {
+	const owner = (if is_owned_scrutinee(value) -> NO_STR.copy() else -> ultimate_owner(
+		value,
+		status,
+	))
+	if !has_text(owner) {
+		return ints.new()
+	}
+	const via = (if is_partial_path(
+		value,
+		status,
+	) -> NO_STR.copy() else -> borrowed_via_of(value, status))
+	return ints.with(
+		ints.new(),
+		make_borrow_edge(
+			owner = strs.place(owner),
+			via = (if has_text(via) -> strs.place("\{via}.\{case_path}") else -> strs.place(case_path)),
+			is_element = true,
+		),
+	)
+}
+
+// Whether a declaration/assignment initializer is an ELEMENT BORROW shape: a
+// value that aliases the CONTAINER's storage rather than a deferred-reclaimed
+// class instance. Two spellings:
+//  - the checker-rewritten slot load (`ref x = c.at(i)` → `slot_ptr` /
+//    `ref v = m.get_or_panic(k)` → `get_ptr`), stamped `is_element_slot_load`;
+//  - a pure element-borrow accessor read (`is_element_load_pure_borrow` —
+//    the `List<Own>.at()` family whose load cannot privatize the element's
+//    destroy-worthy state).
+// Stamped as StackValue.is_element_borrow so the owner's REASSIGNMENT — which
+// frees the old slab eagerly (the displaced destroy) — can poison exactly
+// these, while class child-group borrows stay valid under deferred
+// reclamation.
+pub func is_element_borrow_value = (int value, int status, out bool) {
+	if value == 0 || (node_pool.at(value).node_type as int) != N_access {
+		return false
+	}
+	const access = value
+	if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_func {
+		return false
+	}
+	if access_function_call_node_pool.at(node_pool.at(access).access).is_element_slot_load {
+		return true
+	}
+	return is_element_load_pure_borrow(access, status)
+}
+
+// Mark every live ELEMENT borrow rooted at `owner` as invalidated. An element
+// borrow points INTO the owner's slab; unlike a class child-group borrow —
+// which owner reassignment keeps valid through deferred reclamation
+// (`has_live_borrow`) — the displaced mv container is destroyed eagerly at the
+// reassignment, so the borrow's storage is gone immediately. The narrower
+// companion of `invalidate_borrows_of` for the reassignment path (the `ref
+// self` receiver path keeps poisoning everything).
+pub func invalidate_element_borrows_of = (int status, string owner) {
+	const decl = invalidate_element_borrows_of__find_last(
+		status_pool.at(status).values,
+		strs.find_place(owner),
+	)
+	// (A class instance outlives the reassignment, and so do its strings.)
+	const frees_strings = !has_name(type_pool.at((stack_value_pool.at(decl).type_ as int)).name) || !is_class_type(
+		type_pool.at((stack_value_pool.at(decl).type_ as int)).name,
+		status,
+	)
+	invalidate(
+		hold(
+			0,
+			ints.with(ints.new(), if frees_strings -> 1 else -> 0),
+			strs.with_place(strs.new(), strs.place(owner)),
+		),
+		owner,
+		status,
+	)
+}
+
+pub func invalidate_element_borrows_of__find_last = (int list, int owner, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const v = ints.at(list, i)
+		if owner == (stack_value_pool.at(v).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func invalidate_element_borrows_of__dies = (
+	bool is_lent_string,
+	bool frees_strings,
+	int e,
+	out bool
+) {
+	return !(!borrow_edge_pool.at(e).is_element) || (is_lent_string && frees_strings)
+}
+
+pub func invalidate_element_borrows_of__some = (
+	int list,
+	int owner,
+	bool is_lent_string,
+	bool frees_strings,
+	out bool
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if owner == (borrow_edge_pool.at(e).owner as int) && invalidate_element_borrows_of__dies(
+			is_lent_string,
+			frees_strings,
+			e,
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func invalidate_element_borrows_of__hits = (bool frees_strings, int owner, int v, out bool) {
+	const is_lent_string = (type_pool.at((stack_value_pool.at(v).type_ as int)).name as int) == N_string && type_is_array(stack_value_pool.at(v).type_) != TRI_TRUE && type_is_view(stack_value_pool.at(v).type_) != TRI_TRUE
+	var brief1 = LentInts(id = 0)
+	return invalidate_element_borrows_of__some(
+		brief1.hold(edges_of(v)),
+		owner,
+		is_lent_string,
+		frees_strings,
+	)
+}
+
+// What `invalidate_borrows_of` tells the loops around it, for an owner that
+// nothing here borrows from: a later pass may have borrowed from it.
+pub func note_owner_changed = (int status, string owner, int fields = 0) {
+	if !has_number(ints.length_or_none(status_pool.at(status).loop_borrows)) {
+		return
+	}
+	note_invalidation(
+		hold(1, ints.with(ints.new(), fields), strs.with_place(strs.new(), strs.place(owner))),
+		status,
+		owner,
+	)
+}
+
+pub func note_owner_changed__dies = (int owner, int fields, int e, out bool) {
+	return owner == (borrow_edge_pool.at(e).owner as int) && (fields == 0 || declared_fields_cover_path(
+		fields,
+		strs.text(borrow_edge_pool.at(e).via),
+	))
+}
+
+pub func note_owner_changed__some = (int list, int owner, int fields, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if note_owner_changed__dies(owner, fields, ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func note_owner_changed__each = (int owner, int fields, int v, out bool) {
+	var brief1 = LentInts(id = 0)
+	return (!stack_value_pool.at(v).has_view_borrows || type_is_view(stack_value_pool.at(v).type_) == TRI_TRUE) && note_owner_changed__some(
+		brief1.hold(edges_of(v)),
+		owner,
+		fields,
+	)
+}
+
+pub func invalidate = (int hits, string owner, int status) {
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if !call_held_n_b(hits, v) {
+			continue
+		}
+		// (A second change doesn't alter what ended it.)
+		if !stack_value_pool.at(v).borrow_invalidated {
+			stack_value_pool.edit(v).invalidated_in_wait = false
+		}
+		stack_value_pool.edit(v).borrow_invalidated = true
+		stack_value_pool.edit(v).invalidated_by = strs.place(owner) as int32
+	}
+	note_invalidation(hits, status, owner)
+}
+
+// Mark every live VIEW borrow rooted at `owner` as invalidated. Used when a
+// bare variable is reassigned: a `view string`/`view T[]` slice points into
+// the old buffer, which is freed at the reassignment, so the view dangles.
+// Struct variables whose `view T` fields borrow from `owner` (see
+// StackValue.view_field_owners) are poisoned so reading one of those fields
+// afterwards is rejected — without poisoning the whole struct value (its
+// non-view fields stay usable).
+//
+// Per-field precision (the declared-effect plumbing applied to view fields):
+// when the struct's field→owner attribution is known
+// (`view_field_source_of`), only the fields recorded with THIS owner are
+// poisoned (CheckStatus.invalidated_view_fields) — sibling fields sourced
+// from other variables stay readable. An owner with unattributed
+// dependencies (`view_field_unattributed_owners`) or no attribution at all
+// keeps the whole-struct poison (invalidated_view_structs) — today's
+// behavior, conservative default.
+//
+// This is intentionally NARROWER than `invalidate_borrows_of`: class
+// child-group borrows are kept valid across owner reassignment by deferred
+// reclamation (the old instance is freed at scope exit, after the borrow's
+// own scope ends), so they must NOT be invalidated here. Only views — whose
+// backing buffer is reclaimed immediately on reassignment — need this.
+pub func invalidate_view_borrows_of = (int status, string owner, int fields = 0) {
+	// With a declared field-effect set (FIELD_EFFECTS.md), only the
+	// borrows taken through a declared field die; a view slice
+	// borrowed from another field of the same owner survives.
+	invalidate(
+		hold(2, ints.with(ints.new(), fields), strs.with_place(strs.new(), strs.place(owner))),
+		owner,
+		status,
+	)
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if type_is_view(stack_value_pool.at(v).type_) != TRI_TRUE {
+			invalidate_view_fields_of(v, owner, status)
+		}
+	}
+}
+
+pub func invalidate_view_borrows_of__dies = (int owner, int fields, int e, out bool) {
+	return owner == (borrow_edge_pool.at(e).owner as int) && (fields == 0 || declared_fields_cover_path(
+		fields,
+		strs.text(borrow_edge_pool.at(e).via),
+	))
+}
+
+pub func invalidate_view_borrows_of__some = (int list, int owner, int fields, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if invalidate_view_borrows_of__dies(owner, fields, ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func invalidate_view_borrows_of__each = (int owner, int fields, int v, out bool) {
+	var brief1 = LentInts(id = 0)
+	return type_is_view(stack_value_pool.at(v).type_) == TRI_TRUE && invalidate_view_borrows_of__some(
+		brief1.hold(edges_of(v)),
+		owner,
+		fields,
+	)
+}
+
+// Whether `v` names a string that something else owns (`const s = xs.at(0)`).
+pub func is_string_borrow = (int v, out bool) {
+	const int type_ = stack_value_pool.at(v).type_
+	return (type_pool.at(type_).name as int) == N_string && type_is_view(type_) != TRI_TRUE && type_is_array(type_) != TRI_TRUE && !(!has_name(stack_value_pool.at(v).borrowed_from))
+}
+
+// `owner` was moved: its new owner may free the strings borrowed from it.
+pub func invalidate_string_borrows_of = (int status, string owner) {
+	invalidate(hold(3, 0, strs.with_place(strs.new(), strs.place(owner))), owner, status)
+}
+
+pub func invalidate_string_borrows_of__some = (int list, int owner, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if owner == (borrow_edge_pool.at(e).owner as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func invalidate_string_borrows_of__each = (int owner, int v, out bool) {
+	var brief1 = LentInts(id = 0)
+	return is_string_borrow(v) && invalidate_string_borrows_of__some(
+		brief1.hold(edges_of(v)),
+		owner,
+	)
+}
+
+// Reject later reads of the `view` fields of `v` that point into `owner`.
+pub func invalidate_view_fields_of = (int v, string owner, int status) {
+	var kept = 0
+	if !stack_value_pool.at(v).has_view_borrows || !dicts.has_id(
+		stack_value_pool.at(v).view_field_owners,
+		strs.find_place(owner),
+	) {
+		return
+	}
+	const attributed = invalidate_view_fields_of__filter(
+		tuple_ss_entries(stack_value_pool.at(v).view_field_source_of),
+		owner,
+	)
+	if attributed.length > 0 && !dicts.has_id(
+		stack_value_pool.at(v).view_field_unattributed_owners,
+		strs.find_place(owner),
+	) {
+		// Precise: only the fields sourced from this owner die.
+		if status_pool.at(status).invalidated_view_fields == 0 {
+			status_pool.edit(status).invalidated_view_fields = dicts.new() as int32
+		}
+		const stale = (if keep(
+			ref kept,
+			dicts.get_id(
+				status_pool.at(status).invalidated_view_fields,
+				stack_value_pool.at(v).name,
+			),
+		) != 0 -> kept else -> dicts.new())
+		var i = 0
+		while i < attributed.length; i += 1 {
+			const parts_ = attributed.at_or(i, 0)
+			const int field = tuple_ss_pool.at(parts_).f0
+			const unused = dicts.add_id(stale, field)
+		}
+		const unused2 = dicts.set_id(
+			status_pool.at(status).invalidated_view_fields,
+			stack_value_pool.at(v).name,
+			stale,
+		)
+	} else {
+		// A dependency no field is known to hold: every view field is rejected.
+		const unused3 = dicts.add_id(
+			(if status_pool.at(status).invalidated_view_structs != 0 -> (status_pool.at(status).invalidated_view_structs as int) else -> keep_id(
+				ref status_pool.edit(status).invalidated_view_structs,
+				dicts.new(),
+			)),
+			stack_value_pool.at(v).name,
+		)
+	}
+}
+
+pub func invalidate_view_fields_of__filter = (List<int> list, string owner, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const src = strs.text(tuple_ss_pool.at(parts_).f1).copy()
+		if src == owner {
+			made.push(list.at_or(i, 0))
+		}
+	}
+	return mv made
+}
+
+// A store to a field (`h.name = "x"`) frees what the field held: invalidate
+// the borrows that point into it. One taken from another field stays valid; one
+// whose path isn't known (`h.label()`) doesn't. Callers skip fields that own
+// nothing, and pass the binding that took the old value out in `taken_by`: it
+// owns that now.
+pub func invalidate_borrows_of_store = (int status, int stored, int taken_by = 0) {
+	const owner = ultimate_owner(stored, status)
+	if !has_text(owner) {
+		return
+	}
+	const via = borrowed_via_of(stored, status)
+	const path = (if has_text(via) && !is_partial_path(
+		node_pool.at(stored).target,
+		status,
+	) -> path_steps(via) else -> strs.new())
+	var base = stored
+	while (node_pool.at(base).node_type as int) == N_access {
+		base = (node_pool.at(base).target as int)
+	}
+	// `ref e = xs.at(0); e.name = "x"`: `e` is what was written through.
+	const written = (if (node_pool.at(base).node_type as int) == N_value -> strs.text(node_pool.at(base).value_text).copy() else -> NO_STR.copy())
+	invalidate(
+		hold(
+			4,
+			ints.list(path, status),
+			strs.of_places(strs.place(written), taken_by, strs.place(owner)),
+		),
+		owner,
+		status,
+	)
+	const int list = status_pool.at(status).values
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const v = ints.at(list, i)
+		if written == strs.text(stack_value_pool.at(v).name) || taken_by == (stack_value_pool.at(v).name as int) {
+			continue
+		}
+		const paths_ = dicts.get_id(stack_value_pool.at(v).view_field_paths, strs.find_place(owner))
+		if paths_ == 0 || invalidate_borrows_of_store__some_2(paths_, path) {
+			invalidate_view_fields_of(v, owner, status)
+		}
+	}
+}
+
+pub func invalidate_borrows_of_store__every = (List<int> list, int path, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const step_ = strs.text(list.at_or(i, 0)).copy()
+		const i2 = i
+		if !(step_ == strs.at(path, i2)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func invalidate_borrows_of_store__overlaps = (int path, string borrowed, out bool) {
+	if !has_text(borrowed) || strs.length(path) == 0 {
+		return true
+	}
+	const steps = path_steps(borrowed)
+	const lent_steps = LentStrs(id = steps)
+	const shared = number_min(strs.length(steps), strs.length(path))
+	return invalidate_borrows_of_store__every(strs.slice_places(steps, 0, shared), path)
+}
+
+pub func invalidate_borrows_of_store__some_each = (
+	int owner,
+	bool is_text,
+	int path,
+	int status,
+	int e,
+	out bool
+) {
+	if owner != (borrow_edge_pool.at(e).owner as int) {
+		return false
+	}
+	if is_text {
+		return invalidate_borrows_of_store__overlaps(
+			path,
+			strs.text(borrow_edge_pool.at(e).via).copy(),
+		)
+	}
+	if !has_name(borrow_edge_pool.at(e).via) || strs.length(path) == 0 {
+		return false
+	}
+	const steps = path_steps(strs.text(borrow_edge_pool.at(e).via).copy())
+	const lent_steps = LentStrs(id = steps)
+	if strs.length(steps) < strs.length(path) || !invalidate_borrows_of_store__overlaps(
+		path,
+		strs.text(borrow_edge_pool.at(e).via).copy(),
+	) {
+		return false
+	}
+	// An element moves only when what holds it is replaced, and what a
+	// box holds is freed with the box. A plain field stays where it is.
+	return !(!borrow_edge_pool.at(e).is_element) || passes_box(
+		owner,
+		steps,
+		strs.length(path),
+		status,
+	)
+}
+
+pub func invalidate_borrows_of_store__some = (
+	int list,
+	int owner,
+	bool is_text,
+	int path,
+	int status,
+	out bool
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if invalidate_borrows_of_store__some_each(owner, is_text, path, status, ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func invalidate_borrows_of_store__hits = (
+	int written,
+	int taken_by,
+	int owner,
+	int path,
+	int status,
+	int v,
+	out bool
+) {
+	if written == (stack_value_pool.at(v).name as int) || taken_by == (stack_value_pool.at(v).name as int) || stack_value_pool.at(v).has_view_borrows {
+		return false
+	}
+	const is_text = type_is_view(stack_value_pool.at(v).type_) == TRI_TRUE || ((type_pool.at((stack_value_pool.at(v).type_ as int)).name as int) == N_string && type_is_array(stack_value_pool.at(v).type_) != TRI_TRUE)
+	var brief1 = LentInts(id = 0)
+	return invalidate_borrows_of_store__some(brief1.hold(edges_of(v)), owner, is_text, path, status)
+}
+
+pub func invalidate_borrows_of_store__some_2 = (int list, int path, out bool) {
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		if invalidate_borrows_of_store__overlaps(path, strs.at(list, i).copy()) {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether one of the fields `owner.<steps>` goes through, from the `from`th on, is a `Box`.
+pub func passes_box = (int owner, int steps, int from, int status, out bool) {
+	var int type_ = stack_value_pool.at(invalidate_element_borrows_of__find_last(
+		status_pool.at(status).values,
+		owner,
+	)).type_
+	var i = 0
+	while i < strs.length(steps); i += 1 {
+		const i2 = i
+		const step_ = strs.place_at(steps, i)
+		type_ = field_type_of(type_, step_, status)
+		if type_ == 0 {
+			return false
+		}
+		if (i2 + 1) >= from && is_box_type(
+			strs.find_place(mono_type_name(mixed.object(type_, REC_TYPE))),
+			status_pool.at(status).structs,
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+// The type of field `name` of a struct, or of the one a `Box` holds.
+pub func field_type_of = (int type_, int name, int status, out int) {
+	if !has_name(type_pool.at(type_).name) || type_is_array(type_) == TRI_TRUE {
+		return 0
+	}
+	const mono = mono_type_name(mixed.object(type_, REC_TYPE))
+	const struct_ = structs_named(status_pool.at(status).structs, strs.find_place(mono)).at_or(0, 0)
+	const held = (if is_box_type(
+		strs.find_place(mono),
+		status_pool.at(status).structs,
+	) -> (node_pool.at(ints.at(node_extra_pool.at(struct_).fields, 0)).type_ as int) else -> 0)
+	if held != 0 {
+		return field_type_of(held, name, status)
+	}
+	return node_pool.at(current_function_returns_borrow__find(
+		node_extra_pool.at(struct_).fields,
+		name,
+	)).type_
+}
+
+// `items[0].name` → items, name: a store through one index may be to any.
+pub func path_steps = (string via, out int) {
+	return path_steps__filter(strs.take_places(text_split(
+		regexes.replace(regex(68, "\\[[^\\]]*\\]", "g"), via, ""),
+		".",
+	)))
+}
+
+pub func path_steps__filter = (List<int> list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const step_ = list.at_or(i, 0)
+		if (if has_name(step_) -> step_ != N___value else -> false) {
+			strs.push_place(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}
+
+// Mark every live child-group borrow rooted at `owner` as invalidated, because
+// a `ref self` / `var self` call on (or mv-field assignment to) `owner` may
+// free or displace the contents those borrows point into. Reading an
+// invalidated borrow is rejected later in check_value_node. View-field borrows
+// (struct values with view_field_owners) are handled by the view-specific
+// invalidator above — this pass must not poison the whole struct variable for
+// uses of its non-view fields.
+// Mark every live child-group borrow rooted at `owner` as invalidated, because
+// a `ref self` / `var self` call on (or mv-field assignment to) `owner` may
+// free or displace the contents those borrows point into. Reading an
+// invalidated borrow is rejected later in check_value_node. View-field borrows
+// (struct values with view_field_owners) are handled by the view-specific
+// invalidator above — this pass must not poison the whole struct variable for
+// uses of its non-view fields.
+//
+// With a declared field set (FIELD_EFFECTS.md — the callee's
+// `{ … }` set), only the borrows taken through a declared field
+// die; sibling-field borrows stay live. Borrows with no stamped path are
+// still poisoned conservatively. `undefined` keeps today's whole-owner
+// behavior (un-annotated mutators are wildcards).
+//
+// `place` refines ELEMENT borrows for the modeled single-slot mutators
+// (List's `set` family — the length-effect model's sibling): the callee
+// displaces exactly the slot `items[i]`, so an element borrow whose stamped
+// place (`element_borrow_place_via`) is PROVABLY disjoint from the call's
+// index survives — literals compare numerically, plain names discharge
+// through recorded `!=` guard facts. Unprovable (or unindexed) → poisoned,
+// identical to today. Non-element borrows ignore `place` and keep the
+// declared-set rule (writing one slot doesn't move the container, but the
+// conservative default stands for this tranche).
+//
+// `through` names the borrow the change is made through (`x.kids.push(1)`): the
+// change is below what `x` points at, so `x` itself stays valid.
+pub func invalidate_borrows_of = (
+	int status,
+	string owner,
+	int fields = 0,
+	int place_ = 0,
+	int through = 0
+) {
+	invalidate(
+		hold(5, ints.list(place_, status, fields), strs.of_places(through, strs.place(owner))),
+		owner,
+		status,
+	)
+	// A ref-mutation of an owner also invalidates struct view-field borrows.
+	invalidate_view_borrows_of(status, owner, fields)
+}
+
+pub func invalidate_borrows_of__dies = (
+	int owner,
+	int place_,
+	int status,
+	int fields,
+	int e,
+	out bool
+) {
+	if owner != (borrow_edge_pool.at(e).owner as int) {
+		return false
+	}
+	const slot = (if place_ != 0 && borrow_edge_pool.at(e).is_element -> slot_index(
+		strs.text(borrow_edge_pool.at(e).via),
+		strs.text(via_prefix_index_rec_pool.at(place_).via_prefix),
+	) else -> NO_STR.copy())
+	// Place-scoped: survive only when the slot written is provably a
+	// different one.
+	if slot != NO_STR {
+		return !place_index_disjoint(slot, via_prefix_index_rec_pool.at(place_).index, status)
+	}
+	return fields == 0 || declared_fields_cover_path(fields, strs.text(borrow_edge_pool.at(e).via))
+}
+
+pub func invalidate_borrows_of__some = (
+	int list,
+	int owner,
+	int place_,
+	int status,
+	int fields,
+	out bool
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if invalidate_borrows_of__dies(owner, place_, status, fields, ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func invalidate_borrows_of__each = (
+	int through,
+	int owner,
+	int place_,
+	int status,
+	int fields,
+	int v,
+	out bool
+) {
+	var brief1 = LentInts(id = 0)
+	return !stack_value_pool.at(v).has_view_borrows && through != (stack_value_pool.at(v).name as int) && invalidate_borrows_of__some(
+		brief1.hold(edges_of(v)),
+		owner,
+		place_,
+		status,
+		fields,
+	)
+}
+
+// Revert every live hoisted ELEMENT-BORROW receiver temp rooted at `owner`
+// (or the alias `name` itself) back to the owning temp the `_recv_N` hoist
+// would have made. The element borrow is a perf elision: the alias reads the
+// container's slot directly, which stays invisible to the program only while
+// nothing mutates through (or around) it. A mutation reverts the hoist — the
+// decl goes back to the owning copy (`is_ref_binding` cleared, the call back
+// to `at`/`get_or_panic`), so the build emits the deep copy an owning read
+// made and the mutation writes the temp, exactly the pre-change semantics.
+// Reads already checked against the alias stay valid: both forms share the
+// temp's name and type, so no re-check is needed.
+//
+// The hoisted temps never enter `status.values` (they resolve through their
+// stamped ValueNode type), so there is no StackValue to unmark here.
+pub func revert_hoisted_element_borrows = (int status, int owner, string name = NO_STR) {
+	const int hoisted = status_pool.at(status).hoisted_element_borrows
+	if !has_number(dicts.size_or_none(hoisted)) {
+		return
+	}
+	var entry = dicts.next(hoisted, -1)
+	while entry >= 0; entry = dicts.next(hoisted, entry) {
+		const temp_name_place = dicts.key_id(hoisted, entry)
+		const temp_name = strs.text(temp_name_place).copy()
+		const entry2 = dicts.value(hoisted, entry)
+		if name != NO_STR && temp_name != name {
+			continue
+		}
+		if name == NO_STR && owner != (decl_owner_rec_pool.at(entry2).owner as int) {
+			continue
+		}
+		revert_element_borrow_decl(decl_owner_rec_pool.at(entry2).decl)
+		const unused = dicts.delete_id(hoisted, temp_name_place)
+	}
+}
+
+// The read spelling a slot-borrow primitive was rewritten from (the reverse
+// of check_declaration_node's slot_load_primitive).
+pub func slot_load_spelling = (int name, out string) {
+	match name {
+		case N_slot_ptr {
+			return "at"
+		}
+		case N_insert_ptr {
+			return "get_or_insert"
+		}
+		case _ {
+			return "get_or_panic"
+		}
+	}
+	return NO_STR.copy()
+}
+
+// Restore a hoisted borrow decl to the owning-temp form (idempotent).
+pub func revert_element_borrow_decl = (int decl) {
+	if !declaration_node_pool.at(decl).is_ref_binding {
+		return
+	}
+	declaration_node_pool.edit(decl).is_ref_binding = false
+	const int value = node_pool.at(decl).value
+	if (node_pool.at(value).node_type as int) == N_access {
+		const int call = node_pool.at(value).access
+		if (node_pool.at(call).node_type as int) == N_access_func {
+			// Reverse of the slot-load rewrite: the primitive name back to the
+			// read spelling the call was checked as.
+			node_pool.edit(call).name = strs.place(slot_load_spelling(node_pool.at(call).name)) as int32
+			access_function_call_node_pool.edit(call).is_element_slot_load = false
+		}
+	}
+}
+
+// `value` is read at `start`, after a change to what it points into.
+pub func report_invalidated_borrow = (int value, int start, int status) {
+	const changed = (if stack_value_pool.at(value).invalidated_by != 0 -> strs.text(stack_value_pool.at(value).invalidated_by).copy() else -> strs.text(stack_value_pool.at(value).borrowed_from).copy())
+	const owner = (if has_text(changed) -> " of '\{changed}'" else -> "")
+	if stack_value_pool.at(value).invalidated_in_wait {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"borrow_invalidated_mutation",
+			"Borrow '\{strs.text(stack_value_pool.at(value).name)}' points into the global '\{changed}', which another task may have changed during a wait --> fetch it again after the wait, or copy it before",
+			start,
+		)
+		return
+	}
+	const again = (if has_name(stack_value_pool.at(value).case_binding_of) -> "read it before the mutation, or match again" else -> "re-fetch it after the mutation")
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"borrow_invalidated_mutation",
+		"Borrow '\{strs.text(stack_value_pool.at(value).name)}' was invalidated by a mutation of its owner\{owner}; \{again}",
+		start,
+	)
+}

@@ -1,0 +1,137 @@
+import System
+import build_aarch64
+import runtime
+
+// The ownership-spelling pass for `nomen format` (FOLLOWUP.md): the three
+// ownership-spelling diagnostics (field requirement, store marker, fresh
+// initializer) carry structured quick fixes, and this pass applies them to a
+// whole file. It is a CHECK-adjacent rewrite, not a token transform — the
+// edits need `slot_requires_mv` classification, which only exists after a
+// parse + check with the library linked — so it runs before the layout
+// formatter and loops (apply, re-check) until no diagnostic remains.
+pub func is_ownership_message = (string message, out bool) {
+	return (message.starts_with("field '") && message.contains("owns memory")) || (message.starts_with("storing '") && message.contains("moves it")) || message.contains("transfers nothing")
+}
+
+pub func apply_ownership_spellings = (string source, int options = 0, out int) {
+	const options2 = if options == 0 -> make_lib_file_arches_rec() else -> options
+	var brief1 = LentStrs(id = 0)
+	const arches = (if lib_file_arches_rec_pool.at(options2).arches != 0 -> (lib_file_arches_rec_pool.at(options2).arches as int) else -> brief1.hold(strs.of_places(
+		N_c,
+		N_aarch64,
+	)))
+	const platform = default_platform()
+	var code_ = source.copy()
+	// Both targets: a type-body `#if` can select fields per arch, and a fix
+	// must only fire for a field that exists in the checked tree. Duplicate
+	// sites (a field present for both) dedupe below.
+	{
+		var rounds = 0
+		while rounds < 12; rounds += 1 {
+			var fixes = Dict()
+			var i = 0
+			while i < strs.length(arches); i += 1 {
+				const arch = strs.place_at(arches, i)
+				const parsed = parse(
+					code_,
+					lib_file_arches_rec_pool.at(options2).lib,
+					strs.text(lib_file_arches_rec_pool.at(options2).file).copy(),
+					make_allow_user_raw_allow_user_unsafe_allow_internal_rec_arch_platform(
+						arch = arch,
+						platform = strs.place(platform),
+					),
+				)
+				const list = list_joined(
+					ints.to_list(parse_result_pool.at(parsed).errors),
+					ints.to_list(parse_result_pool.at(parsed).warnings),
+				)
+				var i2 = 0
+				while i2 < list.length; i2 += 1 {
+					const diagnostic = list.at_or(i2, 0)
+					if compile_error_pool.at(diagnostic).quick_fix == 0 || !is_ownership_message(compile_error_pool.at(diagnostic).message) {
+						continue
+					}
+					fixes.set_id(
+						strs.place("\{compile_error_pool.at(diagnostic).start}:\{text_slice(compile_error_pool.at(diagnostic).message, 0, 32)}"),
+						compile_error_pool.at(diagnostic).quick_fix,
+					)
+				}
+			}
+			if fixes.size() == 0 {
+				return make_code_changed_rounds_rec(
+					code = code_,
+					changed = rounds > 0,
+					rounds = rounds,
+				)
+			}
+			// Apply descending by edit start so one round's edits never shift a
+			// later offset in the same pass; the next round re-checks the result.
+			const edits = apply_ownership_spellings__sort(apply_ownership_spellings__map(fixes.value_list()))
+			const lent_edits = LentInts(id = edits)
+			var i3 = 0
+			while i3 < ints.length(edits); i3 += 1 {
+				const parts_ = ints.at(edits, i3)
+				const int fix_ = fix_at_rec_pool.at(parts_).fix
+				switch {
+					case quick_fix_pool.at(fix_).insert_offset != NO_INT && quick_fix_pool.at(fix_).insert_text != 0 {
+						code_ = (text_slice(
+							code_,
+							0,
+							quick_fix_pool.at(fix_).insert_offset,
+						) + strs.text(quick_fix_pool.at(fix_).insert_text)) + text_slice(code_, quick_fix_pool.at(fix_).insert_offset)
+					}
+					case quick_fix_pool.at(fix_).replace_start != NO_INT && quick_fix_pool.at(fix_).replace_end != NO_INT && quick_fix_pool.at(fix_).replace_text != 0 {
+						code_ = (text_slice(
+							code_,
+							0,
+							quick_fix_pool.at(fix_).replace_start,
+						) + strs.text(quick_fix_pool.at(fix_).replace_text)) + text_slice(code_, quick_fix_pool.at(fix_).replace_end)
+					}
+				}
+			}
+
+		}
+	}
+	// Fell through: the 12-round cap was hit with fixes still firing.
+	return make_code_changed_rounds_rec(code = code_, changed = true, rounds = 12)
+}
+
+pub func apply_ownership_spellings__map = (List<int> list, out int) {
+	var kept = NO_INT
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const fix_ = list.at_or(i, 0)
+		ints.push(
+			made,
+			make_fix_at_rec_fix_at(
+				fix = fix_,
+				at = (if keep(
+					ref kept,
+					(if quick_fix_pool.at(fix_).insert_offset != NO_INT -> quick_fix_pool.at(fix_).insert_offset else -> quick_fix_pool.at(fix_).replace_start),
+				) != NO_INT -> kept else -> 0),
+			),
+		)
+	}
+	return made
+}
+
+pub func apply_ownership_spellings__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < ints.length(made); i += 1 {
+		const value = ints.at(made, i)
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = ints.at(made, j)
+			const b = value
+			if (fix_at_rec_pool.at(b).at - fix_at_rec_pool.at(a).at) <= 0 {
+				break
+			}
+			const moved = ints.at(made, j)
+			ints.set(made, j + 1, moved)
+		}
+		ints.set(made, j + 1, value)
+	}
+	return made
+}

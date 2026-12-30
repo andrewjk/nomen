@@ -1,0 +1,63 @@
+import System
+import runtime
+
+pub func branch_has_return = (int statements, out bool) {
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const s = ints.at(statements, i)
+		if (node_pool.at(s).node_type as int) == N_return {
+			return true
+		}
+		if (node_pool.at(s).node_type as int) == N_if {
+			const if_else = s
+			const if_ret = (if if_else_node_pool.at(if_else).if_branch != 0 -> tri(branch_has_return(node_shared_pool.at((if_else_node_pool.at(if_else).if_branch as int)).statements)) else -> 0)
+			const else_ret = (if node_shared_pool.at(if_else).else_branch != 0 -> tri(branch_has_return(node_shared_pool.at((node_shared_pool.at(if_else).else_branch as int)).statements)) else -> 0)
+			if if_ret == TRI_TRUE && else_ret == TRI_TRUE {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+pub func new_function_node = (
+	int start,
+	int visibility,
+	int name,
+	int return_type,
+	int params = 0,
+	int statements = 0,
+	out int
+) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "func"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	put_node_type_params(built, strs.new())
+	put_node_type_param_bounds(built, ints.new())
+	function_node_pool.edit(built).type_param_ends = ints.new() as int32
+	put_node_visibility(built, visibility)
+	node_pool.edit(built).name = name as int32
+	put_node_return_type(built, (if return_type != 0 -> return_type else -> new_type(1)))
+	put_node_params(built, (if params != 0 -> params else -> ints.new()))
+	put_node_is_static(
+		built,
+		params == 0 || !parameter_node_pool.at(ints.at(params, 0)).is_self_param,
+	)
+	put_node_statements(built, (if statements != 0 -> statements else -> ints.new()))
+	if statements != 0 {
+		function_node_pool.edit(built).has_body = TRI_TRUE as int32
+		if branch_has_return(statements) {
+			put_node_has_return(built, true)
+		}
+	}
+	return built
+}
+
+// The `specialization_of` key of a generic function (see FunctionNode).
+pub func specialization_key = (int func_, out string) {
+	return "\{strs.text(node_pool.at(func_).name)}@\{node_pool.at(func_).start}"
+}

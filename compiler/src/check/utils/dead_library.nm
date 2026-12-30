@@ -1,0 +1,975 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Dead library bodies: a whole-program compile checks and builds every
+// System library function the program links, used or not (`float`'s
+// parsing and printing methods alone are about 40 ms of checking). This
+// pass marks the library functions and methods that nothing live NAMES,
+// so the checker skips their bodies (check_function_node) and the
+// backends emit nothing for them (build_function_node, the struct method
+// loops).
+//
+// Liveness is by name, over-approximated. User code is live. A live
+// node's identifier-shaped strings and the types it names (a literal's
+// type included: `1.5` names `float`) are used names. A library function
+// is live once its name is used; a library struct (its declaration and
+// methods) and a library trait once their name is; a live struct's method
+// once its own name is used — or at once for a method the compiler calls
+// without the source naming it (a trait member, a protocol method such as
+// `to_string` or `hash`, a `#`-name). An operator names the method it calls,
+// and a format spec the `Format` functions it lowers to. Raw blocks name
+// methods by their labels (`String_concat`, `Buffer_int_push__int`), so
+// every `_`-prefix and `_`-suffix of a raw identifier counts as a name too.
+//
+// A built-in type is named by whatever can hold or make a value of it, which
+// an uncalled function's parameters can't: `StringBuilder.append(float)` waits
+// until something else names `float`, and an uncalled raw function (always
+// built) doesn't name the types in its signature. Without that, every program
+// checked the printing of decimals.
+//
+// A miss is never silent: a skipped function the build still reaches
+// leaves a reference to its label in the output, which the build reports
+// (BuildResult.skipped_reached) so the caller compiles again without
+// skipping (compile_program.ts). That is also why only functions whose
+// absence the output would show are skipped — an inline method splices
+// its body at call sites, and a raw body informs struct layout.
+// Method names the compiler may call without the source spelling them.
+pub var PROTOCOL_NAMES = 0
+// Instance methods the backends call on their own (lowering a push in
+//  place, boxing, destroying an element): no checked call names them.
+pub var BACKEND_CALLS = 0
+// The method an operator calls (parse_function names `#op_add` `add`), for
+//  `a + b` and `a += b` alike.
+pub var OPERATOR_CALLS = 0
+pub var IDENT = 0
+pub var RAW_IDENT = 0
+// Methods the compiler calls when a type has them, whoever declared them.
+pub var OPTIONAL_HOOKS = 0
+
+pub func init_dead_library = () {
+	var brief1 = LentStrs(id = 0)
+	PROTOCOL_NAMES = add_strs(
+		dicts.new(),
+		brief1.hold(strs.of_places(
+			N_append_slot_ptr,
+			N_at,
+			N_compare,
+			N_copy,
+			N_destroy,
+			N_drop,
+			N_equals,
+			N_get,
+			N_hash,
+			N_init,
+			N_iter,
+			N_key_at,
+			N_key_ptr,
+			N_len,
+			N_length,
+			N_next,
+			N_push,
+			N_receive,
+			N_reserve,
+			N_set,
+			N_slot_ptr,
+			N_to_string,
+			N_value_at,
+			N_value_ptr,
+			N_write,
+		)),
+	)
+	var brief2 = LentStrs(id = 0)
+	BACKEND_CALLS = add_strs(
+		dicts.new(),
+		brief2.hold(strs.of_places(
+			N_box_clone,
+			N_free_payloads,
+			N_has,
+			N_init_take,
+			N_owning_destroy,
+			N_pop,
+			N_reclaim,
+			N_release,
+			N_set_slot_ptr,
+		)),
+	)
+	OPERATOR_CALLS = dicts.of_pairs(
+		N_840,
+		strs.with_place(strs.new(), N_add),
+		N_841,
+		strs.with_place(strs.new(), N_sub),
+		N_981,
+		strs.with_place(strs.new(), N_mul),
+		N_992,
+		strs.with_place(strs.new(), N_div),
+		N_993,
+		strs.with_place(strs.new(), N_mod),
+		N_990,
+		strs.of_places(N_eq, N_ne, N_cmp),
+		N_991,
+		strs.of_places(N_eq, N_ne, N_cmp),
+		N_986,
+		strs.with_place(strs.new(), N_cmp),
+		N_987,
+		strs.with_place(strs.new(), N_cmp),
+		N_988,
+		strs.with_place(strs.new(), N_cmp),
+		N_989,
+		strs.with_place(strs.new(), N_cmp),
+	)
+	IDENT = regex(98, "^[A-Za-z_]\\w*$", "")
+	RAW_IDENT = regex(107, "[A-Za-z_]\\w*", "g")
+	var brief3 = LentStrs(id = 0)
+	OPTIONAL_HOOKS = add_strs(
+		dicts.new(),
+		brief3.hold(strs.of_places(
+			N_compare,
+			N_copy,
+			N_destroy,
+			N_drop,
+			N_equals,
+			N_hash,
+			N_iter,
+			N_next,
+			N_to_string,
+		)),
+	)
+}
+
+// Mark dead library bodies (`body_skipped`); returns how many. `raw_names`,
+// if given, collects the names the live raw blocks use (add_raw_names).
+// `entry_end` is where the entry file's text ends, if known: what that file
+// declares is live, even when it is itself a library file.
+pub func mark_dead_library_bodies = (int root, int raw_names = 0, int entry_end = 0, out int) {
+	var brief1 = LentInts(id = 0)
+	const statements = (if node_shared_pool.at(root).statements != 0 -> (node_shared_pool.at(root).statements as int) else -> brief1.hold(ints.new()))
+	const units = ints.new()
+	const used = dicts.new()
+	const queue = ints.new()
+	// Units waiting for a name: functions by their own, methods of a
+	//  named struct by theirs.
+	const waiting = dicts.new()
+	// What to do when a name is first used, besides the above.
+	const on_name = dicts.new()
+	// Library structs waiting for their name.
+	const structs = dicts.new()
+	// Library traits and globals waiting for their name.
+	const declarations = dicts.new()
+	// Names every trait declares: a conformer's method of that name is
+	// reachable through the trait's table.
+	const trait_members = dicts.new()
+	var i = 0
+	while i < ints.length(statements); i += 1 {
+		const st = ints.at(statements, i)
+		if (node_pool.at(st).node_type as int) != N_trait {
+			continue
+		}
+		const int list = node_extra_pool.at(st).functions
+		var i2 = 0
+		while i2 < ints.length(list); i2 += 1 {
+			const f = ints.at(list, i2)
+			const unused = dicts.add_id(trait_members, node_pool.at(f).name)
+		}
+	}
+	// The built-in types in the signatures of raw functions nothing calls.
+	const uncalled = dicts.new()
+	// A library struct is named: its declaration is live, and so is each
+	// method whose name is used (or that the compiler calls implicitly).
+	var method_nodes = Dict()
+	var i3 = 0
+	while i3 < ints.length(statements); i3 += 1 {
+		const st2 = ints.at(statements, i3)
+		const in_entry = node_pool.at(st2).start >= 0 && node_pool.at(st2).start < entry_end
+		const library = (node_shared_pool.at(st2).is_library as int) == TRI_TRUE && !in_entry
+		switch {
+			case (node_pool.at(st2).node_type as int) == N_func {
+				const func_ = st2
+				const unit = mark_dead_library_bodies__new_unit(units, func_)
+				if !library || !skippable(func_) {
+					mark_dead_library_bodies__make_live(queue, unit)
+				} else {
+					mark_dead_library_bodies__push_to(waiting, node_pool.at(func_).name, unit)
+				}
+			}
+			case (node_pool.at(st2).node_type as int) == N_struct {
+				const functions = (if node_extra_pool.at(st2).functions != 0 -> (node_extra_pool.at(st2).functions as int) else -> ints.new())
+				// A struct's methods are walked as units of their own; its
+				// declaration walk stops at them.
+				var i4 = 0
+				while i4 < ints.length(functions); i4 += 1 {
+					const f2 = ints.at(functions, i4)
+					method_nodes.add_id(f2)
+				}
+				const generic = st2
+				switch {
+					case library && (node_extra_pool.at(generic).is_generic || has_number(strs.length_or_none(node_shared_pool.at(generic).type_params))) {
+						// The compiler instantiates some generics (`Buffer`) without
+						// the source naming them: a generic's methods are judged by
+						// their own names (an instance inherits `body_skipped`).
+						mark_dead_library_bodies__open_struct(
+							queue,
+							used,
+							uncalled,
+							on_name,
+							trait_members,
+							waiting,
+							structs,
+							units,
+							declarations,
+							make_library_struct_node_functions(node = st2, functions = functions),
+						)
+					}
+					case library {
+						const int name = node_pool.at(st2).name
+						mark_dead_library_bodies__push_to(
+							structs,
+							name,
+							make_library_struct_node_functions(node = st2, functions = functions),
+						)
+					}
+					case _ {
+						ints.push(queue, st2)
+						var i5 = 0
+						while i5 < ints.length(functions); i5 += 1 {
+							const f3 = ints.at(functions, i5)
+							mark_dead_library_bodies__make_live(
+								queue,
+								mark_dead_library_bodies__new_unit(units, f3),
+							)
+						}
+					}
+				}
+			}
+			case ((node_pool.at(st2).node_type as int) == N_trait || (node_pool.at(st2).node_type as int) == N_declare) && library {
+				mark_dead_library_bodies__push_to(declarations, node_pool.at(st2).name, st2)
+			}
+			case _ {
+				ints.push(queue, st2)
+			}
+		}
+	}
+	while ints.length(queue) != 0 {
+		collect_names__dead_library(
+			ints.pop(queue),
+			brief_held(hold(
+				0,
+				ints.list(
+					used,
+					waiting,
+					structs,
+					on_name,
+					declarations,
+					queue,
+					uncalled,
+					trait_members,
+					units,
+				),
+				0,
+			)),
+			method_nodes,
+			uncalled,
+			raw_names,
+		)
+	}
+	var count_ = 0
+	var i6 = 0
+	while i6 < ints.length(units); i6 += 1 {
+		const unit2 = ints.at(units, i6)
+		if !unit_pool.at(unit2).live {
+			mark_dead_library_bodies__mark(ref count_, unit_pool.at(unit2).func_)
+		}
+	}
+	// The methods of the structs nothing names.
+	var entry = dicts.next(structs, -1)
+	while entry >= 0; entry = dicts.next(structs, entry) {
+		const list2 = dicts.value(structs, entry)
+		var i7 = 0
+		while i7 < ints.length(list2); i7 += 1 {
+			const s = ints.at(list2, i7)
+			const int list3 = library_struct_pool.at(s).functions
+			var i8 = 0
+			while i8 < ints.length(list3); i8 += 1 {
+				const f4 = ints.at(list3, i8)
+				mark_dead_library_bodies__mark(ref count_, f4)
+			}
+		}
+	}
+	return count_
+}
+
+pub func mark_dead_library_bodies__new_unit = (int units, int func_, out int) {
+	const unit = make_unit_func__live(func_ = func_, live = false)
+	ints.push(units, unit)
+	return unit
+}
+
+pub func mark_dead_library_bodies__make_live = (int queue, int unit) {
+	if unit_pool.at(unit).live {
+		return
+	}
+	unit_pool.edit(unit).live = true
+	ints.push(queue, unit_pool.at(unit).func_)
+}
+
+pub func mark_dead_library_bodies__push_to = (int map, int name, int item) {
+	var list = dicts.get_id(map, name)
+	if list == 0 {
+		list = ints.new()
+		const unused = dicts.set_id(map, name, list)
+	}
+	ints.push(list, item)
+}
+
+pub func mark_dead_library_bodies__filter = (List<int> list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if strs.includes_place(built_in_types, type_pool.at(t).name) {
+			ints.push(made, list.at_or(i, 0))
+		}
+	}
+	return made
+}
+
+pub func mark_dead_library_bodies__add_name = (
+	int used,
+	int waiting,
+	int structs,
+	int on_name,
+	int declarations,
+	int queue,
+	int uncalled,
+	int trait_members,
+	int units,
+	string name
+) {
+	if dicts.has_id(used, strs.find_place(name)) {
+		return
+	}
+	const unused = dicts.add_id(used, strs.place(name))
+	// An `on_<event>` handler arm polls the control's `take_<event>`
+	// (check/utils/handlers.ts), and a composite's own `tick` forwards it.
+	// `map.add` with a `view` key is `add_lent` (check_access_node).
+	if name == "add" {
+		mark_dead_library_bodies__add_name(
+			used,
+			waiting,
+			structs,
+			on_name,
+			declarations,
+			queue,
+			uncalled,
+			trait_members,
+			units,
+			"add_lent",
+		)
+	}
+	if name.starts_with("on_") && name.length > 3 {
+		mark_dead_library_bodies__add_name(
+			used,
+			waiting,
+			structs,
+			on_name,
+			declarations,
+			queue,
+			uncalled,
+			trait_members,
+			units,
+			"take_\{text_slice(name, 3)}",
+		)
+		mark_dead_library_bodies__add_name(
+			used,
+			waiting,
+			structs,
+			on_name,
+			declarations,
+			queue,
+			uncalled,
+			trait_members,
+			units,
+			"tick",
+		)
+	}
+	const units_waiting = dicts.get_id(waiting, strs.find_place(name))
+	if units_waiting != 0 {
+		const unused2 = dicts.delete_id(waiting, strs.find_place(name))
+		var i = 0
+		while i < ints.length(units_waiting); i += 1 {
+			const unit = ints.at(units_waiting, i)
+			mark_dead_library_bodies__make_live(queue, unit)
+		}
+	}
+	const named_structs = dicts.get_id(structs, strs.find_place(name))
+	if named_structs != 0 {
+		const unused3 = dicts.delete_id(structs, strs.find_place(name))
+		var i2 = 0
+		while i2 < ints.length(named_structs); i2 += 1 {
+			const s = ints.at(named_structs, i2)
+			mark_dead_library_bodies__open_struct(
+				queue,
+				used,
+				uncalled,
+				on_name,
+				trait_members,
+				waiting,
+				structs,
+				units,
+				declarations,
+				s,
+			)
+		}
+	}
+	const actions = dicts.get_id(on_name, strs.find_place(name))
+	if actions != 0 {
+		const unused4 = dicts.delete_id(on_name, strs.find_place(name))
+		var i3 = 0
+		while i3 < ints.length(actions); i3 += 1 {
+			const action = ints.at(actions, i3)
+			call_held__v(action)
+		}
+	}
+	const named_ = dicts.get_id(declarations, strs.find_place(name))
+	if named_ != 0 {
+		const unused5 = dicts.delete_id(declarations, strs.find_place(name))
+		const unused6 = ints.extend(queue, named_)
+	}
+}
+
+pub func mark_dead_library_bodies__for_each = (
+	int list,
+	int used,
+	int waiting,
+	int structs,
+	int on_name,
+	int declarations,
+	int queue,
+	int uncalled,
+	int trait_members,
+	int units
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const type_ = ints.at(list, i)
+		mark_dead_library_bodies__add_name(
+			used,
+			waiting,
+			structs,
+			on_name,
+			declarations,
+			queue,
+			uncalled,
+			trait_members,
+			units,
+			strs.text(type_pool.at(type_).name).copy(),
+		)
+	}
+}
+
+pub func mark_dead_library_bodies__each = (
+	int types,
+	int used,
+	int waiting,
+	int structs,
+	int on_name,
+	int declarations,
+	int queue,
+	int uncalled,
+	int trait_members,
+	int units
+) {
+	mark_dead_library_bodies__for_each(
+		types,
+		used,
+		waiting,
+		structs,
+		on_name,
+		declarations,
+		queue,
+		uncalled,
+		trait_members,
+		units,
+	)
+}
+
+pub func mark_dead_library_bodies__find = (int list, int structs, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if strs.includes_place(
+			built_in_types,
+			type_pool.at((node_pool.at(p).type_ as int)).name,
+		) && dicts.has_id(structs, type_pool.at((node_pool.at(p).type_ as int)).name) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func mark_dead_library_bodies__consider = (
+	int f,
+	int trait_members,
+	bool can_skip,
+	int used,
+	int unit,
+	int waiting,
+	int queue
+) {
+	const implicit = dicts.has_id(
+		PROTOCOL_NAMES,
+		node_pool.at(f).name,
+	) || dicts.has_id(trait_members, node_pool.at(f).name)
+	if implicit || !can_skip || dicts.has_id(used, node_pool.at(f).name) {
+		mark_dead_library_bodies__make_live(queue, unit)
+	} else {
+		mark_dead_library_bodies__push_to(waiting, node_pool.at(f).name, unit)
+	}
+}
+
+pub func mark_dead_library_bodies__open_struct = (
+	int queue,
+	int used,
+	int uncalled,
+	int on_name,
+	int trait_members,
+	int waiting,
+	int structs,
+	int units,
+	int declarations,
+	int s
+) {
+	ints.push(queue, library_struct_pool.at(s).node)
+	const seen = dicts.brief(dicts.new())
+	const overloaded = dicts.brief(dicts.new())
+	const int list = library_struct_pool.at(s).functions
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const parts_ = ints.at(list, i)
+		const int name = node_pool.at(parts_).name
+		const unused = dicts.add_id((if dicts.has_id(seen, name) -> overloaded else -> seen), name)
+	}
+	const int list2 = library_struct_pool.at(s).functions
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const f = ints.at(list2, i2)
+		const unit = mark_dead_library_bodies__new_unit(units, f)
+		const can_skip = skippable(f)
+		if is_raw(f) && !dicts.has_id(used, node_pool.at(f).name) {
+			const types = mark_dead_library_bodies__filter(signature_types(f))
+			var i3 = 0
+			while i3 < ints.length(types); i3 += 1 {
+				const type_ = ints.at(types, i3)
+				const unused2 = dicts.add_id(uncalled, type_)
+			}
+			mark_dead_library_bodies__push_to(
+				on_name,
+				node_pool.at(f).name,
+				hold(
+					11,
+					ints.list(
+						types,
+						used,
+						waiting,
+						structs,
+						on_name,
+						declarations,
+						queue,
+						uncalled,
+						trait_members,
+						units,
+					),
+					0,
+				),
+			)
+		}
+		// An overload for a built-in type nothing has a value of.
+		const absent = (if can_skip && dicts.has_id(
+			overloaded,
+			node_pool.at(f).name,
+		) -> mixed.node(mark_dead_library_bodies__find(node_shared_pool.at(f).params, structs)) else -> mixed.flag(false))
+		if mixed.truthy(absent) {
+			mark_dead_library_bodies__push_to(
+				on_name,
+				type_pool.at((node_pool.at(mixed.as_node(absent)).type_ as int)).name,
+				hold(
+					12,
+					ints.list(
+						f,
+						trait_members,
+						if can_skip -> 1 else -> 0,
+						used,
+						unit,
+						waiting,
+						queue,
+					),
+					0,
+				),
+			)
+		} else {
+			mark_dead_library_bodies__consider(
+				f,
+				trait_members,
+				can_skip,
+				used,
+				unit,
+				waiting,
+				queue,
+			)
+		}
+	}
+}
+
+pub func mark_dead_library_bodies__mark = (ref int count_, int func_) {
+	if !skippable(func_) {
+		return
+	}
+	function_node_pool.edit(func_).body_skipped = true
+	// Nothing reads a skipped body (a skip that proves wrong starts again
+	// from the source), so no later pass should walk it either.
+	put_node_statements(func_, ints.new())
+	count_ += 1
+}
+
+// Whether a library generic's instance method can wait for a call before
+// its body is checked (monomorphize): only a resolved call or function
+// value reaches it, and its signature doesn't need its body. Raw code
+// calls methods by label, unseen by the checker: `raw_names` are the
+// names raw blocks use (raw_names_in, mark_dead_library_bodies).
+pub func check_on_demand = (int func_, Dict trait_members, List<int> raw_names, out bool) {
+	const int name = node_pool.at(func_).name
+	if dicts.has_id(
+		PROTOCOL_NAMES,
+		name,
+	) || dicts.has_id(BACKEND_CALLS, name) || trait_members.has_id(name) {
+		return false
+	}
+	return skippable(func_, true) && !check_on_demand__some(raw_names, name)
+}
+
+pub func check_on_demand__some = (List<int> list, int name, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const names_ = list.at_or(i, 0)
+		if dicts.has_id(names_, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// The same for a method the program adds to a library generic
+// (FunctionNode.is_extension). The library makes instances of its own
+// (`List<BigInt>`) that the program never uses, and an extension that works
+// for the program's may not for those.
+pub func extension_on_demand = (int func_, Dict trait_members, out bool) {
+	return !dicts.has_id(
+		OPTIONAL_HOOKS,
+		node_pool.at(func_).name,
+	) && !trait_members.has_id(node_pool.at(func_).name) && skippable(func_, true)
+}
+
+// The names the raw blocks in `funcs` use (see add_raw_names).
+pub func raw_names_in = (int funcs, out int) {
+	const names_ = dicts.new()
+	var stack = raw_names_in__flat_map(funcs)
+	while stack.length != 0 {
+		const node = list_pop(ref stack)
+		if (node_pool.at(node).node_type as int) == N_raw {
+			const text = any_value(mixed.node(node))
+			if mixed.kind_at(text) == N_string {
+				add_raw_names(strs.text(mixed.text_place(text)).copy(), func(string a0) {
+						raw_names_in__add(names_, strs.place(a0))
+					})
+			}
+		}
+		const list = child_nodes(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			stack.push(child)
+		}
+	}
+	return names_
+}
+
+pub func raw_names_in__flat_map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		list_extend(
+			ref made,
+			ints.to_list((if node_shared_pool.at(f2).statements != 0 -> (node_shared_pool.at(f2).statements as int) else -> brief1.hold(ints.new()))),
+		)
+	}
+	return mv made
+}
+
+pub func raw_names_in__add = (int names_, int name) {
+	const unused = dicts.add_id(names_, name)
+}
+
+pub func is_raw = (int func_, out bool) {
+	return !(!struct_packs_fields__some_2(node_shared_pool.at(func_).statements))
+}
+
+pub func signature_types = (int func_, mv out List<int>) {
+	var types = signature_types__map(node_shared_pool.at(func_).params)
+	if node_shared_pool.at(func_).return_type != 0 {
+		types.push(node_shared_pool.at(func_).return_type)
+	}
+	return mv types
+}
+
+pub func signature_types__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		made.push(node_pool.at(p).type_)
+	}
+	return mv made
+}
+
+// Whether a library function's body may be skipped when unnamed.
+pub func skippable = (int func_, bool raw_ok = false, out bool) {
+	const int name_place = node_pool.at(func_).name
+	const name = strs.text(name_place).copy()
+	if !has_name(name_place) || !regexes.test(IDENT, name) {
+		return false
+	}
+	if node_extra_pool.at(func_).is_generic || has_number(strs.length_or_none(node_shared_pool.at(func_).type_params)) {
+		return false
+	}
+	if function_node_pool.at(func_).is_foreign || (function_node_pool.at(func_).is_inline && !raw_ok) || function_node_pool.at(func_).is_closure {
+		return false
+	}
+	if (function_node_pool.at(func_).has_body as int) != TRI_TRUE || !has_number(ints.length_or_none(node_shared_pool.at(func_).statements)) {
+		return false
+	}
+	// A raw body is cheap to check and build, and its presence decides the
+	// owning struct's layout (struct_packing).
+	if !raw_ok && is_raw(func_) {
+		return false
+	}
+	// A body-inferred return type needs the body checked to be known.
+	if !has_name(type_pool.at((node_shared_pool.at(func_).return_type as int)).name) && returns_value__dead_library(node_shared_pool.at(func_).statements) {
+		return false
+	}
+	return true
+}
+
+pub func returns_value__dead_library = (int statements, out bool) {
+	var stack = ints.to_list(statements)
+	while stack.length != 0 {
+		const node = list_pop(ref stack)
+		if (node_pool.at(node).node_type as int) == N_func {
+			continue
+		}
+		if (node_pool.at(node).node_type as int) == N_return && mixed.truthy(any_value(mixed.node(node))) {
+			return true
+		}
+		const list = child_nodes(node)
+		const lent_list = LentInts(id = list)
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			stack.push(child)
+		}
+	}
+	return false
+}
+
+pub func add_type_names = (int type_, func(string) add_) {
+	if has_name(type_pool.at(type_).name) {
+		add_(strs.text(type_pool.at(type_).name))
+	}
+	const int list = type_pool.at(type_).type_args
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const arg = ints.at(list, i)
+		add_type_names(arg, add_)
+	}
+	const int list2 = type_pool.at(type_).func_params
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const p = ints.at(list2, i2)
+		if node_pool.at(p).type_ != 0 {
+			add_type_names(node_pool.at(p).type_, add_)
+		}
+	}
+	if type_pool.at(type_).func_return_type != 0 {
+		add_type_names(type_pool.at(type_).func_return_type, add_)
+	}
+}
+
+// Every identifier-shaped string and type name under `node`, to `add`.
+// `skip` holds nodes not to enter below `node`, `skip_types` types to leave out.
+pub func collect_names__dead_library = (
+	int node,
+	int add_,
+	Dict skip,
+	int skip_types,
+	int raw_names = 0
+) {
+	var stack = list_of(node)
+	var seen = Dict()
+	while stack.length != 0 {
+		const n = list_pop(ref stack)
+		if seen.has_id(n) {
+			continue
+		}
+		seen.add_id(n)
+		const record = mixed.node(n)
+		const keys = object_keys(record)
+		const lent_keys = LentStrs(id = keys)
+		var i = 0
+		while i < strs.length(keys); i += 1 {
+			const key = strs.place_at(keys, i)
+			if key == N_parent || key == N_scope {
+				continue
+			}
+			// A function's own name declares it; it names nothing else.
+			if n == node && (key == N_name || key == N_label_name) {
+				continue
+			}
+			const value = object_get(record, key)
+			if mixed.is_object(value, REC_TYPE) {
+				if !dicts.has_id(skip_types, mixed.as_object(value, REC_TYPE)) {
+					const held = add_
+					add_type_names(mixed.as_object(value, REC_TYPE), func(string a0) {
+							call_held_s_v(held, a0)
+						})
+				}
+				continue
+			}
+			if mixed.is_array(value) {
+				// Type lists (`type_args`) and name lists (a struct's `traits`).
+				const list = mixed.items(value)
+				const lent_list = LentInts(id = list)
+				var i2 = 0
+				while i2 < ints.length(list); i2 += 1 {
+					const item = ints.at(list, i2)
+					switch {
+						case mixed.is_object(item, REC_TYPE) {
+							const held2 = add_
+							add_type_names(mixed.as_object(item, REC_TYPE), func(string a0) {
+									call_held_s_v(held2, a0)
+								})
+						}
+						case mixed.kind_at(item) == N_string && regexes.test(
+							IDENT,
+							strs.text(mixed.text_place(item)),
+						) {
+							call_held_s_v(add_, strs.text(mixed.text_place(item)).copy())
+						}
+					}
+				}
+				continue
+			}
+			if mixed.kind_at(value) != N_string {
+				continue
+			}
+			if key == N_op || key == N_operator {
+				const list2 = dicts.get_id(
+					OPERATOR_CALLS,
+					strs.find_place(regexes.replace(
+						regex(148, "(?<=^[-+*/%])=$", ""),
+						strs.text(mixed.text_place(value)),
+						"",
+					)),
+				)
+				var i3 = 0
+				while i3 < strs.length(list2); i3 += 1 {
+					const name = strs.at(list2, i3).copy()
+					call_held_s_v(add_, name)
+				}
+				continue
+			}
+			switch {
+				case (node_pool.at(n).node_type as int) == N_raw && key == N_value {
+					add_raw_names(strs.text(mixed.text_place(value)).copy(), func(string a0) {
+							collect_names__dead_library__each(raw_names, add_, a0)
+						})
+				}
+				case regexes.test(IDENT, strs.text(mixed.text_place(value))) {
+					call_held_s_v(add_, strs.text(mixed.text_place(value)).copy())
+				}
+			}
+		}
+		const int list3 = function_call_node_pool.at(n).format_specs
+		var i4 = 0
+		while i4 < ints.length(list3); i4 += 1 {
+			const spec = ints.at(list3, i4)
+			if spec != 0 {
+				const list4 = format_spec_names(spec)
+				var i5 = 0
+				while i5 < list4.length; i5 += 1 {
+					const name2 = strs.text(list4.at_or(i5, 0)).copy()
+					call_held_s_v(add_, name2)
+				}
+			}
+		}
+		// `sb.append("\{x:.2}")` appends each piece (split_append.ts).
+		if (node_pool.at(n).node_type as int) == N_access_func && (node_pool.at(n).name as int) == N_append {
+			const value2 = ints.at(node_shared_pool.at(n).params, 0)
+			if (node_pool.at(value2).node_type as int) == N_func_call && strs.text(node_pool.at(value2).name).starts_with("_string_interpolate_") {
+				var i6 = 0
+				while i6 < strs.length(APPEND_NAMES); i6 += 1 {
+					const name3 = strs.at(APPEND_NAMES, i6).copy()
+					call_held_s_v(add_, name3)
+				}
+			}
+		}
+		const list5 = child_nodes(n)
+		const lent_list5 = LentInts(id = list5)
+		var i7 = 0
+		while i7 < ints.length(list5); i7 += 1 {
+			const child = ints.at(list5, i7)
+			if !skip.has_id(child) {
+				stack.push(child)
+			}
+		}
+	}
+}
+
+pub func collect_names__dead_library__each = (int raw_names, int add_, string name) {
+	if raw_names != 0 {
+		const unused = dicts.add_id(raw_names, strs.place(name))
+	}
+	call_held_s_v(add_, name)
+}
+
+// The names a raw block's identifiers may spell: each identifier, and
+//  for a label (`Buffer_int_push__int`) its `_`-prefixes (`Buffer`,
+//  `Buffer_int`) and `_`-suffixes (`int_push`, `push`).
+pub func add_raw_names = (string text, func(string) add_) {
+	const list = regexes.match_all(RAW_IDENT, text)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const m = ints.at(list, i)
+		add_(strs.at(m, 0))
+		// An overload's parameter types follow a double underscore.
+		const ident = regexes.replace(regex(46, "^_+", ""), strs.at(m, 0), "")
+		const dbl = ident.index_of("__")
+		const label = (if dbl > 0 -> text_slice(ident, 0, dbl) else -> ident.copy())
+		add_(label)
+		{
+			var i2 = label.index_of("_")
+			while i2 >= 0; i2 = label.index_of_from("_", i2 + 1) {
+				if i2 > 0 {
+					add_(text_slice(label, 0, i2))
+				}
+				if (i2 + 1) < label.length {
+					add_(text_slice(label, i2 + 1))
+				}
+
+			}
+		}
+	}
+}

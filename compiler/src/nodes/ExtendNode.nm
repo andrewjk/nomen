@@ -1,0 +1,50 @@
+import System
+import runtime
+
+// An `extend struct Name { ... }` declaration.
+//
+// Adds methods (the `functions` below) to an already-declared struct named
+// `name`. The check phase merges `functions` into the target struct's own
+// `functions` array, after which they behave identically to methods declared
+// inside the original body — same dispatch, same visibility, same codegen
+// (`<Struct>_<method>`).
+//
+// `is_class` is transition-era plumbing (STRUCT_PLAN_3 Phase R): `extend
+// class` retired, so parsing never sets it — it only matters when the
+// target is a compiler-stamped heap wrapper (`Box<T>`), which cannot be
+// extended as a struct.
+//
+// Only methods may be added. Fields would change the type's layout, which a
+// value-type language cannot do out of line.
+//
+// `extend struct Name: Trait1, Trait2 { ... }` additionally makes the target
+// conform to the listed traits out of line (Rust-style `impl Trait for Type`).
+// `traits` / `trait_args` mirror `StructNode` and are merged into the target
+// alongside `functions`, so conformance checking and vtable emission treat
+// them exactly like traits declared in the body.
+//
+// `name` mirrors `StructNode.name` so the `self` / `ref self` parameter
+// parsing (which casts the parent to `StructNode`) resolves the receiver
+// type without special-casing.
+//
+// `comptime_name` carries a `#{...}` name template when the target was
+// spliced (`extend struct #{t.name}` inside a file-scope `#for`); the
+// expansion folds it into `name` (and retypes any `self` parameter, which
+// the parser could not type before the target was known).
+pub func new_extend_node = (int start, int visibility, int name, bool is_class = false, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "extend"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	put_node_type_params(built, strs.new())
+	put_node_functions(built, ints.new())
+	put_node_traits(built, strs.new())
+	put_node_trait_args(built, ints.new())
+	put_node_visibility(built, visibility)
+	node_pool.edit(built).name = name as int32
+	put_node_is_class(built, is_class)
+	return built
+}

@@ -1,0 +1,16 @@
+import System
+import runtime
+
+pub func new_raw_node = (int start, int value, bool is_c = false, int scope = 0, out int) {
+	const built = node_pool.add(Node())
+	{
+		const node_type = "raw"
+		const start2 = start
+		node_pool.edit(built).node_type = strs.place(node_type) as int32
+		node_pool.edit(built).start = start2
+	}
+	node_pool.edit(built).value_text = value as int32
+	raw_node_pool.edit(built).is_c = is_c
+	put_node_scope_text(built, scope)
+	return built
+}

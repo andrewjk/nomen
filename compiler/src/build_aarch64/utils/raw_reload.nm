@@ -1,0 +1,78 @@
+import System
+import runtime
+
+// Width-aware slot reload — mirrors the prologue's store width so the
+//  register holds exactly the value a body read of the slot would produce
+//  (sub-word stores truncate; a same-width load zero-extends like the
+//  emitters' own slot reads).
+pub func raw_slot_reload_line = (string reg, int offset, int size, out string) {
+	const wreg = text_replace(reg, "x", "w")
+	if size == 1 {
+		return "ldrb \{wreg}, [x29, #\{offset}]"
+	}
+	if size == 2 {
+		return "ldrh \{wreg}, [x29, #\{offset}]"
+	}
+	if size == 4 {
+		return "ldr \{wreg}, [x29, #\{offset}]"
+	}
+	return "ldr \{reg}, [x29, #\{offset}]"
+}
+
+// Capture status.code.length as the entry point and install the plan.
+pub func install_raw_reload_plan = (int status, int lines, out int) {
+	const plan = make_raw_param_reload_plan_entry_marker_lines(
+		entry_marker = asm_code_len(status),
+		lines = lines,
+	)
+	status_pool.edit(status).raw_param_reloads = plan as int32
+	return plan
+}
+
+// The reload lines a raw block needs: none at the function's entry point
+// (the registers still hold the entry values), otherwise the lines for the
+// ABI registers the block's text references. Registers are matched against
+// comment-stripped instruction text only — a mention in a `//` comment, a
+// label, or a data directive doesn't force a reload (same discipline as
+// build_inline_method's count_x19_reads).
+pub func raw_reload_lines_for = (string code_, int plan, int current_length, mv out List<int>) {
+	if plan == 0 || ints.length(raw_param_reload_plan_pool.at(plan).lines) == 0 || current_length == raw_param_reload_plan_pool.at(plan).entry_marker {
+		return List<int>()
+	}
+	var referenced = Dict()
+	const list = strs.take_places(text_split(code_, "\n"))
+	var i = 0
+	while i < list.length; i += 1 {
+		const raw_line = strs.text(list.at_or(i, 0)).copy()
+		const comment = raw_line.index_of("//")
+		const line = text_trim((if comment == (-1) -> raw_line.copy() else -> text_slice(
+			raw_line,
+			0,
+			comment,
+		)))
+		if !has_text(line) || line.ends_with(":") || line.starts_with(".") {
+			continue
+		}
+		const list2 = regexes.match_all(regex(213, "\\b[wx][0-9]\\b", "g"), line)
+		const lent_list2 = LentInts(id = list2)
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const match_ = ints.at(list2, i2)
+			referenced.add_id(strs.place_at(match_, 0))
+		}
+	}
+	var out_ = List<int>()
+	const int list3 = raw_param_reload_plan_pool.at(plan).lines
+	var i3 = 0
+	while i3 < ints.length(list3); i3 += 1 {
+		const entry = ints.at(list3, i3)
+		if referenced.has_id(raw_param_reload_line_pool.at(entry).reg) || referenced.has_id(strs.find_place(text_replace(
+			strs.text(raw_param_reload_line_pool.at(entry).reg),
+			"x",
+			"w",
+		))) {
+			out_.push(strs.place(raw_param_reload_line_pool.at(entry).asm_))
+		}
+	}
+	return mv out_
+}

@@ -1,0 +1,648 @@
+import System
+import runtime
+
+// Unreachable-function pruning for the C backend (the twin of
+// build_aarch64/asm_prune_functions.ts).
+//
+// A whole program's C carries every library function the build emitted —
+// pidigits had 425, of which `main` reaches about 160 (`float_parse`,
+// `BigInt.pow_to`, the unused `List<string>` methods, …). They are external
+// definitions, so clang must optimize every one of them at -O3: dropping
+// them nearly halves its time. This pass keeps only what `main` can reach.
+//
+// - A unit is a file-scope, non-`static` function definition (its header
+//   line, then `{` on the next line, through the brace that closes it) or a
+//   one-line trait table (`void *_T_traits[] = {…};`,
+//   `void *_T_Copyable_funcs[] = {…};`). `static` definitions are left to
+//   clang, which drops the unused ones itself.
+// - Roots: the units defining `main` and any name the caller marks (the
+//   program's own functions — only library code is pruned); every other
+//   line of the code; the extra text the caller passes (the companion's
+//   C, which may call into the program); and the headers, except their
+//   file-scope prototypes (a prototype names a function without using it).
+// - A unit reaches every unit whose name it mentions. String literals and
+//   comments count too: a spurious keep is harmless.
+//
+// Code without a `main` definition (libraries, split builds) is returned
+// unchanged. Kill switch: `set_prune_c_functions_enabled(false)`.
+pub var enabled__build_c_prune_c_functions = false
+pub var NAME_RE__build_c_prune_c_functions = 0
+// String and character literals and comments, so their braces and
+// semicolons don't move the depth count.
+pub var LITERAL_RE = 0
+pub var HEADER_RE__build_c_prune_c_functions = 0
+pub var TABLE_RE = 0
+pub var PROTOTYPE_RE = 0
+pub var CONTROL_RE__build_c_prune_c_functions = 0
+
+pub func init_build_c_prune_c_functions = () {
+	enabled__build_c_prune_c_functions = true
+	NAME_RE__build_c_prune_c_functions = regex(107, "[A-Za-z_]\\w*", "g")
+	LITERAL_RE = regex(
+		1023,
+		"\"[^\"\\\\\\n]*(?:\\\\.[^\"\\\\\\n]*)*\"|'[^'\\\\\\n]*(?:\\\\.[^'\\\\\\n]*)*'|//[^\\n]*|/\\*[\\s\\S]*?\\*/",
+		"g",
+	)
+	HEADER_RE__build_c_prune_c_functions = regex(1024, "^[A-Za-z_][\\w \\t*]*\\(.*\\)\\s*$", "")
+	TABLE_RE = regex(1025, "^void \\*(_\\w+_(?:traits|funcs))\\[\\] = \\{.*\\};$", "")
+	PROTOTYPE_RE = regex(1026, "^[A-Za-z_][\\w \\t*]*\\b[A-Za-z_]\\w*\\s*\\(.*\\)\\s*;$", "")
+	CONTROL_RE__build_c_prune_c_functions = regex(
+		1027,
+		"^(if|for|while|switch|else|do|return|case)\\b",
+		"",
+	)
+}
+
+pub func set_prune_c_functions_enabled = (bool on_) {
+	enabled__build_c_prune_c_functions = on_
+}
+
+// Net `{` minus `}` on a blanked line.
+pub func brace_delta = (string line, out int) {
+	var d = 0
+	var i = 0
+	while i < line.length; i += 1 {
+		const ch = text_at(line, i)
+		switch {
+			case ch == "{" {
+				d += 1
+			}
+			case ch == "}" {
+				d -= 1
+			}
+		}
+	}
+	return d
+}
+
+// Each blanked line's net braces, counting one arm of an `#if`: at `#else`
+// the depth goes back to what it was at the `#if`. Arms that each open the
+// same brace (`#ifdef X` / `if (a) {` / `#else` / `if (b) {` / `#endif`)
+// would otherwise leave the rest of the text one level too deep, with every
+// prototype in it taken for a use.
+pub func brace_deltas = (int blanked, out int) {
+	var depth = 0
+	var at_if = List<int>()
+	return brace_deltas__map(blanked, ref at_if, ref depth)
+}
+
+pub func brace_deltas__map_each = (ref List<int> at_if, ref int depth, string line, out int) {
+	var kept = NO_INT
+	var brief1 = LentStrs(id = 0)
+	const directive = strs.place_at(
+		brief1.hold(regexes.exec(regex(1028, "^\\s*#\\s*(if|el|endif)", ""), line)),
+		1,
+	)
+	var delta = (if has_name(directive) -> 0 else -> brace_delta(line))
+	switch {
+		case directive == N_if {
+			at_if.push(depth)
+		}
+		case directive == N_el {
+			delta = (if keep(
+				ref kept,
+				list_last_number(at_if),
+			) != NO_INT -> kept else -> depth) - depth
+		}
+		case directive == N_endif {
+			const unused = list_pop_number(ref at_if)
+		}
+	}
+	depth += delta
+	return delta
+}
+
+pub func brace_deltas__map = (int list, ref List<int> at_if, ref int depth, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		ints.push(made, brace_deltas__map_each(ref at_if, ref depth, strs.at(list, i).copy()))
+	}
+	return made
+}
+
+// The function name in a definition header: the identifier right before
+//  the parameter list that closes the line.
+pub func header_name = (string header, out string) {
+	const close = header.last_index_of(")")
+	if close < 0 {
+		return NO_STR.copy()
+	}
+	var depth = 0
+	{
+		var i = close
+		while i >= 0; i -= 1 {
+			const ch = text_at(header, i)
+			switch {
+				case ch == ")" {
+					depth += 1
+				}
+				case ch == "(" {
+					depth -= 1
+					if depth == 0 {
+						const m = regexes.exec(
+							regex(1029, "([A-Za-z_]\\w*)\\s*$", ""),
+							text_slice(header, 0, i),
+						)
+						const lent_m = LentStrs(id = m)
+						return (if m != 0 -> strs.at(m, 1).copy() else -> NO_STR.copy())
+					}
+				}
+			}
+
+		}
+	}
+	return NO_STR.copy()
+}
+
+// The headers' text that may use a function: everything but file-scope
+//  prototypes.
+pub func header_roots = (string headers, out string) {
+	const lines = strs.take_places(text_split(headers, "\n"))
+	const blanked = text_split(blank_literals(headers), "\n")
+	const lent_blanked = LentStrs(id = blanked)
+	const deltas = brace_deltas(blanked)
+	const lent_deltas = LentInts(id = deltas)
+	var out_ = List<int>()
+	var depth = 0
+	{
+		var i = 0
+		while i < lines.length; i += 1 {
+			const t = text_trim(strs.at(blanked, i))
+			const proto = depth == 0 && regexes.test(
+				PROTOTYPE_RE,
+				t,
+			) && !regexes.test(CONTROL_RE__build_c_prune_c_functions, t)
+			if !proto {
+				out_.push(lines.at_or(i, 0))
+			}
+			depth += ints.number_at(deltas, i)
+
+		}
+	}
+	return strs.join_places(out_, "\n")
+}
+
+// The output of a large program is over 100 MB, so these work on places in its
+// text: a string for every line took ten times as much.
+
+/** Where each line of a text starts, then where one after the last would. **/
+func line_starts = (string text, mv out List<int32>) {
+	var starts = List<int32>()
+	starts.push(0)
+	var at = text.index_of_from("\n", 0)
+	while at >= 0; at = text.index_of_from("\n", at + 1) {
+		starts.push((at + 1) as int32)
+	}
+	starts.push((text.length + 1) as int32)
+	return mv starts
+}
+
+func is_blank_code = (int code, out bool) => code == 32 || (code >= 9 && code <= 13)
+
+/** Where the first byte that isn't white space is, or `to`. **/
+func skip_blank = (string text, int from, int to, out int) {
+	var i = from
+	while i < to && is_blank_code(text.char_code_at_or(i, 0)); i += 1 {}
+	return i
+}
+
+/** Where the string, character or comment that starts at `i` ends, or -1. **/
+func literal_end = (string text, int i, out int) {
+	const length = text.length
+	const quote = text.char_code_at_or(i, 0)
+	const next = text.char_code_at_or(i + 1, 0)
+	if quote == 47 {
+		if next == 47 {
+			const end = text.index_of_from("\n", i)
+			return if end < 0 -> length else -> end
+		}
+		const end = if next == 42 -> text.index_of_from("*/", i + 2) else -> -1
+		return if end < 0 -> -1 else -> end + 2
+	}
+	var j = i + 1
+	while j < length {
+		const code = text.char_code_at_or(j, 0)
+		switch {
+			case code == quote {
+				return j + 1
+			}
+			case code == 10 {
+				return -1
+			}
+			case code == 92 {
+				const escaped = text.char_code_at_or(j + 1, 10)
+				if escaped == 10 || escaped == 13 {
+					return -1
+				}
+				j += 2
+			}
+			case _ {
+				j += 1
+			}
+		}
+	}
+	return -1
+}
+
+pub func blank_literals = (string text, out string) {
+	var made = text.copy()
+	const length = text.length
+	var i = 0
+	while i < length {
+		const code = text.char_code_at_or(i, 0)
+		const end = if code == 34 || code == 39 || code == 47 -> literal_end(text, i) else -> -1
+		if end < 0 {
+			i += 1
+			continue
+		}
+		while i < end; i += 1 {
+			if i >= 0 && i < made.length && text.char_code_at_or(i, 0) != 10 {
+				made.set(i, ' ')
+			}
+		}
+	}
+	return made
+}
+
+/** `brace_deltas`, of the lines of a blanked text. **/
+func line_deltas = (string blanked, List<int32> starts, mv out List<int32>) {
+	var deltas = List<int32>()
+	var at_if = List<int>()
+	var depth = 0
+	const count = starts.length - 1
+	for line of 0..count {
+		const int from = starts.at_or(line, 0)
+		const int to = starts.at_or(line + 1, 0) - 1
+		var i = skip_blank(blanked, from, to)
+		var delta = 0
+		const is_directive = i < to && blanked.char_code_at_or(i, 0) == 35
+		if is_directive {
+			i = skip_blank(blanked, i + 1, to)
+		}
+		switch {
+			case is_directive && starts_with_at(blanked, "if", i) {
+				at_if.push(depth)
+			}
+			case is_directive && starts_with_at(blanked, "el", i) {
+				delta = if at_if.length > 0 -> at_if.at_or(at_if.length - 1, 0) - depth else -> 0
+			}
+			case is_directive && starts_with_at(blanked, "endif", i) {
+				if at_if.length > 0 {
+					const gone = at_if.pop()
+				}
+			}
+			case _ {
+				while i < to; i += 1 {
+					const code = blanked.char_code_at_or(i, 0)
+					switch {
+						case code == 123 {
+							delta += 1
+						}
+						case code == 125 {
+							delta -= 1
+						}
+					}
+				}
+			}
+		}
+		depth += delta
+		deltas.push(delta as int32)
+	}
+	return mv deltas
+}
+
+/** The functions that may go, and which of them are used. **/
+mv struct Units {
+	/** Each different word that is one's label, and a table to find it in. **/
+	mv words = List<string>()
+	mv slots = List<int32>()
+	/** The last unit each word labels, and the one before each unit with the same. **/
+	mv last_of = List<int32>()
+	mv before = List<int32>()
+	mv live = List<bool>()
+	mv work = List<int32>()
+
+	pub func count = (self, out int) => self.live.length
+
+	/** Make room for `count` words. **/
+	pub func reserve = (ref self { slots }, int count) {
+		var size = 64
+		while size < count * 2; size *= 2 {}
+		for i of 0..size {
+			self.slots.push(-1)
+		}
+	}
+
+	func slot_of = (self, string text, int from, int to, out int) {
+		const mask = self.slots.length - 1
+		var hash = to - from
+		var i = from
+		while i < to; i += 1 {
+			hash = (hash * 31 + text.char_code_at_or(i, 0)) & 0xFFFFFFFF
+		}
+		var slot = (hash ^ (hash >> 15)) & mask
+		while true; slot = (slot + 1) & mask {
+			const int word = self.slots.at_or_panic(slot)
+			if word < 0 {
+				return slot
+			}
+			if self.words.at_or_panic(word).length == to - from && starts_with_at(
+				text,
+				self.words.at_or_panic(word),
+				from,
+			) {
+				return slot
+			}
+		}
+		return 0
+	}
+
+	/** Add a unit with this label. **/
+	pub func add = (ref self { words, slots, last_of, before, live }, string label) {
+		const slot = self.slot_of(label, 0, label.length)
+		var int word = self.slots.at_or_panic(slot)
+		if word < 0 {
+			word = self.words.length
+			self.words.push(label.copy())
+			self.last_of.push(-1)
+			self.slots.set_or_panic(slot, word as int32)
+		}
+		self.before.push(self.last_of.at_or_panic(word))
+		self.last_of.set_or_panic(word, self.live.length as int32)
+		self.live.push(false)
+	}
+
+	/** The word at `from`, or -1 if it labels no unit. **/
+	pub func word_at = (self, string text, int from, int to, out int) {
+		const int word = self.slots.at_or_panic(self.slot_of(text, from, to))
+		return word
+	}
+
+	pub func mark = (ref self { live, work }, int unit) {
+		if !self.live.at_or_panic(unit) {
+			self.live.set_or_panic(unit, true)
+			self.work.push(unit as int32)
+		}
+	}
+
+	/** Mark every unit that a word labels. **/
+	pub func mark_word = (ref self { live, work }, int word) {
+		var int unit = self.last_of.at_or_panic(word)
+		while unit >= 0 {
+			self.mark(unit)
+			unit = self.before.at_or_panic(unit)
+		}
+	}
+
+	/** Mark what the words in a part of a text label. **/
+	pub func mark_words = (ref self { live, work }, string text, int from, int to) {
+		var i = next_word(text, from, to)
+		while i < to {
+			const end = word_end(text, i, to)
+			const word = self.word_at(text, i, end)
+			if word >= 0 {
+				self.mark_word(word)
+			}
+			i = next_word(text, end, to)
+		}
+	}
+
+	pub func next_marked = (ref self { work }, out int) {
+		if self.work.length == 0 {
+			return -1
+		}
+		const int unit = self.work.pop()
+		return unit
+	}
+
+	pub func is_live = (self, int unit, out bool) => unit < 0 || self.live.at_or_panic(unit)
+
+	pub func all_live = (self, out bool) {
+		const count = self.live.length
+		for i of 0..count {
+			if !self.live.at_or_panic(i) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+func is_word_start = (int code, out bool) {
+	return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || code == 95
+}
+
+func next_word = (string text, int from, int to, out int) {
+	var i = from
+	while i < to && !is_word_start(text.char_code_at_or(i, 0)); i += 1 {}
+	return i
+}
+
+func word_end = (string text, int from, int to, out int) {
+	var i = from
+	while i < to; i += 1 {
+		const code = text.char_code_at_or(i, 0)
+		if !is_word_start(code) && !(code >= 48 && code <= 57) {
+			break
+		}
+	}
+	return i
+}
+
+/** Which unit each line is in, or -1. Adds the labels of the units to `labels`. **/
+func units_of_lines = (string code_, List<int32> starts, int labels, mv out List<int32>) {
+	const blanked = blank_literals(code_)
+	const deltas = line_deltas(blanked, starts)
+	const n = starts.length - 1
+	var unit_of = List<int32>()
+	var depth = 0
+	while unit_of.length < n {
+		const i = unit_of.length
+		if depth == 0 {
+			const int from = starts.at_or(i, 0)
+			const int to = starts.at_or(i + 1, 0) - 1
+			if starts_with_at(code_, "void *_", from) {
+				const table = regexes.exec(TABLE_RE, text_slice(code_, from, to))
+				const lent_table = LentStrs(id = table)
+				if table != 0 {
+					unit_of.push(strs.length(labels) as int32)
+					strs.push_place(labels, strs.place_at(table, 1))
+					continue
+				}
+			}
+			if i + 1 < n && opens_body(blanked, to + 1, starts.at_or(i + 2, 0) - 1) {
+				const label = unit_label(text_slice(blanked, from, to))
+				if has_text(label) {
+					// The definition runs to the brace that closes its body.
+					var d = 0
+					var j = i + 1
+					while j < n; j += 1 {
+						d += deltas.at_or(j, 0)
+						if d == 0 {
+							break
+						}
+					}
+					if j < n {
+						const unit = strs.length(labels) as int32
+						strs.push_place(labels, strs.place(label))
+						for k of i..(j + 1) {
+							unit_of.push(unit)
+						}
+						continue
+					}
+				}
+			}
+		}
+		unit_of.push(-1)
+		depth += deltas.at_or(i, 0)
+		if depth < 0 {
+			depth = 0
+		}
+	}
+	return mv unit_of
+}
+
+/** Whether a line is only `{`. **/
+func opens_body = (string blanked, int from, int to, out bool) {
+	const i = skip_blank(blanked, from, to)
+	return i < to && blanked.char_code_at_or(i, 0) == 123 && skip_blank(blanked, i + 1, to) == to
+}
+
+/** The function that a line before a `{` defines, or "". **/
+func unit_label = (string t, out string) {
+	if !regexes.test(
+		HEADER_RE__build_c_prune_c_functions,
+		t,
+	) || t.starts_with("static") || t.starts_with("typedef") || regexes.test(CONTROL_RE__build_c_prune_c_functions, t) {
+		return ""
+	}
+	const label = header_name(t)
+	return if label == NO_STR -> "" else -> label.copy()
+}
+
+/** Mark what the headers use: all but their file-scope prototypes. **/
+func mark_header_roots = (ref Units units, string headers) {
+	const starts = line_starts(headers)
+	const blanked = blank_literals(headers)
+	const deltas = line_deltas(blanked, starts)
+	const count = starts.length - 1
+	var depth = 0
+	for i of 0..count {
+		const int from = starts.at_or(i, 0)
+		const int to = starts.at_or(i + 1, 0) - 1
+		if depth != 0 || !is_prototype(text_slice(blanked, from, to).trim()) {
+			units.mark_words(headers, from, to)
+		}
+		depth += deltas.at_or(i, 0)
+	}
+}
+
+func is_prototype = (string t, out bool) {
+	return t.ends_with(";") && regexes.test(
+		PROTOTYPE_RE,
+		t,
+	) && !regexes.test(CONTROL_RE__build_c_prune_c_functions, t)
+}
+
+pub func prune_unreachable_c_functions = (
+	string code_,
+	string headers,
+	string extra_roots = "",
+	int is_root = 0,
+	out string
+) {
+	if !enabled__build_c_prune_c_functions {
+		return code_.copy()
+	}
+	const starts = line_starts(code_)
+	const labels = strs.new()
+	const lent_labels = LentStrs(id = labels)
+	const unit_of = units_of_lines(code_, starts, labels)
+	const count = strs.length(labels)
+	var units = Units()
+	units.reserve(count)
+	var has_main_ = false
+	for i of 0..count {
+		units.add(strs.at(labels, i))
+		if strs.place_at(labels, i) == N_main {
+			has_main_ = true
+		}
+	}
+	if !has_main_ {
+		return code_.copy()
+	}
+	// The words each unit has that label another, and where its own start.
+	var uses = List<int32>()
+	var uses_from = List<int32>()
+	var last_use = List<int32>()
+	for i of 0..count {
+		last_use.push(-1)
+	}
+	const n = starts.length - 1
+	for line of 0..n {
+		const int unit = unit_of.at_or(line, -1)
+		const int from = starts.at_or(line, 0)
+		const int to = starts.at_or(line + 1, 0) - 1
+		if unit < 0 {
+			units.mark_words(code_, from, to)
+			continue
+		}
+		if unit == uses_from.length {
+			uses_from.push(uses.length as int32)
+		}
+		var i = next_word(code_, from, to)
+		while i < to {
+			const end = word_end(code_, i, to)
+			const word = units.word_at(code_, i, end)
+			const int last = last_use.at_or(word, unit as int32)
+			if word >= 0 && last != unit {
+				last_use.set_or_panic(word, unit as int32)
+				uses.push(word as int32)
+			}
+			i = next_word(code_, end, to)
+		}
+	}
+	uses_from.push(uses.length as int32)
+	units.mark_words(extra_roots, 0, extra_roots.length)
+	mark_header_roots(ref units, headers)
+	for i of 0..count {
+		if strs.place_at(
+			labels,
+			i,
+		) == N_main || (is_root != 0 && call_held_s_b(is_root, strs.at(labels, i).copy())) {
+			units.mark(i)
+		}
+	}
+	var unit = units.next_marked()
+	while unit >= 0; unit = units.next_marked() {
+		const int from = uses_from.at_or(unit, 0)
+		const int to = uses_from.at_or(unit + 1, 0)
+		for i of from..to {
+			units.mark_word(uses.at_or(i, 0))
+		}
+	}
+	if units.all_live() {
+		return code_.copy()
+	}
+	var kept = StringBuilder()
+	var is_first = true
+	var line = 0
+	while line < n {
+		if !units.is_live(unit_of.at_or(line, -1)) {
+			line += 1
+			continue
+		}
+		const int from = starts.at_or(line, 0)
+		while line < n && units.is_live(unit_of.at_or(line, -1)); line += 1 {}
+		const int to = starts.at_or(line, 0) - 1
+		if !is_first {
+			kept.append_char('\n')
+		}
+		is_first = false
+		if from >= 0 && to >= from && to <= code_.length {
+			kept.append_string_view(code_.slice(from, to))
+		}
+	}
+	return kept.to_string()
+}

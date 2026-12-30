@@ -1,0 +1,1279 @@
+import System
+import build
+import build_c::utils
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// Emit a return VALUE expression. Under NIR-driven emission the lowered
+// `NirExpr` rides in and descends through `emit_expr_from_nir` (the
+// expression seam); without one — or if the lowered expr doesn't carry this
+// exact AST node (from_ast is 1:1, so that can't happen) — it is exactly the
+// historical `build_node(value)`. Every semantic decision (borrow
+// normalization, strdup rules, join-slot routing) stays on the AST node in
+// the builder.
+pub func emit_return_value = (int value, int nir_value, int status) {
+	// A bare named function / declaration-lambda returned from a func-typed
+	// return (`return five`): the value must be the function's closure
+	// DESCRIPTOR (CLOSURE.md), not its raw code address. The checker stamps
+	// resolved_function on the value node (check_value_node).
+	const resolved_func = (if (node_pool.at(value).node_type as int) == N_value && (type_pool.at((status_pool.at(status).function_return_type as int)).name as int) == N_func -> (node_pool.at(value).resolved_function as int) else -> 0)
+	if resolved_func != 0 {
+		const more = materialize_func_value(resolved_func, status)
+		status_pool.edit(status).code += more
+		return
+	}
+	// A nullable CHAIN value (`return p?.score`): the chain's
+	// statement-expression writes the hidden `_ret_has` out-param from its
+	// own hop tests — the flag protocol points it at the caller's out-param
+	// for BOTH the AST and the NIR seam (the chain node routes back to
+	// build_node from either).
+	const chain_returns_nullable = (has_null_chain(value) || is_nullable_call_value(
+		value,
+		status,
+	)) && !(!has_name(status_pool.at(status).nullable_ret_has_param)) && (is_nullable_struct_type(status_pool.at(status).function_return_type, status) || is_nullable_scalar_type(status_pool.at(status).function_return_type, status))
+	const int old_chain_flag = status_pool.at(status).current_nullable_call_flag
+	if chain_returns_nullable {
+		status_pool.edit(status).current_nullable_call_flag = strs.place("(*\{strs.text(status_pool.at(status).nullable_ret_has_param)})") as int32
+	}
+	if nir_value != 0 && (kind_node_name_rec_pool.at(nir_value).node as int) == value {
+		emit_expr_from_nir(nir_value, status)
+	} else {
+		build_node(value, status)
+	}
+	status_pool.edit(status).current_nullable_call_flag = old_chain_flag as int32
+}
+
+// A `return` always returns from the function, even inside a branch of an
+// `if`/`match`/`switch` used as a value (`const n = match r { case .fail {
+// return -1 } ... }`) — only `let` yields a branch's value. The join target
+// (return_assign and its size/flag companions) belongs to the enclosing
+// branch, so it is cleared while the return builds.
+// A return that hands a matched payload over (ReturnNode.hands_over_matches)
+// skips those matches' reclaims on its way out.
+pub func build_return_node = (int node, int status, int nir_value = 0) {
+	const int old_skip = status_pool.at(status).return_skip_matches
+	status_pool.edit(status).return_skip_matches = ((if has_number(ints.length_or_none(return_node_pool.at(node).hands_over_matches)) -> add_ids(
+		dicts.new(),
+		return_node_pool.at(node).hands_over_matches,
+	) else -> 0)) as int32
+	build_return(node, status, nir_value)
+	status_pool.edit(status).return_skip_matches = old_skip as int32
+	return
+}
+
+pub func build_return = (int node, int status, int nir_value = 0) {
+	var nir_value2 = nir_value
+	const saved = make_return_assign_return_assign_size_return_assign_struct_size_rec(
+		return_assign = (status_pool.at(status).return_assign as int),
+		return_assign_size = status_pool.at(status).return_assign_size,
+		return_assign_struct_size = status_pool.at(status).return_assign_struct_size,
+		return_assign_flag = (status_pool.at(status).return_assign_flag as int),
+		return_assign_flag_offset = status_pool.at(status).return_assign_flag_offset,
+	)
+	status_pool.edit(status).return_assign = 0
+	status_pool.edit(status).return_assign_size = NO_INT
+	status_pool.edit(status).return_assign_struct_size = NO_INT
+	status_pool.edit(status).return_assign_flag = 0
+	status_pool.edit(status).return_assign_flag_offset = NO_INT
+	const int type_ = status_pool.at(status).function_return_type
+	const join_ = nullable_branch_join(type_, node_pool.at(node).value, status)
+	if join_ != 0 && type_ != 0 {
+		const parts_ = returned_nullable_join(node_pool.at(node).start, type_, join_, status)
+		const int statements = statements_value_rec_pool.at(parts_).statements
+		const int value = statements_value_rec_pool.at(parts_).value
+		const list = tuple_hh_as_array(statements)
+		var i = 0
+		while i < list.length; i += 1 {
+			const statement = list.at_or(i, 0)
+			build_node(statement, status)
+			status_pool.edit(status).code += ";\n"
+		}
+		node_pool.edit(node).value = value as int32
+		nir_value2 = 0
+	}
+	build_function_return(node, status, nir_value2)
+	const from = saved
+	const unused = with_status_5(
+		status,
+		return_assign_return_assign_size_return_assign_struct_size_rec_pool.at(from).return_assign,
+		return_assign_return_assign_size_return_assign_struct_size_rec_pool.at(from).return_assign_size,
+		return_assign_return_assign_size_return_assign_struct_size_rec_pool.at(from).return_assign_struct_size,
+		return_assign_return_assign_size_return_assign_struct_size_rec_pool.at(from).return_assign_flag,
+		return_assign_return_assign_size_return_assign_struct_size_rec_pool.at(from).return_assign_flag_offset,
+	)
+}
+
+pub func build_function_return = (int node, int status, int nir_value = 0) {
+	var kept = ""
+	// Evaluate override values into temporaries before the base lands in the
+	// return slot (see hoist_field_overrides).
+	hoist_field_overrides(node_pool.at(node).value, func(int a0, int a1) {
+			build_node(a0, mixed.as_object(a1, REC_STATUS))
+		}, status, ";\n")
+	// For a nullable return type (struct or scalar), the callee signals
+	// null-ness to the caller through the hidden `*_ret_has` out-parameter
+	// (0 = null, 1 = value). Detect once: a bare `return` (void) only fires
+	// for non-nullable returns (the type system rejects it), so just
+	// `return null` vs value.
+	const int ret_has_place = status_pool.at(status).nullable_ret_has_param
+	const ret_has = strs.text(ret_has_place).copy()
+	const returns_nullable_struct = !(!has_name(ret_has_place))
+	const ret_is_null = returns_nullable_struct && (node_pool.at(node).value == 0 || ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_null))
+	if returns_nullable_struct {
+		// For `return null`, signal null and return an uninitialised temp —
+		// the caller won't read the value (the flag is 0). For a real value,
+		// signal non-null first so the return path below is free to use
+		// _return_val normally — unless the returned value is ITSELF a
+		// nullable local/param/field, whose companion `_has` flag must be
+		// FORWARDED (hardcoding 1 would turn a returned null into non-null).
+		if ret_is_null {
+			emit_nursery_joins_on_return_c(status)
+			reclaim_all_c_scopes(status)
+			status_pool.edit(status).code += "*\{ret_has} = 0;\n"
+			if status_pool.at(status).function_return_type != 0 && is_nullable_scalar_type(
+				status_pool.at(status).function_return_type,
+				status,
+			) {
+				const more = "return (\{c_type(strs.text(type_pool.at((status_pool.at(status).function_return_type as int)).name))})0;\n"
+				status_pool.edit(status).code += more
+			} else {
+				const text_112 = "return (struct \{strs.text(type_pool.at((status_pool.at(status).function_return_type as int)).name)}){0};\n"
+				status_pool.edit(status).code += text_112
+			}
+			return
+		}
+		// A returned nullable CALL (`return self.find(k)`) writes the flag
+		// itself: emit_return_value hands it our `_ret_has` out-param.
+		if !is_nullable_call_value(node_pool.at(node).value, status) {
+			const forwarded_flag = nullable_flag_expr_of_value(node_pool.at(node).value, status)
+			const text_120 = "*\{ret_has} = \{(if forwarded_flag != NO_STR -> forwarded_flag.copy() else -> "1")};\n"
+			status_pool.edit(status).code += text_120
+		}
+	}
+	// ERRORS_PLAN unit result (`out ! E`): there is no success VALUE. A bare
+	// `return` is success; a `return <value>` in a unit-result function
+	// (unit_discard — `return load(p)!`) evaluates the expression for its
+	// effects. Both construct the ok case. (The checker appends a trailing
+	// bare return to unit-result bodies, so fall-through succeeds through
+	// this same path.)
+	const unit_ret_enum = (if has_name(type_pool.at((status_pool.at(status).function_return_type as int)).name) -> build_function_return__find(
+		status_pool.at(status).enums,
+		status,
+	) else -> 0)
+	if (enum_node_pool.at(unit_ret_enum).template_name as int) == N_UnitResult && return_node_pool.at(node).unit_discard && node_pool.at(node).value != 0 {
+		// `return <value>` in a unit-result function: evaluate for effect,
+		// then succeed. (An explicit `.ok`/`.fail` value is a UnitResult
+		// itself and rides the ordinary value path below.)
+		emit_allocations(node_pool.at(node).value, status)
+		emit_return_value(node_pool.at(node).value, nir_value, status)
+		status_pool.edit(status).code += ";\n"
+		build_function_return__unit_ok_return(status, unit_ret_enum)
+		return
+	}
+	if node_pool.at(node).value == 0 {
+		if (enum_node_pool.at(unit_ret_enum).template_name as int) == N_UnitResult {
+			build_function_return__unit_ok_return(status, unit_ret_enum)
+			return
+		}
+		emit_nursery_joins_on_return_c(status)
+		reclaim_all_c_scopes(status)
+		switch {
+			case has_name(status_pool.at(status).return_assign) {
+				const text_149 = "\{strs.text(status_pool.at(status).return_assign)} = 0;\n"
+				status_pool.edit(status).code += text_149
+			}
+			case strs.text(status_pool.at(status).current_function_name).to_lowercase() == "main" {
+				// C's main returns int; a bare Nomen `return` (void) lowers to `return 0;`
+				// — ENTRY main only: `current_function_name` is the emission label,
+				// so a nested main (label `main_main`) takes the plain `return;`.
+				status_pool.edit(status).code += "return 0;\n"
+			}
+			case _ {
+				status_pool.edit(status).code += "return;\n"
+			}
+		}
+		return
+	}
+	// Array return: C can't return arrays by value. The local stack array
+	// (e.g. `struct Box *arr[N]`) must be copied into a heap-allocated
+	// Array_<T> buffer (header struct + inline data) and the pointer returned.
+	// Determine the array length BEFORE removing the decl from
+	// scoped_declarations (we need to read its initializer / type length).
+	const ret_type = (if status_pool.at(status).function_return_type != 0 -> (status_pool.at(status).function_return_type as int) else -> (node_pool.at(node).type_ as int))
+	var return_array_len = 0
+	var return_array_var = ""
+	switch {
+		case type_is_array(ret_type) == TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_array {
+			// Returning an array literal directly (e.g. `return [1, 2, 3]`).
+			// C can't return arrays by value, so materialize the literal into a
+			// temp stack array; the heap-allocate-and-copy path below then moves
+			// it into an Array_<T> buffer and returns the pointer (mirrors how a
+			// `var nums = [1, 2, 3]` declaration lowers to `long nums[3]`). A
+			// NESTED literal's slots are row pointers, so the staging (and the
+			// heap copy) uses the row-pointer slot type.
+			const int arr = node_pool.at(node).value
+			return_array_len = ints.length(array_values_node_pool.at(arr).values)
+			return_array_var = "_return_array"
+			const elem_struct = branching_join__find_2(structs_named(
+				status_pool.at(status).structs,
+				type_pool.at(ret_type).name,
+			))
+			const elem_is_class = !(!node_extra_pool.at(elem_struct).is_class)
+			const elem_c_type = (if type_pool.at(ret_type).elem != 0 -> array_elem_c_type(ret_type) else -> (if elem_is_class -> "struct \{strs.text(type_pool.at(ret_type).name)}*" else -> c_type(strs.text(type_pool.at(ret_type).name))))
+			status_pool.edit(status).code += "\{elem_c_type} \{return_array_var}[\{return_array_len}] = "
+			build_array_values_node(arr, status, nir_array_elements(nir_value, arr))
+			status_pool.edit(status).code += ";\n"
+		}
+		case type_is_array(ret_type) == TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
+			return_array_var = strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).copy()
+			const decl = build_function_return__find_2(
+				status_pool.at(status).scoped_declarations,
+				strs.find_place(return_array_var),
+			)
+			// A variable already holding a heap `Array<T>` buffer (a struct
+			// element literal is materialized on the heap at its binding) is
+			// returned as is, never copied.
+			const heap_var = !(!dicts.has_id(
+				status_pool.at(status).heap_array_vars,
+				strs.find_place(return_array_var),
+			))
+			switch {
+				case heap_var {
+					return_array_len = 0
+				}
+				case (node_pool.at((node_pool.at(decl).value as int)).node_type as int) == N_array {
+					return_array_len = ints.length(array_values_node_pool.at((node_pool.at(decl).value as int)).values)
+				}
+				case type_pool.at((node_pool.at(decl).type_ as int)).length != 0 && (type_pool.at((node_pool.at(decl).type_ as int)).storage_kind as int) != N_heap_array && !dicts.has_id(
+					status_pool.at(status).heap_array_vars,
+					strs.find_place(return_array_var),
+				) {
+					// (A heap `Array<T>` — an owned `mv` param — is returned as is.)
+					{
+						return_array_len = digits_value(
+							(if keep_text(
+								ref kept,
+								strs.text(node_pool.at((type_pool.at((node_pool.at(decl).type_ as int)).length as int)).value_text),
+							) -> kept.copy() else -> "0"),
+							0,
+						)
+					}
+				}
+			}
+		}
+	}
+	// HACK: This needs more work to map return values to declarations
+	// Remove the return value from scoped_declarations so it won't be disposed.
+	// Capture the declaration FIRST (searching the whole scope stack, since a
+	// return inside an if/while sub-scope may reference a variable declared in
+	// an enclosing frame): a later borrow check (returns_borrow_var) needs to
+	// know whether the returned variable is an owned local vs. a
+	// parameter/borrow, and this splice removes the decl so a subsequent lookup
+	// would mis-classify every local return as a parameter. The splice itself
+	// only affects the current frame (an outer-frame decl is left for its own
+	// scope-exit cleanup, which is dead code after a return anyway).
+	var returned_value_decl = 0
+	// The returned string local's runtime move-flag (see c_mv_owns_flags):
+	// when set, the declaration STAYS in its scope frame and the flag marks
+	// the transfer instead of a build-time splice — the splice is static, but
+	// the move is conditional (the return may sit in a branch), so sibling
+	// return paths / break paths must still see (and free) the local.
+	var mark_moved_ = NO_STR.copy()
+	var cleared_array = NO_STR.copy()
+	// The returned variable's RECORDED string fields (snapshot taken before the
+	// transfer-drop below): a recorded field's buffer transfers to the caller
+	// raw (owned), while an UNRECORDED field may hold rodata/borrowed bytes the
+	// caller cannot free — the struct-return normalization below strdups those
+	// into _return_val so the returned value is uniformly heap-owned.
+	var returned_recorded_string_fields = 0
+	if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
+		const int value_place = node_pool.at((node_pool.at(node).value as int)).value_text
+		const value = strs.text(value_place).copy()
+		returned_value_decl = find_decl_across_scopes(value_place, status)
+		// An owning `mv` struct local carries the same flag: a `return a`
+		// in a branch must leave `a` in its frame, or the paths that return
+		// something else never destroy it.
+		const returned_struct = (if type_is_array(node_pool.at(returned_value_decl).type_) == TRI_TRUE -> 0 else -> build_function_return__find_3(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at((node_pool.at(returned_value_decl).type_ as int)).name,
+		)))
+		const returns_flagged_local = returned_value_decl != 0 && type_is_array(node_pool.at(returned_value_decl).type_) != TRI_TRUE && type_is_view(node_pool.at(returned_value_decl).type_) != TRI_TRUE && ((type_pool.at((node_pool.at(returned_value_decl).type_ as int)).name as int) == N_string || (node_extra_pool.at(returned_struct).is_owning && !strs.text(node_pool.at(returned_struct).name).starts_with("_Tuple_") && !strs.text(node_pool.at(returned_struct).name).starts_with("_Anon_")))
+		// A struct local declared in the frame the return sits in needs no
+		// flag (no sibling path can reach its cleanup): keep the plain splice.
+		const struct_in_return_frame = (type_pool.at((node_pool.at(returned_value_decl).type_ as int)).name as int) != N_string && ints.includes(
+			status_pool.at(status).scoped_declarations,
+			returned_value_decl,
+		)
+		if returns_flagged_local && !struct_in_return_frame {
+			const flag_place = dicts.get_id(status_pool.at(status).c_mv_owns_flags, value_place)
+			const flag = strs.text(flag_place).copy()
+			mark_moved_ = (if has_name(flag_place) -> "\{flag} = 1;" else -> mark_struct_moved(
+				returned_value_decl,
+				status,
+			))
+		}
+		// Splice the returned declaration from whichever scope frame holds it
+		// — a return inside an if/while body references enclosing-frame
+		// locals, and leaving it there would have the return-path reclaim
+		// (reclaim_all_c_scopes) free the value being returned. A flagged
+		// string local keeps its declaration: the flag set (below, before the
+		// reclaim) makes THIS path's cleanup skip the free while paths that
+		// skipped the return still reclaim.
+		// A heap array returned from a branch: cleared below, once its pointer
+		// is in the return value, so the paths that skip the return still
+		// free it.
+		if type_is_array(node_pool.at(returned_value_decl).type_) == TRI_TRUE && !type_pool.at(node_pool.at(returned_value_decl).type_).is_ref && type_is_view(node_pool.at(returned_value_decl).type_) != TRI_TRUE && !declaration_node_pool.at(returned_value_decl).transferred_to_outer && !declaration_node_pool.at(returned_value_decl).moved_to_owner && dicts.has_id(
+			status_pool.at(status).heap_array_vars,
+			value_place,
+		) && !ints.includes(status_pool.at(status).scoped_declarations, returned_value_decl) {
+			cleared_array = c_function_name(value)
+			if status_pool.at(status).c_moved_heap_arrays == 0 {
+				status_pool.edit(status).c_moved_heap_arrays = dicts.new() as int32
+			}
+			const unused = dicts.add_id(status_pool.at(status).c_moved_heap_arrays, value_place)
+		}
+		if !has_text(mark_moved_) && !has_text(cleared_array) {
+			const frames = list_joined(
+				list_of(status_pool.at(status).scoped_declarations),
+				ints.to_list(status_pool.at(status).c_scope_stack),
+			)
+			var i = 0
+			while i < frames.length; i += 1 {
+				const frame = frames.at_or(i, 0)
+				const di = ints.index_of(frame, returned_value_decl)
+				if di != (-1) {
+					ints.remove(frame, di, 1)
+					break
+				}
+			}
+		}
+		// The returned struct's bytes — including its string-field pointers —
+		// transfer to the caller (sret copy): drop any heap-string-field
+		// records so the scope-exit / auto-free passes don't free them.
+		if has_number(dicts.size_or_none(status_pool.at(status).heap_string_fields)) {
+			const prefix = "\{value}."
+			const list = strs.take_places(dict_keys(status_pool.at(status).heap_string_fields))
+			var i2 = 0
+			while i2 < list.length; i2 += 1 {
+				const key_place = list.at_or(i2, 0)
+				const key = strs.text(key_place).copy()
+				if key.starts_with(prefix) {
+					if returned_recorded_string_fields == 0 {
+						returned_recorded_string_fields = dicts.renew(
+							returned_recorded_string_fields,
+							dicts.new(),
+						)
+					}
+					const unused2 = dicts.add_id(
+						returned_recorded_string_fields,
+						strs.place(text_slice(key, prefix.length)),
+					)
+					const unused3 = dicts.delete_id(
+						status_pool.at(status).heap_string_fields,
+						key_place,
+					)
+				}
+			}
+		}
+	}
+	{
+		const ret_type_here = (if status_pool.at(status).function_return_type != 0 -> (status_pool.at(status).function_return_type as int) else -> (node_pool.at(node).type_ as int))
+		const ret_trait_here = build_function_return__find_4(
+			status_pool.at(status).traits,
+			ret_type_here,
+		)
+		// (A branch value joins through the return's own path, arm by arm.)
+		const is_flow = list_of(
+			N_if,
+			N_match,
+			N_switch,
+		).contains(node_pool.at((node_pool.at(node).value as int)).node_type)
+		const val_t = (if is_flow -> 0 else -> type_from_value_node__build_c_type_from_value_node(node_pool.at(node).value))
+		const val_struct = (if ret_trait_here != 0 && has_name(type_pool.at(val_t).name) -> build_function_return__find_5(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(val_t).name,
+		)) else -> 0)
+		if ret_trait_here != 0 && type_is_view(ret_type_here) != TRI_TRUE && type_is_array(ret_type_here) != TRI_TRUE && val_struct != 0 {
+			// A mv struct's direct string fields are uniformly heap; the
+			// mv transfers them to the box (strdup'ing would orphan the
+			// donor's copy — LEAK). Mirrors the C declaration boxing.
+			const strdup_string_fields = !owns_strings_uniformly(val_struct) && !struct_needs_destroy__some(node_extra_pool.at(val_struct).functions) && struct_needs_auto_destroy(
+				val_struct,
+				status,
+			)
+			const string_fields = (if strdup_string_fields -> direct_string_fields(val_struct) else -> ints.new())
+			const lent_string_fields = LentInts(id = string_fields)
+			if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value {
+				const donor = strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).copy()
+				const unrecorded = build_function_return__filter(
+					string_fields,
+					returned_recorded_string_fields,
+				)
+				if unrecorded.length > 0 {
+					const text_317 = "{ struct \{strs.text(node_pool.at(val_struct).name)} *_src = (struct \{strs.text(node_pool.at(val_struct).name)} *)&\{donor}; "
+					status_pool.edit(status).code += text_317
+					var i3 = 0
+					while i3 < unrecorded.length; i3 += 1 {
+						const f = unrecorded.at_or(i3, 0)
+						const text_321 = "_src->\{strs.text(node_pool.at(f).name)} = nomen_str_dup(_src->\{strs.text(node_pool.at(f).name)}); "
+						status_pool.edit(status).code += text_321
+					}
+					status_pool.edit(status).code += "};\n"
+				}
+				const text_325 = "struct \{strs.text(node_pool.at(val_struct).name)} *_ret_box = (struct \{strs.text(node_pool.at(val_struct).name)} *)malloc(sizeof(struct \{strs.text(node_pool.at(val_struct).name)}));\n"
+				status_pool.edit(status).code += text_325
+				status_pool.edit(status).code += "*_ret_box = \{donor};\n"
+				const text_327 = "struct \{strs.text(node_pool.at(ret_trait_here).name)} *_return_val = (struct \{strs.text(node_pool.at(ret_trait_here).name)} *)_ret_box;\n"
+				status_pool.edit(status).code += text_327
+			} else {
+				const text_329 = "struct \{strs.text(node_pool.at(val_struct).name)} _ret_box_val = "
+				status_pool.edit(status).code += text_329
+				emit_return_value(node_pool.at(node).value, nir_value, status)
+				status_pool.edit(status).code += ";\n"
+				var i4 = 0
+				while i4 < ints.length(string_fields); i4 += 1 {
+					const f2 = ints.at(string_fields, i4)
+					const text_335 = "_ret_box_val.\{strs.text(node_pool.at(f2).name)} = nomen_str_dup(_ret_box_val.\{strs.text(node_pool.at(f2).name)});\n"
+					status_pool.edit(status).code += text_335
+				}
+				const text_337 = "struct \{strs.text(node_pool.at(val_struct).name)} *_ret_box = (struct \{strs.text(node_pool.at(val_struct).name)} *)malloc(sizeof(struct \{strs.text(node_pool.at(val_struct).name)}));\n"
+				status_pool.edit(status).code += text_337
+				status_pool.edit(status).code += "*_ret_box = _ret_box_val;\n"
+				const text_339 = "struct \{strs.text(node_pool.at(ret_trait_here).name)} *_return_val = (struct \{strs.text(node_pool.at(ret_trait_here).name)} *)_ret_box;\n"
+				status_pool.edit(status).code += text_339
+			}
+			emit_nursery_joins_on_return_c(status)
+			reclaim_all_c_scopes(status)
+			status_pool.edit(status).code += "return _return_val;\n"
+			return
+		}
+	}
+	// Array return path: heap-allocate the Array_<T> buffer, copy the stack
+	// array's elements into it, auto-free remaining scope locals, then return.
+	// A NESTED value return (`return g` where g is a nested local) skips this
+	// path entirely: g's value is ALREADY the heap outer-buffer pointer — the
+	// generic expression path below returns (transfers) it directly.
+	if type_is_array(ret_type) == TRI_TRUE && has_text(return_array_var) && return_array_len > 0 && !(type_pool.at(ret_type).elem != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value) {
+		const int elem_name_place = type_pool.at(ret_type).name
+		const elem_name = strs.text(elem_name_place).copy()
+		const array_struct = "Array_\{elem_name}"
+		const elem_struct2 = branching_join__find_2(structs_named(
+			status_pool.at(status).structs,
+			elem_name_place,
+		))
+		const elem_is_class2 = !(!node_extra_pool.at(elem_struct2).is_class)
+		const elem_c_type2 = (if type_pool.at(ret_type).elem != 0 -> array_elem_c_type(ret_type) else -> (if elem_is_class2 -> "struct \{elem_name}*" else -> c_type(elem_name)))
+		status_pool.edit(status).code += "struct \{array_struct}* _return_val = malloc(sizeof(struct \{array_struct}) + \{return_array_len} * sizeof(\{elem_c_type2}));\n"
+		status_pool.edit(status).code += "_return_val->length = \{return_array_len};\n"
+		status_pool.edit(status).code += "\{elem_c_type2}* _return_data = (\{elem_c_type2}*)((char*)_return_val + sizeof(struct \{array_struct}));\n"
+		status_pool.edit(status).code += "for (long long _i = 0; _i < \{return_array_len}; _i++) _return_data[_i] = \{return_array_var}[_i];\n"
+		emit_nursery_joins_on_return_c(status)
+		reclaim_all_c_scopes(status)
+		status_pool.edit(status).code += "return _return_val;\n"
+		return
+	}
+	// Build the return value expression, then auto-free, then return.
+	// The return value is stored in a temp so that temporaries used in the
+	// expression can be freed before the actual return (otherwise they leak).
+	const int old_return_assign_place = status_pool.at(status).return_assign
+	const old_return_assign = strs.text(old_return_assign_place).copy()
+	switch {
+		case has_name(old_return_assign_place) {
+			emit_allocations(node_pool.at(node).value, status)
+			status_pool.edit(status).code += "\{old_return_assign} = "
+			emit_return_value(node_pool.at(node).value, nir_value, status)
+			status_pool.edit(status).code += ";\n"
+			if has_text(mark_moved_) {
+				status_pool.edit(status).code += "\{mark_moved_}\n"
+			}
+			if has_text(cleared_array) {
+				status_pool.edit(status).code += "\{cleared_array} = NULL;\n"
+			}
+			reclaim_all_c_scopes(status)
+		}
+		case (if type_pool.at((status_pool.at(status).function_return_type as int)).name != 0 -> strs.text(type_pool.at((status_pool.at(status).function_return_type as int)).name).copy() else -> strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).copy()) == "void" && type_is_array(node_pool.at(node).type_) != TRI_TRUE {
+			// A VOID expression in return position (an arrow-body lambda whose
+			// single statement calls a void function — e.g. `() => ch.send(1)`).
+			// There is no value to carry: emit the call as a statement and
+			// return. (Falling through would declare `_return_val` as `long`
+			// from the `c_type(name || "int")` fallback and return a void
+			// value — a C type error.)
+			emit_allocations(node_pool.at(node).value, status)
+			emit_return_value(node_pool.at(node).value, nir_value, status)
+			status_pool.edit(status).code += ";\n"
+			emit_nursery_joins_on_return_c(status)
+			reclaim_all_c_scopes(status)
+			status_pool.edit(status).code += "return;\n"
+		}
+		case _ {
+			emit_allocations(node_pool.at(node).value, status)
+			// Use the function's declared return type for the _return_val temp.
+			// The expression type (node.type) may differ when type erasure is in
+			// play (e.g. List<Animal>.pop returns T=Animal, but the expression
+			// `self.items.move_int(idx)` returns int/long from HandleBuffer's
+			// type-erased storage). Fall back to node.type if function_return_type
+			// is not available.
+			const ret_type2 = (if status_pool.at(status).function_return_type != 0 -> (status_pool.at(status).function_return_type as int) else -> (node_pool.at(node).type_ as int))
+			// Monomorphize generic return types: `List<int>` → `List_int`.
+			const mono_ret_name = mono_type_name(mixed.object(ret_type2, REC_TYPE))
+			const return_struct = branching_join__find_2(structs_named(
+				status_pool.at(status).structs,
+				strs.find_place(mono_ret_name),
+			))
+			// A `ptr T` return is a bare machine word (the pointee's address) —
+			// never a struct value: the element-borrow primitive returns the SLOT
+			// pointer, and a value-copy classification would deref-copy the row
+			// and return a pointer to a dead temp (docs/HANDLERS.md Stage 4).
+			const is_struct = return_struct != 0 && !type_pool.at(ret_type2).is_pointer
+			const return_is_class = !(!node_extra_pool.at(return_struct).is_class)
+			const return_trait = build_function_return__find_6(
+				status_pool.at(status).traits,
+				ret_type2,
+			)
+			// Class returns are pointers; struct returns are by-value. A `view T`
+			// return is the universal nomen_view (ptr, len) struct, by value. A
+			// trait-typed return is a pointer to a heap-allocated, vtable-bearing
+			// struct (a class instance or a boxed value struct that conforms to
+			// the trait) — without the `*`, the bare typedef would be initialised
+			// as a value from `0L` or `load_int()`'s long, neither of which is a
+			// struct value.
+			// An `Array<T>` return type (parse-rewritten to `{name: T, is_array:
+			// true}`) is a heap `struct Array_<T>*` pointer when it reaches this
+			// fall-through path: the stack-array-to-heap-copy path above already
+			// `return`ed for literal / fixed-size-declaration returns, so the only
+			// `is_array` cases left are returning an existing heap-array pointer
+			// (a variable from `Array.with(...)`, or a call to another
+			// `Array<T>`-returning function). Emit the matching pointer type so
+			// the `_return_val` temp matches the function signature — without
+			// this, the temp falls through to `c_type(elem)` (e.g. `long`), which
+			// round-trips on 64-bit but is a type mismatch and breaks 32-bit /
+			// generates implicit-conversion warnings.
+			const type_prefix = (if type_is_array(ret_type2) == TRI_TRUE -> "struct Array_\{strs.text(type_pool.at(ret_type2).name)}* " else -> (if type_pool.at(ret_type2).is_pointer -> "\{(if build_function_return__find_6(status_pool.at(status).traits, ret_type2) != 0 -> "struct \{strs.text(type_pool.at(ret_type2).name)}" else -> pointer_element_c_type(ret_type2, status))}* " else -> (if type_is_view(ret_type2) == TRI_TRUE -> "nomen_view " else -> (if is_struct -> (if return_is_class -> "struct \{mono_ret_name}* " else -> "struct \{mono_ret_name} ") else -> (if return_trait != 0 -> "struct \{strs.text(type_pool.at(ret_type2).name)}* " else -> c_type((if has_name(type_pool.at(ret_type2).name) -> strs.text(type_pool.at(ret_type2).name).copy() else -> "int")))))))
+			// Match/switch/if are statements in C, not expressions — `_return_val
+			// = switch(...)` is invalid. Declare _return_val uninitialised, set
+			// return_assign so each branch's LetNode/ReturnNode assigns to it,
+			// then return it.
+			if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_match || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_switch || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_if {
+				// Trait-boxing join (FOLLOWUP "return <computed concrete> from a
+				// trait-returning function inside a switch/match/if join"): the
+				// join's branches produce a CONCRETE value struct, but the slot
+				// the direct-expression box branch declares is the TRAIT pointer —
+				// assigning a struct value to it is a C type error, and the raw
+				// bytes are not a handle anyway. Declare the slot with the CONCRETE
+				// struct type, let the branches assign it by value, then box the
+				// winner at the join point (same malloc + strdup contract as the
+				// direct-expression box branch above). The conformer comes from the
+				// BRANCH VALUES (the checker leaves the join expression's own type
+				// unstamped in return position).
+				const join_branch_values = collect_expression_branch_values(mixed.node(node_pool.at(node).value))
+				const first_branch_type = (if join_branch_values.length != 0 -> strs.text(type_pool.at(type_from_value_node__build_c_type_from_value_node(mixed.as_node(join_branch_values.at_or(
+					0,
+					0,
+				)))).name).copy() else -> NO_STR.copy())
+				const uniform_branch_type = (if has_text(first_branch_type) -> mixed.flag(build_function_return__every(
+					join_branch_values,
+					strs.find_place(first_branch_type),
+				)) else -> 0)
+				const join_val_struct = (if return_trait != 0 && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE && mixed.truthy(uniform_branch_type) -> build_function_return__find_5(structs_named(
+					status_pool.at(status).structs,
+					strs.find_place(first_branch_type),
+				)) else -> 0)
+				if join_val_struct != 0 {
+					const strdup_string_fields2 = !owns_strings_uniformly(join_val_struct) && !struct_needs_destroy__some(node_extra_pool.at(join_val_struct).functions) && struct_needs_auto_destroy(
+						join_val_struct,
+						status,
+					)
+					const text_459 = "struct \{strs.text(node_pool.at(join_val_struct).name)} _return_val;\n"
+					status_pool.edit(status).code += text_459
+					status_pool.edit(status).return_assign = N__return_val as int32
+					build_node(node_pool.at(node).value, status)
+					status_pool.edit(status).return_assign = old_return_assign_place as int32
+					emit_nursery_joins_on_return_c(status)
+					reclaim_all_c_scopes(status)
+					const text_465 = "struct \{strs.text(node_pool.at(join_val_struct).name)} *_ret_box = (struct \{strs.text(node_pool.at(join_val_struct).name)} *)malloc(sizeof(struct \{strs.text(node_pool.at(join_val_struct).name)}));\n"
+					status_pool.edit(status).code += text_465
+					status_pool.edit(status).code += "*_ret_box = _return_val;\n"
+					if strdup_string_fields2 {
+						const list2 = direct_string_fields(join_val_struct)
+						const lent_list2 = LentInts(id = list2)
+						var i5 = 0
+						while i5 < ints.length(list2); i5 += 1 {
+							const f3 = ints.at(list2, i5)
+							const text_472 = "_ret_box->\{strs.text(node_pool.at(f3).name)} = nomen_str_dup(_ret_box->\{strs.text(node_pool.at(f3).name)});\n"
+							status_pool.edit(status).code += text_472
+						}
+					}
+					const text_475 = "return (struct \{strs.text(type_pool.at(ret_type2).name)} *)_ret_box;\n"
+					status_pool.edit(status).code += text_475
+					return
+				}
+				status_pool.edit(status).code += "\{type_prefix} _return_val;\n"
+				status_pool.edit(status).return_assign = N__return_val as int32
+				// Mixed string-join normalization: when ANY branch produces a
+				// fresh owned heap string (interpolation/concat/call), strdup the
+				// non-owned branch values (literals/borrows) at their assignment so
+				// `_return_val` uniformly owns its result — returning it directly.
+				// When NO branch is owned, keep the join-point `return strdup(...)`
+				// normalization (a literal/borrow result must become an owned heap
+				// copy for the caller, which frees every string call result).
+				const string_join = (type_pool.at(ret_type2).name as int) == N_string && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE
+				const branch_values = collect_expression_branch_values(mixed.node(node_pool.at(node).value))
+				const any_branch_owned = string_join && (build_function_return__some(
+					branch_values,
+					status,
+				) || match_arms_alias_payload_yields(mixed.node(node_pool.at(node).value)))
+				const old_join_owned = tri(status_pool.at(status).join_needs_owned_string)
+				if any_branch_owned {
+					status_pool.edit(status).join_needs_owned_string = true
+				}
+				build_node(node_pool.at(node).value, status)
+				status_pool.edit(status).join_needs_owned_string = old_join_owned == TRI_TRUE
+				status_pool.edit(status).return_assign = old_return_assign_place as int32
+				emit_nursery_joins_on_return_c(status)
+				reclaim_all_c_scopes(status)
+				if string_join {
+					status_pool.edit(status).code += (if any_branch_owned -> "return _return_val;\n" else -> "return nomen_str_dup(_return_val);\n")
+				} else {
+					status_pool.edit(status).code += "return _return_val;\n"
+				}
+				return
+			}
+			// Return-side NRVO: the binding constructed directly in
+			// `_return_val` (DeclarationNode.nrvo_sret) — the return declares
+			// nothing and copies nothing, but the builder's scope-exit cleanup
+			// (the enclosing hoisted temporaries' frees) still runs below.
+			const nrvo_elided = !(!return_node_pool.at(node).nrvo_elided)
+			if !nrvo_elided {
+				status_pool.edit(status).code += "\{type_prefix} _return_val = "
+			}
+			// `return self` from a value method: build_value_node dereferences
+			// the `self` pointer uniformly (so `var T c = self` and `return self`
+			// both copy the struct), so no special-case `*` is needed here.
+			const returns_bare_self = false
+			// A trait-typed return inside a monomorphized container method (e.g.
+			// `T List_T_at(...) { return self.items.load_int(i); }`) wraps a raw
+			// `long`-returning storage primitive (HandleBuffer.load_int/move_int).
+			// The declared return type is `struct <Trait> *`, so cast the int
+			// expression to the pointer type. Without this, `struct Speaker *_x =
+			// long_expr` is an integer-to-pointer conversion error. Skip when the
+			// return type is `view T` — that's the universal nomen_view struct,
+			// not a pointer.
+			if return_trait != 0 && type_is_view(ret_type2) != TRI_TRUE {
+				const text_527 = "(struct \{strs.text(type_pool.at(ret_type2).name)} *)"
+				status_pool.edit(status).code += text_527
+			}
+			// A string returned via field access (e.g. `return self.name` or
+			// `return a.field`) is a BORROW — the storage belongs to the struct.
+			// The C backend's auto_free assumes string returns transfer ownership
+			// (the caller frees the result), so strdup the borrow here and bump
+			// the audit counter. Without this, the caller's auto_free crashes
+			// trying to free a non-heap pointer (e.g. a string literal field).
+			// This also covers trait method bodies (`return self.field` inside a
+			// trait method), which compile to vtable dispatches that ultimately
+			// return borrowed struct fields.
+			// Only a FIELD access (`return self.name`) borrows the struct's storage
+			// and must be strdup'd. A METHOD call that returns a string (e.g.
+			// `return sb.to_string()`, or any owned_return/heap-returning method)
+			// already produces a fresh owned heap string — strdup'ing it copies the
+			// result and LEAKS the original. Detect the access kind and skip the
+			// strdup for owned-string-returning method calls.
+			var returns_borrowed_string = (type_pool.at(ret_type2).name as int) == N_string && type_is_view(ret_type2) != TRI_TRUE && !type_pool.at(ret_type2).is_pointer && type_is_array(ret_type2) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access
+			// A bare string literal return (`return "Wizard"`) is not heap-allocated;
+			// the caller's auto_free would crash freeing it. strdup to make it owned.
+			var returns_string_literal = (type_pool.at(ret_type2).name as int) == N_string && type_is_view(ret_type2) != TRI_TRUE && !type_pool.at(ret_type2).is_pointer && type_is_array(ret_type2) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).length >= 2 && strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).starts_with("\"") && strs.text(node_pool.at((node_pool.at(node).value as int)).value_text).ends_with("\"")
+			// A bare VARIABLE return (`return s`) hands the caller a pointer the
+			// callee does not own when the variable is a parameter or a
+			// borrow-initialized local (e.g. `const string t = xs.at(0); return t`,
+			// or `const string x = "lit"; return x`). The caller's auto_free frees
+			// every string call result (see build_auto_free), so a raw borrow
+			// crashes (freeing argv/container storage or a static literal). strdup
+			// at the return so the caller frees a fresh heap copy. An OWNED local
+			// (a heap value the callee would otherwise free at scope exit) is left
+			// alone: ownership transfers to the caller when the decl is spliced out
+			// of scoped_declarations below, so strdup'ing it would leak the
+			// original. A var is a borrow here iff it is NOT a freeable owned
+			// local — i.e. it's a parameter (not in scoped_declarations) or it
+			// matches the auto_free borrow test (`is_string_borrow(init)` or a
+			// recorded `string_borrow_vars` literal).
+			var returns_borrow_var = false
+			if (type_pool.at(ret_type2).name as int) == N_string && type_is_view(ret_type2) != TRI_TRUE && !type_pool.at(ret_type2).is_pointer && type_is_array(ret_type2) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && !returns_string_literal {
+				const int var_name = node_pool.at((node_pool.at(node).value as int)).value_text
+				// Use the decl captured before the scoped_declarations splice (the
+				// returned value is removed there so it isn't freed at scope exit).
+				switch {
+					case value_node_pool.at(node_pool.at(node).value).is_case_move {
+					}
+					case returned_value_decl == 0 {
+						// Not a local declaration → a parameter (or otherwise non-local).
+						returns_borrow_var = true
+					}
+					case is_string_borrow__build_common_string_return_analysis(node_pool.at(returned_value_decl).value) || !(!dicts.has_id(
+						status_pool.at(status).string_borrow_vars,
+						var_name,
+					)) {
+						returns_borrow_var = true
+					}
+					case node_pool.at(returned_value_decl).value != 0 && ((node_pool.at((node_pool.at(returned_value_decl).value as int)).node_type as int) == N_if || (node_pool.at((node_pool.at(returned_value_decl).value as int)).node_type as int) == N_match || (node_pool.at((node_pool.at(returned_value_decl).value as int)).node_type as int) == N_switch) && !dicts.has_id(
+						status_pool.at(status).string_join_owned_vars,
+						var_name,
+					) && !build_function_return__some(collect_expression_branch_values(mixed.node(node_pool.at(returned_value_decl).value)), status) {
+						// A join whose every branch yields a non-owned value (`const
+						// label = if n == 0 -> "zero" else -> "x"`) was not normalized
+						// to an owned string, so it holds a literal or borrow.
+						returns_borrow_var = true
+					}
+				}
+			}
+			// A `view string` value returned into an owned `string` return
+			// materializes with a LENGTH-BOUNDED copy (malloc len+1 / memcpy /
+			// NUL): a thin nomen_str_dup would over-read past the view's end
+			// (and mismatches the nomen_view argument type entirely). Restricted
+			// to value/access shapes, mirroring the aarch64 return path.
+			const returns_view_value = (type_pool.at(ret_type2).name as int) == N_string && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE && is_view_value(
+				node_pool.at(node).value,
+				status,
+			) && ((node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value || (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access)
+			if returns_borrowed_string {
+				// A METHOD call's string result is owned by the signature: every
+				// `string`-returning callee hands over a fresh heap string except
+				// a `ref out` one, which lends a borrow of its receiver's storage
+				// — that borrow is copied here so the caller owns its result.
+				const int access = node_pool.at((node_pool.at(node).value as int)).access
+				if (node_pool.at(access).node_type as int) == N_access_func {
+					returns_borrowed_string = call_returns_borrow(mixed.node(node_pool.at(node).value))
+				}
+			}
+			// A `ref out string` function LENDS its result: every return path
+			// passes through as-is (a literal, a field, a `ref out` call), the
+			// caller never freeing it.
+			if current_function_returns_borrow(status) {
+				returns_borrowed_string = false
+				returns_string_literal = false
+				returns_borrow_var = false
+			}
+			// The string ZERO value (`return 0` / `return null` for a `out TV`
+			// where TV instantiated to string — e.g. Map.get's empty-map path):
+			// the fat zero is {NULL, 0}, not nomen_str_dup(0L) (which wouldn't
+			// compile) — and there is nothing to deep-copy.
+			const returns_string_zero = (type_pool.at(ret_type2).name as int) == N_string && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && ((node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_0 || (node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_null)
+			// A STRUCT zero value (`return 0` with the out type instantiated to a
+			// value struct — Map.get's missing-key path with TV = struct): emit a
+			// zero-initialized compound literal. `(struct X)0` does not compile,
+			// and a zeroed struct is the intended zero value (NULL string
+			// pointers, 0 scalars).
+			const returns_struct_zero = is_struct && !return_is_class && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && ((node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_0 || (node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_null)
+			// A zero value of an enum with payloads (a generic `return 0` for
+			// `T` = a data enum, e.g. `Set<Shape>.get`) is its zeroed blob.
+			const returns_enum_zero = !is_struct && type_is_array(ret_type2) != TRI_TRUE && !type_pool.at(ret_type2).is_nullable && build_function_return__find_7(
+				status_pool.at(status).enums,
+				ret_type2,
+			) != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(node).value as int)).value_text as int) == N_0
+			// A bare literal returned through a plain `out` keeps its bytes in
+			// the returned-literal section instead of being copied (build.ts
+			// C_STATIC_LIT_RUNTIME): the caller's free skips it.
+			var static_literal = NO_STR.copy()
+			if returns_string_literal && !returns_borrowed_string && !returns_borrow_var {
+				const saved = begin_code_scratch(status)
+				emit_return_value(node_pool.at(node).value, nir_value, status)
+				const built = end_code_scratch(status, mv saved)
+				const m = regexes.exec(
+					regex(193, "^nomen_str_lit\\(([\\s\\S]*), (\\d+)\\)$", ""),
+					text_trim(built),
+				)
+				const lent_m = LentStrs(id = m)
+				if m != 0 {
+					static_literal = "NOMEN_RET_LIT(\{strs.at(m, 1)}, \{strs.at(m, 2)})"
+				}
+			}
+			if !has_text(static_literal) && !returns_string_zero && !returns_view_value && (returns_borrowed_string || returns_string_literal || returns_borrow_var) {
+				status_pool.edit(status).code += "nomen_str_dup("
+			}
+			// A `view string` return of a NON-view expression (an owned string,
+			// a field read, a literal) must become the (ptr, len) pair: wrap it
+			// in a statement-expression that borrows the fat value's halves. A
+			// view-typed value (a slice result, a view variable/param) is
+			// already a nomen_view and passes through unchanged.
+			const wrap_view_string_return = type_is_view(ret_type2) == TRI_TRUE && (type_pool.at(ret_type2).name as int) == N_string && !is_view_value(
+				node_pool.at(node).value,
+				status,
+			)
+			// Type erasure: when the function returns a class/struct pointer but
+			// the return expression is a simple type (e.g. long from HandleBuffer's
+			// type-erased load_int/move_int), cast the expression to the correct
+			// pointer type so C's type system is satisfied.
+			const expr_type_name = (if has_name(type_pool.at((node_pool.at(node).type_ as int)).name) -> strs.text(type_pool.at((node_pool.at(node).type_ as int)).name).copy() else -> "")
+			const expr_is_simple = branching_join__find_2(structs_named(
+				status_pool.at(status).structs,
+				strs.find_place(expr_type_name),
+			)) == 0
+			const needs_type_erasure_cast = is_struct && expr_is_simple && !returns_bare_self && !returns_borrowed_string && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE
+			if needs_type_erasure_cast {
+				status_pool.edit(status).code += (if return_is_class -> "(struct \{mono_ret_name}*)" else -> "(struct \{mono_ret_name})")
+			}
+			if wrap_view_string_return {
+				status_pool.edit(status).code += "({ nomen_string _p = "
+			}
+			switch {
+				case returns_string_zero {
+					status_pool.edit(status).code += "(nomen_string){0,0}"
+				}
+				case returns_struct_zero {
+					status_pool.edit(status).code += "(struct \{mono_ret_name}){0}"
+				}
+				case returns_enum_zero {
+					const more2 = "(\{c_typedef_name(strs.text(type_pool.at(ret_type2).name))}){0}"
+					status_pool.edit(status).code += more2
+				}
+				case returns_view_value {
+					c_materialize_view_string(node_pool.at(node).value, status)
+				}
+				case has_text(static_literal) {
+					status_pool.edit(status).code += static_literal
+				}
+				case !nrvo_elided {
+					// Return-side NRVO: the binding already constructed in
+					// `_return_val` (the NRVO declaration branch) — no value build, no
+					// re-declaration; the scope-exit cleanup below still runs.
+					emit_return_value(node_pool.at(node).value, nir_value, status)
+				}
+			}
+			if wrap_view_string_return {
+				status_pool.edit(status).code += "; nomen_view _v = { (void*)_p.ptr, _p.len }; _v; })"
+			}
+			if !has_text(static_literal) && !returns_string_zero && !returns_struct_zero && !returns_view_value && (returns_borrowed_string || returns_string_literal || returns_borrow_var) {
+				status_pool.edit(status).code += ")"
+			}
+			status_pool.edit(status).code += ";\n"
+			// An enum-with-data returned from a FIELD read (`return self.m`)
+			// bitwise-copies the blob — sharing the field's payload pointers with
+			// the struct, whose destroy still owns and frees them. Take a mv
+			// copy into `_return_val` (the source is left untouched), so the
+			// caller's value is independent of the source's lifetime. Only
+			// FIELD-read returns need the boundary copy: a pure call result
+			// already owns its payloads, and a variable return TRANSFERS them (the
+			// returned decl is spliced from the cleanup).
+			const ret_src_is_field_read = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_access && (node_pool.at((node_pool.at((node_pool.at(node).value as int)).access as int)).node_type as int) == N_access_field
+			const return_enum = (if ret_src_is_field_read && !returns_string_zero && !returns_struct_zero && !returns_view_value && (type_pool.at(ret_type2).name as int) != N_string && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE -> mixed.node(build_function_return__find_7(
+				status_pool.at(status).enums,
+				ret_type2,
+			)) else -> mixed.flag(false))
+			if mixed.truthy(return_enum) {
+				const text_700 = "_return_val = \{strs.text(type_pool.at(ret_type2).name)}_copy(_return_val);\n"
+				status_pool.edit(status).code += text_700
+			}
+			// `return T(...) + [ ... ]`: apply the named-field overrides to the
+			// _return_val temp before returning it. A FORWARDED normalizing base
+			// (`[ .. make(), f = v ]`) owns DEEP COPIES in its string fields — an
+			// override store would displace the copy un-freed — so reclaim each
+			// overridden string field's displaced value BEFORE the raw store.
+			const forwarded_override_base = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call && has_number(ints.length_or_none(function_call_node_pool.at((node_pool.at(node).value as int)).field_overrides)) -> (node_pool.at(node).value as int) else -> (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_anon_struct && anon_struct_node_pool.at((node_pool.at(node).value as int)).base != 0 -> (anon_struct_node_pool.at((node_pool.at(node).value as int)).base as int) else -> 0))
+			if is_struct && !return_is_class && return_struct != 0 && (node_pool.at(forwarded_override_base).node_type as int) == N_func_call && (node_pool.at((node_pool.at(node).value as int)).name as int) != (node_pool.at(return_struct).name as int) && is_normalized_struct_call(
+				forwarded_override_base,
+				status,
+			) {
+				const overrides = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call -> mixed.items_of(mixed.ints(
+					function_call_node_pool.at((node_pool.at(node).value as int)).field_overrides,
+					KIND_NODE,
+				)) else -> mixed.items_of(mixed.ints(node_extra_pool.at((node_pool.at(node).value as int)).fields, KIND_NODE)))
+				const list3 = direct_string_fields(return_struct)
+				const lent_list3 = LentInts(id = list3)
+				var i6 = 0
+				while i6 < ints.length(list3); i6 += 1 {
+					const field = ints.at(list3, i6)
+					if !build_function_return__some_2(overrides, field) {
+						continue
+					}
+					const text_717 = "free(_return_val.\{strs.text(node_pool.at(field).name)}.ptr);\n"
+					status_pool.edit(status).code += text_717
+				}
+			}
+			// An OVERRIDE-CONSTRUCTOR base (`[ .. R(x), f = v ]`) seeded each
+			// overridden field with the field's DEFAULT expression — a
+			// non-literal default (e.g. `var string a = "de" + "fault"`) was
+			// evaluated fresh at construction and is owned by the struct alone,
+			// so the raw override store below would orphan it. A custom `#init`'s
+			// computed seed owns heap the same way. Reclaim it first.
+			if is_struct && !return_is_class && return_struct != 0 && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call && (node_pool.at((node_pool.at(node).value as int)).name as int) == (node_pool.at(return_struct).name as int) {
+				const list4 = override_displaced_string_fields(
+					return_struct,
+					function_call_node_pool.at((node_pool.at(node).value as int)).field_overrides,
+					brief_held(hold(23, ints.with(ints.new(), status), 0)),
+				)
+				const lent_list4 = LentStrs(id = list4)
+				var i7 = 0
+				while i7 < strs.length(list4); i7 += 1 {
+					const name = strs.at(list4, i7).copy()
+					status_pool.edit(status).code += "free(_return_val.\{name}.ptr);\n"
+				}
+			}
+			if has_field_overrides(node_pool.at(node).value) {
+				emit_field_overrides("_return_val", node_pool.at(node).value, func(int a0, int a1) {
+						build_node(a0, mixed.as_object(a1, REC_STATUS))
+					}, status, "", ";\n")
+			}
+			// Return-boundary normalization for value structs with string fields,
+			// for the TRANSFER shape only: `return <bare local/parameter>`. The
+			// returned variable dies at the return, so the boundary makes the
+			// value uniformly heap-owned — recorded (heap) fields transfer raw
+			// (their records were dropped above), unrecorded fields (rodata or
+			// borrows) are strdup'd — and the caller records every string field
+			// of a binding of a REGISTERED normalizing function and frees them at
+			// scope exit (see record_call_init_string_fields). Every other shape
+			// keeps the status quo: forwarded registered calls already carry
+			// uniformly-owned values (skipping avoids leaking the inner
+			// buffers), and container borrow accessors keep their slot-owned
+			// borrow semantics (normalizing them would leak in expression-temp
+			// consumers). The set of normalizing functions comes from the
+			// whole-program pre-pass (struct_return_classification.ts).
+			const bare_local_return = (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_value && (node_pool.at((node_pool.at(node).value as int)).value_text as int) != N_0 && (node_pool.at((node_pool.at(node).value as int)).value_text as int) != N_null && returned_value_decl != 0
+			if is_struct && !return_is_class && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE && return_struct != 0 && !returns_struct_zero && bare_local_return && !owns_strings_uniformly(return_struct) && !function_node_pool.at(status_pool.at(status).current_function).is_synthesized_copy {
+				const list5 = direct_string_fields(return_struct)
+				const lent_list5 = LentInts(id = list5)
+				var i8 = 0
+				while i8 < ints.length(list5); i8 += 1 {
+					const field2 = ints.at(list5, i8)
+					if dicts.has_id(returned_recorded_string_fields, node_pool.at(field2).name) {
+						continue
+					}
+					const text_762 = "_return_val.\{strs.text(node_pool.at(field2).name)} = nomen_str_dup(_return_val.\{strs.text(node_pool.at(field2).name)});\n"
+					status_pool.edit(status).code += text_762
+				}
+			}
+			// Struct-CONSTRUCTOR RETURN normalization (`return R(a, b)`, and the
+			// override-constructor form `return [ .. R(a), f = v ]`): the
+			// constructor stored its string arguments raw (borrows), so the return
+			// boundary strdup's every string field the caller would otherwise free
+			// as rodata / dangle after the callee's scope-exit reclaims the
+			// argument. Arguments that already own heap transfer raw. For the
+			// override form the overrides were applied to `_return_val` above
+			// (raw pair stores), so an overridden field holds the OVERRIDE value's
+			// pair and follows ITS ownership (a heap local the callee's exit would
+			// otherwise reclaim — the dangling shape — is copied).
+			if is_struct && !return_is_class && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE && return_struct != 0 && !returns_struct_zero && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call && (node_pool.at((node_pool.at(node).value as int)).name as int) == (node_pool.at(return_struct).name as int) && !struct_node_pool.at(return_struct).is_synthetic {
+				const int call = node_pool.at(node).value
+				// STRUCT_PLAN_3 B1 cutover: an OWNING struct's ctor strdup'd every
+				// string seed (param, default, and computed alike), so every
+				// NON-overridden field is uniformly heap and transfers raw — only
+				// the overridden fields follow the override value's ownership.
+				const mv_ = owns_strings_uniformly(return_struct)
+				var brief1 = LentInts(id = 0)
+				var brief2 = LentStrs(id = 0)
+				const skip = (if has_number(ints.length_or_none(function_call_node_pool.at(call).field_overrides)) -> override_return_string_fields(
+					return_struct,
+					function_call_node_pool.at(call).field_overrides,
+					mixed.object(status, REC_STATUS),
+					make_base_skip_base_uniformly_owned_rec_base_skip_base_uniformly_owned(
+						base_skip = ctor_return_owned_string_fields(
+							return_struct,
+							call,
+							mixed.object(status, REC_STATUS),
+						),
+						base_uniformly_owned = mv_ || false,
+					),
+				) else -> (if mv_ -> add_strs(dicts.new(), brief2.hold(validate_field_set__map(brief1.hold(direct_string_fields(return_struct))))) else -> ctor_return_owned_string_fields(return_struct, call, mixed.object(status, REC_STATUS))))
+				const lent_skip = LentDict(id = skip)
+				const list6 = direct_string_fields(return_struct)
+				const lent_list6 = LentInts(id = list6)
+				var i9 = 0
+				while i9 < ints.length(list6); i9 += 1 {
+					const field3 = ints.at(list6, i9)
+					if dicts.has_id(skip, node_pool.at(field3).name) {
+						continue
+					}
+					const text_790 = "_return_val.\{strs.text(node_pool.at(field3).name)} = nomen_str_dup(_return_val.\{strs.text(node_pool.at(field3).name)});\n"
+					status_pool.edit(status).code += text_790
+				}
+			}
+			// FORWARDED normalizing base with overrides, in both checked shapes:
+			// `return [ .. make(), f = v ]` as a rewritten func_call with
+			// `field_overrides`, or as a base-bearing anonymous struct literal.
+			// The base's string fields arrived uniformly heap-owned (transfer
+			// raw); an overridden field holds the override value's pair and is
+			// strdup'd unless that value owns heap (its displaced copy was
+			// reclaimed before the override store above).
+			if is_struct && !return_is_class && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE && return_struct != 0 && !returns_struct_zero && (node_pool.at(forwarded_override_base).node_type as int) == N_func_call && (node_pool.at((node_pool.at(node).value as int)).name as int) != (node_pool.at(return_struct).name as int) && is_normalized_struct_call(
+				forwarded_override_base,
+				status,
+			) {
+				const overrides2 = (if (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call -> (function_call_node_pool.at((node_pool.at(node).value as int)).field_overrides as int) else -> (node_extra_pool.at((node_pool.at(node).value as int)).fields as int))
+				const skip2 = override_return_string_fields(
+					return_struct,
+					overrides2,
+					mixed.object(status, REC_STATUS),
+					make_base_skip_base_uniformly_owned_rec_base_uniformly_owned(base_uniformly_owned = true),
+				)
+				const lent_skip2 = LentDict(id = skip2)
+				const list7 = direct_string_fields(return_struct)
+				const lent_list7 = LentInts(id = list7)
+				var i10 = 0
+				while i10 < ints.length(list7); i10 += 1 {
+					const field4 = ints.at(list7, i10)
+					if dicts.has_id(skip2, node_pool.at(field4).name) {
+						continue
+					}
+					const text_810 = "_return_val.\{strs.text(node_pool.at(field4).name)} = nomen_str_dup(_return_val.\{strs.text(node_pool.at(field4).name)});\n"
+					status_pool.edit(status).code += text_810
+				}
+			}
+			// Tuple-literal RETURN normalization: `return [a, b]` (the literal is
+			// now a `_Tuple_` constructor call) hands the caller a tuple whose
+			// STRING fields must be uniformly heap-owned, so the caller's
+			// destructured bindings can take ownership (and free at scope exit)
+			// without a per-element heap check across the call. Elements that
+			// already own heap (a transferred heap local, a fresh non-borrow
+			// expression) stay raw; everything else — string literals,
+			// non-transferred locals, parameters, borrow accessors — is strdup'd
+			// in place on the return temp.
+			if is_struct && !return_is_class && type_is_view(ret_type2) != TRI_TRUE && type_is_array(ret_type2) != TRI_TRUE && return_struct != 0 && !returns_struct_zero && (node_pool.at((node_pool.at(node).value as int)).node_type as int) == N_func_call && (if node_pool.at((node_pool.at(node).value as int)).name != 0 -> strs.text(node_pool.at((node_pool.at(node).value as int)).name).copy() else -> "").starts_with("_Tuple_") && !(!(type_pool.at((node_pool.at((node_pool.at(node).value as int)).type_ as int)).name != 0 && strs.text(type_pool.at((node_pool.at((node_pool.at(node).value as int)).type_ as int)).name).starts_with("_Tuple_"))) {
+				// Nested tuples path by path (`_return_val._0._1`): a nested
+				// literal's hoisted temp keeps (and frees) its own strings.
+				const int tuple_call = node_pool.at(node).value
+				const paths_ = tuple_string_paths(node_pool.at(return_struct).name, status)
+				const lent_paths_ = LentStrs(id = paths_)
+				var brief3 = LentStrs(id = 0)
+				const owned = dict_plus_all(
+					Dict(),
+					strs.places(brief3.hold(tuple_owned_paths(
+						tuple_call,
+						paths_,
+						mixed.object(status, REC_STATUS),
+						true,
+						false,
+					))),
+				)
+				var i11 = 0
+				while i11 < strs.length(paths_); i11 += 1 {
+					const path_place = strs.place_at(paths_, i11)
+					const path = strs.text(path_place).copy()
+					if owned.has_id(path_place) {
+						continue
+					}
+					status_pool.edit(status).code += "_return_val.\{path} = nomen_str_dup(_return_val.\{path});\n"
+				}
+			}
+			if has_text(mark_moved_) {
+				status_pool.edit(status).code += "\{mark_moved_}\n"
+			}
+			if has_text(cleared_array) {
+				status_pool.edit(status).code += "\{cleared_array} = NULL;\n"
+			}
+			emit_nursery_joins_on_return_c(status)
+			reclaim_all_c_scopes(status)
+			status_pool.edit(status).code += "return _return_val;\n"
+		}
+	}
+}
+
+pub func build_function_return__find = (int list, int status, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at((status_pool.at(status).function_return_type as int)).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_function_return__unit_ok_return = (int status, int unit_ret_enum) {
+	emit_nursery_joins_on_return_c(status)
+	reclaim_all_c_scopes(status)
+	// Braced: sibling returns in the same C block each declare
+	// `_return_val` (a bare `return` and an explicit `.ok` return).
+	const text_866 = "{ struct \{strs.text(node_pool.at(unit_ret_enum).name)} _return_val = \{strs.text(node_pool.at(unit_ret_enum).name)}_ok_init();\n"
+	status_pool.edit(status).code += text_866
+	status_pool.edit(status).code += "return _return_val; }\n"
+}
+
+pub func build_function_return__find_2 = (int list, int return_array_var, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const d = ints.at(list, i)
+		if return_array_var == (node_pool.at(d).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_function_return__find_3 = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if !node_extra_pool.at(s).is_class && !node_extra_pool.at(s).is_generic {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func build_function_return__find_4 = (int list, int ret_type_here, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at(ret_type_here).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_function_return__find_5 = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const st = list.at_or(i, 0)
+		if !struct_node_pool.at(st).is_simple_type && !node_extra_pool.at(st).is_class && !node_extra_pool.at(st).is_generic {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func build_function_return__filter = (
+	int list,
+	int returned_recorded_string_fields,
+	mv out List<int>
+) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if !dicts.has_id(returned_recorded_string_fields, node_pool.at(f2).name) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func build_function_return__find_6 = (int list, int ret_type, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at(ret_type).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_function_return__every = (List<int> list, int first_branch_type, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		if !(first_branch_type == (type_pool.at(type_from_value_node__build_c_type_from_value_node(mixed.as_node(v))).name as int)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func build_function_return__some = (List<int> list, int status, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		if is_owned_string_branch_value(v, status) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func build_function_return__find_7 = (int list, int ret_type, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		if (node_pool.at(e).name as int) == (type_pool.at(ret_type).name as int) && enum_node_has_associated_data(e) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func build_function_return__some_2 = (int list, int field, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const o = ints.at(list, i)
+		if mixed.text_place(any_name(o)) == (node_pool.at(field).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func build_function_return__each = (int status, int expr_, out bool) {
+	return is_owned_heap_temp(expr_, status)
+}
+
+// Find a declaration by name across the current scope frame and all enclosing
+// frames on the c_scope_stack. A return inside an if/while sub-scope may
+// reference a variable declared in an enclosing scope, which is not in the
+// current `scoped_declarations` (a fresh frame per enter_c_scope).
+pub func find_decl_across_scopes = (int name, int status, out int) {
+	var decl = unwrapped_temp__find(status_pool.at(status).scoped_declarations, name)
+	if decl != 0 {
+		return decl
+	}
+	const int stack = status_pool.at(status).c_scope_stack
+	if stack != 0 {
+		{
+			var i = ints.length(stack) - 1
+			while i >= 0; i -= 1 {
+				decl = unwrapped_temp__find(ints.at(stack, i), name)
+				if decl != 0 {
+					return decl
+				}
+
+			}
+		}
+	}
+	return 0
+}
+
+// C expression for the companion `_has` flag of a returned nullable value
+// (struct or scalar), or undefined when the returned value isn't nullable.
+// A bare variable/param's flag is the sibling `<name>_has` (emitted by the
+// declaration path / the two-C-parameter ABI); a field access appends `_has`
+// to the built lvalue.
+// A call (free function or method) whose result is a flagged nullable: its
+// null-ness travels through the callee's hidden `_ret_has` out-param, not a
+// `_has` companion — `<call>_has` is not an expression.
+pub func is_nullable_call_value = (int value, int status, out bool) {
+	if value == 0 {
+		return false
+	}
+	const is_call_ = (node_pool.at(value).node_type as int) == N_func_call || ((node_pool.at(value).node_type as int) == N_access && (node_pool.at((node_pool.at(value).access as int)).node_type as int) == N_access_func)
+	if !is_call_ {
+		return false
+	}
+	const t = type_from_value_node__build_c_type_from_value_node(value)
+	return !(!type_pool.at(t).is_nullable) && (is_nullable_struct_type(
+		t,
+		status,
+	) || is_nullable_scalar_type(t, status))
+}
+
+pub func nullable_flag_expr_of_value = (int value, int status, out string) {
+	if value == 0 {
+		return NO_STR.copy()
+	}
+	const t = type_from_value_node__build_c_type_from_value_node(value)
+	if !type_pool.at(t).is_nullable {
+		return NO_STR.copy()
+	}
+	const flagged = is_nullable_struct_type(t, status) || is_nullable_scalar_type(t, status)
+	if !flagged {
+		return NO_STR.copy()
+	}
+	if (node_pool.at(value).node_type as int) == N_value {
+		return has_flag_name(c_function_name(strs.text(node_pool.at(value).value_text)))
+	}
+	if (node_pool.at(value).node_type as int) == N_access {
+		const saved = begin_code_scratch(status)
+		build_node(value, status)
+		const expr_ = end_code_scratch(status, mv saved)
+		return "\{expr_}_has"
+	}
+	return NO_STR.copy()
+}

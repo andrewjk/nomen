@@ -1,0 +1,1384 @@
+import System
+import nir
+import runtime
+
+pub func clone_type__clone_node = (int type_, out int) {
+	const t = new_type(
+		type_pool.at(type_).name,
+		type_pool.at(type_).is_static,
+		type_is_array(type_) == TRI_TRUE,
+		(if type_pool.at(type_).length != 0 -> clone_node(type_pool.at(type_).length) else -> 0),
+	)
+	// `storage_kind` is the canonical storage discriminant — copy it directly
+	// (subsumes the old `t.is_view = type.is_view` and also fixes the latent
+	// bug where cloning a heap `Array<T>` dropped `is_array_heap`, producing a
+	// `stack_array`).
+	type_pool.edit(t).storage_kind = ((type_pool.at(type_).storage_kind as int)) as int32
+	type_pool.edit(t).start = type_pool.at(type_).start
+	type_pool.edit(t).is_ref = type_pool.at(type_).is_ref
+	type_pool.edit(t).is_const_ref = type_pool.at(type_).is_const_ref
+	type_pool.edit(t).is_pointer = type_pool.at(type_).is_pointer
+	type_pool.edit(t).is_return_type = type_pool.at(type_).is_return_type
+	type_pool.edit(t).is_nullable = type_pool.at(type_).is_nullable
+	type_pool.edit(t).type_args = ((if type_pool.at(type_).type_args != 0 -> clone_type__clone_node__map(type_pool.at(type_).type_args) else -> 0)) as int32
+	type_pool.edit(t).tuple_types = ((if type_pool.at(type_).tuple_types != 0 -> clone_type__clone_node__map(type_pool.at(type_).tuple_types) else -> 0)) as int32
+	// The nested-array elem chain (`int[][]` → inner heap row level): a clone
+	// that dropped it would demote every hoisted/rewritten nested type to a
+	// flat heap array — the build would materialize row pointers as scalars.
+	type_pool.edit(t).elem = ((if type_pool.at(type_).elem != 0 -> clone_type__clone_node(type_pool.at(type_).elem) else -> 0)) as int32
+	type_pool.edit(t).enum_cases = ((if type_pool.at(type_).enum_cases != 0 -> ints.from_list(clone_type__clone_node__map_2(type_pool.at(type_).enum_cases)) else -> 0)) as int32
+	type_pool.edit(t).func_params = ((if type_pool.at(type_).func_params != 0 -> clone_type__clone_node__map_3(type_pool.at(type_).func_params) else -> 0)) as int32
+	type_pool.edit(t).func_return_type = ((if type_pool.at(type_).func_return_type != 0 -> clone_type__clone_node(type_pool.at(type_).func_return_type) else -> 0)) as int32
+	type_pool.edit(t).case_enum = ((type_pool.at(type_).case_enum as int)) as int32
+	type_pool.edit(t).named_type = ((type_pool.at(type_).named_type as int)) as int32
+	return t
+}
+
+pub func clone_type__clone_node__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, clone_type__clone_node(ints.at(list, i)))
+	}
+	return made
+}
+
+pub func clone_type__clone_node__map_2 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		made.push(make_node_name_types(
+			name = (node_pool.at(c).name as int),
+			types = clone_type__clone_node__map(node_extra_pool.at(c).types),
+		))
+	}
+	return mv made
+}
+
+pub func clone_type__clone_node__map_3 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		ints.push(made, clone_node(p))
+	}
+	return made
+}
+
+// Namespace stamps ride every declaration clone (docs/SCOPING.md).
+pub func copy_namespace_stamps = (int c, int n) {
+	put_node_namespace(c, node_shared_pool.at(n).namespace)
+	put_node_file_id(c, node_shared_pool.at(n).file_id)
+}
+
+// A match arm pattern, with its literal/range/case nodes cloned.
+pub func clone_pattern = (int p, out int) {
+	match (kind_start_name_rec_pool.at(p).kind as int) {
+		case N_wild, N_bind {
+			return copy_kind_start_name_rec(p)
+		}
+		case N_value {
+			return with_kind_start_name_rec_node(
+				copy_kind_start_name_rec(p),
+				clone_node(kind_start_name_rec_pool.at(p).node),
+			)
+		}
+		case N_range {
+			return with_kind_start_name_rec_low_high(
+				copy_kind_start_name_rec(p),
+				clone_node(kind_start_name_rec_pool.at(p).low),
+				clone_node(kind_start_name_rec_pool.at(p).high),
+			)
+		}
+		case N_case {
+			return with_kind_start_name_rec_case_node_args(
+				copy_kind_start_name_rec(p),
+				clone_node(kind_start_name_rec_pool.at(p).case_node),
+				(if kind_start_name_rec_pool.at(p).args != 0 -> clone_pattern__map(kind_start_name_rec_pool.at(p).args) else -> 0),
+			)
+		}
+		case N_struct {
+			return with_kind_start_name_rec_fields(
+				copy_kind_start_name_rec(p),
+				clone_pattern__map_2(kind_start_name_rec_pool.at(p).fields),
+			)
+		}
+		case N_or {
+			return with_kind_start_name_rec_alts(
+				copy_kind_start_name_rec(p),
+				clone_pattern__map(kind_start_name_rec_pool.at(p).alts),
+			)
+		}
+		case _ {
+		}
+	}
+	return 0
+}
+
+pub func clone_pattern__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, clone_pattern(ints.at(list, i)))
+	}
+	return made
+}
+
+pub func clone_pattern__map_2 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		ints.push(
+			made,
+			make_name_pattern_rec_name_pattern(
+				name = (name_pattern_rec_pool.at(f2).name as int),
+				pattern = clone_pattern(name_pattern_rec_pool.at(f2).pattern),
+			),
+		)
+	}
+	return made
+}
+
+pub func clone_node = (int node, out int) {
+	match (node_pool.at(node).node_type as int) {
+		case N_value {
+			{
+				const n = node
+				const c = new_value_node(
+					node_pool.at(n).start,
+					strs.text(node_pool.at(n).value_text).copy(),
+					(if node_pool.at(n).type_ != 0 -> clone_type__clone_node(node_pool.at(n).type_) else -> 0),
+				)
+				put_node_is_enum_shorthand(c, node_extra_pool.at(n).is_enum_shorthand)
+				value_node_pool.edit(c).const_int = ((value_node_pool.at(n).const_int as int)) as int32
+				// Transfer stamps from the checker: a mono clone that drops them
+				// re-classifies the node as an ordinary literal/alias — the
+				// literal-element move stops transferring and the synthesized
+				// zeroed-slot swap value is misread as an int literal.
+				value_node_pool.edit(c).literal_last_use_move = value_node_pool.at(n).literal_last_use_move
+				value_node_pool.edit(c).early_exit_transfer = value_node_pool.at(n).early_exit_transfer
+				value_node_pool.edit(c).takes_temp = value_node_pool.at(n).takes_temp
+				value_node_pool.edit(c).early_exit_copy = value_node_pool.at(n).early_exit_copy
+				value_node_pool.edit(c).is_struct_zero = value_node_pool.at(n).is_struct_zero
+				put_node_is_moved(c, node_shared_pool.at(n).is_moved)
+				value_node_pool.edit(c).is_case_move = value_node_pool.at(n).is_case_move
+				value_node_pool.edit(c).moves_payload = value_node_pool.at(n).moves_payload
+				put_node_allocations(
+					c,
+					(if node_shared_pool.at(n).allocations != 0 -> clone_node__map(node_shared_pool.at(n).allocations) else -> 0),
+				)
+				put_node_type_args(
+					c,
+					(if node_extra_pool.at(n).type_args != 0 -> clone_type__clone_node__map(node_extra_pool.at(n).type_args) else -> 0),
+				)
+				return c
+			}
+		}
+		case N_func_call {
+			{
+				const n2 = node
+				const c2 = new_function_call_node(
+					node_pool.at(n2).start,
+					node_pool.at(n2).name,
+					(if node_pool.at(n2).type_ != 0 -> clone_type__clone_node(node_pool.at(n2).type_) else -> 0),
+					clone_node__map(node_shared_pool.at(n2).params),
+					node_shared_pool.at(n2).is_static,
+				)
+				function_call_node_pool.edit(c2).is_func_param = function_call_node_pool.at(n2).is_func_param
+				put_node_borrow_return(c2, node_extra_pool.at(n2).borrow_return)
+				put_node_type_args(
+					c2,
+					(if node_extra_pool.at(n2).type_args != 0 -> clone_type__clone_node__map(node_extra_pool.at(n2).type_args) else -> 0),
+				)
+				put_node_param_names(
+					c2,
+					(if node_extra_pool.at(n2).param_names != 0 -> strs.duplicate(node_extra_pool.at(n2).param_names) else -> 0),
+				)
+				put_node_written_order(
+					c2,
+					(if node_extra_pool.at(n2).written_order != 0 -> ints.duplicate(node_extra_pool.at(n2).written_order) else -> 0),
+				)
+				put_node_ref_param_indices(
+					c2,
+					(if node_extra_pool.at(n2).ref_param_indices != 0 -> ints.duplicate(node_extra_pool.at(n2).ref_param_indices) else -> 0),
+				)
+				put_node_move_param_indices(
+					c2,
+					(if node_extra_pool.at(n2).move_param_indices != 0 -> ints.duplicate(node_extra_pool.at(n2).move_param_indices) else -> 0),
+				)
+				put_node_nullable_param_indices(
+					c2,
+					(if node_extra_pool.at(n2).nullable_param_indices != 0 -> ints.duplicate(node_extra_pool.at(n2).nullable_param_indices) else -> 0),
+				)
+				put_node_view_param_indices(
+					c2,
+					(if node_extra_pool.at(n2).view_param_indices != 0 -> ints.duplicate(node_extra_pool.at(n2).view_param_indices) else -> 0),
+				)
+				put_node_swap_params(
+					c2,
+					(if node_extra_pool.at(n2).swap_params != 0 -> tuple_nh_dict(clone_node__map_2(tuple_nh_entries(node_extra_pool.at(n2).swap_params))) else -> 0),
+				)
+				put_node_variadic_param_name(c2, node_extra_pool.at(n2).variadic_param_name)
+				put_node_variadic_param_index(c2, node_extra_pool.at(n2).variadic_param_index)
+				// Format specs are plain data (no child nodes) — share the entries.
+				function_call_node_pool.edit(c2).format_specs = ((if function_call_node_pool.at(n2).format_specs != 0 -> ints.duplicate(function_call_node_pool.at(n2).format_specs) else -> 0)) as int32
+				function_call_node_pool.edit(c2).concat_chain = function_call_node_pool.at(n2).concat_chain
+				put_node_is_enum_shorthand(c2, node_extra_pool.at(n2).is_enum_shorthand)
+				function_call_node_pool.edit(c2).is_thread_ctor = function_call_node_pool.at(n2).is_thread_ctor
+				function_call_node_pool.edit(c2).is_fiber_ctor = function_call_node_pool.at(n2).is_fiber_ctor
+				function_call_node_pool.edit(c2).is_awaitable_ctor = function_call_node_pool.at(n2).is_awaitable_ctor
+				function_call_node_pool.edit(c2).is_func_value_ctor = function_call_node_pool.at(n2).is_func_value_ctor
+				put_node_function_return_type(
+					c2,
+					(if node_extra_pool.at(n2).function_return_type != 0 -> clone_type__clone_node(node_extra_pool.at(n2).function_return_type) else -> 0),
+				)
+				set_resolved_function(c2, node_pool.at(n2).resolved_function)
+				put_node_allocations(
+					c2,
+					(if node_shared_pool.at(n2).allocations != 0 -> clone_node__map(node_shared_pool.at(n2).allocations) else -> 0),
+				)
+				return c2
+			}
+		}
+		case N_access {
+			{
+				const n3 = node
+				const c3 = new_access_node(
+					node_pool.at(n3).start,
+					clone_node(node_pool.at(n3).target),
+					clone_node(node_pool.at(n3).access),
+				)
+				put_node_is_moved(c3, node_shared_pool.at(n3).is_moved)
+				put_node_allocations(
+					c3,
+					(if node_shared_pool.at(n3).allocations != 0 -> clone_node__map(node_shared_pool.at(n3).allocations) else -> 0),
+				)
+				return c3
+			}
+		}
+		case N_null_access {
+			{
+				// `a?.b`: shared, a trait default's chain would be rewritten for
+				// the first conformer (`self.v?.hash()`) and every later clone
+				// would read that conformer's field.
+				const n4 = node
+				const c4 = new_null_access_node(
+					node_pool.at(n4).start,
+					clone_node(node_pool.at(n4).target),
+					clone_node(node_pool.at(n4).access),
+				)
+				null_access_node_pool.edit(c4).is_inner_hop = null_access_node_pool.at(n4).is_inner_hop
+				put_node_allocations(
+					c4,
+					(if node_shared_pool.at(n4).allocations != 0 -> clone_node__map(node_shared_pool.at(n4).allocations) else -> 0),
+				)
+				return c4
+			}
+		}
+		case N_access_field {
+			{
+				const n5 = node
+				const c5 = new_access_field_node(
+					node_pool.at(n5).start,
+					node_pool.at(n5).name,
+					(if node_pool.at(n5).type_ != 0 -> clone_type__clone_node(node_pool.at(n5).type_) else -> 0),
+				)
+				// Destructuring markers: a generic method body is cloned per mono
+				// AFTER the placeholder fields are stamped by the parser, and the
+				// clone is what gets checked — dropping them turned every
+				// destructuring binding inside a generic body into a plain field
+				// access with the binding's name ("Field not found: k").
+				access_field_node_pool.edit(c5).is_destructure = access_field_node_pool.at(n5).is_destructure
+				access_field_node_pool.edit(c5).destructure_index = access_field_node_pool.at(n5).destructure_index
+				access_field_node_pool.edit(c5).is_destructure_rename = access_field_node_pool.at(n5).is_destructure_rename
+				access_field_node_pool.edit(c5).destructure_move = access_field_node_pool.at(n5).destructure_move
+				access_field_node_pool.edit(c5).swap_follows = access_field_node_pool.at(n5).swap_follows
+				put_node_allocations(
+					c5,
+					(if node_shared_pool.at(n5).allocations != 0 -> clone_node__map(node_shared_pool.at(n5).allocations) else -> 0),
+				)
+				return c5
+			}
+		}
+		case N_access_func {
+			{
+				const n6 = node
+				const c6 = new_access_function_call_node(
+					node_pool.at(n6).start,
+					node_pool.at(n6).name,
+					(if node_pool.at(n6).type_ != 0 -> clone_type__clone_node(node_pool.at(n6).type_) else -> 0),
+					clone_node__map(node_shared_pool.at(n6).params),
+					node_shared_pool.at(n6).is_static,
+				)
+				put_node_param_names(
+					c6,
+					(if node_extra_pool.at(n6).param_names != 0 -> strs.duplicate(node_extra_pool.at(n6).param_names) else -> 0),
+				)
+				put_node_written_order(
+					c6,
+					(if node_extra_pool.at(n6).written_order != 0 -> ints.duplicate(node_extra_pool.at(n6).written_order) else -> 0),
+				)
+				put_node_ref_param_indices(
+					c6,
+					(if node_extra_pool.at(n6).ref_param_indices != 0 -> ints.duplicate(node_extra_pool.at(n6).ref_param_indices) else -> 0),
+				)
+				put_node_move_param_indices(
+					c6,
+					(if node_extra_pool.at(n6).move_param_indices != 0 -> ints.duplicate(node_extra_pool.at(n6).move_param_indices) else -> 0),
+				)
+				put_node_type_args(
+					c6,
+					(if node_extra_pool.at(n6).type_args != 0 -> clone_type__clone_node__map(node_extra_pool.at(n6).type_args) else -> 0),
+				)
+				access_function_call_node_pool.edit(c6).is_func_field_call = access_function_call_node_pool.at(n6).is_func_field_call
+				put_node_swap_params(
+					c6,
+					(if node_extra_pool.at(n6).swap_params != 0 -> tuple_nh_dict(clone_node__map_2(tuple_nh_entries(node_extra_pool.at(n6).swap_params))) else -> 0),
+				)
+				put_node_variadic_param_name(c6, node_extra_pool.at(n6).variadic_param_name)
+				put_node_variadic_param_index(c6, node_extra_pool.at(n6).variadic_param_index)
+				put_node_mangled_name(c6, node_extra_pool.at(n6).mangled_name)
+				access_function_call_node_pool.edit(c6).owned_return = access_function_call_node_pool.at(n6).owned_return
+				put_node_borrow_return(c6, node_extra_pool.at(n6).borrow_return)
+				access_function_call_node_pool.edit(c6).borrow_to_string = access_function_call_node_pool.at(n6).borrow_to_string
+				put_node_nullable_param_indices(
+					c6,
+					(if node_extra_pool.at(n6).nullable_param_indices != 0 -> ints.duplicate(node_extra_pool.at(n6).nullable_param_indices) else -> 0),
+				)
+				put_node_view_param_indices(
+					c6,
+					(if node_extra_pool.at(n6).view_param_indices != 0 -> ints.duplicate(node_extra_pool.at(n6).view_param_indices) else -> 0),
+				)
+				put_node_return_bounds(
+					c6,
+					(if node_extra_pool.at(n6).return_bounds != 0 -> make_return_bounds(
+						upper = strs.duplicate(return_bounds_pool.at((node_extra_pool.at(n6).return_bounds as int)).upper),
+						lower = strs.duplicate(return_bounds_pool.at((node_extra_pool.at(n6).return_bounds as int)).lower),
+						upper_inclusive = strs.duplicate(return_bounds_pool.at((node_extra_pool.at(n6).return_bounds as int)).upper_inclusive),
+						lower_inclusive = strs.duplicate(return_bounds_pool.at((node_extra_pool.at(n6).return_bounds as int)).lower_inclusive),
+					) else -> 0),
+				)
+				put_node_inferred_array_length(c6, node_extra_pool.at(n6).inferred_array_length)
+				access_function_call_node_pool.edit(c6).is_nursery_spawn = access_function_call_node_pool.at(n6).is_nursery_spawn
+				access_function_call_node_pool.edit(c6).is_handler_registration = access_function_call_node_pool.at(n6).is_handler_registration
+				access_function_call_node_pool.edit(c6).is_handler_enrollment = access_function_call_node_pool.at(n6).is_handler_enrollment
+				access_function_call_node_pool.edit(c6).is_thread_start = access_function_call_node_pool.at(n6).is_thread_start
+				access_function_call_node_pool.edit(c6).is_thread_detach = access_function_call_node_pool.at(n6).is_thread_detach
+				access_function_call_node_pool.edit(c6).is_fiber_start = access_function_call_node_pool.at(n6).is_fiber_start
+				// Element-borrow/in-place-push stamps from the checker: the mono
+				// re-derivation pass re-derives call targets and contracts but
+				// NOT these — a clone without them lowers the element borrow as a
+				// copy and the `set` value as a by-value argument (use-after-free
+				// and double-free shapes).
+				access_function_call_node_pool.edit(c6).is_element_slot_load = access_function_call_node_pool.at(n6).is_element_slot_load
+				put_node_synthesized_access(c6, node_extra_pool.at(n6).synthesized_access)
+				access_function_call_node_pool.edit(c6).is_slot_walk = access_function_call_node_pool.at(n6).is_slot_walk
+				access_function_call_node_pool.edit(c6).is_with_slot = access_function_call_node_pool.at(n6).is_with_slot
+				access_function_call_node_pool.edit(c6).in_place_push_index = access_function_call_node_pool.at(n6).in_place_push_index
+				put_node_function_return_type(
+					c6,
+					(if node_extra_pool.at(n6).function_return_type != 0 -> clone_type__clone_node(node_extra_pool.at(n6).function_return_type) else -> 0),
+				)
+				put_node_is_statement(c6, node_extra_pool.at(n6).is_statement)
+				access_function_call_node_pool.edit(c6).skip_bounds_check = access_function_call_node_pool.at(n6).skip_bounds_check
+				// Devirtualization stamp (PERF_PLAN item 11): the proof is
+				// whole-site (the receiver binding's concrete conformer), so a
+				// cloned body keeps the same direct-call lowering.
+				access_function_call_node_pool.edit(c6).devirtualized_class = ((access_function_call_node_pool.at(n6).devirtualized_class as int)) as int32
+				set_resolved_function(c6, node_pool.at(n6).resolved_function)
+				put_node_allocations(
+					c6,
+					(if node_shared_pool.at(n6).allocations != 0 -> clone_node__map(node_shared_pool.at(n6).allocations) else -> 0),
+				)
+				return c6
+			}
+		}
+		case N_declare {
+			{
+				const n7 = node
+				const c7 = new_declaration_node(
+					node_pool.at(n7).start,
+					node_shared_pool.at(n7).visibility,
+					node_pool.at(n7).declaration,
+					node_pool.at(n7).name,
+					(if node_pool.at(n7).type_ != 0 -> clone_type__clone_node(node_pool.at(n7).type_) else -> 0),
+					(if node_pool.at(n7).value != 0 -> clone_node(node_pool.at(n7).value) else -> 0),
+				)
+				put_node_name_start(c7, node_shared_pool.at(n7).name_start)
+				put_node_type_start(c7, node_shared_pool.at(n7).type_start)
+				put_node_attrs(c7, node_extra_pool.at(n7).attrs)
+				put_node_swap_(
+					c7,
+					(if node_extra_pool.at(n7).swap_ != 0 -> clone_node(node_extra_pool.at(n7).swap_) else -> 0),
+				)
+				put_node_func_params(
+					c7,
+					(if node_extra_pool.at(n7).func_params != 0 -> clone_type__clone_node__map_3(node_extra_pool.at(n7).func_params) else -> 0),
+				)
+				put_node_func_return_type(
+					c7,
+					(if node_extra_pool.at(n7).func_return_type != 0 -> clone_type__clone_node(node_extra_pool.at(n7).func_return_type) else -> 0),
+				)
+				put_node_scope(c7, node_shared_pool.at(n7).scope)
+				put_node_allocations(
+					c7,
+					(if node_shared_pool.at(n7).allocations != 0 -> clone_node__map(node_shared_pool.at(n7).allocations) else -> 0),
+				)
+				put_node_is_library(c7, node_shared_pool.at(n7).is_library)
+				declaration_node_pool.edit(c7).is_readonly = declaration_node_pool.at(n7).is_readonly
+				declaration_node_pool.edit(c7).is_view_keyword = declaration_node_pool.at(n7).is_view_keyword
+				declaration_node_pool.edit(c7).keyword_start = declaration_node_pool.at(n7).keyword_start
+				declaration_node_pool.edit(c7).keyword_text = ((declaration_node_pool.at(n7).keyword_text as int)) as int32
+				// The element/instance ALIAS stamp (parse_declaration: `ref row =
+				// rows.at(i)`). The specialization's re-check normalizes the
+				// keyword to `var` (check_declaration_node) — the alias semantics
+				// ride THIS flag, which both backends' declaration builders read
+				// to emit the slot-pointer binding and skip the scope-exit
+				// destroy. Dropping it turned every cloned `ref` binding into an
+				// owning copy of the aliased slot (a value init from the slot_ptr
+				// call on C; a double-free at scope exit on aarch64).
+				declaration_node_pool.edit(c7).is_ref_binding = declaration_node_pool.at(n7).is_ref_binding
+				declaration_node_pool.edit(c7).is_loop_iterator = declaration_node_pool.at(n7).is_loop_iterator
+				declaration_node_pool.edit(c7).writable_loop_borrow = declaration_node_pool.at(n7).writable_loop_borrow
+				// A `#`-spliced comptime name/type rides the clone (member/type
+				// generation re-resolves it per iteration).
+				put_node_comptime_name(c7, node_extra_pool.at(n7).comptime_name)
+				return c7
+			}
+		}
+		case N_assign {
+			{
+				const n8 = node
+				const c8 = new_assignment_node(
+					node_pool.at(n8).start,
+					clone_node(node_pool.at(n8).left_value),
+					clone_node(node_pool.at(n8).right_value),
+					assignment_node_pool.at(n8).operator,
+				)
+				put_node_swap_(
+					c8,
+					(if node_extra_pool.at(n8).swap_ != 0 -> clone_node(node_extra_pool.at(n8).swap_) else -> 0),
+				)
+				put_node_allocations(
+					c8,
+					(if node_shared_pool.at(n8).allocations != 0 -> clone_node__map(node_shared_pool.at(n8).allocations) else -> 0),
+				)
+				return c8
+			}
+		}
+		case N_return {
+			{
+				const n9 = node
+				const c9 = new_return_node(
+					node_pool.at(n9).start,
+					(if node_pool.at(n9).value != 0 -> clone_node(node_pool.at(n9).value) else -> 0),
+					(if node_pool.at(n9).type_ != 0 -> clone_type__clone_node(node_pool.at(n9).type_) else -> 0),
+				)
+				return_node_pool.edit(c9).from_inline = return_node_pool.at(n9).from_inline
+				put_node_allocations(
+					c9,
+					(if node_shared_pool.at(n9).allocations != 0 -> clone_node__map(node_shared_pool.at(n9).allocations) else -> 0),
+				)
+				return_node_pool.edit(c9).hands_over_matches = ((if return_node_pool.at(n9).hands_over_matches != 0 -> ints.duplicate(return_node_pool.at(n9).hands_over_matches) else -> 0)) as int32
+				return c9
+			}
+		}
+		case N_let {
+			{
+				const n10 = node
+				const c10 = new_let_node(
+					node_pool.at(n10).start,
+					clone_node(node_pool.at(n10).value),
+					(if node_pool.at(n10).type_ != 0 -> clone_type__clone_node(node_pool.at(n10).type_) else -> 0),
+				)
+				put_node_allocations(
+					c10,
+					(if node_shared_pool.at(n10).allocations != 0 -> clone_node__map(node_shared_pool.at(n10).allocations) else -> 0),
+				)
+				let_node_pool.edit(c10).async_yield = let_node_pool.at(n10).async_yield
+				return c10
+			}
+		}
+		case N_if {
+			{
+				const n11 = node
+				const c11 = new_if_else_node(
+					node_pool.at(n11).start,
+					clone_node(node_shared_pool.at(n11).condition),
+					(if if_else_node_pool.at(n11).if_branch != 0 -> clone_node(if_else_node_pool.at(n11).if_branch) else -> 0),
+					(if node_shared_pool.at(n11).else_branch != 0 -> clone_node(node_shared_pool.at(n11).else_branch) else -> 0),
+					(if node_shared_pool.at(n11).return_type != 0 -> clone_type__clone_node(node_shared_pool.at(n11).return_type) else -> 0),
+				)
+				put_node_has_return(c11, node_shared_pool.at(n11).has_return)
+				if_else_node_pool.edit(c11).early_exit_binding = ((if_else_node_pool.at(n11).early_exit_binding as int)) as int32
+				put_node_in_statement_position(c11, node_shared_pool.at(n11).in_statement_position)
+				if_else_node_pool.edit(c11).short_circuit = ((if_else_node_pool.at(n11).short_circuit as int)) as int32
+				if_else_node_pool.edit(c11).lazy_scope = if_else_node_pool.at(n11).lazy_scope
+				put_node_allocations(
+					c11,
+					(if node_shared_pool.at(n11).allocations != 0 -> clone_node__map(node_shared_pool.at(n11).allocations) else -> 0),
+				)
+				return c11
+			}
+		}
+		case N_branch {
+			{
+				const n12 = node
+				const c12 = new_branch_node(
+					node_pool.at(n12).start,
+					clone_node__map(node_shared_pool.at(n12).statements),
+				)
+				put_node_allocations(
+					c12,
+					(if node_shared_pool.at(n12).allocations != 0 -> clone_node__map(node_shared_pool.at(n12).allocations) else -> 0),
+				)
+				return c12
+			}
+		}
+		case N_match {
+			{
+				const n13 = node
+				const cases = clone_node__map_3(node_extra_pool.at(n13).cases_list)
+				const c13 = new_match_node(
+					node_pool.at(n13).start,
+					clone_node(node_pool.at(n13).value),
+					cases,
+					(if node_shared_pool.at(n13).else_branch != 0 -> clone_node(node_shared_pool.at(n13).else_branch) else -> 0),
+					(if node_shared_pool.at(n13).return_type != 0 -> clone_type__clone_node(node_shared_pool.at(n13).return_type) else -> 0),
+				)
+				put_node_has_return(c13, node_shared_pool.at(n13).has_return)
+				match_node_pool.edit(c13).from_try = match_node_pool.at(n13).from_try
+				match_node_pool.edit(c13).from_early_exit = match_node_pool.at(n13).from_early_exit
+				put_node_is_statement(c13, node_extra_pool.at(n13).is_statement)
+				put_node_in_statement_position(c13, node_shared_pool.at(n13).in_statement_position)
+				match_node_pool.edit(c13).payload_moved_out = ((if match_node_pool.at(n13).payload_moved_out != 0 -> strs.duplicate(match_node_pool.at(n13).payload_moved_out) else -> 0)) as int32
+				match_node_pool.edit(c13).handover_id = match_node_pool.at(n13).handover_id
+				put_node_allocations(
+					c13,
+					(if node_shared_pool.at(n13).allocations != 0 -> clone_node__map(node_shared_pool.at(n13).allocations) else -> 0),
+				)
+				return c13
+			}
+		}
+		case N_switch {
+			{
+				const n14 = node
+				const cases2 = clone_node__map_4(node_extra_pool.at(n14).cases_list)
+				const c14 = new_switch_node(
+					node_pool.at(n14).start,
+					cases2,
+					(if node_shared_pool.at(n14).else_branch != 0 -> clone_node(node_shared_pool.at(n14).else_branch) else -> 0),
+					(if node_shared_pool.at(n14).return_type != 0 -> clone_type__clone_node(node_shared_pool.at(n14).return_type) else -> 0),
+				)
+				put_node_has_return(c14, node_shared_pool.at(n14).has_return)
+				put_node_allocations(
+					c14,
+					(if node_shared_pool.at(n14).allocations != 0 -> clone_node__map(node_shared_pool.at(n14).allocations) else -> 0),
+				)
+				return c14
+			}
+		}
+		case N_for {
+			{
+				const n15 = node
+				const c15 = new_for_loop_node(
+					node_pool.at(n15).start,
+					clone_node(for_loop_node_pool.at(n15).item),
+					clone_node(for_loop_node_pool.at(n15).list),
+					clone_node__map(node_shared_pool.at(n15).statements),
+					(if node_extra_pool.at(n15).update != 0 -> clone_node(node_extra_pool.at(n15).update) else -> 0),
+				)
+				put_node_index(
+					c15,
+					(if node_extra_pool.at(n15).index != 0 -> clone_node(node_extra_pool.at(n15).index) else -> 0),
+				)
+				put_node_allocations(
+					c15,
+					(if node_shared_pool.at(n15).allocations != 0 -> clone_node__map(node_shared_pool.at(n15).allocations) else -> 0),
+				)
+				for_loop_node_pool.edit(c15).item_is_ref = for_loop_node_pool.at(n15).item_is_ref
+				for_loop_node_pool.edit(c15).pattern = ((if for_loop_node_pool.at(n15).pattern != 0 -> ints.from_list(clone_node__map_5(for_loop_node_pool.at(n15).pattern)) else -> 0)) as int32
+				return c15
+			}
+		}
+		case N_async_block {
+			{
+				// A generic body's `async` block must be cloned like any other
+				// block: its specialization substitutes types inside it.
+				const n16 = node
+				const c16 = new_async_block_node(
+					node_pool.at(n16).start,
+					clone_node__map(node_shared_pool.at(n16).statements),
+					(if async_block_node_pool.at(n16).timeout != 0 -> clone_node(async_block_node_pool.at(n16).timeout) else -> 0),
+				)
+				async_block_node_pool.edit(c16).nursery_name = ((async_block_node_pool.at(n16).nursery_name as int)) as int32
+				async_block_node_pool.edit(c16).is_expression = async_block_node_pool.at(n16).is_expression
+				return c16
+			}
+		}
+		case N_while {
+			{
+				const n17 = node
+				const c17 = new_while_loop_node(
+					node_pool.at(n17).start,
+					clone_node(node_shared_pool.at(n17).condition),
+					clone_node__map(node_shared_pool.at(n17).statements),
+					(if node_extra_pool.at(n17).update != 0 -> clone_node(node_extra_pool.at(n17).update) else -> 0),
+				)
+				put_node_allocations(
+					c17,
+					(if node_shared_pool.at(n17).allocations != 0 -> clone_node__map(node_shared_pool.at(n17).allocations) else -> 0),
+				)
+				return c17
+			}
+		}
+		case N_op {
+			{
+				const n18 = node
+				const c18 = new_operation_node(
+					node_pool.at(n18).start,
+					operation_node_pool.at(n18).op,
+					clone_node(node_pool.at(n18).left_value),
+					clone_node(node_pool.at(n18).right_value),
+					(if node_pool.at(n18).type_ != 0 -> clone_type__clone_node(node_pool.at(n18).type_) else -> 0),
+				)
+				put_node_operator_func(
+					c18,
+					(if node_extra_pool.at(n18).operator_func != 0 -> copy_struct_name_func_name_mangled_name_rec(node_extra_pool.at(n18).operator_func) else -> 0),
+				)
+				operation_node_pool.edit(c18).unchecked_ok = operation_node_pool.at(n18).unchecked_ok
+				operation_node_pool.edit(c18).unchecked_from_call = operation_node_pool.at(n18).unchecked_from_call
+				operation_node_pool.edit(c18).early_exit_refusal = ((operation_node_pool.at(n18).early_exit_refusal as int)) as int32
+				put_node_allocations(
+					c18,
+					(if node_shared_pool.at(n18).allocations != 0 -> clone_node__map(node_shared_pool.at(n18).allocations) else -> 0),
+				)
+				return c18
+			}
+		}
+		case N_grouped {
+			{
+				const n19 = node
+				const c19 = new_grouped_node(
+					node_pool.at(n19).start,
+					clone_node(node_pool.at(n19).value),
+				)
+				put_node_allocations(
+					c19,
+					(if node_shared_pool.at(n19).allocations != 0 -> clone_node__map(node_shared_pool.at(n19).allocations) else -> 0),
+				)
+				return c19
+			}
+		}
+		case N_index {
+			{
+				const n20 = node
+				const c20 = new_index_node(
+					node_pool.at(n20).start,
+					clone_node(node_pool.at(n20).target),
+					clone_node(node_extra_pool.at(n20).index),
+				)
+				node_pool.edit(c20).type_ = ((if node_pool.at(n20).type_ != 0 -> clone_type__clone_node(node_pool.at(n20).type_) else -> 0)) as int32
+				index_node_pool.edit(c20).is_array_target = index_node_pool.at(n20).is_array_target
+				put_node_allocations(
+					c20,
+					(if node_shared_pool.at(n20).allocations != 0 -> clone_node__map(node_shared_pool.at(n20).allocations) else -> 0),
+				)
+				return c20
+			}
+		}
+		case N_unsafe {
+			{
+				const n21 = node
+				const c21 = new_unsafe_block_node(
+					node_pool.at(n21).start,
+					clone_node__map(node_shared_pool.at(n21).statements),
+				)
+				put_node_allocations(
+					c21,
+					(if node_shared_pool.at(n21).allocations != 0 -> clone_node__map(node_shared_pool.at(n21).allocations) else -> 0),
+				)
+				return c21
+			}
+		}
+		case N_cast {
+			{
+				const n22 = node
+				const c22 = new_cast_node(
+					node_pool.at(n22).start,
+					clone_node(node_pool.at(n22).value),
+					clone_type__clone_node(cast_node_pool.at(n22).target_type),
+				)
+				node_pool.edit(c22).type_ = clone_type__clone_node(node_pool.at(n22).type_) as int32
+				put_node_operator_func(
+					c22,
+					(if node_extra_pool.at(n22).operator_func != 0 -> copy_struct_name_func_name_mangled_name_rec(node_extra_pool.at(n22).operator_func) else -> 0),
+				)
+				put_node_allocations(
+					c22,
+					(if node_shared_pool.at(n22).allocations != 0 -> clone_node__map(node_shared_pool.at(n22).allocations) else -> 0),
+				)
+				return c22
+			}
+		}
+		case N_range {
+			{
+				const n23 = node
+				const c23 = new_range_node(
+					node_pool.at(n23).start,
+					clone_node(node_pool.at(n23).left_value),
+					clone_node(node_pool.at(n23).right_value),
+				)
+				node_pool.edit(c23).type_ = clone_type__clone_node(node_pool.at(n23).type_) as int32
+				put_node_allocations(
+					c23,
+					(if node_shared_pool.at(n23).allocations != 0 -> clone_node__map(node_shared_pool.at(n23).allocations) else -> 0),
+				)
+				return c23
+			}
+		}
+		case N_anon_struct {
+			{
+				const n24 = node
+				const c24 = new_anon_struct_node(
+					node_pool.at(n24).start,
+					clone_node__map_6(node_extra_pool.at(n24).fields),
+				)
+				node_pool.edit(c24).type_ = ((if node_pool.at(n24).type_ != 0 -> clone_type__clone_node(node_pool.at(n24).type_) else -> 0)) as int32
+				put_node_allocations(
+					c24,
+					(if node_shared_pool.at(n24).allocations != 0 -> clone_node__map(node_shared_pool.at(n24).allocations) else -> 0),
+				)
+				return c24
+			}
+		}
+		case N_array {
+			{
+				const n25 = node
+				const c25 = new_array_values_node(
+					node_pool.at(n25).start,
+					clone_node__map(array_values_node_pool.at(n25).values),
+					clone_type__clone_node(node_pool.at(n25).type_),
+				)
+				array_values_node_pool.edit(c25).borrows_elements = array_values_node_pool.at(n25).borrows_elements
+				put_node_allocations(
+					c25,
+					(if node_shared_pool.at(n25).allocations != 0 -> clone_node__map(node_shared_pool.at(n25).allocations) else -> 0),
+				)
+				return c25
+			}
+		}
+		case N_break {
+			{
+				const n26 = node
+				const c26 = new_break_node(node_pool.at(n26).start)
+				put_node_allocations(
+					c26,
+					(if node_shared_pool.at(n26).allocations != 0 -> clone_node__map(node_shared_pool.at(n26).allocations) else -> 0),
+				)
+				return c26
+			}
+		}
+		case N_continue {
+			{
+				const n27 = node
+				const c27 = new_continue_node(node_pool.at(n27).start)
+				put_node_allocations(
+					c27,
+					(if node_shared_pool.at(n27).allocations != 0 -> clone_node__map(node_shared_pool.at(n27).allocations) else -> 0),
+				)
+				return c27
+			}
+		}
+		case N_panic {
+			{
+				const n28 = node
+				const c28 = new_panic_node(node_pool.at(n28).start, node_extra_pool.at(n28).message)
+				put_node_allocations(
+					c28,
+					(if node_shared_pool.at(n28).allocations != 0 -> clone_node__map(node_shared_pool.at(n28).allocations) else -> 0),
+				)
+				return c28
+			}
+		}
+		case N_todo {
+			{
+				const n29 = node
+				const c29 = new_todo_node(node_pool.at(n29).start, node_extra_pool.at(n29).message)
+				put_node_allocations(
+					c29,
+					(if node_shared_pool.at(n29).allocations != 0 -> clone_node__map(node_shared_pool.at(n29).allocations) else -> 0),
+				)
+				return c29
+			}
+		}
+		case N_raw {
+			{
+				const n30 = node
+				const c30 = new_raw_node(
+					node_pool.at(n30).start,
+					node_pool.at(n30).value_text,
+					raw_node_pool.at(n30).is_c,
+					node_shared_pool.at(n30).scope_text,
+				)
+				put_node_allocations(
+					c30,
+					(if node_shared_pool.at(n30).allocations != 0 -> clone_node__map(node_shared_pool.at(n30).allocations) else -> 0),
+				)
+				return c30
+			}
+		}
+		case N_import {
+			{
+				const n31 = node
+				const c31 = new_import_node(node_pool.at(n31).start, node_pool.at(n31).name)
+				put_node_allocations(
+					c31,
+					(if node_shared_pool.at(n31).allocations != 0 -> clone_node__map(node_shared_pool.at(n31).allocations) else -> 0),
+				)
+				return c31
+			}
+		}
+		case N_struct {
+			{
+				const n32 = node
+				const c32 = new_struct_node(
+					node_pool.at(n32).start,
+					node_shared_pool.at(n32).visibility,
+					node_pool.at(n32).name,
+					strs.duplicate(node_extra_pool.at(n32).traits),
+					clone_node__map_7(node_extra_pool.at(n32).fields),
+					clone_node__map_7(node_extra_pool.at(n32).functions),
+				)
+				put_node_type_params(c32, strs.duplicate(node_shared_pool.at(n32).type_params))
+				put_node_type_param_bounds(
+					c32,
+					ints.from_list(clone_node__map_8(node_extra_pool.at(n32).type_param_bounds)),
+				)
+				put_node_is_generic(c32, node_extra_pool.at(n32).is_generic)
+				// Declared ownership/class stamps ride the clone: a `#for` arm's
+				// `mv struct #{field.name}` must stay mv after expansion (its
+				// mirrored string field would otherwise be rejected as
+				// non-Copyable), and monomorphize calls are unaffected.
+				put_node_is_owning(c32, node_extra_pool.at(n32).is_owning)
+				put_node_is_class(c32, node_extra_pool.at(n32).is_class)
+				struct_node_pool.edit(c32).is_synthetic = struct_node_pool.at(n32).is_synthetic
+				struct_node_pool.edit(c32).is_headerless = struct_node_pool.at(n32).is_headerless
+				put_node_trait_args(
+					c32,
+					ints.from_list(clone_node__map_9(node_extra_pool.at(n32).trait_args)),
+				)
+				put_node_is_library(c32, node_shared_pool.at(n32).is_library)
+				put_node_scope(c32, node_shared_pool.at(n32).scope)
+				put_node_attrs(c32, node_extra_pool.at(n32).attrs)
+				put_node_allocations(
+					c32,
+					(if node_shared_pool.at(n32).allocations != 0 -> clone_node__map(node_shared_pool.at(n32).allocations) else -> 0),
+				)
+				// A `$`-spliced comptime name + the body's member pragmas ride
+				// the clone (type generation re-resolves per iteration).
+				put_node_comptime_name(c32, node_extra_pool.at(n32).comptime_name)
+				put_node_member_pragmas(
+					c32,
+					(if node_extra_pool.at(n32).member_pragmas != 0 -> clone_node__map(node_extra_pool.at(n32).member_pragmas) else -> 0),
+				)
+				copy_namespace_stamps(c32, n32)
+				return c32
+			}
+		}
+		case N_func {
+			{
+				const n33 = node
+				const c33 = new_function_node(
+					node_pool.at(n33).start,
+					node_shared_pool.at(n33).visibility,
+					node_pool.at(n33).name,
+					clone_type__clone_node(node_shared_pool.at(n33).return_type),
+					clone_type__clone_node__map_3(node_shared_pool.at(n33).params),
+					clone_node__map(node_shared_pool.at(n33).statements),
+				)
+				put_node_has_return(c33, node_shared_pool.at(n33).has_return)
+				put_node_attrs(c33, node_extra_pool.at(n33).attrs)
+				function_node_pool.edit(c33).is_arrow_body = function_node_pool.at(n33).is_arrow_body
+				function_node_pool.edit(c33).return_type_start = function_node_pool.at(n33).return_type_start
+				function_node_pool.edit(c33).params_end = function_node_pool.at(n33).params_end
+				function_node_pool.edit(c33).out_end = function_node_pool.at(n33).out_end
+				function_node_pool.edit(c33).out_start = function_node_pool.at(n33).out_start
+				function_node_pool.edit(c33).return_slot_start = function_node_pool.at(n33).return_slot_start
+				function_node_pool.edit(c33).out_has_contract = function_node_pool.at(n33).out_has_contract
+				put_node_is_static(c33, node_shared_pool.at(n33).is_static)
+				function_node_pool.edit(c33).consumes_self = function_node_pool.at(n33).consumes_self
+				function_node_pool.edit(c33).is_final = function_node_pool.at(n33).is_final
+				put_node_scope(c33, node_shared_pool.at(n33).scope)
+				put_node_allocations(
+					c33,
+					(if node_shared_pool.at(n33).allocations != 0 -> clone_node__map(node_shared_pool.at(n33).allocations) else -> 0),
+				)
+				function_node_pool.edit(c33).return_constraint = ((if function_node_pool.at(n33).return_constraint != 0 -> clone_node(function_node_pool.at(n33).return_constraint) else -> 0)) as int32
+				function_node_pool.edit(c33).length_effects = ((if function_node_pool.at(n33).length_effects != 0 -> ints.from_list(clone_node__map_10(function_node_pool.at(n33).length_effects)) else -> 0)) as int32
+				function_node_pool.edit(c33).returns_move = function_node_pool.at(n33).returns_move
+				function_node_pool.edit(c33).returns_borrow = function_node_pool.at(n33).returns_borrow
+				function_node_pool.edit(c33).foreign_copies_return = function_node_pool.at(n33).foreign_copies_return
+				// The `T ! E` spelling's lifting (bare `return value`, `.case`
+				// shorthand into the fail side, unit fall-through) must survive
+				// monomorphization, or a specialized body reads like an explicit
+				// `out Result<T, E>` and nothing lifts.
+				function_node_pool.edit(c33).returns_result = function_node_pool.at(n33).returns_result
+				function_node_pool.edit(c33).unit_result = function_node_pool.at(n33).unit_result
+				function_node_pool.edit(c33).result_error_types = ((if function_node_pool.at(n33).result_error_types != 0 -> clone_type__clone_node__map(function_node_pool.at(n33).result_error_types) else -> 0)) as int32
+				put_node_is_library(c33, node_shared_pool.at(n33).is_library)
+				function_node_pool.edit(c33).is_extension = function_node_pool.at(n33).is_extension
+				function_node_pool.edit(c33).keeps_plain_label = function_node_pool.at(n33).keeps_plain_label
+				// `inline` must survive monomorphization: the aarch64 backend
+				// skips standalone emission of inline funcs and splices their
+				// bodies at call sites, so a mono clone without the flag would
+				// silently fall back to a plain call.
+				function_node_pool.edit(c33).is_inline = function_node_pool.at(n33).is_inline
+				// A dead library method's instances are dead too (dead_library.ts):
+				// unchecked and unbuilt, their labels left for the build's check.
+				function_node_pool.edit(c33).body_skipped = function_node_pool.at(n33).body_skipped
+				// Stage-5 coverage stamp: a mono clone of a raw-only body whose
+				// arms folded away must re-report the empty-implementation guard.
+				function_node_pool.edit(c33).folded_away_raws = function_node_pool.at(n33).folded_away_raws
+				// A `$`-spliced comptime name rides the clone; so does the
+				// synthesized-init stamp (mono rebuilds their own inits, but a
+				// cloned body must not be mistaken for a user-written one).
+				put_node_comptime_name(c33, node_extra_pool.at(n33).comptime_name)
+				function_node_pool.edit(c33).is_synthesized_init = function_node_pool.at(n33).is_synthesized_init
+				copy_namespace_stamps(c33, n33)
+				return c33
+			}
+		}
+		case N_param {
+			{
+				const n34 = node
+				const c34 = new_parameter_node(
+					node_pool.at(n34).start,
+					node_pool.at(n34).name,
+					(if node_pool.at(n34).type_ != 0 -> clone_type__clone_node(node_pool.at(n34).type_) else -> new_type(1)),
+					(if parameter_node_pool.at(n34).default_value != 0 -> clone_node(parameter_node_pool.at(n34).default_value) else -> 0),
+					parameter_node_pool.at(n34).is_self_param,
+					(if node_shared_pool.at(n34).is_moved -> N_mv else -> (node_pool.at(n34).declaration as int)),
+				)
+				put_node_type_start(c34, node_shared_pool.at(n34).type_start)
+				parameter_node_pool.edit(c34).type_is_inferred = parameter_node_pool.at(n34).type_is_inferred
+				put_node_name_start(c34, node_shared_pool.at(n34).name_start)
+				parameter_node_pool.edit(c34).default_value_start = parameter_node_pool.at(n34).default_value_start
+				parameter_node_pool.edit(c34).is_variadic = parameter_node_pool.at(n34).is_variadic
+				parameter_node_pool.edit(c34).is_ref = parameter_node_pool.at(n34).is_ref
+				parameter_node_pool.edit(c34).is_comptime_type = parameter_node_pool.at(n34).is_comptime_type
+				// Case-payload splices ride the clone (enum-body arms are cloned per
+				// generated case, and the expansion resolves the templates after).
+				put_node_comptime_name(c34, node_extra_pool.at(n34).comptime_name)
+				parameter_node_pool.edit(c34).comptime_type_template = ((parameter_node_pool.at(n34).comptime_type_template as int)) as int32
+				parameter_node_pool.edit(c34).field_set = ((if parameter_node_pool.at(n34).field_set != 0 -> strs.duplicate(parameter_node_pool.at(n34).field_set) else -> 0)) as int32
+				parameter_node_pool.edit(c34).field_set_derived = parameter_node_pool.at(n34).field_set_derived
+				parameter_node_pool.edit(c34).field_set_span = ((if parameter_node_pool.at(n34).field_set_span != 0 -> copy_start_end_rec(parameter_node_pool.at(n34).field_set_span) else -> 0)) as int32
+				parameter_node_pool.edit(c34).is_variadic_tuple = parameter_node_pool.at(n34).is_variadic_tuple
+				put_node_constraint(
+					c34,
+					(if node_shared_pool.at(n34).constraint != 0 -> clone_node(node_shared_pool.at(n34).constraint) else -> 0),
+				)
+				put_node_func_params(
+					c34,
+					(if node_extra_pool.at(n34).func_params != 0 -> clone_type__clone_node__map_3(node_extra_pool.at(n34).func_params) else -> 0),
+				)
+				put_node_func_return_type(
+					c34,
+					(if node_extra_pool.at(n34).func_return_type != 0 -> clone_type__clone_node(node_extra_pool.at(n34).func_return_type) else -> 0),
+				)
+				put_node_allocations(
+					c34,
+					(if node_shared_pool.at(n34).allocations != 0 -> clone_node__map(node_shared_pool.at(n34).allocations) else -> 0),
+				)
+				return c34
+			}
+		}
+		case N_enum {
+			{
+				const n35 = node
+				const cases3 = clone_node__map_11(node_extra_pool.at(n35).cases_list)
+				const c35 = new_enum_node(
+					node_pool.at(n35).start,
+					node_shared_pool.at(n35).visibility,
+					node_pool.at(n35).name,
+					cases3,
+				)
+				put_node_type_params(c35, strs.duplicate(node_shared_pool.at(n35).type_params))
+				put_node_is_generic(c35, node_extra_pool.at(n35).is_generic)
+				put_node_is_library(c35, node_shared_pool.at(n35).is_library)
+				put_node_is_owning(c35, node_extra_pool.at(n35).is_owning)
+				enum_node_pool.edit(c35).is_error = enum_node_pool.at(n35).is_error
+				put_node_checked(c35, node_shared_pool.at(n35).checked)
+				put_node_functions(c35, clone_node__map_7(node_extra_pool.at(n35).functions))
+				put_node_traits(c35, strs.duplicate(node_extra_pool.at(n35).traits))
+				// Already-hoisted methods are statements of the block being cloned.
+				enum_node_pool.edit(c35).methods_hoisted = enum_node_pool.at(n35).methods_hoisted
+				put_node_comptime_name(c35, node_extra_pool.at(n35).comptime_name)
+				put_node_allocations(
+					c35,
+					(if node_shared_pool.at(n35).allocations != 0 -> clone_node__map(node_shared_pool.at(n35).allocations) else -> 0),
+				)
+				put_node_member_pragmas(
+					c35,
+					(if node_extra_pool.at(n35).member_pragmas != 0 -> clone_node__map(node_extra_pool.at(n35).member_pragmas) else -> 0),
+				)
+				copy_namespace_stamps(c35, n35)
+				return c35
+			}
+		}
+		case N_enum_case_decl {
+			{
+				const n36 = node
+				const c36 = new_enum_case_decl_node(
+					node_pool.at(n36).start,
+					node_pool.at(n36).name,
+					clone_type__clone_node__map_3(node_shared_pool.at(n36).params),
+				)
+				put_node_comptime_name(c36, node_extra_pool.at(n36).comptime_name)
+				return c36
+			}
+		}
+		case N_bitset {
+			{
+				const n37 = node
+				const c37 = new_bitset_node(
+					node_pool.at(n37).start,
+					node_shared_pool.at(n37).visibility,
+					node_pool.at(n37).name,
+					strs.duplicate(node_extra_pool.at(n37).cases),
+				)
+				put_node_checked(c37, node_shared_pool.at(n37).checked)
+				bitset_node_pool.edit(c37).case_info = ((if bitset_node_pool.at(n37).case_info != 0 -> ints.from_list(clone_node__map_12(bitset_node_pool.at(n37).case_info)) else -> 0)) as int32
+				put_node_allocations(
+					c37,
+					(if node_shared_pool.at(n37).allocations != 0 -> clone_node__map(node_shared_pool.at(n37).allocations) else -> 0),
+				)
+				copy_namespace_stamps(c37, n37)
+				return c37
+			}
+		}
+		case N_root {
+			{
+				const n38 = node
+				const c38 = new_root_node(
+					clone_node__map_13(root_node_pool.at(n38).imports),
+					clone_node__map(node_shared_pool.at(n38).statements),
+				)
+				put_node_allocations(
+					c38,
+					(if node_shared_pool.at(n38).allocations != 0 -> clone_node__map(node_shared_pool.at(n38).allocations) else -> 0),
+				)
+				// The file table rides a root clone (docs/SCOPING.md).
+				root_node_pool.edit(c38).file_paths = ((root_node_pool.at(n38).file_paths as int)) as int32
+				root_node_pool.edit(c38).file_namespaces = ((root_node_pool.at(n38).file_namespaces as int)) as int32
+				return c38
+			}
+		}
+		case N_trait {
+			{
+				const n39 = node
+				const c39 = new_trait_node(
+					node_pool.at(n39).start,
+					node_shared_pool.at(n39).visibility,
+					node_pool.at(n39).name,
+					clone_node__map_7(node_extra_pool.at(n39).fields),
+					clone_node__map_7(node_extra_pool.at(n39).functions),
+				)
+				put_node_allocations(
+					c39,
+					(if node_shared_pool.at(n39).allocations != 0 -> clone_node__map(node_shared_pool.at(n39).allocations) else -> 0),
+				)
+				put_node_type_params(c39, strs.duplicate(node_shared_pool.at(n39).type_params))
+				put_node_comptime_name(c39, node_extra_pool.at(n39).comptime_name)
+				put_node_member_pragmas(
+					c39,
+					(if node_extra_pool.at(n39).member_pragmas != 0 -> clone_node__map(node_extra_pool.at(n39).member_pragmas) else -> 0),
+				)
+				copy_namespace_stamps(c39, n39)
+				return c39
+			}
+		}
+		case N_extend {
+			{
+				// `extend struct #{t.name} { ... }` inside a file-scope `#for`
+				// (member generation on an existing type). The body must be
+				// deep-copied per iteration — the default arm returns by
+				// reference, coupling every generated extension to one node —
+				// and the name splice rides the clone for the expansion to
+				// resolve.
+				const n40 = node
+				const c40 = new_extend_node(
+					node_pool.at(n40).start,
+					node_shared_pool.at(n40).visibility,
+					node_pool.at(n40).name,
+					node_extra_pool.at(n40).is_class,
+				)
+				put_node_functions(c40, clone_node__map_7(node_extra_pool.at(n40).functions))
+				put_node_type_params(c40, strs.duplicate(node_shared_pool.at(n40).type_params))
+				put_node_traits(c40, strs.duplicate(node_extra_pool.at(n40).traits))
+				put_node_trait_args(
+					c40,
+					ints.from_list(clone_node__map_9(node_extra_pool.at(n40).trait_args)),
+				)
+				put_node_scope(c40, node_shared_pool.at(n40).scope)
+				put_node_comptime_name(c40, node_extra_pool.at(n40).comptime_name)
+				copy_namespace_stamps(c40, n40)
+				return c40
+			}
+		}
+		case N_pragma_if {
+			{
+				// Compile-time conditional (stage 1). By the time any clone runs,
+				// the checker's fold has already removed every pragma_if from the
+				// tree — this arm exists so a node that somehow survives (a new
+				// clone site running pre-fold) deep-copies instead of being
+				// shared across copies (the default arm returns by reference,
+				// which would couple N unrolled iterations to one node).
+				const n41 = node
+				const c41 = new_pragma_if_node(node_pool.at(n41).start)
+				pragma_if_node_pool.edit(c41).branches = ints.from_list(clone_node__map_14(pragma_if_node_pool.at(n41).branches)) as int32
+				return c41
+			}
+		}
+		case N_block {
+			{
+				const n42 = node
+				const c42 = new_nested_block_node(
+					node_pool.at(n42).start,
+					clone_node__map(node_shared_pool.at(n42).statements),
+				)
+				put_node_allocations(
+					c42,
+					(if node_shared_pool.at(n42).allocations != 0 -> clone_node__map(node_shared_pool.at(n42).allocations) else -> 0),
+				)
+				return c42
+			}
+		}
+		case N_pragma_error {
+			{
+				// `#error "message"` — the message EXPRESSION (an interpolated
+				// comptime string) must deep-copy per `#for` iteration: the
+				// rewrite folds each iteration's bindings into it in place, so
+				// a shared subtree would pin the first iteration's values.
+				const n43 = node
+				const c43 = new_pragma_error_node(
+					node_pool.at(n43).start,
+					node_extra_pool.at(n43).message,
+				)
+				if pragma_error_node_pool.at(n43).message_expr != 0 {
+					pragma_error_node_pool.edit(c43).message_expr = clone_node(pragma_error_node_pool.at(n43).message_expr) as int32
+				}
+				return c43
+			}
+		}
+		case N_pragma_for {
+			{
+				// Compile-time field loop (stage 2). Unrolling clones the arm
+				// once per field — the default by-reference return would make
+				// every iteration share one subtree, so a nested `#for` (or any
+				// other arm content) must be deep-copied per iteration.
+				const n44 = node
+				var brief1 = LentInts(id = 0)
+				const c44 = new_pragma_for_node(
+					node_pool.at(n44).start,
+					pragma_for_node_pool.at(n44).binding,
+					clone_node(pragma_for_node_pool.at(n44).iterable),
+					new_nested_block_node(
+						node_pool.at(pragma_for_node_pool.at(n44).block).start,
+						clone_node__map((if node_shared_pool.at((pragma_for_node_pool.at(n44).block as int)).statements != 0 -> (node_shared_pool.at((pragma_for_node_pool.at(n44).block as int)).statements as int) else -> brief1.hold(ints.new()))),
+					),
+				)
+				// Enclosing bindings stamped by an outer expansion's rewrite ride
+				// the clone (a cloned nested loop keeps its composition stack).
+				pragma_for_node_pool.edit(c44).outer_bindings = ((pragma_for_node_pool.at(n44).outer_bindings as int)) as int32
+				return c44
+			}
+		}
+		case _ {
+			{
+				return node
+			}
+		}
+	}
+	return 0
+}
+
+pub func clone_node__map = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		ints.push(made, clone_node(ints.at(list, i)))
+	}
+	return made
+}
+
+pub func clone_node__map_2 = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const k = tuple_nh_pool.at(parts_).f0
+		const int v = tuple_nh_pool.at(parts_).f1
+		made.push(new_tuple_nh(k, clone_node(v)))
+	}
+	return mv made
+}
+
+pub func clone_node__map_3 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const mc = ints.at(list, i)
+		ints.push(
+			made,
+			make_node(
+				match_value = clone_node(node_extra_pool.at(mc).match_value),
+				branch = clone_node(node_extra_pool.at(mc).branch),
+				params_texts = (if node_shared_pool.at(mc).params_texts != 0 -> strs.duplicate(node_shared_pool.at(mc).params_texts) else -> 0),
+				lent_params = (if node_extra_pool.at(mc).lent_params != 0 -> strs.duplicate(node_extra_pool.at(mc).lent_params) else -> 0),
+				param_starts = (if node_extra_pool.at(mc).param_starts != 0 -> ints.duplicate(node_extra_pool.at(mc).param_starts) else -> 0),
+				pattern_ref = (if for_loop_node_pool.at(mc).pattern_ref != 0 -> clone_pattern(for_loop_node_pool.at(mc).pattern_ref) else -> 0),
+				guard = (if node_extra_pool.at(mc).guard != 0 -> clone_node(node_extra_pool.at(mc).guard) else -> 0),
+			),
+		)
+	}
+	return made
+}
+
+pub func clone_node__map_4 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const sc = ints.at(list, i)
+		ints.push(
+			made,
+			make_node_condition_branch(
+				condition = clone_node(node_shared_pool.at(sc).condition),
+				branch = clone_node(node_extra_pool.at(sc).branch),
+			),
+		)
+	}
+	return made
+}
+
+pub func clone_node__map_5 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const name = ints.at(list, i)
+		made.push(clone_node(name))
+	}
+	return mv made
+}
+
+pub func clone_node__map_6 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		ints.push(
+			made,
+			make_node_name_value(
+				name = (node_pool.at(f2).name as int),
+				value = clone_node(node_pool.at(f2).value),
+			),
+		)
+	}
+	return made
+}
+
+pub func clone_node__map_7 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		ints.push(made, clone_node(f2))
+	}
+	return made
+}
+
+pub func clone_node__map_8 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const bounds = ints.at(list, i)
+		made.push(strs.duplicate(bounds))
+	}
+	return mv made
+}
+
+pub func clone_node__map_9 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const args = ints.at(list, i)
+		made.push((if args != 0 -> clone_type__clone_node__map(args) else -> 0))
+	}
+	return mv made
+}
+
+pub func clone_node__map_10 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const e = ints.at(list, i)
+		made.push(clone_node(e))
+	}
+	return mv made
+}
+
+pub func clone_node__map_11 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const ec = ints.at(list, i)
+		ints.push(
+			made,
+			with_node_params(
+				copy_node(ec),
+				clone_type__clone_node__map_3(node_shared_pool.at(ec).params),
+			),
+		)
+	}
+	return made
+}
+
+pub func clone_node__map_12 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const ci = ints.at(list, i)
+		made.push(copy_node(ci))
+	}
+	return mv made
+}
+
+pub func clone_node__map_13 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const i2 = ints.at(list, i)
+		ints.push(made, clone_node(i2))
+	}
+	return made
+}
+
+pub func clone_node__map_14 = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		made.push(make_pragma_branch_condition_block(
+			condition = (if pragma_branch_pool.at(b).condition != 0 -> clone_node(pragma_branch_pool.at(b).condition) else -> 0),
+			block = new_nested_block_node(
+				node_pool.at(pragma_branch_pool.at(b).block).start,
+				clone_node__map((if node_shared_pool.at((pragma_branch_pool.at(b).block as int)).statements != 0 -> (node_shared_pool.at((pragma_branch_pool.at(b).block as int)).statements as int) else -> brief1.hold(ints.new()))),
+			),
+		))
+	}
+	return mv made
+}

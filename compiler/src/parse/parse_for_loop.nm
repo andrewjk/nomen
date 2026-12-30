@@ -1,0 +1,95 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+pub func parse_for_loop = (int status) {
+	const for_start = get_index(status)
+	const unused = accept("for", status)
+	// `for (init; cond; step)` from C/JS: reported and skipped.
+	if foreign_c_for(status) {
+		return
+	}
+	const start = get_index(status)
+	// `for ref x of arr` — mutable element access (copy-out/copy-back for
+	// arrays). `for x of arr` is const by default.
+	const item_is_ref = accept("ref", status)
+	// `for mv x of list` takes the list and owns each element.
+	const item_is_moved = !item_is_ref && accept("mv", status)
+	const modifier = peek_current(status)
+	if !item_is_ref && (modifier == "var" || modifier == "const") {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"loop_item_modifier",
+			(if modifier == "const" -> "a loop item is already const — remove 'const'" else -> "a loop item can't be 'var' — write 'for ref x of …' to change the elements, 'for x of …' to read them, or 'for mv x of …' to take them"),
+			start,
+		)
+		const unused2 = accept(modifier, status)
+	}
+	// A bare `for of arr` means the loop variable is missing: consume the
+	// `of` raw so the usual `Expected of` error fires below instead of a
+	// misleading reserved-word error.
+	// `for [a, b] of pairs` destructures each element.
+	const pattern = (if peek_current(status) == "[" -> parse_pattern(status) else -> 0)
+	const value = (if pattern != 0 -> "_pair" else -> (if peek_current(status) == "of" -> consume(status) else -> consume_name(status)))
+	if pattern != 0 && item_is_ref {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"ref_pattern_not_supported",
+			"'ref' can't bind a '[a, b]' pattern: its names are read-only borrows",
+			start,
+		)
+	}
+	if pattern != 0 && item_is_moved {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"moved_pattern_not_supported",
+			"'mv' can't take a '[a, b]' pattern apart: write 'for mv x of …' and take its parts in the loop",
+			start,
+		)
+	}
+	const item = new_value_node(start, value)
+	// TODO: index option?
+	// `in` is THE muscle-memory typo (Python/JS/Rust all iterate with it):
+	// name it, then recover as `of` so the rest of the header parses clean.
+	if peek_current(status) == "in" {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"in_is_not_nomen",
+			"'in' is not Nomen — did you mean 'of'?",
+			get_index(status),
+		)
+		const unused3 = accept("in", status)
+	} else {
+		const unused4 = expect("of", status)
+	}
+	const list = parse_expression(status)
+	var update = 0
+	if accept(";", status) {
+		update = mixed.node(parse_expression(status))
+	}
+	if expect("{", status) {
+		const for_loop = new_for_loop_node(for_start, item, list, 0, mixed.as_node(update))
+		for_loop_node_pool.edit(for_loop).item_is_ref = item_is_ref && pattern == 0
+		for_loop_node_pool.edit(for_loop).item_is_moved = item_is_moved && pattern == 0
+		for_loop_node_pool.edit(for_loop).pattern = pattern as int32
+		ints.push(parse_status_pool.at(status).stack, for_loop)
+		parse_statement(status)
+		const unused5 = expect("}", status)
+		const unused6 = ints.pop(parse_status_pool.at(status).stack)
+		const unused7 = add_to_parent(for_loop, "For loop", status)
+	}
+}
+
+pub func parse_pattern = (int status, out int) {
+	const names_ = ints.new()
+	const unused = expect("[", status)
+	while peek_current(status) != "]" && parse_status_pool.at(status).i < ints.length(parse_status_pool.at(status).tokens) {
+		ints.push(names_, new_value_node(get_index(status), consume_name(status)))
+		if !accept(",", status) {
+			break
+		}
+	}
+	const unused2 = expect("]", status)
+	return names_
+}

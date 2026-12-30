@@ -1,0 +1,30 @@
+import System
+import runtime
+
+pub func is_block_node = (int object, out bool) {
+	return object_has(object, N_statements)
+}
+
+pub func is_returning_node = (int object, out bool) {
+	return object_has(object, N_return_type)
+}
+
+pub func is_root_node = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_root
+}
+
+pub func is_struct_node = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_struct
+}
+
+pub func is_trait_node = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_trait
+}
+
+pub func is_function_node = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_func
+}
+
+pub func is_value_node = (int node, out bool) {
+	return (node_pool.at(node).node_type as int) == N_value
+}

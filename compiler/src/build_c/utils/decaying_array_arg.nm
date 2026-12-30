@@ -1,0 +1,74 @@
+import System
+import build_common
+import runtime
+
+// True when a `ref` argument of fixed-size (stack) array type is passed as
+// the array itself. A `ref T[N]` parameter is the element pointer `T *` (see
+// classify_param), and the argument — a C array (`T a[N]` local, `h.a`
+// field) or an array parameter that already decayed to `T *` — decays to
+// exactly that. `&a` is a pointer to the whole array (`T (*)[N]`): the same
+// address, but an incompatible pointer type (-Wincompatible-pointer-types),
+// and for an already-decayed parameter it would be the address of the
+// pointer itself.
+//
+// Excluded, keeping their existing lowering: nested arrays (heap outer
+// buffers of row pointers), nullable arrays, and locals the backend
+// materializes as a heap `struct Array_<T>*` despite their stack-array type
+// (`heap_array_vars`: a copy of an array parameter, a call result).
+pub func is_decaying_array_arg = (int arg, int arg_type, int status, out bool) {
+	if arg_type == 0 || (type_pool.at(arg_type).storage_kind as int) != N_stack_array {
+		return false
+	}
+	if type_pool.at(arg_type).elem != 0 || type_pool.at(arg_type).is_nullable {
+		return false
+	}
+	if (node_pool.at(arg).node_type as int) == N_value {
+		const int value_place = node_pool.at(arg).value_text
+		const value = strs.text(value_place).copy()
+		const name = c_function_name(value)
+		if dicts.has_id(
+			status_pool.at(status).heap_array_vars,
+			value_place,
+		) || dicts.has_id(status_pool.at(status).heap_array_vars, strs.find_place(name)) || dicts.has_id(status_pool.at(status).heap_nested_array_types, value_place) || dicts.has_id(status_pool.at(status).heap_nested_array_types, strs.find_place(name)) {
+			return false
+		}
+	}
+	return true
+}
+
+// The element pointer of a heap-materialized fixed-size array passed to a
+// `ref T[N]` parameter, or undefined when `arg` is not one. Such a local
+// (`heap_array_vars`: e.g. `var int[3] b = a`, which binds `a.copy()`) is a
+// `struct Array_<T>*` whose elements follow the struct header; the `T *`
+// parameter needs that element address, not `&b` (the address of the
+// pointer itself, which the callee would scribble over).
+pub func heap_array_ref_arg = (int arg, int arg_type, int status, out string) {
+	if arg_type == 0 || type_pool.at(arg_type).elem != 0 || type_pool.at(arg_type).is_nullable {
+		return NO_STR.copy()
+	}
+	if (node_pool.at(arg).node_type as int) != N_value {
+		return NO_STR.copy()
+	}
+	const int value_place = node_pool.at(arg).value_text
+	const value = strs.text(value_place).copy()
+	const name = c_function_name(value)
+	// A heap `Array<T>` value (a hoisted `Array.with(…)` argument, say) is
+	// the same `struct Array_<T>*` shape.
+	const heap_typed = (type_pool.at(arg_type).storage_kind as int) == N_heap_array && !type_pool.at(arg_type).is_ref
+	if (type_pool.at(arg_type).storage_kind as int) != N_stack_array && !heap_typed {
+		return NO_STR.copy()
+	}
+	if !heap_typed && !dicts.has_id(
+		status_pool.at(status).heap_array_vars,
+		value_place,
+	) && !dicts.has_id(status_pool.at(status).heap_array_vars, strs.find_place(name)) {
+		return NO_STR.copy()
+	}
+	if dicts.has_id(
+		status_pool.at(status).heap_nested_array_types,
+		value_place,
+	) || dicts.has_id(status_pool.at(status).heap_nested_array_types, strs.find_place(name)) {
+		return NO_STR.copy()
+	}
+	return "(void *)((char *)\{name} + sizeof(struct Array_\{mono_type_name(mixed.object(arg_type, REC_TYPE))}))"
+}

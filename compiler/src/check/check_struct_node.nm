@@ -1,0 +1,1684 @@
+import System
+import build_common
+import check::utils
+import nodes
+import parse
+import runtime
+
+pub func params_differ = (int a, int b, out bool) {
+	const a_params = copy_protocol_method__filter(node_shared_pool.at(a).params)
+	const lent_a_params = LentInts(id = a_params)
+	const b_params = copy_protocol_method__filter(node_shared_pool.at(b).params)
+	const lent_b_params = LentInts(id = b_params)
+	if ints.length(a_params) != ints.length(b_params) {
+		return true
+	}
+	{
+		var i = 0
+		while i < ints.length(a_params); i += 1 {
+			if (type_pool.at((node_pool.at(ints.at(
+				a_params,
+				i,
+			)).type_ as int)).name as int) != (type_pool.at((node_pool.at(ints.at(b_params, i)).type_ as int)).name as int) {
+				return true
+			}
+
+		}
+	}
+	return false
+}
+
+// Whether the ownership-spelling loop (below) demands `mv` from this field —
+// shared with the Copyable verdict so the two never report as two errors: a
+// bare `struct` with an un-spelled owning field is ONE error naming BOTH
+// edits (the struct keyword and the field spelling), and the spelling loop
+// stands down for fields already folded into the verdict.
+pub func field_spelling_needs_mv = (int field, int struct_, int status, out bool) {
+	if (node_pool.at(field).declaration as int) == N_mv || (node_pool.at(field).declaration as int) == N_const {
+		return false
+	}
+	// The same stand-downs as the spelling loop: monomorphized clones and
+	// `#for`-generated members keep the template's spelling.
+	if has_number(ints.length_or_none(struct_node_pool.at(struct_).source_type_args)) {
+		return false
+	}
+	if node_extra_pool.at(struct_).spawn_of != NO_INT || node_extra_pool.at(field).spawn_of != NO_INT {
+		return false
+	}
+	return slot_requires_mv(node_pool.at(field).type_, status)
+}
+
+// The auto-generated `#init`: one parameter per non-defaulted,
+// non-private field (func-typed fields carry their SIGNATURE so a lambda
+// argument can infer its parameter types). Ex-parse-time synthesis —
+// moved to check time so the constructor covers the FINAL member list
+// (`#if`-selected and `#for`-generated fields included; see the call
+// site in check_struct_node). Stamped `is_synthesized_init` so the
+// post-expansion re-synthesis can find and replace it.
+pub func build_auto_init = (int struct_, out int) {
+	const func_ = new_function_node(
+		-1,
+		node_shared_pool.at(struct_).visibility,
+		N_983,
+		new_type(node_pool.at(struct_).name),
+	)
+	function_node_pool.edit(func_).is_synthesized_init = true
+	// The synthesized init belongs to the struct's namespace/file: a
+	// mono's namespace resolves through it (docs/SCOPING.md).
+	put_node_namespace(func_, node_shared_pool.at(struct_).namespace)
+	put_node_file_id(func_, node_shared_pool.at(struct_).file_id)
+	put_node_params(
+		func_,
+		ints.from_list(build_auto_init__map(build_auto_init__filter(node_extra_pool.at(struct_).fields))),
+	)
+	put_node_is_static(func_, true)
+	return func_
+}
+
+pub func build_auto_init__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_shared_pool.at(f2).visibility as int) != N_private && node_pool.at(f2).value == 0 {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func build_auto_init__map_each = (int f, out int) {
+	const param = new_parameter_node(
+		-1,
+		node_pool.at(f).name,
+		(if node_extra_pool.at(f).func_params != 0 -> new_type(N_func) else -> (node_pool.at(f).type_ as int)),
+	)
+	if node_extra_pool.at(f).func_params != 0 {
+		put_node_func_params(param, node_extra_pool.at(f).func_params)
+		put_node_func_return_type(param, node_extra_pool.at(f).func_return_type)
+	}
+	if (node_pool.at(f).declaration as int) == N_mv {
+		put_node_is_moved(param, true)
+	}
+	put_node_constraint(param, node_shared_pool.at(f).constraint)
+	return param
+}
+
+pub func build_auto_init__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		made.push(build_auto_init__map_each(list.at_or(i, 0)))
+	}
+	return mv made
+}
+
+// Pre-synthesize the auto `#init` for every registered struct whose
+// constructor isn't written — a forward constructor call (`RxProg()` in a
+// function checked before the struct) must resolve. Runs after each
+// block's gather; check_struct_node re-synthesizes after member expansion
+// when the member list changed.
+pub func synthesize_auto_inits = (int status) {
+	const int list = status_pool.at(status).structs
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const struct_ = ints.at(list, i)
+		if node_extra_pool.at(struct_).is_generic || struct_node_pool.at(struct_).is_simple_type {
+			continue
+		}
+		if strs.text(node_pool.at(struct_).name).starts_with("_Tuple_") || strs.text(node_pool.at(struct_).name).starts_with("_Anon_") {
+			continue
+		}
+		// A monomorphized struct's constructor is monomorphize's own synthesis
+		// (pushed mid-loop — a pre-pass running inside that window must not
+		// add a second one).
+		if has_number(ints.length_or_none(struct_node_pool.at(struct_).source_type_args)) {
+			continue
+		}
+		synthesize_auto_init_once(struct_)
+	}
+}
+
+pub func sources_of__check_struct_node = (int constraint, mv out List<int>) {
+	var brief1 = LentInts(id = 0)
+	return if constraint != 0 -> call_source__map(brief1.hold(terms_of(constraint))) else -> List<int>()
+}
+
+// Synthesize the auto `#init` unless a written one exists. Idempotent:
+//  an existing synthesized init is left alone here (check_struct_node
+//  replaces it when expansion changed the fields).
+pub func synthesize_auto_init_once = (int struct_) {
+	const existing = substitute_generic_constructs__find(node_extra_pool.at(struct_).functions)
+	if existing != 0 && !function_node_pool.at(existing).is_synthesized_init {
+		return
+	}
+	if is_spawnable_construction(struct_) {
+		return
+	}
+	if function_node_pool.at(existing).is_synthesized_init {
+		return
+	}
+	ints.insert(node_extra_pool.at(struct_).functions, 0, build_auto_init(struct_))
+}
+
+// Replace a pre-synthesized `#init` when expansion changed the member
+//  list (`#if`-selected / `#for`-generated fields): the fresh shape's
+//  parameter signature must match, or the constructor is rebuilt in place
+//  (never re-ordered — registration order is stable and the stale body is
+//  unchecked until the struct's own walk).
+pub func refresh_auto_init = (int struct_) {
+	const existing = substitute_generic_constructs__find(node_extra_pool.at(struct_).functions)
+	if !function_node_pool.at(existing).is_synthesized_init {
+		return
+	}
+	const fresh_ = build_auto_init(struct_)
+	const same_shape = ints.length(node_shared_pool.at(existing).params) == ints.length(node_shared_pool.at(fresh_).params) && refresh_auto_init__every(
+		node_shared_pool.at(existing).params,
+		fresh_,
+	)
+	if same_shape {
+		return
+	}
+	const index = ints.index_of(node_extra_pool.at(struct_).functions, existing)
+	ints.set(node_extra_pool.at(struct_).functions, index, fresh_)
+}
+
+pub func refresh_auto_init__every = (int list, int fresh_, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		const i2 = i
+		if !((node_pool.at(p).name as int) == (node_pool.at(ints.at(
+			node_shared_pool.at(fresh_).params,
+			i2,
+		)).name as int)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func check_struct_node = (int struct_, int status) {
+	var kept = 0
+	// Stage 3: expand the body's `#for` member loops first, so every
+	// downstream consumer (cycle detector, trait conformance, the auto
+	// `#init`, field checks) sees the FINAL member list. `#if` member arms
+	// were already folded (the check() pre-pass).
+	expand_struct_member_pragmas(struct_, status)
+	// Synthesize the auto `#init` HERE rather than at parse time: the
+	// constructor must cover the FINAL member list, including fields that
+	// only exist for this target (`#if`-selected members folded at the
+	// start of check) and `#for`-generated members (expanded above).
+	// `Spawnable` conformance with no written `#init` (ASYNC.md) suppresses
+	// the default `#init` too: the class constructs through the compiler's
+	// deferred-call special form, not an ordinary constructor. The
+	// pre-pass already placed one for forward references — replace it when
+	// expansion changed the member shape.
+	//
+	// A destructor cannot be copyable: copying a struct that declares
+	// `#destroy` would run the destructor once per copy, and every copy would
+	// release the same resource. The declaration is the ownership contract,
+	// so the Copyable claim is rejected here, naming the fix — the same
+	// posture as the mv-field verifier. Covers body-, extend-, `#if`-folded,
+	// and `#for`-generated destructors (all present by this point).
+	const destroy_func = (if node_extra_pool.at(struct_).is_class -> 0 else -> has_destroy__find(node_extra_pool.at(struct_).functions))
+	if !node_extra_pool.at(struct_).is_class && !node_extra_pool.at(struct_).is_owning && destroy_func != 0 {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"copyable_with_destroy",
+			"'\{strs.text(node_pool.at(struct_).name)}' cannot be copyable — it declares #destroy --> mark the struct `mv struct \{strs.text(node_pool.at(struct_).name)}`, or remove the destructor",
+			node_pool.at(destroy_func).start,
+		)
+	}
+	refresh_auto_init(struct_)
+	// STRUCT_PLAN_3 B1 full cutover — compiler-generated tuple / anonymous
+	// struct declarations cannot be spelled `mv`, so their ownership is
+	// re-derived here, at statement-check time: every referenced mono is
+	// registered by now (the creation-time derive can run before a generic
+	// element monomorphizes and so under-derives).
+	if strs.text(node_pool.at(struct_).name).starts_with("_Tuple_") || strs.text(node_pool.at(struct_).name).starts_with("_Anon_") {
+		put_node_is_owning(
+			struct_,
+			check_struct_node__some(node_extra_pool.at(struct_).fields, status),
+		)
+	}
+	// A field that must be finished (utils/must_end.ts) needs finishers here.
+	const int list = node_extra_pool.at(struct_).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		report_must_end_holder(
+			node_pool.at(field).type_,
+			status,
+			node_pool.at(field).start,
+			struct_,
+		)
+	}
+	// STRUCT_PLAN_3 B2 — the inline-containment cycle detector: a value
+	// struct whose fields reach themselves through NON-Box value-struct
+	// fields has no finite layout. The error prescribes the fix: declare the
+	// closing field `Box<T>` (the box is a pointer — the cycle breaks).
+	detect_inline_containment_cycle(struct_, status)
+	var unreachable_traits = Dict()
+	{
+		var i2 = 0
+		while i2 < strs.length(node_extra_pool.at(struct_).traits); i2 += 1 {
+			const trait_name_place = strs.place_at(node_extra_pool.at(struct_).traits, i2)
+			const trait_name = strs.text(trait_name_place).copy()
+			const trait_ = struct_has_trait_declared_destroy_fields__find(
+				status_pool.at(status).traits,
+				trait_name_place,
+			)
+			if trait_ == 0 {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"unknown_trait",
+					"Unknown trait: \{trait_name}",
+					node_pool.at(struct_).start,
+				)
+				continue
+			}
+			const from = (if keep(
+				ref kept,
+				dicts.get_id(struct_node_pool.at(struct_).extended_traits, trait_name_place),
+			) != 0 -> kept else -> struct_)
+			// The conformance clause names the trait like any type reference:
+			// an `internal` trait (System's `Appendable`) is out of reach from
+			// another package. A mono clone re-runs this with no source to gate.
+			if !has_name(struct_node_pool.at(struct_).generic_name) && !status_pool.at(status).allow_internal && (node_shared_pool.at(trait_).visibility as int) != N_pub && !is_visible(
+				decl_namespace(mixed.node(trait_)),
+				node_shared_pool.at(trait_).visibility,
+				strs.text(node_shared_pool.at(from).namespace).copy(),
+				(if node_shared_pool.at(from).file_id != NO_INT -> dicts.get_id(
+					status_pool.at(status).namespace_imports,
+					node_shared_pool.at(from).file_id,
+				) else -> 0),
+				status_pool.at(status).package_roots,
+			) {
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"cannot_access_type",
+					"Can't access \{strs.text(node_shared_pool.at(trait_).visibility)} type: \{trait_name}",
+					node_pool.at(struct_).start,
+				)
+				unreachable_traits.add_id(trait_name_place)
+				continue
+			}
+			// Validate generic-trait conformance arity: `struct Users: Viewable<User>`
+			// must supply exactly as many type args as the trait declares type
+			// params. Missing args on a generic trait, or extra args on a plain
+			// trait, are compile errors.
+			const args = ints.at(node_extra_pool.at(struct_).trait_args, i2)
+			switch {
+				case strs.length(node_shared_pool.at(trait_).type_params) > 0 && args == 0 {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"trait_type_argument_count",
+						"Trait '\{trait_name}' expects \{strs.length(node_shared_pool.at(trait_).type_params)} type argument(s) <\{strs.join(node_shared_pool.at(trait_).type_params, ", ")}>, got none",
+						node_pool.at(struct_).start,
+					)
+				}
+				case args != 0 && ints.length(args) != strs.length(node_shared_pool.at(trait_).type_params) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"trait_type_argument_count",
+						"Trait '\{trait_name}' expects \{strs.length(node_shared_pool.at(trait_).type_params)} type argument(s), got \{ints.length(args)}",
+						node_pool.at(struct_).start,
+					)
+				}
+			}
+			if trait_name == BOX_MARKER && !has_name(struct_node_pool.at(struct_).generic_name) {
+				check_box_referable_shape(struct_, trait_, args, status)
+			}
+
+		}
+	}
+	// Synthesize per-conformer default-method overrides for generic traits
+	// (e.g. `trait Box<T> { func get = (self, out T) { return self.item } }`
+	// cloned with T→int onto each `struct IB: Box<int>`). Must run after the
+	// arity validation above so an invalid conformance doesn't synthesize
+	// against missing args.
+	synthesize_generic_trait_defaults(struct_, status)
+	// Enforce trait conformance: every required (bodyless) trait method must
+	// be implemented, and any override must match the trait's signature.
+	// Runs after synthesize_generic_trait_defaults (so generic-trait default
+	// clones are present) and after the block-level auto-derive pre-pass
+	// (so auto-derived to_string/eq/hash satisfy their traits).
+	check_trait_conformance(struct_, status, unreachable_traits)
+	check_enumerable_bound(struct_, status)
+	check_copy_declared(struct_, status)
+	{
+		var i3 = 0
+		while i3 < ints.length(node_extra_pool.at(struct_).fields); i3 += 1 {
+			{
+				var j = i3 + 1
+				while j < ints.length(node_extra_pool.at(struct_).fields); j += 1 {
+					if (node_pool.at(ints.at(
+						node_extra_pool.at(struct_).fields,
+						i3,
+					)).name as int) == (node_pool.at(ints.at(node_extra_pool.at(struct_).fields, j)).name as int) {
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"field_already_declared",
+							"Field already declared: \{strs.text(node_pool.at(ints.at(node_extra_pool.at(struct_).fields, j)).name)}",
+							node_pool.at(ints.at(node_extra_pool.at(struct_).fields, j)).start,
+						)
+					}
+
+				}
+			}
+
+		}
+	}
+	{
+		var i4 = 0
+		while i4 < ints.length(node_extra_pool.at(struct_).functions); i4 += 1 {
+			{
+				var j2 = i4 + 1
+				while j2 < ints.length(node_extra_pool.at(struct_).functions); j2 += 1 {
+					if (node_pool.at(ints.at(
+						node_extra_pool.at(struct_).functions,
+						i4,
+					)).name as int) == (node_pool.at(ints.at(node_extra_pool.at(struct_).functions, j2)).name as int) {
+						if !params_differ(
+							ints.at(node_extra_pool.at(struct_).functions, i4),
+							ints.at(node_extra_pool.at(struct_).functions, j2),
+						) {
+							add_error(
+								mixed.object(status, REC_STATUS),
+								"function_already_declared",
+								"Function already declared: \{strs.text(node_pool.at(ints.at(node_extra_pool.at(struct_).functions, j2)).name)}",
+								node_pool.at(ints.at(
+									node_extra_pool.at(struct_).functions,
+									j2,
+								)).start,
+							)
+						}
+					}
+
+				}
+			}
+
+		}
+	}
+	const types_length_before = strs.length(status_pool.at(status).types)
+	const unused2 = strs.extend(
+		status_pool.at(status).types,
+		node_shared_pool.at(struct_).type_params,
+	)
+	const type_params_length_before = strs.length(status_pool.at(status).type_params)
+	const unused3 = strs.extend(
+		status_pool.at(status).type_params,
+		node_shared_pool.at(struct_).type_params,
+	)
+	// Validate trait bounds on type params: `struct Container<T: Control>`
+	// requires each named bound to be a known trait. The actual conformance
+	// check (that a concrete type arg conforms to the bound) happens at
+	// monomorphization, once the type args are known.
+	if !has_name(struct_node_pool.at(struct_).generic_name) {
+		check_bound_names(struct_, status)
+	}
+	const values_length_before_fields = ints.length(status_pool.at(status).values)
+	var spelling_folded_fields = Dict()
+	// A field default runs in the constructor, a function of its own: an
+	// enclosing function's local is out of its reach (a literal const is
+	// inlined; anything else is a capture — check_value_node).
+	const old_value_base = status_pool.at(status).function_value_base
+	const int old_enclosing_closure = status_pool.at(status).enclosing_closure
+	status_pool.edit(status).function_value_base = values_length_before_fields
+	status_pool.edit(status).enclosing_closure = 0
+	const int list2 = node_extra_pool.at(struct_).fields
+	var i5 = 0
+	while i5 < ints.length(list2); i5 += 1 {
+		const decl = ints.at(list2, i5)
+		put_node_scope(decl, struct_)
+		// A `ref` field would be a non-mv borrow stored in a struct with
+		// no representation of its own (an 8-byte bare pointer), which could
+		// outlive its target (UAF). Reject it at the field level — this
+		// matches `MEMORY.md` and closes the gap where a `ref` field with a
+		// default value or custom `#init` was accepted (cve-rs probe).
+		//
+		// `view T` fields ARE allowed: a view is a self-contained 16-byte
+		// (ptr, len) pair, so storing it in a struct is a plain value copy —
+		// sound to byte-copy, nothing to free (non-mv). The escape hazards
+		// are closed structurally: a struct with `view` fields is a
+		// scope-local bundle — it cannot cross a call boundary (see the
+		// argument ban in check_function_call), cannot be returned
+		// (check_return_node), and cannot be assigned to an outer scope
+		// (the borrow-depth check). Enum case payloads and tagged unions
+		// reject views outright (check_enum_node) — payloads have no borrow
+		// tracking.
+		if type_pool.at(node_pool.at(decl).type_).is_ref {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"ref_field",
+				"struct fields cannot be 'ref'",
+				node_pool.at(decl).start,
+			)
+			continue
+		}
+		// A `view T name` field (the view DECLARATION keyword) gets its view
+		// marker set inside check_declaration_node — which runs after this
+		// walk — so normalize here too: a view member is a (ptr, len) borrow,
+		// never an owner, and the Copyable verifier below must see the
+		// borrow, not a plain `T`.
+		if (node_pool.at(decl).declaration as int) == N_view {
+			type_set_is_view(node_pool.at(decl).type_, true)
+		}
+		// A `T[]` field without a length is the dynamic `Array<T>` (SPEC:
+		// `Array<T>` is `T[]`): a field can be reassigned an array of any
+		// length, so it can't be laid out inline. Only `T[N]` is inline.
+		if (type_pool.at((node_pool.at(decl).type_ as int)).storage_kind as int) == N_stack_array && type_pool.at((node_pool.at(decl).type_ as int)).length == 0 && type_pool.at((node_pool.at(decl).type_ as int)).elem == 0 && node_extra_pool.at(decl).func_params == 0 {
+			type_pool.edit((node_pool.at(decl).type_ as int)).storage_kind = N_heap_array as int32
+		}
+		// A func-typed field (e.g. `pub var func (int, out bool) test`) stores
+		// an 8-byte code pointer. The parser leaves the type NAME empty and
+		// puts the signature on func_params/func_return_type; give it an
+		// explicit `func` type so struct layout, field emission, and call
+		// resolution (`s.f(args)` — an indirect call through the field) all
+		// see a concrete type. A nullable func field (`func? (...) f`) already
+		// carries the nullable `func` marker from the parser — keep it so
+		// `self.f != null` sees is_nullable. The field is non-mv (nothing
+		// to destroy), so byte-copying the struct is sound.
+		if node_extra_pool.at(decl).func_params != 0 {
+			if (type_pool.at((node_pool.at(decl).type_ as int)).name as int) != N_func {
+				node_pool.edit(decl).type_ = new_type(N_func) as int32
+			}
+			const unused4 = check_declaration_node(decl, status)
+			continue
+		}
+		// A trait-typed field (`mv Speaker pet`) is a boxed handle, the same
+		// shape as a trait local or parameter: one pointer to a heap instance
+		// whose first word is the conformer's vtable (B5). `Box<Trait>` would
+		// be a box around that box; the trait field already is the
+		// pointer-shaped owner, so the box is rejected with that spelling.
+		const boxed_arg = (if is_box_referable(
+			type_pool.at((node_pool.at(decl).type_ as int)).name,
+			status_pool.at(status).structs,
+		) -> ints.at(type_pool.at((node_pool.at(decl).type_ as int)).type_args, 0) else -> 0)
+		const field_is_boxed_trait = !(!has_name(type_pool.at(boxed_arg).name)) && check_struct_node__find(
+			status_pool.at(status).traits,
+			boxed_arg,
+		) != 0
+		if !node_extra_pool.at(struct_).is_class && field_is_boxed_trait {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"trait_typed_field",
+				"a trait-typed field is already a boxed handle — declare '\{strs.text(node_pool.at(decl).name)}' as `mv \{strs.text(type_pool.at(boxed_arg).name)} \{strs.text(node_pool.at(decl).name)}` instead of `Box<\{strs.text(type_pool.at(boxed_arg).name)}>`",
+				node_pool.at(decl).start,
+			)
+			continue
+		}
+		// STRUCT_PLAN_3 B5 + B1 full cutover — the field restrictions collapse
+		// into the Copyable verifier, verified over the CLOSED mv
+		// predicate (`type_owns_heap`): a class-typed field (the field slot
+		// owns the instance pointer), a `Box<T>` field, a `string` field or
+		// string array (D3 — the fat pair owns its bytes), a declared-
+		// `mv` struct/enum field, or a field whose type the inferred walk
+		// flags (string fields, a resource-releasing `#destroy`, transitively)
+		// all own heap state a byte-copy would alias. On a bare `struct` that
+		// claim is false — the verifier error names the fix. On an
+		// `mv struct` the declaration IS the contract: the field is an
+		// mv slot (transfer-on-store), so the field is accepted.
+		// A dynamic `Array<T>` field owns its heap buffer too: a byte-copy
+		// of the struct would share it (and both copies' destroys free it).
+		const field_is_heap_array = (type_pool.at((node_pool.at(decl).type_ as int)).storage_kind as int) == N_heap_array && !type_pool.at(node_pool.at(decl).type_).is_ref
+		if !node_extra_pool.at(struct_).is_class && (type_owns_heap(
+			node_pool.at(decl).type_,
+			status,
+		) || field_is_heap_array) {
+			if !node_extra_pool.at(struct_).is_owning {
+				// ONE error for the newcomer's first owning struct: the
+				// verdict names BOTH edits — the struct keyword, and the
+				// field spelling when the field still needs it — instead of
+				// the verdict plus a separate spelling error on the same
+				// line. The spelling loop stands down for this field.
+				spelling_folded_fields.add_id(node_pool.at(decl).name)
+				const field_fix = (if !field_is_heap_array && field_spelling_needs_mv(
+					decl,
+					struct_,
+					status,
+				) -> " and declare the field `mv \{type_name(node_pool.at(decl).type_)} \{strs.text(node_pool.at(decl).name)}`" else -> "")
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"copyable_owns_memory",
+					"'\{strs.text(node_pool.at(struct_).name)}' cannot be copyable — field '\{strs.text(node_pool.at(decl).name)}' owns heap memory --> mark the struct `mv struct \{strs.text(node_pool.at(struct_).name)}`\{field_fix}, or remove the field",
+					node_pool.at(decl).start,
+				)
+			} else {
+				const unused6 = check_declaration_node(decl, status)
+			}
+		} else {
+			const unused7 = check_declaration_node(decl, status)
+		}
+	}
+	ints.truncate(status_pool.at(status).values, values_length_before_fields)
+	status_pool.edit(status).function_value_base = old_value_base
+	status_pool.edit(status).enclosing_closure = old_enclosing_closure as int32
+	// Resolve generic field types on non-generic structs (e.g. Buffer<T> →
+	// Buffer_T or HandleBuffer_T). Generic structs get this rewrite inside
+	// monomorphize(); non-generic structs need it here so that downstream
+	// build phases (especially the C companion typedef) see the concrete
+	// monomorphized name rather than the unresolved generic.
+	rewrite_generic_buffer_fields(struct_, status)
+	// The auto-generated #init's parameter for a non-defaulted field whose
+	// type is a mv value struct (List/Map/Buffer/…) must be a `mv`
+	// param: the init body byte-copies the param into the field, so a plain
+	// by-value pass would leave the field and the caller's variable co-mv
+	// the same backing storage (double-free at scope exit). Marking the param
+	// moved makes `Struct(mv x)` the required (sound) call form — the build's
+	// mv machinery then releases the caller's cleanup obligation — while a
+	// fresh constructor arg (`Struct(List<int>())`) transfers implicitly.
+	mark_owning_auto_init_params(struct_, status)
+	// The ownership-spelling rule, field side: an OWNING-typed field (string,
+	// class/trait handle, mv struct — slot_requires_mv) must SPELL `mv`. The
+	// keyword is the ownership declaration — it pairs with the inverted half
+	// of the old lint, which warned the mv form redundant and preferred plain
+	// `var`; the flip makes ownership explicit at every owning slot ("implicit
+	// with type inference, explicit with memory management"). Classification
+	// resolves the MONOMORPHIZED name (the field's default initializer has
+	// been checked above, so the mono struct is registered). Type-param fields
+	// stay implicit (slot_requires_mv — ownership is unknown until
+	// monomorphization), as do borrows, fixed arrays, func-typed and const
+	// fields (a const's value is fixed at its fresh initializer — no transfer
+	// ever spells).
+	const int list3 = node_extra_pool.at(struct_).fields
+	var i6 = 0
+	while i6 < ints.length(list3); i6 += 1 {
+		const field2 = ints.at(list3, i6)
+		// Fields whose spelling is already folded into the Copyable verdict
+		// error above: one error, one fix.
+		if spelling_folded_fields.has_id(node_pool.at(field2).name) {
+			continue
+		}
+		if (node_pool.at(field2).declaration as int) == N_mv || (node_pool.at(field2).declaration as int) == N_const {
+			continue
+		}
+		// A monomorphized clone stands down: the template was validated with
+		// its type params in scope, and a substituted `mv T` field whose
+		// concrete binding owns nothing keeps the documented no-op
+		// degradation (Box<int>'s `mv int __value`). The clone re-check (the
+		// mono struct joins root.statements) must not demand mv from fields
+		// whose TEMPLATE spelling was implicit.
+		if has_number(ints.length_or_none(struct_node_pool.at(struct_).source_type_args)) {
+			continue
+		}
+		// A `#for`-generated member stands down the same way: the template's
+		// spelling governs, and a per-iteration splice
+		// (`mv #{field.type.name} stored`) cannot re-spell per concrete
+		// field type. The generated TYPE carries spawn_of (its fields don't),
+		// so both are checked.
+		if node_extra_pool.at(struct_).spawn_of != NO_INT || node_extra_pool.at(field2).spawn_of != NO_INT {
+			continue
+		}
+		if !slot_requires_mv(node_pool.at(field2).type_, status) {
+			continue
+		}
+		// Quick fix: swap the declaration keyword to `mv` — the same
+		// keyword-token replace the const lint offers. A `readonly` field
+		// parses with keyword_text "var" but no `var` token in the source,
+		// so the replace span would corrupt it — bare error there.
+		const fix_ = (if !declaration_node_pool.at(field2).is_readonly && (declaration_node_pool.at(field2).keyword_text as int) == N_var && declaration_node_pool.at(field2).keyword_start != NO_INT -> make_quick_fix_6(
+			title = strs.place("Declare it 'mv \{type_name(node_pool.at(field2).type_)} \{strs.text(node_pool.at(field2).name)}'"),
+			param_start = node_pool.at(field2).start,
+			replace_start = declaration_node_pool.at(field2).keyword_start,
+			replace_end = declaration_node_pool.at(field2).keyword_start + strs.text(declaration_node_pool.at(field2).keyword_text).length,
+			replace_text = N_mv,
+		) else -> 0)
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"owning_field_needs_mv",
+			"field '\{strs.text(node_pool.at(field2).name)}' owns memory — declare it 'mv \{type_name(node_pool.at(field2).type_)} \{strs.text(node_pool.at(field2).name)}' (plain 'var' is for non-owning types)",
+			node_pool.at(field2).start,
+			fix_,
+		)
+	}
+	strs.push_place(status_pool.at(status).types, node_pool.at(struct_).name)
+	add_visible_struct(struct_, status)
+	// A `$`-generated type binds `Self` in its member bodies to its own
+	// (now-registered) name before the walk checks them (stage 6).
+	bind_comptime_self(struct_, status)
+	// A nested-array FIELD is legal: the field holds the heap outer-buffer
+	// pointer (its slots are row pointers), owned by the struct — transfers
+	// in via `mv`, and the destroy walks reclaim the rows recursively.
+	const int list4 = node_extra_pool.at(struct_).fields
+	var i7 = 0
+	while i7 < ints.length(list4); i7 += 1 {
+		const field3 = ints.at(list4, i7)
+		if type_is_array(node_pool.at(field3).type_) == TRI_TRUE && type_pool.at((node_pool.at(field3).type_ as int)).elem != 0 && type_is_array_heap(node_pool.at(field3).type_) != TRI_TRUE {
+			type_set_is_array_heap(node_pool.at(field3).type_, true)
+		}
+	}
+	// A generic template's methods are checked against their type params
+	// below; each instantiation checks its own clone of the method as it
+	// stood BEFORE that check (monomorphize).
+	if node_extra_pool.at(struct_).is_generic {
+		if struct_node_pool.at(struct_).pristine_functions == 0 {
+			struct_node_pool.edit(struct_).pristine_functions = dicts.new() as int32
+		}
+		const int list5 = node_extra_pool.at(struct_).functions
+		var i8 = 0
+		while i8 < ints.length(list5); i8 += 1 {
+			const func_ = ints.at(list5, i8)
+			if !node_shared_pool.at(func_).checked && !dicts.has_id(
+				struct_node_pool.at(struct_).pristine_functions,
+				func_,
+			) {
+				const unused8 = dicts.set_id(
+					struct_node_pool.at(struct_).pristine_functions,
+					func_,
+					clone_node(func_),
+				)
+			}
+		}
+	}
+	const int list6 = node_extra_pool.at(struct_).functions
+	var i9 = 0
+	while i9 < ints.length(list6); i9 += 1 {
+		const func_2 = ints.at(list6, i9)
+		put_node_scope(func_2, struct_)
+		// A generic struct's custom #init is a template: its variadic tuple
+		// params reference type params (e.g. `...[TK, TV]`) that can't be
+		// materialized until monomorphization. Skip checking it here — the
+		// cloned init is checked inside monomorphize() once the concrete type
+		// args are known.
+		if node_extra_pool.at(struct_).is_generic && (node_pool.at(func_2).name as int) == N_983 && (function_node_pool.at(func_2).has_body as int) == TRI_TRUE {
+			put_node_checked(func_2, true)
+			continue
+		}
+		check_function_node(func_2, status)
+		if strs.length(node_shared_pool.at(func_2).type_params) != 0 && strs.length(node_shared_pool.at(struct_).type_params) == 0 {
+			check_method_bounds(func_2, struct_, status)
+		}
+	}
+	// A custom #init that skips a non-defaulted field leaves it as raw
+	// malloc/stack garbage for the instance's whole life (the scope-exit
+	// destroy then frees garbage pointers). Generic structs are checked in
+	// monomorphize() instead, against the cloned inits and substituted fields.
+	if !node_extra_pool.at(struct_).is_generic {
+		check_init_assigns_all_fields(
+			struct_,
+			check_struct_node__filter(node_extra_pool.at(struct_).functions),
+			status,
+		)
+	}
+	strs.truncate(status_pool.at(status).type_params, type_params_length_before)
+	strs.truncate(status_pool.at(status).types, types_length_before)
+	strs.push_place(status_pool.at(status).types, node_pool.at(struct_).name)
+}
+
+pub func check_struct_node__some = (int list, int status, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if type_owns_heap(
+			node_pool.at(f2).type_,
+			status,
+		) || is_owned_heap_array(node_pool.at(f2).type_) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_struct_node__find = (int list, int boxed_arg, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at(boxed_arg).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_struct_node__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (if (node_pool.at(f2).name as int) == N_983 -> (function_node_pool.at(f2).has_body as int) else -> TRI_FALSE) == TRI_TRUE {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+// Mark the auto-generated (bodyless) `#init`'s parameters as `mv` for every
+// non-defaulted field whose type is a mv value struct (e.g.
+// `var List<int> items`). The synthesized init byte-copies each param into its
+// field, so ownership must transfer with the call — a plain by-value argument
+// would leave the caller's variable and the field co-mv the backing heap
+// storage (a double-free at scope exit, mirroring the `var List b = a`
+// declaration rejection). Runs for both `var` and `mv`-declared fields: a
+// defaulted mv field never takes a param (its default constructs fresh),
+// and a non-defaulted one always needs the transfer. Generic structs are
+// skipped — their init params are rebuilt per-monormorphization in
+// `monomorphize()` with the same rule applied to the substituted field type.
+// Shared between check_struct_node (statement order) and the upfront
+// resolve_struct_field_types pass so the marker is set before any call site
+// is checked, regardless of declaration order.
+pub func mark_owning_auto_init_params = (int struct_, int status) {
+	if node_extra_pool.at(struct_).is_generic {
+		return
+	}
+	const auto_init = mark_owning_auto_init_params__find(node_extra_pool.at(struct_).functions)
+	if auto_init == 0 {
+		return
+	}
+	const int list = node_shared_pool.at(auto_init).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const param = ints.at(list, i)
+		const field = mark_owning_auto_init_params__find_2(
+			node_extra_pool.at(struct_).fields,
+			param,
+		)
+		if field == 0 || node_pool.at(field).value != 0 {
+			continue
+		}
+		if node_shared_pool.at(param).is_moved {
+			continue
+		}
+		if type_pool.at(node_pool.at(field).type_).is_ref || type_is_view(node_pool.at(field).type_) == TRI_TRUE {
+			continue
+		}
+		if !has_name(type_pool.at((node_pool.at(field).type_ as int)).name) {
+			continue
+		}
+		// STRUCT_PLAN_3 B5 — a mv struct's class-typed field is an
+		// OWNED slot (ownership follows the field's type): construction
+		// transfers, so the synthesized param must be `mv`. A plain
+		// by-value pass would alias the caller's instance — the call temp is
+		// destroyed at the caller's scope exit while the field keeps the
+		// pointer (use-after-free). `Box<T>` fields are mv too (the box
+		// owns its pointee) — a bare box donor would alias the caller's box
+		// (double-destroy at teardown). Nullable fields take the transfer as
+		// well (`null` aliases nothing; a fresh instance must not alias).
+		if node_extra_pool.at(struct_).is_owning {
+			if is_class_type(type_pool.at((node_pool.at(field).type_ as int)).name, status) {
+				put_node_is_moved(param, true)
+				continue
+			}
+			// A dynamic `Array<T>` field owns its buffer (the struct's
+			// destroy frees it): construction transfers the caller's buffer.
+			if (type_pool.at((node_pool.at(field).type_ as int)).storage_kind as int) == N_heap_array {
+				put_node_is_moved(param, true)
+				parameter_node_pool.edit(param).takes_array_buffer = true
+				continue
+			}
+		}
+		// A nullable OWNING field takes the transfer too (`null` aliases
+		// nothing; a fresh instance must not alias) — this check must precede
+		// the nullable skip below, which exists for nullable NON-mv
+		// fields (a plain struct copy param). Without it, the construction
+		// argument temp stayed caller-owned: the temp's scope-exit destroy
+		// AND the field's flag-guarded destroy both ran (the aarch64
+		// nullable-field double-fire).
+		if is_owning_struct_type_requiring_move(node_pool.at(field).type_, status) {
+			put_node_is_moved(param, true)
+			continue
+		}
+		if type_pool.at(node_pool.at(field).type_).is_nullable {
+			continue
+		}
+	}
+}
+
+pub func mark_owning_auto_init_params__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_983 && (function_node_pool.at(f2).has_body as int) != TRI_TRUE {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func mark_owning_auto_init_params__find_2 = (int list, int param, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(param).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Rewrite `Buffer<Elem>` field types on a non-generic struct to their
+// monomorphized name (Buffer_Elem / HandleBuffer_Elem), including the field's
+// default constructor call. Generic structs get this rewrite inside
+// monomorphize() instead. Shared between check_struct_node (statement-order)
+// and the upfront resolve_struct_field_types pass so the rewrite runs exactly
+// once regardless of which fires first.
+pub func rewrite_generic_buffer_fields = (int struct_, int status) {
+	if node_extra_pool.at(struct_).is_generic {
+		return
+	}
+	const int list = node_extra_pool.at(struct_).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if (type_pool.at((node_pool.at(field).type_ as int)).name as int) != N_Buffer || !has_number(ints.length_or_none(type_pool.at((node_pool.at(field).type_ as int)).type_args)) {
+			continue
+		}
+		const elem = ints.at(type_pool.at((node_pool.at(field).type_ as int)).type_args, 0)
+		if !has_name(type_pool.at(elem).name) {
+			continue
+		}
+		const elem_is_class = is_class_type__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(elem).name,
+		)) != 0
+		const elem_is_trait = rewrite_generic_buffer_fields__find(
+			status_pool.at(status).traits,
+			elem,
+		) != 0
+		const generic = rewrite_generic_buffer_fields__find_2(
+			status_pool.at(status).structs,
+			elem_is_class,
+			elem_is_trait,
+		)
+		if generic == 0 {
+			continue
+		}
+		var brief1 = LentInts(id = 0)
+		const buf_mono = monomorphize(generic, brief1.hold(ints.with(ints.new(), elem)), status)
+		if buf_mono == 0 {
+			continue
+		}
+		type_pool.edit((node_pool.at(field).type_ as int)).name = ((node_pool.at(buf_mono).name as int)) as int32
+		type_pool.edit((node_pool.at(field).type_ as int)).type_args = 0
+		if (node_pool.at((node_pool.at(field).value as int)).node_type as int) == N_func_call {
+			const int dv = node_pool.at(field).value
+			node_pool.edit(dv).name = ((node_pool.at(buf_mono).name as int)) as int32
+			put_node_type_args(dv, 0)
+		}
+	}
+}
+
+pub func rewrite_generic_buffer_fields__find = (int list, int elem, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == (type_pool.at(elem).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func rewrite_generic_buffer_fields__find_2 = (
+	int list,
+	bool elem_is_class,
+	bool elem_is_trait,
+	out int
+) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if strs.text(node_pool.at(s).name) == (if elem_is_class || elem_is_trait -> "HandleBuffer" else -> "Buffer") {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// Infer the type of a struct-field initializer whose annotation was elided
+// (e.g. `var digits = Buffer<int>()`). Constructor calls resolve to the named
+// struct (plus any type args); literals resolve via type_from_value. Returns
+// null for initializers that can't be typed structurally (free-function calls,
+// complex expressions) — those fall back to the lazy inference inside
+// check_struct_node.
+pub func infer_field_type_from_value = (int value, int status, out int) {
+	var kept = 0
+	if (node_pool.at(value).node_type as int) == N_func_call {
+		const call = value
+		// Only infer when the call names a registered struct (a constructor);
+		// a free-function initializer can't be typed without checking it.
+		const struct_ = structs_named(
+			status_pool.at(status).structs,
+			node_pool.at(call).name,
+		).at_or(0, 0)
+		if struct_ != 0 {
+			const t = new_type(node_pool.at(call).name)
+			switch {
+				case has_number(ints.length_or_none(node_extra_pool.at(call).type_args)) {
+					type_pool.edit(t).type_args = ((node_extra_pool.at(call).type_args as int)) as int32
+				}
+				case strs.length(node_shared_pool.at(struct_).type_params) > 0 {
+					// A generic constructor without written args
+					// (`mv balance = Locked(100)`): infer them as the call will.
+					const inferred = infer_init_type_args(struct_, call, status)
+					if inferred == 0 {
+						return 0
+					}
+					type_pool.edit(t).type_args = inferred as int32
+				}
+			}
+			return t
+		}
+		return 0
+	}
+	if (node_pool.at(value).node_type as int) == N_value {
+		return type_from_value(strs.text(node_pool.at(value).value_text).copy(), status)
+	}
+	// A static factory call (`mv input = Value.object()`): the method's
+	// declared return type, when it names a type outright. Without it the
+	// field stayed untyped until its struct was checked, so a function
+	// checked earlier saw "Unknown target" at `pages.input`.
+	if (node_pool.at(value).node_type as int) == N_access {
+		const access = value
+		if (node_pool.at((node_pool.at(access).target as int)).node_type as int) != N_value || (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_func {
+			return 0
+		}
+		const owner = infer_field_type_from_value__find(status_pool.at(status).structs, access)
+		const int name = node_pool.at((node_pool.at(access).access as int)).name
+		var brief1 = LentInts(id = 0)
+		const methods = (if keep(
+			ref kept,
+			ints.renew(
+				kept,
+				(if node_extra_pool.at(owner).functions != 0 -> returned_type__filter(
+					node_extra_pool.at(owner).functions,
+					name,
+				) else -> 0),
+			),
+		) != 0 -> kept else -> brief1.hold(ints.new()))
+		const int ret = node_shared_pool.at(ints.at(methods, 0)).return_type
+		if !has_name(type_pool.at(ret).name) || parse_function__some(node_shared_pool.at(ints.at(
+			methods,
+			0,
+		)).params) {
+			return 0
+		}
+		if infer_field_type_from_value__some(methods, ret) {
+			return 0
+		}
+		const t2 = new_type(type_pool.at(ret).name)
+		if has_number(ints.length_or_none(type_pool.at(ret).type_args)) {
+			type_pool.edit(t2).type_args = ((type_pool.at(ret).type_args as int)) as int32
+		}
+		return t2
+	}
+	return 0
+}
+
+pub func infer_field_type_from_value__find = (int list, int access, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).name as int) == (node_pool.at((node_pool.at(access).target as int)).value_text as int) && !node_extra_pool.at(s).is_generic {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func infer_field_type_from_value__some = (int list, int ret, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (type_pool.at((node_shared_pool.at(f2).return_type as int)).name as int) != (type_pool.at(ret).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// Eagerly resolve inferred struct field types (e.g. `var buf = Buffer<int>()`)
+// before any function bodies are checked.
+//
+// Field type inference normally happens lazily inside check_struct_node, which
+// runs in statement order. The System library source is appended after user
+// code, so user functions are checked BEFORE library structs — a field whose
+// type is inferred from its initializer (no explicit annotation) would still
+// have an empty type when user code accesses it, surfacing as "Unknown target".
+// Resolving inferred field types upfront (right after gather_structs registers
+// every struct) makes them visible regardless of declaration order.
+//
+// Only the field-type inference runs for generic structs too: a generic
+// field's initializer names the constructed type in terms of the struct's own
+// type params (`var items = Buffer<T>()` → `Buffer<T>`), which is exactly the
+// annotation it replaces, so recording it upfront is safe and keeps it visible
+// to the ownership classifier and to monomorphization. The buffer rewrite and
+// mv-param marking stay non-generic, mirroring check_struct_node. The
+// inference is structural to avoid re-running the full declaration check and
+// its side effects; check_struct_node later skips already-resolved fields, so
+// each field is resolved exactly once.
+pub func resolve_struct_field_types = (int status, int only = 0, bool resolve_names = false) {
+	const int list = status_pool.at(status).structs
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const struct_ = ints.at(list, i)
+		if only != 0 && !dicts.has_id(only, node_pool.at(struct_).name) {
+			continue
+		}
+		const int list2 = node_extra_pool.at(struct_).fields
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const field = ints.at(list2, i2)
+			// A block-local field type naming a relabelled sibling type (`mv S
+			// inner` where `S` became `run_S`) takes the emission name now: the
+			// copy-synthesis pre-pass that follows looks field types up by it.
+			if resolve_names && has_name(type_pool.at((node_pool.at(field).type_ as int)).name) && !strs.includes_place(
+				node_shared_pool.at(struct_).type_params,
+				type_pool.at((node_pool.at(field).type_ as int)).name,
+			) {
+				resolve_type_arg_names(node_pool.at(field).type_, status)
+			}
+			if has_name(type_pool.at((node_pool.at(field).type_ as int)).name) {
+				continue
+			}
+			if node_pool.at(field).value == 0 {
+				continue
+			}
+			const t = infer_field_type_from_value(node_pool.at(field).value, status)
+			if has_name(type_pool.at(t).name) {
+				node_pool.edit(field).type_ = t as int32
+			}
+		}
+		if node_extra_pool.at(struct_).is_generic {
+			continue
+		}
+		rewrite_generic_buffer_fields(struct_, status)
+		// Mark auto-init params of mv-struct fields as `mv` upfront for
+		// the same reason the type inference above runs here: user functions
+		// are checked BEFORE library structs (appended after user source), so
+		// a statement-order-only marker would miss call sites checked first.
+		mark_owning_auto_init_params(struct_, status)
+	}
+}
+
+// Enforce trait conformance for a struct. For each declared trait:
+//
+//  - A required (bodyless) trait method must be implemented by the struct.
+//  - Any struct method that overrides a trait method (required or default)
+//    must match the trait's signature — parameter count, parameter types
+//    and return type — after substituting a generic trait's type params
+//    with the struct's conformance type args.
+//
+// A trait method with a default body need not be overridden; if it isn't,
+// the default is inherited (and, for generic traits, already synthesized
+// onto the struct by synthesize_generic_trait_defaults). `#init` and
+// `#destroy` are lifecycle hooks, not contract methods, so they're skipped.
+pub func check_trait_conformance = (int struct_, int status, Dict unreachable) {
+	var kept = ""
+	var kept2 = ""
+	{
+		var i = 0
+		while i < strs.length(node_extra_pool.at(struct_).traits); i += 1 {
+			if unreachable.has_id(strs.place_at(node_extra_pool.at(struct_).traits, i)) {
+				continue
+			}
+			const trait_ = check_trait_conformance__find(status_pool.at(status).traits, struct_, i)
+			if trait_ == 0 {
+				continue
+			}
+			const args = ints.at(node_extra_pool.at(struct_).trait_args, i)
+			// A generic trait whose conformance arity is wrong already produced
+			// an error above; skip it here to avoid a cascade of spurious
+			// signature mismatches from the unresolved type params.
+			if strs.length(node_shared_pool.at(trait_).type_params) > 0 && (args == 0 || ints.length(args) != strs.length(node_shared_pool.at(trait_).type_params)) {
+				continue
+			}
+			const substitution = dicts.new()
+			const lent_substitution = LentDict(id = substitution)
+			// The type parameters given as a `view` (`Iterable<view string>`).
+			const views = dict_plus_all(
+				Dict(),
+				check_trait_conformance__filter(node_shared_pool.at(trait_).type_params, args),
+			)
+			switch {
+				case args != 0 && strs.length(node_shared_pool.at(trait_).type_params) == ints.length(args) {
+					{
+						var j = 0
+						while j < strs.length(node_shared_pool.at(trait_).type_params); j += 1 {
+							const unused = dicts.set_id(
+								substitution,
+								strs.place_at(node_shared_pool.at(trait_).type_params, j),
+								type_pool.at(ints.at(args, j)).name,
+							)
+
+						}
+					}
+				}
+				case strs.length(node_shared_pool.at(trait_).type_params) == 0 {
+					// A non-generic trait whose defaults bind `Self` (the derive
+					// traits) signs its methods with `Self` — a bound default clone
+					// (or a hand-written override) spells the conformer instead, so
+					// signature comparison substitutes Self -> the struct's name.
+					const unused2 = dicts.set_id(substitution, N_1144, node_pool.at(struct_).name)
+				}
+			}
+			// A read through the trait takes the trait's constraint as a fact.
+			const int list = node_extra_pool.at(trait_).fields
+			var i2 = 0
+			while i2 < ints.length(list); i2 += 1 {
+				const declared = ints.at(list, i2)
+				const field = (if node_shared_pool.at(declared).constraint != 0 -> check_trait_conformance__find_2(
+					node_extra_pool.at(struct_).fields,
+					declared,
+				) else -> 0)
+				if field == 0 {
+					continue
+				}
+				var brief1 = LentInts(id = 0)
+				const own = if node_shared_pool.at(field).constraint != 0 -> call_source__map(brief1.hold(terms_of(node_shared_pool.at(field).constraint))) else -> List<int>()
+				var brief2 = LentInts(id = 0)
+				if check_trait_conformance__every(
+					brief2.hold(terms_of(node_shared_pool.at(declared).constraint)),
+					own,
+				) {
+					continue
+				}
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"trait_field_constraint",
+					"Trait '\{(if node_extra_pool.at(trait_).source_name != 0 -> strs.text(node_extra_pool.at(trait_).source_name).copy() else -> strs.text(node_pool.at(trait_).name).copy())}' declares a constraint on '\{strs.text(node_pool.at(field).name)}' that '\{(if node_extra_pool.at(struct_).source_name != 0 -> strs.text(node_extra_pool.at(struct_).source_name).copy() else -> strs.text(node_pool.at(struct_).name).copy())}' doesn't, so a read through the trait couldn't rely on it --> give '\{strs.text(node_pool.at(field).name)}' the same constraint",
+					node_pool.at(field).start,
+				)
+			}
+			// A write through the trait is checked against the trait's constraint.
+			const int list2 = node_extra_pool.at(struct_).fields
+			var i3 = 0
+			while i3 < ints.length(list2); i3 += 1 {
+				const field2 = ints.at(list2, i3)
+				const declared2 = check_anon_struct_with_base__find(
+					node_extra_pool.at(trait_).fields,
+					field2,
+				)
+				if (node_pool.at(declared2).declaration as int) != N_var {
+					continue
+				}
+				// (Another field's constraint may name this one: `hi: hi >= lo` for `lo`.)
+				const own2 = sources_of__check_struct_node(constraint_on_write(
+					strs.text(node_pool.at(field2).name).copy(),
+					node_extra_pool.at(struct_).fields,
+				))
+				const known_ = sources_of__check_struct_node(constraint_on_write(
+					strs.text(node_pool.at(field2).name).copy(),
+					node_extra_pool.at(trait_).fields,
+				))
+				if check_trait_conformance__every_2(own2, known_) {
+					continue
+				}
+				if node_shared_pool.at(field2).constraint == 0 || check_trait_conformance__every_3(
+					sources_of__check_struct_node(node_shared_pool.at(field2).constraint),
+					known_,
+				) {
+					const term = check_trait_conformance__find_3(own2, known_)
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"trait_field_constraint",
+						"'\{(if node_extra_pool.at(struct_).source_name != 0 -> strs.text(node_extra_pool.at(struct_).source_name).copy() else -> strs.text(node_pool.at(struct_).name).copy())}' has the constraint '\{term}', which trait '\{(if node_extra_pool.at(trait_).source_name != 0 -> strs.text(node_extra_pool.at(trait_).source_name).copy() else -> strs.text(node_pool.at(trait_).name).copy())}' doesn't declare, so a write to '\{strs.text(node_pool.at(field2).name)}' through the trait could break it --> declare the same constraint in the trait",
+						node_pool.at(field2).start,
+					)
+					continue
+				}
+				add_error(
+					mixed.object(status, REC_STATUS),
+					"trait_field_constraint",
+					"'\{strs.text(node_pool.at(field2).name)}' has a constraint that trait '\{(if node_extra_pool.at(trait_).source_name != 0 -> strs.text(node_extra_pool.at(trait_).source_name).copy() else -> strs.text(node_pool.at(trait_).name).copy())}' doesn't declare, so a write through the trait could break it --> give the trait's '\{strs.text(node_pool.at(field2).name)}' the same constraint",
+					node_pool.at(field2).start,
+				)
+			}
+			const int list3 = node_extra_pool.at(trait_).functions
+			var i4 = 0
+			while i4 < ints.length(list3); i4 += 1 {
+				const trait_func = ints.at(list3, i4)
+				if (node_pool.at(trait_func).name as int) == N_983 || (node_pool.at(trait_func).name as int) == N_967 {
+					continue
+				}
+				const overrides = check_trait_conformance__filter_2(
+					node_extra_pool.at(struct_).functions,
+					trait_func,
+				)
+				if overrides.length == 0 {
+					if (function_node_pool.at(trait_func).has_body as int) != TRI_TRUE {
+						// (`Comparable` asks for the operator, which is parsed as `cmp`.)
+						const required = (if (node_pool.at(trait_).name as int) == N_Comparable -> "#op_cmp" else -> strs.text(node_pool.at(trait_func).name).copy())
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"type_not_conform_trait_missing",
+							"Type '\{(if node_extra_pool.at(struct_).source_name != 0 -> strs.text(node_extra_pool.at(struct_).source_name).copy() else -> strs.text(node_pool.at(struct_).name).copy())}' does not conform to trait '\{strs.text(node_pool.at(trait_).name)}': missing required method '\{required}'",
+							node_pool.at(struct_).start,
+						)
+					}
+					continue
+				}
+				// An override exists — at least one overload must satisfy the
+				// trait signature. The declared field sets (FIELD_EFFECTS.md)
+				// are checked on the matching overload: the trait's declaration
+				// is the contract callers read, so the conformer may narrow it
+				// (a subset) but never widen it.
+				const matching = check_trait_conformance__find_4(
+					overrides,
+					trait_func,
+					substitution,
+					views,
+				)
+				if matching == 0 {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"type_not_conform_trait_method",
+						"Type '\{(if node_extra_pool.at(struct_).source_name != 0 -> strs.text(node_extra_pool.at(struct_).source_name).copy() else -> strs.text(node_pool.at(struct_).name).copy())}' does not conform to trait '\{strs.text(node_pool.at(trait_).name)}': method '\{strs.text(node_pool.at(trait_func).name)}' does not match the trait signature",
+						node_pool.at(overrides.at_or(0, 0)).start,
+					)
+					continue
+				}
+				inherit_return_contract(matching, trait_func)
+				// System's element traits (`Indexable.at`) leave the bound to the
+				// container, which is the only one that knows its length.
+				if (node_shared_pool.at(trait_func).is_library as int) != TRI_TRUE {
+					check_override_constraints(
+						matching,
+						trait_func,
+						strs.text(node_pool.at(trait_).name).copy(),
+						status,
+					)
+				}
+				{
+					var k = 0
+					while k < ints.length(node_shared_pool.at(trait_func).params); k += 1 {
+						const int trait_set = parameter_node_pool.at(ints.at(
+							node_shared_pool.at(trait_func).params,
+							k,
+						)).field_set
+						if trait_set == 0 {
+							continue
+						}
+						const param = ints.at(node_shared_pool.at(matching).params, k)
+						const int override_set = parameter_node_pool.at(param).field_set
+						if override_set == 0 {
+							add_error(
+								mixed.object(status, REC_STATUS),
+								"overrides_trait_method",
+								"'\{strs.text(node_pool.at(matching).name)}' overrides a trait method whose '\{(if keep_some(ref kept, strs.text(node_pool.at(ints.at(node_shared_pool.at(trait_func).params, k)).name)) -> kept.copy() else -> "parameter")}' declares \{display_field_set(trait_set)} — the override must declare a subset (add '\{(if strs.length(trait_set) != 0 -> "{ \{strs.join(trait_set, ", ")} }" else -> "{}")}' to the parameter)",
+								(if node_pool.at(param).start != NO_INT -> node_pool.at(param).start else -> node_pool.at(overrides.at_or(
+									0,
+									0,
+								)).start),
+							)
+							continue
+						}
+						const outside = check_trait_conformance__filter_3(override_set, trait_set)
+						if outside.length == 0 {
+							continue
+						}
+						add_error(
+							mixed.object(status, REC_STATUS),
+							"widens_trait_field",
+							"'\{strs.text(node_pool.at(matching).name)}' widens the trait's field set: '\{(if keep_some(ref kept2, strs.text(node_pool.at(ints.at(node_shared_pool.at(trait_func).params, k)).name)) -> kept2.copy() else -> "parameter")}' declares \{display_field_set(trait_set)} on the trait, the override also names \{strs.join_places(field_set_quick_fix__map(outside), ", ")}",
+							(if node_pool.at(param).start != NO_INT -> node_pool.at(param).start else -> node_pool.at(overrides.at_or(
+								0,
+								0,
+							)).start),
+						)
+
+					}
+				}
+			}
+
+		}
+	}
+}
+
+pub func check_trait_conformance__find = (int list, int struct_, int i2, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if (node_pool.at(t).name as int) == strs.place_at(node_extra_pool.at(struct_).traits, i2) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_trait_conformance__filter = (int list, int args, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const _ = strs.at(list, i).copy()
+		const j = i
+		if type_is_view(ints.at(args, j)) == TRI_TRUE {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_trait_conformance__find_2 = (int list, int declared, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(declared).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_trait_conformance__every = (int list, List<int> own, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const t = ints.at(list, i)
+		if !(own.contains(strs.find_place(expression_to_source(t)))) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func check_trait_conformance__every_2 = (List<int> list, List<int> known_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const term = list.at_or(i, 0)
+		if !(known_.contains(term)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func check_trait_conformance__every_3 = (List<int> list, List<int> known_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if !(known_.contains(t)) {
+			return false
+		}
+	}
+	return true
+}
+
+pub func check_trait_conformance__find_3 = (List<int> list, List<int> known_, out string) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if !known_.contains(t) {
+			return strs.text(list.at_or(i, 0)).copy()
+		}
+	}
+	return NO_STR.copy()
+}
+
+pub func check_trait_conformance__filter_2 = (int list, int trait_func, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(trait_func).name as int) {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_trait_conformance__find_4 = (
+	List<int> list,
+	int trait_func,
+	int substitution,
+	Dict views,
+	out int
+) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const ov = list.at_or(i, 0)
+		if signature_matches(ov, trait_func, substitution, views) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func check_trait_conformance__filter_3 = (int list, int trait_set, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const f2 = strs.place_at(list, i)
+		if !strs.includes_place(trait_set, f2) {
+			made.push(strs.place_at(list, i))
+		}
+	}
+	return mv made
+}
+
+// A caller that only sees the trait relies on the trait's `out` contract, so
+// the override's returns have to prove it too, whatever the override declares.
+pub func inherit_return_contract = (int override, int trait_func) {
+	if function_node_pool.at(trait_func).return_constraint == 0 {
+		return
+	}
+	const names_ = dicts.new()
+	const lent_names_ = LentDict(id = names_)
+	var k = -1
+	const int list = node_shared_pool.at(trait_func).params
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		k += 1
+		const param = ints.at(list, i)
+		const int name_place = node_pool.at(ints.at(node_shared_pool.at(override).params, k)).name
+		const name = strs.text(name_place).copy()
+		if has_name(node_pool.at(param).name) && has_name(name_place) {
+			const unused = dicts.set_id(
+				names_,
+				node_pool.at(param).name,
+				new_value_node(node_pool.at(param).start, name),
+			)
+		}
+	}
+	const contract = substitute_constraint(
+		function_node_pool.at(trait_func).return_constraint,
+		"out",
+		names_,
+	)
+	const int own = function_node_pool.at(override).return_constraint
+	if own == 0 {
+		function_node_pool.edit(override).return_constraint = contract as int32
+		return
+	}
+	const parts_ = inherit_return_contract__map(list_of(contract, own))
+	const inherited = strs.text(parts_.at_or(0, 0)).copy()
+	const declared = strs.text(parts_.at_or(1, 0)).copy()
+	if declared == inherited || declared.ends_with(" && \{inherited}") {
+		return
+	}
+	function_node_pool.edit(override).return_constraint = new_operation_node(
+		node_pool.at(own).start,
+		N_985,
+		own,
+		contract,
+	) as int32
+}
+
+pub func inherit_return_contract__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const c = list.at_or(i, 0)
+		made.push(strs.place(expression_to_source(c)))
+	}
+	return mv made
+}
+
+// Compare a struct method against a trait method signature, ignoring `self`
+// (which is trait-typed on the trait and struct-typed on the conformer).
+// The trait method's types are substituted with `substitution` first, so a
+// generic trait like `trait Box<T> { func get = (self, out T) }` is compared
+// against `func get = (self, out int)` once T→int is applied.
+pub func signature_matches = (
+	int struct_func,
+	int trait_func,
+	int substitution,
+	Dict views,
+	out bool
+) {
+	// The receiver is part of the signature: a trait method dispatches on an
+	// instance, so an override without `self` (a static) can never satisfy
+	// it — and vice versa. Filtering self from BOTH sides (as this function
+	// used to do) would let a struct's static shadow a trait's instance
+	// method.
+	if (!(!parse_function__some(node_shared_pool.at(trait_func).params))) != (!(!parse_function__some(node_shared_pool.at(struct_func).params))) {
+		return false
+	}
+	const trait_params = copy_protocol_method__filter(node_shared_pool.at(trait_func).params)
+	const lent_trait_params = LentInts(id = trait_params)
+	const struct_params = copy_protocol_method__filter(node_shared_pool.at(struct_func).params)
+	const lent_struct_params = LentInts(id = struct_params)
+	if ints.length(trait_params) != ints.length(struct_params) {
+		return false
+	}
+	{
+		var k = 0
+		while k < ints.length(trait_params); k += 1 {
+			const expected = signature_matches__bind(
+				substitution,
+				views,
+				node_pool.at(ints.at(trait_params, k)).type_,
+			)
+			if !types_match__check_struct_node(
+				expected,
+				node_pool.at(ints.at(struct_params, k)).type_,
+			) {
+				return false
+			}
+
+		}
+	}
+	return types_match__check_struct_node(
+		signature_matches__bind(substitution, views, node_shared_pool.at(trait_func).return_type),
+		node_shared_pool.at(struct_func).return_type,
+	)
+}
+
+pub func signature_matches__bind = (int substitution, Dict views, int type_, out int) {
+	const bound = substitute_type(type_, substitution)
+	return (if views.has_id(type_pool.at(type_).name) -> with_type_is_view(
+		clone_type__clone_node(bound),
+		true,
+	) else -> bound)
+}
+
+// A method with no return spells its type "" until its body is checked,
+// then "void" (a mono clone's methods are checked before conformance runs).
+pub func no_return = (int name, out bool) {
+	return !has_name(name) || name == N_void
+}
+
+pub func types_match__check_struct_node = (int a, int b, out bool) {
+	// A mono clone's method keeps the spelled form (`List<int>`) where the
+	// substituted trait type names the mono (`List_int`).
+	const same_name = (type_pool.at(a).name as int) == (type_pool.at(b).name as int) || (!(!has_number(ints.length_or_none(type_pool.at(b).type_args))) && strs.text(type_pool.at(a).name) == mono_type_name(mixed.object(
+		b,
+		REC_TYPE,
+	)))
+	return (same_name || (no_return(type_pool.at(a).name) && no_return(type_pool.at(b).name))) && (!(!type_pool.at(a).is_ref)) == (!(!type_pool.at(b).is_ref)) && (type_is_view(a) == TRI_TRUE) == (type_is_view(b) == TRI_TRUE) && (type_is_array(a) == TRI_TRUE) == (type_is_array(b) == TRI_TRUE)
+}
+
+// An `mv struct` that writes its own `copy()` must declare `Copyable`: the
+// compiler deep-copies its values (`Array.copy()` per element, container
+// loads, payload copies) only through a declared or synthesized copy, so
+// an undeclared one would leave those copies byte-for-byte, sharing — and
+// freeing twice — what the struct owns. Mono clones carry the template's
+// traits and are checked at the template.
+pub func check_copy_declared = (int struct_, int status) {
+	if node_extra_pool.at(struct_).is_class || struct_node_pool.at(struct_).is_simple_type || !node_extra_pool.at(struct_).is_owning || has_name(struct_node_pool.at(struct_).generic_name) {
+		return
+	}
+	if strs.includes_place(node_extra_pool.at(struct_).traits, N_Copyable) {
+		return
+	}
+	const copy_ = check_copy_declared__find(node_extra_pool.at(struct_).functions)
+	if copy_ == 0 {
+		return
+	}
+	const name = (if node_extra_pool.at(struct_).source_name != 0 -> strs.text(node_extra_pool.at(struct_).source_name).copy() else -> strs.text(node_pool.at(struct_).name).copy())
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"copy_without_copyable",
+		"'\{name}' writes its own copy() but doesn't declare 'Copyable', so copies the compiler makes (like Array.copy()) wouldn't call it --> declare it 'mv struct \{name}: Copyable'",
+		node_pool.at(copy_).start,
+	)
+}
+
+pub func check_copy_declared__find = (int list, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		var brief1 = LentInts(id = 0)
+		if (node_pool.at(f2).name as int) == N_copy && !function_node_pool.at(f2).is_synthesized_copy && parse_function__some(node_shared_pool.at(f2).params) && ints.length(brief1.hold(copy_protocol_method__filter(node_shared_pool.at(f2).params))) == 0 {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// B2 — walk `struct`'s inline value-struct fields (Box fields are pointers
+// and stop the walk; class/trait fields are rejected elsewhere) for a path
+// back to `struct`. Reports the FIRST closing field.
+pub func detect_inline_containment_cycle = (int struct_, int status) {
+	var path = list_of(node_pool.at(struct_).name)
+	const unused = detect_inline_containment_cycle__walk(status, struct_, ref path, struct_)
+}
+
+pub func detect_inline_containment_cycle__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const st = list.at_or(i, 0)
+		if !node_extra_pool.at(st).is_class && !struct_node_pool.at(st).is_simple_type {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func detect_inline_containment_cycle__walk = (
+	int status,
+	int struct_,
+	ref List<int> path,
+	int current,
+	out bool
+) {
+	const int list = node_extra_pool.at(current).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if !has_name(type_pool.at((node_pool.at(field).type_ as int)).name) || type_pool.at(node_pool.at(field).type_).is_ref || type_is_array(node_pool.at(field).type_) == TRI_TRUE {
+			continue
+		}
+		if is_box_type(
+			type_pool.at((node_pool.at(field).type_ as int)).name,
+			status_pool.at(status).structs,
+		) {
+			continue
+		}
+		const next = detect_inline_containment_cycle__find(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at((node_pool.at(field).type_ as int)).name,
+		))
+		if next == 0 {
+			continue
+		}
+		if (node_pool.at(next).name as int) == (node_pool.at(struct_).name as int) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"inline_containment_cycle",
+				"field '\{strs.text(path.at_or(path.length - 1, 0))}.\{strs.text(node_pool.at(field).name)}' closes an inline containment cycle — declare it `Box<\{strs.text(node_pool.at(struct_).name)}>`",
+				(if node_pool.at(field).start != 0 -> node_pool.at(field).start else -> node_pool.at(struct_).start),
+			)
+			return true
+		}
+		if path.contains(node_pool.at(next).name) {
+			continue
+		}
+		path.push(node_pool.at(next).name)
+		if detect_inline_containment_cycle__walk(status, struct_, ref path, next) {
+			return true
+		}
+		const unused = strs.text(list_pop(ref path)).copy()
+	}
+	return false
+}

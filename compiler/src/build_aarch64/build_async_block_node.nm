@@ -1,0 +1,342 @@
+import System
+import build_aarch64::utils
+import runtime
+
+// Build an `async { ... }` nursery block for aarch64.
+//
+// Allocates a 64-element futures array and a count slot ON THE CALLER'S STACK
+// (per-invocation), so concurrent nursery invocations — including the same
+// async block running in parallel spawned tasks — get independent state.
+// Spawns inside the block pass the array/count addresses to the C submit
+// helper, which writes the future pointer and bumps the count.
+//
+// At block exit, the nursery waits on every future, then releases its
+// reference. If a timeout is specified (`async(timeout = N) { ... }`), the
+// join loop uses timed waits; when the deadline expires, remaining tasks are
+// cancelled.
+//
+// The pool helpers (__nomen_future_wait, __nomen_future_timedwait,
+// __nomen_future_release, __nomen_future_cancel) are C functions in the
+// companion file, called via `bl` from assembly.
+pub func build_async_block_node__build_aarch64_build_async_block_node = (
+	int node,
+	int status,
+	int nir = 0
+) {
+	const id = (if status_pool.at(status).spawn_counter != NO_INT -> status_pool.at(status).spawn_counter else -> 0)
+	status_pool.edit(status).spawn_counter = id + 1
+	// The block's own join loop calls the future wait/cancel/release helpers
+	// unconditionally, so every nursery build
+	// pulls the runtime in eagerly — the dependency is the emitted code's
+	// own (ASYNC.md).
+	ensure_concurrency_runtime_a64(status)
+	// Allocate per-invocation nursery state on this function's stack frame:
+	// an 8-byte slot holding the growable futures list (NULL — the tracking
+	// helper reallocs on the first registration; a fixed stack array once
+	// capped the nursery at 64 spawns, and a heap pre-allocation cost 512 KB
+	// per nursery, see FOLLOWUP.md), 8 bytes for the count, 8 for the
+	// capacity, and (if the block names its nursery) 24 bytes for the Nursery
+	// capability struct.
+	const futures_off = allocate_stack_space(status, 8, 8)
+	const count_off = allocate_stack_space(status, 8, 8)
+	const cap_off = allocate_stack_space(status, 8, 8)
+	emit_asm(status, "str xzr, [x29, #\{count_off}]\n")
+	emit_asm(status, "str xzr, [x29, #\{cap_off}]\n")
+	emit_asm(status, "str xzr, [x29, #\{futures_off}]\n")
+	var nursery_off = NO_INT
+	if has_name(async_block_node_pool.at(node).nursery_name) {
+		nursery_off = allocate_stack_space(status, 24, 8)
+		// Build the Nursery capability struct pointing at this block's
+		// tracking slots (the ADDRESS of the futures slot, so the escape
+		// hatch's registration helper updates the list in place through a
+		// realloc), so `ref name` / name.start can register spawned futures
+		// with this nursery at runtime.
+		emit_asm(status, "add x0, x29, #\{futures_off}\n")
+		emit_asm(status, "str x0, [x29, #\{nursery_off}]\n")
+		emit_asm(status, "add x0, x29, #\{count_off}\n")
+		emit_asm(status, "str x0, [x29, #\{nursery_off + 8}]\n")
+		emit_asm(status, "add x0, x29, #\{cap_off}\n")
+		emit_asm(status, "str x0, [x29, #\{nursery_off + 16}]\n")
+		// Register the name as a stack local so build_value_node /
+		// emit_address_of resolve it like any other struct variable.
+		if status_pool.at(status).stack_offsets == 0 {
+			status_pool.edit(status).stack_offsets = dicts.new() as int32
+		}
+		const unused = dicts.set_id(
+			status_pool.at(status).stack_offsets,
+			async_block_node_pool.at(node).nursery_name,
+			nursery_off,
+		)
+	}
+	var deadline_off = NO_INT
+	if async_block_node_pool.at(node).timeout != 0 {
+		deadline_off = allocate_stack_space(status, 8, 8)
+		// Compute the deadline EAGERLY at block entry — the SPEC's contract
+		// ("the deadline is computed before the nursery body runs"), and the
+		// same point the C backend computes it. Both the block-exit join and
+		// a return-path join then simply load the slot.
+		// Build the timeout expression first → x0, and save it across the
+		// clock_gettime call. (Building it here in asm — not into a C helper —
+		// because build_node emits assembly, not C.)
+		emit_asm(status, "// Compute deadline: now + timeout_ms\n")
+		build_node__build_aarch64_build_node(async_block_node_pool.at(node).timeout, status)
+		ensure_newline(status)
+		emit_asm(status, "str x0, [sp, #-16]!\n")
+		emit_asm(status, "sub sp, sp, #16\n")
+		emit_asm(status, "mov x1, sp\n")
+		emit_asm(status, "mov x0, #0\n")
+		emit_asm(status, "bl _clock_gettime\n")
+		emit_asm(status, "ldr x0, [sp]\n")
+		emit_asm(status, "ldr x1, [sp, #8]\n")
+		emit_asm(status, "add sp, sp, #16\n")
+		emit_asm(status, "mov x2, #1000\n")
+		emit_asm(status, "mul x0, x0, x2\n")
+		// 1000000 doesn't fit in a single mov immediate; load from literal pool.
+		emit_asm(status, "ldr x2, =1000000\n")
+		emit_asm(status, "udiv x1, x1, x2\n")
+		emit_asm(status, "add x0, x0, x1\n")
+		emit_asm(status, "ldr x1, [sp], #16\n")
+		emit_asm(status, "add x0, x1, x0\n")
+		emit_asm(status, "str x0, [x29, #\{deadline_off}]\n")
+		// The body runs under the deadline: its own waits stop at it too.
+		emit_asm(status, "bl ___nomen_deadline_enter\n")
+	}
+	if status_pool.at(status).nursery_offsets == 0 {
+		status_pool.edit(status).nursery_offsets = dicts.new() as int32
+	}
+	const unused2 = dicts.set_id(
+		status_pool.at(status).nursery_offsets,
+		id,
+		make_futures_off_count_off_cap_off_rec(
+			futures_off = futures_off,
+			count_off = count_off,
+			cap_off = cap_off,
+			deadline_off = deadline_off,
+		),
+	)
+	if status_pool.at(status).nursery_meta == 0 {
+		status_pool.edit(status).nursery_meta = dicts.new() as int32
+	}
+	const unused3 = dicts.set_id(
+		status_pool.at(status).nursery_meta,
+		id,
+		make_has_deadline_rec_has_deadline(has_deadline = async_block_node_pool.at(node).timeout != 0),
+	)
+	if status_pool.at(status).nursery_stack == 0 {
+		status_pool.edit(status).nursery_stack = ints.new() as int32
+	}
+	ints.push(status_pool.at(status).nursery_stack, id)
+	// Build the nursery body (spawns will look up offsets via nursery_stack).
+	// The body is its own scope: give it a fresh scoped_declarations list (like
+	// if/while/for/match/switch branches do) so its declarations are destroyed
+	// ONCE, at the body's scope exit — otherwise they stay in the function's
+	// list and the function-return cleanup destroys them a SECOND time, after
+	// their memory was already reclaimed (use-after-free; flaky because the
+	// freed block usually still holds the zeroed fields).
+	const int old_scoped_declarations = status_pool.at(status).scoped_declarations
+	status_pool.edit(status).scoped_declarations = ints.new() as int32
+	build_block_with_cursor__build_aarch64_emit_nir(
+		node,
+		mixed.as_array(any_body(nir), KIND_OBJECT + REC_NIR_STMT_BASE),
+		status,
+	)
+	status_pool.edit(status).scoped_declarations = old_scoped_declarations as int32
+	const unused4 = ints.pop_number(status_pool.at(status).nursery_stack)
+	// Emit join loop in assembly. The offsets entry stays registered until
+	// after the join emission (the shared helper reads it); a return inside
+	// the body already emitted its own join sequence via the same helper.
+	emit_asm(status, "// nursery \{id}: join all futures\n")
+	emit_nursery_join_a64(status, id, "__nursery_\{id}")
+	const unused5 = dicts.delete_id(status_pool.at(status).nursery_offsets, id)
+	if status_pool.at(status).nursery_meta != 0 {
+		const unused6 = dicts.delete_id(status_pool.at(status).nursery_meta, id)
+	}
+}
+
+// Emit one nursery's join sequence in assembly:
+// the wait+release loop over every registered future, and the futures-list
+// free. Shared by the block exit and the RETURN path — a `return` inside an
+// `async { }` block must route through the join (the structured-concurrency
+// contract). The nursery's per-invocation state lives at this function's
+// stack frame (offsets from x29), so a return site inside the block reaches
+// the same state. `label_prefix` must be unique per emission: the block exit
+// uses `__nursery_<id>`, a return site `__nursery_<id>_retjoin<N>` (the
+// block-exit labels would collide with a second loop in the same function).
+// Clobbers x0-x3, x20, x22, x23 (backend scratch — nothing live across a
+// join).
+pub func emit_nursery_join_a64 = (
+	int status,
+	int id,
+	string label_prefix,
+	bool early_exit = false
+) {
+	const offsets = dicts.get_id(status_pool.at(status).nursery_offsets, id)
+	if offsets == 0 {
+		return
+	}
+	const futures_off = futures_off_count_off_cap_off_rec_pool.at(offsets).futures_off
+	const count_off = futures_off_count_off_cap_off_rec_pool.at(offsets).count_off
+	const deadline_off = futures_off_count_off_cap_off_rec_pool.at(offsets).deadline_off
+	const loop_start = "\{label_prefix}_join_start"
+	const loop_end = "\{label_prefix}_join_end"
+	const loop_release = "\{label_prefix}_release"
+	const no_list = "\{label_prefix}_no_list"
+	// The join uses x20/x22/x23 as scratch ACROSS `bl`s (callee-saved), but
+	// those registers may hold live WHOLE-FUNCTION-PROMOTED locals (x23-x28
+	// pool) or struct-param registers (x19-x22 pool) — the old "nothing live
+	// across a join" assumption held only before whole-function promotion.
+	// Save/restore them so a promoted local (e.g. `n` reused as the loop
+	// bound after the join) survives. x0-x3 are caller-saved and by
+	// convention dead across the join.
+	emit_asm(status, "stp x20, x22, [sp, #-16]!\n")
+	emit_asm(status, "str x23, [sp, #-16]!\n")
+	emit_asm(status, "ldr x20, [x29, #\{futures_off}]\n")
+	emit_asm(status, "ldr w22, [x29, #\{count_off}]\n")
+	emit_asm(status, "mov x23, xzr\n")
+	emit_asm(status, "\{loop_start}:\n")
+	emit_asm(status, "cmp x23, x22\n")
+	emit_asm(status, "b.ge \{loop_end}\n")
+	// Load futures[i] into x0.
+	emit_asm(status, "ldr x0, [x20, x23, lsl #3]\n")
+	switch {
+		case early_exit {
+			// An early exit (`return`, `!`, `break`, `continue`) leaves nothing
+			// to consume the remaining tasks, so they are cancelled. Cancel the task (no-op if already done), then wait for done
+			// UNCONDITIONALLY — a bounded grace would release a future whose
+			// task is still running and let the block exit free its resources
+			// under it (memory corruption). A task that never observes
+			// cancellation hangs the join: the documented kill-trampoline gap
+			// (FOLLOWUP.md), not a soundness hole.
+			emit_asm(status, "bl ___nomen_future_cancel\n")
+			emit_asm(status, "ldr x0, [x20, x23, lsl #3]\n")
+			emit_asm(status, "bl ___nomen_future_join\n")
+		}
+		case deadline_off != NO_INT {
+			emit_asm(status, "ldr x1, [x29, #\{deadline_off}]\n")
+			emit_asm(status, "bl ___nomen_future_timedwait\n")
+			// x0 = 1 if done, 0 if timed out.
+			emit_asm(status, "cbnz x0, \{loop_release}\n")
+			// Timed out — cancel this task via the C helper (avoids hardcoding
+			// the cancel_flag offset, which differs per platform), then wait
+			// for done unconditionally (see the early-exit note above).
+			emit_asm(status, "ldr x0, [x20, x23, lsl #3]\n")
+			emit_asm(status, "bl ___nomen_future_cancel\n")
+			emit_asm(status, "ldr x0, [x20, x23, lsl #3]\n")
+			emit_asm(status, "bl ___nomen_future_join\n")
+		}
+		case _ {
+			emit_asm(status, "bl ___nomen_future_join\n")
+		}
+	}
+	emit_asm(status, "\{loop_release}:\n")
+	// Load future pointer again for release.
+	emit_asm(status, "ldr x0, [x20, x23, lsl #3]\n")
+	emit_asm(status, "bl ___nomen_future_release\n")
+	emit_asm(status, "add x23, x23, #1\n")
+	emit_asm(status, "b \{loop_start}\n")
+	emit_asm(status, "\{loop_end}:\n")
+	// Release the growable futures list (every registration happens before
+	// the join completes); NULL when nothing was ever registered.
+	emit_asm(status, "ldr x0, [x29, #\{futures_off}]\n")
+	emit_asm(status, "cbz x0, \{no_list}\n")
+	emit_asm(status, "bl _free\n")
+	emit_asm(status, "\{no_list}:\n")
+	if deadline_off != NO_INT {
+		emit_asm(status, "bl ___nomen_deadline_exit\n")
+	}
+	emit_asm(status, "ldr x23, [sp], #16\n")
+	emit_asm(status, "ldp x20, x22, [sp], #16\n")
+}
+
+pub func next_retjoin = (int status, out int) {
+	status_pool.edit(status).retjoin_counter = (if status_pool.at(status).retjoin_counter != NO_INT -> status_pool.at(status).retjoin_counter else -> 0) + 1
+	return status_pool.at(status).retjoin_counter - 1
+}
+
+// Emit the join sequence for every nursery the current `return` must route
+// through — innermost first. Only nurseries belonging to the CURRENT
+// function (stack depth >= the function's entry depth) apply: a lambda
+// defined inside an `async { }` block inherits the block's id on
+// nursery_stack (for lexical spawn captures), but its `return` exits the
+// lambda, whose frame has no nursery state. The return value must already
+// be parked (the join's `bl`s clobber x0/x1).
+pub func emit_nursery_joins_on_return_a64 = (int status) {
+	if has_number(ints.length_or_none(status_pool.at(status).nursery_stack)) {
+		const base = (if status_pool.at(status).function_nursery_depth != NO_INT -> status_pool.at(status).function_nursery_depth else -> 0)
+		{
+			var i = ints.length(status_pool.at(status).nursery_stack) - 1
+			while i >= base; i -= 1 {
+				const id = ints.number_at(status_pool.at(status).nursery_stack, i)
+				emit_asm(status, "// early exit from async block: cancel and join nursery \{id}\n")
+				emit_nursery_join_a64(
+					status,
+					id,
+					"__nursery_\{id}_retjoin\{next_retjoin(status)}",
+					true,
+				)
+
+			}
+		}
+	}
+	if status_pool.at(status).entry_main_body {
+		emit_daemon_exit_a64(status)
+	}
+}
+
+// Cancel and join every nursery a `break`/`continue` leaves: those opened
+// inside the innermost loop (innermost first).
+pub func emit_nursery_joins_on_loop_exit_a64 = (int status) {
+	const loop_ = ints.at(
+		status_pool.at(status).loop_labels,
+		ints.length(status_pool.at(status).loop_labels) - 1,
+	)
+	const int stack = status_pool.at(status).nursery_stack
+	if loop_ == 0 || !has_number(ints.length_or_none(stack)) {
+		return
+	}
+	const base = number_max(
+		(if start_end_cleanup_depth_rec_pool.at(loop_).nursery_depth != NO_INT -> start_end_cleanup_depth_rec_pool.at(loop_).nursery_depth else -> 0),
+		(if status_pool.at(status).function_nursery_depth != NO_INT -> status_pool.at(status).function_nursery_depth else -> 0),
+	)
+	{
+		var i = ints.length(stack) - 1
+		while i >= base; i -= 1 {
+			const id = ints.number_at(stack, i)
+			emit_asm(status, "// early exit from async block: cancel and join nursery \{id}\n")
+			emit_nursery_join_a64(
+				status,
+				id,
+				"__nursery_\{id}_loopjoin\{next_retjoin(status)}",
+				true,
+			)
+
+		}
+	}
+}
+
+// main's exit path, ahead of its scope-exit frees: end the process there if
+// a detached daemon is still running, since it may still be using a global
+// (or anything else main owns) those frees would release (see the C
+// backend's emit_daemon_exit_c). The scope-exit code after this may read
+// locals the register allocator keeps in caller-saved x0-x15, which the
+// call would clobber, so they are saved around it.
+pub func emit_daemon_exit_a64 = (int status) {
+	if !status_pool.at(status).used_fibers {
+		return
+	}
+	{
+		var r = 0
+		while r < 16; r += 2 {
+			emit_asm(status, "stp x\{r}, x\{r + 1}, [sp, #-16]!\n")
+
+		}
+	}
+	emit_asm(status, "bl ___nomen_daemon_exit\n")
+	{
+		var r2 = 14
+		while r2 >= 0; r2 -= 2 {
+			emit_asm(status, "ldp x\{r2}, x\{r2 + 1}, [sp], #16\n")
+
+		}
+	}
+}

@@ -1,0 +1,114 @@
+import System
+import build_common
+import runtime
+
+// Whether the function being checked is a method of `struct` — its body, an
+// `extend` in its own package, or a monomorphized clone (`func.scope` names the owner; one
+// instance's method may write another's, as `copy` does). Only those may write
+// its readonly fields.
+pub func inside_declaring_type = (int struct_, int status, out bool) {
+	const enclosing_func = enclosing_function_param__find_last(status_pool.at(status).stack)
+	const int owner = node_shared_pool.at(enclosing_func).scope
+	if struct_ == 0 || (node_pool.at(owner).node_type as int) != N_struct || function_node_pool.at(enclosing_func).is_extension {
+		return false
+	}
+	return (if struct_node_pool.at(owner).generic_name != 0 -> strs.text(struct_node_pool.at(owner).generic_name).copy() else -> strs.text(node_pool.at(owner).name).copy()) == (if struct_node_pool.at(struct_).generic_name != 0 -> strs.text(struct_node_pool.at(struct_).generic_name).copy() else -> strs.text(node_pool.at(struct_).name).copy())
+}
+
+// The first `readonly` field (from the leaf toward the root) on the field
+// path `node` that the current function may not write: `obj.ro` and
+// `obj.ro.inner` both name `ro` outside its declaring type. A write to the
+// path — an assignment, a `ref` argument, or a mutating (`ref self`) call on
+// it — writes the readonly field's storage. The walk stops at a call
+// segment (`obj.ro.at(0)`): its result is a separate value.
+pub func readonly_field_on_path = (int node, int status, out int) {
+	var cursor = node
+	while (node_pool.at(cursor).node_type as int) == N_access {
+		const access = cursor
+		if (node_pool.at((node_pool.at(access).access as int)).node_type as int) != N_access_field {
+			return 0
+		}
+		const int field_access_ = node_pool.at(access).access
+		const target_type = type_from_value_node(node_pool.at(access).target, status)
+		const struct_ = list_last(structs_named(
+			status_pool.at(status).structs,
+			type_pool.at(target_type).name,
+		))
+		const field = readonly_field_on_path__find(
+			node_extra_pool.at(struct_).fields,
+			field_access_,
+		)
+		if declaration_node_pool.at(field).is_readonly && !inside_declaring_type(struct_, status) {
+			return make_readonly_segment(
+				field = (node_pool.at(field).name as int),
+				struct_name = (node_pool.at(struct_).name as int),
+				start = node_pool.at(field_access_).start,
+			)
+		}
+		cursor = (node_pool.at(access).target as int)
+	}
+	return 0
+}
+
+pub func readonly_field_on_path__find = (int list, int field_access_, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(field_access_).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+// `mv place swap value` writes `place`: an error for a `const` field, or a readonly one.
+pub func reject_swapped_field = (int place_, int status, int start) {
+	if (node_pool.at(place_).node_type as int) != N_access {
+		return
+	}
+	const int target = node_pool.at(place_).target
+	const int access = node_pool.at(place_).access
+	if (node_pool.at(access).node_type as int) != N_access_field {
+		return
+	}
+	const int name_place = node_pool.at(access).name
+	const name = strs.text(name_place).copy()
+	const owner = type_from_value_node(target, status)
+	const field = current_function_returns_borrow__find(
+		node_extra_pool.at(reject_swapped_field__find_last(
+			status_pool.at(status).structs,
+			owner,
+		)).fields,
+		name_place,
+	)
+	if (node_pool.at(field).declaration as int) == N_const && !declaration_node_pool.at(field).is_view_keyword {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_assign_const",
+			"Cannot assign to const field: \{name}",
+			start,
+		)
+		return
+	}
+	const readonly_segment = readonly_field_on_path(place_, status)
+	if readonly_segment == 0 {
+		return
+	}
+	add_error(
+		mixed.object(status, REC_STATUS),
+		"cannot_assign_readonly",
+		"Cannot assign to readonly field '\{strs.text(readonly_segment_pool.at(readonly_segment).field)}' from outside \{strs.text(readonly_segment_pool.at(readonly_segment).struct_name)}",
+		start,
+	)
+}
+
+pub func reject_swapped_field__find_last = (int list, int owner, out int) {
+	var i = ints.length(list) - 1
+	while i >= 0; i -= 1 {
+		const s = ints.at(list, i)
+		if (node_pool.at(s).name as int) == (type_pool.at(owner).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}

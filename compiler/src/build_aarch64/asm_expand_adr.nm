@@ -1,0 +1,53 @@
+import System
+import build_common
+import runtime
+
+// Final-address expansion (runs last, after every optimizer that
+// pattern-matches the `adr` form). `adr` is PC-relative with a ±1 MB reach;
+// in a large program (allmark's generated spec tests assemble to 1.5-3 MB of
+// asm) the string and constant labels in `.data` sit more than 1 MB from the
+// code that uses them, and the assembler rejects every `adr xN, _str_KNN`
+// with "fixup value out of range".
+//
+// Rewrite `adr xN, SYM` into the page-relative pair the vtable install already
+// uses — `adrp xN, SYM@PAGE` + `add xN, xN, SYM@PAGEOFF` (adrp reaches ±4 GB).
+//
+// Only NON-LOCAL symbols are rewritten: a label beginning with `.` (or a
+// numeric `Nf`/`Nb` local) is intra-function and within reach, so it stays an
+// `adr` — keeping the emitted text of small programs unchanged.
+pub var ADR_RE = 0
+
+pub func init_build_aarch64_asm_expand_adr = () {
+	ADR_RE = regex(370, "^(\\s*)adr (x[0-9]+), ([A-Za-z_][A-Za-z0-9_]*)\\s*$", "")
+}
+
+pub func expand_far_adr_addresses = (string code_, out string) {
+	var brief1 = LentStrs(id = 0)
+	var brief2 = LentStrs(id = 0)
+	return join_lines(brief2.hold(expand_far_adr_addresses_lines(brief1.hold(split_lines(code_)))))
+}
+
+// expand_far_adr_addresses over lines: returns `input` itself when nothing changed.
+pub func expand_far_adr_addresses_lines = (int input, out int) {
+	const lines = strs.duplicate(input)
+	{
+		var i = 0
+		while i < strs.length(lines); i += 1 {
+			const m = regexes.exec(ADR_RE, strs.at(lines, i).copy())
+			const lent_m = LentStrs(id = m)
+			if m == 0 {
+				continue
+			}
+			const indent_ = strs.at(m, 1).copy()
+			const reg = strs.at(m, 2).copy()
+			const sym = strs.at(m, 3).copy()
+			strs.set(
+				lines,
+				i,
+				"\{indent_}adrp \{reg}, \{sym}@PAGE\n\{indent_}add \{reg}, \{reg}, \{sym}@PAGEOFF",
+			)
+
+		}
+	}
+	return lines
+}

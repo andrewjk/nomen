@@ -1,0 +1,659 @@
+import System
+import nodes
+import parse::utils
+import runtime
+
+// Does `value` start like a type name (word-shaped)? Used to disambiguate
+//  the `ptr T` pointer marker from a local variable named `ptr`.
+pub func is_word_token = (string value, out bool) {
+	return regexes.test(regex(98, "^[A-Za-z_]\\w*$", ""), value)
+}
+
+pub func parse_type_base = (int status, out int) {
+	var kept = ""
+	var kept2 = ""
+	// `#self` in a type position — the conformer's own type inside a trait
+	// default signature (`func eq = (self, #self other, out bool)`). The
+	// internal name is substituted per conformer at binding time
+	// (utils/trait_defaults.ts) before anything checks or builds it, so no
+	// emitted type ever carries the marker.
+	if peek_current(status) == "#" && !comptime_splice_ahead(status) {
+		const start = get_index(status)
+		const unused = consume(status)
+		const word = consume(status)
+		if word != "self" {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"unknown_comptime_type",
+				"unknown comptime type '#\{word}' — only '#self' and '#{...}' splices are defined",
+				start,
+			)
+			return new_type(1)
+		}
+		const type_ = new_type(N_1144)
+		type_pool.edit(type_).start = start
+		return type_
+	}
+	// Tuple type: `[T1, T2, ...]`
+	if peek_current(status) == "[" {
+		const start2 = get_index(status)
+		const unused2 = accept("[", status)
+		// Anonymous enum type: `[.ok(int), .error]` — a case list whose
+		// entries start with `.` (a tuple element can never start with `.`).
+		var type_2 = 0
+		if peek_current(status) == "." {
+			type_2 = parse_anon_enum_type(status)
+		} else {
+			const tuple_types = ints.new()
+			if peek_current(status) != "]" {
+				ints.push(tuple_types, parse_type(status))
+				while accept(",", status) {
+					// Allow trailing comma
+					if peek_current(status) == "]" {
+						break
+					}
+					ints.push(tuple_types, parse_type(status))
+				}
+			}
+			const unused3 = expect("]", status)
+			// Variadic tuple type: follows `...` prefix handled by caller
+			type_2 = new_type(N_tuple)
+			type_pool.edit(type_2).start = start2
+			type_pool.edit(type_2).tuple_types = tuple_types as int32
+			// Variadic tuple marker — caller may set is_array via the ... prefix
+			if accept("?", status) {
+				type_pool.edit(type_2).is_nullable = true
+			}
+		}
+		// `[T1, T2][]` / `[.ok, .err][]` — an array whose element is a
+		// tuple / anonymous enum (both materialize to a struct, so the
+		// single storage_kind holds).
+		apply_array_suffix(type_2, status)
+		if type_pool.at(type_2).elem != 0 {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"nested_arrays_tuples",
+				"nested arrays of tuples/enums are not supported — an element cannot be both a tuple and an array",
+				start2,
+			)
+		}
+		return type_2
+	}
+	// `ptr T` — a raw typed pointer, only legal in library `unsafe` code
+	// (the checker enforces the unsafe context; the parser only parses it).
+	// Only a pointer MARKER when a type name follows (`var ptr = 5` keeps
+	// `ptr` available as an inferred-local name).
+	const is_pointer = peek_current(status) == "ptr" && is_word_token((if keep_some(
+		ref kept,
+		token_pool.at(ints.at(
+			parse_status_pool.at(status).tokens,
+			parse_status_pool.at(status).i + 1,
+		)).value,
+	) -> kept.copy() else -> ""))
+	if is_pointer {
+		const unused4 = consume(status)
+	}
+	const is_view = accept("view", status)
+	const is_ref_ = accept("ref", status)
+	const start3 = get_index(status)
+	// `Controls::Button` — qualified references flatten to the bare name
+	// A `#{...}` splice in a `#for` arm keeps its template as the type's name
+	// until the loop expands (splice_type in check/utils/comptime.ts).
+	const parts_ = (if comptime_splice_ahead(status) -> make_qualified_name_base_qualifier(
+		base = (if keep_some(
+			ref kept2,
+			consume_comptime_name(status),
+		) -> strs.place(kept2) else -> 1),
+		qualifier = 0,
+	) else -> parse_qualified_name(status, strs.place(consume(status)), start3))
+	const base_in = strs.text(qualified_name_pool.at(parts_).base).copy()
+	const int qualifier = qualified_name_pool.at(parts_).qualifier
+	// The unsigned float family is retired: it enforced nothing beyond its
+	// literals (a `ufloat` happily holds `2.0 - 4.0`), so the float family
+	// is the fix. Recover as the mapped float type so the rest of the
+	// declaration checks clean.
+	const RETIRED_FLOAT_TYPES = dict_with(
+		dict_with(dict_with(Dict(), N_ufloat, N_float), N_ufloat32, N_float32),
+		N_ufloat64,
+		N_float64,
+	)
+	var base = base_in.copy()
+	const retired_place = RETIRED_FLOAT_TYPES.get_id(strs.find_place(base))
+	const retired = strs.text(retired_place).copy()
+	if has_name(retired_place) {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"retired_name",
+			"'\{base}' has retired — use '\{retired}'",
+			start3,
+		)
+		base = retired.copy()
+	}
+	// `Self` is reserved (and undocumented) — the struct's own type spells
+	// `#self` (the placeholder trait signatures and generated members use).
+	// Rejecting here catches the trait-declaration path, whose body-less
+	// signatures the checker never resolves, with one clear message.
+	if base == "Self" {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"self_type_spelling",
+			"'Self' is not a type — spell the struct's own type as '#self'",
+			start3,
+		)
+	}
+	const type_3 = new_type(strs.place(base))
+	if has_name(qualifier) {
+		type_pool.edit(type_3).qualifier = qualifier as int32
+	}
+	type_pool.edit(type_3).start = start3
+	if is_view {
+		type_set_is_view(type_3, true)
+	}
+	if is_ref_ {
+		type_pool.edit(type_3).is_ref = true
+	}
+	if accept("<", status) {
+		type_pool.edit(type_3).type_args = ints.with(
+			ints.new(),
+			parse_type_argument(status),
+		) as int32
+		while accept(",", status) {
+			ints.push(type_pool.at(type_3).type_args, parse_type_argument(status))
+		}
+		const unused5 = expect_close_angle(status)
+	}
+	// Variable-mode enum (PERF_PLAN item 13): `Enum.case` — a case-qualified
+	// type (`Res.ok`, `Option<int>.some`). The type's name flattens to the
+	// mangled mono form (`Res_ok`) — the same flattening generic
+	// instantiations use — and `case_enum`/`case_name` record the base enum
+	// + case so the checker can validate them and materialize the
+	// single-case mono (see resolve_case_enum_type). Over a GENERIC enum the
+	// name stays the bare generic (the `Option_int` mono must materialize
+	// first — mono-of-a-mono order), so the checker derives the mangled
+	// form after the generic mono exists.
+	if accept(".", status) {
+		const case_start = get_index(status)
+		const case_name = consume(status)
+		if !regexes.test(regex(98, "^[A-Za-z_]\\w*$", ""), case_name) {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"invalid_enum_case",
+				"Invalid enum case name: \{case_name}",
+				case_start,
+			)
+		} else {
+			type_pool.edit(type_3).case_enum = ((type_pool.at(type_3).name as int)) as int32
+			type_pool.edit(type_3).case_name = strs.place(case_name) as int32
+			if !has_number(ints.length_or_none(type_pool.at(type_3).type_args)) {
+				// Double-underscore join: the mangled mono name must not collide
+				// with the BASE enum's C tag constants (`Res_err`/`Res_ok` —
+				// `Res_ok` would steal the constant's identifier in the emitted
+				// C), nor with generic-mono spellings (`Result_int_string`).
+				type_pool.edit(type_3).name = strs.place("\{strs.text(type_pool.at(type_3).name)}__\{case_name}") as int32
+			}
+		}
+	}
+	if accept("?", status) {
+		type_pool.edit(type_3).is_nullable = true
+	}
+	apply_array_suffix(type_3, status)
+	if is_pointer {
+		// A pointer is a bare machine word — no views/refs/arrays of
+		// pointers, and no pointer-to-array. (Pointer-to-pointer would also
+		// parse here as `ptr ptr T`; reject it with the same rule.)
+		if type_is_view(type_3) == TRI_TRUE || type_pool.at(type_3).is_ref || type_is_array(type_3) == TRI_TRUE || type_pool.at(type_3).is_pointer {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"ptr_type_cannot_combined",
+				"ptr type cannot be combined with view/ref/array or another ptr",
+				start3,
+			)
+		}
+		type_pool.edit(type_3).is_pointer = true
+		type_set_is_view(type_3, false)
+		type_pool.edit(type_3).is_ref = false
+		type_pool.edit(type_3).storage_kind = 0
+		type_pool.edit(type_3).is_nullable = false
+		type_pool.edit(type_3).length = 0
+	}
+	// `Array<T>` is the generic heap `Array` struct (monomorphized to
+	// `Array_<T>`), NOT a raw `T[]` stack array. Keep `is_array` (so the whole
+	// array dispatch/bounds/for-of machinery applies) but mark it
+	// `is_array_heap` so the check/build can distinguish it deterministically
+	// from a raw `T[]`/`T[N]` annotation and from an array-literal VALUE (both
+	// stay plain `is_array` without the flag). This replaces the old
+	// order-dependent "does the mono struct exist?" build-time gate — see the
+	// ROADBLOCKS `Array<T>.set` entry.
+	if type_is_array(type_3) == 0 && (type_pool.at(type_3).name as int) == N_Array && ints.length_or_none(type_pool.at(type_3).type_args) == 1 {
+		const elem = ints.at(type_pool.at(type_3).type_args, 0)
+		// `Array<int>?`: the `?` is the ARRAY's own (the array may be null);
+		// below, `is_nullable` is re-read as the element's nullability.
+		if type_pool.at(type_3).is_nullable {
+			type_pool.edit(type_3).is_nullable_array = true
+		}
+		if (type_pool.at(elem).name as int) == N_func && type_pool.at(elem).func_params == 0 {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"func_type_cannot_array",
+				"a func type cannot be an array or container element type",
+				start3,
+			)
+		}
+		if type_is_array(elem) == TRI_TRUE {
+			// `Array<Array<int>>` / `Array<int[]>` / `Array<Array<Array<int>>>` —
+			// a nested array. Nested arrays are HEAP-OF-POINTERS at every level:
+			// a level whose slots hold row references lowers as a heap
+			// `Array_<T>`-shaped buffer of `Array_<T>*` pointers (the inner
+			// buffer's inline storage is variable-size, so it can only be
+			// referenced, never embedded). The spelling flattens onto `elem`,
+			// which may itself carry a chain for three-plus levels.
+			if type_is_array_heap(elem) != TRI_TRUE {
+				type_set_is_array_heap(elem, true)
+			}
+			type_pool.edit(type_3).name = ((type_pool.at(elem).name as int)) as int32
+			type_pool.edit(type_3).elem = elem as int32
+			type_set_is_array(type_3, true)
+			type_set_is_array_heap(type_3, true)
+			type_pool.edit(type_3).is_nullable = false
+			type_pool.edit(type_3).type_args = 0
+			return type_3
+		}
+		// `Array<[int, string]>` — the element is a tuple. The tuple has no
+		// name of its own (it materializes to a generated struct at check
+		// time), so the flattening below would collapse it to the bare name
+		// "tuple" and lose the element types. Carry the tuple shape on the
+		// array type instead; materialize_type turns the pair into the
+		// materialized `_Tuple_...` struct name (preserving heap storage).
+		if (type_pool.at(elem).name as int) == N_tuple && has_number(ints.length_or_none(type_pool.at(elem).tuple_types)) {
+			type_pool.edit(type_3).name = ((type_pool.at(elem).name as int)) as int32
+			type_pool.edit(type_3).tuple_types = ((type_pool.at(elem).tuple_types as int)) as int32
+			type_set_is_array(type_3, true)
+			type_set_is_array_heap(type_3, true)
+			type_pool.edit(type_3).is_nullable = type_pool.at(elem).is_nullable
+			type_pool.edit(type_3).type_args = 0
+			return type_3
+		}
+		type_pool.edit(type_3).name = ((type_pool.at(elem).name as int)) as int32
+		type_set_is_array(type_3, true)
+		type_set_is_array_heap(type_3, true)
+		type_pool.edit(type_3).is_nullable = type_pool.at(elem).is_nullable
+		// Keep a GENERIC element's own args (`Array<Box<Cell>>` → name Box,
+		// args [Cell]): materialize_type flattens the element to its mono
+		// name once the mono can be materialized (check time).
+		type_pool.edit(type_3).type_args = ((type_pool.at(elem).type_args as int)) as int32
+	}
+	// `Func<T1, ..., Tn>` — REMOVED syntax (the alias spelling of a func
+	// type). One clear retirement error; the desugar still runs so nothing
+	// downstream cascades (the `class` retirement pattern).
+	if (type_pool.at(type_3).name as int) == N_Func && has_number(ints.length_or_none(type_pool.at(type_3).type_args)) {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"func_generic_removed",
+			"Func<...> has been removed — spell func types as 'func (params, out result)'",
+			start3,
+		)
+		if type_is_array(type_3) == TRI_TRUE || type_pool.at(type_3).is_pointer || type_is_view(type_3) == TRI_TRUE || type_pool.at(type_3).is_ref {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"func_type_cannot_combine",
+				"Func<...> cannot be combined with '[]'/'ptr'/'view'/'ref'",
+				start3,
+			)
+			return type_3
+		}
+		const int args = type_pool.at(type_3).type_args
+		const func_type = new_type(N_func)
+		type_pool.edit(func_type).start = type_pool.at(type_3).start
+		// `Func<...>?` — the nullable marker carries onto the func type.
+		if type_pool.at(type_3).is_nullable {
+			type_pool.edit(func_type).is_nullable = true
+		}
+		// Always a (possibly empty) array: consumers detect a func-typed
+		// binding/value by `func_params !== undefined`.
+		type_pool.edit(func_type).func_params = ints.new() as int32
+		{
+			var i = 0
+			while i < (ints.length(args) - 1); i += 1 {
+				if (type_pool.at(ints.at(args, i)).name as int) == N_void {
+					add_error(
+						mixed.object(status, REC_PARSE_STATUS),
+						"void_type_argument",
+						"'void' is only allowed as the result (last) type argument of Func<...>",
+						start3,
+					)
+					continue
+				}
+				const param = new_parameter_node(start3, 1)
+				if (type_pool.at(ints.at(args, i)).name as int) == N_func {
+					// A nested func parameter carries its signature on the
+					// ParameterNode (the convention every consumer reads).
+					node_pool.edit(param).type_ = new_type(N_func) as int32
+					put_node_func_params(param, type_pool.at(ints.at(args, i)).func_params)
+					put_node_func_return_type(
+						param,
+						type_pool.at(ints.at(args, i)).func_return_type,
+					)
+				} else {
+					node_pool.edit(param).type_ = ints.at(args, i) as int32
+				}
+				ints.push(type_pool.at(func_type).func_params, param)
+
+			}
+		}
+		const result = ints.at(args, ints.length(args) - 1)
+		if (type_pool.at(result).name as int) != N_void {
+			type_pool.edit(func_type).func_return_type = result as int32
+		}
+		return func_type
+	}
+	return type_3
+}
+
+// Apply the `[]` / `[N]` array suffix(es) to a parsed type. Raw nesting
+// (`int[][]`, `int[][][]`, …) is supported at any depth: every level beyond
+// the first describes the ELEMENT, carried on `Type.elem` as a chain, and
+// every level is HEAP — a nested array is a heap `Array_<T>`-shaped buffer
+// whose slots are `Array_<T>*` row pointers (the row buffer's inline
+// variable-size storage can only be referenced, never embedded). The
+// outermost level keeps a spelled compile-time `length` (`int[2][]`) as a
+// literal-count check; the heap header carries the runtime length.
+pub func apply_array_suffix = (int type_, int status) {
+	if !accept("[", status) {
+		return
+	}
+	type_set_is_array(type_, true)
+	if peek_current(status) != "]" {
+		type_pool.edit(type_).length = new_value_node(get_index(status), consume(status)) as int32
+	}
+	const unused = expect("]", status)
+	// Each further suffix nests one level deeper: the current type becomes
+	// the OUTER level and its element is the inner array (heap). All levels
+	// of a nested array are heap-of-pointers, so the outer level is heap
+	// storage too (a `struct Array_<T>*`, not a raw stack C array).
+	while accept("[", status) {
+		// The recursive row-destroy walk allocates one callee-saved register
+		// pair per level (plus one for the innermost owned-slot loop) — five
+		// levels (four elem links) is the x19–x28 budget.
+		if nested_chain_depth(type_) >= 4 {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"nested_arrays_deeper",
+				"nested arrays deeper than five levels are not supported",
+				(if type_pool.at(type_).start != NO_INT -> type_pool.at(type_).start else -> get_index(status)),
+			)
+		}
+		const inner = new_type(type_pool.at(type_).name)
+		type_set_is_array(inner, true)
+		// The inner level is always heap: elements are referenced through
+		// `Array_<T>*` pointers, never embedded.
+		type_set_is_array_heap(inner, true)
+		if peek_current(status) != "]" {
+			type_pool.edit(inner).length = new_value_node(
+				get_index(status),
+				consume(status),
+			) as int32
+		}
+		const unused2 = expect("]", status)
+		type_pool.edit(inner).elem = ((type_pool.at(type_).elem as int)) as int32
+		type_pool.edit(type_).elem = inner as int32
+		// Every level of the chain is heap; the outer keeps its own spelled
+		// length (checked against literal counts) but lowers as a pointer.
+		type_set_is_array_heap(type_, true)
+	}
+	// `int?[][]`: the `?` is the innermost ELEMENT's, so it belongs on the
+	// innermost row (as `Array<Array<int?>>` spells it).
+	if type_pool.at(type_).elem != 0 && type_pool.at(type_).is_nullable {
+		var int row = type_pool.at(type_).elem
+		while type_pool.at(row).elem != 0 {
+			row = (type_pool.at(row).elem as int)
+		}
+		type_pool.edit(row).is_nullable = true
+		type_pool.edit(type_).is_nullable = false
+	}
+}
+
+// How many `elem` links a type's nested-array chain carries (0 = flat).
+pub func nested_chain_depth = (int type_, out int) {
+	var depth = 0
+	var int t = type_pool.at(type_).elem
+	while t != 0 {
+		depth += 1
+		t = (type_pool.at(t).elem as int)
+	}
+	return depth
+}
+
+// Anonymous enum type: `[.ok(int), .error]`. Each case is `.name` optionally
+// followed by a parenthesized payload type list. The leading `[` has already
+// been consumed by the caller; a leading `.` cannot begin a tuple element, so
+// the two bracket forms are unambiguous.
+pub func parse_anon_enum_type = (int status, out int) {
+	const cases = ints.new()
+	if peek_current(status) != "]" {
+		parse_anon_enum_case(cases, status)
+		while accept(",", status) {
+			// Allow trailing comma
+			if peek_current(status) == "]" {
+				break
+			}
+			parse_anon_enum_case(cases, status)
+		}
+	}
+	const unused = expect("]", status)
+	const type_ = new_type(N_anon_enum)
+	type_pool.edit(type_).enum_cases = cases as int32
+	if accept("?", status) {
+		type_pool.edit(type_).is_nullable = true
+	}
+	return type_
+}
+
+pub func parse_anon_enum_case = (int cases, int status) {
+	const start = get_index(status)
+	const unused = expect(".", status)
+	const name = consume(status)
+	const types = ints.new()
+	if accept("(", status) {
+		if peek_current(status) != ")" {
+			ints.push(types, parse_type(status))
+			while accept(",", status) {
+				if peek_current(status) == ")" {
+					break
+				}
+				ints.push(types, parse_type(status))
+			}
+		}
+		const unused2 = expect(")", status)
+	}
+	if parse_anon_enum_case__some(cases, strs.find_place(name)) {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"duplicate_enum_case",
+			"Duplicate enum case: \{name}",
+			start,
+		)
+	}
+	ints.push(cases, make_node_name_types(name = strs.place(name), types = types))
+}
+
+pub func parse_anon_enum_case__some = (int list, int name, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		if name == (node_pool.at(c).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+// Type entry point. Parses the base shape, then applies the ERRORS_PLAN
+// result suffix — `T ! E` (a result), `T ! E1, E2` (a composed set), or
+// `T ! [.case, ...]` (an anonymous error set). The wrapper form matters:
+// tuples and anonymous enums return early from the base parser, so a
+// `[T1, T2] ! E` success type would otherwise leave the `!` dangling.
+pub func parse_type = (int status, out int) {
+	// `view` and an array suffix share one `storage_kind`, so the array
+	// suffix overwrites the view marker: note the spelled `view` up front.
+	const spelled_view = peek_current(status) == "view"
+	const type_ = parse_type_base(status)
+	if spelled_view {
+		view_of_array(type_, status)
+	}
+	return apply_result_suffix(type_, status)
+}
+
+// `view string[]` / `view Array<string>` — a view of an array's ELEMENTS
+// (what `words.slice(a, b)` yields): a borrowed (ptr, len) slice, not an
+// array. The spelling matters for `string`, where plain `view string` is a
+// view of one string's chars; for other element types it is the same as
+// `view T`. A nested spelling (`view int[][]`) views the rows.
+pub func view_of_array = (int type_, int status) {
+	if type_is_array(type_) != TRI_TRUE {
+		return
+	}
+	if type_pool.at(type_).length != 0 || type_pool.at(type_).is_nullable_array {
+		add_error(
+			mixed.object(status, REC_PARSE_STATUS),
+			"view_fixed_or_nullable",
+			"a view cannot have a fixed length or be nullable — spell 'view \{strs.text(type_pool.at(type_).name)}[]'",
+			(if type_pool.at(type_).start != NO_INT -> type_pool.at(type_).start else -> get_index(status)),
+		)
+	}
+	type_pool.edit(type_).is_nullable_array = false
+	type_pool.edit(type_).length = 0
+	type_set_is_view(type_, true)
+	type_pool.edit(type_).view_of_elements = true
+}
+
+pub func apply_result_suffix = (int type_, int status, out int) {
+	// ERRORS_PLAN: `T ! E` — the result-type form, or a composed set
+	// `T ! E1, E2, ...` (comma-separated like a trait list). Pure sugar over
+	// the core generic: the type becomes `Result<T, E>` — for a SET, the E
+	// slot is ONE anonymous enum over the whole member enums (tagged by
+	// origin, cases named by member type name; the anon-enum machinery sorts
+	// cases canonically, so `! A, B` ≡ `! B, A`). `is_result_form` marks the
+	// `!` spelling (parse_function reads it on the `out` slot to enable
+	// bare-return lifting and to stamp the member list; elsewhere it is
+	// inert). The E gate (error enums only) is enforced at check time.
+	if accept("!", status) {
+		const bang_start = (if type_pool.at(type_).start != NO_INT -> type_pool.at(type_).start else -> get_index(status))
+		switch {
+			case (type_pool.at(type_).name as int) == N_void {
+				add_error(
+					mixed.object(status, REC_PARSE_STATUS),
+					"void_result_success",
+					"'void' cannot be a '!' success type — spell the unit result form `out ! E` instead",
+					bang_start,
+				)
+			}
+			case (type_pool.at(type_).name as int) == N_Result {
+				add_error(
+					mixed.object(status, REC_PARSE_STATUS),
+					"nested_result",
+					"a '!' result cannot wrap another result — spell Result<Result<T, E>, E2> explicitly if that is meant",
+					bang_start,
+				)
+			}
+		}
+		const err_slot = parse_error_set(status)
+		return make_result_type(type_, err_slot, bang_start)
+	}
+	return type_
+}
+
+// Parse the error side of a `!` form: one enum, a comma-separated composed
+// set, or an anonymous error set (`[.case, ...]`). Returns the E-slot type —
+// the named/anon enum itself for a single member, or the generated
+// origin-tagged anon enum for a composed set.
+pub func parse_error_set = (int status, int bang_start = NO_INT, out int) {
+	var kept = NO_INT
+	var err_types = list_of(parse_type(status))
+	// (In a function type the next parameter can follow: `func (int ! E, out int)`.)
+	while peek_current(status) == "," && !parse_error_set__ends(status) {
+		const unused = consume(status)
+		const member = parse_type(status)
+		if parse_error_set__some(err_types, member) {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"duplicate_error_type",
+				"Duplicate error type: \{strs.text(type_pool.at(member).name)}",
+				(if type_pool.at(member).start != NO_INT -> type_pool.at(member).start else -> get_index(status)),
+			)
+		}
+		err_types.push(member)
+	}
+	if err_types.length == 1 {
+		// A single anonymous enum member (`! [.notfound, .network]`) IS the
+		// error enum — it materializes to its generated mono like any
+		// anonymous enum. No marker: the checker treats an unmarked anon E
+		// slot as an anonymous error set.
+		return err_types.at_or(0, 0)
+	}
+	var i = 0
+	while i < err_types.length; i += 1 {
+		const member2 = err_types.at_or(i, 0)
+		if (type_pool.at(member2).name as int) == N_anon_enum {
+			add_error(
+				mixed.object(status, REC_PARSE_STATUS),
+				"anonymous_error_set",
+				"an anonymous error set cannot join a composed set — name the error enum instead",
+				(if keep(
+					ref kept,
+					(if type_pool.at(member2).start != NO_INT -> type_pool.at(member2).start else -> bang_start),
+				) != NO_INT -> kept else -> get_index(status)),
+			)
+		}
+	}
+	const composed = new_type(N_anon_enum)
+	type_pool.edit(composed).start = (if bang_start != NO_INT -> bang_start else -> get_index(status))
+	type_pool.edit(composed).enum_cases = ints.from_list(parse_error_set__map(err_types)) as int32
+	type_pool.edit(composed).is_composed_error_set = true
+	return composed
+}
+
+pub func parse_error_set__ends = (int status, out bool) {
+	return list_of(
+		N_out,
+		N_mv,
+		N_ref,
+	).contains(strs.find_place(token_pool.at(ints.at(parse_status_pool.at(status).tokens, parse_status_pool.at(status).i + 1)).value))
+}
+
+pub func parse_error_set__some = (List<int> list, int member, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const t = list.at_or(i, 0)
+		if (type_pool.at(t).name as int) == (type_pool.at(member).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func parse_error_set__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const m = list.at_or(i, 0)
+		made.push(make_node_name_types(
+			name = (type_pool.at(m).name as int),
+			types = ints.with(ints.new(), m),
+		))
+	}
+	return mv made
+}
+
+// Build the result type for the `!` forms: `Result<T, E>` for `T ! E`, and
+// `UnitResult<E>` for the unit form (`out ! E`) — a function that returns
+// nothing but may fail.
+pub func make_result_type = (int ok_type, int err_type, int start, out int) {
+	const result_type = new_type((if ok_type != 0 -> N_Result else -> N_UnitResult))
+	type_pool.edit(result_type).start = start
+	type_pool.edit(result_type).type_args = ((if ok_type != 0 -> ints.list(
+		ok_type,
+		err_type,
+	) else -> ints.with(ints.new(), err_type))) as int32
+	type_pool.edit(result_type).is_result_form = true
+	return result_type
+}

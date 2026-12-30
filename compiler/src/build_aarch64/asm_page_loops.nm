@@ -1,0 +1,146 @@
+import System
+import runtime
+
+// Small loops stay clear of 4 KB boundaries.
+//
+// Apple's cores lose about a cycle each time instruction fetch crosses from
+// one 4 KB block of addresses into the next. A loop of a dozen instructions
+// that happens to lie across a boundary pays that on every iteration: the
+// inner loop of bench/components runs 20% slower there, with the same
+// instructions. Where a loop lands depends on everything in front of it, so
+// an unrelated edit could cost a program a fifth of its speed.
+//
+//       .p2align 12,,40                 // 11 instructions: 44 bytes
+//     L.while_3_rot:
+//       …
+//       b.lt L.while_3_rot
+//
+// pads to the boundary when it is at most 40 bytes away, which is when the
+// loop would cross it, and does nothing otherwise. The padding is nops, run
+// once when control falls into the loop.
+//
+// Only innermost loops of up to MAX_INSTRUCTIONS are moved: a longer one
+// hardly notices the cycle. Runs after everything else, since the passes read
+// a `.p2align` as the start of a function.
+//
+// Kill-switch: `set_page_loops_enabled(false)`.
+pub var page_loops_on = false
+pub var LABEL_RE__build_aarch64_asm_page_loops = 0
+pub var BRANCH_RE__build_aarch64_asm_page_loops = 0
+pub const MAX_INSTRUCTIONS = 32
+
+pub func init_build_aarch64_asm_page_loops = () {
+	page_loops_on = true
+	LABEL_RE__build_aarch64_asm_page_loops = regex(20, "^([A-Za-z_.$][\\w.$]*):", "")
+	BRANCH_RE__build_aarch64_asm_page_loops = regex(
+		707,
+		"^(?:b(?:\\.\\w+)?|cbn?z|tbn?z)\\b.*?([A-Za-z_.$][\\w.$]*)\\s*(?://.*)?$",
+		"",
+	)
+}
+
+pub func page_loops_enabled = (out bool) {
+	return page_loops_on
+}
+
+pub func set_page_loops_enabled = (bool enabled_) {
+	page_loops_on = enabled_
+}
+
+// page_loops over lines: returns `input` itself when nothing changed.
+pub func page_loops_lines = (int input, out int) {
+	var kept = 0
+	if !page_loops_on {
+		return input
+	}
+	// Each label since the last loop closed, with the instructions before it.
+	var open = Dict()
+	var pads = Dict()
+	var count_ = 0
+	// The loop just closed: a second branch back to its label extends it.
+	var last = 0
+	{
+		var i = 0
+		while i < strs.length(input); i += 1 {
+			const t = text_trim(strs.at(input, i))
+			if t == "" || t.starts_with("//") {
+				continue
+			}
+			const label = regexes.exec(LABEL_RE__build_aarch64_asm_page_loops, t)
+			const lent_label = LentStrs(id = label)
+			if label != 0 {
+				open.set_id(
+					strs.place_at(label, 1),
+					make_line_count_label_rec_line_count(line = i, count = count_),
+				)
+				continue
+			}
+			if t.starts_with(".") {
+				// Data, or another function.
+				open.clear()
+				last = 0
+				continue
+			}
+			if line_op(t) == NO_STR {
+				continue
+			}
+			count_ += 1
+			const branch = regexes.exec(BRANCH_RE__build_aarch64_asm_page_loops, t)
+			const lent_branch = LentStrs(id = branch)
+			if branch == 0 {
+				continue
+			}
+			const target = strs.place_at(branch, 1)
+			const head = (if keep(
+				ref kept,
+				open.get_id(target),
+			) != 0 -> kept else -> (if target == (line_count_label_rec_pool.at(last).label as int) -> last else -> 0))
+			if head == 0 {
+				continue
+			}
+			const size = count_ - line_count_label_rec_pool.at(head).count
+			if size <= MAX_INSTRUCTIONS {
+				pads.set_id(line_count_label_rec_pool.at(head).line, (size * 4) - 4)
+			} else {
+				const unused3 = pads.delete_id(line_count_label_rec_pool.at(head).line)
+			}
+			last = make_line_count_label_rec(
+				label = target,
+				line = line_count_label_rec_pool.at(head).line,
+				count = line_count_label_rec_pool.at(head).count,
+			)
+			// What encloses this loop isn't innermost.
+			open.clear()
+
+		}
+	}
+	if pads.size() == 0 {
+		return input
+	}
+	return page_loops_lines__flat_map(input, pads)
+}
+
+pub func page_loops_lines__flat_map_each = (Dict pads, int l, int i, mv out List<int>) {
+	const bytes = pads.number_id(i)
+	return if has_number(bytes) -> list_of(
+		strs.place(".p2align 12,,\{bytes}"),
+		l,
+	) else -> list_of(l)
+}
+
+pub func page_loops_lines__flat_map = (int list, Dict pads, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		var brief1 = LentStrs(id = 0)
+		const more = strs.extend(
+			made,
+			brief1.hold(strs.from_places(page_loops_lines__flat_map_each(
+				pads,
+				strs.place_at(list, i),
+				i,
+			))),
+		)
+	}
+	return made
+}

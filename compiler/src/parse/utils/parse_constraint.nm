@@ -1,0 +1,208 @@
+import System
+import nodes
+import runtime
+
+pub var OPPOSITE__parse_constraint = 0
+
+pub func init_parse_constraint = () {
+	OPPOSITE__parse_constraint = dicts.of_pairs(
+		N_986,
+		N_989,
+		N_987,
+		N_988,
+		N_988,
+		N_987,
+		N_989,
+		N_986,
+		N_990,
+		N_991,
+		N_991,
+		N_990,
+	)
+}
+
+// The expression after the `:` of a parameter, field or variable.
+pub func parse_constraint = (int status, bool allow_assignment = false, out int) {
+	return usable_constraint(parse_expression(status, allow_assignment), status)
+}
+
+// The constraint in the form the checker proves: no parentheses, and each `!`
+// moved into the comparison it negates. Reports one that uses anything the
+// checker could never decide, whatever the value is, and drops it.
+pub func usable_constraint = (int constraint, int status, out int) {
+	var kept = ""
+	if constraint == 0 {
+		return constraint
+	}
+	const part = undecidable_part(constraint, true)
+	if part == 0 {
+		return simplify(constraint, false)
+	}
+	add_error(
+		mixed.object(status, REC_PARSE_STATUS),
+		"constraint_not_supported",
+		"Constraint can't be checked at compile time: \{(if keep_text(ref kept, expression_to_source(part)) -> kept.copy() else -> "this expression")}\n  A constraint can use comparisons, '&&', '||', '!', '+', '-', '*' and '/' --> check anything else in the code that needs it",
+		node_pool.at(part).start,
+	)
+	return 0
+}
+
+// The first part of `node` that the checker has no rule for. `is_term` is for
+// a condition of its own: the whole constraint, or a side of `&&` or `||`.
+pub func undecidable_part = (int node, bool is_term, out int) {
+	var kept = 0
+	var kept2 = 0
+	match (node_pool.at(node).node_type as int) {
+		case N_grouped {
+			return undecidable_part(node_pool.at(node).value, is_term)
+		}
+		case N_value {
+			return 0
+		}
+		case N_access {
+			{
+				// (Nothing records whether a field that is a bool is true.)
+				if is_term {
+					return node
+				}
+				const int target = node_pool.at(node).target
+				const int access = node_pool.at(node).access
+				switch {
+					case (node_pool.at(access).node_type as int) == N_access_func {
+						if has_number(ints.length_or_none(node_shared_pool.at(access).params)) {
+							return node
+						}
+					}
+					case (node_pool.at(access).node_type as int) != N_access_field {
+						return node
+					}
+				}
+				return undecidable_part(target, false)
+			}
+		}
+		case N_op {
+			{
+				const int op = operation_node_pool.at(node).op
+				const int left_value = node_pool.at(node).left_value
+				const int right_value = node_pool.at(node).right_value
+				if op == N_985 || op == N_984 {
+					if !is_term {
+						return node
+					}
+					return (if keep(
+						ref kept,
+						undecidable_part(left_value, true),
+					) != 0 -> kept else -> undecidable_part(right_value, true))
+				}
+				if op == N_1028 {
+					return (if is_term -> undecidable_part(right_value, true) else -> node)
+				}
+				switch {
+					case has_name(dicts.get_id(OPPOSITE__parse_constraint, op)) {
+						const sides = list_of(
+							without_groups(left_value),
+							without_groups(right_value),
+						)
+						const reads_field = undecidable_part__some(sides)
+						if !is_term || undecidable_part__is(
+							sides,
+							list_of(N_null),
+						) || (undecidable_part__is(sides, list_of(N_true, N_false)) && reads_field) {
+							return node
+						}
+					}
+					case op != N_840 && op != N_841 && op != N_981 && op != N_992 {
+						return node
+					}
+				}
+				return (if keep(
+					ref kept2,
+					undecidable_part(left_value, false),
+				) != 0 -> kept2 else -> undecidable_part(right_value, false))
+			}
+		}
+		case _ {
+			return node
+		}
+	}
+	return 0
+}
+
+pub func undecidable_part__some = (List<int> list, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if (node_pool.at(s).node_type as int) == N_access {
+			return true
+		}
+	}
+	return false
+}
+
+pub func undecidable_part__some_2 = (List<int> list, List<int> names_, out bool) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if (node_pool.at(s).node_type as int) == N_value && names_.contains(node_pool.at(s).value_text) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func undecidable_part__is = (List<int> sides, List<int> names_, out bool) {
+	return undecidable_part__some_2(sides, names_)
+}
+
+pub func without_groups = (int node, out int) {
+	var node2 = node
+	while (node_pool.at(node2).node_type as int) == N_grouped {
+		node2 = (node_pool.at(node2).value as int)
+	}
+	return node2
+}
+
+pub func simplify = (int node, bool negate, out int) {
+	var kept = ""
+	var node2 = node
+	node2 = without_groups(node2)
+	if (node_pool.at(node2).node_type as int) == N_op {
+		const op = node2
+		if (operation_node_pool.at(op).op as int) == N_1028 {
+			return simplify(node_pool.at(op).right_value, !negate)
+		}
+		const joins = (operation_node_pool.at(op).op as int) == N_985 || (operation_node_pool.at(op).op as int) == N_984
+		node_pool.edit(op).left_value = simplify(
+			node_pool.at(op).left_value,
+			joins && negate,
+		) as int32
+		node_pool.edit(op).right_value = simplify(
+			node_pool.at(op).right_value,
+			joins && negate,
+		) as int32
+		switch {
+			case negate && joins {
+				operation_node_pool.edit(op).op = ((if (operation_node_pool.at(op).op as int) == N_985 -> N_984 else -> N_985)) as int32
+			}
+			case negate {
+				operation_node_pool.edit(op).op = ((if keep_some(
+					ref kept,
+					strs.text(dicts.get_id(
+						OPPOSITE__parse_constraint,
+						operation_node_pool.at(op).op,
+					)),
+				) -> strs.place(kept) else -> (operation_node_pool.at(op).op as int))) as int32
+			}
+		}
+		return op
+	}
+	if !negate {
+		return node2
+	}
+	return new_operation_node(
+		node_pool.at(node2).start,
+		N_990,
+		node2,
+		new_value_node(node_pool.at(node2).start, "false", new_type(N_bool)),
+	)
+}

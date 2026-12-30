@@ -1,0 +1,461 @@
+import System
+import build_common
+import check::utils
+import nodes
+import runtime
+
+// Check a standalone anonymous struct literal `[ field = value, ... ]` used as
+// a first-class value. Each field's value is checked and its type inferred; the
+// literal is then materialized into an auto-generated struct (see
+// `get_or_create_anon_struct`) and the node is rewritten in place as a
+// constructor call to that struct's `#init`. Field access, destructuring,
+// assignment, return, and passing to functions then work automatically because
+// the value is an ordinary struct.
+//
+// A literal with a base, `[ .. <expr>, field = value, ... ]`, is checked
+// here too. When the base is a struct constructor call the node is rewritten
+// to that call with validated `field_overrides` (the construction pipeline);
+// any other value-struct base (factory call, plain variable) keeps the
+// AnonStructNode — the destination sites emit a copy of the base through the
+// ordinary assignment path (which enforces the mv-struct copy/mv rule)
+// followed by the override assignments.
+pub func check_anon_struct = (int node, int status, out bool) {
+	if anon_struct_node_pool.at(node).base != 0 {
+		return check_anon_struct_with_base(node, status)
+	}
+	const int old_expected = status_pool.at(status).expected_type
+	status_pool.edit(status).expected_type = 0
+	var result = true
+	const fields = ints.new()
+	const lent_fields = LentInts(id = fields)
+	var value_by_name = Dict()
+	var seen = Dict()
+	const int list = node_extra_pool.at(node).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if seen.has_id(node_pool.at(field).name) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"duplicate_field_anonymous",
+				"Duplicate field \"\{strs.text(node_pool.at(field).name)}\" in anonymous struct",
+				node_pool.at(node).start,
+			)
+			status_pool.edit(status).expected_type = old_expected as int32
+			return false
+		}
+		seen.add_id(node_pool.at(field).name)
+		const hoisted_before = ints.length(status_pool.at(status).allocations)
+		if !check_node(node_pool.at(field).value, status) {
+			result = false
+		} else {
+			node_pool.edit(field).value = copy_borrowed_coalesce(
+				node_pool.at(field).value,
+				status,
+			) as int32
+			keep_fields_first(node, field, hoisted_before, status)
+		}
+		const field_type = type_from_value_node(node_pool.at(field).value, status)
+		ints.push(
+			fields,
+			make_name_type_rec_name_type_(
+				name = (node_pool.at(field).name as int),
+				type_ = field_type,
+			),
+		)
+	}
+	status_pool.edit(status).expected_type = old_expected as int32
+	const struct_ = get_or_create_anon_struct(fields, status)
+	// The struct's `#init` params are in name-sorted order; pass the field
+	// values in that same order.
+	const sorted_names = check_anon_struct__sort(check_anon_struct__map(fields))
+	const lent_sorted_names = LentStrs(id = sorted_names)
+	const constructor = new_function_call_node(node_pool.at(node).start, node_pool.at(struct_).name)
+	put_node_params(constructor, check_anon_struct__map_2(node_extra_pool.at(node).fields))
+	node_pool.edit(constructor).type_ = new_type(node_pool.at(struct_).name) as int32
+	// The values run in the order they are written, not the sorted one.
+	hoist_struct_params(constructor, status)
+	if check_anon_struct__some(fields, sorted_names) {
+		save_calls(node_shared_pool.at(constructor).params, status)
+		put_node_written_order(
+			constructor,
+			ints.from_list(check_anon_struct__map_3(fields, sorted_names)),
+		)
+	}
+	var i2 = -1
+	var i3 = 0
+	while i3 < ints.length(fields); i3 += 1 {
+		i2 += 1
+		const f = ints.at(fields, i3)
+		value_by_name.set_id(
+			name_type_rec_pool.at(f).name,
+			ints.at(node_shared_pool.at(constructor).params, i2),
+		)
+	}
+	put_node_params(
+		constructor,
+		ints.from_list(check_anon_struct__map_4(sorted_names, value_by_name)),
+	)
+	replace_in_place(node, constructor)
+	return result
+}
+
+pub func check_anon_struct__map = (int list, out int) {
+	const made = strs.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		strs.push_place(made, name_type_rec_pool.at(f2).name)
+	}
+	return made
+}
+
+pub func check_anon_struct__sort = (int list, out int) {
+	const made = list
+	var i = 1
+	while i < strs.length(made); i += 1 {
+		const value_place = strs.place_at(made, i)
+		const value = strs.text(value_place).copy()
+		var j = i - 1
+		while j >= 0; j -= 1 {
+			const a = strs.at(made, j).copy()
+			const b = value.copy()
+			if text_compare(a, b) <= 0 {
+				break
+			}
+			const moved = strs.place_at(made, j)
+			strs.set_place(made, j + 1, moved)
+		}
+		strs.set_place(made, j + 1, value_place)
+	}
+	return made
+}
+
+pub func check_anon_struct__map_2 = (int list, out int) {
+	const made = ints.new()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		ints.push(made, node_pool.at(f2).value)
+	}
+	return made
+}
+
+pub func check_anon_struct__some = (int list, int sorted_names, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		const i2 = i
+		if (name_type_rec_pool.at(f2).name as int) != strs.place_at(sorted_names, i2) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_anon_struct__map_3 = (int list, int sorted_names, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		made.push(strs.index_of_place(sorted_names, name_type_rec_pool.at(f2).name))
+	}
+	return mv made
+}
+
+pub func check_anon_struct__map_4 = (int list, Dict value_by_name, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const n = strs.place_at(list, i)
+		made.push(value_by_name.get_id(n))
+	}
+	return mv made
+}
+
+// Check `[ .. <base>, field = value, ... ]`. A constructor-call base collapses
+// onto the call as validated `field_overrides` — the exact shape the
+// destination sites already handle, so every position (declaration,
+// assignment, return, call argument) reuses the proven pipeline unchanged.
+// Other value-struct bases are validated here and built by the destination
+// sites as a base copy + override assignments.
+pub func check_anon_struct_with_base = (int node, int status, out bool) {
+	var kept = 0
+	const int old_expected = status_pool.at(status).expected_type
+	status_pool.edit(status).expected_type = 0
+	if !check_node(anon_struct_node_pool.at(node).base, status) {
+		status_pool.edit(status).expected_type = old_expected as int32
+		return false
+	}
+	const base_type = type_from_value_node(anon_struct_node_pool.at(node).base, status)
+	// Tuples have no overridable fields — their generated `_0`/`_1` fields
+	// carry no defaults and the constructor takes them positionally — so the
+	// spread has nothing to do (and every diagnostic would leak the mangled
+	// `_Tuple_...` struct name). Reject the base explicitly.
+	if has_number(ints.length_or_none(type_pool.at(base_type).tuple_types)) || (type_pool.at(base_type).name != 0 && strs.text(type_pool.at(base_type).name).starts_with("_Tuple_")) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"struct_update_needs_struct",
+			"'[ .. expr, ... ]' needs a struct base with overridable fields — a tuple (\{type_name(base_type)}) has none; write the tuple literal directly",
+			node_pool.at(anon_struct_node_pool.at(node).base).start,
+		)
+		status_pool.edit(status).expected_type = old_expected as int32
+		return false
+	}
+	if type_is_array(base_type) == TRI_TRUE {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"struct_update_needs_struct",
+			"'[ .. expr, ... ]' needs a struct base — \{type_name(base_type)} is an array; use '+' to concatenate arrays",
+			node_pool.at(anon_struct_node_pool.at(node).base).start,
+		)
+		status_pool.edit(status).expected_type = old_expected as int32
+		return false
+	}
+	const struct_ = (if has_name(type_pool.at(base_type).name) -> check_anon_struct_with_base__find_last(structs_named(
+		status_pool.at(status).structs,
+		type_pool.at(base_type).name,
+	)) else -> 0)
+	if struct_ == 0 || node_extra_pool.at(struct_).is_class {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"struct_update_needs_struct",
+			"'\{(if base_type != 0 -> type_name(base_type) else -> "expression")}' is not a value struct — '[ .. expr, ... ]' needs a struct base",
+			node_pool.at(anon_struct_node_pool.at(node).base).start,
+		)
+		status_pool.edit(status).expected_type = old_expected as int32
+		return false
+	}
+	// A bare-variable base is a COPY — the same rule as `var a = b`: an
+	// mv struct cannot be byte-copied (both copies would free the same
+	// backing data). `mv` transfers ownership; a constructor/factory base
+	// is a fresh value, so no gate applies.
+	if (node_pool.at((anon_struct_node_pool.at(node).base as int)).node_type as int) == N_value && !node_shared_pool.at(anon_struct_node_pool.at(node).base).is_moved && is_owning_struct_type(
+		base_type,
+		status,
+	) {
+		add_error(
+			mixed.object(status, REC_STATUS),
+			"cannot_copy_owning_value",
+			"cannot copy '\{strs.text(type_pool.at(base_type).name)}' by value — it owns heap resources; use 'mv' to transfer it, or .copy() for a deep copy",
+			node_pool.at(anon_struct_node_pool.at(node).base).start,
+		)
+		status_pool.edit(status).expected_type = old_expected as int32
+		return false
+	}
+	var seen = Dict()
+	var result = true
+	const hoisted_before_fields = ints.length(status_pool.at(status).allocations)
+	const int list = node_extra_pool.at(node).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		if seen.has_id(node_pool.at(field).name) {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"duplicate_field_anonymous",
+				"Duplicate field \"\{strs.text(node_pool.at(field).name)}\" in anonymous struct",
+				node_pool.at(node).start,
+			)
+			result = false
+			continue
+		}
+		seen.add_id(node_pool.at(field).name)
+		const target = check_anon_struct_with_base__find(node_extra_pool.at(struct_).fields, field)
+		if target == 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"unknown_field_overrides",
+				"Unknown field '\{strs.text(node_pool.at(field).name)}' in [ ... ] overrides for \{strs.text(node_pool.at(struct_).name)}",
+				node_pool.at(node_pool.at(field).value).start,
+			)
+			result = false
+			continue
+		}
+		// Only defaulted fields may be overridden: a field without a default
+		// is established by #init (possibly computed, e.g. `sum = x + y`) and
+		// must not be clobbered after construction.
+		if node_pool.at(target).value == 0 {
+			add_error(
+				mixed.object(status, REC_STATUS),
+				"field_no_default",
+				"Field '\{strs.text(node_pool.at(field).name)}' has no default; set it in \{strs.text(node_pool.at(struct_).name)}(...)",
+				node_pool.at(node_pool.at(field).value).start,
+			)
+			result = false
+			continue
+		}
+		status_pool.edit(status).expected_type = ((node_pool.at(target).type_ as int)) as int32
+		const hoisted_before = ints.length(status_pool.at(status).allocations)
+		if !check_node(node_pool.at(field).value, status) {
+			result = false
+		} else {
+			node_pool.edit(field).value = copy_borrowed_coalesce(
+				node_pool.at(field).value,
+				status,
+			) as int32
+			keep_fields_first(node, field, hoisted_before, status)
+		}
+		node_pool.edit(field).type_ = ((node_pool.at(target).type_ as int)) as int32
+	}
+	status_pool.edit(status).expected_type = old_expected as int32
+	node_pool.edit(node).type_ = new_type(node_pool.at(struct_).name) as int32
+	const int base_call = anon_struct_node_pool.at(node).base
+	switch {
+		case (node_pool.at(base_call).node_type as int) == N_func_call && check_param_aliasing__some(structs_named(
+			status_pool.at(status).structs,
+			node_pool.at(base_call).name,
+		)) {
+			// `T(a, b) + [ a = 1 ]` was rejected as a likely typo — keep that rule:
+			// an #init parameter is set positionally by the base, not overridden.
+			// With several `#init`s, the rule follows the one the base resolved to
+			// (its `mangled_name`), not whichever is declared first.
+			const inits = check_anon_struct_with_base__filter(node_extra_pool.at(struct_).functions)
+			const base_init = (if keep(
+				ref kept,
+				(if has_name(node_extra_pool.at(base_call).mangled_name) -> check_anon_struct_with_base__find_2(
+					inits,
+					base_call,
+				) else -> 0),
+			) != 0 -> kept else -> inits.at_or(0, 0))
+			var brief1 = LentInts(id = 0)
+			const init_params = (if node_shared_pool.at(base_init).params != 0 -> (node_shared_pool.at(base_init).params as int) else -> brief1.hold(ints.new()))
+			const int list2 = node_extra_pool.at(node).fields
+			var i2 = 0
+			while i2 < ints.length(list2); i2 += 1 {
+				const field2 = ints.at(list2, i2)
+				if check_anon_struct_with_base__some(init_params, field2) {
+					add_error(
+						mixed.object(status, REC_STATUS),
+						"parameter_not_override",
+						"'\{strs.text(node_pool.at(field2).name)}' is a \{strs.text(node_pool.at(struct_).name)}(...) parameter, not a [ ... ] override",
+						node_pool.at(node_pool.at(field2).value).start,
+					)
+					result = false
+				}
+			}
+			function_call_node_pool.edit(base_call).field_overrides = ints.from_list(check_anon_struct_with_base__map(node_extra_pool.at(node).fields)) as int32
+			replace_in_place(node, base_call)
+		}
+		case result {
+			const values = check_anon_struct__map_2(node_extra_pool.at(node).fields)
+			const lent_values = LentInts(id = values)
+			anon_struct_node_pool.edit(node).base = keep_base_first(
+				anon_struct_node_pool.at(node).base,
+				base_type,
+				values,
+				hoisted_before_fields,
+				status,
+			) as int32
+		}
+	}
+	return result
+}
+
+pub func check_anon_struct_with_base__find_last = (List<int> list, out int) {
+	var i = list.length - 1
+	while i >= 0; i -= 1 {
+		const s = list.at_or(i, 0)
+		if !struct_node_pool.at(s).is_simple_type {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func check_anon_struct_with_base__find = (int list, int field, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == (node_pool.at(field).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func check_anon_struct_with_base__filter = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		if (node_pool.at(f2).name as int) == N_983 && !function_node_pool.at(f2).is_copy_shell_init {
+			made.push(ints.at(list, i))
+		}
+	}
+	return mv made
+}
+
+pub func check_anon_struct_with_base__find_2 = (List<int> list, int base_call, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const f2 = list.at_or(i, 0)
+		if mangled_label(
+			f2,
+			strs.text(node_pool.at(base_call).name),
+		) == strs.text(node_extra_pool.at(base_call).mangled_name) {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+pub func check_anon_struct_with_base__some = (int list, int field, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const p = ints.at(list, i)
+		if (node_pool.at(p).name as int) == (node_pool.at(field).name as int) {
+			return true
+		}
+	}
+	return false
+}
+
+pub func check_anon_struct_with_base__map = (int list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const f2 = ints.at(list, i)
+		made.push(make_node_2(
+			name = (node_pool.at(f2).name as int),
+			value = (node_pool.at(f2).value as int),
+			type_ = (node_pool.at(f2).type_ as int),
+		))
+	}
+	return mv made
+}
+
+// Turn `target` into the checked base `source` call in place (every field,
+// like check_operation_node's `replace_node`), so any parent reference held
+// onto the `AnonStructNode` observes a `func_call` constructor instead. A
+// hand-picked subset would drop the checker's call stamps — `mangled_name`
+// (an overloaded `#init`'s label), the ref/move/owned param indices, the
+// validated `field_overrides` — and the build would call the wrong symbol.
+pub func replace_in_place = (int target, int source) {
+	clear_node(target)
+	const unused = assign_node(target, source)
+	// Non-enumerable (set_resolved_function), so Object.assign skips it.
+	if node_pool.at(source).resolved_function != 0 {
+		set_resolved_function(target, node_pool.at(source).resolved_function)
+	}
+}
+
+// Keep the fields before `field` ahead of its side effects (eval_order.ts).
+pub func keep_fields_first = (int node, int field, int hoisted_before, int status) {
+	const values = check_anon_struct__map_2(node_extra_pool.at(node).fields)
+	const lent_values = LentInts(id = values)
+	keep_values_first(
+		values,
+		ints.index_of(node_extra_pool.at(node).fields, field),
+		hoisted_before,
+		status,
+	)
+	var i = -1
+	const int list = node_extra_pool.at(node).fields
+	var i2 = 0
+	while i2 < ints.length(list); i2 += 1 {
+		i += 1
+		const f = ints.at(list, i2)
+		node_pool.edit(f).value = ints.at(values, i) as int32
+	}
+}

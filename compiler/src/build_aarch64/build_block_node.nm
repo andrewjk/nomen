@@ -1,0 +1,554 @@
+import System
+import build_aarch64::utils
+import build_c
+import build_c::utils
+import build_common
+import check::utils
+import nodes
+import runtime
+
+pub func build_block_node__build_aarch64_build_block_node = (int node, int status) {
+	gather_structs__build_aarch64_build_block_node(node, status)
+	// Top-level (root-scope) non-primitive `const` declarations (e.g. geometry
+	// constants like `DEFAULT_PARAMS`) are inlined at every use site by
+	// `build_value_node` rather than emitted as a module-scope global — the
+	// initializer is typically a struct constructor call, which would emit
+	// bare instructions at module scope that never run. The statement loop
+	// below skips these declarations; uses resolve them through
+	// `status.top_level_consts`.
+	var inlined_const_names = Dict()
+	if (node_pool.at(node).node_type as int) == N_root {
+		const int list = node_shared_pool.at(node).statements
+		var i = 0
+		while i < ints.length(list); i += 1 {
+			const child = ints.at(list, i)
+			if (node_pool.at(child).node_type as int) != N_declare {
+				continue
+			}
+			const decl = child
+			if (node_pool.at(decl).declaration as int) != N_const {
+				continue
+			}
+			if !has_name(type_pool.at((node_pool.at(decl).type_ as int)).name) || node_pool.at(decl).value == 0 {
+				continue
+			}
+			if strs.includes_place(
+				SIMPLE_TYPES,
+				type_pool.at((node_pool.at(decl).type_ as int)).name,
+			) {
+				continue
+			}
+			if type_is_array(node_pool.at(decl).type_) == TRI_TRUE {
+				continue
+			}
+			inlined_const_names.add_id(node_pool.at(decl).name)
+			if status_pool.at(status).top_level_consts == 0 {
+				status_pool.edit(status).top_level_consts = dicts.new() as int32
+			}
+			const unused2 = dicts.set_id(
+				status_pool.at(status).top_level_consts,
+				node_pool.at(decl).name,
+				decl,
+			)
+		}
+	}
+	// Pre-pass: record every user function/method that returns an OWNED heap
+	// string, so a call is classified correctly even when the callee is defined
+	// later (e.g. core methods used by main). Callers use this to free the
+	// result at scope exit (build_auto_free / emit_string_length).
+	gather_heap_returning_functions__build_aarch64_build_block_node(node, status)
+	// Module-level runtime statements (an `async { }` block, an expression
+	// statement, a `var` whose initializer is a call) execute at a bare
+	// module scope no function ever runs — and a class-typed root declaration
+	// cannot even be BUILT (its storage anchor assumes a stack frame). Collect
+	// them — in source order — so build_function_node splices them into
+	// main's body as a prologue; the statement loop below skips what was
+	// collected. Constant/literal `var` initializers keep their existing
+	// module-scope data emission.
+	const module_init_statements = ints.new()
+	if (node_pool.at(node).node_type as int) == N_root {
+		const int list2 = node_shared_pool.at(node).statements
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const child2 = ints.at(list2, i2)
+			const is_type_shape = is_struct_node(child2) || is_trait_node(child2) || is_function_node(child2) || (node_pool.at(child2).node_type as int) == N_enum || (node_pool.at(child2).node_type as int) == N_bitset
+			if is_type_shape {
+				continue
+			}
+			if (node_pool.at(child2).node_type as int) == N_declare {
+				const decl2 = child2
+				if (node_pool.at(decl2).declaration as int) == N_const {
+					// A root `const string[] = [...]` cannot be a static pointer
+					// table: Mach-O arm64 forbids pointer relocations in data
+					// sections, so the fat (ptr, len) rows must be stored by
+					// RUNTIME code. The declaration still lays out its static
+					// storage (length word + zeroed space) at file scope; here
+					// it is collected so main's prologue stores the rodata
+					// label addresses.
+					if (type_pool.at((node_pool.at(decl2).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(decl2).type_) == TRI_TRUE && (node_pool.at((node_pool.at(decl2).value as int)).node_type as int) == N_array {
+						declaration_node_pool.edit(decl2).global_runtime_init = true
+						ints.push(module_init_statements, child2)
+					}
+					continue
+				}
+				if inlined_const_names.has_id(node_pool.at(decl2).name) {
+					continue
+				}
+				// A `var string` global needs writable pair storage, so even a
+				// literal one is set by the prologue.
+				const string_global = (type_pool.at((node_pool.at(decl2).type_ as int)).name as int) == N_string && type_is_array(node_pool.at(decl2).type_) != TRI_TRUE && type_is_view(node_pool.at(decl2).type_) != TRI_TRUE
+				// (A `null` struct is main's to destroy, if it's ever set.)
+				const nullable_struct = is_nullable_struct_type(node_pool.at(decl2).type_, status)
+				if build_block_node__build_aarch64_build_block_node__is_literal_init(node_pool.at(decl2).value) && !string_global && !nullable_struct {
+					continue
+				}
+				if string_global {
+					if status_pool.at(status).string_globals == 0 {
+						status_pool.edit(status).string_globals = dicts.new() as int32
+					}
+					const unused3 = dicts.add_id(
+						status_pool.at(status).string_globals,
+						node_pool.at(decl2).name,
+					)
+				}
+				// The initializer runs as main's prologue, but the declaration
+				// keeps MODULE-scope storage (a data symbol) — other functions
+				// load it by symbol, and a main frame slot leaves those
+				// references undefined at link time (BUGS.md #5).
+				declaration_node_pool.edit(decl2).is_module_init = true
+				// A trait-typed root global's handle binding must be visible
+				// from every function (trait_class_frames is reset per body),
+				// so record it now — before any function body is built (a
+				// consuming function can precede main in source order).
+				if has_name(type_pool.at((node_pool.at(decl2).type_ as int)).name) && build_block_node__find(
+					status_pool.at(status).traits,
+					decl2,
+				) != 0 {
+					if status_pool.at(status).trait_class_globals == 0 {
+						status_pool.edit(status).trait_class_globals = dicts.new() as int32
+					}
+					const unused4 = dicts.set_id(
+						status_pool.at(status).trait_class_globals,
+						node_pool.at(decl2).name,
+						type_pool.at((node_pool.at(decl2).type_ as int)).name,
+					)
+				}
+				ints.push(module_init_statements, child2)
+			} else {
+				ints.push(module_init_statements, child2)
+			}
+		}
+		if ints.length(module_init_statements) > 0 {
+			status_pool.edit(status).module_init_statements = module_init_statements as int32
+		}
+	}
+	const module_init_set = dict_plus_all(Dict(), ints.to_list(module_init_statements))
+	if status_pool.at(status).heap_cleanup_stack == 0 {
+		status_pool.edit(status).heap_cleanup_stack = ints.new() as int32
+	}
+	ints.push(
+		status_pool.at(status).heap_cleanup_stack,
+		make_heap_strings_heap_slots_struct_decls_rec(
+			heap_strings = dicts.new(),
+			heap_slots = ints.new(),
+			struct_decls = ints.new(),
+		),
+	)
+	// D3 transfer: a `mv string` parameter OWNS its buffer — seed its heap
+	// record into the function's ROOT cleanup frame (the scope-exit walk is
+	// frame-driven, so the seed must land after this push and before the
+	// body). Every exit frees the pair unless a consuming `field = mv p`
+	// store or a forwarded `mv p` argument marked the name moved — the
+	// runtime owns-flag (allocated by mark_heap_string) keeps a CONDITIONAL
+	// consumption's not-taken paths reclaiming. Mirrors the C backend's
+	// scoped-declaration + `_mv_owns_` flag registration.
+	if (node_pool.at(node).node_type as int) == N_func {
+		const fn = node
+		const int list3 = node_shared_pool.at(fn).params
+		var i3 = 0
+		while i3 < ints.length(list3); i3 += 1 {
+			const p = ints.at(list3, i3)
+			if param_is_string_transfer(fn, p) {
+				mark_heap_string(status, node_pool.at(p).name)
+				// The RETURN path reclaims scoped declarations (it walks
+				// all_scope_frames), so the param needs a declaration record
+				// too — a bare mark only seeds the block-walk frame, and an
+				// early `return` skips that walk.
+				ints.push(
+					status_pool.at(status).scoped_declarations,
+					new_declaration_node(
+						node_pool.at(p).start,
+						N_private,
+						N_var,
+						node_pool.at(p).name,
+						node_pool.at(p).type_,
+					),
+				)
+			}
+		}
+	}
+	// A FUNCTION body's frame already holds the pass-by-value param
+	// declarations (seeded by build_function_node's prologue BEFORE this
+	// block runs — build_function_node resets scoped_declarations to a
+	// fresh array at entry). Capturing `length` here would exclude them
+	// from the scope-exit cleanup below, so the callee would never free
+	// the shell's strdup'd string fields. Start from 0 so the whole frame
+	// — params first, then body locals — is reclaimed. Nested scopes enter
+	// through enter_scope_frame (a fresh empty frame), where both forms
+	// agree; root frames start empty too.
+	const declarations_before = (if (node_pool.at(node).node_type as int) == N_func -> 0 else -> ints.length(status_pool.at(status).scoped_declarations))
+	const int list4 = node_shared_pool.at(node).statements
+	if (node_pool.at(node).node_type as int) == N_root {
+		begin_region()
+	}
+	var i4 = 0
+	while i4 < ints.length(list4); i4 += 1 {
+		if (node_pool.at(node).node_type as int) == N_root {
+			free_region()
+		}
+		const child3 = ints.at(list4, i4)
+		if is_struct_node(child3) {
+			if !should_emit_definition(
+				child3,
+				status_pool.at(status).emit_mode,
+				status_pool.at(status).structs,
+				status_pool.at(status).system_struct_names,
+			) {
+				if (status_pool.at(status).emit_mode as int) == N_user {
+					build_struct_user_specializations__build_aarch64_build_struct_node(
+						child3,
+						status,
+					)
+				}
+				continue
+			}
+			strs.push_place(
+				(if status_pool.at(status).emitted_struct_names != 0 -> (status_pool.at(status).emitted_struct_names as int) else -> keep_id(
+					ref status_pool.edit(status).emitted_struct_names,
+					strs.new(),
+				)),
+				node_pool.at(child3).name,
+			)
+			build_struct_node__build_aarch64_build_struct_node(child3, status)
+		}
+	}
+	if (node_pool.at(node).node_type as int) == N_root {
+		end_region()
+	}
+	const int list5 = node_shared_pool.at(node).statements
+	if (node_pool.at(node).node_type as int) == N_root {
+		begin_region()
+	}
+	var i5 = 0
+	while i5 < ints.length(list5); i5 += 1 {
+		if (node_pool.at(node).node_type as int) == N_root {
+			free_region()
+		}
+		const child4 = ints.at(list5, i5)
+		if is_function_node(child4) {
+			if !should_emit_definition(
+				child4,
+				status_pool.at(status).emit_mode,
+				status_pool.at(status).structs,
+				status_pool.at(status).system_struct_names,
+			) {
+				continue
+			}
+			build_function_node__build_aarch64_build_function_node(child4, status)
+		}
+	}
+	if (node_pool.at(node).node_type as int) == N_root {
+		end_region()
+	}
+	// Module-level runtime statements (an `async { }` block, an expression
+	// statement, a `var` initialized by a call) execute at a bare module
+	// scope no function ever runs — and a class-typed root declaration
+	// cannot even be BUILT (its storage anchor assumes a stack frame). The
+	// root scan collected them into status.module_init_statements; splice
+	// them here as main's prologue — INSIDE this block's bookkeeping, so
+	// their declarations and storage anchors are reclaimed at the body's
+	// scope exit exactly like in-body locals. The prologue array is not the
+	// NIR ctx's list, so the emitter falls back to the plain AST walk for
+	// exactly these statements.
+	if (node_pool.at(node).node_type as int) != N_root && strs.text(node_pool.at(node).name).to_lowercase() == "main" && has_number(ints.length_or_none(status_pool.at(status).module_init_statements)) {
+		const int prologue = status_pool.at(status).module_init_statements
+		status_pool.edit(status).module_init_statements = 0
+		var i6 = 0
+		while i6 < ints.length(prologue); i6 += 1 {
+			const stmt_ = ints.at(prologue, i6)
+			status_pool.edit(status).last_result_is_heap = false
+			emit_debug_loc(stmt_, status)
+			emit_allocations__build_aarch64_emit_allocations(stmt_, status)
+			const unused5 = emit_stmt_from_nir__build_aarch64_emit_nir(
+				stmt_,
+				ints.index_of(prologue, stmt_),
+				prologue,
+				status,
+			)
+		}
+	}
+	// Debug builds: a nested block (an `if`/`while` body, a `for` loop) is a
+	// lexical scope of its own, holding the loop's item/index variables.
+	const debug_scope = status_pool.at(status).debug != 0 && (node_pool.at(node).node_type as int) != N_func && (node_pool.at(node).node_type as int) != N_root
+	if debug_scope {
+		enter_asm_scope(status_pool.at(status).debug, loop_variables(node))
+	}
+	{
+		var index = 0
+		while index < ints.length(node_shared_pool.at(node).statements); index += 1 {
+			const child5 = ints.at(node_shared_pool.at(node).statements, index)
+			if module_init_set.has_id(child5) {
+				continue
+			}
+			if !is_trait_node(child5) && !is_struct_node(child5) && !is_function_node(child5) && (node_pool.at(child5).node_type as int) != N_enum && (node_pool.at(child5).node_type as int) != N_bitset && !((node_pool.at(child5).node_type as int) == N_declare && inlined_const_names.has_id(node_pool.at(child5).name)) {
+				// The forwarded-param map is per-statement (emit_allocations resets
+				// it): capture the enclosing statement's map BEFORE this child
+				// replaces it, and put it back after. A block nested in a
+				// statement (a `switch` argument's arms) otherwise left its last
+				// child's map behind, and the call's own forwarded `_param_N`
+				// args were read as undefined globals (test/differential).
+				const int prev_forwarded = status_pool.at(status).forwarded_param_inits
+				// A while statement's condition allocations are emitted by the
+				// while builder itself, at the loop head — a pre-loop evaluation
+				// would freeze any temp capturing a loop-mutated variable.
+				emit_debug_loc(child5, status)
+				if (node_pool.at(child5).node_type as int) != N_while {
+					// An arm's nested `if`/`switch` value (`-> 1 + (if f(g()) -> a
+					// else -> b)`) has its condition's temporaries built here, in
+					// the arm's own scope, which frees them.
+					const value = (if (node_pool.at(child5).node_type as int) == N_let -> ungroup(node_pool.at(child5).value) else -> 0)
+					// (So has a `let __t_N`: the value built ahead of it.)
+					const hoisted = (if value != 0 -> tri(holds_branch(value) || takes_temp(mixed.node(value))) else -> 0)
+					emit_allocations__build_aarch64_emit_allocations(
+						(if hoisted == TRI_TRUE -> value else -> child5),
+						status,
+					)
+				}
+				// Statement-boundary flag reset (defense in depth for the
+				// `last_result_is_heap` contract): the flag is only meaningful
+				// WITHIN one statement — an RHS emitter establishes it, the
+				// assignment/declaration consumer reads it. Without this, a
+				// consumer that forgot its own reset-first clear would read the
+				// previous statement's value (the "borrow marked heap → scope-exit
+				// free of borrowed bytes" class). Reset-first consumers are
+				// unaffected.
+				status_pool.edit(status).last_result_is_heap = false
+				// `mv root.field` (a partial move): the root's teardown — at the
+				// scope's exit or a later early exit — skips the field.
+				const list6 = statement_partial_moves(mixed.node(child5))
+				var i7 = 0
+				while i7 < list6.length; i7 += 1 {
+					const pm = list6.at_or(i7, 0)
+					note_partial_move(
+						status,
+						strs.text(root_field_rec_pool.at(pm).root).copy(),
+						strs.text(root_field_rec_pool.at(pm).field).copy(),
+					)
+				}
+				// NIR-driven dispatch (phase 4 stage 2): consumes the index-aligned
+				// NIR entry when the emission ctx owns this statement list; falls
+				// back to the plain AST walk otherwise. Returns the number of
+				// AST statements consumed — the cset fuse (tranche B) consumes a
+				// declare AND its following if in one emission.
+				const consumed = emit_stmt_from_nir__build_aarch64_emit_nir(
+					child5,
+					index,
+					node_shared_pool.at(node).statements,
+					status,
+				)
+				index += consumed - 1
+				status_pool.edit(status).forwarded_param_inits = prev_forwarded as int32
+			}
+
+		}
+	}
+	if debug_scope {
+		leave_asm_scope(status_pool.at(status).debug)
+	}
+	// The entry main's fall-through exit: stop here if a daemon still runs.
+	if (node_pool.at(node).node_type as int) == N_func && status_pool.at(status).entry_main_body {
+		emit_daemon_exit_a64(status)
+	}
+	emit_destroy_for_scope(status, declarations_before)
+	const unused6 = ints.pop(status_pool.at(status).heap_cleanup_stack)
+}
+
+pub func build_block_node__build_aarch64_build_block_node__is_literal_init = (int value, out bool) {
+	if value == 0 || (node_pool.at(value).node_type as int) != N_value {
+		return false
+	}
+	const text = (if node_pool.at(value).value_text != 0 -> strs.text(node_pool.at(value).value_text).copy() else -> "")
+	return text.starts_with("\"") || regexes.test(
+		regex(189, "^(\\+|-)?\\d+(\\.\\d+)?$", ""),
+		text,
+	) || text == "true" || text == "false" || text == "null"
+}
+
+pub func gather_heap_returning_functions__build_aarch64_build_block_node = (
+	int block_,
+	int status
+) {
+	if status_pool.at(status).heap_returning_functions == 0 {
+		status_pool.edit(status).heap_returning_functions = dicts.new() as int32
+	}
+	// Classify the functions/methods DIRECTLY in this block (every nested
+	// body runs its own gather). The classification is the signature alone
+	// (build_common/string_return_analysis.ts): every `string` return is
+	// owned except a `ref out` borrow, the return boundary copying borrowed
+	// paths. Stamped on the FunctionNode (`returns_string_borrow`).
+	const int list = node_shared_pool.at(block_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		switch {
+			case is_function_node(node) {
+				gather_heap_returning_functions__build_aarch64_build_block_node__visit(status, node)
+			}
+			case is_struct_node(node) {
+				const struct_ = node
+				const int list2 = node_extra_pool.at(struct_).functions
+				var i2 = 0
+				while i2 < ints.length(list2); i2 += 1 {
+					const fn = ints.at(list2, i2)
+					const func_ = fn
+					if has_name(node_pool.at(func_).name) && (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) == N_string {
+						const owned = function_returns_owned(func_)
+						function_node_pool.edit(func_).returns_string_borrow = tri(!owned) as int32
+						if owned {
+							const unused = dicts.add_id(
+								status_pool.at(status).heap_returning_functions,
+								strs.place("\{strs.text(node_pool.at(struct_).name)}_\{regexes.replace(regex(60, "#", "g"), strs.text(node_pool.at(func_).name), "")}"),
+							)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+pub func gather_heap_returning_functions__build_aarch64_build_block_node__visit = (
+	int status,
+	int func_
+) {
+	if !has_name(node_pool.at(func_).name) || (type_pool.at((node_shared_pool.at(func_).return_type as int)).name as int) != N_string {
+		return
+	}
+	const owned = function_returns_owned(func_)
+	function_node_pool.edit(func_).returns_string_borrow = tri(!owned) as int32
+	if owned {
+		const unused = dicts.add_id(
+			status_pool.at(status).heap_returning_functions,
+			strs.place(emission_label(func_)),
+		)
+	}
+}
+
+pub func gather_structs__build_aarch64_build_block_node = (int block_, int status) {
+	const int list = node_shared_pool.at(block_).statements
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const node = ints.at(list, i)
+		match (node_pool.at(node).node_type as int) {
+			case N_struct {
+				{
+					const struct_ = node
+					ints.push(status_pool.at(status).structs, struct_)
+				}
+			}
+			case N_trait {
+				{
+					const trait_ = node
+					ints.push(status_pool.at(status).traits, trait_)
+				}
+			}
+			case N_enum {
+				{
+					ints.push(status_pool.at(status).enums, node)
+				}
+			}
+			case N_bitset {
+				{
+					ints.push(status_pool.at(status).bitsets, node)
+				}
+			}
+			case N_func {
+				{
+					// Recurse into function bodies: user-defined types nested inside
+					// a function (commonly `main`) must be in status.structs before
+					// monomorphized generics that reference them are built (e.g.
+					// `struct Box<T> { var T item }` monomorphized to `Box_Point`,
+					// where `Point` is declared inside `main`). Mirrors the C
+					// backend's gather_structs.
+					const func_ = node
+					if has_number(ints.length_or_none(node_shared_pool.at(func_).statements)) {
+						gather_structs__build_aarch64_build_block_node(func_, status)
+					}
+				}
+			}
+			case _ {
+			}
+		}
+	}
+}
+
+// Whether `value` is a branch, or an operator (or cast) over one.
+pub func holds_branch = (int value, out bool) {
+	if list_of(N_if, N_match, N_switch).contains(node_pool.at(value).node_type) {
+		return true
+	}
+	if !list_of(N_op, N_grouped, N_cast).contains(node_pool.at(value).node_type) {
+		return false
+	}
+	var brief1 = LentInts(id = 0)
+	return holds_branch__some(brief1.hold(child_nodes(value)))
+}
+
+pub func holds_branch__some = (int list, out bool) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		if holds_branch(ints.at(list, i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// A `for` loop's item and index variables, with their types.
+pub func loop_variables = (int node, out int) {
+	if (node_pool.at(node).node_type as int) != N_for {
+		return ints.brief(ints.new())
+	}
+	const loop_ = node
+	const out_ = ints.brief(ints.new())
+	const list = list_of(for_loop_node_pool.at(loop_).item, node_extra_pool.at(loop_).index)
+	var i = 0
+	while i < list.length; i += 1 {
+		const v = list.at_or(i, 0)
+		const value = v
+		if (node_pool.at(value).node_type as int) == N_value && has_name(node_pool.at(value).value_text) {
+			ints.push(
+				out_,
+				make_name_type_rec3_name_type_(
+					name = (node_pool.at(value).value_text as int),
+					type_ = (node_pool.at(value).type_ as int),
+				),
+			)
+		}
+	}
+	return out_
+}
+
+// Debug builds: a `.loc` mapping the statement's instructions to its `.nm`
+//  line (docs/DEBUGGING.md).
+pub func emit_debug_loc = (int node, int status) {
+	if status_pool.at(status).debug == 0 {
+		return
+	}
+	const loc = asm_statement_loc(status_pool.at(status).debug, node, status)
+	if !has_text(loc) {
+		return
+	}
+	ensure_newline(status)
+	emit_asm(status, loc)
+}

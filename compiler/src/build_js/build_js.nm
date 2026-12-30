@@ -1,0 +1,144 @@
+import System
+import build_aarch64
+import build_common
+import nodes
+import runtime
+
+pub func build_js = (int root, int options = 0, out int) {
+	var kept = ""
+	const status = create_status(root)
+	const int source_place = root_node_pool.at(root).source
+	const source = strs.text(source_place).copy()
+	if js_build_options_pool.at(options).debug != 0 && source_place != 0 {
+		status_pool.edit(status).debug_map = new_debug_line_map(
+			source,
+			(if keep_text(
+				ref kept,
+				strs.at(root_node_pool.at(root).file_paths, 0),
+			) -> strs.place(kept) else -> 0),
+		) as int32
+	}
+	collect_types(root, status)
+	index_allocations(root, status)
+	build_root_node__build_js_build_root_node(root, status)
+	// Library code referenced by the program is lowered on demand into its own
+	// top-level buffer (function declarations hoist, so it can precede `main()`).
+	emit_library_queue(status)
+	const tables = build_js__map(tuple_ss_entries(status_pool.at(status).library_tables))
+	var code_ = "\{runtime((if js_build_options_pool.at(options).target != 0 -> (js_build_options_pool.at(options).target as int) else -> N_node))}\{strs.join_places(tables, "")}\{status_pool.at(status).library_code}\{status_pool.at(status).code}"
+	var source_map = NO_STR.copy()
+	if status_pool.at(status).debug_map != 0 {
+		const mapped = finalize_source_map(
+			code_,
+			status_pool.at(status).debug_map,
+			strs.text(file_rec_pool.at((js_build_options_pool.at(options).debug as int)).file).copy(),
+		)
+		code_ = code_map_rec_pool.at(mapped).code.copy()
+		source_map = strs.text(code_map_rec_pool.at(mapped).map).copy()
+	}
+	return make_build_result(
+		headers = "",
+		code = code_,
+		source_map = source_map,
+		errors = (if ints.length(status_pool.at(status).errors) != 0 -> (status_pool.at(status).errors as int) else -> 0),
+	)
+}
+
+pub func build_js__map = (List<int> list, mv out List<int>) {
+	var made = List<int>()
+	var i = 0
+	while i < list.length; i += 1 {
+		const parts_ = list.at_or(i, 0)
+		const name = strs.text(tuple_ss_pool.at(parts_).f0).copy()
+		const table = strs.text(tuple_ss_pool.at(parts_).f1).copy()
+		made.push(strs.place("const \{name} = \{table};\n"))
+	}
+	return mv made
+}
+
+// Index every checker-hoisted temp by name so `build_value_node` can inline
+//  its initializer at the reference site.
+pub func index_allocations = (int root, int status) {
+	status_pool.edit(status).hoisted = dicts.new() as int32
+	index_allocations__visit(status, root)
+}
+
+pub func index_allocations__visit = (int status, int node) {
+	const int list = node_shared_pool.at(node).allocations
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const allocation = ints.at(list, i)
+		const int name = node_pool.at(allocation).name
+		const int value = node_pool.at(allocation).value
+		if has_name(name) && value != 0 {
+			if status_pool.at(status).hoisted != 0 {
+				const unused = dicts.set_id(status_pool.at(status).hoisted, name, value)
+			}
+		}
+		if has_name(name) && declaration_node_pool.at(allocation).is_heap_array_copy {
+			const unused2 = dicts.add_id(
+				(if status_pool.at(status).copy_allocations != 0 -> (status_pool.at(status).copy_allocations as int) else -> keep_id(
+					ref status_pool.edit(status).copy_allocations,
+					dicts.new(),
+				)),
+				name,
+			)
+		}
+	}
+	const list2 = child_nodes(node)
+	const lent_list2 = LentInts(id = list2)
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const child = ints.at(list2, i2)
+		index_allocations__visit(status, child)
+	}
+}
+
+// Pre-collect every user struct/enum in the tree (declarations may be
+//  nested inside function bodies and are emitted where they appear, but the
+//  expression builders need the full type table up front). User structs are
+//  indexed for value-copy detection; library structs go to their own table
+//  (the runtime provides the supported slice of the struct surface). Enums —
+//  USER and LIBRARY — all land in `status.enums`: a case reference lowers to
+//  a tag-only JS object literal (there is no runtime definition to lean on),
+//  and a library const's default arguments (`LayoutLength_auto` in
+//  `LayoutParams_init`) are real references evaluated at module load. User
+//  enums come first in tree order, so a user enum shadows a same-named
+//  library one.
+pub func collect_types = (int root, int status) {
+	collect_types__visit(status, root)
+}
+
+pub func collect_types__visit = (int status, int node) {
+	const is_library_ = (node_shared_pool.at(node).is_library as int) == TRI_TRUE
+	if (node_pool.at(node).node_type as int) == N_struct {
+		if is_library_ {
+			ints.push(status_pool.at(status).library_structs, node)
+		} else {
+			ints.push(status_pool.at(status).structs, node)
+		}
+		if is_library_ && struct_node_pool.at(node).extended_traits != 0 {
+			status_pool.edit(status).has_extended_library = true
+		}
+	}
+	if (node_pool.at(node).node_type as int) == N_enum {
+		ints.push(status_pool.at(status).enums, node)
+	}
+	// Bitsets are pure constants, so library ones are collected too (a
+	// program may use a System bitset case).
+	if (node_pool.at(node).node_type as int) == N_bitset {
+		ints.push(status_pool.at(status).bitsets, node)
+	}
+	// Traits: only the NAMES matter — a trait-typed receiver dispatches on
+	// its runtime struct tag.
+	if (node_pool.at(node).node_type as int) == N_trait {
+		ints.push(status_pool.at(status).traits, node)
+	}
+	const list = child_nodes(node)
+	const lent_list = LentInts(id = list)
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const child = ints.at(list, i)
+		collect_types__visit(status, child)
+	}
+}

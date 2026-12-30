@@ -1,0 +1,284 @@
+import System
+import build_common
+import nodes
+import runtime
+
+// Emit an enum's typedef, but first emit every type it embeds BY VALUE, in
+// dependency order.
+//
+// The C backend writes enum typedefs to the HEADER, and a tagged-union enum
+// (`has_associated_data`) embeds its case payloads as union members — so each
+// payload type's full definition must already appear in the header before the
+// enum's own typedef. Dependency-ordered emission matters because payload
+// types may live NESTED inside a function body (the test harness wraps
+// main-less input in `pub func main` via parse_with_imports, so every
+// user-declared type lands there): their typedefs are otherwise only emitted
+// when the enclosing function body is built (emit_nested_declarations), which
+// runs AFTER the root enum pass — so a monomorphized enum hoisted to root
+// scope (e.g. `Option<Color>` created by `Option.some(Color.red)` with both
+// enums declared inside main) would reference `Color` before its typedef
+// exists, failing clang with "unknown type name".
+//
+// Idempotent (build_enum_node's emitted_enums guard), so pulling a nested
+// enum forward never double-emits it when the enclosing body is built later.
+// Mirrors emit_struct_in_order's dependency handling for value structs.
+pub func emit_enum_in_order = (int node, int status) {
+	if node_extra_pool.at(node).is_generic {
+		return
+	}
+	// Respect the system/user TU split: a system enum belongs in system.h and
+	// must not be pulled into the user TU (which reaches it via the include),
+	// and vice versa. Callers that already gate with should_emit_definition
+	// are unaffected; dependency pulls (emit_enum_deps_for_struct) now inherit
+	// the same gate automatically.
+	if !should_emit_definition(
+		node,
+		status_pool.at(status).emit_mode,
+		status_pool.at(status).structs,
+		status_pool.at(status).system_struct_names,
+	) {
+		return
+	}
+	if dicts.has_id(status_pool.at(status).emitted_enums, node_pool.at(node).name) {
+		return
+	}
+	const int list = node_extra_pool.at(node).cases_list
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const c = ints.at(list, i)
+		const int list2 = node_shared_pool.at(c).params
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const p = ints.at(list2, i2)
+			emit_by_value_dep(node_pool.at(p).type_, status)
+		}
+	}
+	build_enum_node(node, status)
+}
+
+// Emit the definition of `type` when it is embedded by value as an enum case
+// payload: another enum (recursively, dependency-ordered), a bitset, or a
+// value struct. Refs/views/heap arrays are pointers (forward declarations
+// suffice), classes are pointer-typed, and generic templates have no concrete
+// layout — none impose ordering.
+pub func emit_by_value_dep = (int type_, int status) {
+	if type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_is_array_heap(type_) == TRI_TRUE {
+		return
+	}
+	const name = mono_type_name(mixed.object(type_, REC_TYPE))
+	const dep_enum = layout_size_of_name__find(status_pool.at(status).enums, strs.find_place(name))
+	if dep_enum != 0 {
+		emit_enum_in_order(dep_enum, status)
+		return
+	}
+	const dep_bitset = emit_by_value_dep__find(
+		status_pool.at(status).bitsets,
+		strs.find_place(name),
+	)
+	if dep_bitset != 0 {
+		build_bitset_node(dep_bitset, status)
+		return
+	}
+	const dep_struct = emit_by_value_dep__find_2(structs_named(
+		status_pool.at(status).structs,
+		strs.find_place(name),
+	))
+	if dep_struct != 0 {
+		emit_struct_typedef_to_header(dep_struct, status)
+	}
+}
+
+pub func emit_by_value_dep__find = (int list, int name, out int) {
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const b = ints.at(list, i)
+		if name == (node_pool.at(b).name as int) {
+			return ints.at(list, i)
+		}
+	}
+	return 0
+}
+
+pub func emit_by_value_dep__find_2 = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const s = list.at_or(i, 0)
+		if !node_extra_pool.at(s).is_generic && !struct_node_pool.at(s).is_simple_type && !node_extra_pool.at(s).is_class {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// Pull every enum typedef a struct depends on — its fields AND its method
+// signatures (params and return type) — into the header before the struct is
+// emitted. A monomorphized container (`List<Maybe>`, `Buffer<Maybe>`) hoisted
+// to root scope names the enum in its method prototypes, which the struct
+// pass emits to the header; the enum itself may live nested inside a function
+// body (the test harness wraps main-less input in `func main`), so it is not
+// part of the root-statement enum pass and would otherwise land AFTER those
+// prototypes ("unknown type name 'Maybe'"). Idempotent via emitted_enums.
+pub func emit_enum_deps_for_struct = (int struct_, int status) {
+	const int list = node_extra_pool.at(struct_).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		emit_enum_deps_for_struct__pull(status, node_pool.at(field).type_)
+	}
+	const int list2 = node_extra_pool.at(struct_).functions
+	var i2 = 0
+	while i2 < ints.length(list2); i2 += 1 {
+		const fn = ints.at(list2, i2)
+		if node_extra_pool.at(fn).is_generic {
+			continue
+		}
+		if node_shared_pool.at(fn).return_type != 0 {
+			emit_enum_deps_for_struct__pull(status, node_shared_pool.at(fn).return_type)
+		}
+		const int list3 = node_shared_pool.at(fn).params
+		var i3 = 0
+		while i3 < ints.length(list3); i3 += 1 {
+			const p = ints.at(list3, i3)
+			if node_pool.at(p).type_ != 0 {
+				emit_enum_deps_for_struct__pull(status, node_pool.at(p).type_)
+			}
+		}
+	}
+}
+
+pub func emit_enum_deps_for_struct__pull = (int status, int type_) {
+	if !has_name(type_pool.at(type_).name) {
+		return
+	}
+	if type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_is_array_heap(type_) == TRI_TRUE {
+		return
+	}
+	const name = mono_type_name(mixed.object(type_, REC_TYPE))
+	const enum_node = layout_size_of_name__find(status_pool.at(status).enums, strs.find_place(name))
+	if enum_node != 0 {
+		emit_enum_in_order(enum_node, status)
+	}
+	// A bitset declared in a function body (`List<Perm>`) is otherwise
+	// typedef'd only when that body is built, after these prototypes.
+	const bitset_ = emit_by_value_dep__find(status_pool.at(status).bitsets, strs.find_place(name))
+	if bitset_ != 0 && should_emit_definition(
+		bitset_,
+		status_pool.at(status).emit_mode,
+		status_pool.at(status).structs,
+		status_pool.at(status).system_struct_names,
+	) {
+		build_bitset_node(bitset_, status)
+	}
+}
+
+// Emit a value struct's typedef into the HEADER instead of its usual .m
+// position, because an enum typedef (header) embeds it by value and C needs
+// the complete type at that point. Idempotent via build_struct_body's
+// emitted_struct_bodies guard, which also makes the later struct-definition
+// pass skip the body (the .m sees it through the header include).
+//
+// Fields of enum type must precede this struct's typedef INSIDE the header,
+// so pull those first (idempotent via emitted_enums). Embedded value structs
+// recurse through build_struct_body into the same swapped header buffer.
+pub func emit_struct_typedef_to_header = (int struct_, int status) {
+	if dicts.has_id(status_pool.at(status).emitted_struct_bodies, node_pool.at(struct_).name) {
+		return
+	}
+	emit_header_enum_deps(struct_, status)
+	const int list = node_extra_pool.at(struct_).traits
+	var i = 0
+	while i < strs.length(list); i += 1 {
+		const trait_name = strs.place_at(list, i)
+		const trait_ = struct_has_trait_declared_destroy_fields__find(
+			status_pool.at(status).traits,
+			trait_name,
+		)
+		if trait_ == 0 {
+			continue
+		}
+		const int list2 = node_extra_pool.at(trait_).fields
+		var i2 = 0
+		while i2 < ints.length(list2); i2 += 1 {
+			const field = ints.at(list2, i2)
+			emit_struct_enum_field_dep(node_pool.at(field).type_, status)
+		}
+	}
+	const swap_ = mv status_pool.edit(status).code swap ""
+	const saved_flag = tri(status_pool.at(status).struct_body_to_header)
+	const saved_mark = tri(status_pool.at(status).struct_body_header_mark_code_emitted)
+	const passed_186 = mv status_pool.edit(status).headers swap ""
+	status_pool.edit(status).code = mv passed_186
+	status_pool.edit(status).struct_body_to_header = true
+	status_pool.edit(status).struct_body_header_mark_code_emitted = true
+	build_struct_body(struct_, status)
+	const passed_190 = mv status_pool.edit(status).code swap ""
+	status_pool.edit(status).headers = mv passed_190
+	status_pool.edit(status).code = mv swap_
+	status_pool.edit(status).struct_body_to_header = saved_flag == TRI_TRUE
+	status_pool.edit(status).struct_body_header_mark_code_emitted = saved_mark == TRI_TRUE
+}
+
+// Pull the enum typedefs a struct's header body needs: its own enum fields
+// and those of every value struct it embeds (build_struct_body emits the
+// embedded ones first, inside the same header buffer). Run BEFORE a header
+// buffer swap — an enum emitted during the swap writes `status.headers`,
+// which the swap then overwrites. Without the embedded walk a hoisted
+// `Outer { Value v }` put `Value { JsonKind kind; }` in the header ahead of
+// the `JsonKind` typedef.
+pub func emit_header_enum_deps = (int struct_, int status, int seen = 0) {
+	const seen2 = if seen == 0 -> dicts.brief(dicts.new()) else -> seen
+	if dicts.has_id(seen2, struct_) {
+		return
+	}
+	const unused = dicts.add_id(seen2, struct_)
+	const int list = node_extra_pool.at(struct_).fields
+	var i = 0
+	while i < ints.length(list); i += 1 {
+		const field = ints.at(list, i)
+		emit_struct_enum_field_dep(node_pool.at(field).type_, status)
+		const int type_ = node_pool.at(field).type_
+		if type_pool.at(type_).is_ref || type_is_array(type_) == TRI_TRUE || type_is_view(type_) == TRI_TRUE || type_is_array_heap(type_) == TRI_TRUE {
+			continue
+		}
+		const name = mono_type_name(mixed.object(type_, REC_TYPE))
+		const dep = emit_header_enum_deps__find(structs_named(
+			status_pool.at(status).structs,
+			strs.find_place(name),
+		))
+		if dep != 0 {
+			emit_header_enum_deps(dep, status, seen2)
+		}
+	}
+}
+
+pub func emit_header_enum_deps__find = (List<int> list, out int) {
+	var i = 0
+	while i < list.length; i += 1 {
+		const n = list.at_or(i, 0)
+		if !struct_node_pool.at(n).is_simple_type && !node_extra_pool.at(n).is_generic && !node_extra_pool.at(n).is_class {
+			return list.at_or(i, 0)
+		}
+	}
+	return 0
+}
+
+// Pull a struct field's enum-type dependency (header-internal ordering).
+pub func emit_struct_enum_field_dep = (int type_, int status) {
+	if type_pool.at(type_).is_ref || type_is_view(type_) == TRI_TRUE || type_is_array_heap(type_) == TRI_TRUE {
+		return
+	}
+	const name = mono_type_name(mixed.object(type_, REC_TYPE))
+	const dep_enum = layout_size_of_name__find(status_pool.at(status).enums, strs.find_place(name))
+	if dep_enum != 0 {
+		emit_enum_in_order(dep_enum, status)
+	}
+	// A bitset field (a `Perm?[]` element's wrapper slot, say) needs its
+	// typedef first too; the emission is idempotent.
+	const dep_bitset = emit_by_value_dep__find(
+		status_pool.at(status).bitsets,
+		strs.find_place(name),
+	)
+	if dep_bitset != 0 {
+		build_bitset_node(dep_bitset, status)
+	}
+}

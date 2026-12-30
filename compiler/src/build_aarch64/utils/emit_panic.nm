@@ -1,0 +1,60 @@
+import System
+import build_common
+import runtime
+
+// End the program with a message (its source text, escapes and all) on stderr,
+// and where in the program `start` is: a write syscall, then an exit (see asm_cold_panics.ts, which knows the shape).
+pub func emit_panic = (int status, string message, int start) {
+	var kept = ""
+	var message2 = message.copy()
+	const place_ = (if keep_some(
+		ref kept,
+		panic_place(status_pool.at(status).root, start),
+	) -> kept.copy() else -> strs.text(status_pool.at(status).inlined_at).copy())
+	message2 += place_suffix(place_)
+	const literal_ = "\"\{message2}\\n\""
+	const label = "_str_panic_\{label_text(message2)}"
+	const unused = dicts.set_id(
+		status_pool.at(status).strings,
+		strs.place(label),
+		strs.place(literal_),
+	)
+	emit_asm(status, "mov x0, #2\n")
+	emit_asm(status, "adr x1, \{label}\n")
+	emit_asm(status, "mov x2, #\{string_literal_length(literal_)}\n")
+	emit_asm(status, "mov x16, #4\n")
+	emit_asm(status, "svc #0x80\n")
+	if status_pool.at(status).debug != 0 && !has_text(place_) {
+		emit_asm(status, A64_PRINT_CALLER)
+	}
+	emit_asm(status, "mov x0, #1\n")
+	emit_asm(status, "mov x16, #1\n")
+	emit_asm(status, "svc #0x80\n")
+}
+
+// A message as part of a label, different for every message: a space is `__`,
+//  and any other character a label can't hold (or `_`) is its code, `_21_`.
+pub func label_text = (string message, out string) {
+	return label_text__replace(message, regex(960, "[^a-zA-Z0-9]", "g"))
+}
+
+pub func label_text__replace = (string text, int pattern, out string) {
+	var spans = List<int>()
+	var at = 0
+	var made = ""
+	var from = 0
+	while true {
+		const found = regexes.next_replaced(pattern, text, ref at, ref spans)
+		if found == 0 {
+			break
+		}
+		const lent_found = LentStrs(id = found)
+		const c_place = strs.place_at(found, 0)
+		const c = strs.text(c_place).copy()
+		made += text_slice(text, from, match_index(found))
+		made += (if c_place == N_2917 -> "__" else -> "_\{number_radix(code_at(c, 0), 16)}_")
+		from = match_index(found) + strs.at(found, 0).length
+	}
+	made += text_slice(text, from)
+	return made
+}
