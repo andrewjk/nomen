@@ -10,6 +10,7 @@ import {
 } from "../build_common/destroy_analysis.ts";
 import emission_label from "../build_common/emission_label.ts";
 import { direct_string_fields, owns_strings_uniformly } from "../build_common/has_string_fields.ts";
+import { mono_type_name } from "../build_common/mono_name.ts";
 import { resolve_struct_type } from "../build_common/mono_name.ts";
 import {
 	moved_variadic_elem_struct,
@@ -357,7 +358,7 @@ function init_fixed_array_field_default(
  * straight into the field slot. The slot holds the buffer while the elements
  * are built, since an element (`"a".copy()`) may call out. String literals
  * are copied in, so the field owns every slot and its destroy frees them all.
- * Returns false for an element type this doesn't lay out (struct elements).
+ * Returns false for an element type this doesn't lay out (enums with data).
  */
 function init_heap_array_literal_default(
 	field: any,
@@ -370,14 +371,19 @@ function init_heap_array_literal_default(
 		return false;
 	}
 	const is_string = t.name === "string";
-	if (!is_string && status.structs.find((s) => s.name === t.name && !s.is_simple_type)) {
-		return false;
-	}
-	if (!is_string && status.enums.some((e) => e.name === t.name && e.has_associated_data)) {
-		return false;
-	}
-	const elem_size = is_string ? 16 : aarch64_size(t.name);
 	const values = (field.value as { values: any[] }).values;
+	const struct_name = t.type_args?.length ? mono_type_name(t) : t.name;
+	const elem_struct = status.structs.find((s) => s.name === struct_name && !s.is_simple_type);
+	// (An empty array holds no elements, so any type will do.)
+	if (values.length > 0 && status.enums.some((e) => e.name === t.name && e.has_associated_data)) {
+		return false;
+	}
+	const is_inline_struct = !!elem_struct && !elem_struct.is_class;
+	const elem_size = is_string
+		? 16
+		: is_inline_struct
+			? get_struct_size(struct_name, status)
+			: aarch64_size(t.name);
 	emit_asm(status, `mov x0, #${8 + values.length * elem_size}\n`);
 	emit_malloc(status);
 	emit_asm(status, `mov x9, #${values.length}\n`);
@@ -393,6 +399,13 @@ function init_heap_array_literal_default(
 			if (!status.last_result_is_heap) emit_strdup(status);
 			emit_asm(status, `ldr x9, [${base_reg}, #${offset}]\n`);
 			emit_pair_store_to(status, "x9", at, "x0", "x1");
+		} else if (is_inline_struct) {
+			// x0 is the address of the fresh struct, which moves into the slot.
+			emit_asm(status, `ldr x9, [${base_reg}, #${offset}]\n`);
+			for (let w = 0; w < elem_size; w += 8) {
+				emit_asm(status, `ldr x10, [x0, #${w}]\n`);
+				emit_asm(status, `str x10, [x9, #${at + w}]\n`);
+			}
 		} else {
 			emit_asm(status, `ldr x9, [${base_reg}, #${offset}]\n`);
 			emit_typed_store(status, "x0", "x9", at, elem_size);

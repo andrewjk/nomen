@@ -113,3 +113,24 @@ for x of r {
 	"owning_array_return",
 	["2 7", "abc 1", " 0"].join("\n") + "\n",
 );
+
+batch.test(
+	"a field's default can be an array of structs",
+	`
+mv struct Part {
+	mv s = "hi"
+	mv l = List<int>()
+}
+mv struct D {
+	pub var Array<List<int>> lists = []
+	pub var Array<Part> items = [Part(), Part()]
+}
+const d = D()
+Console.write_line("\\{d.lists.length} \\{d.items.length}")
+for i of d.items {
+	Console.write_line("\\{i.s} \\{i.l.length}")
+}
+`,
+	"owning_array_field_default",
+	["0 2", "hi 0", "hi 0"].join("\n") + "\n",
+);
