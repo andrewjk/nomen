@@ -90,6 +90,7 @@ import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 import mv_owns_flag_decl from "./utils/mv_owns_flag.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
+import { has_moved_flag } from "./utils/struct_global.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import type_from_value_node from "./utils/type_from_value_node.ts";
 import { c_materialize_view_string, c_view_string_arg, is_view_value } from "./utils/view_value.ts";
@@ -1173,20 +1174,11 @@ function build_declaration(
 			// (see c_mv_owns_flags) — otherwise that path leaked the struct's
 			// string fields (the `#init`-strdup'd default). Mirrors the
 			// aarch64 backend's mv_owns_flag.
-			const mv_decl_struct = node.type?.name
-				? status.structs.find(
-						(s) => s.name === mono_type_name(node.type) && !s.is_simple_type && !s.is_generic,
-					)
-				: undefined;
-			if (
-				mv_decl_struct?.is_owning === true &&
-				!mv_decl_struct.name.startsWith("_Tuple_") &&
-				!mv_decl_struct.name.startsWith("_Anon_") &&
-				!node.type.is_nullable &&
-				struct_needs_destroy_by_name(mv_decl_struct.name, status)
-			) {
-				const flag = `_mv_owns_${safe_name}`;
-				status.code += mv_owns_flag_decl(flag);
+			// A global's is at file scope (utils/struct_global.ts).
+			if (has_moved_flag(node, status)) {
+				const global = node.is_module_init ? status.struct_globals?.get(node.name) : undefined;
+				const flag = global?.flag ?? `_mv_owns_${safe_name}`;
+				if (!global) status.code += mv_owns_flag_decl(flag);
 				if (!status.c_mv_owns_flags) status.c_mv_owns_flags = new Map();
 				status.c_mv_owns_flags.set(node.name, flag);
 			}

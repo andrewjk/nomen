@@ -85,6 +85,7 @@ import { begin_code_scratch, end_code_scratch } from "./utils/code_scratch.ts";
 import { heap_array_ref_arg } from "./utils/decaying_array_arg.ts";
 import emit_allocations from "./utils/emit_allocations.ts";
 import { emit_string_global_store } from "./utils/string_global.ts";
+import { struct_global_named } from "./utils/struct_global.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import {
 	trait_array_field_lvalue,
@@ -2034,7 +2035,13 @@ function build_assignment_inner(
 		// Search every scope frame — the LHS may be declared in an outer
 		// scope when the reassignment sits inside an if/loop branch.
 		const lhs_hit = find_decl_in_c_scopes(status, lhs_name);
-		const lhs_decl = lhs_hit ? lhs_hit.frame[lhs_hit.index] : undefined;
+		const lhs_global = struct_global_named(lhs_name, status);
+		const lhs_decl = lhs_hit ? lhs_hit.frame[lhs_hit.index] : lhs_global?.decl;
+		// The new value belongs to another variable, so it isn't freed here.
+		const disown = () => {
+			if (lhs_global) (status.pending_mv_owns_sets ??= []).push(`${lhs_global.flag} = 1;`);
+			else if (lhs_hit) lhs_hit.frame.splice(lhs_hit.index, 1);
+		};
 		if (lhs_decl) {
 			const lhs_struct = lhs_decl.type?.name
 				? structs_named(status.structs, lhs_decl.type.name).find(
@@ -2277,14 +2284,14 @@ function build_assignment_inner(
 						// scope-exit doesn't double-free the shared (aliased)
 						// buffer.
 						if (needs_destroy) emit_displaced_destroys(status, struct_type!, lhs_name);
-						if (lhs_hit) lhs_hit.frame.splice(lhs_hit.index, 1);
+						disown();
 					} else {
 						// Method/func call that references `lhs` as an argument
 						// (`k = f(k)` returning `k` by value): eagerly freeing the
 						// old value would be a use-after-free (the RHS reads it).
 						// Drop the variable (original safe behaviour) — the
 						// result aliases `lhs`'s buffer, so no scope-exit free.
-						if (lhs_hit) lhs_hit.frame.splice(lhs_hit.index, 1);
+						disown();
 					}
 				}
 			}

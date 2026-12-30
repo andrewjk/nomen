@@ -6,6 +6,7 @@ import { free_scoped_declarations } from "../build_auto_free.ts";
 import type BuildStatus from "../BuildStatus.ts";
 import type { ScopeArrays } from "../BuildStatus.ts";
 import c_function_name from "./c_function_name.ts";
+import { struct_global_named } from "./struct_global.ts";
 
 /**
  * Begin a new C scope frame: allocate a fresh declarations array, push it onto
@@ -100,9 +101,13 @@ export function splice_decl_from_c_scopes(
 		(status.pending_mv_owns_sets ??= []).push(`${flag} = 0;`);
 		return hit.frame[hit.index];
 	}
-	// So does a `mv` struct with a moved flag, when a nested block moves it.
+	// So does a `mv` struct with a moved flag, when a nested block moves it, or
+	// when it's a global, which any function may give a new value.
 	const decl = hit.frame[hit.index];
-	const on_every_path = hit.frame === status.scoped_declarations && !decl.type.is_nullable;
+	const on_every_path =
+		hit.frame === status.scoped_declarations &&
+		!decl.type.is_nullable &&
+		!struct_global_named(name, status);
 	const moved = on_every_path ? undefined : mark_struct_moved(decl, status);
 	if (moved) {
 		(status.pending_mv_owns_sets ??= []).push(moved);

@@ -7,6 +7,7 @@ import FunctionNode from "../nodes/FunctionNode.ts";
 import StructNode from "../nodes/StructNode.ts";
 import TraitNode from "../nodes/TraitNode.ts";
 import Type from "../nodes/Type.ts";
+import type { StructGlobal } from "./utils/struct_global.ts";
 
 /** The name-keyed ownership trackers as they were when a frame was entered,
  *  by tracker. */
@@ -468,6 +469,8 @@ export default interface BuildStatus {
 	/** aarch64: root `var string` globals, whose module storage holds the
 	 *  16-byte fat pair (every store to one writes both halves). */
 	string_globals?: Set<string>;
+	/** C: root `var` globals that own a struct value (utils/struct_global.ts). */
+	struct_globals?: Map<string, StructGlobal>;
 	/**
 	 * `ref` class parameters, emitted as double pointers (`struct T **`). The
 	 * call site passes the address of the caller's pointer slot so the callee

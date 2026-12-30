@@ -529,3 +529,71 @@ pub func main = () {
 	{ raw: true, alone: true },
 );
 
+// Only main freed what a global held, so a list it was given in another function
+// stayed allocated once the global was given a new one.
+batch.test(
+	"a global list given a new value in a function frees the old one",
+	`import System
+
+mv struct Pair {
+	pub mv string name
+	pub mv items = List<int>()
+}
+
+var shared = List<int>()
+var seen = Set<int>()
+var pairs = List<Box<Pair>>()
+var pair = Pair("first".copy())
+
+struct Filler {
+	pub var int size
+
+	pub func fill = (self) {
+		shared = List<int>()
+		shared.push(self.size)
+	}
+}
+
+func make = (int n, out List<int>) {
+	var list = List<int>()
+	list.push(n)
+	return list
+}
+
+func reset = (int n) {
+	shared = List<int>()
+	shared.push(n)
+	seen = Set<int>()
+	seen.add(n)
+	pairs = List<Box<Pair>>()
+	pairs.push(Box<Pair>(Pair("boxed".copy())))
+	pair = Pair("pair \\{n}")
+	pair.items.push(n)
+	shared = make(shared.length)
+	shared = shared.copy()
+	var mine = make(n)
+	mine.push(n)
+	shared = mv mine
+}
+
+func take = (mv List<int> list, out int) => list.length
+
+func give = (out int) => take(mv shared)
+
+pub func main = () {
+	const filler = Filler(4)
+	var total = 0
+	for i of 0..5 {
+		reset(i)
+		if i % 2 == 0 {
+			total += give()
+		}
+		reset(i)
+		filler.fill()
+	}
+	Console.write_line("\\{total} \\{shared.length} \\{seen.length} \\{pairs.length} \\{pair.name}")
+}`,
+	"global_struct_reassigned",
+	"6 1 1 1 pair 4\n",
+	{ raw: true, alone: true },
+);

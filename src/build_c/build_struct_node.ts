@@ -51,7 +51,8 @@ import { pointer_element_c_type } from "./build_index_node.ts";
 import build_node from "./build_node.ts";
 import { is_owned_heap_temp } from "./build_operation_node.ts";
 import build_parameter_node from "./build_parameter_node.ts";
-import { ensure_weak_runtime, ensure_runtime_for_method } from "./build_spawn_node.ts";
+import { ensure_weak_runtime } from "./build_spawn_node.ts";
+import { ensure_runtime_for_method } from "./build_spawn_node.ts";
 import { build_struct_body_to_header } from "./build_struct_body.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_method_body_from_nir } from "./emit_nir.ts";
@@ -74,6 +75,7 @@ import {
 } from "./utils/owning_buffer_specialize.ts";
 import { begin_ref_string_entries } from "./utils/ref_string_args.ts";
 import scan_borrow_only_strings from "./utils/scan_borrow_only_strings.ts";
+import { global_moved_flags } from "./utils/struct_global.ts";
 import { try_emit_boxed_trait_arg_c } from "./utils/trait_box.ts";
 import {
 	is_inline_array_field,
@@ -198,7 +200,7 @@ function emit_struct_node(node: StructNode, status: BuildStatus) {
 			// It can be emitted mid-way through another function (a generic
 			// mono's `#init`), and that function's `var v` flag answered the
 			// init's own `v` — `_mv_owns_v = 1;` with no declaration here.
-			const restore_ownership_maps = reset_name_keyed_ownership(status);
+			const restore_ownership_maps = reset_name_keyed_ownership(status, node.is_library);
 			if (is_class) {
 				status.code += `struct ${node.name}* self = malloc(sizeof(struct ${node.name}));\n`;
 			} else {
@@ -765,7 +767,10 @@ function emit_struct_node(node: StructNode, status: BuildStatus) {
  * key are per-function locals); returns the restore. Mirrors the reset
  * block in build_struct_functions / build_function_node.
  */
-function reset_name_keyed_ownership(status: BuildStatus): () => void {
+function reset_name_keyed_ownership(
+	status: BuildStatus,
+	is_library: boolean | undefined,
+): () => void {
 	const saved = {
 		c_mv_owns_flags: status.c_mv_owns_flags,
 		c_alias_owns_flags: status.c_alias_owns_flags,
@@ -780,7 +785,7 @@ function reset_name_keyed_ownership(status: BuildStatus): () => void {
 		moved_string_vars: status.moved_string_vars,
 		owned_string_vars: status.owned_string_vars,
 	};
-	status.c_mv_owns_flags = new Map();
+	status.c_mv_owns_flags = global_moved_flags(status, is_library);
 	status.c_alias_owns_flags = new Map();
 	status.alias_decl_frames = new Map();
 	status.class_alias_vars = new Set();
@@ -1075,7 +1080,7 @@ function build_struct_functions(
 		// declaration in its frame — an undeclared-identifier compile error
 		// of the generated C. Variables cannot be shared across functions.
 		const old_mv_owns_flags = status.c_mv_owns_flags;
-		status.c_mv_owns_flags = new Map();
+		status.c_mv_owns_flags = global_moved_flags(status, node.is_library);
 		const old_alias_owns_flags = status.c_alias_owns_flags;
 		status.c_alias_owns_flags = new Map();
 		const old_alias_decl_frames = status.alias_decl_frames;
