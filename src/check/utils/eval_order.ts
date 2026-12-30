@@ -17,6 +17,7 @@ import check_node from "../check_node.ts";
 import type CheckStatus from "../CheckStatus.ts";
 import type StackValue from "../StackValue.ts";
 import { ungroup } from "./hoist_array_temp.ts";
+import { INTERP_PREFIX } from "./interp_arg_kinds.ts";
 import { is_owning_struct_type } from "./ownership.ts";
 import { place_of } from "./param_aliasing.ts";
 import { clone_type } from "./tuple_struct.ts";
@@ -62,6 +63,11 @@ function add_root(node: BaseNode | undefined, writes: Writes, status: CheckStatu
 	}
 }
 
+/** Whether `call` is what `"\{x}"` becomes. (Its values' own calls are inside it.) */
+function is_interpolation(call: FunctionCallNode | AccessFunctionCallNode): boolean {
+	return call.node_type === "func_call" && call.name.startsWith(INTERP_PREFIX);
+}
+
 function collect_writes(node: BaseNode, writes: Writes, status: CheckStatus): void {
 	// Creating a lambda runs nothing.
 	if (node.node_type === "func") return;
@@ -69,9 +75,10 @@ function collect_writes(node: BaseNode, writes: Writes, status: CheckStatus): vo
 		const call = node as FunctionCallNode | AccessFunctionCallNode;
 		for (const i of call.ref_param_indices ?? []) add_root(call.params[i], writes, status);
 		const func: FunctionNode | undefined = call.resolved_function;
-		// A System function can't reach a program's globals. (A closure copies
-		// the locals it captures, so globals are all it can write too.)
-		if (!func?.is_library) writes.globals = true;
+		// A System function can't reach a program's globals, and `"\{x}"` only
+		// reads its values. (A closure copies the locals it captures, so
+		// globals are all it can write too.)
+		if (!func?.is_library && !is_interpolation(call)) writes.globals = true;
 	}
 	if (node.node_type === "access") {
 		const access = node as AccessNode;

@@ -3,6 +3,7 @@ import type BaseNode from "../../nodes/BaseNode.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import build_node from "../build_node.ts";
+import { build_string_append } from "../build_operation_node.ts";
 import type BuildStatus from "../BuildStatus.ts";
 import c_function_name from "./c_function_name.ts";
 
@@ -69,6 +70,8 @@ export function emit_string_global_store(
 ): void {
 	const c_name = c_function_name(name);
 	const flag = string_global_owns_flag(name);
+	const own = `if (!${flag}) { ${c_name} = nomen_str_dup(${c_name}); ${flag} = 1; }\n`;
+	if (build_string_append(value, c_name, status, own)) return;
 	const ownership = value_ownership(value);
 	const id = (status.label_counter = (status.label_counter ?? 0) + 1);
 	const temp = `_nm_g_${id}`;

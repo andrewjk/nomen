@@ -811,6 +811,38 @@ function build_operation_node_inner(node: OperationNode, status: BuildStatus) {
 }
 
 /**
+ * Emit `target += rhs` for a string `target` that owns its bytes, growing them
+ * in place. `value` is what is stored: only `target + rhs` qualifies, and
+ * nothing is emitted for anything else. `own` makes `target` own its bytes
+ * where it might not yet.
+ */
+export function build_string_append(
+	value: BaseNode,
+	target: string,
+	status: BuildStatus,
+	own = "",
+): boolean {
+	const node = value as OperationNode;
+	if (
+		node.node_type !== "op" ||
+		node.op !== "+" ||
+		node.type?.name !== "string" ||
+		node.operator_func?.struct_name !== "string"
+	)
+		return false;
+	const saved = begin_code_scratch(status);
+	build_operand(node.left_value, status);
+	if (end_code_scratch(status, saved) !== target) return false;
+	const temp = `_append_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
+	status.code += `{\nnomen_string ${temp} = `;
+	build_operand(node.right_value, status);
+	status.code += `;\n${own}${target} = nomen_str_append(${target}, ${temp});\n`;
+	if (is_owned_heap_temp(node.right_value, status)) status.code += `free(${temp}.ptr);\n`;
+	status.code += `}\n`;
+	return true;
+}
+
+/**
  * Whether an operand produces a fresh heap string that is safe to free once a
  * string operator has consumed it: a nested string op (`a + b`), a string
  * interpolation, a `*_to_string` call, or a call registered in
