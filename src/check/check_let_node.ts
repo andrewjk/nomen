@@ -126,6 +126,9 @@ export default function check_let_node(node: LetNode, status: CheckStatus) {
 		if (func.return_type.name) {
 			if (func.return_type.name !== "?") {
 				const value_type = type_from_value_node(node.value, status);
+				// A function that returns nothing has the type `void` once a bare
+				// `return` in it has been checked, and until then no type.
+				if (!value_type.name && func.return_type.name === "void") return;
 				const value_str = coercion_value(node.value, status, func.return_type);
 				const error_pos = node.value.node_type === "grouped" ? node.start + 2 : node.value.start;
 				check_type_and_value_match(
