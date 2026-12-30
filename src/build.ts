@@ -131,40 +131,20 @@ import { zero_branch_lines } from "./build_aarch64/asm_zero_branch.ts";
 import { reset_access_temp_counter } from "./build_aarch64/build_access_node.ts";
 import { reset_assign_join_counter } from "./build_aarch64/build_assignment_node.ts";
 import { reset_decl_const_counters } from "./build_aarch64/build_declaration_node.ts";
-import {
-	reset_label_counter as reset_for_label_counter,
-} from "./build_aarch64/build_for_loop_node.ts";
-import {
-	reset_temp_counter as reset_func_call_temp_counter,
-} from "./build_aarch64/build_function_call_node.ts";
-import {
-	reset_label_counter as reset_func_label_counter,
-} from "./build_aarch64/build_function_node.ts";
-import {
-	reset_label_counter as reset_if_label_counter,
-} from "./build_aarch64/build_if_else_node.ts";
+import { reset_label_counter as reset_for_label_counter } from "./build_aarch64/build_for_loop_node.ts";
+import { reset_temp_counter as reset_func_call_temp_counter } from "./build_aarch64/build_function_call_node.ts";
+import { reset_label_counter as reset_func_label_counter } from "./build_aarch64/build_function_node.ts";
+import { reset_label_counter as reset_if_label_counter } from "./build_aarch64/build_if_else_node.ts";
 import { reset_inline_counter } from "./build_aarch64/build_inline_method.ts";
-import {
-	reset_label_counter as reset_match_label_counter,
-} from "./build_aarch64/build_match_node.ts";
+import { reset_label_counter as reset_match_label_counter } from "./build_aarch64/build_match_node.ts";
 import build_aarch64_node from "./build_aarch64/build_node.ts";
-import {
-	reset_string_counter as reset_op_string_counter,
-} from "./build_aarch64/build_operation_node.ts";
+import { reset_string_counter as reset_op_string_counter } from "./build_aarch64/build_operation_node.ts";
 import { reset_static_literal_counter } from "./build_aarch64/build_return_node.ts";
-import {
-	ensure_concurrency_runtime_a64,
-	ensure_weak_runtime_a64,
-} from "./build_aarch64/build_spawn_node.ts";
-import {
-	reset_label_counter as reset_switch_label_counter,
-} from "./build_aarch64/build_switch_node.ts";
-import {
-	reset_string_counter as reset_value_string_counter,
-} from "./build_aarch64/build_value_node.ts";
-import {
-	reset_label_counter as reset_while_label_counter,
-} from "./build_aarch64/build_while_loop_node.ts";
+import { ensure_concurrency_runtime_a64 } from "./build_aarch64/build_spawn_node.ts";
+import { ensure_weak_runtime_a64 } from "./build_aarch64/build_spawn_node.ts";
+import { reset_label_counter as reset_switch_label_counter } from "./build_aarch64/build_switch_node.ts";
+import { reset_string_counter as reset_value_string_counter } from "./build_aarch64/build_value_node.ts";
+import { reset_label_counter as reset_while_label_counter } from "./build_aarch64/build_while_loop_node.ts";
 import { add_aarch64_debug_info } from "./build_aarch64/debug_dwarf.ts";
 import { lift_functions_lines, stack_balance_errors_from_lift } from "./build_aarch64/lift_asm.ts";
 import { reset_neon_counter } from "./build_aarch64/neon_emit.ts";
@@ -225,7 +205,6 @@ import type MatchNode from "./nodes/MatchNode.ts";
 import RawNode from "./nodes/RawNode.ts";
 import type RootNode from "./nodes/RootNode.ts";
 import type BuildResult from "./types/BuildResult.ts";
-
 
 /** Labels of the program's own (non-library) top-level functions, and the
  *  label prefixes of its structs' methods (`Point_` for `Point.len`). */
@@ -1686,7 +1665,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			// In audit mode wrap_c_allocators rewrites strdup/malloc to the
 			// nomen_*_wrap counters — declare them before use (the definitions
 			// live in audit_runtime.o, linked separately).
-			(options.audit ? `void *nomen_strdup_wrap(const char *);\n` : "") +
+			(options.audit
+				? `void *nomen_strdup_wrap(const char *);\nvoid *nomen_realloc_wrap(void *, __SIZE_TYPE__);\n`
+				: "") +
 			C_EMPTY_STRING_RUNTIME +
 			`static nomen_string nomen_str_dup(nomen_string s) {\n` +
 			`\tif (!s.ptr) return s;\n` +
@@ -1701,6 +1682,21 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 			`\tnomen_string r = { nomen_string_malloc(s.len + 1), s.len };\n` +
 			`\tmemcpy(r.ptr, s.ptr, s.len);\n` +
 			`\tr.ptr[s.len] = 0;\n` +
+			`\treturn r;\n` +
+			`}\n` +
+			// `s += t`: grow the block `s` owns, where a new one would copy all
+			// of it each time. `t` may lie inside `s`.
+			`__attribute__((unused)) static nomen_string nomen_str_append(nomen_string s, nomen_string t) {\n` +
+			`\tif (t.len == 0) return s;\n` +
+			`\tint inside = t.ptr >= s.ptr && t.ptr < s.ptr + s.len;\n` +
+			`\tlong long at = inside ? t.ptr - s.ptr : 0;\n` +
+			// (A long string grows by doubling, or most appends would move it:
+			// asking for the size a block already has costs nothing.)
+			`\tunsigned long long size = s.len + t.len + 1;\n` +
+			`\tif (size > 65536) size = 1ULL << (64 - __builtin_clzll(size - 1));\n` +
+			`\tnomen_string r = { (char*)realloc(s.ptr, size), s.len + t.len };\n` +
+			`\tmemcpy(r.ptr + s.len, inside ? r.ptr + at : t.ptr, t.len);\n` +
+			`\tr.ptr[r.len] = 0;\n` +
 			`\treturn r;\n` +
 			`}\n` +
 			// A literal returned through a plain `out` (see

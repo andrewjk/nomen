@@ -70,7 +70,7 @@ import {
 } from "./build_auto_free.ts";
 import { closure_registrations } from "./build_declaration_node.ts";
 import build_node from "./build_node.ts";
-import { is_owned_heap_temp } from "./build_operation_node.ts";
+import { build_string_append, is_owned_heap_temp } from "./build_operation_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_expr_from_nir } from "./emit_nir.ts";
 import c_function_name from "./utils/c_function_name.ts";
@@ -1150,6 +1150,11 @@ function build_assignment_inner(
 			// a string argument) are statements: surface them before the
 			// braced store, or they land inside the temp's initializer.
 			if (!rhs_is_null_value) emit_allocations(node.right_value, status);
+			if (old_was_heap && build_string_append(node.right_value, field_access, status)) {
+				if (!target_struct.is_class && !target_struct.is_owning)
+					(status.heap_string_fields ??= new Set()).add(tracked_key);
+				return;
+			}
 			// A branching RHS is a C `switch` statement, not an expression —
 			// it cannot ride as the temp's initializer. Declare the temp bare
 			// and join the branches into it through return_assign, every
@@ -1859,6 +1864,15 @@ function build_assignment_inner(
 						status.heap_strings.add(lhs_name);
 						return;
 					}
+					if (
+						!rhs_is_view &&
+						build_string_append(node.right_value, c_function_name(lhs_name), status)
+					) {
+						// (Reading it means it wasn't moved out, but a loop's flag may be stale.)
+						const flag = status.c_mv_owns_flags?.get(lhs_name);
+						if (flag) status.code += `${flag} = 0;\n`;
+						return;
+					}
 					status.code += `nomen_string ${temp} = `;
 					if (rhs_is_view) {
 						c_materialize_view_string(node.right_value, status);
@@ -2330,6 +2344,14 @@ function build_assignment_inner(
 				// materialize the new value into a temp first, then swap.
 				// No runtime owns-flag: with the item a pointer to the slot
 				// itself, the store is immediate — there is nothing deferred.
+				const saved = begin_code_scratch(status);
+				build_node(node.left_value, status);
+				const slot = end_code_scratch(status, saved);
+				// The caller's own string stays the caller's: append to a copy.
+				const own = entry
+					? `if ((${slot}).ptr == ${entry}) ${slot} = nomen_str_dup(${slot});\n`
+					: "";
+				if (build_string_append(node.right_value, slot, status, own)) return;
 				const tmp = `_store_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 				status.code += `nomen_string ${tmp} = `;
 				emit_value();
@@ -2430,6 +2452,7 @@ function build_assignment_inner(
 			!lhs_type.is_array &&
 			lhs_type.name === "string"
 		) {
+			if (build_string_append(node.right_value, `*${c_function_name(lhs_name)}`, status)) return;
 			const fresh_heap = is_owned_heap_temp(node.right_value, status);
 			const tmp = `_store_${(status.label_counter = (status.label_counter ?? 0) + 1)}`;
 			status.code += `nomen_string ${tmp} = `;

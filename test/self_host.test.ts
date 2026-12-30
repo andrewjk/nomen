@@ -466,3 +466,66 @@ pub func main = () {
 	{ raw: true, alone: true },
 );
 
+// `+=` grows the string's own block in C, so it must own one first, and what is
+// added may lie inside it.
+batch.test(
+	"a string appended to keeps what it lent and what it was",
+	`import System
+
+mv struct Holder {
+	pub mv code = ""
+
+	pub func add = (ref self { code }, string more) {
+		self.code += more
+		self.code += "\\{more}!"
+	}
+}
+
+mv struct Plain {
+	pub mv name = ""
+}
+
+mv struct Page {
+	pub mv text = "page"
+}
+
+var all = "all"
+
+func grow = (ref string to) {
+	to += "-more"
+	to += to
+}
+
+pub func main = () {
+	var a = ""
+	var h = Holder()
+	var p = Plain()
+	var c = Page()
+	for i of 0..3 {
+		a += "x\\{i}"
+		h.code += "y\\{i}"
+		h.add("z")
+		p.name += "q\\{i}"
+		p.name += "r"
+		c.text += "s"
+		all += "t\\{i}"
+		all += "u"
+		all += h.code
+	}
+	a += a
+	if a.length > 3 {
+		a += a.slice(1, 3)
+	}
+	a = a + "." + a
+	a += ""
+	h.code += h.code
+	grow(ref a)
+	grow(ref h.code)
+	grow(ref all)
+	Console.write_line("\\{a} \\{h.code} \\{p.name} \\{c.text} \\{all}")
+}`,
+	"string_append_in_place",
+	"x0x1x2x0x1x20x.x0x1x2x0x1x20x-morex0x1x2x0x1x20x.x0x1x2x0x1x20x-more y0zz!y1zz!y2zz!y0zz!y1zz!y2zz!-morey0zz!y1zz!y2zz!y0zz!y1zz!y2zz!-more q0rq1rq2r pagesss allt0uy0zz!t1uy0zz!y1zz!t2uy0zz!y1zz!y2zz!-moreallt0uy0zz!t1uy0zz!y1zz!t2uy0zz!y1zz!y2zz!-more\n",
+	{ raw: true, alone: true },
+);
+
