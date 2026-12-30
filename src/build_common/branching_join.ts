@@ -66,6 +66,28 @@ export default function branching_join(
 	return { kind: "word", mono_name: mono };
 }
 
+/**
+ * What `at = if …` stores, where `at` is a `ref` parameter or the borrow of an
+ * element: a value of the type referred to. A branch fills a temp with it
+ * first, and the temp is then stored through the reference as any value is.
+ */
+export function referenced_type(
+	name: string,
+	type: Type | undefined,
+	status: BuildStatus,
+): Type | undefined {
+	if (!type || type.is_nullable) return undefined;
+	const param = status.current_function?.params.find((p) => p.name === name);
+	if (!param?.is_ref && !param?.type.is_ref) {
+		if (!status.function_ref_params?.has(name) && !status.ref_slot_vars?.has(name))
+			return undefined;
+		// On aarch64 a local with a handle to a `Box` is in there too.
+		const mono = mono_type_name(type);
+		if (structs_named(status.structs, mono).some((s) => s.is_class)) return undefined;
+	}
+	return Object.assign(new Type(type.name), type, { is_ref: undefined });
+}
+
 /** Whether the node is one of the branch-expression forms a join lowers. */
 export function is_branch_expression(node: { node_type: string }): boolean {
 	return node.node_type === "match" || node.node_type === "switch" || node.node_type === "if";

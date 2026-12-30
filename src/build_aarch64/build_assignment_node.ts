@@ -7,6 +7,7 @@ import type_from_value_node from "../build_c/utils/type_from_value_node.ts";
 import branching_join, {
 	branch_values_all_non_null,
 	is_branch_expression,
+	referenced_type,
 	uniform_branch_conformer,
 } from "../build_common/branching_join.ts";
 import {
@@ -52,8 +53,8 @@ import type ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import AssignmentNode from "../nodes/AssignmentNode.ts";
 import BaseNode from "../nodes/BaseNode.ts";
 import { child_nodes } from "../nodes/child_nodes.ts";
-import { owns_its_closures } from "../nodes/DeclarationNode.ts";
 import type DeclarationNode from "../nodes/DeclarationNode.ts";
+import { owns_its_closures } from "../nodes/DeclarationNode.ts";
 import FunctionCallNode from "../nodes/FunctionCallNode.ts";
 import IndexNode from "../nodes/IndexNode.ts";
 import NullAccessNode from "../nodes/NullAccessNode.ts";
@@ -70,10 +71,8 @@ import { build_constructor_params, builds_as_call } from "./build_declaration_no
 import { boxable_value_struct_arg, emit_box_value_struct_arg } from "./build_function_call_node.ts";
 import build_node from "./build_node.ts";
 import { emit_null_chain_value_a64, has_null_chain_a64 } from "./build_null_chain_value.ts";
+import { emit_sized_wrap, is_owned_heap_temp, load_nullable_has } from "./build_operation_node.ts";
 import {
-	emit_sized_wrap,
-	is_owned_heap_temp,
-	load_nullable_has,
 	alloc_float_tree_temp,
 	build_float_tree,
 	build_int_tree,
@@ -86,7 +85,8 @@ import {
 import { emit_typed_store } from "./build_struct_node.ts";
 import { emit_expr_from_nir } from "./emit_nir.ts";
 import aarch64_size from "./utils/aarch64_size.ts";
-import { emit_malloc, emit_free, emit_strdup } from "./utils/audit.ts";
+import { emit_malloc } from "./utils/audit.ts";
+import { emit_free, emit_strdup } from "./utils/audit.ts";
 import {
 	all_scope_frames,
 	anchor_heap_pointer,
@@ -1621,6 +1621,7 @@ function build_assignment_inner(
 		"",
 		node.left_value.node_type === "value" ? (node.left_value as ValueNode).value : undefined,
 	);
+	if (build_branch_into_ref(node, status)) return;
 	// Assignment-position branching RHS (`x = match/switch/if …` — try/catch
 	// desugars to a match). A branch expression assigns each arm's value
 	// through the return_assign join (build_let_node) instead of leaving it
@@ -4673,6 +4674,50 @@ function emit_ref_fixed_array_store(node: AssignmentNode, status: BuildStatus): 
 	emit_asm(status, `bl _memcpy\n`);
 	if (owned) {
 		emit_asm(status, `ldr x0, [sp], #16\n`);
+		emit_free(status);
+	}
+	return true;
+}
+
+/** `at = if …` through a reference: the branch fills a temp, which is then stored. */
+function build_branch_into_ref(node: AssignmentNode, status: BuildStatus): boolean {
+	if (node.operator || node.swap || node.left_value.node_type !== "value") return false;
+	if (!is_branch_expression(node.right_value)) return false;
+	const name = (node.left_value as ValueNode).value;
+	const type = referenced_type(name, type_from_value_node(node.left_value), status);
+	const join = branching_join(type, status);
+	if (!type || !join) return false;
+	let size = 8;
+	if (join.kind === "string") size = 16;
+	if (join.kind === "struct") {
+		size = join.is_enum_data
+			? get_enum_size(join.mono_name, status)
+			: get_struct_size(join.mono_name, status);
+	}
+	const temp = `_through_${assign_join_counter++}`;
+	status.stack_offsets!.set(temp, allocate_stack_space(status, size));
+	const old_return_assign = status.return_assign;
+	const old_return_assign_size = status.return_assign_size;
+	const old_return_assign_struct_size = status.return_assign_struct_size;
+	const old_join_owned = status.join_needs_owned_string;
+	status.return_assign = temp;
+	status.return_assign_size = size;
+	if (join.kind === "struct") status.return_assign_struct_size = size;
+	if (join.kind === "string") status.join_needs_owned_string = true;
+	build_node(node.right_value, status);
+	status.join_needs_owned_string = old_join_owned;
+	status.return_assign = old_return_assign;
+	status.return_assign_size = old_return_assign_size;
+	status.return_assign_struct_size = old_return_assign_struct_size;
+	ensure_newline(status);
+	const value = new ValueNode(node.right_value.start, temp, type);
+	value.is_moved = join.kind === "struct" || !!is_struct_type(type, status);
+	(status.variable_types ??= new Map()).set(temp, type);
+	build_assignment_node(new AssignmentNode(node.start, node.left_value, value), status);
+	if (join.kind === "string") {
+		// The store copied it.
+		ensure_newline(status);
+		emit_var_load(status, "x0", temp, 8);
 		emit_free(status);
 	}
 	return true;
