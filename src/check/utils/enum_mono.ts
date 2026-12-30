@@ -1,6 +1,8 @@
 import add_error from "../../add_error.ts";
 import { in_place_arg_tree_ok } from "../../build_common/in_place_push.ts";
 import { mono_type_name } from "../../build_common/mono_name.ts";
+import type AccessFieldNode from "../../nodes/AccessFieldNode.ts";
+import type AccessNode from "../../nodes/AccessNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
 import DeclarationNode from "../../nodes/DeclarationNode.ts";
 import EnumNode from "../../nodes/EnumNode.ts";
@@ -246,6 +248,7 @@ export function enforce_case_payload_ownership(
 			}
 			continue;
 		}
+		if (names_enum_case(arg, payload_enum)) continue;
 		// A bare FIELD READ of a mv payload (`Option.some(self.item)`)
 		// is a copy of the field's value — the payload would share the
 		// field's owned state. Same rule as the declaration side: transfer
@@ -276,6 +279,18 @@ export function enforce_case_payload_ownership(
 			if (!node.move_param_indices.includes(i)) node.move_param_indices.push(i);
 		}
 	}
+}
+
+/** Whether `arg` is a fresh case value (`E.missing`), not a field of a variable. */
+function names_enum_case(arg: BaseNode, payload_enum: EnumNode | undefined): boolean {
+	if (arg.node_type !== "access" || !payload_enum) return false;
+	const { target, access } = arg as AccessNode;
+	return (
+		target.node_type === "value" &&
+		(target as ValueNode).value === payload_enum.name &&
+		access.node_type === "access_field" &&
+		payload_enum.cases.some((c) => c.name === (access as AccessFieldNode).name)
+	);
 }
 
 /**
