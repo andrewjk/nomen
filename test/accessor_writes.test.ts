@@ -65,6 +65,36 @@ pub func main = () {
 	);
 });
 
+test("a store into a call's result is an error", () => {
+	const messages = errors(`
+import System
+
+struct Point {
+	var n = 1
+}
+
+struct Shape {
+	var point = Point()
+
+	func spot = (self, out Point) => self.point
+	func count = (self, out int) => self.point.n
+}
+
+func five = (out int) => 5
+
+pub func main = () {
+	var shape = Shape()
+	shape.count() = 4
+	shape.count() += 4
+	shape.spot().n = 5
+	five() = 6
+}
+`);
+	const lost = (call: string) =>
+		`Cannot assign to the result of '${call}(...)': it is a new value, so the change would be lost`;
+	expect(messages).toEqual([lost(".count"), lost(".count"), lost(".spot"), lost("five")]);
+});
+
 test("an array's own at stays writable by ref", () => {
 	const messages = errors(`
 import System
