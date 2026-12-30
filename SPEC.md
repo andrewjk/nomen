@@ -714,6 +714,28 @@ struct Meter {
 }
 ```
 
+`#init` can assign two fields that a constraint compares in either order. The constraint
+is checked when the second gets its value:
+
+```
+struct Window {
+    var int low
+    var int high: high >= low
+
+    func #init = (ref self, bool is_wide) {
+        if is_wide {
+            self.high = 100
+            self.low = 0       // OK — 100 >= 0
+        } else {
+            self.low = 40
+            self.high = 60     // OK — 60 >= 40
+        }
+    }
+}
+```
+
+Between the two, it can't call a method or function that uses either field.
+
 #### Variable Constraints
 
 A variable's constraint is checked when it is initialized and again on each write. A compound assignment is checked on its result:

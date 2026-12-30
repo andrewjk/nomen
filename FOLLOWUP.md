@@ -1003,8 +1003,6 @@ done yet:
   `pos <= xs.length`: the guard isn't carried through the call. Move `pos` first.
 - `if self.pos == self.xs.length { return }` doesn't give `pos < xs.length` after it, though
   `pos <= xs.length` is known. Write `>=`.
-- In `#init`, a branch that sets the two fields in the opposite order to an earlier branch
-  may be asked to prove a constraint on a field that has no value yet.
 
 ## Scanning loops still slower than C
 

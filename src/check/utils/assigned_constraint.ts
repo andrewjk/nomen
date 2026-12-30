@@ -6,14 +6,18 @@ import type AccessFunctionCallNode from "../../nodes/AccessFunctionCallNode.ts";
 import AccessNode from "../../nodes/AccessNode.ts";
 import type AssignmentNode from "../../nodes/AssignmentNode.ts";
 import type BaseNode from "../../nodes/BaseNode.ts";
+import type BranchNode from "../../nodes/BranchNode.ts";
 import { child_nodes } from "../../nodes/child_nodes.ts";
 import clone_node, { clone_type } from "../../nodes/clone_node.ts";
 import type DeclarationNode from "../../nodes/DeclarationNode.ts";
 import { expression_to_source } from "../../nodes/expression_to_source.ts";
 import type FunctionNode from "../../nodes/FunctionNode.ts";
+import type IfElseNode from "../../nodes/IfElseNode.ts";
 import type LetNode from "../../nodes/LetNode.ts";
+import type MatchNode from "../../nodes/MatchNode.ts";
 import OperationNode, { type Operator } from "../../nodes/OperationNode.ts";
 import type ParameterNode from "../../nodes/ParameterNode.ts";
+import type SwitchNode from "../../nodes/SwitchNode.ts";
 import type Type from "../../nodes/Type.ts";
 import ValueNode from "../../nodes/ValueNode.ts";
 import { contract_note, proves_contract } from "../check_return_contract.ts";
@@ -33,6 +37,7 @@ import {
 } from "./flow_bounds.ts";
 import { ungroup } from "./hoist_array_temp.ts";
 import { overflow_note } from "./overflow.ts";
+import reaches_end from "./reaches_end.ts";
 import type_from_value_node from "./type_from_value_node.ts";
 import { record_field_facts, sibling_field_facts } from "./value_facts.ts";
 
@@ -93,11 +98,20 @@ function constraints_on(target: BaseNode, status: CheckStatus): Owed[] {
 			if (!constraint) continue;
 			const is_own = constrained === name;
 			// The field's own constraint, and those of others that name it.
-			const terms = is_own
+			let terms = is_own
 				? [constraint]
 				: terms_of(constraint).filter((term) => names_value(term, name));
+			if (in_own_init(owner, status)) {
+				// One that names a field with no value yet is proved when that gets its value.
+				const without_value = struct!.fields
+					.map((f) => f.name)
+					.filter((f) => f !== name && !may_be_set(f, target, struct!, status));
+				if (without_value.includes(constrained)) continue;
+				terms = terms
+					.flatMap(terms_of)
+					.filter((term) => !without_value.some((field) => names_value(term, field)));
+			}
 			if (!terms.length) continue;
-			if (!is_own && !may_be_set(owner, constrained, target, struct!, status)) continue;
 			// The fields it names are the owner's; anything else is at file scope.
 			const names = hidden_names(constraint, (used) => {
 				const value = status.values.findLast((v) => v.name === used);
@@ -110,7 +124,7 @@ function constraints_on(target: BaseNode, status: CheckStatus): Owed[] {
 			const about = terms.reduce((l, r) => new OperationNode(l.start, "&&", l, r));
 			add(place, name, about, names);
 			const last = owed.at(-1);
-			if (!is_own && last?.declared === about) {
+			if (last?.declared === about) {
 				last.name = constrained;
 				last.declared = constraint;
 			}
@@ -141,28 +155,29 @@ export function reads_place(node: BaseNode, path: string): boolean {
 }
 
 /** Whether `node` reads the variable or field called `name`. */
-function names_value(node: BaseNode, name: string): boolean {
+export function names_value(node: BaseNode, name: string): boolean {
 	if (node.node_type === "value") return (node as ValueNode).value === name;
 	return child_nodes(node).some((child) => names_value(child, name));
 }
 
-/**
- * Whether `field` of `owner` may have its value by the time `written` is set.
- * In `#init` it may not: its constraint is then proved when it gets one.
- */
+function in_own_init(owner: BaseNode, status: CheckStatus): boolean {
+	return status.current_function?.name === "#init" && expr_to_string(owner) === "self";
+}
+
+/** Whether the `#init` being checked may have given `field` its value before it sets `written`. */
 function may_be_set(
-	owner: BaseNode,
 	field: string,
 	written: BaseNode,
 	struct: { fields: DeclarationNode[] },
 	status: CheckStatus,
 ): boolean {
-	const init = status.current_function;
-	if (init?.name !== "#init" || expr_to_string(owner) !== "self") return true;
+	const init = status.current_function!;
 	if (struct.fields.some((f) => f.name === field && f.value)) return true;
 	// A loop may come back round to an earlier write.
 	if (status.stack.some((n) => n.node_type === "while" || n.node_type === "for")) return true;
+	const is_apart = branches_apart(init.statements, written);
 	const sets_it = (node: BaseNode): boolean => {
+		if (is_apart(node)) return false;
 		if (node.start >= written.start && node.node_type === "assign") return false;
 		if (node.node_type === "access") {
 			const { target, access } = node as AccessNode;
@@ -177,6 +192,45 @@ function may_be_set(
 		return child_nodes(node).some(sets_it);
 	};
 	return init.statements.some(sets_it);
+}
+
+/**
+ * Which branches of `statements` don't lead to `target`: the other arms of what it is
+ * in, and those before it that return.
+ */
+function branches_apart(statements: BaseNode[], target: BaseNode): (node: BaseNode) => boolean {
+	const around = new Set<BaseNode>();
+	const find = (node: BaseNode): boolean => {
+		const found = node === target || child_nodes(node).some(find);
+		if (found) around.add(node);
+		return found;
+	};
+	if (!statements.some(find)) return () => false;
+	const apart = new Set<BaseNode>();
+	const visit = (node: BaseNode): void => {
+		// (A `break` only leaves the loop, and a lambda's `return` only the lambda.)
+		if (["for", "while", "func"].includes(node.node_type)) return;
+		const branches = branches_of(node);
+		const is_around = branches.some((b) => around.has(b));
+		for (const branch of branches) {
+			if (around.has(branch)) continue;
+			if (is_around || !reaches_end(branch.statements)) apart.add(branch);
+		}
+		child_nodes(node).forEach(visit);
+	};
+	statements.forEach(visit);
+	return (node) => apart.has(node);
+}
+
+function branches_of(node: BaseNode): BranchNode[] {
+	if (node.node_type === "if") {
+		const { if_branch, else_branch } = node as IfElseNode;
+		return [if_branch, else_branch].filter((b) => b !== undefined);
+	}
+	if (node.node_type !== "switch" && node.node_type !== "match") return [];
+	const { cases, else_branch } = node as SwitchNode | MatchNode;
+	const branches = cases.map((c: { branch: BranchNode }) => c.branch);
+	return else_branch ? [...branches, else_branch] : branches;
 }
 
 /**

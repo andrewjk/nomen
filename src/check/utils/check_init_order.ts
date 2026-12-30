@@ -13,6 +13,7 @@ import type MatchNode from "../../nodes/MatchNode.ts";
 import type SwitchNode from "../../nodes/SwitchNode.ts";
 import type ValueNode from "../../nodes/ValueNode.ts";
 import type CheckStatus from "../CheckStatus.ts";
+import { names_value, terms_of } from "./assigned_constraint.ts";
 
 /** Whether the field has its first value: `exits` where the code doesn't go on. */
 type State = "unset" | "set" | "exits";
@@ -25,7 +26,11 @@ type Follow = (
 
 /** The field may be read here, before it has a value. */
 class EarlyRead extends Error {
-	constructor(readonly at: number) {
+	constructor(
+		readonly at: number,
+		/** The field that was used, if it isn't the one without a value. */
+		readonly used?: string,
+	) {
 		super();
 	}
 }
@@ -39,13 +44,17 @@ export default function check_init_order(
 	init: FunctionNode,
 	self_index: number,
 	declared: DeclarationNode,
+	fields: DeclarationNode[],
 	follow: Follow,
 	status: CheckStatus,
 ): void {
 	const field = declared.name;
 	const has = declared.constraint ? "has a constraint" : "has no default";
 	try {
-		const ends = new InitWalk(field, follow, []).run_function(init, self_index);
+		const ends = new InitWalk(field, follow, [], tied_fields(field, fields)).run_function(
+			init,
+			self_index,
+		);
 		if (ends === "unset") {
 			add_error(
 				status,
@@ -56,6 +65,17 @@ export default function check_init_order(
 		}
 	} catch (e) {
 		if (!(e instanceof EarlyRead)) throw e;
+		if (e.used) {
+			add_error(
+				status,
+				"field_not_assigned",
+				e.used === field
+					? `This sets '${field}' in another function, when a field that it is compared with already has its value --> assign '${field}' in '#init' itself`
+					: `This uses '${e.used}' before '#init' assigns '${field}', so the constraint between them might not hold yet --> assign '${field}' first`,
+				e.at,
+			);
+			return;
+		}
 		add_error(
 			status,
 			"field_not_assigned",
@@ -65,15 +85,38 @@ export default function check_init_order(
 	}
 }
 
+/** The fields that a constraint compares with `field`, those one compares with them, and so on. */
+function tied_fields(field: string, fields: DeclarationNode[]): Set<string> {
+	const tied = new Set([field]);
+	for (const name of tied) {
+		for (const { name: constrained, constraint } of fields) {
+			for (const term of constraint ? terms_of(constraint) : []) {
+				const named = fields.map((f) => f.name).filter((f) => names_value(term, f));
+				const all = [constrained, ...named];
+				if (all.includes(name)) for (const other of all) tied.add(other);
+			}
+		}
+	}
+	return tied;
+}
+
 class InitWalk {
 	private root = "";
 	/** The state at each `return`. */
 	private returned: State[] = [];
+	/** The fields tied to this one that `#init` has set so far. */
+	private set_first = new Set<string>();
 
 	constructor(
 		private field: string,
 		private follow: Follow,
 		private running: FunctionNode[],
+		private tied: Set<string>,
+		/**
+		 * In a function that `#init` calls while only some of the tied fields have their
+		 * value. It takes the constraints between them as facts, so it can't use them.
+		 */
+		private is_half_set = false,
 	) {}
 
 	run_function(func: FunctionNode, at: number): State {
@@ -106,6 +149,8 @@ class InitWalk {
 				const is_first = !operator && !swap && this.is_field(left_value);
 				const state = this.step(right_value);
 				if (state !== "unset") return state;
+				if (is_first && this.is_half_set) throw new EarlyRead(left_value.start, this.field);
+				if (this.use_tied(left_value)) return "unset";
 				return is_first ? "set" : this.steps(child_nodes(node).filter((n) => n !== right_value));
 			}
 			case "return": {
@@ -162,6 +207,16 @@ class InitWalk {
 				if (state === "unset") this.steps(rest);
 				return state;
 			}
+			case "func": {
+				// A lambda may be called before the field is set, and may not be at all.
+				const { is_half_set } = this;
+				const returned = this.returned.slice();
+				this.is_half_set ||= this.tied.size > 1;
+				this.run((node as FunctionNode).statements);
+				this.is_half_set = is_half_set;
+				this.returned = returned;
+				return "unset";
+			}
 			case "raw":
 				// Only the library has these. What they do is its own business.
 				return "set";
@@ -190,6 +245,7 @@ class InitWalk {
 
 	private expression(node: BaseNode): State {
 		if (this.is_field(node)) throw new EarlyRead(node.start);
+		this.use_tied(node);
 		if (node.node_type === "access") {
 			const { target, access } = node as AccessNode;
 			// Another field of the instance.
@@ -212,10 +268,12 @@ class InitWalk {
 		if (!followed || this.running.includes(followed.callee)) throw new EarlyRead(node.start);
 		const { callee, at, is_alias } = followed;
 		try {
-			const after = new InitWalk(this.field, this.follow, this.running).run_function(callee, at);
+			const is_half_set = this.is_half_set || this.set_first.size > 0;
+			const walk = new InitWalk(this.field, this.follow, this.running, this.tied, is_half_set);
+			const after = walk.run_function(callee, at);
 			return is_alias ? after : "unset";
 		} catch (e) {
-			throw e instanceof EarlyRead ? new EarlyRead(node.start) : e;
+			throw e instanceof EarlyRead ? new EarlyRead(node.start, e.used) : e;
 		}
 	}
 
@@ -224,10 +282,24 @@ class InitWalk {
 	}
 
 	private is_field(node: BaseNode): boolean {
-		if (node.node_type !== "access") return false;
+		return this.field_name(node) === this.field;
+	}
+
+	/** Note the use of a field that is compared with this one, if `node` is that. */
+	private use_tied(node: BaseNode): boolean {
+		const name = this.field_name(node);
+		if (!name || name === this.field || !this.tied.has(name)) return false;
+		if (this.is_half_set) throw new EarlyRead(node.start, name);
+		this.set_first.add(name);
+		return true;
+	}
+
+	/** `pos` for `self.pos`. */
+	private field_name(node: BaseNode): string | undefined {
+		if (node.node_type !== "access") return undefined;
 		const { target, access } = node as AccessNode;
-		if (access.node_type !== "access_field" || !this.is_root(target)) return false;
-		return (access as AccessFieldNode).name === this.field;
+		if (access.node_type !== "access_field" || !this.is_root(target)) return undefined;
+		return (access as AccessFieldNode).name;
 	}
 }
 

@@ -608,6 +608,77 @@ struct Range {
 		expect(init("self.lo = 1\nself.hi = 5")).toEqual([]);
 		expect(init("self.lo = 1\nself.hi = 5\nself.lo = 9")).toEqual([HIGH_BROKEN]);
 	});
+
+	const with_init = (body: string, methods = "") =>
+		errors_of(`
+struct Range {
+	var int lo: lo >= 0
+	var int hi: hi >= lo
+	${methods}
+	func #init = (ref self, bool b, int n) {
+${body}
+	}
+}
+func look = (Range r) { Console.write("\\{r.hi}") }`);
+
+	test("is checked in #init by whichever write comes last", () => {
+		expect(with_init("self.hi = 9\nself.lo = 3")).toEqual([]);
+		expect(with_init("self.hi = 2\nself.lo = 3")).toEqual([HIGH_BROKEN]);
+		const three = (last: number) =>
+			errors_of(`
+struct Three {
+	var int a
+	var int b
+	var int hi: hi >= a && hi >= b
+	func #init = (ref self) {
+		self.a = 1
+		self.hi = 5
+		self.b = ${last}
+	}
+}`);
+		expect(three(4)).toEqual([]);
+		expect(three(7)).toEqual([HIGH_BROKEN]);
+	});
+
+	test("each branch of #init has its own order", () => {
+		const either = (first: string, second: string): string[] =>
+			with_init(`if b { ${first} } else { ${second} }`);
+		const up = "self.lo = 1\nself.hi = 2";
+		const down = (hi: number) => `self.hi = ${hi}\nself.lo = 3`;
+		expect(either(up, down(9))).toEqual([]);
+		expect(either(down(9), up)).toEqual([]);
+		expect(either(up, down(2))).toEqual([HIGH_BROKEN]);
+		expect(with_init(`if b { ${up}\nreturn }\n${down(9)}`)).toEqual([]);
+		expect(with_init(`if b { ${up}\nreturn }\n${down(2)}`)).toEqual([HIGH_BROKEN]);
+		// Here the first write is before both.
+		expect(with_init("if b { self.hi = 1 } else { self.hi = 7 }\nself.lo = 5")).toEqual([
+			HIGH_BROKEN,
+		]);
+		const cases = (last: number) =>
+			with_init(`switch {
+				case n == 0 { ${up} }
+				case n == 1 { ${down(9)} }
+				case _ { ${down(last)} }
+			}`);
+		expect(cases(4)).toEqual([]);
+		expect(cases(2)).toEqual([HIGH_BROKEN]);
+	});
+
+	test("nothing that takes it as a fact runs between the two writes", () => {
+		const USED = expect.stringMatching(/^This uses 'hi' before '#init' assigns 'lo'/);
+		const SET = expect.stringMatching(/^This sets 'lo' in another function/);
+		const show = 'func show = (self) { Console.write("\\{self.hi}") }';
+		expect(with_init("self.hi = -5\nself.show()\nself.hi = 9\nself.lo = 0", show)).toContainEqual(
+			USED,
+		);
+		expect(with_init("self.hi = 9\nlook(self)\nself.lo = 0")).toContainEqual(USED);
+		expect(with_init("self.hi = 9\nself.lo = 0\nself.show()", show)).toEqual([]);
+		// It knows `hi >= lo` and `lo >= 0`, so it thinks 0 is fine.
+		const zero = "func zero = (ref self) { self.lo = 0 }";
+		expect(with_init("self.hi = -5\nself.zero()", zero)).toEqual([SET]);
+		const reset = "func reset = (ref self) {\nself.lo = 0\nself.hi = 5\n}";
+		expect(with_init("self.reset()", reset)).toEqual([]);
+	});
 });
 
 test("a bound on one field isn't one on another", () => {

@@ -194,7 +194,7 @@ function check_order(
 	};
 	for (const init of inits) {
 		const self_index = init.params.findIndex((p) => p.is_self_param);
-		if (self_index !== -1) check_init_order(init, self_index, field, follow, status);
+		if (self_index !== -1) check_init_order(init, self_index, field, struct.fields, follow, status);
 	}
 }
 
