@@ -181,3 +181,28 @@ pub func main = () {
 	expect(built.code).not.toContain("nomen_free_wrap");
 });
 
+// Freeing the first call's argument overwrote the register the outer '&&'
+// tested (aarch64), so the condition went on to its last operand.
+batch.test(
+	"a chain of && whose operands free their arguments",
+	`import System
+
+func full = (string a, int n, out string) => "\\{a}\\{n}"
+func longer = (string s, int n, out bool) => s.length > n
+
+func go = (string what, int n, out int) {
+	if n > 1 && longer(full(what, n), n) && full(what, n + 1) != "b3" {
+		return 7
+	}
+	return 1
+}
+
+pub func main = () {
+	Console.write_line("\\{go("a", 2)} \\{go("abc", 2)}")
+}
+`,
+	"and_chain_frees",
+	"1 7\n",
+	{ raw: true },
+);
+

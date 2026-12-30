@@ -869,7 +869,7 @@ export function emit_cond_branch(
 	// Fallback: materialize the boolean (0/1) into x0 and test it. Keeps
 	// the constant-fold path (literal comparisons) and arbitrary boolean
 	// expressions working unchanged.
-	if (is_value_flow(node) && !status.return_assign) {
+	if (is_value_flow(node)) {
 		build_value_flow_in_x0(node, status);
 	} else {
 		build_node(node, status);
