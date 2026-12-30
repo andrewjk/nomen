@@ -2,7 +2,7 @@ import string_literal_length from "../build_common/string_literal_length.ts";
 import type { NirExpr } from "../nir/nir.ts";
 import ArrayValuesNode from "../nodes/ArrayValuesNode.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import build_node from "./build_node.ts";
+import build_node, { build_element } from "./build_node.ts";
 import { escape_c_string } from "./build_value_node.ts";
 import type BuildStatus from "./BuildStatus.ts";
 import { emit_expr_from_nir } from "./emit_nir.ts";
@@ -72,7 +72,7 @@ export default function build_array_values_node(
 		} else if (nir_elem && nir_elem.node === value) {
 			emit_expr_from_nir(nir_elem, status);
 		} else {
-			build_node(value, status);
+			build_element(value, status);
 		}
 	});
 	status.code += `}`;

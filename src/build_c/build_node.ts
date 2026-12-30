@@ -184,10 +184,7 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 			// value flow wherever they sit (`1 + (switch { … })`, a call
 			// argument): it joins into a temp of its own, never an enclosing
 			// declaration's slot (return_assign) — C has no statement there.
-			if (
-				(inner.node_type === "if" || inner.node_type === "match" || inner.node_type === "switch") &&
-				(inner as IfElseNode | MatchNode | SwitchNode).return_type
-			) {
+			if (is_value_flow(inner)) {
 				if (!status.in_condition || !build_short_circuit(inner, status)) {
 					build_flow_value_expr(inner, status);
 				}
@@ -368,6 +365,21 @@ export default function build_node(node: BaseNode, status: BuildStatus, with_sem
 		}
 		status.code += discard_use_suffix(node);
 	}
+}
+
+/** An `if`/`match`/`switch` that gives a value. */
+function is_value_flow(node: BaseNode): boolean {
+	return (
+		(node.node_type === "if" || node.node_type === "match" || node.node_type === "switch") &&
+		!!(node as IfElseNode | MatchNode | SwitchNode).return_type
+	);
+}
+
+/** An element of an array literal or a variadic pack: C has no statement there,
+ *  so a value flow joins into a temp of its own. */
+export function build_element(node: BaseNode, status: BuildStatus): void {
+	if (is_value_flow(node)) build_flow_value_expr(node, status);
+	else build_node(node, status);
 }
 
 /**

@@ -33,7 +33,8 @@ import { demand_body, set_resolved_function } from "../nodes/set_resolved_functi
 import StructNode from "../nodes/StructNode.ts";
 import Type from "../nodes/Type.ts";
 import ValueNode from "../nodes/ValueNode.ts";
-import { substitute_type, instantiate_generic_type } from "./check_function_call_node.ts";
+import { substitute_type } from "./check_function_call_node.ts";
+import { instantiate_generic_type } from "./check_function_call_node.ts";
 import check_node from "./check_node.ts";
 import type CheckStatus from "./CheckStatus.ts";
 import type StackValue from "./StackValue.ts";
@@ -41,8 +42,8 @@ import {
 	check_receiver_constraints,
 	check_ref_argument_constraints,
 	receiver_constraints,
-	terms_of,
 } from "./utils/assigned_constraint.ts";
+import { terms_of } from "./utils/assigned_constraint.ts";
 import {
 	can_hold_async_scoped,
 	declared_outside_block,
@@ -900,8 +901,8 @@ export default function check_function_call(
 		status.expected_type = old_expected_type;
 		status.allow_null_value = old_allow_null;
 		status.checking_variadic_arg = old_variadic_arg;
-		if (func_param?.is_variadic && !func_param.is_moved && param.node_type === "array") {
-			hoist_variadic_strings(param as ArrayValuesNode, status);
+		if (func_param?.is_variadic && param.node_type === "array") {
+			hoist_variadic_values(param as ArrayValuesNode, func_param.is_moved, status);
 		}
 		// This argument runs before the callee does, so whatever was proved about
 		// the ones before it must still hold (`at(xs, 0, drop(ref xs))`).
@@ -3176,22 +3177,41 @@ function place_holds_null(arg: BaseNode, status: CheckStatus): boolean {
 }
 
 /**
- * The packed arguments of a variadic call are borrowed, so a string built in
+ * The packed arguments of a variadic call are borrowed (but for a `mv` pack's), so a string built in
  * one (`log.info("up", ["port", "\{port}"])`) has no owner: hold it in a
  * `_param_N` temp, as an ordinary string argument is, that frees it.
  */
-function hoist_variadic_strings(pack: ArrayValuesNode, status: CheckStatus): void {
+function hoist_variadic_values(
+	pack: ArrayValuesNode,
+	is_moved: boolean | undefined,
+	status: CheckStatus,
+): void {
 	const hoist = (values: BaseNode[], i: number): void => {
 		const value = values[i];
 		if (value.node_type === "value") return;
 		const type = type_from_value_node(value, status);
-		if (type?.name !== "string" || type.is_view || type.is_array) return;
+		if (!type?.name || type.is_view || type.is_array) return;
+		// So has a struct that a branch makes, or a call in a borrowed pack.
+		const is_made =
+			value.node_type === "if" ||
+			value.node_type === "match" ||
+			value.node_type === "switch" ||
+			(!is_moved && value.node_type === "func_call" && !type.is_ref);
+		const is_struct =
+			is_made &&
+			structs_named(status.structs, mono_type_name(type)).some(
+				(s) => !s.is_simple_type && !s.is_class,
+			);
+		if (is_moved ? !is_struct : type.name !== "string" && !is_struct) return;
 		const name = `_param_${status.var_name_counter.value++}`;
 		const temp = new DeclarationNode(value.start, "private", "const", name, type, value);
 		if (borrows_coalesce(value, status)) temp.transferred_to_outer = true;
 		const at = status.allocations.length;
 		status.allocations.push(temp);
-		values[i] = new ValueNode(value.start, name, type);
+		const held = new ValueNode(value.start, name, type);
+		// A `mv` pack's callee frees what it is given.
+		if (is_moved) held.is_moved = true;
+		values[i] = held;
 		keep_values_first(values, i, at, status);
 	};
 	for (let i = 0; i < pack.values.length; i++) {
