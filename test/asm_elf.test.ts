@@ -141,3 +141,18 @@ describe("Linux builds assemble", () => {
 		});
 	}
 });
+
+test("a panic writes its message with libc's write, not macOS's syscall", () => {
+	const source = 'import System\npub func main = () {\n\tpanic("stop")\n}\n';
+	const options = { arch: "aarch64", platform: "linux" };
+	const parsed = parse(source, get_library("core"), undefined, {
+		...options,
+		skip_dead_library: true,
+	});
+	expect(parsed.errors).toEqual([]);
+	for (const debug of [false, true]) {
+		const { code } = build(parsed.root, { ...options, debug });
+		expect(code).toContain("bl write\n");
+		expect(code).not.toContain("svc #0x80");
+	}
+});

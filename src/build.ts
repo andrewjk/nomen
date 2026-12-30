@@ -1884,7 +1884,9 @@ function build_impl(root: BaseNode, options: BuildOptions): BuildResult {
 		}
 	}
 	if (options.arch === "aarch64") {
-		status.code = join_lines(panic_exit_lines(split_lines(status.code)));
+		status.code = join_lines(
+			panic_exit_lines(split_lines(status.code), is_elf_platform(status.platform)),
+		);
 	}
 	// Last, so the passes and the debug records above see one dialect.
 	if (options.arch === "aarch64" && is_elf_platform(status.platform)) {
